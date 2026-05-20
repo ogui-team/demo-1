@@ -1,0 +1,33 @@
+{
+  "name": "enemy_spawn_point",
+  "entityType": "EnemySpawnPoint",
+  "color": 13226827,
+  "networked": false,
+  "tags": ["spawn", "enemy", "editor_marker"],
+  "components": [
+    {
+      "name": "enemySpawnPoint",
+      "data": {
+        "enemyType": "default",
+        "variantId": "decay-husk",
+        "maxAlive": 1,
+        "respawnDelaySec": 6,
+        "spawnRadius": 1.5,
+        "hideInPlay": true
+      }
+    }
+  ],
+  "metadata": {
+    "runtimeMetadata": {
+      "gameplay": {
+        "markerType": "enemy_spawn_point"
+      }
+    },
+    "editorMetadata": {
+      "category": "Spawns",
+      "displayName": "Enemy Spawn Point",
+      "description": "Spawns selected enemy type at this location with optional respawn delay.",
+      "tags": ["enemy", "spawn", "marker"]
+    }
+  }
+}
