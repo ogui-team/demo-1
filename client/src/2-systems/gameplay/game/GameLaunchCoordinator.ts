@@ -308,6 +308,7 @@ export class GameLaunchCoordinator {
     this.config.setRuntimePlayerIdInState(playerId);
     
     this.config.ensurePlayerRuntimeState(playerId);
+    this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
     this.config.requestGameplayPointerCapture?.();
@@ -371,6 +372,7 @@ export class GameLaunchCoordinator {
     this.config.setRuntimePlayerIdInState(playerId);
     
     this.config.ensurePlayerRuntimeState(playerId);
+    this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
     this.config.requestGameplayPointerCapture?.();
@@ -431,6 +433,7 @@ export class GameLaunchCoordinator {
     this.config.setRuntimePlayerIdInState(playerId);
 
     this.config.ensurePlayerRuntimeState(playerId);
+    this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
     this.config.requestGameplayPointerCapture?.();

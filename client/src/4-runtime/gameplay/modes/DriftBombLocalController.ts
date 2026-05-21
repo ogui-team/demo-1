@@ -24,6 +24,13 @@ import { DriftBombBombController, type BombWaypoint } from './DriftBombBombContr
 import { DriftBombHUDOverlay } from './DriftBombHUDOverlay';
 import { DriftBombObjectiveSystem, type MapObjectives, type SpawnZone } from './DriftBombObjectiveSystem';
 
+const DRIFT_BOMB_DEBUG_OUTPUT = false;
+function debugDriftBomb(...args: unknown[]): void {
+  if (DRIFT_BOMB_DEBUG_OUTPUT) {
+    console.log(...args);
+  }
+}
+
 function isDriftBombDebugSession(): boolean {
   try {
     const query = new URLSearchParams(window.location.search);
@@ -1135,7 +1142,7 @@ export class DriftBombLocalController {
     }
 
     this.gameHUD.showNotification(`Physics backend: ${next.toUpperCase()}`, 2);
-    console.log('[DriftBombDebug] physics backend switched', { from: current, to: next });
+    debugDriftBomb('[DriftBombDebug] physics backend switched', { from: current, to: next });
   }
 
   private teleportLocalPlayerToBomb(rm: ReturnType<DriftBombMode['getRoundManager']>): void {
@@ -1166,7 +1173,7 @@ export class DriftBombLocalController {
       state: rm.getState(),
       debug: this.stateManager.getRaw('driftBomb.debug') ?? null,
     };
-    console.log('[DriftBombDebug] Runtime snapshot', snapshot);
+    debugDriftBomb('[DriftBombDebug] Runtime snapshot', snapshot);
     this.gameHUD.showNotification('Runtime snapshot dumped to console.', 2);
   }
 

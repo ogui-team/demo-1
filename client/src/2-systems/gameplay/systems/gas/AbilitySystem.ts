@@ -580,15 +580,26 @@ export class AbilitySystem {
       if (proj.casterEntityId && proj.casterEntityId !== proj.casterId) {
         ignoreTargets.push(proj.casterEntityId);
       }
-      const hits = this.physics.overlapSphereFiltered(proj.position, checkRadius, {
-        layerMask: ['enemy', 'player', 'environment'],
+
+      const damageHits = this.physics.overlapSphereFiltered(proj.position, checkRadius, {
+        layerMask: ['enemy', 'player'],
         ignore: ignoreTargets,
       });
-      for (const targetId of hits) {
-        this._applyProjectileImpact(proj, targetId, ability?.onHitEffectIds ?? []);
+
+      if (damageHits.length > 0) {
+        this._applyProjectileImpact(proj, damageHits[0], ability?.onHitEffectIds ?? []);
         this._spawnImpactVFX(proj.position);
         expiredProj.push(proj.id);
-        break;
+        continue;
+      }
+
+      const environmentHits = this.physics.overlapSphereFiltered(proj.position, checkRadius, {
+        layerMask: ['environment'],
+        ignore: ignoreTargets,
+      });
+      if (environmentHits.length > 0) {
+        this._spawnImpactVFX(proj.position);
+        expiredProj.push(proj.id);
       }
     }
     for (const id of expiredProj) this._destroyProjectile(id);

@@ -77,9 +77,8 @@ export class ToolbarSystem implements RoutedInputHandler {
     this.enabled = true;
     console.log('[ToolbarSystem] Enabling toolbar...');
     this._buildDOM();
-    // Start from physgun, then let inventory sync move to the equipped weapon.
-    this._activateSlot(0);
-    // Subscribe to inventory changes
+    // Do not auto-select physgun on toolbar enable.
+    // Inventory sync will choose a real equipped weapon if available.
     console.log('[ToolbarSystem] Subscribing to inventory changes');
     this.unsubInventory = this.manager.onChange((inv) => {
       console.log(`[ToolbarSystem] Inventory changed - syncing ${inv.items.length} items to toolbar`);
@@ -406,6 +405,14 @@ export class ToolbarSystem implements RoutedInputHandler {
 
     if (shouldSyncToEquipped) {
       this._activateSlot(equippedSlotIndex);
+      return;
+    }
+
+    if (this.activeIndex === 0) {
+      const firstWeaponSlot = this.slots.find((slot) => slot.index !== 0 && !!slot.itemId);
+      if (firstWeaponSlot) {
+        this._activateSlot(firstWeaponSlot.index);
+      }
     }
   }
 

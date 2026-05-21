@@ -64,7 +64,7 @@ export class InspectorPanel {
       } else if (state.type === 'entities') {
         this.renderMultiSelectionSummary(state.selectedIds ?? []);
       } else if (state.type === 'none') {
-        this.componentSection.replaceChildren();
+        this.safeReplaceChildren(this.componentSection);
       }
     });
     this.destroyFns.push(unsub);
@@ -264,23 +264,13 @@ export class InspectorPanel {
       input.dataset.uiInteractive = 'true';
 
       input.addEventListener('change', () => {
+        const value = Number.parseFloat(input.value);
+        if (!Number.isFinite(value)) return;
         gameBus.emit('EDITOR_UPDATE_COMPONENT', {
           entityId,
           componentName: 'transform',
           path: ['position', axis],
-          value: parseFloat(input.value),
-          source: 'editor_inspector',
-          timestamp: Date.now(),
-        });
-      });
-
-      input.addEventListener('input', () => {
-        // Real-time update on input
-        gameBus.emit('EDITOR_UPDATE_COMPONENT', {
-          entityId,
-          componentName: 'transform',
-          path: ['position', axis],
-          value: parseFloat(input.value) || 0,
+          value,
           source: 'editor_inspector',
           timestamp: Date.now(),
         });
@@ -316,23 +306,13 @@ export class InspectorPanel {
       input.dataset.uiInteractive = 'true';
 
       input.addEventListener('change', () => {
+        const value = Number.parseFloat(input.value);
+        if (!Number.isFinite(value)) return;
         gameBus.emit('EDITOR_UPDATE_COMPONENT', {
           entityId,
           componentName: 'transform',
           path: ['rotation', axis],
-          value: parseFloat(input.value),
-          source: 'editor_inspector',
-          timestamp: Date.now(),
-        });
-      });
-
-      input.addEventListener('input', () => {
-        // Real-time update on input
-        gameBus.emit('EDITOR_UPDATE_COMPONENT', {
-          entityId,
-          componentName: 'transform',
-          path: ['rotation', axis],
-          value: parseFloat(input.value) || 0,
+          value,
           source: 'editor_inspector',
           timestamp: Date.now(),
         });
@@ -368,23 +348,13 @@ export class InspectorPanel {
       input.dataset.uiInteractive = 'true';
 
       input.addEventListener('change', () => {
+        const value = Number.parseFloat(input.value);
+        if (!Number.isFinite(value)) return;
         gameBus.emit('EDITOR_UPDATE_COMPONENT', {
           entityId,
           componentName: 'transform',
           path: ['scale', axis],
-          value: parseFloat(input.value),
-          source: 'editor_inspector',
-          timestamp: Date.now(),
-        });
-      });
-
-      input.addEventListener('input', () => {
-        // Real-time update on input
-        gameBus.emit('EDITOR_UPDATE_COMPONENT', {
-          entityId,
-          componentName: 'transform',
-          path: ['scale', axis],
-          value: parseFloat(input.value) || 1,
+          value,
           source: 'editor_inspector',
           timestamp: Date.now(),
         });
@@ -396,21 +366,6 @@ export class InspectorPanel {
     section.appendChild(scaleRow);
 
     return section;
-  }
-
-  private safeReplaceChildren(target: HTMLElement, ...nodes: Node[]): void {
-    try {
-      target.replaceChildren(...nodes);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'NotFoundError') {
-        target.innerHTML = '';
-        if (nodes.length > 0) {
-          target.append(...nodes);
-        }
-        return;
-      }
-      throw error;
-    }
   }
 
   private renderComponentSection(entityId: string, component: { name: string; data: any }): HTMLElement {

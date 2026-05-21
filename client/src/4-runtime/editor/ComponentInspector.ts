@@ -343,7 +343,7 @@ export class ComponentInspector {
       changedCount: 1,
     });
 
-    if (this.selectedEntityId === entity.id) {
+    if (this.selectedEntityId === entity.id && source !== 'editor_inspector') {
       if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
         window.requestAnimationFrame(() => this.handleSelection(entity.id));
       } else {

@@ -678,6 +678,7 @@ export class RuntimeAuxiliaryAssembly {
       for (const hit of intersections) {
         const entityId = this.resolveCombatTargetId(hit.object);
         if (!entityId || entityId === this.worldRuntime.getActiveRuntimePlayerId()) continue;
+        if (!this.isValidCombatTarget(entityId)) continue;
         return {
           entityId,
           point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
@@ -686,6 +687,11 @@ export class RuntimeAuxiliaryAssembly {
 
       return null;
     });
+  }
+
+  private isValidCombatTarget(entityId: string): boolean {
+    if (entityId === this.worldRuntime.getActiveRuntimePlayerId()) return false;
+    return !!this.healthSystem.get(entityId);
   }
 
   private createCombatSystem() {

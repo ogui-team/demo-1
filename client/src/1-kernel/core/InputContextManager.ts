@@ -12,6 +12,18 @@
 
 import { onContextChange } from './InputContext';
 
+const INPUT_CONTEXT_MANAGER_DEBUG = false;
+function debugInputContextManager(...args: unknown[]): void {
+  if (INPUT_CONTEXT_MANAGER_DEBUG) {
+    console.debug(...args);
+  }
+}
+function infoInputContextManager(...args: unknown[]): void {
+  if (INPUT_CONTEXT_MANAGER_DEBUG) {
+    console.info(...args);
+  }
+}
+
 export type InputContext = 'editor' | 'game' | 'ui';
 
 interface ContextStackEntry {
@@ -47,7 +59,7 @@ export class InputContextManager {
     // ─ LOCK STATE MONITOR: Track actual pointer lock state changes
     document.addEventListener('pointerlockchange', () => {
       this.currentLockState = document.pointerLockElement !== null;
-      console.log('[InputContextManager] Pointer lock changed', {
+      debugInputContextManager('[InputContextManager] Pointer lock changed', {
         newLockState: this.currentLockState,
         timestamp: Engine.time.now(),
         activeContext: this.getActiveContext(),
@@ -56,7 +68,7 @@ export class InputContextManager {
 
     // ─ GLOBAL CONTEXT SYNC: Keep in sync with global InputContext
     onContextChange((next) => {
-      console.debug('[InputContextManager] Global context changed', {
+      debugInputContextManager('[InputContextManager] Global context changed', {
         nextContext: next,
         wasActiveContext: this.getActiveContext(),
       });
@@ -88,7 +100,7 @@ export class InputContextManager {
     const target = this.contextStack.find((e) => e.context === context);
     if (target) {
       target.isActive = true;
-      console.log('[InputContextManager] Context switched', {
+      debugInputContextManager('[InputContextManager] Context switched', {
         newActiveContext: context,
         stack: this.contextStack.map((e) => ({ context: e.context, active: e.isActive })),
         timestamp: Engine.time.now(),
@@ -99,7 +111,7 @@ export class InputContextManager {
         if (waitPromise.context === context) {
           Engine.timer.clearTimeout(waitPromise.timeoutHandle);
           waitPromise.resolve();
-          console.log('[InputContextManager] Context wait completed', {
+          debugInputContextManager('[InputContextManager] Context wait completed', {
             context,
             timestamp: Engine.time.now(),
           });
@@ -142,7 +154,7 @@ export class InputContextManager {
       target.isActive = true;
       target.requestedLockState = null;
 
-      console.log('[InputContextManager] Context force-set to', {
+      debugInputContextManager('[InputContextManager] Context force-set to', {
         context,
         stack: this.contextStack.map((e) => ({ context: e.context, active: e.isActive })),
         timestamp: Engine.time.now(),
@@ -153,7 +165,7 @@ export class InputContextManager {
         if (waitPromise.context === context) {
           Engine.timer.clearTimeout(waitPromise.timeoutHandle);
           waitPromise.resolve();
-          console.log('[InputContextManager] Forced context wait completed', {
+          debugInputContextManager('[InputContextManager] Forced context wait completed', {
             context,
             timestamp: Engine.time.now(),
           });
@@ -179,26 +191,30 @@ export class InputContextManager {
     const activeContext = this.getActiveContext();
     if (!activeContext) {
       // ─ GRACEFUL FALLBACK: No context active - defer and log instead of crash ─
-      console.warn('[Input] Lock deferred: No active context', {
-        contextStack: this.contextStack.map((e) => ({ context: e.context, isActive: e.isActive })),
-        timestamp: Engine.time.now(),
-      });
+      if (INPUT_CONTEXT_MANAGER_DEBUG) {
+        console.warn('[Input] Lock deferred: No active context', {
+          contextStack: this.contextStack.map((e) => ({ context: e.context, isActive: e.isActive })),
+          timestamp: Engine.time.now(),
+        });
+      }
       return false;
     }
 
     // ─ LOCK SPAM PREVENTION: Check if lock state change is already in progress
     const now = this.getLockTimestamp();
     if (now - this.lastLockChangeTime < this.MIN_LOCK_CHANGE_INTERVAL_MS) {
-      console.warn('[InputContextManager] Lock request rejected: debounced', {
-        lastChangeAge: now - this.lastLockChangeTime,
-        threshold: this.MIN_LOCK_CHANGE_INTERVAL_MS,
-      });
+      if (INPUT_CONTEXT_MANAGER_DEBUG) {
+        console.warn('[InputContextManager] Lock request rejected: debounced', {
+          lastChangeAge: now - this.lastLockChangeTime,
+          threshold: this.MIN_LOCK_CHANGE_INTERVAL_MS,
+        });
+      }
       return false;
     }
 
     // ─ CRITICAL: Never request if already locked to this canvas
     if (this.currentLockState && document.pointerLockElement === canvas) {
-      console.log('[InputContextManager] Lock already active, skipping request', {
+      debugInputContextManager('[InputContextManager] Lock already active, skipping request', {
         context: activeContext,
       });
       return false;
@@ -212,7 +228,7 @@ export class InputContextManager {
 
     entry.requestedLockState = true;
 
-    console.log('[InputContextManager] Pointer lock requested', {
+    debugInputContextManager('[InputContextManager] Pointer lock requested', {
       context: activeContext,
       desiredLockState: true,
       currentLockState: this.currentLockState,
@@ -245,7 +261,7 @@ export class InputContextManager {
       
       // Check lock state immediately after request
       const lockStateAfterRequest = document.pointerLockElement;
-      console.log('[InputContextManager] After requestPointerLock() call', {
+      debugInputContextManager('[InputContextManager] After requestPointerLock() call', {
         context: activeContext,
         pointerLockElement: lockStateAfterRequest ? 'ACQUIRED' : 'NOT_ACQUIRED',
         requestReturned: typeof requestResult === 'undefined' ? 'void' : 'Promise',
@@ -253,12 +269,14 @@ export class InputContextManager {
       
       if (typeof requestResult === 'object' && requestResult !== null && 'catch' in requestResult) {
         (requestResult as Promise<void>).then(() => {
-          console.log('[InputContextManager] Pointer lock Promise resolved');
+          debugInputContextManager('[InputContextManager] Pointer lock Promise resolved');
         }).catch((error: unknown) => {
-          console.warn('[InputContextManager] Pointer lock request rejected', {
-            context: activeContext,
-            error: error instanceof Error ? error.message : String(error),
-          });
+          if (INPUT_CONTEXT_MANAGER_DEBUG) {
+            console.warn('[InputContextManager] Pointer lock request rejected', {
+              context: activeContext,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         });
       }
       return true;
@@ -281,7 +299,7 @@ export class InputContextManager {
     }
 
     if (!this.currentLockState) {
-      console.log('[InputContextManager] Lock already released', {
+      debugInputContextManager('[InputContextManager] Lock already released', {
         context: activeContext,
       });
       return false;
@@ -289,9 +307,11 @@ export class InputContextManager {
 
     const now = this.getLockTimestamp();
     if (now - this.lastLockChangeTime < this.MIN_LOCK_CHANGE_INTERVAL_MS) {
-      console.warn('[InputContextManager] Release rejected: debounced', {
-        lastChangeAge: now - this.lastLockChangeTime,
-      });
+      if (INPUT_CONTEXT_MANAGER_DEBUG) {
+        console.warn('[InputContextManager] Release rejected: debounced', {
+          lastChangeAge: now - this.lastLockChangeTime,
+        });
+      }
       return false;
     }
 
@@ -303,7 +323,7 @@ export class InputContextManager {
     entry.requestedLockState = false;
     this.lastLockChangeTime = now;
 
-    console.log('[InputContextManager] Pointer lock released', {
+    debugInputContextManager('[InputContextManager] Pointer lock released', {
       context: activeContext,
       timestamp: now,
     });
@@ -328,7 +348,7 @@ export class InputContextManager {
     this.currentLockState = document.pointerLockElement !== null;
 
     if (wasLocked !== this.currentLockState) {
-      console.log('[InputContextManager] Lock state synced', {
+      debugInputContextManager('[InputContextManager] Lock state synced', {
         previousState: wasLocked,
         currentState: this.currentLockState,
         activeContext: this.getActiveContext(),
@@ -347,7 +367,7 @@ export class InputContextManager {
     const activeContext = this.getActiveContext();
     
     if (activeContext !== 'game') {
-      console.debug('[InputContextManager] tryLock() deferred: active context is not GAME', {
+      debugInputContextManager('[InputContextManager] tryLock() deferred: active context is not GAME', {
         currentContext: activeContext,
         contextStack: this.contextStack.slice().reverse(),
         timestamp: Engine.time.now(),
@@ -356,7 +376,7 @@ export class InputContextManager {
     }
 
     // Safe to request lock - PLAY context is active
-    console.debug('[InputContextManager] tryLock() proceeding - context is GAME', {
+    debugInputContextManager('[InputContextManager] tryLock() proceeding - context is GAME', {
       canvasConnected: canvas?.isConnected,
       timestamp: Engine.time.now(),
     });
@@ -377,12 +397,14 @@ export class InputContextManager {
       const timeoutHandle = Engine.timer.setTimeout(() => {
         // Remove from queue and reject
         this.contextWaitQueue = this.contextWaitQueue.filter((w) => w.timeoutHandle !== timeoutHandle);
-        console.warn('[InputContextManager] Context wait timeout', {
-          desiredContext,
-          actualContext: this.getActiveContext(),
-          timeoutMs: this.CONTEXT_WAIT_TIMEOUT_MS,
-          timestamp: Engine.time.now(),
-        });
+        if (INPUT_CONTEXT_MANAGER_DEBUG) {
+          console.warn('[InputContextManager] Context wait timeout', {
+            desiredContext,
+            actualContext: this.getActiveContext(),
+            timeoutMs: this.CONTEXT_WAIT_TIMEOUT_MS,
+            timestamp: Engine.time.now(),
+          });
+        }
         reject(new Error(`Context '${desiredContext}' not activated within ${this.CONTEXT_WAIT_TIMEOUT_MS}ms`));
       }, this.CONTEXT_WAIT_TIMEOUT_MS);
 
@@ -394,7 +416,7 @@ export class InputContextManager {
       };
       this.contextWaitQueue.push(waitPromise);
 
-      console.log('[InputContextManager] Waiting for context', {
+      debugInputContextManager('[InputContextManager] Waiting for context', {
         desiredContext,
         actualContext: this.getActiveContext(),
         timeoutMs: this.CONTEXT_WAIT_TIMEOUT_MS,
@@ -433,7 +455,7 @@ export class InputContextManager {
    * Call this on destroy or reset
    */
   cleanup(): void {
-    console.log('[InputContextManager] Cleaning up context wait queue', {
+    debugInputContextManager('[InputContextManager] Cleaning up context wait queue', {
       pendingCount: this.contextWaitQueue.length,
       timestamp: Engine.time.now(),
     });

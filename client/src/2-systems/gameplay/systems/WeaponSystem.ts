@@ -738,12 +738,20 @@ export class WeaponSystem {
         });
       }
 
-      const hits = this.physics.overlapSphere(projectile.position, projectile.splashRadius > 0 ? projectile.splashRadius : 0.3, ['enemy', 'player', 'environment']);
-      for (const targetId of hits) {
-        if (targetId === projectile.ownerId || targetId === projectile.id) continue;
-        this.applyProjectileImpact(projectile, targetId);
-        this.expiredProjectileIds.push(projectile.id);
-        break;
+      const projectileRadius = projectile.splashRadius > 0 ? projectile.splashRadius : 0.3;
+      const damageTargets = this.physics.overlapSphere(projectile.position, projectileRadius, ['enemy', 'player']);
+      if (damageTargets.length > 0) {
+        for (const targetId of damageTargets) {
+          if (targetId === projectile.ownerId || targetId === projectile.id) continue;
+          this.applyProjectileImpact(projectile, targetId);
+          this.expiredProjectileIds.push(projectile.id);
+          break;
+        }
+      } else {
+        const environmentHits = this.physics.overlapSphere(projectile.position, projectileRadius, ['environment']);
+        if (environmentHits.length > 0) {
+          this.expiredProjectileIds.push(projectile.id);
+        }
       }
     }
 
@@ -1082,6 +1090,7 @@ export class WeaponSystem {
       radius: projectileConfig.radius,
       layer: 'projectile',
       isStatic: false,
+      isTrigger: true,
     });
 
     const body = this.physics.getBody(projectileId);

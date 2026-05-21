@@ -23,6 +23,13 @@ import { MainMenuRenderer, SubMenuDef } from './MainMenuRenderer';
 import { setContext, type Entity } from '@engine/1-kernel/core/public-api';
 import { SettingsPanel, loadSettingsState, saveSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
 
+const MAIN_MENU_DEBUG = false;
+function debugMainMenu(...args: unknown[]): void {
+  if (MAIN_MENU_DEBUG) {
+    console.log(...args);
+  }
+}
+
 // ─── Types ────────────────────────────────────────────────────────────
 
 export interface MenuAction {
@@ -294,7 +301,7 @@ export class MainMenu {
     // Without this, returning from a sub-screen or a redundant coordinator call would
     // reset the active screen back to root and restart the camera orbit loop.
     if (this._visible) return;
-    console.log('[MainMenu] show() called, engine mode:', Engine.getEngineController()?.state);
+    debugMainMenu('[MainMenu] show() called, engine mode:', Engine.getEngineController()?.state);
     this._visible = true;
     this.screen = 'root';
     setContext('ui');
@@ -310,7 +317,7 @@ export class MainMenu {
   }
 
   hide(options?: { preserveInputContext?: boolean }): void {
-    console.log('[MainMenu] hide() called, engine mode:', Engine.getEngineController()?.state);
+    debugMainMenu('[MainMenu] hide() called, engine mode:', Engine.getEngineController()?.state);
     this._visible = false;
     this.renderer.hide();
     this.setCustomizeActive(false);

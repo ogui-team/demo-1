@@ -696,18 +696,6 @@ export class ServerBrowser {
     const dlg = this.dialogEl.querySelector<HTMLElement>('#cs-host-dlg')!;
     const mapRowsEl = this.dialogEl.querySelector<HTMLElement>('#cs-map-rows')!;
     const previewEl = this.dialogEl.querySelector<HTMLElement>('#cs-map-preview')!;
-    const mapField = this.dialogEl.querySelector<HTMLSelectElement | HTMLInputElement>('[data-host-field="map"]') as HTMLInputElement | null;
-
-    const selectMap = (index: number) => {
-      selectedMapIndex = Math.max(0, Math.min(maps.length - 1, index));
-      mapRowsEl.innerHTML = renderMapRows();
-      previewEl.innerHTML = renderPreview();
-      // Sync hidden value
-      if (mapField) mapField.value = maps[selectedMapIndex];
-      // Scroll selected row into view
-      const row = mapRowsEl.querySelector<HTMLElement>(`[data-map-index="${selectedMapIndex}"]`);
-      row?.scrollIntoView({ block: 'nearest' });
-    };
 
     // Add a hidden input to hold the chosen map value
     const hiddenMapInput = document.createElement('input');
@@ -715,6 +703,18 @@ export class ServerBrowser {
     hiddenMapInput.setAttribute('data-host-field', 'map');
     hiddenMapInput.value = maps[selectedMapIndex] ?? 'map_default';
     dlg.appendChild(hiddenMapInput);
+    const mapField = hiddenMapInput;
+
+    const selectMap = (index: number) => {
+      selectedMapIndex = Math.max(0, Math.min(maps.length - 1, index));
+      mapRowsEl.innerHTML = renderMapRows();
+      previewEl.innerHTML = renderPreview();
+      // Sync hidden value
+      mapField.value = maps[selectedMapIndex];
+      // Scroll selected row into view
+      const row = mapRowsEl.querySelector<HTMLElement>(`[data-map-index="${selectedMapIndex}"]`);
+      row?.scrollIntoView({ block: 'nearest' });
+    };
 
     mapRowsEl.addEventListener('mousedown', (e) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>('[data-map-index]');

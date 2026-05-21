@@ -1589,8 +1589,28 @@ export class ClientWorldRuntimeCoordinator {
 
   buildMatchLevel(sessionId: string, map = 'forest_arena'): THREE.Group {
     this.setActiveMapCollisionLayout(map, sessionId);
-    if (map !== 'forest_arena') return this.buildFlatTestMap(sessionId);
-    return this.buildForestArena(sessionId);
+
+    if (map === 'forest_arena') {
+      return this.buildForestArena(sessionId);
+    }
+
+    if (map === 'map_default') {
+      return this.buildFlatTestMap(sessionId);
+    }
+
+    const availableMaps = Engine.listMaps();
+    if (availableMaps.includes(map)) {
+      const loadResult = Engine.loadMap(map);
+      if (loadResult.success) {
+        const group = new THREE.Group();
+        group.name = `saved_map_${sessionId}_${map}`;
+        return group;
+      }
+      return this.buildFlatTestMap(sessionId);
+    }
+
+    console.warn(`[ClientWorldRuntimeCoordinator] Unknown match map "${map}" - using flat test map`);
+    return this.buildFlatTestMap(sessionId);
   }
 
   buildMinimalTestArena(sessionId: string): THREE.Group {

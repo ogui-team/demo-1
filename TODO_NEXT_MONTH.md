@@ -98,3 +98,19 @@ This is the active execution list for June 2026. It is intentionally narrow and 
 - Avoid broad refactors in integral runtime systems until the current active changes are stabilized.
 - Keep the first week focused on low-risk edits and validation.
 - Treat new tests as the safety net for all follow-up work.
+
+## 9. Discovered repository TODO audit
+- `client/src/0-foundation/runtime/SystemRegistry.ts`: TODO to create `@engine/0-foundation/public-api` and export foundation types.
+- `client/src/1-kernel/core/kernel/PhaseResolveGate2.ts`: TODO to use registry dense-index lookup instead of playerHandle loops.
+- `client/src/4-runtime/diagnostics/debug/RuntimeDiagnosticsCoordinator.ts`: TODO to move performance budget constants into core performance budget types.
+- `client/src/4-runtime/runtime/EngineIntegrityScript.ts`: TODO for duck-typing interface checks.
+- `client/src/4-runtime/runtime/bootstrapClientRuntime.ts`: TODO flag for temporary TITAN benchmark overlay disabling.
+- `client/src/2-systems/gameplay/game/LocalPlayerAuthorityCoordinator.ts`: DEBUG mesh binding warnings that may be rich in future cleanup.
+- `client/src/3-network/network/NetworkSyncReconciliation.ts`: velocity debug logs still present in reconciliation flow.
+- `client/src/4-runtime/gameplay/modes/DriftBombLocalController.ts`: active debug-only runtime snapshots and backend switch logs should be gated behind debug session mode.
+- `client/src/4-runtime/ui/MainMenu.ts`: console trace logging on show/hide and camera motion should be cleaned before release.
+- `client/src/4-runtime/ui/TransitionGuardSystem.ts`: pointer lock escape handling debug traces remain in flow.
+- `client/src/4-runtime/ui/ServerBrowser.ts`: UI context restore and form wiring should be validated for hidden field state management.
+- `client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts`: runtime boot logs and saved-map fallback paths were updated and require careful cleanup.
+
+> Note: These items are now part of the active backlog and will be addressed as low-risk fixes or documented follow-up work in the current stabilization pass.
