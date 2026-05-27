@@ -1,5 +1,19 @@
-import { describe, expect, it, vi } from 'vitest'
-import { MultiplayerRuntimeCoordinator } from '../../../../../client/src/engine/runtime/coordinators/MultiplayerRuntimeCoordinator'
+import { describe, expect, it, vi, afterEach } from 'vitest'
+
+vi.mock('../../../../../client/src/0-foundation/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../../client/src/0-foundation/foundation/Engine')>()
+  return {
+    ...actual,
+    setRuntimePlayerId: vi.fn(),
+  }
+})
+
+import { setRuntimePlayerId } from '../../../../../client/src/0-foundation/foundation/Engine'
+import { MultiplayerRuntimeCoordinator } from '../../../../../client/src/4-runtime/runtime/coordinators/MultiplayerRuntimeCoordinator'
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
 
 describe('MultiplayerRuntimeCoordinator', () => {
   const makeCoordinator = (overrides: Record<string, unknown> = {}) => {
@@ -7,10 +21,10 @@ describe('MultiplayerRuntimeCoordinator', () => {
       engineController: { is: vi.fn(() => false), transition: vi.fn(() => true), state: 'boot' },
       mpClient: { connected: false, inGame: false, playerId: null },
       networkSyncSystem: { clearLiveLocalInput: vi.fn() },
-      playerModelSystem: { syncFromPayload: vi.fn() },
+      playerModelSystem: { syncFromPayload: vi.fn(), getLocalAppearance: vi.fn(() => ({ modelVariant: 'default', bodyColor: 0 })) },
       weaponSystem: {},
       healthSystem: {},
-      gameModeManager: {},
+      gameModeManager: { on: vi.fn(), off: vi.fn() },
       gameHUD: { getPlayerMode: vi.fn(() => 'menu') },
       worldRuntime: { getLocalPlayerBootstrapCoordinator: vi.fn(() => ({ isAwaitingAuthoritativeSpawn: vi.fn(() => false), isLocalPlayerDead: vi.fn(() => false) })) },
       runtimeDiagnosticsCoordinator: {},
@@ -60,5 +74,41 @@ describe('MultiplayerRuntimeCoordinator', () => {
 
     engineController.is = vi.fn(() => false)
     expect(coordinator.isGameplaySessionActive()).toBe(false)
+  })
+
+  it('sets the runtime player id early when multiplayer connected arrives', () => {
+    const playerModelSystem = { setLocalPlayerId: vi.fn(), getLocalAppearance: vi.fn(() => ({ modelVariant: 'default', bodyColor: 0 })) }
+    const mpClient = {
+      connected: false,
+      inGame: false,
+      playerId: 'player-abc',
+      on: vi.fn(),
+      off: vi.fn(),
+      sendAppearance: vi.fn(),
+    }
+    const coordinator = makeCoordinator({ playerModelSystem, mpClient })
+
+    coordinator.setSessionLifecycleCoordinator({
+      handleLocalPlayerActualized: vi.fn(),
+      handleConnected: vi.fn(),
+      handleDisconnected: vi.fn(),
+      handleLocalPlayerDeath: vi.fn(),
+      handlePlayerRespawn: vi.fn(),
+      handleRoundEnd: vi.fn(),
+      handleInitializeRound: vi.fn(),
+      setRuntimeMetricsSession: vi.fn(),
+      getRuntimeMetricsSessionId: vi.fn(() => null),
+      shouldCaptureRuntimeMetrics: vi.fn(() => false),
+    })
+
+    coordinator.wire()
+
+    const connectedHandler = (mpClient.on as ReturnType<typeof vi.fn>).mock.calls.find((call) => call[0] === 'connected')?.[1]
+    expect(connectedHandler).toBeTypeOf('function')
+
+    connectedHandler({ playerId: 'player-abc', roomId: 'room-123', hosted: false })
+
+    expect(playerModelSystem.setLocalPlayerId).toHaveBeenCalledWith('player-abc')
+    expect(setRuntimePlayerId).toHaveBeenCalledWith('player-abc')
   })
 })

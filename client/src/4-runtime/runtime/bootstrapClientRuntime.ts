@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import * as Engine from '../../0-foundation/foundation/Engine';
+import type { ExtendedConfig } from '../../0-foundation/foundation/EngineTypes';
+import { flightRecorder } from '../../0-foundation/foundation/state/FlightRecorder';
 import { initDebugManager } from '../diagnostics/debug';
 import { FeatureManager } from '../../1-kernel/core/FeatureManager';
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
@@ -39,6 +41,7 @@ import { SpriteRenderSystem } from '../../2-systems/gameplay/systems/2d/SpriteRe
 import { UI2DSystem } from '../../2-systems/gameplay/systems/2d/UI2DSystem';
 import { SpritePrefabExtension } from '../../2-systems/gameplay/systems/2d/SpritePrefabExtension';
 import type { FoliageSystem } from '../../2-systems/gameplay/systems/2d/FoliageSystem';
+import type { FoliageEntityBridgeSystem } from '../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
 import { UndoRedoSystem } from '../../1-kernel/core/UndoRedoSystem';
 import { SpawnSystem } from '../../2-systems/gameplay/systems/SpawnSystem';
 import { HordeSystem } from '../../2-systems/gameplay/systems/HordeSystem';
@@ -114,6 +117,115 @@ import {
   readNumber,
 } from './bootstrap/support';
 
+interface TelemetryEvent {
+  timestamp: number;
+  eventType: string;
+  payload: Record<string, string | number | boolean | null>;
+}
+
+const TELEMETRY_BATCH_SIZE = 15;
+const TELEMETRY_ENDPOINT = '/api/diagnostics/telemetry';
+
+class TelemetryService {
+  private queue: TelemetryEvent[] = [];
+  private visibilityListener: (() => void) | null = null;
+  private unloadListener: (() => void) | null = null;
+
+  constructor() {
+    this.installLifecycleHooks();
+  }
+
+  public track(eventType: string, payload: Record<string, string | number | boolean | null> = {}): void {
+    this.queue.push({ timestamp: performance.now(), eventType, payload });
+    if (this.queue.length >= TELEMETRY_BATCH_SIZE) {
+      void this.flush();
+    }
+  }
+
+  public async flush(): Promise<void> {
+    if (this.queue.length === 0) {
+      return;
+    }
+
+    const payload = JSON.stringify({ events: this.queue.slice() });
+    this.queue = [];
+
+    try {
+      await fetch(TELEMETRY_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true,
+      });
+    } catch (error) {
+      console.warn('[TelemetryService] Flush failed:', error);
+    }
+  }
+
+  private installLifecycleHooks(): void {
+    if (typeof document !== 'undefined') {
+      this.visibilityListener = () => {
+        if (document.visibilityState !== 'visible') {
+          void this.flush();
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
+
+    if (typeof window !== 'undefined') {
+      this.unloadListener = () => {
+        if (this.queue.length === 0) {
+          return;
+        }
+
+        const payload = JSON.stringify({ events: this.queue.slice() });
+        this.queue = [];
+
+        if (navigator.sendBeacon) {
+          try {
+            const blob = new Blob([payload], { type: 'application/json' });
+            navigator.sendBeacon(TELEMETRY_ENDPOINT, blob);
+          } catch {
+            void fetch(TELEMETRY_ENDPOINT, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: payload,
+              keepalive: true,
+            }).catch(() => undefined);
+          }
+          return;
+        }
+
+        void fetch(TELEMETRY_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: true,
+        }).catch(() => undefined);
+      };
+      window.addEventListener('beforeunload', this.unloadListener);
+    }
+  }
+
+  public dispose(): void {
+    if (this.visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+      this.visibilityListener = null;
+    }
+
+    if (this.unloadListener && typeof window !== 'undefined') {
+      window.removeEventListener('beforeunload', this.unloadListener);
+      this.unloadListener = null;
+    }
+  }
+}
+
+function initializeDiagnosticsFeature(): TelemetryService {
+  const telemetryService = new TelemetryService();
+  telemetryService.track('diagnostics_feature_initialized', { enabled: true });
+  return telemetryService;
+}
+
 // Guard against multiple calls to bootstrapRuntime
 let isRuntimeInitialized = false;
 
@@ -137,7 +249,7 @@ function parseGameplayDebugAutostart(): {
   }
 }
 
-export function bootstrapRuntime(): void {
+export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // Only initialize once
   if (isRuntimeInitialized) {
     console.log('[Titan Engine] Runtime already initialized, skipping bootstrap');
@@ -223,6 +335,15 @@ export function bootstrapRuntime(): void {
   
   // ─ EXPOSE ENGINE: Make Engine available to debug menu and global scope
   (window as any).__Engine = Engine;
+
+  const telemetryOptIn = typeof window !== 'undefined' && window.localStorage?.getItem('engine_analytics_optin') === 'true';
+  const telemetryService = telemetryOptIn ? initializeDiagnosticsFeature() : null;
+  if (!telemetryService) {
+    console.log('[DiagnosticsFeature] Telemetry disabled by user opt-in state');
+  }
+
+  telemetryService?.track('extended_init_start', { phase: 'bootstrap' });
+  flightRecorder.recordAction('scene_change', { scene: 'runtime_bootstrap' });
 
   // gameHUD will be mounted by Phase 5
 
@@ -340,6 +461,7 @@ export function bootstrapRuntime(): void {
   const weaponSystem = phase3Result.systems.weapon as WeaponSystem;
   const abilitySystem = phase3Result.systems.ability as AbilitySystem;
   const foliageSystem = phase3Result.systems.foliage as FoliageSystem;
+  const foliageEntityBridgeSystem = phase3Result.systems.foliageEntityBridge as FoliageEntityBridgeSystem;
   
   // Additional setup for extracted systems
   weaponSystem.registerPresets();
@@ -608,7 +730,7 @@ export function bootstrapRuntime(): void {
     sceneSerializationSystem,
     saveLoadManager,
     sceneGraph: Engine.getSceneGraph(),
-    entityManager: Engine.getEntityManager(),
+    entityManager: Engine.getEntityManager() as any,
     entityRenderer: Engine.getEntityRenderer(),
     snapshotSceneRoot: () => Engine.snapshotEngineSceneRoot((object) => {
       const name = object.name.toLowerCase();
@@ -1047,6 +1169,7 @@ export function bootstrapRuntime(): void {
     parallax2DSystem,
     spriteRenderSystem,
     foliageSystem,
+    foliageEntityBridgeSystem,
     ui2DSystem,
     adaptiveRuntime,
     materialManager,
@@ -1061,6 +1184,10 @@ export function bootstrapRuntime(): void {
     runtimeMixerPlugin,
     scriptedLevelSystem,
   });
+
+  if (typeof window !== 'undefined') {
+    (window as any).__engineRuntimeSystemsRegistered = true;
+  }
 
   setupGameModeContext({
     engineGameModes,
@@ -1227,6 +1354,9 @@ export function bootstrapRuntime(): void {
     return report;
   };
 
+  telemetryService?.track('extended_init_end', { phase: 'bootstrap', success: true });
+  void telemetryService?.flush();
+
   Engine.start();
 
   const gameplayDebugAutostart = parseGameplayDebugAutostart();
@@ -1343,3 +1473,12 @@ export function bootstrapRuntime(): void {
   void pendingMatchResetMode;
   console.log('[App] Application ready for authoritative multiplayer');
 }
+
+export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Promise<void> {
+  if (config.telemetryOptIn === true && typeof window !== 'undefined') {
+    window.localStorage?.setItem('engine_analytics_optin', 'true');
+  }
+
+  await bootstrapRuntime(config);
+}
+

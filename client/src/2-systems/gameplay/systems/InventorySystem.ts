@@ -1,5 +1,13 @@
-import { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
-import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { Entity, Vector3, HermeticStateStore, CommandProcessor, SYSTEM_TICK_TOKEN } from '@engine/1-kernel/core/public-api';
+import type {
+  DeepReadonly,
+  ICommandDefinition,
+  CommandContext,
+  ValidationResult,
+  EngineCommand,
+  SystemCapabilities,
+  SystemContext,
+} from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { AnalyticsService } from './AnalyticsService';
 import { createPlayerInventoryComponent, InventorySlotState, PlayerInventoryComponent } from './components/InventoryComponent';
@@ -69,6 +77,43 @@ export interface PickupRecord {
   component: PickupComponent;
 }
 
+interface InventoryDomainState {
+  inventories: Map<string, PlayerInventoryComponent>;
+  pickups: Map<string, PickupRecord>;
+  pickupCounter: number;
+}
+
+const InventoryCommandType = {
+  ADD_ITEM: 'INVENTORY_ADD_ITEM',
+  REMOVE_ITEM: 'INVENTORY_REMOVE_ITEM',
+  EQUIP_SLOT: 'INVENTORY_EQUIP_SLOT',
+  USE_ITEM: 'INVENTORY_USE_ITEM',
+} as const;
+
+type InventoryCommandType = (typeof InventoryCommandType)[keyof typeof InventoryCommandType];
+
+interface AddItemPayload {
+  readonly playerId: string;
+  readonly itemId: string;
+  readonly quantity: number;
+}
+
+interface RemoveItemPayload {
+  readonly playerId: string;
+  readonly slotIndex: number;
+  readonly quantity: number;
+}
+
+interface EquipSlotPayload {
+  readonly playerId: string;
+  readonly slotIndex: number;
+}
+
+interface UseItemPayload {
+  readonly playerId: string;
+  readonly slotIndex: number;
+}
+
 function toPlayerId(player: PlayerRef): string {
   if (typeof player === 'string') return player;
   if (player instanceof Entity) return player.id;
@@ -79,12 +124,17 @@ export class InventorySystem {
   private readonly definitions = new Map<string, ItemDefinition>();
   private readonly inventories = new Map<string, PlayerInventoryComponent>();
   private readonly pickups = new Map<string, PickupRecord>();
+  private readonly inventoryStateStore = new HermeticStateStore<InventoryDomainState>({
+    inventories: this.inventories,
+    pickups: this.pickups,
+    pickupCounter: 0,
+  });
+  private readonly inventoryCommandProcessor = new CommandProcessor<InventoryDomainState>();
   private health: HealthSystemAdapter | null;
   private weapons: WeaponSystemAdapter | null;
   private state: StateStoreAdapter | null;
   private prefabSystem: PrefabSystemAdapter | null;
   private readonly enableLogging: boolean;
-  private pickupCounter = 0;
   private readonly defaultMaxSlots: number;
   private readonly defaultMaxStackPerSlot: number;
   private onPickupCallbacks: Array<(playerId: string, item: ItemDefinition, pickupId: string) => void> = [];
@@ -110,6 +160,7 @@ export class InventorySystem {
     this.enableLogging = config.enableLogging ?? false;
     this.defaultMaxSlots = config.maxSlots ?? 8;
     this.defaultMaxStackPerSlot = config.maxStackPerSlot ?? 99;
+    this.registerInventoryCommands();
 
     // BRIDGE: Subscribe to network inventory sync events from gameBus
     // This fixes the "Inventory Silo" by allowing the gameplay domain (InventorySystem)
@@ -192,10 +243,175 @@ export class InventorySystem {
       metrics: {
         hasSystemContext: this.systemContext !== null,
         definitionCount: this.definitions.size,
-        inventoryCount: this.inventories.size,
-        pickupCount: this.pickups.size,
+        inventoryCount: this.inventoryStateStore.view.inventories.size,
+        pickupCount: this.inventoryStateStore.view.pickups.size,
       },
     };
+  }
+
+  private getInventoryStateView(): DeepReadonly<InventoryDomainState> {
+    return this.inventoryStateStore.view;
+  }
+
+  private getInventoryWritableState(): InventoryDomainState {
+    return this.inventoryStateStore.getWritableInternalState(SYSTEM_TICK_TOKEN);
+  }
+
+  private dispatchInventoryCommand<TPayload>(type: InventoryCommandType, payload: TPayload): boolean {
+    return this.inventoryCommandProcessor.process(
+      { type, payload },
+      this.inventoryStateStore,
+      { tick: 0, callerId: 'InventorySystem', isServer: false },
+      SYSTEM_TICK_TOKEN
+    );
+  }
+
+  private registerInventoryCommands(): void {
+    const getPlayerInventory = (state: InventoryDomainState, playerId: string): PlayerInventoryComponent => {
+      let inventory = state.inventories.get(playerId);
+      if (!inventory) {
+        inventory = createPlayerInventoryComponent(playerId, this.defaultMaxSlots, this.defaultMaxStackPerSlot);
+        state.inventories.set(playerId, inventory);
+      }
+      return inventory;
+    };
+
+    this.inventoryCommandProcessor.register<AddItemPayload>({
+      type: InventoryCommandType.ADD_ITEM,
+      validate: (payload, state) => {
+        const definition = this.definitions.get(payload.itemId);
+        if (!definition) {
+          return { isValid: false, reason: 'Unknown inventory item' };
+        }
+        if (payload.quantity <= 0) {
+          return { isValid: false, reason: 'Quantity must be positive' };
+        }
+        const inventory = getPlayerInventory(state, payload.playerId);
+        const maxStack = Math.max(1, Math.min(definition.maxStack ?? 1, inventory.maxStackPerSlot));
+        let remaining = payload.quantity;
+        const existing = inventory.slots.filter((slot) => slot.itemId === payload.itemId && slot.quantity < maxStack);
+        for (const slot of existing) {
+          remaining -= Math.min(maxStack - slot.quantity, remaining);
+        }
+        const availableSlots = inventory.maxSlots - inventory.slots.length;
+        if (remaining > 0 && availableSlots <= 0) {
+          return { isValid: false, reason: 'Inventory is full' };
+        }
+        return { isValid: true };
+      },
+      apply: (payload, state) => {
+        const definition = this.definitions.get(payload.itemId);
+        if (!definition) return;
+        const inventory = getPlayerInventory(state, payload.playerId);
+        const maxStack = Math.max(1, Math.min(definition.maxStack ?? 1, inventory.maxStackPerSlot));
+        let remaining = payload.quantity;
+        while (remaining > 0) {
+          const existing = inventory.slots.find((slot) => slot.itemId === payload.itemId && slot.quantity < maxStack);
+          if (existing) {
+            const transfer = Math.min(maxStack - existing.quantity, remaining);
+            existing.quantity += transfer;
+            remaining -= transfer;
+            continue;
+          }
+          if (inventory.slots.length >= inventory.maxSlots) break;
+          const transfer = Math.min(maxStack, remaining);
+          inventory.slots.push({ itemId: payload.itemId, quantity: transfer });
+          remaining -= transfer;
+        }
+        if (definition.quickSlot !== undefined && inventory.equippedSlotIndex < 0) {
+          inventory.equippedSlotIndex = Math.min(definition.quickSlot, inventory.slots.length - 1);
+        }
+      },
+    });
+
+    this.inventoryCommandProcessor.register<RemoveItemPayload>({
+      type: InventoryCommandType.REMOVE_ITEM,
+      validate: (payload, state) => {
+        const inventory = state.inventories.get(payload.playerId);
+        if (!inventory) {
+          return { isValid: false, reason: 'Inventory not found' };
+        }
+        if (payload.slotIndex < 0 || payload.slotIndex >= inventory.slots.length) {
+          return { isValid: false, reason: 'Invalid slot index' };
+        }
+        if (payload.quantity <= 0) {
+          return { isValid: false, reason: 'Quantity must be positive' };
+        }
+        return { isValid: true };
+      },
+      apply: (payload, state) => {
+        const inventory = state.inventories.get(payload.playerId);
+        if (!inventory) return;
+        const slot = inventory.slots[payload.slotIndex];
+        slot.quantity -= Math.max(1, payload.quantity);
+        if (slot.quantity <= 0) {
+          inventory.slots.splice(payload.slotIndex, 1);
+          if (inventory.equippedSlotIndex === payload.slotIndex) {
+            inventory.equippedSlotIndex = inventory.slots.length > 0 ? 0 : -1;
+          }
+        }
+      },
+    });
+
+    this.inventoryCommandProcessor.register<EquipSlotPayload>({
+      type: InventoryCommandType.EQUIP_SLOT,
+      validate: (payload, state) => {
+        const inventory = state.inventories.get(payload.playerId);
+        if (!inventory) {
+          return { isValid: false, reason: 'Inventory not found' };
+        }
+        if (payload.slotIndex < 0 || payload.slotIndex >= inventory.slots.length) {
+          return { isValid: false, reason: 'Invalid slot index' };
+        }
+        return { isValid: true };
+      },
+      apply: (payload, state) => {
+        const inventory = state.inventories.get(payload.playerId);
+        if (!inventory) return;
+        inventory.equippedSlotIndex = payload.slotIndex;
+        const slot = inventory.slots[payload.slotIndex];
+        const definition = this.definitions.get(slot.itemId);
+        if (definition?.type === 'weapon' && definition.weaponKey && this.weapons) {
+          this.weapons.equip(payload.playerId, definition.weaponKey);
+        }
+      },
+    });
+
+    this.inventoryCommandProcessor.register<UseItemPayload>({
+      type: InventoryCommandType.USE_ITEM,
+      validate: (payload, state) => {
+        const inventory = state.inventories.get(payload.playerId);
+        if (!inventory) {
+          return { isValid: false, reason: 'Inventory not found' };
+        }
+        if (payload.slotIndex < 0 || payload.slotIndex >= inventory.slots.length) {
+          return { isValid: false, reason: 'Invalid slot index' };
+        }
+        const slot = inventory.slots[payload.slotIndex];
+        const definition = this.definitions.get(slot.itemId);
+        if (!definition) {
+          return { isValid: false, reason: 'Unknown item definition' };
+        }
+        return { isValid: true };
+      },
+      apply: (payload, state) => {
+        const inventory = state.inventories.get(payload.playerId);
+        if (!inventory) return;
+        const slot = inventory.slots[payload.slotIndex];
+        const definition = this.definitions.get(slot.itemId);
+        if (!definition) return;
+        const used = this.applyItemEffect(payload.playerId, definition, payload.slotIndex);
+        if (used && definition.type !== 'weapon') {
+          slot.quantity -= 1;
+          if (slot.quantity <= 0) {
+            inventory.slots.splice(payload.slotIndex, 1);
+            if (inventory.equippedSlotIndex === payload.slotIndex) {
+              inventory.equippedSlotIndex = inventory.slots.length > 0 ? 0 : -1;
+            }
+          }
+        }
+      },
+    });
   }
 
   /**
@@ -290,7 +506,11 @@ export class InventorySystem {
   }
 
   getInventoryComponent(player: PlayerRef): PlayerInventoryComponent {
-    return this.initPlayer(player);
+    const inventory = this.initPlayer(player);
+    return {
+      ...inventory,
+      slots: inventory.slots.map((slot) => ({ ...slot })),
+    };
   }
 
   getInventory(player: PlayerRef): InventoryItemStack[] {
@@ -306,38 +526,15 @@ export class InventorySystem {
     const playerId = toPlayerId(player);
     const itemId = typeof itemOrId === 'string' ? itemOrId : itemOrId.itemId;
     const stackQuantity = typeof itemOrId === 'string' ? quantity : (itemOrId.quantity ?? quantity);
-    const definition = this.definitions.get(itemId);
-    if (!definition) return false;
-
-    const inventory = this.initPlayer(playerId);
-    const maxStack = Math.max(1, Math.min(definition.maxStack ?? 1, inventory.maxStackPerSlot));
-    let remaining = Math.max(1, stackQuantity);
-
-    while (remaining > 0) {
-      const existing = inventory.slots.find((slot) => slot.itemId === itemId && slot.quantity < maxStack);
-      if (existing) {
-        const transfer = Math.min(maxStack - existing.quantity, remaining);
-        existing.quantity += transfer;
-        remaining -= transfer;
-        continue;
-      }
-
-      if (inventory.slots.length >= inventory.maxSlots) {
-        this.syncInventory(playerId);
-        return false;
-      }
-
-      const transfer = Math.min(maxStack, remaining);
-      inventory.slots.push({ itemId, quantity: transfer });
-      remaining -= transfer;
+    const success = this.dispatchInventoryCommand<AddItemPayload>(InventoryCommandType.ADD_ITEM, {
+      playerId,
+      itemId,
+      quantity: Math.max(1, stackQuantity),
+    });
+    if (success) {
+      this.syncInventory(playerId);
     }
-
-    if (definition.quickSlot !== undefined && inventory.equippedSlotIndex < 0) {
-      inventory.equippedSlotIndex = Math.min(definition.quickSlot, inventory.slots.length - 1);
-    }
-
-    this.syncInventory(playerId);
-    return true;
+    return success;
   }
 
   giveItem(player: PlayerRef, itemId: string, quantity = 1): boolean {
@@ -346,34 +543,27 @@ export class InventorySystem {
 
   removeItem(player: PlayerRef, slotIndex: number, quantity = 1): boolean {
     const playerId = toPlayerId(player);
-    const inventory = this.inventories.get(playerId);
-    if (!inventory || slotIndex < 0 || slotIndex >= inventory.slots.length) return false;
-    const slot = inventory.slots[slotIndex];
-    slot.quantity -= Math.max(1, quantity);
-    if (slot.quantity <= 0) {
-      inventory.slots.splice(slotIndex, 1);
-      if (inventory.equippedSlotIndex === slotIndex) {
-        inventory.equippedSlotIndex = inventory.slots.length > 0 ? 0 : -1;
-      }
+    const success = this.dispatchInventoryCommand<RemoveItemPayload>(InventoryCommandType.REMOVE_ITEM, {
+      playerId,
+      slotIndex,
+      quantity: Math.max(1, quantity),
+    });
+    if (success) {
+      this.syncInventory(playerId);
     }
-    this.syncInventory(playerId);
-    return true;
+    return success;
   }
 
   equipSlot(player: PlayerRef, slotIndex: number): boolean {
     const playerId = toPlayerId(player);
-    const inventory = this.initPlayer(playerId);
-    if (slotIndex < 0 || slotIndex >= inventory.slots.length) return false;
-    inventory.equippedSlotIndex = slotIndex;
-
-    const slot = inventory.slots[slotIndex];
-    const definition = this.definitions.get(slot.itemId);
-    if (definition?.type === 'weapon' && definition.weaponKey && this.weapons) {
-      this.weapons.equip(playerId, definition.weaponKey);
+    const success = this.dispatchInventoryCommand<EquipSlotPayload>(InventoryCommandType.EQUIP_SLOT, {
+      playerId,
+      slotIndex,
+    });
+    if (success) {
+      this.syncInventory(playerId);
     }
-
-    this.syncInventory(playerId);
-    return true;
+    return success;
   }
 
   quickSwap(player: PlayerRef, direction: 1 | -1): boolean {
@@ -433,19 +623,19 @@ export class InventorySystem {
   useItem(player: PlayerRef, slotIndex: number): boolean {
     const playerId = toPlayerId(player);
     const inventory = this.inventories.get(playerId);
-    if (!inventory || slotIndex < 0 || slotIndex >= inventory.slots.length) return false;
-    const slot = inventory.slots[slotIndex];
-    const definition = this.definitions.get(slot.itemId);
-    if (!definition) return false;
-
-    const used = this.applyItemEffect(playerId, definition, slotIndex);
-    if (used) {
-      AnalyticsService.track('item_used', { playerId, itemId: definition.id, type: definition.type });
-      if (definition.type !== 'weapon') {
-        this.removeItem(playerId, slotIndex, 1);
+    const itemId = inventory?.slots?.[slotIndex]?.itemId;
+    const definition = itemId ? this.definitions.get(itemId) : undefined;
+    const success = this.dispatchInventoryCommand<UseItemPayload>(InventoryCommandType.USE_ITEM, {
+      playerId,
+      slotIndex,
+    });
+    if (success) {
+      if (definition) {
+        AnalyticsService.track('item_used', { playerId, itemId: definition.id, type: definition.type });
       }
+      this.syncInventory(playerId);
     }
-    return used;
+    return success;
   }
 
   hasKey(player: PlayerRef, keyId: string): boolean {
@@ -460,7 +650,8 @@ export class InventorySystem {
       throw new Error(`Unknown inventory item: ${itemId}`);
     }
 
-    const pickupId = `pickup_${++this.pickupCounter}`;
+    const writableState = this.getInventoryWritableState();
+    const pickupId = `pickup_${++writableState.pickupCounter}`;
     let entityId: string | null = null;
 
     const component: PickupComponent = {
@@ -622,7 +813,7 @@ export class InventorySystem {
       case 'weapon': {
         const equipped = !!definition.weaponKey && !!this.weapons?.equip(playerId, definition.weaponKey);
         if (equipped) {
-          this.equipSlot(playerId, slotIndex);
+          this.applyDirectEquipSlot(playerId, slotIndex);
         }
         return equipped;
       }
@@ -636,6 +827,12 @@ export class InventorySystem {
       default:
         return false;
     }
+  }
+
+  private applyDirectEquipSlot(playerId: string, slotIndex: number): void {
+    const inventory = this.inventories.get(playerId);
+    if (!inventory || slotIndex < 0 || slotIndex >= inventory.slots.length) return;
+    inventory.equippedSlotIndex = slotIndex;
   }
 
   private syncInventory(playerId: string): void {

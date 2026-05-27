@@ -11,28 +11,39 @@ interface GameBusAdapter {
   emit(event: string, data?: any): void;
 }
 
+interface SceneGraphAdapter {
+  getChildren(entityId: string): string[];
+  getParent(entityId: string): string | undefined;
+  onHierarchyChanged(cb: () => void): () => void;
+}
+
 interface HierarchyPanelOptions {
   selectionStore: EditorSelectionStore;
   entityManager: EntityManagerAdapter;
   gameBus?: GameBusAdapter;
+  sceneGraph?: SceneGraphAdapter;
 }
 
 export class HierarchyPanel {
   private readonly selectionStore: EditorSelectionStore;
   private readonly entityManager: EntityManagerAdapter;
   private readonly gameBus?: GameBusAdapter;
+  private readonly sceneGraph?: SceneGraphAdapter;
   private readonly root: HTMLDivElement;
   private readonly list: HTMLDivElement;
   private readonly rowMap = new Map<string, HTMLButtonElement>();
+  private readonly collapsedIds: Set<string> = new Set();
   private selectedIds: Set<string> = new Set();
   private readonly contextMenu: HTMLDivElement;
   private contextTargetId: string | null = null;
+  private renameInput: HTMLInputElement | null = null;
   private readonly destroyFns: Array<() => void> = [];
 
   constructor(options: HierarchyPanelOptions) {
     this.selectionStore = options.selectionStore;
     this.entityManager = options.entityManager;
     this.gameBus = options.gameBus;
+    this.sceneGraph = options.sceneGraph;
 
     this.root = document.createElement('div');
     this.root.dataset.uiInteractive = 'true';
@@ -73,11 +84,14 @@ export class HierarchyPanel {
     document.body.appendChild(this.contextMenu);
 
     this.renderRows();
-    this.destroyFns.push(this.entityManager.onEntityCreated((entity) => this.addRow(entity.id, entity.label ?? entity.type)));
+    this.destroyFns.push(this.entityManager.onEntityCreated(() => this.renderRows()));
     if (typeof this.entityManager.onEntityUpdated === 'function') {
       this.destroyFns.push(this.entityManager.onEntityUpdated((entity) => this.updateRow(entity.id, entity.label ?? entity.type)));
     }
-    this.destroyFns.push(this.entityManager.onEntityDestroyed((entity) => this.removeRow(entity.id)));
+    this.destroyFns.push(this.entityManager.onEntityDestroyed(() => this.renderRows()));
+    if (this.sceneGraph) {
+      this.destroyFns.push(this.sceneGraph.onHierarchyChanged(() => this.renderRows()));
+    }
     this.destroyFns.push(this.selectionStore.subscribe((state) => {
       this.setSelected(new Set(state.selectedIds ?? (state.nodeId ? [state.nodeId] : [])));
     }));
@@ -99,22 +113,79 @@ export class HierarchyPanel {
     this.list.replaceChildren();
     this.rowMap.clear();
 
-    const entities = this.entityManager.getEntities()
-      .slice()
-      .sort((left, right) => {
-        const leftLabel = left.label?.toLowerCase() ?? left.type.toLowerCase();
-        const rightLabel = right.label?.toLowerCase() ?? right.type.toLowerCase();
-        if (leftLabel < rightLabel) return -1;
-        if (leftLabel > rightLabel) return 1;
-        return left.id.localeCompare(right.id);
-      });
-
-    for (const entity of entities) {
-      this.addRow(entity.id, entity.label ?? entity.type);
+    const entities = this.entityManager.getEntities().slice();
+    if (!this.sceneGraph) {
+      for (const entity of this.sortEntities(entities)) {
+        this.addRow(entity.id, entity.label ?? entity.type);
+      }
+      this.setSelected(this.selectedIds);
+      return;
     }
+
+    const entityMap = new Map(entities.map((entity) => [entity.id, entity]));
+    const visited = new Set<string>();
+    const renderEntity = (entity: { id: string; type: string; label?: string }, depth: number): void => {
+      if (visited.has(entity.id)) {
+        return;
+      }
+      visited.add(entity.id);
+      const visibleChildren = this.sortEntities(
+        this.sceneGraph!
+          .getChildren(entity.id)
+          .map((childId) => entityMap.get(childId))
+          .filter((child): child is { id: string; type: string; label?: string } => !!child),
+      );
+      const isCollapsed = this.collapsedIds.has(entity.id);
+      this.addRow(entity.id, entity.label ?? entity.type, depth, visibleChildren.length > 0, isCollapsed);
+      if (!isCollapsed) {
+        for (const child of visibleChildren) {
+          renderEntity(child, depth + 1);
+        }
+      }
+    };
+
+    const roots = this.sortEntities(
+      entities.filter((entity) => {
+        const parentId = this.sceneGraph?.getParent(entity.id);
+        return !parentId || !entityMap.has(parentId);
+      }),
+    );
+
+    const isUnderCollapsedParent = (entityId: string): boolean => {
+      let currentId = this.sceneGraph?.getParent(entityId);
+      while (currentId) {
+        if (this.collapsedIds.has(currentId)) {
+          return true;
+        }
+        currentId = this.sceneGraph?.getParent(currentId);
+      }
+      return false;
+    };
+
+    for (const rootEntity of roots) {
+      renderEntity(rootEntity, 0);
+    }
+
+    for (const entity of this.sortEntities(entities)) {
+      if (!visited.has(entity.id) && !isUnderCollapsedParent(entity.id)) {
+        renderEntity(entity, 0);
+      }
+    }
+
+    this.setSelected(this.selectedIds);
   }
 
-  private addRow(entityId: string, label: string): void {
+  private sortEntities<T extends { id: string; type: string; label?: string }>(entities: T[]): T[] {
+    return entities.slice().sort((left, right) => {
+      const leftLabel = left.label?.toLowerCase() ?? left.type.toLowerCase();
+      const rightLabel = right.label?.toLowerCase() ?? right.type.toLowerCase();
+      if (leftLabel < rightLabel) return -1;
+      if (leftLabel > rightLabel) return 1;
+      return left.id.localeCompare(right.id);
+    });
+  }
+
+  private addRow(entityId: string, label: string, depth = 0, hasChildren = false, isCollapsed = false): void {
     if (this.rowMap.has(entityId)) {
       return;
     }
@@ -131,14 +202,46 @@ export class HierarchyPanel {
       'color:inherit',
       'text-align:left',
       'cursor:pointer',
-      'padding:0 8px',
+      `padding:0 8px 0 ${8 + (depth * 16)}px`,
       'box-sizing:border-box',
       'font-size:12px',
+      hasChildren ? 'font-weight:600' : 'font-weight:400',
     ].join(';');
     row.dataset.nodeId = entityId;
+    row.dataset.label = label;
     row.dataset.uiInteractive = 'true';
     row.dataset.pointerBarrier = 'true';
-    row.textContent = label;
+
+    if (hasChildren) {
+      const arrow = document.createElement('span');
+      arrow.textContent = isCollapsed ? '▶' : '▼';
+      arrow.title = isCollapsed ? 'Expand children' : 'Collapse children';
+      arrow.style.cssText = [
+        'display:inline-flex',
+        'align-items:center',
+        'justify-content:center',
+        'width:16px',
+        'height:16px',
+        'margin-right:6px',
+        'font-size:10px',
+        'color:var(--suite-fg-2)',
+      ].join(';');
+      arrow.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.toggleCollapsed(entityId);
+      });
+      arrow.addEventListener('dblclick', (event) => {
+        event.stopPropagation();
+      });
+      row.appendChild(arrow);
+    } else {
+      const spacer = document.createElement('span');
+      spacer.style.cssText = 'display:inline-block;width:22px;';
+      row.appendChild(spacer);
+    }
+
+    const labelNode = document.createTextNode(label);
+    row.appendChild(labelNode);
 
     row.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -147,6 +250,11 @@ export class HierarchyPanel {
       } else {
         this.selectionStore.selectEntity(entityId, label);
       }
+    });
+
+    row.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      this.openRenameOverlay(entityId, label, row.getBoundingClientRect());
     });
 
     row.addEventListener('contextmenu', (event) => {
@@ -176,15 +284,99 @@ export class HierarchyPanel {
     row.remove();
     this.rowMap.delete(entityId);
     this.selectedIds.delete(entityId);
+    this.collapsedIds.delete(entityId);
+  }
+
+  private toggleCollapsed(entityId: string): void {
+    if (this.collapsedIds.has(entityId)) {
+      this.collapsedIds.delete(entityId);
+    } else {
+      this.collapsedIds.add(entityId);
+    }
+    this.renderRows();
+  }
+
+  private openRenameOverlay(entityId: string, currentLabel: string, anchorRect: DOMRect): void {
+    this.removeRenameOverlay();
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = currentLabel;
+    input.dataset.uiInteractive = 'true';
+    input.dataset.pointerBarrier = 'true';
+    input.style.cssText = [
+      'position:fixed',
+      'min-width:180px',
+      'max-width:320px',
+      'height:24px',
+      'padding:0 8px',
+      'border:1px solid var(--suite-border)',
+      'background:var(--suite-bg-0)',
+      'color:var(--suite-fg-0)',
+      'box-shadow:var(--suite-shadow)',
+      'outline:none',
+      'z-index:10000',
+      'font:inherit',
+      'box-sizing:border-box',
+    ].join(';');
+    const left = Math.min(window.innerWidth - 340, Math.max(8, anchorRect.left + 8));
+    const top = Math.min(window.innerHeight - 40, Math.max(8, anchorRect.top));
+    input.style.left = `${left}px`;
+    input.style.top = `${top}px`;
+
+    const submitRename = (): void => {
+      const newName = input.value.trim();
+      if (newName && newName !== currentLabel) {
+        this.gameBus?.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName });
+        this.updateRow(entityId, newName);
+      }
+      this.removeRenameOverlay();
+    };
+
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitRename();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        this.removeRenameOverlay();
+      }
+    });
+
+    input.addEventListener('blur', () => {
+      if (this.renameInput === input) {
+        this.removeRenameOverlay();
+      }
+    });
+    input.addEventListener('click', (event) => event.stopPropagation());
+
+    document.body.appendChild(input);
+    input.focus();
+    input.select();
+    this.renameInput = input;
+  }
+
+  private removeRenameOverlay(): void {
+    if (!this.renameInput) return;
+    if (this.renameInput.parentElement) {
+      this.renameInput.parentElement.removeChild(this.renameInput);
+    }
+    this.renameInput = null;
   }
 
   updateRow(entityId: string, label: string): void {
     const row = this.rowMap.get(entityId);
     if (!row) {
-      this.addRow(entityId, label);
+      this.renderRows();
       return;
     }
-    row.textContent = label;
+
+    row.dataset.label = label;
+    const firstChild = row.firstChild;
+    if (firstChild && firstChild.nodeType === Node.ELEMENT_NODE) {
+      row.replaceChildren(firstChild, document.createTextNode(label));
+    } else {
+      row.replaceChildren(document.createTextNode(label));
+    }
   }
 
   private setSelected(selectedIds: Set<string>): void {
@@ -216,49 +408,6 @@ export class HierarchyPanel {
       'box-sizing:border-box',
     ].join(';');
 
-    const actions: Array<{ id: string; label: string }> = [
-      { id: 'rename', label: 'Rename' },
-      { id: 'duplicate', label: 'Duplicate' },
-      { id: 'delete', label: 'Delete' },
-    ];
-
-    for (const action of actions) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = action.label;
-      button.style.cssText = [
-        'display:block',
-        'width:100%',
-        'height:26px',
-        'border:0',
-        'background:transparent',
-        'color:var(--suite-fg-0)',
-        'text-align:left',
-        'padding:0 8px',
-        'cursor:pointer',
-        'font-size:12px',
-      ].join(';');
-      button.addEventListener('click', () => {
-        const target = this.contextTargetId;
-        if (!target) {
-          this.hideContextMenu();
-          return;
-        }
-        if (action.id === 'delete') {
-          this.gameBus?.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: target });
-        } else if (action.id === 'rename') {
-          const newName = prompt('Enter new name:', '');
-          if (newName && newName.trim()) {
-            this.gameBus?.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId: target, newName: newName.trim() });
-          }
-        } else if (action.id === 'duplicate') {
-          this.gameBus?.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: target });
-        }
-        this.hideContextMenu();
-      });
-      menu.appendChild(button);
-    }
-
     menu.addEventListener('click', (event) => {
       event.stopPropagation();
     });
@@ -268,7 +417,63 @@ export class HierarchyPanel {
     return menu;
   }
 
+  private renderContextMenu(): void {
+    this.contextMenu.replaceChildren();
+
+    const target = this.contextTargetId;
+    const hasChildren = !!(target && this.sceneGraph && this.sceneGraph.getChildren(target).length > 0);
+    const isCollapsed = !!(target && this.collapsedIds.has(target));
+    const actions: Array<{ id: string; label: string; enabled: boolean }> = [
+      { id: 'toggle', label: hasChildren ? (isCollapsed ? 'Expand children' : 'Collapse children') : 'Collapse/Expand', enabled: hasChildren },
+      { id: 'rename', label: 'Rename', enabled: !!target },
+      { id: 'duplicate', label: 'Duplicate', enabled: !!target },
+      { id: 'delete', label: 'Delete', enabled: !!target },
+    ];
+
+    for (const action of actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = action.label;
+      button.disabled = !action.enabled;
+      button.style.cssText = [
+        'display:block',
+        'width:100%',
+        'height:26px',
+        'border:0',
+        'background:transparent',
+        'color:var(--suite-fg-0)',
+        'opacity:' + (action.enabled ? '1' : '0.45'),
+        'text-align:left',
+        'padding:0 8px',
+        'cursor:' + (action.enabled ? 'pointer' : 'default'),
+        'font-size:12px',
+      ].join(';');
+      button.addEventListener('click', () => {
+        const targetId = this.contextTargetId;
+        if (!targetId) {
+          this.hideContextMenu();
+          return;
+        }
+        if (action.id === 'delete') {
+          this.gameBus?.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: targetId });
+        } else if (action.id === 'rename') {
+          const row = this.rowMap.get(targetId);
+          if (row) {
+            this.openRenameOverlay(targetId, row.dataset.label ?? '', row.getBoundingClientRect());
+          }
+        } else if (action.id === 'duplicate') {
+          this.gameBus?.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: targetId });
+        } else if (action.id === 'toggle' && hasChildren) {
+          this.toggleCollapsed(targetId);
+        }
+        this.hideContextMenu();
+      });
+      this.contextMenu.appendChild(button);
+    }
+  }
+
   private openContextMenu(x: number, y: number): void {
+    this.renderContextMenu();
     this.contextMenu.style.display = 'block';
     this.contextMenu.style.left = `${x}px`;
     this.contextMenu.style.top = `${y}px`;

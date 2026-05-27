@@ -72,6 +72,9 @@ export async function createRuntimeUiCompositionCoordinator(
       window.alert(result.reason ?? 'Build World failed.');
       return false;
     }
+
+    Engine.getSelectionSystem()?.clearSelection();
+    selectionStore.clear();
     return true;
   };
   const RECOVERY_STORAGE_KEY = 'editor-auto-recovery-v2';
@@ -90,6 +93,7 @@ export async function createRuntimeUiCompositionCoordinator(
   recoveryButton.style.cssText = 'height:26px;padding:0 10px;border:1px solid var(--suite-border);background:var(--suite-bg-2);color:var(--suite-fg-0);cursor:pointer;display:none;';
   recoveryButton.addEventListener('click', async () => {
     if (!recoveryAvailable) return;
+    if (!isLocalStorageAvailable()) return;
     const recoveryJson = window.localStorage.getItem(RECOVERY_STORAGE_KEY);
     if (!recoveryJson) return;
     const result = Engine.importMap(recoveryJson, 'editor-auto-recovery');
@@ -119,7 +123,7 @@ export async function createRuntimeUiCompositionCoordinator(
   };
 
   const saveRecoverySnapshot = (): void => {
-    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+    if (!isLocalStorageAvailable()) return;
     if (isWritingRecoverySnapshot) return;
     try {
       isWritingRecoverySnapshot = true;
@@ -188,7 +192,7 @@ export async function createRuntimeUiCompositionCoordinator(
     clearRecoverySnapshotTimer();
     if (!isDirty) return;
     isDirty = false;
-    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+    if (isLocalStorageAvailable()) {
       window.localStorage.removeItem(RECOVERY_STORAGE_KEY);
       window.localStorage.removeItem(RECOVERY_STATUS_KEY);
       recoveryAvailable = false;
@@ -203,7 +207,7 @@ export async function createRuntimeUiCompositionCoordinator(
   };
 
   const loadRecoveryState = (): void => {
-    if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+    if (!isLocalStorageAvailable()) return;
     const recoveryMarker = window.localStorage.getItem(RECOVERY_STATUS_KEY);
     if (!recoveryMarker) return;
     recoveryAvailable = true;
@@ -227,6 +231,15 @@ export async function createRuntimeUiCompositionCoordinator(
     const trimmed = name.trim();
     return trimmed.length > 0 ? trimmed : fallbackName;
   };
+
+  const isLocalStorageAvailable = (): boolean => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage != null && typeof window.localStorage.getItem === 'function';
+    } catch {
+      return false;
+    }
+  };
+
   const saveCurrentMap = async (): Promise<void> => {
     if (persistenceActionInFlight) return;
     persistenceActionInFlight = true;
@@ -300,7 +313,7 @@ export async function createRuntimeUiCompositionCoordinator(
         return;
       }
 
-      const fallbackName = file.name.replace(/\.json$/i, '').trim() || 'imported_map';
+      const fallbackName = ((typeof file.name === 'string' ? file.name : '') || '').replace(/\.json$/i, '').trim() || 'imported_map';
       const mapName = promptForMapName('Import', fallbackName) ?? fallbackName;
       const result = Engine.importMap(json, mapName);
       if (!result.success) {
@@ -322,10 +335,16 @@ export async function createRuntimeUiCompositionCoordinator(
   const selectionSystem = Engine.getSelectionSystem();
   const getEntityLabel = (entity: Entity | null | undefined): string => {
     if (!entity) return 'Unknown Entity';
-    const placement = entity.getComponent('editorPlacement')?.data as { label?: string } | undefined;
-    return typeof placement?.label === 'string' && placement.label.trim() !== ''
-      ? placement.label.trim()
-      : entity.type;
+    try {
+      const placement = entity.getComponent('editorPlacement')?.data as { label?: string } | undefined;
+      if (typeof placement?.label === 'string') {
+        const trimmed = (placement.label || '').trim();
+        if (trimmed !== '') return trimmed;
+      }
+    } catch (error) {
+      console.warn('[getEntityLabel] Error extracting label:', error);
+    }
+    return entity.type || 'Unknown Entity';
   };
 
   if (selectionSystem) {
@@ -419,11 +438,20 @@ export async function createRuntimeUiCompositionCoordinator(
   // NOTE: 'editorPlacement' must be checked at hierarchy-render time, not in onEntityCreated,
   // because components are attached after the entity-created event fires during deserialization.
   const isHierarchyEntity = (entity: { hasComponent: (k: string) => boolean; type: string }) =>
-    entity.hasComponent('editorPlacement') || entity.type === 'LocalPlayer';
+    entity.hasComponent('editorPlacement') || entity.type === 'LocalPlayer' || entity.type === 'EditorObject_Room';
+
+  const sceneGraph = Engine.getSceneGraph();
 
   const hierarchyPanel = new HierarchyPanel({
     selectionStore,
     gameBus,
+    sceneGraph: sceneGraph
+      ? {
+          getChildren: (entityId) => sceneGraph.getChildren(entityId),
+          getParent: (entityId) => sceneGraph.getParent(entityId),
+          onHierarchyChanged: (callback) => sceneGraph.onHierarchyChanged(() => callback()),
+        }
+      : undefined,
     entityManager: {
       // Surface editor-placed entities AND the local player entity (if present).
       // The LocalPlayer type is the runtime avatar — show it so the user can see
@@ -482,6 +510,33 @@ export async function createRuntimeUiCompositionCoordinator(
         snapEnabled: gizmoSystem?.getSnapSettings().enabled ?? false,
       };
     },
+    onToggleWallDraftingMode: () => {
+      const toolCoordinator = Engine.getEditorToolCoordinator();
+      const currentMode = toolCoordinator?.getEditorMode() ?? 'OBJECT_SELECT';
+      const newMode = currentMode === 'WALL_DRAFTING' ? 'OBJECT_SELECT' : 'WALL_DRAFTING';
+      gameBus.emit('EDITOR_MODE_CHANGE_REQUESTED', {
+        mode: newMode,
+        reason: 'toolbar',
+        source: 'ui',
+        timestamp: Engine.time.now(),
+      });
+    },
+    onGetEditorMode: () => {
+      const toolCoordinator = Engine.getEditorToolCoordinator();
+      return toolCoordinator?.getEditorMode() ?? 'OBJECT_SELECT';
+    },
+    onClearDraft: () => {
+      gameBus.emit('WALL_DRAFTING_CLEAR_REQUESTED', {
+        source: 'ui',
+        timestamp: Engine.time.now(),
+      });
+    },
+    onCommitDraftRoom: () => {
+      gameBus.emit('WALL_DRAFTING_COMMIT_REQUESTED', {
+        source: 'ui',
+        timestamp: Engine.time.now(),
+      });
+    },
     onBuildWorld: () => {
       void buildWorld('toolbar');
     },
@@ -519,6 +574,15 @@ export async function createRuntimeUiCompositionCoordinator(
       FeatureManager.toggle(feature as FeatureKey);
     },
     requestTool: (tool) => {
+      if (tool === 'SPLINE') {
+        gameBus.emit('EDITOR_MODE_CHANGE_REQUESTED', {
+          mode: 'SPLINE_DRAFTING',
+          reason: 'inspector_tool',
+          source: 'ui',
+          timestamp: Engine.time.now(),
+        });
+        return;
+      }
       gameBus.emit('EDITOR_TOOL_CHANGE_REQUESTED', {
         tool,
         reason: 'inspector_tool',
@@ -556,6 +620,12 @@ export async function createRuntimeUiCompositionCoordinator(
     description?: string;
     glyph?: string;
     accentColor?: string;
+    buildSpawnRequest?: (position: { x: number; y: number; z: number }) => {
+      entityType: string;
+      position: { x: number; y: number; z: number };
+      rotation: { x: number; y: number; z: number };
+      renderData: { meshType: string; color: number; geometry: Record<string, unknown> };
+    } | null;
   }>): void => {
     const sourceEntries = entries ?? Engine.getEditorMenu()?.getSpawnLibraryEntries() ?? [];
     gridSpawnLibrary.setEntries(sourceEntries.map((entry) => ({
@@ -565,6 +635,7 @@ export async function createRuntimeUiCompositionCoordinator(
       description: entry.description,
       glyph: entry.glyph,
       accentColor: entry.accentColor,
+      previewRenderData: entry.buildSpawnRequest?.({ x: 0, y: 0, z: 0 })?.renderData ?? undefined,
     })));
   };
   syncInspectorSpawnLibrary();
@@ -583,8 +654,155 @@ export async function createRuntimeUiCompositionCoordinator(
   const renderer = Engine.getEngineRenderer();
   const viewportElement = renderer?.domElement ?? null;
 
-  type PlacementSessionState = 'idle' | 'previewing' | 'committing' | 'cancelled';
+  const viewportContextMenu = document.createElement('div');
+  viewportContextMenu.dataset.uiInteractive = 'true';
+  viewportContextMenu.dataset.pointerBarrier = 'true';
+  viewportContextMenu.style.cssText = [
+    'position:fixed',
+    'display:none',
+    'min-width:180px',
+    'border:1px solid var(--suite-border)',
+    'background:color-mix(in srgb, var(--suite-bg-0) 98%, transparent)',
+    'box-shadow:var(--suite-shadow)',
+    'z-index:9999',
+    'padding:4px',
+    'box-sizing:border-box',
+  ].join(';');
 
+  const getSelectedEntityIds = (): string[] => {
+    const state = selectionStore.getState();
+    if (state.type === 'entity' || state.type === 'entities') {
+      return state.selectedIds ?? (state.nodeId ? [state.nodeId] : []);
+    }
+    return [];
+  };
+
+  const applyEntityTransform = (entityId: string, update: (entity: Entity) => void): void => {
+    const entity = Engine.getEntityManager()?.getEntity(entityId);
+    if (!entity) return;
+    update(entity);
+    Engine.getEntityRenderer()?.syncEntity(entity);
+  };
+
+  const snapEntityToGrid = (entityId: string, gridSize = 1): void => {
+    applyEntityTransform(entityId, (entity) => {
+      const position = entity.getPosition();
+      entity.setPosition({
+        x: Math.round(position.x / gridSize) * gridSize,
+        y: Math.round(position.y / gridSize) * gridSize,
+        z: Math.round(position.z / gridSize) * gridSize,
+      });
+    });
+  };
+
+  const resetEntityRotation = (entityId: string): void => {
+    applyEntityTransform(entityId, (entity) => {
+      entity.setRotation({ x: 0, y: 0, z: 0 });
+    });
+  };
+
+  const resetEntityScale = (entityId: string): void => {
+    applyEntityTransform(entityId, (entity) => {
+      entity.setScale({ x: 1, y: 1, z: 1 });
+    });
+  };
+
+  const hideViewportContextMenu = (): void => {
+    viewportContextMenu.style.display = 'none';
+  };
+
+  const openViewportContextMenu = (x: number, y: number): void => {
+    const buffer = 8;
+    const menuWidth = 180;
+    const menuHeight = 160;
+    const maxX = Math.max(window.innerWidth - menuWidth - buffer, buffer);
+    const maxY = Math.max(window.innerHeight - menuHeight - buffer, buffer);
+    viewportContextMenu.style.left = `${Math.min(Math.max(x, buffer), maxX)}px`;
+    viewportContextMenu.style.top = `${Math.min(Math.max(y, buffer), maxY)}px`;
+    viewportContextMenu.style.display = 'block';
+  };
+
+  const createViewportMenuItem = (label: string, action: () => void): HTMLButtonElement => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.style.cssText = [
+      'display:block',
+      'width:100%',
+      'height:28px',
+      'border:0',
+      'background:transparent',
+      'color:var(--suite-fg-0)',
+      'text-align:left',
+      'padding:0 10px',
+      'cursor:pointer',
+      'font-size:12px',
+    ].join(';');
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      hideViewportContextMenu();
+      action();
+    });
+    button.addEventListener('mouseenter', () => {
+      button.style.background = 'var(--suite-accent-soft)';
+    });
+    button.addEventListener('mouseleave', () => {
+      button.style.background = 'transparent';
+    });
+    return button;
+  };
+
+  const buildViewportContextMenu = (): void => {
+    viewportContextMenu.replaceChildren(
+      createViewportMenuItem('Reset Rotation', () => {
+        getSelectedEntityIds().forEach(resetEntityRotation);
+      }),
+      createViewportMenuItem('Reset Scale', () => {
+        getSelectedEntityIds().forEach(resetEntityScale);
+      }),
+      createViewportMenuItem('Snap to Grid', () => {
+        getSelectedEntityIds().forEach((entityId) => snapEntityToGrid(entityId, 1));
+      }),
+      createViewportMenuItem('Duplicate Object', () => {
+        const selectedIds = getSelectedEntityIds();
+        if (selectedIds.length === 0) return;
+        gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: selectedIds[0], timestamp: Engine.time.now() });
+      }),
+      createViewportMenuItem('Delete Object', () => {
+        getSelectedEntityIds().forEach((entityId) => {
+          gameBus.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId, timestamp: Engine.time.now() });
+        });
+      }),
+    );
+  };
+
+  buildViewportContextMenu();
+  document.body.appendChild(viewportContextMenu);
+  cleanupFns.push(() => viewportContextMenu.remove());
+
+  const onViewportContextMenu = (event: MouseEvent): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    const selectedIds = getSelectedEntityIds();
+    if (selectedIds.length === 0) {
+      hideViewportContextMenu();
+      return;
+    }
+    openViewportContextMenu(event.clientX, event.clientY);
+  };
+
+  const onGlobalClick = (): void => {
+    hideViewportContextMenu();
+  };
+
+  viewportElement?.addEventListener('contextmenu', onViewportContextMenu);
+  window.addEventListener('click', onGlobalClick);
+  window.addEventListener('blur', onGlobalClick);
+  cleanupFns.push(() => viewportElement?.removeEventListener('contextmenu', onViewportContextMenu));
+  cleanupFns.push(() => window.removeEventListener('click', onGlobalClick));
+  cleanupFns.push(() => window.removeEventListener('blur', onGlobalClick));
+
+  type PlacementSessionState = 'idle' | 'previewing' | 'committing' | 'cancelled';
   interface PlacementSession {
     state: PlacementSessionState;
     prefabId: string | null;
@@ -981,15 +1199,13 @@ export async function createRuntimeUiCompositionCoordinator(
       restoreEditorWorldFromBuffer: () => {
         return options.worldBuildService?.restoreEditorWorldFromBuffer()
           .then((result) => {
-            if (result.success) {
-              // Rebuild hierarchy from scratch after restore; onEntityCreated fires before
-              // components are attached during deserialization, so a full re-render is required.
-              hierarchyPanel.renderRows();
-            }
+            // Always refresh the hierarchy after attempting to restore the editor world.
+            hierarchyPanel.renderRows();
             return result.success;
           })
           .catch((error) => {
             console.error('[RuntimeUIBootstrap] Failed to restore editor world from active buffer', error);
+            hierarchyPanel.renderRows();
             return false;
           })
           ?? Promise.resolve(false);
@@ -1002,7 +1218,7 @@ export async function createRuntimeUiCompositionCoordinator(
         options.audioManager.stopMusic();
       },
       getHasActiveLevel: () => !!options.worldRuntime.getActiveLevelGroup(),
-      buildEditorPreviewLevel: () => options.worldRuntime.buildFlatTestMap('editor_preview'),
+      buildEditorPreviewLevel: () => options.worldRuntime.buildFlatTestMap('editor_preview', false),
       clearActiveLevel: () => options.worldRuntime.clearActiveLevel(),
       buildBuiltInMap: (mapId) => options.worldRuntime.buildMatchLevel(mapId, mapId),
       setActiveLevelGroup: (group) => {
@@ -1045,7 +1261,8 @@ export async function createRuntimeUiCompositionCoordinator(
       getMaps: () => {
         const engineMaps = Engine.listMaps();
         const savedMaps = getSavedLevelNames();
-        return Array.from(new Set([...engineMaps, ...savedMaps]));
+        const builtInMaps = ['forest_arena', 'map_default', 'rts_test_arena'];
+        return Array.from(new Set([...engineMaps, ...savedMaps, ...builtInMaps]));
       },
       getFeatures: () => {
         return (Object.keys(FEATURE_META) as FeatureKey[]).map((key) => ({
@@ -1107,7 +1324,7 @@ export async function createRuntimeUiCompositionCoordinator(
       wsUrl: options.multiplayerRuntime.getServerWsUrl(),
       client: options.mpClient,
       getMaps: () => {
-        const builtIn = ['forest_arena', 'map_default'];
+        const builtIn = ['forest_arena', 'map_default', 'rts_test_arena'];
         const saved = Engine.listMaps().filter((map) => !builtIn.includes(map));
         return [...builtIn, ...saved];
       },

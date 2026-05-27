@@ -85,6 +85,7 @@ export type MenuScreen =
   | 'root'
   | 'play'
   | 'launch'
+  | 'map_select'
   | 'customize'
   | 'levels'
   | 'modes'
@@ -629,6 +630,12 @@ export class MainMenu {
         action: () => this.openModeLaunchScreen('freeplay'),
       },
       {
+        id: 'rts',
+        label: 'RTS Strategy',
+        description: 'Command units, manage build placement, and control the battlefield.',
+        action: () => this.openModeLaunchScreen('rts'),
+      },
+      {
         id: 'drift_bomb',
         label: 'Drift Bomb',
         description: 'Counter-Strike inspired bomb defusal mode.',
@@ -669,16 +676,27 @@ export class MainMenu {
     const maps = this.getAvailableLaunchMaps();
     return {
       mapId: maps.length > 0 ? maps[0] : 'default',
-      roundLengthSeconds: modeId === 'horde' ? 180 : modeId === 'drift_bomb' ? 120 : 90,
-      botCount: modeId === 'horde' ? 8 : modeId === 'drift_bomb' ? 0 : 0,
+      roundLengthSeconds:
+        modeId === 'rts' ? 240
+          : modeId === 'horde' ? 180
+          : modeId === 'drift_bomb' ? 120
+          : 90,
+      botCount:
+        modeId === 'rts' ? 6
+          : modeId === 'horde' ? 8
+          : modeId === 'drift_bomb' ? 0
+          : 0,
     };
   }
 
   private getAvailableLaunchMaps(): string[] {
     const mapList = this._mapListProvider?.() ?? [];
-    if (mapList.length > 0) return mapList;
     const levels = this._levelProvider?.() ?? [];
-    if (levels.length > 0) return levels.map((level) => level.id);
+    const merged = Array.from(new Set([
+      ...mapList,
+      ...levels.map((level) => level.id),
+    ]));
+    if (merged.length > 0) return merged;
     return ['default'];
   }
 
@@ -697,11 +715,7 @@ export class MainMenu {
     this.screen = 'launch';
     this.items = [
       { id: 'launch_header', label: `Start ${modeId.replace('_', ' ').toUpperCase()}`, header: true, action: () => {} },
-      { id: 'launch_map', label: `Map: ${currentMap}`, description: 'Press enter to cycle available maps.', action: () => {
-        const nextIndex = (mapIndex + 1) % maps.length;
-        this.pendingLaunchOptions.mapId = maps[nextIndex];
-        this.renderLaunchScreen();
-      } },
+      { id: 'launch_map', label: `Map: ${currentMap}`, description: 'Choose the map for this match.', action: () => this.openMapSelectionScreen() },
       { id: 'launch_round', label: `Round Length: ${this.pendingLaunchOptions.roundLengthSeconds}s`, description: 'Adjust the total match time.', action: () => {
         this.pendingLaunchOptions.roundLengthSeconds = Math.min(300, this.pendingLaunchOptions.roundLengthSeconds + 30);
         this.renderLaunchScreen();
@@ -731,6 +745,27 @@ export class MainMenu {
       { id: 'launch_back', label: '← Back', action: () => { this.pendingLaunchMode = null; this.goRoot(); } },
     ];
     this.selectedIndex = 1;
+    this.renderCurrent();
+  }
+
+  private openMapSelectionScreen(): void {
+    const maps = this.getAvailableLaunchMaps();
+    const currentMap = this.pendingLaunchOptions.mapId;
+    this.screen = 'map_select';
+    this.items = [
+      { id: 'map_select_header', label: 'Choose Map', header: true, action: () => {} },
+      ...maps.map((mapId) => ({
+        id: `map_select_${mapId}`,
+        label: mapId === currentMap ? `${mapId} (selected)` : mapId,
+        description: mapId === currentMap ? 'Currently selected map.' : undefined,
+        action: () => {
+          this.pendingLaunchOptions.mapId = mapId;
+          this.renderLaunchScreen();
+        },
+      })),
+      { id: 'map_select_back', label: '← Back', action: () => this.renderLaunchScreen() },
+    ];
+    this.selectedIndex = this.items.length > 1 ? 1 : 0;
     this.renderCurrent();
   }
 
@@ -866,8 +901,8 @@ export class MainMenu {
 
   private promptSaveName(): void {
     const name = prompt('Level name:');
-    if (name && name.trim().length > 0) {
-      this._onSaveMap?.(name.trim());
+    if (typeof name === 'string' && name && name.trim().length > 0) {
+      this._onSaveMap?.((name || '').trim());
       this.hide();
     }
   }
@@ -879,6 +914,7 @@ export class MainMenu {
       root: 'NEXUS ENGINE',
       play: 'Play',
       launch: 'Launch Settings',
+      map_select: 'Choose Map',
       customize: 'Customize',
       levels: 'Scripted Levels',
       modes: 'Game Modes',

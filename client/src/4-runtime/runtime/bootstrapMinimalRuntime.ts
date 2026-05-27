@@ -7,6 +7,7 @@
  */
 
 import * as Engine from '../../0-foundation/foundation/Engine';
+import { initializeEditorUIOverlay } from '../editor/ui/EditorUIOverlay';
 
 /**
  * Initialize the minimal runtime kernel:
@@ -22,12 +23,16 @@ export async function bootstrapMinimalRuntime(canvas: HTMLCanvasElement): Promis
     // Initialize Engine kernel (physics + rendering)
     console.log('[MinimalRuntime] Initializing kernel...');
     
-    Engine.init(canvas, {
+    await Engine.initCore(canvas, {
       fogDensity: 0.02,
       fogColor: 0x334444,
       ambientLightIntensity: 0.4,
       directionalLightIntensity: 0.8,
     });
+
+    // Initialize DOM-Overlay system for editor UI
+    console.log('[MinimalRuntime] Initializing editor UI overlay...');
+    initializeEditorUIOverlay();
 
     // Validate critical systems are initialized
     const stateManager = Engine.getStateManagerInstance();

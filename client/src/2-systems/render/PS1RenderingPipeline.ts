@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { listSystems } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
+import { getCamera } from './Camera';
 import type { TwoDRenderLayer, TwoDRenderPass, TwoDRenderPassProvider } from '../../4-runtime/ui/2d/TwoDTypes';
 
 /**
@@ -48,7 +49,7 @@ interface PS1PipelineConfig {
 export class PS1RenderingPipeline {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
-  private camera: THREE.PerspectiveCamera;
+  private camera: THREE.Camera;
 
   // Configuration
   private config: Required<PS1PipelineConfig>;
@@ -77,7 +78,7 @@ export class PS1RenderingPipeline {
   constructor(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
-    camera: THREE.PerspectiveCamera,
+    camera: THREE.Camera,
     config: PS1PipelineConfig = {}
   ) {
     this.renderer = renderer;
@@ -282,13 +283,14 @@ export class PS1RenderingPipeline {
    * Render the scene with full PS1 pipeline
    */
   render(): void {
+    const activeCamera = getCamera() ?? this.camera;
     const externalPasses = this.collectExternalPasses();
     if (!this.enabled) {
       // Bypass pipeline — render scene directly
       this.renderer.setRenderTarget(null);
       this.renderer.clear(true, true, true);
       this.renderExternalPasses(null, ['background'], externalPasses);
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, activeCamera);
       this.renderExternalPasses(null, ['world2D', 'entities2D', 'ui2D'], externalPasses);
       return;
     }
@@ -302,7 +304,7 @@ export class PS1RenderingPipeline {
       this.renderer.setRenderTarget(this.renderTarget);
       this.renderer.clear(true, true, true);
       this.renderExternalPasses(this.renderTarget, ['background'], externalPasses);
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, activeCamera);
       this.renderExternalPasses(this.renderTarget, ['world2D', 'entities2D', 'ui2D'], externalPasses);
       sourceRenderTarget = this.renderTarget;
     } else {
@@ -311,7 +313,7 @@ export class PS1RenderingPipeline {
         this.renderer.setRenderTarget(this.scaledRenderTarget);
         this.renderer.clear(true, true, true);
         this.renderExternalPasses(this.scaledRenderTarget, ['background'], externalPasses);
-        this.renderer.render(this.scene, this.camera);
+        this.renderer.render(this.scene, activeCamera);
         this.renderExternalPasses(this.scaledRenderTarget, ['world2D', 'entities2D', 'ui2D'], externalPasses);
         sourceRenderTarget = this.scaledRenderTarget;
       } else {
@@ -319,7 +321,7 @@ export class PS1RenderingPipeline {
         this.renderer.setRenderTarget(null);
         this.renderer.clear(true, true, true);
         this.renderExternalPasses(null, ['background'], externalPasses);
-        this.renderer.render(this.scene, this.camera);
+        this.renderer.render(this.scene, activeCamera);
         this.renderExternalPasses(null, ['world2D', 'entities2D', 'ui2D'], externalPasses);
         return;
       }

@@ -181,7 +181,9 @@ export class ServerBrowser {
 
   async show(): Promise<void> {
     this.visible = true;
-    window.localStorage.setItem(ServerBrowser.STORAGE_KEY, '1');
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem(ServerBrowser.STORAGE_KEY, '1');
+    }
     setContext('ui');
     this.root.style.display = 'flex';
     this.screen = 'list';
@@ -192,7 +194,9 @@ export class ServerBrowser {
 
   hide(): void {
     this.visible = false;
-    window.localStorage.setItem(ServerBrowser.STORAGE_KEY, '0');
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem(ServerBrowser.STORAGE_KEY, '0');
+    }
     setContext(Engine.getAuthoritativeInputContext());
     this.root.style.display = 'none';
     this._hideHostDialog();
@@ -201,7 +205,9 @@ export class ServerBrowser {
 
   async reopenToServerList(status = 'Disconnected', refresh = true): Promise<void> {
     this.visible = true;
-    window.localStorage.setItem(ServerBrowser.STORAGE_KEY, '1');
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem(ServerBrowser.STORAGE_KEY, '1');
+    }
     setContext('ui');
     this.root.style.display = 'flex';
     this.screen = 'list';
@@ -246,8 +252,8 @@ export class ServerBrowser {
     this.contentEl.innerHTML = '';
 
     const tableHeader = document.createElement('div');
-    tableHeader.style.cssText = `display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr;gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:11px;letter-spacing:1px;`;
-    tableHeader.innerHTML = '<span>Server</span><span>Status</span><span>Map</span><span>Players</span><span>Limit</span><span>Time</span>';
+    tableHeader.style.cssText = `display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr 1fr;gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:11px;letter-spacing:1px;`;
+    tableHeader.innerHTML = '<span>Server</span><span>Mode</span><span>Status</span><span>Map</span><span>Players</span><span>Limit</span><span>Time</span>';
     this.contentEl.appendChild(tableHeader);
 
     if (this.servers.length === 0) {
@@ -266,9 +272,10 @@ export class ServerBrowser {
         : server.status === 'countdown'
           ? 'STARTING'
           : 'WAITING';
-      row.style.cssText = `display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr;gap:12px;padding:10px 14px;cursor:pointer;border-left:3px solid ${selected ? OGUI.borderSel : 'transparent'};background:${selected ? OGUI.bgSelected : 'transparent'};color:${selected ? OGUI.textWhite : OGUI.textSec};`;
+      row.style.cssText = `display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr 1fr;gap:12px;padding:10px 14px;cursor:pointer;border-left:3px solid ${selected ? OGUI.borderSel : 'transparent'};background:${selected ? OGUI.bgSelected : 'transparent'};color:${selected ? OGUI.textWhite : OGUI.textSec};`;
       row.innerHTML = `
         <span>${this._escape(server.name)}</span>
+        <span>${this._escape(server.mode.toUpperCase())}</span>
         <span>${this._escape(statusLabel)}</span>
         <span>${this._escape(server.map)}</span>
         <span>${server.players}/${server.maxPlayers}</span>
@@ -365,22 +372,120 @@ export class ServerBrowser {
     ritualDeck.appendChild(ritualSummary);
     this.contentEl.appendChild(ritualDeck);
 
+    const showTeamColumn = lobbyState?.selectedMode === 'rts' || lobbyState?.selectedMode === 'drift_bomb';
+    const teamLabelFor = (player: LobbyPlayer): string => {
+      if (!player.team) return 'UNASSIGNED';
+      return player.team === 'attacker' || player.team === 'defender'
+        ? player.team.toUpperCase()
+        : player.team === 'vampire'
+          ? 'VAMPIRE'
+          : 'HUMAN';
+    };
+
+    const teamCounts = {
+      vampire: 0,
+      human: 0,
+      attacker: 0,
+      defender: 0,
+    };
+    for (const player of lobbyState?.players ?? []) {
+      if (player.team === 'vampire') teamCounts.vampire += 1;
+      if (player.team === 'human') teamCounts.human += 1;
+      if (player.team === 'attacker') teamCounts.attacker += 1;
+      if (player.team === 'defender') teamCounts.defender += 1;
+    }
+
+    if (lobbyState?.selectedMode === 'rts') {
+      const teamPanel = document.createElement('div');
+      teamPanel.style.cssText = `padding:12px 14px;border-bottom:1px solid ${OGUI.borderDim};display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:${selectedArchetype.hudTheme.panel};`;
+      const localPlayer = lobbyState.players.find((player) => player.id === this.client.playerId);
+      const playerTeam = localPlayer?.team ?? 'UNASSIGNED';
+      teamPanel.innerHTML = `
+        <div style="flex:1;min-width:220px;color:${OGUI.textPri};font-size:12px;line-height:1.4;">
+          <strong>RTS Team Selection</strong><br />Choose your side before the match starts.
+        </div>
+        <button data-team="vampire" style="padding:10px 16px;background:${teamCounts.vampire < 2 ? '#6b2f7d' : '#3a243c'};border:1px solid ${OGUI.border};color:${OGUI.textWhite};font-family:${OGUI.font};font-size:11px;cursor:${teamCounts.vampire < 2 ? 'pointer' : 'not-allowed'};opacity:${teamCounts.vampire < 2 ? '1' : '0.55'};">VAMPIRES ${teamCounts.vampire}/2</button>
+        <button data-team="human" style="padding:10px 16px;background:${teamCounts.human < 8 ? '#3c5f8a' : '#293849'};border:1px solid ${OGUI.border};color:${OGUI.textWhite};font-family:${OGUI.font};font-size:11px;cursor:${teamCounts.human < 8 ? 'pointer' : 'not-allowed'};opacity:${teamCounts.human < 8 ? '1' : '0.55'};">HUMANS ${teamCounts.human}/8</button>
+        <div style="min-width:180px;color:${OGUI.textSec};font-size:11px;">Current team: <strong>${this._escape(playerTeam.toString())}</strong></div>
+      `;
+      teamPanel.addEventListener('click', (event: MouseEvent) => {
+        const target = (event.target as HTMLElement).closest('[data-team]') as HTMLElement | null;
+        if (!target) return;
+        const choice = target.dataset.team as 'vampire' | 'human' | undefined;
+        if (!choice) return;
+        const limit = choice === 'vampire' ? 2 : 8;
+        const currentCount = teamCounts[choice];
+        if (currentCount >= limit) {
+          this.statusEl.textContent = `${choice.toUpperCase()} team is full`; return;
+        }
+        this.client.sendLobbyTeam(choice);
+        if (localPlayer) {
+          localPlayer.team = choice;
+          this.lobbyState = {
+            ...this.lobbyState!,
+            players: this.lobbyState!.players.map((player) => player.id === localPlayer.id ? { ...player, team: choice } : player),
+          };
+          this._renderLobby();
+        }
+      });
+      this.contentEl.appendChild(teamPanel);
+    } else if (lobbyState?.selectedMode === 'drift_bomb') {
+      const teamPanel = document.createElement('div');
+      teamPanel.style.cssText = `padding:12px 14px;border-bottom:1px solid ${OGUI.borderDim};display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:${selectedArchetype.hudTheme.panel};`;
+      const localPlayer = lobbyState.players.find((player) => player.id === this.client.playerId);
+      const playerTeam = localPlayer?.team ?? 'UNASSIGNED';
+      teamPanel.innerHTML = `
+        <div style="flex:1;min-width:220px;color:${OGUI.textPri};font-size:12px;line-height:1.4;">
+          <strong>Team Selection</strong><br />Choose Attacker or Defender before the round begins.
+        </div>
+        <button data-team="attacker" style="padding:10px 16px;background:#8a3c3c;border:1px solid ${OGUI.border};color:${OGUI.textWhite};font-family:${OGUI.font};font-size:11px;cursor:pointer;">ATTACKER ${teamCounts.attacker}</button>
+        <button data-team="defender" style="padding:10px 16px;background:#3c6b4f;border:1px solid ${OGUI.border};color:${OGUI.textWhite};font-family:${OGUI.font};font-size:11px;cursor:pointer;">DEFENDER ${teamCounts.defender}</button>
+        <div style="min-width:180px;color:${OGUI.textSec};font-size:11px;">Current team: <strong>${this._escape(playerTeam.toString())}</strong></div>
+      `;
+      teamPanel.addEventListener('click', (event: MouseEvent) => {
+        const target = (event.target as HTMLElement).closest('[data-team]') as HTMLElement | null;
+        if (!target) return;
+        const choice = target.dataset.team as 'attacker' | 'defender' | undefined;
+        if (!choice) return;
+        this.client.sendLobbyTeam(choice);
+        if (localPlayer) {
+          localPlayer.team = choice;
+          this.lobbyState = {
+            ...this.lobbyState!,
+            players: this.lobbyState!.players.map((player) => player.id === localPlayer.id ? { ...player, team: choice } : player),
+          };
+          this._renderLobby();
+        }
+      });
+      this.contentEl.appendChild(teamPanel);
+    }
+
     const header = document.createElement('div');
-    header.style.cssText = `display:grid;grid-template-columns:2fr 1.2fr 0.8fr 1fr;gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:11px;letter-spacing:1px;`;
-    header.innerHTML = '<span>Player</span><span>Ritual</span><span>Ping</span><span>Status</span>';
+    header.style.cssText = `display:grid;grid-template-columns:${showTeamColumn ? '1.6fr 1.2fr 0.8fr 0.8fr 1fr' : '2fr 1.2fr 0.8fr 1fr'};gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:11px;letter-spacing:1px;`;
+    header.innerHTML = showTeamColumn
+      ? '<span>Player</span><span>Ritual</span><span>Ping</span><span>Team</span><span>Status</span>'
+      : '<span>Player</span><span>Ritual</span><span>Ping</span><span>Status</span>';
     this.contentEl.appendChild(header);
 
     (lobbyState?.players ?? []).forEach((player: LobbyPlayer) => {
       const mine = player.id === this.client.playerId;
       const playerArchetype = getTropicalHorrorArchetype(resolveTropicalHorrorArchetypeId(player.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID);
       const row = document.createElement('div');
-      row.style.cssText = `display:grid;grid-template-columns:2fr 1.2fr 0.8fr 1fr;gap:12px;padding:10px 14px;color:${mine ? OGUI.textWhite : OGUI.textSec};border-left:3px solid ${mine ? playerArchetype.hudTheme.accent : 'transparent'};background:${mine ? 'rgba(255,255,255,0.02)' : 'transparent'};`;
-      row.innerHTML = `
-        <span>${this._escape(player.name)}${player.isHost ? ' [HOST]' : ''}</span>
-        <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(playerArchetype.stats.classLabel.toUpperCase())}</span>
-        <span>${player.ping}ms</span>
-        <span style="color:${player.ready ? OGUI.ok : OGUI.warn}">${player.ready ? 'READY' : 'WAITING'}</span>
-      `;
+      row.style.cssText = `display:grid;grid-template-columns:${showTeamColumn ? '1.6fr 1.2fr 0.8fr 0.8fr 1fr' : '2fr 1.2fr 0.8fr 1fr'};gap:12px;padding:10px 14px;color:${mine ? OGUI.textWhite : OGUI.textSec};border-left:3px solid ${mine ? playerArchetype.hudTheme.accent : 'transparent'};background:${mine ? 'rgba(255,255,255,0.02)' : 'transparent'};`;
+      row.innerHTML = showTeamColumn
+        ? `
+          <span>${this._escape(player.name)}${player.isHost ? ' [HOST]' : ''}</span>
+          <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(playerArchetype.stats.classLabel.toUpperCase())}</span>
+          <span>${player.ping}ms</span>
+          <span>${this._escape(teamLabelFor(player))}</span>
+          <span style="color:${player.ready ? OGUI.ok : OGUI.warn}">${player.ready ? 'READY' : 'WAITING'}</span>
+        `
+        : `
+          <span>${this._escape(player.name)}${player.isHost ? ' [HOST]' : ''}</span>
+          <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(playerArchetype.stats.classLabel.toUpperCase())}</span>
+          <span>${player.ping}ms</span>
+          <span style="color:${player.ready ? OGUI.ok : OGUI.warn}">${player.ready ? 'READY' : 'WAITING'}</span>
+        `;
       this.contentEl.appendChild(row);
     });
 
@@ -670,6 +775,7 @@ export class ServerBrowser {
                 <option value="ffa">Free For All</option>
                 <option value="horde">Horde</option>
                 <option value="drift_bomb">Drift Bomb</option>
+                <option value="rts">RTS Strategy</option>
               </select>
             </label>
             <label style="display:flex;flex-direction:column;gap:4px;color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">KILL LIMIT
@@ -742,7 +848,9 @@ export class ServerBrowser {
           ? 'horde'
           : read('mode') === 'drift_bomb'
             ? 'drift_bomb'
-            : 'ffa',
+            : read('mode') === 'rts'
+              ? 'rts'
+              : 'ffa',
         killLimit: Math.max(1, Math.min(100, Number(read('killLimit')) || defaultConfig.killLimit)),
         roundDurationSec: Math.max(30, Math.min(1800, Number(read('roundDurationSec')) || defaultConfig.roundDurationSec)),
         maxPlayers: Math.max(2, Math.min(16, Number(read('maxPlayers')) || defaultConfig.maxPlayers)),

@@ -1,3 +1,4 @@
+import * as Engine from '../../../0-foundation/foundation/Engine';
 import type { Group } from 'three';
 import type { RoundState } from './PlayerState';
 
@@ -113,6 +114,23 @@ export class GameLaunchCoordinator {
     }
   }
 
+  private isScriptedLevelMap(mapId: string): boolean {
+    return this.config.getAvailableScriptedLevels().some((level) => level.id === mapId);
+  }
+
+  private registerModeSpawnPoints(mapId: string, fallbackKind: 'default' | 'test' | 'forest'): void {
+    if (this.isScriptedLevelMap(mapId)) {
+      this.config.registerScriptedSpawnPoints(mapId);
+      return;
+    }
+
+    this.config.registerArenaSpawnPoints(mapId === 'forest_arena' ? 'forest' : fallbackKind);
+  }
+
+  private getCollisionLayoutId(mapId: string): string {
+    return this.isScriptedLevelMap(mapId) ? `scripted:${mapId}` : mapId;
+  }
+
   private syncOrPossessLocalPlayer(spawnPosition: Vector3Like): void {
     // Always sync to the calculated spawn position, not possession offset
     // This ensures editor→play toggle respects the selected spawn position
@@ -225,9 +243,73 @@ export class GameLaunchCoordinator {
       case 'drift_bomb':
         this.startDriftBomb(options);
         break;
+      case 'rts':
+        this.startRTS(options);
+        break;
       default:
         console.warn('[GameLaunch] Unknown launch mode:', modeId, options);
     }
+  }
+
+  startRTS(launchOptions?: GameModeLaunchOptions): void {
+    const launchLabel = launchOptions
+      ? `map=${launchOptions.mapId}, time=${launchOptions.roundLengthSeconds}s, bots=${launchOptions.botCount}`
+      : 'RTS test arena';
+    console.log(`[GameLaunch] Starting RTS MODE (${launchLabel})`);
+
+    const selectedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default'
+      ? launchOptions.mapId
+      : 'rts_test_arena';
+
+    this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(selectedMapId), 'rts_mode');
+    this.config.setPendingMatchResetMode('full');
+    this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier(selectedMapId));
+
+    if (this.config.isMultiplayerConnected()) {
+      this.config.disconnectMultiplayerSession();
+    }
+    this.config.hardResetRuntimeState('rts', { allowInGame: true });
+
+    this.config.configureFeatures({
+      fog: true,
+      visualEffects: true,
+      enemyAI: false,
+      audio: true,
+      weapons: true,
+      debugTools: true,
+    });
+
+    if (!this.config.isInGame()) {
+      this.config.transitionState('in_game', 'rts');
+    }
+
+    let levelGroup = this.config.buildMatchLevel('rts_mode', selectedMapId);
+    if (!levelGroup) {
+      levelGroup = this.config.buildFlatTestMap('rts_mode');
+    }
+
+    this.config.setActiveLevelGroup(levelGroup);
+    if (levelGroup) {
+      this.config.registerStaticLevelGeometryForCulling(levelGroup);
+    }
+
+    this.registerModeSpawnPoints(selectedMapId, 'test');
+    this.config.syncFreeplayWorldObjects(selectedMapId);
+
+    const playerId = this.config.getLocalFreeplayPlayerId();
+    this.config.setRuntimePlayerId(playerId);
+    this.config.setRuntimePlayerIdInState(playerId);
+    this.config.ensurePlayerRuntimeState(playerId);
+    this.config.setLocalPlayerDead(false);
+    this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
+    this.config.showGameplayUi();
+    this.config.requestGameplayPointerCapture?.();
+    this.config.activateGameMode('rts');
+    void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+
+    const spawnPosition = this.selectSpawnPosition(this.config.findFreeplaySpawnPosition(), 'freeplay');
+    this.syncOrPossessLocalPlayer(spawnPosition);
+    this.config.onSceneLoadComplete?.('rts');
   }
 
   async startLocalFreeplay(fromEditor = false, launchOptions?: GameModeLaunchOptions): Promise<void> {
@@ -255,7 +337,7 @@ export class GameLaunchCoordinator {
       this.config.showNotification(`Freeplay: ${launchLabel}`, 2);
       const customLevel = this.config.buildMatchLevel('freeplay_launch', launchOptions.mapId);
       if (customLevel) {
-        this.config.setActiveMapCollisionLayout(launchOptions.mapId, 'freeplay_launch');
+        this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(launchOptions.mapId), 'freeplay_launch');
         this.config.setPendingMatchResetMode('full');
         this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier(launchOptions.mapId));
         if (this.config.isMultiplayerConnected()) {
@@ -264,6 +346,7 @@ export class GameLaunchCoordinator {
         this.config.hardResetRuntimeState('freeplay', { allowInGame: true });
         this.config.setActiveLevelGroup(customLevel);
         this.config.registerStaticLevelGeometryForCulling(customLevel);
+        this.registerModeSpawnPoints(launchOptions.mapId, 'test');
         this.config.syncFreeplayWorldObjects(launchOptions.mapId);
       } else {
         console.log('[GameLaunch] Custom freeplay map not found, falling back to active editor world');
@@ -302,6 +385,10 @@ export class GameLaunchCoordinator {
       }
     }
 
+    if (!this.config.isInGame()) {
+      this.config.transitionState('in_game', 'freeplay');
+    }
+
     const playerId = this.config.getLocalFreeplayPlayerId();
     console.log(`[GameLaunch] Local freeplay player ID: ${playerId}`);
     this.config.setRuntimePlayerId(playerId);
@@ -329,7 +416,7 @@ export class GameLaunchCoordinator {
       : 'default arena';
     console.log(`[GameLaunch] Starting HORDE MODE (${launchLabel})`);
     const selectedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default' ? launchOptions.mapId : 'horde_arena';
-    this.config.setActiveMapCollisionLayout(selectedMapId, 'horde_mode');
+    this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(selectedMapId), 'horde_mode');
     this.config.setPendingMatchResetMode('full');
     this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier(selectedMapId));
 
@@ -364,7 +451,7 @@ export class GameLaunchCoordinator {
     if (levelGroup) {
       this.config.registerStaticLevelGeometryForCulling(levelGroup);
     }
-    this.config.registerArenaSpawnPoints(launchOptions?.mapId === 'forest_arena' ? 'forest' : 'test');
+    this.registerModeSpawnPoints(selectedMapId, 'test');
     this.config.syncFreeplayWorldObjects(selectedMapId);
 
     const playerId = this.config.getLocalFreeplayPlayerId();
@@ -394,7 +481,7 @@ export class GameLaunchCoordinator {
     this.config.setHudMode('loading');
     this.config.showNotification(`Loading Drift Bomb: ${launchLabel}`, 2);
     const selectedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default' ? launchOptions.mapId : 'drift_bomb_debug_map';
-    this.config.setActiveMapCollisionLayout(selectedMapId, selectedMapId);
+    this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(selectedMapId), selectedMapId);
     this.config.setPendingMatchResetMode('full');
     this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier(selectedMapId));
 
@@ -425,7 +512,7 @@ export class GameLaunchCoordinator {
       }
     }
     this.config.setActiveLevelGroup(levelGroup);
-    this.config.registerArenaSpawnPoints('test');
+    this.registerModeSpawnPoints(selectedMapId, 'test');
     this.config.syncFreeplayWorldObjects(selectedMapId);
 
     const playerId = this.config.getLocalFreeplayPlayerId();
@@ -550,7 +637,7 @@ export class GameLaunchCoordinator {
 
     console.log(`[GameLaunch] Starting MULTIPLAYER: map=${data.map}, mode=${data.mode}, sessionId=${data.sessionId}`);
     // Gate 1A: MODE-SCOPED COLLISION - Load collision for multiplayer mode immediately
-    this.config.setActiveMapCollisionLayout(data.map, data.sessionId);
+    this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(data.map), data.sessionId);
     
     this.config.enableMultiplayerFeature();
     this.config.setPendingMatchResetMode('full');
@@ -567,7 +654,7 @@ export class GameLaunchCoordinator {
     const levelGroup = this.config.buildMatchLevel(data.sessionId, data.map);
     this.config.setActiveLevelGroup(levelGroup);
     this.config.ensureGameplayUiActive();
-    this.config.registerArenaSpawnPoints(data.map === 'forest_arena' ? 'forest' : 'default');
+    this.registerModeSpawnPoints(data.map, 'default');
     this.config.setLocalPlayerDead(false);
 
     // Ensure spawn loadout resolution uses the selected multiplayer mode.

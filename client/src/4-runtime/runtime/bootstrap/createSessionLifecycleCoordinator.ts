@@ -92,7 +92,7 @@ export function createSessionLifecycleCoordinator(
       options.worldRuntime.syncCameraToLocalPlayerEntity();
     },
     logSpawnDiagnostic: (message, details) => {
-      options.worldRuntime.logSpawnDiagnostic(message, details);
+      options.worldRuntime.logSpawnDiagnostic?.(message, details);
     },
     ensurePlayerRuntimeState: (playerId) => {
       options.worldRuntime.ensurePlayerRuntimeState(playerId);

@@ -6,7 +6,7 @@ import { createTriggerVolumeComponent } from '../../../2-systems/gameplay/game/c
 import type { PrefabPlacementSystem } from './PrefabPlacementSystem';
 
 interface ToolCoordinatorAdapter {
-  getActiveTool(): 'SELECT' | 'PAINT' | 'WHITEBOX';
+  getActiveTool(): 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN';
   beginWhiteboxDrag(reason?: string): boolean;
   endWhiteboxDrag(reason?: string): boolean;
 }

@@ -66,7 +66,6 @@ export interface LocalPlayerAuthorityCoordinatorConfig {
   emitForceRebind: (payload: { playerId: string; entityId: string; cause: string }) => void;
   setCameraFollowEntity: (entityId: string) => void;
   bindLocalPlayerModel: (playerId: string, entity: Entity) => void;
-  ensure2DScene: () => void;
   setLocalPlayerDebugVisualVisible: (visible: boolean, reason: string) => void;
   resolveKernelHandleByPlayerId: (playerId: string) => number | null;
   ensureMeshBindingForHandle: (entityId: string, handle: number) => boolean;
@@ -419,7 +418,6 @@ export class LocalPlayerAuthorityCoordinator {
       });
       this.config.setCameraFollowEntity(localPlayerEntity.id);
       this.config.bindLocalPlayerModel(playerId, localPlayerEntity);
-      this.config.ensure2DScene();
       this.config.setLocalPlayerDebugVisualVisible(false, `bind_local_player:${authorityMode}`);
     }
 

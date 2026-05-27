@@ -131,18 +131,32 @@ export class EditorAuthorityCoordinator {
             clearance: Math.max(1.5, prefab?.minSpacing ?? 1.5),
             tag: 'prefab',
           }),
-          buildSpawnRequest: (position) => ({
-            entityType: prefab?.entityType ?? prefabName,
-            position: { ...position },
-            rotation: { x: 0, y: 0, z: 0 },
-            renderData: {
-              meshType: prefab?.assetKey ? 'custom' : 'box',
-              color: prefab?.color ?? 0xffffff,
-              geometry: prefab?.assetKey
-                ? { assetKey: prefab.assetKey }
-                : { width: 1, height: 1, depth: 1 },
-            },
-          }),
+          buildSpawnRequest: (position) => {
+            const renderData = prefab?.compositeMesh
+              ? {
+                  meshType: 'composite',
+                  color: prefab?.color ?? 0xffffff,
+                  geometry: { compositeParts: prefab.compositeMesh },
+                }
+              : prefab?.assetKey
+                ? {
+                    meshType: 'custom',
+                    color: prefab?.color ?? 0xffffff,
+                    geometry: { assetKey: prefab.assetKey },
+                  }
+                : {
+                    meshType: 'box',
+                    color: prefab?.color ?? 0xffffff,
+                    geometry: { width: 1, height: 1, depth: 1 },
+                  };
+
+            return {
+              entityType: prefab?.entityType ?? prefabName,
+              position: { ...position },
+              rotation: { x: 0, y: 0, z: 0 },
+              renderData,
+            };
+          },
         };
       }),
     );
@@ -345,12 +359,28 @@ export class EditorAuthorityCoordinator {
       return { category: 'Lighting', glyph: '✦', accentColor: '#e7d37e', description: 'Lighting prop for mood, readability, and VFX checks.' };
     }
 
-    if (name.includes('tree') || name.includes('rock')) {
-      return { category: 'Environment', glyph: '△', accentColor: '#6fb082', description: 'Environment dressing for scale, silhouette, and scene readability.' };
+    if (tags.has('altar') || name.includes('altar') || name.includes('chalice') || name.includes('pentagram')) {
+      return { category: 'Tropical Horror/Altars & Rituals', glyph: '✹', accentColor: '#a54b3d', description: 'Occult altars and ritual props for dark jungle scenes.' };
     }
 
-    if (name.includes('enemy') || type.includes('enemy')) {
-      return { category: 'Actors', glyph: '◎', accentColor: '#d96d6d', description: 'Actor prefab for combat encounter and AI path testing.' };
+    if (tags.has('flora') || name.includes('palm') || name.includes('fern') || name.includes('mushroom') || name.includes('vine') || tags.has('plant')) {
+      return { category: 'Tropical Horror/Flora', glyph: '🌿', accentColor: '#4d8f52', description: 'Cursed jungle flora for foliage, ambiance, and hazard dressing.' };
+    }
+
+    if (tags.has('fetish') || name.includes('mask') || name.includes('totem') || name.includes('effigy') || name.includes('rattle') || name.includes('scroll')) {
+      return { category: 'Tropical Horror/Fetishes & Masks', glyph: '☯', accentColor: '#8f6f68', description: 'Tribal fetish props and voodoo masks for cinematic horror staging.' };
+    }
+
+    if (name.startsWith('fx_') || tags.has('fx') || name.includes('torch') || name.includes('glow') || name.includes('mist') || name.includes('spore') || name.includes('wisp')) {
+      return { category: 'Tropical Horror/FX', glyph: '☄', accentColor: '#9050ff', description: 'Eldritch FX and ambient light props for horror atmosphere.' };
+    }
+
+    if (name.startsWith('enemy_') || tags.has('enemy') || type.includes('enemy')) {
+      return { category: 'Tropical Horror/Abominations', glyph: '☠', accentColor: '#d96d6d', description: 'Cursed jungle enemies for combat, AI, and encounter testing.' };
+    }
+
+    if (name.includes('tree') || name.includes('rock')) {
+      return { category: 'Environment', glyph: '△', accentColor: '#6fb082', description: 'Environment dressing for scale, silhouette, and scene readability.' };
     }
 
     if (name.includes('crate') || name.includes('barrel') || name.includes('locker') || tags.has('prop')) {

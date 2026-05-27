@@ -28,7 +28,8 @@ import type { WorldProductionSyncPayload } from '@shared/contracts';
 /** Stable, globally-unique identifier for a live entity. */
 export type EntityID = string;
 
-export type EditorTool = 'SELECT' | 'PAINT' | 'WHITEBOX';
+export type EditorTool = 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN';
+export type EditorMode = 'OBJECT_SELECT' | 'WALL_DRAFTING' | 'SPLINE_DRAFTING';
 
 export type EditorComponentPathSegment = string | number;
 
@@ -191,6 +192,57 @@ export interface GameEvents {
     timestamp: number;
   };
 
+  /** Request a change to the active editor mode (object vs wall drafting). */
+  EDITOR_MODE_CHANGE_REQUESTED: {
+    mode: EditorMode;
+    reason?: string;
+    source?: 'ui' | 'hotkey' | 'system';
+    timestamp: number;
+  };
+
+  /** Active editor mode changed. */
+  EDITOR_MODE_CHANGED: {
+    mode: EditorMode;
+    previousMode: EditorMode;
+    reason?: string;
+    source?: 'ui' | 'hotkey' | 'system';
+    timestamp: number;
+  };
+
+  /** Request to clear all current wall drafting vectors. */
+  WALL_DRAFTING_CLEAR_REQUESTED: {
+    source?: 'ui' | 'hotkey' | 'system';
+    timestamp: number;
+  };
+
+  /** Request to convert closed drafted rooms into real editor wall entities. */
+  WALL_DRAFTING_COMMIT_REQUESTED: {
+    source?: 'ui' | 'hotkey' | 'system';
+    timestamp: number;
+  };
+
+  /** Request to clear the current spline drafting preview. */
+  SPLINE_DRAFTING_CLEAR_REQUESTED: {
+    source?: 'ui' | 'hotkey' | 'system';
+    timestamp: number;
+  };
+
+  /** Request to commit the current spline draft into a spline entity. */
+  SPLINE_DRAFTING_COMMIT_REQUESTED: {
+    source?: 'ui' | 'hotkey' | 'system';
+    timestamp: number;
+  };
+
+  /** Update spline drafting settings from the inspector UI. */
+  SPLINE_DRAFTING_CONFIG_UPDATED: {
+    prefabId: string | null;
+    segmentSpacing: number;
+    curveResolution: number;
+    placeAsPrefabs: boolean;
+    source?: 'ui' | 'hotkey' | 'system';
+    timestamp: number;
+  };
+
   EDITOR_RENAME_ENTITY_REQUESTED: {
     entityId: EntityID;
     newName: string;
@@ -208,6 +260,14 @@ export interface GameEvents {
     previousPosition: { x: number; y: number; z: number };
     position: { x: number; y: number; z: number };
     hitPoint: { x: number; y: number; z: number };
+    timestamp: number;
+  };
+
+  /** Terrain geometry was edited by editor tools. */
+  EDITOR_TERRAIN_MODIFIED: {
+    center: { x: number; y: number; z: number };
+    radius: number;
+    source?: 'terrain_pen' | 'tool' | 'system';
     timestamp: number;
   };
 

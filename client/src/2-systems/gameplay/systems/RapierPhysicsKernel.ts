@@ -18,7 +18,7 @@ interface RapierRuntime {
     cuboid: (hx: number, hy: number, hz: number) => unknown;
     ball: (r: number) => unknown;
   };
-  init: () => Promise<void>;
+  init: (options?: unknown) => Promise<RapierRuntime> | Promise<void>;
 }
 
 interface RapierBodyRecord {
@@ -66,8 +66,16 @@ export class RapierPhysicsKernel {
   private async bootstrap(): Promise<void> {
     try {
       const moduleRef = await import('@dimforge/rapier3d-compat');
-      const rapier = moduleRef as unknown as RapierRuntime;
-      await rapier.init();
+      const initFn = (moduleRef as any).init;
+      if (typeof initFn === 'function') {
+        await initFn({});
+      }
+
+      const rapier = ((moduleRef as any).default ?? moduleRef) as RapierRuntime;
+      if (!rapier || typeof rapier.World !== 'function') {
+        throw new Error('Rapier runtime failed to initialize or export World');
+      }
+
       this.rapier = rapier;
       this.world = new rapier.World({ x: this.gravity.x, y: this.gravity.y, z: this.gravity.z });
       this.initialized = true;

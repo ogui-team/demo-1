@@ -390,7 +390,7 @@ function normalizeEditorPath(path: EditorComponentPathSegment[] | string): Edito
     return path.slice();
   }
 
-  const trimmed = path.trim();
+  const trimmed = (typeof path === 'string' ? path : '').trim();
   if (!trimmed) return [];
 
   return trimmed

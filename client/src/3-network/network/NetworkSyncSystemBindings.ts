@@ -58,6 +58,10 @@ export function registerPlayer(context: any, binding: NetworkSyncBinding, option
 }
 
 export function bindLocalPlayer(context: any, playerId: string, entity: any, options: Omit<NetworkSyncBinding, 'playerId' | 'entity'> = {}): void {
+  if (!playerId) {
+    console.error('[NetworkSyncSystem] bindLocalPlayer called with invalid playerId', { playerId, entityId: entity?.id });
+    return;
+  }
   const existingBinding = context.bindings.get(playerId);
   const newNetworkEntityId = options.networkEntityId ?? playerId;
   const previousNetworkEntityId = context.networkEntityIdsByPlayer.get(playerId);

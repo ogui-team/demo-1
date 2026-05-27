@@ -9,7 +9,7 @@ let scene: THREE.Scene | null = null;
 
 export function initScene(): THREE.Scene {
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d0d0d); // Very dark background for PS1 aesthetic
+  scene.background = new THREE.Color(0x909090);
   return scene;
 }
 

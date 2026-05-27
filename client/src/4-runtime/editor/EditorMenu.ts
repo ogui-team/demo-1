@@ -18,6 +18,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { OGUI } from '../ui/OGUITheme';
 import { createClosablePanel } from '../ui/ClosablePanel';
 import { saveLevelToStorage } from '../ui/LevelPersistence';
+import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera } from '../ui/preview/RenderDataPreview';
 import type { SpawnLibraryMetadata } from '../ui/SpawnLibraryMetadata';
 
 export interface EditorMenuConfig {
@@ -55,6 +56,15 @@ export class EditorMenu {
   private builtinSpawnEntries: EditorSpawnEntry[] = [];
   private librarySpawnEntries: EditorSpawnEntry[] = [];
   private closePanelDispose: (() => void) | null = null;
+  private previewRenderers = new Map<string, {
+    scene: THREE.Scene;
+    camera: THREE.PerspectiveCamera;
+    objectRoot: THREE.Group;
+    canvas: HTMLCanvasElement;
+  }>;
+  private previewRendererCanvas: HTMLCanvasElement | null = null;
+  private previewRenderer: THREE.WebGLRenderer | null = null;
+  private previewAnimationHandle: number | null = null;
   private readonly spawnButtonStyle = `
     padding:12px;cursor:pointer;text-align:left;
     font-family:'Courier New',Courier,monospace;font-size:11px;
@@ -196,6 +206,7 @@ export class EditorMenu {
     if (this.menuElement) {
       this.menuElement.style.display = 'none';
       this.isOpen = false;
+      this.disposePreviewRenderers();
 
       if (this.config.enableLogging) {
         console.log('[EditorMenu] Closed');
@@ -349,10 +360,10 @@ export class EditorMenu {
               <div style="font-size:11px;color:#9a9a9a;letter-spacing:0.6px;line-height:1.5;">Pick a category, then choose from the filtered asset inventory on the right.</div>
             </div>
           </div>
-          <div style="display:grid;grid-template-columns:160px 1fr;gap:10px;">
-            <div id="editor-spawn-categories" style="display:flex;flex-direction:column;gap:8px;padding:10px;background:#111111;border:1px solid rgba(80,80,80,0.35);border-radius:12px;min-height:240px;">
+          <div style="display:flex;flex-direction:row;gap:10px;align-items:flex-start;">
+            <div id="editor-spawn-categories" style="flex:0 0 250px;display:flex;flex-direction:column;gap:8px;padding:10px;background:#111111;border:1px solid rgba(80,80,80,0.35);border-radius:12px;min-height:240px;overflow-y:auto;">
             </div>
-            <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="flex:1 1 auto;display:flex;flex-direction:column;gap:10px;">
               <input id="editor-spawn-search" type="text" placeholder="Filter items in the selected category" style="
                 width:100%;box-sizing:border-box;padding:10px 12px;
                 background:#111111;color:#c0c0c0;border:1px solid rgba(80,80,80,0.4);border-radius:10px;
@@ -363,6 +374,7 @@ export class EditorMenu {
                 Loading object library... Objects spawn 5m in front of the camera.
               </div>
             </div>
+          </div>
       <div id="editor-entity-list" style="margin:0;padding:12px 14px 14px;border-bottom:1px solid rgba(60,60,60,0.5);">
         <div style="font-size:9px;letter-spacing:3px;color:#606060;margin-bottom:8px;">SCENE ENTITIES</div>
         <div id="editor-entity-items" style="
@@ -440,8 +452,8 @@ export class EditorMenu {
     };
 
     const performSave = (): void => {
-      if (!saveInput) return;
-      const name = saveInput.value.trim();
+      if (!saveInput || typeof saveInput.value !== 'string') return;
+      const name = (saveInput.value || '').trim();
       if (!name) return;
       if (saveLevelToStorage(name)) {
         alert(`Level saved: ${name}`);
@@ -524,6 +536,9 @@ export class EditorMenu {
   }
 
   private translateSpawnCategory(category: string): string {
+    if (category.endsWith('/Foliage') || category.endsWith('/Flora')) {
+      return 'Tropical Horror/Flora';
+    }
     switch (category) {
       case 'Primitives': return 'Geometry';
       case 'Surfaces': return 'Geometry';
@@ -545,6 +560,8 @@ export class EditorMenu {
       'Weapons',
       'Healthkits',
       'Enemy Spawners',
+      'Tropical Horror',
+      'Tropical Horror/Flora',
       'Misc',
     ];
     const categories = new Map<string, boolean>();
@@ -552,7 +569,12 @@ export class EditorMenu {
       categories.set(category, true);
     }
     for (const entry of this.getSpawnEntries()) {
-      categories.set(this.translateSpawnCategory(entry.category), true);
+      const path = this.translateSpawnCategory(entry.category);
+      let current = '';
+      for (const segment of path.split('/').map((segment) => (typeof segment === 'string' ? segment : '').trim()).filter(Boolean)) {
+        current = current ? `${current}/${segment}` : segment;
+        categories.set(current, true);
+      }
     }
     return [...categories.keys()];
   }
@@ -563,17 +585,23 @@ export class EditorMenu {
     if (!categoryContainer || !searchInput) return;
 
     const categories = this.getSpawnCategories();
-    categoryContainer.innerHTML = categories.map((category) => `
-      <button class="editor-spawn-category-btn" data-category="${category}" style="
-        width:100%;text-align:left;padding:10px 12px;
-        border-radius:10px;border:1px solid rgba(90,90,90,0.35);
-        background:${this.selectedSpawnCategory === category ? 'rgba(130,142,159,0.18)' : 'transparent'};
-        color:${this.selectedSpawnCategory === category ? '#e0e0e0' : '#b0b0b0'};
-        font-family:'Courier New',Courier,monospace;font-size:11px;cursor:pointer;
-      ">
-        ${category}
-      </button>
-    `).join('');
+    categoryContainer.innerHTML = categories.map((category) => {
+      const depth = category.split('/').length - 1;
+      const label = category.split('/').slice(-1)[0];
+      return `
+        <button class="editor-spawn-category-btn" data-category="${category}" style="
+          width:100%;text-align:left;padding:10px 12px;
+          padding-left:${12 + depth * 12}px;
+          border-radius:10px;border:1px solid rgba(90,90,90,0.35);
+          background:${this.selectedSpawnCategory === category ? 'rgba(130,142,159,0.18)' : 'transparent'};
+          color:${this.selectedSpawnCategory === category ? '#e0e0e0' : '#b0b0b0'};
+          font-family:'Courier New',Courier,monospace;font-size:11px;cursor:pointer;
+          letter-spacing:0.4px;
+        ">
+          ${label}
+        </button>
+      `;
+    }).join('');
 
     categoryContainer.querySelectorAll('.editor-spawn-category-btn').forEach((button) => {
       button.addEventListener('click', () => {
@@ -590,13 +618,19 @@ export class EditorMenu {
     const summary = this.menuElement?.querySelector('#editor-spawn-summary') as HTMLElement | null;
     if (!catalog || !summary) return;
 
+    this.disposePreviewRenderers();
     this.renderSpawnCategories();
 
-    const query = filterText.trim().toLowerCase();
+    const query = (typeof filterText === 'string' ? filterText : '').trim().toLowerCase();
     const entries = this.getSpawnEntries()
       .filter((entry) => {
-        if (this.selectedSpawnCategory !== 'All' && this.translateSpawnCategory(entry.category) !== this.selectedSpawnCategory) {
-          return false;
+        const entryCategory = this.translateSpawnCategory(entry.category);
+        if (this.selectedSpawnCategory !== 'All') {
+          if (entryCategory === this.selectedSpawnCategory) {
+            // keep exact match
+          } else if (!entryCategory.startsWith(`${this.selectedSpawnCategory}/`)) {
+            return false;
+          }
         }
         if (!query) return true;
         const haystack = `${entry.id} ${entry.label} ${entry.category} ${entry.description ?? ''}`.toLowerCase();
@@ -611,25 +645,38 @@ export class EditorMenu {
     }
 
     catalog.innerHTML = `
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
-        ${entries.map((entry) => `
-          <button class="editor-spawn-btn" data-type="${entry.id}" style="${this.spawnButtonStyle}border-color:${entry.accentColor ?? 'rgba(90,90,90,0.45)'}55;display:flex;flex-direction:column;gap:10px;min-height:96px;">
-            <div style="display:flex;align-items:flex-start;gap:10px;">
-              <div style="width:36px;height:36px;flex:0 0 36px;display:flex;align-items:center;justify-content:center;border-radius:10px;background:${entry.accentColor ?? '#4e4e4e'}22;border:1px solid ${entry.accentColor ?? '#4e4e4e'}55;color:${entry.accentColor ?? '#c0c0c0'};font-size:18px;line-height:1;">
-                ${entry.glyph ?? '·'}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
+        ${entries.map((entry) => {
+          const accent = entry.accentColor ?? '#5a5a5a';
+          const categoryLabel = this.translateSpawnCategory(entry.category);
+          return `
+          <button class="editor-spawn-btn" data-type="${entry.id}" style="${this.spawnButtonStyle}border-color:${entry.accentColor ?? 'rgba(90,90,90,0.45)'}55;display:flex;flex-direction:column;gap:10px;min-height:210px;">
+            <div style="position:relative;width:100%;height:120px;overflow:hidden;border-radius:12px;background:linear-gradient(135deg, ${accent}22 0%, rgba(9,9,9,0.98) 72%);border:1px solid ${accent}55;">
+              <canvas data-spawn-preview="${entry.id}" width="260" height="120" style="width:100%;height:100%;display:block;background:transparent;"></canvas>
+              <div style="position:absolute;top:8px;right:8px;color:${accent};font-size:9px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.85;">
+                ${categoryLabel}
               </div>
-              <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
-                <span style="font-size:11px;color:#d4d4d4;letter-spacing:1px;white-space:normal;">${entry.label}</span>
-                <span style="font-size:8px;color:${entry.accentColor ?? '#7a7a7a'};letter-spacing:1.4px;">${this.translateSpawnCategory(entry.category).toUpperCase()}</span>
+              <div style="position:absolute;left:8px;bottom:8px;right:8px;color:#f2f2f2;font-size:10px;line-height:1.2;text-shadow:0 0 10px rgba(0,0,0,0.8);">
+                ${entry.label}
               </div>
             </div>
-            <span style="font-size:9px;color:#737373;letter-spacing:0.35px;line-height:1.5;white-space:normal;">${entry.description ?? entry.id}</span>
+            <span style="font-size:9px;color:#b3b3b3;letter-spacing:0.35px;line-height:1.4;white-space:normal;min-height:42px;">${entry.description ?? entry.id}</span>
           </button>
-        `).join('')}
+        `;
+        }).join('')}
       </div>
     `;
 
     summary.textContent = `${entries.length} item${entries.length === 1 ? '' : 's'} in ${this.selectedSpawnCategory}`;
+
+    catalog.querySelectorAll('canvas[data-spawn-preview]').forEach((canvas) => {
+      const entryId = (canvas as HTMLCanvasElement).dataset.spawnPreview;
+      if (!entryId) return;
+      const entry = entries.find((item) => item.id === entryId);
+      if (!entry) return;
+      this.createPreviewRenderer(canvas as HTMLCanvasElement, entry);
+    });
+    this.startPreviewLoop();
 
     catalog.querySelectorAll('.editor-spawn-btn').forEach((button) => {
       button.addEventListener('click', () => {
@@ -637,6 +684,119 @@ export class EditorMenu {
         if (type) this.spawnObject(type);
       });
     });
+  }
+
+  private disposePreviewRenderers(): void {
+    if (this.previewAnimationHandle !== null) {
+      cancelAnimationFrame(this.previewAnimationHandle);
+      this.previewAnimationHandle = null;
+    }
+    this.previewRenderers.clear();
+    if (this.previewRenderer) {
+      this.previewRenderer.dispose();
+      this.previewRenderer = null;
+    }
+    if (this.previewRendererCanvas && this.previewRendererCanvas.parentNode) {
+      this.previewRendererCanvas.parentNode.removeChild(this.previewRendererCanvas);
+    }
+    this.previewRendererCanvas = null;
+  }
+
+  private startPreviewLoop(): void {
+    if (this.previewAnimationHandle !== null) return;
+    if (!this.ensureSharedPreviewRenderer()) return;
+
+    const loop = (): void => {
+      const time = performance.now() * 0.001;
+      const sharedCanvas = this.previewRendererCanvas;
+      const sharedRenderer = this.previewRenderer;
+      if (!sharedCanvas || !sharedRenderer) {
+        this.previewAnimationHandle = requestAnimationFrame(loop);
+        return;
+      }
+
+      for (const preview of this.previewRenderers.values()) {
+        preview.objectRoot.rotation.y = time * 0.5;
+        preview.camera.aspect = sharedCanvas.width / sharedCanvas.height;
+        preview.camera.updateProjectionMatrix();
+        sharedRenderer.render(preview.scene, preview.camera);
+
+        const targetCtx = preview.canvas.getContext('2d');
+        if (targetCtx) {
+          targetCtx.clearRect(0, 0, preview.canvas.width, preview.canvas.height);
+          targetCtx.drawImage(sharedCanvas, 0, 0, preview.canvas.width, preview.canvas.height);
+        }
+      }
+      this.previewAnimationHandle = requestAnimationFrame(loop);
+    };
+    this.previewAnimationHandle = requestAnimationFrame(loop);
+  }
+
+  private createPreviewRenderer(canvas: HTMLCanvasElement, entry: EditorSpawnEntry): void {
+    const scene = new THREE.Scene();
+    const camera = createPreviewCamera(canvas);
+    addStandardPreviewLights(scene);
+    addPreviewGround(scene);
+
+    const objectRoot = new THREE.Group();
+    objectRoot.position.y = -0.2;
+    const previewObject = this.buildSpawnPreviewObject(entry);
+    objectRoot.add(previewObject);
+    scene.add(objectRoot);
+
+    this.previewRenderers.set(entry.id, { scene, camera, objectRoot, canvas });
+  }
+
+  private ensureSharedPreviewRenderer(): boolean {
+    if (this.previewRenderer && this.previewRendererCanvas) return true;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 260;
+    canvas.height = 120;
+    canvas.style.display = 'none';
+    document.body.appendChild(canvas);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    renderer.setClearColor(0x090909, 1);
+    renderer.setSize(canvas.width, canvas.height, false);
+    renderer.setPixelRatio(window.devicePixelRatio ?? 1);
+
+    this.previewRendererCanvas = canvas;
+    this.previewRenderer = renderer;
+    return true;
+  }
+
+  private buildSpawnPreviewObject(entry: EditorSpawnEntry): THREE.Object3D {
+    const previewPosition = { x: 0, y: 0, z: 0 };
+    const spawnRequest = entry.buildSpawnRequest?.(previewPosition);
+    if (spawnRequest && spawnRequest.renderData) {
+      const object = buildRenderDataPreview(spawnRequest.renderData);
+      if (object) {
+        object.rotation.set(-0.18, 0.25, 0);
+        return object;
+      }
+    }
+    return this.createMissingPreview();
+  }
+
+  private createMissingPreview(): THREE.Object3D {
+    const group = new THREE.Group();
+    const warningMaterial = new THREE.MeshPhongMaterial({ color: 0xff2f2f, flatShading: true });
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.18, 1.2), warningMaterial);
+    group.add(slab);
+
+    const crossMaterial = new THREE.MeshPhongMaterial({ color: 0xffffff, flatShading: true });
+    const crossA = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.7, 0.12), crossMaterial);
+    crossA.rotation.z = Math.PI * 0.25;
+    const crossB = crossA.clone();
+    crossB.rotation.z = -Math.PI * 0.25;
+    group.add(crossA, crossB);
+
+    const warningDot = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 12), new THREE.MeshPhongMaterial({ color: 0xffffff }));
+    warningDot.position.set(0, 0.4, 0);
+    group.add(warningDot);
+
+    return group;
   }
 
   private getSpawnPosition(): { x: number; y: number; z: number } | null {

@@ -6,10 +6,11 @@ import {
   type SystemContext,
   type Vector3,
 } from '@engine/1-kernel/core/public-api';
+import * as Engine from '../../../0-foundation/foundation/Engine';
 import type { PrefabPlacementSystem } from './PrefabPlacementSystem';
 
 interface ToolCoordinatorAdapter {
-  getActiveTool(): 'SELECT' | 'PAINT' | 'WHITEBOX';
+  getActiveTool(): 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN';
   beginPaintStroke(reason?: string): boolean;
   endPaintStroke(reason?: string): boolean;
 }
@@ -17,6 +18,7 @@ interface ToolCoordinatorAdapter {
 export interface EditorPainterSystemConfig {
   toolCoordinator: ToolCoordinatorAdapter;
   placementSystem: PrefabPlacementSystem;
+  scene: THREE.Scene;
   enableLogging?: boolean;
 }
 
@@ -39,7 +41,9 @@ const DEFAULT_CONFIG: PainterConfigState = {
 export class EditorPainterSystem implements RoutedInputHandler {
   private readonly toolCoordinator: ToolCoordinatorAdapter;
   private readonly placementSystem: PrefabPlacementSystem;
+  private readonly scene: THREE.Scene;
   private readonly enableLogging: boolean;
+  private readonly paintIndicatorRadius = 0.75;
   private config: PainterConfigState = { ...DEFAULT_CONFIG };
   private systemContext: SystemContext | null = null;
   private readonly lifecycleDisposers: Array<() => void> = [];
@@ -48,10 +52,15 @@ export class EditorPainterSystem implements RoutedInputHandler {
   private lastPaintAt = 0;
   private readonly minPaintIntervalMs = 50;
 
+  private paintIndicatorObject: THREE.Line | null = null;
+
   constructor(config: EditorPainterSystemConfig) {
     this.toolCoordinator = config.toolCoordinator;
     this.placementSystem = config.placementSystem;
+    this.scene = config.scene;
     this.enableLogging = config.enableLogging ?? false;
+
+    this.paintIndicatorObject = this.createPaintIndicator(this.scene);
 
     this.lifecycleDisposers.push(
       gameBus.on('EDITOR_PAINTER_CONFIG_CHANGED', (payload) => {
@@ -66,10 +75,17 @@ export class EditorPainterSystem implements RoutedInputHandler {
       gameBus.on('EDITOR_TOOL_CHANGED', ({ tool }) => {
         if (tool !== 'PAINT') {
           this.endStroke('tool_changed');
+          this.hidePaintIndicator();
         }
       }),
-      gameBus.on('ENGINE_RESET', () => this.endStroke('engine_reset')),
-      gameBus.on('ROUND_TRANSITION', () => this.endStroke('round_transition')),
+      gameBus.on('ENGINE_RESET', () => {
+        this.endStroke('engine_reset');
+        this.hidePaintIndicator();
+      }),
+      gameBus.on('ROUND_TRANSITION', () => {
+        this.endStroke('round_transition');
+        this.hidePaintIndicator();
+      }),
     );
   }
 
@@ -101,6 +117,12 @@ export class EditorPainterSystem implements RoutedInputHandler {
     while (this.lifecycleDisposers.length > 0) {
       this.lifecycleDisposers.pop()?.();
     }
+    if (this.paintIndicatorObject) {
+      this.scene.remove(this.paintIndicatorObject);
+      this.paintIndicatorObject.geometry.dispose();
+      (this.paintIndicatorObject.material as THREE.Material).dispose();
+      this.paintIndicatorObject = null;
+    }
   }
 
   getCapabilities(): SystemCapabilities {
@@ -129,6 +151,7 @@ export class EditorPainterSystem implements RoutedInputHandler {
   handlePointerDown(event: MouseEvent): boolean {
     if (event.button !== 0) return false;
     if (this.toolCoordinator.getActiveTool() !== 'PAINT') return false;
+    if (!this.config.selectedPrefabId) return false;
 
     event.preventDefault();
     if (!this.toolCoordinator.beginPaintStroke('pointer_down')) {
@@ -138,12 +161,22 @@ export class EditorPainterSystem implements RoutedInputHandler {
     this.lastPaintPoint = null;
     this.lastPaintAt = 0;
     this.paintAtPointer(event);
+    this.updatePaintIndicator(this.placementSystem.pickGroundPointFromPointer(event));
     return true;
   }
 
   handlePointerMove(event: MouseEvent): boolean {
-    if (this.toolCoordinator.getActiveTool() !== 'PAINT') return false;
-    if (!this.isStrokeActive) return false;
+    if (this.toolCoordinator.getActiveTool() !== 'PAINT') {
+      return false;
+    }
+
+    const hit = this.placementSystem.pickGroundPointFromPointer(event);
+    this.updatePaintIndicator(hit);
+
+    if (!this.isStrokeActive) {
+      return true;
+    }
+
     this.paintAtPointer(event);
     return true;
   }
@@ -168,15 +201,63 @@ export class EditorPainterSystem implements RoutedInputHandler {
 
     const scale = randomBetween(this.config.randomScaleMin, this.config.randomScaleMax);
     const rotationY = THREE.MathUtils.degToRad(randomBetween(0, this.config.randomRotation));
-    this.placementSystem.placePrefab(this.config.selectedPrefabId, {
+    const entity = this.placementSystem.placePrefab(this.config.selectedPrefabId, {
       position: { ...hit.point },
       rotation: { x: 0, y: rotationY, z: 0 },
       scale: { x: scale, y: scale, z: scale },
       source: 'paint',
     });
 
+    if (!entity) {
+      this.spawnEditorMenuPrefabFallback(this.config.selectedPrefabId, hit.point, rotationY, scale);
+    }
+
     this.lastPaintPoint = { ...hit.point };
     this.lastPaintAt = now;
+  }
+
+  private spawnEditorMenuPrefabFallback(prefabId: string, point: Vector3, rotationY: number, scale: number): void {
+    const editorMenu = Engine.getEditorMenu?.();
+    if (!editorMenu) return;
+
+    const entry = editorMenu.getSpawnLibraryEntries()?.find((item) => item.id === prefabId);
+    if (!entry?.spawn) return;
+
+    const entity = entry.spawn({ x: point.x, y: point.y, z: point.z });
+    if (!entity) return;
+
+    entity.setRotation({ x: 0, y: rotationY, z: 0 });
+    entity.setScale({ x: scale, y: scale, z: scale });
+    const editorPlacement = entity.getComponent('editorPlacement')?.data as Record<string, unknown> | undefined;
+    if (!editorPlacement) {
+      entity.addComponent({
+        name: 'editorPlacement',
+        data: {
+          serialize: true,
+          kind: 'entity',
+          prefabId,
+          entityType: entity.type,
+          authority: 'local',
+          label: entry.label,
+        },
+      });
+    }
+
+    Engine.getEntityRenderer()?.syncEntity(entity);
+    gameBus.emit('EDITOR_PREFAB_PLACED', {
+      prefabId,
+      entityId: entity.id,
+      authority: 'local',
+      position: entity.getPosition(),
+      rotation: entity.getRotation(),
+      scale: entity.getScale(),
+      timestamp: Engine.time.now(),
+    });
+    gameBus.emit('stateMutation', {
+      source: 'EditorPainterSystem',
+      path: `entities.${entity.id}`,
+      changedCount: 1,
+    });
   }
 
   private endStroke(reason: string): void {
@@ -185,6 +266,64 @@ export class EditorPainterSystem implements RoutedInputHandler {
     this.lastPaintPoint = null;
     this.toolCoordinator.endPaintStroke(reason);
     this.log(`Paint stroke ended (${reason})`);
+  }
+
+  private createPaintIndicator(scene: THREE.Scene): THREE.Line {
+    const segments = 64;
+    const positions = new Float32Array((segments + 1) * 3);
+    for (let index = 0; index <= segments; index += 1) {
+      const theta = (index / segments) * Math.PI * 2;
+      positions[index * 3 + 0] = Math.cos(theta) * this.paintIndicatorRadius;
+      positions[index * 3 + 1] = 0;
+      positions[index * 3 + 2] = Math.sin(theta) * this.paintIndicatorRadius;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+    const material = new THREE.LineBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
+    });
+
+    const indicator = new THREE.LineLoop(geometry, material);
+    indicator.name = 'FoliagePaintIndicator';
+    indicator.visible = false;
+    indicator.matrixAutoUpdate = false;
+    indicator.renderOrder = 999;
+    scene.add(indicator);
+    return indicator;
+  }
+
+  private updatePaintIndicator(hit: { point: Vector3; normal: Vector3 } | null): void {
+    if (!this.paintIndicatorObject) return;
+    if (!hit || this.toolCoordinator.getActiveTool() !== 'PAINT') {
+      this.hidePaintIndicator();
+      return;
+    }
+
+    this.paintIndicatorObject.visible = true;
+    const material = this.paintIndicatorObject.material as THREE.LineBasicMaterial;
+    const isActive = !!this.config.selectedPrefabId;
+    material.color.setHex(isActive ? 0xffffff : 0x888888);
+    material.opacity = isActive ? 0.8 : 0.4;
+
+    const position = new THREE.Vector3(hit.point.x, hit.point.y + 0.05, hit.point.z);
+    this.paintIndicatorObject.position.copy(position);
+    const up = new THREE.Vector3(0, 1, 0);
+    this.paintIndicatorObject.quaternion.setFromUnitVectors(up, new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z).normalize());
+    this.paintIndicatorObject.updateMatrix();
+  }
+
+  private hidePaintIndicator(): void {
+    if (!this.paintIndicatorObject) return;
+    this.paintIndicatorObject.visible = false;
+  }
+
+  hasSelectedPrefab(): boolean {
+    return !!this.config.selectedPrefabId;
   }
 
   private log(message: string): void {

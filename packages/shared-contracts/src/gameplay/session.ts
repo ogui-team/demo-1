@@ -5,7 +5,7 @@
  */
 
 export type LobbyStatus = 'waiting' | 'countdown' | 'in_game';
-export type GameModeId = 'ffa' | 'horde' | 'drift_bomb';
+export type GameModeId = 'ffa' | 'horde' | 'drift_bomb' | 'rts';
 export type RoundStatus = 'warmup' | 'active' | 'ended';
 
 /**

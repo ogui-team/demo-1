@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MultiplayerClient } from '../../../../client/src/engine/network/MultiplayerClient'
-import { gameBus, logEvent } from '@engine/core/public-api'
+import { MultiplayerClient } from '../../../../client/src/3-network/network/MultiplayerClient'
+import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION } from '../../../../client/src/3-network/network/SnapshotContract'
+import * as EnginePublicApi from '../../../../client/src/1-kernel/core/public-api'
 
-vi.mock('@engine/core/public-api', () => ({
-  gameBus: { emit: vi.fn() },
-  logEvent: vi.fn(),
-}))
+const mockGameBusEmit = vi.fn()
+const mockLogEvent = vi.fn()
 
 class FakeWebSocket {
   static OPEN = 1
@@ -32,21 +31,20 @@ declare global {
 
 describe('MultiplayerClient', () => {
   let client: any
-  let mockGameBusEmit: ReturnType<typeof vi.fn>
-  let mockLogEvent: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     FakeWebSocket.instances = []
     globalThis.WebSocket = FakeWebSocket as any
     globalThis.fetch = vi.fn()
-    mockGameBusEmit = (gameBus as any).emit
-    mockLogEvent = logEvent as ReturnType<typeof vi.fn>
+    vi.spyOn(EnginePublicApi.gameBus, 'emit').mockImplementation(mockGameBusEmit)
+    vi.spyOn(EnginePublicApi, 'logEvent').mockImplementation(mockLogEvent)
     mockGameBusEmit.mockClear()
     mockLogEvent.mockClear()
     client = new MultiplayerClient()
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     delete globalThis.WebSocket
     delete globalThis.fetch
   })
@@ -204,7 +202,7 @@ describe('MultiplayerClient', () => {
       mode: 'ffa',
     }))
 
-    expect(client.inGame).toBe(true)
+    expect(client.inGame).toBe(false)
     expect(connectedFn).toHaveBeenCalledWith({ playerId: 'player-456', roomId: 'session-456', hosted: false })
     expect(gameStartFn).toHaveBeenCalledWith({ map: 'arena', mode: 'ffa', sessionId: 'session-456', late: true })
   })
@@ -272,6 +270,45 @@ describe('MultiplayerClient', () => {
 
     expect(ws.send).toHaveBeenCalledWith(expect.stringContaining('INVENTORY_STATE_SYNC'))
     expect(ws.send).toHaveBeenCalledWith(expect.stringContaining('ABILITY_STATE_SYNC'))
+  })
+
+  it('resolves local player id from FULL_SYNC_DATA when join identity is not yet known', () => {
+    const fullSyncFn = vi.fn()
+    client.on('full_sync_data', fullSyncFn)
+
+    ;(client as any)._handleMessage(JSON.stringify({
+      type: 'FULL_SYNC_DATA',
+      playerId: 'player-999',
+      tick: 5,
+      ack: 2,
+      entities: [{ id: 'player-999', type: 'player', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 } }],
+      localPlayerId: 'player-999',
+      timestamp: 2000,
+    }))
+
+    expect(client.playerId).toBe('player-999')
+    expect(fullSyncFn).toHaveBeenCalledWith(expect.objectContaining({ playerId: 'player-999' }))
+  })
+
+  it('resolves local player id from AUTHORITATIVE_SNAPSHOT payload when join identity arrives late', () => {
+    const authoritativeFn = vi.fn()
+    client.on('authoritative_snapshot', authoritativeFn)
+
+    const snapshotMessage = {
+      type: 'AUTHORITATIVE_SNAPSHOT',
+      schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+      deltaMode: SNAPSHOT_DELTA_MODE,
+      tick: 1,
+      ack: 0,
+      localPlayerId: 'player-777',
+      entities: [{ id: 'player-777', type: 'player', position: { x: 1, y: 2, z: 3 }, rotation: { x: 0, y: 0, z: 0 } }],
+      events: [],
+    }
+
+    ;(client as any)._handleMessage(JSON.stringify(snapshotMessage))
+
+    expect(client.playerId).toBe('player-777')
+    expect(authoritativeFn).toHaveBeenCalled()
   })
 
   it('requests a full sync over the websocket', () => {

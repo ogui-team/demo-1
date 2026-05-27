@@ -589,7 +589,9 @@ export class EntityManager {
 
     // Register all existing entities with the new scene graph
     for (const entity of this.activeEntities.values()) {
-      sceneGraph.registerEntity(entity);
+      if (!sceneGraph.hasEntity(entity.id)) {
+        sceneGraph.registerEntity(entity);
+      }
     }
 
     if (this.config.enableLogging) {

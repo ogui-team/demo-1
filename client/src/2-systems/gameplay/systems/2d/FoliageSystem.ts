@@ -130,6 +130,9 @@ export class FoliageSystem {
   private readonly scene = new THREE.Scene();
   private readonly batches = new Map<string, FoliageBatch>();
   private instances: FoliageInstanceData[] = [];
+  private currentInstanceRevision = '';
+  private pendingInstances: FoliageInstanceData[] | null = null;
+  private needsRebuild = false;
   private systemContext: SystemContext | null = null;
   private visibleCount = 0;
   private lastVisibleCount = -1;
@@ -150,8 +153,16 @@ export class FoliageSystem {
     this.instances.push(instance);
   }
 
+  setFoliageInstances(instances: FoliageInstanceData[]): void {
+    this.pendingInstances = instances;
+    this.needsRebuild = true;
+  }
+
   clearFoliage(): void {
     this.instances = [];
+    this.pendingInstances = [];
+    this.currentInstanceRevision = '';
+    this.needsRebuild = true;
     for (const batch of this.batches.values()) {
       batch.updateSprites([]);
     }
@@ -169,9 +180,23 @@ export class FoliageSystem {
 
     if (!atlasSystem || !camera2D || !materialManager) return;
 
+    if (this.pendingInstances !== null) {
+      this.instances = this.pendingInstances;
+      this.pendingInstances = null;
+    }
+
     const bounds = camera2D.getBounds();
     const worldCamera = camera2D.getWorldCamera();
     const engineTime = typeof Engine !== 'undefined' ? Engine.time.seconds() : performance.now() / 1000;
+
+    if (!this.needsRebuild) {
+      for (const batch of this.batches.values()) {
+        batch.setTime(engineTime);
+      }
+      return;
+    }
+
+    this.needsRebuild = false;
 
     // Bucket visible instances per atlasId
     const grouped = new Map<string, BatchedSprite2D[]>();

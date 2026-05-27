@@ -126,6 +126,25 @@ describe('LobbyManager', () => {
     expect(room.maxPlayers).toBe(4)
   })
 
+  it('allows the host to set RTS lobby mode', () => {
+    const room = lobby.createRoom()
+    lobby.joinRoom(ws1, room.id, 'p1', 'Alice')
+
+    lobby.handleLobbyAction(ws1, 'LOBBY_MODE', { mode: 'rts' })
+
+    expect(room.selectedMode).toBe('rts')
+  })
+
+  it('updates player team when LOBBY_TEAM is sent in team-based lobbies', () => {
+    const room = lobby.createRoom()
+    lobby.joinRoom(ws1, room.id, 'p1', 'Alice')
+    room.selectedMode = 'rts'
+
+    lobby.handleLobbyAction(ws1, 'LOBBY_TEAM', { team: 'attacker' })
+
+    expect(room.players.get('p1')?.team).toBe('attacker')
+  })
+
   it('forces start immediately when host requests it', () => {
     vi.useFakeTimers()
     const started: any[] = []

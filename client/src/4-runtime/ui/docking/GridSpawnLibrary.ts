@@ -5,6 +5,8 @@
  * Supports drag-and-drop and click-to-spawn.
  */
 
+import * as THREE from 'three';
+import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera } from '../preview/RenderDataPreview';
 import type { SpawnLibraryMetadata } from '../SpawnLibraryMetadata';
 
 export interface GridSpawnLibraryOptions {
@@ -17,14 +19,27 @@ export interface GridSpawnLibraryOptions {
 export class GridSpawnLibrary {
   private readonly root: HTMLDivElement;
   private readonly searchInput: HTMLInputElement;
+  private readonly categoryBar: HTMLDivElement;
   private readonly grid: HTMLDivElement;
   private entries: SpawnLibraryMetadata[] = [];
   private filteredEntries: SpawnLibraryMetadata[] = [];
   private readonly options: GridSpawnLibraryOptions;
+  private selectedCategory: string | null = null;
+  private categories: Map<string, SpawnLibraryMetadata[]> = new Map();
+  private readonly previewCache: Map<string, string> = new Map();
+  private previewRendererCanvas: HTMLCanvasElement | null = null;
+  private previewRenderer: THREE.WebGLRenderer | null = null;
+  private readonly hoverAnimationHandles: Map<HTMLCanvasElement, number> = new Map();
+  private readonly hoverPreviewScenes: WeakMap<HTMLCanvasElement, {
+    scene: THREE.Scene;
+    camera: THREE.PerspectiveCamera;
+    object: THREE.Object3D;
+    lastFrameTime: number;
+  }> = new WeakMap();
 
   constructor(options: GridSpawnLibraryOptions) {
     this.options = options;
-    this.entries = options.entries;
+    this.entries = options.entries ?? [];
 
     // Root container
     this.root = document.createElement('div');
@@ -55,7 +70,21 @@ export class GridSpawnLibrary {
       'font-size:12px',
     ].join(';');
     this.searchInput.dataset.uiInteractive = 'true';
-    this.searchInput.addEventListener('input', () => this.filterAndRender());
+    if (this.searchInput) {
+      this.searchInput.addEventListener('input', () => this.filterAndRender());
+    }
+
+    // Category navigation bar
+    this.categoryBar = document.createElement('div');
+    this.categoryBar.style.cssText = [
+      'display:flex',
+      'gap:4px',
+      'flex-wrap:wrap',
+      'overflow-x:auto',
+      'padding-bottom:4px',
+      'flex:0 0 auto',
+    ].join(';');
+    this.categoryBar.dataset.uiInteractive = 'true';
 
     // Grid container
     this.grid = document.createElement('div');
@@ -69,39 +98,158 @@ export class GridSpawnLibrary {
     ].join(';');
     this.grid.dataset.uiInteractive = 'true';
 
-    this.root.append(this.searchInput, this.grid);
+    this.root.append(this.searchInput, this.categoryBar, this.grid);
+    this.rebuildCategories();
     this.filterAndRender();
   }
 
   getElement(): HTMLElement {
+    if (!this.root) throw new Error('[GridSpawnLibrary] Root element not initialized');
     return this.root;
   }
 
-  setEntries(entries: SpawnLibraryMetadata[]): void {
-    this.entries = [...entries];
-    this.filterAndRender();
+  setEntries(entries: SpawnLibraryMetadata[] | null | undefined): void {
+    if (!entries) entries = [];
+    try {
+      this.entries = [...entries];
+      this.rebuildCategories();
+      this.filterAndRender();
+    } catch (error) {
+      console.error('[GridSpawnLibrary.setEntries] Error:', error);
+    }
+  }
+
+  private rebuildCategories(): void {
+    try {
+      this.categories.clear();
+      
+      // Group entries by category
+      if (Array.isArray(this.entries)) {
+        for (const entry of this.entries) {
+          if (!entry) continue;
+          const category = (entry?.category || '').toString() || 'Uncategorized';
+          if (!this.categories.has(category)) {
+            this.categories.set(category, []);
+          }
+          const catList = this.categories.get(category);
+          if (catList) {
+            catList.push(entry);
+          }
+        }
+      }
+
+      // Rebuild category buttons
+      if (!this.categoryBar) return;
+      this.categoryBar.replaceChildren?.();
+      
+      // Add "All" button
+      const allBtn = this.createCategoryButton('All', null, this.selectedCategory === null);
+      if (allBtn && this.categoryBar) this.categoryBar.appendChild(allBtn);
+
+      // Add category buttons
+      const categoryEntries = Array.from(this.categories.entries()).sort();
+      for (const [category, entries] of categoryEntries) {
+        if (!category || !Array.isArray(entries)) continue;
+        const btn = this.createCategoryButton(
+          `${category} (${entries.length})`,
+          category,
+          this.selectedCategory === category
+        );
+        if (btn && this.categoryBar) this.categoryBar.appendChild(btn);
+      }
+    } catch (error) {
+      console.error('[GridSpawnLibrary.rebuildCategories] Error:', error);
+    }
+  }
+
+  private createCategoryButton(label: string, category: string | null, isActive: boolean): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    btn.dataset.uiInteractive = 'true';
+    btn.style.cssText = [
+      'height:24px',
+      'padding:0 10px',
+      'border:1px solid ' + (isActive ? 'var(--suite-fg-0)' : 'var(--suite-border)'),
+      'background:' + (isActive ? 'color-mix(in srgb, var(--suite-accent) 30%, transparent)' : 'var(--suite-bg-0)'),
+      'color:' + (isActive ? 'var(--suite-accent)' : 'var(--suite-fg-0)'),
+      'border-radius:4px',
+      'cursor:pointer',
+      'font-size:11px',
+      'font-weight:' + (isActive ? 'bold' : 'normal'),
+      'transition:all 150ms ease',
+      'white-space:nowrap',
+      'flex-shrink:0',
+    ].join(';');
+
+    btn.addEventListener('click', () => {
+      this.selectedCategory = category;
+      this.rebuildCategories();
+      this.filterAndRender();
+    });
+
+    btn.addEventListener('mouseenter', () => {
+      if (!isActive) {
+        btn.style.borderColor = 'var(--suite-fg-0)';
+      }
+    });
+
+    btn.addEventListener('mouseleave', () => {
+      if (!isActive) {
+        btn.style.borderColor = 'var(--suite-border)';
+      }
+    });
+
+    return btn;
   }
 
   private filterAndRender(): void {
-    const query = this.searchInput.value.trim().toLowerCase();
-    this.filteredEntries = this.entries.filter((entry) => {
-      if (query.length === 0) return true;
-      return [entry.label, entry.id, entry.category, entry.description ?? '']
-        .some((value) => value.toLowerCase().includes(query));
-    });
+    try {
+      // Safe query extraction
+      let query = '';
+      if (this.searchInput) {
+        const val = this.searchInput.value;
+        if (typeof val === 'string') {
+          query = val.trim().toLowerCase();
+        }
+      }
+      
+      // Get source entries based on selected category
+      let sourceEntries: SpawnLibraryMetadata[] = [];
+      if (this.selectedCategory === null) {
+        sourceEntries = Array.isArray(this.entries) ? this.entries : [];
+      } else if (this.selectedCategory && this.categories.has(this.selectedCategory)) {
+        sourceEntries = this.categories.get(this.selectedCategory) ?? [];
+      }
 
-    this.grid.replaceChildren();
+      // Filter by search query
+      this.filteredEntries = (Array.isArray(sourceEntries) ? sourceEntries : []).filter((entry) => {
+        if (!entry) return false;
+        if (query.length === 0) return true;
+        const searchStr = `${entry.label ?? ''} ${entry.id ?? ''} ${entry.category ?? ''} ${entry.description ?? ''}`;
+        return searchStr.toLowerCase().includes(query);
+      });
 
-    if (this.filteredEntries.length === 0) {
-      const empty = document.createElement('div');
-      empty.textContent = 'No prefabs match the filter.';
-      empty.style.cssText = 'grid-column:1/-1;padding:20px;text-align:center;color:var(--suite-fg-2);font-size:12px;';
-      this.grid.appendChild(empty);
-      return;
-    }
+      if (!this.grid) return;
+      this.grid.replaceChildren?.();
 
-    for (const entry of this.filteredEntries) {
-      this.grid.appendChild(this.createCard(entry));
+      if (this.filteredEntries.length === 0) {
+        const empty = document.createElement('div');
+        empty.textContent = query.length > 0 
+          ? 'No prefabs match the filter.' 
+          : 'No prefabs in this category.';
+        empty.style.cssText = 'grid-column:1/-1;padding:20px;text-align:center;color:var(--suite-fg-2);font-size:12px;';
+        if (this.grid) this.grid.appendChild(empty);
+        return;
+      }
+
+      for (const entry of this.filteredEntries) {
+        if (!entry) continue;
+        const card = this.createCard(entry);
+        if (card && this.grid) this.grid.appendChild(card);
+      }
+    } catch (error) {
+      console.error('[GridSpawnLibrary.filterAndRender] Error:', error);
     }
   }
 
@@ -124,11 +272,18 @@ export class GridSpawnLibrary {
     card.addEventListener('mouseenter', () => {
       card.style.background = 'var(--suite-bg-2)';
       card.style.borderColor = 'var(--suite-fg-1)';
+      if (entry.previewRenderData) {
+        this.startHoverAnimation(canvas, entry);
+      }
     });
 
     card.addEventListener('mouseleave', () => {
       card.style.background = 'var(--suite-bg-0)';
       card.style.borderColor = 'var(--suite-border)';
+      this.stopHoverAnimation(canvas);
+      if (entry.previewRenderData) {
+        this.renderPreview(canvas, entry);
+      }
     });
 
     // Thumbnail canvas for 3D preview
@@ -152,8 +307,12 @@ export class GridSpawnLibrary {
     canvas.style.cssText = 'width:100%;height:100%;display:block;';
     thumbnailContainer.appendChild(canvas);
 
-    // Render 3D thumbnail
-    this.renderThumbnail(canvas, entry);
+    // Render preview thumbnail
+    if (entry.previewRenderData) {
+      this.renderPreview(canvas, entry);
+    } else {
+      this.renderThumbnail(canvas, entry);
+    }
 
     // Label
     const label = document.createElement('div');
@@ -189,6 +348,11 @@ export class GridSpawnLibrary {
     card.addEventListener('dragstart', (e) => {
       card.style.cursor = 'grabbing';
       this.options.onDragStart?.(entry.id);
+      window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-start', {
+        detail: { prefabId: entry.id },
+        bubbles: true,
+        composed: true,
+      }));
       if (e.dataTransfer) {
         e.dataTransfer.setData('EDITOR_SPAWN_PREFAB', entry.id);
         e.dataTransfer.setData('application/x-editor-prefab', entry.id);
@@ -208,53 +372,166 @@ export class GridSpawnLibrary {
     card.addEventListener('dragend', () => {
       card.style.cursor = 'grab';
       this.options.onDragEnd?.(entry.id);
+      window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-end', {
+        detail: { prefabId: entry.id },
+        bubbles: true,
+        composed: true,
+      }));
     });
 
     card.append(thumbnailContainer, label, category);
     return card;
   }
 
+  private renderPreview(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
+    const cacheKey = entry.id;
+    const cachedDataUrl = this.previewCache.get(cacheKey);
+    if (cachedDataUrl) {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const image = new Image();
+      image.onload = () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      };
+      image.src = cachedDataUrl;
+      return;
+    }
+
+    const renderData = entry.previewRenderData;
+    if (!renderData) {
+      this.renderThumbnail(canvas, entry);
+      return;
+    }
+
+    const scene = new THREE.Scene();
+    const camera = createPreviewCamera(canvas);
+    addStandardPreviewLights(scene);
+    addPreviewGround(scene);
+
+    const previewObject = buildRenderDataPreview(renderData);
+    if (!previewObject) {
+      this.renderThumbnail(canvas, entry);
+      return;
+    }
+    previewObject.rotation.set(-0.18, 0.25, 0);
+    scene.add(previewObject);
+
+    if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) {
+      this.renderThumbnail(canvas, entry);
+      return;
+    }
+
+    const sharedRenderer = this.previewRenderer;
+    if (!sharedRenderer) {
+      this.renderThumbnail(canvas, entry);
+      return;
+    }
+
+    sharedRenderer.render(scene, camera);
+
+    try {
+      const dataUrl = this.previewRendererCanvas?.toDataURL('image/png');
+      if (dataUrl) {
+        this.previewCache.set(cacheKey, dataUrl);
+      }
+    } catch (error) {
+      // Ignore preview caching failures
+    }
+  }
+
+  private startHoverAnimation(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
+    if (this.hoverAnimationHandles.has(canvas)) return;
+    const renderData = entry.previewRenderData;
+    if (!renderData) return;
+    if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) return;
+
+    let preview = this.hoverPreviewScenes.get(canvas);
+    if (!preview) {
+      const scene = new THREE.Scene();
+      const camera = createPreviewCamera(canvas);
+      addStandardPreviewLights(scene);
+      addPreviewGround(scene);
+
+      const previewObject = buildRenderDataPreview(renderData);
+      if (!previewObject) return;
+      previewObject.rotation.set(-0.18, 0.25, 0);
+      scene.add(previewObject);
+
+      preview = {
+        scene,
+        camera,
+        object: previewObject,
+        lastFrameTime: performance.now(),
+      };
+      this.hoverPreviewScenes.set(canvas, preview);
+    }
+
+    const tick = (timestamp: number) => {
+      const currentPreview = this.hoverPreviewScenes.get(canvas);
+      if (!currentPreview) return;
+      const dt = Math.max(0, Math.min(0.1, (timestamp - currentPreview.lastFrameTime) / 1000));
+      currentPreview.lastFrameTime = timestamp;
+      currentPreview.object.rotation.y += dt * 0.4;
+      currentPreview.object.rotation.y %= Math.PI * 2;
+
+      if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) return;
+      const sharedRenderer = this.previewRenderer;
+      if (!sharedRenderer) return;
+      sharedRenderer.render(currentPreview.scene, currentPreview.camera);
+
+      const ctx = canvas.getContext('2d');
+      if (ctx && this.previewRendererCanvas) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(this.previewRendererCanvas, 0, 0, canvas.width, canvas.height);
+      }
+
+      const handle = requestAnimationFrame(tick);
+      this.hoverAnimationHandles.set(canvas, handle);
+    };
+
+    const handle = requestAnimationFrame(tick);
+    this.hoverAnimationHandles.set(canvas, handle);
+  }
+
+  private stopHoverAnimation(canvas: HTMLCanvasElement): void {
+    const handle = this.hoverAnimationHandles.get(canvas);
+    if (handle != null) {
+      cancelAnimationFrame(handle);
+      this.hoverAnimationHandles.delete(canvas);
+    }
+  }
+
   private renderThumbnail(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Clear canvas
-    ctx.fillStyle = '#1a1a1a';
-    ctx.fillRect(0, 0, 100, 100);
+    const backgroundColor = entry.accentColor ?? '#202020';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = backgroundColor;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Parse accent color
-    const accentColor = entry.accentColor ? entry.accentColor : '#4488ff';
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath();
+    ctx.arc(canvas.width * 0.5, canvas.height * 0.44, canvas.width * 0.26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
-    // Draw based on entry type
-    const label = entry.label.toLowerCase();
-    const glyph = entry.glyph?.toLowerCase() ?? '';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(canvas.width * 0.3, canvas.height * 0.55, canvas.width * 0.4, canvas.height * 0.15);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(canvas.width * 0.3, canvas.height * 0.55, canvas.width * 0.4, canvas.height * 0.15);
 
-    if (label.includes('wall') || label.includes('castle') || glyph.includes('🧱')) {
-      this.drawWall(ctx, accentColor);
-    } else if (label.includes('spawn') || label.includes('point') || glyph.includes('🗝️')) {
-      this.drawSphere(ctx, accentColor);
-    } else if (label.includes('enemy') || label.includes('zombie') || glyph.includes('🎃')) {
-      this.drawCone(ctx, accentColor);
-    } else if (label.includes('weapon') || label.includes('pistol') || label.includes('gun') || label.includes('rifle') || label.includes('fireball') || glyph.includes('⚔️')) {
-      this.drawWeapon(ctx, accentColor);
-    } else if (label.includes('health') || label.includes('medkit') || glyph.includes('❤️')) {
-      this.drawCube(ctx, accentColor);
-    } else if (label.includes('ammo') || label.includes('pickup')) {
-      this.drawCylinder(ctx, accentColor);
-    } else if (label.includes('door') || label.includes('gate')) {
-      this.drawDoor(ctx, accentColor);
-    } else if (label.includes('floor') || label.includes('platform')) {
-      this.drawPlatform(ctx, accentColor);
-    } else {
-      this.drawOctahedron(ctx, accentColor);
+    const glyph = entry.glyph?.trim();
+    if (glyph) {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `${Math.round(canvas.height * 0.35)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(glyph, canvas.width * 0.5, canvas.height * 0.42);
     }
-
-    // Add subtle lighting effect
-    const gradient = ctx.createLinearGradient(0, 0, 100, 100);
-    gradient.addColorStop(0, 'rgba(255,255,255,0.1)');
-    gradient.addColorStop(1, 'rgba(0,0,0,0.2)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 100, 100);
   }
 
   private drawWall(ctx: CanvasRenderingContext2D, color: string): void {
@@ -349,6 +626,32 @@ export class GridSpawnLibrary {
     ctx.strokeRect(15, 55, 70, 15);
   }
 
+  private ensureSharedPreviewRenderer(width: number, height: number): boolean {
+    if (this.previewRenderer && this.previewRendererCanvas) {
+      if (this.previewRendererCanvas.width !== width || this.previewRendererCanvas.height !== height) {
+        this.previewRendererCanvas.width = width;
+        this.previewRendererCanvas.height = height;
+        this.previewRenderer.setSize(width, height, false);
+      }
+      return true;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.display = 'none';
+    document.body.appendChild(canvas);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    renderer.setClearColor(0x090909, 1);
+    renderer.setSize(width, height, false);
+    renderer.setPixelRatio(window.devicePixelRatio ?? 1);
+
+    this.previewRendererCanvas = canvas;
+    this.previewRenderer = renderer;
+    return true;
+  }
+
   private drawOctahedron(ctx: CanvasRenderingContext2D, color: string): void {
     ctx.fillStyle = color;
     ctx.beginPath();
@@ -365,6 +668,34 @@ export class GridSpawnLibrary {
   }
 
   destroy(): void {
-    this.root.remove();
+    for (const handle of this.hoverAnimationHandles.values()) {
+      cancelAnimationFrame(handle);
+    }
+    this.hoverAnimationHandles.clear();
+
+    if (this.previewRenderer) {
+      this.previewRenderer.dispose();
+      this.previewRenderer = null;
+    }
+    if (this.previewRendererCanvas && this.previewRendererCanvas.parentElement) {
+      this.previewRendererCanvas.parentElement.removeChild(this.previewRendererCanvas);
+      this.previewRendererCanvas = null;
+    }
+
+    if (this.searchInput) {
+      this.searchInput.replaceChildren?.();
+    }
+    if (this.categoryBar) {
+      this.categoryBar.replaceChildren?.();
+    }
+    if (this.grid) {
+      this.grid.replaceChildren?.();
+    }
+    this.categories.clear();
+    this.entries = [];
+    this.filteredEntries = [];
+    if (this.root?.parentElement) {
+      this.root.parentElement.removeChild(this.root);
+    }
   }
 }

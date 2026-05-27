@@ -1,0 +1,371 @@
+import * as THREE from 'three';
+import { initScene } from '../../2-systems/render/Scene';
+import { initCamera } from '../../2-systems/render/Camera';
+import { initRenderer } from '../../2-systems/render/Renderer';
+import { initLights } from '../../2-systems/render/Lights';
+import { initFog } from '../../2-systems/render/Fog';
+import { initAtmosphericEffects } from '../../2-systems/render/AtmosphericEffects';
+import { PS1RenderingPipeline } from '../../2-systems/render/PS1RenderingPipeline';
+import { CrunchyModernPipeline } from '../../2-systems/render/CrunchyModernPipeline';
+import { EntityManager } from '../../4-runtime/runtime/BootstrapKit';
+import { EditorMenu } from '../../4-runtime/runtime/BootstrapKit';
+import { LightingSystem } from '../../2-systems/gameplay/systems/LightingSystem';
+import { TransformSystem } from '../../4-runtime/runtime/BootstrapKit';
+import { SceneGraph } from '../../4-runtime/runtime/BootstrapKit';
+import { EntityRenderer } from '../../4-runtime/runtime/BootstrapKit';
+import { CullingSystem } from '../../4-runtime/runtime/BootstrapKit';
+import { SpatialGridSystem } from '../../4-runtime/runtime/BootstrapKit';
+import { VisibilitySystem } from '../../4-runtime/runtime/BootstrapKit';
+import { initStateManager } from '../../4-runtime/runtime/BootstrapKit';
+import { DataRegistry } from '../../4-runtime/runtime/BootstrapKit';
+import { EntityAttributeStore } from '../../4-runtime/runtime/BootstrapKit';
+import { EffectSystem } from '../../4-runtime/runtime/BootstrapKit';
+import { ItemInstanceSystem } from '../../4-runtime/runtime/BootstrapKit';
+import { createInitialEngineState } from './state/engineInitialState';
+import { mountEngineGlobalProxy } from './EngineGlobals';
+import { initRuntimePerformanceMode, getSystem } from '@engine/1-kernel/core/public-api';
+import { initCameraStateAdapter } from '../../2-systems/camera/CameraStateAdapter';
+import { initModeManager, EngineController, NetworkManager, NetworkSyncSystem, ReplicationSystem, ResourceManager, SpatialPartitionSystem, SaveLoadManager, createNetworkFacade, createReplicationFacade, createSystemAccessProxy } from '../../4-runtime/runtime/BootstrapKit';
+import { SystemRegistry } from '../../1-kernel/kernel/SystemRegistry';
+import { setCameraAuthorityController } from '../../2-systems/camera/CameraStateAdapter';
+import { onRender, onUpdate } from './GameLoop';
+import { getCamera } from '../../2-systems/render/Camera';
+import { updateGlobalSunlight } from '../../2-systems/render/Lights';
+import { updateCameraAspect } from '../../2-systems/render/Camera';
+import { setRendererSize } from '../../2-systems/render/Renderer';
+import { LocalNetworkTransport } from '../../3-network/network/NetworkTransport';
+import { gameBus } from '@engine/1-kernel/core/public-api';
+import type { EngineConfig, EngineInstance, EngineInternalContext } from './EngineTypes';
+
+export interface EngineBootstrapResult {
+  instance: EngineInstance;
+  context: EngineInternalContext;
+}
+
+export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: EngineConfig = {}): EngineBootstrapResult {
+  const cleanupCallbacks: Array<() => void> = [];
+  let useCrunchyModernPipeline = false;
+
+  mountEngineGlobalProxy();
+  initRuntimePerformanceMode();
+
+  const config: Required<EngineConfig> = {
+    fogDensity: 0.08,
+    fogColor: 0x1a1a1a,
+    ambientLightIntensity: 0.6,
+    directionalLightIntensity: 1.0,
+    ...options,
+  };
+
+  const initialState = createInitialEngineState(config);
+  const stateManager = initStateManager(initialState);
+
+  const scene = initScene();
+  const camera = initCamera();
+  const renderer = initRenderer(canvasElement, scene, camera);
+
+  const getWebGLContextInfo = (): { vendor: string; renderer: string } | null => {
+    try {
+      const gl = renderer.getContext() as WebGLRenderingContext | WebGL2RenderingContext | null;
+      if (!gl) {
+        return null;
+      }
+
+      const vendor = String((gl as any).getParameter((gl as any).VENDOR) ?? 'unknown');
+      const rendererInfo = String((gl as any).getParameter((gl as any).RENDERER) ?? 'unknown');
+      return { vendor, renderer: rendererInfo };
+    } catch {
+      return null;
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    (window as any).__Engine = {
+      ...(window as any).__Engine ?? {},
+      getWebGLContextInfo,
+    };
+  }
+
+  initLights();
+  initFog({
+    color: config.fogColor,
+    density: config.fogDensity,
+  });
+
+  initAtmosphericEffects({
+    enableDynamicFog: false,
+    enableLightingEffects: false,
+    enablePostProcessing: false,
+    enableCameraEffects: false,
+    enableRenderingEffects: false,
+  });
+
+  const renderingPipeline = new PS1RenderingPipeline(renderer, scene, camera, {
+    enableResolutionScaling: true,
+    internalResolutionScale: 0.6,
+    enableColorQuantization: true,
+    colorBits: 5,
+    enableDithering: true,
+    ditheringIntensity: 0.25,
+    enableVertexJitter: true,
+    jitterAmount: 0.001,
+    enableDepthFog: true,
+    fogIntensity: 0.3,
+    enableFilmGrain: false,
+    filmGrainIntensity: 0.0,
+    enableVignette: false,
+    vignetteIntensity: 0.0,
+  });
+
+  const crunchyModernPipeline = new CrunchyModernPipeline(renderer, window.innerWidth, window.innerHeight);
+  const baseSceneRenderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+    format: THREE.RGBAFormat,
+    type: THREE.UnsignedByteType,
+    magFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearFilter,
+  });
+  crunchyModernPipeline.setBaseSceneRenderTarget(baseSceneRenderTarget);
+
+  const entityManager = new EntityManager({
+    enableLogging: false,
+    maxEntities: 10000,
+  });
+
+  const lightingSystem = new LightingSystem(entityManager, scene, camera, {
+    shadowCastDistance: 50,
+    visibilityDistance: 100,
+  });
+  lightingSystem.start();
+
+  const transformSystem = new TransformSystem(stateManager);
+  entityManager.setTransformSystem(transformSystem);
+
+  const sceneGraph = new SceneGraph(stateManager, false);
+  entityManager.setSceneGraph(sceneGraph);
+
+  const entityRenderer = new EntityRenderer(entityManager, scene, false, stateManager, null);
+  const cullingSystem = new CullingSystem(camera, scene, 0.1);
+  cullingSystem.setEnabled(false);
+  entityRenderer.setCullingSystem(cullingSystem);
+
+  const spatialGridSystem = new SpatialGridSystem({ cellSize: 64, verticalExtent: 320 });
+  spatialGridSystem.bindEntityManager(entityManager);
+  spatialGridSystem.bindEntityRenderer(entityRenderer);
+  spatialGridSystem.bindDebugScene(scene);
+
+  const visibilitySystem = new VisibilitySystem(spatialGridSystem, camera, {
+    cullInterval: 0.08,
+    cellPadding: 2,
+  });
+
+  const gasDataRegistry = new DataRegistry();
+  const gasAttributes = new EntityAttributeStore();
+  const gasEffects = new EffectSystem(gasDataRegistry, gasAttributes);
+  const gasItems = new ItemInstanceSystem(gasDataRegistry, gasEffects, null);
+
+  const cameraAdapter = initCameraStateAdapter();
+  cameraAdapter.initializeFromState();
+  const modeManager = initModeManager();
+  const engineController = new EngineController();
+  setCameraAuthorityController(engineController);
+
+  const saveLoadManager = new SaveLoadManager(entityManager, stateManager, sceneGraph, {
+    enableLogging: false,
+  });
+
+  const localPlayerId = `player_${Math.random().toString(36).slice(2, 11)}`;
+  const networkTransport = new LocalNetworkTransport(50, false);
+  const networkManager = new NetworkManager(entityManager, networkTransport, localPlayerId, false);
+  const spatialPartitionSystem = new SpatialPartitionSystem(16);
+  spatialPartitionSystem.bindEntityManager(entityManager);
+  const replicationSystem = new ReplicationSystem();
+  const resourceManager = new ResourceManager();
+  const editorMenu = new EditorMenu({ enableLogging: false });
+  const networkSyncSystem = new NetworkSyncSystem({
+    networkManager,
+    entityManager,
+    replicationSystem,
+    spatialPartition: spatialPartitionSystem,
+    tickRate: 60,
+    historySeconds: 1,
+    relevanceRadius: 64,
+    simulateAuthority: true,
+  });
+
+  const systemRegistry = new SystemRegistry();
+  systemRegistry.registerSystem('entityManager', entityManager, 'core');
+  systemRegistry.registerSystem('networkManager', networkManager, 'core');
+  systemRegistry.registerSystem('networkSyncSystem', networkSyncSystem, 'core');
+  systemRegistry.registerSystem('replicationSystem', replicationSystem, 'core');
+  systemRegistry.registerSystem('spatialPartitionSystem', spatialPartitionSystem, 'core');
+  systemRegistry.registerSystem('resourceManager', resourceManager, 'core');
+  systemRegistry.registerSystem('cullingSystem', cullingSystem, 'core');
+  systemRegistry.registerSystem('spatialGridSystem', spatialGridSystem, 'core');
+  systemRegistry.registerSystem('visibilitySystem', visibilitySystem, 'core');
+  systemRegistry.registerSystem('effectSystem', gasEffects, 'core');
+  systemRegistry.registerSystem('itemInstanceSystem', gasItems, 'core');
+
+  const systemContext = {
+    eventBus: gameBus,
+    entityManager,
+    network: createNetworkFacade({
+      networkManager,
+      networkSyncSystem,
+      replicationSystem,
+    }),
+    replication: createReplicationFacade(replicationSystem),
+    resources: resourceManager,
+    systems: createSystemAccessProxy((name) => {
+      const runtimeSystem = systemRegistry.getSystem(name) as any;
+      if (runtimeSystem != null) {
+        return runtimeSystem;
+      }
+      return getSystem(name) as any;
+    }),
+    resolveSystem: (name: string) => {
+      const runtimeSystem = systemRegistry.getSystem(name) as any;
+      if (runtimeSystem != null) {
+        return runtimeSystem;
+      }
+      return getSystem(name) as any;
+    },
+  };
+
+  if (!systemContext.systems['entityManager']) {
+    throw new Error('[EngineCoreBootstrap] Core system access proxy failed to resolve entityManager');
+  }
+
+  if (typeof window !== 'undefined') {
+    (window as any).__engineCoreBootstrapValidated = true;
+  }
+
+  networkManager.setSystemContext(systemContext);
+  networkSyncSystem.setSystemContext(systemContext);
+
+  const renderUnsub = onRender(() => {
+    const activeCamera = getCamera() ?? camera;
+    if (!activeCamera) {
+      return;
+    }
+
+    if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget) {
+      try {
+        renderer.setRenderTarget(baseSceneRenderTarget);
+        renderer.clear(true, true, true);
+        renderer.render(scene, activeCamera);
+        renderer.setRenderTarget(null);
+        crunchyModernPipeline.update();
+      } catch (renderError) {
+        console.error('[Engine Core] CrunchyModern render failed', renderError);
+        try {
+          renderingPipeline.render();
+        } catch (fallbackError) {
+          console.error('[Engine Core] Fallback rendering failed', fallbackError);
+        }
+      }
+    } else {
+      try {
+        renderingPipeline.render();
+      } catch (pipelineError) {
+        console.error('[Engine Core] PS1 pipeline render failed', pipelineError);
+      }
+    }
+  });
+  cleanupCallbacks.push(renderUnsub);
+
+  const updateUnsub = onUpdate((dt: number) => {
+    const activeCamera = getCamera() ?? camera;
+    updateGlobalSunlight(activeCamera.position);
+    engineController.update(dt);
+  });
+  cleanupCallbacks.push(updateUnsub);
+
+  const handleWindowResize = (): void => {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    updateCameraAspect(width, height);
+    setRendererSize(width, height);
+
+    if (baseSceneRenderTarget) {
+      baseSceneRenderTarget.setSize(width, height);
+    }
+
+    renderingPipeline.onWindowResize();
+  };
+  window.addEventListener('resize', handleWindowResize);
+  cleanupCallbacks.push(() => window.removeEventListener('resize', handleWindowResize));
+
+  const context: EngineInternalContext = {
+    scene,
+    camera,
+    renderer,
+    stateManager,
+    entityManager,
+    entityRenderer,
+    selectionSystem: null,
+    gizmoSystem: null,
+    componentInspector: null,
+    editorToolCoordinator: null,
+    prefabPlacementSystem: null,
+    editorPainterSystem: null,
+    triggerVolumeTool: null,
+    terrainPenTool: null,
+    wallDraftingTool: null,
+    splineDraftingTool: null,
+    biomeSystem: null,
+    roomGroupingSystem: null,
+    networkManager,
+    networkSyncSystem,
+    replicationSystem,
+    resourceManager,
+    spatialPartitionSystem,
+    cullingSystem,
+    spatialGridSystem,
+    visibilitySystem,
+    simulationActivationSystem: null,
+    lightingSystem,
+    spatialRuntimeDebugHud: null,
+    modeManager,
+    saveLoadManager,
+    contentPipeline: null,
+    transformSystem,
+    sceneGraph,
+    editorMenu,
+    gameConsole: null,
+    physGunSystem: null,
+    editorController: null,
+    playController: null,
+    localPlayerEntityId: '',
+    interactionManager: null,
+    pickupSystem: null,
+    frameCount: 0,
+    inventoryGridManager: null,
+    inventoryGridUI: null,
+    toolbarSystem: null,
+    preferredRuntimePlayerId: null,
+    cleanupCallbacks,
+    gasDataRegistry,
+    gasAttributes,
+    gasEffects,
+    gasItems,
+    engineController,
+    inputRouter: null,
+    inputManager: null,
+    engineDiagnostics: null,
+    systemWatchdog: null,
+    controlTower: null,
+    debugOverlay: null,
+    systemContext,
+    systemRegistry,
+    useCrunchyModernPipeline: false,
+    baseSceneRenderTarget,
+    renderingPipeline,
+    crunchyModernPipeline,
+  };
+
+  return {
+    instance: { scene, camera, renderer },
+    context,
+  };
+}

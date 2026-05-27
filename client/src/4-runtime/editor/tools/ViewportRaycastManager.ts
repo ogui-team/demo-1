@@ -83,6 +83,27 @@ export class ViewportRaycastManager {
     return point;
   }
 
+  getDraftingPlaneIntersection(
+    mouse: THREE.Vector2,
+    camera: THREE.Camera,
+    snapSize = 1.0,
+    plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
+  ): THREE.Vector3 | null {
+    const hitPoint = this.raycastPlane(mouse, camera, plane);
+    if (!hitPoint) {
+      return null;
+    }
+    return this.snapToGrid(hitPoint, snapSize);
+  }
+
+  snapToGrid(point: THREE.Vector3, snapSize: number): THREE.Vector3 {
+    return new THREE.Vector3(
+      Math.round(point.x / snapSize) * snapSize,
+      Math.round(point.y / snapSize) * snapSize,
+      Math.round(point.z / snapSize) * snapSize,
+    );
+  }
+
   pickFirstEntityHit(
     mouse: THREE.Vector2,
     camera: THREE.Camera,

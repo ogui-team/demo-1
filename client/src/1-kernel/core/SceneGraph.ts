@@ -91,6 +91,10 @@ export class SceneGraph {
   // Entity lifecycle
   // -------------------------------------------------------------------------
 
+  hasEntity(entityId: string): boolean {
+    return this.nodes.has(entityId);
+  }
+
   /** Called by EntityManager when an entity is created. */
   registerEntity(entity: Entity): void {
     if (this.nodes.has(entity.id)) {

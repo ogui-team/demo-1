@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { InputContext } from './InputContext';
 
-export type RaycastLayer = 'editor' | 'player' | 'world';
+export type RaycastLayer = 'editor' | 'player' | 'world' | 'noninteractive';
 
 const RAYCAST_LAYERS_KEY = 'raycastLayers';
 

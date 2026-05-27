@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCamera } from './Camera';
 
 /**
  * Renderer module
@@ -7,12 +8,12 @@ import * as THREE from 'three';
 
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
-let camera: THREE.PerspectiveCamera | null = null;
+let camera: THREE.Camera | null = null;
 
 export function initRenderer(
   canvasElement: HTMLCanvasElement,
   sceneRef: THREE.Scene,
-  cameraRef: THREE.PerspectiveCamera,
+  cameraRef: THREE.Camera,
   containerElement?: HTMLElement
 ): THREE.WebGLRenderer {
   scene = sceneRef;
@@ -23,6 +24,7 @@ export function initRenderer(
     antialias: false, // PS1 aesthetic
     powerPreference: 'high-performance',
   });
+  canvasElement.dataset.engineCanvas = 'true';
 
   // PS1-style output gains nothing from high-DPI backbuffers, and the extra fill cost
   // dominates empty-scene frame time in production sampling.
@@ -44,8 +46,10 @@ export function initRenderer(
 }
 
 export function render(): void {
-  if (!renderer || !scene || !camera) return;
-  renderer.render(scene, camera);
+  if (!renderer || !scene) return;
+  const activeCamera = getCamera() ?? camera;
+  if (!activeCamera) return;
+  renderer.render(scene, activeCamera);
 }
 
 export function setRendererSize(width: number, height: number): void {

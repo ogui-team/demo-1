@@ -318,15 +318,43 @@ export class PlayerPossessionService {
     }, GRAVITY_RESTORE_DELAY_MS);
   }
 
+  private getGroundHeightAtWorldPosition(worldPosition: THREE.Vector3): number | null {
+    const scene = Engine.getEngineScene();
+    if (!scene) {
+      return null;
+    }
+
+    const raycaster = new THREE.Raycaster(worldPosition.clone(), new THREE.Vector3(0, -1, 0), 0, 1000);
+    const candidates: THREE.Object3D[] = [];
+    scene.traverseVisible((object) => {
+      if (object instanceof THREE.Mesh) {
+        candidates.push(object);
+      }
+    });
+
+    const intersections = raycaster.intersectObjects(candidates, true);
+    if (intersections.length === 0) {
+      return null;
+    }
+
+    return intersections[0].point.y;
+  }
+
   private applyPlayerWorldSpawn(player: Entity, cameraWorldPos: THREE.Vector3, yOffset: number): void {
     const mapRoot = this.getMapRootNode?.() ?? null;
     if (mapRoot) {
       mapRoot.updateWorldMatrix(true, true);
     }
+
+    const safeGroundHeight = this.getGroundHeightAtWorldPosition(cameraWorldPos);
+    const targetWorldY = safeGroundHeight !== null
+      ? Math.max(cameraWorldPos.y + yOffset, safeGroundHeight + 1.0)
+      : cameraWorldPos.y + yOffset;
+
+    const worldSpawnVector = new THREE.Vector3(cameraWorldPos.x, targetWorldY, cameraWorldPos.z);
     const localSpawnVector = mapRoot
-      ? mapRoot.worldToLocal(cameraWorldPos.clone())
-      : cameraWorldPos.clone();
-    localSpawnVector.y += yOffset;
+      ? mapRoot.worldToLocal(worldSpawnVector.clone())
+      : worldSpawnVector.clone();
 
     const spawnPos: Vector3 = {
       x: localSpawnVector.x,

@@ -30,7 +30,7 @@ export class NetGraph {
     });
     document.body.appendChild(this.root);
 
-    if (localStorage.getItem(NetGraph.STORAGE_KEY) === '1') {
+    if (typeof window !== 'undefined' && window.localStorage != null && window.localStorage.getItem(NetGraph.STORAGE_KEY) === '1') {
       this.show();
     }
   }
@@ -38,14 +38,18 @@ export class NetGraph {
   show(): void {
     this.visible = true;
     this.root.style.display = 'block';
-    localStorage.setItem(NetGraph.STORAGE_KEY, '1');
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem(NetGraph.STORAGE_KEY, '1');
+    }
     this.render();
   }
 
   hide(): void {
     this.visible = false;
     this.root.style.display = 'none';
-    localStorage.setItem(NetGraph.STORAGE_KEY, '0');
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem(NetGraph.STORAGE_KEY, '0');
+    }
   }
 
   toggle(): void {

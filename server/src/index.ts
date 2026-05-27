@@ -643,7 +643,7 @@ wss.on('connection', (ws: WebSocket, req) => {
       // ── Lobby actions (ready, map, mode) ────────────────────────────────
       case 'ACTION': {
         const action = msg.action as string;
-        const lobbyActions = new Set(['LOBBY_READY', 'LOBBY_MAP', 'LOBBY_MODE', 'LOBBY_SETTINGS', 'MAP_VOTE', 'LOBBY_FORCE_START', 'LOBBY_ARCHETYPE']);
+        const lobbyActions = new Set(['LOBBY_READY', 'LOBBY_MAP', 'LOBBY_MODE', 'LOBBY_SETTINGS', 'MAP_VOTE', 'LOBBY_FORCE_START', 'LOBBY_ARCHETYPE', 'LOBBY_TEAM']);
         const lobbyWorldActions = new Set(['WORLD_OBJECT_PLACE', 'WORLD_OBJECT_UPDATE', 'WORLD_OBJECT_REMOVE']);
         if (inLobby && lobbyActions.has(action)) {
           lobbyManager.handleLobbyAction(ws, action, messageData);

@@ -35,6 +35,29 @@ import type { TitanWorldProductionQueries } from './TitanProductionQueryLayer';
 import { BUILTIN_MODULAR_CONTENT_BUNDLE } from './builtinWorldProductionBundle';
 import type { RuntimeEventSink } from '../runtime/RuntimeEventQueue';
 import { NullRuntimeDeterminismTraceSink, type RuntimeDeterminismTraceSink } from '../runtime/RuntimeSimulationContracts';
+import { TitanChunkSerializer } from './TitanChunkSerializer';
+import { TitanStreamingSystem } from './TitanStreamingSystem';
+import {
+  buildWorldStorageKey,
+  buildWorldAssetId,
+  buildChunkAssetId,
+  collectProceduralCellIds,
+  resolveCellBounds,
+  parseChunkWorldId,
+  parseChunkCellId,
+  sanitizeChunkCellId,
+  compareSerializedEntities,
+  isTitanWorldAsset,
+  countWorldEntities,
+  createSavedWorldInfo,
+  derivePrefabCategory,
+  derivePrefabGlyph,
+  derivePrefabColor,
+  buildPrefabDescription,
+  buildPrefabRenderData,
+  cloneJson,
+  humanizeId,
+} from './TitanContentPipelineUtils';
 
 const TITAN_WORLD_STORAGE_PREFIX = 'titan_world_';
 const TITAN_WORLD_FORMAT = 'titan-world-v1';
@@ -113,295 +136,6 @@ interface TitanContentPipelineConfig {
   getFocusPosition: () => Vector3 | null;
   loadRadiusCells?: number;
   streamingInterval?: number;
-}
-
-class TitanChunkSerializer {
-  constructor(
-    private readonly sceneSerializationSystem: SceneSerializationSystem,
-    private readonly spatialGridSystem: SpatialGridSystem | null,
-  ) {}
-
-  serializeWorldChunks(worldId: string): { chunks: TitanChunkAsset[]; unassigned: SerializedSceneEntity[] } {
-    const entries = this.sceneSerializationSystem.serializeEntities();
-    if (!this.spatialGridSystem) {
-      return { chunks: [], unassigned: entries };
-    }
-
-    const chunkEntries = new Map<string, SerializedSceneEntity[]>();
-    const unassigned: SerializedSceneEntity[] = [];
-
-    for (const entry of entries) {
-      const cellId = this.spatialGridSystem.getCellForEntity(entry.sourceEntityId);
-      if (!cellId) {
-        unassigned.push(entry);
-        continue;
-      }
-      const bucket = chunkEntries.get(cellId) ?? [];
-      bucket.push(entry);
-      chunkEntries.set(cellId, bucket);
-    }
-
-    const savedAt = Engine.time.now();
-    const chunks: TitanChunkAsset[] = [];
-    for (const [cellId, serializedEntities] of chunkEntries.entries()) {
-      const cell = this.spatialGridSystem.getCell(cellId);
-      if (!cell) {
-        unassigned.push(...serializedEntities);
-        continue;
-      }
-      chunks.push({
-        format: TITAN_CHUNK_FORMAT,
-        version: 1,
-        id: buildChunkAssetId(worldId, cellId),
-        worldId,
-        cellId,
-        savedAt,
-        bounds: { ...cell.bounds },
-        entities: [...serializedEntities].sort(compareSerializedEntities),
-      });
-    }
-
-    chunks.sort((left, right) => left.cellId.localeCompare(right.cellId));
-    unassigned.sort(compareSerializedEntities);
-    return { chunks, unassigned };
-  }
-
-  loadChunk(chunk: TitanChunkAsset, options: DeserializeSceneOptions): TitanChunkLoadResult {
-    return this.sceneSerializationSystem.deserializeEntities(chunk.entities, options);
-  }
-}
-
-class TitanStreamingSystem {
-  private readonly loadedChunks = new Map<string, string[]>();
-  private world: TitanWorldAsset | null = null;
-  private timer = 0;
-  private lastQueueSize = 0;
-  private runtimeEventSink: RuntimeEventSink | null = null;
-  private runtimeTraceSink: RuntimeDeterminismTraceSink = NullRuntimeDeterminismTraceSink;
-
-  constructor(
-    private readonly chunkSerializer: TitanChunkSerializer,
-    private readonly entityManager: EntityManager,
-    private readonly getFocusPosition: () => Vector3 | null,
-    private readonly spatialGridSystem: SpatialGridSystem | null,
-    private readonly prefabSystem: PrefabSystem,
-    private readonly loadRadiusCells: number,
-    private readonly streamingInterval: number,
-  ) {}
-
-  setWorld(world: TitanWorldAsset | null, options: DeserializeSceneOptions = {}): TitanChunkLoadResult {
-    this.unloadAll();
-    this.world = world;
-    if (!world) {
-      return { recreated: 0, entityIds: [] };
-    }
-    return this.loadVisibleChunks(options);
-  }
-
-  update(dt: number, options: DeserializeSceneOptions = {}): void {
-    if (!this.world) return;
-    this.timer += dt;
-    if (this.timer < this.streamingInterval) return;
-    this.timer = 0;
-    this.loadVisibleChunks(options);
-  }
-
-  getLoadedChunkIds(): string[] {
-    return [...this.loadedChunks.keys()].sort();
-  }
-
-  setRuntimeEventSink(runtimeEventSink: RuntimeEventSink | null): void {
-    this.runtimeEventSink = runtimeEventSink;
-  }
-
-  setRuntimeDeterminismTraceSink(runtimeTraceSink: RuntimeDeterminismTraceSink): void {
-    this.runtimeTraceSink = runtimeTraceSink;
-  }
-
-  forEachLoadedChunkCell(visitor: (cellId: string, chunkId: string) => void): void {
-    for (const chunkId of this.loadedChunks.keys()) {
-      const chunkCellId = parseChunkCellId(chunkId);
-      if (!chunkCellId) {
-        continue;
-      }
-      visitor(chunkCellId, chunkId);
-    }
-  }
-
-  getQueueSize(): number {
-    return this.lastQueueSize;
-  }
-
-  getDebugState(): Record<string, unknown> {
-    return {
-      loadedChunks: this.loadedChunks.size,
-      worldId: this.world?.id ?? null,
-      loadRadiusCells: this.loadRadiusCells,
-      queueSize: this.lastQueueSize,
-    };
-  }
-
-  unloadAll(): void {
-    for (const chunkId of [...this.loadedChunks.keys()]) {
-      this.unloadChunk(chunkId);
-    }
-    this.loadedChunks.clear();
-  }
-
-  private loadVisibleChunks(options: DeserializeSceneOptions): TitanChunkLoadResult {
-    if (!this.world || !this.spatialGridSystem) {
-      return { recreated: 0, entityIds: [] };
-    }
-
-    const focus = this.getFocusPosition();
-    if (!focus) {
-      return { recreated: 0, entityIds: [] };
-    }
-
-    const cellSize = this.spatialGridSystem.getCellSize();
-    const baseX = Math.floor(focus.x / cellSize);
-    const baseZ = Math.floor(focus.z / cellSize);
-    const desiredCells = new Set<string>();
-
-    for (let offsetX = -this.loadRadiusCells; offsetX <= this.loadRadiusCells; offsetX += 1) {
-      for (let offsetZ = -this.loadRadiusCells; offsetZ <= this.loadRadiusCells; offsetZ += 1) {
-        desiredCells.add(`${baseX + offsetX}:${baseZ + offsetZ}`);
-      }
-    }
-
-    let recreated = 0;
-    const entityIds: string[] = [];
-    let pendingTransitions = 0;
-    for (const chunkInfo of this.world.chunkManifest) {
-      const shouldBeLoaded = desiredCells.has(chunkInfo.cellId);
-      const isLoaded = this.loadedChunks.has(chunkInfo.id);
-      if (shouldBeLoaded !== isLoaded) {
-        pendingTransitions += 1;
-      }
-
-      if (!desiredCells.has(chunkInfo.cellId)) {
-        this.unloadChunk(chunkInfo.id);
-        continue;
-      }
-      if (this.loadedChunks.has(chunkInfo.id)) {
-        continue;
-      }
-
-      const chunk = getAsset<TitanChunkAsset>(chunkInfo.id);
-      if (!chunk) {
-        continue;
-      }
-      const result = this.chunkSerializer.loadChunk(chunk, options);
-      this.loadedChunks.set(chunkInfo.id, result.entityIds);
-      for (const entityId of result.entityIds) {
-        const entity = this.entityManager.getEntity(entityId);
-        if (!entity) continue;
-        setEntityRuntimeLifecycleState(entity, 'loaded', {
-          chunkId: chunkInfo.cellId,
-          reason: 'chunk_loaded',
-        });
-      }
-      recreated += result.recreated;
-      entityIds.push(...result.entityIds);
-      gameBus.emit('stateMutation', {
-        source: 'titanStreamingSystem',
-        path: `content.chunks.${chunkInfo.cellId}`,
-        changedCount: result.recreated,
-      });
-      this.emitRuntimeEvent('CHUNK_LOADED', {
-        worldId: chunk.worldId,
-        chunkId: chunk.id,
-        cellId: chunk.cellId,
-        entityIds: [...result.entityIds],
-        recreated: result.recreated,
-        timestamp: Engine.time.now(),
-      }, { chunkId: chunk.cellId });
-      this.runtimeTraceSink.recordChunkLifecycle('loaded', {
-        worldId: chunk.worldId,
-        chunkId: chunk.id,
-        cellId: chunk.cellId,
-        entityCount: result.entityIds.length,
-      });
-    }
-
-    this.lastQueueSize = pendingTransitions;
-
-    for (const chunkId of [...this.loadedChunks.keys()]) {
-      const manifest = this.world.chunkManifest.find((entry) => entry.id === chunkId);
-      if (manifest && !desiredCells.has(manifest.cellId)) {
-        this.unloadChunk(chunkId);
-      }
-    }
-
-    return { recreated, entityIds };
-  }
-
-  private unloadChunk(chunkId: string): void {
-    const entityIds = this.loadedChunks.get(chunkId);
-    if (!entityIds) {
-      return;
-    }
-
-    const worldId = parseChunkWorldId(chunkId);
-    const cellId = parseChunkCellId(chunkId) ?? chunkId;
-    this.runtimeEventSink?.clearChunk(cellId);
-
-    for (const entityId of entityIds) {
-      const entity = this.entityManager.getEntity(entityId);
-      if (!entity) {
-        continue;
-      }
-      setEntityRuntimeLifecycleState(entity, 'streamingOut', {
-        chunkId,
-        reason: 'chunk_unload',
-      });
-      if (entity.hasComponent('prefab')) {
-        this.prefabSystem.remove(entity.id);
-        continue;
-      }
-      this.entityManager.destroyEntity(entity);
-    }
-
-    this.loadedChunks.delete(chunkId);
-    this.emitRuntimeEvent('CHUNK_UNLOADED', {
-      worldId,
-      chunkId,
-      cellId,
-      entityCount: entityIds.length,
-      timestamp: Engine.time.now(),
-    }, { chunkId: cellId });
-    this.runtimeTraceSink.recordChunkLifecycle('unloaded', {
-      worldId,
-      chunkId,
-      cellId,
-      entityCount: entityIds.length,
-    });
-  }
-
-  private emitRuntimeEvent(
-    type: 'CHUNK_LOADED',
-    payload: { worldId: string; chunkId: string; cellId: string; entityIds: string[]; recreated: number; timestamp: number },
-    options?: { chunkId?: string | null },
-  ): void;
-  private emitRuntimeEvent(
-    type: 'CHUNK_UNLOADED',
-    payload: { worldId: string; chunkId: string; cellId: string; entityCount: number; timestamp: number },
-    options?: { chunkId?: string | null },
-  ): void;
-  private emitRuntimeEvent(
-    type: 'CHUNK_LOADED' | 'CHUNK_UNLOADED',
-    payload:
-      | { worldId: string; chunkId: string; cellId: string; entityIds: string[]; recreated: number; timestamp: number }
-      | { worldId: string; chunkId: string; cellId: string; entityCount: number; timestamp: number },
-    options: { chunkId?: string | null } = {},
-  ): void {
-    if (this.runtimeEventSink) {
-      this.runtimeEventSink.enqueue(type as 'CHUNK_LOADED' | 'CHUNK_UNLOADED', payload as any, options);
-      return;
-    }
-
-    gameBus.emit(type as 'CHUNK_LOADED' | 'CHUNK_UNLOADED', payload as any);
-  }
 }
 
 export class TitanContentPipeline {
@@ -647,7 +381,7 @@ export class TitanContentPipeline {
       .map((bundleId) => this.productionRuntime.getBundle(bundleId))
       .filter((bundle): bundle is WorldProductionBundle => bundle !== null);
 
-    return JSON.stringify({ manifest, prefabs, bundles } satisfies TitanModPackage, null, 2);
+    return JSON.stringify({ manifest, prefabs, bundles } as TitanModPackage, null, 2);
   }
 
   importModPackage(json: string): { success: boolean; prefabCount: number; bundleCount: number } {
@@ -1264,6 +998,13 @@ function buildPrefabRenderData(prefab: PrefabDefinition): {
   color: number;
   geometry: Record<string, unknown>;
 } {
+  if (prefab.compositeMesh?.length) {
+    return {
+      meshType: 'composite',
+      color: prefab.color ?? 0xffffff,
+      geometry: { compositeParts: prefab.compositeMesh },
+    };
+  }
   if (prefab.assetKey) {
     return {
       meshType: 'custom',

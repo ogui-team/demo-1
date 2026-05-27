@@ -101,6 +101,17 @@ export interface UI2DComponentData {
   background?: string;
 }
 
+export interface Proxy2DComponentData {
+  enabled: boolean;
+  width: number;
+  height: number;
+  resolution: number;
+  billboard: boolean;
+  sourceEntityId?: string;
+  dirty?: boolean;
+  renderInterval?: number;
+}
+
 export interface ParallaxLayer2D {
   id: string;
   atlasId: string;

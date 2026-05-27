@@ -57,17 +57,36 @@ export type SystemKey =
   | 'RuntimeAssembler'
   | (string & {}); // Allow runtime keys
 
+export interface SystemRegistryTypeMap {
+  NetworkReplicator: INetworkReplicator;
+  GameplayStateProvider: IGameplayStateProvider;
+  WeaponSystem: IWeaponRules;
+  PlayerHealthSystem: IPlayerStateManager;
+  AbilitySystem: any;
+  PhysicsSystem: IPhysicsSystem;
+  EntityRegistry: any;
+  EntityRenderer: any;
+  PlayerModelSystem: IPlayerStateManager;
+  MeshBindingTable: IMeshBinding;
+  HUDSystem: any;
+  GameSession: any;
+  RuntimeAssembler: any;
+}
+
+export type SystemRegistryInstanceType<Key extends SystemKey> =
+  Key extends keyof SystemRegistryTypeMap ? SystemRegistryTypeMap[Key] : any;
+
 export interface ISystemRegistry {
   /**
    * Register a system instance
    */
-  register<T = any>(key: SystemKey, instance: T): void;
+  register<Key extends SystemKey>(key: Key, instance: SystemRegistryInstanceType<Key>): void;
 
   /**
-   * Retrieve a system by key
-   * Throws if not found and required=true
+   * Retrieve a system by key, with stricter typing for required lookups.
    */
-  get<T = any>(key: SystemKey, required?: boolean): T | null;
+  get<Key extends SystemKey>(key: Key, required: true): SystemRegistryInstanceType<Key>;
+  get<Key extends SystemKey>(key: Key, required?: boolean): SystemRegistryInstanceType<Key> | null;
 
   /**
    * Check if system is registered
@@ -104,7 +123,7 @@ export class SystemRegistry implements ISystemRegistry {
   private systems = new Map<SystemKey, any>();
   private registrationLog: { key: SystemKey; time: number; type: string }[] = [];
 
-  register<T = any>(key: SystemKey, instance: T): void {
+  register<Key extends SystemKey>(key: Key, instance: SystemRegistryInstanceType<Key>): void {
     if (this.systems.has(key)) {
       if ((globalThis as any).DEBUG_SYSTEMS) {
         console.warn(`[SystemRegistry] Overwriting existing system: ${key}`);
@@ -125,7 +144,9 @@ export class SystemRegistry implements ISystemRegistry {
     }
   }
 
-  get<T = any>(key: SystemKey, required: boolean = true): T | null {
+  get<Key extends SystemKey>(key: Key, required: true): SystemRegistryInstanceType<Key>;
+  get<Key extends SystemKey>(key: Key, required?: boolean): SystemRegistryInstanceType<Key> | null;
+  get<Key extends SystemKey>(key: Key, required: boolean = true): SystemRegistryInstanceType<Key> | null {
     const instance = this.systems.get(key);
 
     if (!instance && required) {
@@ -213,39 +234,27 @@ export function resetRegistry(): void {
  */
 export class RegistryGetters {
   static getNetworkReplicator(): INetworkReplicator {
-    return getRegistry().get<INetworkReplicator>(
-      'NetworkReplicator',
-      true
-    ) as INetworkReplicator;
+    return getRegistry().get('NetworkReplicator', true);
   }
 
   static getGameplayStateProvider(): IGameplayStateProvider {
-    return getRegistry().get<IGameplayStateProvider>(
-      'GameplayStateProvider',
-      true
-    ) as IGameplayStateProvider;
+    return getRegistry().get('GameplayStateProvider', true);
   }
 
   static getWeaponSystem(): IWeaponRules {
-    return getRegistry().get<IWeaponRules>('WeaponSystem', true) as IWeaponRules;
+    return getRegistry().get('WeaponSystem', true);
   }
 
   static getPlayerHealthSystem(): IPlayerStateManager {
-    return getRegistry().get<IPlayerStateManager>(
-      'PlayerHealthSystem',
-      true
-    ) as IPlayerStateManager;
+    return getRegistry().get('PlayerHealthSystem', true);
   }
 
   static getPhysicsSystem(): IPhysicsSystem {
-    return getRegistry().get<IPhysicsSystem>('PhysicsSystem', true) as IPhysicsSystem;
+    return getRegistry().get('PhysicsSystem', true);
   }
 
   static getMeshBindingTable(): IMeshBinding {
-    return getRegistry().get<IMeshBinding>(
-      'MeshBindingTable',
-      true
-    ) as IMeshBinding;
+    return getRegistry().get('MeshBindingTable', true);
   }
 }
 

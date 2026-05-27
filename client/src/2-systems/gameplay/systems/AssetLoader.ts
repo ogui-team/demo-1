@@ -35,6 +35,7 @@ export interface AssetInfo {
 
 const _registry = new Map<string, AssetEntry>();
 const _pending   = new Map<string, Promise<unknown>>();
+const _readyListeners = new Map<string, Array<() => void>>();
 
 const _textureLoader = new THREE.TextureLoader();
 let _baseUrl = '';
@@ -55,6 +56,27 @@ function describeLoaderError(event: unknown): string {
     if (typeof message === 'string') return message;
   }
   return String(event);
+}
+
+function isTextureAsset(value: unknown): value is THREE.Texture {
+  return typeof value === 'object' && value !== null && 'isTexture' in value;
+}
+
+function isObject3DAsset(value: unknown): value is THREE.Object3D {
+  return typeof value === 'object' && value !== null && 'isObject3D' in value;
+}
+
+function notifyAssetReady(name: string): void {
+  const listeners = _readyListeners.get(name);
+  if (!listeners) return;
+  _readyListeners.delete(name);
+  for (const callback of listeners) {
+    try {
+      callback();
+    } catch (error) {
+      console.error(`[AssetLoader] onReady callback failed for '${name}'`, error);
+    }
+  }
 }
 
 async function getGLTFLoader(): Promise<{
@@ -79,6 +101,95 @@ async function getGLTFLoader(): Promise<{
   return _gltfLoaderPromise;
 }
 
+function getFallbackLightColor(prefabId: string): number {
+  const value = prefabId.toLowerCase();
+  if (value.includes('violet') || value.includes('occult')) return 0x8800ff;
+  if (value.includes('green') || value.includes('toxic') || value.includes('venom')) return 0x22ff55;
+  if (value.includes('blood') || value.includes('crimson') || value.includes('fire')) return 0xff2200;
+  if (value.includes('ember') || value.includes('ash')) return 0xff8844;
+  return 0xffdd55;
+}
+
+function createProceduralPlaceholder(modelAsset: string, prefabId?: string): THREE.Group {
+  const placeholder = new THREE.Group();
+  placeholder.name = prefabId || modelAsset;
+
+  const id = (prefabId ?? modelAsset).toLowerCase();
+  if (id.startsWith('enemy_') || modelAsset.toLowerCase().startsWith('enemy_')) {
+    const geometry = new THREE.ConeGeometry(0.5, 1.5, 4);
+    const material = new THREE.MeshBasicMaterial({ color: 0xff3333, wireframe: true });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.rotation.x = Math.PI;
+    mesh.position.y = 0.75;
+    placeholder.add(mesh);
+    return placeholder;
+  }
+
+  if (id.startsWith('prop_altar_') || id.startsWith('prop_chest_') || modelAsset.toLowerCase().includes('altar') || modelAsset.toLowerCase().includes('chest')) {
+    const material = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 });
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.8, 1.5), material);
+    placeholder.add(slab);
+    return placeholder;
+  }
+
+  if (
+    id.includes('jungle_palm')
+    || id.includes('plant_')
+    || id.includes('tree_')
+    || id.includes('flora')
+    || id.includes('mushroom')
+    || id.includes('vine')
+    || modelAsset.toLowerCase().includes('jungle_palm')
+    || modelAsset.toLowerCase().includes('plant_')
+    || modelAsset.toLowerCase().includes('tree_')
+    || modelAsset.toLowerCase().includes('flora')
+    || modelAsset.toLowerCase().includes('mushroom')
+    || modelAsset.toLowerCase().includes('vine')
+  ) {
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.16, 1.8, 8),
+      new THREE.MeshStandardMaterial({ color: 0x5f3a11, roughness: 0.9 }),
+    );
+    stem.position.y = 0.9;
+    placeholder.add(stem);
+
+    const leaves = new THREE.Mesh(
+      new THREE.SphereGeometry(0.9, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0x1c6f2f, roughness: 0.7 }),
+    );
+    leaves.position.y = 2.0;
+    placeholder.add(leaves);
+    return placeholder;
+  }
+
+  if (id.startsWith('fx_light_') || id.startsWith('fx_torch_') || id.includes('torch') || id.startsWith('fx_')) {
+    const color = getFallbackLightColor(id);
+    const material = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.2, roughness: 0.5, metalness: 0.0 });
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), material);
+    orb.position.y = 0.25;
+    placeholder.add(orb);
+    return placeholder;
+  }
+
+  const defaultMaterial = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 0.95 });
+  const defaultBox = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 1.0), defaultMaterial);
+  placeholder.add(defaultBox);
+  return placeholder;
+}
+
+function createPlaceholderGLTF(modelAsset: string, prefabId?: string): GLTF {
+  const scene = createProceduralPlaceholder(modelAsset, prefabId);
+  return {
+    scene,
+    scenes: [scene],
+    animations: [],
+    parser: null as any,
+    cameras: [],
+    asset: { version: '2.0' },
+    userData: {},
+  } as GLTF;
+}
+
 // ─── GLTF ─────────────────────────────────────────────────────────────────────
 
 /**
@@ -87,7 +198,7 @@ async function getGLTFLoader(): Promise<{
  * @param name  Registry key. If `url` is omitted, `name` is also used as URL.
  * @param url   Optional explicit URL to fetch from.
  */
-export async function loadGLTF(name: string, url?: string): Promise<GLTF> {
+export async function loadGLTF(name: string, url?: string, prefabId?: string): Promise<GLTF> {
   const cached = _registry.get(name);
   if (cached) {
     if (cached.kind !== 'gltf') {
@@ -109,10 +220,15 @@ export async function loadGLTF(name: string, url?: string): Promise<GLTF> {
   })).then((gltf) => {
     _registry.set(name, { kind: 'gltf', data: gltf });
     _pending.delete(name);
+    notifyAssetReady(name);
     return gltf;
   }).catch((err: unknown) => {
     _pending.delete(name);
-    throw err;
+    console.warn(`AssetLoader fallback: failed to load GLTF '${src}' for '${name}', generating procedural placeholder.`, err);
+    const fallback = createPlaceholderGLTF(src, prefabId ?? name);
+    _registry.set(name, { kind: 'gltf', data: fallback });
+    notifyAssetReady(name);
+    return fallback;
   });
 
   _pending.set(name, promise);
@@ -160,6 +276,7 @@ export async function loadTexture(
     }
     _registry.set(name, { kind: 'texture', data: tex });
     _pending.delete(name);
+    notifyAssetReady(name);
     return tex;
   }).catch((err: unknown) => {
     _pending.delete(name);
@@ -182,14 +299,15 @@ export function register(name: string, asset: THREE.Object3D | THREE.Texture | G
     return;
   }
 
-  if (asset instanceof THREE.Texture) {
+  if (isTextureAsset(asset)) {
     _registry.set(name, { kind: 'texture', data: asset });
-  } else if (asset instanceof THREE.Object3D) {
+  } else if (isObject3DAsset(asset)) {
     _registry.set(name, { kind: 'object3d', data: asset });
   } else {
     // Treat as GLTF (has .scene, .animations, etc.)
     _registry.set(name, { kind: 'gltf', data: asset as GLTF });
   }
+  notifyAssetReady(name);
 }
 
 // ─── Retrieval ────────────────────────────────────────────────────────────────
@@ -246,6 +364,7 @@ export function dispose(name?: string): void {
     if (entry.kind === 'texture') entry.data.dispose();
     // object3d — caller owns the geometry/material lifecycle
     _registry.delete(name);
+    _readyListeners.delete(name);
     return;
   }
   // Dispose ALL
@@ -285,6 +404,17 @@ export function setBaseUrl(base: string): void {
     });
   }
   _textureLoader.setPath(base);
+}
+
+export function onReady(name: string, callback: () => void): void {
+  if (isReady(name)) {
+    callback();
+    return;
+  }
+
+  const listeners = _readyListeners.get(name) ?? [];
+  listeners.push(callback);
+  _readyListeners.set(name, listeners);
 }
 
 /**

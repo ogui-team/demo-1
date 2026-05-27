@@ -183,6 +183,7 @@ export class DockManager {
 
   private persist(): void {
     try {
+      if (typeof window === 'undefined' || window.localStorage == null) return;
       const payload: PersistedDockState = {
         leftWidth: this.leftWidth,
         rightWidth: this.rightWidth,
@@ -196,6 +197,7 @@ export class DockManager {
 
   private restore(): void {
     try {
+      if (typeof window === 'undefined' || window.localStorage == null) return;
       const raw = window.localStorage.getItem(this.options.storageKey);
       if (!raw) return;
 

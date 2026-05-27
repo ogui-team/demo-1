@@ -1,0 +1,160 @@
+import * as THREE from 'three';
+import * as Engine from '../../../0-foundation/foundation/Engine';
+import type { Entity } from '../../../0-foundation/foundation/Entity';
+import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
+import type { MapGeneratorCleanupService, MapGeneratorCleanupLayer } from '../../../2-systems/gameplay/game/MapGeneratorCleanupService';
+import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
+import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
+
+export interface DebugConsoleManagerFactoryParams {
+  currentManager: ReturnType<typeof createClientDebugConsoleManager> | null;
+  createCallbacks: {
+    onToggleServerReconciliation: () => string;
+    onToggleVisualCorrection: () => string;
+    onToggleReconciliationOverride: () => string;
+    onEquipFireball: () => string;
+    onDropFireball: () => string;
+    onSpawnFireballWeapon: () => string;
+  };
+  currentStates: {
+    isServerReconciliationEnabled: () => boolean;
+    isVisualCorrectionEnabled: () => boolean;
+    isReconciliationOverrideEnabled: () => boolean;
+  };
+  initialMessage: string;
+}
+
+export function ensureDebugConsoleManager(
+  params: DebugConsoleManagerFactoryParams,
+): ReturnType<typeof createClientDebugConsoleManager> {
+  if (params.currentManager) return params.currentManager;
+
+  return createClientDebugConsoleManager(
+    {
+      onToggleServerReconciliation: params.createCallbacks.onToggleServerReconciliation,
+      onToggleVisualCorrection: params.createCallbacks.onToggleVisualCorrection,
+      onToggleReconciliationOverride: params.createCallbacks.onToggleReconciliationOverride,
+      onEquipFireball: params.createCallbacks.onEquipFireball,
+      onDropFireball: params.createCallbacks.onDropFireball,
+      onSpawnFireballWeapon: params.createCallbacks.onSpawnFireballWeapon,
+    },
+    {
+      isServerReconciliationEnabled: params.currentStates.isServerReconciliationEnabled,
+      isVisualCorrectionEnabled: params.currentStates.isVisualCorrectionEnabled,
+      isReconciliationOverrideEnabled: params.currentStates.isReconciliationOverrideEnabled,
+    },
+    params.initialMessage,
+  );
+}
+
+export function cleanupGeneratedMapArtifactsHelper(
+  mapGeneratorCleanupService: MapGeneratorCleanupService,
+  reason: string,
+): void {
+  const result = mapGeneratorCleanupService.cleanupRuntimeArtifacts(reason);
+  if (result.orphanedRemaining > 0) {
+    console.warn('[ClientWorldRuntimeCoordinator] Generated map artifacts remain after cleanup', {
+      reason,
+      orphanedRemaining: result.orphanedRemaining,
+    });
+  }
+}
+
+export function tagGeneratedBoundsEntityHelper(
+  mapGeneratorCleanupService: MapGeneratorCleanupService,
+  entity: Entity,
+  layer: MapGeneratorCleanupLayer,
+): void {
+  mapGeneratorCleanupService.tagEntity(entity, layer);
+}
+
+export function getControllerGameModeHelper(): string | null {
+  const mode = Engine.getStateManagerInstance()?.getRaw('game.mode');
+  return typeof mode === 'string' && mode.length > 0 ? mode : null;
+}
+
+export interface BuildMatchLevelContext {
+  scriptedLevelSystem: ScriptedLevelSystem | null;
+  setActiveMapCollisionLayout: (map: string, sessionId: string) => void;
+  buildForestArena: (sessionId: string) => THREE.Group;
+  buildFlatTestMap: (sessionId: string) => THREE.Group;
+  buildRTSTestMap: (sessionId: string) => THREE.Group;
+}
+
+export function buildMatchLevelHelper(
+  context: BuildMatchLevelContext,
+  sessionId: string,
+  map = 'forest_arena',
+): THREE.Group {
+  if (map === 'forest_arena') {
+    context.setActiveMapCollisionLayout(map, sessionId);
+    return context.buildForestArena(sessionId);
+  }
+
+  if (map === 'map_default') {
+    context.setActiveMapCollisionLayout(map, sessionId);
+    return context.buildFlatTestMap(sessionId);
+  }
+
+  if (map === 'rts_test_arena') {
+    context.setActiveMapCollisionLayout(map, sessionId);
+    return context.buildRTSTestMap(sessionId);
+  }
+
+  const scriptedLevel = context.scriptedLevelSystem?.getLevel(map);
+  if (scriptedLevel) {
+    context.setActiveMapCollisionLayout(`scripted:${map}`, sessionId);
+    return context.scriptedLevelSystem?.buildLevel(map) ?? context.buildFlatTestMap(sessionId);
+  }
+
+  context.setActiveMapCollisionLayout(map, sessionId);
+
+  const availableMaps = Engine.listMaps();
+  if (availableMaps.includes(map)) {
+    const loadResult = Engine.loadMap(map);
+    if (loadResult.success) {
+      const group = new THREE.Group();
+      group.name = `saved_map_${sessionId}_${map}`;
+      return group;
+    }
+    return context.buildFlatTestMap(sessionId);
+  }
+
+  console.warn(`[ClientWorldRuntimeCoordinator] Unknown match map "${map}" - using flat test map`);
+  return context.buildFlatTestMap(sessionId);
+}
+
+export interface ClearActiveLevelContext {
+  activeLevelGroup: THREE.Group | null;
+  scriptedLevelSystem: ScriptedLevelSystem | null;
+  collisionAuthoritySystem: CollisionAuthoritySystem;
+  unregisterStaticLevelGeometryFromCulling: (group: THREE.Group) => void;
+}
+
+export function clearActiveLevelHelper(context: ClearActiveLevelContext): THREE.Group | null {
+  if (context.scriptedLevelSystem?.getCurrentLevelId()) {
+    context.scriptedLevelSystem.unloadCurrent();
+    context.collisionAuthoritySystem.clearDynamicColliders();
+    return null;
+  }
+
+  if (context.activeLevelGroup) {
+    context.unregisterStaticLevelGeometryFromCulling(context.activeLevelGroup);
+    Engine.getEngineScene()?.remove(context.activeLevelGroup);
+    context.activeLevelGroup.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry?.dispose?.();
+        const material = object.material;
+        if (Array.isArray(material)) {
+          material.forEach((entry) => entry.dispose?.());
+        } else {
+          material?.dispose?.();
+        }
+      }
+    });
+    context.activeLevelGroup = null;
+  }
+
+  context.collisionAuthoritySystem.clearDynamicColliders();
+  return null;
+}

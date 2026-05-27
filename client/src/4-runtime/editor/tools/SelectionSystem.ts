@@ -219,7 +219,7 @@ export class SelectionSystem {
    * Update normalised mouse position from a raw MouseEvent
    */
   private updateMouseCoords(event: MouseEvent): void {
-    const canvas = document.querySelector('canvas');
+    const canvas = document.querySelector('canvas[data-engine-canvas="true"]');
     if (!canvas) return;
     const rect = (canvas as HTMLCanvasElement).getBoundingClientRect();
     this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;

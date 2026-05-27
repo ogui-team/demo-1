@@ -11,6 +11,13 @@ export function ensureLocalPlayerBinding(context: any): string | null {
   const entity = context.entityManager.getEntities().find((candidate: any) => candidate.hasComponent('localPlayer'));
   if (!entity) return null;
   const fallbackPlayerId = context.networkManager.getLocalPlayerId();
+  if (!fallbackPlayerId) {
+    console.warn('[NetworkSyncSystem] Cannot bind local player: missing local player id', {
+      entityId: entity.id,
+      localPlayerId: fallbackPlayerId,
+    });
+    return null;
+  }
   context.bindLocalPlayer(fallbackPlayerId, entity, {
     movementSpeed: DEFAULT_MOVEMENT_TUNING_CONFIG.maxSpeed,
     acceleration: DEFAULT_MOVEMENT_TUNING_CONFIG.acceleration,

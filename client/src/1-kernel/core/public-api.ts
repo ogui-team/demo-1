@@ -23,6 +23,7 @@ export type {
   Component,
   GameEvents,
   EditorTool,
+  EditorMode,
   EditorComponentPathSegment,
   EditorEntityTransformSnapshot,
   EditorComponentSnapshot,
@@ -148,7 +149,11 @@ export {
   isReleaseMode,
   initRuntimePerformanceMode,
 } from './RuntimePerformanceMode';
-
+// ─── Command / Hermetic State Model ───────────────────────────────────────────
+export type { DeepReadonly } from './CommandState';
+export { HermeticStateStore, SYSTEM_TICK_TOKEN } from './CommandState';
+export { CommandProcessor } from './CommandProcessor';
+export type { ICommandDefinition, CommandContext, ValidationResult, EngineCommand } from './CommandProcessor';
 // ─── Scene Graph ────────────────────────────────────────────────────────────
 export { SceneGraph, registerEntityInSceneGraph, unregisterEntityFromSceneGraph } from './SceneGraph';
 export type { SceneNode, HierarchyChangedEvent, HierarchyChangeCallback } from './SceneGraph';
@@ -206,7 +211,7 @@ export type {
 
 // ─── Raycast Layers ────────────────────────────────────────────────────────
 export type { RaycastLayer } from './RaycastLayers';
-export { matchesRaycastLayers, setRaycastLayersRecursive } from './RaycastLayers';
+export { matchesRaycastLayers, setRaycastLayers, setRaycastLayersRecursive } from './RaycastLayers';
 
 // ─── Object Pool ──────────────────────────────────────────────────────────
 export { ObjectPool } from './ObjectPool';

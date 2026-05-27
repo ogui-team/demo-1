@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getCamera } from '../../2-systems/render/Camera';
+import { getPerspectiveCamera } from '../../2-systems/render/Camera';
 import { isConsoleOpen } from '../../4-runtime/editor/Console';
 import { gameBus } from '../../1-kernel/core/EventBus';
 import { setContext } from '../../1-kernel/core/InputContext';
@@ -111,7 +111,7 @@ export class PlayController {
       return this.canvas;
     }
 
-    const canvas = document.querySelector('canvas');
+    const canvas = document.querySelector('canvas[data-engine-canvas="true"]');
     return canvas instanceof HTMLElement ? canvas : null;
   }
 
@@ -158,7 +158,7 @@ export class PlayController {
   }
 
   constructor(config: PlayControllerConfig = {}) {
-    this.camera = getCamera();
+    this.camera = getPerspectiveCamera();
     this.inputContextManager = new InputContextManager();
     
     if (this.camera) {
@@ -307,7 +307,7 @@ export class PlayController {
     }
     
     if (!this.camera) {
-      this.camera = getCamera();
+      this.camera = getPerspectiveCamera();
     }
     
     if (!this.camera) {
@@ -320,7 +320,7 @@ export class PlayController {
 
     // CRITICAL: Ensure canvas has focus during gameplay so keyboard input reaches this controller
     if (this.enabled && this.camera) {
-      const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+      const canvas = document.querySelector('canvas[data-engine-canvas="true"]') as HTMLCanvasElement;
       if (canvas && document.activeElement !== canvas) {
         canvas.focus();
       }
@@ -541,7 +541,7 @@ export class PlayController {
       // Ensure canvas is focused before attempting lock
       const canvas = this.canvas?.isConnected
         ? this.canvas
-        : (document.querySelector('canvas') as HTMLCanvasElement | null);
+        : (document.querySelector('canvas[data-engine-canvas="true"]') as HTMLCanvasElement | null);
       if (canvas && canvas !== document.activeElement) {
         debugPlayController('[PlayController] Canvas not focused - focusing before lock attempt', {
           isConnected: canvas.isConnected,
@@ -732,6 +732,10 @@ export class PlayController {
       return;
     }
 
+    if (canvas.tabIndex < 0) {
+      canvas.tabIndex = 0;
+      canvas.setAttribute('tabindex', String(canvas.tabIndex));
+    }
     if (canvas !== document.activeElement) {
       canvas.focus();
     }
@@ -752,20 +756,24 @@ export class PlayController {
     if (!this.enabled || !this.enableMouseLock) return;
     void target;
     
-    const canvas = this.canvas?.isConnected
+    const canvasElement = this.canvas?.isConnected && this.canvas instanceof HTMLCanvasElement
       ? this.canvas
-      : document.querySelector('canvas');
-    if (!canvas || !canvas.isConnected || canvas.ownerDocument !== document || document.visibilityState !== 'visible') {
+      : document.querySelector<HTMLCanvasElement>('canvas[data-engine-canvas="true"]');
+    if (!canvasElement || !canvasElement.isConnected || canvasElement.ownerDocument !== document || document.visibilityState !== 'visible') {
       return;
     }
 
-    if (canvas !== document.activeElement) {
-      canvas.focus();
+    if (canvasElement.tabIndex < 0) {
+      canvasElement.tabIndex = 0;
+      canvasElement.setAttribute('tabindex', String(canvasElement.tabIndex));
+    }
+    if (canvasElement !== document.activeElement) {
+      canvasElement.focus();
     }
 
     // ─ INPUT CONTEXT: Attempt lock immediately - no waiting ─
     // If context not active, InputContextManager will throw error we can see
-    const lockRequested = this.inputContextManager.requestPointerLock(canvas);
+    const lockRequested = this.inputContextManager.requestPointerLock(canvasElement);
     
     if (!lockRequested) {
       const activeContext = this.inputContextManager.getActiveContext();

@@ -122,6 +122,20 @@ export class SystemRegistry {
   }
 
   /**
+   * Check whether a system is registered
+   */
+  hasSystem(id: string): boolean {
+    return this.systems.has(id)
+  }
+
+  /**
+   * Unregister a system by ID
+   */
+  unregisterSystem(id: string): void {
+    this.removeSystem(id)
+  }
+
+  /**
    * Get all registered systems (read-only)
    */
   getAllSystems(): ReadonlyMap<string, System> {

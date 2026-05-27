@@ -7,14 +7,175 @@
  */
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
-import { bootstrapRuntime } from './4-runtime/runtime/bootstrapClientRuntime';
-import { performanceMonitor } from './4-runtime/runtime/PerformanceMonitor';
+import { flightRecorder } from './0-foundation/foundation/state/FlightRecorder';
+
+interface RuntimeBootstrapModule {
+  bootstrapRuntime(): Promise<void>;
+}
+
+interface BootMetricEntry {
+  key: 'kernel_init_start' | 'kernel_init_end' | 'extended_init_start' | 'extended_init_end';
+  timestamp: number;
+}
+
+interface TelemetryCrashDump {
+  timestamp: string;
+  message: string;
+  stack: string;
+  url: string;
+  userAgent: string;
+  gpuVendor: string;
+  gpuRenderer: string;
+  flightRecorder: Array<{ timestamp: number; eventType: string; details: Record<string, string | number | boolean | null> }>;
+  phase: string;
+}
 
 declare global {
   interface Window {
     __showMainMenuFirst?: boolean;
+    __boot_metrics?: BootMetricEntry[];
+    __triggerEngineDebugCrash?: () => void;
+    __Engine?: { getWebGLContextInfo?: () => { vendor: string; renderer: string } | null };
   }
 }
+
+const CRASH_DUMP_KEY = 'engine_emergency_crash_dump';
+const ANALYTICS_OPTIN_KEY = 'engine_analytics_optin';
+
+let activeRuntimeLoadPromise: Promise<RuntimeBootstrapModule> | null = null;
+let activeRuntimeBootstrapPromise: Promise<void> | null = null;
+
+function readAnalyticsOptIn(): boolean {
+  try {
+    return localStorage.getItem(ANALYTICS_OPTIN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function setAnalyticsOptIn(value: boolean): void {
+  try {
+    localStorage.setItem(ANALYTICS_OPTIN_KEY, value ? 'true' : 'false');
+  } catch {
+    // Ignore storage failures on restricted browsers.
+  }
+}
+
+function createAnalyticsConsentControl(): HTMLElement {
+  const container = document.createElement('div');
+  container.style.cssText = 'margin-top: 1.5em; display: flex; align-items: center; gap: 0.75em; justify-content: center;';
+
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.id = 'bootloader-analytics-optin';
+  checkbox.checked = readAnalyticsOptIn();
+
+  const label = document.createElement('label');
+  label.htmlFor = checkbox.id;
+  label.textContent = 'Enable telemetry and diagnostics';
+  label.style.cssText = 'font-size: 0.95em; color: #c0c0d0; cursor: pointer;';
+
+  checkbox.addEventListener('change', () => {
+    setAnalyticsOptIn(checkbox.checked);
+    flightRecorder.recordAction('telemetry_consent_changed', { optIn: checkbox.checked });
+  });
+
+  container.appendChild(checkbox);
+  container.appendChild(label);
+  return container;
+}
+
+function getActiveWebGLInfo(): { vendor: string; renderer: string } | null {
+  try {
+    return window.__Engine?.getWebGLContextInfo?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function persistCrashDump(payload: string): void {
+  try {
+    localStorage.setItem(CRASH_DUMP_KEY, payload);
+  } catch {
+    console.warn('[Bootloader] Unable to persist crash dump to localStorage.');
+  }
+}
+
+function handleFatalCrash(reason: unknown): void {
+  try {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    const stack = reason instanceof Error ? reason.stack ?? String(reason) : new Error(String(reason)).stack ?? String(reason);
+    const gpuInfo = getActiveWebGLInfo();
+    const crashDump: TelemetryCrashDump = {
+      timestamp: new Date().toISOString(),
+      message,
+      stack,
+      url: typeof window !== 'undefined' ? window.location.href : 'unknown',
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+      gpuVendor: gpuInfo?.vendor ?? 'unknown',
+      gpuRenderer: gpuInfo?.renderer ?? 'unknown',
+      flightRecorder: flightRecorder.getEntries(),
+      phase: bootloaderState.phase,
+    };
+    const payload = JSON.stringify(crashDump);
+
+    void fetch('/api/diagnostics/crash', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: true,
+    }).catch((error) => {
+      console.warn('[Bootloader] Crash dump send failed:', error);
+      persistCrashDump(payload);
+    });
+  } catch (error) {
+    console.error('[Bootloader] Fatal crash pipeline failed:', error);
+  }
+}
+
+function initializeGlobalCrashHandlers(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.addEventListener('error', (event) => {
+    handleFatalCrash(event.error ?? event.message);
+  });
+
+  window.addEventListener('unhandledrejection', (event) => {
+    handleFatalCrash(event.reason);
+  });
+
+  window.__triggerEngineDebugCrash = () => {
+    throw new Error('Debug Crash Triggered');
+  };
+}
+
+async function deliverCachedCrashDump(): Promise<void> {
+  if (typeof localStorage === 'undefined') {
+    return;
+  }
+
+  const payload = localStorage.getItem(CRASH_DUMP_KEY);
+  if (!payload) {
+    return;
+  }
+
+  localStorage.removeItem(CRASH_DUMP_KEY);
+
+  const sendPromise = fetch('/api/diagnostics/crash', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+    keepalive: true,
+  }).catch((error) => {
+    console.warn('[Bootloader] Cached crash dump upload failed.', error);
+  });
+
+  await Promise.race([sendPromise, new Promise((resolve) => setTimeout(resolve, 3000))]);
+}
+
+initializeGlobalCrashHandlers();
 
 // ============================================================================
 // BOOTLOADER STATE & UI
@@ -107,6 +268,7 @@ function createBootloaderUI(): HTMLElement {
   content.appendChild(spinner);
   content.appendChild(message);
   content.appendChild(progress);
+  content.appendChild(createAnalyticsConsentControl());
   container.appendChild(content);
 
   // Add animation keyframes
@@ -212,7 +374,11 @@ function showErrorModal(
   retryBtn.onclick = async () => {
     console.log('[Titan Boot] Retrying...');
     bootloaderState.error = null;
-    await onRetry();
+    try {
+      await onRetry();
+    } catch (retryError) {
+      console.error('[Titan Boot] Retry failed:', retryError);
+    }
   };
 
   buttonContainer.appendChild(retryBtn);
@@ -233,6 +399,40 @@ function showErrorModal(
   document.head.appendChild(style);
 }
 
+async function loadRuntimeBootstrap(): Promise<RuntimeBootstrapModule> {
+  if (activeRuntimeLoadPromise) {
+    return activeRuntimeLoadPromise;
+  }
+
+  activeRuntimeLoadPromise = import('./4-runtime/runtime/bootstrapClientRuntime')
+    .then((module) => ({
+      bootstrapRuntime: module.bootstrapRuntime as () => Promise<void>,
+    }))
+    .catch((error) => {
+      activeRuntimeLoadPromise = null;
+      throw error;
+    });
+
+  return activeRuntimeLoadPromise!;
+}
+
+async function bootstrapRuntimeOnce(runtimeModule: RuntimeBootstrapModule): Promise<void> {
+  if (activeRuntimeBootstrapPromise) {
+    return activeRuntimeBootstrapPromise;
+  }
+
+  activeRuntimeBootstrapPromise = (async () => {
+    try {
+      await runtimeModule.bootstrapRuntime();
+    } catch (error) {
+      activeRuntimeBootstrapPromise = null;
+      throw error;
+    }
+  })();
+
+  return activeRuntimeBootstrapPromise;
+}
+
 /**
  * Main bootloader sequence
  */
@@ -245,6 +445,10 @@ export async function bootloader() {
 
   try {
     const bootloaderStartTime = performance.now();
+    window.__boot_metrics = window.__boot_metrics || [];
+    window.__boot_metrics.push({ key: 'kernel_init_start', timestamp: bootloaderStartTime });
+
+    await deliverCachedCrashDump();
 
     // Phase 1: Find canvas
     const canvas = document.getElementById('canvas') as HTMLCanvasElement | null;
@@ -262,10 +466,9 @@ export async function bootloader() {
     await bootstrapMinimalRuntime(canvas);
     const kernelReadyTime = performance.now();
     const bootloaderToKernelTime = kernelReadyTime - bootloaderStartTime;
-    
-    // Record Phase 1 metrics
-    performanceMonitor.recordBootloaderMetrics(bootloaderStartTime, kernelReadyTime);
-    
+    window.__boot_metrics.push({ key: 'kernel_init_end', timestamp: kernelReadyTime });
+
+    console.log(`[Titan Boot] Bootloader → Kernel: ${bootloaderToKernelTime.toFixed(0)}ms`);
     updateBootloaderMessage('Kernel initialized. Starting runtime...', 'Phase 2/3: Runtime');
 
     window.__showMainMenuFirst = true;
@@ -273,7 +476,13 @@ export async function bootloader() {
     updateBootloaderMessage('Booting runtime and opening Main Menu...', 'Phase 3/3: Main Menu');
     bootloaderState.phase = 'ready';
 
-    bootstrapRuntime();
+    const runtimeLoadStartTime = performance.now();
+    window.__boot_metrics.push({ key: 'extended_init_start', timestamp: runtimeLoadStartTime });
+    const runtimeModule = await loadRuntimeBootstrap();
+    await bootstrapRuntimeOnce(runtimeModule);
+    const runtimeLoadEndTime = performance.now();
+    window.__boot_metrics.push({ key: 'extended_init_end', timestamp: runtimeLoadEndTime });
+    console.log(`[Titan Boot] Runtime bootstrap completed: ${(runtimeLoadEndTime - runtimeLoadStartTime).toFixed(0)}ms`);
 
     const fadeTitanUi = (el: HTMLElement): void => {
       el.style.transition = 'opacity 400ms ease';
@@ -282,17 +491,14 @@ export async function bootloader() {
       const cleanup = (): void => { el.style.display = 'none'; };
       el.addEventListener('transitionend', cleanup, { once: true });
       // Fallback: ensure removal even if transitionend never fires.
-      Engine.timer.setTimeout(cleanup, 600);
+      setTimeout(cleanup, 600);
     };
     const bootUiEl = document.getElementById('bootloader-ui');
     if (bootUiEl) fadeTitanUi(bootUiEl);
     const staticUiEl = document.getElementById('ui');
     if (staticUiEl) staticUiEl.style.display = 'none';
 
-    performanceMonitor.recordSessionMetrics(bootloaderToKernelTime, 0, 0);
-
-    const perfStats = performanceMonitor.getStats();
-    console.log('[Titan Boot] Performance stats:', perfStats);
+    console.log('[Titan Boot] Metrics deferred to runtime phase.');
 
   } catch (error) {
     bootloaderState.phase = 'error';

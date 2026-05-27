@@ -8,6 +8,7 @@ import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSys
 import type { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
 import type { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
 import type { FoliageSystem } from '../../../2-systems/gameplay/systems/2d/FoliageSystem';
+import type { FoliageEntityBridgeSystem } from '../../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
 import type { ObjectCreatorSystem } from '../../../2-systems/gameplay/game/ObjectCreatorSystem';
 import type { AudioSystem } from '../../../2-systems/gameplay/systems/AudioSystem';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
@@ -57,6 +58,7 @@ export interface RegisterSystemMetadataOptions {
   undoRedoSystem: unknown;
   inventorySystem: InventorySystem;
   tilemapSystem: unknown;
+  foliageEntityBridgeSystem: FoliageEntityBridgeSystem;
   parallax2DSystem: unknown;
   spriteRenderSystem: unknown;
   foliageSystem: FoliageSystem;
@@ -122,6 +124,7 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
     tilemapSystem,
     parallax2DSystem,
     spriteRenderSystem,
+    foliageEntityBridgeSystem,
     foliageSystem,
     ui2DSystem,
     adaptiveRuntime,
@@ -347,6 +350,12 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
         system: spriteRenderSystem,
         metadata: { displayName: 'Sprite Render System', category: 'Rendering', order: 38 },
         capabilities: { usesEventBus: true, usesReplication: true, exposesDebug: true, usesNetworkFacade: true, deterministic: false },
+      },
+      {
+        id: 'foliageEntityBridgeSystem',
+        system: foliageEntityBridgeSystem,
+        metadata: { displayName: 'Foliage Entity Bridge', category: 'Rendering', order: 38.5 },
+        capabilities: { usesEventBus: true, exposesDebug: true, deterministic: true },
       },
       {
         id: 'foliageSystem',

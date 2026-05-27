@@ -44,7 +44,7 @@ export function canWriteCamera(authority: CameraAuthority): boolean {
 }
 
 export class CameraStateAdapter {
-  private camera: THREE.PerspectiveCamera | null;
+  private camera: THREE.Camera | null;
   private stateManager: ReturnType<typeof getStateManager>;
   private unsubscribers: Array<() => void> = [];
   private syncing: boolean = false;
@@ -71,7 +71,9 @@ export class CameraStateAdapter {
     if (!this.camera) return;
     this.basePosition.copy(this.camera.position);
     this.baseQuaternion.copy(this.camera.quaternion);
-    this.baseFov = this.camera.fov;
+    if (this.camera instanceof THREE.PerspectiveCamera) {
+      this.baseFov = this.camera.fov;
+    }
   }
 
   /**
@@ -123,8 +125,12 @@ export class CameraStateAdapter {
     this.camera.rotation.order = 'YXZ';
     this.camera.quaternion.copy(this.baseQuaternion);
     this.camera.rotation.setFromQuaternion(this.baseQuaternion, 'YXZ');
-    this.camera.fov = resolvedFov;
-    this.camera.updateProjectionMatrix();
+    if (this.camera instanceof THREE.PerspectiveCamera) {
+      this.camera.fov = resolvedFov;
+    }
+    if (this.camera instanceof THREE.PerspectiveCamera || this.camera instanceof THREE.OrthographicCamera) {
+      this.camera.updateProjectionMatrix();
+    }
     if (syncState) {
       this.writeBaseState();
     }

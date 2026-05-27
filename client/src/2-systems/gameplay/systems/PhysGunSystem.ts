@@ -36,6 +36,7 @@ interface PhysGunEntity {
   type: string;
   getPosition(): { x: number; y: number; z: number };
   setPosition(position: { x: number; y: number; z: number }): void;
+  hasComponent?(name: string): boolean;
 }
 
 interface PhysGunEntityManagerAdapter {
@@ -334,7 +335,12 @@ export class PhysGunSystem implements RoutedInputHandler {
 
     const meshes = this._collectEntityMeshes();
     const hits   = this._raycaster.intersectObjects(meshes, true);
-    const hit    = hits.find(h => h.object.userData.entityId);
+    const hit    = hits.find((h) => {
+      const entityId = h.object.userData.entityId as string | undefined;
+      if (!entityId) return false;
+      const entity = this.entityManager.getEntity(entityId);
+      return this._isEntityGrabbable(entity);
+    });
     if (!hit) return;
 
     const entityId = hit.object.userData.entityId as string;
@@ -411,11 +417,21 @@ export class PhysGunSystem implements RoutedInputHandler {
   private _collectEntityMeshes(): THREE.Object3D[] {
     const out: THREE.Object3D[] = [];
     for (const entity of this.entityManager.getEntities()) {
-      if (entity.type === 'LocalPlayer' || entity.type === 'RemotePlayer') continue;
+      if (!this._isEntityGrabbable(entity)) continue;
       const mesh = this.entityRenderer.getMeshForEntity(entity.id);
       if (mesh) out.push(mesh);
     }
     return out;
+  }
+
+  private _isEntityGrabbable(entity: PhysGunEntity | null | undefined): entity is PhysGunEntity {
+    if (!entity) return false;
+    if (entity.type === 'LocalPlayer' || entity.type === 'RemotePlayer') return false;
+    if (entity.type === 'WorldGround' || entity.type === 'EditorObject_Floor') return false;
+    if (typeof entity.hasComponent === 'function' && entity.hasComponent('locked')) {
+      return false;
+    }
+    return true;
   }
 
   // ── Beam visual (thin vertical line in HUD to suggest tether) ────────────

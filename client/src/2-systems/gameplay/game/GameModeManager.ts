@@ -1,4 +1,5 @@
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import type { GameModeId } from '@shared/contracts';
 import { AuthoritativeSnapshotPayload, LobbyState, MultiplayerEventSource, WorldEntity } from '../../../3-network/network/MultiplayerContracts';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import {
@@ -32,7 +33,7 @@ interface GameModeStateStoreAdapter {
 
 export class GameModeManager {
   private stateManager: GameModeStateStoreAdapter;
-  private currentMode: 'ffa' | 'horde' | 'drift_bomb' = 'ffa';
+  private currentMode: GameModeId = 'ffa';
   private currentRound: RoundState = createDefaultRoundState();
   private players: Map<string, PlayerRuntimeState> = new Map();
   private listeners: Map<string, Set<Function>> = new Map();

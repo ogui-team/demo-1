@@ -4,7 +4,7 @@
   "assetKey": "model_pillar_industrial_beam",
   "color": 4473924,
   "networked": true,
-  "collider": { "shape": "box", "size": { "width": 1.0, "height": 4.0, "depth": 1.0 } },
+  "collider": { "shape": "box", "size": { "width": 1.0, "height": 4.0, "depth": 1.0 }, "isStatic": true },
   "tags": ["pillar", "industrial", "support", "modular"],
   "metadata": {
     "biomeCompatibility": ["industrial", "volcanic"],

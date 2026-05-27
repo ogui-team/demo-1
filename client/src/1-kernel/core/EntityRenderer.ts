@@ -12,11 +12,16 @@ import * as EntityAttributes from './EntityAttributes';
 import { StateManager } from '../../0-foundation/foundation/state/StateManager';
 import { setRaycastLayers } from './RaycastLayers';
 import { createInstance as createAssetInstance } from '../../2-systems/gameplay/systems/AssetRegistry';
+import * as AssetLoader from '../../2-systems/gameplay/systems/AssetLoader';
+import { onReady as onAssetReady } from '../../2-systems/gameplay/systems/AssetLoader';
+import { proxy2DManager } from '../../2-systems/render/Proxy2DManager';
+import type { Proxy2DComponentData } from '../../4-runtime/ui/2d/TwoDTypes';
+import type { RenderCompositePart } from '../../2-systems/gameplay/game/components/RenderComponent';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle } from './kernel/types';
 
 export interface RenderComponentData {
-  meshType: 'box' | 'sphere' | 'plane' | 'capsule' | 'custom' | 'dummyPrefab' | 'fireballOrb' | 'flyingMaskPrefab';
+  meshType: 'box' | 'sphere' | 'plane' | 'capsule' | 'custom' | 'dummyPrefab' | 'fireballOrb' | 'flyingMaskPrefab' | 'composite';
   color?: number;
   emissive?: number;
   emissiveIntensity?: number;
@@ -31,8 +36,19 @@ export interface RenderComponentData {
     radius?: number;
     segments?: number;
     radialSegments?: number;
+    widthSegments?: number;
+    heightSegments?: number;
+    heightData?: number[];
     assetKey?: string;
   };
+  texture?: {
+    type: 'checkerboard';
+    colorA?: number | string;
+    colorB?: number | string;
+    repeat?: { x: number; y: number };
+    size?: number;
+  };
+  compositeParts?: RenderCompositePart[];
 }
 
 interface CullingSystemAdapter {
@@ -51,6 +67,7 @@ export class EntityRenderer {
   private enableLogging: boolean = false;
   private stateManager: StateManager | null = null;
   private cullingSystem: CullingSystemAdapter | null = null;
+  private pendingAssetReloads: Map<string, Set<string>> = new Map();
   public kernel: any = null; // PUBLIC: SimulationKernel reference for DOD mesh syncing (can be injected)
 
   constructor(entityManager: EntityManager, scene: THREE.Scene, enableLogging: boolean = false, stateManager?: StateManager, kernel?: any) {
@@ -70,6 +87,41 @@ export class EntityRenderer {
   /**
    * Setup listeners for entity lifecycle
    */
+  private createCheckerTexture(options: {
+    size?: number;
+    colorA?: number | string;
+    colorB?: number | string;
+    repeatX?: number;
+    repeatY?: number;
+  }): THREE.Texture {
+    const size = options.size ?? 128;
+    const colorA = String(options.colorA ?? '#bfbfbf');
+    const colorB = String(options.colorB ?? '#f5f5f5');
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Unable to create checker texture');
+    }
+
+    const half = size / 2;
+    ctx.fillStyle = colorA;
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = colorB;
+    ctx.fillRect(0, 0, half, half);
+    ctx.fillRect(half, half, half, half);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(options.repeatX ?? 64, options.repeatY ?? 64);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
   private setupListeners(): void {
     // Listen to entity creation
     const unsubscribeCreate = this.entityManager.onEntityCreated((entity) => {
@@ -105,156 +157,217 @@ export class EntityRenderer {
    * Create Three.js mesh for entity
    */
   private createMeshForEntity(entity: Entity): void {
-    // Check if entity has render component
     const renderComponent = entity.getComponent('render');
-    if (!renderComponent) {
-      return; // Entity doesn't have a visual representation
+    const proxyData = entity.getComponent('proxy2d')?.data as Proxy2DComponentData | undefined;
+    if (!renderComponent && !proxyData) {
+      return;
     }
 
-    // If a mesh with the same entity id is already present (e.g. from a restored
-    // scene-root clone), remove it before creating the authoritative mesh.
     if (this.meshMap.has(entity.id)) {
       this.removeMeshForEntity(entity);
     }
 
-    const data = renderComponent.data as RenderComponentData;
     const transform = entity.getTransform();
+    let mesh: THREE.Object3D | null = null;
+    let proxySource: THREE.Object3D | null = null;
 
-    let geometry: THREE.BufferGeometry;
-    let material: THREE.Material;
-    let sceneObject: THREE.Object3D | null = null;
+    if (renderComponent) {
+      const data = renderComponent.data as RenderComponentData;
+      let geometry: THREE.BufferGeometry;
+      let material: THREE.Material;
+      let sceneObject: THREE.Object3D | null = null;
 
-    // Create geometry based on mesh type
-    switch (data.meshType) {
-      case 'dummyPrefab': {
-        sceneObject = this.createDummyPrefabObject(data.color ?? 0xb63a20);
-        break;
-      }
-      case 'flyingMaskPrefab': {
-        sceneObject = this.createFlyingMaskPrefabObject(data.color ?? 0x7e2bb5);
-        break;
-      }
-      case 'fireballOrb': {
-        sceneObject = this.createFireballOrbObject(data.color ?? 0xff5a1f, data.emissive ?? 0xffa347);
-        break;
-      }
-      case 'custom': {
-        const assetKey = data.geometry?.assetKey;
-        if (assetKey) {
-          sceneObject = createAssetInstance(assetKey);
+      switch (data.meshType) {
+        case 'dummyPrefab':
+          sceneObject = this.createDummyPrefabObject(data.color ?? 0xb63a20);
+          break;
+        case 'flyingMaskPrefab':
+          sceneObject = this.createFlyingMaskPrefabObject(data.color ?? 0x7e2bb5);
+          break;
+        case 'fireballOrb':
+          sceneObject = this.createFireballOrbObject(data.color ?? 0xff5a1f, data.emissive ?? 0xffa347);
+          break;
+        case 'custom': {
+          const assetKey = data.geometry?.assetKey;
+          if (assetKey) {
+            sceneObject = createAssetInstance(assetKey);
+          }
+          if (!sceneObject) {
+            if (assetKey) {
+              this.ensurePendingAssetReload(assetKey, entity.id);
+            }
+            const fallback = new THREE.Mesh(
+              new THREE.BoxGeometry(1, 1, 1),
+              new THREE.MeshBasicMaterial({ color: 0x888888, wireframe: true }),
+            );
+            fallback.userData.isFallbackMesh = true;
+            fallback.userData.assetKey = assetKey ?? null;
+            fallback.userData.missingAsset = true;
+            sceneObject = fallback;
+            console.warn('[EntityRenderer] Missing custom asset instance; keeping entity invisible', {
+              entityId: entity.id,
+              entityType: entity.type,
+              assetKey: assetKey ?? null,
+            });
+          }
+          break;
         }
-        if (!sceneObject) {
-          const fallback = new THREE.Mesh(
-            new THREE.BoxGeometry(1, 1, 1),
-            new THREE.MeshBasicMaterial({ color: 0x888888, wireframe: true })
-          );
-          fallback.userData.isFallbackMesh = true;
-          fallback.userData.assetKey = assetKey ?? null;
-          fallback.userData.missingAsset = true;
-          sceneObject = fallback;
-          console.warn('[EntityRenderer] Missing custom asset instance; keeping entity invisible', {
-            entityId: entity.id,
-            entityType: entity.type,
-            assetKey: assetKey ?? null,
+        case 'composite':
+          sceneObject = this.createCompositeObject(data.compositeParts);
+          break;
+        case 'sphere': {
+          const geometrySpec = data.geometry ?? {};
+          const radius = (geometrySpec as any).radius ?? 1;
+          const segments = (geometrySpec as any).segments ?? 32;
+          geometry = new THREE.SphereGeometry(radius, segments, segments);
+          break;
+        }
+        case 'plane': {
+          const geometrySpec = data.geometry ?? {};
+          const planeWidth = (geometrySpec as any).width ?? 10;
+          const planeHeight = (geometrySpec as any).height ?? 10;
+          const planeWidthSegments = (geometrySpec as any).widthSegments ?? 1;
+          const planeHeightSegments = (geometrySpec as any).heightSegments ?? 1;
+          geometry = new THREE.PlaneGeometry(planeWidth, planeHeight, planeWidthSegments, planeHeightSegments);
+
+          if (Array.isArray(data.geometry?.heightData) && geometry.attributes.position) {
+            const position = geometry.attributes.position as THREE.BufferAttribute;
+            const heightData = data.geometry.heightData;
+            if (position.count === heightData.length) {
+              for (let index = 0; index < position.count; index += 1) {
+                position.setY(index, heightData[index]);
+              }
+              geometry.computeVertexNormals();
+            }
+          }
+          break;
+        }
+        case 'capsule': {
+          const capsuleRadius = data.geometry?.radius || 0.4;
+          const capsuleHeight = data.geometry?.height || 1.0;
+          const capsuleSegs = data.geometry?.radialSegments || 8;
+          geometry = new THREE.CapsuleGeometry(capsuleRadius, capsuleHeight, 4, capsuleSegs);
+          break;
+        }
+        case 'box':
+        default: {
+          const width = data.geometry?.width || 2;
+          const height = data.geometry?.height || 2;
+          const depth = data.geometry?.depth || 2;
+          geometry = new THREE.BoxGeometry(width, height, depth);
+          break;
+        }
+      }
+
+      if (!sceneObject) {
+        const color = data.color || 0xffffff;
+        const materialOptions: THREE.MeshPhongMaterialParameters = {
+          color,
+          emissive: new THREE.Color(data.emissive ?? 0x000000),
+          emissiveIntensity: data.emissiveIntensity ?? 0,
+          transparent: data.transparent ?? false,
+          opacity: data.opacity ?? 1,
+          flatShading: data.flatShading ?? true,
+        };
+
+        if (data.texture?.type === 'checkerboard') {
+          const checkerTexture = this.createCheckerTexture({
+            size: data.texture.size ?? 128,
+            colorA: data.texture.colorA ?? '#d4d4d4',
+            colorB: data.texture.colorB ?? '#999999',
+            repeatX: data.texture.repeat?.x ?? 64,
+            repeatY: data.texture.repeat?.y ?? 64,
           });
+          material = new THREE.MeshBasicMaterial({
+            map: checkerTexture,
+            color: new THREE.Color(color),
+            side: THREE.DoubleSide,
+          });
+        } else {
+          material = new THREE.MeshPhongMaterial(materialOptions);
         }
-        break;
-      }
-      case 'sphere': {
-        const radius = data.geometry?.radius || 1;
-        const segments = data.geometry?.segments || 32;
-        geometry = new THREE.SphereGeometry(radius, segments, segments);
-        break;
+        sceneObject = new THREE.Mesh(geometry!, material);
       }
 
-      case 'plane': {
-        const planeWidth = data.geometry?.width || 10;
-        const planeHeight = data.geometry?.height || 10;
-        geometry = new THREE.PlaneGeometry(planeWidth, planeHeight);
-        break;
-      }
+      mesh = sceneObject;
+      proxySource = mesh;
 
-      case 'capsule': {
-        const capsuleRadius = data.geometry?.radius || 0.4;
-        const capsuleHeight = data.geometry?.height || 1.0;
-        const capsuleSegs = data.geometry?.radialSegments || 8;
-        geometry = new THREE.CapsuleGeometry(capsuleRadius, capsuleHeight, 4, capsuleSegs);
-        break;
-      }
-
-      case 'box':
-      default: {
-        const width = data.geometry?.width || 2;
-        const height = data.geometry?.height || 2;
-        const depth = data.geometry?.depth || 2;
-        geometry = new THREE.BoxGeometry(width, height, depth);
-        break;
-      }
-    }
-
-    if (!sceneObject) {
-      const color = data.color || 0xffffff;
-      material = new THREE.MeshPhongMaterial({
-        color,
-        emissive: new THREE.Color(data.emissive ?? 0x000000),
-        emissiveIntensity: data.emissiveIntensity ?? 0,
-        transparent: data.transparent ?? false,
-        opacity: data.opacity ?? 1,
-        flatShading: data.flatShading ?? true,
+      mesh.name = `entity_${entity.id}`;
+      mesh.userData.entityId = entity.id;
+      mesh.userData.entityType = entity.type;
+      const nonInteractiveEntities = new Set(['Skybox', 'WorldGround', 'EditorObject_Floor']);
+      mesh.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
+        child.userData.entityId = entity.id;
+        child.userData.entityType = entity.type;
+        if (entity.type !== 'LocalPlayer' && entity.type !== 'RemotePlayer') {
+          if (nonInteractiveEntities.has(entity.type ?? '')) {
+            setRaycastLayers(child, ['world', 'noninteractive']);
+          } else {
+            setRaycastLayers(child, ['world', 'editor']);
+          }
+        }
       });
-      sceneObject = new THREE.Mesh(geometry!, material);
+
+      const baseScale = data.scale ?? { x: 1, y: 1, z: 1 };
+      const entityScale = transform.scale ?? { x: 1, y: 1, z: 1 };
+      mesh.position.set(transform.position.x, transform.position.y, transform.position.z);
+      mesh.rotation.order = 'XYZ';
+      mesh.rotation.set(transform.rotation.x, transform.rotation.y, transform.rotation.z);
+      mesh.scale.set(
+        baseScale.x * entityScale.x,
+        baseScale.y * entityScale.y,
+        baseScale.z * entityScale.z,
+      );
+      mesh.userData.baseScale = {
+        x: mesh.scale.x,
+        y: mesh.scale.y,
+        z: mesh.scale.z,
+      };
+
+      this.scene.add(mesh);
+      this.meshMap.set(entity.id, mesh);
+      mesh.userData.forceHidden = false;
     }
 
-    const mesh = sceneObject;
-
-    // Set mesh name and entity reference for raycasting/selection
-    mesh.name = `entity_${entity.id}`;
-    mesh.userData.entityId = entity.id;
-    mesh.userData.entityType = entity.type;
-    mesh.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
-        child.castShadow = true;
-        child.receiveShadow = true;
+    if (proxyData?.enabled) {
+      const sourceMesh = renderComponent ? (mesh as THREE.Object3D) : undefined;
+      const sourceProxy = proxySource ?? new THREE.Object3D();
+      if (!renderComponent) {
+        sourceProxy.position.set(transform.position.x, transform.position.y, transform.position.z);
+        sourceProxy.rotation.order = 'XYZ';
+        sourceProxy.rotation.set(transform.rotation.x, transform.rotation.y, transform.rotation.z);
+        sourceProxy.scale.set(
+          transform.scale?.x ?? 1,
+          transform.scale?.y ?? 1,
+          transform.scale?.z ?? 1,
+        );
       }
-      child.userData.entityId = entity.id;
-      child.userData.entityType = entity.type;
-      if (entity.type !== 'LocalPlayer' && entity.type !== 'RemotePlayer') {
-        setRaycastLayers(child, ['world', 'editor']);
+
+      const proxyMesh = proxy2DManager.registerProxy(entity.id, proxyData, sourceProxy, sourceMesh);
+      if (proxyMesh) {
+        this.scene.add(proxyMesh);
+        if (!renderComponent) {
+          this.meshMap.set(entity.id, proxyMesh);
+          mesh = proxyMesh;
+        }
       }
-    });
+    }
 
-    const baseScale = data.scale ?? { x: 1, y: 1, z: 1 };
-    const entityScale = transform.scale ?? { x: 1, y: 1, z: 1 };
+    if (!mesh) {
+      return;
+    }
+    const meshObject = mesh;
 
-    // Apply transform
-    mesh.position.set(transform.position.x, transform.position.y, transform.position.z);
-    mesh.rotation.order = 'XYZ';
-    mesh.rotation.set(transform.rotation.x, transform.rotation.y, transform.rotation.z);
-    mesh.scale.set(
-      baseScale.x * entityScale.x,
-      baseScale.y * entityScale.y,
-      baseScale.z * entityScale.z,
-    );
-    mesh.userData.baseScale = {
-      x: mesh.scale.x,
-      y: mesh.scale.y,
-      z: mesh.scale.z,
-    };
-
-    // Add to scene
-    this.scene.add(mesh);
-    this.meshMap.set(entity.id, mesh);
-    mesh.userData.forceHidden = false;
-
-    // Check visibility attribute and set mesh visibility
     if (this.stateManager) {
       const isInvisible = EntityAttributes.isInvisible(entity, this.stateManager);
-      mesh.userData.forceHidden = isInvisible;
-      this.applyInvisibleDebugStyle(mesh, isInvisible);
+      meshObject.userData.forceHidden = isInvisible;
+      this.applyInvisibleDebugStyle(meshObject, isInvisible);
 
-      // Subscribe to attribute changes to update visibility dynamically
       const unsubscribe = EntityAttributes.subscribeToAttributes(entity, this.stateManager, (newAttrs, oldAttrs) => {
-        // During initialization, oldAttrs might be undefined
         if (!oldAttrs || newAttrs.isInvisible !== oldAttrs.isInvisible) {
           mesh.userData.forceHidden = newAttrs.isInvisible;
           this.applyInvisibleDebugStyle(mesh, newAttrs.isInvisible);
@@ -265,6 +378,29 @@ export class EntityRenderer {
     }
 
     this.cullingSystem?.registerForCulling(mesh, entity.id);
+  }
+
+  private ensurePendingAssetReload(assetKey: string, entityId: string): void {
+    let pending = this.pendingAssetReloads.get(assetKey);
+    if (!pending) {
+      pending = new Set<string>();
+      this.pendingAssetReloads.set(assetKey, pending);
+      onAssetReady(assetKey, () => this.onPendingAssetReady(assetKey));
+    }
+    pending.add(entityId);
+  }
+
+  private onPendingAssetReady(assetKey: string): void {
+    const pending = this.pendingAssetReloads.get(assetKey);
+    if (!pending) return;
+    this.pendingAssetReloads.delete(assetKey);
+
+    for (const entityId of pending) {
+      const entity = this.entityManager.getEntity(entityId);
+      if (!entity) continue;
+      this.removeMeshForEntity(entity);
+      this.createMeshForEntity(entity);
+    }
   }
 
   private applyInvisibleDebugStyle(root: THREE.Object3D, isInvisible: boolean): void {
@@ -508,6 +644,52 @@ export class EntityRenderer {
     return root;
   }
 
+  private createCompositeObject(parts: RenderCompositePart[] | undefined): THREE.Group {
+    const root = new THREE.Group();
+    if (!parts?.length) {
+      const fallback = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshPhongMaterial({ color: 0x888888, flatShading: true }),
+      );
+      root.add(fallback);
+      return root;
+    }
+
+    for (const part of parts) {
+      let geometry: THREE.BufferGeometry;
+      switch (part.type) {
+        case 'sphere':
+          geometry = new THREE.SphereGeometry(0.5, 16, 16);
+          break;
+        case 'cylinder':
+          geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 16);
+          break;
+        case 'cone':
+          geometry = new THREE.ConeGeometry(0.5, 1, 16);
+          break;
+        case 'box':
+        default:
+          geometry = new THREE.BoxGeometry(1, 1, 1);
+          break;
+      }
+
+      const material = new THREE.MeshPhongMaterial({
+        color: new THREE.Color(part.color),
+        emissive: new THREE.Color(0x000000),
+        flatShading: true,
+      });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(part.position[0], part.position[1], part.position[2]);
+      mesh.scale.set(part.scale[0], part.scale[1], part.scale[2]);
+      mesh.userData.compositeAnimation = part.animation ?? 'none';
+      mesh.userData.basePosition = mesh.position.clone();
+      mesh.userData.baseRotation = mesh.rotation.clone();
+      root.add(mesh);
+    }
+    root.userData.isCompositePrefab = true;
+    return root;
+  }
+
   /**
    * Update Three.js mesh position/rotation from entity
    */
@@ -532,12 +714,27 @@ export class EntityRenderer {
       baseScale.y * entityScale.y,
       baseScale.z * entityScale.z,
     );
+
+    const proxyData = entity.getComponent('proxy2d')?.data as Proxy2DComponentData | undefined;
+    if (proxyData?.enabled) {
+      if (!proxy2DManager.hasProxy(entity.id)) {
+        const sourceMesh = renderComponent ? mesh : undefined;
+        const proxySource = mesh ?? new THREE.Object3D();
+        proxy2DManager.registerProxy(entity.id, proxyData, proxySource, sourceMesh);
+      } else {
+        const sourceMesh = renderComponent ? mesh : undefined;
+        proxy2DManager.updateProxyTransform(entity.id, mesh, proxyData, sourceMesh);
+      }
+    } else {
+      proxy2DManager.unregisterProxy(entity.id);
+    }
   }
 
   /**
    * Remove Three.js mesh for entity
    */
   private removeMeshForEntity(entity: Entity): void {
+    proxy2DManager.unregisterProxy(entity.id);
     const mesh = this.meshMap.get(entity.id);
     if (mesh) {
       this.cullingSystem?.unregisterForCulling(entity.id);
@@ -652,6 +849,45 @@ export class EntityRenderer {
     });
   }
 
+  private updateCompositeAnimations(time: number): void {
+    for (const mesh of this.meshMap.values()) {
+      if (!mesh.userData?.isCompositePrefab) {
+        continue;
+      }
+
+      mesh.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        const animation = child.userData?.compositeAnimation as string | undefined;
+        const basePosition = child.userData?.basePosition as THREE.Vector3 | undefined;
+        const baseRotation = child.userData?.baseRotation as THREE.Euler | undefined;
+        if (!basePosition || !baseRotation) return;
+
+        if (animation === 'wiggle') {
+          child.position.set(
+            basePosition.x + Math.sin(time * 5 + basePosition.x * 1.1) * 0.02,
+            basePosition.y,
+            basePosition.z,
+          );
+          child.rotation.set(
+            baseRotation.x,
+            baseRotation.y,
+            baseRotation.z + Math.sin(time * 6 + basePosition.y * 0.8) * 0.18,
+          );
+        } else if (animation === 'float') {
+          child.position.set(
+            basePosition.x,
+            basePosition.y + Math.sin(time * 1.8 + basePosition.x * 0.9) * 0.05,
+            basePosition.z,
+          );
+          child.rotation.copy(baseRotation);
+        } else {
+          child.position.copy(basePosition);
+          child.rotation.copy(baseRotation);
+        }
+      });
+    }
+  }
+
   /**
    * Manually sync entity mesh (call this after adding components)
    */
@@ -748,6 +984,9 @@ export class EntityRenderer {
         // Silently fail - kernel will be set up next frame or via setKernel()
       }
     }
+
+    const time = performance.now() * 0.001;
+    this.updateCompositeAnimations(time);
 
     // Skip if no kernel (fallback meshes require kernel buffer access)
     if (!this.kernel || !this.kernel.positions) {

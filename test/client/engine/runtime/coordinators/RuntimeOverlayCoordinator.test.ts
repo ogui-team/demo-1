@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { RuntimeOverlayCoordinator } from '../../../../../client/src/engine/runtime/coordinators/RuntimeOverlayCoordinator'
+import { RuntimeOverlayCoordinator } from '../../../../../client/src/4-runtime/runtime/coordinators/RuntimeOverlayCoordinator'
 
 describe('RuntimeOverlayCoordinator', () => {
   const makeCoordinator = () => {

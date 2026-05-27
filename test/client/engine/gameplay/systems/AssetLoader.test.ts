@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { register, get, has, isReady, getNames, getSize, listAssets, dispose, setBaseUrl } from '@engine/gameplay/systems/AssetLoader'
+import { onReady, register, get, has, isReady, getNames, getSize, listAssets, dispose, setBaseUrl } from '@engine/gameplay/systems/AssetLoader'
 
 describe('AssetLoader', () => {
   beforeEach(() => {
@@ -41,5 +41,31 @@ describe('AssetLoader', () => {
 
   it('sets base url without throwing', () => {
     expect(() => setBaseUrl('/assets/')).not.toThrow()
+  })
+
+  it('calls onReady immediately for already registered assets', () => {
+    const object = new THREE.Object3D()
+    register('object-1', object)
+
+    let callbackCalled = false
+    onReady('object-1', () => {
+      callbackCalled = true
+    })
+
+    expect(callbackCalled).toBe(true)
+  })
+
+  it('calls onReady after deferred asset registration', () => {
+    let callbackCalled = false
+    onReady('object-1', () => {
+      callbackCalled = true
+    })
+
+    expect(callbackCalled).toBe(false)
+
+    const object = new THREE.Object3D()
+    register('object-1', object)
+
+    expect(callbackCalled).toBe(true)
   })
 })

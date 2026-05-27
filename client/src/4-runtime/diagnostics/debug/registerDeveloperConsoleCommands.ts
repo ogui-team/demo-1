@@ -165,6 +165,74 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
     return `Spawned ${entity.id}`;
   });
 
+  devConsole.register('spawn_proxy_demo', 'Spawn a rotating source entity and a billboard proxy plane', () => {
+    const entityManager = Engine.getEntityManager();
+    if (!entityManager) return 'EntityManager unavailable';
+
+    const camera = Engine.getEngineCamera();
+    const forward = camera ? camera.getWorldDirection(new THREE.Vector3()) : new THREE.Vector3(0, 0, -1);
+    const spawnPosition = camera
+      ? {
+          x: camera.position.x + forward.x * 3,
+          y: Math.max(0.5, camera.position.y - 0.5 + forward.y * 3),
+          z: camera.position.z + forward.z * 3,
+        }
+      : { x: 0, y: 1, z: -3 };
+
+    const source = entityManager.createEntity('ProxySource', {
+      position: spawnPosition,
+      rotation: { x: 0, y: 0, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+    });
+
+    source.addComponent({
+      name: 'render',
+      data: {
+        meshType: 'box',
+        color: 0x4b8cff,
+        emissive: 0x33445e,
+        emissiveIntensity: 0.6,
+        geometry: { width: 1.2, height: 1.2, depth: 1.2 },
+      },
+    });
+
+    source.addComponent({
+      name: 'proxy2d_source_anim',
+      data: {},
+      update(deltaTime, entity) {
+        const transform = entity.getTransform();
+        transform.rotation.y += deltaTime * 0.9;
+        if (transform.rotation.y > Math.PI * 2) {
+          transform.rotation.y -= Math.PI * 2;
+        }
+        entity.touch();
+      },
+    });
+
+    const proxy = entityManager.createEntity('ProxyDisplay', {
+      position: { x: spawnPosition.x + 3, y: spawnPosition.y, z: spawnPosition.z },
+      rotation: { x: 0, y: 0, z: 0 },
+      scale: { x: 1, y: 1, z: 1 },
+    });
+
+    proxy.addComponent({
+      name: 'proxy2d',
+      data: {
+        enabled: true,
+        width: 2,
+        height: 2,
+        resolution: 512,
+        billboard: true,
+        sourceEntityId: source.id,
+        dirty: true,
+        renderInterval: 2,
+      },
+    });
+
+    logEvent('engine', `Spawned proxy-demo source=${source.id} proxy=${proxy.id}`);
+    return `Spawned proxy demo source=${source.id} proxy=${proxy.id}`;
+  });
+
   devConsole.register('spawnPrefab', 'Spawn registered prefab: spawnPrefab <name>', (args) => {
     const prefabName = args[0];
     if (!prefabName) return 'Usage: spawnPrefab <name>';

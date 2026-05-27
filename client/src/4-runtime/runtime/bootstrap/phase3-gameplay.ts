@@ -24,6 +24,7 @@ import { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
 import { ObjectCreatorSystem } from '../../../2-systems/gameplay/game/ObjectCreatorSystem';
 import { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
 import { FoliageSystem } from '../../../2-systems/gameplay/systems/2d/FoliageSystem';
+import { FoliageEntityBridgeSystem } from '../../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
 
 export interface PhaseResult {
   systems: Record<string, any>
@@ -43,8 +44,8 @@ export function Phase3_GameplayRuntime(
   // Object creation and prefab systems
   const objectCreator = new ObjectCreatorSystem(
     Engine.getEngineScene()!,
-    Engine.getEntityManager()!,
-    Engine.getEntityRenderer()!,
+    Engine.getEntityManager()! as any,
+    Engine.getEntityRenderer()! as any,
     stateManager,
   );
   
@@ -106,6 +107,7 @@ export function Phase3_GameplayRuntime(
   );
 
   const foliageSystem = new FoliageSystem();
+  const foliageEntityBridgeSystem = new FoliageEntityBridgeSystem(foliageSystem);
 
   const createdSystems = {
     physics: physicsSystem,
@@ -118,6 +120,7 @@ export function Phase3_GameplayRuntime(
     characterActor: characterActorSystem,
     playerModel: playerModelSystem,
     menuIdentity: menuIdentitySystem,
+    foliageEntityBridge: foliageEntityBridgeSystem,
     foliage: foliageSystem,
   };
 

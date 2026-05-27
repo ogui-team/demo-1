@@ -99,7 +99,11 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     }
 
     // Prevent duplicate registration
-    if (this.internal.hasSystem(id)) {
+    const hasSystem = typeof this.internal.hasSystem === 'function'
+      ? this.internal.hasSystem(id)
+      : this.internal.getSystem(id) != null;
+
+    if (hasSystem) {
       throw new Error(
         `System "${id}" is already registered. ` +
         `Unregister first or use a different ID.`
@@ -147,7 +151,14 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     }
 
     // Remove from internal registry
-    this.internal.unregisterSystem(id);
+    if (typeof this.internal.unregisterSystem === 'function') {
+      this.internal.unregisterSystem(id);
+    } else if (typeof this.internal.removeSystem === 'function') {
+      this.internal.removeSystem(id);
+    } else {
+      console.warn(`Internal registry does not support unregistering system "${id}"`);
+    }
+
     this.pluginSystems.delete(id);
 
     console.log(`[SDK] Plugin system unregistered: ${id}`);
@@ -200,12 +211,20 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
       return [];
     }
 
-    if (this.internal.listSystems) {
+    if (typeof this.internal.listSystems === 'function') {
       return this.internal.listSystems();
     }
 
-    // Fallback: get keys from getAllSystems
-    return Object.keys(this.internal.getAllSystems());
+    if (typeof (this.internal as any).getSystemIds === 'function') {
+      return (this.internal as any).getSystemIds();
+    }
+
+    const allSystems = this.internal.getAllSystems();
+    if (allSystems instanceof Map) {
+      return Array.from(allSystems.keys());
+    }
+
+    return Object.keys(allSystems);
   }
 
   /**

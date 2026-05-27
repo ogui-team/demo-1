@@ -553,6 +553,7 @@ export class EngineController {
 
     if (combatActive) {
       this._systems.combatSystem?.enable();
+      this._systems.playController?.enable();
     } else {
       this._systems.combatSystem?.disable();
       this._systems.playController?.disable();

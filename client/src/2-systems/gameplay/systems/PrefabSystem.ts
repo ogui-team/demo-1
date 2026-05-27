@@ -5,6 +5,7 @@ import { gameBus } from '../../../1-kernel/core/EventBus';
 import type { SystemCapabilities, SystemContext } from '../../../1-kernel/core/types';
 import { createBoxCollider, createCapsuleCollider, createSphereCollider } from '../game/components/ColliderComponent';
 import { createRenderComponent } from '../game/components/RenderComponent';
+import type { RenderCompositePart } from '../game/components/RenderComponent';
 import type { MultiplayerEventSource } from '../../../3-network/network/MultiplayerContracts';
 import { registerBuiltinModelAssets } from '../../../assets/models';
 import { BUILTIN_PREFABS } from '../../../assets/prefabs';
@@ -33,6 +34,8 @@ interface PrefabColliderDefinition {
     capsuleRadius?: number;
     capsuleHeight?: number;
   };
+  /** If true, this collider belongs to a static/immovable object */
+  isStatic?: boolean;
 }
 
 export interface PrefabComponentDefinition {
@@ -78,6 +81,14 @@ export interface PrefabEditorMetadata {
 export interface PrefabMetadata {
   runtimeMetadata?: PrefabRuntimeMetadata;
   editorMetadata?: PrefabEditorMetadata;
+}
+
+export interface CompositeMeshPart {
+  type: 'box' | 'sphere' | 'cylinder' | 'cone';
+  color: string;
+  scale: [number, number, number];
+  position: [number, number, number];
+  animation?: 'wiggle' | 'float' | 'none';
 }
 
 function normalizeTag(value: unknown): string | null {
@@ -224,6 +235,7 @@ export interface PrefabDefinition {
   ui2d?: UIPrefabData;
   physics2d?: Partial<Physics2DBodyData>;
   input2d?: Partial<Input2DComponentData>;
+  compositeMesh?: CompositeMeshPart[];
   contentHash?: string;
 }
 
@@ -900,11 +912,20 @@ export class PrefabSystem {
       : null;
 
     if (!twoDResult?.skipDefaultRender) {
-      components.push(createRenderComponent(
-        prefab.assetKey ? 'custom' : 'box',
-        prefab.color ?? 0xffffff,
-        prefab.assetKey ? { assetKey: prefab.assetKey } : { width: 1, height: 1, depth: 1 },
-      ));
+      if (prefab.compositeMesh?.length) {
+        components.push(createRenderComponent(
+          'composite',
+          prefab.color ?? 0xffffff,
+          {},
+          { compositeParts: prefab.compositeMesh, flatShading: true },
+        ));
+      } else {
+        components.push(createRenderComponent(
+          prefab.assetKey ? 'custom' : 'box',
+          prefab.color ?? 0xffffff,
+          prefab.assetKey ? { assetKey: prefab.assetKey } : { width: 1, height: 1, depth: 1 },
+        ));
+      }
     }
 
     if (twoDResult?.components?.length) {
@@ -920,17 +941,21 @@ export class PrefabSystem {
 
     if (prefab.collider) {
       if (prefab.collider.shape === 'sphere') {
-        components.push(createSphereCollider(prefab.collider.size.radius ?? 0.5));
+        components.push(createSphereCollider(prefab.collider.size.radius ?? 0.5, {
+          isStatic: prefab.collider.isStatic,
+        }));
       } else if (prefab.collider.shape === 'capsule') {
         components.push(createCapsuleCollider(
           prefab.collider.size.capsuleRadius ?? 0.4,
           prefab.collider.size.capsuleHeight ?? 1.2,
+          { isStatic: prefab.collider.isStatic },
         ));
       } else {
         components.push(createBoxCollider(
           prefab.collider.size.width ?? 1,
           prefab.collider.size.height ?? 1,
           prefab.collider.size.depth ?? 1,
+          { isStatic: prefab.collider.isStatic },
         ));
       }
     }

@@ -21,6 +21,7 @@ export interface LobbyPlayerState {
   ws: WebSocket;
   appearance?: Record<string, unknown> | null;
   archetypeId: TropicalHorrorArchetypeId;
+  team?: 'attacker' | 'defender' | 'vampire' | 'human';
 }
 
 export interface LobbyWorldObjectState {

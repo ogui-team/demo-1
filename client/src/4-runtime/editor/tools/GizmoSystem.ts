@@ -718,7 +718,7 @@ export class GizmoSystem {
    * Normalise mouse coords from a MouseEvent
    */
   private updateMouse(event: MouseEvent): void {
-    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
+    const canvas = document.querySelector('canvas[data-engine-canvas="true"]') as HTMLCanvasElement | null;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -784,7 +784,10 @@ export class GizmoSystem {
   }
 
   /**
-   * Setup a camera-facing drag plane through the given world point.
+   * Setup a camera-facing drag plane through the entity's center position.
+   * This ensures that dragging is proportional to entity movement regardless of
+   * where on the enlarged gizmo arrow the user clicks.
+   * 
    * Stores the entity position, rotation, and ray-plane intersection at drag start.
    */
   private setupDragPlane(hitPoint: THREE.Vector3): void {
@@ -807,7 +810,14 @@ export class GizmoSystem {
     const camDir = new THREE.Vector3();
     this.camera.getWorldDirection(camDir);
 
-    this.dragPlane.setFromNormalAndCoplanarPoint(camDir, hitPoint);
+    // CRITICAL FIX: Place drag plane at entity center, not at hit point
+    // This ensures proportional movement when dragging from anywhere on the enlarged gizmo
+    const entityCenterWorldPos = new THREE.Vector3(
+      primarySnapshot.position.x,
+      primarySnapshot.position.y,
+      primarySnapshot.position.z
+    );
+    this.dragPlane.setFromNormalAndCoplanarPoint(camDir, entityCenterWorldPos);
 
     // Cache entity position + rotation + scale at drag start
     this.dragStartEntityPos.set(primarySnapshot.position.x, primarySnapshot.position.y, primarySnapshot.position.z);
@@ -817,6 +827,7 @@ export class GizmoSystem {
     this.dragStartScale = { ...this.scaleBase };
 
     // Cache ray-plane intersection at drag start
+    // This represents where the current mouse ray intersects the drag plane at the entity center
     const startHit = new THREE.Vector3();
     this.raycaster.ray.intersectPlane(this.dragPlane, startHit);
     this.dragStartPlanePoint.copy(startHit);

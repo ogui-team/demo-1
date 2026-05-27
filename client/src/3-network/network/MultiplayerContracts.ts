@@ -9,6 +9,7 @@ export interface LobbyPlayer {
   ready: boolean;
   isHost: boolean;
   archetypeId?: TropicalHorrorArchetypeId;
+  team?: 'attacker' | 'defender' | 'vampire' | 'human';
 }
 
 export interface LobbyState {

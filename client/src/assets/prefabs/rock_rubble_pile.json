@@ -4,7 +4,7 @@
   "assetKey": "model_rock_rubble_pile",
   "color": 6184544,
   "networked": true,
-  "collider": { "shape": "box", "size": { "width": 2.4, "height": 1.2, "depth": 2.4 } },
+  "collider": { "shape": "box", "size": { "width": 2.4, "height": 1.2, "depth": 2.4 }, "isStatic": true },
   "tags": ["rock", "rubble", "environment", "modular"],
   "metadata": {
     "biomeCompatibility": ["volcanic", "ruins", "dungeon"],

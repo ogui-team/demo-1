@@ -33,6 +33,8 @@ export interface ColliderComponent {
   layer?: number;
   /** Visible debug wireframe (editor only) */
   showDebug?: boolean;
+  /** If true, this collider belongs to a static/immovable object (default: false) */
+  isStatic?: boolean;
 }
 
 export function createBoxCollider(

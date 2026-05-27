@@ -196,7 +196,11 @@ export class GameConsole {
   }
 
   private submit(): void {
-    const raw = this.inputEl.value.trim();
+    if (!this.inputEl || typeof this.inputEl.value !== 'string') {
+      console.warn('[Console] submit() called but inputEl is not ready');
+      return;
+    }
+    const raw = (this.inputEl.value || '').trim();
     if (!raw) return;
 
     this.print('input', `> ${raw}`);
@@ -205,7 +209,7 @@ export class GameConsole {
     this.inputEl.value = '';
 
     const tokens = raw.split(/\s+/);
-    const name = tokens[0].toLowerCase();
+    const name = (tokens[0] || '').toLowerCase();
     const args = tokens.slice(1);
 
     const cmd = this.commands.get(name);

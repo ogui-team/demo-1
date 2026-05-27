@@ -1,8 +1,9 @@
 import { EditorSelectionStore, type EditorSelectionState } from './EditorSelectionStore';
+import { gameBus, type EditorMode } from '@engine/1-kernel/core/public-api';
 
 interface TopActionBarOptions {
   selectionStore: EditorSelectionStore;
-  onSelectTool: (tool: 'SELECT' | 'PAINT' | 'WHITEBOX') => void;
+  onSelectTool: (tool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN') => void;
   onUndo: () => void;
   onRedo: () => void;
   onSetGizmoMode: (mode: 'translate' | 'rotate' | 'scale') => void;
@@ -17,6 +18,10 @@ interface TopActionBarOptions {
   onSave: () => void;
   onExport: () => void;
   onImport: () => void;
+  onToggleWallDraftingMode: () => void;
+  onGetEditorMode: () => EditorMode;
+  onClearDraft: () => void;
+  onCommitDraftRoom: () => void;
 }
 
 function createActionButton(label: string, onClick: () => void): HTMLButtonElement {
@@ -39,8 +44,12 @@ function createActionButton(label: string, onClick: () => void): HTMLButtonEleme
 
 export class TopActionBar {
   private readonly root: HTMLDivElement;
+  private readonly modeGroup: HTMLDivElement;
   private readonly leftGroup: HTMLDivElement;
   private readonly rightGroup: HTMLDivElement;
+  private readonly draughtButton: HTMLButtonElement;
+  private readonly clearDraftButton: HTMLButtonElement;
+  private readonly commitDraftButton: HTMLButtonElement;
   private readonly unsubSelection: () => void;
   private lastSignature = '';
   private readonly options: TopActionBarOptions;
@@ -61,6 +70,13 @@ export class TopActionBar {
       'box-sizing:border-box',
     ].join(';');
 
+    this.modeGroup = document.createElement('div');
+    this.modeGroup.style.cssText = [
+      'display:flex',
+      'align-items:center',
+      'gap:6px',
+    ].join(';');
+
     this.leftGroup = document.createElement('div');
     this.leftGroup.style.cssText = [
       'display:flex',
@@ -78,11 +94,24 @@ export class TopActionBar {
       'flex:0 0 auto',
     ].join(';');
 
-    this.root.append(this.leftGroup, this.rightGroup);
+    this.draughtButton = createActionButton('Draw Walls', () => this.options.onToggleWallDraftingMode());
+    this.clearDraftButton = createActionButton('Clear Draft', () => this.options.onClearDraft());
+    this.commitDraftButton = createActionButton('Create Room', () => this.options.onCommitDraftRoom());
+    this.clearDraftButton.style.display = 'none';
+    this.commitDraftButton.style.display = 'none';
 
+    this.root.append(this.modeGroup, this.leftGroup, this.rightGroup);
+
+    this.modeGroup.append(this.draughtButton, this.clearDraftButton, this.commitDraftButton);
     this.unsubSelection = options.selectionStore.subscribe((state) => {
       this.renderContext(state);
     });
+
+    gameBus.on('EDITOR_MODE_CHANGED', () => {
+      this.updateModeButtons();
+    });
+
+    this.updateModeButtons();
   }
 
   getElement(): HTMLElement {
@@ -129,6 +158,7 @@ export class TopActionBar {
       } else {
         fragment.appendChild(createActionButton('Undo', () => this.options.onUndo()));
         fragment.appendChild(createActionButton('Redo', () => this.options.onRedo()));
+        fragment.appendChild(createActionButton('Terrain Pen', () => this.options.onSelectTool('TERRAIN')));
 
         if (state.type === 'entity' || state.type === 'entities') {
           fragment.appendChild(createActionButton('Move', () => {
@@ -174,6 +204,15 @@ export class TopActionBar {
 
       this.leftGroup.replaceChildren(fragment);
       this.leftGroup.style.opacity = '1';
+      this.updateModeButtons();
     }, 150);
+  }
+
+  private updateModeButtons(): void {
+    const mode = this.options.onGetEditorMode();
+    const isDrafting = mode === 'WALL_DRAFTING';
+    this.draughtButton.textContent = isDrafting ? 'Exit Draft' : 'Draw Walls';
+    this.clearDraftButton.style.display = isDrafting ? 'inline-flex' : 'none';
+    this.commitDraftButton.style.display = isDrafting ? 'inline-flex' : 'none';
   }
 }

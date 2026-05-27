@@ -36,6 +36,7 @@ export interface InputRouterConfig {
   /** Toolbar hotbar — 1-5 hotkeys; checked before playController. */
   toolbarSystem?: RoutedInputHandler;
   uiManager?: RoutedInputHandler;
+  gameModeHandler?: RoutedInputHandler;
   enableDebugOverlay?: boolean;
 }
 
@@ -51,6 +52,7 @@ export class InputRouter {
   private interactionSystem?: RoutedInputHandler;
   private toolbarSystem?: RoutedInputHandler;
   private uiManager?: RoutedInputHandler;
+  private gameModeHandler?: RoutedInputHandler;
   private currentContext: InputContext;
   private activeRaycastLayers: RaycastLayer[];
   private overlayEl: HTMLDivElement | null = null;
@@ -75,6 +77,7 @@ export class InputRouter {
     this.interactionSystem  = config.interactionSystem;
     this.toolbarSystem      = config.toolbarSystem;
     this.uiManager          = config.uiManager;
+    this.gameModeHandler     = config.gameModeHandler;
     this.currentContext = getContext();
     this.activeRaycastLayers = getContextRaycastLayers(this.currentContext);
 
@@ -138,6 +141,10 @@ export class InputRouter {
     this.uiManager = handler;
   }
 
+  setGameModeHandler(handler: RoutedInputHandler | undefined): void {
+    this.gameModeHandler = handler;
+  }
+
   getActiveRaycastLayers(): RaycastLayer[] {
     return [...this.activeRaycastLayers];
   }
@@ -149,6 +156,9 @@ export class InputRouter {
   public forceMode(mode: 'editor' | 'play'): void {
     const nextContext: InputContext = mode === 'play' ? 'game' : 'editor';
     this.currentContext = nextContext;
+    if (nextContext === 'game' && document.activeElement !== this.canvas) {
+      this.canvas.focus();
+    }
     setContext(nextContext);
     this.inputEnabled = true;
     this.inputGateUntil = 0;
@@ -200,6 +210,7 @@ export class InputRouter {
       handled = this.invoke(this.physGun?.handleKeyDown, this.physGun, event)
         || this.invoke(this.interactionSystem?.handleKeyDown, this.interactionSystem, event)
         || this.invoke(this.toolbarSystem?.handleKeyDown, this.toolbarSystem, event)
+        || this.invoke(this.gameModeHandler?.handleKeyDown, this.gameModeHandler, event)
         || this.invoke(this.playController?.handleKeyDown, this.playController, event)
         || this.invoke(this.combatSystem?.handleKeyDown, this.combatSystem, event);
     } else if (this.currentContext === 'ui') {
@@ -221,7 +232,8 @@ export class InputRouter {
       handled = this.invoke(this.editorTool?.handleKeyUp, this.editorTool, event)
         || this.invoke(this.editorController?.handleKeyUp, this.editorController, event);
     } else if (this.currentContext === 'game') {
-      handled = this.invoke(this.playController?.handleKeyUp, this.playController, event);
+      handled = this.invoke(this.gameModeHandler?.handleKeyUp, this.gameModeHandler, event)
+        || this.invoke(this.playController?.handleKeyUp, this.playController, event);
     } else if (this.currentContext === 'ui') {
       handled = this.invoke(this.uiManager?.handleKeyUp, this.uiManager, event);
     }
@@ -250,6 +262,8 @@ export class InputRouter {
         || this.invoke(this.editorController?.handlePointerDown, this.editorController, event);
     } else if (this.currentContext === 'game') {
       if (this.invoke(this.physGun?.handlePointerDown, this.physGun, event)) {
+        handled = true;
+      } else if (this.invoke(this.gameModeHandler?.handlePointerDown, this.gameModeHandler, event)) {
         handled = true;
       } else {
         const playHandled = this.invoke(this.playController?.handlePointerDown, this.playController, event);
@@ -286,7 +300,8 @@ export class InputRouter {
         || this.invoke(this.editorController?.handlePointerMove, this.editorController, event)
         || this.invoke(this.editorSelection?.handlePointerMove, this.editorSelection, event);
     } else if (this.currentContext === 'game') {
-      handled = this.invoke(this.playController?.handlePointerMove, this.playController, event);
+      handled = this.invoke(this.gameModeHandler?.handlePointerMove, this.gameModeHandler, event)
+        || this.invoke(this.playController?.handlePointerMove, this.playController, event);
     } else if (this.currentContext === 'ui') {
       handled = this.invoke(this.uiManager?.handlePointerMove, this.uiManager, event);
     }
@@ -310,7 +325,8 @@ export class InputRouter {
         || this.invoke(this.editorGizmo?.handlePointerUp, this.editorGizmo, event)
         || this.invoke(this.editorController?.handlePointerUp, this.editorController, event);
     } else if (this.currentContext === 'game') {
-      handled = this.invoke(this.playController?.handlePointerUp, this.playController, event);
+      handled = this.invoke(this.gameModeHandler?.handlePointerUp, this.gameModeHandler, event)
+        || this.invoke(this.playController?.handlePointerUp, this.playController, event);
     } else if (this.currentContext === 'ui') {
       handled = this.invoke(this.uiManager?.handlePointerUp, this.uiManager, event);
     }
@@ -354,7 +370,8 @@ export class InputRouter {
       handled = this.invoke(this.editorTool?.handleWheel, this.editorTool, event)
         || this.invoke(this.editorController?.handleWheel, this.editorController, event);
     } else if (this.currentContext === 'game') {
-      handled = this.invoke(this.physGun?.handleWheel, this.physGun, event)
+      handled = this.invoke(this.gameModeHandler?.handleWheel, this.gameModeHandler, event)
+        || this.invoke(this.physGun?.handleWheel, this.physGun, event)
         || this.invoke(this.combatSystem?.handleWheel, this.combatSystem, event);
     } else if (this.currentContext === 'ui') {
       handled = this.invoke(this.uiManager?.handleWheel, this.uiManager, event);
@@ -366,6 +383,7 @@ export class InputRouter {
   destroy(): void {
     this.contextUnsub?.();
     this.contextUnsub = null;
+    this.gameModeHandler = undefined;
     window.removeEventListener('ui:transition-guard', this.transitionGuardHandler, true);
     window.removeEventListener('ui:hard-reset-input-stack', this.hardResetHandler, true);
     document.removeEventListener('keydown', this.globalPToggleHandler, true);
@@ -415,10 +433,47 @@ export class InputRouter {
   }
 
   private drainPendingPointerState(): void {
+    // Release pointer lock if not in game context
     this.playController?.releasePointerLock?.();
     this.playController?.syncPointerLockState?.();
     if (typeof document !== 'undefined' && typeof document.exitPointerLock === 'function' && document.pointerLockElement) {
       document.exitPointerLock();
+    }
+
+    // CRITICAL: Clear keyboard state from previous context to prevent stale key presses
+    // This prevents rapid Ctrl+Shift+WASD from creating inconsistent key state
+    // when switching between editor and play modes
+    console.warn('[InputRouter] Draining keyboard state for context switch', {
+      context: this.currentContext,
+      timestamp: Engine?.time?.now?.(),
+    });
+    
+    // Force-clear both controllers' key state
+    const editorCtrl = this.editorController as any;
+    const playCtrl = this.playController as any;
+    
+    if (editorCtrl?.keys instanceof Set && editorCtrl.keys.size > 0) {
+      console.warn('[InputRouter.drain] Clearing EditorController stale keys', {
+        count: editorCtrl.keys.size,
+        keys: Array.from(editorCtrl.keys),
+      });
+      editorCtrl.keys.clear();
+    }
+    
+    if (playCtrl?.keys instanceof Set && playCtrl.keys.size > 0) {
+      console.warn('[InputRouter.drain] Clearing PlayController stale keys', {
+        count: playCtrl.keys.size,
+        keys: Array.from(playCtrl.keys),
+      });
+      playCtrl.keys.clear();
+    }
+    
+    if (playCtrl?.keyCodes instanceof Set && playCtrl.keyCodes.size > 0) {
+      console.warn('[InputRouter.drain] Clearing PlayController stale keyCodes', {
+        count: playCtrl.keyCodes.size,
+        codes: Array.from(playCtrl.keyCodes),
+      });
+      playCtrl.keyCodes.clear();
     }
   }
 
@@ -479,7 +534,19 @@ export class InputRouter {
     event: T,
   ): boolean {
     if (!handler || !scope) return false;
-    return Boolean(handler.call(scope, event));
+    try {
+      return Boolean(handler.call(scope, event));
+    } catch (error) {
+      console.error('[InputRouter] Handler error (gracefully caught)', {
+        handlerName: handler.name || 'anonymous',
+        scopeName: scope.constructor?.name || 'unknown',
+        eventType: event.type,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+      // Return false instead of propagating - allows input to continue
+      return false;
+    }
   }
 
   private mountDebugOverlay(): void {

@@ -33,6 +33,7 @@ interface SaveLoadStateStoreAdapter {
 
 export interface SerializeWorldOptions {
   includeRuntimeEntities?: boolean;
+  excludeEditorOnlyEntities?: boolean;
 }
 
 export interface SavedEntity {
@@ -148,7 +149,7 @@ export class SaveLoadManager {
     const includeRuntimeEntities = options.includeRuntimeEntities ?? true;
     const entitiesData = this.entityManager
       .serialize()
-      .filter((entityData) => includeRuntimeEntities || this.shouldPersistEntity(entityData));
+      .filter((entityData) => includeRuntimeEntities || this.shouldPersistEntity(entityData, options));
     const state = this.stateManager.getState();
     const hierarchy = this.sceneGraph
       ? this.serializeHierarchy(new Set(entitiesData.map((entityData) => entityData.id)))
@@ -209,9 +210,16 @@ export class SaveLoadManager {
     return saved;
   }
 
-  private shouldPersistEntity(entityData: EntityData): boolean {
+  private shouldPersistEntity(entityData: EntityData, options?: SerializeWorldOptions): boolean {
     const typeLower = entityData.type.toLowerCase();
-    
+    const excludeEditorOnly = options?.excludeEditorOnlyEntities === true;
+
+    if (excludeEditorOnly) {
+      if (typeLower === 'editorobject_floor') {
+        return false;
+      }
+    }
+
     // Filter out all player-related entities
     if (typeLower === 'remoteplayer' || typeLower === 'localplayer' || typeLower === 'player') {
       return false;

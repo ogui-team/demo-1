@@ -8,7 +8,7 @@ import { RuntimeDiagnosticsCoordinator } from '../../diagnostics/debug/RuntimeDi
 import { NetworkConnectionResolver } from '../../../3-network/network/NetworkConnectionResolver';
 import type { StatusMovementModifier } from '../../../3-network/network/MovementModifierContracts';
 import type { RuntimeMetricsReporter } from '../../diagnostics/debug/RuntimeMetricsReporter';
-import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
+import type { MultiplayerClient, MultiplayerModeId } from '../../../3-network/network/MultiplayerClient';
 import type { NetworkMovementIntent, NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
@@ -396,7 +396,7 @@ export class MultiplayerRuntimeCoordinator {
     playerName: string;
     roomName: string;
     map: string;
-    mode?: 'ffa' | 'horde' | 'drift_bomb';
+    mode?: MultiplayerModeId;
     killLimit: number;
     roundDurationSec: number;
     maxPlayers: number;
@@ -606,6 +606,10 @@ export class MultiplayerRuntimeCoordinator {
       this.mpClient.sendAppearance(currentAppearance);
       this.syncGateState = 'locked';
       this.pendingSyncStart = null;
+      if (data.playerId) {
+        this.playerModelSystem?.setLocalPlayerId(data.playerId);
+        Engine.setRuntimePlayerId(data.playerId);
+      }
       this.transitionEngineState('lobby', 'join_ack');
       this.sessionLifecycleCoordinator?.handleConnected(data);
     });
@@ -620,6 +624,10 @@ export class MultiplayerRuntimeCoordinator {
     });
 
     this.onMpClient('game_start', (data) => {
+      if (this.mpClient.playerId) {
+        this.playerModelSystem?.setLocalPlayerId(this.mpClient.playerId);
+        Engine.setRuntimePlayerId(this.mpClient.playerId);
+      }
       this.beginSyncGate(data);
     });
 
@@ -858,6 +866,9 @@ export class MultiplayerRuntimeCoordinator {
     logEvent('network', `Game start on ${data.map} (${data.mode})`);
     this.lastGameStartAt = Engine.time.now();
     this.lastGameStartSessionId = data.sessionId;
+    if (this.mpClient.playerId) {
+      this.playerModelSystem?.setLocalPlayerId(this.mpClient.playerId);
+    }
     this.mpClient.markGameplayReady();
     this.gameLaunchCoordinator?.startMultiplayerMatch(data);
 

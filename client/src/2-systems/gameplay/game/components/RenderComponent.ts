@@ -4,7 +4,15 @@
  * The renderer reads this to build or update the Three.js mesh.
  */
 
-export type MeshType = 'box' | 'sphere' | 'cylinder' | 'plane' | 'capsule' | 'cone' | 'custom';
+export type MeshType = 'box' | 'sphere' | 'cylinder' | 'plane' | 'capsule' | 'cone' | 'custom' | 'composite';
+
+export interface RenderCompositePart {
+  type: 'box' | 'sphere' | 'cylinder' | 'cone';
+  color: string;
+  scale: [number, number, number];
+  position: [number, number, number];
+  animation?: 'wiggle' | 'float' | 'none';
+}
 
 export interface RenderGeometry {
   // box
@@ -30,6 +38,7 @@ export interface RenderComponent {
   meshType: MeshType;
   color: number;          // 0xRRGGBB
   emissive?: number;
+  emissiveIntensity?: number;
   opacity?: number;
   transparent?: boolean;
   castShadow?: boolean;
@@ -37,6 +46,7 @@ export interface RenderComponent {
   flatShading?: boolean;
   wireframe?: boolean;
   geometry: RenderGeometry;
+  compositeParts?: RenderCompositePart[];
 }
 
 export function createRenderComponent(

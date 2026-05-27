@@ -2,8 +2,8 @@ import * as Engine from '../../0-foundation/foundation/Engine';
 import { createClosablePanel } from './ClosablePanel';
 
 export function saveLevelToStorage(name: string): boolean {
-  if (!name || !name.trim()) return false;
-  return Engine.saveMap(name.trim());
+  if (!name || typeof name !== 'string' || !name.trim()) return false;
+  return Engine.saveMap((name || '').trim());
 }
 
 export function getSavedLevelNames(): string[] {

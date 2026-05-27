@@ -369,6 +369,7 @@ export class UICompositionCoordinator {
   }
 
   prewarmPersistedServerBrowser(): void {
+    if (typeof window === 'undefined' || window.localStorage == null) return;
     if (window.localStorage.getItem('ps1-engine.serverBrowser.visible') === '1') {
       void this.ensureServerBrowser();
     }
@@ -573,6 +574,7 @@ export class UICompositionCoordinator {
       this.setDockRootPointerEvents('auto');
       this.config.mainMenu.configureEditorFeatures();
       this.config.mainMenu.stopMusic();
+      this.config.mainMenu.clearActiveLevel();
       const restoredFromBuffer = await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false));
       if (!restoredFromBuffer && !this.config.mainMenu.getHasActiveLevel()) {
         this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildEditorPreviewLevel());
@@ -677,7 +679,9 @@ export class UICompositionCoordinator {
     } catch (error) {
       console.warn('[UICompositionCoordinator] Failed to disconnect stale multiplayer session', error);
     }
-    window.localStorage.setItem('ps1-engine.serverBrowser.visible', '0');
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem('ps1-engine.serverBrowser.visible', '0');
+    }
     
     // Initialize game world for multiplayer lobby display
     this.config.mainMenu.enableMultiplayerFeature();

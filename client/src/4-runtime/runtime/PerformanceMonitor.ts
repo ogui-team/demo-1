@@ -45,9 +45,42 @@ export class PerformanceMonitor {
   private lastFpsCheck = performance.now();
   private frameCount = 0;
   private isMonitoring = false;
+  private bootMetrics: Record<string, number> = {};
 
   constructor() {
+    this.importBootMetrics();
     this.startFpsMonitoring();
+  }
+
+  private importBootMetrics(): void {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const globalBootMetrics = (window as any).__boot_metrics;
+    if (!Array.isArray(globalBootMetrics)) {
+      return;
+    }
+
+    for (const entry of globalBootMetrics) {
+      if (entry && typeof entry === 'object' && typeof entry.key === 'string' && typeof entry.timestamp === 'number') {
+        this.bootMetrics[entry.key] = entry.timestamp;
+      }
+    }
+
+    delete (window as any).__boot_metrics;
+
+    const kernelStart = this.bootMetrics.kernel_init_start;
+    const kernelEnd = this.bootMetrics.kernel_init_end;
+    if (typeof kernelStart === 'number' && typeof kernelEnd === 'number') {
+      this.recordBootloaderMetrics(kernelStart, kernelEnd);
+    }
+
+    const extendedStart = this.bootMetrics.extended_init_start;
+    const extendedEnd = this.bootMetrics.extended_init_end;
+    if (typeof extendedStart === 'number' && typeof extendedEnd === 'number') {
+      this.recordChunkLoadMetrics('extendedInitialization', extendedEnd - extendedStart);
+    }
   }
 
   /**

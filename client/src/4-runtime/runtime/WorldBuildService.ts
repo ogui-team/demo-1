@@ -2,6 +2,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { Object3D } from 'three';
 import type { SaveLoadManager, SavedWorldState } from '../../1-kernel/core/SaveLoadManager';
 import type { SceneSerializationSystem, SerializedSceneMap } from '../editor/SceneSerializationSystem';
+import { createSpotLightComponent } from '../../2-systems/gameplay/systems/components/LightComponent';
 
 interface EntityAdapter {
   id: string;
@@ -11,6 +12,7 @@ interface EntityAdapter {
 }
 
 interface EntityManagerAdapter {
+  createEntity?(type: string, transform?: Record<string, unknown>): EntityAdapter | null | undefined;
   getEntity(entityId: string): EntityAdapter | null | undefined;
   getEntities?(): EntityAdapter[];
   destroyEntity?(idOrEntity: string | EntityAdapter): boolean;
@@ -95,6 +97,7 @@ export class WorldBuildService {
 
     const includeLights = options.includeLights ?? true;
     const prunedNodeIds = this.pruneTransientEditorNodes();
+    this.ensureEnvironmentEntities();
     const scene = this.sceneSerializationSystem.serializeScene('object');
     const runtimeWorld = this.serializeRuntimeWorld({ includeLights });
     const buffer: ActiveWorldBuffer = {
@@ -135,10 +138,17 @@ export class WorldBuildService {
 
     this.purgeRuntimeEntitiesForEditorRestore();
 
+    if (this.activeWorldBuffer.sceneRoot && this.setSceneRoot) {
+      const orderedRoot = this.orderSceneRootForApply(this.activeWorldBuffer.sceneRoot, this.activeWorldBuffer.includeLights);
+      this.setSceneRoot(orderedRoot);
+      this.entityRenderer?.rebindSceneMeshes?.();
+    }
+
     const result = this.sceneSerializationSystem.deserializeScene(this.activeWorldBuffer.scene, {
       authority: 'local',
       skipAuthoritySync: true,
     });
+    this.ensureEnvironmentEntities();
     await this.waitForWorldStabilization(this.activeWorldBuffer.scene.entityCount);
     this.rebindWorldVisuals();
     this.onWorldApplied?.();
@@ -163,6 +173,7 @@ export class WorldBuildService {
     }
 
     const result = this.saveLoadManager.deserializeWorld(this.orderRuntimeWorldForApply(this.activeWorldBuffer.runtimeWorld));
+    this.ensureEnvironmentEntities();
     await this.waitForWorldStabilization(this.activeWorldBuffer.runtimeWorld.entities.length);
     this.rebindWorldVisuals();
     this.onWorldApplied?.();
@@ -178,14 +189,15 @@ export class WorldBuildService {
       return { success: false, mergedEntities: 0, newEntityIds: [] };
     }
 
-    const runtimeSnapshot = this.saveLoadManager.serializeWorld({ includeRuntimeEntities: false });
+    const runtimeSnapshot = this.saveLoadManager.serializeWorld({ includeRuntimeEntities: false, excludeEditorOnlyEntities: true });
     const merged = this.mergeWorldStates(this.activeWorldBuffer.runtimeWorld, runtimeSnapshot);
     const refreshedScene = this.sceneSerializationSystem?.serializeScene('object') ?? this.activeWorldBuffer.scene;
+    const mergedScene = this.mergeSceneMaps(this.activeWorldBuffer.scene, refreshedScene);
     this.activeWorldBuffer = {
       ...this.activeWorldBuffer,
       reason,
       builtAt: Date.now(),
-      scene: refreshedScene,
+      scene: mergedScene,
       runtimeWorld: merged.runtimeWorld,
       sceneRoot: this.captureSceneRoot({ includeLights: this.activeWorldBuffer.includeLights }),
     };
@@ -198,7 +210,7 @@ export class WorldBuildService {
   }
 
   private serializeRuntimeWorld(options: { includeLights: boolean }): SavedWorldState {
-    const runtime = this.saveLoadManager!.serializeWorld({ includeRuntimeEntities: false });
+    const runtime = this.saveLoadManager!.serializeWorld({ includeRuntimeEntities: false, excludeEditorOnlyEntities: true });
     if (options.includeLights) {
       return runtime;
     }
@@ -285,6 +297,22 @@ export class WorldBuildService {
     };
   }
 
+  private mergeSceneMaps(base: SerializedSceneMap, updated: SerializedSceneMap): SerializedSceneMap {
+    const mergedById = new Map(base.entities.map((entry) => [entry.sourceEntityId, entry]));
+    for (const entry of updated.entities) {
+      mergedById.set(entry.sourceEntityId, entry);
+    }
+
+    const mergedEntities = [...mergedById.values()];
+
+    return {
+      version: base.version,
+      savedAt: Date.now(),
+      entityCount: mergedEntities.length,
+      entities: mergedEntities,
+    };
+  }
+
   private filterHierarchy(
     hierarchy: SavedWorldState['hierarchy'] | undefined,
     allowedIds: Set<string>,
@@ -307,7 +335,7 @@ export class WorldBuildService {
   }
 
   validateExportPayload(json: string): { success: boolean; reason?: string } {
-    if (!json.trim()) {
+    if (!json || typeof json !== 'string' || !json.trim()) {
       return { success: false, reason: 'Export payload is empty.' };
     }
 
@@ -387,6 +415,130 @@ export class WorldBuildService {
         continue;
       }
       this.entityRenderer.syncEntity(entity);
+    }
+  }
+
+  private ensureEnvironmentEntities(): void {
+    if (!this.entityManager || !this.entityManager.getEntities || !this.entityManager.createEntity || !this.entityRenderer) {
+      return;
+    }
+
+    const existing = new Set<string>();
+    for (const entity of this.entityManager.getEntities()) {
+      if (entity?.type) {
+        existing.add(entity.type);
+      }
+    }
+
+    if (!existing.has('Skybox')) {
+      const skyboxEntity = this.entityManager.createEntity('Skybox', {
+        position: { x: 0, y: 70, z: 0 },
+        rotation: { x: 0, y: 0, z: 0 },
+      }) as unknown as { addComponent?: (component: { name: string; data: Record<string, unknown> }) => void };
+      skyboxEntity?.addComponent?.({
+        name: 'render',
+        data: {
+          meshType: 'box',
+          color: 0x8eb6d8,
+          geometry: { width: 520, height: 220, depth: 520 },
+        },
+      });
+      skyboxEntity?.addComponent?.({
+        name: 'editorPlacement',
+        data: {
+          serialize: true,
+          kind: 'entity',
+          entityType: 'Skybox',
+          authority: 'local',
+          label: 'Skybox',
+        },
+      });
+      this.entityRenderer.syncEntity(skyboxEntity as any);
+    }
+
+    const hasGroundEntity = existing.has('WorldGround') || existing.has('EditorObject_Floor');
+    if (!hasGroundEntity) {
+      const groundEntity = this.entityManager.createEntity('WorldGround', {
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { x: -Math.PI / 2, y: 0, z: 0 },
+      }) as unknown as { addComponent?: (component: { name: string; data: Record<string, unknown> }) => void };
+      groundEntity?.addComponent?.({
+        name: 'render',
+        data: {
+          meshType: 'plane',
+          color: 0xd4d4d4,
+          geometry: {
+            width: 160,
+            height: 160,
+            widthSegments: 64,
+            heightSegments: 64,
+          },
+          texture: {
+            type: 'checkerboard',
+            colorA: '#d4d4d4',
+            colorB: '#999999',
+            repeat: { x: 64, y: 64 },
+          },
+        },
+      });
+      groundEntity?.addComponent?.({
+        name: 'locked',
+        data: {
+          reason: 'static_ground',
+          immovable: true,
+        },
+      });
+      groundEntity?.addComponent?.({
+        name: 'editorPlacement',
+        data: {
+          serialize: true,
+          kind: 'entity',
+          entityType: 'WorldGround',
+          authority: 'local',
+          label: 'Ground',
+        },
+      });
+      this.entityRenderer.syncEntity(groundEntity as any);
+    }
+
+    if (!existing.has('SkyLight')) {
+      const skyLightEntity = this.entityManager.createEntity('SkyLight', {
+        position: { x: 0, y: 20, z: -12 },
+        rotation: { x: -0.7, y: 0.7, z: 0 },
+      }) as unknown as { addComponent?: (component: { name: string; data: Record<string, unknown> }) => void };
+      const skyLightComponent = createSpotLightComponent({
+        color: 0xfff1d6,
+        intensity: 1.45,
+        distance: 40,
+        decay: 2,
+        angle: Math.PI * 0.28,
+        penumbra: 0.35,
+        castShadow: true,
+        targetOffset: { x: 0, y: -18, z: 12 },
+      });
+      skyLightEntity?.addComponent?.({
+        name: 'light',
+        data: skyLightComponent.data as unknown as Record<string, unknown>,
+      });
+      skyLightEntity?.addComponent?.({
+        name: 'editorPlacement',
+        data: {
+          serialize: true,
+          kind: 'entity',
+          entityType: 'SkyLight',
+          authority: 'local',
+          label: 'Sky Light',
+        },
+      });
+      skyLightEntity?.addComponent?.({
+        name: 'render',
+        data: {
+          meshType: 'sphere',
+          color: 0xfff1b0,
+          geometry: { radius: 0.75, segments: 12 },
+        },
+      });
+      this.entityRenderer.syncEntity(skyLightEntity as any);
     }
   }
 

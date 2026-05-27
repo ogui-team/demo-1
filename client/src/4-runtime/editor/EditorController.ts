@@ -17,7 +17,7 @@ interface EditorControllerConfig {
 }
 
 export class EditorController {
-  private camera: THREE.PerspectiveCamera | null;
+  private camera: THREE.Camera | null;
   private keys: Set<string> = new Set();
   private moveSpeed: number;
   private rotationSpeed: number;
@@ -85,6 +85,14 @@ export class EditorController {
     if (!this.enabled) return;
 
     this.enabled = false;
+    // CRITICAL: Clear keys immediately to prevent stale key state in next context
+    if (this.keys.size > 0) {
+      console.warn('[EditorController] Clearing stale keys on disable', {
+        count: this.keys.size,
+        keys: Array.from(this.keys),
+      });
+      this.keys.clear();
+    }
     this.clearInputState('disable');
     gameBus.emit('stateMutation', {
       source: 'EditorController',

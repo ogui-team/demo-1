@@ -15,6 +15,7 @@ describe('bootstrapMinimalRuntime', () => {
   let canvas: HTMLCanvasElement
 
   beforeEach(() => {
+    document.body.innerHTML = '<div id="editor-ui-container"></div>'
     vi.resetAllMocks()
     ;(Engine.init as any).mockImplementation(vi.fn())
     ;(Engine.getStateManagerInstance as any).mockReturnValue({})

@@ -32,6 +32,18 @@ import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/Spatial
 import type { VisibilitySystem } from '../../2-systems/gameplay/systems/VisibilitySystem';
 import type { ClientWorldRuntimeCoordinator } from './coordinators/ClientWorldRuntimeCoordinator';
 import type { MultiplayerRuntimeCoordinator } from './coordinators/MultiplayerRuntimeCoordinator';
+import type {
+  HitFeedbackBridge,
+  MovementFeelDebugState,
+  NetGraphBridge,
+  ResolvedDebugMovementState,
+  RuntimeAuxiliaryAssemblyConfig,
+  RuntimeIssueInspectorBridge,
+  StatusMovementDebugConfig,
+  StatusMovementDebugState,
+  StatusMovementDebugSourceState,
+  UpdatableBridge,
+} from './RuntimeAuxiliaryAssemblyTypes';
 import type { StatusMovementModifier } from '../../3-network/network/MovementModifierContracts';
 import type { TitanContentPipeline } from '../content/TitanContentPipeline';
 import { RuntimeEventQueue } from './RuntimeEventQueue';
@@ -41,142 +53,9 @@ import { DriftBombLocalController } from '../gameplay/modes/DriftBombLocalContro
 import { RuntimeDeterminismTrace } from './RuntimeDeterminismTrace';
 import type { IChunkRuntimeView, ISpatialRuntimeView } from './RuntimeSimulationContracts';
 
-interface UpdatableBridge {
-  update(dt: number): void;
-}
-
-interface NetGraphBridge extends UpdatableBridge {
-  toggle(): void;
-  isVisible(): boolean;
-  destroy(): void;
-}
-
-interface HitFeedbackBridge extends UpdatableBridge {
-  showHitMarker(isKill: boolean): void;
-  showDamageTaken(amount: number, options?: { direction?: 'front' | 'back' | 'left' | 'right' | null }): void;
-  showKillConfirm(targetId: string): void;
-  showDeathScreen(killedById: string): void;
-  setDeathActions(actions: { onRespawnWaveOne?: () => void; onMainMenu?: () => void } | null): void;
-  hideDeathScreen(): void;
-  destroy(): void;
-}
-
-interface RuntimeIssueInspectorBridge {
-  update(): void;
-}
-
-interface RuntimeAuxiliaryAssemblyConfig {
-  engineController: { registerSystems(systems: unknown): void };
-  stateManager: StateManager;
-  replaySystem: ReplaySystem;
-  mpClient: MultiplayerClient;
-  networkSyncSystem: NetworkSyncSystem;
-  gameHUD: HUDSystem;
-  gameModeManager: GameModeManager;
-  engineGameModes: GameModeSystem;
-  playerModelSystem: PlayerModelSystem;
-  viewModelSystem: ViewModelSystem;
-  weaponPresentationSystem: WeaponPresentationSystem;
-  characterActorSystem: CharacterActorSystem;
-  runtimeDiagnosticsCoordinator: RuntimeDiagnosticsCoordinator;
-  worldRuntime: ClientWorldRuntimeCoordinator;
-  multiplayerRuntime: MultiplayerRuntimeCoordinator;
-  healthSystem: HealthSystem;
-  weaponSystem: WeaponSystem;
-  inventorySystem: InventorySystem;
-  prefabSystem: PrefabSystem;
-  adaptiveRuntime: AdaptiveRuntimeLayer;
-  audioManager: GameAudioManager;
-  audioSystem: AudioSystem;
-  vfxMaker: VFXMaker;
-  vfxSystem: VFXSystem;
-  abilitySystem: AbilitySystem;
-  hordeSystem: HordeSystem;
-  pathfindingSystem: PathfindingSystem;
-  spatialGridSystem: SpatialGridSystem;
-  visibilitySystem: VisibilitySystem;
-  contentPipeline: TitanContentPipeline | null;
-  getFocusPosition: () => { x: number; y: number; z: number } | null;
-  netGraphBridge: NetGraphBridge;
-  hitFeedbackBridge: HitFeedbackBridge;
-  runtimeIssueInspectorBridge: RuntimeIssueInspectorBridge;
-  runtimeMetricsReporterRef: () => RuntimeMetricsReporter | null;
-  worldObjectAuthorityDiagnostics: () => Record<string, unknown>;
-  spriteSystems: Record<string, UpdatableBridge>;
-}
-
-interface StatusMovementDebugConfig {
-  rooted: boolean;
-  chilled: boolean;
-  electrocuted: boolean;
-  speedMultiplier: number;
-  impulseMagnitude: number;
-  feelSpeedMultiplier: number;
-  feelAccelerationMultiplier: number;
-  feelFrictionMultiplier: number;
-  feelFloatiness: number;
-  feelAirControlEnabled: boolean;
-  networkSimulation: boolean;
-  logEachFrame: boolean;
-}
-
-export interface MovementFeelDebugState {
-  authorityLabel: string;
-  live: ResolvedMovementTuningConfig | null;
-  hasDebugOverride: boolean;
-  hooks: {
-    jumpPrepared: boolean;
-    sprintPrepared: boolean;
-    airControlPrepared: boolean;
-    jumpRequested: boolean;
-    sprintRequested: boolean;
-    airborne: boolean;
-    airControlEnabled: boolean;
-    lastJumpImpulse: number;
-  } | null;
-}
-
-interface StatusMovementDebugSourceState {
-  playerId: string | null;
-  entityId: string | null;
-  networkEntityId: string | null;
-  currentPosition: { x: number; y: number; z: number } | null;
-  movementIntent: NetworkMovementIntent | null;
-  statusMovementModifier: StatusMovementModifier | null;
-  derivedStatusMovementModifier: StatusMovementModifier | null;
-  debugStatusMovementModifier: StatusMovementModifier | null;
-  effectiveStatusMovementModifier: StatusMovementModifier | null;
-}
+export type { ResolvedDebugMovementState, StatusMovementDebugState } from './RuntimeAuxiliaryAssemblyTypes';
 
 const OFFLINE_LOCAL_PLAYER_ID = 'local_freeplay_player';
-
-export interface ResolvedDebugMovementState {
-  playerId: string;
-  entityId: string;
-  networkEntityId: string;
-  movementDelta: number;
-  hasMovementDelta: boolean;
-  authoritative: StatusMovementModifier;
-  local: StatusMovementModifier;
-  debug: StatusMovementModifier;
-  resolved: StatusMovementModifier;
-  hasAuthoritative: boolean;
-  hasLocal: boolean;
-  hasDebug: boolean;
-  hasResolved: boolean;
-  movementIntent: NetworkMovementIntent | Record<string, never>;
-  hasMovementIntent: boolean;
-}
-
-export interface StatusMovementDebugState {
-  config: StatusMovementDebugConfig;
-  mode: 'disabled' | 'local' | 'authoritative';
-  connected: boolean;
-  gameplayActive: boolean;
-  selectedPlayerId: string;
-  movementFeel: MovementFeelDebugState;
-  players: ResolvedDebugMovementState[];
-}
 
 export class RuntimeAuxiliaryAssembly {
   private readonly engineController: { registerSystems(systems: unknown): void };

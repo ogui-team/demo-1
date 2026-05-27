@@ -53,6 +53,7 @@ import vegetationMushroomCluster from './vegetation_mushroom_cluster.json';
 import pillarGothic from './pillar_gothic.json';
 import pillarIndustrialBeam from './pillar_industrial_beam.json';
 import rockRubblePile from './rock_rubble_pile.json';
+import { TROPICAL_HORROR_PREFABS } from './tropical_horror_prefabs';
 
 export const BUILTIN_PREFABS = {
   barrel_rust: barrelRust,
@@ -106,6 +107,7 @@ export const BUILTIN_PREFABS = {
   pillar_gothic: pillarGothic,
   pillar_industrial_beam: pillarIndustrialBeam,
   rock_rubble_pile: rockRubblePile,
+  ...TROPICAL_HORROR_PREFABS,
   universal_dummy: universalDummy,
   enemy_spawn_point: enemySpawnPoint,
   enemy_spawner_volume: enemySpawnerVolume,

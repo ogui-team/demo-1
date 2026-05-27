@@ -11,6 +11,7 @@ interface PhysicsBodyAdapter {
   position: Vector3;
   velocity?: Vector3;
   gravityScale?: number;
+  isStatic?: boolean;
 }
 
 interface PhysicsSystemAdapter {
@@ -1091,6 +1092,7 @@ export class WeaponSystem {
       layer: 'projectile',
       isStatic: false,
       isTrigger: true,
+      isSensor: true,
     });
 
     const body = this.physics.getBody(projectileId);
@@ -1146,6 +1148,7 @@ export class WeaponSystem {
       for (const splashTarget of targets) {
         if (splashTarget === projectile.ownerId) continue;
         const targetBody = this.physics.getBody(splashTarget);
+        if ((targetBody as any)?.isStatic) continue;  // ← DEFENSIVE: Skip static/editor objects
         const distance = v3dist(projectile.position, targetBody?.position ?? projectile.position);
         const falloff = Math.max(0, 1 - distance / projectile.splashRadius);
         const damage = projectile.splashDamage * falloff;
@@ -1175,6 +1178,10 @@ export class WeaponSystem {
 
       return;
     }
+
+    // ← DEFENSIVE: Skip damage to static/editor objects
+    const targetBody = this.physics.getBody(targetId);
+    if ((targetBody as any)?.isStatic) return;
 
     this.health.applyDamage(targetId, { amount: projectile.damage, type: projectile.damageType, sourceId: projectile.ownerId });
     this.hitCallbacks.forEach((callback) => callback({

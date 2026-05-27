@@ -22,8 +22,30 @@
       display: block;
       width: 100%;
       height: 100vh;
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 1;
     }
 
+    /* DOM-Overlay Layer: Interactive UI on top of WebGL canvas */
+    #editor-ui-container {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    /* By default, pointer events don't reach through the overlay */
+    #editor-ui-container > * {
+      pointer-events: auto;
+    }
+
+    /* Bootloader UI layer (highest priority for loading messages) */
     #ui {
       position: absolute;
       top: 0;
@@ -35,7 +57,7 @@
       align-items: center;
       justify-content: center;
       font-size: 24px;
-      z-index: 100;
+      z-index: 1000;
       pointer-events: none;
     }
 
@@ -49,7 +71,13 @@
   </style>
 </head>
 <body>
+  <!-- WebGL 3D Viewport (z-index: 1) -->
   <canvas id="canvas"></canvas>
+
+  <!-- DOM-Overlay Layer for Editor UI (z-index: 2) -->
+  <div id="editor-ui-container"></div>
+
+  <!-- Bootloader UI (z-index: 1000) - loading messages, errors -->
   <div id="ui"></div>
 
   <!-- 

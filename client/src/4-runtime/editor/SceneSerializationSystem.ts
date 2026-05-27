@@ -284,6 +284,12 @@ export class SceneSerializationSystem {
         components[component.name] = stripTransientAIControllerState(component.data as AIControllerComponent);
         continue;
       }
+      if (component.name === 'foliage') {
+        // Preserve foliage component payload while ensuring later deserialization
+        // marks it dirty for first-time rendering in the editor.
+        components[component.name] = cloneData(component.data) as Record<string, unknown>;
+        continue;
+      }
       components[component.name] = cloneData(component.data) as Record<string, unknown>;
     }
 
@@ -338,9 +344,13 @@ export class SceneSerializationSystem {
 
   private applySerializedComponents(entity: Entity, components: Record<string, Record<string, unknown>>): void {
     for (const [name, data] of Object.entries(components)) {
+      const clonedData = cloneData(data) as Record<string, unknown>;
+      if (name === 'foliage' && typeof clonedData === 'object' && clonedData !== null) {
+        clonedData.isDirty = true;
+      }
       const nextComponent: Component = {
         name,
-        data: cloneData(data) as Record<string, unknown>,
+        data: clonedData,
       };
       entity.addComponent(nextComponent);
     }

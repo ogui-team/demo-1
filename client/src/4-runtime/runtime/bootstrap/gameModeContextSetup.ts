@@ -1,6 +1,6 @@
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
-import type { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
+import { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
@@ -10,6 +10,8 @@ import { logEvent } from '@engine/1-kernel/core/public-api';
 import { FreeplayMode, SandboxMode, RoundBasedMode, FFAMode } from '../../../2-systems/gameplay/game/GameModeSystem';
 import { HordeGameMode } from '../../../2-systems/gameplay/game/HordeGameMode';
 import { DriftBombMode } from '../../../2-systems/gameplay/modes/DriftBombMode';
+import { RTSGamemodeOrchestrator } from '../../../2-systems/gameplay/modes/rts/RTSGamemodeOrchestrator';
+import type { IRTSGamemodeConfig } from '../../../2-systems/gameplay/modes/rts/lifecycle';
 
 export interface GameModeContextSetupOptions {
   engineGameModes: GameModeSystem;
@@ -179,4 +181,21 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
   engineGameModes.registerMode(new SandboxMode());
   engineGameModes.registerMode(new RoundBasedMode());
   engineGameModes.registerMode(new FFAMode());
+
+  const rtsConfig: IRTSGamemodeConfig = {
+    modeId: 'rts',
+    mapBounds: { minX: -256, maxX: 256, minZ: -256, maxZ: 256 },
+    gridSize: 64,
+  };
+
+  const spatialGrid = Engine.getSpatialGridSystem();
+  if (spatialGrid) {
+    engineGameModes.registerMode(new RTSGamemodeOrchestrator({
+      config: rtsConfig,
+      spatialGrid,
+      getLocalPlayerId: () => worldRuntime.getActiveRuntimePlayerId() ?? ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID,
+    }));
+  } else {
+    console.warn('[GameModeContextSetup] RTS mode skipped: SpatialGridSystem unavailable');
+  }
 }

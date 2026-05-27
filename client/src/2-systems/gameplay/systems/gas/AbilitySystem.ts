@@ -60,6 +60,7 @@ interface PhysicsBodyAdapter {
   position: Vector3;
   velocity?: Vector3;
   gravityScale?: number;
+  isStatic?: boolean;
 }
 
 interface PhysicsSystemAdapter {
@@ -1089,6 +1090,7 @@ export class AbilitySystem {
       for (const tid of targets) {
         if (tid === proj.casterId || tid === proj.casterEntityId) continue;
         const body = this.physics.getBody(tid);
+        if ((body as any)?.isStatic) continue;  // ← DEFENSIVE: Skip static/editor objects
         const dist = v3dist(proj.position, body?.position ?? proj.position);
         const falloff = Math.max(0, 1 - dist / proj.splashRadius);
         const dmg = Math.round(proj.splashDamage * falloff);
@@ -1100,6 +1102,10 @@ export class AbilitySystem {
       }
       return;
     }
+
+    // ← DEFENSIVE: Skip damage to static/editor objects
+    const primaryBody = this.physics.getBody(primaryTargetId);
+    if ((primaryBody as any)?.isStatic) return;
 
     const appliedDamage = this.health.applyDamage(primaryTargetId, {
       amount:   proj.damage,

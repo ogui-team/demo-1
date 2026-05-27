@@ -33,6 +33,7 @@ import { ScriptComponent, ScriptContext, ScriptRegistry } from './components/Scr
 interface ObjectEntityAdapter {
   id: string;
   addComponent(component: { name: string; data: unknown }): void;
+  getComponent(name: string): Component | undefined;
   setPosition(position: { x: number; y: number; z: number }): void;
   setRotation(rotation: { x: number; y: number; z: number }): void;
 }
@@ -247,6 +248,33 @@ export class ObjectCreatorSystem {
 
     this.objects.set(id, obj);
 
+    // Register physics body if object has a collider
+    const colliderComp = obj.getComponent('collider') as ColliderComponent | undefined;
+    if (colliderComp && this.systemContext) {
+      const physics = this.systemContext.resolveSystem?.('physics') as any;
+      if (physics?.addBody) {
+        const colliderData = colliderComp as any;
+        const shape = colliderData.shape === 'sphere' ? 'sphere' : 'aabb';
+        const halfExtents = shape === 'sphere'
+          ? { x: colliderData.size?.radius ?? 0.5, y: colliderData.size?.radius ?? 0.5, z: colliderData.size?.radius ?? 0.5 }
+          : {
+              x: (colliderData.size?.width ?? 1) * 0.5,
+              y: (colliderData.size?.height ?? 1) * 0.5,
+              z: (colliderData.size?.depth ?? 1) * 0.5,
+            };
+        const radius = colliderData.shape === 'sphere' ? (colliderData.size?.radius ?? 0.5) : undefined;
+        physics.addBody(id, {
+          shape,
+          halfExtents: shape === 'aabb' ? halfExtents : undefined,
+          radius: shape === 'sphere' ? radius : undefined,
+          layer: colliderData.layer ?? 'environment',
+          isStatic: colliderData.isStatic ?? false,
+          isTrigger: colliderData.isTrigger ?? false,
+          isSensor: colliderData.isSensor ?? false,
+        });
+      }
+    }
+
     // Commit to StateManager
     this._commitObject(obj);
     gameBus.emit('stateMutation', {
@@ -315,6 +343,20 @@ export class ObjectCreatorSystem {
       rotation: data.rotation,
     });
     entity.addComponent({ name: 'render', data: data.renderData });
+
+    // Add components from server (collider, etc.)
+    if (data.components) {
+      for (const [componentType, component] of Object.entries(data.components)) {
+        if (componentType !== 'collider' && componentType !== 'interactable' && componentType !== 'pickup') {
+          continue;
+        }
+        entity.addComponent({
+          name: componentType,
+          data: component as unknown as Record<string, unknown>,
+        });
+      }
+    }
+
     this.entityRenderer.syncEntity(entity);
 
     const transform = this._resolveTransform({ position: data.position, rotation: data.rotation });
@@ -326,6 +368,34 @@ export class ObjectCreatorSystem {
     this.scene.add(group);
     this.groups.set(data.id, group);
     this.objects.set(data.id, obj);
+
+    // Register physics body if object has a collider
+    const colliderComp = entity.getComponent('collider') as ColliderComponent | undefined;
+    if (colliderComp && this.systemContext) {
+      const physics = this.systemContext.resolveSystem?.('physics') as any;
+      if (physics?.addBody) {
+        const colliderData = colliderComp as any;
+        const shape = colliderData.shape === 'sphere' ? 'sphere' : 'aabb';
+        const halfExtents = shape === 'sphere'
+          ? { x: colliderData.size?.radius ?? 0.5, y: colliderData.size?.radius ?? 0.5, z: colliderData.size?.radius ?? 0.5 }
+          : {
+              x: (colliderData.size?.width ?? 1) * 0.5,
+              y: (colliderData.size?.height ?? 1) * 0.5,
+              z: (colliderData.size?.depth ?? 1) * 0.5,
+            };
+        const radius = colliderData.shape === 'sphere' ? (colliderData.size?.radius ?? 0.5) : undefined;
+        physics.addBody(data.id, {
+          shape,
+          halfExtents: shape === 'aabb' ? halfExtents : undefined,
+          radius: shape === 'sphere' ? radius : undefined,
+          layer: colliderData.layer ?? 'environment',
+          isStatic: colliderData.isStatic ?? false,
+          isTrigger: colliderData.isTrigger ?? false,
+          isSensor: colliderData.isSensor ?? false,
+        });
+      }
+    }
+
     this._commitObject(obj);
     gameBus.emit('stateMutation', {
       source: 'objectCreatorSystem',

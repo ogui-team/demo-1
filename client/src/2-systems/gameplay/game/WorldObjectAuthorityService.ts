@@ -84,6 +84,7 @@ export class WorldObjectAuthorityService {
   private readonly stateStore: StateStoreAdapter | null;
   private readonly readHalfExtents: (entity: Entity) => Vector3;
   private readonly authorityToLocalEntity = new Map<string, string>();
+  private readonly localToAuthorityEntity = new Map<string, string>();
   private readonly cleanupLayerByAuthorityId = new Map<string, 'static-world-bounds' | 'generated-collision-hull'>();
   private transport: WorldObjectTransportAdapter | null = null;
   private systemContext: SystemContext | null = null;
@@ -153,12 +154,14 @@ export class WorldObjectAuthorityService {
   clear(): void {
     for (const [authorityId, localEntityId] of [...this.authorityToLocalEntity.entries()]) {
       this.collisionAuthority.removeDynamicCollider(authorityId);
-      this.physicsSystem?.removeBody(authorityId);
+      const physicsBodyId = authorityId === localEntityId ? authorityId : localEntityId;
+      this.physicsSystem?.removeBody(physicsBodyId);
       if (authorityId !== localEntityId) {
         this.getEntityManager().destroyEntity(localEntityId);
       }
     }
     this.authorityToLocalEntity.clear();
+    this.localToAuthorityEntity.clear();
     this.cleanupLayerByAuthorityId.clear();
     this.recordOperation('cleared');
     gameBus.emit('worldObjectAuthority', {
@@ -172,10 +175,7 @@ export class WorldObjectAuthorityService {
   }
 
   getAuthorityIdForLocalEntity(entityId: string): string | null {
-    for (const [authorityId, localEntityId] of this.authorityToLocalEntity.entries()) {
-      if (localEntityId === entityId) return authorityId;
-    }
-    return null;
+    return this.localToAuthorityEntity.get(entityId) ?? null;
   }
 
   getOwnedAuthorityId(entityId: string): string | null {
@@ -190,6 +190,7 @@ export class WorldObjectAuthorityService {
 
   trackLocalPlacement(entityId: string): void {
     this.authorityToLocalEntity.set(entityId, entityId);
+    this.localToAuthorityEntity.set(entityId, entityId);
     this.syncDynamicCollider(entityId, entityId);
     this.recordOperation('tracked_local');
     gameBus.emit('worldObjectAuthority', {
@@ -203,6 +204,7 @@ export class WorldObjectAuthorityService {
     const localEntityId = this.authorityToLocalEntity.get(authorityId) ?? null;
     if (localEntityId) {
       this.authorityToLocalEntity.delete(authorityId);
+      this.localToAuthorityEntity.delete(localEntityId);
       this.cleanupLayerByAuthorityId.delete(authorityId);
       this.collisionAuthority.removeDynamicCollider(authorityId);
       this.recordOperation('untracked');
@@ -252,6 +254,7 @@ export class WorldObjectAuthorityService {
       }
 
       this.authorityToLocalEntity.set(obj.id, obj.id);
+      this.localToAuthorityEntity.set(obj.id, obj.id);
       if (obj.metadata?.cleanupLayer) {
         this.cleanupLayerByAuthorityId.set(obj.id, obj.metadata.cleanupLayer);
       }
@@ -272,6 +275,7 @@ export class WorldObjectAuthorityService {
       this.applySyncedComponents(prefabEntity, obj.components);
       this.entityRenderer.syncEntity(prefabEntity);
       this.authorityToLocalEntity.set(obj.id, prefabEntity.id);
+      this.localToAuthorityEntity.set(prefabEntity.id, obj.id);
       if (obj.metadata?.cleanupLayer) {
         this.cleanupLayerByAuthorityId.set(obj.id, obj.metadata.cleanupLayer);
       }
@@ -302,7 +306,11 @@ export class WorldObjectAuthorityService {
   }
 
   applyRemoteUpdate(obj: Pick<WorldObjectData, 'id' | 'position' | 'rotation' | 'components'>): boolean {
-    const localEntityId = this.getLocalEntityId(obj.id) ?? obj.id;
+    const localEntityId = this.getLocalEntityId(obj.id);
+    if (!localEntityId) {
+      console.warn('[WorldObjectAuthorityService] Remote update dropped; no mapping for authorityId', obj.id);
+      return false;
+    }
     const entity = this.getEntityManager().getEntity(localEntityId);
     if (!entity) return false;
 
@@ -334,7 +342,8 @@ export class WorldObjectAuthorityService {
     if (!localEntityId) return null;
 
     if (this.physicsSystem) {
-      this.physicsSystem.removeBody(authorityId);
+      const physicsBodyId = authorityId === localEntityId ? authorityId : localEntityId;
+      this.physicsSystem.removeBody(physicsBodyId);
     }
 
     if (localEntityId !== authorityId) {

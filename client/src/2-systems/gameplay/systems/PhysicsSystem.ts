@@ -348,13 +348,13 @@ export class PhysicsSystem {
 
   setVelocity(entityId: string, vel: Vector3): void {
     const body = this.bodies.get(entityId);
-    if (!body) return;
+    if (!body || body.isStatic) return;  // ← DEFENSIVE: Skip static bodies
     body.velocity = { ...vel };
   }
 
   addVelocity(entityId: string, delta: Vector3): void {
     const body = this.bodies.get(entityId);
-    if (!body) return;
+    if (!body || body.isStatic) return;  // ← DEFENSIVE: Skip static bodies
     body.velocity.x += delta.x;
     body.velocity.y += delta.y;
     body.velocity.z += delta.z;
@@ -726,6 +726,7 @@ export class PhysicsSystem {
     const results: string[] = [];
     this.bodies.forEach((body) => {
       if (layerMask && !layerMask.includes(body.layer)) return;
+      if (body.isStatic) return;  // ← DEFENSIVE: Exclude static/editor objects
       if (this._sphereIntersectsBody(centre, radius, body)) {
         results.push(body.entityId);
       }
@@ -742,6 +743,7 @@ export class PhysicsSystem {
       if (query.layerMask && !query.layerMask.includes(body.layer)) return;
       if (query.ignore?.includes(body.entityId)) return;
       if (!query.includeTriggers && body.isTrigger) return;
+      if (body.isStatic) return;  // ← DEFENSIVE: Exclude static/editor objects
       if (this._sphereIntersectsBody(centre, radius, body)) {
         results.push(body.entityId);
       }

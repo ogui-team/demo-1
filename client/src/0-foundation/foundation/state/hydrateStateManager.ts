@@ -79,6 +79,11 @@ export const INITIAL_STATE_SCHEMA = {
       appearance: null as Record<string, unknown> | null,
       inventory: null as Record<string, unknown> | null,
     },
+    local_freeplay_player: {
+      archetype: DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID as string,
+      appearance: null as Record<string, unknown> | null,
+      inventory: null as Record<string, unknown> | null,
+    },
   },
 
   /** Flat players map — local mirror + sparse remote slots. */
@@ -145,6 +150,21 @@ export const INITIAL_STATE_SCHEMA = {
     menu: { open: false },
     settings: { open: false },
     modal: null as unknown,
+  },
+  sdk: {
+    services: {
+      audio: {
+        muted: false,
+        masterVolume: 1,
+      },
+      settings: {
+        values: {
+          ui: {
+            volume: 1,
+          },
+        },
+      },
+    },
   },
 
   game: {

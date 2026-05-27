@@ -1,6 +1,7 @@
 import {
   gameBus,
   type EditorTool,
+  type EditorMode,
   type SystemCapabilities,
   type SystemContext,
 } from '@engine/1-kernel/core/public-api';
@@ -14,6 +15,7 @@ export interface EditorToolCoordinatorConfig {
 
 export interface EditorToolCoordinatorState {
   activeTool: EditorTool;
+  editorMode: EditorMode;
   isGizmoDragging: boolean;
   isPainting: boolean;
   isWhiteboxing: boolean;
@@ -22,6 +24,7 @@ export interface EditorToolCoordinatorState {
 
 const DEFAULT_STATE: EditorToolCoordinatorState = {
   activeTool: 'SELECT',
+  editorMode: 'OBJECT_SELECT',
   isGizmoDragging: false,
   isPainting: false,
   isWhiteboxing: false,
@@ -44,6 +47,9 @@ export class EditorToolCoordinator {
     this.lifecycleDisposers.push(
       gameBus.on('EDITOR_TOOL_CHANGE_REQUESTED', ({ tool, reason, source }) => {
         this.setActiveTool(tool, reason, source);
+      }),
+      gameBus.on('EDITOR_MODE_CHANGE_REQUESTED', ({ mode, reason, source }) => {
+        this.setEditorMode(mode, reason, source);
       }),
       gameBus.on('ENGINE_RESET', () => this.reset('engine_reset')),
       gameBus.on('ROUND_TRANSITION', () => this.reset('round_transition')),
@@ -88,6 +94,7 @@ export class EditorToolCoordinator {
       active: true,
       metrics: {
         ...this.state,
+        editorMode: this.state.editorMode,
         hasSystemContext: this.systemContext !== null,
       },
     };
@@ -110,10 +117,12 @@ export class EditorToolCoordinator {
   }
 
   canSelect(): boolean {
+    if (this.isDraftingMode()) return false;
     return this.state.activeTool === 'SELECT' && this.state.busyOwner !== 'paint' && this.state.busyOwner !== 'whitebox';
   }
 
   canUseGizmo(): boolean {
+    if (this.isDraftingMode()) return false;
     return this.state.activeTool === 'SELECT' && this.state.busyOwner !== 'paint' && this.state.busyOwner !== 'whitebox';
   }
 
@@ -131,11 +140,15 @@ export class EditorToolCoordinator {
     source: 'ui' | 'hotkey' | 'system' = 'system',
   ): boolean {
     const previousTool = this.state.activeTool;
-    if (previousTool === tool && !this.isBusy()) {
+    const shouldExitDrafting = this.isDraftingMode();
+    if (previousTool === tool && !this.isBusy() && !shouldExitDrafting) {
       return false;
     }
 
     this.clearTransientState(`tool_change:${reason}`);
+    if (shouldExitDrafting) {
+      this.setEditorMode('OBJECT_SELECT', `tool_change:${reason}`, source);
+    }
     this.state.activeTool = tool;
 
     gameBus.emit('EDITOR_TOOL_CHANGED', {
@@ -149,6 +162,51 @@ export class EditorToolCoordinator {
     this.emitStateChanged(reason);
     this.log(`Tool changed ${previousTool} -> ${tool} (${reason})`);
     return true;
+  }
+
+  setEditorMode(
+    mode: EditorMode,
+    reason = 'direct_set',
+    source: 'ui' | 'hotkey' | 'system' = 'system',
+  ): boolean {
+    if (this.state.editorMode === mode) return false;
+    const previousMode = this.state.editorMode;
+    this.state = {
+      ...this.state,
+      editorMode: mode,
+    };
+
+    gameBus.emit('EDITOR_MODE_CHANGED', {
+      mode,
+      previousMode,
+      reason,
+      source,
+      timestamp: Engine.time.now(),
+    });
+
+    this.emitStateChanged(reason);
+    this.log(`Editor mode changed ${previousMode} -> ${mode} (${reason})`);
+    return true;
+  }
+
+  getEditorMode(): EditorMode {
+    return this.state.editorMode;
+  }
+
+  isDraftingMode(): boolean {
+    return this.state.editorMode === 'WALL_DRAFTING' || this.state.editorMode === 'SPLINE_DRAFTING';
+  }
+
+  isWallDraftingMode(): boolean {
+    return this.state.editorMode === 'WALL_DRAFTING';
+  }
+
+  isSplineDraftingMode(): boolean {
+    return this.state.editorMode === 'SPLINE_DRAFTING';
+  }
+
+  isObjectSelectMode(): boolean {
+    return this.state.editorMode === 'OBJECT_SELECT';
   }
 
   beginGizmoDrag(reason = 'gizmo_drag_start'): boolean {

@@ -54,7 +54,7 @@ export class RendererRebindService {
       canvas.style.width = '100%';
       canvas.style.height = '100%';
       canvas.style.display = 'block';
-      canvas.style.zIndex = '1000';
+      canvas.style.zIndex = '1';
     } else {
       if (canvas.parentElement !== host) {
         host.replaceChildren(canvas);

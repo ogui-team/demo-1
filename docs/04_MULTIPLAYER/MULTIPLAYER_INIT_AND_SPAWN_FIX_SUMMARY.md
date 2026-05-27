@@ -51,6 +51,26 @@ Bootloader → User selects MULTIPLAYER → loadGameMode('multiplayer')
 
 ---
 
+### 3. **Local Player Identity & Snapshot Binding Fix**
+**Files:**
+- `client/src/engine/network/MultiplayerClient.ts`
+- `client/src/engine/runtime/coordinators/MultiplayerRuntimeCoordinator.ts`
+
+**What Changed:**
+- The client now resolves its local `playerId` from `FULL_SYNC_DATA` and `AUTHORITATIVE_SNAPSHOT` payloads when the server sends authoritative sync data before `JOIN_ACK` completes.
+- The runtime coordinator now applies local player identity earlier during lobby `connected` and `GAME_START` processing, so player model binding and local runtime selection happen before multiplayer input gating.
+
+**Why It Matters:**
+- Prevents the local player from being rendered as a remote avatar on first sync
+- Fixes startup races where the client receives authoritative state before its own identity is fully bound
+- Makes multiplayer join/start flow resilient across normal lobby and late-join scenarios
+
+**Verification:**
+- Added regression tests for `FULL_SYNC_DATA` and `AUTHORITATIVE_SNAPSHOT` identity resolution
+- Added runtime coverage that ensures `playerModelSystem.setLocalPlayerId()` and `Engine.setRuntimePlayerId()` are called on multiplayer connected events
+
+---
+
 ## Verification: Spawn Positioning Fix (Already Implemented)
 
 ### ✅ Issue: Cubes Spawning Inside Each Other

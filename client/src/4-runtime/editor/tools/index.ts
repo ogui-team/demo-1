@@ -3,6 +3,8 @@ export { TransformGizmo, type GizmoMode } from './TransformGizmo';
 export { GizmoSystem } from './GizmoSystem';
 export { SelectionSystem } from './SelectionSystem';
 export { ViewportRaycastManager } from './ViewportRaycastManager';
+export { TerrainPenTool } from './TerrainPenTool';
+export { SplineDraftingTool } from './SplineDraftingTool';
 export { EditorToolCoordinator } from './EditorToolCoordinator';
 export { PrefabPlacementSystem } from './PrefabPlacementSystem';
 export { EditorPainterSystem } from './EditorPainterSystem';

@@ -58,7 +58,7 @@ export class DebugOverlay {
     });
     document.body.appendChild(this.root);
 
-    if (localStorage.getItem(DebugOverlay.STORAGE_KEY) === '1') {
+    if (typeof window !== 'undefined' && window.localStorage != null && window.localStorage.getItem(DebugOverlay.STORAGE_KEY) === '1') {
       this.show();
     }
 
@@ -74,14 +74,18 @@ export class DebugOverlay {
   show(): void {
     this.visible = true;
     this.root.style.display = 'block';
-    localStorage.setItem(DebugOverlay.STORAGE_KEY, '1');
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem(DebugOverlay.STORAGE_KEY, '1');
+    }
     this.render();
   }
 
   hide(): void {
     this.visible = false;
     this.root.style.display = 'none';
-    localStorage.setItem(DebugOverlay.STORAGE_KEY, '0');
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem(DebugOverlay.STORAGE_KEY, '0');
+    }
   }
 
   toggle(): void {

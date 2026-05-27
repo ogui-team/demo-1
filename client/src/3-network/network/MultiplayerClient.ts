@@ -34,6 +34,7 @@ export interface LobbyPlayer {
   ready: boolean;
   isHost: boolean;
   archetypeId?: TropicalHorrorArchetypeId;
+  team?: 'attacker' | 'defender' | 'vampire' | 'human';
 }
 
 export interface LobbyState {
@@ -241,6 +242,8 @@ type EventMap = {
   round_start: { round: RoundState };
   round_end: { round: RoundState; winner?: { id?: string } | null };
   score_update: { players: any[] };
+  horde_start_confirmed: { playerId: string; timestamp: number };
+  HORDE_START_CONFIRMED: { playerId: string; timestamp: number };
   inventory_sync: InventorySyncPayload;
   inventory_error: { reason: string };
   damage_taken: { amount: number; sourceId: string; health: number; armor: number };
@@ -515,6 +518,11 @@ export class MultiplayerClient {
 
   setReady(ready: boolean): void {
     this._send({ type: 'ACTION', action: 'LOBBY_READY', data: { ready } });
+  }
+
+  sendLobbyTeam(team: 'attacker' | 'defender' | 'vampire' | 'human'): void {
+    this.emit('action_sent', { action: 'LOBBY_TEAM', data: { team } });
+    this._send({ type: 'ACTION', action: 'LOBBY_TEAM', data: { team } });
   }
 
   sendLobbyAction(action: string, data: Record<string, unknown>): void {
@@ -1024,9 +1032,14 @@ export class MultiplayerClient {
         if (shouldEmitAsAuthoritative) {
           this._emitSnapshotPayload(payload);
         }
-        const resolvedLocalPlayerId = typeof payload.localPlayerId === 'string'
-          ? payload.localPlayerId
-          : (this._playerId || null);
+        const snapshotLocalPlayerId = typeof payload.localPlayerId === 'string' ? payload.localPlayerId : null;
+        if (snapshotLocalPlayerId && !this._playerId) {
+          console.log('[MultiplayerClient] Resolved local player id from full sync payload', {
+            snapshotLocalPlayerId,
+          });
+          this._playerId = snapshotLocalPlayerId;
+        }
+        const resolvedLocalPlayerId = snapshotLocalPlayerId ?? (this._playerId || null);
         const eventPayload = {
           playerId: resolvedLocalPlayerId,
           tick: payload.tick,
@@ -1034,7 +1047,7 @@ export class MultiplayerClient {
           entityCount: payload.entities.length,
           timestamp: payload.timestamp ?? Engine.time.now(),
           entities: payload.entities.map((entity) => ({ ...entity })),
-          localPlayerId: typeof payload.localPlayerId === 'string' ? payload.localPlayerId : undefined,
+          localPlayerId: snapshotLocalPlayerId ?? undefined,
         };
         this.emit('full_sync_data', eventPayload);
         gameBus.emit('FULL_SYNC_DATA', {
@@ -1103,6 +1116,20 @@ export class MultiplayerClient {
           direction: msg.direction as Vec3,
           hitId: msg.hitId ?? null,
           weapon: msg.weapon ?? 'pistol',
+        });
+        break;
+      case 'HORDE_START_CONFIRMED':
+        this.emit('horde_start_confirmed', {
+          playerId: msg.playerId as string,
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
+        });
+        gameBus.emit('horde_start_confirmed', {
+          playerId: msg.playerId as string,
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
+        });
+        gameBus.emit('HORDE_START_CONFIRMED', {
+          playerId: msg.playerId as string,
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
         });
         break;
       case 'PLAYER_RELOAD':
@@ -1365,7 +1392,15 @@ export class MultiplayerClient {
       this._handleProtocolMismatch(`Unsupported snapshot delta mode: ${String(msg.deltaMode)}`);
       return;
     }
-    this._emitSnapshotPayload(this._normalizeSnapshotPayload(msg));
+    const payload = this._normalizeSnapshotPayload(msg);
+    const snapshotLocalPlayerId = typeof payload.localPlayerId === 'string' ? payload.localPlayerId : null;
+    if (snapshotLocalPlayerId && !this._playerId) {
+      console.log('[MultiplayerClient] Resolved local player id from authoritative snapshot', {
+        snapshotLocalPlayerId,
+      });
+      this._playerId = snapshotLocalPlayerId;
+    }
+    this._emitSnapshotPayload(payload);
   }
 
   private _handleLegacyWorldDelta(msg: SnapshotEnvelope): void {
