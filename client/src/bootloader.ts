@@ -8,10 +8,25 @@
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
 import { flightRecorder } from './0-foundation/foundation/state/FlightRecorder';
+import { safeSerializeHotReloadSnapshot } from './4-runtime/runtime/hmrHelpers';
+
+interface WebpackHotModule {
+  accept(path: string, callback: () => void): void;
+  dispose(callback: (data: Record<string, unknown>) => void): void;
+  data?: Record<string, unknown>;
+}
+declare const module: { hot?: WebpackHotModule };
 
 interface RuntimeBootstrapModule {
-  bootstrapRuntime(): Promise<void>;
+  bootstrapRuntime(config?: { hotReloadSnapshot?: Record<string, unknown> }): Promise<void>;
+  teardownRuntime?: () => Promise<void> | void;
+  getDeterministicRuntimeSnapshot?: () => Record<string, unknown>;
 }
+
+let activeRuntimeLoadPromise: Promise<RuntimeBootstrapModule> | null = null;
+let activeRuntimeBootstrapPromise: Promise<void> | null = null;
+let activeRuntimeTeardown: (() => Promise<void> | void) | null = null;
+let activeRuntimeSnapshotGetter: (() => Record<string, unknown>) | null = null;
 
 interface BootMetricEntry {
   key: 'kernel_init_start' | 'kernel_init_end' | 'extended_init_start' | 'extended_init_end';
@@ -41,9 +56,6 @@ declare global {
 
 const CRASH_DUMP_KEY = 'engine_emergency_crash_dump';
 const ANALYTICS_OPTIN_KEY = 'engine_analytics_optin';
-
-let activeRuntimeLoadPromise: Promise<RuntimeBootstrapModule> | null = null;
-let activeRuntimeBootstrapPromise: Promise<void> | null = null;
 
 function readAnalyticsOptIn(): boolean {
   try {
@@ -192,6 +204,11 @@ const bootloaderState: BootloaderState = {
   error: null,
   startTime: performance.now(),
 };
+
+function recordBootMetric(entry: BootMetricEntry): void {
+  window.__boot_metrics ??= [];
+  window.__boot_metrics.push(entry);
+}
 
 /**
  * Create minimal loading UI shown during kernel initialization
@@ -406,7 +423,9 @@ async function loadRuntimeBootstrap(): Promise<RuntimeBootstrapModule> {
 
   activeRuntimeLoadPromise = import('./4-runtime/runtime/bootstrapClientRuntime')
     .then((module) => ({
-      bootstrapRuntime: module.bootstrapRuntime as () => Promise<void>,
+      bootstrapRuntime: module.bootstrapRuntime as (config?: { hotReloadSnapshot?: Record<string, unknown> }) => Promise<void>,
+      teardownRuntime: module.teardownRuntime as () => Promise<void> | void,
+      getDeterministicRuntimeSnapshot: module.getDeterministicRuntimeSnapshot as () => Record<string, unknown>,
     }))
     .catch((error) => {
       activeRuntimeLoadPromise = null;
@@ -421,6 +440,9 @@ async function bootstrapRuntimeOnce(runtimeModule: RuntimeBootstrapModule): Prom
     return activeRuntimeBootstrapPromise;
   }
 
+  activeRuntimeTeardown = runtimeModule.teardownRuntime ?? null;
+  activeRuntimeSnapshotGetter = runtimeModule.getDeterministicRuntimeSnapshot ?? null;
+
   activeRuntimeBootstrapPromise = (async () => {
     try {
       await runtimeModule.bootstrapRuntime();
@@ -431,6 +453,52 @@ async function bootstrapRuntimeOnce(runtimeModule: RuntimeBootstrapModule): Prom
   })();
 
   return activeRuntimeBootstrapPromise;
+}
+
+if (module.hot) {
+  const hot = module.hot;
+  hot.dispose(async (data) => {
+    console.warn('[HMR] File change detected. Initiating runtime teardown...');
+
+    if (activeRuntimeSnapshotGetter) {
+      try {
+        data.engineState = safeSerializeHotReloadSnapshot(activeRuntimeSnapshotGetter());
+      } catch (snapshotError) {
+        console.warn('[HMR] Failed to serialize runtime snapshot:', snapshotError);
+        data.engineState = {};
+      }
+    }
+
+    if (activeRuntimeTeardown) {
+      try {
+        await activeRuntimeTeardown();
+        console.log('[HMR] Runtime teardown completed successfully.');
+      } catch (teardownError) {
+        console.error('[HMR] Critical failure during runtime teardown:', teardownError);
+      }
+    } else {
+      console.warn('[HMR] No runtime teardown hook available. Hot swap may leave stale state.');
+    }
+
+    activeRuntimeLoadPromise = null;
+    activeRuntimeBootstrapPromise = null;
+    activeRuntimeTeardown = null;
+    activeRuntimeSnapshotGetter = null;
+  });
+
+  hot.accept('./4-runtime/runtime/bootstrapClientRuntime', async () => {
+    console.warn('[HMR] Module swap accepted. Re-instantiating runtime...');
+
+    const recoveredState = hot.data?.engineState as Record<string, unknown> | undefined;
+    const runtimeModule = await loadRuntimeBootstrap();
+
+    try {
+      await runtimeModule.bootstrapRuntime(recoveredState ? { hotReloadSnapshot: recoveredState } : undefined);
+      console.log('[HMR] Runtime reloaded successfully.');
+    } catch (error) {
+      console.error('[HMR] Failed to boot runtime after HMR update:', error);
+    }
+  });
 }
 
 /**
@@ -445,8 +513,7 @@ export async function bootloader() {
 
   try {
     const bootloaderStartTime = performance.now();
-    window.__boot_metrics = window.__boot_metrics || [];
-    window.__boot_metrics.push({ key: 'kernel_init_start', timestamp: bootloaderStartTime });
+    recordBootMetric({ key: 'kernel_init_start', timestamp: bootloaderStartTime });
 
     await deliverCachedCrashDump();
 
@@ -461,12 +528,16 @@ export async function bootloader() {
     document.body.appendChild(bootUi);
     updateBootloaderMessage('Initializing kernel...', 'Phase 1/4: Kernel');
 
+    // Start loading the runtime bootstrap module while the kernel initializes.
+    // This overlaps module fetch/parse with engine startup and improves time-to-menu.
+    const runtimeLoadPromise = loadRuntimeBootstrap();
+
     // Phase 3: Initialize minimal runtime (kernel only)
     bootloaderState.phase = 'initializing';
     await bootstrapMinimalRuntime(canvas);
     const kernelReadyTime = performance.now();
     const bootloaderToKernelTime = kernelReadyTime - bootloaderStartTime;
-    window.__boot_metrics.push({ key: 'kernel_init_end', timestamp: kernelReadyTime });
+    recordBootMetric({ key: 'kernel_init_end', timestamp: kernelReadyTime });
 
     console.log(`[Titan Boot] Bootloader → Kernel: ${bootloaderToKernelTime.toFixed(0)}ms`);
     updateBootloaderMessage('Kernel initialized. Starting runtime...', 'Phase 2/3: Runtime');
@@ -477,11 +548,11 @@ export async function bootloader() {
     bootloaderState.phase = 'ready';
 
     const runtimeLoadStartTime = performance.now();
-    window.__boot_metrics.push({ key: 'extended_init_start', timestamp: runtimeLoadStartTime });
-    const runtimeModule = await loadRuntimeBootstrap();
+    recordBootMetric({ key: 'extended_init_start', timestamp: runtimeLoadStartTime });
+    const runtimeModule = await runtimeLoadPromise;
     await bootstrapRuntimeOnce(runtimeModule);
     const runtimeLoadEndTime = performance.now();
-    window.__boot_metrics.push({ key: 'extended_init_end', timestamp: runtimeLoadEndTime });
+    recordBootMetric({ key: 'extended_init_end', timestamp: runtimeLoadEndTime });
     console.log(`[Titan Boot] Runtime bootstrap completed: ${(runtimeLoadEndTime - runtimeLoadStartTime).toFixed(0)}ms`);
 
     const fadeTitanUi = (el: HTMLElement): void => {

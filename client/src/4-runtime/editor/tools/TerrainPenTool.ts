@@ -199,9 +199,15 @@ export class TerrainPenTool implements RoutedInputHandler {
     return true;
   }
 
+  private getEngineCanvas(): HTMLCanvasElement | null {
+    return (this.scene.userData?.canvas as HTMLCanvasElement | undefined)
+      ?? document.getElementById('canvas') as HTMLCanvasElement | null
+      ?? document.querySelector('canvas[data-engine-canvas="true"]')
+      ?? document.querySelector('canvas');
+  }
+
   private getTerrainHit(event: MouseEvent): THREE.Intersection<THREE.Object3D> | null {
-    const canvas = (this.scene.userData?.canvas as HTMLCanvasElement | undefined)
-      ?? document.querySelector('canvas[data-engine-canvas="true"]');
+    const canvas = this.getEngineCanvas();
     if (!canvas || !(canvas instanceof HTMLCanvasElement)) {
       return null;
     }
@@ -212,7 +218,28 @@ export class TerrainPenTool implements RoutedInputHandler {
       exclude: this.brushIndicator ? [this.brushIndicator] : undefined,
     });
 
-    return intersects.length > 0 ? intersects[0] : null;
+    if (intersects.length > 0) {
+      return intersects[0];
+    }
+
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPoint = this.raycastManager.raycastPlane(mouse, this.camera, groundPlane);
+    if (!hitPoint) {
+      return null;
+    }
+
+    return {
+      distance: this.camera.position.distanceTo(hitPoint),
+      point: hitPoint,
+      object: this.camera as unknown as THREE.Object3D,
+      face: null,
+      uv: null,
+      instanceId: null,
+      index: null,
+      faceIndex: null,
+      faceNormal: null,
+      normal: new THREE.Vector3(0, 1, 0),
+    } as unknown as THREE.Intersection<THREE.Object3D>;
   }
 
   private createMouseVector(event: MouseEvent, canvas: HTMLCanvasElement): THREE.Vector2 {

@@ -519,67 +519,84 @@ export class PlayerModelSystem implements CharacterDashboardSource {
    */
   spawnPlayer(playerId: string, position: Vector3, rotation: Vector3): void {
     if (playerId === this.localPlayerId) return;
-    if (this.players.has(playerId))     return;
+    if (this.players.has(playerId)) return;
 
     const registryEntry = this.entityRegistry.get(playerId);
-    if (!registryEntry) {
-      return;
-    }
+    if (!registryEntry) return;
     if (registryEntry.state === 'pending') {
       this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'initializing');
     }
 
-    console.log('[SpawnDiagnostics] PLAYER SPAWN REQUEST', {
-      source: 'player_model_system',
-      playerId,
-      position,
-      rotation,
-    });
-
-    // Create the EntityManager entity (data layer)
-    const entity = this.entityManager.createEntity('RemotePlayer', {
-      position,
-      rotation,
-    });
-
-    // Attach a render component so EntityRenderer creates an anchor mesh.
-    // We use a very small invisible box as the ECS "root" — the visual model
-    // is built into a THREE.Group attached to the same Object3D in the scene.
-    entity.addComponent({
-      name: 'render',
-      data: {
-        meshType:  'box',
-        color:     0x000000,
-        geometry:  { width: 0.01, height: 0.01, depth: 0.01 },
-      },
-    });
-    this.entityRenderer.syncEntity(entity);
-
-    // Build the visual THREE.Group from authoritative/state appearance only.
-    const savedAppearance = this.stateManager.get(`player.${playerId}.appearance`);
-    if (!savedAppearance || typeof savedAppearance !== 'object') {
+    const appearance = this.getRemotePlayerAppearance(playerId);
+    if (!appearance) {
       this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'pending');
       return;
     }
-    const spawnAppearance: Partial<AvatarAppearance> = savedAppearance as Partial<AvatarAppearance>;
-    const group = createAvatarGroup(spawnAppearance);
+
+    const entity = this.createRemotePlayerEntity(position, rotation);
+    const group = this.createRemotePlayerGroup(playerId, appearance, position, rotation);
+    this.playerGroups.set(playerId, group);
+
+    const record = this.createRemotePlayerRecord(entity, position, rotation);
+    this.players.set(playerId, record);
+    this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'bound');
+
+    this.stateManager.set(`players.${playerId}.entityId`, entity.id);
+    this.stateManager.set(`players.${playerId}.type`, 'remote');
+    this.bindRemoteAppearanceSubscription(playerId);
+
+    gameBus.emit('playerModelSpawned', {
+      playerId,
+      entityId: entity.id,
+      position: { ...position },
+    });
+  }
+
+  private createRemotePlayerEntity(position: Vector3, rotation: Vector3): Entity {
+    const entity = this.entityManager.createEntity('RemotePlayer', { position, rotation });
+    entity.addComponent({
+      name: 'render',
+      data: {
+        meshType: 'box',
+        color: 0x000000,
+        geometry: { width: 0.01, height: 0.01, depth: 0.01 },
+      },
+    });
+    this.entityRenderer.syncEntity(entity);
+    return entity;
+  }
+
+  private getRemotePlayerAppearance(playerId: string): AvatarAppearance | null {
+    const savedAppearance = this.stateManager.get(`player.${playerId}.appearance`);
+    if (!savedAppearance || typeof savedAppearance !== 'object') return null;
+    return normalizeAvatarAppearance(savedAppearance as Partial<AvatarAppearance>);
+  }
+
+  private createRemotePlayerGroup(
+    playerId: string,
+    appearance: AvatarAppearance,
+    position: Vector3,
+    rotation: Vector3,
+  ): THREE.Group {
+    const group = createAvatarGroup(appearance);
     group.position.set(position.x, this.toVisualGroundY(position.y), position.z);
     group.rotation.set(0, rotation.y, 0);
-    // Stamp the network player ID on the group so raycasters can identify the target
     group.userData.playerId = playerId;
     group.userData.isPlayerModel = true;
     setRaycastLayersRecursive(group, 'player');
     this.scene.add(group);
-    this.playerGroups.set(playerId, group);
+    return group;
+  }
 
-    const record: PlayerRecord = {
+  private createRemotePlayerRecord(entity: Entity, position: Vector3, rotation: Vector3): PlayerRecord {
+    return {
       entity,
-      prevPos:   { ...position },
-      prevRot:   { ...rotation },
+      prevPos: { ...position },
+      prevRot: { ...rotation },
       targetPos: { ...position },
       targetRot: { ...rotation },
-      alpha:     1,
-      dead:      false,
+      alpha: 1,
+      dead: false,
       lastVisualX: position.x,
       lastVisualZ: position.z,
       animationTime: 0,
@@ -590,21 +607,10 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       lastQueuedSnapshotTimestamp: 0,
       lastSeenSnapshotTimestamp: Engine.time.now(),
     };
-    this.players.set(playerId, record);
-    this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'bound');
-    console.log('[SpawnDiagnostics] ENTITY CREATED', {
-      source: 'player_model_system',
-      playerId,
-      entityId: entity.id,
-      entityType: entity.type,
-    });
+  }
 
-    // Store in StateManager so Save/Load and network layers can see alive players
-    this.stateManager.set(`players.${playerId}.entityId`, entity.id);
-    this.stateManager.set(`players.${playerId}.type`, 'remote');
-    // Subscribe to appearance changes for this remote player so we can
-    // rebuild their mesh in real-time if a PLAYER_APPEARANCE message arrives
-    // after initial spawn.
+  private bindRemoteAppearanceSubscription(playerId: string): void {
+    if (this.appearanceUnsubs.has(playerId)) return;
     const unsub = this.stateManager.subscribe(
       `player.${playerId}.appearance`,
       (next) => {
@@ -614,18 +620,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       },
     );
     this.appearanceUnsubs.set(playerId, unsub);
-    gameBus.emit('playerModelSpawned', {
-      playerId,
-      entityId: entity.id,
-      position: { ...position },
-    });
-    console.log('[SpawnDiagnostics] MODEL ATTACHED', {
-      playerId,
-      entityId: entity.id,
-      groupChildren: group.children.length,
-    });
-
-    console.log(`[PlayerModelSystem] Spawned remote player: ${playerId} (entity ${entity.id})`);
   }
 
   // ─── Sync / update from network ────────────────────────────────────────────
@@ -637,115 +631,115 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   syncFromPayload(entities: NetworkPlayerPayload[], snapshotTimestamp = Engine.time.now()): void {
     this.refreshEntityRegistryFromSnapshot(entities, snapshotTimestamp);
     const seenRemotePlayerIds = new Set<string>();
+
     for (const we of entities) {
       try {
-        if (!we.id) continue;
-        if (we.id === this.localPlayerId) continue;
-        if (we.type && we.type !== 'player') {
-          const details = {
-            source: 'player_model_system_sync',
-            playerId: we.id,
-            receivedType: we.type,
-            reason: 'unexpected_non_player_type',
-          };
-          console.error('[SpawnDiagnostics] FATAL_PREFAB_MISSING', details);
-          throw new Error(`FATAL_PREFAB_MISSING: invalid player payload type (${String(we.type)})`);
-        }
-
-        const registryEntry = this.entityRegistry.get(we.id);
-        if (!registryEntry) {
-          continue;
-        }
-
-        const existing = this.players.get(we.id);
-        if (!existing) {
-          if (!we.position || !we.rotation) continue;
-          if (registryEntry.state === 'pending') {
-            this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'initializing');
-          }
-          const pos: Vector3 = we.position;
-          const rot: Vector3 = we.rotation;
-          this.spawnPlayer(we.id, pos, rot);
-          const created = this.players.get(we.id);
-          seenRemotePlayerIds.add(we.id);
-          if (created && Object.prototype.hasOwnProperty.call(we, 'statusMovementModifier')) {
-            created.statusMovementModifier = we.statusMovementModifier ?? null;
-          }
-          if (created && Object.prototype.hasOwnProperty.call(we, 'isCrouching')) {
-            created.isCrouching = we.isCrouching === true;
-          }
-          if (created && Object.prototype.hasOwnProperty.call(we, 'isAirborne')) {
-            created.isAirborne = we.isAirborne === true;
-          }
-          if (created) {
-            created.lastSeenSnapshotTimestamp = snapshotTimestamp;
-            this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'bound');
-          }
-        } else {
-          seenRemotePlayerIds.add(we.id);
-          this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'bound');
-          existing.lastSeenSnapshotTimestamp = snapshotTimestamp;
-          if (Object.prototype.hasOwnProperty.call(we, 'statusMovementModifier')) {
-            existing.statusMovementModifier = we.statusMovementModifier ?? null;
-          }
-          if (Object.prototype.hasOwnProperty.call(we, 'isCrouching')) {
-            existing.isCrouching = we.isCrouching === true;
-          }
-          if (Object.prototype.hasOwnProperty.call(we, 'isAirborne')) {
-            existing.isAirborne = we.isAirborne === true;
-          }
-          const currentGroup = this.playerGroups.get(we.id);
-          const pos: Vector3 = we.position
-            ?? existing.targetPos
-              ?? (currentGroup
-                ? {
-                    x: currentGroup.position.x,
-                    y: this.fromVisualGroundY(currentGroup.position.y),
-                    z: currentGroup.position.z,
-                  }
-                : { x: 0, y: 0, z: 0 });
-          const rot: Vector3 = we.rotation
-            ?? existing.targetRot
-            ?? (currentGroup ? { x: currentGroup.rotation.x, y: currentGroup.rotation.y, z: currentGroup.rotation.z } : { x: 0, y: 0, z: 0 });
-          const velocity = we.velocity ?? { x: 0, y: 0, z: 0 };
-          const positionDelta = vectorDistance(pos, existing.targetPos);
-          const rotationDelta = rotationDistance(rot, existing.targetRot);
-          const planarSpeed = Math.hypot(velocity.x, velocity.z);
-
-          if (positionDelta <= REMOTE_POSITION_DEADBAND && rotationDelta <= REMOTE_ROTATION_DEADBAND) {
-            if (planarSpeed <= REMOTE_IDLE_VELOCITY_EPSILON) {
-              existing.prevPos = { ...pos };
-              existing.targetPos = { ...pos };
-              existing.prevRot = { ...rot };
-              existing.targetRot = { ...rot };
-              existing.alpha = 1;
-              if (currentGroup) {
-                currentGroup.position.set(pos.x, this.toVisualGroundY(pos.y), pos.z);
-                currentGroup.rotation.set(0, rot.y, 0);
-              }
-              existing.entity.setPosition({ ...pos });
-              existing.entity.setRotation({ x: 0, y: rot.y, z: 0 });
-            }
-            continue;
-          }
-          this.queueDelayedTransformUpdate(we.id, pos, rot, we.dead ?? false, snapshotTimestamp);
-        }
+        this.processRemoteSnapshot(we, snapshotTimestamp, seenRemotePlayerIds);
       } catch (error) {
         console.error(`[PlayerModelSystem] Skipping snapshot sync for "${we.id ?? 'unknown'}"`, error);
       }
     }
 
     if (seenRemotePlayerIds.size > 0) {
-      const now = Math.max(snapshotTimestamp, Engine.time.now());
-      for (const [playerId, record] of this.players.entries()) {
-        if (seenRemotePlayerIds.has(playerId)) {
-          continue;
-        }
-        if (now - record.lastSeenSnapshotTimestamp < REMOTE_STALE_PRUNE_MS) {
-          continue;
-        }
-        this.removePlayer(playerId);
+      this.pruneStaleRemotePlayers(seenRemotePlayerIds, Math.max(snapshotTimestamp, Engine.time.now()));
+    }
+  }
+
+  private processRemoteSnapshot(
+    we: NetworkPlayerPayload,
+    snapshotTimestamp: number,
+    seenRemotePlayerIds: Set<string>,
+  ): void {
+    if (!we.id || we.id === this.localPlayerId) return;
+    if (we.type && we.type !== 'player') {
+      const details = {
+        source: 'player_model_system_sync',
+        playerId: we.id,
+        receivedType: we.type,
+        reason: 'unexpected_non_player_type',
+      };
+      console.error('[SpawnDiagnostics] FATAL_PREFAB_MISSING', details);
+      throw new Error(`FATAL_PREFAB_MISSING: invalid player payload type (${String(we.type)})`);
+    }
+
+    const registryEntry = this.entityRegistry.get(we.id);
+    if (!registryEntry) return;
+
+    const existing = this.players.get(we.id);
+    if (!existing) {
+      if (!we.position || !we.rotation) return;
+      if (registryEntry.state === 'pending') {
+        this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'initializing');
       }
+      this.spawnPlayer(we.id, we.position, we.rotation);
+      const created = this.players.get(we.id);
+      if (!created) return;
+      this.updateRemotePlayerStatus(created, we, snapshotTimestamp);
+      seenRemotePlayerIds.add(we.id);
+      this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'bound');
+      return;
+    }
+
+    seenRemotePlayerIds.add(we.id);
+    this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'bound');
+    this.updateRemotePlayerStatus(existing, we, snapshotTimestamp);
+
+    const currentGroup = this.playerGroups.get(we.id);
+    const pos: Vector3 = we.position
+      ?? existing.targetPos
+      ?? (currentGroup
+        ? {
+            x: currentGroup.position.x,
+            y: this.fromVisualGroundY(currentGroup.position.y),
+            z: currentGroup.position.z,
+          }
+        : { x: 0, y: 0, z: 0 });
+    const rot: Vector3 = we.rotation
+      ?? existing.targetRot
+      ?? (currentGroup ? { x: currentGroup.rotation.x, y: currentGroup.rotation.y, z: currentGroup.rotation.z } : { x: 0, y: 0, z: 0 });
+    const velocity = we.velocity ?? { x: 0, y: 0, z: 0 };
+    const positionDelta = vectorDistance(pos, existing.targetPos);
+    const rotationDelta = rotationDistance(rot, existing.targetRot);
+    const planarSpeed = Math.hypot(velocity.x, velocity.z);
+
+    if (positionDelta <= REMOTE_POSITION_DEADBAND && rotationDelta <= REMOTE_ROTATION_DEADBAND) {
+      if (planarSpeed <= REMOTE_IDLE_VELOCITY_EPSILON) {
+        existing.prevPos = { ...pos };
+        existing.targetPos = { ...pos };
+        existing.prevRot = { ...rot };
+        existing.targetRot = { ...rot };
+        existing.alpha = 1;
+        if (currentGroup) {
+          currentGroup.position.set(pos.x, this.toVisualGroundY(pos.y), pos.z);
+          currentGroup.rotation.set(0, rot.y, 0);
+        }
+        existing.entity.setPosition({ ...pos });
+        existing.entity.setRotation({ x: 0, y: rot.y, z: 0 });
+      }
+      return;
+    }
+
+    this.queueDelayedTransformUpdate(we.id, pos, rot, we.dead ?? false, snapshotTimestamp);
+  }
+
+  private updateRemotePlayerStatus(rec: PlayerRecord, payload: NetworkPlayerPayload, snapshotTimestamp: number): void {
+    if (Object.prototype.hasOwnProperty.call(payload, 'statusMovementModifier')) {
+      rec.statusMovementModifier = payload.statusMovementModifier ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'isCrouching')) {
+      rec.isCrouching = payload.isCrouching === true;
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'isAirborne')) {
+      rec.isAirborne = payload.isAirborne === true;
+    }
+    rec.lastSeenSnapshotTimestamp = snapshotTimestamp;
+  }
+
+  private pruneStaleRemotePlayers(seenRemotePlayerIds: Set<string>, now: number): void {
+    for (const [playerId, record] of this.players.entries()) {
+      if (seenRemotePlayerIds.has(playerId)) continue;
+      if (now - record.lastSeenSnapshotTimestamp < REMOTE_STALE_PRUNE_MS) continue;
+      this.removePlayer(playerId);
     }
   }
 

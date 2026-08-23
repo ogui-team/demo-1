@@ -162,6 +162,7 @@ export interface GameEvents {
     position?: { x: number; y: number; z: number };
     rotation?: { x: number; y: number; z: number };
     scale?: { x: number; y: number; z: number };
+    snapOffsetY?: number;
     source?: 'ui' | 'paint' | 'system';
     timestamp: number;
   };
@@ -703,11 +704,31 @@ export interface GameEvents {
     nextWaveIn?: number;
   };
 
+  /** Request that the active Horde encounter begin spawning waves. */
+  hordeStartRequested: {};
+
+  /** Request that all active Horde enemies be cleared immediately. */
+  hordeClearEnemiesRequested: {};
+
+  /** A dummy enemy was destroyed. */
+  DUMMY_DIED: {
+    handle: number;
+    position: { x: number; y: number; z: number };
+  };
+
   /** A horde encounter transitioned into active runtime simulation. */
   HORDE_STARTED: {
     wave: number;
     kills: number;
     timestamp: number;
+  };
+
+  /** A Horde enemy prefab visual was spawned and should be bound to a kernel handle. */
+  HORDE_PREFAB_SPAWNED: {
+    handle: number;
+    entityId: EntityID;
+    poolIndex?: number;
+    assetId?: string;
   };
 
   /** A runtime encounter finished and released its active budget slot. */
@@ -718,6 +739,13 @@ export interface GameEvents {
     kills: number;
     timestamp: number;
   };
+
+  /** Asset metadata was registered in the local AssetRegistry. */
+  assetMetadataRegistered: { metadata: { id: string; hash: string; type: string; format: string; source: string; sizeBytes: number; payloadUri?: string; originalName?: string; status: { state: string; loading: boolean; failed: boolean; placeholderActive: boolean; lastError?: string }; metadata?: Record<string, unknown>; }; };
+
+  /** Horde start was confirmed by the server/runtime. */
+  horde_start_confirmed: { playerId: string; timestamp: number; };
+  HORDE_START_CONFIRMED: { playerId: string; timestamp: number; };
 
   /** The active GameMode ended (kill limit, time limit, etc.). */
   gameModeEnded: {
@@ -1131,6 +1159,13 @@ export interface GameEvents {
   UI_READY: {
     source: string;
     systemId: string;
+  };
+
+  /** Whitebox behavior changed (solid, trigger, or hazard) */
+  EDITOR_WHITEBOX_BEHAVIOR_CHANGED: {
+    entityId: EntityID;
+    behavior: 'solid' | 'trigger' | 'hazard';
+    timestamp: number;
   };
 }
 

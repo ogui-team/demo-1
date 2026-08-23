@@ -1,36 +1,22 @@
 export class TransitionGuardSystem {
-  private blockedUntil = 0;
-  private isTransitioning = false;
-  private readonly overlayContainer: HTMLDivElement | null;
-  private releaseTimer: number | null = null;
-  private safetyReleaseTimer: number | null = null;
-  private readonly captureHandler = (event: Event) => {
-    if (!this.isActive()) {
-      return;
-    }
-
-    const target = event.target;
-    if (target instanceof HTMLElement) {
-      const isUiTarget = target.closest('[data-ui-interactive="true"], .editor-dock-layout, #editor-menu, #gizmo-mode-indicator');
-      if (!isUiTarget) {
-        return;
-      }
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    if (typeof (event as Event & { stopImmediatePropagation?: () => void }).stopImmediatePropagation === 'function') {
-      (event as Event & { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.();
-    }
-  };
-
-  private readonly hardResetHandler = () => {
-    this.releaseInputLock();
-  };
+  blockedUntil: number;
+  isTransitioning: boolean;
+  overlayContainer: HTMLDivElement | null;
+  releaseTimer: number | null;
+  safetyReleaseTimer: number | null;
+  captureHandler: (event: Event) => void;
+  hardResetHandler: () => void;
 
   constructor() {
+    this.blockedUntil = 0;
+    this.isTransitioning = false;
+    this.overlayContainer = null;
+    this.releaseTimer = null;
+    this.safetyReleaseTimer = null;
+    this.captureHandler = this.captureHandlerInternal.bind(this);
+    this.hardResetHandler = this.hardResetHandlerInternal.bind(this);
+
     if (typeof window === 'undefined' || typeof document === 'undefined') {
-      this.overlayContainer = null;
       return;
     }
 
@@ -52,7 +38,31 @@ export class TransitionGuardSystem {
     window.addEventListener('ui:hard-reset-input-stack', this.hardResetHandler, true);
   }
 
-  arm(durationMs = 500): void {
+  captureHandlerInternal(event: Event) {
+    if (!this.isActive()) {
+      return;
+    }
+
+    const target = event.target;
+    if (target instanceof HTMLElement) {
+      const isUiTarget = target.closest('[data-ui-root="true"], [data-ui-interactive="true"], .editor-dock-layout, #editor-menu, #gizmo-mode-indicator');
+      if (!isUiTarget) {
+        return;
+      }
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (typeof event.stopImmediatePropagation === 'function') {
+      event.stopImmediatePropagation();
+    }
+  }
+
+  hardResetHandlerInternal() {
+    this.releaseInputLock();
+  }
+
+  arm(durationMs = 500) {
     this.isTransitioning = true;
     this.blockedUntil = Date.now() + durationMs;
     if (this.overlayContainer) {
@@ -85,11 +95,11 @@ export class TransitionGuardSystem {
     }
   }
 
-  isActive(): boolean {
+  isActive() {
     return this.isTransitioning && Date.now() < this.blockedUntil;
   }
 
-  public releaseInputLock(): void {
+  releaseInputLock() {
     this.blockedUntil = 0;
     if (this.overlayContainer) {
       this.overlayContainer.style.pointerEvents = 'auto';
@@ -106,7 +116,7 @@ export class TransitionGuardSystem {
     }
   }
 
-  destroy(): void {
+  destroy() {
     if (typeof window === 'undefined') {
       return;
     }
@@ -116,6 +126,9 @@ export class TransitionGuardSystem {
     }
     window.removeEventListener('ui:hard-reset-input-stack', this.hardResetHandler, true);
     this.releaseInputLock();
-    this.overlayContainer?.remove();
+
+    if (this.overlayContainer) {
+      this.overlayContainer.remove();
+    }
   }
 }

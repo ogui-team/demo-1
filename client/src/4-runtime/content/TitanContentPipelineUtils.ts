@@ -91,9 +91,9 @@ export function createSavedWorldInfo(world: { format: string; savedAt: number; u
     version: world.format,
     timestamp: world.savedAt,
     entities: flattenWorldEntities(world),
-    engineState: world.engineState,
-    systemData: world.systemData,
-    settings: world.settings,
+    engineState: world.engineState as Record<string, any> | undefined,
+    systemData: world.systemData as Record<string, unknown> | undefined,
+    settings: world.settings as SavedWorldState['settings'],
   };
 }
 

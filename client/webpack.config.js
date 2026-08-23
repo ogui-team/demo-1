@@ -199,13 +199,23 @@ module.exports = (_env, argv = {}) => {
       : false,
     devServer: {
       port: 3000,
-      hot: true,
+      // Enable HMR but enforce 'only' to prevent automatic page refresh fallbacks
+      hot: 'only',
+      liveReload: false,
       compress: true,
       historyApiFallback: true,
       client: {
         logging: 'warn',
+        overlay: {
+          errors: true,
+          warnings: false,
+        },
       },
+      // Ensure CORS and security headers are static across hot swaps
       headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': '*',
+        'Access-Control-Allow-Methods': '*',
         'Cross-Origin-Opener-Policy': 'same-origin',
         'Cross-Origin-Embedder-Policy': 'require-corp',
       },

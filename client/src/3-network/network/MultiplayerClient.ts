@@ -9,6 +9,19 @@ import { logEvent } from '@engine/1-kernel/core/public-api';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION, isSupportedSnapshotSchema } from './SnapshotContract';
 import { networkTrafficDebugger } from './NetworkTrafficDebugger';
 
+function encodeArrayBufferToBase64(buffer: ArrayBuffer): string {
+  let binary = '';
+  for (const byte of new Uint8Array(buffer)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function decodeBase64ToArrayBuffer(value: string): ArrayBuffer {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
 interface CollisionAuthorityAdapter {
   getHandshake(): { version: number; checksum: string };
 }
@@ -253,6 +266,11 @@ type EventMap = {
   world_object_remove: { id: string };
   world_object_update: { object: WorldObjectData };
   world_state: { objects: WorldObjectData[] };
+  asset_metadata_announce: { metadata: Record<string, unknown>; senderId: string };
+  asset_sync_request: { requesterId: string };
+  asset_registry_state: { entries: Record<string, unknown>[]; senderId: string };
+  asset_chunk_request: { assetId: string; hash: string; chunkIndex: number; requesterId: string };
+  asset_chunk_deliver: { assetId: string; hash: string; chunkIndex: number; totalChunks: number; data: ArrayBuffer; senderId: string };
   initial_map_sync: { mapData: InitialMapSyncPayload; timestamp: number };
   action_sent: { action: string; data: Record<string, unknown> };
   ability_state_sync: {
@@ -648,6 +666,33 @@ export class MultiplayerClient {
 
   sendWorldObjectUpdate(obj: WorldObjectData): void {
     this._send({ type: 'ACTION', action: 'WORLD_OBJECT_UPDATE', data: obj });
+  }
+
+  sendAssetMetadataAnnounce(metadata: Record<string, unknown>): void {
+    this.sendLobbyAction('ASSET_METADATA_ANNOUNCE', { metadata, senderId: this._playerId });
+  }
+
+  sendAssetSyncRequest(): void {
+    this.sendLobbyAction('ASSET_SYNC_REQUEST', { requesterId: this._playerId });
+  }
+
+  sendAssetRegistryState(entries: Record<string, unknown>[]): void {
+    this.sendLobbyAction('ASSET_REGISTRY_STATE', { entries, senderId: this._playerId });
+  }
+
+  sendAssetChunkRequest(request: { assetId: string; hash: string; chunkIndex: number; requesterId: string }): void {
+    this.sendLobbyAction('ASSET_CHUNK_REQUEST', request);
+  }
+
+  sendAssetChunkDeliver(message: { assetId: string; hash: string; chunkIndex: number; totalChunks: number; data: ArrayBuffer; senderId: string }): void {
+    this.sendLobbyAction('ASSET_CHUNK_DELIVER', {
+      assetId: message.assetId,
+      hash: message.hash,
+      chunkIndex: message.chunkIndex,
+      totalChunks: message.totalChunks,
+      data: encodeArrayBufferToBase64(message.data),
+      senderId: message.senderId,
+    });
   }
 
   get playerId(): string { return this._playerId; }
@@ -1188,6 +1233,40 @@ export class MultiplayerClient {
       case 'WORLD_STATE':
         this.emit('world_state', { objects: (msg.objects ?? []) as WorldObjectData[] });
         break;
+      case 'ACTION': {
+        switch (msg.action) {
+          case 'ASSET_METADATA_ANNOUNCE':
+            this.emit('asset_metadata_announce', { metadata: msg.data?.metadata ?? {}, senderId: msg.data?.senderId ?? '' });
+            break;
+          case 'ASSET_SYNC_REQUEST':
+            this.emit('asset_sync_request', { requesterId: msg.data?.requesterId ?? '' });
+            break;
+          case 'ASSET_REGISTRY_STATE':
+            this.emit('asset_registry_state', { entries: Array.isArray(msg.data?.entries) ? msg.data.entries : [], senderId: msg.data?.senderId ?? '' });
+            break;
+          case 'ASSET_CHUNK_REQUEST':
+            this.emit('asset_chunk_request', {
+              assetId: String(msg.data?.assetId ?? ''),
+              hash: String(msg.data?.hash ?? ''),
+              chunkIndex: Number(msg.data?.chunkIndex ?? 0),
+              requesterId: String(msg.data?.requesterId ?? ''),
+            });
+            break;
+          case 'ASSET_CHUNK_DELIVER':
+            this.emit('asset_chunk_deliver', {
+              assetId: String(msg.data?.assetId ?? ''),
+              hash: String(msg.data?.hash ?? ''),
+              chunkIndex: Number(msg.data?.chunkIndex ?? 0),
+              totalChunks: Number(msg.data?.totalChunks ?? 0),
+              data: typeof msg.data?.data === 'string' ? decodeBase64ToArrayBuffer(msg.data.data) : new ArrayBuffer(0),
+              senderId: String(msg.data?.senderId ?? ''),
+            });
+            break;
+          default:
+            break;
+        }
+        break;
+      }
       case 'ABILITY_STATE_SYNC':
         this.emit('ability_state_sync', {
           playerId: msg.playerId as string,

@@ -66,12 +66,31 @@ export class RapierPhysicsKernel {
   private async bootstrap(): Promise<void> {
     try {
       const moduleRef = await import('@dimforge/rapier3d-compat');
-      const initFn = (moduleRef as any).init;
+      const rapierModule = ((moduleRef as any).default ?? moduleRef) as any;
+      const initFn = typeof rapierModule === 'function'
+        ? rapierModule
+        : typeof rapierModule.init === 'function'
+          ? rapierModule.init
+          : undefined;
+
       if (typeof initFn === 'function') {
-        await initFn({});
+        const originalWarn = console.warn;
+        console.warn = (...args: Array<unknown>) => {
+          const message = typeof args[0] === 'string' ? args[0] : '';
+          if (message.includes('using deprecated parameters for the initialization function; pass a single object instead')) {
+            return;
+          }
+          originalWarn.apply(console, args);
+        };
+
+        try {
+          await initFn();
+        } finally {
+          console.warn = originalWarn;
+        }
       }
 
-      const rapier = ((moduleRef as any).default ?? moduleRef) as RapierRuntime;
+      const rapier = rapierModule as RapierRuntime;
       if (!rapier || typeof rapier.World !== 'function') {
         throw new Error('Rapier runtime failed to initialize or export World');
       }
@@ -164,11 +183,70 @@ export class RapierPhysicsKernel {
     }
   }
 
-  step(): void {
+  syncBodyVelocity(entityId: string, velocity: Vector3): void {
+    const record = this.bodies.get(entityId);
+    if (!record) {
+      return;
+    }
+
+    const body = record.body as any;
+    if (typeof body.setLinvel === 'function') {
+      body.setLinvel({ x: velocity.x, y: velocity.y, z: velocity.z }, true);
+    }
+  }
+
+  applyForce(entityId: string, force: Vector3): void {
+    const record = this.bodies.get(entityId);
+    if (!record) {
+      return;
+    }
+
+    const body = record.body as any;
+    if (typeof body.addForce === 'function') {
+      body.addForce({ x: force.x, y: force.y, z: force.z }, true);
+    }
+  }
+
+  getBodyTranslation(entityId: string): Vector3 | null {
+    const record = this.bodies.get(entityId);
+    if (!record) {
+      return null;
+    }
+
+    const body = record.body as any;
+    if (typeof body.translation === 'function') {
+      const t = body.translation();
+      if (t && typeof t.x === 'number' && typeof t.y === 'number' && typeof t.z === 'number') {
+        return { x: t.x, y: t.y, z: t.z };
+      }
+    }
+    return null;
+  }
+
+  getBodyLinvel(entityId: string): Vector3 | null {
+    const record = this.bodies.get(entityId);
+    if (!record) {
+      return null;
+    }
+
+    const body = record.body as any;
+    if (typeof body.linvel === 'function') {
+      const v = body.linvel();
+      if (v && typeof v.x === 'number' && typeof v.y === 'number' && typeof v.z === 'number') {
+        return { x: v.x, y: v.y, z: v.z };
+      }
+    }
+    return null;
+  }
+
+  step(deltaTime: number): void {
     if (!this.initialized || !this.world) {
       return;
     }
     if (typeof this.world.step === 'function') {
+      if (typeof this.world.timestep !== 'undefined') {
+        this.world.timestep = deltaTime;
+      }
       this.world.step();
     }
   }

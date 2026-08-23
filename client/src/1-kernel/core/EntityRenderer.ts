@@ -198,7 +198,7 @@ export class EntityRenderer {
             }
             const fallback = new THREE.Mesh(
               new THREE.BoxGeometry(1, 1, 1),
-              new THREE.MeshBasicMaterial({ color: 0x888888, wireframe: true }),
+              new THREE.MeshBasicMaterial({ color: data.color ?? 0x888888 }),
             );
             fallback.userData.isFallbackMesh = true;
             fallback.userData.assetKey = assetKey ?? null;
@@ -230,9 +230,9 @@ export class EntityRenderer {
           const planeHeightSegments = (geometrySpec as any).heightSegments ?? 1;
           geometry = new THREE.PlaneGeometry(planeWidth, planeHeight, planeWidthSegments, planeHeightSegments);
 
-          if (Array.isArray(data.geometry?.heightData) && geometry.attributes.position) {
+          const heightData = data.geometry?.heightData;
+          if (Array.isArray(heightData) && geometry.attributes.position) {
             const position = geometry.attributes.position as THREE.BufferAttribute;
-            const heightData = data.geometry.heightData;
             if (position.count === heightData.length) {
               for (let index = 0; index < position.count; index += 1) {
                 position.setY(index, heightData[index]);
@@ -366,17 +366,19 @@ export class EntityRenderer {
       const isInvisible = EntityAttributes.isInvisible(entity, this.stateManager);
       meshObject.userData.forceHidden = isInvisible;
       this.applyInvisibleDebugStyle(meshObject, isInvisible);
+      meshObject.updateMatrix();
+      meshObject.updateMatrixWorld(true);
 
       const unsubscribe = EntityAttributes.subscribeToAttributes(entity, this.stateManager, (newAttrs, oldAttrs) => {
         if (!oldAttrs || newAttrs.isInvisible !== oldAttrs.isInvisible) {
-          mesh.userData.forceHidden = newAttrs.isInvisible;
-          this.applyInvisibleDebugStyle(mesh, newAttrs.isInvisible);
+          meshObject.userData.forceHidden = newAttrs.isInvisible;
+          this.applyInvisibleDebugStyle(meshObject, newAttrs.isInvisible);
         }
       });
-
       this.unsubscribers.push(unsubscribe);
     }
 
+    mesh.updateMatrixWorld(true);
     this.cullingSystem?.registerForCulling(mesh, entity.id);
   }
 
@@ -524,12 +526,12 @@ export class EntityRenderer {
       child.castShadow = true;
       child.receiveShadow = true;
       const material = Array.isArray(child.material) ? child.material[0] : child.material;
-      child.userData.baseEmissive = material instanceof THREE.MeshPhongMaterial
-        ? material.emissive.getHex()
-        : 0x000000;
-      child.userData.baseEmissiveIntensity = material instanceof THREE.MeshPhongMaterial
-        ? material.emissiveIntensity
-        : 0;
+      child.userData.baseEmissive = 0x000000;
+      child.userData.baseEmissiveIntensity = 0;
+      if (material instanceof THREE.MeshPhongMaterial) {
+        child.userData.baseEmissive = material.emissive.getHex();
+        child.userData.baseEmissiveIntensity = material.emissiveIntensity;
+      }
     });
 
     return root;
@@ -585,12 +587,12 @@ export class EntityRenderer {
       child.castShadow = true;
       child.receiveShadow = true;
       const material = Array.isArray(child.material) ? child.material[0] : child.material;
-      child.userData.baseEmissive = material instanceof THREE.MeshPhongMaterial
-        ? material.emissive.getHex()
-        : 0x000000;
-      child.userData.baseEmissiveIntensity = material instanceof THREE.MeshPhongMaterial
-        ? material.emissiveIntensity
-        : 0;
+      child.userData.baseEmissive = 0x000000;
+      child.userData.baseEmissiveIntensity = 0;
+      if (material instanceof THREE.MeshPhongMaterial) {
+        child.userData.baseEmissive = material.emissive.getHex();
+        child.userData.baseEmissiveIntensity = material.emissiveIntensity;
+      }
     });
 
     return root;

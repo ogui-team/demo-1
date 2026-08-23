@@ -166,13 +166,16 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     enableVignette: false,
     vignetteIntensity: 0.0,
   });
+  renderingPipeline.setEnabled(false);
 
   // Initialize CrunchyModern pipeline
-  const crunchyModernPipeline = new CrunchyModernPipeline(renderer, window.innerWidth, window.innerHeight);
+  const viewportWidth = Math.max(1, Math.round(window.innerWidth));
+  const viewportHeight = Math.max(1, Math.round(window.innerHeight));
+  const crunchyModernPipeline = new CrunchyModernPipeline(renderer, viewportWidth, viewportHeight);
   console.log('[Engine] CrunchyModernPipeline instantiated');
   const baseSceneRenderTarget = new THREE.WebGLRenderTarget(
-    window.innerWidth,
-    window.innerHeight,
+    viewportWidth,
+    viewportHeight,
     {
       format: THREE.RGBAFormat,
       type: THREE.UnsignedByteType,
@@ -320,7 +323,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
       const runtimeSimulationDirectorMetrics = (runtimeSimulationDirectorDebug.metrics ?? {}) as Record<string, unknown>;
       const contentPipelineDebug = (contentPipeline as ContentPipelineAdapter | null)?.getDebugState?.() ?? {};
       const contentPipelineMetrics = (contentPipelineDebug.metrics ?? {}) as Record<string, unknown>;
-      const renderDiagnostics = engineDiagnostics?.getDiagnostics() ?? { frameTimeMs: 0 };
+      const renderDiagnostics = engineDiagnostics?.getDiagnostics() ?? { frameTimeMs: 0, fps: 0 };
 
       let renderedMeshes = 0;
       for (const mesh of entityRenderer.getAllMeshes().values() ?? []) {
@@ -328,7 +331,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
       }
 
       return {
-        fps: frameCount > 0 ? 60 : 0,
+        fps: Number(renderDiagnostics.fps ?? 0),
         renderTickMs: Number(renderDiagnostics.frameTimeMs ?? 0),
         simulationTickMs: lastKernelTickMs,
         totalEntities: entityManager.getEntityCount(),
@@ -561,6 +564,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
 
   const engineController = new EngineController();
   setCameraAuthorityController(engineController);
+  engineController.setRuntimeMode('editor', 'bootstrap_init');
 
   modeManager.registerListener({
     onEnterEditor: () => {
@@ -571,6 +575,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
         editorToolCoordinator,
         editorPainterSystem,
         triggerVolumeTool,
+        terrainPenTool,
       });
     },
     onExitEditor: () => {
@@ -581,6 +586,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
         editorToolCoordinator,
         editorPainterSystem,
         triggerVolumeTool,
+        terrainPenTool,
       }, 'exit_editor');
     },
     onEnterPlay: () => {
@@ -626,6 +632,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
       editorToolCoordinator,
       editorPainterSystem,
       triggerVolumeTool,
+      terrainPenTool,
     });
     gizmoSystem?.enable();
   } else if (getEngineMode({ engineController, gizmoSystem }) === 'play') {
@@ -1240,8 +1247,9 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
 
     const mode = getRuntimePerformanceMode();
     const shouldProfile = mode === RuntimePerformanceMode.DEV || runtimeFrameCostProfiler.isSamplingFrame();
-    const activeCamera = getCamera() ?? camera;
+    const activeCamera = getCamera();
     if (!activeCamera) {
+      console.warn('[Engine] No active camera available during render; skipping frame.');
       return;
     }
 
@@ -1327,8 +1335,12 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   cleanupCallbacks.push(renderUnsub);
 
   const updateUnsub = onUpdate((dt: number) => {
-    const activeCamera = getCamera() ?? camera;
-    updateGlobalSunlight(activeCamera.position);
+    const activeCamera = getCamera();
+    if (activeCamera) {
+      updateGlobalSunlight(activeCamera.position);
+    } else {
+      console.warn('[Engine] No active camera available during update; skipping sunlight update.');
+    }
     engineController.update(dt);
   });
   cleanupCallbacks.push(updateUnsub);

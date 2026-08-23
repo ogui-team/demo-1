@@ -32,6 +32,7 @@ export class MainMenuRenderer {
   private root: HTMLDivElement;
   private contentRow: HTMLDivElement;
   private primaryColumn: HTMLDivElement;
+  private headerBar: HTMLDivElement;
   private titleEl: HTMLDivElement;
   private subtitleEl: HTMLDivElement;
   private listEl: HTMLDivElement;
@@ -49,9 +50,29 @@ export class MainMenuRenderer {
 
   constructor() {
     injectOGUIStylesheet();
+    const styleSheet = document.createElement('style');
+    styleSheet.textContent = `
+      @keyframes nexusCubeSpin {
+        from { transform: rotateX(24deg) rotateY(-28deg) rotateZ(0deg); }
+        to { transform: rotateX(24deg) rotateY(-28deg) rotateZ(360deg); }
+      }
+    `;
+    document.head?.appendChild(styleSheet);
     this.root = document.createElement('div');
     this.root.id = 'cs-main-menu';
     this.applyRootStyle();
+
+    this.headerBar = document.createElement('div');
+    this.applyHeaderBarStyle();
+    this.root.appendChild(this.headerBar);
+
+    this.titleEl = document.createElement('div');
+    this.applyTitleStyle();
+    this.headerBar.appendChild(this.titleEl);
+
+    this.subtitleEl = document.createElement('div');
+    this.applySubtitleStyle();
+    this.headerBar.appendChild(this.subtitleEl);
 
     this.contentRow = document.createElement('div');
     this.applyContentRowStyle();
@@ -60,16 +81,6 @@ export class MainMenuRenderer {
     this.primaryColumn = document.createElement('div');
     this.applyPrimaryColumnStyle();
     this.contentRow.appendChild(this.primaryColumn);
-
-    // title bar
-    this.titleEl = document.createElement('div');
-    this.applyTitleStyle();
-    this.primaryColumn.appendChild(this.titleEl);
-
-    // subtitle
-    this.subtitleEl = document.createElement('div');
-    this.applySubtitleStyle();
-    this.primaryColumn.appendChild(this.subtitleEl);
 
     // item list
     this.listEl = document.createElement('div');
@@ -94,6 +105,18 @@ export class MainMenuRenderer {
     this.versionEl.textContent = 'NEXUS ENGINE v0.3.11 | Transactional DOD Kernel';
     this.root.appendChild(this.versionEl);
 
+    this.setUpdateNotes([
+      'Core bootstrap now instantiates the editor menu early so spawn libraries can register correctly.',
+      'Editor spawn library wiring now propagates into the runtime UI more reliably.',
+      'Main menu now surfaces update information and change summaries at startup.',
+      'Map and prefab library state is now clearer in the editor experience.',
+    ], [
+      'Add direct GitHub change log visibility in the menu by next patch.',
+      'Expose a dedicated map/spawn browser panel inside editor mode.',
+      'Improve save/load workflow and map metadata display.',
+      'Add an in-menu “release notes” history panel for future releases.',
+    ]);
+
     // ── Event delegation on list container ─────────────────────────
     this.listEl.addEventListener('mouseover', (e: MouseEvent) => {
       const row = (e.target as HTMLElement).closest('[data-menu-index]') as HTMLElement | null;
@@ -114,11 +137,16 @@ export class MainMenuRenderer {
       }
     });
 
-    this.renderUpdateNotes([
+    this.setUpdateNotes([
       'New Settings menu with easier controls for touch, graphics, and audio.',
       'Settings now save automatically and return after restart.',
       'Crispy shader and graphics options are now accessible from the menu.',
       'Simplified root menu for casual users and beginners.',
+    ], [
+      'More GitHub release info will appear directly in next menu patch.',
+      'Spawn library and map metadata panel improvements are planned soon.',
+      'Save/load UX updates to make map management easier.',
+      'Improved editor onboarding and change log access coming soon.',
     ]);
 
     document.body.appendChild(this.root);
@@ -196,6 +224,10 @@ export class MainMenuRenderer {
     this.footerEl.style.display = text ? 'block' : 'none';
   }
 
+  setUpdateNotes(latest: string[], upcoming: string[]): void {
+    this.renderUpdateNotes(latest, upcoming);
+  }
+
   setUpdatesPanelVisible(visible: boolean): void {
     this.updatesPanel.style.display = visible ? 'grid' : 'none';
     if (visible) {
@@ -246,28 +278,46 @@ export class MainMenuRenderer {
     s.height = '100vh';
     s.display = 'flex';
     s.flexDirection = 'column';
-    s.alignItems = 'flex-start';
+    s.alignItems = 'center';
     s.justifyContent = 'flex-start';
-    s.padding = '60px 0 60px 9vw';
+    s.padding = '40px 0 40px 0';
     s.zIndex = String(OGUI.zMenu);
     s.fontFamily = "'Inter', system-ui, sans-serif";
     s.userSelect = 'none';
-    s.backgroundColor = 'rgba(8, 14, 28, 0.72)';
-    s.backgroundImage = 'radial-gradient(circle at top left, rgba(46, 147, 255, 0.12), transparent 24%), radial-gradient(circle at bottom right, rgba(113, 218, 255, 0.06), transparent 30%)';
-    s.backdropFilter = 'blur(10px)';
+    s.backgroundColor = 'transparent';
+    s.backgroundImage = 'none';
+    s.backdropFilter = 'none';
     s.color = OGUI.textPri;
+    s.overflow = 'hidden';
+  }
+
+  private applyHeaderBarStyle(): void {
+    const s = this.headerBar.style;
+    s.display = 'flex';
+    s.flexDirection = 'column';
+    s.alignItems = 'center';
+    s.justifyContent = 'center';
+    s.width = '100%';
+    s.maxWidth = '920px';
+    s.marginBottom = '20px';
+    s.padding = '0 16px';
+    s.textAlign = 'center';
   }
 
   private applyContentRowStyle(): void {
     const s = this.contentRow.style;
+    s.position = 'relative';
+    s.zIndex = '1';
     s.display = 'flex';
-    s.alignItems = 'stretch';
-    s.justifyContent = 'flex-start';
-    s.gap = '36px';
-    s.width = 'min(1360px, 90vw)';
-    s.height = 'calc(100vh - 120px)';
-    s.padding = '18px 0';
+    s.alignItems = 'flex-start';
+    s.justifyContent = 'space-between';
+    s.gap = '24px';
+    s.width = '100%';
+    s.maxWidth = '1180px';
+    s.height = 'calc(100vh - 180px)';
+    s.padding = '0 40px';
     s.minHeight = '0';
+    s.margin = '0 auto';
   }
 
   private applyPrimaryColumnStyle(): void {
@@ -276,31 +326,35 @@ export class MainMenuRenderer {
     s.flexDirection = 'column';
     s.alignItems = 'stretch';
     s.justifyContent = 'flex-start';
-    s.flex = '0 0 380px';
+    s.flex = '0 0 300px';
+    s.maxWidth = '300px';
   }
 
   private applyTitleStyle(): void {
     const s = this.titleEl.style;
-    s.fontSize = '22px';
-    s.fontWeight = '700';
-    s.letterSpacing = '2px';
-    s.color = '#f7fbff';
+    s.fontSize = '26px';
+    s.fontWeight = '900';
+    s.letterSpacing = '2.4px';
+    s.color = '#f8fbff';
     s.textTransform = 'uppercase';
-    s.marginBottom = '12px';
-    s.textShadow = '0 18px 50px rgba(35, 143, 255, 0.2)';
+    s.marginBottom = '10px';
+    s.textShadow = '0 20px 90px rgba(64, 149, 255, 0.20)';
     s.fontFamily = "'Inter', system-ui, sans-serif";
     s.whiteSpace = 'nowrap';
+    s.width = '100%';
   }
 
   private applySubtitleStyle(): void {
     const s = this.subtitleEl.style;
     s.fontSize = '14px';
-    s.color = '#adc5e1';
-    s.marginBottom = '28px';
-    s.lineHeight = '1.45';
+    s.color = '#aec5e4';
+    s.marginBottom = '24px';
+    s.lineHeight = '1.5';
     s.letterSpacing = '0.3px';
     s.display = 'none';
     s.maxWidth = '420px';
+    s.alignSelf = 'center';
+    s.textAlign = 'center';
   }
 
   private applyListStyle(): void {
@@ -308,17 +362,17 @@ export class MainMenuRenderer {
     s.display = 'flex';
     s.flexDirection = 'column';
     s.gap = '6px';
-    s.minWidth = '320px';
-    s.maxWidth = '480px';
-    s.width = 'clamp(320px, 55vw, 480px)';
+    s.minWidth = '280px';
+    s.maxWidth = '300px';
+    s.width = 'min(300px, 36vw)';
     s.maxHeight = '70vh';
     s.overflowY = 'auto';
     s.border = '1px solid rgba(255, 255, 255, 0.08)';
     s.borderRadius = '18px';
     s.padding = '14px';
-    s.backgroundColor = 'rgba(8, 14, 28, 0.86)';
-    s.boxShadow = '0 36px 140px rgba(4, 12, 24, 0.32)';
-    s.backdropFilter = 'blur(18px)';
+    s.backgroundColor = 'rgba(7, 12, 22, 0.88)';
+    s.boxShadow = '0 28px 110px rgba(3, 8, 18, 0.3)';
+    s.backdropFilter = 'blur(16px)';
   }
 
   private applyFooterStyle(): void {
@@ -333,18 +387,20 @@ export class MainMenuRenderer {
   private applyAccessoryHostStyle(): void {
     const s = this.accessoryHost.style;
     s.display = 'none';
-    s.flex = '1 1 0';
-    s.minWidth = '520px';
+    s.flex = '0 0 360px';
+    s.minWidth = '320px';
+    s.maxWidth = '360px';
     s.alignSelf = 'stretch';
-    s.padding = '24px';
-    s.borderRadius = '28px';
-    s.background = 'rgba(6,12,24,0.95)';
-    s.border = '1px solid rgba(255,255,255,0.08)';
-    s.boxShadow = '0 38px 140px rgba(2,6,18,0.38)';
+    s.padding = '18px';
+    s.borderRadius = '24px';
+    s.background = 'rgba(9, 16, 30, 0.92)';
+    s.border = '1px solid rgba(255,255,255,0.06)';
+    s.boxShadow = '0 28px 84px rgba(3,8,18,0.32)';
     s.overflow = 'hidden';
     s.height = '100%';
     s.minHeight = '0';
   }
+
 
   private applyUpdatesPanelStyle(): void {
     const s = this.updatesPanel.style;
@@ -371,37 +427,48 @@ export class MainMenuRenderer {
     s.fontFamily = "'Inter', system-ui, sans-serif";
   }
 
-  private renderUpdateNotes(notes: string[]): void {
+  private renderUpdateNotes(latest: string[] = [], upcoming: string[] = []): void {
     this.updatesPanel.innerHTML = '';
 
-    const title = document.createElement('div');
-    title.textContent = 'Latest Updates';
-    title.style.fontSize = '13px';
-    title.style.fontWeight = '700';
-    title.style.color = '#f5fbff';
-    title.style.marginBottom = '8px';
-    this.updatesPanel.appendChild(title);
+    const createSection = (titleText: string, subtitleText: string, entries: string[]) => {
+      const safeEntries = entries ?? [];
+      const section = document.createElement('div');
+      section.style.display = 'flex';
+      section.style.flexDirection = 'column';
+      section.style.gap = '8px';
 
-    const description = document.createElement('div');
-    description.textContent = 'What changed in this version:';
-    description.style.fontSize = '12px';
-    description.style.color = '#a2b4d2';
-    description.style.lineHeight = '1.5';
-    this.updatesPanel.appendChild(description);
+      const title = document.createElement('div');
+      title.textContent = titleText;
+      title.style.fontSize = '13px';
+      title.style.fontWeight = '700';
+      title.style.color = '#f5fbff';
+      section.appendChild(title);
 
-    const list = document.createElement('ul');
-    list.style.margin = '10px 0 0';
-    list.style.paddingLeft = '18px';
-    list.style.color = '#d2e2ff';
-    list.style.fontSize = '12px';
-    list.style.lineHeight = '1.55';
-    notes.forEach((note) => {
-      const item = document.createElement('li');
-      item.textContent = note;
-      item.style.marginBottom = '6px';
-      list.appendChild(item);
-    });
-    this.updatesPanel.appendChild(list);
+      const description = document.createElement('div');
+      description.textContent = subtitleText;
+      description.style.fontSize = '12px';
+      description.style.color = '#a2b4d2';
+      description.style.lineHeight = '1.5';
+      section.appendChild(description);
+
+      const list = document.createElement('ul');
+      list.style.margin = '6px 0 0';
+      list.style.paddingLeft = '18px';
+      list.style.color = '#d2e2ff';
+      list.style.fontSize = '12px';
+      list.style.lineHeight = '1.55';
+      safeEntries.forEach((note) => {
+        const item = document.createElement('li');
+        item.textContent = note;
+        item.style.marginBottom = '6px';
+        list.appendChild(item);
+      });
+      section.appendChild(list);
+      return section;
+    };
+
+    this.updatesPanel.appendChild(createSection('Latest Updates', 'Current engine changes from GitHub:', latest));
+    this.updatesPanel.appendChild(createSection('Upcoming Updates', 'Planned improvements and next steps:', upcoming));
   }
 
   private applyRowStyle(el: HTMLDivElement, item: SubMenuItemDef): void {

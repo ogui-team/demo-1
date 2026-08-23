@@ -8,13 +8,19 @@ import type { AdaptiveRuntimeLayer } from '../../../2-systems/gameplay/systems/A
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
 import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
-import type { KernelBridgeAdapter } from '../../../2-systems/gameplay/game/LocalPlayerAuthorityCoordinator';
 import type { PathfindingSystem } from '../../../2-systems/gameplay/systems/PathfindingSystem';
 import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/DummyEnemySystem';
 import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 import type { DebugActionContext } from './ClientWorldRuntimeCoordinatorDebugActions';
 import type { PlayerRuntimeStateContext } from './ClientWorldRuntimeCoordinatorPlayerRuntime';
+
+interface KernelBridgeAdapter {
+  getPlayerHandle(playerId: string): number | null;
+  syncPlayerVitals(playerId: string, vitals: { hp?: number; maxHp?: number }): boolean;
+  bindEntityMesh(entityId: string, handle: number, mesh: any): void;
+  getMeshBindingTable(): { hasMeshForHandle(handle: number): boolean };
+}
 
 export interface PlayerRuntimeStateContextParams {
   mpClientConnected: boolean;

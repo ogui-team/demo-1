@@ -105,8 +105,8 @@ export class RendererRebindService {
 
     const rect = host.getBoundingClientRect();
     return {
-      width: Math.max(1, rect.width),
-      height: Math.max(1, rect.height),
+      width: Math.max(1, Math.round(rect.width)),
+      height: Math.max(1, Math.round(rect.height)),
     };
   }
 

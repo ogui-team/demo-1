@@ -49,51 +49,50 @@ Emitted via GameBus as `EDITOR_PAINTER_CONFIG_CHANGED`:
 
 ---
 
-## Whitebox Tool
+## Whitebox Volume Tool
 
 ### Purpose
-The **Whitebox** tool is for rapid prototyping using simple collision volumes. It's ideal for:
-- Testing room layouts before detail work
-- Creating trigger zones (for spawn areas, etc.)
-- Visualizing gameplay spaces
-- Creating prototype level designs quickly
+The **Whitebox Volume** tool is the editor's fast-prototyping volume generator for both physical and gameplay systems. It is designed to help designers create and iterate on block-out geometry, walkable surfaces, hazard regions, and event-trigger areas without requiring final art or mesh placement.
 
-### How to Use
+### What it supports
+- **Physical placeholder geometry** for blocking and navigation
+- **Walkable surfaces** for rapid level flow validation
+- **Trigger volumes** for game events, spawns, and AI behaviors
+- **Hazard/kill zones** that can drive gameplay response or damage effects
+- **Terrain proxy volumes** when you want a quick volume-based terrain placeholder
 
-1. **Activate**: Click the "Whitebox" button in toolbar or press `W`
-2. **Create Volume**:
-   - Click and drag on the ground to draw the base dimensions (X, Z plane)
-   - The tool creates a box with **height=3.0** by default
-   - The box is semi-transparent green (0.25 opacity) for preview
+### How it works
+1. **Activate**: Click the "Whitebox" button in the toolbar or press `W`
+2. **Draw**: Click and drag on the ground plane to define the box footprint and width/depth
+3. **Preview**: A semi-transparent green preview volume shows the current shape while dragging
+4. **Create**: Release the pointer to instantiate the volume with the selected behavior
 
-3. **Confirm**: Release mouse to create the entity
-   - Creates an `EditorObject_Trigger` entity
-   - Adds a render component (visual box)
-   - Adds a trigger volume component (collision)
-   - Adds a collider for interaction
+### Default behavior
+- The tool uses a default height of **3.0 units** unless adjusted
+- The drag preview is intentionally low-detail and transparent so designers can see through it
+- Minimum footprint dimensions are enforced to prevent invalid volumes
 
-### Configuration
+### Outcome
+The created whitebox entity may include:
+- a render component for editor visualization
+- a collision component for physical blocking or walkable volume behavior
+- a trigger component for event detection and hit callbacks
+- metadata for gameplay classification such as `killZone`, `eventTrigger`, or `walkablePlatform`
 
-The trigger tool accepts these config options:
-```typescript
-{
-  defaultHeight: number;  // Whitebox height (default: 3)
-  minDimension: number;   // Minimum box size (default: 0.5)
-  enableLogging: boolean; // Debug output
-}
-```
+### Recommended editor flow
+- Use **Whitebox Volume** for rapid layout and gameplay prototyping
+- Reserve the **Terrain Pen** tool for refining actual ground geometry and heightfields
+- Use a **volume type selector** in the inspector or toolbar so the same draw gesture can produce:
+  - solid geometry / walkable block
+  - trigger volume / event region
+  - kill zone / hazard region
+  - soft terrain placeholder
 
-### Visual Feedback
-- **Green preview box** while dragging
-- Semi-transparent to see through
-- Size updates in real-time as you drag
-- Minimum dimension enforced to prevent tiny boxes
-
-### Use Cases
-- **Spawn Zones**: Create trigger volumes around player spawn points
-- **Environmental Blocks**: Fast prototype blocking geometry
-- **Interaction Areas**: Mark areas where player can trigger events
-- **Testing Layouts**: Rapid iteration on room design
+### Practical use cases
+- **Block out movement flow** with rapid walkable platforms and ramps
+- **Create gameplay volumes** such as spawn regions, safety zones, and scripted trigger areas
+- **Mark hazard space** like lava pits, death boxes, or out-of-bounds volumes
+- **Prototype terrain** quickly by drawing volume placeholders before committing to detailed terrain sculpting
 
 ---
 

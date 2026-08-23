@@ -207,6 +207,30 @@ export class SpatialGridSystem {
     return this.debugOverlayEnabled;
   }
 
+  /**
+   * Rebuild the spatial grid system
+   * Used to force a complete refresh of the grid after major scene changes
+   */
+  rebuild(): void {
+    // Clear all existing cell data
+    this.cells.clear();
+    this.entityToCell.clear();
+    
+    // Re-register all entities
+    if (this.entityManager) {
+      for (const entity of this.entityManager.getEntities()) {
+        this.registerEntity(entity);
+      }
+    }
+    
+    // Rebuild debug overlay if enabled
+    if (this.debugOverlayEnabled) {
+      this.rebuildDebugOverlay();
+    }
+    
+    console.debug('[SpatialGridSystem] Rebuilt with', this.cells.size, 'cells and', this.entityToCell.size, 'entities');
+  }
+
   update(dt: number): void {
     if (!this.entityManager) return;
 

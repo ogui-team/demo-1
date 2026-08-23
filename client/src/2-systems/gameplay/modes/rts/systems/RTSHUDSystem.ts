@@ -12,6 +12,7 @@ export type RTSHUDCommandHandler = (commandId: string) => void;
 
 export class RTSHUDSystem implements IDisposable {
   private root: HTMLDivElement | null = null;
+  private statusEl: HTMLDivElement | null = null;
   private commandButtons: Map<string, HTMLButtonElement> = new Map();
   private commandHandler: RTSHUDCommandHandler | null = null;
 
@@ -37,7 +38,23 @@ export class RTSHUDSystem implements IDisposable {
       zIndex: String(OGUI.zHUD + 20),
       pointerEvents: 'auto',
     });
+
+    this.statusEl = document.createElement('div');
+    Object.assign(this.statusEl.style, {
+      gridColumn: '1 / -1',
+      fontSize: '11px',
+      color: OGUI.textSec,
+      letterSpacing: '0.3px',
+      marginBottom: '4px',
+    });
+    this.statusEl.textContent = 'Gold: 0';
+    this.root.appendChild(this.statusEl);
     document.body.appendChild(this.root);
+  }
+
+  setStatus(text: string): void {
+    if (!this.statusEl) return;
+    this.statusEl.textContent = text;
   }
 
   setCommands(commands: RTSHUDCommand[]): void {
@@ -74,6 +91,7 @@ export class RTSHUDSystem implements IDisposable {
 
   dispose(): void {
     this.commandButtons.clear();
+    this.statusEl = null;
     if (this.root) {
       this.root.remove();
       this.root = null;

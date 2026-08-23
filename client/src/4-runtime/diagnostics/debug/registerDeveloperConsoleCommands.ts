@@ -3,6 +3,7 @@ import * as Engine from '../../../0-foundation/foundation/Engine';
 import * as AssetLoader from '../../../2-systems/gameplay/systems/AssetLoader';
 import { setContext } from '@engine/1-kernel/core/public-api';
 import { logEvent } from '@engine/1-kernel/core/public-api';
+import { performanceMonitor } from '../../runtime/PerformanceMonitor';
 import type { StatusMovementDebugState } from '../../runtime/RuntimeAuxiliaryAssembly';
 import type { Vector3 as Vec3 } from '@shared/contracts';
 
@@ -365,6 +366,10 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
   devConsole.register('toggle_debug', 'Toggle master debug overlay', () => {
     Engine.getDebugOverlay()?.toggle();
     return `Debug overlay ${Engine.getDebugOverlay()?.isVisible() ? 'enabled' : 'disabled'}`;
+  });
+
+  devConsole.register('performance_snapshot', 'Export current performance snapshot as JSON', () => {
+    return performanceMonitor.exportMetrics();
   });
 
   devConsole.register('toggle_netgraph', 'Toggle multiplayer netgraph overlay', () => {

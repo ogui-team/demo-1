@@ -28,6 +28,12 @@ interface PhysicsBodyLike {
   isStatic: boolean;
 }
 
+export interface ICameraTransformProvider {
+  getWorldPosition(): THREE.Vector3;
+  getWorldRotation(): THREE.Quaternion;
+  getRaycastOrigin?(): THREE.Vector3;
+}
+
 const DEFAULT_POSSESSION_OFFSET: Vector3 = { x: 0, y: 0, z: 0 };
 const ZERO_VECTOR: Vector3 = { x: 0, y: 0, z: 0 };
 const GRAVITY_RESTORE_DELAY_MS = 100;
@@ -38,6 +44,8 @@ export class PlayerPossessionService {
   private gravityRestoreTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPossessedEntityId: string | null = null;
   private pendingEditorMarker: PendingEditorMarkerState | null = null;
+  private activeProvider: ICameraTransformProvider | null = null;
+  private editorPossessionSuspended = false;
 
   constructor(config: PlayerPossessionServiceConfig) {
     this.networkSyncSystem = config.networkSyncSystem;
@@ -46,6 +54,28 @@ export class PlayerPossessionService {
 
   dispose(): void {
     this.clearGravityRestoreTimer();
+    this.activeProvider = null;
+  }
+
+  suspendEditorPossessionListener(): void {
+    this.editorPossessionSuspended = true;
+  }
+
+  resumeEditorPossessionListener(): void {
+    this.editorPossessionSuspended = false;
+  }
+
+  clearActiveProvider(): void {
+    this.activeProvider = null;
+  }
+
+  private isValidCameraPosition(position: THREE.Vector3): boolean {
+    return (
+      Number.isFinite(position.x)
+      && Number.isFinite(position.y)
+      && Number.isFinite(position.z)
+      && (Math.abs(position.x) > 1e-3 || Math.abs(position.y) > 1e-3 || Math.abs(position.z) > 1e-3)
+    );
   }
 
   findReusablePlayerEntity(): Entity | null {
@@ -77,7 +107,7 @@ export class PlayerPossessionService {
     return byAvatar ?? null;
   }
 
-  possessFromEditorCamera(offset: Vector3 = DEFAULT_POSSESSION_OFFSET): PossessionResult {
+  possessFromProvider(provider: ICameraTransformProvider, offset: Vector3 = DEFAULT_POSSESSION_OFFSET): PossessionResult {
     this.clearEditorPlayerMarkers();
 
     const player = this.findReusablePlayerEntity();
@@ -85,21 +115,41 @@ export class PlayerPossessionService {
       return { success: false, reason: 'no_player_entity' };
     }
 
-    const camera = Engine.getEngineCamera();
-    if (camera) {
-      if (offset.x !== 0 || offset.y !== 0 || offset.z !== 0) {
-        const camWorldPos = new THREE.Vector3();
-        camera.getWorldPosition(camWorldPos);
-        const customWorldPos = new THREE.Vector3(
-          camWorldPos.x + offset.x,
-          camWorldPos.y + offset.y,
-          camWorldPos.z + offset.z,
-        );
-        this.applyPlayerWorldSpawn(player, customWorldPos, 0.5);
-      } else {
-        this.forcePlayerToCamera(player, camera);
-      }
+    const origin = provider.getWorldPosition();
+    if (!this.isValidCameraPosition(origin)) {
+      console.warn('[PlayerPossessionService] Invalid camera provider position detected, aborting possession.', origin);
+      return { success: false, reason: 'invalid_camera_position' };
+    }
+
+    this.activeProvider = provider;
+
+    if (offset.x !== 0 || offset.y !== 0 || offset.z !== 0) {
+      const customWorldPos = new THREE.Vector3(
+        origin.x + offset.x,
+        origin.y + offset.y,
+        origin.z + offset.z,
+      );
+      this.applyPlayerWorldSpawn(player, provider, 0.5, customWorldPos);
     } else {
+      this.forcePlayerToProvider(player, provider);
+    }
+
+    return {
+      success: true,
+      entityId: player.id,
+    };
+  }
+
+  possessFromEditorCamera(offset: Vector3 = DEFAULT_POSSESSION_OFFSET): PossessionResult {
+    this.clearEditorPlayerMarkers();
+
+    const camera = Engine.getEngineCamera();
+    if (!camera) {
+      const player = this.findReusablePlayerEntity();
+      if (!player) {
+        return { success: false, reason: 'no_player_entity' };
+      }
+
       const currentPosition = player.getPosition();
       const currentRotation = player.getRotation();
       player.setPosition(currentPosition);
@@ -109,18 +159,37 @@ export class PlayerPossessionService {
       });
       this.stabilizePhysicsAfterPossession(player.id, currentPosition);
       this.lastPossessedEntityId = player.id;
+
+      return {
+        success: true,
+        entityId: player.id,
+      };
     }
 
-    return {
-      success: true,
-      entityId: player.id,
+    const provider: ICameraTransformProvider = {
+      getWorldPosition: () => {
+        const position = new THREE.Vector3();
+        camera.getWorldPosition(position);
+        return position;
+      },
+      getWorldRotation: () => {
+        const rotation = new THREE.Quaternion();
+        camera.getWorldQuaternion(rotation);
+        return rotation;
+      },
+      getRaycastOrigin: () => {
+        const position = new THREE.Vector3();
+        camera.getWorldPosition(position);
+        return position;
+      },
     };
+
+    return this.possessFromProvider(provider, offset);
   }
 
-  forcePlayerToCamera(player: Entity, camera: THREE.Camera): void {
-    const camWorldPos = new THREE.Vector3();
-    camera.getWorldPosition(camWorldPos);
-    this.applyPlayerWorldSpawn(player, camWorldPos, 0.5);
+  private forcePlayerToProvider(player: Entity, provider: ICameraTransformProvider): void {
+    const worldPos = provider.getWorldPosition();
+    this.applyPlayerWorldSpawn(player, provider, 0.5, worldPos);
   }
 
   releaseToEditorMode(): PossessionResult {
@@ -266,13 +335,23 @@ export class PlayerPossessionService {
 
   private isRuntimePlayerEntity(entity: Entity): boolean {
     const typeLower = (entity.type ?? '').toLowerCase();
-    if (entity.hasComponent('localPlayer') || typeLower === 'remoteplayer' || typeLower === 'localplayer') {
+    if (
+      entity.hasComponent('localPlayer')
+      || entity.hasComponent('dodPlayerAvatar')
+      || typeLower === 'remoteplayer'
+      || typeLower === 'localplayer'
+      || typeLower === 'player'
+    ) {
       return true;
     }
 
-    const prefabData = entity.getComponent('prefab')?.data as { tags?: unknown } | undefined;
+    const prefabData = entity.getComponent('prefab')?.data as { prefabName?: unknown; tags?: unknown } | undefined;
     if (!prefabData) {
       return false;
+    }
+
+    if (typeof prefabData.prefabName === 'string' && prefabData.prefabName.toLowerCase().includes('player')) {
+      return true;
     }
 
     const prefabTags = Array.isArray(prefabData.tags)
@@ -340,13 +419,18 @@ export class PlayerPossessionService {
     return intersections[0].point.y;
   }
 
-  private applyPlayerWorldSpawn(player: Entity, cameraWorldPos: THREE.Vector3, yOffset: number): void {
+  private applyPlayerWorldSpawn(player: Entity, provider: ICameraTransformProvider, yOffset: number, overrideOrigin?: THREE.Vector3): void {
+    const raycastOrigin = overrideOrigin
+      ?? provider.getRaycastOrigin?.()
+      ?? provider.getWorldPosition();
+
+    const cameraWorldPos = overrideOrigin ?? provider.getWorldPosition();
     const mapRoot = this.getMapRootNode?.() ?? null;
     if (mapRoot) {
       mapRoot.updateWorldMatrix(true, true);
     }
 
-    const safeGroundHeight = this.getGroundHeightAtWorldPosition(cameraWorldPos);
+    const safeGroundHeight = this.getGroundHeightAtWorldPosition(raycastOrigin);
     const targetWorldY = safeGroundHeight !== null
       ? Math.max(cameraWorldPos.y + yOffset, safeGroundHeight + 1.0)
       : cameraWorldPos.y + yOffset;

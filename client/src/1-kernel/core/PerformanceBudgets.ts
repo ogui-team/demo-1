@@ -14,3 +14,9 @@ export const BUILD_PERFORMANCE_BUDGETS = {
   clientSourceMapWarnBytes: 4_500_000,
   clientIndexHtmlWarnBytes: 4_096,
 } as const;
+
+export const PerformanceBudgets = {
+  NETWORK_PERFORMANCE_BUDGETS,
+  RENDER_PERFORMANCE_BUDGETS,
+  BUILD_PERFORMANCE_BUDGETS,
+} as const;

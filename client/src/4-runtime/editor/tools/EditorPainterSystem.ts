@@ -44,9 +44,17 @@ export class EditorPainterSystem implements RoutedInputHandler {
   private readonly scene: THREE.Scene;
   private readonly enableLogging: boolean;
   private readonly paintIndicatorRadius = 0.75;
+  private static readonly DEMO_PAINT_PREFAB_IDS = new Set([
+    'tree_pine',
+    'tree_dead',
+    'vegetation_vine',
+    'vegetation_grass_cluster',
+    'vegetation_mushroom_cluster',
+  ]);
   private config: PainterConfigState = { ...DEFAULT_CONFIG };
   private systemContext: SystemContext | null = null;
   private readonly lifecycleDisposers: Array<() => void> = [];
+  private spawnLibraryUpdatedHandler: ((event: Event) => void) | null = null;
   private isStrokeActive = false;
   private lastPaintPoint: Vector3 | null = null;
   private lastPaintAt = 0;
@@ -61,6 +69,21 @@ export class EditorPainterSystem implements RoutedInputHandler {
     this.enableLogging = config.enableLogging ?? false;
 
     this.paintIndicatorObject = this.createPaintIndicator(this.scene);
+    this.ensureSelectedPrefabId();
+
+    if (typeof window !== 'undefined') {
+      this.spawnLibraryUpdatedHandler = () => {
+        this.log('Spawn library updated, ensuring paint prefab selection.');
+        this.ensureSelectedPrefabId();
+      };
+      window.addEventListener('editor:spawn-library-updated', this.spawnLibraryUpdatedHandler as EventListener);
+      this.lifecycleDisposers.push(() => {
+        if (this.spawnLibraryUpdatedHandler) {
+          window.removeEventListener('editor:spawn-library-updated', this.spawnLibraryUpdatedHandler as EventListener);
+          this.spawnLibraryUpdatedHandler = null;
+        }
+      });
+    }
 
     this.lifecycleDisposers.push(
       gameBus.on('EDITOR_PAINTER_CONFIG_CHANGED', (payload) => {
@@ -73,7 +96,9 @@ export class EditorPainterSystem implements RoutedInputHandler {
         };
       }),
       gameBus.on('EDITOR_TOOL_CHANGED', ({ tool }) => {
-        if (tool !== 'PAINT') {
+        if (tool === 'PAINT') {
+          this.ensureSelectedPrefabId();
+        } else {
           this.endStroke('tool_changed');
           this.hidePaintIndicator();
         }
@@ -151,12 +176,19 @@ export class EditorPainterSystem implements RoutedInputHandler {
   handlePointerDown(event: MouseEvent): boolean {
     if (event.button !== 0) return false;
     if (this.toolCoordinator.getActiveTool() !== 'PAINT') return false;
-    if (!this.config.selectedPrefabId) return false;
+    this.ensureSelectedPrefabId();
+    if (!this.config.selectedPrefabId) {
+      console.warn('[EditorPainterSystem] Paint attempted without a selected prefab.');
+      return false;
+    }
 
+    this.log(`Pointer down paint attempt for prefab ${this.config.selectedPrefabId}`);
     event.preventDefault();
-    if (!this.toolCoordinator.beginPaintStroke('pointer_down')) {
+    const strokeStarted = this.toolCoordinator.beginPaintStroke('pointer_down');
+    if (!strokeStarted && !this.isStrokeActive) {
       return true;
     }
+
     this.isStrokeActive = true;
     this.lastPaintPoint = null;
     this.lastPaintAt = 0;
@@ -189,9 +221,15 @@ export class EditorPainterSystem implements RoutedInputHandler {
   }
 
   private paintAtPointer(event: MouseEvent): void {
-    if (!this.config.selectedPrefabId) return;
+    if (!this.config.selectedPrefabId) {
+      console.warn('[EditorPainterSystem] paintAtPointer skipped because selectedPrefabId is not set.');
+      return;
+    }
     const hit = this.placementSystem.pickGroundPointFromPointer(event);
-    if (!hit) return;
+    if (!hit) {
+      this.log(`Paint skipped: no ground hit at pointer (${event.clientX}, ${event.clientY}).`);
+      return;
+    }
 
     const now = Engine.time.now();
     if (now - this.lastPaintAt < this.minPaintIntervalMs) return;
@@ -209,6 +247,7 @@ export class EditorPainterSystem implements RoutedInputHandler {
     });
 
     if (!entity) {
+      console.warn('[EditorPainterSystem] paintAtPointer failed to spawn prefab', this.config.selectedPrefabId, { point: hit.point, rotationY, scale });
       this.spawnEditorMenuPrefabFallback(this.config.selectedPrefabId, hit.point, rotationY, scale);
     }
 
@@ -218,13 +257,27 @@ export class EditorPainterSystem implements RoutedInputHandler {
 
   private spawnEditorMenuPrefabFallback(prefabId: string, point: Vector3, rotationY: number, scale: number): void {
     const editorMenu = Engine.getEditorMenu?.();
-    if (!editorMenu) return;
+    if (!editorMenu) {
+      console.warn('[EditorPainterSystem] editorMenu unavailable for prefab fallback', prefabId);
+      return;
+    }
 
     const entry = editorMenu.getSpawnLibraryEntries()?.find((item) => item.id === prefabId);
-    if (!entry?.spawn) return;
+    if (!entry) {
+      console.warn('[EditorPainterSystem] No editor spawn entry found for fallback prefab', prefabId);
+      return;
+    }
+    if (!entry.spawn) {
+      console.warn('[EditorPainterSystem] Spawn entry missing spawn handler for prefab', prefabId);
+      return;
+    }
 
     const entity = entry.spawn({ x: point.x, y: point.y, z: point.z });
-    if (!entity) return;
+    if (!entity) {
+      console.warn('[EditorPainterSystem] Editor spawn fallback failed for prefab', prefabId);
+      return;
+    }
+    this.log(`Editor spawn fallback succeeded for prefab ${prefabId}`);
 
     entity.setRotation({ x: 0, y: rotationY, z: 0 });
     entity.setScale({ x: scale, y: scale, z: scale });
@@ -324,6 +377,45 @@ export class EditorPainterSystem implements RoutedInputHandler {
 
   hasSelectedPrefab(): boolean {
     return !!this.config.selectedPrefabId;
+  }
+
+  private getPaintableDemoPrefabId(): string | null {
+    const editorMenu = Engine.getEditorMenu?.();
+    if (!editorMenu) {
+      return null;
+    }
+
+    const entries = editorMenu.getSpawnLibraryEntries() ?? [];
+    for (const entry of entries) {
+      if (EditorPainterSystem.DEMO_PAINT_PREFAB_IDS.has(entry.id)) {
+        return entry.id;
+      }
+    }
+    return null;
+  }
+
+  private ensureSelectedPrefabId(): void {
+    if (this.config.selectedPrefabId) {
+      return;
+    }
+
+    const fallback = this.getPaintableDemoPrefabId();
+    if (fallback) {
+      this.config.selectedPrefabId = fallback;
+      this.emitPainterConfigChanged();
+      this.log(`Fallback paint prefab selected: ${fallback}`);
+    }
+  }
+
+  private emitPainterConfigChanged(): void {
+    gameBus.emit('EDITOR_PAINTER_CONFIG_CHANGED', {
+      selectedPrefabId: this.config.selectedPrefabId,
+      spacing: this.config.spacing,
+      randomRotation: this.config.randomRotation,
+      randomScaleMin: this.config.randomScaleMin,
+      randomScaleMax: this.config.randomScaleMax,
+      timestamp: Date.now(),
+    });
   }
 
   private log(message: string): void {

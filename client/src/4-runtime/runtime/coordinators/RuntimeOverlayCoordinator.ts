@@ -35,7 +35,7 @@ interface RuntimeLaunchActions {
     playerName: string;
     roomName: string;
     map: string;
-    mode?: 'ffa' | 'horde' | 'drift_bomb';
+    mode?: 'ffa' | 'horde' | 'drift_defusal';
     killLimit: number;
     roundDurationSec: number;
     maxPlayers: number;

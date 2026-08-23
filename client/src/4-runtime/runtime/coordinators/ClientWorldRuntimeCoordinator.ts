@@ -31,6 +31,8 @@ import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/Abil
 import type { AdaptiveRuntimeLayer } from '../../../2-systems/gameplay/systems/AdaptiveRuntimeLayer';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
+import type { RTSCameraSystem } from '../../../2-systems/gameplay/modes/rts/systems/RTSCameraSystem';
+import { createRenderComponent } from '../../../2-systems/gameplay/game/components/RenderComponent';
 import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
 import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
@@ -61,17 +63,18 @@ import {
   createPlayerRuntimeStateContext,
 } from './ClientWorldRuntimeCoordinatorContextHelpers';
 import {
+  createCameraSyncReconciler,
   syncCameraToLocalPlayerEntity as syncCameraToLocalPlayerEntityHelper,
   syncPlayControllerToLocalRotation as syncPlayControllerToLocalRotationHelper,
 } from './ClientWorldRuntimeCoordinatorCameraSync';
 import {
   ensureLocalPlayerAudioListener as ensureClientDebugLocalPlayerAudioListener,
-  equipDebugFireball as equipClientDebugFireball,
-  dropDebugFireball as dropClientDebugFireball,
-  runDebugBootSequence as runClientDebugBootSequence,
-  spawnDebugFireballWeapon as spawnClientDebugFireballWeapon,
   type DebugActionContext,
 } from './ClientWorldRuntimeCoordinatorDebugActions';
+import {
+  destroyDebugWeaponEntity,
+  runDebugBootSequence,
+} from './ClientWorldRuntimeCoordinatorDebugManager';
 import {
   createLocalPlayerAuthorityCoordinator,
   createLocalPlayerBootstrapCoordinator,
@@ -119,13 +122,23 @@ import {
 interface KernelBridgeAdapter {
   getPlayerHandle(playerId: string): number | null;
   syncPlayerVitals(playerId: string, vitals: { hp?: number; maxHp?: number }): boolean;
-  bindEntityMesh(entityId: string, handle: number, mesh: THREE.Mesh): void;
+  bindEntityMesh(entityId: string, handle: number, mesh: THREE.Object3D): void;
   getMeshBindingTable(): MeshBindingTable;
+}
+
+type SessionAuthorityIntent = 'restore-local-gameplay' | 'disconnect-cleanup' | 'round-ended';
+
+interface EngineControllerAdapter {
+  is(state: string): boolean;
+  setCameraAuthority?(authority: 'menu' | 'game' | 'editor' | 'snapshot'): void;
+  setHudMode?(mode: 'play' | 'spectator' | 'editor' | 'hidden' | 'loading', reason?: string): void;
+  setHudVisible?(visible: boolean, reason?: string): void;
+  requestSessionAuthorityIntent?(intent: SessionAuthorityIntent, reason?: string): void;
 }
 
 interface ClientWorldRuntimeCoordinatorConfig {
   stateManager: StateManager;
-  engineController: { is(state: string): boolean };
+  engineController: EngineControllerAdapter;
   networkSyncSystem: NetworkSyncSystem;
   collisionAuthoritySystem: CollisionAuthoritySystem;
   worldObjectAuthorityService: WorldObjectAuthorityService;
@@ -150,6 +163,7 @@ interface ClientWorldRuntimeCoordinatorConfig {
   kernelBridge: KernelBridgeAdapter | null;
   dummyEnemySystem: DummyEnemySystem;
   pathfindingSystem: PathfindingSystem;
+  rtsCameraSystem?: RTSCameraSystem | null;
 }
 
 export class ClientWorldRuntimeCoordinator {
@@ -188,7 +202,7 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   private readonly stateManager: StateManager;
-  private readonly engineController: { is(state: string): boolean };
+  private readonly engineController: EngineControllerAdapter;
   private readonly networkSyncSystem: NetworkSyncSystem;
   private readonly collisionAuthoritySystem: CollisionAuthoritySystem;
   private readonly worldObjectAuthorityService: WorldObjectAuthorityService;
@@ -213,6 +227,13 @@ export class ClientWorldRuntimeCoordinator {
   private readonly kernelBridge: KernelBridgeAdapter | null;
   private readonly dummyEnemySystem: DummyEnemySystem;
   private readonly pathfindingSystem: PathfindingSystem;
+  private rtsCameraSystem: RTSCameraSystem | null;
+
+  private _activeMode: 'editor' | 'rts' = 'editor';
+  private _isTransitioning = false;
+  private _latestRTSTransitionId = 0;
+  private _previousHudMode: unknown = null;
+  private _previousHudVisible: unknown = null;
 
   private activeLevelGroup: THREE.Group | null = null;
   private hordeStartReady = false;
@@ -235,6 +256,7 @@ export class ClientWorldRuntimeCoordinator {
   private readonly globalWorldLightManager: GlobalWorldLightManager;
   private readonly mapGeneratorCleanupService: MapGeneratorCleanupService;
   private pendingPlayLightingFallbackRequired = false;
+  private localHordeTeam: 'human' | 'vampire' = 'human';
 
   constructor(config: ClientWorldRuntimeCoordinatorConfig) {
     this.stateManager = config.stateManager;
@@ -263,6 +285,7 @@ export class ClientWorldRuntimeCoordinator {
     this.kernelBridge = config.kernelBridge;
     this.dummyEnemySystem = config.dummyEnemySystem;
     this.pathfindingSystem = config.pathfindingSystem;
+    this.rtsCameraSystem = config.rtsCameraSystem ?? null;
     this.playerPossessionService = new PlayerPossessionService({
       networkSyncSystem: this.networkSyncSystem,
       getMapRootNode: () => this.activeLevelGroup,
@@ -274,6 +297,7 @@ export class ClientWorldRuntimeCoordinator {
       getEntityManager: () => Engine.getEntityManager(),
       worldObjectAuthorityService: this.worldObjectAuthorityService,
     });
+    this.localHordeTeam = this.readInitialHordeTeam();
 
     this.localPlayerAuthorityCoordinator = createLocalPlayerAuthorityCoordinator({
       getExistingLocalPlayerEntity: () => ClientWorldRuntimeCoordinator.findExistingLocalPlayerEntity(),
@@ -306,13 +330,27 @@ export class ClientWorldRuntimeCoordinator {
       emitActualized: (payload: LocalPlayerActualizedPayload) => gameBus.emit('LOCAL_PLAYER_ACTUALIZED', payload),
     });
 
+    this.runtimeDisposers.push(createCameraSyncReconciler({
+      engineController: this.engineController,
+      networkSyncSystem: this.networkSyncSystem,
+      localStandCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_STAND_CAMERA_OFFSET,
+      localCrouchCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_CROUCH_CAMERA_OFFSET,
+      isLocalPlayerActualized: () => {
+        const actualizationState = this.localPlayerBootstrapCoordinator.getActualizationState();
+        return actualizationState === 'actualized' || actualizationState === 'forced';
+      },
+      requestRestoreLocalGameplay: (reason) => this.engineController.requestSessionAuthorityIntent?.('restore-local-gameplay', reason),
+      syncPlayControllerToLocalRotation: () => this.syncPlayControllerToLocalRotation(),
+      syncCameraToLocalPlayerEntity: () => this.syncCameraToLocalPlayerEntity(),
+    }));
+
     this.runtimeDisposers.push(...createClientWorldRuntimeCoordinatorRuntimeDisposers({
       mpClient: this.mpClient,
       getLastPrefabRecoveryRequestAt: () => this.lastPrefabRecoveryRequestAt,
       setLastPrefabRecoveryRequestAt: (value) => { this.lastPrefabRecoveryRequestAt = value; },
       spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes,
       engineController: this.engineController,
-      runDebugBootSequence: () => this.runDebugBootSequence(),
+      runDebugBootSequence: () => runDebugBootSequence(this.getDebugManagerContext()),
       tryStartHordeEncounter: () => this.tryStartHordeEncounter(),
       networkSyncSystem: this.networkSyncSystem,
       getLocalPlayerEntity: () => this.getLocalPlayerEntity(),
@@ -332,6 +370,50 @@ export class ClientWorldRuntimeCoordinator {
         this.pendingMultiplayerHordeAutostart = false;
         this.multiplayerHordeAutostartAccumulator = 0;
       },
+    }));
+
+    // Bind Horde prefab visuals to kernel handles when spawned so visual prefabs
+    // follow kernel-driven movement and migration. Also adopt the prefab entity
+    // into DummyEnemySystem so hit feedback, collision, and death cleanup work.
+    this.runtimeDisposers.push(gameBus.on('HORDE_PREFAB_SPAWNED', (payload: { handle: number; entityId: string; poolIndex?: number; assetId?: string }) => {
+      try {
+        if (!this.kernelBridge) return;
+        const { handle, entityId, assetId } = payload as any;
+
+        // 1) Adopt the prefab entity into DummyEnemySystem ownership
+        const dummyEnemySystem = (globalThis as any).__dummyEnemySystem;
+        if (dummyEnemySystem && typeof dummyEnemySystem.adoptPrefabVisualEntity === 'function') {
+          dummyEnemySystem.adoptPrefabVisualEntity(handle, entityId);
+        }
+
+        // 2) Bind the prefab mesh to the kernel handle for position sync
+        const mesh = this.resolveEntityMesh(entityId);
+        if (mesh) {
+          try {
+            this.kernelBridge.bindEntityMesh(entityId, handle, mesh);
+            console.log('[ClientWorldRuntimeCoordinator] Bound horde prefab mesh', assetId, 'entity', entityId, '→ handle', handle);
+            return;
+          } catch (err) {
+            console.warn('[ClientWorldRuntimeCoordinator] Failed to bind horde prefab mesh', err);
+          }
+        }
+        // Retry shortly in case mesh wasn't ready/parented yet (one quick retry)
+        setTimeout(() => {
+          try {
+            const meshRetry = this.resolveEntityMesh(entityId);
+            if (meshRetry) {
+              this.kernelBridge?.bindEntityMesh(entityId, handle, meshRetry);
+              console.log('[ClientWorldRuntimeCoordinator] Bound horde prefab mesh (retry)', assetId, 'entity', entityId, '→ handle', handle);
+            } else {
+              console.warn('[ClientWorldRuntimeCoordinator] Could not find mesh to bind for horde prefab', assetId, entityId);
+            }
+          } catch (err) {
+            console.warn('[ClientWorldRuntimeCoordinator] Retry bind error for horde prefab', err);
+          }
+        }, 60);
+      } catch (err) {
+        console.warn('[ClientWorldRuntimeCoordinator] HORDE_PREFAB_SPAWNED handler error', err);
+      }
     }));
 
     this.networkSyncSystem.setLocalReconciliationEnabled(this.debugLocalReconciliationEnabled);
@@ -368,7 +450,7 @@ export class ClientWorldRuntimeCoordinator {
     }
     this.debugConsoleManager?.destroy();
     this.debugConsoleManager = null;
-    this.destroyDebugWeaponEntity();
+    destroyDebugWeaponEntity(this.getDebugManagerContext());
     this.playerPossessionService.dispose();
     this.pendingMultiplayerHordeAutostart = false;
     this.multiplayerHordeAutostartAccumulator = 0;
@@ -391,6 +473,10 @@ export class ClientWorldRuntimeCoordinator {
     logSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, message, details);
   }
 
+  warnSpawnDiagnostic(message: string, details: Record<string, unknown> = {}): void {
+    warnSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, message, details);
+  }
+
   private tryStartHordeEncounter(): boolean {
     if (!this.hordeStartReady || this.hordeStarted) return false;
     if (this.getControllerGameMode() !== 'horde') return false;
@@ -399,59 +485,9 @@ export class ClientWorldRuntimeCoordinator {
     this.hordeStarted = true;
     this.pendingMultiplayerHordeAutostart = false;
     this.multiplayerHordeAutostartAccumulator = 0;
-    (gameBus as any).emit('hordeStartRequested');
+    gameBus.emit('hordeStartRequested', {});
     this.gameHUD.showNotification('Zombie Horde started!', 5);
     return true;
-  }
-
-  private toggleDebugConsoleOverlay(): void {
-    this.debugConsoleManager = ensureDebugConsoleManager({
-      currentManager: this.debugConsoleManager,
-      createCallbacks: {
-        onToggleServerReconciliation: () => this.toggleServerReconciliation(),
-        onToggleVisualCorrection: () => this.toggleVisualCorrection(),
-        onToggleReconciliationOverride: () => this.toggleReconciliationOverride(),
-        onEquipFireball: () => this.equipDebugFireball(),
-        onDropFireball: () => this.dropDebugFireball(),
-        onSpawnFireballWeapon: () => this.spawnDebugFireballWeapon(),
-      },
-      currentStates: {
-        isServerReconciliationEnabled: () => this.debugLocalReconciliationEnabled,
-        isVisualCorrectionEnabled: () => this.debugVisualCorrectionEnabled,
-        isReconciliationOverrideEnabled: () => this.debugReconciliationOverrideEnabled,
-      },
-      initialMessage: 'Press F to cast once equipped.',
-    });
-    this.debugConsoleManager.toggle();
-  }
-
-  private equipDebugFireball(): string {
-    equipClientDebugFireball(this.getDebugActionContext());
-    return 'Fireball equipped. Press F to cast.';
-  }
-
-  private dropDebugFireball(): string {
-    dropClientDebugFireball(this.getDebugActionContext());
-    this.debugWeaponEntityId = null;
-    return 'Fireball dropped.';
-  }
-
-  private toggleServerReconciliation(): string {
-    this.debugLocalReconciliationEnabled = !this.debugLocalReconciliationEnabled;
-    this.networkSyncSystem.setLocalReconciliationEnabled(this.debugLocalReconciliationEnabled);
-    return `Server reconciliation ${this.debugLocalReconciliationEnabled ? 'enabled' : 'disabled'}.`;
-  }
-
-  private toggleVisualCorrection(): string {
-    this.debugVisualCorrectionEnabled = !this.debugVisualCorrectionEnabled;
-    this.networkSyncSystem.setVisualCorrectionEnabled(this.debugVisualCorrectionEnabled);
-    return `Correction smoothing ${this.debugVisualCorrectionEnabled ? 'enabled' : 'disabled'}.`;
-  }
-
-  private toggleReconciliationOverride(): string {
-    this.debugReconciliationOverrideEnabled = !this.debugReconciliationOverrideEnabled;
-    this.networkSyncSystem.setReconciliationOverrideEnabled(this.debugReconciliationOverrideEnabled);
-    return `Reconciliation override ${this.debugReconciliationOverrideEnabled ? 'enabled' : 'disabled'}.`;
   }
 
   public grantFireball(playerId: string | null): void {
@@ -459,26 +495,6 @@ export class ClientWorldRuntimeCoordinator {
     const tags = new Set(this.abilitySystem.getConditionTags(playerId));
     tags.add('HasFireball');
     this.abilitySystem.setConditionTags(playerId, [...tags]);
-  }
-
-  private runDebugBootSequence(): string {
-    runClientDebugBootSequence(this.getDebugActionContext());
-    return 'Debug boot sequence initiated.';
-  }
-
-  private spawnDebugFireballWeapon(): string {
-    const weaponId = spawnClientDebugFireballWeapon(this.getDebugActionContext());
-    if (weaponId) {
-      this.debugWeaponEntityId = weaponId;
-      return `Spawned fireball weapon: ${weaponId}`;
-    }
-    return 'Failed to spawn fireball weapon.';
-  }
-
-  private destroyDebugWeaponEntity(): void {
-    if (!this.debugWeaponEntityId) return;
-    Engine.getEntityManager()?.destroyEntity(this.debugWeaponEntityId);
-    this.debugWeaponEntityId = null;
   }
 
   getLocalFreeplayPlayerId(): string {
@@ -489,9 +505,10 @@ export class ClientWorldRuntimeCoordinator {
     if (this.mpClient.connected && this.mpClient.playerId) {
       return this.mpClient.playerId;
     }
-    return this.engineController.is('in_game')
-      ? ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID
-      : null;
+    if (this.engineController.is('in_game') || this.engineController.is('starting')) {
+      return ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID;
+    }
+    return null;
   }
 
   getActiveLevelGroup(): THREE.Group | null {
@@ -580,6 +597,10 @@ export class ClientWorldRuntimeCoordinator {
         caller: new Error().stack?.split('\n')[2]?.trim() ?? 'unknown',
       });
       return;
+    }
+
+    if (this._activeMode === 'rts') {
+      this.exitRTSMode();
     }
 
     logSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'RUNTIME RESET', { reason, allowInGame });
@@ -713,6 +734,105 @@ export class ClientWorldRuntimeCoordinator {
     return this.playerPossessionService.materializeEditorMarker();
   }
 
+  bindRTSCameraSystem(cameraSystem: RTSCameraSystem | null): void {
+    this.rtsCameraSystem = cameraSystem;
+  }
+
+  public async enterRTSMode(): Promise<void> {
+    if (this._activeMode === 'rts' || this._isTransitioning) {
+      return;
+    }
+
+    if (!this.rtsCameraSystem) {
+      console.warn('[ClientWorldRuntimeCoordinator] Cannot enter RTS mode without RTS camera system.');
+      return;
+    }
+
+    this._isTransitioning = true;
+    const transitionId = ++this._latestRTSTransitionId;
+    this._activeMode = 'rts';
+
+    this.playerPossessionService.suspendEditorPossessionListener();
+    this.engineController.setCameraAuthority?.('game');
+    Engine.getPlayController()?.disable();
+    this._previousHudMode = this.stateManager.getRaw('ui.hud.mode');
+    this._previousHudVisible = this.stateManager.getRaw('hud.visible');
+    this.engineController.setHudMode?.('hidden', 'rts-mode-enter');
+    this.engineController.setHudVisible?.(false, 'rts-mode-enter');
+    this.stateManager.set('ui.hud.mode', 'hidden');
+    this.stateManager.set('hud.visible', false);
+    this.rtsCameraSystem.setActive(true);
+    this.rtsCameraSystem.forceUpdateTick();
+
+    try {
+      let warmupAttempts = 0;
+      const maxWarmupAttempts = 5;
+
+      while (!this.rtsCameraSystem.isWarmupCompleted() && warmupAttempts < maxWarmupAttempts) {
+        if (transitionId !== this._latestRTSTransitionId) {
+          return;
+        }
+
+        await this._yieldToNextEngineTick();
+        warmupAttempts += 1;
+      }
+
+      if (transitionId !== this._latestRTSTransitionId) {
+        return;
+      }
+
+      if (!this.rtsCameraSystem.isWarmupCompleted()) {
+        console.warn('[ClientWorldRuntimeCoordinator] RTS camera warmup timed out. Aborting RTS transition.');
+        this.exitRTSMode();
+        return;
+      }
+
+      const provider = this.rtsCameraSystem.getCameraTransformProvider();
+      const result = this.playerPossessionService.possessFromProvider(provider);
+      if (!result.success) {
+        warnSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'RTS MODE POSSESSION FAILED', { reason: result.reason ?? 'unknown' });
+        this.exitRTSMode();
+        return;
+      }
+
+      logSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'RTS MODE POSSESSION APPLIED', {
+        entityId: result.entityId,
+        source: 'rts_camera',
+      });
+    } finally {
+      this._isTransitioning = false;
+    }
+  }
+
+  public exitRTSMode(): void {
+    this._activeMode = 'editor';
+    this._latestRTSTransitionId += 1;
+    this._isTransitioning = false;
+
+    if (this.rtsCameraSystem) {
+      this.rtsCameraSystem.setActive(false);
+    }
+
+    this.playerPossessionService.clearActiveProvider();
+    this.playerPossessionService.resumeEditorPossessionListener();
+    this.engineController.setCameraAuthority?.('game');
+    Engine.getPlayController()?.enable();
+    this.engineController.setHudMode?.(typeof this._previousHudMode === 'string' ? this._previousHudMode as ('play' | 'spectator' | 'editor' | 'hidden' | 'loading') : 'play', 'rts-mode-exit');
+    this.engineController.setHudVisible?.(typeof this._previousHudVisible === 'boolean' ? this._previousHudVisible : true, 'rts-mode-exit');
+    this.stateManager.set('ui.hud.mode', typeof this._previousHudMode === 'string' ? this._previousHudMode : 'play');
+    this.stateManager.set('hud.visible', typeof this._previousHudVisible === 'boolean' ? this._previousHudVisible : true);
+  }
+
+  private _yieldToNextEngineTick(): Promise<void> {
+    return new Promise((resolve) => {
+      if (typeof requestAnimationFrame !== 'undefined') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(() => resolve(), 0);
+      }
+    });
+  }
+
   private cleanupEditorTransitionRuntimeState(): void {
     cleanupEditorTransitionRuntimeStateHelper({
       stopInputSending: () => this.stopInputSending(),
@@ -762,6 +882,9 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   syncCameraToLocalPlayerEntity(): void {
+    if (this._activeMode === 'rts') {
+      return;
+    }
     this.ensureLocalPlayerAudioListener();
     syncCameraToLocalPlayerEntityHelper({
       engineController: this.engineController,
@@ -772,6 +895,9 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   syncPlayControllerToLocalRotation(): void {
+    if (this._activeMode === 'rts') {
+      return;
+    }
     syncPlayControllerToLocalRotationHelper({
       engineController: this.engineController,
       networkSyncSystem: this.networkSyncSystem,
@@ -879,6 +1005,38 @@ export class ClientWorldRuntimeCoordinator {
     });
   }
 
+  private getDebugManagerContext() {
+    return {
+      getLocalPlayerEntity: () => this.getLocalPlayerEntity(),
+      getActiveRuntimePlayerId: () => this.getActiveRuntimePlayerId(),
+      abilitySystem: this.abilitySystem,
+      networkSyncSystem: this.networkSyncSystem,
+      engineController: this.engineController,
+      gameHUD: this.gameHUD,
+      debugConsoleManager: this.debugConsoleManager,
+      setDebugConsoleManager: (manager: ReturnType<typeof createClientDebugConsoleManager> | null) => {
+        this.debugConsoleManager = manager;
+      },
+      debugWeaponEntityId: this.debugWeaponEntityId,
+      setDebugWeaponEntityId: (id: string | null) => {
+        this.debugWeaponEntityId = id;
+      },
+      debugLocalReconciliationEnabled: this.debugLocalReconciliationEnabled,
+      setDebugLocalReconciliationEnabled: (value: boolean) => {
+        this.debugLocalReconciliationEnabled = value;
+      },
+      debugVisualCorrectionEnabled: this.debugVisualCorrectionEnabled,
+      setDebugVisualCorrectionEnabled: (value: boolean) => {
+        this.debugVisualCorrectionEnabled = value;
+      },
+      debugReconciliationOverrideEnabled: this.debugReconciliationOverrideEnabled,
+      setDebugReconciliationOverrideEnabled: (value: boolean) => {
+        this.debugReconciliationOverrideEnabled = value;
+      },
+      getDebugActionContext: () => this.getDebugActionContext(),
+    };
+  }
+
   setLocalPlayerDebugVisualVisible(visible: boolean, reason: string): void {
     const localPlayerEntity = this.getLocalPlayerEntity();
     this.playerModelSystem.setLocalAvatarVisible(visible);
@@ -889,6 +1047,89 @@ export class ClientWorldRuntimeCoordinator {
       visible,
       reason,
     });
+  }
+
+  getLocalHordeTeam(): 'human' | 'vampire' {
+    return this.localHordeTeam;
+  }
+
+  applyLocalHordeTeam(team: 'human' | 'vampire'): void {
+    this.localHordeTeam = team;
+    this.stateManager.set('lobby.localPlayer.team', team);
+    this.stateManager.set('player.local.team', team);
+
+    if (team === 'vampire') {
+      this.playerModelSystem.setLocalAppearance({
+        bodyColor: 0x5b2638,
+        accentColor: 0xb84461,
+        legColor: 0x2a1922,
+      });
+      this.gameHUD.setTeam('red');
+    } else {
+      this.playerModelSystem.setLocalAppearance({
+        bodyColor: 0x2f4f7f,
+        accentColor: 0x8ec5ff,
+        legColor: 0x1d2538,
+      });
+      this.gameHUD.setTeam('blue');
+    }
+
+    this.setLocalPlayerDebugVisualVisible(true, `horde_team:${team}`);
+  }
+
+  spawnDebugWall(): void {
+    const em = Engine.getEntityManager();
+    if (!em) return;
+
+    const anchor = this.getLocalSpawnAnchor();
+    const entity = em.createEntity('HordeDebug_Wall', {
+      position: { x: anchor.x + 3, y: 1.5, z: anchor.z + 1 },
+      rotation: { x: 0, y: 0, z: 0 },
+    });
+    entity.addComponent({
+      name: 'render',
+      data: createRenderComponent('box', 0x7d6a52, { width: 3.2, height: 3, depth: 0.65 }),
+    });
+    entity.addComponent({
+      name: 'collider',
+      data: { shape: 'box', width: 3.2, height: 3, depth: 0.65, isStatic: true },
+    });
+    Engine.getEntityRenderer()?.syncEntity(entity);
+    this.gameHUD.showNotification('Debug wall spawned', 2);
+  }
+
+  spawnDebugGoldGenerator(): void {
+    const em = Engine.getEntityManager();
+    if (!em) return;
+
+    const anchor = this.getLocalSpawnAnchor();
+    const entity = em.createEntity('HordeDebug_GoldGenerator', {
+      position: { x: anchor.x - 3, y: 1, z: anchor.z + 1 },
+      rotation: { x: 0, y: 0, z: 0 },
+    });
+    entity.addComponent({
+      name: 'render',
+      data: createRenderComponent('cylinder', 0xd4af37, { radiusTop: 0.8, radiusBottom: 1.1, height: 2, radialSegments: 6 }),
+    });
+    entity.addComponent({
+      name: 'horde_debug_gold_generator',
+      data: { goldPerSecond: 5 },
+    });
+    Engine.getEntityRenderer()?.syncEntity(entity);
+    this.gameHUD.showNotification('Gold generator spawned (debug)', 2);
+  }
+
+  private readInitialHordeTeam(): 'human' | 'vampire' {
+    const raw = this.stateManager.getRaw('lobby.localPlayer.team');
+    return raw === 'vampire' ? 'vampire' : 'human';
+  }
+
+  private getLocalSpawnAnchor(): { x: number; y: number; z: number } {
+    const local = this.getLocalPlayerEntity();
+    if (!local) {
+      return { x: 0, y: 0, z: 0 };
+    }
+    return local.getPosition();
   }
 
   ensurePlayerRuntimeState(playerId: string): void {
@@ -926,7 +1167,7 @@ export class ClientWorldRuntimeCoordinator {
     return getHealthChannelGasSummaryHelper(this.getPlayerRuntimeStateContext());
   }
 
-  private resolveEntityMesh(entityId: string): THREE.Mesh | null {
+  private resolveEntityMesh(entityId: string): THREE.Object3D | null {
     return resolveEntityMeshHelper(entityId, this.playerModelSystem);
   }
 
@@ -991,6 +1232,7 @@ export class ClientWorldRuntimeCoordinator {
       buildForestArena: (id) => this.buildForestArena(id),
       buildFlatTestMap: (id) => this.buildFlatTestMap(id),
       buildRTSTestMap: (id) => this.buildRTSTestMap(id),
+      buildHordeArena: (id) => this.buildHordeArena(id),
     }, sessionId, map);
   }
 

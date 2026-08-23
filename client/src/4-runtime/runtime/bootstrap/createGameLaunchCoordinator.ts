@@ -123,6 +123,12 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
     syncLocalPlayerToAuthoritativeSpawn: (position, rotation) => {
       options.worldRuntime.syncLocalPlayerToAuthoritativeSpawn(position, rotation);
     },
+    syncPlayControllerToLocalRotation: () => {
+      options.worldRuntime.syncPlayControllerToLocalRotation();
+    },
+    syncCameraToLocalPlayerEntity: () => {
+      options.worldRuntime.syncCameraToLocalPlayerEntity();
+    },
     possessLocalPlayerFromEditorCamera: () => {
       return options.worldRuntime.possessLocalPlayerFromEditorCamera();
     },

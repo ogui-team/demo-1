@@ -108,6 +108,7 @@ export {
   deriveSystemDebugState,
   createNetworkFacade,
   createReplicationFacade,
+  setSystemHealthTransitioning,
 } from './SystemHealthCorridor';
 
 export type {
@@ -247,7 +248,7 @@ export {
 } from './EntityAttributes';
 
 // ─── Performance Budgets ────────────────────────────────────────────────────
-// export { PerformanceBudgets } from './PerformanceBudgets'; // TODO: Check exports
+export { PerformanceBudgets } from './PerformanceBudgets';
 
 // ─── Project Config ────────────────────────────────────────────────────────
 export type { ProjectConfig } from './ProjectConfig';

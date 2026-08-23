@@ -84,6 +84,9 @@ export class WorldBuildService {
     this.snapshotSceneRoot = config.snapshotSceneRoot ?? null;
     this.setSceneRoot = config.setSceneRoot ?? null;
     this.onWorldApplied = config.onWorldApplied ?? null;
+
+    // Ensure the editor/runtime environment always has the ground floor in place.
+    this.ensureEnvironmentEntities();
   }
 
   async buildActiveWorldBuffer(reason: string, options: WorldBuildOptions = {}): Promise<WorldBuildResult> {
@@ -141,7 +144,6 @@ export class WorldBuildService {
     if (this.activeWorldBuffer.sceneRoot && this.setSceneRoot) {
       const orderedRoot = this.orderSceneRootForApply(this.activeWorldBuffer.sceneRoot, this.activeWorldBuffer.includeLights);
       this.setSceneRoot(orderedRoot);
-      this.entityRenderer?.rebindSceneMeshes?.();
     }
 
     const result = this.sceneSerializationSystem.deserializeScene(this.activeWorldBuffer.scene, {
@@ -169,7 +171,6 @@ export class WorldBuildService {
     if (this.activeWorldBuffer.sceneRoot && this.setSceneRoot) {
       const orderedRoot = this.orderSceneRootForApply(this.activeWorldBuffer.sceneRoot, this.activeWorldBuffer.includeLights);
       this.setSceneRoot(orderedRoot);
-      this.entityRenderer?.rebindSceneMeshes?.();
     }
 
     const result = this.saveLoadManager.deserializeWorld(this.orderRuntimeWorldForApply(this.activeWorldBuffer.runtimeWorld));
@@ -544,28 +545,27 @@ export class WorldBuildService {
 
   private purgeRuntimeEntitiesForEditorRestore(): void {
     const entities = this.entityManager?.getEntities?.() ?? [];
+    if (!this.entityManager || entities.length === 0) {
+      return;
+    }
+
+    if (typeof (this.entityManager as any).clear === 'function') {
+      (this.entityManager as any).clear();
+      this.entityRenderer?.rebindSceneMeshes?.();
+      return;
+    }
+
     const destroyEntity = this.entityManager?.destroyEntity;
-    if (!destroyEntity || entities.length === 0) {
+    if (!destroyEntity || !this.entityManager || !this.entityManager || !this.entityManager || !this.entityManager || !this.entityManager) {
       return;
     }
 
     let removed = 0;
+    const destroyedEntityIds: string[] = [];
     for (const entity of entities) {
-      const typeLower = (entity.type ?? '').toLowerCase();
-      const isRuntimePlayerType = typeLower === 'localplayer'
-        || typeLower === 'player'
-        || typeLower === 'remoteplayer'
-        || typeLower === 'editorplayermarker'
-        || typeLower === 'staticcolliderdebug';
-      const hasRuntimeMarker = entity.hasComponent?.('localPlayer')
-        || entity.hasComponent?.('dodPlayerAvatar')
-        || entity.hasComponent?.('editorPlayerMarker');
-      if (!isRuntimePlayerType && !hasRuntimeMarker) {
-        continue;
-      }
-
       if (destroyEntity.call(this.entityManager, entity.id)) {
         removed += 1;
+        destroyedEntityIds.push(entity.id);
       }
     }
 
@@ -575,6 +575,7 @@ export class WorldBuildService {
         path: 'entities.runtimeCleanup',
         changedCount: removed,
       });
+      console.log('Attempting to destroy entities:', destroyedEntityIds, 'EntityManager exists:', !!this.entityManager, 'DestroyEntity function:', !!destroyEntity);
     }
   }
 }

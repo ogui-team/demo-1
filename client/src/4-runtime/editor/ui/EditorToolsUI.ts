@@ -20,49 +20,12 @@ export class EditorToolsUI {
    */
   initialize(): void {
     if (this.isInitialized) {
-      console.warn('[EditorToolsUI] Already initialized');
+      console.warn('[EditorToolsUI] Already initialized (toolbar disabled)');
       return;
     }
 
-    const overlay = getEditorUIOverlay();
-    if (!overlay.isReady()) {
-      throw new Error('[EditorToolsUI] EditorUIOverlay not initialized');
-    }
-
-    // Create main toolbar container on the right side of the editor
-    this.toolbarContainer = overlay.createPanel({
-      id: 'editor-tools-toolbar',
-      style: {
-        position: 'absolute',
-        top: '80px',
-        right: '10px',
-        left: 'auto',
-        display: 'none',
-        flexDirection: 'column',
-        alignItems: 'stretch',
-        gap: '8px',
-        zIndex: '10',
-        maxWidth: '240px',
-        backgroundColor: 'rgba(20, 20, 30, 0.92)',
-        padding: '12px',
-        borderRadius: '8px',
-        border: '1px solid rgba(0, 217, 255, 0.3)',
-        fontFamily: "'Courier New', monospace",
-        fontSize: '12px',
-      },
-    });
-
-    // Mount to overlay
-    overlay.mountElement(this.toolbarContainer, 'editor-tools-toolbar');
-
-    // Build toolbar buttons
-    this.buildToolbarButtons();
-
-    // Show the toolbar by default in editor mode
-    this.show();
-
     this.isInitialized = true;
-    console.log('[EditorToolsUI] Editor tools UI initialized (hidden by default)');
+    console.log('[EditorToolsUI] Initialization skipped: editor tools panel is disabled.');
   }
 
   /**

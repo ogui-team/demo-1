@@ -205,6 +205,15 @@ export class HitFeedback {
         `<div style="font-size:10px;margin-top:18px;color:${OGUI.textDim};letter-spacing:2px;">RESPAWNING...</div>`;
     }
 
+    // If pointer lock is active (gameplay), release it so the player can click the death UI
+    if (typeof document !== 'undefined' && typeof document.exitPointerLock === 'function' && document.pointerLockElement) {
+      try {
+        document.exitPointerLock();
+      } catch (err) {
+        // ignore exit failure - browser may reject, but UI will still be shown
+      }
+    }
+
     this.deathOverlayEl.style.opacity = '1';
     this.deathOverlayEl.style.pointerEvents = hasActions ? 'auto' : 'none';
 

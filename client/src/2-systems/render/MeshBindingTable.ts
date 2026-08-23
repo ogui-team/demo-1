@@ -6,7 +6,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 
 interface MeshBindingRecord {
   handle: EntityHandle;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
 }
 
 export class MeshBindingTable {
@@ -23,7 +23,7 @@ export class MeshBindingTable {
    * Bind a mesh to an entity handle.
    * ─ ATOMIC BINDING WATCHDOG: Verify binding integrity BEFORE accepting
    */
-  bind(entityId: string, handle: EntityHandle, mesh: THREE.Mesh): void {
+  bind(entityId: string, handle: EntityHandle, mesh: THREE.Object3D): void {
     // ─ ATOMIC BINDING WATCHDOG: Verify binding integrity BEFORE accepting ─
     const verification = this.verifyBinding(handle, mesh, entityId);
     
@@ -70,7 +70,7 @@ export class MeshBindingTable {
    * ATOMIC BINDING WATCHDOG: Verify that binding conditions are met.
    * ─ Checks: Handle exists in registry, mesh exists, mesh in scene, mesh visible
    */
-  private verifyBinding(handle: EntityHandle, mesh: THREE.Mesh | null, entityId: string): { success: boolean; failures: string[] } {
+  private verifyBinding(handle: EntityHandle, mesh: THREE.Object3D | null, entityId: string): { success: boolean; failures: string[] } {
     const failures: string[] = [];
     
     // Check 1: Handle must exist in EntityRegistry
@@ -110,7 +110,7 @@ export class MeshBindingTable {
   /**
    * Direct bind when verification already done (bypass watchdog).
    */
-  bindVerified(entityId: string, handle: EntityHandle, mesh: THREE.Mesh): void {
+  bindVerified(entityId: string, handle: EntityHandle, mesh: THREE.Object3D): void {
     for (const [boundEntityId, binding] of [...this.bindings.entries()]) {
       if (boundEntityId === entityId) {
         continue;
@@ -222,7 +222,7 @@ export class MeshBindingTable {
    * Get mesh info for a given kernel handle.
    * Returns {mesh, name} or null if not found.
    */
-  getMeshForHandle(handle: EntityHandle): { mesh: THREE.Mesh; name?: string } | null {
+  getMeshForHandle(handle: EntityHandle): { mesh: THREE.Object3D; name?: string } | null {
     for (const [entityId, binding] of this.bindings.entries()) {
       if (binding.handle === handle) {
         return {
@@ -261,7 +261,7 @@ export class MeshBindingTable {
     }
   }
 
-  private removeBoundMesh(mesh: THREE.Mesh): void {
+  private removeBoundMesh(mesh: THREE.Object3D): void {
     const parent = mesh.parent;
     if (parent) {
       parent.remove(mesh);

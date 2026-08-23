@@ -34,8 +34,7 @@ import type {
   IPhysicsSystem,
   IMeshBinding,
   IEngineRuntime,
-  // TODO (Phase 3): Create @engine/0-foundation/public-api and import foundation types
-} from '@engine/1-kernel/core/public-api'; // Temporary: core re-exports some foundation interfaces
+} from '@engine/1-kernel/core/public-api'; // Temporary foundation interface imports from core public API
 
 // ============================================================
 // TYPES

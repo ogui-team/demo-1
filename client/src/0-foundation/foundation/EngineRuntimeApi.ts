@@ -364,7 +364,9 @@ export function clearEngineContext(): void {
 
 export function destroyRuntimeOnStop(): void {
   wallDraftingTool?.destroy();
+  splineDraftingTool?.destroy();
   wallDraftingTool = null;
+  splineDraftingTool = null;
 }
 
 export function runRuntimeCleanup(): void {
@@ -399,6 +401,20 @@ let controlTower: ControlTower | null = null;
 let debugOverlay: DebugOverlay | null = null;
 let systemContext: SystemContext | null = null;
 let systemRegistry: SystemRegistry | null = null;
+
+function resolveRuntimeSystem<T>(current: T | null, systemId: string): T | null {
+  if (current) return current;
+  const runtimeSystem = getSystem(systemId) as T | null;
+  if (runtimeSystem != null) return runtimeSystem;
+  if (!systemContext) return null;
+
+  const resolvedByContext = systemContext.resolveSystem?.(systemId) as T | null;
+  if (resolvedByContext != null) return resolvedByContext;
+
+  // If the system is not available yet, return null rather than forcing proxy access.
+  // This avoids warning noise when editor/game transition is still completing.
+  return null;
+}
 
 /**
  * Subscribe to update events
@@ -665,7 +681,7 @@ export function getModeManger() {
 }
 
 export function getPlayController(): PlayController | null {
-  return playController;
+  return resolveRuntimeSystem(playController, 'playController');
 }
 
 /**
@@ -700,43 +716,51 @@ export function getEditorMenu(): EditorMenu | null {
 }
 
 export function getSelectionSystem(): SelectionSystem | null {
-  return selectionSystem;
+  return resolveRuntimeSystem(selectionSystem, 'selectionSystem');
 }
 
 export function getGizmoSystem(): GizmoSystem | null {
-  return gizmoSystem;
+  return resolveRuntimeSystem(gizmoSystem, 'gizmoSystem');
 }
 
 export function getComponentInspector(): ComponentInspector | null {
-  return componentInspector;
+  return resolveRuntimeSystem(componentInspector, 'componentInspector');
 }
 
 export function getEditorToolCoordinator(): EditorToolCoordinator | null {
-  return editorToolCoordinator;
+  return resolveRuntimeSystem(editorToolCoordinator, 'editorToolCoordinator');
 }
 
 export function getPrefabPlacementSystem(): PrefabPlacementSystem | null {
-  return prefabPlacementSystem;
+  return resolveRuntimeSystem(prefabPlacementSystem, 'prefabPlacementSystem');
 }
 
 export function getEditorPainterSystem(): EditorPainterSystem | null {
-  return editorPainterSystem;
+  return resolveRuntimeSystem(editorPainterSystem, 'editorPainterSystem');
 }
 
 export function getTriggerVolumeTool(): TriggerVolumeTool | null {
-  return triggerVolumeTool;
+  return resolveRuntimeSystem(triggerVolumeTool, 'triggerVolumeTool');
+}
+
+export function getTerrainPenTool(): TerrainPenTool | null {
+  return resolveRuntimeSystem(terrainPenTool, 'terrainPenTool');
 }
 
 export function getWallDraftingTool(): WallDraftingTool | null {
-  return wallDraftingTool;
+  return resolveRuntimeSystem(wallDraftingTool, 'wallDraftingTool');
+}
+
+export function getSplineDraftingTool(): SplineDraftingTool | null {
+  return resolveRuntimeSystem(splineDraftingTool, 'splineDraftingTool');
 }
 
 export function getBiomeSystem(): BiomeSystem | null {
-  return biomeSystem;
+  return resolveRuntimeSystem(biomeSystem, 'biomeSystem');
 }
 
 export function getRoomGroupingSystem(): RoomGroupingSystem | null {
-  return roomGroupingSystem;
+  return resolveRuntimeSystem(roomGroupingSystem, 'roomGroupingSystem');
 }
 
 /**
@@ -839,11 +863,11 @@ export function getConsole(): GameConsole | null {
 }
 
 export function getInputRouter(): InputRouter | null {
-  return inputRouter;
+  return resolveRuntimeSystem(inputRouter, 'inputRouter');
 }
 
 export function getPhysGunSystem(): PhysGunSystem | null {
-  return physGunSystem;
+  return resolveRuntimeSystem(physGunSystem, 'physGunSystem');
 }
 
 export function getInventoryGridManager(): InventoryGridManager | null {
@@ -862,22 +886,29 @@ export function getRuntimePlayerId(): string | null {
 }
 
 export function ensureGameplayUiActive(): void {
-  inventoryGridUI?.enable();
-  if (toolbarSystem) {
-    toolbarSystem.setPhysGunCallbacks(
-      () => physGunSystem?.activate(),
-      () => physGunSystem?.deactivate(),
-    );
-    toolbarSystem.enable();
-  }
+	enablePlayRuntimeLifecycleInternal(
+		{
+			playController,
+			editorController,
+			selectionSystem,
+			physGunSystem,
+			pickupSystem,
+			inventoryGridManager,
+			inventoryGridUI,
+			toolbarSystem,
+			preferredRuntimePlayerId,
+			networkManager,
+		},
+		false,
+	);
 }
 
 export function getToolbarSystem(): ToolbarSystem | null {
-  return toolbarSystem;
+  return resolveRuntimeSystem(toolbarSystem, 'toolbarSystem');
 }
 
 export function getInventoryGridUI(): InventoryGridUI | null {
-  return inventoryGridUI;
+  return resolveRuntimeSystem(inventoryGridUI, 'inventoryGridUI');
 }
 
 export function getInteractionManager(): InteractionManager | null {
@@ -889,7 +920,7 @@ export function getPickupSystem(): PickupSystem | null {
 }
 
 export function getInputManager(): InputManager | null {
-  return inputManager;
+  return resolveRuntimeSystem(inputManager, 'inputManager');
 }
 
 export function getEngineDiagnostics(): EngineDiagnostics | null {
@@ -977,6 +1008,15 @@ export type { AppState };
 export function createLocalPlayerEntity(color: number = 0xffff00): void {
   if (!entityManager) {
     console.warn('[Engine] EntityManager not available');
+    return;
+  }
+
+  // Reuse the authoritative player created by the network bootstrap instead
+  // of adding another LocalPlayer on every editor/play transition.
+  const existingLocalPlayer = entityManager.getEntities().find((entity) => entity.hasComponent('localPlayer'));
+  if (existingLocalPlayer) {
+    localPlayerEntityId = existingLocalPlayer.id;
+    getEntityRenderer()?.syncEntity(existingLocalPlayer);
     return;
   }
 
@@ -1198,5 +1238,4 @@ export function getGasItemSystem(): ItemInstanceSystem | null {
 }
 
 export { time, random, timer } from './EngineGlobals';
-
 

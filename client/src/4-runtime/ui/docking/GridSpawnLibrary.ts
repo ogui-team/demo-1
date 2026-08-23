@@ -5,8 +5,6 @@
  * Supports drag-and-drop and click-to-spawn.
  */
 
-import * as THREE from 'three';
-import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera } from '../preview/RenderDataPreview';
 import type { SpawnLibraryMetadata } from '../SpawnLibraryMetadata';
 
 export interface GridSpawnLibraryOptions {
@@ -26,16 +24,6 @@ export class GridSpawnLibrary {
   private readonly options: GridSpawnLibraryOptions;
   private selectedCategory: string | null = null;
   private categories: Map<string, SpawnLibraryMetadata[]> = new Map();
-  private readonly previewCache: Map<string, string> = new Map();
-  private previewRendererCanvas: HTMLCanvasElement | null = null;
-  private previewRenderer: THREE.WebGLRenderer | null = null;
-  private readonly hoverAnimationHandles: Map<HTMLCanvasElement, number> = new Map();
-  private readonly hoverPreviewScenes: WeakMap<HTMLCanvasElement, {
-    scene: THREE.Scene;
-    camera: THREE.PerspectiveCamera;
-    object: THREE.Object3D;
-    lastFrameTime: number;
-  }> = new WeakMap();
 
   constructor(options: GridSpawnLibraryOptions) {
     this.options = options;
@@ -272,18 +260,11 @@ export class GridSpawnLibrary {
     card.addEventListener('mouseenter', () => {
       card.style.background = 'var(--suite-bg-2)';
       card.style.borderColor = 'var(--suite-fg-1)';
-      if (entry.previewRenderData) {
-        this.startHoverAnimation(canvas, entry);
-      }
     });
 
     card.addEventListener('mouseleave', () => {
       card.style.background = 'var(--suite-bg-0)';
       card.style.borderColor = 'var(--suite-border)';
-      this.stopHoverAnimation(canvas);
-      if (entry.previewRenderData) {
-        this.renderPreview(canvas, entry);
-      }
     });
 
     // Thumbnail canvas for 3D preview
@@ -307,12 +288,10 @@ export class GridSpawnLibrary {
     canvas.style.cssText = 'width:100%;height:100%;display:block;';
     thumbnailContainer.appendChild(canvas);
 
-    // Render preview thumbnail
-    if (entry.previewRenderData) {
-      this.renderPreview(canvas, entry);
-    } else {
-      this.renderThumbnail(canvas, entry);
-    }
+    // Keep library cards purely 2D. Creating WebGL contexts for thumbnails can
+    // exhaust the browser context budget and make the actual editor renderer
+    // lose its context during drag-and-drop.
+    this.renderThumbnail(canvas, entry);
 
     // Label
     const label = document.createElement('div');
@@ -381,125 +360,6 @@ export class GridSpawnLibrary {
 
     card.append(thumbnailContainer, label, category);
     return card;
-  }
-
-  private renderPreview(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
-    const cacheKey = entry.id;
-    const cachedDataUrl = this.previewCache.get(cacheKey);
-    if (cachedDataUrl) {
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const image = new Image();
-      image.onload = () => {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      };
-      image.src = cachedDataUrl;
-      return;
-    }
-
-    const renderData = entry.previewRenderData;
-    if (!renderData) {
-      this.renderThumbnail(canvas, entry);
-      return;
-    }
-
-    const scene = new THREE.Scene();
-    const camera = createPreviewCamera(canvas);
-    addStandardPreviewLights(scene);
-    addPreviewGround(scene);
-
-    const previewObject = buildRenderDataPreview(renderData);
-    if (!previewObject) {
-      this.renderThumbnail(canvas, entry);
-      return;
-    }
-    previewObject.rotation.set(-0.18, 0.25, 0);
-    scene.add(previewObject);
-
-    if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) {
-      this.renderThumbnail(canvas, entry);
-      return;
-    }
-
-    const sharedRenderer = this.previewRenderer;
-    if (!sharedRenderer) {
-      this.renderThumbnail(canvas, entry);
-      return;
-    }
-
-    sharedRenderer.render(scene, camera);
-
-    try {
-      const dataUrl = this.previewRendererCanvas?.toDataURL('image/png');
-      if (dataUrl) {
-        this.previewCache.set(cacheKey, dataUrl);
-      }
-    } catch (error) {
-      // Ignore preview caching failures
-    }
-  }
-
-  private startHoverAnimation(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
-    if (this.hoverAnimationHandles.has(canvas)) return;
-    const renderData = entry.previewRenderData;
-    if (!renderData) return;
-    if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) return;
-
-    let preview = this.hoverPreviewScenes.get(canvas);
-    if (!preview) {
-      const scene = new THREE.Scene();
-      const camera = createPreviewCamera(canvas);
-      addStandardPreviewLights(scene);
-      addPreviewGround(scene);
-
-      const previewObject = buildRenderDataPreview(renderData);
-      if (!previewObject) return;
-      previewObject.rotation.set(-0.18, 0.25, 0);
-      scene.add(previewObject);
-
-      preview = {
-        scene,
-        camera,
-        object: previewObject,
-        lastFrameTime: performance.now(),
-      };
-      this.hoverPreviewScenes.set(canvas, preview);
-    }
-
-    const tick = (timestamp: number) => {
-      const currentPreview = this.hoverPreviewScenes.get(canvas);
-      if (!currentPreview) return;
-      const dt = Math.max(0, Math.min(0.1, (timestamp - currentPreview.lastFrameTime) / 1000));
-      currentPreview.lastFrameTime = timestamp;
-      currentPreview.object.rotation.y += dt * 0.4;
-      currentPreview.object.rotation.y %= Math.PI * 2;
-
-      if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) return;
-      const sharedRenderer = this.previewRenderer;
-      if (!sharedRenderer) return;
-      sharedRenderer.render(currentPreview.scene, currentPreview.camera);
-
-      const ctx = canvas.getContext('2d');
-      if (ctx && this.previewRendererCanvas) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(this.previewRendererCanvas, 0, 0, canvas.width, canvas.height);
-      }
-
-      const handle = requestAnimationFrame(tick);
-      this.hoverAnimationHandles.set(canvas, handle);
-    };
-
-    const handle = requestAnimationFrame(tick);
-    this.hoverAnimationHandles.set(canvas, handle);
-  }
-
-  private stopHoverAnimation(canvas: HTMLCanvasElement): void {
-    const handle = this.hoverAnimationHandles.get(canvas);
-    if (handle != null) {
-      cancelAnimationFrame(handle);
-      this.hoverAnimationHandles.delete(canvas);
-    }
   }
 
   private renderThumbnail(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
@@ -626,32 +486,6 @@ export class GridSpawnLibrary {
     ctx.strokeRect(15, 55, 70, 15);
   }
 
-  private ensureSharedPreviewRenderer(width: number, height: number): boolean {
-    if (this.previewRenderer && this.previewRendererCanvas) {
-      if (this.previewRendererCanvas.width !== width || this.previewRendererCanvas.height !== height) {
-        this.previewRendererCanvas.width = width;
-        this.previewRendererCanvas.height = height;
-        this.previewRenderer.setSize(width, height, false);
-      }
-      return true;
-    }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    canvas.style.display = 'none';
-    document.body.appendChild(canvas);
-
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    renderer.setClearColor(0x090909, 1);
-    renderer.setSize(width, height, false);
-    renderer.setPixelRatio(window.devicePixelRatio ?? 1);
-
-    this.previewRendererCanvas = canvas;
-    this.previewRenderer = renderer;
-    return true;
-  }
-
   private drawOctahedron(ctx: CanvasRenderingContext2D, color: string): void {
     ctx.fillStyle = color;
     ctx.beginPath();
@@ -668,20 +502,6 @@ export class GridSpawnLibrary {
   }
 
   destroy(): void {
-    for (const handle of this.hoverAnimationHandles.values()) {
-      cancelAnimationFrame(handle);
-    }
-    this.hoverAnimationHandles.clear();
-
-    if (this.previewRenderer) {
-      this.previewRenderer.dispose();
-      this.previewRenderer = null;
-    }
-    if (this.previewRendererCanvas && this.previewRendererCanvas.parentElement) {
-      this.previewRendererCanvas.parentElement.removeChild(this.previewRendererCanvas);
-      this.previewRendererCanvas = null;
-    }
-
     if (this.searchInput) {
       this.searchInput.replaceChildren?.();
     }

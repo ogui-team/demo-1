@@ -1,4 +1,5 @@
 import * as Engine from '../../../0-foundation/foundation/Engine';
+import { setSystemHealthTransitioning } from '@engine/1-kernel/core/SystemHealthCorridor';
 import type { LocalPlayerBootstrapCoordinator } from '../../../2-systems/gameplay/game/LocalPlayerBootstrapCoordinator';
 import type { CharacterActorSystem } from '../../../2-systems/gameplay/game/CharacterActorSystem';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
@@ -69,37 +70,50 @@ export interface EditorTransitionRuntimeResetContext {
 export type RuntimeCleanupContext = RuntimeResetContext | EditorTransitionRuntimeResetContext;
 
 export function hardResetRuntimeStateHelper(context: RuntimeResetContext, reason: string): void {
-  context.stopInputSending();
-  context.localPlayerBootstrapCoordinator.reset();
-  context.playerModelSystem.setLocalPlayerId('');
-  context.playerModelSystem.bindLocalPlayerEntity(null);
-  context.globalWorldLightManager.clearFallbackLights();
-  context.setPendingPlayLightingFallbackRequired(false);
-  context.clearActiveLevel();
-  context.vfxMaker.clear();
-  context.worldObjectAuthorityService.clear();
-  context.cleanupGeneratedMapArtifacts(`hard_reset:${reason}`);
-  context.playerModelSystem.clearAll();
-  context.characterActorSystem.clearRuntimeState();
-  context.abilitySystem.clearRuntimeState();
-  context.dummyEnemySystem.clearAll();
-  context.weaponSystem.clearAll();
-  context.inventorySystem.clearAll();
-  context.healthSystem.clearAll();
-  Engine.getGasEffectSystem()?.clearAll();
-  Engine.getGasItemSystem()?.clearAll();
-  Engine.getGasAttributeStore()?.clearAll();
-  context.gameModeManager.resetSessionState(reason);
-  Engine.getPlayController()?.reset();
-  Engine.getPlayController()?.bind(null);
-  Engine.setRuntimePlayerId(null);
-  Engine.getEntityManager()?.clear();
-  context.prefabSystem.rebuildFromEntityManager();
-  context.networkSyncSystem.resetRuntimeState();
-  context.collisionAuthoritySystem.clearDynamicColliders();
-  context.spawnSystem.clearSpawnPoints();
-  context.setCorridor2DTestSceneBootstrapped(false);
-  context.gameBus.emit('RUNTIME_RESET', {});
+  setSystemHealthTransitioning(true);
+  Engine.getToolbarSystem()?.disable();
+  Engine.getToolbarSystem()?.clearPhysGunSlot?.();
+  Engine.getPhysGunSystem()?.deactivate();
+  Engine.getPhysGunSystem()?.disable();
+  Engine.getInventoryGridUI()?.disable();
+  Engine.getEditorToolCoordinator()?.reset('hard_reset');
+  context.gameBus.emit('ENGINE_RESET', { reason: `hard_reset:${reason}` });
+
+  try {
+    context.stopInputSending();
+    context.localPlayerBootstrapCoordinator.reset();
+    context.playerModelSystem.setLocalPlayerId('');
+    context.playerModelSystem.bindLocalPlayerEntity(null);
+    context.globalWorldLightManager.clearFallbackLights();
+    context.setPendingPlayLightingFallbackRequired(false);
+    context.clearActiveLevel();
+    context.vfxMaker.clear();
+    context.worldObjectAuthorityService.clear();
+    context.cleanupGeneratedMapArtifacts(`hard_reset:${reason}`);
+    context.playerModelSystem.clearAll();
+    context.characterActorSystem.clearRuntimeState();
+    context.abilitySystem.clearRuntimeState();
+    context.dummyEnemySystem.clearAll();
+    context.weaponSystem.clearAll();
+    context.inventorySystem.clearAll();
+    context.healthSystem.clearAll();
+    Engine.getGasEffectSystem()?.clearAll();
+    Engine.getGasItemSystem()?.clearAll();
+    Engine.getGasAttributeStore()?.clearAll();
+    context.gameModeManager.resetSessionState(reason);
+    Engine.getPlayController()?.reset();
+    Engine.getPlayController()?.bind(null);
+    Engine.setRuntimePlayerId(null);
+    Engine.getEntityManager()?.clear();
+    context.prefabSystem.rebuildFromEntityManager();
+    context.networkSyncSystem.resetRuntimeState();
+    context.collisionAuthoritySystem.clearDynamicColliders();
+    context.spawnSystem.clearSpawnPoints();
+    context.setCorridor2DTestSceneBootstrapped(false);
+    context.gameBus.emit('RUNTIME_RESET', {});
+  } finally {
+    setSystemHealthTransitioning(false);
+  }
 }
 
 export function cleanupEditorTransitionRuntimeStateHelper(context: RuntimeCleanupContext): void {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { registerModelTemplate, registerObject3D, hasAsset, createInstance, getAssetOptions, listRegisteredAssets, invalidateAsset, clearRegistry } from '@engine/gameplay/systems/AssetRegistry'
+import { registerAsset, registerModelTemplate, registerObject3D, hasAsset, createInstance, getAssetOptions, listRegisteredAssets, invalidateAsset, clearRegistry } from '@engine/gameplay/systems/AssetRegistry'
 import { dispose } from '@engine/gameplay/systems/AssetLoader'
 
 describe('AssetRegistry', () => {
@@ -45,5 +45,25 @@ describe('AssetRegistry', () => {
 
     invalidateAsset('template-1')
     expect(getAssetOptions('template-1')).toBeNull()
+  })
+
+  it('registers a runtime model asset entry and clones its direct data', () => {
+    const root = new THREE.Object3D()
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
+    root.add(mesh)
+
+    registerAsset({
+      id: 'runtime-1',
+      type: 'model',
+      path: '/assets/models/runtime-1',
+      data: root,
+    })
+
+    expect(hasAsset('runtime-1')).toBe(true)
+
+    const instance = createInstance('runtime-1')
+    expect(instance).not.toBeNull()
+    expect(instance?.userData.assetRegistryKey).toBe('runtime-1')
+    expect(instance?.userData.sharedAssetInstance).toBe(true)
   })
 })

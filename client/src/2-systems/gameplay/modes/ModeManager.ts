@@ -99,6 +99,7 @@ class ModeManager {
     if (mode === this.state.currentMode) {
       if (options.cameraAuthority) {
         setCameraAuthority(options.cameraAuthority);
+        console.log(`[Mode] Camera authority forced to ${options.cameraAuthority} while staying in ${mode} mode`);
       }
       return;
     }
@@ -121,12 +122,16 @@ class ModeManager {
 
     // Enter new mode
     if (mode === 'editor') {
-      setCameraAuthority(options.cameraAuthority ?? 'editor');
+      const authority = options.cameraAuthority ?? 'editor';
+      setCameraAuthority(authority);
+      console.log(`[Mode] Camera authority set to ${authority} while entering editor mode`);
       setContext('editor');
       this.notifyEnterEditor();
       this.restoreSceneState();
     } else if (mode === 'play') {
-      setCameraAuthority(options.cameraAuthority ?? 'game');
+      const authority = options.cameraAuthority ?? 'game';
+      setCameraAuthority(authority);
+      console.log(`[Mode] Camera authority set to ${authority} while entering play mode`);
       setContext('game');
       this.notifyEnterPlay();
     }

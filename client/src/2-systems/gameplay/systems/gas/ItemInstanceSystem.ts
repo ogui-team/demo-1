@@ -531,4 +531,8 @@ export class ItemInstanceSystem {
       changedCount: 1,
     });
   }
+
+  update(): void {
+    // ItemInstanceSystem is event-driven and doesn't require frame-based updates
+  }
 }

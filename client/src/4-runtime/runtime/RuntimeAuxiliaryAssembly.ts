@@ -477,8 +477,8 @@ export class RuntimeAuxiliaryAssembly {
     });
 
     // Show kill confirm when a dummy enemy is destroyed (pistol / shotgun kills in horde).
-    (gameBus as any).on('DUMMY_DIED', (event: any) => {
-      this.hitFeedbackBridge.showKillConfirm(event?.handle?.toString?.() ?? 'enemy');
+    gameBus.on('DUMMY_DIED', ({ handle }) => {
+      this.hitFeedbackBridge.showKillConfirm(handle?.toString?.() ?? 'enemy');
     });
 
     (gameBus as any).on('ENTITY_HIT', (event: any) => {
@@ -856,8 +856,8 @@ export class RuntimeAuxiliaryAssembly {
     }
 
     switch (activeGameMode) {
-      case 'drift_bomb':
-        return 'Drift Bomb';
+      case 'drift_defusal':
+        return 'Drift Defusal';
       case 'sandbox':
         return 'Sandbox';
       case 'horde':

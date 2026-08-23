@@ -95,8 +95,14 @@ interface MutableSystemShape extends Partial<EngineSystem> {
 }
 
 const corridorWarnings = new Set<string>();
+let runtimeTransitioning = false;
+
+export function setSystemHealthTransitioning(value: boolean): void {
+  runtimeTransitioning = value;
+}
 
 function warnOnce(key: string, message: string): void {
+  if (runtimeTransitioning) return;
   if (corridorWarnings.has(key)) return;
   corridorWarnings.add(key);
   console.warn(message);
@@ -227,13 +233,20 @@ export function deriveSystemCapabilities(system: unknown): SystemCapabilities {
   };
 }
 
+const optionalEditorSystems = new Set(['toolbarSystem', 'physGunSystem']);
+
 export function createSystemAccessProxy(resolveSystem: (name: string) => unknown): SystemContextSystems {
   return new Proxy({}, {
     get: (_target, prop) => {
       if (typeof prop !== 'string') return undefined;
       const resolved = resolveSystem(prop);
-      if (resolved == null && hasCompletedBootstrapRegistration()) {
-        warnOnce(`systems:${prop}`, `[Corridor] ctx.systems.${prop} was accessed before the system was registered or bound`);
+      if (resolved == null) {
+        if (optionalEditorSystems.has(prop)) {
+          return undefined;
+        }
+        if (hasCompletedBootstrapRegistration()) {
+          warnOnce(`systems:${prop}`, `[Corridor] ctx.systems.${prop} was accessed before the system was registered or bound`);
+        }
       }
       return resolved;
     },

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { type Entity, type Vector3 } from '@engine/1-kernel/core/public-api';
+import type { SpatialCellBounds } from '../../2-systems/gameplay/systems/SpatialGridSystem';
 import type { MaterialManager } from '../../2-systems/gameplay/systems/MaterialManager';
-import type { PrefabDefinition, RuntimePrefabVariantDefinition } from '../../2-systems/gameplay/systems/PrefabSystem';
+import type { PrefabDefinition } from '../../2-systems/gameplay/systems/PrefabSystem';
+import type { RuntimePrefabVariantDefinition } from '@shared/contracts';
 import type { SerializedSceneEntity } from '../editor/SceneSerializationSystem';
 import type {
   BiomeSpawnTableEntry,

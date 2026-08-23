@@ -34,13 +34,25 @@ const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { damage: 20, range: 30, rateOfFire: 3 },
   },
   {
+    id: 'weapon_shotgun',
+    label: 'Shotgun',
+    type: 'weapon',
+    gridW: 3,
+    gridH: 1,
+    maxStack: 1,
+    description: 'Close-range scattergun for horde defense.',
+    color: '#18120c',
+    symbol: 'SGN',
+    stats: { damage: 70, range: 14, rateOfFire: 1 },
+  },
+  {
     id: 'weapon_rifle_ar',
     label: 'Assault Rifle',
     type: 'weapon',
     gridW: 2,
     gridH: 3,
     maxStack: 1,
-    description: 'Drift Bomb attacker rifle loadout.',
+    description: 'Drift Defusal attacker rifle loadout.',
     color: '#0c1820',
     symbol: 'RFL',
     stats: { damage: 35, range: 60, rateOfFire: 8 },
@@ -117,8 +129,8 @@ const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     symbol: 'PHY',
   },
   {
-    id: 'drift_bomb_device',
-    label: 'Drift Bomb',
+    id: 'drift_defusal_device',
+    label: 'Defusal Device',
     type: 'misc',
     gridW: 2,
     gridH: 2,
@@ -236,6 +248,11 @@ export class InventoryGridManager {
 
   /** Guard against the double fire-and-forget in SessionLifecycleCoordinator. */
   private initInProgressForPlayer: string | null = null;
+
+  /** Returns true when the inventory has been successfully initialized (online or offline). */
+  isInitialized(): boolean {
+    return this.inventory !== null;
+  }
 
   private changeCallbacks: Array<(inv: GridInventory) => void> = [];
   private catalogReadyCallbacks: Array<() => void> = [];

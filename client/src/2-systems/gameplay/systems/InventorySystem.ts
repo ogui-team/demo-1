@@ -163,8 +163,6 @@ export class InventorySystem {
     this.registerInventoryCommands();
 
     // BRIDGE: Subscribe to network inventory sync events from gameBus
-    // This fixes the "Inventory Silo" by allowing the gameplay domain (InventorySystem)
-    // to receive inventory sync events from the network domain (MultiplayerClient)
     this.eventBusUnsubscribers.push(
       gameBus.on('networkInventorySyncReceived', (payload) => {
         this.onNetworkInventorySync(payload.inventory);
@@ -184,11 +182,21 @@ export class InventorySystem {
       gameBus.on('LIFECYCLE_PLAY_ACTIVE', () => {
         this.activePhase = 'PLAY_ACTIVE';
         this.isPlayActive = true;
+
+        // ─── NEW: Flush and sync all inventories loaded during the setup phase ───
+        for (const playerId of this.inventories.keys()) {
+          this.syncInventory(playerId);
+        }
+
         if (!this.didEmitForceInventoryRefresh) {
           this.didEmitForceInventoryRefresh = true;
+          
+          // Safe evaluation check to prevent unhandled ReferenceError if Engine is not globally available
+          const currentTimestamp = (globalThis as any).Engine?.time?.now() ?? Date.now();
+
           gameBus.emit('FORCE_INVENTORY_REFRESH', {
             phase: this.activePhase,
-            timestamp: Engine.time.now(),
+            timestamp: currentTimestamp,
           });
         }
       }),
@@ -200,8 +208,6 @@ export class InventorySystem {
     );
 
     // BRIDGE: Subscribe to ammo state sync events from WeaponSystem via gameBus
-    // This fixes the "Ammo State Silo" by allowing InventorySystem to receive
-    // ammo updates from WeaponSystem without tight coupling
     this.eventBusUnsubscribers.push(
       gameBus.on('ammoStateSyncBridge', (payload) => {
         this.onAmmoStateSync(payload.playerId, payload.weaponId, {
@@ -838,11 +844,12 @@ export class InventorySystem {
   private syncInventory(playerId: string): void {
     const inventory = this.inventories.get(playerId);
     if (!inventory || !this.state) return;
+    
     if (!this.isPlayActive) {
-      inventory.slots = [];
-      inventory.equippedSlotIndex = -1;
+      // Early exit during setup phases so starting items are not destructively cleared
       return;
     }
+    
     this.state.set(`inventory.${playerId}`, {
       ...inventory,
       slots: inventory.slots.map((slot) => ({ ...slot })),

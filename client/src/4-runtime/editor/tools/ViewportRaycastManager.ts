@@ -17,6 +17,15 @@ export interface ViewportRaycastConfig {
   raycastDistance?: number;
 }
 
+export function getEngineCanvas(): HTMLCanvasElement | null {
+  const primary = document.querySelector('canvas[data-engine-canvas="true"]') as HTMLCanvasElement | null;
+  if (primary) return primary;
+
+  const canvases = Array.from(document.querySelectorAll('canvas')) as HTMLCanvasElement[];
+  const visible = canvases.find((canvas) => canvas.offsetParent !== null && canvas.clientWidth > 0 && canvas.clientHeight > 0);
+  return visible ?? canvases[0] ?? null;
+}
+
 export class ViewportRaycastManager {
   private readonly raycaster: THREE.Raycaster;
 

@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import * as Engine from '../../../0-foundation/foundation/Engine';
-import { Entity, FeatureManager, FeatureKey, FEATURE_META } from '@engine/1-kernel/core/public-api';
-import { gameBus, logEvent } from '@engine/1-kernel/core/public-api';
+import { Entity, FeatureManager, FeatureKey, FEATURE_META, gameBus, logEvent, matchesRaycastLayers } from '@engine/1-kernel/core/public-api';
 import { getSavedLevelNames, loadLevelFromStorage, runWithLoading } from '../../ui/LevelPersistence';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { GameLaunchCoordinator } from '../../../2-systems/gameplay/game/GameLaunchCoordinator';
@@ -11,6 +10,8 @@ import type { GameAudioManager } from '../../../2-systems/gameplay/systems/GameA
 import type { MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 import type { UICompositionCoordinator } from '../../ui/UICompositionCoordinator';
 import type { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
+import * as AssetLoader from '../../../2-systems/gameplay/systems/AssetLoader';
+import { MapModeManager } from '../../../2-systems/gameplay/game/MapModeManager';
 import type { MultiplayerRuntimeCoordinator } from '../coordinators/MultiplayerRuntimeCoordinator';
 import { EditorDockLayout } from '../../ui/docking/EditorDockLayout';
 import { AuthAvatarBadge } from '../../ui/docking/AuthAvatarBadge';
@@ -331,6 +332,52 @@ export async function createRuntimeUiCompositionCoordinator(
       persistenceActionInFlight = false;
     }
   };
+
+  const importModelFromGltf = async (): Promise<void> => {
+    if (persistenceActionInFlight) return;
+    persistenceActionInFlight = true;
+    try {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.gltf,.glb';
+      const file = await new Promise<File | null>((resolve) => {
+        input.onchange = () => {
+          const selected = input.files && input.files.length > 0 ? input.files[0] : null;
+          resolve(selected);
+        };
+        input.click();
+      });
+      if (!file) return;
+
+      const buffer = await file.arrayBuffer();
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+      const loader = new GLTFLoader();
+      const gltf = await new Promise<unknown>((resolve, reject) => {
+        if (file.name.toLowerCase().endsWith('.glb')) {
+          loader.parse(buffer, '', resolve, reject);
+        } else {
+          const text = new TextDecoder().decode(buffer);
+          loader.parse(text, '', resolve, reject);
+        }
+      });
+
+      const baseName = file.name.replace(/\.(gltf|glb)$/i, '').trim() || 'imported_model';
+      let assetKey = baseName;
+      let suffix = 1;
+      while (AssetLoader.has(assetKey)) {
+        assetKey = `${baseName}_${suffix++}`;
+      }
+      AssetLoader.register(assetKey, gltf as any);
+
+      window.alert(`Imported model as asset key "${assetKey}". Use meshType "custom" and geometry.assetKey "${assetKey}" to render it.`);
+    } catch (error) {
+      console.error('[createRuntimeUiCompositionCoordinator] Failed to import model', error);
+      window.alert(error instanceof Error ? error.message : 'Failed to import model.');
+    } finally {
+      persistenceActionInFlight = false;
+    }
+  };
+
   window.addEventListener('editor:save-shortcut', (() => { void saveCurrentMap(); }) as EventListener);
   const selectionSystem = Engine.getSelectionSystem();
   const getEntityLabel = (entity: Entity | null | undefined): string => {
@@ -521,6 +568,10 @@ export async function createRuntimeUiCompositionCoordinator(
         timestamp: Engine.time.now(),
       });
     },
+    getActiveTool: () => {
+      const toolCoordinator = Engine.getEditorToolCoordinator();
+      return toolCoordinator?.getActiveTool() ?? 'SELECT';
+    },
     onGetEditorMode: () => {
       const toolCoordinator = Engine.getEditorToolCoordinator();
       return toolCoordinator?.getEditorMode() ?? 'OBJECT_SELECT';
@@ -543,6 +594,7 @@ export async function createRuntimeUiCompositionCoordinator(
     onSave: () => { void saveCurrentMap(); },
     onExport: () => { void exportCurrentMap(); },
     onImport: () => { void importMapFromJson(); },
+    onImportModel: () => { void importModelFromGltf(); },
   });
 
   let placementSnapEnabled = true;
@@ -867,12 +919,50 @@ export async function createRuntimeUiCompositionCoordinator(
     previewMesh.name = 'editor_drag_preview';
     previewMesh.renderOrder = 999;
     previewMesh.visible = true;
+    previewMesh.userData.editorTransient = true;
+    previewMesh.userData.isGizmo = true;
+    previewMesh.traverse((child) => {
+      child.userData.editorTransient = true;
+      child.userData.isGizmo = true;
+    });
     scene.add(previewMesh);
 
     placementSession.state = 'previewing';
     placementSession.prefabId = prefabId;
     placementSession.position = null;
     placementSession.previewMesh = previewMesh;
+  };
+
+  const findPlacementHitPoint = (camera: THREE.Camera, hitPoint: THREE.Vector3): THREE.Vector3 | null => {
+    const scene = Engine.getEngineScene();
+    if (scene) {
+      const objects: THREE.Object3D[] = [];
+      scene.traverseVisible((object) => {
+        if (matchesRaycastLayers(object, ['world'])) {
+          objects.push(object);
+        }
+      });
+      const sceneIntersects = viewportPreviewRaycaster.intersectObjects(objects, true);
+      if (sceneIntersects.length > 0) {
+        return sceneIntersects[0].point.clone();
+      }
+    }
+
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    return viewportPreviewRaycaster.ray.intersectPlane(groundPlane, hitPoint)
+      ? hitPoint.clone()
+      : null;
+  };
+
+  const getFallbackSpawnPosition = (camera: THREE.Camera): { x: number; y: number; z: number } => {
+    const cameraPosition = new THREE.Vector3();
+    camera.getWorldPosition(cameraPosition);
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize().multiplyScalar(5);
+    return {
+      x: cameraPosition.x + forward.x,
+      y: cameraPosition.y + forward.y,
+      z: cameraPosition.z + forward.z,
+    };
   };
 
   const updatePlacementPreview = (clientX: number, clientY: number): void => {
@@ -888,20 +978,21 @@ export async function createRuntimeUiCompositionCoordinator(
     viewportPreviewMouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     viewportPreviewRaycaster.setFromCamera(viewportPreviewMouse, camera);
 
-    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const hitPoint = new THREE.Vector3();
-    const didIntersect = viewportPreviewRaycaster.ray.intersectPlane(groundPlane, hitPoint);
+    const worldHit = findPlacementHitPoint(camera, hitPoint);
     const material = placementSession.previewMesh.material as THREE.MeshBasicMaterial;
-    if (didIntersect) {
-      placementSession.previewMesh.position.set(hitPoint.x, 0.1, hitPoint.z);
+
+    if (worldHit) {
+      placementSession.previewMesh.position.set(worldHit.x, worldHit.y + 0.1, worldHit.z);
       material.color.set(0x44ccff);
       material.opacity = 0.28;
-      placementSession.position = { x: hitPoint.x, y: 0, z: hitPoint.z };
+      placementSession.position = { x: worldHit.x, y: worldHit.y, z: worldHit.z };
     } else {
-      placementSession.previewMesh.position.set(0, 0.1, 0);
+      const fallback = getFallbackSpawnPosition(camera);
+      placementSession.previewMesh.position.set(fallback.x, fallback.y + 0.1, fallback.z);
       material.color.set(0xff6644);
       material.opacity = 0.16;
-      placementSession.position = null;
+      placementSession.position = fallback;
     }
   };
 
@@ -922,7 +1013,11 @@ export async function createRuntimeUiCompositionCoordinator(
     updatePlacementPreview(clientX, clientY);
 
     const prefabId = placementSession.prefabId;
-    const position = placementSession.position ?? { x: 0, y: 1, z: 0 };
+    let position = placementSession.position;
+    if (!position) {
+      const camera = Engine.getEngineCamera();
+      position = camera ? getFallbackSpawnPosition(camera) : { x: 0, y: 1, z: 0 };
+    }
     removePlacementPreview();
     releasePlacementSession();
 
@@ -932,6 +1027,7 @@ export async function createRuntimeUiCompositionCoordinator(
     gameBus.emit('EDITOR_SPAWN_PREFAB', {
       prefabId,
       position,
+      snapOffsetY: 0.05,
       source: 'ui',
       timestamp: Engine.time.now(),
     });
@@ -983,9 +1079,18 @@ export async function createRuntimeUiCompositionCoordinator(
     event.preventDefault();
     finishPlacementSession(event.clientX, event.clientY);
   });
-  window.addEventListener('dragend', () => {
+
+  const windowDragEndHandler = (): void => {
     cleanupPlacementSession();
-  }, true);
+  };
+  const windowBlurPlacementHandler = (): void => {
+    cleanupPlacementSession();
+  };
+
+  window.addEventListener('dragend', windowDragEndHandler, true);
+  window.addEventListener('blur', windowBlurPlacementHandler, true);
+  cleanupFns.push(() => window.removeEventListener('dragend', windowDragEndHandler, true));
+  cleanupFns.push(() => window.removeEventListener('blur', windowBlurPlacementHandler, true));
 
   let autoSelectNextPlacedPrefab = false;
 
@@ -1007,6 +1112,9 @@ export async function createRuntimeUiCompositionCoordinator(
 
     autoSelectNextPlacedPrefab = false;
     Engine.getSelectionSystem()?.selectEntity(entityId);
+    if (entity) {
+      Engine.getGizmoSystem()?.attachEntity(entity);
+    }
   });
 
   const placementSessionEscapeHandler = (event: KeyboardEvent): void => {
@@ -1016,11 +1124,16 @@ export async function createRuntimeUiCompositionCoordinator(
     event.stopPropagation();
     cancelPlacementSession('escape');
   };
-  window.addEventListener('keydown', placementSessionEscapeHandler, true);
-  window.addEventListener('ui:hard-reset-input-stack', () => {
+  const hardResetInputStackHandler = (): void => {
     autoSelectNextPlacedPrefab = false;
     cleanupPlacementSession();
-  }, true);
+  };
+
+  window.addEventListener('keydown', placementSessionEscapeHandler, true);
+  window.addEventListener('ui:hard-reset-input-stack', hardResetInputStackHandler, true);
+  cleanupFns.push(() => window.removeEventListener('keydown', placementSessionEscapeHandler, true));
+  cleanupFns.push(() => window.removeEventListener('ui:hard-reset-input-stack', hardResetInputStackHandler, true));
+
   gameBus.on('ENGINE_RESET', () => {
     autoSelectNextPlacedPrefab = false;
     cleanupPlacementSession();
@@ -1210,7 +1323,7 @@ export async function createRuntimeUiCompositionCoordinator(
           })
           ?? Promise.resolve(false);
       },
-      builtInMaps: ['forest_arena', 'map_default'],
+      builtInMaps: MapModeManager.listAllPublicMapIds(),
       configureEditorFeatures: () => {
         FeatureManager.configure({ debugTools: true });
       },
@@ -1225,6 +1338,8 @@ export async function createRuntimeUiCompositionCoordinator(
         options.worldRuntime.setActiveLevelGroup(group);
       },
       loadSavedMap: (name) => {
+        options.worldRuntime.clearActiveLevel();
+
         if (getSavedLevelNames().includes(name)) {
           void runWithLoading(() => {
             if (!loadLevelFromStorage(name)) {
@@ -1234,8 +1349,9 @@ export async function createRuntimeUiCompositionCoordinator(
           return;
         }
 
+        const targetMapId = MapModeManager.resolveInternalMapId(name);
         void runWithLoading(() => {
-          Engine.loadMap(name);
+          Engine.loadMap(targetMapId);
         });
       },
       saveMap: (name) => {
@@ -1259,10 +1375,9 @@ export async function createRuntimeUiCompositionCoordinator(
         description: level.description,
       })),
       getMaps: () => {
-        const engineMaps = Engine.listMaps();
-        const savedMaps = getSavedLevelNames();
-        const builtInMaps = ['forest_arena', 'map_default', 'rts_test_arena'];
-        return Array.from(new Set([...engineMaps, ...savedMaps, ...builtInMaps]));
+        const builtInMaps = MapModeManager.listAllPublicMapIds();
+        const engineMaps = Engine.listMaps().filter((map) => !builtInMaps.includes(map));
+        return Array.from(new Set([...builtInMaps, ...engineMaps]));
       },
       getFeatures: () => {
         return (Object.keys(FEATURE_META) as FeatureKey[]).map((key) => ({
@@ -1290,6 +1405,16 @@ export async function createRuntimeUiCompositionCoordinator(
       },
       openDebug: () => {
         options.debugManager.enable();
+      },
+      getHordeTeam: () => options.worldRuntime.getLocalHordeTeam(),
+      setHordeTeam: (team) => {
+        options.worldRuntime.applyLocalHordeTeam(team);
+      },
+      spawnDebugWall: () => {
+        options.worldRuntime.spawnDebugWall();
+      },
+      spawnDebugGoldNode: () => {
+        options.worldRuntime.spawnDebugGoldGenerator();
       },
       onCustomize: () => {
         options.engineController.setRuntimeMode('editor', 'main-menu:customize');
@@ -1324,9 +1449,9 @@ export async function createRuntimeUiCompositionCoordinator(
       wsUrl: options.multiplayerRuntime.getServerWsUrl(),
       client: options.mpClient,
       getMaps: () => {
-        const builtIn = ['forest_arena', 'map_default', 'rts_test_arena'];
-        const saved = Engine.listMaps().filter((map) => !builtIn.includes(map));
-        return [...builtIn, ...saved];
+        const modeMaps = MapModeManager.listAllPublicMapIds();
+        const saved = Engine.listMaps().filter((map) => !modeMaps.includes(map));
+        return Array.from(new Set([...modeMaps, ...saved]));
       },
       onClose: () => {
         options.multiplayerRuntime.transitionEngineState('menu', 'server_browser_close');

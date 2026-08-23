@@ -33,6 +33,8 @@ export class EditorUIOverlay {
       throw new Error('[EditorUIOverlay] #editor-ui-container element not found in DOM');
     }
 
+    this.container.dataset.uiRoot = 'true';
+
     // Ensure styles are correct
     this.container.style.position = 'absolute';
     this.container.style.top = '0';

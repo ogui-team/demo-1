@@ -170,12 +170,12 @@ export class LobbyManager {
         }
         break;
       case 'LOBBY_MODE':
-        if (actor?.isHost && (data.mode === 'ffa' || data.mode === 'horde' || data.mode === 'drift_bomb' || data.mode === 'rts')) {
+        if (actor?.isHost && (data.mode === 'ffa' || data.mode === 'horde' || data.mode === 'drift_defusal' || data.mode === 'rts')) {
           room.selectedMode = data.mode;
         }
         break;
       case 'LOBBY_TEAM':
-        if (actor && typeof data.team === 'string' && (room.selectedMode === 'rts' || room.selectedMode === 'drift_bomb')) {
+        if (actor && typeof data.team === 'string' && (room.selectedMode === 'rts' || room.selectedMode === 'drift_defusal')) {
           const team = data.team as 'attacker' | 'defender' | 'vampire' | 'human';
           if (team === 'attacker' || team === 'defender' || team === 'vampire' || team === 'human') {
             actor.team = team;

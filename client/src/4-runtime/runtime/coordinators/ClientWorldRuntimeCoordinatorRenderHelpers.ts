@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import * as Engine from '../../../0-foundation/foundation/Engine';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 
-export function resolveEntityMesh(entityId: string, playerModelSystem: PlayerModelSystem): THREE.Mesh | null {
+export function resolveEntityMesh(entityId: string, playerModelSystem: PlayerModelSystem): THREE.Object3D | null {
   const renderObject = Engine.getEntityRenderer()?.getMeshForEntity(entityId);
   if (!renderObject) {
     const localBinding = playerModelSystem.getLocalBindingSummary();
@@ -11,16 +11,7 @@ export function resolveEntityMesh(entityId: string, playerModelSystem: PlayerMod
     }
     return null;
   }
-  if (renderObject instanceof THREE.Mesh) {
-    return renderObject;
-  }
-  let nestedMesh: THREE.Mesh | null = null;
-  renderObject.traverse((child) => {
-    if (!nestedMesh && child instanceof THREE.Mesh) {
-      nestedMesh = child;
-    }
-  });
-  return nestedMesh;
+  return renderObject;
 }
 
 export function getHalfExtentsFromRenderData(renderData: Record<string, unknown> | undefined): { x: number; y: number; z: number } {

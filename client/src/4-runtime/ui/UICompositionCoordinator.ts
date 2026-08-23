@@ -2,7 +2,7 @@ import type { Group } from 'three';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { InGamePlayerMode } from './InGameModePanel';
-import type { AudioMenuChannel, AudioMenuState, GameModeLaunchOptions, GameModeMenuEntry, LevelMenuEntry, MainMenu, MenuUiSoundKind } from './MainMenu';
+import type { AudioMenuChannel, AudioMenuState, GameModeLaunchOptions, GameModeMenuEntry, HordeTeam, LevelMenuEntry, MainMenu, MenuUiSoundKind } from './MainMenu';
 import type { ServerBrowser } from './ServerBrowser';
 import { DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID, PLAY_VIEWPORT_ID } from '../runtime/RendererRebindService';
 import { TransitionGuardSystem } from './TransitionGuardSystem';
@@ -73,6 +73,10 @@ interface UICompositionCoordinatorConfig {
     toggleAudioMute: () => void;
     playUiSound: (kind: MenuUiSoundKind) => void;
     openDebug: () => void;
+    getHordeTeam: () => HordeTeam;
+    setHordeTeam: (team: HordeTeam) => void;
+    spawnDebugWall: () => void;
+    spawnDebugGoldNode: () => void;
     onCustomize: () => void;
     onCustomizeExit: () => void;
     getCurrentMode: () => string;
@@ -136,6 +140,7 @@ export class UICompositionCoordinator {
   private readonly hardResetHandler: () => void;
   private readonly spawnLibraryDragStartHandler: () => void;
   private readonly spawnLibraryDragEndHandler: () => void;
+  private previousGameModeBeforeEditor: string | null = null;
   private currentDockRoot: HTMLElement | null = null;
 
   constructor(config: UICompositionCoordinatorConfig) {
@@ -200,14 +205,21 @@ export class UICompositionCoordinator {
         return;
       }
       if (event.key === 'F1') {
-        event.preventDefault();
-        this.toggleMainMenu();
+        if (!event.repeat) {
+          event.preventDefault();
+          this.toggleMainMenu();
+        }
       }
       if ((event.key === 'o' || event.key === 'O') && this.config.keyboard.isInGame()) {
-        event.preventDefault();
-        void this.toggleInGameModePanel();
+        if (!event.repeat) {
+          event.preventDefault();
+          void this.toggleInGameModePanel();
+        }
       }
       if (event.key === 'p' || event.key === 'P') {
+        if (!(this.config.keyboard.canSwitchModes() || inEditorWorkspace)) {
+          return;
+        }
         event.preventDefault();
         if (event.repeat) {
           return;
@@ -517,7 +529,7 @@ export class UICompositionCoordinator {
       switch (modeId) {
         case 'freeplay': this.config.mainMenu.onFreeplay(); break;
         case 'horde': this.config.mainMenu.onHorde(); break;
-        case 'drift_bomb': this.config.mainMenu.onDriftBomb(); break;
+        case 'drift_defusal': this.config.mainMenu.onDriftBomb(); break;
       }
     });
     menu.onQuickStart(() => {
@@ -557,6 +569,10 @@ export class UICompositionCoordinator {
     menu.setAudioToggleMute(this.config.mainMenu.toggleAudioMute);
     menu.setUiSoundPlayer(this.config.mainMenu.playUiSound);
     menu.setOpenDebug(this.config.mainMenu.openDebug);
+    menu.setHordeTeamProvider(this.config.mainMenu.getHordeTeam);
+    menu.setHordeTeamApply(this.config.mainMenu.setHordeTeam);
+    menu.setSpawnDebugWall(this.config.mainMenu.spawnDebugWall);
+    menu.setSpawnDebugGoldNode(this.config.mainMenu.spawnDebugGoldNode);
     menu.setCurrentModeProvider(this.config.mainMenu.getCurrentMode);
     menu.setCurrentGameModeProvider(this.config.mainMenu.getCurrentGameMode);
     menu.setGameModeProvider(this.config.mainMenu.getGameModes);
@@ -569,13 +585,19 @@ export class UICompositionCoordinator {
     try {
       // Coming from live gameplay, clear runtime session first so editor opens with a clean state.
       if (this.config.keyboard.isInGame()) {
+        this.previousGameModeBeforeEditor = this.config.mainMenu.getCurrentGameMode();
         this.config.mainMenu.closeSessionForEditorTransition();
+      } else {
+        this.previousGameModeBeforeEditor = null;
       }
       this.setDockRootPointerEvents('auto');
       this.config.mainMenu.configureEditorFeatures();
       this.config.mainMenu.stopMusic();
       this.config.mainMenu.clearActiveLevel();
-      const restoredFromBuffer = await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false));
+      const restoredFromBufferResult = await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false));
+      const restoredFromBuffer = typeof restoredFromBufferResult === 'boolean'
+        ? restoredFromBufferResult
+        : Boolean((restoredFromBufferResult as { success?: boolean })?.success);
       if (!restoredFromBuffer && !this.config.mainMenu.getHasActiveLevel()) {
         this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildEditorPreviewLevel());
       }
@@ -604,11 +626,8 @@ export class UICompositionCoordinator {
     const menuVisible = this.isMenuVisible();
     this.config.mainMenu.log(`[App] Toggle Editor/Play key received (inGame=${currentlyInGame}, menuVisible=${menuVisible})`);
 
-    if (menuVisible && !currentlyInGame) {
-      return;
-    }
-
-    if (menuVisible && currentlyInGame) {
+    if (menuVisible) {
+      this.config.mainMenu.log('[App] Hiding active menu before toggling Editor/Play');
       this.hide();
     }
 
@@ -629,9 +648,18 @@ export class UICompositionCoordinator {
         await this.config.rendererRebind?.bindSceneRootToViewport(DEFAULT_SCENE_ROOT_ID, PLAY_VIEWPORT_ID);
         this.hide();
         this.config.dockLayout?.setEditorMode(false);
-        
-        // Now start freeplay with keyboard already in play mode
-        await this.config.mainMenu.onFreeplay(true);
+
+        // Now restore the previous play mode, or fall back to freeplay.
+        if (this.previousGameModeBeforeEditor === 'horde') {
+          this.config.mainMenu.log('[App] Restoring Horde mode after editor toggle');
+          await this.config.mainMenu.onHorde();
+        } else if (this.previousGameModeBeforeEditor === 'drift_defusal') {
+          this.config.mainMenu.log('[App] Restoring Drift Defusal mode after editor toggle');
+          await this.config.mainMenu.onDriftBomb();
+        } else {
+          await this.config.mainMenu.onFreeplay(true);
+        }
+        this.previousGameModeBeforeEditor = null;
       }
     } catch (error) {
       throw error;
@@ -663,6 +691,7 @@ export class UICompositionCoordinator {
       return;
     }
 
+    this.config.mainMenu.clearActiveLevel();
     this.config.mainMenu.loadSavedMap(name);
     this.config.mainMenu.setEngineMode('editor');
     this.config.mainMenu.log(`[App] Loaded map: ${name}`);

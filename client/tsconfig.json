@@ -12,7 +12,7 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "moduleResolution": "bundler",
+    "moduleResolution": "node",
     "resolveJsonModule": true,
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
@@ -24,9 +24,20 @@
         "@engine/4-runtime/*": ["./src/4-runtime/*"],
         "@engine/*": ["./src/*"],
       "@shared/contracts": ["../packages/shared-contracts/src/index.ts"],
-      "@shared/contracts/*": ["../packages/shared-contracts/src/*"]
+      "@shared/contracts/*": ["../packages/shared-contracts/src/*"],
+      "@shared/*": ["../packages/shared-contracts/src/*"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts"],
-  "exclude": ["node_modules", "dist"]
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "client/**/*.ts"],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/4-runtime/runtime/bootstrap/coordinatorAssembly.ts",
+    "src/4-runtime/runtime/bootstrap/editorTools.ts",
+    "src/4-runtime/runtime/bootstrap/eventWiring.ts",
+    "src/4-runtime/runtime/bootstrap/pluginRegistration.ts",
+    "src/4-runtime/runtime/bootstrap/sdkInitialization.ts",
+    "src/4-runtime/runtime/EntityRenderer.ts",
+    "src/4-runtime/runtime/PrefabSystem.ts"
+  ]
 }

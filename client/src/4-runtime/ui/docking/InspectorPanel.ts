@@ -18,6 +18,7 @@ export class InspectorPanel {
   private readonly destroyFns: Array<() => void> = [];
   private readonly selectToolButton: HTMLButtonElement;
   private readonly paintToolButton: HTMLButtonElement;
+  private readonly terrainToolButton: HTMLButtonElement;
   private readonly whiteboxToolButton: HTMLButtonElement;
   private readonly splineToolButton: HTMLButtonElement;
   private currentSelectionType: 'none' | 'map-node' | 'entity' | 'entities' = 'none';
@@ -25,7 +26,10 @@ export class InspectorPanel {
   private selectionPullFrame: number | null = null;
   private lastSelectionVersion = -1;
   private currentEditorMode: string = 'OBJECT_SELECT';
-  private currentEditorTool: 'SELECT' | 'PAINT' | 'WHITEBOX' = 'SELECT';
+  private currentEditorTool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'SPLINE' = 'SELECT';
+  private currentWhiteboxBehavior: 'solid' | 'trigger' | 'hazard' = 'solid';
+  private whiteboxOptionsSection: HTMLDivElement;
+  private whiteboxBehaviorButtons!: Record<'solid' | 'trigger' | 'hazard', HTMLButtonElement>;
   private painterConfig = {
     selectedPrefabId: null as string | null,
     spacing: 1.5,
@@ -75,17 +79,21 @@ export class InspectorPanel {
     const toolSection = this.createSection('Tools');
     this.selectToolButton = this.createActionButton('Select', () => this.options.requestTool('SELECT'));
     this.paintToolButton = this.createActionButton('Foliage Paint', () => this.options.requestTool('PAINT'));
+    this.terrainToolButton = this.createActionButton('Terrain Pen', () => this.options.requestTool('TERRAIN'));
     this.whiteboxToolButton = this.createActionButton('Whitebox', () => this.options.requestTool('WHITEBOX'));
     this.splineToolButton = this.createActionButton('Spline Draft', () => this.options.requestTool('SPLINE'));
     toolSection.append(
       this.selectToolButton,
       this.paintToolButton,
+      this.terrainToolButton,
       this.whiteboxToolButton,
       this.splineToolButton,
     );
 
     this.toolOptionsSection = document.createElement('div');
-    this.toolOptionsSection.style.cssText = 'display:none;';
+    this.toolOptionsSection.style.cssText = 'display:none;flex-direction:column;gap:6px;padding-top:8px;';
+    this.whiteboxOptionsSection = this.createWhiteboxOptionsSection();
+    this.toolOptionsSection.appendChild(this.whiteboxOptionsSection);
 
     const featureSection = this.createSection('World Toggles');
     featureSection.append(
@@ -126,8 +134,15 @@ export class InspectorPanel {
     // Listen for editor mode changes to update tool options
     this.destroyFns.push(gameBus.on('EDITOR_TOOL_CHANGED', this.handleEditorToolChanged));
     this.destroyFns.push(gameBus.on('EDITOR_MODE_CHANGED', this.handleEditorModeChanged));
+    this.destroyFns.push(gameBus.on('EDITOR_WHITEBOX_BEHAVIOR_CHANGED', ({ behavior }) => {
+      if (behavior === 'solid' || behavior === 'trigger' || behavior === 'hazard') {
+        this.currentWhiteboxBehavior = behavior;
+        this.updateWhiteboxBehaviorButtons();
+      }
+    }));
 
     this.updateToolButtons();
+    this.updateToolOptions();
     this.startSelectionPullLoop();
   }
 
@@ -174,15 +189,28 @@ export class InspectorPanel {
     button.type = 'button';
     button.textContent = label;
     button.style.cssText = [
-      'height:28px',
+      'width:100%',
+      'min-height:34px',
       'border:1px solid var(--suite-border)',
       'background:var(--suite-bg-2)',
       'color:var(--suite-fg-0)',
       'text-align:left',
-      'padding:0 8px',
+      'padding:0 12px',
       'cursor:pointer',
       'font-size:12px',
+      'display:inline-flex',
+      'align-items:center',
+      'justify-content:flex-start',
+      'border-radius:4px',
+      'transition:background 120ms ease, border-color 120ms ease, transform 80ms ease',
+      'user-select:none',
     ].join(';');
+    button.addEventListener('mouseenter', () => {
+      button.style.background = 'rgba(255,255,255,0.04)';
+    });
+    button.addEventListener('mouseleave', () => {
+      button.style.background = 'var(--suite-bg-2)';
+    });
     button.addEventListener('click', onClick);
     return button;
   }
@@ -401,41 +429,67 @@ export class InspectorPanel {
 
   private createTransformNumberInput(options: { value: string; step: string; onChange: (value: number) => void }): { container: HTMLDivElement; input: HTMLInputElement } {
     const container = document.createElement('div');
-    container.style.cssText = 'display:flex;flex-direction:column;gap:2px;position:relative;';
+    container.style.cssText = 'display:flex;flex-direction:column;gap:2px;';
 
     const input = document.createElement('input');
     input.type = 'number';
     input.value = options.value;
     input.step = options.step;
-    input.style.cssText = 'width:100%;height:24px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 26px 0 4px;box-sizing:border-box;';
+    input.style.cssText = 'width:100%;height:24px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 4px;box-sizing:border-box;';
     input.dataset.uiInteractive = 'true';
 
-    input.addEventListener('change', () => {
+    const commitInputValue = (): void => {
       const value = Number.parseFloat(input.value);
       if (!Number.isFinite(value)) return;
       options.onChange(value);
-    });
-
-    const arrows = document.createElement('div');
-    arrows.style.cssText = 'position:absolute;top:50%;right:4px;transform:translateY(-50%);display:flex;flex-direction:column;gap:1px;';
-
-    const createArrowButton = (label: string, delta: number) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = label;
-      button.style.cssText = 'width:18px;height:12px;border:none;background:transparent;color:var(--suite-fg-0);cursor:pointer;padding:0;line-height:1;';
-      button.addEventListener('click', () => {
-        const current = Number.parseFloat(input.value);
-        const next = Number.isFinite(current) ? current + delta : delta;
-        input.value = String(next);
-        options.onChange(next);
-      });
-      return button;
     };
 
-    arrows.append(createArrowButton('▲', Number(options.step)), createArrowButton('▼', -Number(options.step)));
-    container.append(input, arrows);
+    input.addEventListener('input', commitInputValue);
+    input.addEventListener('change', commitInputValue);
+
+    container.append(input);
     return { container, input };
+  }
+
+  private createWhiteboxOptionsSection(): HTMLDivElement {
+    const section = this.createSection('Whitebox Mode');
+    const buttonGroup = document.createElement('div');
+    buttonGroup.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
+
+    this.whiteboxBehaviorButtons = {
+      solid: this.createActionButton('Solid', () => this.requestWhiteboxBehavior('solid')),
+      trigger: this.createActionButton('Trigger', () => this.requestWhiteboxBehavior('trigger')),
+      hazard: this.createActionButton('Hazard', () => this.requestWhiteboxBehavior('hazard')),
+    };
+
+    buttonGroup.append(
+      this.whiteboxBehaviorButtons.solid,
+      this.whiteboxBehaviorButtons.trigger,
+      this.whiteboxBehaviorButtons.hazard,
+    );
+    section.appendChild(buttonGroup);
+    return section;
+  }
+
+  private requestWhiteboxBehavior(behavior: 'solid' | 'trigger' | 'hazard'): void {
+    this.currentWhiteboxBehavior = behavior;
+    this.updateWhiteboxBehaviorButtons();
+    gameBus.emit('EDITOR_WHITEBOX_BEHAVIOR_CHANGED', {
+      entityId: 'editor_whitebox',
+      behavior,
+      timestamp: Engine.time?.now?.() ?? Date.now(),
+    });
+  }
+
+  private updateWhiteboxBehaviorButtons(): void {
+    for (const behavior of ['solid', 'trigger', 'hazard'] as const) {
+      const button = this.whiteboxBehaviorButtons[behavior];
+      if (!button) continue;
+      const isActive = this.currentWhiteboxBehavior === behavior;
+      button.style.borderColor = isActive ? 'var(--suite-accent)' : 'var(--suite-border)';
+      button.style.background = isActive ? 'rgba(0, 217, 255, 0.15)' : 'var(--suite-bg-2)';
+      button.style.color = isActive ? 'var(--suite-accent)' : 'var(--suite-fg-0)';
+    }
   }
 
   private renderComponentSection(entityId: string, component: { name: string; data: any }): HTMLElement {
@@ -732,6 +786,7 @@ export class InspectorPanel {
 
     setState(this.selectToolButton, this.currentEditorTool === 'SELECT' && this.currentEditorMode === 'OBJECT_SELECT');
     setState(this.paintToolButton, this.currentEditorTool === 'PAINT');
+    setState(this.terrainToolButton, this.currentEditorTool === 'TERRAIN');
     setState(this.whiteboxToolButton, this.currentEditorTool === 'WHITEBOX');
     setState(this.splineToolButton, this.currentEditorMode === 'SPLINE_DRAFTING');
   }
@@ -895,27 +950,25 @@ export class InspectorPanel {
 
     const section = this.createSection('Paint Tool');
     const instruction = document.createElement('div');
-    instruction.textContent = 'Choose a foliage prefab to paint onto the ground.';
+    instruction.textContent = 'Choose a demo foliage prefab to paint onto the ground.';
     instruction.style.cssText = 'font-size:11px;color:var(--suite-fg-2);margin-bottom:6px;';
     section.appendChild(instruction);
 
+    const demoPaintPrefabIds = new Set([ 
+      'tree_pine',
+      'tree_dead',
+      'vegetation_vine',
+      'vegetation_grass_cluster',
+      'vegetation_mushroom_cluster',
+    ]);
+
     const paintablePrefabs = Engine.getEditorMenu()?.getSpawnLibraryEntries()?.filter((entry) => {
-      const category = String(entry.category ?? '').toLowerCase();
-      const label = String(entry.label ?? '').toLowerCase();
-      const id = String(entry.id ?? '').toLowerCase();
-      return category.includes('foliage')
-        || category.includes('flora')
-        || label.includes('foliage')
-        || label.includes('flora')
-        || label.includes('mushroom')
-        || label.includes('vegetation')
-        || id.startsWith('foliage_')
-        || id.startsWith('vegetation_');
+      return demoPaintPrefabIds.has(entry.id);
     }) ?? [];
 
     if (paintablePrefabs.length === 0) {
       const empty = document.createElement('div');
-      empty.textContent = 'No foliage spawn entries are available yet.';
+      empty.textContent = 'No demo foliage spawn entries are available yet.';
       empty.style.cssText = 'font-size:11px;color:var(--suite-fg-2);padding:8px 0;';
       section.appendChild(empty);
       this.toolOptionsSection.appendChild(section);
@@ -1033,13 +1086,43 @@ export class InspectorPanel {
     this.emitPainterConfigChanged();
   }
 
+  private renderTerrainToolOptions(): void {
+    this.safeReplaceChildren(this.toolOptionsSection);
+
+    const section = this.createSection('Terrain Pen');
+    const instruction = document.createElement('div');
+    instruction.textContent = 'Click and drag on the terrain to raise or lower the ground. Hold Shift to invert the brush.';
+    instruction.style.cssText = 'font-size:11px;color:var(--suite-fg-2);margin-bottom:6px;';
+    section.appendChild(instruction);
+
+    const info = document.createElement('div');
+    info.textContent = 'Use the top bar or this panel to switch tools. The terrain pen is active while this tool is selected.';
+    info.style.cssText = 'font-size:11px;color:var(--suite-fg-2);padding:4px 0;';
+    section.appendChild(info);
+
+    this.toolOptionsSection.appendChild(section);
+    this.toolOptionsSection.style.display = 'block';
+  }
+
   private updateToolOptions(): void {
     // Hide tool options by default
     this.toolOptionsSection.style.display = 'none';
     this.safeReplaceChildren(this.toolOptionsSection);
 
+    if (this.currentEditorTool === 'WHITEBOX') {
+      this.toolOptionsSection.appendChild(this.whiteboxOptionsSection);
+      this.toolOptionsSection.style.display = 'block';
+      this.updateWhiteboxBehaviorButtons();
+      return;
+    }
+
     if (this.currentEditorTool === 'PAINT') {
       this.renderPaintToolOptions();
+      return;
+    }
+
+    if (this.currentEditorTool === 'TERRAIN') {
+      this.renderTerrainToolOptions();
       return;
     }
 
@@ -1062,18 +1145,22 @@ export class InspectorPanel {
       const wallDraftingTool = Engine.getWallDraftingTool();
 
       if (!biomeSystem || !wallDraftingTool) {
-        console.warn('[InspectorPanel] BiomeSystem or WallDraftingTool not available');
+        if (this.biomeSelectorUI) {
+          this.biomeSelectorUI.destroy?.();
+          this.biomeSelectorUI = null;
+        }
+        this.toolOptionsSection.style.display = 'none';
+        console.warn('[InspectorPanel] BiomeSystem or WallDraftingTool not available yet');
         return;
       }
 
-      // Clean up old instance if it exists
-      if (this.biomeSelectorUI) {
-        this.biomeSelectorUI.destroy?.();
+      if (!this.biomeSelectorUI) {
+        this.biomeSelectorUI = new BiomeSelectorUI(biomeSystem, wallDraftingTool);
       }
 
-      // Create new biome selector UI
-      this.biomeSelectorUI = new BiomeSelectorUI(biomeSystem, wallDraftingTool);
-      this.toolOptionsSection.appendChild(this.biomeSelectorUI.getElement());
+      if (!this.toolOptionsSection.contains(this.biomeSelectorUI.getElement())) {
+        this.toolOptionsSection.appendChild(this.biomeSelectorUI.getElement());
+      }
       this.toolOptionsSection.style.display = 'block';
     } catch (error) {
       console.error('[InspectorPanel] Error creating BiomeSelectorUI', error);

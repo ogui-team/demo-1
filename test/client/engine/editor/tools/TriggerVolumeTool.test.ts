@@ -54,12 +54,17 @@ describe('TriggerVolumeTool', () => {
     expect(createdEntity.getComponent('triggerVolume')?.data).toEqual(expect.objectContaining({
       type: 'triggerVolume',
       size: { x: 4, y: 3, z: 6 },
+      behavior: 'solid',
+    }))
+    expect(createdEntity.getComponent('collider')?.data).toEqual(expect.objectContaining({
+      isStatic: true,
+      isTrigger: false,
     }))
     expect(entityRenderer.syncEntity).toHaveBeenCalledWith(createdEntity)
     expect(finalizePlacedEntity).toHaveBeenCalledWith(createdEntity, expect.objectContaining({ entityType: 'EditorObject_TriggerVolume' }))
     expect(endWhiteboxDrag).toHaveBeenCalledWith('pointer_up')
     expect(createdPayloads).toHaveLength(1)
-    expect(createdPayloads[0]).toEqual(expect.objectContaining({ entityId: 'trigger_1', size: { x: 4, y: 3, z: 6 } }))
+    expect(createdPayloads[0]).toEqual(expect.objectContaining({ entityId: 'trigger_1', size: { x: 4, y: 3, z: 6 }, behavior: 'solid' }))
 
     offCreated()
     tool.destroy()

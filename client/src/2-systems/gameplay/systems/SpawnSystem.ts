@@ -23,7 +23,7 @@ interface NetworkEntityIdRegistrarAdapter {
 }
 
 interface EnemySpawnerAdapter {
-  spawnEnemy(position: Vector3, enemyType: 'default' | 'flyingMask', variantId: DummyEnemyVariantId): EntityHandle | null;
+  spawnEnemy(position: Vector3, enemyType: 'default' | 'flyingMask', variantId: DummyEnemyVariantId, spawnSource?: string): EntityHandle | null;
 }
 
 export interface SpawnPoint {
@@ -38,6 +38,8 @@ export interface SpawnSelectionOptions {
   tag?: string;
   clearance?: number;
   preferredPosition?: Vector3;
+  avoidPositions?: Vector3[];
+  avoidDistance?: number;
   maxAttempts?: number;
   playerId?: string;
   networkEntityId?: string | number;
@@ -53,6 +55,7 @@ export interface SpawnEnemyOptions extends SpawnSelectionOptions {
   enemyType?: 'default' | 'flyingMask';
   variantId?: DummyEnemyVariantId;
   position?: Vector3;
+  spawnSource?: string;
 }
 
 export interface SpawnDebugState {
@@ -143,15 +146,19 @@ export class SpawnSystem {
   findSpawnPosition(options: SpawnSelectionOptions = {}): Vector3 {
     const eligible = this.listSpawnPoints().filter((point) => !options.tag || point.tags.includes(options.tag));
     const clearance = Math.max(0.5, options.clearance ?? 1.5);
+    const avoidPositions = options.avoidPositions ?? [];
+    const avoidDistance = Math.max(clearance, options.avoidDistance ?? clearance);
 
     const byDistance = options.preferredPosition
       ? eligible.sort((a, b) => this.distanceSquared(a.position, options.preferredPosition!) - this.distanceSquared(b.position, options.preferredPosition!))
       : eligible;
 
     const available = byDistance.filter((point) => {
-      // Check both entities AND collision geometry
-      return this.isPositionFree(point.position, clearance + point.radius) 
-        && this.isPositionClearOfCollision(point.position, clearance + point.radius);
+      return (
+        !this.isNearPositions(point.position, avoidPositions, avoidDistance)
+        && this.isPositionFree(point.position, clearance + point.radius)
+        && this.isPositionClearOfCollision(point.position, clearance + point.radius)
+      );
     });
     if (available.length > 0) {
       return { ...this.weightedPick(available).position };
@@ -167,7 +174,11 @@ export class SpawnSystem {
         y: base.y,
         z: base.z + Math.sin(angle) * radius,
       };
-      if (this.isPositionFree(candidate, clearance) && this.isPositionClearOfCollision(candidate, clearance)) {
+      if (
+        !this.isNearPositions(candidate, avoidPositions, avoidDistance)
+        && this.isPositionFree(candidate, clearance)
+        && this.isPositionClearOfCollision(candidate, clearance)
+      ) {
         return candidate;
       }
     }
@@ -240,7 +251,7 @@ export class SpawnSystem {
     const position = options.position ?? this.findSpawnPosition(options);
     const enemyType = options.enemyType ?? 'default';
     const variantId = options.variantId ?? (enemyType === 'flyingMask' ? 'rot-mask' : 'decay-husk');
-    return this.enemySpawner.spawnEnemy(position, enemyType, variantId);
+    return this.enemySpawner.spawnEnemy(position, enemyType, variantId, options.spawnSource);
   }
 
   getDebugState(): SpawnDebugState {
@@ -298,6 +309,15 @@ export class SpawnSystem {
     // For now, return true as collision boxes may not be loaded during spawn
     // The geometry check happens during runtime movement, not spawn
     return true;
+  }
+
+  private isNearPositions(position: Vector3, positions: Vector3[], distance: number): boolean {
+    for (const candidate of positions) {
+      if (this.distanceSquared(position, candidate) < distance * distance) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private distanceSquared(a: Vector3, b: Vector3): number {

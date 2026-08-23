@@ -22,7 +22,13 @@ import { DriftBombMode } from '../../../2-systems/gameplay/modes/DriftBombMode';
 import type { PhysicsBackendMode } from '../../../2-systems/gameplay/systems/PhysicsSystem';
 import { DriftBombBombController, type BombWaypoint } from './DriftBombBombController';
 import { DriftBombHUDOverlay } from './DriftBombHUDOverlay';
-import { DriftBombObjectiveSystem, type MapObjectives, type SpawnZone } from './DriftBombObjectiveSystem';
+import {
+  DriftBombObjectiveSystem,
+  type BombSite,
+  type DriftRoute,
+  type MapObjectives,
+  type SpawnZone,
+} from './DriftBombObjectiveSystem';
 
 const DRIFT_BOMB_DEBUG_OUTPUT = false;
 function debugDriftBomb(...args: unknown[]): void {
@@ -84,6 +90,8 @@ export class DriftBombLocalController {
   private readonly unsubs: Array<() => void> = [];
   private readonly onMouseDownBound: (event: MouseEvent) => void;
   private readonly onKeyDownBound: (event: KeyboardEvent) => void;
+  private readonly onKeyUpBound: (event: KeyboardEvent) => void;
+  private defuseKeyHeld = false;
 
   private setTeamPickerPointerCapture(active: boolean): void {
     if (active) {
@@ -109,30 +117,34 @@ export class DriftBombLocalController {
     this.localPlayerId = opts.localPlayerId;
     this.onMouseDownBound = (event: MouseEvent) => this.onMouseDown(event);
     this.onKeyDownBound = (event: KeyboardEvent) => this.onKeyDown(event);
+    this.onKeyUpBound = (event: KeyboardEvent) => this.onKeyUp(event);
 
     this.unsubs.push(
       gameBus.on('gameModeStarted', ({ modeName }) => {
-        if (modeName === 'drift_bomb') this.onModeStart();
+        if (modeName === 'drift_defusal') this.onModeStart();
       }),
     );
     this.unsubs.push(
       gameBus.on('gameModeEnded', ({ modeName }) => {
-        if (modeName === 'drift_bomb') this.onModeEnd();
+        if (modeName === 'drift_defusal') this.onModeEnd();
       }),
     );
 
     window.addEventListener('mousedown', this.onMouseDownBound);
     window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
   }
 
   // ─── Per-frame update ───────────────────────────────────────────────────
 
   update(_dt: number): void {
     if (!this.active || this.teamPickerEl) return; // Nothing to do while team picker is open
-    const mode = this.engineGameModes.getMode('drift_bomb');
+    const mode = this.engineGameModes.getMode('drift_defusal');
     if (!(mode instanceof DriftBombMode)) return;
 
     const rm = mode.getRoundManager();
+    this.syncSpectatorState(rm);
+
     const previousPhase = this.lastObservedPhase;
     const currentPhase = rm.getPhase();
     if (currentPhase !== previousPhase) {
@@ -143,6 +155,7 @@ export class DriftBombLocalController {
     const state = rm.getState();
 
     const phaseTime = rm.getPhaseTimeRemaining();
+    this.updateDefuseProgressAndDrag(rm, state, _dt);
     const defuseProgress = state.phase === 'defusing' && state.maxPhaseSeconds > 0
       ? Math.max(0, Math.min(1, 1 - (phaseTime / state.maxPhaseSeconds)))
       : 0;
@@ -237,6 +250,7 @@ export class DriftBombLocalController {
   destroy(): void {
     window.removeEventListener('mousedown', this.onMouseDownBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
     for (const unsub of this.unsubs) unsub();
     this.unsubs.length = 0;
     this.tearDownOverlay();
@@ -248,6 +262,7 @@ export class DriftBombLocalController {
   private onModeStart(): void {
     this.active = true;
     this.selectedTeam = null;
+    this.defuseKeyHeld = false;
     this.lastObservedPhase = null;
     this.lastRoundOutcomeKey = null;
     this.refreshObjectiveSystem();
@@ -275,6 +290,7 @@ export class DriftBombLocalController {
   private onModeEnd(): void {
     this.active = false;
     this.selectedTeam = null;
+    this.defuseKeyHeld = false;
     this.lastObservedPhase = null;
     this.lastRoundOutcomeKey = null;
     this.resetBombPresentation();
@@ -311,7 +327,7 @@ export class DriftBombLocalController {
 
     el.innerHTML = `
       <div style="text-align:center;background:rgba(10,10,20,0.95);padding:40px 60px;border:2px solid #f80;border-radius:4px;">
-        <div style="font-size:22px;font-weight:bold;letter-spacing:4px;color:#f80;margin-bottom:8px;">DRIFT BOMB</div>
+        <div style="font-size:22px;font-weight:bold;letter-spacing:4px;color:#f80;margin-bottom:8px;">DRIFT DEFUSAL</div>
         <div style="font-size:14px;color:#aaa;margin-bottom:32px;">Choose your role for this match</div>
         <div style="display:flex;gap:24px;">
           <button id="db-pick-attacker" style="
@@ -330,7 +346,7 @@ export class DriftBombLocalController {
           </button>
         </div>
         <div style="margin-top:20px;font-size:11px;color:#666;">
-          Attackers plant the drift bomb · Defenders defuse it
+          Attackers plant the defusal charge · Defenders defuse it
         </div>
       </div>
     `;
@@ -366,7 +382,7 @@ export class DriftBombLocalController {
     // Update the HUD team badge and open play HUD when the local match is ready.
     this.gameHUD.setTeam(team === 'attacker' ? 'red' : 'blue');
     this.gameHUD.showNotification(
-      team === 'attacker' ? 'You are ATTACKING — plant the drift bomb!' : 'You are DEFENDING — defuse the drift bomb!',
+      team === 'attacker' ? 'You are ATTACKING — plant the defusal charge!' : 'You are DEFENDING — defuse the device!',
       4,
     );
     this.stateManager.set('ui.hud.mode', 'play');
@@ -375,7 +391,7 @@ export class DriftBombLocalController {
   private async beginLocalTeamMatch(team: 'attacker' | 'defender'): Promise<void> {
     await this.initializeLocalInventory(team);
 
-    const mode = this.engineGameModes.getMode('drift_bomb');
+    const mode = this.engineGameModes.getMode('drift_defusal');
     if (mode instanceof DriftBombMode) {
       mode.setLocalSpawnWeapons(this.localPlayerId, this.resolveCurrentWeaponLoadout());
       mode.beginLocalMatch(this.localPlayerId, team);
@@ -397,7 +413,7 @@ export class DriftBombLocalController {
     if (this.selectedTeam !== 'attacker') return;
     if (!this.isBombEquipped()) return;
 
-    const mode = this.engineGameModes.getMode('drift_bomb');
+    const mode = this.engineGameModes.getMode('drift_defusal');
     if (!(mode instanceof DriftBombMode)) return;
 
     const rm = mode.getRoundManager();
@@ -422,7 +438,7 @@ export class DriftBombLocalController {
       }
     }
 
-    const mode = this.engineGameModes.getMode('drift_bomb');
+    const mode = this.engineGameModes.getMode('drift_defusal');
     if (!(mode instanceof DriftBombMode)) return;
 
     const rm = mode.getRoundManager();
@@ -431,11 +447,7 @@ export class DriftBombLocalController {
       event.preventDefault();
       rm.startNextRound();
       this.resetBombPresentation();
-      this.gameHUD.showNotification('Drift Bomb round restarted.', 2);
-      return;
-    }
-
-    if (event.code === 'F7') {
+      this.gameHUD.showNotification('Drift Defusal round restarted.', 2);
       event.preventDefault();
       this.debugDriftRouteVisible = !this.debugDriftRouteVisible;
       this.setRouteDebugVisible(this.debugDriftRouteVisible);
@@ -466,21 +478,44 @@ export class DriftBombLocalController {
     const localTeam = rm.getTeam(this.localPlayerId);
     if (localTeam !== 'defender') return;
 
-    if (rm.getPhase() === 'defusing' && rm.getDefuser() === this.localPlayerId) {
-      rm.completeBombDefusal();
-      this.gameHUD.showNotification('Bomb defused.', 2);
+    const isLocalDefuser = rm.getDefuser() === this.localPlayerId;
+
+    if (isLocalDefuser && rm.getPhase() === 'defusing') {
+      this.defuseKeyHeld = true;
       return;
     }
 
     if (rm.getPhase() === 'drifting' || rm.getPhase() === 'action_phase') {
       rm.startDefuse(this.localPlayerId);
-      this.gameHUD.showNotification('Defusing started. Press E again to complete.', 2);
+      this.defuseKeyHeld = true;
+      this.gameHUD.showNotification('Hold E near the charge to tether and defuse it.', 3);
     }
+  }
+
+  private onKeyUp(event: KeyboardEvent): void {
+    if (!this.active || this.teamPickerEl) return;
+    if (event.code !== 'KeyE') return;
+
+    if (!this.defuseKeyHeld) {
+      return;
+    }
+
+    this.defuseKeyHeld = false;
+    const mode = this.engineGameModes.getMode('drift_defusal');
+    if (!(mode instanceof DriftBombMode)) return;
+
+    const rm = mode.getRoundManager();
+    if (rm.getPhase() !== 'defusing' || rm.getDefuser() !== this.localPlayerId) {
+      return;
+    }
+
+    rm.cancelDefuse();
+    this.gameHUD.showNotification('Defuse interrupted. Stay close and hold E again.', 3);
   }
 
   private isBombEquipped(): boolean {
     const activeSlot = Engine.getToolbarSystem()?.getActiveSlot();
-    return activeSlot?.itemId === 'drift_bomb_device';
+    return activeSlot?.itemId === 'drift_defusal_device';
   }
 
   private async initializeLocalInventory(team: 'attacker' | 'defender'): Promise<void> {
@@ -514,9 +549,9 @@ export class DriftBombLocalController {
     }
 
     latestInventory = inventoryManager.getInventory();
-    const hasBomb = !!latestInventory?.items.some((item) => item.itemId === 'drift_bomb_device');
+    const hasBomb = !!latestInventory?.items.some((item) => item.itemId === 'drift_defusal_device');
     if (team === 'attacker' && !hasBomb) {
-      await inventoryManager.giveItem('drift_bomb_device', 1);
+      await inventoryManager.giveItem('drift_defusal_device', 1);
     }
 
     this.syncToolbarSelectionForTeam(team, {
@@ -562,7 +597,7 @@ export class DriftBombLocalController {
 
       if (team === 'attacker') {
         if (bombInstances.length === 0) {
-          await inventoryManager.giveItem('drift_bomb_device', 1);
+          await inventoryManager.giveItem('drift_defusal_device', 1);
         } else if (bombInstances.length > 1) {
           await this.removeBombInventoryInstances(bombInstances.slice(1));
         }
@@ -601,7 +636,7 @@ export class DriftBombLocalController {
   private getBombInventoryInstances(): Array<{ instanceId: string; itemId: string }> {
     const inventory = Engine.getInventoryGridManager()?.getInventory();
     return (inventory?.items ?? [])
-      .filter((item) => item.itemId === 'drift_bomb_device')
+      .filter((item) => item.itemId === 'drift_defusal_device')
       .map((item) => ({ instanceId: item.instanceId, itemId: item.itemId }));
   }
 
@@ -617,7 +652,7 @@ export class DriftBombLocalController {
   }
 
   private resolveCurrentAssignedTeam(): 'attacker' | 'defender' | null {
-    const mode = this.engineGameModes.getMode('drift_bomb');
+    const mode = this.engineGameModes.getMode('drift_defusal');
     if (!(mode instanceof DriftBombMode)) {
       return null;
     }
@@ -633,7 +668,7 @@ export class DriftBombLocalController {
       return;
     }
 
-    if (options.preferBomb && toolbar.selectSlotWithItem('drift_bomb_device')) {
+    if (options.preferBomb && toolbar.selectSlotWithItem('drift_defusal_device')) {
       return;
     }
 
@@ -910,6 +945,31 @@ export class DriftBombLocalController {
     this.previousBombPositionTimeMs = 0;
   }
 
+  private syncSpectatorState(rm: ReturnType<DriftBombMode['getRoundManager']>): void {
+    const localTeam = rm.getTeam(this.localPlayerId);
+    if (!localTeam) {
+      return;
+    }
+
+    const isAlive = rm.isPlayerAlive(this.localPlayerId);
+    const currentHudMode = this.stateManager.getRaw('ui.hud.mode');
+    const isSpectatorMode = currentHudMode === 'spectator';
+
+    if (!isAlive && !isSpectatorMode) {
+      this.stateManager.set('ui.hud.mode', 'spectator');
+      this.gameHUD.setTeam('none');
+      this.gameHUD.showNotification('You are eliminated. Spectating the round.', 4);
+      Engine.getPlayController()?.reset();
+      Engine.getPlayController()?.bind(null);
+      return;
+    }
+
+    if (isAlive && isSpectatorMode && this.selectedTeam) {
+      this.stateManager.set('ui.hud.mode', 'play');
+      this.gameHUD.setTeam(this.selectedTeam === 'attacker' ? 'red' : 'blue');
+    }
+  }
+
   private refreshObjectiveSystem(): void {
     this.objectiveSystem = new DriftBombObjectiveSystem(this.resolveModeObjectives());
   }
@@ -918,46 +978,110 @@ export class DriftBombLocalController {
     const baseObjectives = this.driftBombDebugSession
       ? DriftBombObjectiveSystem.createDebugMap()
       : DriftBombObjectiveSystem.createDefaultMap();
-    const editorSpawnZones = this.resolveEditorSpawnZones();
+    const editorObjectives = this.resolveEditorObjectives();
 
-    if (!editorSpawnZones) {
+    if (!editorObjectives) {
       return baseObjectives;
     }
 
+    const bombSites = editorObjectives.bombSites.length > 0
+      ? editorObjectives.bombSites
+      : baseObjectives.bombSites;
+
+    const driftRoutes = editorObjectives.driftRoutes.length > 0
+      ? editorObjectives.driftRoutes
+      : this.buildDefaultRoutesForBombSites(bombSites);
+
+    const spawnZones = editorObjectives.spawnZones.length > 0
+      ? editorObjectives.spawnZones
+      : baseObjectives.spawnZones;
+
+    const buyZones = editorObjectives.buyZones.length > 0
+      ? editorObjectives.buyZones
+      : baseObjectives.buyZones;
+
     return {
-      ...baseObjectives,
-      spawnZones: editorSpawnZones.spawnZones,
-      buyZones: editorSpawnZones.buyZones,
+      bombSites,
+      driftRoutes,
+      spawnZones,
+      buyZones,
     };
   }
 
-  private resolveEditorSpawnZones(): { spawnZones: SpawnZone[]; buyZones: SpawnZone[] } | null {
+  private resolveEditorObjectives(): {
+    spawnZones: SpawnZone[];
+    buyZones: SpawnZone[];
+    bombSites: BombSite[];
+    driftRoutes: DriftRoute[];
+  } | null {
     const entities = Engine.getEntityManager()?.getEntities() ?? [];
     const attackerMarkers: Array<{ x: number; y: number; z: number }> = [];
     const defenderMarkers: Array<{ x: number; y: number; z: number }> = [];
+    const bombSiteMarkers: Array<{ position: { x: number; y: number; z: number }; radius: number }> = [];
+    const shopZoneMarkers: Array<{ position: { x: number; y: number; z: number }; team: 'attackers' | 'defenders' | 'neutral' }> = [];
 
     for (const entity of entities) {
-      const prefabData = entity.getComponent('prefab')?.data as { metadata?: { gameplay?: { markerType?: unknown } } } | undefined;
-      const markerType = prefabData?.metadata?.gameplay?.markerType;
-      if (markerType !== 'drift_bomb_attacker_spawn' && markerType !== 'drift_bomb_defender_spawn') {
+      const prefabData = entity.getComponent('prefab')?.data as {
+        metadata?: {
+          gameplay?: { markerType?: unknown; shopTeam?: unknown; radius?: unknown };
+          runtimeMetadata?: {
+            gameplay?: { markerType?: unknown; shopTeam?: unknown; radius?: unknown };
+          };
+        };
+      } | undefined;
+      const runtimeMarkerType = prefabData?.metadata?.runtimeMetadata?.gameplay?.markerType;
+      const editorMarkerType = prefabData?.metadata?.gameplay?.markerType;
+      const markerType = runtimeMarkerType ?? editorMarkerType;
+      if (!markerType || typeof markerType !== 'string') {
         continue;
       }
 
       const position = entity.getPosition();
       const markerPosition = { x: position.x, y: position.y, z: position.z };
-      if (markerType === 'drift_bomb_attacker_spawn') {
+
+      if (markerType === 'drift_defusal_attacker_spawn') {
         attackerMarkers.push(markerPosition);
-      } else {
+        continue;
+      }
+
+      if (markerType === 'drift_defusal_defender_spawn') {
         defenderMarkers.push(markerPosition);
+        continue;
+      }
+
+      if (markerType === 'drift_defusal_bomb_site') {
+        const radiusValue = typeof prefabData?.metadata?.runtimeMetadata?.gameplay?.radius === 'number'
+          ? prefabData.metadata.runtimeMetadata.gameplay.radius
+          : typeof prefabData?.metadata?.gameplay?.radius === 'number'
+            ? prefabData.metadata.gameplay.radius
+            : 10;
+        bombSiteMarkers.push({ position: markerPosition, radius: radiusValue });
+        continue;
+      }
+
+      if (markerType === 'drift_defusal_shop_zone') {
+        const teamValue = typeof prefabData?.metadata?.runtimeMetadata?.gameplay?.shopTeam === 'string'
+          ? prefabData.metadata.runtimeMetadata.gameplay.shopTeam as 'attackers' | 'defenders' | 'neutral'
+          : typeof prefabData?.metadata?.gameplay?.shopTeam === 'string'
+            ? prefabData.metadata.gameplay.shopTeam as 'attackers' | 'defenders' | 'neutral'
+            : 'neutral';
+        shopZoneMarkers.push({ position: markerPosition, team: teamValue });
       }
     }
 
-    if (attackerMarkers.length === 0 || defenderMarkers.length === 0) {
+    if (
+      attackerMarkers.length === 0 &&
+      defenderMarkers.length === 0 &&
+      bombSiteMarkers.length === 0 &&
+      shopZoneMarkers.length === 0
+    ) {
       return null;
     }
 
     const spawnZones: SpawnZone[] = [];
     const buyZones: SpawnZone[] = [];
+    const bombSites: Array<{ id: string; name: string; position: { x: number; y: number; z: number }; radius: number; epoch: number }> = [];
+    const driftRoutes: Array<{ id: string; name: string; startSite: string; waypoints: Array<{ x: number; y: number; z: number; order: number }>; durationSec: number; epoch: number }> = [];
 
     attackerMarkers.forEach((position, index) => {
       spawnZones.push({
@@ -966,14 +1090,6 @@ export class DriftBombLocalController {
         team: 'attackers',
         position,
         radius: 6,
-        epoch: 0,
-      });
-      buyZones.push({
-        id: `editor_buy_attackers_${index}`,
-        name: `Editor Attacker Buy ${index + 1}`,
-        team: 'attackers',
-        position,
-        radius: 10,
         epoch: 0,
       });
     });
@@ -987,17 +1103,147 @@ export class DriftBombLocalController {
         radius: 6,
         epoch: 0,
       });
+    });
+
+    shopZoneMarkers.forEach((marker, index) => {
       buyZones.push({
-        id: `editor_buy_defenders_${index}`,
-        name: `Editor Defender Buy ${index + 1}`,
-        team: 'defenders',
-        position,
-        radius: 10,
+        id: `editor_shop_zone_${index}`,
+        name: `Editor Shop Zone ${index + 1}`,
+        team: marker.team,
+        position: marker.position,
+        radius: 14,
         epoch: 0,
       });
     });
 
-    return { spawnZones, buyZones };
+    if (buyZones.length === 0) {
+      spawnZones.forEach((zone, index) => {
+        buyZones.push({
+          id: `editor_buy_zone_${zone.team}_${index}`,
+          name: `Editor ${zone.team === 'attackers' ? 'Attacker' : 'Defender'} Buy Zone ${index + 1}`,
+          team: zone.team,
+          position: zone.position,
+          radius: 10,
+          epoch: 0,
+        });
+      });
+    }
+
+    bombSiteMarkers.forEach((marker, index) => {
+      bombSites.push({
+        id: `editor_site_${index}`,
+        name: `Editor Bomb Site ${index + 1}`,
+        position: marker.position,
+        radius: marker.radius,
+        epoch: 0,
+      });
+    });
+
+    return {
+      spawnZones,
+      buyZones,
+      bombSites,
+      driftRoutes,
+    };
+  }
+
+  private buildDefaultRoutesForBombSites(bombSites: BombSite[]): DriftRoute[] {
+    const routes: DriftRoute[] = [];
+
+    for (const site of bombSites) {
+      routes.push({
+        id: `${site.id}_auto_left`,
+        name: `${site.name} Auto Route Left`,
+        startSite: site.id,
+        durationSec: 30,
+        epoch: site.epoch,
+        waypoints: [
+          { x: site.position.x, y: site.position.y, z: site.position.z, order: 0 },
+          { x: site.position.x - 10, y: site.position.y + 1.2, z: site.position.z + 14, order: 1 },
+          { x: site.position.x - 22, y: site.position.y + 2.4, z: site.position.z + 26, order: 2 },
+          { x: site.position.x - 30, y: site.position.y + 1.9, z: site.position.z + 38, order: 3 },
+        ],
+      });
+      routes.push({
+        id: `${site.id}_auto_right`,
+        name: `${site.name} Auto Route Right`,
+        startSite: site.id,
+        durationSec: 30,
+        epoch: site.epoch,
+        waypoints: [
+          { x: site.position.x, y: site.position.y, z: site.position.z, order: 0 },
+          { x: site.position.x + 10, y: site.position.y + 1.2, z: site.position.z + 14, order: 1 },
+          { x: site.position.x + 22, y: site.position.y + 2.4, z: site.position.z + 26, order: 2 },
+          { x: site.position.x + 30, y: site.position.y + 1.9, z: site.position.z + 38, order: 3 },
+        ],
+      });
+    }
+
+    return routes;
+  }
+
+  private updateDefuseProgressAndDrag(
+    rm: ReturnType<DriftBombMode['getRoundManager']>,
+    state: ReturnType<ReturnType<DriftBombMode['getRoundManager']>['getState']>,
+    dtSeconds: number,
+  ): void {
+    if (state.phase !== 'defusing' || state.defusingBy !== this.localPlayerId || !state.bombPosition) {
+      return;
+    }
+
+    const defuserEntity = Engine.getEntityManager()?.getEntity(this.localPlayerId);
+    if (!defuserEntity) {
+      return;
+    }
+    const defuserPosition = defuserEntity.getPosition();
+
+    const distance = Math.sqrt(this.distanceSquared(defuserPosition, state.bombPosition));
+    const tetherRadius = 15;
+    if (distance > tetherRadius) {
+      rm.cancelDefuse();
+      this.defuseKeyHeld = false;
+      this.gameHUD.showNotification('Tether broken. Move closer and hold E again.', 3);
+      return;
+    }
+
+    if (this.defuseKeyHeld) {
+      this.dragLocalPlayerTowardBomb(defuserEntity, defuserPosition, state.bombPosition, dtSeconds);
+    }
+
+    if (state.maxPhaseSeconds > 0) {
+      const progress = Math.max(0, Math.min(1, 1 - (rm.getPhaseTimeRemaining() / state.maxPhaseSeconds)));
+      if (progress >= 1) {
+        rm.completeBombDefusal();
+        this.defuseKeyHeld = false;
+        this.gameHUD.showNotification('Device defused.', 2);
+      }
+    }
+  }
+
+  private dragLocalPlayerTowardBomb(
+    defuserEntity: { setPosition(position: { x: number; y: number; z: number }): void },
+    defuserPosition: { x: number; y: number; z: number },
+    bombPosition: { x: number; y: number; z: number },
+    dtSeconds: number,
+  ): void {
+    const dx = bombPosition.x - defuserPosition.x;
+    const dz = bombPosition.z - defuserPosition.z;
+    const distance = Math.sqrt(dx * dx + dz * dz);
+    if (distance < 0.4) {
+      return;
+    }
+
+    const dragSpeed = 4.5; // meters per second
+    const moveDistance = Math.min(dragSpeed * dtSeconds, Math.max(0, distance - 0.4));
+    if (moveDistance <= 0) {
+      return;
+    }
+
+    defuserEntity.setPosition({
+      x: defuserPosition.x + (dx / distance) * moveDistance,
+      y: defuserPosition.y,
+      z: defuserPosition.z + (dz / distance) * moveDistance,
+    });
   }
 
   private ensureRouteDebugVisuals(): void {

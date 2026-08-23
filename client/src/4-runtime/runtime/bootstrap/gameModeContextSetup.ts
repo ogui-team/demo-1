@@ -34,7 +34,7 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
   } = options;
 
   const resolveDriftBombMarkerSpawn = (playerId: string): { x: number; y: number; z: number } | null => {
-    const mode = engineGameModes.getMode('drift_bomb');
+    const mode = engineGameModes.getMode('drift_defusal');
     if (!(mode instanceof DriftBombMode)) {
       return null;
     }
@@ -45,8 +45,8 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
     }
 
     const markerType = team === 'attacker'
-      ? 'drift_bomb_attacker_spawn'
-      : 'drift_bomb_defender_spawn';
+      ? 'drift_defusal_attacker_spawn'
+      : 'drift_defusal_defender_spawn';
     const markerEntities = (Engine.getEntityManager()?.getEntities() ?? []).filter((entity) => {
       const prefabData = entity.getComponent('prefab')?.data as { metadata?: { gameplay?: { markerType?: unknown } } } | undefined;
       return prefabData?.metadata?.gameplay?.markerType === markerType;
@@ -93,12 +93,13 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
       const preferredDriftBombSpawn = resolveDriftBombMarkerSpawn(playerId);
       const position = preferredDriftBombSpawn
         ? spawnSystem.findSpawnPosition({
-            tag: `drift_bomb_${engineGameModes.getMode('drift_bomb') instanceof DriftBombMode ? (engineGameModes.getMode('drift_bomb') as DriftBombMode).getTeam(playerId) : 'player'}`,
+            tag: `drift_defusal_${engineGameModes.getMode('drift_defusal') instanceof DriftBombMode ? (engineGameModes.getMode('drift_defusal') as DriftBombMode).getTeam(playerId) : 'player'}`,
             preferredPosition: preferredDriftBombSpawn,
             clearance: 2,
           })
         : spawnSystem.findSpawnPosition({ tag: 'player', clearance: 2 });
-      if (playerId === worldRuntime.getActiveRuntimePlayerId()) {
+      const activeRuntimePlayerId = worldRuntime.getActiveRuntimePlayerId() ?? worldRuntime.getLocalFreeplayPlayerId();
+      if (playerId === activeRuntimePlayerId) {
         const loadout = engineGameModes.getSpawnLoadout(playerId);
         const maxHealth = loadout.maxHealth ?? 100;
         const maxShield = loadout.maxShield ?? 0;
@@ -194,6 +195,18 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
       config: rtsConfig,
       spatialGrid,
       getLocalPlayerId: () => worldRuntime.getActiveRuntimePlayerId() ?? ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID,
+      onCameraSystemReady: (cameraSystem) => {
+        worldRuntime.bindRTSCameraSystem(cameraSystem);
+      },
+      onCameraSystemDisposed: () => {
+        worldRuntime.bindRTSCameraSystem(null);
+      },
+      onRTSModeEntered: async () => {
+        await worldRuntime.enterRTSMode();
+      },
+      onRTSModeExited: () => {
+        worldRuntime.exitRTSMode();
+      },
     }));
   } else {
     console.warn('[GameModeContextSetup] RTS mode skipped: SpatialGridSystem unavailable');

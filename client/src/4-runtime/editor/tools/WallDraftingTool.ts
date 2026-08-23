@@ -74,8 +74,8 @@ export class WallDraftingTool {
   private readonly entityRenderer: WallDraftingEntityRendererAdapter | null;
   private readonly placementFinalizer: WallDraftingPlacementFinalizerAdapter | null;
   private readonly sceneGraph: SceneGraph | null;
-  private readonly roomGroupingSystem: RoomGroupingSystem | null;
-  private readonly biomeSystem: BiomeSystem | null;
+  private roomGroupingSystem: RoomGroupingSystem | null;
+  private biomeSystem: BiomeSystem | null;
   private readonly lifecycleDisposers: Array<() => void> = [];
 
   private draftState: DraftingState = 'IDLE';
@@ -557,6 +557,14 @@ export class WallDraftingTool {
         this.lineGroup.parent.remove(this.lineGroup);
       }
     }
+  }
+
+  setRoomGroupingSystem(roomGroupingSystem: RoomGroupingSystem | null): void {
+    this.roomGroupingSystem = roomGroupingSystem;
+  }
+
+  setBiomeSystem(biomeSystem: BiomeSystem | null): void {
+    this.biomeSystem = biomeSystem;
   }
 
   destroy(): void {
@@ -1045,6 +1053,9 @@ export class WallDraftingTool {
       camera.position.copy(this.savedPerspectivePosition);
       camera.quaternion.copy(this.savedPerspectiveQuaternion);
       camera.up.copy(this.savedPerspectiveUp);
+      this.savedPerspectivePosition = null;
+      this.savedPerspectiveQuaternion = null;
+      this.savedPerspectiveUp = null;
     }
     camera.updateProjectionMatrix();
   }

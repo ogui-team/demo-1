@@ -10,6 +10,7 @@ export interface TriggerVolumeComponent {
   enabled?: boolean;
   tags?: string[];
   editorColor?: number;
+  behavior?: 'trigger' | 'solid' | 'hazard';
 }
 
 export function createTriggerVolumeComponent(

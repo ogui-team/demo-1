@@ -1,0 +1,10 @@
+{
+  "mesh": "default_mesh",
+  "material": "default_material",
+  "components": {
+    "render": {
+      "mesh": "default_mesh",
+      "material": "default_material"
+    }
+  }
+}

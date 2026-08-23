@@ -327,6 +327,7 @@ export class EngineController {
     this._state = next;
     this.writeStateValue('engine.appState', next);
     this._onEnter(next);
+    this.syncRuntimeMode(`app-state:${next}`);
     this.syncGameMode(`app-state:${next}`);
     gameBus.emit('stateMutation', {
       source: 'engineController',
@@ -510,9 +511,10 @@ export class EngineController {
 
   private syncRuntimeMode(reason: string): void {
     const s = this._systems;
-    const cameraAuthority =
-      this._state === 'in_game'
-        ? this._runtimeMode === 'play' ? 'game' : 'editor'
+    const cameraAuthority = this._runtimeMode === 'editor'
+      ? 'editor'
+      : this._runtimeMode === 'play' && this._state === 'in_game'
+        ? 'game'
         : 'menu';
 
     // ─ CRITICAL FIX: Input context must respect runtime mode FIRST ─

@@ -4,6 +4,7 @@ import { gameBus, type EditorMode } from '@engine/1-kernel/core/public-api';
 interface TopActionBarOptions {
   selectionStore: EditorSelectionStore;
   onSelectTool: (tool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN') => void;
+  getActiveTool: () => 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN';
   onUndo: () => void;
   onRedo: () => void;
   onSetGizmoMode: (mode: 'translate' | 'rotate' | 'scale') => void;
@@ -18,13 +19,14 @@ interface TopActionBarOptions {
   onSave: () => void;
   onExport: () => void;
   onImport: () => void;
+  onImportModel: () => void;
   onToggleWallDraftingMode: () => void;
   onGetEditorMode: () => EditorMode;
   onClearDraft: () => void;
   onCommitDraftRoom: () => void;
 }
 
-function createActionButton(label: string, onClick: () => void): HTMLButtonElement {
+function createActionButton(label: string, onClick: () => void, active = false): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = label;
@@ -32,11 +34,12 @@ function createActionButton(label: string, onClick: () => void): HTMLButtonEleme
     'height:26px',
     'padding:0 10px',
     'border:1px solid var(--suite-border)',
-    'background:var(--suite-bg-2)',
+    `background:${active ? 'var(--suite-bg-selected)' : 'var(--suite-bg-2)'}`,
     'color:var(--suite-fg-0)',
     'font-size:11px',
     'letter-spacing:0.03em',
     'cursor:pointer',
+    `font-weight:${active ? 'bold' : 'normal'}`,
   ].join(';');
   button.addEventListener('click', onClick);
   return button;
@@ -109,6 +112,10 @@ export class TopActionBar {
 
     gameBus.on('EDITOR_MODE_CHANGED', () => {
       this.updateModeButtons();
+      this.renderContext(this.options.selectionStore.getState());
+    });
+    gameBus.on('EDITOR_TOOL_CHANGED', () => {
+      this.renderContext(this.options.selectionStore.getState());
     });
 
     this.updateModeButtons();
@@ -129,6 +136,7 @@ export class TopActionBar {
 
   private renderContext(state: EditorSelectionState): void {
     const gizmoState = this.options.getGizmoState();
+    const activeTool = this.options.getActiveTool();
     const signature = [
       state.type,
       state.nodeId ?? '',
@@ -136,6 +144,7 @@ export class TopActionBar {
       gizmoState.mode,
       gizmoState.orientation,
       gizmoState.snapEnabled ? 'snap-on' : 'snap-off',
+      activeTool,
     ].join(':');
     if (signature === this.lastSignature) {
       return;
@@ -147,9 +156,9 @@ export class TopActionBar {
       const fragment = document.createDocumentFragment();
 
       if (state.type === 'map-node') {
-        fragment.appendChild(createActionButton('Pencil', () => this.options.onSelectTool('PAINT')));
+        fragment.appendChild(createActionButton('Pencil', () => this.options.onSelectTool('PAINT'), activeTool === 'PAINT'));
         fragment.appendChild(createActionButton('Fill', () => window.dispatchEvent(new CustomEvent('editor:map-fill-request'))));
-        fragment.appendChild(createActionButton('Eraser', () => this.options.onSelectTool('SELECT')));
+        fragment.appendChild(createActionButton('Eraser', () => this.options.onSelectTool('SELECT'), activeTool === 'SELECT'));
 
         const info = document.createElement('div');
         info.style.cssText = 'margin-left:8px;font-size:11px;color:var(--suite-fg-2);letter-spacing:0.02em;';
@@ -158,27 +167,28 @@ export class TopActionBar {
       } else {
         fragment.appendChild(createActionButton('Undo', () => this.options.onUndo()));
         fragment.appendChild(createActionButton('Redo', () => this.options.onRedo()));
-        fragment.appendChild(createActionButton('Terrain Pen', () => this.options.onSelectTool('TERRAIN')));
+        fragment.appendChild(createActionButton('Terrain Pen', () => this.options.onSelectTool('TERRAIN'), activeTool === 'TERRAIN'));
 
         if (state.type === 'entity' || state.type === 'entities') {
           fragment.appendChild(createActionButton('Move', () => {
             this.options.onSetGizmoMode('translate');
             this.renderContext(this.options.selectionStore.getState());
-          }));
+          }, gizmoState.mode === 'translate'));
           fragment.appendChild(createActionButton('Rotate', () => {
             this.options.onSetGizmoMode('rotate');
             this.renderContext(this.options.selectionStore.getState());
-          }));
+          }, gizmoState.mode === 'rotate'));
           fragment.appendChild(createActionButton('Scale', () => {
             this.options.onSetGizmoMode('scale');
             this.renderContext(this.options.selectionStore.getState());
-          }));
+          }, gizmoState.mode === 'scale'));
           fragment.appendChild(createActionButton(
             gizmoState.orientation === 'world' ? 'World' : 'Local',
             () => {
               this.options.onToggleGizmoOrientation();
               this.renderContext(this.options.selectionStore.getState());
             },
+            gizmoState.orientation === 'world',
           ));
           fragment.appendChild(createActionButton(
             gizmoState.snapEnabled ? 'Snap On' : 'Snap Off',
@@ -186,13 +196,15 @@ export class TopActionBar {
               this.options.onToggleGizmoSnap();
               this.renderContext(this.options.selectionStore.getState());
             },
+            gizmoState.snapEnabled,
           ));
         }
 
         fragment.appendChild(createActionButton('Build World', () => this.options.onBuildWorld()));
         fragment.appendChild(createActionButton('Save', () => this.options.onSave()));
         fragment.appendChild(createActionButton('Export', () => this.options.onExport()));
-        fragment.appendChild(createActionButton('Import', () => this.options.onImport()));
+        fragment.appendChild(createActionButton('Import Map', () => this.options.onImport()));
+        fragment.appendChild(createActionButton('Import Model', () => this.options.onImportModel()));
 
         const info = document.createElement('div');
         info.style.cssText = 'margin-left:8px;font-size:11px;color:var(--suite-fg-2);letter-spacing:0.02em;';

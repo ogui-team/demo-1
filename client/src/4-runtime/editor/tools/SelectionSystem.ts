@@ -26,7 +26,7 @@ import { Entity } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { SceneGraph } from '@engine/1-kernel/core/public-api';
 import { matchesRaycastLayers } from '@engine/1-kernel/core/public-api';
-import { ViewportRaycastManager } from './ViewportRaycastManager';
+import { getEngineCanvas, ViewportRaycastManager } from './ViewportRaycastManager';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
 interface SelectionEntityManagerAdapter {
@@ -219,9 +219,9 @@ export class SelectionSystem {
    * Update normalised mouse position from a raw MouseEvent
    */
   private updateMouseCoords(event: MouseEvent): void {
-    const canvas = document.querySelector('canvas[data-engine-canvas="true"]');
+    const canvas = getEngineCanvas();
     if (!canvas) return;
-    const rect = (canvas as HTMLCanvasElement).getBoundingClientRect();
+    const rect = canvas.getBoundingClientRect();
     this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   }
@@ -233,6 +233,16 @@ export class SelectionSystem {
     if (!this.enabled || !this.camera) return false;
     this.updateMouseCoords(event);
     return false;
+  }
+
+  update(_dt: number): void {
+    if (!this.enabled || this.selectedEntityIds.size === 0) {
+      return;
+    }
+
+    for (const entityId of this.selectedEntityIds) {
+      this.updateOutlineForEntity(entityId);
+    }
   }
 
   /**

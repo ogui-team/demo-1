@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+/** Minimal 3-component vector used by VFX emitter configs. */
+export type Vec3 = { x: number; y: number; z: number };
+
 export interface NumberRange {
   min: number;
   max: number;
@@ -16,8 +19,8 @@ export interface ParticleEmitterConfig {
   spawnRate: number;
   loop?: boolean;
   burstCount?: number;
-  origin: { x: number; y: number; z: number };
-  volume?: { x: number; y: number; z: number };
+  origin: Vec3;
+  volume?: Vec3;
   lifetime: NumberRange;
   startSize: NumberRange;
   endSize: NumberRange;
@@ -28,6 +31,41 @@ export interface ParticleEmitterConfig {
   additive?: boolean;
   billboard?: boolean;
 }
+
+export interface VFXRendererConfig {
+  additive?: boolean;
+  billboard?: boolean;
+  opacity?: number;
+}
+
+export interface VFXEmitterDefinition {
+  label: string;
+  capacity: number;
+  origin: Vec3;
+  loop?: boolean;
+  modules: {
+    spawn: VFXSpawnModule[];
+    update: VFXUpdateModule[];
+  };
+  render?: VFXRendererConfig;
+}
+
+export type VFXEmitterDefinitionInput = ParticleEmitterConfig | VFXEmitterDefinition;
+
+export type VFXSpawnModule =
+  | { type: 'burst'; count: number }
+  | { type: 'continuous'; rate: number }
+  | { type: 'volume'; box: Vec3 }
+  | { type: 'lifetime'; range: NumberRange }
+  | { type: 'velocity'; range: VectorRange }
+  | { type: 'size'; start: NumberRange; end: NumberRange }
+  | { type: 'color'; start: number; end: number };
+
+export type VFXUpdateModule =
+  | { type: 'gravity'; strength: number }
+  | { type: 'drag'; coefficient: number }
+  | { type: 'sizeOverLife' }
+  | { type: 'colorOverLife' };
 
 interface ParticleState {
   active: boolean;
@@ -43,26 +81,99 @@ interface ParticleState {
 
 interface EmitterRuntime {
   id: string;
-  config: ParticleEmitterConfig;
+  definition: VFXEmitterDefinition;
   mesh: THREE.InstancedMesh;
   particles: ParticleState[];
   accumulator: number;
+  continuousRate: number;
+  burstCount: number;
+  volume: Vec3;
+  lifetimeRange: NumberRange;
+  velocityRange: VectorRange;
+  sizeStartRange: NumberRange;
+  sizeEndRange: NumberRange;
+  colorStart: number;
+  colorEnd: number;
+  gravity: number;
+  dragCoefficient: number;
+  renderConfig: VFXRendererConfig;
 }
 
-function randomRange(range: NumberRange): number {
-  return range.min + Engine.random.next() * (range.max - range.min);
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
 }
 
-function randomVector(range: VectorRange): THREE.Vector3 {
-  return new THREE.Vector3(
-    randomRange({ min: range.min.x, max: range.max.x }),
-    randomRange({ min: range.min.y, max: range.max.y }),
-    randomRange({ min: range.min.z, max: range.max.z }),
+function randomRange(range: NumberRange, randomFn: () => number): number {
+  return range.min + randomFn() * (range.max - range.min);
+}
+
+function randomVectorInto(range: VectorRange, target: THREE.Vector3, randomFn: () => number): THREE.Vector3 {
+  target.set(
+    randomRange({ min: range.min.x, max: range.max.x }, randomFn),
+    randomRange({ min: range.min.y, max: range.max.y }, randomFn),
+    randomRange({ min: range.min.z, max: range.max.z }, randomFn),
   );
+  return target;
 }
 
-function colorLerp(a: THREE.Color, b: THREE.Color, t: number): THREE.Color {
-  return a.clone().lerp(b, Math.max(0, Math.min(1, t)));
+function isLegacyConfig(config: VFXEmitterDefinitionInput): config is ParticleEmitterConfig {
+  return !('modules' in config);
+}
+
+function findSpawnModule<T extends VFXSpawnModule['type']>(
+  modules: VFXSpawnModule[],
+  type: T,
+): Extract<VFXSpawnModule, { type: T }> | undefined {
+  return modules.find((module): module is Extract<VFXSpawnModule, { type: T }> => module.type === type);
+}
+
+function findUpdateModule<T extends VFXUpdateModule['type']>(
+  modules: VFXUpdateModule[],
+  type: T,
+): Extract<VFXUpdateModule, { type: T }> | undefined {
+  return modules.find((module): module is Extract<VFXUpdateModule, { type: T }> => module.type === type);
+}
+
+function stableLegacyConfigKey(config: ParticleEmitterConfig): string {
+  return [
+    config.label,
+    config.capacity,
+    config.spawnRate,
+    config.loop ?? false,
+    config.burstCount ?? 0,
+    config.origin.x,
+    config.origin.y,
+    config.origin.z,
+    config.volume?.x ?? 0,
+    config.volume?.y ?? 0,
+    config.volume?.z ?? 0,
+    config.lifetime.min,
+    config.lifetime.max,
+    config.startSize.min,
+    config.startSize.max,
+    config.endSize.min,
+    config.endSize.max,
+    config.velocity.min.x,
+    config.velocity.min.y,
+    config.velocity.min.z,
+    config.velocity.max.x,
+    config.velocity.max.y,
+    config.velocity.max.z,
+    config.gravity ?? 0,
+    config.colorStart,
+    config.colorEnd,
+    config.additive ?? false,
+    config.billboard ?? false,
+  ].join('|');
+}
+
+function lerpColorInto(
+  source: THREE.Color,
+  target: THREE.Color,
+  t: number,
+  output: THREE.Color,
+): THREE.Color {
+  return output.copy(source).lerp(target, clamp01(t));
 }
 
 export const VFX_PRESETS: Record<string, Omit<ParticleEmitterConfig, 'origin'>> = {
@@ -228,44 +339,84 @@ export const VFX_PRESETS: Record<string, Omit<ParticleEmitterConfig, 'origin'>> 
   },
 };
 
+export const legacyDefinitionCache = new Map<string, VFXEmitterDefinition>();
+const legacyDefinitionConfigCache = new WeakMap<ParticleEmitterConfig, VFXEmitterDefinition>();
+const LEGACY_DEFINITION_CACHE_LIMIT = 128;
+const LEGACY_DEFINITION_KEY_SYMBOL = Symbol('legacyDefinitionKey');
+
 export class VFXMaker {
+  private static sharedQuadGeometry: THREE.PlaneGeometry | null = null;
+
   private readonly scene: THREE.Scene;
   private camera: THREE.Camera | null;
-  private emitters = new Map<string, EmitterRuntime>();
+  private readonly emittersMap = new Map<string, EmitterRuntime>();
+  private readonly activeEmitters: EmitterRuntime[] = [];
+  private readonly materialCache = new Map<string, THREE.Material>();
   private scratchMatrix = new THREE.Matrix4();
   private scratchQuaternion = new THREE.Quaternion();
   private scratchScale = new THREE.Vector3();
+  private scratchColor = new THREE.Color();
 
   constructor(scene: THREE.Scene, camera: THREE.Camera | null = null) {
     this.scene = scene;
     this.camera = camera;
+    if (!VFXMaker.sharedQuadGeometry) {
+      VFXMaker.sharedQuadGeometry = new THREE.PlaneGeometry(1, 1);
+    }
   }
 
   setCamera(camera: THREE.Camera | null): void {
     this.camera = camera;
   }
 
-  createEmitter(id: string, config: ParticleEmitterConfig): string {
-    this.removeEmitter(id);
+  private getSharedGeometry(): THREE.PlaneGeometry {
+    if (!VFXMaker.sharedQuadGeometry) {
+      VFXMaker.sharedQuadGeometry = new THREE.PlaneGeometry(1, 1);
+    }
+    return VFXMaker.sharedQuadGeometry;
+  }
 
-    const material = new THREE.MeshBasicMaterial({
+  private getMaterial(renderConfig: VFXRendererConfig): THREE.Material {
+    const key = `${renderConfig.additive ?? false}_${renderConfig.opacity ?? 0.85}_${renderConfig.billboard ?? true}`;
+    let material = this.materialCache.get(key);
+    if (material) {
+      return material;
+    }
+
+    material = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.85,
+      opacity: renderConfig.opacity,
       depthWrite: false,
       vertexColors: true,
-      blending: config.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      blending: renderConfig.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       side: THREE.DoubleSide,
     });
-    const geometry = new THREE.PlaneGeometry(1, 1);
-    const mesh = new THREE.InstancedMesh(geometry, material, config.capacity);
+
+    this.materialCache.set(key, material);
+    return material;
+  }
+
+  createEmitter(id: string, configInput: VFXEmitterDefinitionInput, randomFn: () => number = () => Engine.random.next()): string {
+    this.removeEmitter(id);
+    const definition = isLegacyConfig(configInput) ? this.convertLegacyConfig(configInput) : configInput;
+    const renderConfig: VFXRendererConfig = {
+      additive: false,
+      billboard: true,
+      opacity: 0.85,
+      ...definition.render,
+    };
+
+    const material = this.getMaterial(renderConfig);
+    const geometry = this.getSharedGeometry();
+    const mesh = new THREE.InstancedMesh(geometry, material, definition.capacity);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     mesh.count = 0;
     mesh.userData.isVfxEmitter = true;
     mesh.name = `vfx_${id}`;
 
-    const particles: ParticleState[] = Array.from({ length: config.capacity }, () => ({
+    const particles: ParticleState[] = Array.from({ length: definition.capacity }, () => ({
       active: false,
       age: 0,
       lifetime: 0,
@@ -273,62 +424,128 @@ export class VFXMaker {
       sizeEnd: 0,
       position: new THREE.Vector3(),
       velocity: new THREE.Vector3(),
-      colorStart: new THREE.Color(config.colorStart),
-      colorEnd: new THREE.Color(config.colorEnd),
+      colorStart: new THREE.Color(0xffffff),
+      colorEnd: new THREE.Color(0xffffff),
     }));
 
-    this.scene.add(mesh);
-    this.emitters.set(id, { id, config, mesh, particles, accumulator: 0 });
+    const volumeModule = findSpawnModule(definition.modules.spawn, 'volume');
+    const lifetimeModule = findSpawnModule(definition.modules.spawn, 'lifetime');
+    const velocityModule = findSpawnModule(definition.modules.spawn, 'velocity');
+    const sizeModule = findSpawnModule(definition.modules.spawn, 'size');
+    const colorModule = findSpawnModule(definition.modules.spawn, 'color');
+    const continuousModule = findSpawnModule(definition.modules.spawn, 'continuous');
+    const burstModule = findSpawnModule(definition.modules.spawn, 'burst');
+    const gravityModule = findUpdateModule(definition.modules.update, 'gravity');
+    const dragModule = findUpdateModule(definition.modules.update, 'drag');
 
-    if (!config.loop) {
-      this._emitBurst(this.emitters.get(id)!, config.burstCount ?? config.capacity);
+    const emitter: EmitterRuntime = {
+      id,
+      definition,
+      mesh,
+      particles,
+      accumulator: 0,
+      continuousRate: continuousModule?.rate ?? 0,
+      burstCount: burstModule?.count ?? 0,
+      volume: volumeModule?.box ?? { x: 0, y: 0, z: 0 },
+      lifetimeRange: lifetimeModule?.range ?? { min: 1, max: 1 },
+      velocityRange: velocityModule?.range ?? { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } },
+      sizeStartRange: sizeModule?.start ?? { min: 1, max: 1 },
+      sizeEndRange: sizeModule?.end ?? { min: 1, max: 1 },
+      colorStart: colorModule?.start ?? 0xffffff,
+      colorEnd: colorModule?.end ?? 0xffffff,
+      gravity: gravityModule?.strength ?? 0,
+      dragCoefficient: dragModule?.coefficient ?? 0,
+      renderConfig,
+    };
+
+    this.scene.add(mesh);
+    this.emittersMap.set(id, emitter);
+    this.activeEmitters.push(emitter);
+
+    if (!definition.loop && emitter.burstCount > 0) {
+      this._emitBurst(emitter, emitter.burstCount, randomFn);
     }
 
     return id;
   }
 
-  triggerPreset(id: string, preset: keyof typeof VFX_PRESETS, origin: { x: number; y: number; z: number }): string {
-    return this.createEmitter(id, { ...VFX_PRESETS[preset], origin });
+  triggerPreset(id: string, preset: keyof typeof VFX_PRESETS, origin: { x: number; y: number; z: number }, randomFn?: () => number): string {
+    return this.createEmitter(id, { ...VFX_PRESETS[preset], origin }, randomFn);
   }
 
   removeEmitter(id: string): void {
-    const emitter = this.emitters.get(id);
+    const emitter = this.emittersMap.get(id);
     if (!emitter) return;
-    this.scene.remove(emitter.mesh);
-    emitter.mesh.geometry.dispose();
-    (emitter.mesh.material as THREE.Material).dispose();
-    this.emitters.delete(id);
-  }
 
-  clear(): void {
-    for (const id of [...this.emitters.keys()]) {
-      this.removeEmitter(id);
+    this.scene.remove(emitter.mesh);
+    this.emittersMap.delete(id);
+
+    const index = this.activeEmitters.findIndex((item) => item.id === id);
+    if (index !== -1) {
+      this.activeEmitters.splice(index, 1);
     }
   }
 
+  clear(): void {
+    for (const emitter of this.activeEmitters) {
+      this.scene.remove(emitter.mesh);
+    }
+    this.emittersMap.clear();
+    this.activeEmitters.length = 0;
+  }
+
+  dispose(): void {
+    this.clear();
+    for (const material of this.materialCache.values()) {
+      material.dispose();
+    }
+    this.materialCache.clear();
+  }
+
   hasEmitter(id: string): boolean {
-    return this.emitters.has(id);
+    return this.emittersMap.has(id);
   }
 
   getEmitterCount(): number {
-    return this.emitters.size;
+    return this.emittersMap.size;
   }
 
   getEmitterMesh(id: string): THREE.InstancedMesh | null {
-    return this.emitters.get(id)?.mesh ?? null;
+    return this.emittersMap.get(id)?.mesh ?? null;
   }
 
-  update(dt: number): void {
-    for (const emitter of this.emitters.values()) {
-      if (emitter.config.loop && emitter.config.spawnRate > 0) {
-        emitter.accumulator += dt * emitter.config.spawnRate;
+  getEmitterDebugState(id: string): { count: number; particles: ParticleState[]; mesh: THREE.InstancedMesh } | null {
+    const emitter = this.emittersMap.get(id);
+    if (!emitter) {
+      return null;
+    }
+
+    return {
+      count: emitter.mesh.count,
+      particles: emitter.particles,
+      mesh: emitter.mesh,
+    };
+  }
+
+  update(dt: number, randomFn: () => number = () => Engine.random.next()): void {
+    const emittersToRemove: string[] = [];
+
+    for (let index = 0; index < this.activeEmitters.length; index += 1) {
+      const emitter = this.activeEmitters[index];
+
+      if (emitter.definition.loop && emitter.continuousRate > 0) {
+        emitter.accumulator += dt * emitter.continuousRate;
         while (emitter.accumulator >= 1) {
           emitter.accumulator -= 1;
-          this._spawnParticle(emitter);
+          this._spawnParticle(emitter, randomFn);
         }
       }
 
+      const gravity = emitter.gravity;
+      const dragCoefficient = emitter.dragCoefficient;
+      const renderBillboard = emitter.renderConfig.billboard ?? true;
       let activeCount = 0;
+
       for (const particle of emitter.particles) {
         if (!particle.active) continue;
 
@@ -338,14 +555,21 @@ export class VFXMaker {
           continue;
         }
 
-        particle.velocity.y += (emitter.config.gravity ?? 0) * dt;
+        if (gravity !== 0) {
+          particle.velocity.y += gravity * dt;
+        }
+
+        if (dragCoefficient !== 0) {
+          particle.velocity.multiplyScalar(Math.max(0, 1 - dragCoefficient * dt));
+        }
+
         particle.position.addScaledVector(particle.velocity, dt);
 
-        const t = particle.age / particle.lifetime;
+        const t = clamp01(particle.age / particle.lifetime);
         const scale = THREE.MathUtils.lerp(particle.sizeStart, particle.sizeEnd, t);
-        const color = colorLerp(particle.colorStart, particle.colorEnd, t);
+        const color = lerpColorInto(particle.colorStart, particle.colorEnd, t, this.scratchColor);
 
-        this._writeParticle(emitter, activeCount, particle.position, scale, color, emitter.config.billboard ?? true);
+        this._writeParticle(emitter, activeCount, particle.position, scale, color, renderBillboard);
         activeCount += 1;
       }
 
@@ -355,36 +579,39 @@ export class VFXMaker {
         emitter.mesh.instanceColor.needsUpdate = true;
       }
 
-      if (!emitter.config.loop && activeCount === 0) {
-        this.removeEmitter(emitter.id);
+      if (!emitter.definition.loop && activeCount === 0) {
+        emittersToRemove.push(emitter.id);
       }
     }
-  }
 
-  private _emitBurst(emitter: EmitterRuntime, count: number): void {
-    for (let index = 0; index < count; index += 1) {
-      this._spawnParticle(emitter);
+    for (const id of emittersToRemove) {
+      this.removeEmitter(id);
     }
   }
 
-  private _spawnParticle(emitter: EmitterRuntime): void {
+  private _emitBurst(emitter: EmitterRuntime, count: number, randomFn: () => number): void {
+    for (let index = 0; index < count; index += 1) {
+      this._spawnParticle(emitter, randomFn);
+    }
+  }
+
+  private _spawnParticle(emitter: EmitterRuntime, randomFn: () => number): void {
     const slot = emitter.particles.find((particle) => !particle.active);
     if (!slot) return;
 
-    const volume = emitter.config.volume ?? { x: 0, y: 0, z: 0 };
     slot.active = true;
     slot.age = 0;
-    slot.lifetime = randomRange(emitter.config.lifetime);
-    slot.sizeStart = randomRange(emitter.config.startSize);
-    slot.sizeEnd = randomRange(emitter.config.endSize);
+    slot.lifetime = randomRange(emitter.lifetimeRange, randomFn);
+    slot.sizeStart = randomRange(emitter.sizeStartRange, randomFn);
+    slot.sizeEnd = randomRange(emitter.sizeEndRange, randomFn);
     slot.position.set(
-      emitter.config.origin.x + (Engine.random.next() - 0.5) * volume.x,
-      emitter.config.origin.y + (Engine.random.next() - 0.5) * volume.y,
-      emitter.config.origin.z + (Engine.random.next() - 0.5) * volume.z,
+      emitter.definition.origin.x + (randomFn() - 0.5) * emitter.volume.x,
+      emitter.definition.origin.y + (randomFn() - 0.5) * emitter.volume.y,
+      emitter.definition.origin.z + (randomFn() - 0.5) * emitter.volume.z,
     );
-    slot.velocity.copy(randomVector(emitter.config.velocity));
-    slot.colorStart.setHex(emitter.config.colorStart);
-    slot.colorEnd.setHex(emitter.config.colorEnd);
+    randomVectorInto(emitter.velocityRange, slot.velocity, randomFn);
+    slot.colorStart.setHex(emitter.colorStart);
+    slot.colorEnd.setHex(emitter.colorEnd);
   }
 
   private _writeParticle(
@@ -405,5 +632,66 @@ export class VFXMaker {
     this.scratchMatrix.compose(position, this.scratchQuaternion, this.scratchScale);
     emitter.mesh.setMatrixAt(index, this.scratchMatrix);
     emitter.mesh.setColorAt(index, color);
+  }
+
+  private convertLegacyConfig(config: ParticleEmitterConfig): VFXEmitterDefinition {
+    const cachedBySource = legacyDefinitionConfigCache.get(config);
+    if (cachedBySource) {
+      return cachedBySource;
+    }
+
+    const key = stableLegacyConfigKey(config);
+    const cachedByKey = legacyDefinitionCache.get(key);
+    if (cachedByKey) {
+      legacyDefinitionConfigCache.set(config, cachedByKey);
+      return cachedByKey;
+    }
+
+    const converted: VFXEmitterDefinition = {
+      label: config.label,
+      capacity: config.capacity,
+      origin: config.origin,
+      loop: config.loop,
+      modules: {
+        spawn: [
+          { type: 'volume' as const, box: config.volume ?? { x: 0, y: 0, z: 0 } },
+          { type: 'lifetime' as const, range: config.lifetime },
+          { type: 'velocity' as const, range: config.velocity },
+          { type: 'size' as const, start: config.startSize, end: config.endSize },
+          { type: 'color' as const, start: config.colorStart, end: config.colorEnd },
+          ...(config.loop && config.spawnRate > 0 ? [{ type: 'continuous' as const, rate: config.spawnRate }] : []),
+          ...(!config.loop ? [{ type: 'burst' as const, count: config.burstCount ?? config.capacity }] : []),
+        ],
+        update: [
+          ...(config.gravity !== undefined ? [{ type: 'gravity' as const, strength: config.gravity }] : []),
+          { type: 'drag' as const, coefficient: 0 },
+          { type: 'sizeOverLife' as const },
+          { type: 'colorOverLife' as const },
+        ],
+      },
+      render: {
+        additive: config.additive,
+        billboard: config.billboard,
+        opacity: 0.85,
+      },
+    };
+
+    Object.defineProperty(converted, LEGACY_DEFINITION_KEY_SYMBOL, {
+      value: key,
+      writable: false,
+      enumerable: false,
+    });
+
+    legacyDefinitionCache.set(key, converted);
+    legacyDefinitionConfigCache.set(config, converted);
+
+    if (legacyDefinitionCache.size > LEGACY_DEFINITION_CACHE_LIMIT) {
+      const oldestKey = legacyDefinitionCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        legacyDefinitionCache.delete(oldestKey);
+      }
+    }
+
+    return converted;
   }
 }

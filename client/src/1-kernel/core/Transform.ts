@@ -404,4 +404,14 @@ export class TransformSystem {
     const transform = getTransform(entity, this.stateManager);
     this.entityTransforms.set(entity.id, transform);
   }
+
+  /**
+   * Resume the transform system after being paused
+   * Used to unblock systems after menu preview mode
+   */
+  resume(): void {
+    // In this implementation, there's no specific pause state to resume from
+    // This method is provided for API compatibility and future expansion
+    console.debug('[TransformSystem] Resumed');
+  }
 }

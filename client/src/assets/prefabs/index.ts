@@ -25,8 +25,10 @@ import pickupRingDash from './pickup_ring_dash.json';
 import pickupRingSummoner from './pickup_ring_summoner.json';
 import pickupPrismGuardian from './pickup_prism_guardian.json';
 import playerSpawnPoint from './player_spawn_point.json';
-import driftBombAttackerSpawnPoint from './drift_bomb_attacker_spawn_point.json';
-import driftBombDefenderSpawnPoint from './drift_bomb_defender_spawn_point.json';
+import driftDefusalAttackerSpawnPoint from './drift_defusal_attacker_spawn_point.json';
+import driftDefusalDefenderSpawnPoint from './drift_defusal_defender_spawn_point.json';
+import driftDefusalBombSite from './drift_defusal_bomb_site.json';
+import driftDefusalShopZone from './drift_defusal_shop_zone.json';
 import playerV1 from './player_v1.json';
 import rockLarge from './rock_large.json';
 import treeDead from './tree_dead.json';
@@ -83,8 +85,10 @@ export const BUILTIN_PREFABS = {
   pickup_ring_summoner: pickupRingSummoner,
   pickup_prism_guardian: pickupPrismGuardian,
   player_spawn_point: playerSpawnPoint,
-  drift_bomb_attacker_spawn_point: driftBombAttackerSpawnPoint,
-  drift_bomb_defender_spawn_point: driftBombDefenderSpawnPoint,
+  drift_defusal_attacker_spawn_point: driftDefusalAttackerSpawnPoint,
+  drift_defusal_defender_spawn_point: driftDefusalDefenderSpawnPoint,
+  drift_defusal_bomb_site: driftDefusalBombSite,
+  drift_defusal_shop_zone: driftDefusalShopZone,
   player_v1: playerV1,
   rock_large: rockLarge,
   tree_dead: treeDead,

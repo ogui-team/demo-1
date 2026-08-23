@@ -1,0 +1,21 @@
+{
+  "name": "drift_defusal_defender_spawn_point",
+  "entityType": "DriftDefusalDefenderSpawnPoint",
+  "assetKey": "model_player_spawn_point",
+  "color": 3381759,
+  "networked": false,
+  "tags": ["spawn", "player", "drift_defusal", "defender", "editor_marker"],
+  "metadata": {
+    "runtimeMetadata": {
+      "gameplay": {
+        "markerType": "drift_defusal_defender_spawn"
+      }
+    },
+    "editorMetadata": {
+      "category": "Spawns",
+      "displayName": "Drift Defusal Defender Spawn",
+      "description": "Team spawn marker for Drift Defusal defenders.",
+      "tags": ["spawn", "player", "drift_defusal", "defender", "marker"]
+    }
+  }
+}

@@ -98,8 +98,12 @@ export class SceneGraph {
   /** Called by EntityManager when an entity is created. */
   registerEntity(entity: Entity): void {
     if (this.nodes.has(entity.id)) {
-      console.warn(`[SceneGraph] Entity already registered: ${entity.id}`);
-      return;
+      const existingEntity = this.entities.get(entity.id);
+      if (existingEntity === entity) {
+        return;
+      }
+      console.warn(`[SceneGraph] Entity already registered: ${entity.id} — replacing stale registration`);
+      this.unregisterEntity(entity.id);
     }
 
     this.nodes.set(entity.id, { entityId: entity.id, children: [] });

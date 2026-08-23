@@ -28,6 +28,7 @@ export interface TriggerVolumeToolConfig {
   enableLogging?: boolean;
   defaultHeight?: number;
   minDimension?: number;
+  defaultVolumeBehavior?: 'trigger' | 'solid' | 'hazard';
 }
 
 interface TriggerPreviewState {
@@ -48,6 +49,7 @@ export class TriggerVolumeTool implements RoutedInputHandler {
   private previewState: TriggerPreviewState | null = null;
   private systemContext: SystemContext | null = null;
   private readonly lifecycleDisposers: Array<() => void> = [];
+  private whiteboxBehavior: 'trigger' | 'solid' | 'hazard';
 
   constructor(config: TriggerVolumeToolConfig) {
     this.scene = config.scene;
@@ -58,11 +60,12 @@ export class TriggerVolumeTool implements RoutedInputHandler {
     this.enableLogging = config.enableLogging ?? false;
     this.defaultHeight = Math.max(0.25, config.defaultHeight ?? 3);
     this.minDimension = Math.max(0.1, config.minDimension ?? 0.5);
+    this.whiteboxBehavior = config.defaultVolumeBehavior ?? 'solid';
 
     this.previewMesh = new THREE.Mesh(
       new THREE.BoxGeometry(1, 1, 1),
       new THREE.MeshBasicMaterial({
-        color: 0x39ff14,
+        color: this.getBehaviorColor(this.whiteboxBehavior),
         transparent: true,
         opacity: 0.25,
         depthWrite: false,
@@ -75,6 +78,11 @@ export class TriggerVolumeTool implements RoutedInputHandler {
       gameBus.on('EDITOR_TOOL_CHANGED', ({ tool }) => {
         if (tool !== 'WHITEBOX') {
           this.cancelPreview('tool_changed');
+        }
+      }),
+      gameBus.on('EDITOR_WHITEBOX_BEHAVIOR_CHANGED', ({ behavior }) => {
+        if (behavior === 'trigger' || behavior === 'solid' || behavior === 'hazard') {
+          this.setWhiteboxBehavior(behavior);
         }
       }),
       gameBus.on('ENGINE_RESET', () => this.cancelPreview('engine_reset')),
@@ -100,6 +108,11 @@ export class TriggerVolumeTool implements RoutedInputHandler {
 
   update(_dt: number): void {
     // Preview updates are pointer driven.
+  }
+
+  setWhiteboxBehavior(behavior: 'trigger' | 'solid' | 'hazard'): void {
+    this.whiteboxBehavior = behavior;
+    this.updatePreviewMaterial();
   }
 
   disable(): void {
@@ -133,6 +146,7 @@ export class TriggerVolumeTool implements RoutedInputHandler {
       metrics: {
         defaultHeight: this.defaultHeight,
         minDimension: this.minDimension,
+        behavior: this.whiteboxBehavior,
         hasPreview: this.previewState !== null,
       },
     };
@@ -162,6 +176,7 @@ export class TriggerVolumeTool implements RoutedInputHandler {
 
   handlePointerMove(event: MouseEvent): boolean {
     if (!this.previewState) return false;
+    event.preventDefault();
     const hit = this.placementSystem.pickGroundPointFromPointer(event);
     if (!hit) return true;
     this.previewState.current = { ...hit.point };
@@ -172,6 +187,7 @@ export class TriggerVolumeTool implements RoutedInputHandler {
   handlePointerUp(event: MouseEvent): boolean {
     if (event.button !== 0) return false;
     if (!this.previewState) return false;
+    event.preventDefault();
 
     const bounds = this.computeBounds(this.previewState.anchor, this.previewState.current);
     this.hidePreview();
@@ -181,33 +197,45 @@ export class TriggerVolumeTool implements RoutedInputHandler {
       return true;
     }
 
-    const entity = this.entityManager.createEntity('EditorObject_TriggerVolume', {
+    const isTriggerVolume = this.whiteboxBehavior !== 'solid';
+    const displayColor = this.getBehaviorColor(this.whiteboxBehavior);
+    const entityType = 'EditorObject_TriggerVolume';
+
+    let entity: Entity = this.entityManager.createEntity(entityType, { position: bounds.center, rotation: { x: 0, y: 0, z: 0 } });
+
+    const spawnedEntity = this.placementSystem.placePrefab(entityType, {
       position: bounds.center,
       rotation: { x: 0, y: 0, z: 0 },
     });
+    if (spawnedEntity) {
+      entity = spawnedEntity;
+    }
+
     entity.addComponent({
       name: 'render',
-      data: createRenderComponent('box', 0x39ff14, {
+      data: createRenderComponent('box', displayColor, {
         width: bounds.size.x,
         height: bounds.size.y,
         depth: bounds.size.z,
       }, {
         transparent: true,
         opacity: 0.25,
-        emissive: 0x39ff14,
+        emissive: displayColor,
         receiveShadow: false,
       }),
     });
     entity.addComponent({
       name: 'collider',
       data: createBoxCollider(bounds.size.x, bounds.size.y, bounds.size.z, {
-        isTrigger: true,
+        isStatic: true,
+        isTrigger: isTriggerVolume,
       }),
     });
     entity.addComponent({
       name: 'triggerVolume',
       data: createTriggerVolumeComponent(bounds.size, {
-        editorColor: 0x39ff14,
+        editorColor: displayColor,
+        behavior: this.whiteboxBehavior,
       }),
     });
     this.entityRenderer.syncEntity(entity);
@@ -237,6 +265,17 @@ export class TriggerVolumeTool implements RoutedInputHandler {
     const bounds = this.computeBounds(this.previewState.anchor, this.previewState.current);
     this.previewMesh.position.set(bounds.center.x, bounds.center.y, bounds.center.z);
     this.previewMesh.scale.set(bounds.size.x, bounds.size.y, bounds.size.z);
+  }
+
+  private updatePreviewMaterial(): void {
+    const material = this.previewMesh.material as THREE.MeshBasicMaterial;
+    material.color.setHex(this.getBehaviorColor(this.whiteboxBehavior));
+  }
+
+  private getBehaviorColor(behavior: 'trigger' | 'solid' | 'hazard'): number {
+    if (behavior === 'hazard') return 0xff3a3a;
+    if (behavior === 'trigger') return 0x39ff14;
+    return 0x39ff14;
   }
 
   private hidePreview(): void {

@@ -3,6 +3,7 @@ import { AudioEngine, SoundCategory } from './AudioEngine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { FeatureManager } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import type { AbilityTemplate } from './gas/CombatTypes';
 
 export type AudioChannel = 'master' | 'music' | 'sfx';
 
@@ -147,10 +148,35 @@ export class GameAudioManager {
   private readonly tracks = new Map<string, MusicTrackDefinition>();
   private readonly triggers = new Map<string, AudioTriggerDefinition>();
   private readonly activeHandles = new Map<string, { stop: () => void }>();
+  private readonly abilityAudioDefinitions = new Map<string, {
+    castSoundKey: string;
+    spawnSoundKey: string;
+    impactSoundKey: string;
+    category: SoundCategory;
+    volume: number;
+  }>();
+  private readonly busDisposers: Array<() => void> = [];
 
   // Footstep tracking
   private readonly lastFootstepTime = new Map<string, number>();
+  private readonly lastFootstepPositions = new Map<string, { x: number; y: number; z: number }>();
   private readonly footstepInterval = 0.3; // seconds between footsteps
+  private readonly footstepMoveThreshold = 0.06; // world units required to trigger next footstep
+  private readonly footstepSoundKey = 'footstep_default';
+
+  private readonly weaponSoundMap: Record<string, {
+    soundKey?: string;
+    frequency: number;
+    waveform: OscillatorType;
+    volume: number;
+    maxDist: number;
+  }> = {
+    pistol:   { soundKey: 'weapon_pistol_fire', frequency: 640, waveform: 'triangle', volume: 0.72, maxDist: 32 },
+    shotgun:  { soundKey: 'weapon_shotgun_fire', frequency: 320, waveform: 'square',   volume: 0.96, maxDist: 36 },
+    smg:      { soundKey: 'weapon_smg_fire',    frequency: 520, waveform: 'sawtooth', volume: 0.78, maxDist: 30 },
+    rifle:    { soundKey: 'weapon_rifle_fire',  frequency: 460, waveform: 'triangle', volume: 0.82, maxDist: 38 },
+    flare_gun:{ soundKey: 'weapon_flare_fire',  frequency: 260, waveform: 'square',   volume: 1.0,  maxDist: 40 },
+  };
 
   private mixer: AudioMixerState = {
     master: 0.8,
@@ -171,6 +197,11 @@ export class GameAudioManager {
     this.tone = ((globalThis as any).Tone ?? null) as ToneRuntime | null;
     this.mixer.toneAvailable = !!this.tone;
     this._applyMixerState();
+
+    this.busDisposers.push(gameBus.on('weaponFired', this._handleWeaponFired.bind(this)));
+    this.busDisposers.push(gameBus.on('abilityCast', this._handleAbilityCast.bind(this)));
+    this.busDisposers.push(gameBus.on('ABILITY_PROJECTILE_SPAWNED', this._handleAbilityProjectileSpawn.bind(this)));
+    this.busDisposers.push(gameBus.on('ABILITY_PROJECTILE_IMPACT', this._handleAbilityProjectileImpact.bind(this)));
   }
 
   init(ctx: SystemContext): void {
@@ -370,6 +401,14 @@ export class GameAudioManager {
    * Uses tone generation for a simple thud/click sound.
    */
   playFootstep(position: { x: number; y: number; z: number }, entityId?: string): string | null {
+    if (this.audioEngine.hasBuffer(this.footstepSoundKey)) {
+      const handle = this.audioEngine.playFootstep(this.footstepSoundKey, position, entityId);
+      if (handle) {
+        this.activeHandles.set(handle.id, handle);
+        return handle.id;
+      }
+    }
+
     // Generate a simple footstep sound: short low-frequency tone with slight randomization
     const frequency = 80 + Engine.random.next() * 40; // 80-120 Hz for a thud
     const handle = this.audioEngine.playToneAt(frequency, position, {
@@ -472,20 +511,89 @@ export class GameAudioManager {
     const now = performance.now() / 1000; // seconds
 
     for (const [entityId, position] of entityPositions) {
-      const lastTime = this.lastFootstepTime.get(entityId) ?? 0;
-      if (now - lastTime >= this.footstepInterval) {
-        // Check if entity is moving (simple distance check from last position)
-        // For now, assume all entities make footsteps when position updates
-        // In a real implementation, you'd check velocity or movement state
-        this.playFootstep(position, entityId);
-        this.lastFootstepTime.set(entityId, now);
+      const lastPos = this.lastFootstepPositions.get(entityId);
+      const dx = lastPos ? position.x - lastPos.x : 0;
+      const dy = lastPos ? position.y - lastPos.y : 0;
+      const dz = lastPos ? position.z - lastPos.z : 0;
+      const moved = Math.hypot(dx, dy, dz);
+
+      if (!lastPos) {
+        this.lastFootstepPositions.set(entityId, { ...position });
+        continue;
       }
+
+      if (moved < this.footstepMoveThreshold) {
+        this.lastFootstepPositions.set(entityId, { ...position });
+        continue;
+      }
+
+      const lastTime = this.lastFootstepTime.get(entityId) ?? 0;
+      if (now - lastTime < this.footstepInterval) {
+        this.lastFootstepPositions.set(entityId, { ...position });
+        continue;
+      }
+
+      this.playFootstep(position, entityId);
+      this.lastFootstepTime.set(entityId, now);
+      this.lastFootstepPositions.set(entityId, { ...position });
     }
   }
 
   dispose(): void {
     this.stopMusic();
+    for (const dispose of this.busDisposers) {
+      dispose();
+    }
+    this.busDisposers.length = 0;
     this.audioEngine.destroy();
+  }
+
+  private _handleWeaponFired(payload: { entityId: string; weaponId: string }): void {
+    const pos = this._getEntityPosition(payload.entityId) ?? this.listenerCamera?.position ?? { x: 0, y: 0, z: 0 };
+    this.playWeaponFireSound(payload.weaponId, pos, payload.entityId);
+  }
+
+  private _getEntityPosition(entityId: string): { x: number; y: number; z: number } | null {
+    const entity = this.systemContext?.entityManager?.getEntity(entityId);
+    return entity ? entity.getPosition() : null;
+  }
+
+  private playWeaponFireSound(
+    weaponId: string,
+    position: { x: number; y: number; z: number },
+    entityId?: string,
+  ): string | null {
+    const profile = this.weaponSoundMap[weaponId] ?? {
+      frequency: 520,
+      waveform: 'triangle' as OscillatorType,
+      volume: 0.8,
+      maxDist: 30,
+    };
+
+    if (profile.soundKey && this.audioEngine.hasBuffer(profile.soundKey)) {
+      const handle = this.audioEngine.playAt(profile.soundKey, position, {
+        category: 'weapon',
+        volume: profile.volume,
+        maxDist: profile.maxDist,
+        entityId,
+      });
+      if (handle) {
+        this.activeHandles.set(handle.id, handle);
+        return handle.id;
+      }
+    }
+
+    const handle = this.audioEngine.playToneAt(profile.frequency, position, {
+      category: 'weapon',
+      waveform: profile.waveform,
+      durationMs: 120 + Engine.random.next() * 40,
+      volume: profile.volume,
+      maxDist: profile.maxDist,
+      entityId,
+    });
+    if (!handle) return null;
+    this.activeHandles.set(handle.id, handle);
+    return handle.id;
   }
 
   private async _playToneTrack(track: MusicTrackDefinition): Promise<void> {
@@ -597,6 +705,159 @@ export class GameAudioManager {
     }
     this.ambientDroneNodes = [];
     this.ambientDroneCtx = null;
+  }
+
+  registerAbilitySounds(abilities: readonly AbilityTemplate[]): void {
+    this.abilityAudioDefinitions.clear();
+
+    for (const ability of abilities) {
+      const category = ability.soundCategory ?? this._deriveAbilitySoundCategory(ability);
+      const volume = ability.audioVolume ?? 0.72;
+      const castSoundKey = ability.castSoundKey ?? ability.soundKey ?? ability.id;
+      const spawnSoundKey = ability.spawnSoundKey ?? `${ability.id}_spawn`;
+      const impactSoundKey = ability.impactSoundKey ?? `${ability.id}_impact`;
+
+      this.abilityAudioDefinitions.set(ability.id, {
+        castSoundKey,
+        spawnSoundKey,
+        impactSoundKey,
+        category,
+        volume,
+      });
+
+      if (ability.soundUrl && castSoundKey) {
+        void this.audioEngine.preload({ [castSoundKey]: ability.soundUrl });
+      }
+      if (ability.spawnSoundUrl && spawnSoundKey) {
+        void this.audioEngine.preload({ [spawnSoundKey]: ability.spawnSoundUrl });
+      }
+      if (ability.impactSoundUrl && impactSoundKey) {
+        void this.audioEngine.preload({ [impactSoundKey]: ability.impactSoundUrl });
+      }
+    }
+  }
+
+  private _handleAbilityCast(payload: { entityId: string; abilityId: string }): void {
+    const position = this._getEntityPosition(payload.entityId) ?? this.listenerCamera?.position ?? { x: 0, y: 0, z: 0 };
+    const def = this.abilityAudioDefinitions.get(payload.abilityId);
+    const soundKey = def?.castSoundKey ?? payload.abilityId;
+
+    if (def && this.audioEngine.hasBuffer(soundKey)) {
+      const handle = this.audioEngine.playAt(soundKey, position, {
+        category: def.category,
+        volume: def.volume,
+        entityId: payload.entityId,
+      });
+      if (handle) {
+        this.activeHandles.set(handle.id, handle);
+        return;
+      }
+    }
+
+    this._playSyntheticAbilitySound(payload.abilityId, position, def?.category ?? 'weapon', def?.volume ?? 0.72, 'cast', payload.entityId);
+  }
+
+  private _handleAbilityProjectileSpawn(payload: { abilityId?: string; position?: { x: number; y: number; z: number } }): void {
+    if (!payload.abilityId || !payload.position) return;
+    const def = this.abilityAudioDefinitions.get(payload.abilityId);
+    const soundKey = def?.spawnSoundKey ?? `${payload.abilityId}_spawn`;
+
+    if (def && this.audioEngine.hasBuffer(soundKey)) {
+      const handle = this.audioEngine.playAt(soundKey, payload.position, {
+        category: def.category,
+        volume: def.volume,
+      });
+      if (handle) {
+        this.activeHandles.set(handle.id, handle);
+        return;
+      }
+    }
+
+    this._playSyntheticAbilitySound(payload.abilityId, payload.position, def?.category ?? 'weapon', def?.volume ?? 0.72, 'spawn');
+  }
+
+  private _handleAbilityProjectileImpact(payload: { abilityId?: string; position?: { x: number; y: number; z: number } }): void {
+    if (!payload.abilityId || !payload.position) return;
+    const def = this.abilityAudioDefinitions.get(payload.abilityId);
+    const soundKey = def?.impactSoundKey ?? `${payload.abilityId}_impact`;
+
+    if (def && this.audioEngine.hasBuffer(soundKey)) {
+      const handle = this.audioEngine.playAt(soundKey, payload.position, {
+        category: def.category,
+        volume: def.volume,
+      });
+      if (handle) {
+        this.activeHandles.set(handle.id, handle);
+        return;
+      }
+    }
+
+    this._playSyntheticAbilitySound(payload.abilityId, payload.position, def?.category ?? 'weapon', def?.volume ?? 0.72, 'impact');
+  }
+
+  private _playSyntheticAbilitySound(
+    abilityId: string,
+    position: { x: number; y: number; z: number },
+    category: SoundCategory,
+    volume: number,
+    phase: 'cast' | 'spawn' | 'impact',
+    entityId?: string,
+  ): void {
+    const mapping = this._abilityToneProfile(abilityId, phase);
+    const handle = this.audioEngine.playToneAt(mapping.frequency, position, {
+      category,
+      waveform: mapping.waveform,
+      durationMs: mapping.durationMs,
+      volume: volume * mapping.volume,
+      entityId,
+    });
+    if (handle) {
+      this.activeHandles.set(handle.id, handle);
+    }
+  }
+
+  private _abilityToneProfile(
+    abilityId: string,
+    phase: 'cast' | 'spawn' | 'impact',
+  ): { frequency: number; waveform: OscillatorType; durationMs: number; volume: number } {
+    const id = abilityId.toLowerCase();
+    let frequency = 380;
+    let waveform: OscillatorType = 'triangle';
+    let durationMs = phase === 'impact' ? 180 : phase === 'spawn' ? 120 : 90;
+    let volume = phase === 'impact' ? 0.85 : phase === 'spawn' ? 0.7 : 0.6;
+
+    if (id.includes('fire') || id.includes('lava') || id.includes('burn')) {
+      frequency = phase === 'impact' ? 240 : 320;
+      waveform = 'sawtooth';
+      durationMs += 40;
+      volume *= 1.05;
+    } else if (id.includes('ice') || id.includes('frost') || id.includes('cold')) {
+      frequency = 420;
+      waveform = 'triangle';
+      durationMs += 20;
+      volume *= 0.9;
+    } else if (id.includes('lightning') || id.includes('shock') || id.includes('arc')) {
+      frequency = 760;
+      waveform = 'square';
+      durationMs -= 20;
+      volume *= 1.1;
+    } else if (id.includes('shield') || id.includes('dash') || id.includes('charge')) {
+      frequency = 180;
+      waveform = 'triangle';
+      durationMs += 40;
+      volume *= 0.85;
+    }
+
+    return { frequency, waveform, durationMs, volume };
+  }
+
+  private _deriveAbilitySoundCategory(ability: AbilityTemplate): SoundCategory {
+    if (ability.soundCategory) return ability.soundCategory;
+    if (ability.delivery === 'Projectile') return 'weapon';
+    if (ability.delivery === 'Hitscan') return 'weapon';
+    if (ability.delivery === 'AoE') return 'ambient';
+    if (ability.delivery === 'Summon') return 'enemy';
+    return 'weapon';
   }
 
   private _applyMixerState(): void {

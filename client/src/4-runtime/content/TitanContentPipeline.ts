@@ -9,7 +9,7 @@ import type { MaterialManager } from '../../2-systems/gameplay/systems/MaterialM
 import type { GameAudioManager } from '../../2-systems/gameplay/systems/GameAudioManager';
 import type { PathfindingSystem } from '../../2-systems/gameplay/systems/PathfindingSystem';
 import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/SpatialGridSystem';
-import { getAsset, listRuntimeAssets, registerAsset } from '../../2-systems/gameplay/systems/AssetRegistry';
+import { getAssetFromRegistry as getAsset, listRuntimeAssets, registerAsset } from '../../2-systems/gameplay/systems/AssetRegistry';
 import { setEntityRuntimeLifecycleState } from '../../2-systems/gameplay/systems/RuntimeLifecycle';
 import { BUILTIN_PREFABS } from '../../assets/prefabs';
 import {
@@ -37,27 +37,6 @@ import type { RuntimeEventSink } from '../runtime/RuntimeEventQueue';
 import { NullRuntimeDeterminismTraceSink, type RuntimeDeterminismTraceSink } from '../runtime/RuntimeSimulationContracts';
 import { TitanChunkSerializer } from './TitanChunkSerializer';
 import { TitanStreamingSystem } from './TitanStreamingSystem';
-import {
-  buildWorldStorageKey,
-  buildWorldAssetId,
-  buildChunkAssetId,
-  collectProceduralCellIds,
-  resolveCellBounds,
-  parseChunkWorldId,
-  parseChunkCellId,
-  sanitizeChunkCellId,
-  compareSerializedEntities,
-  isTitanWorldAsset,
-  countWorldEntities,
-  createSavedWorldInfo,
-  derivePrefabCategory,
-  derivePrefabGlyph,
-  derivePrefabColor,
-  buildPrefabDescription,
-  buildPrefabRenderData,
-  cloneJson,
-  humanizeId,
-} from './TitanContentPipelineUtils';
 
 const TITAN_WORLD_STORAGE_PREFIX = 'titan_world_';
 const TITAN_WORLD_FORMAT = 'titan-world-v1';

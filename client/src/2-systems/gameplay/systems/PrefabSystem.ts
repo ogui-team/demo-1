@@ -981,4 +981,22 @@ export class PrefabSystem {
       children: prefab.children?.map((child) => this.toSpawnDef(child, child.offset ?? { x: 0, y: 0, z: 0 })),
     };
   }
+
+  applyPrefabComponents(entity: Entity, prefabData: PrefabDefinition) {
+    // Add render component with valid mesh/material
+    entity.addComponent({
+      name: 'render',
+      data: {
+        mesh: 'default_mesh',  // Ensure this matches your actual asset path
+        material: 'default_material'
+      }
+    });
+    // Add prefab component
+    entity.addComponent({
+      name: 'prefab',
+      data: prefabData
+    });
+    // Add debug logging
+    console.log(`[PrefabSystem] Applied components to entity ${entity.id}`);
+  }
 }

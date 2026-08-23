@@ -1,5 +1,4 @@
-﻿import { gameBus } from '@engine/1-kernel/core/public-api';
-// TODO: Add performance budget constants
+﻿import { PerformanceBudgets, gameBus } from '@engine/1-kernel/core/public-api';
 
 export interface ServerTransportDiagnostics {
   allowedOrigins?: string[];
@@ -78,17 +77,9 @@ interface RuntimeDiagnosticsCoordinatorConfig {
 }
 
 export class RuntimeDiagnosticsCoordinator {
-  // ─── Performance Budget Constants (Temporary fallback) ────────────────────
-  // TODO (Phase 2): Move these to core/PerformanceBudgets.ts and export via public-api
-  private static readonly NETWORK_PERFORMANCE_BUDGETS = {
-    statusStaleWarnMs: 5000,           // 5 sec: server status considered stale
-    snapshotFanoutWarnMs: 100,         // 100 ms: fanout taking too long
-    snapshotPayloadWarnBytes: 1024,    // 1 KB: single snapshot too large
-  };
-
-  private static readonly RENDER_PERFORMANCE_BUDGETS = {
-    cullPassWarnMs: 50, // 50 ms: culling pass taking too long
-  };
+  // ─── Performance Budget Constants ─────────────────────────────────────────
+  private static readonly NETWORK_PERFORMANCE_BUDGETS = PerformanceBudgets.NETWORK_PERFORMANCE_BUDGETS;
+  private static readonly RENDER_PERFORMANCE_BUDGETS = PerformanceBudgets.RENDER_PERFORMANCE_BUDGETS;
 
   private readonly defaultBaseUrl: string;
   private readonly metricsBaseUrlOverride: string | null;

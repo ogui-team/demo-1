@@ -37,8 +37,8 @@ interface PlayerTeamAssignment {
 }
 
 export class DriftBombMode extends BaseGameMode {
-  readonly name = 'drift_bomb';
-  readonly displayName = 'Drift Bomb';
+  readonly name = 'drift_defusal';
+  readonly displayName = 'Drift Defusal';
 
   private roundManager = new DriftBombRoundManager();
   private playerAssignments = new Map<string, PlayerTeamAssignment>();
@@ -65,7 +65,7 @@ export class DriftBombMode extends BaseGameMode {
       this.lastPhase = 'idle';
       this.roundStartTime = Engine.time.now();
       debugDriftBombMode('[DriftBombMode] Waiting for local team selection before spawning player.');
-      logEvent('drift_bomb', 'Awaiting local team selection');
+      logEvent('drift_defusal', 'Awaiting local team selection');
       return;
     }
 
@@ -90,7 +90,7 @@ export class DriftBombMode extends BaseGameMode {
     this.lastPhase = 'buy_phase';
 
     debugDriftBombMode('[DriftBombMode] Match initialized — buy phase active.');
-    logEvent('drift_bomb', 'Match started');
+    logEvent('drift_defusal', 'Match started');
   }
 
   onPlayerJoin(ctx: GameModeContext, playerId: string): void {
@@ -113,11 +113,13 @@ export class DriftBombMode extends BaseGameMode {
       spawned: false,
     });
 
+    this.roundManager.addLateJoinPlayer(playerId, team);
+
     // Spawn late-joined player at appropriate spawn point
     ctx.spawnPlayer(playerId);
 
     debugDriftBombMode(`[DriftBombMode] Player "${playerId}" joined as ${team}`);
-    logEvent('drift_bomb', 'Player joined');
+    logEvent('drift_defusal', 'Player joined');
   }
 
   onPlayerDeath(ctx: GameModeContext, playerId: string, _killerId?: string): void {
@@ -128,7 +130,7 @@ export class DriftBombMode extends BaseGameMode {
     debugDriftBombMode(
       `[DriftBombMode] Player "${playerId}" eliminated. Attackers alive: ${state.attackerScore.alive}, Defenders alive: ${state.defenderScore.alive}`
     );
-    logEvent('drift_bomb', 'Player eliminated');
+    logEvent('drift_defusal', 'Player eliminated');
   }
 
   onTick(ctx: GameModeContext, dt: number): void {
@@ -242,7 +244,7 @@ export class DriftBombMode extends BaseGameMode {
         break;
     }
 
-    logEvent('drift_bomb', 'Phase changed');
+    logEvent('drift_defusal', 'Phase changed');
   }
 
   private prepareNextRound(ctx: GameModeContext): void {
@@ -251,7 +253,7 @@ export class DriftBombMode extends BaseGameMode {
       const winner = this.matchScore.attackers >= 3 ? 'attackers' : 'defenders';
       ctx.broadcastEvent('match_end', JSON.stringify({ winner, finalScore: this.matchScore }));
       debugDriftBombMode(`[DriftBombMode] MATCH OVER: ${winner} won!`);
-      logEvent('drift_bomb', 'Match ended');
+      logEvent('drift_defusal', 'Match ended');
       return;
     }
 
@@ -272,7 +274,7 @@ export class DriftBombMode extends BaseGameMode {
     this.lastPhase = 'buy_phase';
 
     debugDriftBombMode(`[DriftBombMode] Starting round ${this.roundManager.getRoundNumber()}`);
-    logEvent('drift_bomb', 'Round started');
+    logEvent('drift_defusal', 'Round started');
   }
 
   private broadcastRoundState(ctx: GameModeContext): void {
@@ -322,14 +324,47 @@ export class DriftBombMode extends BaseGameMode {
   public getMatchScore(): { attackers: number; defenders: number } {
     return { ...this.matchScore };
   }
+
+  public swapPlayerTeam(playerId: string, team: 'attacker' | 'defender'): void {
+    const currentTeam = this.roundManager.getTeam(playerId);
+    if (currentTeam === team) {
+      return;
+    }
+
+    const state = this.roundManager.getState();
+    const attackers = new Set(state.attackers);
+    const defenders = new Set(state.defenders);
+    if (team === 'attacker') {
+      attackers.add(playerId);
+      defenders.delete(playerId);
+    } else {
+      defenders.add(playerId);
+      attackers.delete(playerId);
+    }
+
+    this.roundManager.reassignTeams(attackers, defenders);
+    this.playerAssignments.set(playerId, { playerId, team, spawned: false });
+
+    if (state.phase !== 'idle' && this.roundManager.isPlayerAlive(playerId)) {
+      this.roundManager.eliminatePlayer(playerId);
+    }
+
+    logEvent('drift_defusal', `Player ${playerId} swapped to ${team}`);
+  }
+
   /**
    * Override team assignment for a local player (called by team-select UI).
    * Updates both the playerAssignments map and the round manager's team sets.
    */
   public setLocalTeam(playerId: string, team: 'attacker' | 'defender'): void {
-    // Update local assignment map
+    const previousTeam = this.roundManager.getTeam(playerId);
+    if (previousTeam && previousTeam !== team && this.lastPhase !== 'idle') {
+      this.roundManager.eliminatePlayer(playerId);
+      debugDriftBombMode(`[DriftBombMode] Player "${playerId}" swapped teams mid-match and was eliminated for the round.`);
+    }
+
     this.playerAssignments.set(playerId, { playerId, team, spawned: false });
-    // Update round manager sets so getTeam() reflects the new assignment
+
     const state = this.roundManager.getState();
     const attackers = new Set(state.attackers);
     const defenders = new Set(state.defenders);
@@ -341,7 +376,7 @@ export class DriftBombMode extends BaseGameMode {
       attackers.delete(playerId);
     }
     this.roundManager.reassignTeams(attackers, defenders);
-    logEvent('drift_bomb', `Local player team set: ${team}`);
+    logEvent('drift_defusal', `Local player team set: ${team}`);
   }
 
   public setLocalSpawnWeapons(playerId: string, weapons: string[]): void {
@@ -360,7 +395,7 @@ export class DriftBombMode extends BaseGameMode {
     this.roundManager.startNextRound();
     this.roundStartTime = Engine.time.now();
     this.lastPhase = 'idle';
-    logEvent('drift_bomb', 'Local match started');
+    logEvent('drift_defusal', 'Local match started');
   }
 }
 

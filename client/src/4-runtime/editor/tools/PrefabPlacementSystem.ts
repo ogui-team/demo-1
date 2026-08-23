@@ -9,7 +9,8 @@ import {
   type Vector3,
 } from '@engine/1-kernel/core/public-api';
 import { getCamera } from '../../../2-systems/render/Camera';
-import { ViewportRaycastManager } from './ViewportRaycastManager';
+import { getEngineCanvas, ViewportRaycastManager } from './ViewportRaycastManager';
+import type { PrefabDefinition } from '../../../2-systems/gameplay/systems/PrefabSystem';
 
 interface SelectionSystemAdapter {
   getSelectedEntity(): Entity | null;
@@ -29,7 +30,8 @@ interface ToolCoordinatorAdapter {
 
 interface PrefabSystemAdapter {
   create(prefabName: string, position: Vector3, overrides?: Record<string, unknown>): Entity;
-  getPrefab(name: string): unknown;
+  tryCreate?: (prefabName: string, position: Vector3, overrides?: Record<string, unknown>) => Entity | null;
+  getPrefab(name: string): PrefabDefinition | undefined;
   findPrefabNameByEntityType(entityType: string): string | null;
   listPrefabs?: () => string[];
 }
@@ -103,9 +105,18 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   private readonly toolCoordinator: ToolCoordinatorAdapter;
   private readonly entityManager: EntityManagerAdapter;
   private readonly entityRenderer: EntityRendererAdapter;
-  private readonly camera: THREE.Camera;
   private readonly scene: THREE.Scene | null;
   private readonly enableLogging: boolean;
+  private cameraWarningLogged: boolean = false;
+
+  private get activeCamera(): THREE.Camera | null {
+    const active = getCamera();
+    if (!active && !this.cameraWarningLogged) {
+      console.warn('[PrefabPlacementSystem] No active camera available for placement.');
+      this.cameraWarningLogged = true;
+    }
+    return active;
+  }
   private readonly mouse = new THREE.Vector2();
   private readonly raycaster = new THREE.Raycaster();
   private readonly raycastManager = new ViewportRaycastManager();
@@ -124,7 +135,6 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     this.toolCoordinator = config.toolCoordinator;
     this.entityManager = config.entityManager;
     this.entityRenderer = config.entityRenderer;
-    this.camera = config.camera;
     this.scene = config.scene ?? null;
     this.enableLogging = config.enableLogging ?? false;
 
@@ -311,15 +321,22 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     });
   }
 
+  private getEngineCanvas(): HTMLCanvasElement | null {
+    return getEngineCanvas();
+  }
+
   private pickGroundPointFromScreen(clientX: number, clientY: number, maxDistance = 4096): GroundRayHit | null {
-    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
+    const canvas = this.getEngineCanvas();
     if (!canvas) return null;
 
     const rect = canvas.getBoundingClientRect();
     this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
-    const activeCamera = getCamera() ?? this.camera;
+    const activeCamera = this.activeCamera;
+    if (!activeCamera) {
+      return null;
+    }
     this.raycaster.setFromCamera(this.mouse, activeCamera);
     const origin = {
       x: this.raycaster.ray.origin.x,
@@ -343,8 +360,11 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     }
 
     if (this.scene) {
-      const intersects = this.raycastManager.raycastScene(this.mouse, activeCamera, this.scene, {
-        layerMask: ['world'],
+      const intersects = this.raycaster.intersectObjects(this.scene.children, true).filter((intersection) => {
+        const entityId = this.getEntityIdFromObject(intersection.object);
+        if (!entityId) return true;
+        const entity = this.entityManager.getEntity(entityId);
+        return !entity || !this.isPrefabEntity(entity);
       });
       if (intersects.length > 0) {
         const first = intersects[0];
@@ -385,26 +405,62 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   }
 
   placePrefab(prefabIdOrEntityType: string, options: PlacePrefabOptions = {}): Entity | null {
-    const prefabSystem = this.prefabSystem;
-    const prefabId = this.resolvePrefabIdentifier(prefabIdOrEntityType);
-    if (!prefabSystem || !prefabId) {
-      this.log(`Unable to resolve prefab ${prefabIdOrEntityType}`);
+    // 1. Verify PrefabSystem initialization
+    if (!this.prefabSystem) {
+      console.error('[PrefabPlacementSystem] PrefabSystem not initialized!');
       return null;
     }
 
-    const position = options.position ?? this.getDefaultSpawnPosition();
+    // 2. Log prefab ID being requested
+    console.log('[PrefabPlacementSystem] Spawning prefab:', prefabIdOrEntityType);
+
+    const prefabSystem = this.prefabSystem;
+    const prefabId = this.resolvePrefabIdentifier(prefabIdOrEntityType);
+    if (!prefabSystem) {
+      console.warn('[PrefabPlacementSystem] Prefab system unavailable for placement:', prefabIdOrEntityType);
+      return null;
+    }
+    if (!prefabId) {
+      console.warn('[PrefabPlacementSystem] Unable to resolve prefab identifier:', prefabIdOrEntityType);
+      return null;
+    }
+
+    const basePosition = options.position ?? this.getDefaultSpawnPosition();
+    const position = this.calculatePrefabPlacementPosition(prefabId, basePosition, options);
     const rotation = options.rotation ?? { x: 0, y: 0, z: 0 };
     const scale = options.scale;
-    const entity = prefabSystem.create(prefabId, position, {
-      rotation,
-      scale,
-      networked: false,
-    });
 
-    entity.setPosition({ ...position });
-    entity.setRotation({ ...rotation });
-    if (scale) entity.setScale({ ...scale });
-    this.entityRenderer.syncEntity(entity);
+    let entity: Entity | null = null;
+    if (typeof prefabSystem.tryCreate === 'function') {
+      entity = prefabSystem.tryCreate(prefabId, position, {
+        rotation,
+        scale,
+        networked: false,
+      });
+    } else {
+      try {
+        entity = prefabSystem.create(prefabId, position, {
+          rotation,
+          scale,
+          networked: false,
+        });
+      } catch (error) {
+        this.log(`Prefab creation failed for ${prefabId}: ${String(error)}`);
+        return null;
+      }
+    }
+
+    if (!entity) {
+      console.warn('[PrefabPlacementSystem] Prefab creation failed for', prefabId, { position, rotation, scale });
+      this.log(`Prefab system failed to create prefab ${prefabId}`);
+      return null;
+    }
+
+    entity.setTransform({
+      position: { ...position },
+      rotation: { ...rotation },
+      ...(scale ? { scale: { ...scale } } : {}),
+    });
 
     this.finalizePlacedEntity(entity, {
       entityType: options.entityType ?? entity.type,
@@ -413,6 +469,37 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     });
 
     return entity;
+  }
+
+  private calculatePrefabPlacementPosition(prefabId: string, basePosition: Vector3, options: PlacePrefabOptions): Vector3 {
+    const position = { ...basePosition };
+    let offsetY = 0;
+    const prefab = this.prefabSystem?.getPrefab(prefabId);
+    if (prefab) {
+      const collider = prefab.collider;
+      if (collider) {
+        if (collider.shape === 'sphere') {
+          offsetY += collider.size.radius ?? 0.5;
+        } else if (collider.shape === 'capsule') {
+          const capsuleRadius = collider.size.capsuleRadius ?? 0.4;
+          const capsuleHeight = collider.size.capsuleHeight ?? 1.2;
+          offsetY += capsuleRadius + (capsuleHeight * 0.5);
+        } else {
+          offsetY += (collider.size.height ?? 1) * 0.5;
+        }
+      }
+
+      if (prefab.offset?.y !== undefined) {
+        offsetY += prefab.offset.y;
+      }
+    }
+
+    if (typeof options.snapOffsetY === 'number') {
+      offsetY += options.snapOffsetY;
+    }
+
+    position.y += offsetY;
+    return position;
   }
 
   finalizePlacedEntity(entity: Entity, options: FinalizePlacementOptions = {}): void {
@@ -654,13 +741,16 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   }
 
   pickGroundPointFromPointer(event: MouseEvent, maxDistance = 4096): GroundRayHit | null {
-    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
+    const canvas = this.getEngineCanvas();
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
-    const activeCamera = getCamera() ?? this.camera;
+    const activeCamera = this.activeCamera;
+    if (!activeCamera) {
+      return null;
+    }
     this.raycaster.setFromCamera(this.mouse, activeCamera);
     const origin = {
       x: this.raycaster.ray.origin.x,
@@ -684,8 +774,11 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     }
 
     if (this.scene) {
-      const intersects = this.raycastManager.raycastScene(this.mouse, activeCamera, this.scene, {
-        layerMask: ['world'],
+      const intersects = this.raycaster.intersectObjects(this.scene.children, true).filter((intersection) => {
+        const entityId = this.getEntityIdFromObject(intersection.object);
+        if (!entityId) return true;
+        const entity = this.entityManager.getEntity(entityId);
+        return !entity || !this.isPrefabEntity(entity);
       });
       if (intersects.length > 0) {
         const first = intersects[0];
@@ -726,11 +819,16 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   }
 
   private getDefaultSpawnPosition(): Vector3 {
-    const activeCamera = getCamera() ?? this.camera;
+    const activeCamera = this.activeCamera;
     const cameraPosition = new THREE.Vector3();
     const forward = new THREE.Vector3(0, 0, -1);
-    activeCamera.getWorldPosition(cameraPosition);
-    forward.applyQuaternion(activeCamera.quaternion).normalize().multiplyScalar(5);
+    if (activeCamera) {
+      activeCamera.getWorldPosition(cameraPosition);
+      forward.applyQuaternion(activeCamera.quaternion).normalize().multiplyScalar(5);
+    } else {
+      console.warn('[PrefabPlacementSystem] No active camera available; using origin spawn fallback.');
+      forward.set(0, 0, -5);
+    }
 
     return {
       x: cameraPosition.x + forward.x,

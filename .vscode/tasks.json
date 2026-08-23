@@ -316,6 +316,33 @@
 			"type": "shell",
 			"command": "node .\\node_modules\\vitest\\vitest.mjs run --config test/vitest.config.ts test/sdk/DODInspector.test.ts",
 			"group": "test"
+		},
+		{
+			"label": "Validate Client TypeScript",
+			"type": "shell",
+			"command": "cd client && npx tsc --noEmit",
+			"isBackground": false,
+			"problemMatcher": [
+				"$tsc"
+			]
+		},
+		{
+			"label": "Validate Client TypeScript PowerShell",
+			"type": "shell",
+			"command": "Set-Location client; npx tsc --noEmit",
+			"isBackground": false,
+			"problemMatcher": [
+				"$tsc"
+			]
+		},
+		{
+			"label": "Validate Changed Files",
+			"type": "shell",
+			"command": "Set-Location client; npx tsc --noEmit src/4-runtime/ui/TransitionGuardSystem.ts src/4-runtime/runtime/bootstrap/createRuntimeUiCompositionCoordinator.ts src/4-runtime/ui/UICompositionCoordinator.ts",
+			"isBackground": false,
+			"problemMatcher": [
+				"$tsc"
+			]
 		}
 	]
 }

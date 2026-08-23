@@ -67,6 +67,47 @@ describe('PrefabPlacementSystem', () => {
     system.destroy()
   })
 
+  it('applies prefab collider offsets when calculating default spawn position', () => {
+    const entityRenderer = { syncEntity: vi.fn() }
+    const worldObjectAuthorityService = {
+      sendPlacedEntity: vi.fn(() => true),
+      syncAuthorityTransformForEntity: vi.fn(() => true),
+    }
+    const system = new PrefabPlacementSystem({
+      selectionSystem: { getSelectedEntity: () => null },
+      toolCoordinator: {
+        getActiveTool: () => 'SELECT',
+        isBusy: () => false,
+        setActiveTool: vi.fn(() => true),
+      },
+      entityManager: { getEntity: () => null },
+      entityRenderer,
+      camera: new THREE.PerspectiveCamera(),
+    })
+
+    system.setRuntimeServices({
+      prefabSystem: {
+        create: (prefabName, position) => {
+          const entity = new Entity('default_tree', prefabName)
+          entity.setPosition({ ...position })
+          return entity
+        },
+        getPrefab: () => ({
+          name: 'TreePrefab',
+          collider: { shape: 'box', size: { width: 1, height: 2, depth: 1 } },
+        }),
+        findPrefabNameByEntityType: () => 'TreePrefab',
+      },
+      worldObjectAuthorityService,
+      isMultiplayerConnected: () => false,
+    })
+
+    const entity = system.placePrefab('TreePrefab')
+    expect(entity).not.toBeNull()
+    expect(entity?.getPosition().y).toBeCloseTo(1)
+    system.destroy()
+  })
+
   it('snaps arbitrary entities to the floor by entity id instead of relying on the current selection', () => {
     const entity = new Entity('crate_1', 'Crate')
     entity.setPosition({ x: 5, y: 10, z: -2 })

@@ -27,10 +27,25 @@ export interface DefuseTether {
   losRequired: boolean;
 }
 
+interface DriftBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export class DriftBombBombController {
   private waypoints: BombWaypoint[] = [];
   private driftState: BombDriftState;
   private defuseTether: DefuseTether | null = null;
+
+  private position = { x: 0, y: 0, z: 0 };
+  private baseHeight = 0;
+  private driftBounds: DriftBounds | null = null;
+  private moveDirection = { x: 0, y: 0, z: 1 };
+  private pauseRemainingSeconds = 0;
+  private walkRemainingSeconds = 0;
+  private verticalPhase = 0;
 
   constructor() {
     this.driftState = {
@@ -44,24 +59,29 @@ export class DriftBombBombController {
   }
 
   /**
-   * Initialize bomb drift path
-   * Must be deterministic and match across replays
+   * Initialize bomb drift controller with the plant position and route bounds.
    */
   initializeDriftPath(waypoints: BombWaypoint[]): void {
-    if (waypoints.length < 2) {
-      throw new Error('DriftPath requires at least 2 waypoints');
+    if (waypoints.length < 1) {
+      throw new Error('DriftPath requires at least 1 waypoint');
     }
 
-    // Sort by order for determinism
     this.waypoints = waypoints.sort((a, b) => a.order - b.order);
+    this.position = { ...this.waypoints[0].position };
+    this.baseHeight = this.position.y + 0.25;
+    this.driftBounds = this.computeDriftBounds(this.waypoints);
+    this.chooseRandomDirection();
+    this.pauseRemainingSeconds = 0;
+    this.walkRemainingSeconds = this.sampleWalkDuration();
+    this.verticalPhase = 0;
     this.driftState.determinismEpoch += 1;
   }
 
   /**
-   * Start bomb moving along path
+   * Start bomb movement.
    */
   startDrift(frameIndex: number): void {
-    if (this.waypoints.length < 2) {
+    if (this.waypoints.length < 1) {
       throw new Error('Cannot start drift without initialized path');
     }
 
@@ -69,38 +89,64 @@ export class DriftBombBombController {
     this.driftState.driftStartFrame = frameIndex;
     this.driftState.currentWaypointIndex = 0;
     this.driftState.progressToNextWaypoint = 0;
+    this.pauseRemainingSeconds = 0;
+    this.walkRemainingSeconds = this.sampleWalkDuration();
+    this.chooseRandomDirection();
     this.driftState.determinismEpoch += 1;
   }
 
   /**
-   * Update bomb position along path
-   * Called each frame with deterministic dt
+   * Update bomb position each frame.
    */
   updateDriftPosition(frameIndex: number, dtSeconds: number): { x: number; y: number; z: number } {
-    if (!this.driftState.isMoving || this.waypoints.length < 2) {
+    if (!this.driftState.isMoving || this.waypoints.length < 1) {
       return this.waypoints[0]?.position ?? { x: 0, y: 0, z: 0 };
     }
 
-    // Advance progress along current segment
-    const speedPerSecond = 10; // units/sec
-    this.driftState.progressToNextWaypoint += (dtSeconds * speedPerSecond) / this.getSegmentLength();
+    this.verticalPhase += dtSeconds * 6;
 
-    // Move to next waypoint if segment complete
-    if (this.driftState.progressToNextWaypoint >= 1.0) {
-      this.driftState.currentWaypointIndex += 1;
-      this.driftState.progressToNextWaypoint = 0;
+    if (this.pauseRemainingSeconds > 0) {
+      this.pauseRemainingSeconds = Math.max(0, this.pauseRemainingSeconds - dtSeconds);
+      if (this.pauseRemainingSeconds <= 0) {
+        this.walkRemainingSeconds = this.sampleWalkDuration();
+        this.chooseRandomDirection();
+      }
+      return this.buildCurrentPosition();
+    }
 
-      // Loop or end drift
-      if (this.driftState.currentWaypointIndex >= this.waypoints.length) {
-        this.driftState.isMoving = false;
-        this.driftState.currentWaypointIndex = this.waypoints.length - 1;
+    if (this.walkRemainingSeconds <= 0) {
+      this.pauseRemainingSeconds = this.samplePauseDuration();
+      return this.buildCurrentPosition();
+    }
+
+    const speedPerSecond = 8;
+    const movementDistance = speedPerSecond * dtSeconds;
+    let nextX = this.position.x + this.moveDirection.x * movementDistance;
+    let nextZ = this.position.z + this.moveDirection.z * movementDistance;
+    let bounced = false;
+
+    if (this.driftBounds) {
+      if (nextX < this.driftBounds.minX || nextX > this.driftBounds.maxX) {
+        this.moveDirection.x *= -1;
+        bounced = true;
+        nextX = Math.min(Math.max(nextX, this.driftBounds.minX), this.driftBounds.maxX);
+      }
+      if (nextZ < this.driftBounds.minZ || nextZ > this.driftBounds.maxZ) {
+        this.moveDirection.z *= -1;
+        bounced = true;
+        nextZ = Math.min(Math.max(nextZ, this.driftBounds.minZ), this.driftBounds.maxZ);
       }
     }
 
-    // Interpolate current position
-    const position = this.interpolatePosition();
+    if (bounced) {
+      this.applyBounceVariation();
+    }
 
-    return position;
+    this.position.x = nextX;
+    this.position.z = nextZ;
+    this.walkRemainingSeconds = Math.max(0, this.walkRemainingSeconds - dtSeconds);
+
+    return this.buildCurrentPosition();
   }
 
   /**
@@ -125,7 +171,7 @@ export class DriftBombBombController {
       return false;
     }
 
-    const bombPos = this.interpolatePosition();
+    const bombPos = this.buildCurrentPosition();
     const distance = Math.sqrt(
       Math.pow(defuserPosition.x - bombPos.x, 2) +
         Math.pow(defuserPosition.y - bombPos.y, 2) +
@@ -151,6 +197,69 @@ export class DriftBombBombController {
 
   getTetherState(): DefuseTether | null {
     return this.defuseTether ? { ...this.defuseTether } : null;
+  }
+
+  private buildCurrentPosition(): { x: number; y: number; z: number } {
+    return {
+      x: this.position.x,
+      y: this.baseHeight + Math.abs(Math.sin(this.verticalPhase)) * 0.4,
+      z: this.position.z,
+    };
+  }
+
+  private chooseRandomDirection(): void {
+    const angle = Engine.random.next() * Math.PI * 2;
+    this.moveDirection = {
+      x: Math.cos(angle),
+      y: 0,
+      z: Math.sin(angle),
+    };
+    this.driftState.velocity = { ...this.moveDirection };
+  }
+
+  private applyBounceVariation(): void {
+    const angleVariation = (Engine.random.next() - 0.5) * 0.8;
+    const angle = Math.atan2(this.moveDirection.z, this.moveDirection.x) + angleVariation;
+    this.moveDirection = {
+      x: Math.cos(angle),
+      y: 0,
+      z: Math.sin(angle),
+    };
+    this.driftState.velocity = { ...this.moveDirection };
+  }
+
+  private sampleWalkDuration(): number {
+    return 2 + Engine.random.next() * 2;
+  }
+
+  private samplePauseDuration(): number {
+    return 0.3 + Engine.random.next() * 0.8;
+  }
+
+  private computeDriftBounds(waypoints: BombWaypoint[]): DriftBounds {
+    if (waypoints.length === 0) {
+      return { minX: this.position.x - 5, maxX: this.position.x + 5, minZ: this.position.z - 5, maxZ: this.position.z + 5 };
+    }
+
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minZ = Number.POSITIVE_INFINITY;
+    let maxZ = Number.NEGATIVE_INFINITY;
+
+    for (const waypoint of waypoints) {
+      minX = Math.min(minX, waypoint.position.x);
+      maxX = Math.max(maxX, waypoint.position.x);
+      minZ = Math.min(minZ, waypoint.position.z);
+      maxZ = Math.max(maxZ, waypoint.position.z);
+    }
+
+    const margin = 4;
+    return {
+      minX: minX - margin,
+      maxX: maxX + margin,
+      minZ: minZ - margin,
+      maxZ: maxZ + margin,
+    };
   }
 
   private getSegmentLength(): number {

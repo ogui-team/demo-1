@@ -70,7 +70,7 @@ export const ITEM_CATALOG: CatalogItem[] = [
   {
     id: 'weapon_rifle_ar', label: 'Assault Rifle', type: 'weapon',
     gridW: 2, gridH: 3, maxStack: 1,
-    description: 'Drift Bomb attacker rifle loadout.',
+    description: 'Drift Defusal attacker rifle loadout.',
     stats: { damage: 35, range: 60, rateOfFire: 8 },
     color: '#0c1820', symbol: 'RFL',
   },
@@ -189,9 +189,9 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#081808', symbol: 'DAT',
   },
   {
-    id: 'drift_bomb_device', label: 'Drift Bomb', type: 'misc',
+    id: 'drift_defusal_device', label: 'Defusal Device', type: 'misc',
     gridW: 2, gridH: 2, maxStack: 1,
-    description: 'Objective charge carried by attackers and planted at the bomb site.',
+    description: 'Objective charge carried by attackers and planted at the site.',
     color: '#281808', symbol: 'BMB',
   },
   {

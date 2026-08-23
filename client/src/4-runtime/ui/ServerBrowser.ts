@@ -372,7 +372,7 @@ export class ServerBrowser {
     ritualDeck.appendChild(ritualSummary);
     this.contentEl.appendChild(ritualDeck);
 
-    const showTeamColumn = lobbyState?.selectedMode === 'rts' || lobbyState?.selectedMode === 'drift_bomb';
+    const showTeamColumn = lobbyState?.selectedMode === 'rts' || lobbyState?.selectedMode === 'drift_defusal';
     const teamLabelFor = (player: LobbyPlayer): string => {
       if (!player.team) return 'UNASSIGNED';
       return player.team === 'attacker' || player.team === 'defender'
@@ -429,7 +429,7 @@ export class ServerBrowser {
         }
       });
       this.contentEl.appendChild(teamPanel);
-    } else if (lobbyState?.selectedMode === 'drift_bomb') {
+    } else if (lobbyState?.selectedMode === 'drift_defusal') {
       const teamPanel = document.createElement('div');
       teamPanel.style.cssText = `padding:12px 14px;border-bottom:1px solid ${OGUI.borderDim};display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:${selectedArchetype.hudTheme.panel};`;
       const localPlayer = lobbyState.players.find((player) => player.id === this.client.playerId);
@@ -774,7 +774,7 @@ export class ServerBrowser {
               <select data-host-field="mode" style="padding:7px 10px;background:${OGUI.bgBase};border:1px solid ${OGUI.border};color:${OGUI.textPri};font-family:${OGUI.font};font-size:11px;outline:none;">
                 <option value="ffa">Free For All</option>
                 <option value="horde">Horde</option>
-                <option value="drift_bomb">Drift Bomb</option>
+                <option value="drift_defusal">Drift Defusal</option>
                 <option value="rts">RTS Strategy</option>
               </select>
             </label>
@@ -846,8 +846,8 @@ export class ServerBrowser {
         map: read('map') || maps[selectedMapIndex] || defaultConfig.map,
         mode: read('mode') === 'horde'
           ? 'horde'
-          : read('mode') === 'drift_bomb'
-            ? 'drift_bomb'
+          : read('mode') === 'drift_defusal'
+            ? 'drift_defusal'
             : read('mode') === 'rts'
               ? 'rts'
               : 'ffa',

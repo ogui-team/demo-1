@@ -237,6 +237,7 @@
 
 1. **Immediately:** Start Phase 1 stress testing (multiplayer replication)
 2. **Parallel:** Begin Phase 4 bootstrap migration
+   - Include VFX GPU resource hardening: bound material cache with LRU eviction and ensure static `VFXMaker.sharedQuadGeometry` re-initializes after WebGL context restoration
 3. **Week 2:** Phase 2 spawn/despawn implementation
 4. **Week 3:** Full scenario testing (Phase 3)
 5. **Week 4-5:** Shared contracts extraction (Phase 5)

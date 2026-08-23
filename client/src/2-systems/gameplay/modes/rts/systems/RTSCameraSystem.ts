@@ -1,7 +1,9 @@
+import * as THREE from 'three';
 import { getCamera } from '../../../../render/Camera';
 import { getCameraAuthority, getCameraStateAdapter } from '../../../../camera/CameraStateAdapter';
 import type { IDisposable, IRTSGamemodeConfig } from '../lifecycle';
 import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
+import type { ICameraTransformProvider } from '../../../../../4-runtime/runtime/PlayerPossessionService';
 
 export interface RTSCameraSettings {
   panSpeed: number;
@@ -15,9 +17,9 @@ export interface RTSCameraSettings {
 const DEFAULT_SETTINGS: RTSCameraSettings = {
   panSpeed: 18,
   zoomSpeed: 12,
-  minZoom: 12,
-  maxZoom: 80,
-  cameraAngle: 1.2,
+  minZoom: 18,
+  maxZoom: 120,
+  cameraAngle: 1.56,
   borderPanThreshold: 10,
 };
 
@@ -32,6 +34,8 @@ export class RTSCameraSystem implements IDisposable, RoutedInputHandler {
   private mouseX = 0;
   private mouseY = 0;
   private pendingScroll = 0;
+  private active = false;
+  private warmupCompleted = false;
 
   constructor(config: { bounds: IRTSGamemodeConfig['mapBounds']; settings?: Partial<RTSCameraSettings> }) {
     this.bounds = config.bounds;
@@ -113,9 +117,59 @@ export class RTSCameraSystem implements IDisposable, RoutedInputHandler {
     this.terrainHeightProvider = provider;
   }
 
-  update(dt: number): void {
+  setActive(isActive: boolean): void {
+    this.active = isActive;
+    if (isActive) {
+      this.warmupCompleted = false;
+    }
+  }
+
+  forceUpdateTick(): void {
+    if (!this.terrainHeightProvider) return;
+    if (!this.active) return;
+    const dt = 0.016;
+    this.warmupCompleted = this.update(dt);
+  }
+
+  isWarmupCompleted(): boolean {
+    return this.warmupCompleted;
+  }
+
+  getCameraTransformProvider(): ICameraTransformProvider {
+    const resolveWorldPosition = (): THREE.Vector3 => {
+      const camera = getCamera();
+      if (camera) {
+        const position = new THREE.Vector3();
+        camera.getWorldPosition(position);
+        return position;
+      }
+
+      const groundHeight = this.terrainHeightProvider?.(this.currentPan.x, this.currentPan.z) ?? 0;
+      const cameraY = groundHeight + this.currentZoom * Math.sin(this.settings.cameraAngle);
+      const cameraZ = this.currentPan.z + this.currentZoom * Math.cos(this.settings.cameraAngle);
+      return new THREE.Vector3(this.currentPan.x, cameraY, cameraZ);
+    };
+
+    return {
+      getWorldPosition: (): THREE.Vector3 => resolveWorldPosition(),
+      getWorldRotation: (): THREE.Quaternion => {
+        const camera = getCamera();
+        if (camera) {
+          return camera.getWorldQuaternion(new THREE.Quaternion());
+        }
+
+        return new THREE.Quaternion().setFromEuler(new THREE.Euler(-this.settings.cameraAngle, 0, 0, 'YXZ'));
+      },
+      getRaycastOrigin: (): THREE.Vector3 => {
+        return resolveWorldPosition();
+      },
+    };
+  }
+
+  update(dt: number): boolean {
+    if (!this.active) return false;
     const camera = getCamera();
-    if (!camera || !this.terrainHeightProvider) return;
+    if (!camera || !this.terrainHeightProvider) return false;
 
     const scroll = Math.max(-1, Math.min(1, this.pendingScroll));
     this.pendingScroll = 0;
@@ -143,15 +197,21 @@ export class RTSCameraSystem implements IDisposable, RoutedInputHandler {
     const cameraZ = this.currentPan.z + this.currentZoom * Math.cos(this.settings.cameraAngle);
 
     const cameraAdapter = getCameraStateAdapter();
-    if (!cameraAdapter) return;
-    if (getCameraAuthority() !== 'game') {
-      return;
+    if (!cameraAdapter) {
+      console.debug('[RTSCameraSystem] No camera adapter available; skipping camera update.');
+      return false;
+    }
+    const authority = getCameraAuthority();
+    if (authority !== 'game') {
+      console.debug(`[RTSCameraSystem] Camera update skipped because authority is ${authority}, expected game.`);
+      return false;
     }
 
-    cameraAdapter.applySnapshot({
+    const applied = cameraAdapter.applySnapshot({
       position: { x: this.currentPan.x, y: cameraY, z: cameraZ },
       rotation: { x: -this.settings.cameraAngle, y: 0, z: 0 },
     }, 'game');
+    return applied;
   }
 
   dispose(): void {

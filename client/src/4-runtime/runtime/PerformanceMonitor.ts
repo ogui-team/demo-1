@@ -22,6 +22,8 @@ export interface PerformanceMetrics {
   fps?: number;
 }
 
+import * as Engine from '../../0-foundation/foundation/Engine';
+
 export interface PerformanceAlert {
   type: 'regression' | 'threshold' | 'anomaly';
   metric: string;
@@ -46,6 +48,10 @@ export class PerformanceMonitor {
   private frameCount = 0;
   private isMonitoring = false;
   private bootMetrics: Record<string, number> = {};
+  private frameTimes: number[] = [];
+  private lastFrameTimestamp = performance.now();
+  private uiReadyTime: number | null = null;
+  private playActiveTime: number | null = null;
 
   constructor() {
     this.importBootMetrics();
@@ -67,8 +73,6 @@ export class PerformanceMonitor {
         this.bootMetrics[entry.key] = entry.timestamp;
       }
     }
-
-    delete (window as any).__boot_metrics;
 
     const kernelStart = this.bootMetrics.kernel_init_start;
     const kernelEnd = this.bootMetrics.kernel_init_end;
@@ -105,10 +109,52 @@ export class PerformanceMonitor {
   /**
    * Record UI ready metrics
    */
-  recordUIReadyMetrics(uiReadyTime: number, bootloaderStartTime: number): void {
+  recordUIReadyMetrics(uiReadyTime: number): void {
+    this.uiReadyTime = uiReadyTime;
+    const bootloaderStartTime = this.bootMetrics.kernel_init_start;
+    const kernelReadyTime = this.bootMetrics.kernel_init_end;
+
+    if (typeof bootloaderStartTime !== 'number' || typeof kernelReadyTime !== 'number') {
+      console.warn('[PerformanceMonitor] Missing boot metrics; cannot record UI ready metrics.');
+      return;
+    }
+
     const totalTime = uiReadyTime - bootloaderStartTime;
+    const kernelToUi = uiReadyTime - kernelReadyTime;
 
     console.log(`[PerformanceMonitor] Bootloader → UI Ready: ${totalTime.toFixed(0)}ms`);
+
+    if (kernelToUi > this.thresholds.totalTTI) {
+      this.addAlert({
+        type: 'threshold',
+        metric: 'kernelToUIReady',
+        currentValue: kernelToUi,
+        threshold: this.thresholds.totalTTI,
+        message: `UI ready exceeded threshold: ${kernelToUi.toFixed(0)}ms`,
+      });
+    }
+  }
+
+  recordPlayActiveMetrics(playActiveTime: number): void {
+    this.playActiveTime = playActiveTime;
+    const uiReadyTime = this.uiReadyTime;
+    const kernelReadyTime = this.bootMetrics.kernel_init_end;
+    const bootloaderStartTime = this.bootMetrics.kernel_init_start;
+
+    if (
+      typeof uiReadyTime !== 'number' ||
+      typeof kernelReadyTime !== 'number' ||
+      typeof bootloaderStartTime !== 'number'
+    ) {
+      console.warn('[PerformanceMonitor] Missing boot or UI ready metrics; cannot record PLAY_ACTIVE metrics.');
+      return;
+    }
+
+    const bootloaderToKernel = kernelReadyTime - bootloaderStartTime;
+    const kernelToUI = uiReadyTime - kernelReadyTime;
+    const modeToGameplay = playActiveTime - uiReadyTime;
+
+    this.recordSessionMetrics(bootloaderToKernel, kernelToUI, modeToGameplay);
   }
 
   /**
@@ -210,6 +256,14 @@ export class PerformanceMonitor {
 
     const measureFps = () => {
       const now = performance.now();
+      const delta = now - this.lastFrameTimestamp;
+      this.lastFrameTimestamp = now;
+      if (delta > 0) {
+        this.frameTimes.push(delta);
+        if (this.frameTimes.length > 600) {
+          this.frameTimes.shift();
+        }
+      }
       this.frameCount++;
 
       if (now - this.lastFpsCheck >= 1000) {
@@ -222,6 +276,46 @@ export class PerformanceMonitor {
     };
 
     raf(measureFps);
+  }
+
+  getBootMetrics(): Record<string, number> {
+    return { ...this.bootMetrics };
+  }
+
+  getFrameTimeStats(): { p95: number; p99: number; sampleCount: number; averageMs: number } {
+    const frameTimes = [...this.frameTimes];
+    if (frameTimes.length === 0) {
+      return { p95: 0, p99: 0, sampleCount: 0, averageMs: 0 };
+    }
+
+    frameTimes.sort((a, b) => a - b);
+    const averageMs = frameTimes.reduce((sum, value) => sum + value, 0) / frameTimes.length;
+    const p95 = this.percentile(frameTimes, 0.95);
+    const p99 = this.percentile(frameTimes, 0.99);
+
+    return {
+      p95: Math.round(p95 * 100) / 100,
+      p99: Math.round(p99 * 100) / 100,
+      sampleCount: frameTimes.length,
+      averageMs: Math.round(averageMs * 100) / 100,
+    };
+  }
+
+  private percentile(data: number[], ratio: number): number {
+    const index = Math.min(data.length - 1, Math.max(0, Math.floor(ratio * data.length)));
+    return data[index];
+  }
+
+  getSnapshot(): Record<string, unknown> {
+    return {
+      bootMetrics: this.getBootMetrics(),
+      frameTimeStats: this.getFrameTimeStats(),
+      currentFps: this.fpsCounter,
+      recentMetrics: this.getRecentMetrics(5),
+      recentAlerts: this.alerts.slice(-5),
+      uiReadyTime: this.uiReadyTime,
+      playActiveTime: this.playActiveTime,
+    };
   }
 
   /**
@@ -342,7 +436,9 @@ export class PerformanceMonitor {
       metrics: this.metrics,
       alerts: this.alerts,
       stats: this.getStats(),
-      exportTime: Engine.time.date().toISOString(),
+      bootMetrics: this.getBootMetrics(),
+      frameTimeStats: this.getFrameTimeStats(),
+      exportTime: new Date().toISOString(),
     }, null, 2);
   }
 

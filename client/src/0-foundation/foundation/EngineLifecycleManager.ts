@@ -2,7 +2,7 @@ import type { EngineInternalContext } from './EngineTypes';
 
 type EngineModeContext = Pick<EngineInternalContext, 'engineController' | 'gizmoSystem'>;
 
-type EditorLifecycleContext = Pick<EngineInternalContext, 'editorController' | 'playController' | 'selectionSystem' | 'editorToolCoordinator' | 'editorPainterSystem' | 'triggerVolumeTool'>;
+type EditorLifecycleContext = Pick<EngineInternalContext, 'editorController' | 'playController' | 'selectionSystem' | 'editorToolCoordinator' | 'editorPainterSystem' | 'triggerVolumeTool' | 'terrainPenTool'>;
 
 type PlayLifecycleContext = Pick<EngineInternalContext, 'playController' | 'editorController' | 'selectionSystem' | 'physGunSystem' | 'pickupSystem' | 'inventoryGridManager' | 'inventoryGridUI' | 'toolbarSystem' | 'preferredRuntimePlayerId' | 'networkManager'>;
 
@@ -31,6 +31,7 @@ export function enableEditorRuntimeLifecycle(context: EditorLifecycleContext): v
   context.editorController?.enable();
   context.playController?.disable();
   context.selectionSystem?.enable();
+  context.terrainPenTool?.setEnabled(true);
   console.log('[Engine] Editor lifecycle enabled');
 }
 
@@ -42,6 +43,7 @@ export function disableEditorRuntimeLifecycle(context: EditorLifecycleContext, r
   }
   context.editorPainterSystem?.disable();
   context.triggerVolumeTool?.disable();
+  context.terrainPenTool?.setEnabled(false);
   console.log('[Engine] Editor lifecycle disabled');
 }
 

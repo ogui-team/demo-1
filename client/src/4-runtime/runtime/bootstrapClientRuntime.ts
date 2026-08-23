@@ -3,6 +3,7 @@ import * as Engine from '../../0-foundation/foundation/Engine';
 import type { ExtendedConfig } from '../../0-foundation/foundation/EngineTypes';
 import { flightRecorder } from '../../0-foundation/foundation/state/FlightRecorder';
 import { initDebugManager } from '../diagnostics/debug';
+import { safeSerializeHotReloadSnapshot } from './hmrHelpers';
 import { FeatureManager } from '../../1-kernel/core/FeatureManager';
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import { GameModeManager } from '../../2-systems/gameplay/game/GameModeManager';
@@ -16,6 +17,8 @@ import { SessionLifecycleCoordinator } from '../../2-systems/gameplay/game/Sessi
 import { WorldObjectAuthorityService } from '../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import { RuntimeDiagnosticsCoordinator } from '../diagnostics/debug/RuntimeDiagnosticsCoordinator';
 import type { RuntimeMetricsReporter } from '../diagnostics/debug/RuntimeMetricsReporter';
+import { EditorController, PlayController, getSystem } from './BootstrapKit';
+import { enableEditorRuntimeLifecycle, disableEditorRuntimeLifecycle, enablePlayRuntimeLifecycle, disablePlayRuntimeLifecycle } from '../../0-foundation/foundation/EngineLifecycleManager';
 import { WeaponPresentationSystem } from '../../2-systems/gameplay/game/WeaponPresentationSystem';
 import { HUDSystem } from '../../2-systems/gameplay/systems/HUDSystem';
 import { PhysicsSystem } from '../../2-systems/gameplay/systems/PhysicsSystem';
@@ -51,6 +54,7 @@ import { ScriptedLevelSystem } from '../../2-systems/gameplay/game/ScriptedLevel
 import { V010_LEVELS } from '../../2-systems/gameplay/game/levels/v010Levels';
 import { logEvent } from '../../1-kernel/core/EventLogger';
 import { gameBus } from '../../1-kernel/core/EventBus';
+import { InputManager, InputRouter, type SystemCapabilities } from '@engine/1-kernel/core/public-api';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { TeardownRegistry } from '../../1-kernel/core/TeardownRegistry';
 import { CollisionAuthoritySystem } from '../../3-network/network/CollisionAuthoritySystem';
@@ -66,13 +70,23 @@ import { createSessionLifecycleCoordinator } from './bootstrap/createSessionLife
 import { createRuntimeUiCompositionCoordinator } from './bootstrap/createRuntimeUiCompositionCoordinator';
 import { createMultiplayerRuntimeCoordinator, createRuntimeAuxiliaryAssembly } from './bootstrap/runtimeAssemblies';
 import { bootstrapRuntimeMetricsReporter } from './bootstrap/runtimeMetrics';
-import { Phase3_GameplayRuntime, Phase4_NetworkingRuntime, Phase5_UIRuntime, bootstrapPhase6_CoordinatorWiring } from './bootstrap/phases';
+import { bootstrapPhase1_CoreRuntime, Phase3_GameplayRuntime, Phase4_NetworkingRuntime, Phase5_UIRuntime, bootstrapPhase6_CoordinatorWiring } from './bootstrap/phases';
 import { completePhase6CoordinatorWiring } from './bootstrap/phase6CoordinatorWiring';
 import { setupGameModeContext } from './bootstrap/gameModeContextSetup';
 import { ClientWorldRuntimeCoordinator } from './coordinators/ClientWorldRuntimeCoordinator';
 import { MultiplayerRuntimeCoordinator } from './coordinators/MultiplayerRuntimeCoordinator';
 import { EditorAuthorityCoordinator } from './EditorAuthorityCoordinator';
 import { SceneSerializationSystem } from '../editor/SceneSerializationSystem';
+import { ComponentInspector } from '../editor/ComponentInspector';
+import { SelectionSystem } from '../editor/tools/SelectionSystem';
+import { GizmoSystem } from '../editor/tools/GizmoSystem';
+import { EditorToolCoordinator } from '../editor/tools/EditorToolCoordinator';
+import { PrefabPlacementSystem } from '../editor/tools/PrefabPlacementSystem';
+import { EditorPainterSystem } from '../editor/tools/EditorPainterSystem';
+import { TriggerVolumeTool } from '../editor/tools/TriggerVolumeTool';
+import { TerrainPenTool } from '../editor/tools/TerrainPenTool';
+import { WallDraftingTool } from '../editor/tools/WallDraftingTool';
+import { SplineDraftingTool } from '../editor/tools/SplineDraftingTool';
 import { WorldBuildService } from './WorldBuildService';
 import { RendererRebindService } from './RendererRebindService';
 import { TitanContentPipeline } from '../content/TitanContentPipeline';
@@ -84,16 +98,16 @@ import { InventoryHudSyncHub } from './bootstrap/InventoryHudSyncHub';
 import { DODStateBridge } from './bootstrap/DODStateBridge';
 import { TitanBenchmarkOverlay } from '../diagnostics/debug/TitanBenchmarkOverlay';
 import { createEditorAuthorityCoordinator, createRuntimeDiagnosticsCoordinator } from './bootstrap/coordinatorFactories';
-import { PublicSystemRegistry } from '../../1-kernel/core/PublicSystemRegistry';
-import { PublicEventBus } from '../../1-kernel/core/PublicEventBus';
-import { PluginRegistry } from './PluginRegistry';
-import { GameEngineSDKImpl, createPluginLogger, exposeGameEngineSDK } from './GameEngineSdk';
-import { SettingsPlugin } from './SettingsPlugin';
-import { AudioPlugin } from './AudioPlugin';
+import { getDefaultServerHttpUrl, getDefaultServerWsUrl, getHalfExtentsFromRenderData, readNumber } from './bootstrap/support';
 import { DODInspectorPlugin } from './DODInspectorPlugin';
 import { EditorShellPlugin } from './EditorShellPlugin';
 import { AuthPlugin } from './AuthPlugin';
 import { RuntimeMixerPlugin } from './RuntimeMixerPlugin';
+import { performanceMonitor } from './PerformanceMonitor';
+import { PublicSystemRegistry } from '../../1-kernel/core/PublicSystemRegistry';
+import { PublicEventBus } from '../../1-kernel/core/PublicEventBus';
+import { PluginRegistry } from './PluginRegistry';
+import { GameEngineSDKImpl, createPluginLogger, exposeGameEngineSDK } from './GameEngineSdk';
 import {
   cloneTropicalHorrorArchetypeAppearance,
   getTropicalHorrorArchetype,
@@ -109,125 +123,33 @@ import {
   StateHydrationGuard,
   STATE_LOADING,
 } from '../../0-foundation/foundation/state/hydrateStateManager';
-import {
-  getContextDeps,
-  getDefaultServerHttpUrl,
-  getDefaultServerWsUrl,
-  getHalfExtentsFromRenderData,
-  readNumber,
-} from './bootstrap/support';
-
-interface TelemetryEvent {
-  timestamp: number;
-  eventType: string;
-  payload: Record<string, string | number | boolean | null>;
-}
-
-const TELEMETRY_BATCH_SIZE = 15;
-const TELEMETRY_ENDPOINT = '/api/diagnostics/telemetry';
-
-class TelemetryService {
-  private queue: TelemetryEvent[] = [];
-  private visibilityListener: (() => void) | null = null;
-  private unloadListener: (() => void) | null = null;
-
-  constructor() {
-    this.installLifecycleHooks();
-  }
-
-  public track(eventType: string, payload: Record<string, string | number | boolean | null> = {}): void {
-    this.queue.push({ timestamp: performance.now(), eventType, payload });
-    if (this.queue.length >= TELEMETRY_BATCH_SIZE) {
-      void this.flush();
-    }
-  }
-
-  public async flush(): Promise<void> {
-    if (this.queue.length === 0) {
-      return;
-    }
-
-    const payload = JSON.stringify({ events: this.queue.slice() });
-    this.queue = [];
-
-    try {
-      await fetch(TELEMETRY_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        keepalive: true,
-      });
-    } catch (error) {
-      console.warn('[TelemetryService] Flush failed:', error);
-    }
-  }
-
-  private installLifecycleHooks(): void {
-    if (typeof document !== 'undefined') {
-      this.visibilityListener = () => {
-        if (document.visibilityState !== 'visible') {
-          void this.flush();
-        }
-      };
-      document.addEventListener('visibilitychange', this.visibilityListener);
-    }
-
-    if (typeof window !== 'undefined') {
-      this.unloadListener = () => {
-        if (this.queue.length === 0) {
-          return;
-        }
-
-        const payload = JSON.stringify({ events: this.queue.slice() });
-        this.queue = [];
-
-        if (navigator.sendBeacon) {
-          try {
-            const blob = new Blob([payload], { type: 'application/json' });
-            navigator.sendBeacon(TELEMETRY_ENDPOINT, blob);
-          } catch {
-            void fetch(TELEMETRY_ENDPOINT, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: payload,
-              keepalive: true,
-            }).catch(() => undefined);
-          }
-          return;
-        }
-
-        void fetch(TELEMETRY_ENDPOINT, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: payload,
-          keepalive: true,
-        }).catch(() => undefined);
-      };
-      window.addEventListener('beforeunload', this.unloadListener);
-    }
-  }
-
-  public dispose(): void {
-    if (this.visibilityListener && typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', this.visibilityListener);
-      this.visibilityListener = null;
-    }
-
-    if (this.unloadListener && typeof window !== 'undefined') {
-      window.removeEventListener('beforeunload', this.unloadListener);
-      this.unloadListener = null;
-    }
-  }
-}
-
-function initializeDiagnosticsFeature(): TelemetryService {
-  const telemetryService = new TelemetryService();
-  telemetryService.track('diagnostics_feature_initialized', { enabled: true });
-  return telemetryService;
-}
+import { TelemetryService, initializeDiagnosticsFeature } from './TelemetryService';
 
 // Guard against multiple calls to bootstrapRuntime
 let isRuntimeInitialized = false;
+let runtimeTeardownHandler: (() => Promise<void> | void) | null = null;
+let runtimeSnapshotHandler: (() => Record<string, unknown>) | null = null;
+let activeTelemetryService: TelemetryService | null = null;
+function applyDeterminismShim(): void {
+  try {
+    const { injectDeterminismShim, DeterministicTimeImpl, DeterministicRandomImpl } = require('@shared/contracts');
+    const deterministicTime = new DeterministicTimeImpl(undefined);
+    const deterministicRandom = new DeterministicRandomImpl();
+    injectDeterminismShim({
+      time: deterministicTime,
+      random: deterministicRandom,
+      timer: {
+        setTimeout: globalThis.setTimeout.bind(globalThis),
+        clearTimeout: globalThis.clearTimeout.bind(globalThis),
+        setInterval: globalThis.setInterval.bind(globalThis),
+        clearInterval: globalThis.clearInterval.bind(globalThis)
+      },
+    });
+    console.log('[Determinism] Shim active - Engine.time.now() and Engine.random.next() are deterministic');
+  } catch (err) {
+    console.warn('[Determinism] Shim injection failed:', err);
+  }
+}
 
 function parseGameplayDebugAutostart(): {
   enabled: boolean;
@@ -249,7 +171,7 @@ function parseGameplayDebugAutostart(): {
   }
 }
 
-export function bootstrapRuntime(config: ExtendedConfig = {}): void {
+export function bootstrapRuntime(config: ExtendedConfig & { hotReloadSnapshot?: Record<string, unknown> } = {}): void {
   // Only initialize once
   if (isRuntimeInitialized) {
     console.log('[Titan Engine] Runtime already initialized, skipping bootstrap');
@@ -338,6 +260,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   const telemetryOptIn = typeof window !== 'undefined' && window.localStorage?.getItem('engine_analytics_optin') === 'true';
   const telemetryService = telemetryOptIn ? initializeDiagnosticsFeature() : null;
+  activeTelemetryService = telemetryService;
   if (!telemetryService) {
     console.log('[DiagnosticsFeature] Telemetry disabled by user opt-in state');
   }
@@ -362,6 +285,59 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   let gameHUD!: HUDSystem;
   let inventorySystem!: InventorySystem;
   const runtimeTeardownRegistry = new TeardownRegistry();
+
+  runtimeTeardownHandler = async (): Promise<void> => {
+    try {
+      Engine.stop();
+    } catch (error) {
+      console.warn('[HMR] Engine.stop() failed during teardown:', error);
+    }
+
+    runtimeTeardownRegistry.dispose();
+    activeTelemetryService?.dispose();
+    activeTelemetryService = null;
+    isRuntimeInitialized = false;
+
+    if (typeof window !== 'undefined') {
+      const cleanupKeys = [
+        '__teardownRuntimeForMemoryAudit',
+        '__validateReloadMemoryGate',
+        '__gameEngineSdk',
+        '__tropicalHorrorArchetypes',
+        '__selectTropicalHorrorArchetype',
+        '__Engine',
+        '__engine',
+        '__bootstrapState',
+        '__runTier0Tests',
+        '__engineRuntimeSystemsRegistered',
+        '__DODHealthBufferTest',
+        '__reloadPhase',
+        '__benchmarkOverlay',
+      ];
+
+      for (const key of cleanupKeys) {
+        delete (window as any)[key];
+      }
+    }
+  };
+
+  runtimeSnapshotHandler = (): Record<string, unknown> => {
+    const snapshot: Record<string, unknown> = {
+      timestamp: Date.now(),
+      bootMetrics: typeof window !== 'undefined' ? window.__boot_metrics ?? [] : [],
+    };
+
+    try {
+      const saveLoadManager = Engine.getSaveLoadManager();
+      if (saveLoadManager && typeof saveLoadManager.exportMap === 'function') {
+        snapshot.worldStateJson = saveLoadManager.exportMap('hmr-state-snapshot');
+      }
+    } catch (error) {
+      console.warn('[HMR] Unable to capture world state snapshot:', error);
+    }
+
+    return safeSerializeHotReloadSnapshot(snapshot);
+  };
 
   // Create minimal Phase context for phases
   const phaseCtx = {
@@ -419,7 +395,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
     // Freeplay should keep its base dummy/default loadout and not inherit the
     // last selected Horde/class archetype from persisted menu state.
-    if (!mpClient.connected && activeMode === 'freeplay') {
+    if (true) {
       return baseLoadout;
     }
 
@@ -427,7 +403,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       return baseLoadout;
     }
 
-    const resolvedArchetypeId = resolveTropicalHorrorArchetypeId(stateManager.getRaw(SCHEMA_PATHS.PLAYER_LOCAL_ARCHETYPE))
+    const resolvedArchetypeId = resolveTropicalHorrorArchetypeId(stateManager?.getRaw(SCHEMA_PATHS.PLAYER_LOCAL_ARCHETYPE))
       ?? selectedArchetypeId;
     return mergeSpawnLoadoutWithArchetype(baseLoadout, resolvedArchetypeId);
   });
@@ -496,6 +472,8 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   });
   audioManager.registerDefaults();
   audioManager.attachCamera(Engine.getEngineCamera());
+  audioManager.setSystemContext(appSystemContext);
+  audioManager.registerAbilitySounds(Engine.getGasDataRegistry()!.listAbilities());
   vfxSystem.setSystemContext(appSystemContext);
   audioSystem.setSystemContext(appSystemContext);
   pathfindingSystem.setSystemContext(appSystemContext);
@@ -602,16 +580,9 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   dummyEnemySystem.setPhysicsSystem(physicsSystem);
   dummyEnemySystem.setCollisionAuthoritySystem(collisionAuthoritySystem);
   dummyEnemySystem.setPathfindingSystem(pathfindingSystem);
-  spawnSystem.setEnemySpawner({
-    spawnEnemy: (position, enemyType, variantId) => (
-      enemyType === 'flyingMask'
-        ? dummyEnemySystem.spawnFlyingMask(position.x, position.y, position.z, variantId)
-        : dummyEnemySystem.spawnDummy(position.x, position.y, position.z, enemyType, variantId)
-    ),
-  });
+  spawnSystem.setEnemySpawner({ spawnEnemy: (position, _enemyType, variantId, spawnSource) => dummyEnemySystem.spawnDummy(position.x, position.y, position.z, variantId, spawnSource), });
   hordeSystem = new HordeSystem({
     spawnSystem,
-    gameModeSystem: engineGameModes,
   });
   console.log('[RuntimeBootstrap] Active enemy runtime path: DummyEnemySystem + PathfindingSystem');
 
@@ -686,12 +657,369 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   });
 
   const editorMenu = Engine.getEditorMenu();
-  const gizmoSystem = Engine.getGizmoSystem();
-  const componentInspector = Engine.getComponentInspector();
-  const editorToolCoordinator = Engine.getEditorToolCoordinator();
-  const prefabPlacementSystem = Engine.getPrefabPlacementSystem();
-  const editorPainterSystem = Engine.getEditorPainterSystem();
-  const triggerVolumeTool = Engine.getTriggerVolumeTool();
+  // Wire the world runtime into the editor menu for player marker materialization
+  if (editorMenu && worldRuntime) {
+    editorMenu.setWorldRuntime(worldRuntime);
+  }
+  const deferredSystemContextBindings: Array<{ id: string; system: unknown; capabilities?: Partial<SystemCapabilities> | undefined }> = [];
+  const registerRuntimeSystemWithDeferredBinding = (id: string, system: unknown, capabilities?: Partial<SystemCapabilities>): void => {
+    Engine.registerRuntimeSystem(id, system);
+    deferredSystemContextBindings.push({ id, system, capabilities });
+  };
+
+  const existingToolbarSystem = Engine.getToolbarSystem?.();
+  if (existingToolbarSystem) {
+    registerRuntimeSystemWithDeferredBinding('toolbarSystem', existingToolbarSystem);
+  }
+  const existingBiomeSystem = Engine.getBiomeSystem?.();
+  if (existingBiomeSystem) {
+    registerRuntimeSystemWithDeferredBinding('biomeSystem', existingBiomeSystem);
+  }
+  const existingWallDraftingToolRef = Engine.getWallDraftingTool?.();
+  if (existingWallDraftingToolRef) {
+    registerRuntimeSystemWithDeferredBinding('wallDraftingTool', existingWallDraftingToolRef);
+  }
+
+  const existingSelectionSystem = Engine.getSelectionSystem();
+  const existingEditorToolCoordinator = Engine.getEditorToolCoordinator();
+  const existingComponentInspector = Engine.getComponentInspector();
+  const existingPrefabPlacementSystem = Engine.getPrefabPlacementSystem();
+  const existingEditorPainterSystem = Engine.getEditorPainterSystem();
+  const existingTriggerVolumeTool = Engine.getTriggerVolumeTool();
+  const existingGizmoSystem = Engine.getGizmoSystem();
+
+  const selectionSystem = existingSelectionSystem ?? new SelectionSystem(
+    Engine.getEngineScene()!,
+    Engine.getEntityManager()!,
+    modeManager,
+    Engine.getEngineCamera()!,
+    { enableLogging: false },
+  );
+  if (!existingSelectionSystem) {
+    selectionSystem.enable();
+    registerRuntimeSystemWithDeferredBinding('selectionSystem', selectionSystem);
+  }
+
+  const editorToolCoordinator = existingEditorToolCoordinator ?? new EditorToolCoordinator();
+  if (!existingEditorToolCoordinator) {
+    registerRuntimeSystemWithDeferredBinding('editorToolCoordinator', editorToolCoordinator);
+  }
+
+  const componentInspector = existingComponentInspector ?? new ComponentInspector({
+    selectionSystem,
+    entityManager: Engine.getEntityManager()!,
+    enableLogging: false,
+  });
+  if (!existingComponentInspector) {
+    registerRuntimeSystemWithDeferredBinding('componentInspector', componentInspector);
+  }
+
+  if (selectionSystem && editorToolCoordinator) {
+    selectionSystem.setToolCoordinator(editorToolCoordinator);
+  }
+
+  const gizmoSystem = existingGizmoSystem ?? new GizmoSystem(
+    Engine.getEngineScene()!,
+    stateManager,
+    modeManager,
+    Engine.getEngineCamera()!,
+    { enableLogging: false, gizmoSize: 1, axisLength: 2 },
+  );
+  if (!existingGizmoSystem) {
+    registerRuntimeSystemWithDeferredBinding('gizmoSystem', gizmoSystem);
+  }
+
+  if (gizmoSystem && editorToolCoordinator) {
+    gizmoSystem.setToolCoordinator(editorToolCoordinator);
+  }
+
+  const sceneGraph = Engine.getSceneGraph();
+  if (sceneGraph && selectionSystem) {
+    selectionSystem.setSceneGraph(sceneGraph);
+  }
+
+  if (selectionSystem && gizmoSystem) {
+    const syncGizmoSelection = (): void => {
+      gizmoSystem.setSelectedEntityIds(selectionSystem.getSelectedIds());
+    };
+    syncGizmoSelection();
+    runtimeTeardownRegistry.register(selectionSystem.onSelect(syncGizmoSelection));
+    runtimeTeardownRegistry.register(selectionSystem.onDeselect(syncGizmoSelection));
+  }
+
+  const prefabPlacementSystem = existingPrefabPlacementSystem ?? new PrefabPlacementSystem({
+    selectionSystem,
+    toolCoordinator: editorToolCoordinator,
+    entityManager: Engine.getEntityManager()!,
+    entityRenderer: Engine.getEntityRenderer()!,
+    camera: Engine.getEngineCamera()!,
+    scene: Engine.getEngineScene()!,
+    enableLogging: false,
+  });
+  if (!existingPrefabPlacementSystem) {
+    registerRuntimeSystemWithDeferredBinding('prefabPlacementSystem', prefabPlacementSystem);
+  }
+
+  const editorPainterSystem = existingEditorPainterSystem ?? new EditorPainterSystem({
+    toolCoordinator: editorToolCoordinator,
+    placementSystem: prefabPlacementSystem,
+    scene: Engine.getEngineScene()!,
+    enableLogging: false,
+  });
+  if (!existingEditorPainterSystem) {
+    registerRuntimeSystemWithDeferredBinding('editorPainterSystem', editorPainterSystem);
+  }
+
+  const triggerVolumeTool = existingTriggerVolumeTool ?? new TriggerVolumeTool({
+    scene: Engine.getEngineScene()!,
+    toolCoordinator: editorToolCoordinator,
+    placementSystem: prefabPlacementSystem,
+    entityManager: Engine.getEntityManager()!,
+    entityRenderer: Engine.getEntityRenderer()!,
+    enableLogging: false,
+  });
+  if (!existingTriggerVolumeTool) {
+    registerRuntimeSystemWithDeferredBinding('triggerVolumeTool', triggerVolumeTool);
+  }
+
+  const existingTerrainPenTool = getSystem('terrainPenTool') as TerrainPenTool | null ?? null;
+  const terrainPenTool = existingTerrainPenTool ?? new TerrainPenTool({
+    scene: Engine.getEngineScene()!,
+    camera: Engine.getEngineCamera()!,
+    brushRadius: 4,
+    brushStrength: 0.08,
+    enabled: true,
+    canPaint: () => editorToolCoordinator?.getActiveTool() === 'TERRAIN',
+  });
+  if (!existingTerrainPenTool) {
+    registerRuntimeSystemWithDeferredBinding('terrainPenTool', terrainPenTool);
+  }
+
+  const existingEditorController = getSystem('editorController') as EditorController | null ?? null;
+  const existingPlayController = Engine.getPlayController();
+  const existingInputRouter = Engine.getInputRouter();
+  const existingInputManager = Engine.getInputManager();
+  const existingWallDraftingTool = Engine.getWallDraftingTool();
+  const existingSplineDraftingTool = getSystem('splineDraftingTool') as SplineDraftingTool | null ?? null;
+
+  const editorController = existingEditorController ?? new EditorController({
+    moveSpeed: 8,
+    forceSessionReset: (reason) => {
+      engineController?.setRuntimeMode('editor', `editor-controller:${reason}`);
+    },
+  });
+  if (!existingEditorController) {
+    registerRuntimeSystemWithDeferredBinding('editorController', editorController);
+  }
+
+  const playController = existingPlayController ?? new PlayController({ moveSpeed: 6 });
+  if (!existingPlayController) {
+    playController.setScene(Engine.getEngineScene()!);
+    registerRuntimeSystemWithDeferredBinding('playController', playController);
+  }
+
+  if (modeManager) {
+    modeManager.registerListener({
+      onEnterEditor: () => {
+        enableEditorRuntimeLifecycle({
+          editorController,
+          playController,
+          selectionSystem,
+          editorToolCoordinator,
+          editorPainterSystem,
+          triggerVolumeTool,
+          terrainPenTool,
+        });
+      },
+      onExitEditor: () => {
+        disableEditorRuntimeLifecycle({
+          editorController,
+          playController,
+          selectionSystem,
+          editorToolCoordinator,
+          editorPainterSystem,
+          triggerVolumeTool,
+          terrainPenTool,
+        }, 'exit_editor');
+      },
+      onEnterPlay: () => {
+        enablePlayRuntimeLifecycle({
+          playController,
+          editorController,
+          selectionSystem,
+          physGunSystem: null,
+          pickupSystem: null,
+          inventoryGridManager: Engine.getInventoryGridManager(),
+          inventoryGridUI: null,
+          toolbarSystem: existingToolbarSystem ?? null,
+          preferredRuntimePlayerId: null,
+          networkManager: Engine.getNetworkManager(),
+        }, true);
+      },
+      onExitPlay: () => {
+        disablePlayRuntimeLifecycle({
+          playController,
+          editorController,
+          selectionSystem,
+          physGunSystem: null,
+          pickupSystem: null,
+          inventoryGridManager: null,
+          inventoryGridUI: null,
+          toolbarSystem: existingToolbarSystem ?? null,
+          preferredRuntimePlayerId: null,
+          networkManager: Engine.getNetworkManager(),
+        });
+        wallDraftingTool?.setOverlayVisible(true);
+        splineDraftingTool?.setOverlayVisible(true);
+      },
+    });
+
+    if (Engine.getEngineMode() === 'editor') {
+      enableEditorRuntimeLifecycle({
+        editorController,
+        playController,
+        selectionSystem,
+        editorToolCoordinator,
+        editorPainterSystem,
+        triggerVolumeTool,
+        terrainPenTool,
+      });
+      gizmoSystem?.enable();
+    } else if (Engine.getEngineMode() === 'play') {
+      enablePlayRuntimeLifecycle({
+        playController,
+        editorController,
+        selectionSystem,
+        physGunSystem: null,
+        pickupSystem: null,
+        inventoryGridManager: Engine.getInventoryGridManager(),
+        inventoryGridUI: null,
+        toolbarSystem: existingToolbarSystem ?? null,
+        preferredRuntimePlayerId: null,
+        networkManager: Engine.getNetworkManager(),
+      }, true);
+    }
+  }
+
+  const rendererCanvas = Engine.getEngineRenderer()?.domElement as HTMLCanvasElement | null;
+  const engineCanvas = rendererCanvas
+    ?? document.querySelector('canvas[data-engine-canvas="true"]') as HTMLCanvasElement | null
+    ?? document.querySelector('canvas') as HTMLCanvasElement | null;
+
+  let wallDraftingTool: WallDraftingTool | null = null;
+  let splineDraftingTool: SplineDraftingTool | null = null;
+
+  if (engineCanvas) {
+    wallDraftingTool = existingWallDraftingTool ?? new WallDraftingTool(
+      Engine.getEngineScene()!,
+      engineCanvas,
+      editorToolCoordinator,
+      {
+        gridSize: 1.0,
+        vertexRadius: 0.08,
+        lineColor: 0x00ff88,
+        vertexColor: 0x00ff88,
+        wallHeight: 3,
+        wallThickness: 0.5,
+        entityManager: Engine.getEntityManager()!,
+        entityRenderer: Engine.getEntityRenderer()!,
+        placementFinalizer: prefabPlacementSystem,
+        sceneGraph: sceneGraph ?? undefined,
+      },
+    );
+
+    splineDraftingTool = existingSplineDraftingTool ?? new SplineDraftingTool(
+      Engine.getEngineScene()!,
+      engineCanvas,
+      editorToolCoordinator,
+      {
+        gridSize: 1.0,
+        pointRadius: 0.08,
+        lineColor: 0x00aaff,
+        pointColor: 0x00aaff,
+        defaultSplineType: 'road',
+        defaultWidth: 2.0,
+        defaultHeight: 0.2,
+        entityManager: Engine.getEntityManager()!,
+        entityRenderer: Engine.getEntityRenderer()!,
+        placementFinalizer: prefabPlacementSystem,
+      },
+    );
+
+    if (!existingWallDraftingTool && wallDraftingTool) {
+      registerRuntimeSystemWithDeferredBinding('wallDraftingTool', wallDraftingTool);
+    }
+
+    if (wallDraftingTool) {
+      wallDraftingTool.setBiomeSystem?.(Engine.getBiomeSystem());
+      wallDraftingTool.setRoomGroupingSystem?.(Engine.getRoomGroupingSystem());
+    }
+
+    if (!existingSplineDraftingTool && splineDraftingTool) {
+      registerRuntimeSystemWithDeferredBinding('splineDraftingTool', splineDraftingTool);
+    }
+
+    const inputRouter = existingInputRouter ?? new InputRouter({
+      canvas: engineCanvas,
+      editorTool: {
+        handleKeyDown: (event) => splineDraftingTool?.handleKeyDown?.(event)
+          || wallDraftingTool?.handleKeyDown?.(event)
+          || prefabPlacementSystem.handleKeyDown?.(event),
+        handleKeyUp: (event) => splineDraftingTool?.handleKeyUp?.(event)
+          || wallDraftingTool?.handleKeyUp?.(event)
+          || prefabPlacementSystem.handleKeyUp?.(event),
+        handlePointerDown: (event) => splineDraftingTool?.handlePointerDown?.(event)
+          || wallDraftingTool?.handlePointerDown?.(event)
+          || triggerVolumeTool?.handlePointerDown?.(event)
+          || editorPainterSystem.handlePointerDown?.(event)
+          || terrainPenTool?.handlePointerDown?.(event),
+        handlePointerMove: (event) => splineDraftingTool?.handlePointerMove?.(event)
+          || wallDraftingTool?.handlePointerMove?.(event)
+          || triggerVolumeTool?.handlePointerMove?.(event)
+          || editorPainterSystem.handlePointerMove?.(event)
+          || terrainPenTool?.handlePointerMove?.(event),
+        handlePointerUp: (event) => splineDraftingTool?.handlePointerUp?.(event)
+          || wallDraftingTool?.handlePointerUp?.(event)
+          || triggerVolumeTool?.handlePointerUp?.(event)
+          || editorPainterSystem.handlePointerUp?.(event)
+          || terrainPenTool?.handlePointerUp?.(event),
+        handleDoubleClick: (event) => splineDraftingTool?.handleDoubleClick?.(event)
+          || wallDraftingTool?.handleDoubleClick?.(event)
+          || triggerVolumeTool?.handleDoubleClick?.(event)
+          || editorPainterSystem.handleDoubleClick?.(event),
+        handleWheel: (event) => splineDraftingTool?.handleWheel?.(event)
+          || wallDraftingTool?.handleWheel?.(event)
+          || triggerVolumeTool?.handleWheel?.(event)
+          || editorPainterSystem.handleWheel?.(event),
+      },
+      editorSelection: selectionSystem ?? undefined,
+      editorGizmo: gizmoSystem ?? undefined,
+      editorController,
+      playController,
+      enableDebugOverlay: false,
+    });
+
+    if (!existingInputRouter) {
+      registerRuntimeSystemWithDeferredBinding('inputRouter', inputRouter);
+    }
+
+    const inputManager = existingInputManager ?? new InputManager(inputRouter);
+    if (!existingInputManager) {
+      registerRuntimeSystemWithDeferredBinding('inputManager', inputManager);
+      inputManager.enable();
+      runtimeTeardownRegistry.register(() => {
+        inputManager.disable();
+        inputManager.destroy();
+      });
+    }
+  } else {
+    console.warn('[bootstrapClientRuntime] No engine canvas found for wall/spline drafting tools.');
+  }
+
+  for (const binding of deferredSystemContextBindings) {
+    Engine.bindExternalSystemContext(binding.id, binding.system, binding.capabilities);
+  }
+
   const sceneSerializationSystem = prefabPlacementSystem
     ? new SceneSerializationSystem({
         entityManager: Engine.getEntityManager()!,
@@ -757,6 +1085,9 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     isMultiplayerConnected: () => mpClient.connected,
   });
 
+  Engine.bindExternalSystemContext('toolbarSystem', Engine.getToolbarSystem());
+  Engine.bindExternalSystemContext('biomeSystem', Engine.getBiomeSystem());
+  Engine.bindExternalSystemContext('wallDraftingTool', Engine.getWallDraftingTool());
   Engine.bindExternalSystemContext('componentInspector', componentInspector);
   Engine.bindExternalSystemContext('editorToolCoordinator', editorToolCoordinator);
   Engine.bindExternalSystemContext('prefabPlacementSystem', prefabPlacementSystem);
@@ -803,14 +1134,6 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     }
 
     vfxSystem.playPreset('fireballImpactBurst', payload.position);
-    audioSystem.playOneShotAt('fireball_impact', payload.position, {
-      category: 'weapon',
-      volume: 0.18,
-      maxDist: 28,
-      toneHz: 220,
-      toneDurationMs: 220,
-      waveform: 'sawtooth',
-    });
   }));
 
   const runtimeOverlayCoordinator = new RuntimeOverlayCoordinator({
@@ -975,6 +1298,13 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     Engine.getEngineController()?.setHudVisible(false, 'state-loading');
     console.warn('[StateHydrationGuard] UI in loading state', { reason, path });
   }));
+
+  runtimeTeardownRegistry.register(gameBus.on('UI_READY', () => {
+    const uiReadyPerf = typeof performance !== 'undefined' ? performance.now() : 0;
+    performanceMonitor.recordUIReadyMetrics(uiReadyPerf);
+    console.log('[PerformanceMonitor] UI_READY recorded', { uiReadyPerf });
+  }));
+
   runtimeTeardownRegistry.register(gameBus.on('LIFECYCLE_PLAY_ACTIVE', ({ playerId, entityId, timestamp }) => {
     console.log('[LifecycleTrace] PLAY_ACTIVE reached', {
       playerId,
@@ -983,6 +1313,28 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       receivedAt: Engine.time.now(),
       perfNow: typeof performance !== 'undefined' ? performance.now() : null,
     });
+
+    const playActivePerf = typeof performance !== 'undefined' ? performance.now() : 0;
+    performanceMonitor.recordPlayActiveMetrics(playActivePerf);
+    console.log('[PerformanceMonitor] PLAY_ACTIVE recorded', { playActivePerf });
+
+    // Inventory initialization guard: if the inventory manager was never
+    // initialized during the Menu→Gameplay transition (e.g. due to a race
+    // between initOffline in GameLaunchCoordinator and init in
+    // SessionLifecycleCoordinator.handleLocalPlayerActualized), ensure it
+    // gets initialized now that the local player entity is confirmed live.
+    if (playerId) {
+      const inventoryManager = Engine.getInventoryGridManager();
+      if (inventoryManager && !inventoryManager.isInitialized()) {
+        console.log('[LifecycleTrace] PLAY_ACTIVE: inventory not initialized, issuing deferred init for', playerId);
+        void inventoryManager.init(playerId);
+      }
+    }
+
+    // Zombie fix: exit menu preview and refresh spatial state.
+    modeManager?.setMenuPreviewActive(false);
+    Engine.getTransformSystem()?.resume();
+    Engine.getSpatialGridSystem()?.rebuild();
   }));
 
   auxiliaryAssembly = createRuntimeAuxiliaryAssembly({
@@ -1251,7 +1603,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   bootstrapDebugTestEntitiesIfEnabled();
 
-  // TODO: Temporarily disabled TITAN Benchmark Overlay for Phase 5 gameplay
+  // Titan Benchmark Overlay remains disabled during Phase 5 gameplay to avoid UI instrumentation noise.
   // const benchmarkOverlay = new TitanBenchmarkOverlay();
   // const kernel = kernelMovementIntegration.getKernel();
   // const dummyEnemySystem = kernelMovementIntegration.getDummyEnemySystem();
@@ -1371,10 +1723,10 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
     const seedLabel = gameplayDebugAutostart.seed ?? 'driftbomb-debug-seed-001';
     stateManager.set('runtime.debugSeed', seedLabel);
-    gameHUD.showNotification('Drift Bomb debug autostart engaged...', 2);
+    gameHUD.showNotification('Drift Defusal debug autostart engaged...', 2);
 
     Engine.timer.setTimeout(() => {
-      console.log('[DriftBombDebug] Autostart launch', {
+      console.log('[DriftDefusalDebug] Autostart launch', {
         backend: (globalThis as any).__physicsBackend ?? 'legacy',
         seed: seedLabel,
       });
@@ -1383,24 +1735,8 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   }
 
   // ===== DETERMINISM SHIM INJECTION =====
-  // Injects determinism shims so Engine.time.now() and Engine.random.next() work throughout codebase
-  try {
-    const { injectDeterminismShim, DeterministicTimeImpl, DeterministicRandomImpl } = require('@shared/contracts');
-    const deterministicTime = new DeterministicTimeImpl(undefined);
-    const deterministicRandom = new DeterministicRandomImpl();
-    
-    injectDeterminismShim({
-      time: deterministicTime,
-      random: deterministicRandom,
-      timer: { setTimeout: globalThis.setTimeout.bind(globalThis), clearTimeout: globalThis.clearTimeout.bind(globalThis), setInterval: globalThis.setInterval.bind(globalThis), clearInterval: globalThis.clearInterval.bind(globalThis) },
-    });
-    
-    console.log('[Determinism] Shim active - Engine.time.now() and Engine.random.next() are deterministic');
-  } catch (err) {
-    console.warn('[Determinism] Shim injection failed:', err);
-  }
-
-  // ===== TIER 2 SDK SETUP =====
+applyDeterminismShim();
+// ===== TIER 2 SDK SETUP =====
   // Create the public-facing SDK interfaces for plugin system
   try {
     const internalSystemRegistry = Engine.getSystemRegistry();
@@ -1415,14 +1751,10 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     const gameEngineSdk = exposeGameEngineSDK(
       new GameEngineSDKImpl(pluginRegistry, publicSystemRegistry, publicEventBus),
     );
-    pluginRegistry.register(dodInspectorPlugin);
-    pluginRegistry.register(editorShellPlugin);
-    pluginRegistry.register(authPlugin);
-    pluginRegistry.register(runtimeMixerPlugin);
-    pluginRegistry.register(new AudioPlugin());
-    pluginRegistry.register(new SettingsPlugin());
-
-    // Create plugin initialization context
+  pluginRegistry.register(new DODInspectorPlugin());
+  pluginRegistry.register(new EditorShellPlugin());
+  pluginRegistry.register(new AuthPlugin());
+  pluginRegistry.register(new RuntimeMixerPlugin());
     // Note: Engine.time.now() and Engine.random.next() are already shimmed to be deterministic
     const pluginContext = {
       sdk: gameEngineSdk,
@@ -1480,5 +1812,15 @@ export async function bootstrapExtendedRuntime(config: ExtendedConfig = {}): Pro
   }
 
   await bootstrapRuntime(config);
+}
+
+export async function teardownRuntime(): Promise<void> {
+  if (runtimeTeardownHandler) {
+    await runtimeTeardownHandler();
+  }
+}
+
+export function getDeterministicRuntimeSnapshot(): Record<string, unknown> {
+  return runtimeSnapshotHandler?.() ?? {};
 }
 

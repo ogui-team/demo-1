@@ -31,7 +31,7 @@ export interface SettingsState {
 
 const STORAGE_KEY = 'nexus-settings-v1';
 
-const DEFAULT_RENDER_PIPELINE_MODE: RenderPipelineMode = 'Crunchy';
+const DEFAULT_RENDER_PIPELINE_MODE: RenderPipelineMode = 'Raw';
 
 export const DEFAULT_SETTINGS: SettingsState = {
   invertTouchYAxis: false,

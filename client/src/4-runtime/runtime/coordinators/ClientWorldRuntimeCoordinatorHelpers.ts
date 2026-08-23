@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import * as Engine from '../../../0-foundation/foundation/Engine';
-import type { Entity } from '../../../0-foundation/foundation/Entity';
+import type { Entity } from '../../../1-kernel/core/Entity';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
-import type { MapGeneratorCleanupService, MapGeneratorCleanupLayer } from '../../../2-systems/gameplay/game/MapGeneratorCleanupService';
+import type { MapGeneratorCleanupService, MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
 import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
+import { MapModeManager } from '../../../2-systems/gameplay/game/MapModeManager';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
 
 export interface DebugConsoleManagerFactoryParams {
@@ -79,6 +80,7 @@ export interface BuildMatchLevelContext {
   buildForestArena: (sessionId: string) => THREE.Group;
   buildFlatTestMap: (sessionId: string) => THREE.Group;
   buildRTSTestMap: (sessionId: string) => THREE.Group;
+  buildHordeArena: (sessionId: string) => THREE.Group;
 }
 
 export function buildMatchLevelHelper(
@@ -86,9 +88,22 @@ export function buildMatchLevelHelper(
   sessionId: string,
   map = 'forest_arena',
 ): THREE.Group {
+  const normalizedMap = MapModeManager.resolveInternalMapId(map);
+  map = normalizedMap;
+
   if (map === 'forest_arena') {
     context.setActiveMapCollisionLayout(map, sessionId);
     return context.buildForestArena(sessionId);
+  }
+
+  if (map === 'horde_arena') {
+    context.setActiveMapCollisionLayout(map, sessionId);
+    return context.buildHordeArena(sessionId);
+  }
+
+  if (map === 'drift_bomb_debug_map') {
+    context.setActiveMapCollisionLayout(map, sessionId);
+    return context.buildFlatTestMap(sessionId);
   }
 
   if (map === 'map_default') {

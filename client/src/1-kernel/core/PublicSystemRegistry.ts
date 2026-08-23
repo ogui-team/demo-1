@@ -24,6 +24,7 @@ export interface InternalSystemRegistry {
   hasSystem(id: string): boolean;
   listSystems?(): string[];
   replaceSystem?(id: string, newSystem: any): void;
+  removeSystem?(id: string): void;
 }
 
 /**

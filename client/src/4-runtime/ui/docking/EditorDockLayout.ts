@@ -209,6 +209,7 @@ export class EditorDockLayout {
 
     this.root = document.createElement('div');
     this.root.className = 'editor-dock-layout';
+    this.root.dataset.uiRoot = 'true';
 
     this.viewportLayer = document.createElement('div');
     this.viewportLayer.className = 'editor-dock-layout__viewport';

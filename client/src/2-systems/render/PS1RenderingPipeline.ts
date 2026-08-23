@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { listSystems } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
 import { getCamera } from './Camera';
+import { getDirectionalLight } from './Lights';
 import type { TwoDRenderLayer, TwoDRenderPass, TwoDRenderPassProvider } from '../../4-runtime/ui/2d/TwoDTypes';
 
 /**
@@ -44,12 +45,18 @@ interface PS1PipelineConfig {
   // Vignette
   enableVignette?: boolean;
   vignetteIntensity?: number;
+
+  // Volumetric scatter
+  enableVolumetricScatter?: boolean;
+  volumetricWeight?: number;
+  volumetricDecay?: number;
+  volumetricDensity?: number;
+  volumetricSamples?: number;
 }
 
 export class PS1RenderingPipeline {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
-  private camera: THREE.Camera;
 
   // Configuration
   private config: Required<PS1PipelineConfig>;
@@ -83,7 +90,7 @@ export class PS1RenderingPipeline {
   ) {
     this.renderer = renderer;
     this.scene = scene;
-    this.camera = camera;
+    void camera;
 
     const mode = getRuntimePerformanceMode();
     const stableOrRelease = mode !== RuntimePerformanceMode.DEV;
@@ -104,6 +111,11 @@ export class PS1RenderingPipeline {
       filmGrainIntensity: config.filmGrainIntensity ?? 0.08,
       enableVignette: config.enableVignette !== false,
       vignetteIntensity: config.vignetteIntensity ?? (stableOrRelease ? 0.25 : 0.6),
+      enableVolumetricScatter: config.enableVolumetricScatter ?? false,
+      volumetricWeight: config.volumetricWeight ?? 0.55,
+      volumetricDecay: config.volumetricDecay ?? 1.5,
+      volumetricDensity: config.volumetricDensity ?? 0.18,
+      volumetricSamples: config.volumetricSamples ?? 10,
     };
 
     this.initialize();
@@ -112,8 +124,8 @@ export class PS1RenderingPipeline {
   private initialize(): void {
     // Setup render targets for resolution scaling
     if (this.config.enableResolutionScaling) {
-      const width = window.innerWidth * this.config.internalResolutionScale;
-      const height = window.innerHeight * this.config.internalResolutionScale;
+      const width = Math.max(1, Math.floor(window.innerWidth * this.config.internalResolutionScale));
+      const height = Math.max(1, Math.floor(window.innerHeight * this.config.internalResolutionScale));
 
       this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
         format: THREE.RGBAFormat,
@@ -122,7 +134,9 @@ export class PS1RenderingPipeline {
         minFilter: THREE.NearestFilter,
       });
 
-      this.scaledRenderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+      const scaledWidth = Math.max(1, Math.floor(window.innerWidth));
+      const scaledHeight = Math.max(1, Math.floor(window.innerHeight));
+      this.scaledRenderTarget = new THREE.WebGLRenderTarget(scaledWidth, scaledHeight, {
         format: THREE.RGBAFormat,
         type: THREE.UnsignedByteType,
         magFilter: THREE.NearestFilter, // Keep pixelated when upscaling
@@ -152,6 +166,12 @@ export class PS1RenderingPipeline {
       uniform float uFilmGrainIntensity;
       uniform float uVignetteIntensity;
       uniform float uFogIntensity;
+      uniform bool uVolumetricEnabled;
+      uniform float uVolumetricWeight;
+      uniform float uVolumetricDecay;
+      uniform float uVolumetricDensity;
+      uniform vec3 uSunPositionScreenSpace;
+      uniform float uVolumetricSamples;
 
       varying vec2 vUv;
 
@@ -175,6 +195,30 @@ export class PS1RenderingPipeline {
       void main() {
         vec2 uv = vUv;
         vec4 color = texture2D(uTexture, uv);
+
+        // Apply volumetric scatter before retro quantization
+        if (uVolumetricEnabled && uVolumetricWeight > 0.0) {
+          vec2 sunScreen = uSunPositionScreenSpace.xy;
+          vec2 delta = uv - sunScreen;
+          float distanceToSun = length(delta);
+          vec3 scatter = vec3(0.0);
+          float stepCount = max(1.0, min(24.0, uVolumetricSamples));
+          float decay = uVolumetricDecay;
+          float density = uVolumetricDensity;
+          float stepLength = distanceToSun / stepCount;
+          vec2 direction = normalize(delta);
+
+          for (int i = 0; i < 24; ++i) {
+            if (float(i) >= stepCount) break;
+            float t = (float(i) + 0.5) / stepCount;
+            vec2 sampleUv = sunScreen + direction * distanceToSun * t;
+            vec3 sampleColor = texture2D(uTexture, sampleUv).rgb;
+            float weight = pow(max(0.0, 1.0 - t), decay) * density;
+            scatter += sampleColor * weight;
+          }
+
+          color.rgb += scatter * uVolumetricWeight;
+        }
 
         // Apply color quantization (posterization)
         if (uColorBits < 8.0) {
@@ -228,6 +272,12 @@ export class PS1RenderingPipeline {
         uFilmGrainIntensity: { value: this.config.filmGrainIntensity },
         uVignetteIntensity: { value: this.config.vignetteIntensity },
         uFogIntensity: { value: this.config.fogIntensity },
+        uVolumetricEnabled: { value: this.config.enableVolumetricScatter },
+        uVolumetricWeight: { value: this.config.volumetricWeight },
+        uVolumetricDecay: { value: this.config.volumetricDecay },
+        uVolumetricDensity: { value: this.config.volumetricDensity },
+        uSunPositionScreenSpace: { value: new THREE.Vector3(0.5, 0.5, 0) },
+        uVolumetricSamples: { value: this.config.volumetricSamples },
       },
       vertexShader,
       fragmentShader,
@@ -283,7 +333,11 @@ export class PS1RenderingPipeline {
    * Render the scene with full PS1 pipeline
    */
   render(): void {
-    const activeCamera = getCamera() ?? this.camera;
+    const activeCamera = getCamera();
+    if (!activeCamera) {
+      console.warn('[PS1RenderingPipeline] No active camera available; skipping frame.');
+      return;
+    }
     const externalPasses = this.collectExternalPasses();
     if (!this.enabled) {
       // Bypass pipeline — render scene directly
@@ -332,6 +386,7 @@ export class PS1RenderingPipeline {
       // Set the source texture
       this.compositeShaderMaterial.uniforms.uTexture.value = sourceRenderTarget?.texture || null;
       this.compositeShaderMaterial.uniforms.uTime.value = this.time;
+      this.updateSunScreenPosition(activeCamera);
 
       // Resolution-scaled path can composite directly to the backbuffer.
       this.renderer.setRenderTarget(null);
@@ -356,15 +411,15 @@ export class PS1RenderingPipeline {
   onWindowResize(): void {
     if (!this.config.enableResolutionScaling) return;
 
-    const width = window.innerWidth * this.config.internalResolutionScale;
-    const height = window.innerHeight * this.config.internalResolutionScale;
+    const width = Math.max(1, Math.floor(window.innerWidth * this.config.internalResolutionScale));
+    const height = Math.max(1, Math.floor(window.innerHeight * this.config.internalResolutionScale));
 
     if (this.renderTarget) {
       this.renderTarget.setSize(width, height);
     }
 
     if (this.scaledRenderTarget) {
-      this.scaledRenderTarget.setSize(window.innerWidth, window.innerHeight);
+      this.scaledRenderTarget.setSize(Math.max(1, Math.floor(window.innerWidth)), Math.max(1, Math.floor(window.innerHeight)));
     }
   }
 
@@ -422,6 +477,24 @@ export class PS1RenderingPipeline {
       })
       .filter((pass) => !!pass?.scene && !!pass?.camera)
       .sort((left, right) => PS1RenderingPipeline.EXTERNAL_LAYER_ORDER[left.layer] - PS1RenderingPipeline.EXTERNAL_LAYER_ORDER[right.layer]);
+  }
+
+  private updateSunScreenPosition(camera: THREE.Camera): void {
+    const directionalLight = getDirectionalLight();
+    if (!directionalLight || !this.compositeShaderMaterial) {
+      return;
+    }
+
+    const lightWorldPosition = new THREE.Vector3();
+    directionalLight.getWorldPosition(lightWorldPosition);
+    const projected = lightWorldPosition.clone().project(camera);
+    const screenSpace = new THREE.Vector3(
+      projected.x * 0.5 + 0.5,
+      projected.y * 0.5 + 0.5,
+      projected.z,
+    );
+
+    this.compositeShaderMaterial.uniforms.uSunPositionScreenSpace.value.copy(screenSpace);
   }
 
   private renderExternalPasses(

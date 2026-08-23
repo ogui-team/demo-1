@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 import * as AssetLoader from './AssetLoader';
 
 export interface RegisteredAssetInfo {
@@ -9,13 +10,43 @@ export interface RegisteredAssetInfo {
 
 export type RuntimeAssetType = 'model' | 'texture' | 'material' | 'audio' | 'prefab' | 'world' | 'chunk';
 
+export type AssetPayloadState = 'not-registered' | 'pending-payload' | 'ready' | 'failed';
+
+export interface AssetPayloadStatus {
+  state: AssetPayloadState;
+  loading: boolean;
+  failed: boolean;
+  placeholderActive: boolean;
+  lastError?: string;
+}
+
+export interface AssetMetadata {
+  id: string;
+  hash: string;
+  type: RuntimeAssetType;
+  format: 'gltf' | 'glb' | 'png' | 'jpg' | 'ogg' | 'wav' | 'binary';
+  source: 'builtin' | 'local-import' | 'runtime' | 'object3d';
+  sizeBytes: number;
+  payloadUri?: string;
+  originalName?: string;
+  status: AssetPayloadStatus;
+  metadata?: Record<string, unknown>;
+}
+
 export interface RuntimeAssetRegistration {
   id: string;
   type: RuntimeAssetType;
   path?: string;
   data?: unknown;
   loader?: () => Promise<unknown>;
-  metadata?: Record<string, unknown>;
+  metadata?: {
+    hash?: string;
+    format?: AssetMetadata['format'];
+    source?: AssetMetadata['source'];
+    sizeBytes?: number;
+    originalName?: string;
+    [key: string]: unknown;
+  };
 }
 
 export interface RuntimeAssetRecord {
@@ -75,6 +106,51 @@ function getDefaultAssetPath(key: string, type: RuntimeAssetType): string {
   }
 }
 
+const assetMetadataRegistry = new Map<string, AssetMetadata>();
+
+export function registerAssetMetadata(metadata: AssetMetadata): AssetMetadata {
+  const existing = assetMetadataRegistry.get(metadata.id);
+  if (existing && existing.hash !== metadata.hash) {
+    throw new Error(`Asset metadata mismatch for '${metadata.id}': existing hash=${existing.hash} new hash=${metadata.hash}`);
+  }
+  assetMetadataRegistry.set(metadata.id, metadata);
+  gameBus.emit('assetMetadataRegistered', { metadata });
+  return metadata;
+}
+
+export function registerPendingAssetMetadata(params: Omit<AssetMetadata, 'status'>): AssetMetadata {
+  return registerAssetMetadata({
+    ...params,
+    status: {
+      state: 'pending-payload',
+      loading: true,
+      failed: false,
+      placeholderActive: true,
+    },
+  });
+}
+
+export function getAssetMetadata(id: string): AssetMetadata | null {
+  return assetMetadataRegistry.get(id) ?? null;
+}
+
+export function getAssetPayloadStatus(id: string): AssetPayloadStatus {
+  return assetMetadataRegistry.get(id)?.status ?? {
+    state: 'not-registered',
+    loading: false,
+    failed: false,
+    placeholderActive: true,
+  };
+}
+
+export function listAssetMetadata(): AssetMetadata[] {
+  return Array.from(assetMetadataRegistry.values());
+}
+
+export function clearAssetMetadataRegistry(): void {
+  assetMetadataRegistry.clear();
+}
+
 function ensureRuntimeAssetEntry(registration: RuntimeAssetRegistration): RuntimeAssetEntry {
   const existing = runtimeAssets.get(registration.id);
   if (existing) {
@@ -105,6 +181,18 @@ function ensureRuntimeAssetEntry(registration: RuntimeAssetRegistration): Runtim
     loader: registration.loader,
     metadata: { ...(registration.metadata ?? {}) },
   };
+  if (registration.metadata?.hash) {
+    registerPendingAssetMetadata({
+      id: registration.id,
+      hash: registration.metadata.hash as string,
+      type: registration.type,
+      format: registration.metadata.format as AssetMetadata['format'] ?? 'binary',
+      source: registration.metadata.source as AssetMetadata['source'] ?? 'runtime',
+      sizeBytes: registration.metadata.sizeBytes ?? 0,
+      originalName: registration.metadata.originalName,
+      metadata: registration.metadata,
+    });
+  }
   runtimeAssets.set(created.id, created);
   return created;
 }
@@ -131,6 +219,10 @@ function cloneWithMarkers(root: THREE.Object3D, key: string): THREE.Object3D {
   return instance;
 }
 
+function isThreeObject(value: unknown): value is THREE.Object3D {
+  return typeof value === 'object' && value !== null && 'isObject3D' in value;
+}
+
 function resolveTemplate(key: string): THREE.Object3D | undefined {
   const templateEntry = templates.get(key);
   if (templateEntry) {
@@ -148,8 +240,10 @@ function resolveTemplate(key: string): THREE.Object3D | undefined {
 
   const loaded = AssetLoader.get<any>(key);
   if (!loaded) return undefined;
-  if (loaded instanceof THREE.Object3D) return loaded;
-  if (loaded.scene instanceof THREE.Object3D) return loaded.scene as THREE.Object3D;
+  if (isThreeObject(loaded)) return loaded;
+  if (typeof loaded === 'object' && loaded !== null && 'scene' in loaded && isThreeObject((loaded as any).scene)) {
+    return (loaded as any).scene as THREE.Object3D;
+  }
   return undefined;
 }
 
@@ -200,6 +294,14 @@ export function registerAsset(registration: RuntimeAssetRegistration): RuntimeAs
   };
 }
 
+export function getAssetFromRegistry<T = unknown>(id: string): T | null {
+  const entry = runtimeAssets.get(id);
+  if (entry?.data !== undefined) {
+    return entry.data as T;
+  }
+  return AssetLoader.get<T>(id) ?? null;
+}
+
 export async function loadAsset<T = unknown>(id: string): Promise<T | null> {
   const entry = runtimeAssets.get(id);
   if (entry?.data !== undefined) {
@@ -209,34 +311,53 @@ export async function loadAsset<T = unknown>(id: string): Promise<T | null> {
     return entry.pending as Promise<T>;
   }
 
-  const fallback = AssetLoader.get<T>(id) ?? createInstance(id) as T | null;
-  if (fallback !== null) {
-    ensureRuntimeAssetEntry({ id, type: entry?.type ?? 'model', data: fallback, metadata: entry?.metadata });
-    return fallback;
+  const cached = AssetLoader.get<T>(id);
+  if (cached !== undefined) {
+    if (entry) {
+      entry.data = cached;
+    }
+    return cached;
   }
 
-  if (!entry?.loader) {
+  if (!entry) {
     return null;
   }
 
-  const pending = entry.loader().then((loaded) => {
+  const resolver = async (): Promise<unknown> => {
+    if (entry.loader) {
+      return entry.loader();
+    }
+
+    if (entry.path) {
+      switch (entry.type) {
+        case 'model':
+          return AssetLoader.loadGLTF(id, entry.path, id);
+        case 'texture':
+          return AssetLoader.loadTexture(id, entry.path);
+        default:
+          return null;
+      }
+    }
+
+    return null;
+  };
+
+  const pending = resolver().then((loaded) => {
     entry.pending = undefined;
-    entry.data = loaded;
-    return loaded;
+    if (loaded !== undefined && loaded !== null) {
+      entry.data = loaded;
+      if (!AssetLoader.has(id)) {
+        AssetLoader.register(id, loaded as any);
+      }
+    }
+    return loaded as T;
   }).catch((error) => {
     entry.pending = undefined;
     throw error;
   });
-  entry.pending = pending;
-  return pending as Promise<T>;
-}
 
-export function getAsset<T = unknown>(id: string): T | null {
-  const entry = runtimeAssets.get(id);
-  if (entry?.data !== undefined) {
-    return entry.data as T;
-  }
-  return AssetLoader.get<T>(id) ?? null;
+  entry.pending = pending as Promise<unknown>;
+  return pending as Promise<T>;
 }
 
 export function getAssetRecord(id: string): RuntimeAssetRecord | null {
@@ -290,19 +411,43 @@ export function clearRuntimeAssets(predicate?: (record: RuntimeAssetRecord) => b
 }
 
 export function hasAsset(key: string): boolean {
-  return templates.has(key) || AssetLoader.has(key);
+  return templates.has(key) || AssetLoader.has(key) || runtimeAssets.has(key);
 }
 
 export function createInstance(key: string): THREE.Object3D | null {
   const template = resolveTemplate(key);
-  if (!template) return null;
-  return cloneWithMarkers(template, key);
-}
+  if (template) return cloneWithMarkers(template, key);
 
-export function invalidateAsset(key: string): void {
-  const template = templates.get(key);
-  if (!template) return;
-  template.template = undefined;
+  const runtimeEntry = runtimeAssets.get(key);
+  if (runtimeEntry?.data !== undefined) {
+    const data = runtimeEntry.data;
+    if (isThreeObject(data)) {
+      return cloneWithMarkers(data, key);
+    }
+    if (typeof data === 'object' && data !== null && 'scene' in data && isThreeObject((data as any).scene)) {
+      return cloneWithMarkers((data as any).scene, key);
+    }
+  }
+
+  if (runtimeEntry) {
+    if (!runtimeEntry.pending) {
+      void loadAsset(key).catch(() => {
+        // Loading is best-effort; fallback behavior is handled by caller.
+      });
+    }
+
+    const fallback = AssetLoader.getAsset<unknown>(key);
+    if (fallback) {
+      if (isThreeObject(fallback)) {
+        return cloneWithMarkers(fallback, key);
+      }
+      if (typeof fallback === 'object' && fallback !== null && 'scene' in fallback && isThreeObject((fallback as any).scene)) {
+        return cloneWithMarkers((fallback as any).scene, key);
+      }
+    }
+  }
+
+  return null;
 }
 
 export function getAssetOptions(key: string): AssetTemplateOptions | null {
@@ -324,4 +469,12 @@ export function listRegisteredAssets(): RegisteredAssetInfo[] {
 export function clearRegistry(): void {
   templates.clear();
   runtimeAssets.clear();
+  assetMetadataRegistry.clear();
+}
+
+export function invalidateAsset(key: string): void {
+  templates.delete(key);
+  runtimeAssets.delete(key);
+  assetMetadataRegistry.delete(key);
+  AssetLoader.dispose(key);
 }

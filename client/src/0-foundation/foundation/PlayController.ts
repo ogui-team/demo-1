@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getPerspectiveCamera } from '../../2-systems/render/Camera';
+import { getCamera, getPerspectiveCamera, switchToPerspectiveCamera } from '../../2-systems/render/Camera';
 import { isConsoleOpen } from '../../4-runtime/editor/Console';
 import { gameBus } from '../../1-kernel/core/EventBus';
 import { setContext } from '../../1-kernel/core/InputContext';
@@ -158,9 +158,13 @@ export class PlayController {
   }
 
   constructor(config: PlayControllerConfig = {}) {
-    this.camera = getPerspectiveCamera();
+    this.camera = getPerspectiveCamera() ?? (getCamera() as THREE.PerspectiveCamera | null);
     this.inputContextManager = new InputContextManager();
     
+    if (!this.camera) {
+      this.camera = switchToPerspectiveCamera();
+    }
+
     if (this.camera) {
       const euler = new THREE.Euler(0, 0, 0, 'YXZ');
       euler.setFromQuaternion(this.camera.quaternion);
@@ -186,9 +190,8 @@ export class PlayController {
       // LifecycleOrchestrator gate — blocks input until spawn sequence completes in multiplayer.
       gameBus.on('LIFECYCLE_PLAY_ACTIVE', () => {
         this.isPlayActive = true;
-        // ─ MULTIPLAYER SYNC FIX: Force context to break deadlock ─
-        infoPlayController('[PlayController] LIFECYCLE_PLAY_ACTIVE received - force-activating GAME context');
-        this.inputContextManager.forceSetContext('game');
+        // ─ MULTIPLAYER SYNC FIX: Activate GAME context through the normal stack transition ─
+        infoPlayController('[PlayController] LIFECYCLE_PLAY_ACTIVE received - activating GAME context');
         setContext('game');
         this.enable();
         
@@ -307,15 +310,15 @@ export class PlayController {
     }
     
     if (!this.camera) {
-      this.camera = getPerspectiveCamera();
+      this.camera = (getCamera() as THREE.PerspectiveCamera | null) ?? getPerspectiveCamera();
     }
-    
     if (!this.camera) {
-      if (!this._warnedAboutNoCamera) {
-        console.warn('[PlayController] No camera available for movement input');
-        this._warnedAboutNoCamera = true;
-      }
-      return;
+      this.camera = switchToPerspectiveCamera();
+    }
+
+    if (!this.camera && !this._warnedAboutNoCamera) {
+      console.warn('[PlayController] No camera available for movement input');
+      this._warnedAboutNoCamera = true;
     }
 
     // CRITICAL: Ensure canvas has focus during gameplay so keyboard input reaches this controller
@@ -397,10 +400,6 @@ export class PlayController {
     if (isConsoleOpen()) return false;
 
     if (e.key === 'p' || e.key === 'P') {
-      e.preventDefault();
-      if (!e.repeat) {
-        window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
-      }
       return true;
     }
 
@@ -720,14 +719,18 @@ export class PlayController {
     return this.mouseLocked;
   }
 
+  private getEngineCanvas(): HTMLCanvasElement | null {
+    return this.canvas?.isConnected && this.canvas instanceof HTMLCanvasElement
+      ? this.canvas
+      : (document.querySelector('canvas[data-engine-canvas="true"]') as HTMLCanvasElement | null);
+  }
+
   beginPlaySessionPointerCapture(): void {
     if (!this.enableMouseLock) {
       return;
     }
 
-    const canvas = this.canvas?.isConnected
-      ? this.canvas
-      : (document.querySelector('canvas') as HTMLCanvasElement | null);
+    const canvas = this.getEngineCanvas();
     if (!canvas || !canvas.isConnected || canvas.ownerDocument !== document || document.visibilityState !== 'visible') {
       return;
     }
@@ -740,7 +743,6 @@ export class PlayController {
       canvas.focus();
     }
 
-    this.inputContextManager.forceSetContext('game');
     setContext('game');
 
     const lockRequested = this.inputContextManager.requestPointerLock(canvas);

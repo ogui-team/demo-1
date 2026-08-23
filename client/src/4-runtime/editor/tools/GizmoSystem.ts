@@ -32,7 +32,8 @@ import { Entity } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { SceneGraph } from '@engine/1-kernel/core/public-api';
 import * as TransformSystem from '@engine/1-kernel/core/public-api';
-import { ViewportRaycastManager } from './ViewportRaycastManager';
+import { getCamera } from '../../../2-systems/render/Camera';
+import { getEngineCanvas, ViewportRaycastManager } from './ViewportRaycastManager';
 
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
 export type AxisType = 'x' | 'y' | 'z';
@@ -98,7 +99,14 @@ export class GizmoSystem {
   private scene: THREE.Scene;
   private stateManager: GizmoStateStoreAdapter;
   private modeManager: ModeManagerAdapter | null;
-  private camera: THREE.Camera | null;
+  private get camera(): THREE.Camera | null {
+    const active = getCamera();
+    if (!active && !this.warnedBeforeInit) {
+      console.warn('[GizmoSystem] getCamera() returned null; gizmo interaction disabled until active camera is available.');
+      this.warnedBeforeInit = true;
+    }
+    return active;
+  }
   private config: Required<GizmoSystemConfig>;
   private systemContext: SystemContext | null = null;
   private warnedBeforeInit = false;
@@ -161,7 +169,7 @@ export class GizmoSystem {
     this.scene = scene;
     this.stateManager = stateManager;
     this.modeManager = modeManager;
-    this.camera = camera;
+    void camera;
 
     this.config = {
       enableLogging: config.enableLogging ?? false,
@@ -609,16 +617,34 @@ export class GizmoSystem {
     if (!this.selectedEntityId || !this.camera) return 1;
 
     const mesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`);
-    const baseScale = new THREE.Vector3(1, 1, 1);
+    const worldPosition = new THREE.Vector3();
+    if (mesh) {
+      mesh.getWorldPosition(worldPosition);
+    } else if (this.sceneGraph) {
+      const worldT = this.sceneGraph.getWorldTransform(this.selectedEntityId);
+      worldPosition.set(worldT.position.x, worldT.position.y, worldT.position.z);
+    } else {
+      const position = this.stateManager.get(`entities.${this.selectedEntityId}.position`) as
+        | { x: number; y: number; z: number }
+        | undefined;
+      if (!position) return 1;
+      worldPosition.set(position.x, position.y, position.z);
+    }
+
+    const distance = worldPosition.distanceTo(this.camera.position);
+    const baseScale = 0.25;
+    const distanceFactor = this.camera instanceof THREE.PerspectiveCamera
+      ? distance * Math.tan((this.camera.fov * Math.PI) / 180 / 2) * 0.04
+      : distance * 0.02;
+
     if (mesh) {
       const box = new THREE.Box3().setFromObject(mesh);
       const size = box.getSize(new THREE.Vector3());
-      const maxDim = Math.max(size.x, size.y, size.z, 1);
-      const distance = mesh.position.distanceTo(this.camera.position);
-      return Math.max(1, maxDim * 0.25, distance * 0.06);
+      const maxDim = Math.max(size.x, size.y, size.z, baseScale);
+      return Math.max(baseScale, Math.max(maxDim * 0.33, distanceFactor));
     }
 
-    return 1;
+    return Math.max(baseScale, distanceFactor);
   }
 
   /**
@@ -718,7 +744,7 @@ export class GizmoSystem {
    * Normalise mouse coords from a MouseEvent
    */
   private updateMouse(event: MouseEvent): void {
-    const canvas = document.querySelector('canvas[data-engine-canvas="true"]') as HTMLCanvasElement | null;
+    const canvas = getEngineCanvas();
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -742,7 +768,13 @@ export class GizmoSystem {
       if (axis.arrow) arrowObjects.push(axis.arrow);
     }
 
-    const axisHits = this.raycastManager.raycastObjects(this.mouse, this.camera!, arrowObjects, true);
+    const activeCamera = this.camera;
+    if (!activeCamera) {
+      console.warn('[GizmoSystem] No active camera available for pointer down hit-testing.');
+      return false;
+    }
+
+    const axisHits = this.raycastManager.raycastObjects(this.mouse, activeCamera, arrowObjects, true);
     if (axisHits.length > 0) {
       const hitObject = axisHits[0].object;
       for (const [axisName, axis] of this.axes) {
@@ -765,7 +797,12 @@ export class GizmoSystem {
     // --- 2. Try to hit the entity mesh directly (free-body drag) ---
     const entityMesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`);
     if (entityMesh) {
-      const bodyHits = this.raycastManager.raycastObjects(this.mouse, this.camera!, [entityMesh], true);
+      const activeCamera = this.camera;
+      if (!activeCamera) {
+        console.warn('[GizmoSystem] No active camera available for body drag hit-testing.');
+        return false;
+      }
+      const bodyHits = this.raycastManager.raycastObjects(this.mouse, activeCamera, [entityMesh], true);
       if (bodyHits.length > 0) {
         if (this.toolCoordinator && !this.toolCoordinator.beginGizmoDrag('body_drag')) {
           return false;
@@ -961,9 +998,6 @@ export class GizmoSystem {
       const entity = this.entityManager.getEntity(entityId);
       if (entity) entity.setPosition(newPos);
     }
-
-    const mesh = this.scene.getObjectByName(`entity_${entityId}`);
-    if (mesh) mesh.position.set(newPos.x, newPos.y, newPos.z);
   }
 
   /**
@@ -984,7 +1018,7 @@ export class GizmoSystem {
     // Determine sign from cross product in camera space (which way the drag is going)
     const cross = new THREE.Vector3().crossVectors(axisDir, worldDelta);
     const camDir = new THREE.Vector3();
-    this.camera!.getWorldDirection(camDir);
+    this.camera?.getWorldDirection(camDir);
     const sign = cross.dot(camDir) >= 0 ? 1 : -1;
 
     const newRot = {
@@ -1004,8 +1038,7 @@ export class GizmoSystem {
       });
     }
 
-    const mesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`);
-    if (mesh) mesh.rotation.set(newRot.x, newRot.y, newRot.z);
+    // Visual sync will occur via renderer updates based on authoritative state
   }
 
   private applyRotationToEntity(entityId: string, newRot: { x: number; y: number; z: number }): void {
@@ -1020,8 +1053,7 @@ export class GizmoSystem {
       if (entity) entity.setRotation(newRot);
     }
 
-    const mesh = this.scene.getObjectByName(`entity_${entityId}`);
-    if (mesh) mesh.rotation.set(newRot.x, newRot.y, newRot.z);
+    // Visual sync will occur via renderer updates based on authoritative state
   }
 
   /**
@@ -1054,8 +1086,7 @@ export class GizmoSystem {
       });
     }
 
-    const mesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`);
-    if (mesh) mesh.scale.set(newScale.x, newScale.y, newScale.z);
+    // Visual sync will occur via renderer updates based on authoritative state
   }
 
   private applyScaleToEntity(entityId: string, newScale: { x: number; y: number; z: number }): void {
@@ -1070,8 +1101,7 @@ export class GizmoSystem {
       if (entity) entity.setScale?.(newScale);
     }
 
-    const mesh = this.scene.getObjectByName(`entity_${entityId}`);
-    if (mesh) mesh.scale.set(newScale.x, newScale.y, newScale.z);
+    // Visual sync will occur via renderer updates based on authoritative state
   }
 
   /**

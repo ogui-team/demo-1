@@ -150,7 +150,7 @@ export function spawnDebugFireballWeapon(context: DebugActionContext): string | 
   const localPlayerEntity = context.getLocalPlayerEntity();
   if (!localPlayerEntity) {
     context.updateDebugStatus('Local player entity is not ready.');
-    return;
+    return null;
   }
 
   const camera = Engine.getEngineCamera();

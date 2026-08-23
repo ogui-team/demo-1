@@ -1,21 +1,21 @@
 {
-  "name": "drift_bomb_attacker_spawn_point",
-  "entityType": "DriftBombAttackerSpawnPoint",
+  "name": "drift_defusal_attacker_spawn_point",
+  "entityType": "DriftDefusalAttackerSpawnPoint",
   "assetKey": "model_player_spawn_point",
   "color": 13081931,
   "networked": false,
-  "tags": ["spawn", "player", "drift_bomb", "attacker", "editor_marker"],
+  "tags": ["spawn", "player", "drift_defusal", "attacker", "editor_marker"],
   "metadata": {
     "runtimeMetadata": {
       "gameplay": {
-        "markerType": "drift_bomb_attacker_spawn"
+        "markerType": "drift_defusal_attacker_spawn"
       }
     },
     "editorMetadata": {
       "category": "Spawns",
-      "displayName": "Drift Bomb Attacker Spawn",
-      "description": "Team spawn marker for Drift Bomb attackers.",
-      "tags": ["spawn", "player", "drift_bomb", "attacker", "marker"]
+      "displayName": "Drift Defusal Attacker Spawn",
+      "description": "Team spawn marker for Drift Defusal attackers.",
+      "tags": ["spawn", "player", "drift_defusal", "attacker", "marker"]
     }
   }
 }

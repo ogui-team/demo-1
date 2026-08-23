@@ -1,0 +1,23 @@
+{
+  "name": "drift_defusal_shop_zone",
+  "entityType": "DriftDefusalShopZone",
+  "assetKey": "model_player_spawn_point",
+  "color": 16251072,
+  "networked": false,
+  "tags": ["shop", "drift_defusal", "buy_zone", "editor_marker"],
+  "metadata": {
+    "runtimeMetadata": {
+      "gameplay": {
+        "markerType": "drift_defusal_shop_zone",
+        "shopTeam": "neutral",
+        "radius": 14
+      }
+    },
+    "editorMetadata": {
+      "category": "Objectives",
+      "displayName": "Drift Defusal Shop Zone",
+      "description": "Editor marker for a team-specific Drift Defusal buy zone.",
+      "tags": ["shop", "drift_defusal", "buy_zone", "marker"]
+    }
+  }
+}

@@ -76,7 +76,7 @@ export class Scoreboard {
 
   render(): void {
     const activeGameMode = this.stateManager.get('game.mode');
-    if (activeGameMode === 'drift_bomb') {
+    if (activeGameMode === 'drift_defusal') {
       this.renderDriftBomb();
       return;
     }
@@ -124,13 +124,13 @@ export class Scoreboard {
   private renderDriftBomb(): void {
     const driftState = (this.stateManager.get('driftBomb.scoreboard') as DriftBombScoreboardState | null) ?? null;
     if (!driftState) {
-      this.metaEl.textContent = 'DRIFT BOMB  |  WAITING FOR ROUND DATA';
+      this.metaEl.textContent = 'DRIFT DEFUSAL  |  WAITING FOR ROUND DATA';
       this.tableEl.innerHTML = '';
       return;
     }
 
     const seconds = Math.max(0, Math.ceil(driftState.phaseTimeRemaining));
-    this.metaEl.textContent = `DRIFT BOMB  |  ROUND ${driftState.roundNumber}  |  ${driftState.phase.toUpperCase()}  |  ${seconds}s`;
+    this.metaEl.textContent = `DRIFT DEFUSAL  |  ROUND ${driftState.roundNumber}  |  ${driftState.phase.toUpperCase()}  |  ${seconds}s`;
 
     this.tableEl.innerHTML = '';
     const header = document.createElement('div');

@@ -213,7 +213,9 @@ export class PS1ShaderSystem {
     Object.assign(this.cfg, cfg);
 
     const size = renderer.getSize(new THREE.Vector2());
-    this.renderTarget = new THREE.WebGLRenderTarget(size.x, size.y, {
+    const width = Math.max(1, Math.round(size.x));
+    const height = Math.max(1, Math.round(size.y));
+    this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
       minFilter: THREE.NearestFilter,
       magFilter: THREE.NearestFilter,
       format:    THREE.RGBAFormat,

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import { VFXMaker, VFX_PRESETS, type ParticleEmitterConfig } from './VFXMaker';
+import { VFXMaker, VFX_PRESETS, type ParticleEmitterConfig, type VFXEmitterDefinitionInput } from './VFXMaker';
 
 export class VFXSystem {
   private readonly scene: THREE.Scene;
@@ -48,12 +48,12 @@ export class VFXSystem {
     this.vfxMaker.setCamera(camera);
   }
 
-  createEmitter(config: ParticleEmitterConfig, id?: string): string {
-    return this.vfxMaker.createEmitter(id ?? this.nextEmitterId(), config);
+  createEmitter(config: VFXEmitterDefinitionInput, id?: string, randomFn?: () => number): string {
+    return this.vfxMaker.createEmitter(id ?? this.nextEmitterId(), config, randomFn);
   }
 
-  playPreset(preset: keyof typeof VFX_PRESETS, origin: { x: number; y: number; z: number }, id?: string): string {
-    return this.vfxMaker.triggerPreset(id ?? this.nextEmitterId(), preset, origin);
+  playPreset(preset: keyof typeof VFX_PRESETS, origin: { x: number; y: number; z: number }, id?: string, randomFn?: () => number): string {
+    return this.vfxMaker.triggerPreset(id ?? this.nextEmitterId(), preset, origin, randomFn);
   }
 
   hasEmitter(id: string): boolean {
@@ -64,8 +64,8 @@ export class VFXSystem {
     return this.vfxMaker.getEmitterMesh(id);
   }
 
-  update(dt: number): void {
-    this.vfxMaker.update(dt);
+  update(dt: number, randomFn?: () => number): void {
+    this.vfxMaker.update(dt, randomFn);
   }
 
   clear(): void {
@@ -73,7 +73,7 @@ export class VFXSystem {
   }
 
   dispose(): void {
-    this.clear();
+    this.vfxMaker.dispose();
   }
 
   private nextEmitterId(): string {

@@ -273,6 +273,20 @@ export class PhysicsSystem {
       : null;
     this.backendMode = nextMode;
     this.lastMirroredGravity = { ...this.gravity };
+
+    if (this.rapierKernel) {
+      for (const body of this.bodies.values()) {
+        const config: PhysicsBodyConfig = {
+          shape: body.shape.shape,
+          halfExtents: body.shape.shape === 'aabb' ? body.shape.halfExtents : undefined,
+          radius: body.shape.shape === 'sphere' ? body.shape.radius : undefined,
+          layer: body.layer,
+          isStatic: body.isStatic,
+          isTrigger: body.isTrigger,
+        };
+        this.rapierKernel.upsertBody(body.entityId, config, body);
+      }
+    }
   }
 
   // ─── Body management ────────────────────────────────────────────────────────
@@ -387,14 +401,17 @@ export class PhysicsSystem {
 
     const dt = Math.min(deltaTime, 0.05); // cap integration step
 
+    if (this.backendMode === 'rapier' && this.rapierKernel?.isReady()) {
+      return this.updateWithRapier(entityPositions, dt);
+    }
+
+    // Legacy fallback path
     // 1. Sync positions from the game world
     entityPositions.forEach((pos, id) => {
       const body = this.bodies.get(id);
       if (body) body.position = { ...pos };
       this.rapierKernel?.syncBodyPose(id, pos);
     });
-
-    this.rapierKernel?.step();
 
     // 2. Integrate dynamic bodies
     this.bodies.forEach((body) => {
@@ -455,6 +472,52 @@ export class PhysicsSystem {
         rapier: this.rapierKernel?.getDiagnostics() ?? null,
       },
     };
+  }
+
+  private updateWithRapier(
+    entityPositions: Map<string, Vector3>,
+    deltaTime: number,
+  ): Map<string, Vector3> {
+    const rapierKernel = this.rapierKernel;
+    if (!rapierKernel || !rapierKernel.isReady()) {
+      return new Map();
+    }
+
+    entityPositions.forEach((pos, id) => {
+      const body = this.bodies.get(id);
+      if (!body) return;
+      body.position = { ...pos };
+      rapierKernel.syncBodyPose(id, body.position);
+      if (!body.isStatic) {
+        rapierKernel.syncBodyVelocity(id, body.velocity);
+        if (body.force.x !== 0 || body.force.y !== 0 || body.force.z !== 0) {
+          rapierKernel.applyForce(id, body.force);
+          body.force = { x: 0, y: 0, z: 0 };
+        }
+      }
+    });
+
+    rapierKernel.step(deltaTime);
+
+    const result = new Map<string, Vector3>();
+    this.bodies.forEach((body) => {
+      if (body.isStatic) return;
+
+      const translation = rapierKernel.getBodyTranslation(body.entityId);
+      if (translation) {
+        body.position = translation;
+      }
+
+      const linvel = rapierKernel.getBodyLinvel(body.entityId);
+      if (linvel) {
+        body.velocity = linvel;
+      }
+
+      result.set(body.entityId, { ...body.position });
+    });
+
+    this.lastDynamicBodyCount = result.size;
+    return result;
   }
 
   // ─── Raycasting ──────────────────────────────────────────────────────────────

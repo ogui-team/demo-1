@@ -1,6 +1,7 @@
 import * as Engine from '../../../0-foundation/foundation/Engine';
 import type { Group } from 'three';
 import type { RoundState } from './PlayerState';
+import { MapModeManager, type GameModeMapCategory } from './MapModeManager';
 
 type Vector3Like = { x: number; y: number; z: number };
 type ResetPhase = 'soft' | 'full';
@@ -69,6 +70,8 @@ export interface GameLaunchCoordinatorConfig {
   ensureGameplayUiActive: () => void;
   activateGameMode: (modeName: string) => void;
   syncLocalPlayerToAuthoritativeSpawn: (position: Vector3Like, rotation: Vector3Like) => void;
+  syncPlayControllerToLocalRotation: () => void;
+  syncCameraToLocalPlayerEntity: () => void;
   possessLocalPlayerFromEditorCamera?: () => boolean;
   releasePossessedPlayerToEditor?: () => boolean;
   getCameraPosition?: () => Vector3Like | null;
@@ -128,7 +131,8 @@ export class GameLaunchCoordinator {
   }
 
   private getCollisionLayoutId(mapId: string): string {
-    return this.isScriptedLevelMap(mapId) ? `scripted:${mapId}` : mapId;
+    const normalizedMap = MapModeManager.resolveInternalMapId(mapId);
+    return this.isScriptedLevelMap(normalizedMap) ? `scripted:${normalizedMap}` : normalizedMap;
   }
 
   private syncOrPossessLocalPlayer(spawnPosition: Vector3Like): void {
@@ -164,7 +168,7 @@ export class GameLaunchCoordinator {
     return null;
   }
 
-  private selectSpawnPosition(defaultSpawn: Vector3Like, context: 'scripted' | 'freeplay' | 'horde', isEditorToggle: boolean = false): Vector3Like {
+  private selectSpawnPosition(defaultSpawn: Vector3Like, context: 'scripted' | 'freeplay' | 'horde' | 'drift_defusal', isEditorToggle: boolean = false): Vector3Like {
     // If in EDITOR_TOGGLE mode, use hard spawn priority
     if (isEditorToggle) {
       const forceSpawn = this.getForceSpawnPosition();
@@ -224,10 +228,12 @@ export class GameLaunchCoordinator {
     this.config.ensurePlayerRuntimeState(playerId);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
-    this.config.requestGameplayPointerCapture?.();
     this.config.activateGameMode('freeplay');
     void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
     this.syncOrPossessLocalPlayer(spawnPosition);
+    this.config.syncPlayControllerToLocalRotation();
+    this.config.syncCameraToLocalPlayerEntity();
+    this.config.requestGameplayPointerCapture?.();
     this.config.onSceneLoadComplete?.(`scripted:${levelId}`);
   }
 
@@ -240,7 +246,7 @@ export class GameLaunchCoordinator {
       case 'horde':
         this.startHorde(options);
         break;
-      case 'drift_bomb':
+      case 'drift_defusal':
         this.startDriftBomb(options);
         break;
       case 'rts':
@@ -303,12 +309,14 @@ export class GameLaunchCoordinator {
     this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
-    this.config.requestGameplayPointerCapture?.();
     this.config.activateGameMode('rts');
     void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
 
     const spawnPosition = this.selectSpawnPosition(this.config.findFreeplaySpawnPosition(), 'freeplay');
     this.syncOrPossessLocalPlayer(spawnPosition);
+    this.config.syncPlayControllerToLocalRotation();
+    this.config.syncCameraToLocalPlayerEntity();
+    this.config.requestGameplayPointerCapture?.();
     this.config.onSceneLoadComplete?.('rts');
   }
 
@@ -335,53 +343,72 @@ export class GameLaunchCoordinator {
 
     if (launchOptions?.mapId && launchOptions.mapId !== 'default') {
       this.config.showNotification(`Freeplay: ${launchLabel}`, 2);
+      const normalizedMapId = this.getCollisionLayoutId(launchOptions.mapId);
       const customLevel = this.config.buildMatchLevel('freeplay_launch', launchOptions.mapId);
       if (customLevel) {
-        this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(launchOptions.mapId), 'freeplay_launch');
+        this.config.setActiveMapCollisionLayout(normalizedMapId, 'freeplay_launch');
         this.config.setPendingMatchResetMode('full');
-        this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier(launchOptions.mapId));
+        this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier(normalizedMapId));
         if (this.config.isMultiplayerConnected()) {
           this.config.disconnectMultiplayerSession();
         }
         this.config.hardResetRuntimeState('freeplay', { allowInGame: true });
         this.config.setActiveLevelGroup(customLevel);
         this.config.registerStaticLevelGeometryForCulling(customLevel);
-        this.registerModeSpawnPoints(launchOptions.mapId, 'test');
-        this.config.syncFreeplayWorldObjects(launchOptions.mapId);
+        this.registerModeSpawnPoints(normalizedMapId, 'test');
+        this.config.syncFreeplayWorldObjects(normalizedMapId);
       } else {
         console.log('[GameLaunch] Custom freeplay map not found, falling back to active editor world');
       }
     }
 
     if (!launchOptions?.mapId || launchOptions.mapId === 'default') {
-      const buildResult = await this.config.buildActiveWorldBuffer('play');
-      if (!buildResult.success) {
-        this.config.showNotification(buildResult.reason ?? 'Build World failed.', 4);
-        return;
-      }
-      
-      this.config.setActiveMapCollisionLayout('freeplay_test', 'freeplay_test');
-      this.config.setPendingMatchResetMode('full');
-      this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier('freeplay_test'));
+      if (!isEditorToggle) {
+        console.log('[GameLaunch] Non-editor freeplay default startup: building flat test map');
+        this.config.setActiveMapCollisionLayout('freeplay_test', 'freeplay_test');
+        this.config.setPendingMatchResetMode('full');
+        this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier('freeplay_test'));
 
-      if (this.config.isMultiplayerConnected()) {
-        this.config.disconnectMultiplayerSession();
-      }
+        if (this.config.isMultiplayerConnected()) {
+          this.config.disconnectMultiplayerSession();
+        }
 
-      console.log(`[GameLaunch] Calling hardResetRuntimeState()`);
-      this.config.hardResetRuntimeState('freeplay', { allowInGame: true });
+        this.config.hardResetRuntimeState('freeplay', { allowInGame: true });
 
-      const worldApplyResult = await this.config.applyActiveWorldBuffer();
-      if (worldApplyResult.success) {
-        console.log('[GameLaunch] Applied active world buffer for freeplay');
-        this.config.rehydrateEditorPlacedColliders?.();
-        this.config.setActiveLevelGroup(null);
-      } else {
-        console.log(`[GameLaunch] Building flat test map`);
         const levelGroup = this.config.buildFlatTestMap('freeplay_test');
         this.config.setActiveLevelGroup(levelGroup);
         this.config.registerArenaSpawnPoints('test');
         this.config.syncFreeplayWorldObjects('freeplay_test');
+      } else {
+        const buildResult = await this.config.buildActiveWorldBuffer('play');
+        if (!buildResult.success) {
+          this.config.showNotification(buildResult.reason ?? 'Build World failed.', 4);
+          return;
+        }
+        
+        this.config.setActiveMapCollisionLayout('freeplay_test', 'freeplay_test');
+        this.config.setPendingMatchResetMode('full');
+        this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier('freeplay_test'));
+
+        if (this.config.isMultiplayerConnected()) {
+          this.config.disconnectMultiplayerSession();
+        }
+
+        console.log(`[GameLaunch] Calling hardResetRuntimeState()`);
+        this.config.hardResetRuntimeState('freeplay', { allowInGame: true });
+
+        const worldApplyResult = await this.config.applyActiveWorldBuffer();
+        if (worldApplyResult.success && worldApplyResult.entitiesCreated > 0) {
+          console.log('[GameLaunch] Applied active world buffer for freeplay');
+          this.config.rehydrateEditorPlacedColliders?.();
+          this.config.setActiveLevelGroup(null);
+        } else {
+          console.log(`[GameLaunch] Building flat test map`);
+          const levelGroup = this.config.buildFlatTestMap('freeplay_test');
+          this.config.setActiveLevelGroup(levelGroup);
+          this.config.registerArenaSpawnPoints('test');
+          this.config.syncFreeplayWorldObjects('freeplay_test');
+        }
       }
     }
 
@@ -398,7 +425,6 @@ export class GameLaunchCoordinator {
     this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
-    this.config.requestGameplayPointerCapture?.();
     console.log(`[GameLaunch] Calling activateGameMode('freeplay')`);
     this.config.activateGameMode('freeplay');
     void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
@@ -406,42 +432,56 @@ export class GameLaunchCoordinator {
     const spawnPosition = this.selectSpawnPosition(this.config.findFreeplaySpawnPosition(), 'freeplay', isEditorToggle);
     console.log(`[GameLaunch] Syncing player to spawn position:`, spawnPosition);
     this.syncOrPossessLocalPlayer(spawnPosition);
+    this.config.syncPlayControllerToLocalRotation();
+    this.config.syncCameraToLocalPlayerEntity();
+    this.config.requestGameplayPointerCapture?.();
     this.config.onSceneLoadComplete?.('freeplay');
     console.log(`[GameLaunch] Freeplay startup complete`);
   }
 
-  startHorde(launchOptions?: GameModeLaunchOptions): void {
+  private startArenaMode(
+    modeId: 'horde' | 'drift_defusal',
+    launchOptions: GameModeLaunchOptions | undefined,
+    defaultMapId: string,
+    buildDefaultLevel: () => Group | null,
+    featureConfig: Record<string, boolean>,
+    notificationText: (launchLabel: string) => string,
+    setHudMode?: 'loading' | 'spectator',
+    disablePhysGun: boolean = false,
+  ): void {
     const launchLabel = launchOptions
-      ? `map=${launchOptions.mapId}, bots=${launchOptions.botCount}`
-      : 'default arena';
-    console.log(`[GameLaunch] Starting HORDE MODE (${launchLabel})`);
-    const selectedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default' ? launchOptions.mapId : 'horde_arena';
-    this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(selectedMapId), 'horde_mode');
+      ? `map=${launchOptions.mapId}, time=${launchOptions.roundLengthSeconds}s, bots=${launchOptions.botCount}`
+      : modeId === 'horde' ? 'default arena' : 'debug map';
+    console.log(`[GameLaunch] Starting ${modeId.toUpperCase()} MODE (${launchLabel})`);
+
+    const requestedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default'
+      ? launchOptions.mapId
+      : defaultMapId;
+    const selectedMapId = MapModeManager.resolveLaunchMapId(modeId as GameModeMapCategory, requestedMapId, defaultMapId);
+    const isEditorToggle = this.config.getEngineMode?.() === 'editor';
+
+    this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(selectedMapId), `${modeId}_mode`);
     this.config.setPendingMatchResetMode('full');
     this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier(selectedMapId));
 
     if (this.config.isMultiplayerConnected()) {
       this.config.disconnectMultiplayerSession();
     }
-    this.config.hardResetRuntimeState('horde', { allowInGame: true });
+    if (disablePhysGun) {
+      this.config.disablePhysGun();
+    }
+    this.config.hardResetRuntimeState(modeId, { allowInGame: true });
 
-    this.config.configureFeatures({
-      fog: true,
-      visualEffects: true,
-      enemyAI: true,
-      audio: true,
-      weapons: true,
-      debugTools: true,
-    });
+    this.config.configureFeatures(featureConfig);
     this.config.stopMusic();
 
     if (!this.config.isInGame()) {
-      this.config.transitionState('in_game', 'horde');
+      this.config.transitionState('in_game', modeId);
     }
 
-    let levelGroup = this.config.buildHordeArena('horde_mode');
-    if (launchOptions?.mapId && launchOptions.mapId !== 'default') {
-      const customGroup = this.config.buildMatchLevel('horde_mode', launchOptions.mapId);
+    let levelGroup = buildDefaultLevel();
+    if (selectedMapId !== defaultMapId) {
+      const customGroup = this.config.buildMatchLevel(`${modeId}_mode`, selectedMapId);
       if (customGroup) {
         levelGroup = customGroup;
       }
@@ -451,6 +491,7 @@ export class GameLaunchCoordinator {
     if (levelGroup) {
       this.config.registerStaticLevelGeometryForCulling(levelGroup);
     }
+
     this.registerModeSpawnPoints(selectedMapId, 'test');
     this.config.syncFreeplayWorldObjects(selectedMapId);
 
@@ -462,88 +503,64 @@ export class GameLaunchCoordinator {
     this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
-    this.config.requestGameplayPointerCapture?.();
-    this.config.activateGameMode('horde');
-    this.config.showNotification(`Horde ready: ${launchLabel}`, 30);
-    this.config.disablePhysGun();
-    void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
 
-    const spawnPosition = this.selectSpawnPosition(this.config.findFreeplaySpawnPosition(), 'horde');
+    if (disablePhysGun) {
+      this.config.disablePhysGun();
+    }
+    if (setHudMode) {
+      this.config.setHudMode(setHudMode);
+    }
+
+    this.config.activateGameMode(modeId);
+    void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+    this.config.showNotification(notificationText(launchLabel), 30);
+    this.config.onSceneLoadComplete?.(modeId);
+
+    const spawnPosition = this.selectSpawnPosition(this.config.findFreeplaySpawnPosition(), modeId, isEditorToggle);
     this.syncOrPossessLocalPlayer(spawnPosition);
-    this.config.onSceneLoadComplete?.('horde');
+    this.config.syncPlayControllerToLocalRotation();
+    this.config.syncCameraToLocalPlayerEntity();
+    this.config.requestGameplayPointerCapture?.();
+  }
+
+  startHorde(launchOptions?: GameModeLaunchOptions): void {
+    this.startArenaMode(
+      'horde',
+      launchOptions,
+      'horde_arena',
+      () => this.config.buildHordeArena('horde_mode'),
+      {
+        fog: true,
+        visualEffects: true,
+        enemyAI: true,
+        audio: true,
+        weapons: true,
+        debugTools: true,
+      },
+      (launchLabel) => `Horde ready: ${launchLabel}`,
+      undefined,
+      true,
+    );
   }
 
   startDriftBomb(launchOptions?: GameModeLaunchOptions): void {
-    const launchLabel = launchOptions
-      ? `map=${launchOptions.mapId}, time=${launchOptions.roundLengthSeconds}s, bots=${launchOptions.botCount}`
-      : 'debug map';
-    console.log(`[GameLaunch] Starting DRIFT BOMB MODE (${launchLabel})`);
-    this.config.setHudMode('loading');
-    this.config.showNotification(`Loading Drift Bomb: ${launchLabel}`, 2);
-    const selectedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default' ? launchOptions.mapId : 'drift_bomb_debug_map';
-    this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(selectedMapId), selectedMapId);
-    this.config.setPendingMatchResetMode('full');
-    this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier(selectedMapId));
-
-    if (this.config.isMultiplayerConnected()) {
-      this.config.disconnectMultiplayerSession();
-    }
-    this.config.hardResetRuntimeState('drift_bomb', { allowInGame: true });
-
-    this.config.configureFeatures({
-      fog: true,
-      visualEffects: true,
-      enemyAI: false,
-      audio: true,
-      weapons: true,
-      debugTools: true,
-    });
-    this.config.stopMusic();
-
-    if (!this.config.isInGame()) {
-      this.config.transitionState('in_game', 'drift_bomb');
-    }
-
-    let levelGroup = this.config.buildFlatTestMap('drift_bomb_debug_map');
-    if (launchOptions?.mapId && launchOptions.mapId !== 'default') {
-      const customGroup = this.config.buildMatchLevel('drift_bomb_debug_map', launchOptions.mapId);
-      if (customGroup) {
-        levelGroup = customGroup;
-      }
-    }
-    this.config.setActiveLevelGroup(levelGroup);
-    this.registerModeSpawnPoints(selectedMapId, 'test');
-    this.config.syncFreeplayWorldObjects(selectedMapId);
-
-    const playerId = this.config.getLocalFreeplayPlayerId();
-    this.config.setRuntimePlayerId(playerId);
-    this.config.setRuntimePlayerIdInState(playerId);
-
-    this.config.ensurePlayerRuntimeState(playerId);
-    this.config.setLocalPlayerDead(false);
-    this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
-    this.config.showGameplayUi();
-    this.config.requestGameplayPointerCapture?.();
-    this.config.disablePhysGun();
-    this.config.setHudMode('spectator');
-    this.config.activateGameMode('drift_bomb');
-    this.config.showNotification(`Drift Bomb ready. ${launchLabel}`, 30);
-    this.config.onSceneLoadComplete?.('drift_bomb');
-  }
-
-  startEngineShowcase(): void {
-    const availableLevels = this.config.getAvailableScriptedLevels();
-    const preferredLevelId = availableLevels.find((level) => level.id === 'quarry_outpost')?.id
-      ?? availableLevels.find((level) => level.id === 'dead_pines')?.id
-      ?? availableLevels[0]?.id
-      ?? null;
-
-    if (preferredLevelId) {
-      this.startScriptedLevel(preferredLevelId);
-      return;
-    }
-
-    void this.startLocalFreeplay();
+    this.startArenaMode(
+      'drift_defusal',
+      launchOptions,
+      'drift_bomb_debug_map',
+      () => this.config.buildFlatTestMap('drift_bomb_debug_map'),
+      {
+        fog: true,
+        visualEffects: true,
+        enemyAI: false,
+        audio: true,
+        weapons: true,
+        debugTools: true,
+      },
+      (launchLabel) => `Drift Defusal ready. ${launchLabel}`,
+      'spectator',
+      true,
+    );
   }
 
   closeSessionToMainMenu(): void {
@@ -660,8 +677,8 @@ export class GameLaunchCoordinator {
     // Ensure spawn loadout resolution uses the selected multiplayer mode.
     const selectedMode = data.mode === 'horde'
       ? 'horde'
-      : data.mode === 'drift_bomb'
-        ? 'drift_bomb'
+      : data.mode === 'drift_defusal'
+        ? 'drift_defusal'
         : 'round';
     this.config.activateGameMode(selectedMode);
 
@@ -688,8 +705,8 @@ export class GameLaunchCoordinator {
       this.config.startRound({
         mode: data.mode === 'horde'
           ? 'horde'
-          : data.mode === 'drift_bomb'
-            ? 'drift_bomb'
+          : data.mode === 'drift_defusal'
+            ? 'drift_defusal'
             : 'ffa',
         status: 'active',
         phase: 'in_round',
@@ -711,4 +728,23 @@ export class GameLaunchCoordinator {
     this.config.clearWorldObjects();
     this.config.resetGameplayWorld();
   }
+
+  startEngineShowcase(): void {
+        console.log(`[GameLaunch] Starting ENGINE SHOWCASE (PS1 Classic preset)`);
+        this.startLocalFreeplay(false, {
+            mapId: 'default',
+            roundLengthSeconds: 0,
+            botCount: 0,
+        });
+        this.config.configureFeatures({
+            fog: true,
+            visualEffects: true,
+            enemyAI: false,
+            audio: false,
+            weapons: false,
+            multiplayer: false,
+            proceduralLevels: false,
+            debugTools: false,
+        });
+    }
 }

@@ -418,7 +418,9 @@ export class LocalPlayerAuthorityCoordinator {
       });
       this.config.setCameraFollowEntity(localPlayerEntity.id);
       this.config.bindLocalPlayerModel(playerId, localPlayerEntity);
-      this.config.setLocalPlayerDebugVisualVisible(false, `bind_local_player:${authorityMode}`);
+      // Hide the local avatar in first-person when bound locally; show for remote bindings
+      const shouldShowAvatar = authorityMode === 'remote';
+      this.config.setLocalPlayerDebugVisualVisible(shouldShowAvatar, `bind_local_player:${authorityMode}`);
     }
 
     this.lastExecutedBinding = bindingSignature;

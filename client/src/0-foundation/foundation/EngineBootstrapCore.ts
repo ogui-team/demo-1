@@ -116,9 +116,12 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
     enableVignette: false,
     vignetteIntensity: 0.0,
   });
+  renderingPipeline.setEnabled(false);
 
   const crunchyModernPipeline = new CrunchyModernPipeline(renderer, window.innerWidth, window.innerHeight);
-  const baseSceneRenderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+  const viewportWidth = Math.max(1, Math.round(window.innerWidth));
+  const viewportHeight = Math.max(1, Math.round(window.innerHeight));
+  const baseSceneRenderTarget = new THREE.WebGLRenderTarget(viewportWidth, viewportHeight, {
     format: THREE.RGBAFormat,
     type: THREE.UnsignedByteType,
     magFilter: THREE.LinearFilter,
@@ -243,8 +246,9 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   networkSyncSystem.setSystemContext(systemContext);
 
   const renderUnsub = onRender(() => {
-    const activeCamera = getCamera() ?? camera;
+    const activeCamera = getCamera();
     if (!activeCamera) {
+      console.warn('[Engine Core] No active camera available during render; skipping frame.');
       return;
     }
 
@@ -274,8 +278,12 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   cleanupCallbacks.push(renderUnsub);
 
   const updateUnsub = onUpdate((dt: number) => {
-    const activeCamera = getCamera() ?? camera;
-    updateGlobalSunlight(activeCamera.position);
+    const activeCamera = getCamera();
+    if (activeCamera) {
+      updateGlobalSunlight(activeCamera.position);
+    } else {
+      console.warn('[Engine Core] No active camera available during update; skipping sunlight update.');
+    }
     engineController.update(dt);
   });
   cleanupCallbacks.push(updateUnsub);

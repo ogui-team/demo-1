@@ -17,7 +17,9 @@ interface EditorControllerConfig {
 }
 
 export class EditorController {
-  private camera: THREE.Camera | null;
+  private get camera(): THREE.Camera | null {
+    return getCamera();
+  }
   private keys: Set<string> = new Set();
   private moveSpeed: number;
   private rotationSpeed: number;
@@ -34,7 +36,6 @@ export class EditorController {
   private readonly forceSessionResetCallback: ((reason: string) => void) | null;
 
   constructor(config: EditorControllerConfig = {}) {
-    this.camera = getCamera();
     this.moveSpeed = config.moveSpeed ?? 8;          // 8 units/second
     this.rotationSpeed = config.rotationSpeed ?? 0.005;
     this.boostMultiplier = config.boostMultiplier ?? 2.5;
@@ -123,7 +124,6 @@ export class EditorController {
     }
 
     if (!this.enabled) return;
-    if (!this.camera) this.camera = getCamera();
     if (!this.camera) return;
     const writeSource = this.getWriteSource();
     const adapter = getCameraStateAdapter();
@@ -274,7 +274,6 @@ export class EditorController {
 
   handlePointerMove(e: MouseEvent): boolean {
     if (!this.enabled || !this.mouseDown) return false;
-    if (!this.camera) this.camera = getCamera();
     if (!this.camera) return false;
     const writeSource = this.getWriteSource();
     const adapter = getCameraStateAdapter();
@@ -313,7 +312,6 @@ export class EditorController {
   handleWheel(e: WheelEvent): boolean {
     // Scroll wheel for FOV zoom
     if (!this.enabled) return false;
-    if (!this.camera) this.camera = getCamera();
     if (!this.camera) return false;
     const writeSource = this.getWriteSource();
     const adapter = getCameraStateAdapter();

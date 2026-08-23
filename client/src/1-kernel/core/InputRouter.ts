@@ -117,6 +117,9 @@ export class InputRouter {
       if (previous !== next && this.isGameplayContext(previous) && this.isGameplayContext(next)) {
         this.armInputGate();
       }
+      if ((next === 'editor' || next === 'game') && document.activeElement !== this.canvas) {
+        this.canvas.focus();
+      }
       this.syncPointerLockForContext();
       this.renderDebugOverlay();
     });
@@ -156,7 +159,7 @@ export class InputRouter {
   public forceMode(mode: 'editor' | 'play'): void {
     const nextContext: InputContext = mode === 'play' ? 'game' : 'editor';
     this.currentContext = nextContext;
-    if (nextContext === 'game' && document.activeElement !== this.canvas) {
+    if (document.activeElement !== this.canvas) {
       this.canvas.focus();
     }
     setContext(nextContext);
@@ -184,9 +187,14 @@ export class InputRouter {
     if (this._keyCount === undefined) this._keyCount = 0;
     this._keyCount++;
     
-    // Log every 50th keydown to see activity
-    if (this._keyCount % 50 === 0 || event.key === 'w' || event.key === 'a' || event.key === 's' || event.key === 'd') {
+    const lowerKey = event.key.toLowerCase();
+    const isMovementKey = ['w', 'a', 's', 'd'].includes(lowerKey);
+    if (this._keyCount % 50 === 0 || isMovementKey) {
       console.log(`[InputRouter.handleKeyDown] key=${event.key}, context=${this.currentContext}, count=${this._keyCount}`);
+    }
+
+    if (isMovementKey && this.currentContext === 'editor') {
+      event.preventDefault();
     }
 
     if (this.isInputBlocked(event)) {
@@ -256,11 +264,15 @@ export class InputRouter {
     }
 
     if (this.currentContext === 'editor') {
+      this.focusCanvasIfClickInsideViewport(event);
       handled = this.invoke(this.editorTool?.handlePointerDown, this.editorTool, event)
         || this.invoke(this.editorGizmo?.handlePointerDown, this.editorGizmo, event)
         || this.invoke(this.editorSelection?.handlePointerDown, this.editorSelection, event)
         || this.invoke(this.editorController?.handlePointerDown, this.editorController, event);
     } else if (this.currentContext === 'game') {
+      if (event.target === this.canvas || this.canvas.contains(event.target as Node)) {
+        this.canvas.focus();
+      }
       if (this.invoke(this.physGun?.handlePointerDown, this.physGun, event)) {
         handled = true;
       } else if (this.invoke(this.gameModeHandler?.handlePointerDown, this.gameModeHandler, event)) {
@@ -288,22 +300,26 @@ export class InputRouter {
       return true;
     }
 
+    const currentContext = this.currentContext;
     let handled = false;
 
-    if (this.currentContext === 'ui' || this.isUiTarget(event.target) || this.isPointerBarrierHit(event)) {
-      return this.invoke(this.uiManager?.handlePointerMove, this.uiManager, event) || true;
-    }
-
-    if (this.currentContext === 'editor') {
+    if (currentContext === 'editor') {
       handled = this.invoke(this.editorTool?.handlePointerMove, this.editorTool, event)
         || this.invoke(this.editorGizmo?.handlePointerMove, this.editorGizmo, event)
         || this.invoke(this.editorController?.handlePointerMove, this.editorController, event)
         || this.invoke(this.editorSelection?.handlePointerMove, this.editorSelection, event);
-    } else if (this.currentContext === 'game') {
+      if (handled) {
+        return true;
+      }
+    }
+
+    if (currentContext === 'ui' || this.isUiTarget(event.target) || this.isPointerBarrierHit(event)) {
+      return this.invoke(this.uiManager?.handlePointerMove, this.uiManager, event) || true;
+    }
+
+    if (currentContext === 'game') {
       handled = this.invoke(this.gameModeHandler?.handlePointerMove, this.gameModeHandler, event)
         || this.invoke(this.playController?.handlePointerMove, this.playController, event);
-    } else if (this.currentContext === 'ui') {
-      handled = this.invoke(this.uiManager?.handlePointerMove, this.uiManager, event);
     }
 
     return handled;
@@ -314,21 +330,28 @@ export class InputRouter {
       return true;
     }
 
+    const currentContext = this.currentContext;
     let handled = false;
 
-    if (this.currentContext === 'ui' || this.isUiTarget(event.target) || this.isPointerBarrierHit(event)) {
-      return this.invoke(this.uiManager?.handlePointerUp, this.uiManager, event) || true;
-    }
-
-    if (this.currentContext === 'editor') {
+    if (currentContext === 'editor') {
       handled = this.invoke(this.editorTool?.handlePointerUp, this.editorTool, event)
         || this.invoke(this.editorGizmo?.handlePointerUp, this.editorGizmo, event)
         || this.invoke(this.editorController?.handlePointerUp, this.editorController, event);
-    } else if (this.currentContext === 'game') {
+      if (handled) {
+        this.renderDebugOverlay();
+        return true;
+      }
+    }
+
+    if (currentContext === 'ui' || this.isUiTarget(event.target) || this.isPointerBarrierHit(event)) {
+      const uiHandled = this.invoke(this.uiManager?.handlePointerUp, this.uiManager, event);
+      this.renderDebugOverlay();
+      return uiHandled || true;
+    }
+
+    if (currentContext === 'game') {
       handled = this.invoke(this.gameModeHandler?.handlePointerUp, this.gameModeHandler, event)
         || this.invoke(this.playController?.handlePointerUp, this.playController, event);
-    } else if (this.currentContext === 'ui') {
-      handled = this.invoke(this.uiManager?.handlePointerUp, this.uiManager, event);
     }
 
     this.renderDebugOverlay();
@@ -480,7 +503,7 @@ export class InputRouter {
   private isUiTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false;
     if (target === this.canvas || this.canvas.contains(target)) return false;
-    if (target.closest('[data-ui-interactive="true"]')) return true;
+    if (target.closest('[data-ui-root="true"], [data-ui-interactive="true"]')) return true;
     if (target.closest('.editor-dock-layout__panel, .editor-dock-layout__slot--topbar, #editor-menu, #gizmo-mode-indicator')) return true;
     if (target.isContentEditable) return true;
 
@@ -518,6 +541,23 @@ export class InputRouter {
     }
 
     return false;
+  }
+
+  private focusCanvasIfClickInsideViewport(event: MouseEvent): void {
+    if (event.target === this.canvas || this.canvas.contains(event.target as Node)) {
+      this.canvas.focus();
+      return;
+    }
+
+    const rect = this.canvas.getBoundingClientRect();
+    if (
+      event.clientX >= rect.left
+      && event.clientX <= rect.right
+      && event.clientY >= rect.top
+      && event.clientY <= rect.bottom
+    ) {
+      this.canvas.focus();
+    }
   }
 
   private isTypingTarget(): boolean {

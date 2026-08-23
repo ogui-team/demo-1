@@ -1,9 +1,9 @@
-import { gameBus, type Entity, type EntityManager, type Vector3 } from '@engine/1-kernel/core/public-api';
-import type { TitanChunkAsset } from './TitanContentPipeline';
+import { gameBus, type Entity, type EntityManager, type GameEvents, type Vector3 } from '@engine/1-kernel/core/public-api';
+import type { TitanChunkAsset, TitanWorldAsset } from './TitanContentPipeline';
 import type { DeserializeSceneOptions } from '../editor/SceneSerializationSystem';
 import type { PrefabSystem } from '../../2-systems/gameplay/systems/PrefabSystem';
 import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/SpatialGridSystem';
-import { getAsset } from '../../2-systems/gameplay/systems/AssetRegistry';
+import { getAssetFromRegistry as getAsset } from '../../2-systems/gameplay/systems/AssetRegistry';
 import { setEntityRuntimeLifecycleState } from '../../2-systems/gameplay/systems/RuntimeLifecycle';
 import type { RuntimeEventSink } from '../runtime/RuntimeEventQueue';
 import { NullRuntimeDeterminismTraceSink, type RuntimeDeterminismTraceSink } from '../runtime/RuntimeSimulationContracts';
@@ -16,7 +16,7 @@ interface TitanChunkLoadResult {
 
 export class TitanStreamingSystem {
   private readonly loadedChunks = new Map<string, string[]>();
-  private world: TitanChunkAsset | null = null;
+  private world: TitanWorldAsset | null = null;
   private timer = 0;
   private lastQueueSize = 0;
   private runtimeEventSink: RuntimeEventSink | null = null;
@@ -32,7 +32,7 @@ export class TitanStreamingSystem {
     private readonly streamingInterval: number,
   ) {}
 
-  setWorld(world: TitanChunkAsset | null, options: DeserializeSceneOptions = {}): TitanChunkLoadResult {
+  setWorld(world: TitanWorldAsset | null, options: DeserializeSceneOptions = {}): TitanChunkLoadResult {
     this.unloadAll();
     this.world = world;
     if (!world) {
@@ -159,7 +159,7 @@ export class TitanStreamingSystem {
         chunkId: chunk.id,
         cellId: chunk.cellId,
         entityCount: result.entityIds.length,
-      });
+      } as never);
     }
 
     this.lastQueueSize = pendingTransitions;
@@ -213,12 +213,12 @@ export class TitanStreamingSystem {
       chunkId,
       cellId,
       entityCount: entityIds.length,
-    });
+    } as never);
   }
 
   private emitRuntimeEvent(
     type: 'CHUNK_LOADED' | 'CHUNK_UNLOADED',
-    payload: Record<string, unknown>,
+    payload: GameEvents['CHUNK_LOADED'] | GameEvents['CHUNK_UNLOADED'],
     options: { chunkId?: string | null } = {},
   ): void {
     if (this.runtimeEventSink) {
@@ -226,6 +226,6 @@ export class TitanStreamingSystem {
       return;
     }
 
-    gameBus.emit(type, payload);
+    gameBus.emit(type, payload as never);
   }
 }

@@ -28,6 +28,7 @@
  */
 
 import * as THREE from 'three';
+import { getCamera } from '../../render/Camera';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
@@ -53,7 +54,6 @@ interface CullEntry {
 // ─── CullingSystem ────────────────────────────────────────────────────────────
 
 export class CullingSystem {
-  private camera:       THREE.Camera;
   private scene:        THREE.Scene;
   private frustum:      THREE.Frustum     = new THREE.Frustum();
   private projMatrix:   THREE.Matrix4     = new THREE.Matrix4();
@@ -79,7 +79,7 @@ export class CullingSystem {
   private samples = 0;
 
   constructor(camera: THREE.Camera, scene: THREE.Scene, cullInterval = 0) {
-    this.camera       = camera;
+    void camera;
     this.scene        = scene;
     this.cullInterval = cullInterval;
   }
@@ -153,17 +153,11 @@ export class CullingSystem {
 
   registerForCulling(object: THREE.Object3D, id?: string): void {
     const key = id ?? object.uuid;
-    // Compute bounding sphere from geometry if available
-    object.updateWorldMatrix(true, false);
-    let sphere = new THREE.Sphere(object.position.clone(), 1);
 
-    if ((object as THREE.Mesh).geometry) {
-      const geo = (object as THREE.Mesh).geometry;
-      if (!geo.boundingSphere) geo.computeBoundingSphere();
-      if (geo.boundingSphere) {
-        sphere = geo.boundingSphere.clone().applyMatrix4(object.matrixWorld);
-      }
-    }
+    // Ensure world matrices are current before computing bounds
+    object.updateWorldMatrix(true, true);
+
+    const sphere = this.computeObjectBoundingSphere(object) ?? new THREE.Sphere(object.position.clone(), 1);
 
     this.cullEntries.set(key, { object, boundingSphere: sphere });
     gameBus.emit('stateMutation', {
@@ -172,8 +166,28 @@ export class CullingSystem {
       changedCount: 1,
     });
 
-    // Disable Three.js built-in frustum culling — we handle it
+    // Disable Three.js built-in frustum culling — we handle it ourselves
     object.frustumCulled = false;
+  }
+
+  private computeObjectBoundingSphere(object: THREE.Object3D): THREE.Sphere | null {
+    const box = new THREE.Box3().setFromObject(object);
+    if (!box.isEmpty()) {
+      const sphere = new THREE.Sphere();
+      box.getBoundingSphere(sphere);
+      return sphere;
+    }
+
+    if ((object as THREE.Mesh).geometry) {
+      const mesh = object as THREE.Mesh;
+      const geo = mesh.geometry;
+      if (!geo.boundingSphere) geo.computeBoundingSphere();
+      if (geo.boundingSphere) {
+        return geo.boundingSphere.clone().applyMatrix4(object.matrixWorld);
+      }
+    }
+
+    return null;
   }
 
   unregisterForCulling(id: string): void {
@@ -274,9 +288,35 @@ export class CullingSystem {
 
   private _updateFrustumCulling(): void {
     const startedAt = performance.now();
+    const activeCamera = getCamera();
+    if (!activeCamera) {
+      let visibleCount = 0;
+      let culledCount = 0;
+      let checks = 0;
+      for (const entry of this.cullEntries.values()) {
+        const visible = entry.object.userData.forceHidden !== true;
+        entry.object.visible = visible;
+        checks += 1;
+        if (visible) visibleCount += 1;
+        else culledCount += 1;
+      }
+      const duration = performance.now() - startedAt;
+      this.lastCullChecks = checks;
+      this.visibleCount = visibleCount;
+      this.culledCount = culledCount;
+      this.lastCullDurationMs = duration;
+      this.averageCullDurationMs = this.samples > 0
+        ? ((this.averageCullDurationMs * this.samples) + duration) / (this.samples + 1)
+        : duration;
+      this.peakCullDurationMs = Math.max(this.peakCullDurationMs, duration);
+      this.samples += 1;
+      this.lastUpdatedAt = Engine.time.now();
+      return;
+    }
+
     this.projMatrix.multiplyMatrices(
-      this.camera.projectionMatrix,
-      this.camera.matrixWorldInverse
+      activeCamera.projectionMatrix,
+      activeCamera.matrixWorldInverse
     );
     this.frustum.setFromProjectionMatrix(this.projMatrix);
 
@@ -289,7 +329,10 @@ export class CullingSystem {
       entry.object.updateWorldMatrix(false, false);
       entry.boundingSphere.center.setFromMatrixPosition(entry.object.matrixWorld);
 
-      const visible = this.frustum.intersectsSphere(entry.boundingSphere) && entry.object.userData.forceHidden !== true;
+      const radiusValid = typeof entry.boundingSphere.radius === 'number' && entry.boundingSphere.radius > 0;
+      const visible = !radiusValid
+        ? entry.object.userData.forceHidden !== true
+        : this.frustum.intersectsSphere(entry.boundingSphere) && entry.object.userData.forceHidden !== true;
       entry.object.visible = visible;
       checks += 1;
       if (visible) visibleCount += 1;
@@ -311,7 +354,9 @@ export class CullingSystem {
   }
 
   private _updateLOD(): void {
-    const camPos = (this.camera as THREE.PerspectiveCamera).position ?? new THREE.Vector3();
+    const activeCamera = getCamera();
+    if (!activeCamera) return;
+    const camPos = activeCamera.position;
 
     for (const entry of this.lodEntries.values()) {
       const dist = camPos.distanceTo(entry.mesh.position);

@@ -14,7 +14,9 @@
 
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-
+import type { AssetPayloadStatus } from './AssetRegistry';
+import { AssetPayloadDelivery, type AssetPayloadSource, type AssetPayloadRequestMessage } from './AssetPayloadDelivery';
+import { createPlaceholderGLTF as createDeterministicPlaceholderGLTF, sha256Hash } from './DeterministicPlaceholderFactory';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type { GLTF };
@@ -36,6 +38,9 @@ export interface AssetInfo {
 const _registry = new Map<string, AssetEntry>();
 const _pending   = new Map<string, Promise<unknown>>();
 const _readyListeners = new Map<string, Array<() => void>>();
+const _payloadStatus = new Map<string, AssetPayloadStatus>();
+const _payloadStatusListeners = new Map<string, Array<(status: AssetPayloadStatus) => void>>();
+const _refCounts = new Map<string, number>();
 
 const _textureLoader = new THREE.TextureLoader();
 let _baseUrl = '';
@@ -48,6 +53,11 @@ let _gltfLoaderPromise: Promise<{
   ) => void;
   setPath: (base: string) => unknown;
 }> | null = null;
+
+const payloadDelivery = new AssetPayloadDelivery({
+  p2pTimeoutMs: 5000,
+  httpTimeoutMs: 45000,
+});
 
 function describeLoaderError(event: unknown): string {
   if (event instanceof Error) return event.message;
@@ -79,6 +89,19 @@ function notifyAssetReady(name: string): void {
   }
 }
 
+function notifyPayloadStatusChange(name: string): void {
+  const listeners = _payloadStatusListeners.get(name);
+  if (!listeners) return;
+  const status = getPayloadStatus(name);
+  for (const callback of listeners) {
+    try {
+      callback(status);
+    } catch (error) {
+      console.error(`[AssetLoader] onPayloadStatusChange callback failed for '${name}'`, error);
+    }
+  }
+}
+
 async function getGLTFLoader(): Promise<{
   load: (
     url: string,
@@ -101,93 +124,13 @@ async function getGLTFLoader(): Promise<{
   return _gltfLoaderPromise;
 }
 
-function getFallbackLightColor(prefabId: string): number {
-  const value = prefabId.toLowerCase();
-  if (value.includes('violet') || value.includes('occult')) return 0x8800ff;
-  if (value.includes('green') || value.includes('toxic') || value.includes('venom')) return 0x22ff55;
-  if (value.includes('blood') || value.includes('crimson') || value.includes('fire')) return 0xff2200;
-  if (value.includes('ember') || value.includes('ash')) return 0xff8844;
-  return 0xffdd55;
-}
-
-function createProceduralPlaceholder(modelAsset: string, prefabId?: string): THREE.Group {
-  const placeholder = new THREE.Group();
-  placeholder.name = prefabId || modelAsset;
-
-  const id = (prefabId ?? modelAsset).toLowerCase();
-  if (id.startsWith('enemy_') || modelAsset.toLowerCase().startsWith('enemy_')) {
-    const geometry = new THREE.ConeGeometry(0.5, 1.5, 4);
-    const material = new THREE.MeshBasicMaterial({ color: 0xff3333, wireframe: true });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.rotation.x = Math.PI;
-    mesh.position.y = 0.75;
-    placeholder.add(mesh);
-    return placeholder;
-  }
-
-  if (id.startsWith('prop_altar_') || id.startsWith('prop_chest_') || modelAsset.toLowerCase().includes('altar') || modelAsset.toLowerCase().includes('chest')) {
-    const material = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 });
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.8, 1.5), material);
-    placeholder.add(slab);
-    return placeholder;
-  }
-
-  if (
-    id.includes('jungle_palm')
-    || id.includes('plant_')
-    || id.includes('tree_')
-    || id.includes('flora')
-    || id.includes('mushroom')
-    || id.includes('vine')
-    || modelAsset.toLowerCase().includes('jungle_palm')
-    || modelAsset.toLowerCase().includes('plant_')
-    || modelAsset.toLowerCase().includes('tree_')
-    || modelAsset.toLowerCase().includes('flora')
-    || modelAsset.toLowerCase().includes('mushroom')
-    || modelAsset.toLowerCase().includes('vine')
-  ) {
-    const stem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.12, 0.16, 1.8, 8),
-      new THREE.MeshStandardMaterial({ color: 0x5f3a11, roughness: 0.9 }),
-    );
-    stem.position.y = 0.9;
-    placeholder.add(stem);
-
-    const leaves = new THREE.Mesh(
-      new THREE.SphereGeometry(0.9, 12, 10),
-      new THREE.MeshStandardMaterial({ color: 0x1c6f2f, roughness: 0.7 }),
-    );
-    leaves.position.y = 2.0;
-    placeholder.add(leaves);
-    return placeholder;
-  }
-
-  if (id.startsWith('fx_light_') || id.startsWith('fx_torch_') || id.includes('torch') || id.startsWith('fx_')) {
-    const color = getFallbackLightColor(id);
-    const material = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.2, roughness: 0.5, metalness: 0.0 });
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), material);
-    orb.position.y = 0.25;
-    placeholder.add(orb);
-    return placeholder;
-  }
-
-  const defaultMaterial = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 0.95 });
-  const defaultBox = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 1.0), defaultMaterial);
-  placeholder.add(defaultBox);
-  return placeholder;
-}
-
 function createPlaceholderGLTF(modelAsset: string, prefabId?: string): GLTF {
-  const scene = createProceduralPlaceholder(modelAsset, prefabId);
-  return {
-    scene,
-    scenes: [scene],
-    animations: [],
-    parser: null as any,
-    cameras: [],
-    asset: { version: '2.0' },
-    userData: {},
-  } as GLTF;
+  const assetId = prefabId ?? modelAsset;
+  return createDeterministicPlaceholderGLTF(assetId) as unknown as GLTF;
+}
+
+function isPlaceholderGLTF(gltf: GLTF): boolean {
+  return typeof gltf.scene === 'object' && gltf.scene !== null && (gltf.scene as any).userData?.placeholder === true;
 }
 
 // ─── GLTF ─────────────────────────────────────────────────────────────────────
@@ -209,6 +152,14 @@ export async function loadGLTF(name: string, url?: string, prefabId?: string): P
 
   if (_pending.has(name)) return _pending.get(name) as Promise<GLTF>;
 
+  _payloadStatus.set(name, {
+    state: 'pending-payload',
+    loading: true,
+    failed: false,
+    placeholderActive: true,
+  });
+  notifyPayloadStatusChange(name);
+
   const src = url ?? name;
   const promise = getGLTFLoader().then((loader) => new Promise<GLTF>((resolve, reject) => {
     loader.load(
@@ -220,14 +171,28 @@ export async function loadGLTF(name: string, url?: string, prefabId?: string): P
   })).then((gltf) => {
     _registry.set(name, { kind: 'gltf', data: gltf });
     _pending.delete(name);
+    _payloadStatus.set(name, {
+      state: 'ready',
+      loading: false,
+      failed: false,
+      placeholderActive: false,
+    });
     notifyAssetReady(name);
+    notifyPayloadStatusChange(name);
     return gltf;
   }).catch((err: unknown) => {
     _pending.delete(name);
-    console.warn(`AssetLoader fallback: failed to load GLTF '${src}' for '${name}', generating procedural placeholder.`, err);
     const fallback = createPlaceholderGLTF(src, prefabId ?? name);
     _registry.set(name, { kind: 'gltf', data: fallback });
+    _payloadStatus.set(name, {
+      state: 'failed',
+      loading: false,
+      failed: true,
+      placeholderActive: true,
+      lastError: String(err),
+    });
     notifyAssetReady(name);
+    notifyPayloadStatusChange(name);
     return fallback;
   });
 
@@ -262,6 +227,13 @@ export async function loadTexture(
 
   const src = url ?? name;
   const promise = new Promise<THREE.Texture>((resolve, reject) => {
+    _payloadStatus.set(name, {
+      state: 'pending-payload',
+      loading: true,
+      failed: false,
+      placeholderActive: true,
+    });
+    notifyPayloadStatusChange(name);
     _textureLoader.load(
       src,
       resolve,
@@ -276,10 +248,25 @@ export async function loadTexture(
     }
     _registry.set(name, { kind: 'texture', data: tex });
     _pending.delete(name);
+    _payloadStatus.set(name, {
+      state: 'ready',
+      loading: false,
+      failed: false,
+      placeholderActive: false,
+    });
     notifyAssetReady(name);
+    notifyPayloadStatusChange(name);
     return tex;
   }).catch((err: unknown) => {
     _pending.delete(name);
+    _payloadStatus.set(name, {
+      state: 'failed',
+      loading: false,
+      failed: true,
+      placeholderActive: true,
+      lastError: String(err),
+    });
+    notifyPayloadStatusChange(name);
     throw err;
   });
 
@@ -307,7 +294,14 @@ export function register(name: string, asset: THREE.Object3D | THREE.Texture | G
     // Treat as GLTF (has .scene, .animations, etc.)
     _registry.set(name, { kind: 'gltf', data: asset as GLTF });
   }
+  _payloadStatus.set(name, {
+    state: 'ready',
+    loading: false,
+    failed: false,
+    placeholderActive: false,
+  });
   notifyAssetReady(name);
+  notifyPayloadStatusChange(name);
 }
 
 // ─── Retrieval ────────────────────────────────────────────────────────────────
@@ -323,6 +317,134 @@ export function get<T = unknown>(name: string): T | undefined {
   const entry = _registry.get(name);
   if (!entry) return undefined;
   return entry.data as unknown as T;
+}
+
+export function getAsset<T = unknown>(name: string): T | undefined {
+  const actual = get<T>(name);
+  if (actual !== undefined) return actual;
+  return createDeterministicPlaceholderGLTF(name) as unknown as T;
+}
+
+export function getPayloadStatus(name: string): AssetPayloadStatus {
+  return _payloadStatus.get(name) ?? {
+    state: 'not-registered',
+    loading: false,
+    failed: false,
+    placeholderActive: true,
+  };
+}
+
+export function onPayloadStatusChange(name: string, callback: (status: AssetPayloadStatus) => void): void {
+  const listeners = _payloadStatusListeners.get(name) ?? [];
+  listeners.push(callback);
+  _payloadStatusListeners.set(name, listeners);
+}
+
+export function markPayloadPending(name: string): void {
+  const current = _payloadStatus.get(name);
+  if (current?.state === 'ready') return;
+  _payloadStatus.set(name, {
+    state: 'pending-payload',
+    loading: true,
+    failed: false,
+    placeholderActive: true,
+  });
+  notifyPayloadStatusChange(name);
+}
+
+export async function registerReceivedPayload(assetId: string, payload: Blob, expectedHash: string): Promise<GLTF> {
+  const actualHash = await sha256Hash(await payload.arrayBuffer());
+  if (actualHash !== expectedHash) {
+    _payloadStatus.set(assetId, {
+      state: 'failed',
+      loading: false,
+      failed: true,
+      placeholderActive: true,
+      lastError: `Asset payload hash mismatch (expected ${expectedHash} actual ${actualHash})`,
+    });
+    notifyPayloadStatusChange(assetId);
+    throw new Error(`Asset payload hash mismatch for '${assetId}'`);
+  }
+
+  if ((_refCounts.get(assetId) ?? 0) === 0) {
+    _payloadStatus.set(assetId, {
+      state: 'not-registered',
+      loading: false,
+      failed: false,
+      placeholderActive: true,
+    });
+    notifyPayloadStatusChange(assetId);
+    return createPlaceholderGLTF(assetId) as GLTF;
+  }
+
+  const existing = _registry.get(assetId);
+  if (existing?.kind === 'gltf' && isPlaceholderGLTF(existing.data)) {
+    _registry.delete(assetId);
+  }
+
+  await payloadDelivery.registerAvailablePayload(assetId, actualHash, payload);
+
+  const objectUrl = URL.createObjectURL(payload);
+  try {
+    const gltf = await loadGLTF(assetId, objectUrl, assetId);
+    return gltf;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function registerAssetBlob(assetId: string, hash: string, payload: Blob): Promise<GLTF> {
+  return registerReceivedPayload(assetId, payload, hash);
+}
+
+export function setAssetP2PRequestSender(sender: (request: AssetPayloadRequestMessage) => void): void {
+  payloadDelivery.setP2PRequestSender(sender);
+}
+
+export function registerAssetChunk(message: import('./AssetPayloadDelivery').AssetPayloadChunkMessage): void {
+  payloadDelivery.registerChunk(message);
+}
+
+export function getAssetChunk(assetId: string, hash: string, chunkIndex: number): import('./AssetPayloadDelivery').AssetPayloadChunkMessage {
+  return payloadDelivery.getAssetChunk(assetId, hash, chunkIndex);
+}
+
+export async function requestPayload(source: AssetPayloadSource): Promise<void> {
+  markPayloadPending(source.assetId);
+  const payload = await payloadDelivery.requestPayload(source);
+  await registerReceivedPayload(source.assetId, payload, source.hash);
+}
+
+export function retain(assetId: string): void {
+  const current = _refCounts.get(assetId) ?? 0;
+  _refCounts.set(assetId, current + 1);
+}
+
+export function release(assetId: string): void {
+  const current = _refCounts.get(assetId) ?? 0;
+  if (current <= 1) {
+    _refCounts.delete(assetId);
+    disposeAsset(assetId);
+    return;
+  }
+  _refCounts.set(assetId, current - 1);
+}
+
+function disposeAsset(assetId: string): void {
+  payloadDelivery.abortTransfer(assetId);
+  _pending.delete(assetId);
+
+  const entry = _registry.get(assetId);
+  if (entry) {
+    if (entry.kind === 'gltf') _disposeGLTF(entry.data);
+    if (entry.kind === 'texture') entry.data.dispose();
+    _registry.delete(assetId);
+  }
+
+  _refCounts.delete(assetId);
+  _readyListeners.delete(assetId);
+  _payloadStatus.delete(assetId);
+  _payloadStatusListeners.delete(assetId);
 }
 
 /** Returns true if the asset is in the registry **or** currently loading. */
@@ -358,17 +480,11 @@ function _disposeGLTF(gltf: GLTF): void {
  */
 export function dispose(name?: string): void {
   if (name !== undefined) {
-    const entry = _registry.get(name);
-    if (!entry) return;
-    if (entry.kind === 'gltf')    _disposeGLTF(entry.data);
-    if (entry.kind === 'texture') entry.data.dispose();
-    // object3d — caller owns the geometry/material lifecycle
-    _registry.delete(name);
-    _readyListeners.delete(name);
+    disposeAsset(name);
     return;
   }
   // Dispose ALL
-  _registry.forEach((_, key) => dispose(key));
+  Array.from(_registry.keys()).forEach((key) => dispose(key));
 }
 
 // ─── Inspection ───────────────────────────────────────────────────────────────
@@ -426,4 +542,8 @@ export async function preloadGLTF(entries: Array<{ name: string; url: string }>)
 
 export async function preloadTextures(entries: Array<{ name: string; url: string }>): Promise<void> {
   await Promise.all(entries.map(({ name, url }) => loadTexture(name, url)));
+}
+
+export function getAssetPayloadDelivery(): AssetPayloadDelivery {
+  return payloadDelivery;
 }

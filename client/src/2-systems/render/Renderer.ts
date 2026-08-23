@@ -8,7 +8,6 @@ import { getCamera } from './Camera';
 
 let renderer: THREE.WebGLRenderer | null = null;
 let scene: THREE.Scene | null = null;
-let camera: THREE.Camera | null = null;
 
 export function initRenderer(
   canvasElement: HTMLCanvasElement,
@@ -17,7 +16,7 @@ export function initRenderer(
   containerElement?: HTMLElement
 ): THREE.WebGLRenderer {
   scene = sceneRef;
-  camera = cameraRef;
+  void cameraRef;
 
   renderer = new THREE.WebGLRenderer({
     canvas: canvasElement,
@@ -25,6 +24,13 @@ export function initRenderer(
     powerPreference: 'high-performance',
   });
   canvasElement.dataset.engineCanvas = 'true';
+  canvasElement.tabIndex = 0;
+  canvasElement.style.outline = 'none';
+  canvasElement.style.touchAction = 'none';
+
+  // Avoid invalid focusable-hidden behavior: the canvas needs to receive focus for
+  // pointer-lock / gameplay input, so it should not be marked aria-hidden.
+  canvasElement.removeAttribute('aria-hidden');
 
   // PS1-style output gains nothing from high-DPI backbuffers, and the extra fill cost
   // dominates empty-scene frame time in production sampling.
@@ -33,9 +39,9 @@ export function initRenderer(
   // If a container is provided (editor layout), size to fit it; otherwise fullscreen
   if (containerElement) {
     const rect = containerElement.getBoundingClientRect();
-    renderer.setSize(rect.width, rect.height);
+    renderer.setSize(Math.max(1, Math.round(rect.width)), Math.max(1, Math.round(rect.height)));
   } else {
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
   }
   
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -47,14 +53,14 @@ export function initRenderer(
 
 export function render(): void {
   if (!renderer || !scene) return;
-  const activeCamera = getCamera() ?? camera;
+  const activeCamera = getCamera();
   if (!activeCamera) return;
   renderer.render(scene, activeCamera);
 }
 
 export function setRendererSize(width: number, height: number): void {
   if (!renderer) return;
-  renderer.setSize(width, height);
+  renderer.setSize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
 }
 
 export function getRenderer(): THREE.WebGLRenderer | null {

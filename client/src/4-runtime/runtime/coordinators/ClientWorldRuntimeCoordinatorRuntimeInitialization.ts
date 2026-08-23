@@ -20,6 +20,7 @@ import {
   bindDebugBootHotkey as bindDebugBootHotkeyHelper,
   bindHordeStartHotkey as bindHordeStartHotkeyHelper,
 } from './ClientWorldRuntimeCoordinatorDebugHotkeys';
+import { runDebugBootSequence } from './ClientWorldRuntimeCoordinatorDebugManager';
 import {
   logSpawnDiagnostic,
   warnSpawnDiagnostic,
@@ -28,7 +29,7 @@ import {
 interface KernelBridgeAdapter {
   getPlayerHandle(playerId: string): number | null;
   syncPlayerVitals(playerId: string, vitals: { hp?: number; maxHp?: number }): boolean;
-  bindEntityMesh(entityId: string, handle: number, mesh: THREE.Mesh): void;
+  bindEntityMesh(entityId: string, handle: number, mesh: THREE.Object3D): void;
   getMeshBindingTable(): { hasMeshForHandle(handle: number): boolean };
 }
 
@@ -41,7 +42,7 @@ interface LocalPlayerAuthorityCoordinatorContext {
   camera2DSystem: Camera2DSystem;
   playerModelSystem: PlayerModelSystem;
   kernelBridge: KernelBridgeAdapter | null;
-  resolveEntityMesh: (entityId: string) => THREE.Mesh | null;
+  resolveEntityMesh: (entityId: string) => THREE.Object3D | null;
   setLocalPlayerDebugVisualVisible: (visible: boolean, reason: string) => void;
   spawnDiagnosticLogTimes: Map<string, number>;
 }

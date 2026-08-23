@@ -1,5 +1,21 @@
 export type LightComponentType = 'point' | 'spot';
 
+export interface VolumetricConfig {
+  enabled: boolean;
+
+  // Local mesh-based controls
+  beamRadius?: number;
+  attenuation?: number;
+  density?: number;
+
+  // Global / screen-space controls
+  scattering?: number;
+  mieG?: number;
+
+  // Quality controls
+  samples?: number;
+}
+
 export interface LightComponentData {
   type: LightComponentType;
   color: number;
@@ -12,6 +28,7 @@ export interface LightComponentData {
   shadowBias?: number;
   shadowRadius?: number;
   targetOffset?: { x: number; y: number; z: number };
+  volumetric?: VolumetricConfig | null;
 }
 
 export interface LightComponent {
@@ -33,6 +50,7 @@ export function createPointLightComponent(
       castShadow: true,
       shadowBias: -0.001,
       shadowRadius: 2,
+      volumetric: null,
       ...overrides,
     },
   };
@@ -55,6 +73,7 @@ export function createSpotLightComponent(
       shadowBias: -0.001,
       shadowRadius: 3,
       targetOffset: { x: 0, y: -1, z: 0 },
+      volumetric: null,
       ...overrides,
     },
   };

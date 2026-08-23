@@ -290,6 +290,30 @@ export class WorldObjectAuthorityService {
       return { localEntityId: prefabEntity.id, spawned: true };
     }
 
+    const genericEntity = this.getEntityManager().createEntity(obj.entityType, {
+      position: obj.position,
+      rotation: obj.rotation,
+    });
+    if (genericEntity) {
+      genericEntity.addComponent({ name: 'render', data: { ...obj.renderData } });
+      this.applySyncedComponents(genericEntity, obj.components);
+      this.entityRenderer.syncEntity(genericEntity);
+      this.authorityToLocalEntity.set(obj.id, genericEntity.id);
+      this.localToAuthorityEntity.set(genericEntity.id, obj.id);
+      if (obj.metadata?.cleanupLayer) {
+        this.cleanupLayerByAuthorityId.set(obj.id, obj.metadata.cleanupLayer);
+      }
+      this.syncDynamicCollider(obj.id, genericEntity.id);
+      this.recordOperation('spawned_remote_entity');
+      gameBus.emit('worldObjectAuthority', {
+        action: 'spawned_remote_entity',
+        authorityId: obj.id,
+        entityId: genericEntity.id,
+        entityType: obj.entityType,
+      });
+      return { localEntityId: genericEntity.id, spawned: true };
+    }
+
     this.recordOperation('dropped_remote_stale_prefab');
     gameBus.emit('worldObjectAuthority', {
       action: 'dropped_remote_stale_prefab',

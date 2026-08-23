@@ -106,7 +106,6 @@ export class DODInspectorPlugin implements GamePlugin {
 
     this.initialized = true;
     this.buildUi();
-    this.startRefreshLoop();
     this.installHotkey();
     this.refreshSystemList();
 
@@ -222,7 +221,14 @@ export class DODInspectorPlugin implements GamePlugin {
   }
 
   private startRefreshLoop(): void {
+    if (this.refreshTimer) {
+      return;
+    }
+
     this.refreshTimer = setInterval(() => {
+      if (!this.visible) {
+        return;
+      }
       this.refreshSystemList();
       if (this.selectedSystem) {
         this.renderSnapshot(this.selectedSystem);
@@ -230,10 +236,29 @@ export class DODInspectorPlugin implements GamePlugin {
     }, 500);
   }
 
+  private stopRefreshLoop(): void {
+    if (!this.refreshTimer) {
+      return;
+    }
+    clearInterval(this.refreshTimer);
+    this.refreshTimer = null;
+  }
+
   private setVisible(nextVisible: boolean): void {
+    if (this.visible === nextVisible) {
+      return;
+    }
+
     this.visible = nextVisible;
     if (this.root) {
       this.root.style.display = this.visible ? 'grid' : 'none';
+    }
+
+    if (this.visible) {
+      this.refreshSystemList();
+      this.startRefreshLoop();
+    } else {
+      this.stopRefreshLoop();
     }
   }
 

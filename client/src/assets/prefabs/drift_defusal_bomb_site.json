@@ -1,0 +1,22 @@
+{
+  "name": "drift_defusal_bomb_site",
+  "entityType": "DriftDefusalBombSite",
+  "assetKey": "model_player_spawn_point",
+  "color": 16753920,
+  "networked": false,
+  "tags": ["objective", "drift_defusal", "bomb_site", "editor_marker"],
+  "metadata": {
+    "runtimeMetadata": {
+      "gameplay": {
+        "markerType": "drift_defusal_bomb_site",
+        "radius": 10
+      }
+    },
+    "editorMetadata": {
+      "category": "Objectives",
+      "displayName": "Drift Defusal Bomb Site",
+      "description": "Editor marker for a Drift Defusal plant site.",
+      "tags": ["objective", "drift_defusal", "bomb_site", "marker"]
+    }
+  }
+}

@@ -120,6 +120,10 @@ export class AudioEngine {
     this.buffers.set(key, buffer);
   }
 
+  hasBuffer(key: string): boolean {
+    return this.buffers.has(key);
+  }
+
   // ─── Playback ──────────────────────────────────────────────────────────────
 
   /**

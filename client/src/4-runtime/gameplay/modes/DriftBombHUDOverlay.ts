@@ -112,7 +112,7 @@ export class DriftBombHUDOverlay {
 
     const html = `
       <div style="position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.7); padding: 10px; border: 2px solid #00ff00;">
-        <div><strong>DRIFT BOMB</strong></div>
+        <div><strong>DRIFT DEFUSAL</strong></div>
         <div>Round State: ${this.displayState.roundState}</div>
         <div>Attackers: ${this.displayState.attackerScore} | Defenders: ${this.displayState.defenderScore}</div>
         <div>ATK Economy: $${this.displayState.attackerEconomy} | DEF Economy: $${this.displayState.defenderEconomy}</div>

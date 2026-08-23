@@ -8,7 +8,7 @@
     playerName: string;
     roomName: string;
     map: string;
-    mode?: 'ffa' | 'horde' | 'drift_bomb';
+    mode?: 'ffa' | 'horde' | 'drift_defusal';
     killLimit: number;
     roundDurationSec: number;
     maxPlayers: number;
@@ -50,8 +50,8 @@ export function runAutostartFromQuery(search: string, actions: DevAutostartActio
           map: params.get('map') ?? 'map_default',
           mode: params.get('mode') === 'horde'
             ? 'horde'
-            : params.get('mode') === 'drift_bomb'
-              ? 'drift_bomb'
+            : params.get('mode') === 'drift_defusal'
+              ? 'drift_defusal'
               : 'ffa',
           killLimit: readNumberParam(params, 'killLimit', 5),
           roundDurationSec: readNumberParam(params, 'roundDurationSec', 120),

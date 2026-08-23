@@ -34,6 +34,8 @@ export type DamageType =
   | 'Shadow'
   | 'Chaos';
 
+export type SoundCategory = 'footstep' | 'ambient' | 'enemy' | 'music' | 'ui' | 'weapon' | string;
+
 /**
  * Every numeric attribute a player (or summon) can have.
  * Add new keys here and the AttributeContainer picks them up automatically.
@@ -249,6 +251,25 @@ export interface AbilityTemplate {
   description?: string;
   /** Animation clip to play on the caster when this ability fires. */
   animClip?:    string;
+
+  /** Optional sound asset key for the ability cast. Defaults to ability id. */
+  soundKey?: string;
+  /** Optional explicit sound key for the ability cast. Overrides soundKey. */
+  castSoundKey?: string;
+  /** Optional sound key for projectile spawn / activation audio. */
+  spawnSoundKey?: string;
+  /** Optional sound key for projectile impact or area impact audio. */
+  impactSoundKey?: string;
+  /** Optional URL for a sound asset to preload. */
+  soundUrl?: string;
+  /** Optional URL for a spawn sound asset to preload. */
+  spawnSoundUrl?: string;
+  /** Optional URL for an impact sound asset to preload. */
+  impactSoundUrl?: string;
+  /** Optional sound category for this ability. */
+  soundCategory?: SoundCategory;
+  /** Optional volume override for ability audio. */
+  audioVolume?: number;
 }
 
 // ── Item templates ────────────────────────────────────────────────────────────

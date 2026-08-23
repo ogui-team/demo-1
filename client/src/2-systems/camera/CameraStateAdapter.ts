@@ -44,7 +44,8 @@ export function canWriteCamera(authority: CameraAuthority): boolean {
 }
 
 export class CameraStateAdapter {
-  private camera: THREE.Camera | null;
+  private fallbackCamera: THREE.PerspectiveCamera | null = null;
+  private cameraWarningLogged: boolean = false;
   private stateManager: ReturnType<typeof getStateManager>;
   private unsubscribers: Array<() => void> = [];
   private syncing: boolean = false;
@@ -54,12 +55,36 @@ export class CameraStateAdapter {
   private positionOffsets: Map<string, THREE.Vector3> = new Map();
   private fovOffsets: Map<string, number> = new Map();
 
+  private get camera(): THREE.Camera {
+    const active = getCamera();
+    if (active) {
+      return active;
+    }
+
+    if (!this.fallbackCamera) {
+      this.fallbackCamera = new THREE.PerspectiveCamera(
+        75,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        1000,
+      );
+      this.fallbackCamera.name = 'cameraStateAdapterFallback';
+      this.fallbackCamera.updateProjectionMatrix();
+    }
+
+    if (!this.cameraWarningLogged) {
+      console.warn('[CameraStateAdapter] getCamera() returned null; using fallback camera until active camera is available.');
+      this.cameraWarningLogged = true;
+    }
+
+    return this.fallbackCamera;
+  }
+
   constructor() {
-    this.camera = getCamera();
     this.stateManager = getStateManager();
 
-    if (!this.camera || !this.stateManager) {
-      console.error('[CameraStateAdapter] Camera or state manager not initialized');
+    if (!this.stateManager) {
+      console.error('[CameraStateAdapter] State manager not initialized');
       return;
     }
 
@@ -173,7 +198,13 @@ export class CameraStateAdapter {
 
   applySnapshot(snapshot: CameraSnapshot, source: CameraAuthority): boolean {
     if (!this.camera || !this.stateManager || this.syncing) return false;
-    if (!this.resolveWritePermission(source)) return false;
+    if (!this.resolveWritePermission(source)) {
+      console.debug('[CameraStateAdapter] applySnapshot blocked by authority gate', {
+        source,
+        currentAuthority: cameraAuthority,
+      });
+      return false;
+    }
 
     if (snapshot.position) {
       this.basePosition.set(snapshot.position.x, snapshot.position.y, snapshot.position.z);

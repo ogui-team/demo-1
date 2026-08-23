@@ -159,7 +159,7 @@ export class DriftBombRoundManager {
     debugDriftBomb(
       `[DriftBombRoundManager] Match initialized: ${attackerIds.length} attackers, ${defenderIds.length} defenders`
     );
-    logEvent('drift_bomb', 'Match initialized');
+    logEvent('drift_defusal', 'Match initialized');
   }
 
   /**
@@ -205,7 +205,7 @@ export class DriftBombRoundManager {
     this._state.defenderScore.spent = 0;
 
     debugDriftBomb(`[DriftBombRoundManager] ROUND ${this._state.roundNumber}: BUY PHASE started`);
-    logEvent('drift_bomb', 'Buy phase started');
+    logEvent('drift_defusal', 'Buy phase started');
   }
 
   /**
@@ -217,7 +217,7 @@ export class DriftBombRoundManager {
     this._state.maxPhaseSeconds = DEFAULT_ACTION_PHASE_SECONDS;
 
     debugDriftBomb(`[DriftBombRoundManager] ROUND ${this._state.roundNumber}: ACTION PHASE started`);
-    logEvent('drift_bomb', 'Action phase started');
+    logEvent('drift_defusal', 'Action phase started');
   }
 
   /**
@@ -239,7 +239,7 @@ export class DriftBombRoundManager {
     debugDriftBomb(
       `[DriftBombRoundManager] Bomb planted by ${plantedBy} at frame ${this._frameCounter}`
     );
-    logEvent('drift_bomb', 'Bomb planted');
+    logEvent('drift_defusal', 'Bomb planted');
   }
 
   /**
@@ -253,7 +253,7 @@ export class DriftBombRoundManager {
     this._state.driftingUntilFrame = this._frameCounter + Math.round(DEFAULT_DRIFT_SECONDS * 60);
 
     debugDriftBomb(`[DriftBombRoundManager] Bomb drifting started, will end at frame ${this._state.driftingUntilFrame}`);
-    logEvent('drift_bomb', 'Bomb drifting started');
+    logEvent('drift_defusal', 'Bomb drifting started');
   }
 
   /**
@@ -272,7 +272,7 @@ export class DriftBombRoundManager {
     this._state.defuseStartFrame = this._frameCounter;
 
     debugDriftBomb(`[DriftBombRoundManager] Defuse started by ${defusingBy}`);
-    logEvent('drift_bomb', 'Defuse started');
+    logEvent('drift_defusal', 'Defuse started');
   }
 
   /**
@@ -289,7 +289,46 @@ export class DriftBombRoundManager {
     this.endRound();
 
     debugDriftBomb(`[DriftBombRoundManager] Round ${this._state.roundNumber} won by DEFENDERS (bomb defused)`);
-    logEvent('drift_bomb', 'Bomb defused');
+    logEvent('drift_defusal', 'Bomb defused');
+  }
+
+  /**
+   * Abort an in-progress defuse attempt and resume bomb drift.
+   */
+  cancelDefuse(): void {
+    if (this._state.phase !== 'defusing') {
+      return;
+    }
+
+    this._state.phase = this._state.bombPlantedAt != null ? 'drifting' : 'action_phase';
+    this._state.maxPhaseSeconds = this._state.phase === 'drifting' ? DEFAULT_DRIFT_SECONDS : DEFAULT_ACTION_PHASE_SECONDS;
+    this._state.defusingBy = undefined;
+    this._state.defuseStartFrame = undefined;
+
+    debugDriftBomb(`[DriftBombRoundManager] Defuse cancelled; returning to phase ${this._state.phase}`);
+    logEvent('drift_defusal', 'Defuse cancelled');
+  }
+
+  /**
+   * Add a late joining player to the current round roster.
+   */
+  addLateJoinPlayer(playerId: string, team: 'attacker' | 'defender'): void {
+    if (this._state.attackers.has(playerId) || this._state.defenders.has(playerId)) {
+      return;
+    }
+
+    if (team === 'attacker') {
+      this._state.attackers.add(playerId);
+      this._state.attackerScore.alive += 1;
+    } else {
+      this._state.defenders.add(playerId);
+      this._state.defenderScore.alive += 1;
+    }
+
+    this._state.alivePlayers.set(playerId, team);
+
+    debugDriftBomb(`[DriftBombRoundManager] Late join player ${playerId} added to ${team}`);
+    logEvent('drift_defusal', 'Late join player added');
   }
 
   /**
@@ -301,7 +340,7 @@ export class DriftBombRoundManager {
     this.endRound();
 
     debugDriftBomb(`[DriftBombRoundManager] Round ${this._state.roundNumber} won by ATTACKERS (bomb detonated)`);
-    logEvent('drift_bomb', 'Bomb detonated');
+    logEvent('drift_defusal', 'Bomb detonated');
   }
 
   setBombPosition(bombPosition: DriftBombPosition): void {
@@ -436,7 +475,7 @@ export class DriftBombRoundManager {
       `[DriftBombRoundManager] Score: Attackers ${this._state.attackerScore.roundsWon}, Defenders ${this._state.defenderScore.roundsWon}`
     );
 
-    logEvent('drift_bomb', 'Round ended');
+    logEvent('drift_defusal', 'Round ended');
   }
 
   // ─── Queries ──────────────────────────────────────────────────────────
