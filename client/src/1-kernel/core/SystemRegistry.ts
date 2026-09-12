@@ -5,6 +5,10 @@ import {
   ensureEngineSystemContract,
   type SystemCapabilities,
 } from './SystemHealthCorridor';
+import {
+  UnifiedSystemRegistry,
+  type SystemRegistryLogger,
+} from '../kernel/UnifiedSystemRegistry';
 
 export type SystemStatus = 'active' | 'disabled' | 'error';
 
@@ -43,14 +47,44 @@ export interface RegisteredSystem {
   metadata: SystemDebugMetadata;
 }
 
+/**
+ * Module-scoped observability envelope layered over the unified registry.
+ *
+ * SEAM 2 of the Strangler Fig migration (audit-approved): raw storage
+ * (id -> system) now delegates to a module-scoped UnifiedSystemRegistry
+ * instance using kernel scope, while THIS module keeps the status/
+ * metadata/metrics envelope that consumers (CorridorOrchestrator,
+ * EngineController, SystemWatchdog, debug UIs) observe.
+ *
+ * INSTANCE ISOLATION GUARDRAIL (Phase 2): this unified instance is private
+ * to this module and does NOT share memory with the per-engine facade in
+ * kernel/SystemRegistry.ts. Unification happens in Phase 3 container wiring.
+ *
+ * Delegation contract preserved byte-for-byte:
+ *  - register(): corridor contract enforcement first (unchanged), then
+ *    silent storage upsert that NEVER calls initialize()/dispose() and
+ *    preserves status/registeredAt/metadata merges on re-register.
+ *  - No unregister API existed before and none is added (C never removed).
+ */
 class SystemRegistry {
-  private systems = new Map<string, RegisteredSystem>();
+  private readonly storage: UnifiedSystemRegistry;
+  private readonly envelope = new Map<string, RegisteredSystem>();
+
+  constructor(options: { now?: () => number; logger?: SystemRegistryLogger } = {}) {
+    this.storage = new UnifiedSystemRegistry({
+      now: options.now,
+      logger: options.logger ?? { debug() {}, info() {}, warn() {}, error() {} },
+      messagePrefix: '[SystemRegistry]',
+    });
+  }
 
   register(name: string, system: unknown, metadata: SystemDebugMetadata = {}): void {
     ensureEngineSystemContract(system, name);
     enforceSystemDisposeContract(system, name);
-    const existing = this.systems.get(name);
-    this.systems.set(name, {
+    const existing = this.envelope.get(name);
+    // Silent storage upsert: kernel scope, no lifecycle side-effects.
+    this.storage.upsertSystem(name, system as { initialize?(): void; dispose?(): void }, { scope: 'kernel' });
+    this.envelope.set(name, {
       name,
       system,
       status: existing?.status ?? 'active',
@@ -63,21 +97,25 @@ class SystemRegistry {
   }
 
   updateMetadata(name: string, metadata: SystemDebugMetadata): void {
-    const existing = this.systems.get(name);
+    const existing = this.envelope.get(name);
     if (!existing) return;
     existing.metadata = { ...existing.metadata, ...metadata };
   }
 
   get<T = unknown>(name: string): T | null {
-    return (this.systems.get(name)?.system as T | undefined) ?? null;
+    return this.storage.getSystem<T>(name);
   }
 
   list(): RegisteredSystem[] {
-    return Array.from(this.systems.values());
+    // Insertion order via the unified registry; envelope data joined in.
+    return this.storage
+      .getSystemIds()
+      .map((name) => this.envelope.get(name))
+      .filter((entry): entry is RegisteredSystem => entry != null);
   }
 
   markUpdated(name: string): void {
-    const entry = this.systems.get(name);
+    const entry = this.envelope.get(name);
     if (!entry) return;
     entry.lastUpdateAt = Engine.time.now();
     entry.updateCount += 1;
@@ -86,14 +124,14 @@ class SystemRegistry {
   }
 
   markError(name: string, error: unknown): void {
-    const entry = this.systems.get(name);
+    const entry = this.envelope.get(name);
     if (!entry) return;
     entry.status = 'error';
     entry.lastError = error instanceof Error ? error.message : String(error);
   }
 
   disable(name: string, reason?: string): void {
-    const entry = this.systems.get(name);
+    const entry = this.envelope.get(name);
     if (!entry) return;
     entry.status = 'disabled';
     if (reason) entry.lastError = reason;
@@ -120,7 +158,7 @@ class SystemRegistry {
   }
 
   getStateSnapshot(name: string): Record<string, unknown> {
-    const entry = this.systems.get(name);
+    const entry = this.envelope.get(name);
     if (!entry) return {};
 
     if (typeof entry.metadata.getState === 'function') {
@@ -168,7 +206,7 @@ class SystemRegistry {
   }
 
   getCapabilitiesSnapshot(name: string): SystemCapabilities {
-    const entry = this.systems.get(name);
+    const entry = this.envelope.get(name);
     if (!entry) {
       return {
         usesEventBus: false,
@@ -188,11 +226,11 @@ class SystemRegistry {
   }
 
   getProperties(name: string): SystemDebugProperty[] {
-    return [...(this.systems.get(name)?.metadata.properties ?? [])];
+    return [...(this.envelope.get(name)?.metadata.properties ?? [])];
   }
 
   readProperty(name: string, propertyKey: string): unknown {
-    const entry = this.systems.get(name);
+    const entry = this.envelope.get(name);
     if (!entry) return undefined;
     const descriptor = entry.metadata.properties?.find((property) => property.key === propertyKey);
     if (!descriptor) return undefined;
@@ -203,7 +241,7 @@ class SystemRegistry {
   }
 
   writeProperty(name: string, propertyKey: string, value: unknown): void {
-    const entry = this.systems.get(name);
+    const entry = this.envelope.get(name);
     if (!entry) return;
     const descriptor = entry.metadata.properties?.find((property) => property.key === propertyKey);
     if (!descriptor) return;
