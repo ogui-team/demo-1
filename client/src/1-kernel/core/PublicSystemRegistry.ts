@@ -12,6 +12,8 @@
  */
 
 import type { ISystemRegistry, IDisposable } from '@shared/contracts';
+import { UnifiedSystemRegistry } from '../kernel/UnifiedSystemRegistry';
+import type { RegistrableSystem, RegisteredSystemEntry } from '../kernel/UnifiedSystemRegistry';
 
 /**
  * Internal SystemRegistry Interface (for wrapper to know what to access)
@@ -19,12 +21,78 @@ import type { ISystemRegistry, IDisposable } from '@shared/contracts';
 export interface InternalSystemRegistry {
   registerSystem(id: string, system: any): void;
   unregisterSystem(id: string): void;
+  removeSystem?(id: string): void;
   getSystem(id: string): any | undefined;
   getAllSystems(): Record<string, any>;
   hasSystem(id: string): boolean;
   listSystems?(): string[];
   replaceSystem?(id: string, newSystem: any): void;
 }
+
+/**
+ * SEAM 3 (Strangler Fig): adapt a UnifiedSystemRegistry to the
+ * InternalSystemRegistry surface PublicSystemRegistry wraps.
+ *
+ * Mapping (legacy-B semantics preserved):
+ *  - registerSystem: synchronous init-or-rollback phase registration
+ *    (unowned phase, matching legacy plugin registration without phaseId).
+ *  - unregisterSystem/removeSystem: dispose + remove via unified registry.
+ *  - getSystem: null → undefined normalization.
+ *  - getAllSystems: insertion-ordered entry snapshot flattened to a record.
+ *  - listSystems: insertion-ordered ids.
+ *  - replaceSystem: scope/phase-preserving replacement.
+ */
+export function adaptUnifiedSystemRegistry(unified: UnifiedSystemRegistry): InternalSystemRegistry {
+  return {
+    registerSystem(id: string, system: any): void {
+      unified.registerSystem(id, system as RegistrableSystem, {
+        scope: 'phase',
+        phaseId: null,
+        allowUnownedPhase: true,
+      });
+    },
+    unregisterSystem(id: string): void {
+      // PublicSystemRegistry.unregisterSystem disposes the system itself
+      // before delegating; deregister to avoid double-dispose.
+      unified.deregisterSystem(id);
+    },
+    removeSystem(id: string): void {
+      unified.deregisterSystem(id);
+    },
+    getSystem(id: string): any | undefined {
+      return unified.getSystem(id) ?? undefined;
+    },
+    getAllSystems(): Record<string, any> {
+      const record: Record<string, any> = {};
+      for (const entry of unified.listSystems() as RegisteredSystemEntry[]) {
+        record[entry.id] = entry.system;
+      }
+      return record;
+    },
+    hasSystem(id: string): boolean {
+      return unified.hasSystem(id);
+    },
+    listSystems(): string[] {
+      return unified.getSystemIds();
+    },
+    replaceSystem(id: string, newSystem: any): void {
+      unified.replaceSystem(id, newSystem as RegistrableSystem);
+    },
+  };
+}
+
+/**
+ * Optional read-only fallback lookup for the kernel module registry. The
+ * corridor manifest registers runtime systems into the kernel singleton while
+ * the phase registry (Engine.getSystemRegistry()) holds core bootstrap systems
+ * under short ids — plugins need to see BOTH. Reads fall back in order;
+ * all writes (register/unregister) stay on the primary internal registry.
+ */
+export type KernelRegistryFallback = {
+  getSystem(id: string): any | undefined;
+  /** Optional: enumerate kernel-registered system ids for merged listSystems(). */
+  listSystems?(): string[];
+};
 
 /**
  * Plugin-Safe System Registry
@@ -36,6 +104,7 @@ export interface InternalSystemRegistry {
  * 4. Ensure deterministic behavior
  */
 export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
+  private internal: InternalSystemRegistry;
   private pluginSystems: Set<string> = new Set();
   private disposed = false;
   
@@ -67,7 +136,14 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
     'lifecycleCoordinator',
   ]);
 
-  constructor(private internal: InternalSystemRegistry) {}
+  constructor(
+    internal: InternalSystemRegistry | UnifiedSystemRegistry,
+    private kernelFallback?: KernelRegistryFallback,
+  ) {
+    this.internal = isUnifiedSystemRegistry(internal)
+      ? adaptUnifiedSystemRegistry(internal)
+      : (internal as InternalSystemRegistry);
+  }
 
   /**
    * Register a plugin system safely
@@ -175,7 +251,20 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
       return undefined;
     }
 
-    return this.internal.getSystem(id);
+    const fromPhase = this.internal.getSystem(id);
+    if (fromPhase !== undefined && fromPhase !== null) {
+      return fromPhase;
+    }
+
+    // Read-only fallback: kernel module registry (corridor-registered systems).
+    if (this.kernelFallback) {
+      try {
+        return this.kernelFallback.getSystem(id) ?? undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -200,7 +289,17 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
       return false;
     }
 
-    return this.internal.hasSystem(id);
+    if (this.internal.hasSystem(id)) {
+      return true;
+    }
+    if (this.kernelFallback) {
+      try {
+        return this.kernelFallback.getSystem(id) != null;
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   /**
@@ -211,20 +310,37 @@ export class PublicSystemRegistry implements ISystemRegistry, IDisposable {
       return [];
     }
 
-    if (typeof this.internal.listSystems === 'function') {
-      return this.internal.listSystems();
-    }
+    const phaseIds = (() => {
+      if (typeof this.internal.listSystems === 'function') {
+        return this.internal.listSystems();
+      }
+      if (typeof (this.internal as any).getSystemIds === 'function') {
+        return (this.internal as any).getSystemIds();
+      }
+      const allSystems = this.internal.getAllSystems();
+      if (allSystems instanceof Map) {
+        return Array.from(allSystems.keys());
+      }
+      return Object.keys(allSystems);
+    })();
 
-    if (typeof (this.internal as any).getSystemIds === 'function') {
-      return (this.internal as any).getSystemIds();
+    // Merge kernel fallback ids (read-only view over both registries).
+    if (this.kernelFallback) {
+      try {
+        const kernelIds = this.listKernelFallbackSystems();
+        return Array.from(new Set([...phaseIds, ...kernelIds])).sort();
+      } catch {
+        return phaseIds;
+      }
     }
+    return phaseIds;
+  }
 
-    const allSystems = this.internal.getAllSystems();
-    if (allSystems instanceof Map) {
-      return Array.from(allSystems.keys());
+  private listKernelFallbackSystems(): string[] {
+    if (typeof this.kernelFallback?.listSystems === 'function') {
+      return this.kernelFallback.listSystems();
     }
-
-    return Object.keys(allSystems);
+    return [];
   }
 
   /**
@@ -298,4 +414,16 @@ export function createMinimalSystem(id: string): IDisposable & { id: string } {
       // Default: no-op
     },
   };
+}
+
+/** Duck-type check: does this object expose the unified registry surface? */
+function isUnifiedSystemRegistry(value: unknown): value is UnifiedSystemRegistry {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as UnifiedSystemRegistry).registerSystem === 'function' &&
+    typeof (value as UnifiedSystemRegistry).upsertSystem === 'function' &&
+    typeof (value as UnifiedSystemRegistry).getSystemIds === 'function' &&
+    typeof (value as UnifiedSystemRegistry).removePhaseSystems === 'function'
+  );
 }

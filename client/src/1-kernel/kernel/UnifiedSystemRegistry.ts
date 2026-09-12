@@ -350,6 +350,24 @@ export class UnifiedSystemRegistry {
   }
 
   /**
+   * Remove a system WITHOUT disposing it (metrics + tracking still update).
+   * Used by adapters whose caller contract already owns disposal
+   * (e.g. PublicSystemRegistry.unregisterSystem disposes the system itself
+   * before delegating removal, so the storage layer must not re-dispose).
+   */
+  deregisterSystem(id: string): void {
+    const entry = this.systems.get(id);
+    if (!entry) {
+      this.logger.warn(`${this.messagePrefix} System "${id}" not found`);
+      return;
+    }
+    this.systems.delete(id);
+    this.removeFromPhase(id, entry.phaseId);
+    this.metrics.removals++;
+    this.logger.debug(`${this.messagePrefix} Deregistered "${id}" (no dispose)`);
+  }
+
+  /**
    * Remove and dispose ALL systems in the given phase. Kernel-scoped systems
    * are never affected. Returns removed ids (insertion order).
    */
