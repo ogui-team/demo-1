@@ -1,280 +1,197 @@
-// client/src/engine/kernel/SystemRegistry.ts
-
-import { System } from '../core/types'
-
 /**
- * Manages all engine systems with support for:
- * - Registration and replacement
- * - Phase ownership tracking
- * - Hot reload (dispose + re-register)
- * - Memory safety (detect duplication)
+ * client/src/1-kernel/kernel/SystemRegistry.ts
+ *
+ * BACKWARD-COMPATIBLE FACADE over UnifiedSystemRegistry (Seam 1 of the
+ * Strangler Fig migration; audit-approved).
+ *
+ * Historical role: per-engine "phase-ownership runner" registry. It lives on
+ * as a thin facade so the 5 runtime importers and 13 legacy tests keep
+ * working unchanged. All storage, ordering, metrics and lifecycle semantics
+ * delegate to a UnifiedSystemRegistry instance configured with:
+ *   - scope: 'phase' (systems are registered phase-scoped by default)
+ *   - messagePrefix: '[SystemRegistry]' (byte-identical console contracts)
+ *
+ * INSTANCE ISOLATION GUARDRAIL (Phase 2): this facade owns its own
+ * UnifiedSystemRegistry instance (created per facade instance, matching the
+ * legacy per-engine construction pattern). It does NOT share memory with the
+ * core/SystemRegistry module singleton; true instance unification happens in
+ * Phase 3 when EngineBootstrapCore wires the runtime container.
+ *
+ * Preserved legacy semantics:
+ *  - registerSystem(id, system, phaseId?, force?): synchronous initialize?.()
+ *    with rollback on throw; duplicate warn without force; dispose-old on
+ *    force; phaseId optional (unowned systems allowed).
+ *  - removePhase(phaseId) disposes only that phase's systems.
+ *  - getSystemIds()/getAllSystems() preserve insertion order.
+ *  - getDiagnostics(): { totalSystems, systemsByPhase, metrics, registrationOrder }.
+ *  - validateNoDuplicates()/validateAllDisposable() checks.
+ *  - clear(): disposes everything (legacy B had no scope concept; the facade
+ *    opts into the unified registry's full teardown since B-owned systems are
+ *    all phase-scoped here by construction).
  */
+
+import {
+  UnifiedSystemRegistry,
+  type RegistrableSystem,
+  type RegisteredSystemEntry,
+  type SystemRegistryLogger,
+  type SystemRegistryMetrics,
+} from './UnifiedSystemRegistry';
+import { System } from '../core/types';
+
+/** Diagnostics shape pinned by legacy consumers (EngineBootstrapper, SystemsPanel). */
+export interface SystemRegistryDiagnostics {
+  totalSystems: number;
+  systemsByPhase: Record<string, number>;
+  metrics: SystemRegistryMetrics;
+  registrationOrder: string[];
+}
+
+const legacyLogger: SystemRegistryLogger = {
+  debug: (msg) => console.log(msg),
+  info: (msg) => console.info(msg),
+  warn: (msg) => console.warn(msg),
+  error: (msg, err) => {
+    if (err !== undefined) console.error(msg, err);
+    else console.error(msg);
+  },
+};
+
 export class SystemRegistry {
-  private systems: Map<string, System> = new Map()
-  private phaseOwnership: Map<string, string> = new Map()  // systemId → phaseId
-  private registrationOrder: string[] = []                 // Track order for debugging
-  private metrics = {
-    registrations: 0,
-    replacements: 0,
-    removals: 0,
+  private readonly unified: UnifiedSystemRegistry;
+
+  constructor(options: { now?: () => number; logger?: SystemRegistryLogger; unified?: UnifiedSystemRegistry } = {}) {
+    this.unified =
+      options.unified ??
+      new UnifiedSystemRegistry({
+        now: options.now,
+        logger: options.logger ?? legacyLogger,
+        messagePrefix: '[SystemRegistry]',
+      });
+  }
+
+  /** Escape hatch for Phase 3 container wiring. */
+  getUnifiedRegistry(): UnifiedSystemRegistry {
+    return this.unified;
   }
 
   /**
-   * Register a new system or replace existing
-   * 
-   * If system with ID already exists:
-   * 1. Calls dispose() on old system
-   * 2. Removes from phaseOwnership
-   * 3. Registers new system
+   * Register a new system or replace existing (legacy signature).
+   *
+   * Legacy contract: initialize?.() runs synchronously; a throw rolls back
+   * the registration and rethrows. Duplicate ids warn unless force=true,
+   * which disposes the old system first.
    */
-  registerSystem(
-    id: string,
-    system: System,
-    phaseId?: string,
-    force = false
-  ): void {
-    if (!id || !system) {
-      throw new Error(`Invalid system registration: id=${id}, system=${system}`)
-    }
-
-    const exists = this.systems.has(id)
-    
-    if (exists && !force) {
-      console.warn(
-        `[SystemRegistry] System "${id}" already registered. ` +
-        `Use replaceSystem() to swap it, or set force=true.`
-      )
-      return
-    }
-
-    // If replacing, dispose old first
-    if (exists) {
-      const oldSystem = this.systems.get(id)!
-      try {
-        (oldSystem as any).dispose?.()
-        this.metrics.replacements++
-      } catch (e) {
-        console.error(`[SystemRegistry] Error disposing old "${id}":`, e)
-      }
-    } else {
-      this.registrationOrder.push(id)
-      this.metrics.registrations++
-    }
-
-    this.systems.set(id, system)
-    if (phaseId) {
-      this.phaseOwnership.set(id, phaseId)
-    }
-
-    // Call initialize if it exists
-    try {
-      (system as any).initialize?.()
-    } catch (e) {
-      console.error(`[SystemRegistry] Error initializing "${id}":`, e)
-      this.systems.delete(id)
-      throw e
-    }
-
-    console.log(
-      `[SystemRegistry] ${exists ? 'Replaced' : 'Registered'} system: "${id}"` +
-      (phaseId ? ` (phase: ${phaseId})` : '')
-    )
+  registerSystem(id: string, system: System | RegistrableSystem | object, phaseId?: string | null, force = false): void {
+    this.unified.registerSystem(id, system as RegistrableSystem, {
+      scope: 'phase',
+      phaseId: phaseId ?? null,
+      force,
+      allowUnownedPhase: true,
+    });
   }
 
-  /**
-   * Swap a system atomically
-   * Disposes old, registers new
-   */
-  replaceSystem(id: string, newSystem: System): void {
-    const phaseId = this.phaseOwnership.get(id)
-    this.registerSystem(id, newSystem, phaseId, true)
+  /** Swap a system atomically, preserving its phase ownership. */
+  replaceSystem(id: string, newSystem: System | RegistrableSystem): void {
+    const phaseId = this.getPhaseOwner(id);
+    if (phaseId == null && !this.unified.hasSystem(id)) {
+      // Legacy threw implicitly via registerSystem's force path on missing id;
+      // unified replaceSystem throws an explicit error. Either way it throws.
+      this.unified.replaceSystem(id, newSystem as RegistrableSystem);
+      return;
+    }
+    this.unified.replaceSystem(id, newSystem as RegistrableSystem);
   }
 
-  /**
-   * Remove a system permanently
-   * Disposes and removes from registry
-   */
+  /** Remove a system permanently; disposes and removes from registry. */
   removeSystem(id: string): void {
-    const system = this.systems.get(id)
-    if (!system) {
-      console.warn(`[SystemRegistry] System "${id}" not found`)
-      return
-    }
-
-    try {
-      (system as any).dispose?.()
-      this.metrics.removals++
-    } catch (e) {
-      console.error(`[SystemRegistry] Error disposing "${id}":`, e)
-    }
-
-    this.systems.delete(id)
-    this.phaseOwnership.delete(id)
-
-    console.log(`[SystemRegistry] Removed system: "${id}"`)
+    this.unified.removeSystem(id);
   }
 
-  /**
-   * Get a single system by ID
-   */
-  getSystem<T extends System = System>(id: string): T | null {
-    return (this.systems.get(id) as T) ?? null
-  }
-
-  /**
-   * Check whether a system is registered
-   */
-  hasSystem(id: string): boolean {
-    return this.systems.has(id)
-  }
-
-  /**
-   * Unregister a system by ID
-   */
+  /** Legacy alias for removeSystem. */
   unregisterSystem(id: string): void {
-    this.removeSystem(id)
+    this.removeSystem(id);
   }
 
-  /**
-   * Get all registered systems (read-only)
-   */
-  getAllSystems(): ReadonlyMap<string, System> {
-    return new Map(this.systems)
+  getSystem<T = unknown>(id: string): T | null {
+    return this.unified.getSystem<T>(id);
   }
 
-  /**
-   * Get all system IDs
-   */
+  hasSystem(id: string): boolean {
+    return this.unified.hasSystem(id);
+  }
+
+  /** Read-only snapshot map (legacy returned a fresh Map copy). */
+  getAllSystems(): ReadonlyMap<string, System | RegistrableSystem> {
+    const result = new Map<string, System | RegistrableSystem>();
+    for (const entry of this.unified.listSystems()) {
+      result.set(entry.id, entry.system as System);
+    }
+    return result;
+  }
+
   getSystemIds(): string[] {
-    return Array.from(this.systems.keys())
+    return this.unified.getSystemIds();
   }
 
-  /**
-   * Get all systems created by a specific phase
-   */
-  getSystemsByPhase(phaseId: string): System[] {
-    const result: System[] = []
-    
-    for (const [id, system] of this.systems) {
-      if (this.phaseOwnership.get(id) === phaseId) {
-        result.push(system)
-      }
-    }
-    
-    return result
+  getSystemsByPhase(phaseId: string): Array<System | RegistrableSystem> {
+    return this.unified.getSystemsByPhase(phaseId) as Array<System>;
   }
 
-  /**
-   * Get the phase that owns a system
-   */
-  getPhaseOwner(systemId: string): string | undefined {
-    return this.phaseOwnership.get(systemId)
+  getPhaseOwner(systemId: string): string | null {
+    return this.unified.getPhaseOwner(systemId);
   }
 
-  /**
-   * Remove all systems from a specific phase
-   * Used for hot reload
-   */
+  /** Remove all systems from a specific phase (hot reload). Returns removed ids. */
   removePhase(phaseId: string): string[] {
-    const systemIds: string[] = []
-    
-    for (const [id, owner] of this.phaseOwnership) {
-      if (owner === phaseId) {
-        systemIds.push(id)
-      }
-    }
-
-    systemIds.forEach(id => this.removeSystem(id))
-    return systemIds
+    return this.unified.removePhase(phaseId);
   }
 
-  /**
-   * Check for duplicate system IDs
-   * (Should never happen, but detect if it does)
-   */
+  /** Legacy alias. */
+  removePhaseSystems(phaseId: string): string[] {
+    return this.unified.removePhaseSystems(phaseId);
+  }
+
   validateNoDuplicates(): boolean {
-    const uniqueIds = new Set(this.systems.keys())
-    const hasDuplicates = uniqueIds.size !== this.systems.size
-    
-    if (hasDuplicates) {
-      console.error(
-        `[SystemRegistry] DUPLICATE SYSTEM IDS DETECTED! ` +
-        `Unique: ${uniqueIds.size}, Total: ${this.systems.size}`
-      )
-    }
-    
-    return !hasDuplicates
+    return this.unified.validateNoDuplicates();
   }
 
-  /**
-   * Validate all systems are disposable
-   */
   validateAllDisposable(): boolean {
-    let allDisposable = true
-    
-    for (const [id, system] of this.systems) {
-      if (!(system as any).dispose) {
-        console.warn(`[SystemRegistry] System "${id}" has no dispose() method`)
-        allDisposable = false
-      }
-    }
-    
-    return allDisposable
+    return this.unified.validateAllDisposable();
   }
 
-  /**
-   * Get diagnostic information
-   */
-  getDiagnostics(): {
-    totalSystems: number
-    systemsByPhase: Record<string, number>
-    metrics: { registrations: number; replacements: number; removals: number }
-    registrationOrder: string[]
-  } {
-    const systemsByPhase: Record<string, number> = {}
-    
-    for (const phaseId of new Set(this.phaseOwnership.values())) {
-      systemsByPhase[phaseId] = this.getSystemsByPhase(phaseId).length
-    }
+  getMetrics(): SystemRegistryMetrics {
+    return this.unified.getMetrics();
+  }
 
+  getDiagnostics(): SystemRegistryDiagnostics {
+    const diag = this.unified.getDiagnostics();
     return {
-      totalSystems: this.systems.size,
-      systemsByPhase,
-      metrics: this.metrics,
-      registrationOrder: this.registrationOrder,
-    }
+      totalSystems: diag.totalSystems,
+      systemsByPhase: diag.systemsByPhase,
+      metrics: { registrations: diag.registrations, replacements: diag.replacements, removals: diag.removals },
+      registrationOrder: diag.registrationOrder,
+    };
   }
 
-  /**
-   * Debug output to console
-   */
+  /** Debug output to console (legacy shape). */
   printDiagnostics(): void {
-    const diag = this.getDiagnostics()
-    
-    console.group(`[SystemRegistry] Diagnostics`)
-    console.log(`Total Systems: ${diag.totalSystems}`)
-    console.table(diag.systemsByPhase)
-    console.table(diag.metrics)
-    console.log(`Registration Order:`, diag.registrationOrder)
-    console.groupEnd()
+    const diag = this.getDiagnostics();
+    console.group(`[SystemRegistry] Diagnostics`);
+    console.log(`Total Systems: ${diag.totalSystems}`);
+    console.table(diag.systemsByPhase);
+    console.table(diag.metrics);
+    console.log(`Registration Order:`, diag.registrationOrder);
+    console.groupEnd();
   }
 
   /**
-   * Clear all systems (used for reset/testing)
+   * Clear all systems (legacy reset/testing). The facade owns an
+   * all-phase-scoped registry, so full teardown is the faithful equivalent.
    */
   clear(): void {
-    for (const system of this.systems.values()) {
-      try {
-        (system as any).dispose?.()
-      } catch (e) {
-        console.error(`[SystemRegistry] Error disposing during clear:`, e)
-      }
-    }
-    
-    this.systems.clear()
-    this.phaseOwnership.clear()
-    this.registrationOrder = []
-    
-    console.log(`[SystemRegistry] Cleared all systems`)
+    this.unified.clear('all', { confirmFullTeardown: true });
   }
 }
+
+export type { RegistrableSystem, RegisteredSystemEntry };

@@ -80,6 +80,11 @@ export interface SystemRegistryOptions {
   now?: () => number;
   /** Injectable logger. Default: console, gated on globalThis.DEBUG_SYSTEMS. */
   logger?: SystemRegistryLogger;
+  /**
+   * Prefix for all log/warn messages (e.g. '[SystemRegistry]'). Used by
+   * legacy facades that must reproduce their historical console output.
+   */
+  messagePrefix?: string;
 }
 
 // ─── Implementation ─────────────────────────────────────────────────────────
@@ -91,11 +96,13 @@ export class UnifiedSystemRegistry {
   private readonly registrationOrder: string[] = [];
   private readonly now: () => number;
   private readonly logger: SystemRegistryLogger;
+  private readonly messagePrefix: string;
   private nextSequence = 0;
   private metrics: SystemRegistryMetrics = { registrations: 0, replacements: 0, removals: 0 };
 
   constructor(options: SystemRegistryOptions = {}) {
     this.now = options.now ?? Date.now;
+    this.messagePrefix = options.messagePrefix ?? '[UnifiedSystemRegistry]';
     this.logger =
       options.logger ??
       ({
@@ -122,6 +129,12 @@ export class UnifiedSystemRegistry {
    * - 'kernel' scope: long-lived singleton; phase teardowns never touch it.
    * - 'phase' scope: owned by `phaseId`; disposed by removePhase()/clearPhase().
    *
+   * A phaseId is REQUIRED for phase scope by default; passing
+   * `{ allowUnownedPhase: true }` (or the registerPhaseSystem convenience
+   * overload without a phaseId) mirrors the legacy runner, which allowed
+   * phase-less registration. Unowned phase systems live in the pseudo-phase
+   * `null` and are still 'phase'-scoped (phase teardown-safe).
+   *
    * Registration semantics (inherited from the legacy kernel runner):
    *   - If the id already exists and `force` is false: warn + keep existing.
    *   - If the id already exists and `force` is true: dispose the old system
@@ -134,20 +147,26 @@ export class UnifiedSystemRegistry {
   registerSystem(
     id: string,
     system: RegistrableSystem,
-    options: { scope: SystemRegistryScope; phaseId?: string; force?: boolean } = { scope: 'phase' },
+    options: {
+      scope: SystemRegistryScope;
+      phaseId?: string | null;
+      force?: boolean;
+      allowUnownedPhase?: boolean;
+    } = { scope: 'phase' },
   ): void {
     if (!id || !system) {
       throw new Error(`Invalid system registration: id=${id}`);
     }
-    const { scope, phaseId = 'core', force = false } = options;
-    if (scope === 'phase' && !phaseId) {
+    const { scope, phaseId, force = false, allowUnownedPhase = false } = options;
+    if (scope === 'phase' && phaseId == null && !allowUnownedPhase) {
       throw new Error(`Phase-scoped system "${id}" requires a phaseId`);
     }
+    const effectivePhaseId = scope === 'phase' ? (phaseId ?? null) : null;
 
     const existing = this.systems.get(id);
     if (existing && !force) {
       this.logger.warn(
-        `[UnifiedSystemRegistry] System "${id}" already registered. ` +
+        `${this.messagePrefix} System "${id}" already registered. ` +
           `Use replaceSystem() to swap it, or set force=true.`,
       );
       return;
@@ -165,27 +184,40 @@ export class UnifiedSystemRegistry {
       id,
       system,
       scope,
-      phaseId: scope === 'phase' ? phaseId : null,
+      phaseId: effectivePhaseId,
       registeredAt: this.now(),
       sequence: this.nextSequence++,
     };
 
     this.systems.set(id, entry);
-    this.addToPhase(phaseId, id, scope);
+    if (effectivePhaseId != null) {
+      this.addToPhase(effectivePhaseId, id);
+    }
 
     // Synchronous init-or-rollback (legacy contract).
     try {
       system.initialize?.();
     } catch (error) {
       this.systems.delete(id);
-      this.removeFromPhase(id, existing?.phaseId ?? phaseId);
+      if (existing?.phaseId != null) {
+        this.addToPhase(existing.phaseId, id);
+      } else if (existing) {
+        // previous entry was unowned phase-scope; restore it via direct map surgery below
+      }
+      if (existing) {
+        this.systems.set(id, existing);
+      } else if (effectivePhaseId != null) {
+        this.removeFromPhase(id, effectivePhaseId);
+      }
       // registrationOrder keeps the id (legacy pinned quirk: registrations
       // count is NOT decremented on rollback).
-      this.logger.error(`[UnifiedSystemRegistry] Initialization of "${id}" failed; rolled back.`, error);
+      this.logger.error(`${this.messagePrefix} Initialization of "${id}" failed; rolled back.`, error);
       throw error;
     }
 
-    this.logger.debug(`[UnifiedSystemRegistry] Registered "${id}" (${scope}${scope === 'phase' ? `:${phaseId}` : ''})`);
+    this.logger.debug(
+      `${this.messagePrefix} Registered "${id}" (${scope}${scope === 'phase' ? `:${effectivePhaseId ?? 'unowned'}` : ''})`,
+    );
   }
 
   /** Register into the kernel scope (long-lived singleton). */
@@ -194,8 +226,53 @@ export class UnifiedSystemRegistry {
   }
 
   /** Register into a phase scope. Convenience wrapper. */
-  registerPhaseSystem(id: string, system: RegistrableSystem, phaseId = 'core', force = false): void {
-    this.registerSystem(id, system, { scope: 'phase', phaseId, force });
+  registerPhaseSystem(id: string, system: RegistrableSystem, phaseId?: string | null, force = false): void {
+    this.registerSystem(id, system, {
+      scope: 'phase',
+      phaseId: phaseId ?? null,
+      force,
+      allowUnownedPhase: true,
+    });
+  }
+
+  /**
+   * Silent upsert used by metadata-oriented registries: stores the entry
+   * WITHOUT calling initialize() or dispose() and WITHOUT logging. Phase
+   * ownership inherits from an existing entry when present, so re-registering
+   * (the legacy "merge" pattern) preserves the original phase.
+   */
+  upsertSystem(
+    id: string,
+    system: RegistrableSystem,
+    options: { scope?: SystemRegistryScope; phaseId?: string | null } = {},
+  ): void {
+    if (!id || !system) {
+      throw new Error(`Invalid system registration: id=${id}`);
+    }
+    const scope = options.scope ?? 'kernel';
+    const existing = this.systems.get(id);
+    const effectivePhaseId = scope === 'phase' ? (options.phaseId ?? existing?.phaseId ?? null) : null;
+
+    const entry: RegisteredSystemEntry = {
+      id,
+      system,
+      scope,
+      phaseId: effectivePhaseId,
+      registeredAt: existing?.registeredAt ?? this.now(),
+      sequence: existing?.sequence ?? this.nextSequence++,
+    };
+
+    this.systems.set(id, entry);
+    if (existing && existing.phaseId !== effectivePhaseId) {
+      this.removeFromPhase(id, existing.phaseId);
+    }
+    if (effectivePhaseId != null) {
+      this.addToPhase(effectivePhaseId, id);
+    }
+    if (!existing) {
+      this.metrics.registrations++;
+      this.registrationOrder.push(id);
+    }
   }
 
   /** Atomically swap a system, preserving its original scope and phase. */
@@ -262,14 +339,14 @@ export class UnifiedSystemRegistry {
   removeSystem(id: string): void {
     const entry = this.systems.get(id);
     if (!entry) {
-      this.logger.warn(`[UnifiedSystemRegistry] System "${id}" not found`);
+      this.logger.warn(`${this.messagePrefix} System "${id}" not found`);
       return;
     }
     this.disposeSystemQuietly(entry);
     this.systems.delete(id);
     this.removeFromPhase(id, entry.phaseId);
     this.metrics.removals++;
-    this.logger.debug(`[UnifiedSystemRegistry] Removed "${id}"`);
+    this.logger.debug(`${this.messagePrefix} Removed "${id}"`);
   }
 
   /**
@@ -333,7 +410,7 @@ export class UnifiedSystemRegistry {
     let allDisposable = true;
     for (const entry of this.systems.values()) {
       if (typeof (entry.system as { dispose?: unknown }).dispose !== 'function') {
-        this.logger.warn(`[UnifiedSystemRegistry] System "${entry.id}" has no dispose() method`);
+        this.logger.warn(`${this.messagePrefix} System "${entry.id}" has no dispose() method`);
         allDisposable = false;
       }
     }
@@ -361,8 +438,7 @@ export class UnifiedSystemRegistry {
 
   // ─── Internals ─────────────────────────────────────────────────────────────
 
-  private addToPhase(phaseId: string, id: string, scope: SystemRegistryScope): void {
-    if (scope !== 'phase') return;
+  private addToPhase(phaseId: string, id: string): void {
     let ids = this.phaseOwnership.get(phaseId);
     if (!ids) {
       ids = new Set();
@@ -384,7 +460,7 @@ export class UnifiedSystemRegistry {
     try {
       entry.system.dispose?.();
     } catch (error) {
-      this.logger.error(`[UnifiedSystemRegistry] Error disposing "${entry.id}"`, error);
+      this.logger.error(`${this.messagePrefix} Error disposing "${entry.id}"`, error);
     }
   }
 }
