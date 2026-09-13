@@ -2,10 +2,10 @@ export { initModeManager, getModeManager } from '../../2-systems/gameplay/modes/
 export { EditorController } from '../editor/EditorController';
 export { ComponentInspector } from '../editor/ComponentInspector';
 export { SceneSerializationSystem } from '../editor/SceneSerializationSystem';
-export { PlayController } from '../../0-foundation/foundation/PlayController';
-export { initStateManager, getStateManager } from '../../0-foundation/foundation/state/StateManager';
+export { PlayController } from '@engine/4-runtime/runtime/foundation/PlayController';
+export { initStateManager, getStateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 export { EntityManager } from '@engine/1-kernel/core/public-api';
-export { EntityRenderer } from '@engine/1-kernel/core/public-api';
+export { EntityRenderer } from '../../2-systems/render/EntityRenderer';
 export { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 export { TransformSystem } from '@engine/1-kernel/core/public-api';
 export { SceneGraph } from '@engine/1-kernel/core/public-api';
@@ -33,18 +33,18 @@ export {
   type SystemContext,
   type SystemCapabilities,
 } from '@engine/1-kernel/core/public-api';
-export { PhysGunSystem } from '../../2-systems/gameplay/systems/PhysGunSystem';
-export { InteractionManager } from '../../2-systems/gameplay/systems/InteractionManager';
-export { PickupSystem } from '../../2-systems/gameplay/systems/PickupSystem';
-export { InventoryGridManager } from '../../2-systems/gameplay/systems/InventoryGridManager';
-export { ToolbarSystem } from '../../2-systems/gameplay/systems/ToolbarSystem';
+export { PhysGunSystem } from '../../2-systems/gameplay/systems/interaction/PhysGunSystem';
+export { InteractionManager } from '../../2-systems/gameplay/systems/interaction/InteractionManager';
+export { PickupSystem } from '../../2-systems/gameplay/systems/interaction/PickupSystem';
+export { InventoryGridManager } from '../../2-systems/gameplay/systems/inventory/InventoryGridManager';
+export { ToolbarSystem } from '../../2-systems/gameplay/systems/inventory/ToolbarSystem';
 export { DataRegistry } from '../../2-systems/gameplay/systems/gas/DataRegistry';
 export { EntityAttributeStore } from '../../2-systems/gameplay/systems/gas/AttributeContainer';
 export { EffectSystem } from '../../2-systems/gameplay/systems/gas/EffectSystem';
 export { ItemInstanceSystem } from '../../2-systems/gameplay/systems/gas/ItemInstanceSystem';
-export { ResourceManager } from '../../2-systems/gameplay/systems/ResourceManager';
-export { SpatialPartitionSystem } from '../../2-systems/gameplay/systems/SpatialPartitionSystem';
-export { CullingSystem } from '../../2-systems/gameplay/systems/CullingSystem';
-export { SpatialGridSystem } from '../../2-systems/gameplay/systems/SpatialGridSystem';
-export { VisibilitySystem } from '../../2-systems/gameplay/systems/VisibilitySystem';
-export { SimulationActivationSystem } from '../../2-systems/gameplay/systems/SimulationActivationSystem';
+export { ResourceManager } from '../../2-systems/gameplay/systems/assets/ResourceManager';
+export { SpatialPartitionSystem } from '../../2-systems/gameplay/systems/physics/SpatialPartitionSystem';
+export { CullingSystem } from '../../2-systems/gameplay/systems/rendering/CullingSystem';
+export { SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
+export { VisibilitySystem } from '../../2-systems/gameplay/systems/rendering/VisibilitySystem';
+export { SimulationActivationSystem } from '../../2-systems/gameplay/systems/world/SimulationActivationSystem';

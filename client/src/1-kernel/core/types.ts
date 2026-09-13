@@ -23,6 +23,26 @@
 
 import type { WorldProductionSyncPayload } from '@shared/contracts';
 
+// ─── Inventory Grid (canonical data shape) ───────────────────────────────────
+
+/**
+ * Canonical grid item shape for the inventory feature.
+ *
+ * Defined here (kernel) because the INVENTORY_READY event contract below
+ * references it; higher layers (2-systems InventoryGridManager) re-export /
+ * alias it. This keeps the dependency direction lawful: the event payload
+ * type never imports upward from the kernel.
+ */
+export interface InventoryGridItem {
+  instanceId: string;
+  itemId:     string;
+  gridX:      number;
+  gridY:      number;
+  quantity:   number;
+  equipped:   boolean;
+  metadata?:  Record<string, unknown>;
+}
+
 // ─── Entity ID ────────────────────────────────────────────────────────────────
 
 /** Stable, globally-unique identifier for a live entity. */
@@ -357,6 +377,23 @@ export interface GameEvents {
     closeCode?: number;
     closeReason?: string;
     wasClean?: boolean;
+  };
+
+  /** Server-confirmed combat resolution broadcast (hitscan/projectile hit). */
+  COMBAT_EVENT: {
+    shooterId: string;
+    serverTick: number;
+    sequence: number;
+    weaponId: string;
+    origin: [number, number, number];
+    target: [number, number, number] | null;
+    hitEntityId: string | null;
+    hitPoint?: [number, number, number] | null;
+  };
+
+  /** Remote entity registry was torn down (disconnect / session reset). */
+  entity_registry_teardown: {
+    timestamp: number;
   };
 
   /** Generic replication pipeline lifecycle event. */
@@ -710,6 +747,16 @@ export interface GameEvents {
     timestamp: number;
   };
 
+  /** Server confirmed horde encounter start */
+  horde_start_confirmed: {
+    playerId: string;
+    timestamp: number;
+  };
+  HORDE_START_CONFIRMED: {
+    playerId: string;
+    timestamp: number;
+  };
+
   /** A runtime encounter finished and released its active budget slot. */
   ENCOUNTER_FINISHED: {
     encounterType: 'horde';
@@ -794,7 +841,7 @@ export interface GameEvents {
     equippedWeapon: string | null;
     equippedArmor:  string | null;
     /** Full list of grid items fetched from the server inventory endpoint. */
-    items:          import('../../2-systems/gameplay/systems/InventoryGridManager').GridItem[];
+    items:          InventoryGridItem[];
   };
 
   /**

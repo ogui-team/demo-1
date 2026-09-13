@@ -174,8 +174,9 @@ export { UndoRedoSystem } from './UndoRedoSystem';
 export type { UndoRedoAction, UndoRedoSnapshot } from './UndoRedoSystem';
 
 // ─── Entity Rendering ────────────────────────────────────────────────────────
-export { EntityRenderer } from '@engine/2-systems/render/EntityRenderer';
-export type { RenderComponentData } from '@engine/2-systems/render/EntityRenderer';
+// EntityRenderer lives in 2-systems/render (moved out of the kernel by the
+// systems restructure). Layer rules forbid the kernel barrel from re-exporting
+// upward, so consumers should reference the 2-systems module directly.
 
 // ─── Scripting System ──────────────────────────────────────────────────────
 export { ScriptingSystem, LifetimeScript, SpinScript } from './ScriptingSystem';
