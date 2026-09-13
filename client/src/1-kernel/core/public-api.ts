@@ -10,8 +10,8 @@
  *   import { EntityManager, Entity, ... } from '@engine/core/public-api'
  * 
  * NOT:
- *   import { EntityManager } from '@engine/core/EntityManager'
- *   import { Entity } from '@engine/core/Entity'
+ *   import { EntityManager } from './EntityManager'
+ *   import { Entity } from './Entity'
  * 
  * ============================================================================
  */
@@ -88,6 +88,10 @@ export {
   getSystemDebugProperties,
   getSystemDebugValue,
   setSystemDebugValue,
+  bindRuntimeRegistry,
+  unbindRuntimeRegistry,
+  resetKernelRegistry,
+  isRuntimeRegistryBound,
 } from './SystemRegistry';
 
 export type {
@@ -170,8 +174,8 @@ export { UndoRedoSystem } from './UndoRedoSystem';
 export type { UndoRedoAction, UndoRedoSnapshot } from './UndoRedoSystem';
 
 // ─── Entity Rendering ────────────────────────────────────────────────────────
-export { EntityRenderer } from './EntityRenderer';
-export type { RenderComponentData } from './EntityRenderer';
+export { EntityRenderer } from '@engine/2-systems/render/EntityRenderer';
+export type { RenderComponentData } from '@engine/2-systems/render/EntityRenderer';
 
 // ─── Scripting System ──────────────────────────────────────────────────────
 export { ScriptingSystem, LifetimeScript, SpinScript } from './ScriptingSystem';

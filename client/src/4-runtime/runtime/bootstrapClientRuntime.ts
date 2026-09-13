@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import * as Engine from '../../0-foundation/foundation/Engine';
-import type { ExtendedConfig } from '../../0-foundation/foundation/EngineTypes';
-import { flightRecorder } from '../../0-foundation/foundation/state/FlightRecorder';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
+import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { initDebugManager } from '../diagnostics/debug';
 import { FeatureManager } from '../../1-kernel/core/FeatureManager';
+import { setEngineControllerStateManager } from '../../1-kernel/core/EngineController';
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import { GameModeManager } from '../../2-systems/gameplay/game/GameModeManager';
 import { GameModeSystem, FFAMode, FreeplayMode, RoundBasedMode, SandboxMode } from '../../2-systems/gameplay/game/GameModeSystem';
@@ -11,25 +12,25 @@ import { PlayerModelSystem } from '../../2-systems/gameplay/game/PlayerModelSyst
 import { ViewModelSystem } from '../../2-systems/gameplay/game/ViewModelSystem';
 import { MenuIdentitySystem } from '../ui/MenuIdentitySystem';
 import { CharacterActorSystem } from '../../2-systems/gameplay/game/CharacterActorSystem';
-import { GameLaunchCoordinator } from '../../2-systems/gameplay/game/GameLaunchCoordinator';
+import { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
 import { SessionLifecycleCoordinator } from '../../2-systems/gameplay/game/SessionLifecycleCoordinator';
 import { WorldObjectAuthorityService } from '../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import { RuntimeDiagnosticsCoordinator } from '../diagnostics/debug/RuntimeDiagnosticsCoordinator';
 import type { RuntimeMetricsReporter } from '../diagnostics/debug/RuntimeMetricsReporter';
 import { WeaponPresentationSystem } from '../../2-systems/gameplay/game/WeaponPresentationSystem';
 import { HUDSystem } from '../../2-systems/gameplay/systems/HUDSystem';
-import { PhysicsSystem } from '../../2-systems/gameplay/systems/PhysicsSystem';
+import { PhysicsSystem } from '../../2-systems/gameplay/systems/physics/PhysicsSystem';
 import { HealthSystem } from '../../2-systems/gameplay/systems/HealthSystem';
-import { WeaponSystem } from '../../2-systems/gameplay/systems/WeaponSystem';
-import { InventorySystem } from '../../2-systems/gameplay/systems/InventorySystem';
-import { PrefabSystem } from '../../2-systems/gameplay/systems/PrefabSystem';
-import { MaterialManager } from '../../2-systems/gameplay/systems/MaterialManager';
-import { AudioSystem } from '../../2-systems/gameplay/systems/AudioSystem';
-import { PathfindingSystem } from '../../2-systems/gameplay/systems/PathfindingSystem';
-import { VFXMaker } from '../../2-systems/gameplay/systems/VFXMaker';
-import { VFXSystem } from '../../2-systems/gameplay/systems/VFXSystem';
-import { AdaptiveRuntimeLayer, type AdaptiveContentPack } from '../../2-systems/gameplay/systems/AdaptiveRuntimeLayer';
-import { GameAudioManager } from '../../2-systems/gameplay/systems/GameAudioManager';
+import { WeaponSystem } from '../../2-systems/gameplay/systems/combat/WeaponSystem';
+import { InventorySystem } from '../../2-systems/gameplay/systems/inventory/InventorySystem';
+import { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import { MaterialManager } from '../../2-systems/gameplay/systems/assets/MaterialManager';
+import { AudioSystem } from '../../2-systems/gameplay/systems/audio/AudioSystem';
+import { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
+import { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
+import { AdaptiveRuntimeLayer, type AdaptiveContentPack } from '../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
+import { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
 import { SpriteAtlasSystem } from '../../2-systems/gameplay/systems/2d/SpriteAtlasSystem';
 import { Camera2DSystem } from '../../2-systems/gameplay/systems/2d/Camera2DSystem';
 import { SpriteAnimationSystem } from '../../2-systems/gameplay/systems/2d/SpriteAnimationSystem';
@@ -43,8 +44,8 @@ import { SpritePrefabExtension } from '../../2-systems/gameplay/systems/2d/Sprit
 import type { FoliageSystem } from '../../2-systems/gameplay/systems/2d/FoliageSystem';
 import type { FoliageEntityBridgeSystem } from '../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
 import { UndoRedoSystem } from '../../1-kernel/core/UndoRedoSystem';
-import { SpawnSystem } from '../../2-systems/gameplay/systems/SpawnSystem';
-import { HordeSystem } from '../../2-systems/gameplay/systems/HordeSystem';
+import { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
+import { HordeSystem } from '../../2-systems/gameplay/systems/spawning/HordeSystem';
 import { ReplaySystem } from '../../1-kernel/core/ReplaySystem';
 import { ObjectCreatorSystem } from '../../2-systems/gameplay/game/ObjectCreatorSystem';
 import { ScriptedLevelSystem } from '../../2-systems/gameplay/game/ScriptedLevelSystem';
@@ -58,6 +59,9 @@ import { AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySyste
 import { GASBridge } from '../../2-systems/gameplay/systems/gas/GASBridge';
 import { runDOD_HealthBufferTest } from '../tests/DOD_HealthBufferTest';
 import { registerRuntimeSystems, registerSaveLoadHandlers } from './bootstrap/systemRegistration';
+import { bootstrapGameplayInputStack } from './bootstrap/bootstrapInputStack';
+import { bootstrapGameplayInventoryStack } from './bootstrap/bootstrapInventoryStack';
+import { bootstrapEditorDraftingStack } from './bootstrap/bootstrapEditorStack';
 import { bootstrapRuntimeEventHandlers, bootstrapDebugTestEntitiesIfEnabled } from './bootstrap/runtimeEventHandlers';
 import { initDebugMenu } from './DebugMenu';
 import adaptiveRuntimePack from '../../2-systems/gameplay/game/data/adaptiveRuntimePack.json';
@@ -74,6 +78,7 @@ import { MultiplayerRuntimeCoordinator } from './coordinators/MultiplayerRuntime
 import { EditorAuthorityCoordinator } from './EditorAuthorityCoordinator';
 import { SceneSerializationSystem } from '../editor/SceneSerializationSystem';
 import { WorldBuildService } from './WorldBuildService';
+import { PrefabPlacementSystem } from '../editor/tools/PrefabPlacementSystem';
 import { RendererRebindService } from './RendererRebindService';
 import { TitanContentPipeline } from '../content/TitanContentPipeline';
 import { RuntimeAuxiliaryAssembly } from './RuntimeAuxiliaryAssembly';
@@ -108,7 +113,7 @@ import {
   SCHEMA_PATHS,
   StateHydrationGuard,
   STATE_LOADING,
-} from '../../0-foundation/foundation/state/hydrateStateManager';
+} from '@engine/4-runtime/runtime/foundation/state/hydrateStateManager';
 import {
   getContextDeps,
   getDefaultServerHttpUrl,
@@ -332,6 +337,30 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   // ─ DEBUG MENU: Initialize F6-toggled debug UI
   initDebugMenu();
+
+  // ─ DIAGNOSTICS HUB (?debug=hub | ?debug=hub-api): passive runtime
+  // introspection + invariant checks behind a URL gate. Dynamic imports keep
+  // the hub (and its UI) out of the main chunk.
+  // Gate notes (verified empirically by Gate 1–3 scorecard runs):
+  // - Do NOT prefix with `typeof process !== 'undefined'` — webpack only
+  //   textually replaces process.env.NODE_ENV, so `typeof process` stays a
+  //   runtime check that is FALSE in browsers and the hub never mounted
+  //   (the f15/f16 failures caught this).
+  // - The bare `process.env.NODE_ENV !== 'production'` folds statically in
+  //   webpack builds: true in dev (hub mounts on flag), false in production
+  //   (entire branch dead-code-eliminated — dist/ stays hub-free).
+  if (process.env.NODE_ENV !== 'production') {
+    const debugMode = new URLSearchParams(window.location.search).get('debug');
+    if (debugMode === 'hub-api') {
+      import('@engine/4-runtime/diagnostics/hub/hubApi')
+        .then(({ mountDiagnosticsHubApi }) => mountDiagnosticsHubApi())
+        .catch((error) => console.warn('[DiagnosticsHub] Failed to mount API:', error));
+    } else if (debugMode === 'hub') {
+      import('@engine/4-runtime/diagnostics/hub/hubUi')
+        .then(({ mountDiagnosticsHub }) => mountDiagnosticsHub())
+        .catch((error) => console.warn('[DiagnosticsHub] Failed to mount:', error));
+    }
+  }
   
   // ─ EXPOSE ENGINE: Make Engine available to debug menu and global scope
   (window as any).__Engine = Engine;
@@ -371,6 +400,58 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     listenerRegistry: new EventListenerRegistry(),
   };
   runtimeTeardownRegistry.register(phaseCtx.listenerRegistry);
+
+  // ─ STATE-MIRROR CONVERGENCE (Constraint 3) ─
+  // EngineController.writeStateValue() is a no-op into StateManager unless the
+  // delegate is injected (setEngineControllerStateManager was never called on
+  // any boot path — root cause of the game.mode / ui.hud.mode split-brain).
+  // Bind the state manager that the kernel created so controller transitions
+  // dispatch through the standard state store.
+  setEngineControllerStateManager(stateManager);
+
+  // ─ SHARED CANVAS for stack bootstrapping (Hazard C topology) ─
+  const gameplayCanvas = (Engine.getEngineRenderer()?.domElement as HTMLCanvasElement | undefined)
+    ?? (document.getElementById('canvas') as HTMLCanvasElement | null);
+
+  // ─ GAMEPLAY INVENTORY STACK (Hazard C topology) ─
+  // InventoryGridManager/UI/Toolbar were only constructed on the never-called
+  // full bootstrap path; every Engine.getInventoryGridManager() in the live
+  // coordinators returned null. Construct + bind at the gameplay boundary.
+  bootstrapGameplayInventoryStack({ teardown: runtimeTeardownRegistry });
+
+  // ─ EDITOR DRAFTING STACK (Hazard C topology) ─
+  // WallDraftingTool/SplineDraftingTool/EditorToolCoordinator existed only on
+  // the never-called full bootstrap path; construct + bind at the runtime
+  // bootstrap boundary so the P-menu editor has its drafting tooling.
+  if (gameplayCanvas) {
+    bootstrapEditorDraftingStack({
+      canvas: gameplayCanvas,
+      teardown: runtimeTeardownRegistry,
+      modeManager: modeManager as unknown as Parameters<typeof bootstrapEditorDraftingStack>[0]['modeManager'],
+    });
+  }
+
+  // ─ GAMEPLAY INPUT STACK (Hazard C topology) ─
+  // The minimal kernel bootstrap (bootstrapCoreEngine) is mode-agnostic and
+  // binds playController/inputRouter/inputManager as null. This gameplay/mode
+  // bootstrap phase owns construction of the concrete input stack and binds
+  // it through Engine.bindEngineInputStack (context-binding transition).
+  if (gameplayCanvas) {
+    bootstrapGameplayInputStack({
+      canvas: gameplayCanvas,
+      teardown: runtimeTeardownRegistry,
+      modeManager: modeManager as unknown as {
+        registerListener(listener: {
+          onEnterPlay?(): void;
+          onExitPlay?(): void;
+          onEnterEditor?(): void;
+          onExitEditor?(): void;
+        }): unknown;
+      } | null,
+    });
+  } else {
+    console.error('[RuntimeBootstrap] Input stack not bound: engine canvas not found');
+  }
 
   // Store phase results for hot reload capability
   const phaseResults = new Map<string, any>();
@@ -692,15 +773,22 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   const prefabPlacementSystem = Engine.getPrefabPlacementSystem();
   const editorPainterSystem = Engine.getEditorPainterSystem();
   const triggerVolumeTool = Engine.getTriggerVolumeTool();
-  const sceneSerializationSystem = prefabPlacementSystem
-    ? new SceneSerializationSystem({
-        entityManager: Engine.getEntityManager()!,
-        entityRenderer: Engine.getEntityRenderer()!,
-        prefabPlacementSystem,
-        prefabSystem,
-        worldObjectAuthorityService,
-      })
-    : null;
+  const runtimePrefabPlacementSystem = prefabPlacementSystem ?? new PrefabPlacementSystem({
+    selectionSystem: Engine.getSelectionSystem()!,
+    toolCoordinator: Engine.getEditorToolCoordinator()!,
+    entityManager: Engine.getEntityManager()!,
+    entityRenderer: Engine.getEntityRenderer()!,
+    camera: Engine.getEngineCamera()!,
+    scene: Engine.getEngineScene()!,
+    enableLogging: false,
+  });
+  const sceneSerializationSystem = new SceneSerializationSystem({
+    entityManager: Engine.getEntityManager()!,
+    entityRenderer: Engine.getEntityRenderer()!,
+    prefabPlacementSystem: runtimePrefabPlacementSystem,
+    prefabSystem,
+    worldObjectAuthorityService,
+  });
   const titanContentPipeline = saveLoadManager
     ? new TitanContentPipeline({
         saveLoadManager,
@@ -750,7 +838,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     getRenderer: () => Engine.getEngineRenderer(),
   });
 
-  prefabPlacementSystem?.setRuntimeServices({
+  runtimePrefabPlacementSystem.setRuntimeServices({
     prefabSystem,
     physicsSystem,
     worldObjectAuthorityService,
@@ -759,7 +847,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   Engine.bindExternalSystemContext('componentInspector', componentInspector);
   Engine.bindExternalSystemContext('editorToolCoordinator', editorToolCoordinator);
-  Engine.bindExternalSystemContext('prefabPlacementSystem', prefabPlacementSystem);
+  Engine.bindExternalSystemContext('prefabPlacementSystem', runtimePrefabPlacementSystem);
   Engine.bindExternalSystemContext('editorPainterSystem', editorPainterSystem);
   Engine.bindExternalSystemContext('triggerVolumeTool', triggerVolumeTool);
   Engine.bindExternalSystemContext('sceneSerializationSystem', sceneSerializationSystem);
@@ -850,6 +938,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       startLocalFreeplay: () => gameLaunchCoordinator.startLocalFreeplay(),
       startEngineShowcase: () => gameLaunchCoordinator.startEngineShowcase(),
       startScriptedLevel: (levelId) => gameLaunchCoordinator.startScriptedLevel(levelId),
+      startLaunchMode: (modeId, options) => gameLaunchCoordinator.startLaunchMode(modeId === 'sandbox' ? 'freeplay' : modeId, options),
       hostMultiplayer: (config) => multiplayerRuntime.hostLobby(config),
       joinMultiplayer: (config) => multiplayerRuntime.joinLobby(config),
     },
@@ -1373,13 +1462,25 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     stateManager.set('runtime.debugSeed', seedLabel);
     gameHUD.showNotification('Drift Bomb debug autostart engaged...', 2);
 
-    Engine.timer.setTimeout(() => {
+    const launchWhenMenuReady = (): void => {
+      if (engineController.is('boot')) {
+        engineController.setAppState('menu');
+      }
+      if (!engineController.is('menu')) {
+        Engine.timer.setTimeout(launchWhenMenuReady, 0);
+        return;
+      }
+
       console.log('[DriftBombDebug] Autostart launch', {
+        appState: engineController.state,
+        runtimeMode: engineController.getRuntimeMode(),
         backend: (globalThis as any).__physicsBackend ?? 'legacy',
         seed: seedLabel,
       });
-      gameLaunchCoordinator.startDriftBomb();
-    }, 80);
+      gameLaunchCoordinator.startDriftBomb().then(() => {});
+    };
+
+    Engine.timer.setTimeout(launchWhenMenuReady, 0);
   }
 
   // ===== DETERMINISM SHIM INJECTION =====
@@ -1408,8 +1509,13 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       throw new Error('SystemRegistry not initialized');
     }
 
-    // Create public SDK components
-    const publicSystemRegistry = new PublicSystemRegistry(internalSystemRegistry as any);
+    // PHASE 3: pass the runtime container directly — B and C share the
+    // same UnifiedSystemRegistry instance, so the wrapper's internal lookup
+    // already sees both bootstrap (phase-scoped) and corridor-registered
+    // (kernel-scoped) systems. No manual fallback wiring needed anymore.
+    const publicSystemRegistry = new PublicSystemRegistry(
+      internalSystemRegistry.getUnifiedRegistry(),
+    );
     const publicEventBus = new PublicEventBus(gameBus as any);
     const pluginRegistry = new PluginRegistry();
     const gameEngineSdk = exposeGameEngineSDK(

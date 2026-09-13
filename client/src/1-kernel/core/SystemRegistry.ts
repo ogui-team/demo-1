@@ -51,14 +51,19 @@ export interface RegisteredSystem {
  * Module-scoped observability envelope layered over the unified registry.
  *
  * SEAM 2 of the Strangler Fig migration (audit-approved): raw storage
- * (id -> system) now delegates to a module-scoped UnifiedSystemRegistry
+ * (id -> system) delegates to a module-scoped UnifiedSystemRegistry
  * instance using kernel scope, while THIS module keeps the status/
  * metadata/metrics envelope that consumers (CorridorOrchestrator,
  * EngineController, SystemWatchdog, debug UIs) observe.
  *
- * INSTANCE ISOLATION GUARDRAIL (Phase 2): this unified instance is private
- * to this module and does NOT share memory with the per-engine facade in
- * kernel/SystemRegistry.ts. Unification happens in Phase 3 container wiring.
+ * PHASE 3 RUNTIME WIRING: bindRuntimeRegistry(container) re-points storage
+ * to the engine's runtime container (EngineBootstrapCore's single
+ * UnifiedSystemRegistry), migrating any fallback-registered entries into
+ * it so early corridor registrations are never lost. The fallback instance
+ * is retained so standalone unit tests that access this module directly
+ * (without a bootstrapped engine) never hit uninitialized state.
+ * unbindRuntimeRegistry()/resetKernelRegistry() restore the fallback during
+ * engine teardown / test cleanup to prevent cross-test leaks.
  *
  * Delegation contract preserved byte-for-byte:
  *  - register(): corridor contract enforcement first (unchanged), then
@@ -67,15 +72,51 @@ export interface RegisteredSystem {
  *  - No unregister API existed before and none is added (C never removed).
  */
 class SystemRegistry {
-  private readonly storage: UnifiedSystemRegistry;
+  private storage: UnifiedSystemRegistry;
+  private readonly fallbackStorage: UnifiedSystemRegistry;
   private readonly envelope = new Map<string, RegisteredSystem>();
 
   constructor(options: { now?: () => number; logger?: SystemRegistryLogger } = {}) {
-    this.storage = new UnifiedSystemRegistry({
+    this.fallbackStorage = new UnifiedSystemRegistry({
       now: options.now,
       logger: options.logger ?? { debug() {}, info() {}, warn() {}, error() {} },
       messagePrefix: '[SystemRegistry]',
     });
+    this.storage = this.fallbackStorage;
+  }
+
+  /**
+   * PHASE 3: point storage at the engine runtime container. Entries already
+   * registered on the fallback instance are migrated (upserted, no lifecycle
+   * side-effects) so systems registered before bootstrap survive.
+   */
+  bindRuntimeRegistry(container: UnifiedSystemRegistry): void {
+    if (container === this.storage) return;
+    for (const entry of this.storage.listSystems()) {
+      container.upsertSystem(entry.id, entry.system, { scope: 'kernel' });
+    }
+    this.storage = container;
+  }
+
+  /**
+   * PHASE 3: detach the runtime container and restore the internal fallback
+   * instance. Registered systems are NOT disposed here — teardown ordering is
+   * owned by the engine lifecycle (the container itself is disposed by its
+   * owner); this only restores module state so a subsequent test/bootstrap
+   * starts clean.
+   */
+  unbindRuntimeRegistry(): void {
+    this.storage = this.fallbackStorage;
+  }
+
+  /** @deprecated Use unbindRuntimeRegistry() (alias retained for teardown naming). */
+  resetKernelRegistry(): void {
+    this.unbindRuntimeRegistry();
+  }
+
+  /** True when bound to the engine runtime container (diagnostics/testing). */
+  isRuntimeRegistryBound(): boolean {
+    return this.storage !== this.fallbackStorage;
   }
 
   register(name: string, system: unknown, metadata: SystemDebugMetadata = {}): void {
@@ -309,4 +350,32 @@ export function getSystemDebugValue(name: string, propertyKey: string): unknown 
 
 export function setSystemDebugValue(name: string, propertyKey: string, value: unknown): void {
   registry.writeProperty(name, propertyKey, value);
+}
+
+/**
+ * PHASE 3 runtime wiring: point the module registry's storage at the
+ * engine's runtime container (single UnifiedSystemRegistry). Migrates
+ * fallback-registered entries into it. See class docs.
+ */
+export function bindRuntimeRegistry(container: UnifiedSystemRegistry): void {
+  registry.bindRuntimeRegistry(container);
+}
+
+/**
+ * PHASE 3 teardown: restore the internal fallback storage. Invoke during
+ * engine teardown / test cleanup to prevent cross-test state leaks.
+ * Does NOT dispose systems (container teardown owns lifecycle ordering).
+ */
+export function unbindRuntimeRegistry(): void {
+  registry.unbindRuntimeRegistry();
+}
+
+/** @deprecated Alias for unbindRuntimeRegistry(). */
+export function resetKernelRegistry(): void {
+  registry.unbindRuntimeRegistry();
+}
+
+/** Diagnostics/testing: true when the module registry is bound to a runtime container. */
+export function isRuntimeRegistryBound(): boolean {
+  return registry.isRuntimeRegistryBound();
 }
