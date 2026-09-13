@@ -1,6 +1,8 @@
 # Next-Month Roadmap - June 2026
 
-Last updated: May 20, 2026
+Last updated: May 20, 2026 (status snapshot; see note below)
+
+> **v0.3.1 reconciliation note (September 13, 2026):** Several items in this roadmap have since been completed or superseded: the SystemHealthCorridor → SystemContract rewrite shipped (see `client/src/1-kernel/core/SystemContract.ts`), kernel debug residue was removed in favor of the injectable `IEngineLogger`, and the documentation reconciliation to v0.3.1 is done. Treat the remaining items (input-context regression coverage, editor/docking review, multiplayer hardening) as open work.
 
 ## Current Snapshot
 
@@ -73,7 +75,7 @@ The codebase still carries a large amount of debug logging, debug toggles, and d
 Primary files:
 - [../client/src/4-runtime/gameplay/modes/DriftBombLocalController.ts](../client/src/4-runtime/gameplay/modes/DriftBombLocalController.ts)
 - [../client/src/1-kernel/core/EngineController.ts](../client/src/1-kernel/core/EngineController.ts)
-- [../client/src/1-kernel/core/SystemHealthCorridor.ts](../client/src/1-kernel/core/SystemHealthCorridor.ts)
+- [../client/src/1-kernel/core/SystemContract.ts](../client/src/1-kernel/core/SystemContract.ts) (formerly SystemHealthCorridor)
 - [../client/src/1-kernel/kernel/SystemRegistry.ts](../client/src/1-kernel/kernel/SystemRegistry.ts)
 - [../client/src/4-runtime/ui/SettingsPanel.ts](../client/src/4-runtime/ui/SettingsPanel.ts)
 

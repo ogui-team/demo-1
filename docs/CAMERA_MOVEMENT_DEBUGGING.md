@@ -1,422 +1,128 @@
-# Camera and Movement Systems Debugging Guide
+# Camera and Movement Systems Guide
+
+**Document Status:** v0.3.1 — camera is functional. This guide documents the working architecture and best practices (the former "camera broken" troubleshooting content is obsolete).
 
 ## Camera System Overview
 
 ### Key Files
-- `client/src/2-systems/camera/CameraStateAdapter.ts` - Camera state management
-- `client/src/2-systems/gameplay/game/GameModeSystem.ts` - Mode context provides camera ops
-- `client/src/2-systems/systems/camera/` - Camera-related systems
+- `client/src/2-systems/camera/CameraStateAdapter.ts` — Camera state adapter (THREE ↔ StateManager sync, authority guards)
+- `client/src/1-kernel/core/CameraState.ts` — Canonical camera authority state (`'menu' | 'game' | 'editor' | 'snapshot'`)
+- `client/src/2-systems/render/Camera.ts` — Camera instance management (`getCamera()`, `initCamera()`, perspective/orthographic switching)
+- `client/src/1-kernel/core/EngineController.ts` — Runtime mode + camera authority owner
+- `client/src/2-systems/gameplay/modes/ModeManager.ts` — Mode application incl. camera authority
 
-### Camera Authority
-The ModeManager controls camera authority with these values:
-- `'editor'` - Editor camera mode
-- `'game'` - Game camera mode
+### Camera Authority (Functional — v0.3.1)
 
-**Setting Camera Authority:**
+The authority model is single-writer and controller-guarded:
+
 ```typescript
-// In ModeManager.applyMode()
-setCameraAuthority(options.cameraAuthority ?? 'editor');
+import {
+  setCameraAuthority,
+  getCameraAuthority,
+  canWriteCamera,
+  type CameraAuthority,
+} from '@engine/2-systems/camera/CameraStateAdapter';
+// Authority type: 'menu' | 'game' | 'editor' | 'snapshot'
+// (canonical state lives in @engine/1-kernel/core/CameraState.ts)
 ```
 
-**Switching Modes with Camera:**
-```typescript
-await modeManager.syncFromController('play', { 
-  cameraAuthority: 'game' 
-});
+- `setCameraAuthority(authority)` — set the active authority
+- `getCameraAuthority()` — read it
+- `canWriteCamera(source)` — guard: true only if `source` matches the active authority (or the installed authority controller approves)
+- EngineController registers itself as `CameraAuthorityController` via `setCameraAuthorityController()` during bootstrap; it maintains a snapshot stack: switching to `'snapshot'` pushes the previous authority, `restoreCameraAuthority()` pops it.
+
+### How Mode Switching Drives the Camera (Best Practice)
+
+`EngineController.setRuntimeMode()` applies the camera authority **synchronously** and then delegates to ModeManager:
+
+```text
+EngineController.setRuntimeMode('play')
+  → setInputContext('game')
+  → this.setCameraAuthority('game')            // synchronous, authoritative
+  → modeManager.syncFromController('play', { cameraAuthority: 'game' })
+      → setCameraAuthority('game') + setContext('game')   // ModeManager.applyMode
+      → notifyEnterPlay() listeners
 ```
+
+- Entering editor: `setCameraAuthority('editor')` + `setContext('editor')`; the editor camera snapshot (position/rotation) captured on editor-exit is restored via `CameraStateAdapter.applySnapshot(snapshot, 'editor')`.
+- `ModeManager.setMode()` is intentionally forbidden (throws) — always drive mode changes through `EngineController.setRuntimeMode()`; `ModeManager.syncFromController()` is the sanctioned sync entry.
+- `ModeSwitchOptions.cameraAuthority` overrides the default authority for a mode switch.
+
+### CameraStateAdapter Details
+
+- The adapter subscribes to `camera.fov` state changes and writes base state back to StateManager; camera transform comes from `camera.position.*` / `camera.rotation.*` paths.
+- **StateManager injection:** the bootstrap layer (4-runtime) calls `setStateManagerProvider(provider)` before adapter construction — the 2-systems layer never imports 4-runtime (unidirectional layering).
+- **Structural capability checks (not `instanceof`):** the client bundle and the test harness can resolve two distinct `three` copies; cross-copy `instanceof` breaks even for identical versions. The adapter checks `typeof camera.fov === 'number'` / `typeof camera.updateProjectionMatrix === 'function'` instead.
+- Per-system offsets: `positionOffsets`/`fovOffsets` maps are composed onto the captured base transform; all writes are guarded by `canWriteCamera(authority)`.
 
 ### Getting the Camera
-```typescript
-import { getCamera } from '@engine/2-systems/camera/Camera';
 
-// Get current camera instance
-const camera = getCamera();
-if (camera) {
-  // Access camera properties
-  const position = camera.position; // { x, y, z }
-  const rotation = camera.rotation; // { x, y, z }
-}
+```typescript
+import { getCamera } from '@engine/2-systems/render/Camera';
+
+const camera = getCamera(); // THREE.Camera | null
 ```
 
-### Common Camera Issues
-
-#### 1. Camera Not Following Player
-**Cause:** Camera not attached to player entity or wrong target set.
-
-**Fix:**
-```typescript
-// Ensure player has camera attached
-const playerEntity = getPlayerEntity(playerId);
-if (playerEntity) {
-  camera.setTarget(playerEntity);
-  camera.enableFollowMode();
-}
-```
-
-#### 2. Camera Clipping Through Geometry
-**Cause:** Camera frustum not configured or collision detection disabled.
-
-**Fix:**
-```typescript
-// Configure camera clipping planes
-camera.near = 0.1;
-camera.far = 1000;
-camera.fov = 75;
-
-// Enable collision detection
-camera.setCollisionFlags({
-  enabled: true,
-  mask: 'player',
-});
-```
-
-#### 3. Camera Jitter or Instability
-**Cause:** Frame timing issues or conflicting camera updates.
-
-**Fix:**
-```typescript
-// Ensure camera updates are deterministic
-camera.setUpdateMode('fixed-step', 1/60); // 60 FPS fixed step
-
-// Avoid camera updates in every frame if not needed
-if (cameraNeedsUpdate) {
-  camera.update();
-}
-```
-
-#### 4. Camera Not Switching Between Editor/Play
-**Cause:** ModeManager not setting camera authority on mode switch.
-
-**Fix:**
-```typescript
-// In ModeManager.syncFromController()
-if (mode === 'play') {
-  setCameraAuthority('game');
-  setContext('game');
-}
-if (mode === 'editor') {
-  setCameraAuthority('editor');
-  setContext('editor');
-}
-```
+Camera instance utilities in `render/Camera.ts`: `initCamera()`, `getPerspectiveCamera()`, `createOrthographicCamera()`, `switchToOrthographicCamera()`, `switchToPerspectiveCamera()`, `setCameraPosition()`, `setCameraLookAt()`, `updateCameraAspect()`.
 
 ## Movement System Overview
 
 ### Key Files
-- `client/src/2-systems/gameplay/game/ActorContract.ts` - Actor motion profiles
-- `client/src/2-systems/gameplay/game/PlayerModelSystem.ts` - Player model and movement
-- `client/src/1-kernel/core/InputContext.ts` - Input handling
-- `client/src/1-kernel/core/InputRouter.ts` - Input routing
+- `client/src/2-systems/gameplay/game/ActorContract.ts` — Actor motion profiles
+- `client/src/2-systems/gameplay/game/PlayerModelSystem.ts` — Player model and movement
+- `client/src/1-kernel/core/InputContext.ts` / `InputContextManager.ts` — Input context management
+- `client/src/1-kernel/core/InputRouter.ts` — Input routing
+- `client/src/1-kernel/core/kernel/MovementIntegrateSystem.ts` — Kernel-side movement integration
 
 ### Motion Profile
-Each player has a motion profile defining movement capabilities:
+Each player has a motion profile defining movement capabilities (`ActorContract.ts`):
 
 ```typescript
 export interface ActorMotionProfile {
   moveSpeed: number;        // Base movement speed
-  detectionRange: number;   // How far to detect other entities
+  detectionRange: number;  // How far to detect other entities
   stopRange: number;        // Distance to start stopping
   returnRange: number;      // Distance to return to path
   syncInterval: number;     // How often to sync state
 }
 ```
-
-**Default Values (from ActorContract):**
-- moveSpeed: Configurable per archetype
-- detectionRange: Configurable
-- stopRange: Configurable
-- returnRange: Configurable
-- syncInterval: Configurable
+Values are configurable per archetype (see `packages/shared-contracts` archetype definitions).
 
 ### Input Handling
 
-#### Input Context
-```typescript
-// Set up input context for gameplay
-inputContextManager.setContext(systemContext);
+Input contexts are owned by EngineController: `setRuntimeMode()` switches the input context (`'editor'` / `'game'`) together with camera authority and mode application. The InputRouter forwards movement commands to the player movement system; spawn loadouts may carry `moveSpeed` metadata (`GameModeSystem.SpawnLoadout`).
 
-// Enable movement input for player
-inputContext.enableMovement(playerId, {
-  forwardKey: 'KeyW',
-  backwardKey: 'KeyS',
-  leftKey: 'KeyA',
-  rightKey: 'KeyD',
-});
-```
+**Determinism:** frame-indexed timers and the deterministic time/random/timer shims (`EngineGlobals`) keep movement replay-safe.
 
-#### Input Router
-The input router forwards movement commands to the player movement system:
+## Integration: Camera + Movement (Correct Order)
 
-```typescript
-// In InputRouter.ts, ensure movement is routed
-routeInput('movement', {
-  playerId,
-  direction: { x, y, z },
-  speed: moveSpeed,
-});
-```
-
-### Common Movement Issues
-
-#### 1. Player Can't Move
-**Cause:** 
-- Player not spawned
-- Movement input not enabled
-- Motion profile has zero speed
-
-**Fixes:**
-```typescript
-// Ensure player is spawned
-ctx.spawnPlayer(playerId);
-
-// Enable movement input
-inputContext.enableMovement(playerId);
-
-// Check motion profile has valid speed
-const loadout = modeSystem.getSpawnLoadout(playerId);
-if (loadout.moveSpeed <= 0) {
-  console.warn('Invalid moveSpeed, using default');
-  // Set default or request update
-}
-```
-
-#### 2. Movement Feels "Floaty" or Unresponsive
-**Cause:**
-- Input deadzone not configured
-- Acceleration/deceleration not smoothed
-- Frame rate dependent movement
-
-**Fixes:**
-```typescript
-// Configure input deadzone
-inputContext.setDeadzone(0.1); // 10% deadzone
-
-// Apply acceleration smoothing
-movementSystem.setAcceleration(0.5); // 50% acceleration rate
-movementSystem.setDeceleration(0.8); // 80% deceleration rate
-
-// Use time-based movement
-movementSystem.setSpeedPerSecond(moveSpeed);
-```
-
-#### 3. Player Sliding or No Friction
-**Cause:**
-- Physics collision not configured
-- Friction not applied
-- Movement not respecting collision geometry
-
-**Fixes:**
-```typescript
-// Enable physics collision
-playerEntity.setCollisionEnabled(true);
-
-// Apply friction
-movementSystem.setFriction(0.8); // 80% friction rate
-
-// Check collision layers
-playerEntity.setCollisionLayer('player');
-playerEntity.setCollisionMask(['world', 'static']);
-```
-
-#### 4. Movement Input Not Responding
-**Cause:**
-- Input router not configured for gameplay mode
-- Input context not set up
-- Wrong key mappings
-
-**Fixes:**
-```typescript
-// Set up input context in game mode initialization
-ctx.broadcastEvent('input_context_ready', {
-  playerId,
-  mappings: {
-    moveForward: 'KeyW',
-    moveBackward: 'KeyS',
-    moveLeft: 'KeyA',
-    moveRight: 'KeyD',
-    sprint: 'ShiftLeft',
-    jump: 'Space',
-  }
-});
-
-// Verify input router has gameplay mode registered
-if (!inputRouter.hasMode('gameplay')) {
-  inputRouter.registerMode('gameplay', movementSystem);
-}
-```
-
-#### 5. Multiplayer Movement Desync
-**Cause:**
-- Movement not deterministic
-- Input not replicated correctly
-- Latency not compensated
-
-**Fixes:**
-```typescript
-// Use deterministic movement
-movementSystem.setDeterministicMode(true);
-
-// Frame-indexed timers for replay safety
-movementSystem.setFrameCounter(frameCounter);
-
-// Apply latency compensation
-movementSystem.setLagCompensation(true);
-movementSystem.setLagWindow(100); // 100ms lag window
-```
-
-## Integration: Camera + Movement
-
-### Proper Setup Sequence
-
-1. **Initialize ModeManager**
-```typescript
-modeManager.setSystemContext(systemContext);
-```
-
-2. **Switch to Play Mode**
-```typescript
-await modeManager.syncFromController('play', { 
-  cameraAuthority: 'game' 
-});
-```
-
-3. **Spawn Players**
-```typescript
-const players = ctx.getPlayers();
-for (const player of players) {
-  ctx.spawnPlayer(player.id);
-}
-```
-
-4. **Enable Input**
-```typescript
-inputContext.enableMovement(playerId);
-```
-
-5. **Verify Camera Follows Player**
-```typescript
-const camera = getCamera();
-const playerEntity = getPlayerEntity(playerId);
-if (camera && playerEntity) {
-  camera.setTarget(playerEntity);
-  camera.enableFollowMode();
-}
-```
-
-6. **Check Movement Works**
-```typescript
-// Test with input
-if (input.isKeyDown('KeyW')) {
-  player.moveForward(dt);
-}
-if (input.isKeyDown('KeyS')) {
-  player.moveBackward(dt);
-}
-if (input.isKeyDown('KeyA')) {
-  player.moveLeft(dt);
-}
-if (input.isKeyDown('KeyD')) {
-  player.moveRight(dt);
-}
-```
-
-### Troubleshooting Flow
-
-```
-Camera Not Working?
-    ↓
-Check ModeManager.cameraAuthority set?
-    ↓
-Yes → Check camera entity created?
-    ↓
-Yes → Check camera setTarget(player)?
-    ↓
-Yes → Check camera follow mode enabled?
-    ↓
-No → Enable follow mode
-    ↓
-No → Set camera authority to 'game'
-    ↓
-No → SetModeManager.cameraAuthority
-
-Movement Not Working?
-    ↓
-Check player spawned?
-    ↓
-Yes → Check input enabled?
-    ↓
-Yes → Check motion profile speed > 0?
-    ↓
-Yes → Check input router configured?
-    ↓
-Yes → Check collision enabled?
-    ↓
-No → Apply fixes at each step
-```
+1. Bootstrap wires `setStateManagerProvider()` + `setCameraAuthorityController(engineController)`.
+2. `EngineController.setRuntimeMode('play')` — switches input context, camera authority, and mode synchronously.
+3. Mode/mode system spawns players via `ctx.spawnPlayer(playerId)` (GameModeContext).
+4. Movement updates flow through the kernel integration systems; camera writes are guarded by `canWriteCamera('game')`.
 
 ## Debugging Tools
 
-### 1. Console Commands
+### Console
 ```typescript
-// Check camera state
-console.log('Camera:', getCamera());
-console.log('Camera position:', getCamera()?.position);
-
-// Check player state
-const players = ctx.getPlayers();
-console.log('Players:', players.length);
-players.forEach(p => console.log(`Player ${p.id}: position=${p.position}, health=${p.health}`));
-
-// Check mode state
-console.log('Mode:', modeManager.getMode());
-console.log('Is play mode:', modeManager.isPlayMode());
-console.log('Debug state:', modeManager.getDebugState());
+const camera = getCamera();
+console.log('Camera:', camera?.position);
+console.log('Authority:', getCameraAuthority());
 ```
 
-### 2. Debug URL Parameters
-Use the driftbomb debug URL with parameters:
+### DriftBomb Debug URL
 ```
 http://localhost:3000/?autostart=driftbomb_debug&driftBombDebug=1
 ```
+Hotkeys: F6 restart round, F7 route debug, F8 physics toggle, F9 teleport to bomb, F10 dump snapshot (camera + player state).
 
-**Debug Hotkeys:**
-- F6 - Restart round
-- F7 - Route debug
-- F8 - Physics toggle (shows collision boundaries)
-- F9 - Teleport to bomb
-- F10 - Dump snapshot (camera and player state)
-
-### 3. TypeScript Check
-Run typecheck to find compilation errors:
+### Type Check
 ```bash
-npm run build
-# or
-npx tsc --noEmit
+npm run type-check
 ```
 
-Check `tsc-editor-errors.txt` for common errors:
-- Missing module resolutions
-- Unknown global 'Engine'
-- Type mismatches in camera/movement APIs
+## Related Documentation
 
-## Quick Fix Priorities
-
-### High Priority (Fix First)
-1. [ ] ModeManager initialized with system context
-2. [ ] Camera authority set when switching to play mode
-3. [ ] Players spawned with `ctx.spawnPlayer()`
-4. [ ] Motion profile has valid moveSpeed > 0
-5. [ ] Input context enabled for movement
-
-### Medium Priority (Fix Second)
-6. [ ] Camera setTarget(playerEntity) called
-7. [ ] Camera follow mode enabled
-8. [ ] Input router configured for gameplay
-9. [ ] Collision detection enabled for movement
-10. [ ] Input deadzone configured
-
-### Low Priority (Fix Last)
-11. [ ] Advanced movement features (acceleration, friction)
-12. [ ] Multiplayer replication of movement
-13. [ ] Latency compensation
-14. [ ] Deterministic movement for replay
+- `SYSTEMS_OVERVIEW.md` — Project structure and SystemContract architecture
+- `DRIFTBOMB_MODE_DEBUGGING.md` — DriftBomb mode lifecycle and debugging
+- `02_ARCHITECTURE/MODE_SYSTEM.md` — Mode system design

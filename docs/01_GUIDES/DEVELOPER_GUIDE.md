@@ -1,32 +1,51 @@
-# Developer Guide - Domain-Driven Architecture
+# Developer Guide - Layered Architecture (v0.3.1)
 
-## Quick Reference
+**Document Status:** Reconciled to v0.3.1. The historical `src/engine/` domain tree no longer exists — the code lives in layered directories under `client/src/` with `@engine/*` path aliases.
 
-### Adding a New System
+## Layer Model (Quick Reference)
 
-1. Identify the domain (usually `gameplay/systems/` for game logic)
-2. Create your system file: `src/engine/gameplay/systems/MySystem.ts`
-3. Export from domain barrel: Add `export * from './MySystem';` to `src/engine/gameplay/systems/index.ts`
-4. Register with engine in appropriate bootstrap file
+```text
+client/src/
+├── 0-foundation/   @engine/0-foundation/*   determinism shims, state foundation
+├── 1-kernel/       @engine/1-kernel/*      EventBus, EntityManager, SystemContract,
+│                                            SystemRegistry, EngineController, Input
+├── 2-systems/      @engine/2-systems/*     gameplay (game, modes, systems), camera, render
+├── 3-network/      @engine/3-network/*     MultiplayerClient, Replication, sync
+├── 4-runtime/      @engine/4-runtime/*     runtime assembly, bootstrap phases, editor, UI
+```
+
+**Layer rule** (enforced by `npm run validate:architecture`): dependencies point strictly downward. Never import an upper layer from a lower layer.
+
+**Kernel imports:** always go through the sanctioned barrel `@engine/1-kernel/core/public-api` (or `@engine/1-kernel/kernel/SystemRegistry` for registry concerns).
+
+## Adding a New System
+
+1. Identify the layer: gameplay logic → `client/src/2-systems/gameplay/systems/<area>/`
+2. Create your system file: `client/src/2-systems/gameplay/systems/myArea/MySystem.ts`
+3. Export from the domain barrel if one exists (`index.ts`)
+4. Register with the engine in the appropriate bootstrap phase (`client/src/4-runtime/runtime/bootstrap/`) — phase3 for gameplay, phase1 for core, etc.
+5. Bind the system contract: `bindSystemContext(system, id, ctx, capabilities, store)` (via the registry) or `ensureEngineSystemContract()` for capability-only registration
 
 ### Example: Adding a New Gameplay System
 
 ```typescript
-// src/engine/gameplay/systems/MyNewSystem.ts
-import type { SystemContext, SystemCapabilities } from '../../core/SystemHealthCorridor';
+// client/src/2-systems/gameplay/systems/myArea/MyNewSystem.ts
+import type { SystemContext, SystemCapabilities } from '@engine/1-kernel/core/public-api';
 
 export class MyNewSystem {
   constructor(private context: SystemContext) {}
-  
+
   update(dt: number): void {
     // Your logic here
   }
-  
+
   getCapabilities(): SystemCapabilities {
     return {
-      id: 'myNewSystem',
+      usesEventBus: false,
+      usesReplication: false,
       exposesDebug: false,
-      hasDebugIntegration: false,
+      deterministic: true,
+      usesSystemContext: true,
     };
   }
 }
@@ -36,317 +55,145 @@ export function createMyNewSystem(context: SystemContext): MyNewSystem {
 }
 ```
 
-### Importing Between Domains
+**Context creation:** never assemble a `SystemContext` by hand — `EngineBootstrapCore.createSystemContext()` (client/src/4-runtime/runtime/foundation/EngineBootstrapCore.ts) is the single source of truth. Systems receive their context through registration.
 
-**From gameplay to UI:**
+## Importing Between Layers/Domains
+
+**From gameplay to kernel:**
 ```typescript
-// In ui/HUDSystem.ts
-import { HealthSystem } from '../../gameplay/systems/HealthSystem';
-import { WeaponSystem } from '../../gameplay/systems/WeaponSystem';
+import { gameBus } from '@engine/1-kernel/core/public-api';
+import type { SystemContext } from '@engine/1-kernel/core/public-api';
 ```
 
-**From diagnostics to any domain:**
+**From runtime bootstrap to gameplay:**
 ```typescript
-// In diagnostics/debug/DebugManager.ts
-import { getSystem } from '../../core/SystemRegistry';
-import { gameBus } from '../../core/EventBus';
+import { MyNewSystem } from '@engine/2-systems/gameplay/systems/myArea/MyNewSystem';
 ```
 
-## Domain-by-Domain Guide
+**Never:** import `@engine/4-runtime/*` from 0-foundation/1-kernel/2-systems/3-network code.
 
-### Core Domain (`core/`)
-**Purpose**: Fundamental engine utilities and services
-**Key Classes**:
-- `EntityManager`: Entity lifecycle management
-- `EventBus`: Global event dispatcher
-- `SystemRegistry`: System metadata
-- `FeatureManager`: Feature toggles
+## Layer-by-Layer Guide
 
-**When to use**: For foundational features that many domains depend on
+### 0-foundation (`client/src/0-foundation/`)
+**Purpose**: Determinism shims and state foundation
+**Key exports** (`foundation/EngineGlobals.ts`): `time`, `random`, `timer` — lifecycle-managed determinism proxies (`mountEngineGlobalProxy()` / `unmountEngineGlobalProxy()`). NOT a system-access surface.
 
-```typescript
-import { EntityManager } from '../../core/EntityManager';
-import { gameBus } from '../../core/EventBus';
-```
+### 1-kernel (`client/src/1-kernel/`)
+**Purpose**: Core engine services
+**Key modules**:
+- `core/EventBus.ts` — `gameBus` global event dispatcher
+- `core/EntityManager.ts` — entity lifecycle
+- `core/SystemContract.ts` — system contract (formerly SystemHealthCorridor): `bindSystemContext`, `ensureEngineSystemContract`, `SystemContractStore`, `IEngineLogger`
+- `kernel/SystemRegistry.ts` — canonical registry (kernel/phase scopes, owns one SystemContractStore per instance)
+- `core/EngineController.ts` — runtime mode + camera authority owner
+- `core/CameraState.ts` — canonical camera authority state
+- `core/InputContext.ts`, `core/InputRouter.ts`, `core/InputContextManager.ts` — input
+- `core/kernel/` — transactional kernel (SimulationKernel, storages, MovementIntegrateSystem, ...)
+- `public-api.ts` — the sanctioned import surface
 
-### Foundation Domain (`foundation/`)
-**Purpose**: Engine bootstrapping, game loop, app state
-**Key Classes**:
-- `Engine`: Main engine singleton
-- `GameLoop`: Update/render loop
-- `StateManager`: Application state (play, edit, menu, etc.)
-- `PlayController`: Player input bridging
-
-**When to use**: For engine lifecycle and global state
-
-```typescript
-import * as Engine from '../../foundation/Engine';
-import { getStateManager } from '../../foundation/state/StateManager';
-```
-
-### Gameplay Domain (`gameplay/`)
-**Purpose**: All game logic, modes, systems, and Ability System
+### 2-systems (`client/src/2-systems/`)
+**Purpose**: All gameplay, camera, and rendering systems
 **Subdirectories**:
-- `game/`: Game modes, player systems
-- `systems/`: Gameplay mechanics (combat, health, etc.)
-- `systems/gas/`: Gameplay Ability System
-- `systems/2d/`: 2D rendering systems
-- `modes/`: Game mode implementations
+- `gameplay/game/` — GameModeSystem, GameModeManager, PlayerModelSystem, ActorContract, CombatSystem, ...
+- `gameplay/modes/` — DriftBombMode, ModeManager, DriftBombRoundManager, rts/
+- `gameplay/systems/` — mechanics (physics, spawning, inventory, combat, interaction, rendering, world, gas, 2d, audio, HUD, assets)
+- `camera/` — CameraStateAdapter (camera ↔ state sync, authority guards)
+- `render/` — Camera instance management, EntityRenderer, pipelines
+- `graphics/` — graphics utilities
 
-**When to use**: For anything related to game mechanics
-
-```typescript
-import { GameModeSystem } from '../../gameplay/game/GameModeSystem';
-import { HealthSystem } from '../../gameplay/systems/HealthSystem';
-import { AbilitySystem } from '../../gameplay/systems/gas/AbilitySystem';
-```
-
-### Network Domain (`network/`)
+### 3-network (`client/src/3-network/`)
 **Purpose**: Multiplayer, networking, replication, authority
-**Key Classes**:
-- `MultiplayerClient`: WebSocket connection
-- `NetworkSyncSystem`: Entity synchronization
-- `CollisionAuthoritySystem`: Authoritative collision handling
+**Key classes**: `MultiplayerClient` (WebSocket), `NetworkSyncSystem` (entity sync), `ReplicationSystem`, `CollisionAuthoritySystem`
 
-**When to use**: For multiplayer features and network synchronization
-
-```typescript
-import { MultiplayerClient } from '../../network/MultiplayerClient';
-import { NetworkSyncSystem } from '../../network/NetworkSyncSystem';
-```
-
-### Render Domain (`render/`)
-**Purpose**: 3D rendering and scene management
-**Key Classes**:
-- `Renderer`: Three.js wrapper
-- `Scene`: Scene graph management
-- `Camera`: Camera transformation
-
-**When to use**: For rendering and visualization
-
-```typescript
-import { Renderer } from '../../render/Renderer';
-import { addToScene, removeFromScene } from '../../render/Scene';
-```
-
-### UI Domain (`ui/`)
-**Purpose**: User interface, menus, HUD, overlays
-**Key Classes**:
-- `MainMenu`: Main menu implementation
-- `HUDSystem`: In-game HUD
-- `ServerBrowser`: Multiplayer server list
-- `UICompositionCoordinator`: UI orchestration
-
-**When to use**: For UI, menus, and player-facing elements
-
-```typescript
-import { MainMenu } from '../../ui/MainMenu';
-import { HUDSystem } from '../../ui/HUDSystem';
-```
-
-### Editor Domain (`editor/`)
-**Purpose**: Level editor and development tools
-**Key Classes**:
-- `EditorController`: Editor mode management
-- `SelectionSystem`: Entity selection
-- `GizmoSystem`: Transform gizmos
-
-**When to use**: For editor-only functionality (check mode before use!)
-
-```typescript
-import { SelectionSystem } from '../../editor/tools/SelectionSystem';
-import { GizmoSystem } from '../../editor/tools/GizmoSystem';
-```
-
-### Diagnostics Domain (`diagnostics/`)
-**Purpose**: Debug features, profiling, validation
-**Key Classes**:
-- `DebugManager`: Debug UI and panels
-- `RuntimeDiagnosticsCoordinator`: Runtime diagnostics
-- `RuntimeMetricsReporter`: Performance metrics
-
-**When to use**: For debugging and development (can be disabled in production)
-
-```typescript
-import { DebugManager } from '../../diagnostics/debug/DebugManager';
-import { validateEngineRuntime } from '../../diagnostics/debug/SystemValidator';
-```
-
-### Runtime Domain (`runtime/`)
-**Purpose**: Runtime coordinators that orchestrate complex flows
-**Key Classes**:
-- `ClientWorldRuntimeCoordinator`: World initialization
-- `MultiplayerRuntimeCoordinator`: Multiplayer setup
-- `RuntimeOverlayCoordinator`: UI overlays during gameplay
-
-**When to use**: For complex initialization sequences and runtime management
-
-```typescript
-import { ClientWorldRuntimeCoordinator } from '../../runtime/coordinators/ClientWorldRuntimeCoordinator';
-```
+### 4-runtime (`client/src/4-runtime/`)
+**Purpose**: Runtime assembly and orchestration
+**Key modules**:
+- `runtime/bootstrapClientRuntime.ts` — phase orchestrator
+- `runtime/bootstrap/phase1-core.ts` … `phase6CoordinatorWiring.ts` — bootstrap phases
+- `runtime/foundation/` — EngineBootstrapCore (createSystemContext SSOT), EngineBootstrapper, Engine, CorridorOrchestrator
+- `runtime/coordinators/` — ClientWorldRuntimeCoordinator, MultiplayerRuntimeCoordinator, ...
+- `editor/`, `ui/` — editor tooling and UI surfaces
+- `gameplay/modes/DriftBombLocalController.ts` — local controller flow
 
 ## Design Patterns Used
 
-### Entity Component System (ECS)
+### System Contract + Registry (v0.3.1)
 ```typescript
-// Create entity
-const player = entityManager.createEntity('Player', {
-  position: { x: 0, y: 1, z: 0 },
-});
-
-// Add components
-player.addComponent({
-  name: 'health',
-  data: { hp: 100, maxHp: 100 },
-});
-
-// Access from systems
-const health = player.getComponent('health');
+// Register through the canonical registry (storage + contract entry)
+import { SystemRegistry } from '@engine/1-kernel/kernel/SystemRegistry';
+const registry = new SystemRegistry();
+registry.registerPhaseSystem('mySystem', system, 'core');   // phase-scoped (disposed with phase)
+registry.registerKernelSystem('kernelSys', kernelSystem);  // survives phase teardowns
 ```
 
-### Service Locator
+### Service Locator (via SystemContext)
 ```typescript
-// Instead of dependency injection everywhere
-import { getSystem } from '../../core/SystemRegistry';
-
-const healthSystem = getSystem('HealthSystem');
+// Systems resolve each other through the context — never through globals
+const healthSystem = ctx.systems.healthSystem;      // access proxy
+const resolved = ctx.resolveSystem?.<HealthSystem>('healthSystem');
 ```
 
 ### Observer Pattern (Event Bus)
 ```typescript
-// Subscribe to events
-import { gameBus } from '../../core/EventBus';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 
-gameBus.on('player:damaged', ({ amount, source }) => {
-  console.log(`Took ${amount} damage from ${source}`);
-});
-
-// Emit events
-gameBus.emit('player:damaged', { amount: 10, source: 'enemy' });
+gameBus.on('playerDamaged' as any, ({ amount, source }: any) => { /* ... */ });
+gameBus.emit('playerDamaged' as any, { amount: 10, source: 'enemy' });
 ```
 
 ### Coordinator Pattern
-```typescript
-// Complex workflows are handled by coordinators
-// Example: MultiplayerRuntimeCoordinator handles the entire multiplayer setup
-```
+Complex workflows are handled by coordinators (e.g. `MultiplayerRuntimeCoordinator` owns the entire multiplayer setup).
 
 ## Common Tasks
 
-### Initialize a New Domain
-1. Create directory: `src/engine/myDomain/`
-2. Create barrel file: `src/engine/myDomain/index.ts`
-3. Add exports as you create files:
-   ```typescript
-   // src/engine/myDomain/index.ts
-   export * from './MyClass';
-   export * from './MyFunction';
-   ```
-4. Update main engine barrel: Add to `src/engine/index.ts`
-
-### Add a Debug Panel
-1. Create component in `diagnostics/debug/`: `MyDebugPanel.ts`
-2. Export from `diagnostics/debug/index.ts`
-3. Register in `RegisterMainDebugBindings` or `RegisterDeveloperConsoleCommands`
-
 ### Add a New Game Mode
-1. Create class in `gameplay/modes/`: `MyGameMode.ts`
-2. Extend `BaseGameMode`
-3. Import and register in `GameModeSystem`
-4. Implement required methods: `onInit()`, `onUpdate()`, `onPlayerJoin()`, etc.
+1. Create class in `client/src/2-systems/gameplay/modes/`: `MyGameMode.ts`
+2. Extend `BaseGameMode` from `@engine/2-systems/gameplay/game/GameModeSystem`
+3. Register in `GameModeSystem` (`modes.registerMode(new MyGameMode())`)
+4. Implement: `onInit()`, `onTick()`, `onPlayerJoin()`, `getSpawnLoadout()`, ...
+5. Set the context before activation: `modes.setContext(ctx)` then `modes.activate('my_mode')`
 
 ### Hook into the Game Loop
-1. Create system extending appropriate interface
-2. Register with engine controller
-3. System's `update(dt)` method called each frame
+1. Create a system with `update(dt)`
+2. Register it via the registry / bootstrap phase
+3. System's `update(dt)` is called each frame
 
-## Performance Considerations
-
-### Domain Organization Benefits
-- **Code splitting**: Webpack can better leverage code splitting with clear domains
-- **Lazy loading**: Domains can be lazy-loaded as needed
-- **Profiling**: Domain-level profiling is now possible
-- **Optimization**: Clear boundaries make it easier to optimize specific areas
-
-### When Optimizing
-1. Profile the domain using diagnostics tools
-2. Identify bottleneck systems
-3. Optimize within that domain if possible
-4. Coordinate with other domains only if necessary
+### Add a Debug Panel
+1. Create component under `client/src/4-runtime/diagnostics/` or `ui/`
+2. Wire via the runtime debug manager; keep it runtime-layer only
 
 ## Testing
 
-### Unit Testing
-Write tests in `__tests__/` directory alongside source:
-```
-src/engine/gameplay/systems/
-├── HealthSystem.ts
-├── __tests__/
-│   └── HealthSystem.test.ts
+Kernel baseline (run before/after kernel changes):
+```bash
+npx vitest run test/kernel --config test/vitest.config.ts   # 88/88 must stay green
 ```
 
-### Integration Testing
-Test domain boundaries and interactions:
-```typescript
-// Test how HealthSystem integrates with DamageSystem
-```
+Test locations: `test/kernel/`, `test/client/`, `test/server/`, `test/sdk/`, `test/engine/`, `test/core/`, `test/gameplay/`, `test/network/`.
 
 ## Troubleshooting
 
 ### Circular Dependencies
-If you get a circular dependency error:
 1. Check import paths for cycles (A → B → A)
-2. Use barrel files to break cycles
-3. Move shared logic to core domain if needed
+2. Introduce an interface in a lower layer and inject the implementation
+3. Never "fix" a cycle by reaching for globals — globals are eliminated by design
 
 ### Import Not Found
-1. Verify domain path is correct
-2. Check that module is exported from domain barrel
-3. Ensure TypeScript path is valid (run `npm run type-check`)
+1. Verify the `@engine/<layer>/...` alias matches the real directory
+2. Kernel exports must flow through `core/public-api`
+3. Run `npm run type-check` and `npm run validate:architecture`
 
 ### System Not Registering
-1. Verify system is exported from domain
-2. Check bootstrap code includes your domain
-3. Ensure system implements required interface
+1. Verify registration goes through the canonical SystemRegistry (phase or kernel scope)
+2. Check the bootstrap phase includes your domain
+3. Ensure the system satisfies the contract (`init`/`update`/`dispose` optional surface)
 
 ## Code Style
 
-### File Structure
-```typescript
-// 1. Imports (in order: core, foundation, domains, types)
-import { Entity } from '../../core/Entity';
-import { gameBus } from '../../core/EventBus';
-import { HealthSystem } from '../../gameplay/systems/HealthSystem';
-import type { SystemContext } from '../../core/types';
-
-// 2. Interfaces/Types
-export interface MyConfig {
-  value: number;
-}
-
-// 3. Main class/function
-export class MySystem {
-  // implementation
-}
-
-// 4. Helpers/Utilities
-export function createMySystem(): MySystem {
-  return new MySystem();
-}
-
-// 5. Module-level singleton (if applicable)
-export const mySingleton = createMySystem();
-```
-
-### Naming Conventions
-- Classes: `PascalCase` (e.g., `HealthSystem`)
-- Functions: `camelCase` (e.g., `getHealthSystem`)
-- Constants: `UPPER_CASE` (e.g., `MAX_HEALTH`)
-- Types: `PascalCase` (e.g., `HealthState`)
-- Files: match export, usually `PascalCase.ts` or `camelCase.ts`
+See [REFACTORING_DIRECTIVE.md](../REFACTORING_DIRECTIVE.md) — the binding standard: zero `any`, deterministic iteration, `ResourceScope`/`IDisposable` lifecycles, structured logging (no raw console in core paths), PascalCase class files, no Symbol-key monkey patching outside the system contract.
 
 ## Further Reading
 
-- [REFACTORING_2026.md](./REFACTORING_2026.md) - Complete refactoring details
-- [README.md](../README.md) - Architecture overview
-- Domain-specific files for implementation details
+- [../SYSTEMS_OVERVIEW.md](../SYSTEMS_OVERVIEW.md) — systems reference
+- [../02_ARCHITECTURE/ARCHITECTURE.md](../02_ARCHITECTURE/ARCHITECTURE.md) — architecture
+- [REFACTORING_DIRECTIVE.md](../REFACTORING_DIRECTIVE.md) — house style

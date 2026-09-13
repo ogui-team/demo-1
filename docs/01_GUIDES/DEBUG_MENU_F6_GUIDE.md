@@ -1,3 +1,5 @@
+> **Path migration note (v0.3.1):** This document predates the layered layout. Any client/src/engine/... path now maps to the layered tree: engine/core/ ? client/src/1-kernel/core/, engine/kernel ? client/src/1-kernel/core/kernel/ or 1-kernel/kernel/, engine/systems|gameplay ? client/src/2-systems/gameplay/, engine/network ? client/src/3-network/, engine/runtime ? client/src/4-runtime/runtime/, engine/render ? client/src/2-systems/render/, engine/ui|editor ? client/src/4-runtime/. SystemHealthCorridor is now SystemContract (client/src/1-kernel/core/SystemContract.ts).
+
 # Debug Menu System - F6 Toggle Guide
 
 ## 🎯 Overview
@@ -166,14 +168,15 @@ window.__debugMenuUpdateContent()    // Force menu refresh
 
 ### Checking Collider Count
 ```javascript
-// In browser console
-const scene = window.__Engine?.getEngineScene?.();
+// In browser console (dev only; scene via runtime debug surface)
+const scene = (window as any).__Engine?.getEngineScene?.();
 let count = 0;
 scene?.traverse(obj => {
   if (obj.userData?.debugType === 'staticCollider') count++;
 });
 console.log(`Total colliders: ${count}`);
 ```
+> Note (v0.3.1): `__Engine` here is the lifecycle-managed determinism/debug proxy (`EngineGlobals`), not a system-access surface. Systems must use SystemContext — never this global.
 
 ---
 
@@ -184,7 +187,7 @@ console.log(`Total colliders: ${count}`);
 **Solution**: 
 1. Make sure you're in the game (not just bootloader)
 2. Check browser console (F12) for errors
-3. Verify: `window.__Engine` exists
+3. Verify: `(window as any).__Engine` exists (dev builds only)
 
 ### Colliders Not Visible
 **Issue**: No red boxes appearing
@@ -226,7 +229,7 @@ console.log(`Total colliders: ${count}`);
 
 Debug menu is **development-only**. Before production:
 - Remove debug menu import and initialization
-- Remove `window.__Engine` exposure
+- Remove dev-only global debug exposure (`__Engine` proxy is unmounted via `unmountEngineGlobalProxy()` at teardown)
 - Disable debug console functions
 - Recompile with production build
 
@@ -234,11 +237,11 @@ Debug menu is **development-only**. Before production:
 // Production version (DO NOT ship with debug menu):
 // import { initDebugMenu } from './DebugMenu'; // ← REMOVE
 // initDebugMenu(); // ← REMOVE
-// (window as any).__Engine = Engine; // ← REMOVE
+// mountGlobalDebugTools(...) // ← REMOVE (unmountEngineGlobalProxy() handles the rest)
 ```
 
 ---
 
 **Status**: Ready for multi-mode testing  
-**Last Updated**: April 17, 2026  
+**Last Updated**: September 13, 2026 (v0.3.1 reconciliation)  
 **Created By**: Agent with user guidance

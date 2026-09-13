@@ -1,8 +1,8 @@
 # Engine Capability Truth Table
 
-This table reflects the frozen v0.1.1 baseline and uses current-state wording only.
+This table reflects the v0.3.1 baseline and uses current-state wording only. (Historical note: earlier revisions of this table described the frozen v0.1.1 baseline.)
 
-| Feature | Status in v0.1.1 | Notes |
+| Feature | Status in v0.3.1 | Notes |
 | --- | --- | --- |
 | Client prediction | Partial | `NetworkSyncSystem` provides the reusable client-side prediction and reconciliation surface used by the current runtime. |
 | Server reconciliation | Partial | Reconciliation logic exists in the current networking/runtime stack, but the shipped baseline remains focused on the validated local representative server flow rather than a broader dedicated-server product surface. |
@@ -14,11 +14,11 @@ This table reflects the frozen v0.1.1 baseline and uses current-state wording on
 | Asset streaming | Partial | Runtime streaming hooks exist, but the frozen baseline does not expose a broader authoring workflow around them. |
 | Entity lifecycle metadata | Implemented foundation | Entity lifecycle metadata is present in the current entity/runtime model. |
 | Network-safe ability validation | Partial | Validation hooks exist in the networking layer, while the full gameplay surface is not uniformly routed through them in the frozen baseline. |
-| Advanced animation graph / IK | Not part of v0.1.1 | No general blend graph, skeletal controller, or IK runtime is part of the shipped baseline. |
+| Advanced animation graph / IK | Not part of the shipped baseline | No general blend graph, skeletal controller, or IK runtime is part of the shipped baseline. |
 | Spatial audio occlusion / reverb volumes | Partial | Positional audio exists; room-volume and occlusion modeling are not part of the current baseline. |
 | Behavior trees / AI director | Partial | The baseline includes actor-runtime support but not a broader behavior-tree or AI-director framework. |
-| Full BVH / octree world partition | Not part of v0.1.1 | The shipped runtime uses grid-based spatial partitioning rather than BVH or octree partitioning. |
-| Database-backed persistence / auth | Not part of v0.1.1 | Server persistence remains file-based in the frozen baseline. |
-| Full frame graph profiler | Partial | Runtime diagnostics and netgraph exist, but a full frame-graph or GPU-timing profiler is not part of v0.1.1. |
-| Timeline-driven VFX sequencing | Not part of v0.1.1 | The shipped baseline does not include a timeline-driven gameplay VFX sequencer. |
+| Full BVH / octree world partition | Not part of the shipped baseline | The shipped runtime uses grid-based spatial partitioning rather than BVH or octree partitioning. |
+| Database-backed persistence / auth | Not part of the shipped baseline | Server persistence remains file-based in the frozen baseline. |
+| Full frame graph profiler | Partial | Runtime diagnostics and netgraph exist, but a full frame-graph or GPU-timing profiler is Not part of the shipped baseline. |
+| Timeline-driven VFX sequencing | Not part of the shipped baseline | The shipped baseline does not include a timeline-driven gameplay VFX sequencer. |
 | Sandboxed modding runtime | Partial | Script registration exists; a hardened sandboxed mod runtime is not part of the frozen baseline. |

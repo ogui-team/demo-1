@@ -1,4 +1,6 @@
-# Engine Status: v0.1.4 (DOD Integration Phase)
+# Engine Status: v0.1.4 (DOD Integration Phase) — HISTORICAL
+
+> **v0.3.1 note:** This changelog documents the v0.1.4 era. The `globalThis.__dummyEnemySystem` global bridge described below was a temporary v0.1.4 workaround; under the v0.3.1 SystemContract architecture, systems integrate via `SystemContext` and the registry-owned `SystemContractStore` — never via globals.
 
 ## 🚀 Recent Implementations
 - **Watchdog Freeze Fix**: Resolved `IDLE-BOB` accumulation bug. Sine wave now applies via `baseY` setter rather than incrementor.

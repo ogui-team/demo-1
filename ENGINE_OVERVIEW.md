@@ -2,10 +2,14 @@
 
 This is the single root-level project overview. Detailed docs live in docs/, historical root markdown files live in archive/root-md/.
 
+**Version Status:** v0.3.1 — SystemContract architecture (formerly SystemHealthCorridor), EngineBootstrapCore.createSystemContext() as the single source of truth for context creation, registry-owned SystemContractStore, no system-access globals, kernel test baseline 88/88 green.
+
 ## Navigation
 
 - Main docs index: docs/INDEX.md
 - Getting started: docs/START_HERE.md
+- Systems reference: docs/SYSTEMS_OVERVIEW.md
+- Architecture: docs/02_ARCHITECTURE/ARCHITECTURE.md
 - Validation checklist snapshot: archive/root-md/2026-05-11/V0_3_1_VALIDATION_CHECKLIST.md
 - SDK source of truth:
   - packages/shared-contracts/src/sdk/
@@ -130,7 +134,7 @@ Primary files:
 
 ## System Inventory (Category View)
 
-Categories used in corridor metadata registration:
+Categories used in system contract metadata registration (via `client/src/4-runtime/runtime/bootstrap/systemRegistration.ts`):
 
 - Core
   - featureManager

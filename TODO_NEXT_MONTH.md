@@ -9,7 +9,8 @@ This is the active follow-up list after the layer architecture refactor, editor-
 - Editor <-> Play symmetric two-way `P` toggle transitions between `in_game` and `play_in_editor` cleanly without getting stuck in `menu`.
 - Drift Bomb role selection activates pointer lock on gesture and aligns spawn orientation facing the arena center.
 - Layer boundary architecture validator (`npm run validate:architecture`) passes with 0 violations across 515 client files, 60 server files, and 22 shared contract files.
-- Full repo type-check (`npm run type-check`) and test suite (55 vitest tests) are 100% clean and green.
+- Full repo type-check (`npm run type-check`) passes; kernel test baseline is 88/88 green (`npx vitest run test/kernel --config test/vitest.config.ts`) including multi-instance and teardown isolation.
+- SystemContract architecture (v0.3.1) is live: `EngineBootstrapCore.createSystemContext()` is the single source of truth; registry-owned `SystemContractStore`; no system-access globals.
 
 ## 1. Verify room authoring end-to-end
 - Create at least one drafted room in the live editor and confirm the hierarchy shows:

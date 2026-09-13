@@ -1,6 +1,8 @@
 # 🔗 SYSTEM DEPENDENCY MAP & CYCLE DETECTION
-**Date**: April 17, 2026  
+**Date**: September 13, 2026 (reconciled to v0.3.1)
 **Purpose**: Visualize engine architecture, detect circular dependencies, determine boot order
+
+> **v0.3.1 note:** `SystemHealthCorridor` has been replaced by **SystemContract** (`client/src/1-kernel/core/SystemContract.ts`). All dependencies below now target SystemContract; the old name survives only as a deprecated re-export shim.
 
 ---
 
@@ -8,19 +10,19 @@
 
 ```
 LAYER 0 - Foundation (No dependencies)
-├─ Engine
+├─ Engine (determinism proxy: EngineGlobals)
 ├─ EntityManager
-├─ SystemRegistry
+├─ SystemRegistry (canonical: 1-kernel/kernel/SystemRegistry.ts)
 ├─ EventBus
-└─ SystemHealthCorridor
+└─ SystemContract (formerly SystemHealthCorridor)
 
 LAYER 1 - Core Services (Depend on Layer 0)
 ├─ InputManager
-│  └─ depends: SystemHealthCorridor, EventBus
+│  └─ depends: SystemContract, EventBus
 ├─ StateManager
 │  └─ depends: EventBus, SystemRegistry
 ├─ EngineRenderer (THREE.js wrapper)
-│  └─ depends: SystemHealthCorridor
+│  └─ depends: SystemContract
 ├─ DebugManager
 │  └─ depends: SystemRegistry, EventBus
 └─ EntityAttributeStore (GAS foundation)
@@ -206,7 +208,7 @@ LAYER 8 - Coordinators (Orchestration - Depend on all above)
 2. EntityManager.initialize()
 3. SystemRegistry.initialize()
 4. EventBus.initialize()
-5. SystemHealthCorridor.initialize()
+5. SystemContract.ensure (corridor registration)
 ```
 
 **Phase 1: Core Services**
@@ -334,7 +336,7 @@ LAYER 8 - Coordinators (Orchestration - Depend on all above)
 42. InputManager.dispose()
 43. EngineRenderer.dispose()
 44. StateManager.dispose()
-45. SystemHealthCorridor.dispose()
+45. SystemContract store clear (registry-owned, per-instance teardown)
 46. EventBus.dispose()
 47. SystemRegistry.dispose()
 48. EntityManager.dispose()

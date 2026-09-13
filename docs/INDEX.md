@@ -1,59 +1,39 @@
 # 📚 PS1 Engine Documentation Index
 
 **Solo Developer Quick Navigation**  
-*Last Updated: May 8, 2026 - v0.3.1 candidate audit added*
+*Last Updated: September 13, 2026 — reconciled to v0.3.1 (SystemContract architecture, 88/88 kernel test baseline)*
 
 ---
 
-## 🏆 LATEST RELEASE - v0.3.0 ✅
+## 🏆 CURRENT RELEASE - v0.3.1 ✅
 
-**Status:** Production Ready - All Tier 0 gates passing (19/19 tests)  
-**Released:** April 18, 2026
-
-**Start Here:**
-1. [EXECUTION_SUMMARY.md](../archive/root-md/2026-05-11/EXECUTION_SUMMARY.md) - 🚀 **Upgrade ready check** (pick execution strategy)
-2. [V0_3_1_MILESTONE_PLAN.md](../archive/root-md/2026-05-11/V0_3_1_MILESTONE_PLAN.md) - 13 milestones with Phase Architecture Contract
-3. [V0_3_0_VICTORY_LOG.md](../archive/root-md/2026-05-11/V0_3_0_VICTORY_LOG.md) - v0.3.0 release highlights
-4. [CHANGELOG.md](../archive/root-md/2026-05-11/CHANGELOG.md) - Professional release notes
-5. [V0_4_0_HORIZON_PLAN.md](../archive/root-md/2026-05-11/V0_4_0_HORIZON_PLAN.md) - Multiplayer scale roadmap
-
----
-
-## 🔎 CURRENT v0.3.1 CANDIDATE AUDIT
-
-**Status:** Candidate ready for release gating  
-**Audit Date:** May 8, 2026
+**Status:** Production ready — kernel baseline 88/88 tests green, SystemContract architecture live  
+**Highlights:** SystemContract replaces SystemHealthCorridor; EngineBootstrapCore.createSystemContext() is the single source of truth for context creation; registry-owned SystemContractStore (multi-instance + teardown isolation); no system-access globals; camera authority functional (editor ↔ game)
 
 **Start Here:**
-1. [V0_3_1_FEATURE_AUDIT_AND_INDEX.md](../archive/root-md/2026-05-11/V0_3_1_FEATURE_AUDIT_AND_INDEX.md) - Current feature audit, file index, validation snapshot, and release-gate status
-2. [V0_3_1_MILESTONE_PLAN.md](../archive/root-md/2026-05-11/V0_3_1_MILESTONE_PLAN.md) - Original milestone and architecture plan
-3. [V0_3_1_VALIDATION_CHECKLIST.md](../archive/root-md/2026-05-11/V0_3_1_VALIDATION_CHECKLIST.md) - Formal release validation steps
-4. [ARCHIVE_COMPLETED.md](../archive/root-md/2026-05-11/ARCHIVE_COMPLETED.md) - Previously completed bootstrap/shared-contract work
+1. [SYSTEMS_OVERVIEW.md](SYSTEMS_OVERVIEW.md) — Project structure, SystemContract architecture, gameplay systems
+2. [02_ARCHITECTURE/ARCHITECTURE.md](02_ARCHITECTURE/ARCHITECTURE.md) — v0.3.1 composition layers and integration surfaces
+3. [ENGINE_OVERVIEW.md](../ENGINE_OVERVIEW.md) — Root-level overview (capabilities, SDK, agent templates)
+4. [CAMERA_MOVEMENT_DEBUGGING.md](CAMERA_MOVEMENT_DEBUGGING.md) — Camera authority model (functional) and movement
+5. [DRIFTBOMB_MODE_DEBUGGING.md](DRIFTBOMB_MODE_DEBUGGING.md) — DriftBomb lifecycle, class selection, team assignment
 
 ---
 
 ## 🗓️ ACTIVE ROADMAP
 
-1. [NEXT_MONTH_ROADMAP_2026-06.md](NEXT_MONTH_ROADMAP_2026-06.md) - Current June 2026 fix, stabilization, and documentation roadmap
+1. [NEXT_MONTH_ROADMAP_2026-06.md](NEXT_MONTH_ROADMAP_2026-06.md) - June 2026 fix, stabilization, and documentation roadmap (status snapshot; several items like documentation reconciliation are superseded by v0.3.1)
 
 ---
 
-## 🏗️ v0.3.1 BOOTSTRAP ARCHITECTURE UPGRADE
+## 🏗️ v0.3.1 BOOTSTRAP ARCHITECTURE (SHIPPED ✅)
 
-**New Architecture:** Idempotent, Replaceable, Streamable phases with System Registry  
-**Status:** ✅ Ready for execution (all specs complete)
+**Architecture:** Idempotent, Replaceable, Streamable phases with System Registry  
+**Status:** ✅ Live — phase bootstrap under `client/src/4-runtime/runtime/bootstrap/`
 
-**Quick Links:**
-- [EXECUTION_SUMMARY.md](../archive/root-md/2026-05-11/EXECUTION_SUMMARY.md) - Pick your execution strategy (Sequential/Parallel/Hybrid)
-- [BOOTSTRAP_UPGRADE_READY_CHECK.md](../archive/root-md/2026-05-11/BOOTSTRAP_UPGRADE_READY_CHECK.md) - Complete checklist (all 12 steps ✅)
-- [BOOTSTRAP_ARCHITECTURE_IMPLEMENTATION.md](../archive/root-md/2026-05-11/BOOTSTRAP_ARCHITECTURE_IMPLEMENTATION.md) - Copy-paste ready implementation
-- [SYSTEM_REGISTRY_IMPLEMENTATION.md](../archive/root-md/2026-05-11/SYSTEM_REGISTRY_IMPLEMENTATION.md) - Full TypeScript code + tests
-- [V0_3_1_VALIDATION_CHECKLIST.md](../archive/root-md/2026-05-11/V0_3_1_VALIDATION_CHECKLIST.md) - Per-milestone validation procedure
-
-**What's Changing:**
-- 690-line bootstrap function → 50-line orchestrator + 6 independent phases
+**What changed vs. the old plan:**
+- 690-line bootstrap function → orchestrator + 6 independent phases
 - Hidden system creation → Phase contract (pure functions returning PhaseResult)
-- No hot reload → Reload any phase with `await window.__reloadPhase('phase3')`
+- Phase reload via `await window.__reloadPhase('phase3')` (runtime debug surface)
 - Scattered types → Shared contracts package (single source of truth)
 
 ---
@@ -191,8 +171,10 @@ All completed phase documentation and audit history preserved here for reference
 |------|-----------|
 | **Get started coding** | [00_START_HERE/QUICK_START.md](00_START_HERE/QUICK_START.md) |
 | **Understand the architecture** | [02_ARCHITECTURE/ARCHITECTURE.md](02_ARCHITECTURE/ARCHITECTURE.md) |
+| **Understand gameplay systems** | [SYSTEMS_OVERVIEW.md](SYSTEMS_OVERVIEW.md) |
 | **Debug a problem** | [01_GUIDES/DEBUGGING.md](01_GUIDES/DEBUGGING.md) |
-| **Check current status** | [00_START_HERE/CURRENT_OVERVIEW.md](00_START_HERE/CURRENT_OVERVIEW.md) |
+| **Camera / movement behavior** | [CAMERA_MOVEMENT_DEBUGGING.md](CAMERA_MOVEMENT_DEBUGGING.md) |
+| **DriftBomb mode issues** | [DRIFTBOMB_MODE_DEBUGGING.md](DRIFTBOMB_MODE_DEBUGGING.md) |
 | **Optimize performance** | [05_PERFORMANCE/LAZY_LOAD_INTEGRATION.md](05_PERFORMANCE/LAZY_LOAD_INTEGRATION.md) |
 | **Fix a multiplayer issue** | [04_MULTIPLAYER/NETWORK_DIAGNOSTICS_FINDINGS.md](04_MULTIPLAYER/NETWORK_DIAGNOSTICS_FINDINGS.md) |
 | **Add a new feature** | [06_PHASES/MASTER_ROADMAP_v0_1_4_to_v0_1_9.md](06_PHASES/MASTER_ROADMAP_v0_1_4_to_v0_1_9.md) |
@@ -203,12 +185,12 @@ All completed phase documentation and audit history preserved here for reference
 
 ## 📊 Project Status
 
-**Current Phase**: Phase 3 ✅ LOCKED  
-**Next Phase**: Phase 4 🚀 READY  
+**Current Phase**: v0.3.1 ✅ SHIPPED (SystemContract architecture live)  
 **Build Status**: Zero errors  
-**Version**: v0.1.4  
+**Test Baseline**: 88/88 kernel tests green (multi-instance + teardown isolation)  
+**Version**: v0.3.1
 
-→ See [CURRENT_OVERVIEW.md](00_START_HERE/CURRENT_OVERVIEW.md) for live metrics
+→ See [SYSTEMS_OVERVIEW.md](SYSTEMS_OVERVIEW.md) and [02_ARCHITECTURE/ARCHITECTURE.md](02_ARCHITECTURE/ARCHITECTURE.md) for current architecture
 
 ---
 

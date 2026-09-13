@@ -1,3 +1,5 @@
+> **Path migration note (v0.3.1):** This document predates the layered layout. Any client/src/engine/... path now maps to the layered tree: engine/core/ ? client/src/1-kernel/core/, engine/kernel ? client/src/1-kernel/core/kernel/ or 1-kernel/kernel/, engine/systems|gameplay ? client/src/2-systems/gameplay/, engine/network ? client/src/3-network/, engine/runtime ? client/src/4-runtime/runtime/, engine/render ? client/src/2-systems/render/, engine/ui|editor ? client/src/4-runtime/. SystemHealthCorridor is now SystemContract (client/src/1-kernel/core/SystemContract.ts).
+
 # Multiplayer Initialization & Spawn Positioning Fix - Summary
 
 ## Overview
