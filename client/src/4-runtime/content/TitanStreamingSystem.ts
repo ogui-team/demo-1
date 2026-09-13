@@ -1,10 +1,11 @@
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus, type Entity, type EntityManager, type Vector3 } from '@engine/1-kernel/core/public-api';
-import type { TitanChunkAsset } from './TitanContentPipeline';
+import type { TitanWorldAsset, TitanChunkAsset } from './TitanContentPipeline';
 import type { DeserializeSceneOptions } from '../editor/SceneSerializationSystem';
-import type { PrefabSystem } from '../../2-systems/gameplay/systems/PrefabSystem';
-import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/SpatialGridSystem';
-import { getAsset } from '../../2-systems/gameplay/systems/AssetRegistry';
-import { setEntityRuntimeLifecycleState } from '../../2-systems/gameplay/systems/RuntimeLifecycle';
+import type { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
+import { getAsset } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
+import { setEntityRuntimeLifecycleState } from '../../2-systems/gameplay/systems/world/RuntimeLifecycle';
 import type { RuntimeEventSink } from '../runtime/RuntimeEventQueue';
 import { NullRuntimeDeterminismTraceSink, type RuntimeDeterminismTraceSink } from '../runtime/RuntimeSimulationContracts';
 import { parseChunkWorldId, parseChunkCellId } from './TitanContentPipelineUtils';
@@ -16,7 +17,7 @@ interface TitanChunkLoadResult {
 
 export class TitanStreamingSystem {
   private readonly loadedChunks = new Map<string, string[]>();
-  private world: TitanChunkAsset | null = null;
+  private world: TitanWorldAsset | null = null;
   private timer = 0;
   private lastQueueSize = 0;
   private runtimeEventSink: RuntimeEventSink | null = null;
@@ -32,7 +33,7 @@ export class TitanStreamingSystem {
     private readonly streamingInterval: number,
   ) {}
 
-  setWorld(world: TitanChunkAsset | null, options: DeserializeSceneOptions = {}): TitanChunkLoadResult {
+  setWorld(world: TitanWorldAsset | null, options: DeserializeSceneOptions = {}): TitanChunkLoadResult {
     this.unloadAll();
     this.world = world;
     if (!world) {
@@ -218,7 +219,7 @@ export class TitanStreamingSystem {
 
   private emitRuntimeEvent(
     type: 'CHUNK_LOADED' | 'CHUNK_UNLOADED',
-    payload: Record<string, unknown>,
+    payload: any,
     options: { chunkId?: string | null } = {},
   ): void {
     if (this.runtimeEventSink) {
@@ -226,6 +227,6 @@ export class TitanStreamingSystem {
       return;
     }
 
-    gameBus.emit(type, payload);
+    gameBus.emit(type as any, payload);
   }
 }

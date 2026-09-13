@@ -10,6 +10,7 @@ export {
 export type {
   SnapshotProtocolHandshake,
   SnapshotEnvelopeContract,
+  HordeSnapshotDelta,
 } from './snapshot';
 export type {
   ClientActionType,
@@ -25,6 +26,9 @@ export type {
   InventoryMoveMessage,
   InventoryEquipMessage,
   InventoryDropMessage,
+  PlayerFireCommand,
+  PlayerReloadCommand,
+  WeaponSwitchCommand,
   ClientToServerMessage,
   ClientToServerMessageType,
 } from './commands';
@@ -45,6 +49,7 @@ export type {
   InventoryErrorEvent,
   PongEvent,
   TickSyncEvent,
+  CombatEvent,
   ErrorEvent,
   ServerToClientMessage,
   ServerToClientMessageType,

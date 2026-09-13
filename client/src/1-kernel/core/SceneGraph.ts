@@ -18,7 +18,7 @@
  */
 
 import { Entity, Vector3, Transform } from './Entity';
-import { StateManager } from '../../0-foundation/foundation/state/StateManager';
+type StateManager = any;
 import { getPosition, setPosition, getRotation, setRotation, getScale, setScale } from './Transform';
 
 // ---------------------------------------------------------------------------

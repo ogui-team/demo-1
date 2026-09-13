@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { listSystems } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
 import { getCamera } from './Camera';
-import type { TwoDRenderLayer, TwoDRenderPass, TwoDRenderPassProvider } from '../../4-runtime/ui/2d/TwoDTypes';
+import type { TwoDRenderLayer, TwoDRenderPass, TwoDRenderPassProvider } from '@engine/2-systems/render/2d/TwoDTypes';
 
 /**
  * PS1 Rendering Pipeline

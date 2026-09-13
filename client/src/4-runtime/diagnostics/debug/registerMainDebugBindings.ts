@@ -1,4 +1,4 @@
-﻿import * as Engine from '../../../0-foundation/foundation/Engine';
+﻿import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { FeatureManager, FeatureKey, FEATURE_META } from '@engine/1-kernel/core/public-api';
 import type { DebugManager } from './DebugManager';
 import type { RuntimeDiagnosticsCoordinator } from './RuntimeDiagnosticsCoordinator';

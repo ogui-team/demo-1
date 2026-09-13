@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getContext } from '../../../1-kernel/core/InputContext';
 import { gameBus } from '../../../1-kernel/core/EventBus';
 import { logEvent } from '../../../1-kernel/core/EventLogger';
@@ -11,7 +11,7 @@ import type { RuntimeMetricsReporter } from '../../diagnostics/debug/RuntimeMetr
 import type { MultiplayerClient, MultiplayerModeId } from '../../../3-network/network/MultiplayerClient';
 import type { NetworkMovementIntent, NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
@@ -216,6 +216,11 @@ export class MultiplayerRuntimeCoordinator {
         if (this.engineController.is('boot') && !attempt('menu')) return false;
         if (this.engineController.is('lobby') && !attempt('starting')) return false;
         return attempt('in_game');
+      case 'play_in_editor':
+        if (this.engineController.is('in_game')) {
+          return attempt('play_in_editor');
+        }
+        return attempt('play_in_editor');
       case 'post_game':
         if (!this.engineController.is('in_game') && !this.transitionEngineState('in_game', `${reason}:pre_post_game`)) return false;
         return attempt('post_game');
@@ -289,7 +294,11 @@ export class MultiplayerRuntimeCoordinator {
   }
 
   stopInputSending(): void {
-    console.warn('[MultiplayerRuntimeCoordinator] stopInputSending -> DISABLED');
+    // Only log on actual state change — repeated calls during spawn-sync
+    // rounds previously spammed the console and looked like a bug loop.
+    if (this.inputSendEnabled) {
+      console.warn('[MultiplayerRuntimeCoordinator] stopInputSending -> DISABLED');
+    }
     this.inputSendEnabled = false;
     this.inputSendAccumulator = 0;
   }
@@ -302,9 +311,11 @@ export class MultiplayerRuntimeCoordinator {
     const isGameplaySessionActive = this.isGameplaySessionActive();
     
     // ─ CRITICAL: In offline mode, allow input even if gameplay.active hasn't been set yet
-    // The game needs input immediately after entering play mode
+    // The game needs input immediately after entering play mode.
+    // Offline mode also has no authoritative snapshots, so awaitingAuthoritativeSpawn
+    // must never gate offline input.
     const isOfflineMode = !this.mpClient.connected;
-    const shouldBlockInput = !inputSendEnabled || isLocalPlayerDead || isAwaitingAuthoritativeSpawn || (!isGameplaySessionActive && !isOfflineMode);
+    const shouldBlockInput = !inputSendEnabled || isLocalPlayerDead || (!isOfflineMode && isAwaitingAuthoritativeSpawn) || (!isGameplaySessionActive && !isOfflineMode);
     
     if (shouldBlockInput) {
       // ─ SUPPRESS: Don't spam console with every blocked input frame in offline mode
@@ -313,6 +324,10 @@ export class MultiplayerRuntimeCoordinator {
         console.debug(`[MultiplayerRuntimeCoordinator] INPUT BLOCKED: sendEnabled=false, dead=${isLocalPlayerDead}, awaiting=${isAwaitingAuthoritativeSpawn}, sessionActive=${isGameplaySessionActive}`);
       }
       this.networkSyncSystem.clearLiveLocalInput();
+      // ─ CAMERA KEEP-ALIVE: keep the camera glued to the local player even while
+      // input is gated, otherwise the camera freezes at its pre-spawn orbit position
+      // and the player watches their avatar from a detached third-person view.
+      this.worldRuntime.syncCameraToLocalPlayerEntity();
       return;
     }
 
@@ -345,6 +360,23 @@ export class MultiplayerRuntimeCoordinator {
 
     if (!this.mpClient.connected) {
       this.networkSyncSystem.stepLocalInput(movementInput, dt);
+      const runtimePlayerId = this.worldRuntime.getActiveRuntimePlayerId();
+      const localEntity = this.worldRuntime.getLocalPlayerEntity();
+      if (runtimePlayerId && localEntity) {
+        const kernelBridge = this.worldRuntime.getKernelBridge?.();
+        const handle = kernelBridge?.getPlayerHandle(runtimePlayerId);
+        if (kernelBridge && handle != null && kernelBridge.enqueueMoveCommand) {
+          kernelBridge.enqueueMoveCommand({
+            seq: Math.floor(Engine.time.now()),
+            timestamp: Engine.time.now(),
+            playerId: runtimePlayerId,
+            moveX: movementInput.right ? 1 : movementInput.left ? -1 : 0,
+            moveY: movementInput.jump ? 1 : 0,
+            moveZ: movementInput.backward ? 1 : movementInput.forward ? -1 : 0,
+            speed: 6,
+          });
+        }
+      }
       this.worldRuntime.syncCameraToLocalPlayerEntity();
       return;
     }
@@ -524,6 +556,13 @@ export class MultiplayerRuntimeCoordinator {
     }
     this.wired = true;
     this.busDisposers.push(gameBus.on('LOCAL_PLAYER_ACTUALIZED', ({ playerId, entityId, tick, forced, latencyMs, source }) => {
+      // Local player actualization IS the manifest/spawn completion signal for
+      // the sync gate: the authoritative spawn was found, bound, and the local
+      // entity is live. Without promoting here, a gate armed by beginSyncGate
+      // stayed waiting_manifest forever when actualization completed via the
+      // FULL_SYNC_DATA / lifecycle path instead of the authoritative_snapshot
+      // handler — leaving input sending blocked despite a playable session.
+      this.tryPromoteSyncGate('local_player_actualized');
       this.sessionLifecycleCoordinator?.handleLocalPlayerActualized({
         playerId,
         entityId,
@@ -551,9 +590,11 @@ export class MultiplayerRuntimeCoordinator {
       }
       this.networkSyncSystem.applyAuthoritativeSnapshot(this.toReplicationSnapshot(payload));
       this.playerModelSystem.syncFromPayload(payload.entities, payload.timestamp ?? Engine.time.now());
-      if (this.syncGateState === 'waiting_manifest' && this.playerModelSystem.isEntityRegistryEmpty()) {
+      if (this.syncGateState === 'waiting_manifest' && this.playerModelSystem.isEntityRegistryEmpty()
+        && !this.worldRuntime.getLocalPlayerBootstrapCoordinator().isAwaitingAuthoritativeSpawn()) {
+        // Only re-request once per await cycle — re-requesting on every snapshot
+        // caused the stopInputSending spam loop that kept input disabled.
         this.worldRuntime.getLocalPlayerBootstrapCoordinator().requestAuthoritativeSpawnSync();
-        this.stopInputSending();
       }
       this.tryPromoteSyncGate('authoritative_snapshot');
       this.worldRuntime.injectAuthoritativeSnapshotBinding(
@@ -914,7 +955,7 @@ export class MultiplayerRuntimeCoordinator {
       return;
     }
 
-    if (!this.playerModelSystem.isEntityRegistryReady(localPlayerId)) {
+    if (this.worldRuntime.getLocalPlayerBootstrapCoordinator().isAwaitingAuthoritativeSpawn()) {
       return;
     }
 
@@ -1085,13 +1126,20 @@ export class MultiplayerRuntimeCoordinator {
       lastProcessedInput: payload.lastProcessedInput ?? payload.lastProcessedInputTick,
       lastProcessedInputTick: payload.lastProcessedInputTick,
       entities: payload.entities
-        .filter((entity) => entity.position && entity.rotation)
+        // World DELTAS are partial: computeDelta only includes CHANGED fields,
+        // so a moving player's delta carries position without rotation. The
+        // previous filter (position && rotation) dropped every position-only
+        // delta — the local player never received its own movement updates and
+        // appeared frozen while the server moved it. Position is the minimum
+        // required for a transform update; absent rotation must stay undefined
+        // so the receiver preserves the last-known rotation.
+        .filter((entity) => entity.position)
         .map((entity) => ({
           entityId: entity.id,
           tick: payload.tick,
           transform: {
             position: entity.position!,
-            rotation: entity.rotation!,
+            rotation: entity.rotation,
           },
           velocity: entity.velocity,
           replicated: entity.statusMovementModifier

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
 import { gameBus, setInvisible, setRaycastLayers } from '@engine/1-kernel/core/public-api';
@@ -11,27 +11,27 @@ import {
   type LocalPlayerActualizedPayload,
 } from '../../../2-systems/gameplay/game/LocalPlayerBootstrapCoordinator';
 import { WorldObjectAuthorityService } from '../../../2-systems/gameplay/game/WorldObjectAuthorityService';
-import { getGeneratedItemTexture } from '../../ui/GeneratedItemTextures';
+import { getGeneratedItemTexture } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 import { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
 import { createInteractableComponent } from '../../../2-systems/gameplay/systems/components/InteractableComponent';
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import type { CharacterActorSystem } from '../../../2-systems/gameplay/game/CharacterActorSystem';
-import type { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
+import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
+import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import type { Camera2DSystem } from '../../../2-systems/gameplay/systems/2d/Camera2DSystem';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
-import type { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+import type { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
 import type { GASBridge } from '../../../2-systems/gameplay/systems/gas/GASBridge';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
-import type { AdaptiveRuntimeLayer } from '../../../2-systems/gameplay/systems/AdaptiveRuntimeLayer';
+import type { AdaptiveRuntimeLayer } from '../../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
-import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
 import {
@@ -103,12 +103,12 @@ import {
   type EditorTransitionRuntimeResetContext,
 } from './ClientWorldRuntimeCoordinatorRuntimeReset';
 import { ensureCorridor2DTestScene as ensureCorridor2DTestSceneHelper } from './ClientWorldRuntimeCoordinatorCorridor2DScene';
-import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/DummyEnemySystem';
-import type { PathfindingSystem } from '../../../2-systems/gameplay/systems/PathfindingSystem';
-import type { VFXMaker } from '../../../2-systems/gameplay/systems/VFXMaker';
+import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
+import type { PathfindingSystem } from '../../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import type { VFXMaker } from '../../../2-systems/gameplay/systems/rendering/VFXMaker';
 import type { MeshBindingTable } from '../../../2-systems/render/MeshBindingTable';
 import { getTropicalHorrorArchetype } from '@engine/2-systems/ArchetypeDefinitions';
-import { SCHEMA_PATHS } from '../../../0-foundation/foundation/state/hydrateStateManager';
+import { SCHEMA_PATHS } from '@engine/4-runtime/runtime/foundation/state/hydrateStateManager';
 import { PlayerPossessionService } from '../PlayerPossessionService';
 import { GlobalWorldLightManager } from '../GlobalWorldLightManager';
 import {
@@ -118,6 +118,16 @@ import {
 
 interface KernelBridgeAdapter {
   getPlayerHandle(playerId: string): number | null;
+  setPlayerPosition?(playerId: string, position: { x: number; y: number; z: number }): boolean;
+  enqueueMoveCommand?(command: {
+    seq: number;
+    timestamp: number;
+    playerId: string | null;
+    moveX: number;
+    moveY: number;
+    moveZ: number;
+    speed: number;
+  }): boolean;
   syncPlayerVitals(playerId: string, vitals: { hp?: number; maxHp?: number }): boolean;
   bindEntityMesh(entityId: string, handle: number, mesh: THREE.Mesh): void;
   getMeshBindingTable(): MeshBindingTable;
@@ -154,33 +164,21 @@ interface ClientWorldRuntimeCoordinatorConfig {
 
 export class ClientWorldRuntimeCoordinator {
   static readonly LOCAL_FREEPLAY_PLAYER_ID = 'local_freeplay_player';
-  // ─ CAMERA HEIGHT OFFSETS ─
-  // CRITICAL FIX: Calculate from physics constants instead of hardcoding
-  // Entity position is at center of collision sphere
-  // Eye offset = eye height - collision radius to get eye position above entity center
   private static readonly LOCAL_STAND_CAMERA_OFFSET = 
-    PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT - PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS; // 1.65 - 0.8 = 0.85
-  // Crouch eye position is near top of crouch capsule (half-height)
-  // Reduce by small amount to position eye slightly below top to prevent clipping through ceiling
+    PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT;
   private static readonly LOCAL_CROUCH_CAMERA_OFFSET = 
-    PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT - 0.15; // ~0.75 - realistic eye position in crouch
+    1.10;
 
   private static findExistingLocalPlayerEntity() {
     const entities = Engine.getEntityManager()?.getEntities() ?? [];
     const byPlayerComponent = entities.find((entity) => entity.hasComponent('PlayerComponent'));
-    if (byPlayerComponent) {
-      return byPlayerComponent;
-    }
+    if (byPlayerComponent) return byPlayerComponent;
 
     const byLocalPlayer = entities.find((entity) => entity.hasComponent('localPlayer'));
-    if (byLocalPlayer) {
-      return byLocalPlayer;
-    }
+    if (byLocalPlayer) return byLocalPlayer;
 
     const byAvatar = entities.find((entity) => {
-      if (!entity.hasComponent('dodPlayerAvatar')) {
-        return false;
-      }
+      if (!entity.hasComponent('dodPlayerAvatar')) return false;
       return (entity.type ?? '').toLowerCase().includes('local');
     });
 
@@ -226,7 +224,12 @@ export class ClientWorldRuntimeCoordinator {
   private debugConsoleManager: ReturnType<typeof createClientDebugConsoleManager> | null = null;
   private debugWeaponEntityId: string | null = null;
   private lastPrefabRecoveryRequestAt = 0;
-  private debugLocalReconciliationEnabled = false;
+  // Remote-authority reconciliation is the STANDARD netcode path: without it,
+  // the local player's position is never corrected from server snapshots
+  // (applySnapshot preserves position, positionError is zeroed and returned),
+  // freezing the local player while the server moves it. Default ON; the
+  // debug console can still toggle it for experiments.
+  private debugLocalReconciliationEnabled = true;
   private debugVisualCorrectionEnabled = false;
   private debugReconciliationOverrideEnabled = false;
   private readonly spawnDiagnosticLogTimes = new Map<string, number>();
@@ -334,20 +337,35 @@ export class ClientWorldRuntimeCoordinator {
       },
     }));
 
+    // ── MULTIPLAYER MATCH HOOK: Automatic Level Building & Lighting ─
+    const handleMultiplayerGameStart = (data: { map?: string; sessionId?: string; mode?: string }) => {
+      const mapName = data.map || 'forest_arena';
+      const sessionId = data.sessionId || 'mp_session';
+      console.log('[ClientWorldRuntimeCoordinator] Multiplayer GAME_START received — Building Level:', { mapName, sessionId });
+
+      this.clearActiveLevel();
+      const levelGroup = this.buildMatchLevel(sessionId, mapName);
+      if (levelGroup) {
+        this.setActiveLevelGroup(levelGroup);
+      }
+      this.onSceneLoadComplete('multiplayer_game_start');
+      this.mpClient.markGameplayReady();
+      this.ensureLocalPlayerEntity();
+    };
+
+    this.mpClient.on('game_start', handleMultiplayerGameStart);
+    this.runtimeDisposers.push(() => this.mpClient.off('game_start', handleMultiplayerGameStart));
+
     this.networkSyncSystem.setLocalReconciliationEnabled(this.debugLocalReconciliationEnabled);
     this.networkSyncSystem.setVisualCorrectionEnabled(this.debugVisualCorrectionEnabled);
     this.networkSyncSystem.setReconciliationOverrideEnabled(this.debugReconciliationOverrideEnabled);
   }
 
   update(dt: number): void {
-    if (!this.pendingMultiplayerHordeAutostart) {
-      return;
-    }
+    if (!this.pendingMultiplayerHordeAutostart) return;
 
     this.multiplayerHordeAutostartAccumulator += Math.max(0, dt);
-    if (this.multiplayerHordeAutostartAccumulator <= 0) {
-      return;
-    }
+    if (this.multiplayerHordeAutostartAccumulator <= 0) return;
 
     this.pendingMultiplayerHordeAutostart = false;
     this.multiplayerHordeAutostartAccumulator = 0;
@@ -391,9 +409,13 @@ export class ClientWorldRuntimeCoordinator {
     logSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, message, details);
   }
 
+  warnSpawnDiagnostic(message: string, details: Record<string, unknown> = {}): void {
+    warnSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, message, details);
+  }
+
   private tryStartHordeEncounter(): boolean {
     if (!this.hordeStartReady || this.hordeStarted) return false;
-    if (this.getControllerGameMode() !== 'horde') return false;
+    if (getControllerGameModeHelper() !== 'horde') return false;
 
     console.log('[ClientWorldRuntimeCoordinator] Starting Horde wave sequence');
     this.hordeStarted = true;
@@ -402,83 +424,6 @@ export class ClientWorldRuntimeCoordinator {
     (gameBus as any).emit('hordeStartRequested');
     this.gameHUD.showNotification('Zombie Horde started!', 5);
     return true;
-  }
-
-  private toggleDebugConsoleOverlay(): void {
-    this.debugConsoleManager = ensureDebugConsoleManager({
-      currentManager: this.debugConsoleManager,
-      createCallbacks: {
-        onToggleServerReconciliation: () => this.toggleServerReconciliation(),
-        onToggleVisualCorrection: () => this.toggleVisualCorrection(),
-        onToggleReconciliationOverride: () => this.toggleReconciliationOverride(),
-        onEquipFireball: () => this.equipDebugFireball(),
-        onDropFireball: () => this.dropDebugFireball(),
-        onSpawnFireballWeapon: () => this.spawnDebugFireballWeapon(),
-      },
-      currentStates: {
-        isServerReconciliationEnabled: () => this.debugLocalReconciliationEnabled,
-        isVisualCorrectionEnabled: () => this.debugVisualCorrectionEnabled,
-        isReconciliationOverrideEnabled: () => this.debugReconciliationOverrideEnabled,
-      },
-      initialMessage: 'Press F to cast once equipped.',
-    });
-    this.debugConsoleManager.toggle();
-  }
-
-  private equipDebugFireball(): string {
-    equipClientDebugFireball(this.getDebugActionContext());
-    return 'Fireball equipped. Press F to cast.';
-  }
-
-  private dropDebugFireball(): string {
-    dropClientDebugFireball(this.getDebugActionContext());
-    this.debugWeaponEntityId = null;
-    return 'Fireball dropped.';
-  }
-
-  private toggleServerReconciliation(): string {
-    this.debugLocalReconciliationEnabled = !this.debugLocalReconciliationEnabled;
-    this.networkSyncSystem.setLocalReconciliationEnabled(this.debugLocalReconciliationEnabled);
-    return `Server reconciliation ${this.debugLocalReconciliationEnabled ? 'enabled' : 'disabled'}.`;
-  }
-
-  private toggleVisualCorrection(): string {
-    this.debugVisualCorrectionEnabled = !this.debugVisualCorrectionEnabled;
-    this.networkSyncSystem.setVisualCorrectionEnabled(this.debugVisualCorrectionEnabled);
-    return `Correction smoothing ${this.debugVisualCorrectionEnabled ? 'enabled' : 'disabled'}.`;
-  }
-
-  private toggleReconciliationOverride(): string {
-    this.debugReconciliationOverrideEnabled = !this.debugReconciliationOverrideEnabled;
-    this.networkSyncSystem.setReconciliationOverrideEnabled(this.debugReconciliationOverrideEnabled);
-    return `Reconciliation override ${this.debugReconciliationOverrideEnabled ? 'enabled' : 'disabled'}.`;
-  }
-
-  public grantFireball(playerId: string | null): void {
-    if (!playerId) return;
-    const tags = new Set(this.abilitySystem.getConditionTags(playerId));
-    tags.add('HasFireball');
-    this.abilitySystem.setConditionTags(playerId, [...tags]);
-  }
-
-  private runDebugBootSequence(): string {
-    runClientDebugBootSequence(this.getDebugActionContext());
-    return 'Debug boot sequence initiated.';
-  }
-
-  private spawnDebugFireballWeapon(): string {
-    const weaponId = spawnClientDebugFireballWeapon(this.getDebugActionContext());
-    if (weaponId) {
-      this.debugWeaponEntityId = weaponId;
-      return `Spawned fireball weapon: ${weaponId}`;
-    }
-    return 'Failed to spawn fireball weapon.';
-  }
-
-  private destroyDebugWeaponEntity(): void {
-    if (!this.debugWeaponEntityId) return;
-    Engine.getEntityManager()?.destroyEntity(this.debugWeaponEntityId);
-    this.debugWeaponEntityId = null;
   }
 
   getLocalFreeplayPlayerId(): string {
@@ -502,22 +447,33 @@ export class ClientWorldRuntimeCoordinator {
     const entities = Engine.getEntityManager()?.getEntities() ?? [];
     const marker = entities.find((entity) => {
       const typeLower = (entity.type ?? '').toLowerCase();
-      if (typeLower === 'playerspawnpoint' || typeLower === 'prefab_playerspawnpoint') {
-        return true;
-      }
+      if (typeLower === 'playerspawnpoint' || typeLower === 'prefab_playerspawnpoint') return true;
 
       const prefabData = entity.getComponent('prefab')?.data as { metadata?: { gameplay?: { markerType?: unknown } } } | undefined;
       return prefabData?.metadata?.gameplay?.markerType === 'player_spawn';
     });
-    if (!marker) {
-      return null;
-    }
+    if (!marker) return null;
     const position = marker.getPosition();
-    return { x: position.x, y: position.y, z: position.z };
+    // Placed spawn markers are frequently dropped at ground level (y=0); clamp to
+    // standing eye height so pawns don't spawn embedded in the floor.
+    const PLAYER_SPAWN_MIN_HEIGHT = 1.6;
+    return { x: position.x, y: Math.max(position.y, PLAYER_SPAWN_MIN_HEIGHT), z: position.z };
   }
 
   setActiveLevelGroup(group: THREE.Group | null): void {
     this.activeLevelGroup = group;
+    // Ensure the level group is mounted to the engine scene so it renders
+    const engineScene = Engine.getEngineScene();
+    if (engineScene && group) {
+      // Check if the group is already a child of the scene
+      const alreadyChild = engineScene.children.some(
+        (child: THREE.Object3D) => child === group || (child as THREE.Group).id === group.id
+      );
+      if (!alreadyChild) {
+        engineScene.add(group);
+        console.log('[ClientWorldRuntime] Added level group to engine scene for rendering');
+      }
+    }
   }
 
   setActiveMapCollisionLayout(mapId: string, sessionId: string): void {
@@ -551,6 +507,10 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   clearActiveLevel(): void {
+    const scene = Engine.getEngineScene();
+    if (scene && this.activeLevelGroup) {
+      scene.remove(this.activeLevelGroup);
+    }
     this.activeLevelGroup = clearActiveLevelHelper({
       activeLevelGroup: this.activeLevelGroup,
       scriptedLevelSystem: this.scriptedLevelSystem,
@@ -571,13 +531,11 @@ export class ClientWorldRuntimeCoordinator {
       ? (window as any).lifecycleOrchestrator?.getPhase?.() ?? null
       : null;
     
-    // ─ RESET-GUARD: Engine im PLAY_ACTIVE Zustand darf nicht resetet werden
     if (!allowInGame && (lifecyclePhase === 'PLAY_ACTIVE' || this.engineController.is('in_game'))) {
       warnSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'Reset blocked: Active Play Session', {
         reason,
         lifecyclePhase,
         engineState: this.engineController.is('in_game') ? 'in_game' : 'inactive',
-        caller: new Error().stack?.split('\n')[2]?.trim() ?? 'unknown',
       });
       return;
     }
@@ -671,6 +629,10 @@ export class ClientWorldRuntimeCoordinator {
     return ClientWorldRuntimeCoordinator.findExistingLocalPlayerEntity();
   }
 
+  getKernelBridge(): KernelBridgeAdapter | null {
+    return this.kernelBridge;
+  }
+
   ensureLocalPlayerEntity() {
     const playerId = this.mpClient.playerId || ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID;
     return this.localPlayerAuthorityCoordinator.ensureLocalPlayerEntity(playerId);
@@ -683,56 +645,17 @@ export class ClientWorldRuntimeCoordinator {
   possessLocalPlayerFromEditorCamera(): boolean {
     const result = this.playerPossessionService.possessFromEditorCamera();
     if (!result.success) {
-      warnSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'PLAYER POSSESSION SKIPPED', { reason: result.reason ?? 'unknown' });
-      return false;
+      this.warnSpawnDiagnostic('Editor possession failed', { reason: result.reason });
     }
-
-    logSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'PLAYER POSSESSION APPLIED', {
-      entityId: result.entityId,
-      source: 'editor_camera',
-    });
-    return true;
+    return result.success;
   }
 
   releasePossessedPlayerToEditor(): boolean {
     const result = this.playerPossessionService.releaseToEditorMode();
-    this.cleanupEditorTransitionRuntimeState();
     if (!result.success) {
-      warnSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'PLAYER RELEASE TO EDITOR SKIPPED', { reason: result.reason ?? 'unknown' });
-      return false;
+      this.warnSpawnDiagnostic('Editor release failed', { reason: result.reason });
     }
-
-    logSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'PLAYER RELEASED TO EDITOR', {
-      entityId: result.entityId,
-      source: 'editor_transition',
-    });
-    return true;
-  }
-
-  materializeEditorPlayerMarker(): string | null {
-    return this.playerPossessionService.materializeEditorMarker();
-  }
-
-  private cleanupEditorTransitionRuntimeState(): void {
-    cleanupEditorTransitionRuntimeStateHelper({
-      stopInputSending: () => this.stopInputSending(),
-      localPlayerBootstrapCoordinator: this.localPlayerBootstrapCoordinator,
-      playerModelSystem: this.playerModelSystem,
-      globalWorldLightManager: this.globalWorldLightManager,
-      setPendingPlayLightingFallbackRequired: (value) => { this.pendingPlayLightingFallbackRequired = value; },
-      cleanupGeneratedMapArtifacts: (reasonToClean) => this.cleanupGeneratedMapArtifacts(reasonToClean),
-      collisionAuthoritySystem: this.collisionAuthoritySystem,
-      networkSyncSystem: this.networkSyncSystem,
-      gameBus,
-    } as EditorTransitionRuntimeResetContext);
-  }
-
-  private cleanupGeneratedMapArtifacts(reason: string): void {
-    cleanupGeneratedMapArtifactsHelper(this.mapGeneratorCleanupService, reason);
-  }
-
-  private tagGeneratedBoundsEntity(entity: Entity, layer: MapGeneratorCleanupLayer): void {
-    tagGeneratedBoundsEntityHelper(this.mapGeneratorCleanupService, entity, layer);
+    return result.success;
   }
 
   bindNetworkSyncLocalPlayer(playerId: string, authorityMode: 'local' | 'remote'): void {
@@ -757,26 +680,44 @@ export class ClientWorldRuntimeCoordinator {
     return this.localPlayerAuthorityCoordinator.isInputReady(playerId);
   }
 
-  private ensureLocalPlayerAudioListener(): void {
-    ensureClientDebugLocalPlayerAudioListener(this.getDebugActionContext());
+  grantFireball(playerId: string): void {
+    this.ensurePlayerRuntimeState(playerId);
+  }
+
+  runDebugBootSequence(): void {
+    runClientDebugBootSequence(this.getDebugActionContext());
+  }
+
+  destroyDebugWeaponEntity(): void {
+    if (!this.debugWeaponEntityId) return;
+    Engine.getEntityManager()?.destroyEntity(this.debugWeaponEntityId);
+    this.debugWeaponEntityId = null;
   }
 
   syncCameraToLocalPlayerEntity(): void {
-    this.ensureLocalPlayerAudioListener();
+    ensureClientDebugLocalPlayerAudioListener(this.getDebugActionContext());
     syncCameraToLocalPlayerEntityHelper({
       engineController: this.engineController,
       networkSyncSystem: this.networkSyncSystem,
+      getLocalPlayerEntity: () => this.getLocalPlayerEntity(),
       localStandCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_STAND_CAMERA_OFFSET,
       localCrouchCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_CROUCH_CAMERA_OFFSET,
+      cameraMode: 'thirdperson', // default to third-person; can be overridden per-mode
     });
+  }
+
+  syncKernelPlayerPosition(playerId: string, position: { x: number; y: number; z: number }): void {
+    this.kernelBridge?.setPlayerPosition?.(playerId, position);
   }
 
   syncPlayControllerToLocalRotation(): void {
     syncPlayControllerToLocalRotationHelper({
       engineController: this.engineController,
       networkSyncSystem: this.networkSyncSystem,
+      getLocalPlayerEntity: () => this.getLocalPlayerEntity(),
       localStandCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_STAND_CAMERA_OFFSET,
       localCrouchCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_CROUCH_CAMERA_OFFSET,
+      cameraMode: 'thirdperson',
     });
   }
 
@@ -806,20 +747,6 @@ export class ClientWorldRuntimeCoordinator {
   requestAuthoritativeSpawnSync(): void {
     this.localPlayerBootstrapCoordinator.requestAuthoritativeSpawnSync();
   }
-
-  ensureCorridor2DTestScene(): void {
-    if (this.mpClient.connected) return;
-
-    ensureCorridor2DTestSceneHelper({
-      getEntityManager: () => Engine.getEntityManager(),
-      getLocalPlayerEntity: () => this.getLocalPlayerEntity(),
-      prefabSystem: this.prefabSystem,
-      camera2DSystem: this.camera2DSystem,
-      isBootstrapped: this.corridor2DTestSceneBootstrapped,
-      setBootstrapped: (value) => { this.corridor2DTestSceneBootstrapped = value; },
-    });
-  }
-
 
   assertSpawnSystemsReady(source: string, options: { strict?: boolean } = {}): boolean {
     const missing: string[] = [];
@@ -856,6 +783,33 @@ export class ClientWorldRuntimeCoordinator {
     };
   }
 
+  registerArenaSpawnPoints(kind: 'test' | 'default' | 'forest'): void {
+    registerArenaSpawnPointsHelper(this.getSpawnHelpersContext(), kind);
+  }
+
+  registerScriptedSpawnPoints(levelId: string): { x: number; y: number; z: number } {
+    return registerScriptedSpawnPointsHelper(this.getSpawnHelpersContext(), levelId);
+  }
+
+  restoreRuntimeSnapshot(snapshot: unknown, syncEditorPrefabLibrary: () => void): void {
+    restoreRuntimeSnapshotHelper(this.getSpawnHelpersContext(), snapshot, syncEditorPrefabLibrary);
+  }
+
+  isEditorEditableEntity(entity: Entity): boolean {
+    return isEditorEditableEntityHelper(entity);
+  }
+
+  private getSpawnHelpersContext() {
+    return {
+      spawnSystem: this.spawnSystem,
+      scriptedLevelSystem: this.scriptedLevelSystem,
+      weaponSystem: this.weaponSystem,
+      inventorySystem: this.inventorySystem,
+      prefabSystem: this.prefabSystem,
+      healthSystem: this.healthSystem,
+    };
+  }
+
   private getLevelBuilderContext(): LevelBuilderContext {
     return {
       scriptedLevelSystem: this.scriptedLevelSystem,
@@ -876,6 +830,7 @@ export class ClientWorldRuntimeCoordinator {
       updateDebugStatus: (message) => this.debugConsoleManager?.setStatus(message),
       grantPlayerFireball: (playerId) => this.grantFireball(playerId),
       getCurrentDebugWeaponEntityId: () => this.debugWeaponEntityId,
+      setCurrentDebugWeaponEntityId: (id) => { this.debugWeaponEntityId = id; },
     });
   }
 
@@ -884,11 +839,6 @@ export class ClientWorldRuntimeCoordinator {
     this.playerModelSystem.setLocalAvatarVisible(visible);
     if (!localPlayerEntity) return;
     setInvisible(localPlayerEntity, this.stateManager, !visible);
-    logSpawnDiagnosticHelper({ spawnDiagnosticLogTimes: this.spawnDiagnosticLogTimes }, 'LOCAL PLAYER VISUAL STATE', {
-      entityId: localPlayerEntity.id,
-      visible,
-      reason,
-    });
   }
 
   ensurePlayerRuntimeState(playerId: string): void {
@@ -930,101 +880,74 @@ export class ClientWorldRuntimeCoordinator {
     return resolveEntityMeshHelper(entityId, this.playerModelSystem);
   }
 
-  syncAdaptiveRuntime(): void {
-    const runtimePlayerId = this.getActiveRuntimePlayerId();
-    if (!runtimePlayerId) return;
-    this.adaptiveRuntime.syncRuntimeState({
-      playerId: runtimePlayerId,
-      health: this.healthSystem.getHp(runtimePlayerId),
-      maxHealth: this.healthSystem.getMaxHp(runtimePlayerId),
-      shield: this.healthSystem.getShield(runtimePlayerId),
-      activeGameMode: this.getControllerGameMode() ?? 'freeplay',
-      displayName: runtimePlayerId === ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID ? 'Freeplay' : runtimePlayerId,
-    });
-  }
+  private ensureLevelMountedToEngineScene(levelGroup: THREE.Group, reason: string): THREE.Group {
+    const engineScene = Engine.getEngineScene();
+    if (!engineScene) {
+      throw new Error(`[ClientWorldRuntimeCoordinator] Engine scene unavailable while mounting level (${reason})`);
+    }
 
-  registerArenaSpawnPoints(kind: 'test' | 'default' | 'forest'): void {
-    registerArenaSpawnPointsHelper({
-      spawnSystem: this.spawnSystem,
-      scriptedLevelSystem: this.scriptedLevelSystem,
-      weaponSystem: this.weaponSystem,
-      inventorySystem: this.inventorySystem,
-      prefabSystem: this.prefabSystem,
-      healthSystem: this.healthSystem,
-    }, kind);
-  }
+    if (levelGroup.parent !== engineScene) {
+      engineScene.add(levelGroup);
+      console.info('[ClientWorldRuntimeCoordinator] Mounted level group to active engine scene', {
+        reason,
+        levelName: levelGroup.name || null,
+        sceneChildren: engineScene.children.length,
+      });
+    }
 
-  private getControllerGameMode(): string | null {
-    return getControllerGameModeHelper();
-  }
-
-  registerScriptedSpawnPoints(levelId: string): { x: number; y: number; z: number } {
-    return registerScriptedSpawnPointsHelper({
-      spawnSystem: this.spawnSystem,
-      scriptedLevelSystem: this.scriptedLevelSystem,
-      weaponSystem: this.weaponSystem,
-      inventorySystem: this.inventorySystem,
-      prefabSystem: this.prefabSystem,
-      healthSystem: this.healthSystem,
-    }, levelId);
-  }
-
-  restoreRuntimeSnapshot(snapshot: unknown, syncEditorPrefabLibrary: () => void): void {
-    restoreRuntimeSnapshotHelper({
-      spawnSystem: this.spawnSystem,
-      scriptedLevelSystem: this.scriptedLevelSystem,
-      weaponSystem: this.weaponSystem,
-      inventorySystem: this.inventorySystem,
-      prefabSystem: this.prefabSystem,
-      healthSystem: this.healthSystem,
-    }, snapshot, syncEditorPrefabLibrary);
-  }
-
-  isEditorEditableEntity(entity: { type: string; hasComponent(name: string): boolean }): boolean {
-    return isEditorEditableEntityHelper(entity);
+    return levelGroup;
   }
 
   buildMatchLevel(sessionId: string, map = 'forest_arena'): THREE.Group {
-    return buildMatchLevelHelper({
+    const level = buildMatchLevelHelper({
       scriptedLevelSystem: this.scriptedLevelSystem,
       setActiveMapCollisionLayout: (layout, id) => this.setActiveMapCollisionLayout(layout, id),
       buildForestArena: (id) => this.buildForestArena(id),
       buildFlatTestMap: (id) => this.buildFlatTestMap(id),
       buildRTSTestMap: (id) => this.buildRTSTestMap(id),
     }, sessionId, map);
+    return this.ensureLevelMountedToEngineScene(level, `build_match:${map}`);
   }
 
   buildMinimalTestArena(sessionId: string): THREE.Group {
-    return buildMinimalTestArenaHelper(this.getLevelBuilderContext(), sessionId);
+    const level = buildMinimalTestArenaHelper(this.getLevelBuilderContext(), sessionId);
+    return this.ensureLevelMountedToEngineScene(level, 'build_minimal_test_arena');
   }
 
   buildFlatTestMap(sessionId: string, includeGround = true): THREE.Group {
-    return buildFlatTestMapHelper(this.getLevelBuilderContext(), sessionId, includeGround);
+    const level = buildFlatTestMapHelper(this.getLevelBuilderContext(), sessionId, includeGround);
+    return this.ensureLevelMountedToEngineScene(level, 'build_flat_test_map');
   }
 
   private buildRTSTestMap(sessionId: string): THREE.Group {
-    return buildRTSTestMapHelper(this.getLevelBuilderContext(), sessionId);
+    const level = buildRTSTestMapHelper(this.getLevelBuilderContext(), sessionId);
+    return this.ensureLevelMountedToEngineScene(level, 'build_rts_test_map');
   }
 
   buildHordeArena(sessionId: string): THREE.Group {
-    return buildHordeArenaHelper(this.getLevelBuilderContext(), sessionId);
+    const level = buildHordeArenaHelper(this.getLevelBuilderContext(), sessionId);
+    return this.ensureLevelMountedToEngineScene(level, 'build_horde_arena');
   }
 
   private buildForestArena(sessionId: string): THREE.Group {
-    return buildForestArenaHelper(this.getLevelBuilderContext(), sessionId);
+    const level = buildForestArenaHelper(this.getLevelBuilderContext(), sessionId);
+    return this.ensureLevelMountedToEngineScene(level, 'build_forest_arena');
   }
 
   private buildDefaultArena(sessionId: string): THREE.Group {
-    return buildDefaultArenaHelper(this.getLevelBuilderContext(), sessionId);
+    const level = buildDefaultArenaHelper(this.getLevelBuilderContext(), sessionId);
+    return this.ensureLevelMountedToEngineScene(level, 'build_default_arena');
   }
 
   private getHalfExtentsFromRenderData(renderData: Record<string, unknown> | undefined): { x: number; y: number; z: number } {
     return getHalfExtentsFromRenderDataHelper(renderData);
   }
 
-  private hashSeed(str: string): number {
-    let hash = 5381;
-    for (let index = 0; index < str.length; index += 1) hash = ((hash << 5) + hash) ^ str.charCodeAt(index);
-    return hash >>> 0;
+  private cleanupGeneratedMapArtifacts(reason: string): void {
+    cleanupGeneratedMapArtifactsHelper(this.mapGeneratorCleanupService, reason);
+  }
+
+  private tagGeneratedBoundsEntity(entity: Entity, layer: MapGeneratorCleanupLayer): void {
+    tagGeneratedBoundsEntityHelper(this.mapGeneratorCleanupService, entity, layer);
   }
 }

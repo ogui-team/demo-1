@@ -148,7 +148,8 @@ function getHordeDebugInfo(): { hp: number; maxHp: number; registeredIds: string
 export function updateDebugMenuContent(): void {
   if (!debugMenuElement) return;
 
-  const fpsEstimate = Math.round(1000 / (performance.now() % 16.67 || 1));
+  const loopStats = (window as any).__Engine?.getGameLoopStats?.() ?? null;
+  const fpsEstimate = loopStats?.fps != null ? Math.round(loopStats.fps) : '—';
   const horde = getHordeDebugInfo();
   const hpColor = horde.hp < 0 ? '#888' : horde.hp < 30 ? '#f44' : horde.hp < 60 ? '#fa0' : '#4f4';
   const idList = horde.registeredIds.length ? horde.registeredIds.join(', ') : '(none)';
@@ -223,7 +224,7 @@ export function updateDebugMenuContent(): void {
     </div>
 
     <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid #555; font-size: 11px; color: #999;">
-      <div>FPS: <span style="color: #aaa;">${fpsEstimate}</span></div>
+      <div>FPS: <span style="color: #aaa;">${fpsEstimate}</span> · frame: <span style="color: #aaa;">${loopStats?.lastFrameMs != null ? loopStats.lastFrameMs.toFixed(1) + 'ms' : '—'}</span> · dropped: <span style="color: #aaa;">${loopStats?.droppedFrameCount ?? '—'}</span></div>
     </div>
   `;
 }

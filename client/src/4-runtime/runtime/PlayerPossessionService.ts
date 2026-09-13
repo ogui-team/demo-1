@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { Entity, Vector3 } from '../../1-kernel/core/Entity';
 import type { NetworkSyncSystem } from '../../3-network/network/NetworkSyncSystem';
-import type { PhysicsSystem } from '../../2-systems/gameplay/systems/PhysicsSystem';
+import type { PhysicsSystem } from '../../2-systems/gameplay/systems/physics/PhysicsSystem';
+import { getCameraStateAdapter, setCameraAuthority } from '../../2-systems/camera/CameraStateAdapter';
 
 interface PlayerPossessionServiceConfig {
   networkSyncSystem: NetworkSyncSystem;
@@ -131,11 +132,12 @@ export class PlayerPossessionService {
       return { success: false, reason: 'no_player_entity' };
     }
 
-    // Get fresh editor camera position for spectator freeze
+    const playerPosition = player.getPosition();
+    const playerRotation = player.getRotation();
     const camera = Engine.getEngineCamera();
     const freshEditorPosition = camera
       ? new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld)
-      : player.getPosition();
+      : new THREE.Vector3(playerPosition.x, playerPosition.y, playerPosition.z);
 
     const releasePos = {
       x: freshEditorPosition.x,
@@ -143,7 +145,18 @@ export class PlayerPossessionService {
       z: freshEditorPosition.z,
     };
 
-    const rotation = player.getRotation();
+    const rotation = playerRotation;
+
+    // Transfer the view target before destroying the runtime pawn. This keeps
+    // the editor camera authoritative throughout the possession handoff.
+    setCameraAuthority('editor');
+    getCameraStateAdapter()?.applySnapshot({
+      position: releasePos,
+      rotation: camera
+        ? { x: camera.rotation.x, y: camera.rotation.y, z: camera.rotation.z }
+        : rotation,
+    }, 'editor');
+
     this.networkSyncSystem.forceLocalState(releasePos, rotation, ZERO_VECTOR, {
       clearPendingInputs: true,
     });
@@ -170,6 +183,7 @@ export class PlayerPossessionService {
     };
 
     console.log('[Physics] Released player to editor and removed runtime player entities', {
+      playerPosition,
       releasePos,
       removedPlayers: [...playerIdsToDestroy],
     });

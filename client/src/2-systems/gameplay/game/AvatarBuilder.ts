@@ -91,7 +91,7 @@ const MODEL_PROFILES: Record<AvatarModelVariant, AvatarGeometryProfile> = {
   },
 };
 
-export const AVATAR_ROOT_OFFSET_Y = 0.925;
+export const AVATAR_ROOT_OFFSET_Y = 0;
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();
 

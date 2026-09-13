@@ -5,7 +5,7 @@
  * Initializes the full client runtime with network-dependent systems.
  */
 
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { bootstrapRuntime } from './bootstrapClientRuntime';
 
 /**

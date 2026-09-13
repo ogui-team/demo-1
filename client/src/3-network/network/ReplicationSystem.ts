@@ -29,9 +29,13 @@ function flattenSnapshot(snapshot: NetworkReplicatedEntityState): Record<string,
     flattened['transform.position.x'] = snapshot.transform.position.x;
     flattened['transform.position.y'] = snapshot.transform.position.y;
     flattened['transform.position.z'] = snapshot.transform.position.z;
-    flattened['transform.rotation.x'] = snapshot.transform.rotation.x;
-    flattened['transform.rotation.y'] = snapshot.transform.rotation.y;
-    flattened['transform.rotation.z'] = snapshot.transform.rotation.z;
+    // Rotation is optional on partial deltas; omit the keys when absent so the
+    // next delta comparison does not treat "0" as a real change.
+    if (snapshot.transform.rotation) {
+      flattened['transform.rotation.x'] = snapshot.transform.rotation.x;
+      flattened['transform.rotation.y'] = snapshot.transform.rotation.y;
+      flattened['transform.rotation.z'] = snapshot.transform.rotation.z;
+    }
     flattened['transform.scale.x'] = snapshot.transform.scale?.x ?? 1;
     flattened['transform.scale.y'] = snapshot.transform.scale?.y ?? 1;
     flattened['transform.scale.z'] = snapshot.transform.scale?.z ?? 1;
@@ -177,7 +181,12 @@ export class ReplicationSystem {
       const current = binding.entity.getTransform();
       binding.entity.setTransform({
         position: options.preservePosition ? current.position : snapshot.transform.position,
-        rotation: options.preserveRotation ? current.rotation : snapshot.transform.rotation,
+        // Partial deltas: when the snapshot omits rotation (position-only delta
+        // from the server's computeDelta), preserve the entity's last-known
+        // rotation instead of coercing to a zero yaw.
+        rotation: options.preserveRotation || !snapshot.transform.rotation
+          ? current.rotation
+          : snapshot.transform.rotation,
         scale: snapshot.transform.scale ?? current.scale,
       });
     }

@@ -14,13 +14,29 @@ vi.mock('../../../../../client/src/engine/ui/UICompositionCoordinator', () => ({
   UICompositionCoordinator: MockUICompositionCoordinator,
 }))
 
-vi.mock('../../../../../client/src/engine/foundation/Engine', () => ({
-  setEngineMode: vi.fn(),
-  setEngineState: vi.fn(),
-  loadMap: vi.fn(),
-  saveMap: vi.fn(),
-  listMaps: vi.fn(() => ['forest_arena', 'map_default', 'custom_map']),
-}))
+vi.mock('@engine/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<any>()
+  return {
+    ...actual,
+    setEngineMode: vi.fn(),
+    setEngineState: vi.fn(),
+    loadMap: vi.fn(),
+    saveMap: vi.fn(),
+    listMaps: vi.fn(() => ['forest_arena', 'map_default', 'custom_map']),
+  }
+})
+
+vi.mock('../../../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<any>()
+  return {
+    ...actual,
+    setEngineMode: vi.fn(),
+    setEngineState: vi.fn(),
+    loadMap: vi.fn(),
+    saveMap: vi.fn(),
+    listMaps: vi.fn(() => ['forest_arena', 'map_default', 'custom_map']),
+  }
+})
 
 vi.mock('@engine/core/public-api', () => ({
   FeatureManager: {
@@ -34,6 +50,7 @@ vi.mock('@engine/core/public-api', () => ({
     debugTools: { label: 'Debug Tools' },
   },
   logEvent: vi.fn(),
+  gameBus: { on: vi.fn(() => () => {}), emit: vi.fn() },
 }))
 
 import { createRuntimeUiCompositionCoordinator } from '../../../../../client/src/engine/runtime/bootstrap/createRuntimeUiCompositionCoordinator'
@@ -49,7 +66,7 @@ describe('createRuntimeUiCompositionCoordinator', () => {
 
     options = {
       modeManager: { registerListener: vi.fn() },
-      engineController: { is: vi.fn(() => false) },
+      engineController: { is: vi.fn(() => false), setGameMode: vi.fn() },
       mpClient: { connected: true, sendLobbyAction: vi.fn() },
       gameLaunchCoordinator: {
         startLocalFreeplay: vi.fn(),
@@ -76,6 +93,8 @@ describe('createRuntimeUiCompositionCoordinator', () => {
         transitionEngineState: vi.fn(),
         hostAutostartMultiplayer: vi.fn(),
         joinAutostartMultiplayer: vi.fn(),
+        hostLobby: vi.fn(),
+        joinLobby: vi.fn(),
         getServerHttpUrl: vi.fn(() => 'http://localhost'),
         getServerWsUrl: vi.fn(() => 'ws://localhost'),
         handleGameStart: vi.fn(),
@@ -89,7 +108,7 @@ describe('createRuntimeUiCompositionCoordinator', () => {
         getMode: vi.fn(() => ({ displayName: 'FFA' })),
         activate: vi.fn(),
       },
-      menuIdentitySystem: { getElement: vi.fn(() => '<identity/>') },
+      menuIdentitySystem: { getElement: vi.fn(() => document.createElement('div')) },
       debugManager: { enable: vi.fn() },
     }
 
@@ -126,10 +145,10 @@ describe('createRuntimeUiCompositionCoordinator', () => {
     const features = config.mainMenu.getFeatures()
     expect(features[0]).toEqual(expect.objectContaining({ key: 'debugTools' }))
 
-    config.serverBrowser.onHostGame({ playerName: 'User', config: { name: 'room', map: 'arena', killLimit: 10, roundDurationSec: 60, maxPlayers: 8 } })
-    expect(options.multiplayerRuntime.hostAutostartMultiplayer).toHaveBeenCalled()
+    config.serverBrowser.onHostLobby({ playerName: 'User', config: { name: 'room', map: 'arena', mode: 'ffa', killLimit: 10, roundDurationSec: 60, maxPlayers: 8 } })
+    expect(options.multiplayerRuntime.hostLobby).toHaveBeenCalled()
 
-    config.serverBrowser.onJoinGame({ playerName: 'User', roomId: 'room1' })
-    expect(options.multiplayerRuntime.joinAutostartMultiplayer).toHaveBeenCalled()
+    config.serverBrowser.onJoinLobby({ playerName: 'User', roomId: 'room1' })
+    expect(options.multiplayerRuntime.joinLobby).toHaveBeenCalled()
   })
 })

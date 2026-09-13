@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { setRaycastLayers } from '@engine/1-kernel/core/public-api';
-import { getGeneratedItemTexture } from '../../ui/GeneratedItemTextures';
+import { getGeneratedItemTexture } from "@engine/2-systems/render/ui/GeneratedItemTextures";
 import type { Entity } from '../../../1-kernel/core/Entity';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import type { MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
@@ -16,6 +16,28 @@ function hashSeed(str: string): number {
   let hash = 5381;
   for (let index = 0; index < str.length; index += 1) hash = ((hash << 5) + hash) ^ str.charCodeAt(index);
   return hash >>> 0;
+}
+
+function createCheckerboardTexture(colorA = '#d4d4d4', colorB = '#999999'): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const context = canvas.getContext('2d');
+  if (!context) return null;
+  context.fillStyle = colorA;
+  context.fillRect(0, 0, 128, 128);
+  context.fillStyle = colorB;
+  context.fillRect(0, 0, 64, 64);
+  context.fillRect(64, 64, 64, 64);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(32, 32);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 export function buildMinimalTestArena(context: LevelBuilderContext, sessionId: string): THREE.Group {
@@ -68,7 +90,11 @@ export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string
   if (includeGround) {
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(160, 160, 32, 32),
-      new THREE.MeshLambertMaterial({ color: 0x6b705f, flatShading: true }),
+      new THREE.MeshLambertMaterial({
+        color: 0xffffff,
+        map: createCheckerboardTexture(),
+        flatShading: true,
+      }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;

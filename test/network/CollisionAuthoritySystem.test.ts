@@ -50,6 +50,33 @@ describe('CollisionAuthoritySystem', () => {
     expect(system.getDiagnostics().metrics.dynamicColliderCount).toBe(0)
   })
 
+  it('permits horizontal movement while standing on a floor box (grounded movement regression)', () => {
+    // Regression: the vertical span previously used the FULL player height
+    // (doubling the capsule), so a grounded capsule always "collided" with
+    // the floor box directly beneath it — zeroing all horizontal movement
+    // while grounded (air movement stayed free above the doubled span).
+    const system = new CollisionAuthoritySystem()
+    // freeplay_test floor: center y -0.5, halfY 0.5 → top at y 0.
+    // Player height 1.6 (center convention) resting on the floor → center y 0.8.
+    // Probe at (2, 0.8, 0): clear of the light_pole collider at the map origin.
+    const groundedCenter = { x: 2, y: 0.8, z: 0 };
+    expect(system.isPositionValid(groundedCenter, 0.4, { height: 1.6 })).toBe(true);
+
+    // Stepping sideways along the floor must stay valid.
+    const stepped = { x: 2.5, y: 0.8, z: 0 };
+    expect(system.isPositionValid(stepped, 0.4, { height: 1.6 })).toBe(true);
+
+    // A wall span still blocks: freeplay_test north wall at z 14 (span 13.5–14.5).
+    const intoWall = { x: 2, y: 0.8, z: 14 };
+    expect(system.isPositionValid(intoWall, 0.4, { height: 1.6 })).toBe(false);
+
+    // resolveMovement must return the desired horizontal delta while grounded
+    // (previously collapsed to zero when the floor was misread as a blocker).
+    const movement = system.resolveMovement(groundedCenter, { x: 0.6, y: 0, z: 0 }, 0.4, { height: 1.6 });
+    expect(movement.x).toBeCloseTo(0.6, 5);
+    expect(movement.z).toBe(0);
+  })
+
   it('validates positions, resolves movement, and raycasts against collision geometry', () => {
     const valid = system.isPositionValid({ x: 0, y: 1, z: 0 }, 0.5)
     expect(typeof valid).toBe('boolean')

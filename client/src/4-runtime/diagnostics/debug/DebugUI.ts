@@ -8,7 +8,7 @@ import {
   type RegisteredSystem,
   type SystemDebugProperty,
 } from '@engine/1-kernel/core/public-api';
-import { OGUI } from '../../ui/OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 const MANUAL_GROUP_SYSTEMS: Record<string, string[]> = {
   'Mode': ['modeManager'],

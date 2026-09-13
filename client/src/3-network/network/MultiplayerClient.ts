@@ -1,6 +1,15 @@
-import type { TropicalHorrorArchetypeId, Vector3, WorldProductionSyncPayload } from '@shared/contracts';
-import type { GameModeId, RoundState } from '@shared/contracts';
-import type { ClientToServerMessage } from '@shared/contracts';
+﻿import type {
+  TropicalHorrorArchetypeId,
+  Vector3,
+  WorldProductionSyncPayload,
+  GameModeId,
+  RoundState,
+  ClientToServerMessage,
+  CombatEvent,
+  PlayerFireCommand,
+  PlayerReloadCommand,
+  WeaponSwitchCommand,
+} from '@shared/contracts';
 export type { Vector3 as Vec3 } from '@shared/contracts';
 type Vec3 = Vector3;
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -286,7 +295,7 @@ type EventMap = {
     mana?: number;
     maxMana?: number;
   };
-  /** ─ AUTHORITY-BASED BINDING: Server confirmed authority mapping for local player */
+  /** â”€ AUTHORITY-BASED BINDING: Server confirmed authority mapping for local player */
   spawn_authority: {
     playerId: string;
     entityId: string;
@@ -311,6 +320,8 @@ type EventMap = {
     };
   };
   tick_sync: { tick: number; timestamp: number; tickRate: number };
+  combat_event: { shooterId: string; serverTick: number; sequence: number; weaponId: string; origin: [number, number, number]; target: [number, number, number] | null; hitEntityId: string | null };
+  entity_registry_teardown: { timestamp: number };
 };
 
 type EventCallback<K extends keyof EventMap> = (data: EventMap[K]) => void;
@@ -318,6 +329,9 @@ type EventCallback<K extends keyof EventMap> = (data: EventMap[K]) => void;
 export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private listeners: Map<string, Set<Function>> = new Map();
+
+  /** Optional hook to the client world runtime coordinator (set at bootstrap). */
+  private _clientWorldRuntimeCoordinator: { cleanupRemotePlayers?: () => void } | null = null;
 
   private _playerId = '';
   private _roomId = '';
@@ -507,7 +521,9 @@ export class MultiplayerClient {
   }
 
   sendMovementCommand(command: { seq: number; ts: number; input: InputState }): void {
-    if (!this._connected || !this._inGame) return;
+    if (!this._connected || !this._inGame) {
+      return;
+    }
     this._send({
       type: 'PLAYER_INPUT',
       seq: command.seq,
@@ -708,7 +724,10 @@ export class MultiplayerClient {
   }
 
   getDebugStats(): MultiplayerDebugStats {
-    const now = Engine.time.now();
+    // Packet-rate windows use WALL time: the deterministic simulation clock
+    // does not advance 1:1 with real time, which collapsed the 1s window and
+    // made packetsInPerSec read 0 despite live traffic (harness gate m6).
+    const now = Date.now();
     this._incomingPacketTimes = this._incomingPacketTimes.filter((ts) => now - ts <= 1000);
     this._outgoingPacketTimes = this._outgoingPacketTimes.filter((ts) => now - ts <= 1000);
     if (this._lastWorldDeltaAt > 0) {
@@ -729,7 +748,15 @@ export class MultiplayerClient {
 
     this._serverUrl = wsUrl;
     this._playerName = playerName;
-    this._playerId = `player_${Engine.time.now()}_${Engine.random.next().toString(36).slice(2, 6)}`;
+    // Player identity MUST come from real (non-deterministic) entropy.
+    // The previous generation used Engine.time.now() + Engine.random (the
+    // deterministic simulation clock + seeded RNG): two fresh clients booting
+    // the same build produced IDENTICAL ids, so a join overwrote the host in
+    // every playerId-keyed map on the server (one ghost player, host
+    // GAME_START lost). Use Web Crypto / Math.random (non-seeded) instead.
+    this._playerId = `player_${Date.now()}_${(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 6))}`;
     this._reconnectAttempts = 0;
     this._reconnectSuspended = false;
     this._doConnect(allowLateJoin);
@@ -866,7 +893,7 @@ export class MultiplayerClient {
       this._connected = false;
       this._inGame = false;
       this._stopPing();
-      this._resetSessionCaches();
+      this.teardownEntityRegistry();
       const closeReason = event.reason || 'connection_closed';
       const closeCode = event.code ?? 0;
       logEvent('network', 'WebSocket disconnected', { closeCode, closeReason });
@@ -899,7 +926,7 @@ export class MultiplayerClient {
   }
 
   private _handleMessage(raw: string): void {
-    this._incomingPacketTimes.push(Engine.time.now());
+    this._incomingPacketTimes.push(Date.now());
     let msg: any;
     try {
       msg = JSON.parse(raw);
@@ -1118,6 +1145,10 @@ export class MultiplayerClient {
           weapon: msg.weapon ?? 'pistol',
         });
         break;
+      case 'COMBAT_EVENT':
+        this.emit('combat_event', msg as CombatEvent);
+        gameBus.emit('COMBAT_EVENT', msg);
+        break;
       case 'HORDE_START_CONFIRMED':
         this.emit('horde_start_confirmed', {
           playerId: msg.playerId as string,
@@ -1245,7 +1276,7 @@ export class MultiplayerClient {
         break;
 
       case 'SPAWN_AUTHORITY':
-        // ─ AUTHORITY-BASED BINDING: Server confirms which entity belongs to which player
+        // â”€ AUTHORITY-BASED BINDING: Server confirms which entity belongs to which player
         if (typeof msg.playerId === 'string') {
           console.log('[MultiplayerClient] SPAWN_AUTHORITY received', {
             playerId: msg.playerId,
@@ -1255,7 +1286,7 @@ export class MultiplayerClient {
             localPlayerId: this._playerId,
           });
 
-          // ─ CRITICAL VALIDATION: Only accept SPAWN_AUTHORITY if playerId matches our local player ID.
+          // â”€ CRITICAL VALIDATION: Only accept SPAWN_AUTHORITY if playerId matches our local player ID.
           // In rare races, the authority packet may arrive before the JOIN_ACK has finished processing.
           if (msg.playerId === this._playerId || !this._playerId) {
             if (!this._playerId) {
@@ -1429,13 +1460,13 @@ export class MultiplayerClient {
 
   private _emitSnapshotPayload(payload: AuthoritativeSnapshotPayload): void {
     if (payload.entities.length === 0) {
-      this._lastWorldDeltaAt = Engine.time.now();
+      this._lastWorldDeltaAt = Date.now();
       this._shouldRecoverFromEmptySnapshot(payload);
       return;
     }
 
     this._pendingEmptySnapshotRecovery = false;
-    this._lastWorldDeltaAt = Engine.time.now();
+    this._lastWorldDeltaAt = Date.now();
     this._lastAuthoritativeSnapshot = {
       ...payload,
       entities: payload.entities.map((entity) => ({ ...entity })),
@@ -1735,9 +1766,53 @@ export class MultiplayerClient {
     };
   }
 
+  /** Register the world runtime coordinator so teardown can clean up remote players. */
+  public setClientWorldRuntimeCoordinator(coordinator: { cleanupRemotePlayers?: () => void } | null): void {
+    this._clientWorldRuntimeCoordinator = coordinator;
+  }
+
+  public teardownEntityRegistry(): void {
+    if (this._clientWorldRuntimeCoordinator) {
+      try {
+        (this._clientWorldRuntimeCoordinator as any).cleanupRemotePlayers?.();
+      } catch (err) {
+        console.error('[MultiplayerClient] Error in cleanupRemotePlayers', err);
+      }
+    }
+    this._resetSessionCaches();
+    this.emit('entity_registry_teardown', { timestamp: Engine.time.now() });
+    gameBus.emit('networkLifecycle', {
+      source: 'MultiplayerClient',
+      state: 'entity_registry_teardown',
+      playerId: this._playerId,
+      roomId: this._roomId,
+    });
+  }
+
+  public sendPlayerFire(command: Omit<PlayerFireCommand, 'type'>): void {
+    this._send({
+      type: 'PLAYER_FIRE',
+      ...command,
+    });
+  }
+
+  public sendPlayerReload(command: Omit<PlayerReloadCommand, 'type'>): void {
+    this._send({
+      type: 'PLAYER_RELOAD',
+      ...command,
+    });
+  }
+
+  public sendWeaponSwitch(command: Omit<WeaponSwitchCommand, 'type'>): void {
+    this._send({
+      type: 'WEAPON_SWITCH',
+      ...command,
+    });
+  }
+
   private _send(message: ClientToServerMessage): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this._outgoingPacketTimes.push(Engine.time.now());
+      this._outgoingPacketTimes.push(Date.now());
       this.ws.send(JSON.stringify(message));
     }
   }

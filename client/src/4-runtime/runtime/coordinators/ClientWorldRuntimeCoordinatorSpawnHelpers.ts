@@ -1,10 +1,10 @@
-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
+import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
-import type { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
-import type { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
+import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+import type { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
-import type { PrefabSystem as PrefabSystemType } from '../../../2-systems/gameplay/systems/PrefabSystem';
+import type { PrefabSystem as PrefabSystemType } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 
 export interface SpawnHelpersContext {
   spawnSystem: SpawnSystem;

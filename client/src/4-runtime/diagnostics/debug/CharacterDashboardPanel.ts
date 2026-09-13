@@ -1,5 +1,5 @@
 ﻿import * as THREE from 'three';
-import { OGUI } from '../../ui/OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import {
   AVATAR_MODEL_VARIANTS,
   AVATAR_TEXTURE_STYLES,

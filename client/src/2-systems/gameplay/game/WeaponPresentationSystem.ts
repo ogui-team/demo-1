@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { ObjectPool } from '@engine/1-kernel/core/public-api';
 import type { Vector3 } from '@engine/1-kernel/core/public-api';
-import { VFXMaker, VFX_PRESETS } from '../systems/VFXMaker';
+import { VFXMaker, VFX_PRESETS } from '../systems/rendering/VFXMaker';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
 interface FireEvent {
@@ -259,7 +259,7 @@ export class WeaponPresentationSystem {
       ? this.getLocalMuzzleOrigin() ?? this.toThreeVector(event.origin)
       : this.getRemoteMuzzleOrigin(event.shooterId, event.origin);
 
-    this.spawnFlash(flashOrigin, profile.flashPreset);
+    this.spawnFlash(flashOrigin, String(profile.flashPreset));
     if (profile.tracerStyle === 'beam') {
       this.spawnTracer(flashOrigin, event.direction, profile.tracerLength, profile.tracerColor, profile.tracerLifetime);
     }

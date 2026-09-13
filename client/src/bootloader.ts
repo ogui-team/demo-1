@@ -7,7 +7,7 @@
  */
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
-import { flightRecorder } from './0-foundation/foundation/state/FlightRecorder';
+import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 
 interface RuntimeBootstrapModule {
   bootstrapRuntime(): Promise<void>;

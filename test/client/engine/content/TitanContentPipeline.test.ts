@@ -7,7 +7,7 @@ vi.mock('@engine/1-kernel/core/public-api', () => ({
 }))
 
 import { TitanContentPipeline } from '../../../../client/src/4-runtime/content/TitanContentPipeline'
-import { clearRegistry, getAsset, listRuntimeAssets, registerAsset } from '../../../../client/src/2-systems/gameplay/systems/AssetRegistry'
+import { clearRegistry, getAsset, listRuntimeAssets, registerAsset } from '../../../../client/src/2-systems/gameplay/systems/assets/AssetRegistry'
 
 const prefabDefinition = {
   entityType: 'tree_oak',
@@ -31,4 +31,28 @@ describe('TitanContentPipeline', () => {
     loadMap: vi.fn(() => ({ success: true, entitiesCreated: 0, settingsApplied: 0 })),
     listMaps: vi.fn(() => ['legacy-map']),
     deleteMap: vi.fn(() => false),
-    exportMap: vi.fn(() => '{
+    exportMap: vi.fn(() => '{"entities":[]}'),
+    importMap: vi.fn(() => ({ success: true })),
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearRegistry()
+  })
+
+  it('registers runtime assets from prefab definitions', () => {
+    registerAsset({ id: 'tree_oak', type: 'prefab', data: prefabDefinition })
+    expect(getAsset('tree_oak')).toBeTruthy()
+    expect(listRuntimeAssets().some((asset) => asset.id === 'tree_oak')).toBe(true)
+  })
+
+  it('constructs with core engine systems', () => {
+    const pipeline = new TitanContentPipeline({
+      editorMenu,
+      prefabSystem,
+      spawnSystem,
+      saveLoadManager,
+    } as never)
+    expect(pipeline).toBeTruthy()
+  })
+})

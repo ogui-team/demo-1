@@ -14,7 +14,7 @@ import {
   isEntitySimulationActive,
   isEntityStreamLoaded,
   setEntityRuntimeLifecycleState,
-} from '../../../../client/src/2-systems/gameplay/systems/RuntimeLifecycle'
+} from '../../../../client/src/2-systems/gameplay/systems/world/RuntimeLifecycle'
 import type { DormantComponent } from '../../../../client/src/2-systems/gameplay/game/components/DormantComponent'
 import type { RuntimeLifecycleComponent } from '../../../../client/src/2-systems/gameplay/game/components/RuntimeLifecycleComponent'
 

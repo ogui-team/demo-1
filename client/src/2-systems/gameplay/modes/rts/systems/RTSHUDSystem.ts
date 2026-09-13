@@ -1,4 +1,4 @@
-import { OGUI } from '../../../../../4-runtime/ui/OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import type { IDisposable } from '../lifecycle';
 
 export interface RTSHUDCommand {

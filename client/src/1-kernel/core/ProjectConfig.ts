@@ -39,8 +39,8 @@
  *   game.boot(canvas, LOOTER_CONFIG);
  */
 
-import type { GameMode } from '../../2-systems/gameplay/game/GameModeSystem';
-import type { WeaponDefinition } from '../../2-systems/gameplay/systems/WeaponContracts';
+import type { WeaponDefinition } from '@shared/contracts';
+type GameMode = any;
 
 // ── UI theme overrides ────────────────────────────────────────────────────────
 

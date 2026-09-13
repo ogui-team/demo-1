@@ -149,7 +149,7 @@ export class ModeTransitionManager {
     console.log(`[ModeTransition] Cleaning up ${mode} systems...`);
 
     try {
-      const Engine = await import('../../0-foundation/foundation/Engine');
+      const Engine = await import('@engine/4-runtime/runtime/foundation/Engine');
 
       // STEP 1: Stop all active systems gracefully
       console.log('[ModeTransition] STEP 1: Stopping active systems...');
@@ -202,7 +202,7 @@ export class ModeTransitionManager {
       // STEP 5: Reset physics and kernel buffers (TIER 0B cleanup)
       console.log('[ModeTransition] STEP 5: Resetting physics and kernel buffers...');
       try {
-        const Engine = await import('../../0-foundation/foundation/Engine');
+        const Engine = await import('@engine/4-runtime/runtime/foundation/Engine');
         
         // Try to access physics system and clear it
         // Engine exports various getters - safely try available methods
@@ -263,7 +263,7 @@ export class ModeTransitionManager {
   private async clearUIAndListeners(): Promise<void> {
     try {
       // Use EventListenerRegistry if available to dispose all tracked listeners
-      const Engine = await import('../../0-foundation/foundation/Engine');
+      const Engine = await import('@engine/4-runtime/runtime/foundation/Engine');
       const inputManager = Engine.getInputManager?.();
       if (inputManager && typeof (inputManager as any).disable === 'function') {
         (inputManager as any).disable();

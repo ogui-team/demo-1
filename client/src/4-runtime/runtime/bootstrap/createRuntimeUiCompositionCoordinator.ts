@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { Entity, FeatureManager, FeatureKey, FEATURE_META } from '@engine/1-kernel/core/public-api';
 import { gameBus, logEvent } from '@engine/1-kernel/core/public-api';
 import { getSavedLevelNames, loadLevelFromStorage, runWithLoading } from '../../ui/LevelPersistence';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
-import type { GameLaunchCoordinator } from '../../../2-systems/gameplay/game/GameLaunchCoordinator';
+import type { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
-import type { GameAudioManager } from '../../../2-systems/gameplay/systems/GameAudioManager';
+import type { GameAudioManager } from '../../../2-systems/gameplay/systems/audio/GameAudioManager';
 import type { MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 import type { UICompositionCoordinator } from '../../ui/UICompositionCoordinator';
 import type { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
@@ -1165,6 +1165,7 @@ export async function createRuntimeUiCompositionCoordinator(
     },
     keyboard: {
       isInGame: () => options.engineController.is('in_game'),
+      isPlayInEditor: () => options.engineController.is('play_in_editor'),
       canSwitchModes: () => !options.engineController.is('in_game')
         && !options.engineController.is('starting')
         && !options.engineController.is('post_game'),
@@ -1182,8 +1183,8 @@ export async function createRuntimeUiCompositionCoordinator(
     mainMenu: {
       onLaunchMode: (modeId, launchOptions) => options.gameLaunchCoordinator.startLaunchMode(modeId, launchOptions),
       onFreeplay: (fromEditor) => options.gameLaunchCoordinator.startLocalFreeplay(fromEditor ?? false),
-      onHorde: () => options.gameLaunchCoordinator.startHorde(),
-      onDriftBomb: () => options.gameLaunchCoordinator.startDriftBomb(),
+      onHorde: () => void options.gameLaunchCoordinator.startHorde(),
+      onDriftBomb: () => options.gameLaunchCoordinator.startDriftBomb().then(() => {}),
       // QuickStart should remain editor-friendly and predictable.
       onQuickStart: () => options.gameLaunchCoordinator.startLocalFreeplay(),
       onStartLevel: (levelId) => options.gameLaunchCoordinator.startScriptedLevel(levelId),
@@ -1218,7 +1219,7 @@ export async function createRuntimeUiCompositionCoordinator(
         options.audioManager.stopMusic();
       },
       getHasActiveLevel: () => !!options.worldRuntime.getActiveLevelGroup(),
-      buildEditorPreviewLevel: () => options.worldRuntime.buildFlatTestMap('editor_preview', false),
+      buildEditorPreviewLevel: () => options.worldRuntime.buildFlatTestMap('editor_preview', true),
       clearActiveLevel: () => options.worldRuntime.clearActiveLevel(),
       buildBuiltInMap: (mapId) => options.worldRuntime.buildMatchLevel(mapId, mapId),
       setActiveLevelGroup: (group) => {
@@ -1261,8 +1262,10 @@ export async function createRuntimeUiCompositionCoordinator(
       getMaps: () => {
         const engineMaps = Engine.listMaps();
         const savedMaps = getSavedLevelNames();
-        const builtInMaps = ['forest_arena', 'map_default', 'rts_test_arena'];
-        return Array.from(new Set([...engineMaps, ...savedMaps, ...builtInMaps]));
+        const builtInMaps = ['forest_arena', 'map_default'];
+        const nonPlayableMap = /(^|[_\-\s])(test|recovery|debug|fallback)([_\-\s]|$)/i;
+        return Array.from(new Set([...engineMaps, ...savedMaps, ...builtInMaps]))
+          .filter((mapId) => !nonPlayableMap.test(mapId));
       },
       getFeatures: () => {
         return (Object.keys(FEATURE_META) as FeatureKey[]).map((key) => ({

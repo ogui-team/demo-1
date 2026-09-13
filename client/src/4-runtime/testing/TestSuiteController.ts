@@ -1,11 +1,11 @@
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import type { Entity } from '@engine/1-kernel/core/public-api';
-import type { PrefabSystem } from '../../2-systems/gameplay/systems/PrefabSystem';
+import type { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { NetworkSyncSystem } from '../../3-network/network/NetworkSyncSystem';
 import type { AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
-import type { InventorySystem } from '../../2-systems/gameplay/systems/InventorySystem';
+import type { InventorySystem } from '../../2-systems/gameplay/systems/inventory/InventorySystem';
 import type { DataRegistry } from '../../2-systems/gameplay/systems/gas/DataRegistry';
 import type { EntityAttributeStore } from '../../2-systems/gameplay/systems/gas/AttributeContainer';
 import type { ItemInstanceSystem } from '../../2-systems/gameplay/systems/gas/ItemInstanceSystem';

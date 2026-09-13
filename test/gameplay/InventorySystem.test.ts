@@ -1,5 +1,5 @@
 import { gameBus } from '../../client/src/engine/core/EventBus'
-import { InventorySystem } from '../../client/src/engine/gameplay/systems/InventorySystem'
+import { InventorySystem } from '../../client/src/engine/gameplay/systems/inventory/InventorySystem'
 
 describe('InventorySystem', () => {
   let inventorySystem: InventorySystem

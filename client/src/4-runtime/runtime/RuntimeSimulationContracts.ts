@@ -1,4 +1,4 @@
-import type { SpatialCellBounds } from '../../2-systems/gameplay/systems/SpatialGridSystem';
+import type { SpatialCellBounds } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 
 export type EncounterOwnership = 'inactive' | 'foreground' | 'background';
 export type RuntimeSimulationJobType = 'chunk' | 'encounter';

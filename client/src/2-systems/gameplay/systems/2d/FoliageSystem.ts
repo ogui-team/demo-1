@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import type { BatchedSprite2D } from '../../../../4-runtime/ui/2d/SpriteBatch2D';
-import type { TwoDRenderPass } from '../../../../4-runtime/ui/2d/TwoDTypes';
+import type { BatchedSprite2D } from '@engine/2-systems/render/2d/SpriteBatch2D';
+import type { TwoDRenderPass } from '@engine/2-systems/render/2d/TwoDTypes';
 
 // ---------------------------------------------------------------------------
 // Types

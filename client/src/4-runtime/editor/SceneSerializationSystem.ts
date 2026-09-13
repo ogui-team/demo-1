@@ -166,7 +166,12 @@ export class SceneSerializationSystem {
     const cleared = this.clearScene();
     let recreated = 0;
 
-    for (const entry of scene.entities) {
+    const entries = Array.isArray(scene.entities) ? scene.entities : [];
+    if (!Array.isArray(scene.entities)) {
+      console.warn('[SceneSerialization] Scene payload has no entities array; nothing will be recreated', { version: scene.version });
+    }
+
+    for (const entry of entries) {
       const recreatedEntity = this.recreateSerializedEntity(entry, options);
       if (recreatedEntity) {
         recreated += 1;
@@ -299,21 +304,29 @@ export class SceneSerializationSystem {
   private recreateSerializedEntity(entry: SerializedSceneEntity, options: DeserializeSceneOptions): Entity | null {
     const resolvedAuthority = options.authority ?? entry.authority;
     const skipAuthoritySync = options.skipAuthoritySync ?? false;
+    const position = cloneVector3(entry.transform?.position);
+    const rotation = cloneVector3(entry.transform?.rotation);
+    const scale = cloneVector3(entry.transform?.scale, { x: 1, y: 1, z: 1 });
+
     if (entry.kind === 'prefab' && entry.prefabId) {
       const entity = this.prefabPlacementSystem.placePrefab(entry.prefabId, {
-        position: cloneVector3(entry.transform.position),
-        rotation: cloneVector3(entry.transform.rotation),
-        scale: cloneVector3(entry.transform.scale),
+        position,
+        rotation,
+        scale,
         source: 'system',
         entityType: entry.entityType,
         authority: resolvedAuthority,
         skipAuthoritySync,
       });
-      if (!entity) return null;
+      if (!entity) {
+        console.warn(`[SceneSerialization] Failed to instantiate prefab "${entry.prefabId}" for entity "${entry.sourceEntityId}"`);
+        return null;
+      }
       this.applySerializedComponents(entity, entry.components);
-      entity.setPosition(cloneVector3(entry.transform.position));
-      entity.setRotation(cloneVector3(entry.transform.rotation));
-      entity.setScale(cloneVector3(entry.transform.scale));
+      this.warnIfMissingRequiredComponents(entry);
+      entity.setPosition(position);
+      entity.setRotation(rotation);
+      entity.setScale(scale);
       this.entityRenderer.syncEntity(entity);
       // CRITICAL: finalize prefab entities to add editorPlacement component for hierarchy visibility
       this.prefabPlacementSystem.finalizePlacedEntity(entity, {
@@ -324,15 +337,16 @@ export class SceneSerializationSystem {
       return entity;
     }
 
-    const entity = this.entityManager.createEntity(entry.entityType, {
-      position: cloneVector3(entry.transform.position),
-      rotation: cloneVector3(entry.transform.rotation),
-      scale: cloneVector3(entry.transform.scale),
-    });
-    entity.setPosition(cloneVector3(entry.transform.position));
-    entity.setRotation(cloneVector3(entry.transform.rotation));
-    entity.setScale(cloneVector3(entry.transform.scale));
+    if (entry.kind === 'prefab' && !entry.prefabId) {
+      console.warn(`[SceneSerialization] Entity "${entry.sourceEntityId}" is marked kind "prefab" but has no prefabId; falling back to a plain entity`);
+    }
+
+    const entity = this.entityManager.createEntity(entry.entityType, { position, rotation, scale });
+    entity.setPosition(position);
+    entity.setRotation(rotation);
+    entity.setScale(scale);
     this.applySerializedComponents(entity, entry.components);
+    this.warnIfMissingRequiredComponents(entry);
     this.entityRenderer.syncEntity(entity);
     this.prefabPlacementSystem.finalizePlacedEntity(entity, {
       entityType: entry.entityType,
@@ -340,6 +354,15 @@ export class SceneSerializationSystem {
       skipAuthoritySync,
     });
     return entity;
+  }
+
+  private warnIfMissingRequiredComponents(entry: SerializedSceneEntity): void {
+    if (entry.kind === 'triggerVolume' || entry.kind === 'light') return;
+    const hasCollider = Boolean(entry.components?.collider);
+    const hasRenderMesh = Boolean(entry.components?.renderMesh);
+    if (!hasCollider && !hasRenderMesh) {
+      console.warn(`[SceneSerialization] Entity "${entry.sourceEntityId}" (${entry.entityType}) has no collider or renderMesh component`);
+    }
   }
 
   private applySerializedComponents(entity: Entity, components: Record<string, Record<string, unknown>>): void {
@@ -383,7 +406,11 @@ function compareSceneEntries(left: SerializedSceneEntity, right: SerializedScene
   ].find((value) => value !== 0) ?? 0;
 }
 
-function cloneVector3(vector: Vector3): Vector3 {
+function cloneVector3(vector: Vector3 | null | undefined, fallback: Vector3 = { x: 0, y: 0, z: 0 }): Vector3 {
+  if (!vector || typeof vector.x !== 'number' || typeof vector.y !== 'number' || typeof vector.z !== 'number') {
+    console.warn('[SceneSerialization] Malformed transform vector encountered, using fallback', { vector, fallback });
+    return { ...fallback };
+  }
   return {
     x: vector.x,
     y: vector.y,

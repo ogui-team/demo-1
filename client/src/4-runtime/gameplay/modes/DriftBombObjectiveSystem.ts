@@ -3,6 +3,8 @@
  * Bomb sites, drift routes, spawn locations, map logic
  */
 
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+
 export interface BombSite {
   id: string;
   name: string;

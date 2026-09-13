@@ -6,7 +6,7 @@ vi.mock('@engine/1-kernel/core/public-api', () => ({
   },
 }))
 
-import { SimulationActivationSystem } from '../../../../client/src/2-systems/gameplay/systems/SimulationActivationSystem'
+import { SimulationActivationSystem } from '../../../../client/src/2-systems/gameplay/systems/world/SimulationActivationSystem'
 
 interface EntityStub {
   id: string

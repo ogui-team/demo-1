@@ -1,5 +1,6 @@
 import { gameBus } from '../../1-kernel/core/EventBus';
 import { Vector3 } from '../../1-kernel/core/Entity';
+import { PERF_DEBUG_ENABLED } from '../../1-kernel/core/PerfLogger';
 import {
   NetworkAbilityRequest,
   NetworkHitValidationRequest,
@@ -25,7 +26,7 @@ export function registerPlayer(context: any, binding: NetworkSyncBinding, option
     instance: binding.replicatedInstance,
     velocityProvider: () => context.getVelocity(binding.playerId),
   });
-  if (context.movementState.has(binding.playerId)) {
+  if (PERF_DEBUG_ENABLED && context.movementState.has(binding.playerId)) {
     console.log('[NetworkSyncSystem] Resetting movement state for player bind', {
       playerId: binding.playerId,
       entityId: binding.entity.id,
@@ -201,18 +202,21 @@ export function stepLocalInput(context: any, input: Record<string, unknown>, dt:
   const localPlayerId = context.ensureLocalPlayerBinding();
   if (!localPlayerId) return;
   
-  // DEBUG: Log input reception
-  if (!context._stepLocalInputLogCount) context._stepLocalInputLogCount = 0;
-  context._stepLocalInputLogCount++;
-  const hasMovement = input.forward || input.backward || input.left || input.right || input.jump;
-  if (context._stepLocalInputLogCount % 10 === 0 || hasMovement) {
-    console.log(`[stepLocalInput] CALLED. playerId=${localPlayerId}, f=${input.forward} b=${input.backward} l=${input.left} r=${input.right} jump=${input.jump} dt=${dt.toFixed(4)} hasMovement=${hasMovement}`);
+  if (PERF_DEBUG_ENABLED) {
+    if (!context._stepLocalInputLogCount) context._stepLocalInputLogCount = 0;
+    context._stepLocalInputLogCount++;
+    const hasMovement = input.forward || input.backward || input.left || input.right || input.jump;
+    if (context._stepLocalInputLogCount % 10 === 0 || hasMovement) {
+      console.log(`[stepLocalInput] CALLED. playerId=${localPlayerId}, f=${input.forward} b=${input.backward} l=${input.left} r=${input.right} jump=${input.jump} dt=${dt.toFixed(4)} hasMovement=${hasMovement}`);
+    }
   }
   
   context.liveInputs.set(localPlayerId, { ...input });
   const binding = context.bindings.get(localPlayerId);
   if (!binding) {
-    console.warn(`[stepLocalInput] NO BINDING for ${localPlayerId}`);
+    if (PERF_DEBUG_ENABLED) {
+      console.warn(`[stepLocalInput] NO BINDING for ${localPlayerId}`);
+    }
     return;
   }
 

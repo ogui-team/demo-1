@@ -1,7 +1,7 @@
 import type { SavedEntity, SavedWorldState } from '../../1-kernel/core/SaveLoadManager';
 import type { SerializedSceneEntity } from '../editor/SceneSerializationSystem';
-import type { PrefabDefinition } from '../../2-systems/gameplay/systems/PrefabSystem';
-import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/SpatialGridSystem';
+import type { PrefabDefinition } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 import type { Vector3 } from '@engine/1-kernel/core/public-api';
 
 export function buildWorldStorageKey(name: string): string {
@@ -86,14 +86,28 @@ export function countWorldEntities(world: { unassignedEntities: unknown[]; chunk
   return world.unassignedEntities.length + world.chunkManifest.reduce((total, chunk) => total + chunk.entityCount, 0);
 }
 
-export function createSavedWorldInfo(world: { format: string; savedAt: number; unassignedEntities: unknown[]; chunks: { entities: unknown[] }[]; engineState?: unknown; systemData?: unknown; settings: unknown }): SavedWorldState {
+export function createSavedWorldInfo(world: {
+  format: string;
+  savedAt: number;
+  unassignedEntities: unknown[];
+  chunks: { entities: unknown[] }[];
+  engineState?: Record<string, any>;
+  systemData?: Record<string, unknown>;
+  settings?: any;
+}): SavedWorldState {
   return {
     version: world.format,
     timestamp: world.savedAt,
     entities: flattenWorldEntities(world),
-    engineState: world.engineState,
-    systemData: world.systemData,
-    settings: world.settings,
+    engineState: world.engineState as Record<string, any> | undefined,
+    systemData: world.systemData as Record<string, unknown> | undefined,
+    settings: (world.settings as SavedWorldState['settings']) ?? {
+      fog: { density: 0.02, color: 0x000000, enabled: true },
+      lighting: { ambientIntensity: 0.5, directionalIntensity: 1.0 },
+      camera: { position: { x: 0, y: 5, z: 10 }, rotation: { x: 0, y: 0, z: 0 }, fov: 60 },
+      atmosphericEffects: {},
+      mode: 'normal',
+    },
   };
 }
 

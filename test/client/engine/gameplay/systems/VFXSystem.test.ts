@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { VFXSystem } from '@engine/gameplay/systems/VFXSystem'
+import { VFXSystem } from '@engine/gameplay/systems/rendering/VFXSystem'
 
 describe('VFXSystem', () => {
   it('creates GPU-instanced particle emitters and cleans up finished burst effects', () => {

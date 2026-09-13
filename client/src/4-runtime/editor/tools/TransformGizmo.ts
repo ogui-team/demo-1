@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 import { Entity } from '@engine/1-kernel/core/public-api';
 import * as TransformSystem from '@engine/1-kernel/core/public-api';
-import { StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 
 export type GizmoMode = 'move' | 'rotate' | 'scale';
 

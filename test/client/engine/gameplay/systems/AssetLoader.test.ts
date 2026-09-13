@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { onReady, register, get, has, isReady, getNames, getSize, listAssets, dispose, setBaseUrl } from '@engine/gameplay/systems/AssetLoader'
+import { onReady, register, get, has, isReady, getNames, getSize, listAssets, dispose, setBaseUrl } from '@engine/gameplay/systems/assets/AssetLoader'
 
 describe('AssetLoader', () => {
   beforeEach(() => {

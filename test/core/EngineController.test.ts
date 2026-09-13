@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   ensureGameplayUiActive: vi.fn(),
 }))
 
-vi.mock('../../client/src/engine/core/ControlRuntime', () => ({
+vi.mock('../../client/src/1-kernel/core/ControlRuntime', () => ({
   setInputContext: mocks.setInputContext,
   disableSystem: mocks.disableSystem,
   markSystemError: mocks.markSystemError,
@@ -20,21 +20,20 @@ vi.mock('../../client/src/engine/core/ControlRuntime', () => ({
   logEvent: mocks.logEvent,
   gameBus: mocks.gameBus,
 }))
-vi.mock('../../client/src/engine/diagnostics/debug/FrameCostProfiler', () => ({
-  runtimeFrameCostProfiler: {
-    isSamplingFrame: vi.fn(() => false),
-    measure: vi.fn((label: string, callback: () => void) => callback()),
-  },
-}))
-vi.mock('../../client/src/0-foundation/foundation/Engine', () => ({
+vi.mock('@engine/4-runtime/runtime/foundation/Engine', () => ({
   getStateManagerInstance: () => mocks.stateManager,
   ensureGameplayUiActive: mocks.ensureGameplayUiActive,
 }))
-
-import { EngineController } from '../../client/src/engine/core/EngineController'
+vi.mock('../../client/src/4-runtime/runtime/foundation/Engine', () => ({
+  getStateManagerInstance: () => mocks.stateManager,
+  ensureGameplayUiActive: mocks.ensureGameplayUiActive,
+}))
+import { EngineController, setEngineControllerStateManager, setEnsureGameplayUiActiveDelegate } from '../../client/src/1-kernel/core/EngineController';
 
 describe('EngineController', () => {
   beforeEach(() => {
+    setEngineControllerStateManager(mocks.stateManager)
+    setEnsureGameplayUiActiveDelegate(mocks.ensureGameplayUiActive)
     mocks.setInputContext.mockClear()
     mocks.disableSystem.mockClear()
     mocks.markSystemError.mockClear()
@@ -62,7 +61,8 @@ describe('EngineController', () => {
     const result = controller.transition('menu')
     expect(result).toBe(true)
     expect(controller.state).toBe('menu')
-    expect(mocks.setInputContext).toHaveBeenCalledWith('ui')
+    // Editor runtime mode ALWAYS maps to the 'editor' input context (see syncRuntimeMode).
+    expect(mocks.setInputContext).toHaveBeenCalledWith('editor')
     expect(mocks.gameBus.emit.mock.calls[0][0]).toBe('stateMutation')
   })
 
@@ -183,6 +183,30 @@ describe('EngineController', () => {
     expect(mocks.stateManager.set).toHaveBeenCalledWith('gameplay.active', false)
     expect(gameplayRuntime.enable).toHaveBeenCalled()
     expect(gameplayRuntime.disable).toHaveBeenCalled()
+  })
+
+  it('enters PIE editor state without traversing the main menu', async () => {
+    const controller = new EngineController()
+    const mainMenu = { show: vi.fn(), hide: vi.fn() }
+    const gameplayRuntime = { update: vi.fn(), enable: vi.fn(), disable: vi.fn() }
+    const editorController = { update: vi.fn() }
+    const modeManager = { syncFromController: vi.fn() }
+    const { getCameraAuthority, setCameraAuthority } = await import('../../client/src/engine/camera/CameraStateAdapter')
+
+    setCameraAuthority('game')
+    controller.registerSystems({ mainMenu, gameplayRuntime, editorController, modeManager })
+    expect(controller.transition('menu')).toBe(true)
+    expect(controller.transition('in_game')).toBe(true)
+    mainMenu.show.mockClear()
+    mainMenu.hide.mockClear()
+
+    expect(controller.transition('play_in_editor')).toBe(true)
+    expect(controller.state).toBe('play_in_editor')
+    expect(mainMenu.show).toHaveBeenCalledTimes(0)
+    expect(mainMenu.hide).toHaveBeenCalled()
+    expect(gameplayRuntime.disable).toHaveBeenCalled()
+    expect(getCameraAuthority()).toBe('editor')
+    expect(mocks.stateManager.set).toHaveBeenCalledWith('engine.appState', 'play_in_editor')
   })
 
   it('restores previous camera authority after snapshot overrides', async () => {

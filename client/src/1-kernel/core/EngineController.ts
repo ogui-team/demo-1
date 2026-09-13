@@ -31,16 +31,28 @@
 // ─── App state ───────────────────────────────────────────────────────────────
 
 import { setInputContext, disableSystem, markSystemError, markSystemUpdated, registerSystem, logEvent, gameBus } from './ControlRuntime';
-import { runtimeFrameCostProfiler } from '../../4-runtime/diagnostics/debug/FrameCostProfiler';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from './RuntimePerformanceMode';
 import type { SystemCapabilities, SystemContext } from './types';
-import { getCameraAuthority, setCameraAuthority as applyCameraAuthority, type CameraAuthority } from '../../2-systems/camera/CameraStateAdapter';
-import type { PlayerHUDMode } from '../../2-systems/gameplay/systems/HUDSystem';
-import * as Engine from '../../0-foundation/foundation/Engine';
+
+import { getCameraAuthority, setCameraAuthority as applyCameraAuthority, type CameraAuthority } from './CameraState';
+export type { CameraAuthority };
+export type PlayerHUDMode = 'minimal' | 'full' | 'hidden' | 'editor' | 'play' | 'loading' | 'spectator';
+
+let stateManagerDelegate: any = null;
+let ensureGameplayUiActiveDelegate: (() => void) | null = null;
+
+export function setEngineControllerStateManager(sm: any): void {
+  stateManagerDelegate = sm;
+}
+
+export function setEnsureGameplayUiActiveDelegate(fn: (() => void) | null): void {
+  ensureGameplayUiActiveDelegate = fn;
+}
 
 export type AppState =
   | 'boot'       // Engine initialising — nothing is active
   | 'menu'       // Main menu visible; engine in editor mode
+  | 'play_in_editor' // PIE editor world; menu is not active
   | 'lobby'      // Browsing / waiting in a multiplayer lobby
   | 'starting'   // Countdown in progress before a match
   | 'in_game'    // Match running
@@ -63,7 +75,8 @@ const TRANSITIONS: Readonly<Record<AppState, ReadonlyArray<AppState>>> = {
   menu:      ['lobby', 'in_game'],     // in_game: freeplay / singleplayer bypass
   lobby:     ['starting', 'menu'],     // menu: disconnect / back button
   starting:  ['in_game', 'lobby'],     // lobby: countdown aborted
-  in_game:   ['post_game', 'menu', 'lobby'],
+  in_game:   ['post_game', 'menu', 'lobby', 'play_in_editor'],
+  play_in_editor: ['in_game', 'menu'],
   post_game: ['lobby', 'menu', 'in_game'],
 };
 
@@ -247,7 +260,11 @@ export class EngineController {
         this.setRuntimeMode('play', `${reason}:restore-local-gameplay`);
         this.setHudMode('play', `${reason}:restore-local-gameplay`);
         this.setHudVisible(true, `${reason}:restore-local-gameplay`);
-        Engine.ensureGameplayUiActive();
+        if (ensureGameplayUiActiveDelegate) {
+          ensureGameplayUiActiveDelegate();
+        } else {
+          gameBus.emit('gameplayUiActiveRequested' as any, {});
+        }
         return;
       case 'disconnect-cleanup':
         this.setHudMode('hidden', `${reason}:disconnect-cleanup`);
@@ -258,7 +275,11 @@ export class EngineController {
         this.setRuntimeMode('play', `${reason}:round-ended`);
         this.setHudMode('play', `${reason}:round-ended`);
         this.setHudVisible(true, `${reason}:round-ended`);
-        Engine.ensureGameplayUiActive();
+        if (ensureGameplayUiActiveDelegate) {
+          ensureGameplayUiActiveDelegate();
+        } else {
+          gameBus.emit('gameplayUiActiveRequested' as any, {});
+        }
         return;
     }
   }
@@ -383,6 +404,10 @@ export class EngineController {
         }
         break;
 
+      case 'play_in_editor':
+        this._safeUpdate('editorController', s.editorController, dt);
+        break;
+
       case 'lobby':
       case 'starting':
         // Network is live (server browser / lobby). Editor still usable.
@@ -436,6 +461,12 @@ export class EngineController {
         s.scoreboard?.hide();
         break;
 
+      case 'play_in_editor':
+        this.setRuntimeMode('editor', 'app-state:play_in_editor');
+        s.mainMenu?.hide();
+        s.scoreboard?.hide();
+        break;
+
       case 'lobby':
         // Stay in editor mode so the world is visible behind the lobby UI.
         // MainMenu is hidden; ServerBrowser / LobbyUI manage their own overlay.
@@ -479,6 +510,10 @@ export class EngineController {
         s.mainMenu?.hide();
         break;
 
+      case 'play_in_editor':
+        s.mainMenu?.hide();
+        break;
+
       case 'in_game':
         s.scoreboard?.hide();
         break;
@@ -491,14 +526,7 @@ export class EngineController {
   private _safeUpdate(name: string, system: IUpdatable | undefined, dt: number): void {
     if (!system) return;
     try {
-      const mode = getRuntimePerformanceMode();
-      if (mode === RuntimePerformanceMode.DEV || runtimeFrameCostProfiler.isSamplingFrame()) {
-        runtimeFrameCostProfiler.measure(`update:${name}`, () => {
-          system.update(dt);
-        });
-      } else {
-        system.update(dt);
-      }
+      system.update(dt);
       markSystemUpdated(name);
     } catch (error) {
       console.error(`[EngineController] Disabled system "${name}" after update failure`, error);
@@ -513,7 +541,7 @@ export class EngineController {
     const cameraAuthority =
       this._state === 'in_game'
         ? this._runtimeMode === 'play' ? 'game' : 'editor'
-        : 'menu';
+        : this._state === 'play_in_editor' ? 'editor' : 'menu';
 
     // ─ CRITICAL FIX: Input context must respect runtime mode FIRST ─
     // - If runtimeMode === 'editor': input context is ALWAYS 'editor' (menu, freeplay, in-game editing)
@@ -527,6 +555,8 @@ export class EngineController {
     }
     console.log(`[EngineController] syncRuntimeMode: mode=${this._runtimeMode}, state=${this._state}, inputContext=${inputContext} (reason: ${reason})`);
     setInputContext(inputContext);
+    // Apply authority synchronously; ModeManager listeners may complete later.
+    this.setCameraAuthority(cameraAuthority);
     this.writeStateValue('mode', this._runtimeMode);
     void s.modeManager?.syncFromController(this._runtimeMode, { cameraAuthority });
     this.syncGameplayActivation(reason);
@@ -574,6 +604,9 @@ export class EngineController {
   }
 
   private writeStateValue(path: string, value: unknown): void {
-    Engine.getStateManagerInstance()?.set(path, value);
+    if (stateManagerDelegate?.set) {
+      stateManagerDelegate.set(path, value);
+    }
+    gameBus.emit('stateMutation' as any, { source: 'EngineController', path, value });
   }
 }

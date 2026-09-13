@@ -1,5 +1,5 @@
-import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
-import { SCHEMA_PATHS } from '../../../0-foundation/foundation/state/hydrateStateManager';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
+import { SCHEMA_PATHS } from '@engine/4-runtime/runtime/foundation/state/hydrateStateManager';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle, SimulationKernel } from '@engine/1-kernel/core/public-api';
 

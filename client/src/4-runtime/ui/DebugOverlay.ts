@@ -2,7 +2,7 @@ import { getContext } from '@engine/1-kernel/core/public-api';
 import type { EngineStats } from '@engine/1-kernel/core/public-api';
 import { getRecentEvents } from '@engine/1-kernel/core/public-api';
 import { listSystems } from '@engine/1-kernel/core/public-api';
-import { OGUI } from './OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
 import type { ControlTowerState } from '../runtime/ControlTower';
 

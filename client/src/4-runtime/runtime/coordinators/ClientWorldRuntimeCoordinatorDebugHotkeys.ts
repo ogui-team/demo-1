@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';

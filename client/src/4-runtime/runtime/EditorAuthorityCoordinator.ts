@@ -1,7 +1,7 @@
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '../../1-kernel/core/EventBus';
-import type { PrefabSystem } from '../../2-systems/gameplay/systems/PrefabSystem';
-import type { SpawnSystem } from '../../2-systems/gameplay/systems/SpawnSystem';
+import type { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { SpawnLibraryMetadata } from '../ui/SpawnLibraryMetadata';
 import type { UndoRedoSystem } from '@engine/1-kernel/core/public-api';
@@ -106,6 +106,10 @@ export class EditorAuthorityCoordinator {
   setLastEditorSnapshot(snapshot: unknown): void {
     this.lastEditorSnapshot = snapshot ?? this.lastEditorSnapshot;
     this.syncEditorPrefabLibrary();
+  }
+
+  getLastEditorSnapshot(): unknown {
+    return this.lastEditorSnapshot;
   }
 
   syncEditorPrefabLibrary(): void {

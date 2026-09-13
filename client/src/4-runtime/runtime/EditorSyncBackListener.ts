@@ -1,4 +1,4 @@
-import type { GameLaunchCoordinator } from '../../2-systems/gameplay/game/GameLaunchCoordinator';
+import type { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
 
 interface ModeListenerAdapter {
   registerListener(listener: { onExitPlay?: () => void }): () => void;

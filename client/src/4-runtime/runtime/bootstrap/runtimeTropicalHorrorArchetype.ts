@@ -1,4 +1,4 @@
-import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
 import type { KernelMovementIntegration } from './KernelMovementIntegration';
 import {
@@ -11,7 +11,7 @@ import {
   resolveTropicalHorrorArchetypeSelection,
   type TropicalHorrorArchetypeId,
 } from '../../../2-systems/ArchetypeDefinitions';
-import { SCHEMA_PATHS } from '../../../0-foundation/foundation/state/hydrateStateManager';
+import { SCHEMA_PATHS } from '@engine/4-runtime/runtime/foundation/state/hydrateStateManager';
 
 export interface TropicalHorrorArchetypeManager {
   getSelectedArchetypeId(): TropicalHorrorArchetypeId;

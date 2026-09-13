@@ -32,7 +32,7 @@ export interface ModeSwitchOptions {
   cameraAuthority?: CameraAuthority;
 }
 
-class ModeManager {
+export class ModeManager {
   private state: ModeState;
   private listeners: Set<ModeListener> = new Set();
   private sceneSnapshot: Map<string, any> = new Map();

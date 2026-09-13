@@ -64,12 +64,20 @@ describe('CollisionAuthoritySystem', () => {
     const bounds = system.getBounds()
     expect(bounds).not.toBeNull()
 
-    const inside = { x: 0, y: 0, z: 0 }
-    expect(system.isPositionValid(inside, 0.1)).toBe(true)
+    // map_default floor: center y=-0.5, halfY 0.5 → top at y=0. A standing
+    // player CENTER rests at floorTop + playerHalfHeight (default 1) = y 1;
+    // the previous y=0 center put the capsule's lower half inside the floor
+    // box, which is correctly invalid under the AABB overlap rule.
+    const grounded = { x: 0, y: 1, z: 0 }
+    expect(system.isPositionValid(grounded, 0.1)).toBe(true)
+
+    // Center inside the north wall (wall z-span [39.5, 40.5] at map edge).
+    const inWall = { x: 0, y: 1, z: 40 }
+    expect(system.isPositionValid(inWall, 0.1)).toBe(false)
 
     // Outside bounds should be invalid
     if (bounds) {
-      expect(system.isPositionValid({ x: bounds.halfWidth + 1, y: 0, z: 0 }, 0.1)).toBe(false)
+      expect(system.isPositionValid({ x: bounds.halfWidth + 1, y: 1, z: 0 }, 0.1)).toBe(false)
     }
   })
 

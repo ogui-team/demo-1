@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { InventorySystem } from '@engine/gameplay/systems/InventorySystem'
+import { InventorySystem } from '@engine/gameplay/systems/inventory/InventorySystem'
 
 describe('InventorySystem', () => {
   let state: { [key: string]: unknown }

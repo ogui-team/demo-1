@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { DEFAULT_2D_ATLAS_ID, type SpriteAtlas2D, type SpriteFrame2D } from '../../../../4-runtime/ui/2d/TwoDTypes';
-import { getItemIconAtlas } from '../../../../4-runtime/ui/ItemIconAtlas';
+import { DEFAULT_2D_ATLAS_ID, type SpriteAtlas2D, type SpriteFrame2D } from '@engine/2-systems/render/2d/TwoDTypes';
+import { getItemIconAtlas } from '@engine/2-systems/render/ui/ItemIconAtlas';
 
 function createCanvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);

@@ -1,6 +1,6 @@
 export type Vector3Like = { x: number; y: number; z: number };
 
-export type RuntimeAppState = 'menu' | 'lobby' | 'starting' | 'in_game' | 'post_game';
+export type RuntimeAppState = 'menu' | 'lobby' | 'starting' | 'in_game' | 'play_in_editor' | 'post_game';
 
 export type ResetPhase = 'soft' | 'full';
 

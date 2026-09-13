@@ -1,6 +1,6 @@
-import { StateManager } from '../../0-foundation/foundation/state/StateManager';
+import { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import { PlayerRuntimeState, RoundState, sortPlayersForScoreboard } from '../../2-systems/gameplay/game/PlayerState';
-import { OGUI } from './OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 interface DriftBombScoreboardState {
   phase: string;

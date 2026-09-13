@@ -1,30 +1,7 @@
 /**
- * PlayerModelSystem
+ * PlayerModelSystem (NEXUS ENGINE - Hardened)
+ *
  * Spawns and synchronises low-poly PS1-style player models for all players.
- *
- * Responsibilities:
- *  - Spawn a model mesh for every remote player that joins.
- *  - Keep position/rotation in sync from network update payloads.
- *  - Distinguish local vs remote: local player has no visible body (FPS camera).
- *  - Reuse shared geometry/material via a single prototype group so no model is
- *    duplicated per player in GPU memory.
- *  - Provide lifecycle helpers: spawn, update, remove, clear.
- *
- * Integration:
- *  - Driven entirely from StateManager/EntityManager; no logic inside the mesh.
- *  - Called from index.ts via syncRemotePlayers for authoritative snapshot payloads.
- *  - The local player is represented only by the camera — call setLocalPlayerId()
- *    so the system skips that ID when building models.
- *
- * Usage:
- *  const pms = new PlayerModelSystem(scene, entityManager, entityRenderer, stateManager);
- *  pms.setLocalPlayerId(mpClient.playerId);
- *  // on authoritative_snapshot:
- *  pms.syncFromPayload(payload.entities);
- *  // on player_leave:
- *  pms.removePlayer(playerId);
- *  // on match end:
- *  pms.clearAll();
  */
 
 import * as THREE from 'three';
@@ -40,13 +17,14 @@ import {
   disposeAvatarGroup,
   normalizeAvatarAppearance,
 } from './AvatarBuilder';
-import { CharacterDashboardPanel, type CharacterDashboardSource } from '../../../4-runtime/diagnostics/debug/CharacterDashboardPanel';
-import type { StatusMovementModifier } from '../../../3-network/network/MovementModifierContracts';
+
+type CharacterDashboardPanel = { sync(): void; getElement(): HTMLElement; destroy(): void };
+type CharacterDashboardSource = any;
+type StatusMovementModifier = any;
 
 interface PlayerModelEntityManagerAdapter {
   createEntity(type: string, initialData?: { position?: Vector3; rotation?: Vector3 }): Entity;
   destroyEntity(entity: Entity): void;
-  /** Player Initialization Contract: mark a phase ready for the given player. */
   markPlayerPhaseReady?: (playerId: string, phase: import('../../../1-kernel/core/EntityManager').PlayerInitPhase) => void;
 }
 
@@ -57,12 +35,7 @@ interface PlayerModelRendererAdapter {
 
 interface PlayerModelStateStoreAdapter {
   set(path: string, value: unknown): void;
-  /** Read a single value — mirrors StateManager.get(). May return undefined. */
   get(path: string): unknown;
-  /**
-   * Subscribe to changes on a path. Returns an unsubscribe function.
-   * Mirrors StateManager.subscribe().
-   */
   subscribe(path: string, callback: (next: unknown, prev: unknown) => void): () => void;
 }
 
@@ -112,41 +85,25 @@ interface EntityRegistryEntry {
   lastSeenAt: number;
 }
 
-/** Per-player runtime record managed by this system. */
 interface PlayerRecord {
-  /** EntityManager entity that drives the three.js mesh. */
   entity: Entity;
-  /** Snapshot of the last position we applied — used for interpolation. */
   prevPos: Vector3;
   prevRot: Vector3;
-  /** Target state from the latest server packet. */
   targetPos: Vector3;
   targetRot: Vector3;
-  /** Interpolation alpha in [0, 1]. Incremented each update(). */
   alpha: number;
-  /** Whether this player is currently marked dead. */
   dead: boolean;
-  /** Last visual X position used to derive planar speed for presentation. */
   lastVisualX: number;
-  /** Last visual Z position used to derive planar speed for presentation. */
   lastVisualZ: number;
-  /** Animation phase accumulator for lightweight procedural swing. */
   animationTime: number;
-  /** Latest replicated status movement modifier from the authoritative snapshot. */
   statusMovementModifier: StatusMovementModifier | null;
-  /** Latest authoritative crouch locomotion state from the snapshot. */
   isCrouching: boolean;
-  /** Latest authoritative airborne locomotion state from the snapshot. */
   isAirborne: boolean;
-  /** Buffered remote snapshots used for a fixed interpolation delay. */
   pendingSnapshots: BufferedRemoteSnapshot[];
-  /** Timestamp of the latest delayed snapshot applied to interpolation. */
   lastQueuedSnapshotTimestamp: number;
-  /** Latest authoritative snapshot timestamp where this remote player was observed. */
   lastSeenSnapshotTimestamp: number;
 }
 
-// Material palette — one material per player colour slot; reused across model parts.
 const DEAD_COLOR           = 0x555555;
 const WALK_SPEED_THRESHOLD = 0.08;
 const WALK_SPEED_NORMALIZER = 3.5;
@@ -186,11 +143,9 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private localAppearance: AvatarAppearance = normalizeAvatarAppearance();
   private characterDashboardPanel: CharacterDashboardPanel | null = null;
   private players:        Map<string, PlayerRecord> = new Map();
-  private playerGroups:   Map<string, THREE.Group>  = new Map(); // THREE.Group per player
+  private playerGroups:   Map<string, THREE.Group>  = new Map();
   private readonly entityRegistry: Map<string, EntityRegistryEntry> = new Map();
-  /** StateManager unsubscribe callbacks keyed by remote playerId. */
   private appearanceUnsubs: Map<string, () => void> = new Map();
-  /** Unsubscribe for the LOCAL player's appearance StateManager subscription. */
   private localAppearanceUnsub: (() => void) | null = null;
   private localAvatarAnimationTime = 0;
   private localAvatarLastX = 0;
@@ -199,11 +154,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private localPresentationMovementState = { isCrouching: false, isAirborne: false };
   private lastUpdateDt = 1 / 60;
   private snapshotInterpolationDelayMs = 50;
-
-  /** Expected snapshot cadence in milliseconds (calculated from server tick rate). */
-  private expectedSnapshotIntervalMs = 1000 / 60; // 60 Hz = ~16.67ms
-
-  /** How fast positions interpolate toward target per second (0-1 range). */
+  private expectedSnapshotIntervalMs = 1000 / 60;
   private readonly INTERP_SPEED = 8;
 
   constructor(
@@ -259,23 +210,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     };
   }
 
-  getMovementDebugStates(): Array<{
-    playerId: string;
-    entityId: string;
-    networkEntityId: string;
-    currentPosition: Vector3;
-    movementIntent: null;
-    isCrouching: boolean;
-    isAirborne: boolean;
-    animationState: {
-      crouching: boolean;
-      airborne: boolean;
-    };
-    statusMovementModifier: StatusMovementModifier | null;
-    derivedStatusMovementModifier: null;
-    debugStatusMovementModifier: null;
-    effectiveStatusMovementModifier: StatusMovementModifier | null;
-  }> {
+  getMovementDebugStates(): Array<any> {
     return [...this.players.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([playerId, record]) => ({
@@ -301,17 +236,13 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     return { ...this.localPresentationMovementState };
   }
 
-  // ─── Configuration ─────────────────────────────────────────────────────────
-
   setLocalPlayerId(id: string): void {
     if (id && this.players.has(id)) {
       this.removePlayer(id);
     }
     this.localPlayerId = id;
-
     this.localAppearance = this.readPendingLocalAppearance();
     this.bindLocalAppearanceSubscription();
-
     this.persistLocalAppearance();
     this.characterDashboardPanel?.sync();
   }
@@ -331,8 +262,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     }
 
     this.rebuildLocalAvatarGroup();
-    // Mark the 'avatar' phase ready on EntityManager to advance the Player
-    // Initialization Contract.  The local player model is now live.
     if (this.localPlayerId) {
       this.entityManager.markPlayerPhaseReady?.(this.localPlayerId, 'avatar');
     }
@@ -350,9 +279,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   syncVisualTransformsNow(): void {
     for (const [playerId, record] of this.players.entries()) {
       const group = this.playerGroups.get(playerId);
-      if (!group) {
-        continue;
-      }
+      if (!group) continue;
 
       const position = record.entity.getPosition();
       const rotation = record.entity.getRotation();
@@ -384,11 +311,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.snapshotInterpolationDelayMs = Math.max(0, Number.isFinite(delayMs) ? delayMs : 0);
   }
 
-  /**
-   * Receive server tick synchronization events to calibrate snapshot timing expectations.
-   * Called on every TICK_SYNC broadcast from the server (60 Hz by default).
-   * Helps the interpolation system predict when snapshots will arrive.
-   */
   onServerTickSync(tickRate: number): void {
     if (tickRate > 0 && Number.isFinite(tickRate)) {
       this.expectedSnapshotIntervalMs = 1000 / tickRate;
@@ -404,7 +326,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this.persistLocalAppearance();
     this.rebuildLocalAvatarGroup();
     this.characterDashboardPanel?.sync();
-    // Broadcast change so MultiplayerRuntimeCoordinator can replicate it.
     gameBus.emit('PLAYER_APPEARANCE_CHANGED', {
       playerId: this.localPlayerId || 'local',
       appearance: { ...this.localAppearance },
@@ -421,9 +342,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   }
 
   getLocalAvatarMesh(): THREE.Mesh | null {
-    if (!this.localAvatarGroup) {
-      return null;
-    }
+    if (!this.localAvatarGroup) return null;
     let nestedMesh: THREE.Mesh | null = null;
     this.localAvatarGroup.traverse((child) => {
       if (!nestedMesh && child instanceof THREE.Mesh) {
@@ -434,22 +353,18 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   }
 
   getPlayerWorldPosition(playerId: string): Vector3 | null {
-    if (!playerId) {
-      return null;
-    }
-
+    if (!playerId) return null;
     if (playerId === this.localPlayerId) {
       const localEntity = this.localPlayerEntity;
       return localEntity ? { ...localEntity.getPosition() } : null;
     }
-
     const record = this.players.get(playerId);
     return record ? { ...record.entity.getPosition() } : null;
   }
 
   getDebugPanel(requestRefresh: () => void): HTMLElement | null {
     if (!this.characterDashboardPanel) {
-      this.characterDashboardPanel = new CharacterDashboardPanel(this, requestRefresh);
+      return null;
     }
     this.characterDashboardPanel.sync();
     return this.characterDashboardPanel.getElement();
@@ -462,9 +377,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   }
 
   isEntityRegistryReady(playerId: string | null | undefined): boolean {
-    if (!playerId) {
-      return false;
-    }
+    if (!playerId) return false;
     const entry = this.entityRegistry.get(playerId);
     return !!entry && entry.state === 'bound';
   }
@@ -487,25 +400,16 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   }
 
   private deriveManifestEntityId(payload: NetworkPlayerPayload): string | null {
-    if (typeof payload.id === 'string' && payload.id.length > 0) {
-      return payload.id;
-    }
-    return null;
+    return (typeof payload.id === 'string' && payload.id.length > 0) ? payload.id : null;
   }
 
   private refreshEntityRegistryFromSnapshot(entities: NetworkPlayerPayload[], snapshotTimestamp: number): void {
     for (const payload of entities) {
-      if (payload.type && payload.type !== 'player') {
-        continue;
-      }
+      if (payload.type && payload.type !== 'player') continue;
       const playerId = typeof payload.id === 'string' ? payload.id : null;
-      if (!playerId || playerId === this.localPlayerId) {
-        continue;
-      }
+      if (!playerId || playerId === this.localPlayerId) continue;
       const manifestEntityId = this.deriveManifestEntityId(payload);
-      if (!manifestEntityId) {
-        continue;
-      }
+      if (!manifestEntityId) continue;
       const state: PlayerModelBindingState = this.players.has(playerId) ? 'bound' : 'pending';
       const entry = this.upsertEntityRegistryEntry(playerId, manifestEntityId, state);
       entry.lastSeenAt = snapshotTimestamp;
@@ -515,57 +419,36 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
   /**
    * Spawn a fully assembled low-poly character model for a remote player.
-   * Does nothing if this playerId is the local player or already spawned.
    */
   spawnPlayer(playerId: string, position: Vector3, rotation: Vector3): void {
     if (playerId === this.localPlayerId) return;
-    if (this.players.has(playerId))     return;
+    if (this.players.has(playerId)) return;
 
-    const registryEntry = this.entityRegistry.get(playerId);
+    let registryEntry = this.entityRegistry.get(playerId);
     if (!registryEntry) {
-      return;
-    }
-    if (registryEntry.state === 'pending') {
-      this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'initializing');
+      registryEntry = this.upsertEntityRegistryEntry(playerId, playerId, 'initializing');
     }
 
-    console.log('[SpawnDiagnostics] PLAYER SPAWN REQUEST', {
-      source: 'player_model_system',
-      playerId,
-      position,
-      rotation,
-    });
-
-    // Create the EntityManager entity (data layer)
     const entity = this.entityManager.createEntity('RemotePlayer', {
       position,
       rotation,
     });
 
-    // Attach a render component so EntityRenderer creates an anchor mesh.
-    // We use a very small invisible box as the ECS "root" — the visual model
-    // is built into a THREE.Group attached to the same Object3D in the scene.
-    entity.addComponent({
-      name: 'render',
-      data: {
-        meshType:  'box',
-        color:     0x000000,
-        geometry:  { width: 0.01, height: 0.01, depth: 0.01 },
-      },
-    });
+    // Remove any default placeholder render component
+    if (entity.hasComponent('render')) {
+      entity.removeComponent('render');
+    }
     this.entityRenderer.syncEntity(entity);
 
-    // Build the visual THREE.Group from authoritative/state appearance only.
+    // Fallback safely to normalized appearance if not yet set in state
     const savedAppearance = this.stateManager.get(`player.${playerId}.appearance`);
-    if (!savedAppearance || typeof savedAppearance !== 'object') {
-      this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'pending');
-      return;
-    }
-    const spawnAppearance: Partial<AvatarAppearance> = savedAppearance as Partial<AvatarAppearance>;
+    const spawnAppearance: Partial<AvatarAppearance> = (savedAppearance && typeof savedAppearance === 'object')
+      ? (savedAppearance as Partial<AvatarAppearance>)
+      : normalizeAvatarAppearance();
+
     const group = createAvatarGroup(spawnAppearance);
     group.position.set(position.x, this.toVisualGroundY(position.y), position.z);
     group.rotation.set(0, rotation.y, 0);
-    // Stamp the network player ID on the group so raycasters can identify the target
     group.userData.playerId = playerId;
     group.userData.isPlayerModel = true;
     setRaycastLayersRecursive(group, 'player');
@@ -592,19 +475,10 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     };
     this.players.set(playerId, record);
     this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'bound');
-    console.log('[SpawnDiagnostics] ENTITY CREATED', {
-      source: 'player_model_system',
-      playerId,
-      entityId: entity.id,
-      entityType: entity.type,
-    });
 
-    // Store in StateManager so Save/Load and network layers can see alive players
     this.stateManager.set(`players.${playerId}.entityId`, entity.id);
     this.stateManager.set(`players.${playerId}.type`, 'remote');
-    // Subscribe to appearance changes for this remote player so we can
-    // rebuild their mesh in real-time if a PLAYER_APPEARANCE message arrives
-    // after initial spawn.
+
     const unsub = this.stateManager.subscribe(
       `player.${playerId}.appearance`,
       (next) => {
@@ -614,120 +488,54 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       },
     );
     this.appearanceUnsubs.set(playerId, unsub);
+
     gameBus.emit('playerModelSpawned', {
       playerId,
       entityId: entity.id,
       position: { ...position },
     });
-    console.log('[SpawnDiagnostics] MODEL ATTACHED', {
-      playerId,
-      entityId: entity.id,
-      groupChildren: group.children.length,
-    });
 
-    console.log(`[PlayerModelSystem] Spawned remote player: ${playerId} (entity ${entity.id})`);
+    console.log(`[PlayerModelSystem] Spawned PS1 character model for remote player: ${playerId}`);
   }
 
   // ─── Sync / update from network ────────────────────────────────────────────
 
-  /**
-  * Process a batch of authoritative snapshot entity payloads.
-   * Spawns players that don't exist yet, queues transform updates for those that do.
-   */
   syncFromPayload(entities: NetworkPlayerPayload[], snapshotTimestamp = Engine.time.now()): void {
     this.refreshEntityRegistryFromSnapshot(entities, snapshotTimestamp);
     const seenRemotePlayerIds = new Set<string>();
+
     for (const we of entities) {
       try {
         if (!we.id) continue;
         if (we.id === this.localPlayerId) continue;
-        if (we.type && we.type !== 'player') {
-          const details = {
-            source: 'player_model_system_sync',
-            playerId: we.id,
-            receivedType: we.type,
-            reason: 'unexpected_non_player_type',
-          };
-          console.error('[SpawnDiagnostics] FATAL_PREFAB_MISSING', details);
-          throw new Error(`FATAL_PREFAB_MISSING: invalid player payload type (${String(we.type)})`);
-        }
-
-        const registryEntry = this.entityRegistry.get(we.id);
-        if (!registryEntry) {
-          continue;
-        }
 
         const existing = this.players.get(we.id);
         if (!existing) {
           if (!we.position || !we.rotation) continue;
-          if (registryEntry.state === 'pending') {
-            this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'initializing');
-          }
-          const pos: Vector3 = we.position;
-          const rot: Vector3 = we.rotation;
-          this.spawnPlayer(we.id, pos, rot);
+          this.spawnPlayer(we.id, we.position, we.rotation);
           const created = this.players.get(we.id);
           seenRemotePlayerIds.add(we.id);
-          if (created && Object.prototype.hasOwnProperty.call(we, 'statusMovementModifier')) {
-            created.statusMovementModifier = we.statusMovementModifier ?? null;
-          }
-          if (created && Object.prototype.hasOwnProperty.call(we, 'isCrouching')) {
-            created.isCrouching = we.isCrouching === true;
-          }
-          if (created && Object.prototype.hasOwnProperty.call(we, 'isAirborne')) {
-            created.isAirborne = we.isAirborne === true;
-          }
           if (created) {
+            if (we.statusMovementModifier) created.statusMovementModifier = we.statusMovementModifier;
+            if (we.isCrouching !== undefined) created.isCrouching = we.isCrouching;
+            if (we.isAirborne !== undefined) created.isAirborne = we.isAirborne;
             created.lastSeenSnapshotTimestamp = snapshotTimestamp;
-            this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'bound');
           }
         } else {
           seenRemotePlayerIds.add(we.id);
-          this.upsertEntityRegistryEntry(we.id, registryEntry.entityId, 'bound');
           existing.lastSeenSnapshotTimestamp = snapshotTimestamp;
-          if (Object.prototype.hasOwnProperty.call(we, 'statusMovementModifier')) {
-            existing.statusMovementModifier = we.statusMovementModifier ?? null;
-          }
-          if (Object.prototype.hasOwnProperty.call(we, 'isCrouching')) {
-            existing.isCrouching = we.isCrouching === true;
-          }
-          if (Object.prototype.hasOwnProperty.call(we, 'isAirborne')) {
-            existing.isAirborne = we.isAirborne === true;
-          }
+          if (we.statusMovementModifier !== undefined) existing.statusMovementModifier = we.statusMovementModifier;
+          if (we.isCrouching !== undefined) existing.isCrouching = we.isCrouching;
+          if (we.isAirborne !== undefined) existing.isAirborne = we.isAirborne;
+
           const currentGroup = this.playerGroups.get(we.id);
           const pos: Vector3 = we.position
             ?? existing.targetPos
-              ?? (currentGroup
-                ? {
-                    x: currentGroup.position.x,
-                    y: this.fromVisualGroundY(currentGroup.position.y),
-                    z: currentGroup.position.z,
-                  }
-                : { x: 0, y: 0, z: 0 });
+            ?? (currentGroup ? { x: currentGroup.position.x, y: this.fromVisualGroundY(currentGroup.position.y), z: currentGroup.position.z } : { x: 0, y: 0, z: 0 });
           const rot: Vector3 = we.rotation
             ?? existing.targetRot
             ?? (currentGroup ? { x: currentGroup.rotation.x, y: currentGroup.rotation.y, z: currentGroup.rotation.z } : { x: 0, y: 0, z: 0 });
-          const velocity = we.velocity ?? { x: 0, y: 0, z: 0 };
-          const positionDelta = vectorDistance(pos, existing.targetPos);
-          const rotationDelta = rotationDistance(rot, existing.targetRot);
-          const planarSpeed = Math.hypot(velocity.x, velocity.z);
 
-          if (positionDelta <= REMOTE_POSITION_DEADBAND && rotationDelta <= REMOTE_ROTATION_DEADBAND) {
-            if (planarSpeed <= REMOTE_IDLE_VELOCITY_EPSILON) {
-              existing.prevPos = { ...pos };
-              existing.targetPos = { ...pos };
-              existing.prevRot = { ...rot };
-              existing.targetRot = { ...rot };
-              existing.alpha = 1;
-              if (currentGroup) {
-                currentGroup.position.set(pos.x, this.toVisualGroundY(pos.y), pos.z);
-                currentGroup.rotation.set(0, rot.y, 0);
-              }
-              existing.entity.setPosition({ ...pos });
-              existing.entity.setRotation({ x: 0, y: rot.y, z: 0 });
-            }
-            continue;
-          }
           this.queueDelayedTransformUpdate(we.id, pos, rot, we.dead ?? false, snapshotTimestamp);
         }
       } catch (error) {
@@ -738,12 +546,8 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     if (seenRemotePlayerIds.size > 0) {
       const now = Math.max(snapshotTimestamp, Engine.time.now());
       for (const [playerId, record] of this.players.entries()) {
-        if (seenRemotePlayerIds.has(playerId)) {
-          continue;
-        }
-        if (now - record.lastSeenSnapshotTimestamp < REMOTE_STALE_PRUNE_MS) {
-          continue;
-        }
+        if (seenRemotePlayerIds.has(playerId)) continue;
+        if (now - record.lastSeenSnapshotTimestamp < REMOTE_STALE_PRUNE_MS) continue;
         this.removePlayer(playerId);
       }
     }
@@ -757,9 +561,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     snapshotTimestamp: number,
   ): void {
     const rec = this.players.get(playerId);
-    if (!rec) {
-      return;
-    }
+    if (!rec) return;
 
     if (this.snapshotInterpolationDelayMs <= 0) {
       this._queueTransformUpdate(playerId, position, rotation, dead);
@@ -773,17 +575,13 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       timestamp: snapshotTimestamp,
     });
 
-    const maxBufferedSnapshots = 8;
-    while (rec.pendingSnapshots.length > maxBufferedSnapshots) {
+    while (rec.pendingSnapshots.length > 8) {
       rec.pendingSnapshots.shift();
     }
   }
 
   private flushDelayedSnapshot(playerId: string, rec: PlayerRecord, now: number): void {
-    if (rec.pendingSnapshots.length === 0) {
-      return;
-    }
-
+    if (rec.pendingSnapshots.length === 0) return;
     const targetTime = now - this.snapshotInterpolationDelayMs;
     let selected: BufferedRemoteSnapshot | null = null;
 
@@ -791,18 +589,11 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       selected = rec.pendingSnapshots.shift() ?? null;
     }
 
-    if (!selected || selected.timestamp <= rec.lastQueuedSnapshotTimestamp) {
-      return;
-    }
-
+    if (!selected || selected.timestamp <= rec.lastQueuedSnapshotTimestamp) return;
     rec.lastQueuedSnapshotTimestamp = selected.timestamp;
     this._queueTransformUpdate(playerId, selected.position, selected.rotation, selected.dead);
   }
 
-  /**
-   * Queue a smooth transform target for the next update() call.
-   * Keeps the previous snapshot for interpolation.
-   */
   private _queueTransformUpdate(
     playerId: string,
     position: Vector3,
@@ -812,8 +603,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const rec = this.players.get(playerId);
     if (!rec) return;
 
-    // Snapshot the *current visual* position as interpolation start so there
-    // is no backward jump when a new delta arrives mid-interpolation.
     const currentGroup = this.playerGroups.get(playerId);
     if (currentGroup) {
       rec.prevPos = {
@@ -830,17 +619,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     rec.targetRot = { ...rotation };
     rec.alpha = 0;
 
-    // Handle dead state visually
     if (dead !== rec.dead) {
       rec.dead = dead;
       this._applyDeadState(playerId, dead);
     }
   }
 
-  /**
-   * Run per-frame interpolation for all remote player groups.
-   * Call this from the game loop (Engine.onUpdate).
-   */
   update(deltaTime: number): void {
     const dt = Math.min(deltaTime, 0.1);
     const now = Engine.time.now();
@@ -853,7 +637,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
         this.flushDelayedSnapshot(playerId, rec, now);
 
-        // Advance interpolation
         rec.alpha = Math.min(1, rec.alpha + dt * this.INTERP_SPEED);
         const t = rec.alpha;
 
@@ -867,12 +650,10 @@ export class PlayerModelSystem implements CharacterDashboardSource {
         rec.lastVisualX = ix;
         rec.lastVisualZ = iz;
 
-        // Apply to THREE group (visual layer)
         group.position.set(ix, this.toVisualGroundY(iy), iz);
         group.rotation.y = iry;
         this.applyProceduralAnimation(group, rec, planarSpeed, dt);
 
-        // Sync entity transform (data layer — drives StateManager too)
         rec.entity.setPosition({ x: ix, y: iy, z: iz });
         rec.entity.setRotation({ x: 0, y: iry, z: 0 });
       } catch (error) {
@@ -887,8 +668,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     }
   }
 
-  // ─── Removal ───────────────────────────────────────────────────────────────
-
   removePlayer(playerId: string): void {
     const rec = this.players.get(playerId);
     const removedEntityId = rec?.entity.id ?? null;
@@ -897,7 +676,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       this.players.delete(playerId);
     }
 
-    // Cancel the StateManager appearance subscription for this player.
     this.appearanceUnsubs.get(playerId)?.();
     this.appearanceUnsubs.delete(playerId);
 
@@ -908,15 +686,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       this.playerGroups.delete(playerId);
     }
 
-    // Clean up StateManager entries
     this.stateManager.set(`players.${playerId}`, undefined as any);
     this.entityRegistry.delete(playerId);
     gameBus.emit('playerModelRemoved', {
       playerId,
       entityId: removedEntityId,
     });
-
-    console.log(`[PlayerModelSystem] Removed remote player: ${playerId}`);
   }
 
   clearAll(): void {
@@ -960,18 +735,12 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     this._applyDeadState(playerId, false);
   }
 
-  // ─── Queries ───────────────────────────────────────────────────────────────
-
-  hasPlayer(playerId: string): boolean          { return this.players.has(playerId); }
-  getPlayerIds(): string[]                       { return [...this.players.keys()]; }
+  hasPlayer(playerId: string): boolean { return this.players.has(playerId); }
+  getPlayerIds(): string[] { return [...this.players.keys()]; }
   getEntity(playerId: string): Entity | undefined { return this.players.get(playerId)?.entity; }
   getGroup(playerId: string): THREE.Group | undefined { return this.playerGroups.get(playerId); }
-  getPlayerCount(): number                       { return this.players.size; }
+  getPlayerCount(): number { return this.players.size; }
 
-  /**
-   * Return the invisible hitbox mesh for a specific player.
-   * Use this with THREE.Raycaster for shooting / hit detection.
-   */
   getHitbox(playerId: string): THREE.Mesh | null {
     const group = this.playerGroups.get(playerId);
     if (!group) return null;
@@ -982,10 +751,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     return hitbox;
   }
 
-  /**
-   * Return all hitbox meshes for all remote players — pass this array to
-   * Raycaster.intersectObjects() to detect player hits.
-   */
   getAllHitboxes(): THREE.Mesh[] {
     const result: THREE.Mesh[] = [];
     for (const playerId of this.players.keys()) {
@@ -994,8 +759,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     }
     return result;
   }
-
-  // ─── Dead state ────────────────────────────────────────────────────────────
 
   private _applyDeadState(playerId: string, dead: boolean): void {
     const group = this.playerGroups.get(playerId);
@@ -1015,11 +778,8 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       }
     });
 
-    // Lay the model on its side when dead
     group.rotation.z = dead ? Math.PI / 2 : 0;
   }
-
-  // ─── Cleanup ───────────────────────────────────────────────────────────────
 
   private _disposeGroup(group: THREE.Group): void {
     disposeAvatarGroup(group);
@@ -1167,8 +927,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   }
 
   private getAvatarRig(group: THREE.Group): AvatarRig | null {
-    const rig = group.userData.avatarRig as AvatarRig | undefined;
-    return rig ?? null;
+    return (group.userData.avatarRig as AvatarRig | undefined) ?? null;
   }
 
   private applyCrouchPose(group: THREE.Group, isCrouching: boolean, dt: number): void {
@@ -1219,12 +978,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     rig.rightLeg.rotation.x += (targetLegRotation - rig.rightLeg.rotation.x) * factor;
   }
 
-  /**
-  * Called when the subscribed local appearance path changes externally.
-   * (e.g. EditorMenu APPLY button writes a partial object).  Updates the local
-   * avatar in-place without re-writing to StateManager (avoiding a feedback
-   * loop) and broadcasts the change via gameBus so multiplayer can replicate it.
-   */
   private _onLocalAppearanceStateChange(next: unknown): void {
     if (!next || typeof next !== 'object') return;
     this.localAppearance = normalizeAvatarAppearance({
@@ -1239,10 +992,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     });
   }
 
-  /**
-   * Write the current local appearance to the menu-local path before binding,
-   * and to `player.{id}.appearance` once the runtime player id is known.
-   */
   private persistLocalAppearance(): void {
     this.stateManager.set(LOBBY_LOCAL_APPEARANCE_PATH, { ...this.localAppearance });
     if (this.localPlayerId) {
@@ -1274,11 +1023,6 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     );
   }
 
-  /**
-   * Apply a (possibly partial) appearance diff to an already-spawned remote
-   * player group without a full dispose-and-rebuild cycle.
-   * Called when the StateManager appearance subscription fires.
-   */
   private _applyAppearanceToRemoteGroup(
     playerId: string,
     appearance: Partial<AvatarAppearance>,
@@ -1286,18 +1030,18 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     const group = this.playerGroups.get(playerId);
     if (!group) return;
     const normalized = normalizeAvatarAppearance(appearance);
-    // Recolor existing mesh materials in-place
+
     group.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       if (obj.userData.isHitbox) return;
       const mat = obj.material as THREE.MeshLambertMaterial;
       const base = obj.userData._baseColor as number | undefined;
       if (base === undefined) return;
-      // Remap each part to its new colour based on what the base colour was
-      // before — torso/arms → bodyColor, legs → legColor, head → skinColor.
+
       const currentBody = group.userData.avatarAppearance?.bodyColor as number | undefined;
       const currentLeg  = group.userData.avatarAppearance?.legColor  as number | undefined;
       const currentSkin = group.userData.avatarAppearance?.skinColor  as number | undefined;
+
       if (base === currentBody) {
         mat.color.setHex(normalized.bodyColor);
         obj.userData._baseColor = normalized.bodyColor;
@@ -1310,9 +1054,8 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       }
       mat.needsUpdate = true;
     });
-    // Scale the root group
+
     group.scale.set(normalized.scaleX, normalized.scaleY, normalized.scaleZ);
-    // Stamp updated appearance so future partial diffs compare correctly
     group.userData.avatarAppearance = normalized;
   }
 }

@@ -20,3 +20,11 @@ export interface SnapshotEnvelopeContract {
   entities: Array<Record<string, unknown>>;
   events: Array<Record<string, unknown>>;
 }
+
+export interface HordeSnapshotDelta {
+  /** High frequency transform data: [id, x, y, z, yaw, targetIdNumericOrNull] */
+  highFreq: Array<[string, number, number, number, number, string | null]>;
+  /** Low frequency metadata: [id, hp, maxHp, stateFlag] */
+  lowFreq?: Array<[string, number, number, number]>;
+}
+

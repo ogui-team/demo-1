@@ -91,7 +91,10 @@ export class WorldBuildService {
       return {
         success: false,
         buffer: null,
-        reason: 'World build dependencies are unavailable.',
+        reason: `World build dependencies are unavailable: ${[
+          !this.sceneSerializationSystem ? 'SceneSerializationSystem' : null,
+          !this.saveLoadManager ? 'SaveLoadManager' : null,
+        ].filter(Boolean).join(', ')}`,
       };
     }
 
@@ -100,6 +103,19 @@ export class WorldBuildService {
     this.ensureEnvironmentEntities();
     const scene = this.sceneSerializationSystem.serializeScene('object');
     const runtimeWorld = this.serializeRuntimeWorld({ includeLights });
+
+    if (scene.entityCount === 0 || runtimeWorld.entities.length === 0) {
+      console.error(`[WorldBuildService] Active world buffer is empty for reason "${reason}"; refusing to keep an empty play world and falling back to the runtime arena.`);
+      return {
+        success: false,
+        buffer: null,
+        reason: `Active world buffer is empty (sceneEntities=${scene.entityCount}, runtimeEntities=${runtimeWorld.entities.length})`,
+      };
+    }
+
+    if (!this.hasSpawnCandidate(scene)) {
+      console.warn(`[WorldBuildService] Active world buffer (reason: "${reason}") has no PlayerSpawnPoint/spawn-tagged entity; spawn will rely on the editor camera position or default fallback spawn ring`);
+    }
     const buffer: ActiveWorldBuffer = {
       version: 'active-world-v2',
       reason,
@@ -207,6 +223,17 @@ export class WorldBuildService {
       mergedEntities: this.activeWorldBuffer.runtimeWorld.entities.length,
       newEntityIds: merged.newEntityIds,
     };
+  }
+
+  private hasSpawnCandidate(scene: SerializedSceneMap): boolean {
+    return scene.entities.some((entity) => {
+      const typeLower = entity.entityType.toLowerCase();
+      if (typeLower === 'playerspawnpoint' || typeLower === 'prefab_playerspawnpoint') return true;
+      if (entity.prefabId === 'player_spawn_point') return true;
+      const gameplayMarker = (entity.components?.prefab as { metadata?: { gameplay?: { markerType?: unknown } } } | undefined)
+        ?.metadata?.gameplay?.markerType;
+      return gameplayMarker === 'player_spawn';
+    });
   }
 
   private serializeRuntimeWorld(options: { includeLights: boolean }): SavedWorldState {
@@ -499,6 +526,34 @@ export class WorldBuildService {
         },
       });
       this.entityRenderer.syncEntity(groundEntity as any);
+    }
+
+    const hasSkylightEntity = existing.has('Skylight') || existing.has('WorldSkylight');
+    if (!hasSkylightEntity) {
+      const skylightEntity = this.entityManager.createEntity('Skylight', {
+        position: { x: 0, y: 40, z: 0 },
+        rotation: { x: -0.8, y: 0.6, z: 0 },
+      }) as unknown as { addComponent?: (component: { name: string; data: Record<string, unknown> }) => void };
+      skylightEntity?.addComponent?.({
+        name: 'light',
+        data: {
+          type: 'directional',
+          color: 0xb8d7ff,
+          intensity: 1.1,
+          castShadow: true,
+        },
+      });
+      skylightEntity?.addComponent?.({
+        name: 'editorPlacement',
+        data: {
+          serialize: true,
+          kind: 'light',
+          entityType: 'Skylight',
+          authority: 'local',
+          label: 'Skylight',
+        },
+      });
+      this.entityRenderer.syncEntity(skylightEntity as any);
     }
 
     if (!existing.has('SkyLight')) {

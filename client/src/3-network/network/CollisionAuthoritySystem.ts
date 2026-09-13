@@ -188,7 +188,16 @@ export class CollisionAuthoritySystem {
   }
 
   isPositionValid(position: CollisionVector3, radius: number, options: { includeNonDeterministic?: boolean; height?: number } = {}): boolean {
-    const playerHalfHeight = options.height ?? 1.6;
+    // `height` is the player's FULL height (resolveMovement uses halfH = height * 0.5
+    // for feet placement); the vertical overlap span must use the same half convention.
+    // A previous version passed the full height directly, doubling the vertical span and
+    // making the floor box under the player's feet "collide" horizontally — freezing all
+    // grounded movement while airborne movement (above the doubled span) stayed free.
+    const playerHalfHeight = (options.height ?? 1.6) * 0.5;
+    // Vertical skin: a capsule whose feet rest exactly on a box top is NOT colliding
+    // with that box (standing on it). Shrink the vertical span slightly so the
+    // feet-on-floor resting position is always horizontally valid.
+    const verticalSkin = 0.02;
     const bounds = this.staticLayout.bounds;
     if (bounds) {
       if (Math.abs(position.x) > bounds.halfWidth - radius || Math.abs(position.z) > bounds.halfDepth - radius) {
@@ -200,7 +209,8 @@ export class CollisionAuthoritySystem {
       const dx = Math.max(Math.abs(position.x - box.position.x) - box.halfExtents.x, 0);
       const dz = Math.max(Math.abs(position.z - box.position.z) - box.halfExtents.z, 0);
       const dy = Math.abs(position.y - box.position.y);
-      if (dy > box.halfExtents.y + playerHalfHeight) return false;
+      // Capsule vertical span [feet + skin, head - skin] vs box vertical span.
+      if (dy > box.halfExtents.y + playerHalfHeight - verticalSkin) return false;
       return dx * dx + dz * dz < radius * radius;
     });
   }

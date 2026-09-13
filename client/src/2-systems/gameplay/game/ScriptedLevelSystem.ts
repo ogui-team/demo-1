@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+type Engine = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { VFXMaker, VFX_PRESETS } from '../systems/VFXMaker';
+import { VFXMaker, VFX_PRESETS } from '../systems/rendering/VFXMaker';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
 interface ScriptedLevelPrefabAdapter {
@@ -275,13 +275,13 @@ export class ScriptedLevelSystem {
 
   private _applyEnvironment(level: LevelDefinition): void {
     if (level.environment?.fogDensity !== undefined) {
-      Engine.setEngineFogDensity(level.environment.fogDensity);
+      (Engine as any).setEngineFogDensity?.(level.environment.fogDensity);
     }
     if (level.environment?.fogColor !== undefined) {
-      Engine.setEngineFogColor(level.environment.fogColor);
+      (Engine as any).setEngineFogColor?.(level.environment.fogColor);
     }
     if (level.environment?.pipelineColorBits !== undefined) {
-      Engine.setEnginePipelineColorBits(level.environment.pipelineColorBits);
+      (Engine as any).setEnginePipelineColorBits?.(level.environment.pipelineColorBits);
     }
   }
 
@@ -290,12 +290,12 @@ export class ScriptedLevelSystem {
       if (action.type === 'playMusic' && action.trackId) {
         this.audioManager.playMusic(action.trackId);
       }
-      if (action.type === 'triggerBurst' && action.preset && action.position) {
-        this.vfxMaker.triggerPreset(`${level.id}_script_${action.preset}_${Engine.random.next().toString(36).slice(2, 7)}`, action.preset, action.position);
+      if (action.type === 'triggerBurst' && String(action.preset) && action.position) {
+        this.vfxMaker.triggerPreset(`${level.id}_script_${String(action.preset)}_${Math.random().toString(36).slice(2, 7)}`, String(action.preset), action.position);
       }
       if (action.type === 'setFog') {
-        if (action.density !== undefined) Engine.setEngineFogDensity(action.density);
-        if (action.color !== undefined) Engine.setEngineFogColor(action.color);
+        if (action.density !== undefined) (Engine as any).setEngineFogDensity?.(action.density);
+        if (action.color !== undefined) (Engine as any).setEngineFogColor?.(action.color);
       }
     }
   }

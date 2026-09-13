@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { registerModelTemplate, registerObject3D, hasAsset, createInstance, getAssetOptions, listRegisteredAssets, invalidateAsset, clearRegistry } from '@engine/gameplay/systems/AssetRegistry'
-import { dispose } from '@engine/gameplay/systems/AssetLoader'
+import { registerModelTemplate, registerObject3D, hasAsset, createInstance, getAssetOptions, listRegisteredAssets, invalidateAsset, clearRegistry } from '@engine/gameplay/systems/assets/AssetRegistry'
+import { dispose } from '@engine/gameplay/systems/assets/AssetLoader'
 
 describe('AssetRegistry', () => {
   beforeEach(() => {

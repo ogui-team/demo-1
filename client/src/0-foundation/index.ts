@@ -81,3 +81,14 @@ export interface IEngineRuntime {
   tick?(deltaTime: number): void;
   shutdown?(): Promise<void>;
 }
+
+/**
+ * System capabilities contract
+ */
+export interface SystemCapabilities {
+  canUpdate?: boolean;
+  canRender?: boolean;
+  isDeterministic?: boolean;
+  hasState?: boolean;
+  [key: string]: unknown;
+}

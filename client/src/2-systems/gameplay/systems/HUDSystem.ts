@@ -22,7 +22,7 @@
 
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { OGUI } from '../../../4-runtime/ui/OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import type { TropicalHorrorArchetypeDefinition } from '@engine/2-systems/ArchetypeDefinitions';
 
 interface HealthSystemAdapter {

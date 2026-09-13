@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { type Entity, type Vector3 } from '@engine/1-kernel/core/public-api';
-import type { MaterialManager } from '../../2-systems/gameplay/systems/MaterialManager';
-import type { PrefabDefinition, RuntimePrefabVariantDefinition } from '../../2-systems/gameplay/systems/PrefabSystem';
+import type { MaterialManager } from '../../2-systems/gameplay/systems/assets/MaterialManager';
+import type { PrefabDefinition } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { SpatialCellBounds } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 import type { SerializedSceneEntity } from '../editor/SceneSerializationSystem';
 import type {
   BiomeSpawnTableEntry,
@@ -10,7 +11,7 @@ import type {
   PrefabEditorMetadata,
   PrefabRuntimeMetadata,
   RuntimeAuthoringDefinition,
-  RuntimePrefabVariantDefinition as RuntimePrefabVariantDefinitionContract,
+  RuntimePrefabVariantDefinition,
   WorldBounds2D,
   WorldProductionGeneratedState,
   WorldProductionRuntimeState,

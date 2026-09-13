@@ -1,6 +1,6 @@
 import type { RuntimeDiagnosticsCoordinator } from '../../diagnostics/debug/RuntimeDiagnosticsCoordinator';
 import type { RuntimeMetricsReporter } from '../../diagnostics/debug/RuntimeMetricsReporter';
-import type { CullingSystem } from '../../../2-systems/gameplay/systems/CullingSystem';
+import type { CullingSystem } from '../../../2-systems/gameplay/systems/rendering/CullingSystem';
 import type { SessionLifecycleCoordinator } from '../../../2-systems/gameplay/game/SessionLifecycleCoordinator';
 import type { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
 import type { MultiplayerRuntimeCoordinator } from '../coordinators/MultiplayerRuntimeCoordinator';

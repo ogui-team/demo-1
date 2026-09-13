@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import type { TwoDRenderPass, UI2DComponentData } from '../../../../4-runtime/ui/2d/TwoDTypes';
+import type { TwoDRenderPass, UI2DComponentData } from '@engine/2-systems/render/2d/TwoDTypes';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
 

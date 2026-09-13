@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { FeatureManager } from '@engine/1-kernel/core/public-api';
 import { type GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
 import { type GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
-import { GameLaunchCoordinator } from '../../../2-systems/gameplay/game/GameLaunchCoordinator';
+import { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
 import { type PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import { type ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import { type SessionLifecycleCoordinator } from '../../../2-systems/gameplay/game/SessionLifecycleCoordinator';
@@ -11,11 +11,11 @@ import { type WorldObjectAuthorityService } from '../../../2-systems/gameplay/ga
 import { setRuntimePlayerIdInState } from './hydrateStateManager';
 import { type MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import { type HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
-import { type GameAudioManager } from '../../../2-systems/gameplay/systems/GameAudioManager';
-import { type SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
+import { type GameAudioManager } from '../../../2-systems/gameplay/systems/audio/GameAudioManager';
+import { type SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import { type ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
 import { type MultiplayerRuntimeCoordinator } from '../coordinators/MultiplayerRuntimeCoordinator';
-import { type StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import { type StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import { type LifecycleOrchestrator } from '../../debug/LifecycleOrchestrator';
 import { type WorldBuildService } from '../WorldBuildService';
 

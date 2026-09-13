@@ -14,7 +14,7 @@
  * - getMapInfo(name: string) → SavedWorldState | null
  */
 
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 
 /**
  * Example: Save current world state with a name

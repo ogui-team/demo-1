@@ -1,9 +1,15 @@
 import * as THREE from 'three'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../../../../client/src/engine/core/public-api', async () => {
+vi.mock('@engine/1-kernel/core/public-api', async () => {
   const actual = await vi.importActual<any>('../../../../../client/src/engine/core/public-api')
-  return actual
+  return {
+    ...actual,
+    Engine: {
+      ...actual.Engine,
+      getEngineScene: vi.fn(() => null),
+    },
+  }
 })
 
 import { gameBus } from '../../../../../client/src/engine/core/EventBus'
@@ -13,6 +19,11 @@ import { PrefabPlacementSystem } from '../../../../../client/src/engine/editor/t
 describe('PrefabPlacementSystem', () => {
   beforeEach(() => {
     gameBus.clear()
+    const engineGlobal = globalThis as unknown as { Engine?: Record<string, unknown> }
+    engineGlobal.Engine = {
+      ...(engineGlobal.Engine ?? {}),
+      getEngineScene: vi.fn(() => null),
+    }
   })
 
   it('places prefabs from editor spawn events and emits placement state', () => {
@@ -28,7 +39,11 @@ describe('PrefabPlacementSystem', () => {
         isBusy: () => false,
         setActiveTool: vi.fn(() => true),
       },
-      entityManager: { getEntity: () => null },
+      entityManager: {
+        getEntity: () => null,
+        getEntities: () => [],
+        destroyEntity: () => false,
+      },
       entityRenderer,
       camera: new THREE.PerspectiveCamera(),
     })
@@ -85,6 +100,8 @@ describe('PrefabPlacementSystem', () => {
       },
       entityManager: {
         getEntity: (entityId: string) => entityId === entity.id ? entity : null,
+        getEntities: () => [entity],
+        destroyEntity: () => false,
       },
       entityRenderer,
       camera: new THREE.PerspectiveCamera(),

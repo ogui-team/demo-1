@@ -1,17 +1,17 @@
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { LocalPlayerBootstrapCoordinator } from '../../../2-systems/gameplay/game/LocalPlayerBootstrapCoordinator';
 import type { CharacterActorSystem } from '../../../2-systems/gameplay/game/CharacterActorSystem';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
-import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/DummyEnemySystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
-import type { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
+import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+import type { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
-import type { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
+import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
-import type { VFXMaker } from '../../../2-systems/gameplay/systems/VFXMaker';
+import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
+import type { VFXMaker } from '../../../2-systems/gameplay/systems/rendering/VFXMaker';
 import type { WorldObjectAuthorityService } from '../../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import type { GlobalWorldLightManager } from '../GlobalWorldLightManager';
 

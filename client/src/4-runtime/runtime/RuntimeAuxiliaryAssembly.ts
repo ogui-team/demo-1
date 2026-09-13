@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
@@ -15,21 +15,21 @@ import type { RuntimeDiagnosticsCoordinator } from '../diagnostics/debug/Runtime
 import type { RuntimeMetricsReporter } from '../diagnostics/debug/RuntimeMetricsReporter';
 import type { HUDSystem } from '../../2-systems/gameplay/systems/HUDSystem';
 import type { HealthSystem } from '../../2-systems/gameplay/systems/HealthSystem';
-import type { WeaponSystem } from '../../2-systems/gameplay/systems/WeaponSystem';
-import type { InventorySystem } from '../../2-systems/gameplay/systems/InventorySystem';
-import type { PrefabSystem } from '../../2-systems/gameplay/systems/PrefabSystem';
-import type { AdaptiveRuntimeLayer } from '../../2-systems/gameplay/systems/AdaptiveRuntimeLayer';
-import type { GameAudioManager } from '../../2-systems/gameplay/systems/GameAudioManager';
-import type { AudioSystem } from '../../2-systems/gameplay/systems/AudioSystem';
-import type { HordeSystem } from '../../2-systems/gameplay/systems/HordeSystem';
-import type { PathfindingSystem } from '../../2-systems/gameplay/systems/PathfindingSystem';
-import type { VFXSystem } from '../../2-systems/gameplay/systems/VFXSystem';
-import type { VFXMaker } from '../../2-systems/gameplay/systems/VFXMaker';
+import type { WeaponSystem } from '../../2-systems/gameplay/systems/combat/WeaponSystem';
+import type { InventorySystem } from '../../2-systems/gameplay/systems/inventory/InventorySystem';
+import type { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { AdaptiveRuntimeLayer } from '../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
+import type { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
+import type { AudioSystem } from '../../2-systems/gameplay/systems/audio/AudioSystem';
+import type { HordeSystem } from '../../2-systems/gameplay/systems/spawning/HordeSystem';
+import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import type { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
+import type { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import type { AbilityMovementIntent, AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
-import type { StateManager } from '../../0-foundation/foundation/state/StateManager';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { ReplaySystem } from '../../1-kernel/core/ReplaySystem';
-import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/SpatialGridSystem';
-import type { VisibilitySystem } from '../../2-systems/gameplay/systems/VisibilitySystem';
+import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
+import type { VisibilitySystem } from '../../2-systems/gameplay/systems/rendering/VisibilitySystem';
 import type { ClientWorldRuntimeCoordinator } from './coordinators/ClientWorldRuntimeCoordinator';
 import type { MultiplayerRuntimeCoordinator } from './coordinators/MultiplayerRuntimeCoordinator';
 import type {
@@ -330,6 +330,13 @@ export class RuntimeAuxiliaryAssembly {
         },
         // ─ v0.1.5: DOD Kernel integration - advance kernel simulation each frame ─
         kernelTick: { update: (dt: number) => kernelMovementIntegration.tick(dt) },
+        // NetworkSyncSystem owns the fixed-step tick (prediction, reconciliation,
+        // authoritative input application). The minimal kernel bootstrap never
+        // registers it with EngineController, so its update() never ran: tick stayed
+        // 0, live-input prediction never fired, and queued inputs were never
+        // acknowledged (multiplayer movement was dead). Tick it here, every frame,
+        // in all app states — snapshots/input are internally gated by authorityMode.
+        networkSyncTick: { update: (dt: number) => this.networkSyncSystem.update(dt) },
         pathfindingSystem: { update: (dt: number) => this.pathfindingSystem.update(dt) },
         dummyEnemySystem: { update: (dt: number) => kernelMovementIntegration.getDummyEnemySystem().update(dt) },
         weaponOversight: { update: () => this.updateWeaponOversight() },
@@ -837,8 +844,23 @@ export class RuntimeAuxiliaryAssembly {
     }
 
     if (runtimePlayerId) {
-      this.worldRuntime.syncAdaptiveRuntime();
+      this.syncAdaptiveRuntimeState(runtimePlayerId);
     }
+  }
+
+  private syncAdaptiveRuntimeState(playerId: string): void {
+    const vitals = this.healthSystem.get(playerId);
+    const health = vitals?.hp ?? 100;
+    const maxHealth = vitals?.maxHp ?? 100;
+    const shield = vitals?.shield ?? 0;
+    const activeGameMode = this.getActiveGameModeName() ?? 'freeplay';
+    this.adaptiveRuntime.syncRuntimeState({
+      playerId,
+      health,
+      maxHealth,
+      shield,
+      activeGameMode,
+    });
   }
 
   private getActiveGameModeName(): string | null {

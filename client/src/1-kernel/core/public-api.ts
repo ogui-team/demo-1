@@ -102,7 +102,7 @@ export type {
   RegisteredSystem,
 } from './SystemRegistry';
 
-// ─── System Health Corridor (System Contracts) ───────────────────────────────
+// ─── System Contract (System Contracts; formerly SystemHealthCorridor) ──────
 export {
   ensureEngineSystemContract,
   enforceSystemDisposeContract,
@@ -120,7 +120,7 @@ export {
   getCorridorLogger,
   NULL_ENGINE_LOGGER,
   SystemContractStore,
-} from './SystemHealthCorridor';
+} from './SystemContract';
 
 export type {
   EngineEvent,
@@ -133,7 +133,7 @@ export type {
   EngineSystem,
   ContractEntry,
   IEngineLogger,
-} from './SystemHealthCorridor';
+} from './SystemContract';
 
 // ─── Input System ───────────────────────────────────────────────────────────
 export { setContext, getContext, onContextChange } from './InputContext';

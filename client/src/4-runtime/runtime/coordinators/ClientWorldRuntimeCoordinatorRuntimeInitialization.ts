@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { LocalPlayerAuthorityCoordinator } from '../../../2-systems/gameplay/game/LocalPlayerAuthorityCoordinator';
@@ -13,7 +13,7 @@ import type { MultiplayerClient } from '../../../3-network/network/MultiplayerCl
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import type { Camera2DSystem } from '../../../2-systems/gameplay/systems/2d/Camera2DSystem';
-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
+import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
 import {
   bindDebugFireballHotkey as bindDebugFireballHotkeyHelper,
@@ -69,7 +69,7 @@ interface RuntimeDisposersContext {
   setLastPrefabRecoveryRequestAt: (value: number) => void;
   spawnDiagnosticLogTimes: Map<string, number>;
   engineController: { is(state: string): boolean };
-  runDebugBootSequence: () => string;
+  runDebugBootSequence: () => void;
   tryStartHordeEncounter: () => boolean;
   networkSyncSystem: NetworkSyncSystem;
   getLocalPlayerEntity: () => Entity | null;

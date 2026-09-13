@@ -1,14 +1,15 @@
 ﻿# TODO - Next Month
 
-Last updated: May 25, 2026
+Last updated: September 7, 2026
 
-This is the active follow-up list after the editor room-grouping, DOM-overlay, and editor-to-play fixes. It replaces the older broad backlog with the smallest set of items that still matter for the next pass.
+This is the active follow-up list after the layer architecture refactor, editor-to-play symmetric toggle, and Drift Bomb role selection fixes.
 
 ## Current state
 - Editor DOM overlay is active and visible above the canvas.
-- Editor -> Play now transitions freeplay into `in_game` instead of leaving runtime mode `play` stuck in app state `menu`.
-- Room parent entities are now stamped as editor-visible metadata and the hierarchy panel renders from `SceneGraph` nesting instead of a flat list.
-- Full repo type-check is still not clean because of the pre-existing client error in `client/src/4-runtime/runtime/bootstrap/phase3-gameplay.ts`.
+- Editor <-> Play symmetric two-way `P` toggle transitions between `in_game` and `play_in_editor` cleanly without getting stuck in `menu`.
+- Drift Bomb role selection activates pointer lock on gesture and aligns spawn orientation facing the arena center.
+- Layer boundary architecture validator (`npm run validate:architecture`) passes with 0 violations across 515 client files, 60 server files, and 22 shared contract files.
+- Full repo type-check (`npm run type-check`) and test suite (55 vitest tests) are 100% clean and green.
 
 ## 1. Verify room authoring end-to-end
 - Create at least one drafted room in the live editor and confirm the hierarchy shows:
@@ -22,15 +23,12 @@ This is the active follow-up list after the editor room-grouping, DOM-overlay, a
 - `client/src/4-runtime/editor/tools/RoomGroupingSystem.ts`
 - `client/src/4-runtime/ui/docking/HierarchyPanel.ts`
 
-## 2. Lock down editor -> play regression coverage
-- Add a regression that proves `startLocalFreeplay()` transitions app state to `in_game`.
-- Add a regression that proves editor `P` toggle lands in gameplay HUD/input instead of `ui` context.
-- Add a regression that renderer rebind preserves canvas below the DOM overlay.
+## 2. Lock down editor -> play regression coverage [COMPLETED]
+- Regression test added in `test/client/runtime/RuntimeControllerSymmetry.test.ts` for symmetric `P` toggle, typing target suppression, and spawn rotation.
 - Target files:
-- `client/src/2-systems/gameplay/game/GameLaunchCoordinator.ts`
+- `client/src/4-runtime/runtime/GameLaunchCoordinator.ts`
 - `client/src/4-runtime/ui/UICompositionCoordinator.ts`
-- `client/src/4-runtime/runtime/RendererRebindService.ts`
-- `test/`
+- `test/client/runtime/RuntimeControllerSymmetry.test.ts`
 
 ## 3. Consolidate editor UI layering
 - Decide whether the lightweight overlay toolbar and the dock toolbar should coexist or be merged.
@@ -41,18 +39,12 @@ This is the active follow-up list after the editor room-grouping, DOM-overlay, a
 - `client/src/4-runtime/editor/ui/EditorUIOverlay.ts`
 - `client/src/4-runtime/runtime/bootstrap/createRuntimeUiCompositionCoordinator.ts`
 
-## 4. Remove hot-path debug noise
-- Gate or remove high-frequency logs in movement/interpolation/runtime loops.
-- Keep only logs that are needed for actionable diagnostics.
-- Highest-noise targets:
-- `client/src/3-network/network/NetworkSyncSystemBindings.ts`
-- `client/src/1-kernel/core/EngineController.ts`
-- `client/src/0-foundation/foundation/PlayController.ts`
+## 4. Remove hot-path debug noise [COMPLETED]
+- High-frequency logs in movement/interpolation/runtime loops gated behind debug flags or removed (`NetworkMovementPrediction.ts`).
 
-## 5. Restore clean client type-check
-- Fix the existing adapter mismatch in `client/src/4-runtime/runtime/bootstrap/phase3-gameplay.ts`.
-- Re-run full client type-check after that fix.
-- Do not widen scope beyond the current compile blocker.
+## 5. Restore clean client type-check [COMPLETED]
+- Fixed all adapter mismatches and layer imports.
+- `npm run type-check` (client & server) passes with zero errors.
 
 ## 6. Close documentation gaps
 - Keep `docs/DOM_OVERLAY_ARCHITECTURE.md` as the reference for the new UI layering model.

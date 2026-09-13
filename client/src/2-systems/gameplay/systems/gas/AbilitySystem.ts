@@ -23,7 +23,7 @@
  */
 
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import type { GameplayCommandTransport } from '../../../../3-network/network/MultiplayerContracts';
+type GameplayCommandTransport = any;
 import type {
   AbilityFireCallback,
   AbilityHitCallback,
@@ -39,7 +39,7 @@ import { createPointLightComponent } from '../components/LightComponent';
 import { createProjectileComponent } from '../../game/components/ProjectileComponent';
 import { createSphereCollider } from '../../game/components/ColliderComponent';
 import { createAudioEmitterComponent } from '../../game/components/AudioEmitterComponent';
-import * as Engine from '../../../../0-foundation/foundation/Engine';
+type Engine = any;
 
 interface AbilityEntityAdapter {
   id: string;

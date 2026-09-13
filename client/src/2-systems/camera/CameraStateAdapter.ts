@@ -1,14 +1,31 @@
 import * as THREE from 'three';
-import { getStateManager } from '../../0-foundation/foundation/state/StateManager';
+import { getCameraAuthority as getKernelCameraAuthority, setCameraAuthority as setKernelCameraAuthority, type CameraAuthority } from '@engine/1-kernel/core/CameraState';
+export type { CameraAuthority };
 import { getCamera } from '../render/Camera';
 
 /**
- * Camera State Adapter
- * Keeps Three.js camera synchronized with engine state
- * Bidirectional sync: State → Camera & Camera → State
+ * Minimal state-manager surface consumed by this adapter. Declared locally so
+ * the 2-systems layer never imports from 4-runtime (unidirectional layering);
+ * the concrete StateManager instance is injected from the bootstrap layer via
+ * `setStateManagerProvider` before adapter construction.
  */
+export interface CameraStateStore {
+  subscribe(path: string, listener: (value: any) => void): () => void;
+  update(values: Record<string, unknown>): void;
+  get(path: string): any;
+}
 
-export type CameraAuthority = 'menu' | 'game' | 'editor' | 'snapshot';
+type StateManagerProvider = () => CameraStateStore | null;
+
+let stateManagerProvider: StateManagerProvider = () => null;
+
+/**
+ * Unidirectional dependency injection: the bootstrap layer (4-runtime) supplies
+ * the state-manager lookup. Import direction stays 4-runtime → 2-systems.
+ */
+export function setStateManagerProvider(provider: StateManagerProvider): void {
+  stateManagerProvider = provider;
+}
 
 export interface CameraSnapshot {
   position?: { x: number; y: number; z: number };
@@ -21,15 +38,14 @@ export interface CameraAuthorityController {
   canWriteCamera(source: CameraAuthority): boolean;
 }
 
-let cameraAuthority: CameraAuthority = 'menu';
 let cameraAuthorityController: CameraAuthorityController | null = null;
 
 export function setCameraAuthority(authority: CameraAuthority): void {
-  cameraAuthority = authority;
+  setKernelCameraAuthority(authority);
 }
 
 export function getCameraAuthority(): CameraAuthority {
-  return cameraAuthority;
+  return getKernelCameraAuthority();
 }
 
 export function setCameraAuthorityController(controller: CameraAuthorityController | null): void {
@@ -40,12 +56,12 @@ export function canWriteCamera(authority: CameraAuthority): boolean {
   if (cameraAuthorityController) {
     return cameraAuthorityController.canWriteCamera(authority);
   }
-  return cameraAuthority === authority;
+  return getCameraAuthority() === authority;
 }
 
 export class CameraStateAdapter {
   private camera: THREE.Camera | null;
-  private stateManager: ReturnType<typeof getStateManager>;
+  private stateManager: CameraStateStore | null;
   private unsubscribers: Array<() => void> = [];
   private syncing: boolean = false;
   private basePosition: THREE.Vector3 = new THREE.Vector3();
@@ -56,7 +72,7 @@ export class CameraStateAdapter {
 
   constructor() {
     this.camera = getCamera();
-    this.stateManager = getStateManager();
+    this.stateManager = stateManagerProvider();
 
     if (!this.camera || !this.stateManager) {
       console.error('[CameraStateAdapter] Camera or state manager not initialized');
@@ -125,11 +141,19 @@ export class CameraStateAdapter {
     this.camera.rotation.order = 'YXZ';
     this.camera.quaternion.copy(this.baseQuaternion);
     this.camera.rotation.setFromQuaternion(this.baseQuaternion, 'YXZ');
-    if (this.camera instanceof THREE.PerspectiveCamera) {
-      this.camera.fov = resolvedFov;
+    // Structural camera capability checks (NOT instanceof): the client bundle
+    // and test harness can resolve two distinct physical `three` copies, which
+    // breaks cross-copy instanceof even for identical versions.
+    const cameraWithFov = this.camera as THREE.PerspectiveCamera;
+    const anyCamera = this.camera as unknown as {
+      fov?: unknown;
+      updateProjectionMatrix?: () => void;
+    };
+    if (typeof anyCamera.fov === 'number' && typeof anyCamera.updateProjectionMatrix === 'function') {
+      cameraWithFov.fov = resolvedFov;
     }
-    if (this.camera instanceof THREE.PerspectiveCamera || this.camera instanceof THREE.OrthographicCamera) {
-      this.camera.updateProjectionMatrix();
+    if (typeof anyCamera.updateProjectionMatrix === 'function') {
+      anyCamera.updateProjectionMatrix();
     }
     if (syncState) {
       this.writeBaseState();
@@ -141,14 +165,22 @@ export class CameraStateAdapter {
     if (cameraAuthorityController) {
       return cameraAuthorityController.canWriteCamera(source);
     }
-    return cameraAuthority === source;
+    return getCameraAuthority() === source;
   }
 
   private createStateSnapshot(): CameraSnapshot | null {
     if (!this.stateManager) return null;
 
-    const state = this.stateManager.getState();
-    if (!state?.camera) return null;
+    const cameraState = this.stateManager.get('camera');
+    if (!cameraState) return null;
+    const state = { camera: cameraState } as {
+      camera?: {
+        position?: { x: number; y: number; z: number };
+        rotation?: { x: number; y: number; z: number };
+        fov?: number;
+      };
+    };
+    if (!state.camera) return null;
 
     const snapshot: CameraSnapshot = {};
     if (state.camera.position) {

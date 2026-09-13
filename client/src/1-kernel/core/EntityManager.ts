@@ -589,7 +589,7 @@ export class EntityManager {
 
     // Register all existing entities with the new scene graph
     for (const entity of this.activeEntities.values()) {
-      if (!sceneGraph.hasEntity(entity.id)) {
+      if (typeof sceneGraph.hasEntity !== 'function' || !sceneGraph.hasEntity(entity.id)) {
         sceneGraph.registerEntity(entity);
       }
     }

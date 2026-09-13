@@ -17,8 +17,8 @@
 import * as THREE from 'three';
 import { matchesRaycastLayers } from '@engine/1-kernel/core/public-api';
 import { logEvent } from '@engine/1-kernel/core/public-api';
-import { WEAPON_PRESETS, type WeaponDefinition } from '../systems/WeaponContracts';
-import type { HitFeedback } from '../../../4-runtime/ui/HitFeedback';
+import { WEAPON_PRESETS, type WeaponDefinition } from '../systems/combat/WeaponContracts';
+type HitFeedback = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 

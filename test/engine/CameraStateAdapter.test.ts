@@ -6,27 +6,15 @@ let callbackStore: Record<string, (value: any) => void>
 let state: Record<string, any>
 let unsubscribed = false
 
-vi.mock('../../client/src/engine/foundation/state/StateManager', () => ({
-  getStateManager: () => ({
-    subscribe: (path: string, callback: (value: any) => void) => {
-      callbackStore[path] = callback
-      return () => {
-        unsubscribed = true
-      }
-    },
-    update: (patch: Record<string, any>) => {
-      state = { ...state, ...patch }
-    },
-    getState: () => state,
-  }),
-}))
-
-vi.mock('../../client/src/engine/render/Camera', () => ({
+// Mock the state store at the new DI seam (setStateManagerProvider), matching
+// the adapter's unidirectional contract: the bootstrap layer injects the
+// state-manager lookup; the adapter never imports the runtime state manager.
+vi.mock('../../client/src/2-systems/render/Camera', () => ({
   getCamera: () => camera,
 }))
 
 describe('CameraStateAdapter', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetModules()
     callbackStore = {}
     unsubscribed = false
@@ -39,16 +27,34 @@ describe('CameraStateAdapter', () => {
     camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1000)
     camera.position.set(1, 2, 3)
     camera.updateProjectionMatrix = vi.fn()
+
+    const { setStateManagerProvider } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
+    setStateManagerProvider(() => ({
+      subscribe: (path: string, callback: (value: any) => void) => {
+        callbackStore[path] = callback
+        return () => {
+          unsubscribed = true
+        }
+      },
+      update: (patch: Record<string, any>) => {
+        state = { ...state, ...patch }
+      },
+      get: (path: string) => {
+        if (path === 'camera') return state.camera
+        return state[path]
+      },
+    }))
   })
 
   afterEach(async () => {
-    const { setCameraAuthorityController } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { setCameraAuthorityController, setStateManagerProvider } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     setCameraAuthorityController(null)
+    setStateManagerProvider(() => null)
     vi.resetAllMocks()
   })
 
   it('initializes the camera from state', async () => {
-    const { CameraStateAdapter } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { CameraStateAdapter } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     const adapter = new CameraStateAdapter()
 
     adapter.initializeFromState()
@@ -61,7 +67,7 @@ describe('CameraStateAdapter', () => {
   })
 
   it('syncs camera position into state', async () => {
-    const { CameraStateAdapter } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { CameraStateAdapter } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     const adapter = new CameraStateAdapter()
     camera.position.set(7, 8, 9)
 
@@ -73,7 +79,7 @@ describe('CameraStateAdapter', () => {
   })
 
   it('updates camera FOV when state subscription callback triggers', async () => {
-    const { CameraStateAdapter, setCameraAuthorityController } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { CameraStateAdapter, setCameraAuthorityController } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     setCameraAuthorityController(null)
     new CameraStateAdapter()
 
@@ -87,7 +93,7 @@ describe('CameraStateAdapter', () => {
   })
 
   it('unsubscribes when destroyed', async () => {
-    const { CameraStateAdapter } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { CameraStateAdapter } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     const adapter = new CameraStateAdapter()
 
     adapter.destroy()
@@ -96,7 +102,7 @@ describe('CameraStateAdapter', () => {
   })
 
   it('blocks writes from non-authoritative sources', async () => {
-    const { CameraStateAdapter, setCameraAuthorityController } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { CameraStateAdapter, setCameraAuthorityController } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     setCameraAuthorityController({
       canWriteCamera: (source: string) => source === 'game',
     })
@@ -115,7 +121,7 @@ describe('CameraStateAdapter', () => {
   })
 
   it('applies transient camera offsets without overwriting base state', async () => {
-    const { CameraStateAdapter, setCameraAuthority, setCameraAuthorityController } = await import('../../client/src/engine/camera/CameraStateAdapter')
+    const { CameraStateAdapter, setCameraAuthority, setCameraAuthorityController } = await import('../../client/src/2-systems/camera/CameraStateAdapter')
     setCameraAuthorityController(null)
     setCameraAuthority('menu')
     const adapter = new CameraStateAdapter()

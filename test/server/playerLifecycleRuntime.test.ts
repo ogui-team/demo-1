@@ -196,7 +196,9 @@ describe('playerLifecycleRuntime', () => {
 
     expect(player.dead).toBe(false)
     expect(player.position).toEqual(resolvedSpawn)
-    expect(player.health).toBe(100)
+    // Respawn resets health via the archetype system (default archetype
+    // maxHealth = 165) — see the parallel respawn test above.
+    expect(player.health).toBe(165)
     expect(player.respawnAt).toBeNull()
     expect(weaponStates.get('target')).toMatchObject({
       equippedWeaponId: 'pistol',
@@ -265,7 +267,10 @@ describe('playerLifecycleRuntime', () => {
 
     expect(player.dead).toBe(false)
     expect(player.position).toEqual(resolvedSpawn)
-    expect(player.health).toBe(100)
+    // Respawn resets health via the archetype system (default archetype
+    // maxHealth = 165 in shared-contracts archetypes.ts) — the previous
+    // hardcoded 100 predates the archetype state model.
+    expect(player.health).toBe(165)
     expect(player.respawnAt).toBeNull()
     expect(syncPlayerEntity).toHaveBeenCalledWith('target')
     expect(broadcastAll).toHaveBeenCalledWith(expect.objectContaining({ type: 'PLAYER_RESPAWN', playerId: 'target' }))

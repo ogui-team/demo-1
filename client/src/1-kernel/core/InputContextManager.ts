@@ -25,6 +25,7 @@ function infoInputContextManager(...args: unknown[]): void {
 }
 
 export type InputContext = 'editor' | 'game' | 'ui';
+export type InputFsmState = 'UNFOCUSED' | 'MENU' | 'IN_GAME_LOCKED' | 'IN_GAME_PENDING_CLICK' | 'MODAL';
 
 interface ContextStackEntry {
   context: InputContext;
@@ -43,10 +44,13 @@ interface ContextWaitPromise {
 export class InputContextManager {
   private contextStack: ContextStackEntry[] = [];
   private currentLockState: boolean = false; // document.pointerLockElement !== null
-  private lastLockChangeTime = 0;
+  private fsmState: InputFsmState = 'MENU';
+  private fsmListeners: Array<(state: InputFsmState) => void> = [];
+  private lastLockChangeTime = Number.NEGATIVE_INFINITY;
   private readonly MIN_LOCK_CHANGE_INTERVAL_MS = 50; // Debounce lock changes
   private readonly CONTEXT_WAIT_TIMEOUT_MS = 5000; // Max wait time for context
   private contextWaitQueue: ContextWaitPromise[] = [];
+  private attachedCanvas: HTMLCanvasElement | null = null;
 
   constructor() {
     // ─ INITIAL STACK: Default contexts in priority order
@@ -57,14 +61,39 @@ export class InputContextManager {
     ];
 
     // ─ LOCK STATE MONITOR: Track actual pointer lock state changes
-    document.addEventListener('pointerlockchange', () => {
-      this.currentLockState = document.pointerLockElement !== null;
-      debugInputContextManager('[InputContextManager] Pointer lock changed', {
-        newLockState: this.currentLockState,
-        timestamp: Engine.time.now(),
-        activeContext: this.getActiveContext(),
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerlockchange', () => {
+        this.currentLockState = document.pointerLockElement !== null;
+        if (this.currentLockState) {
+          if (this.getActiveContext() === 'game') {
+            this.setFsmState('IN_GAME_LOCKED');
+          }
+        } else {
+          if (this.fsmState === 'IN_GAME_LOCKED') {
+            this.setFsmState('IN_GAME_PENDING_CLICK');
+          }
+        }
+        debugInputContextManager('[InputContextManager] Pointer lock changed', {
+          newLockState: this.currentLockState,
+          fsmState: this.fsmState,
+          timestamp: Date.now(),
+          activeContext: this.getActiveContext(),
+        });
       });
-    });
+
+      document.addEventListener('pointerlockerror', () => {
+        if (this.getActiveContext() === 'game' && this.fsmState !== 'IN_GAME_LOCKED') {
+          this.setFsmState('IN_GAME_PENDING_CLICK');
+        }
+      });
+
+      // User click fallback when pending user interaction
+      window.addEventListener('click', (e) => {
+        if (this.fsmState === 'IN_GAME_PENDING_CLICK' && this.getActiveContext() === 'game' && this.attachedCanvas) {
+          this.requestPointerLock(this.attachedCanvas);
+        }
+      }, true);
+    }
 
     // ─ GLOBAL CONTEXT SYNC: Keep in sync with global InputContext
     onContextChange((next) => {
@@ -103,17 +132,17 @@ export class InputContextManager {
       debugInputContextManager('[InputContextManager] Context switched', {
         newActiveContext: context,
         stack: this.contextStack.map((e) => ({ context: e.context, active: e.isActive })),
-        timestamp: Engine.time.now(),
+        timestamp: Date.now(),
       });
       
       // ─ CONTEXT WAIT QUEUE: Notify waiting promises for this context
       this.contextWaitQueue = this.contextWaitQueue.filter((waitPromise) => {
         if (waitPromise.context === context) {
-          Engine.timer.clearTimeout(waitPromise.timeoutHandle);
+          clearTimeout(waitPromise.timeoutHandle);
           waitPromise.resolve();
           debugInputContextManager('[InputContextManager] Context wait completed', {
             context,
-            timestamp: Engine.time.now(),
+            timestamp: Date.now(),
           });
           return false; // Remove from queue
         }
@@ -139,7 +168,7 @@ export class InputContextManager {
     console.warn('[InputContextManager] ⚠️  forceSetContext called - bypassing normal stack mechanics', {
       targetContext: context,
       previousActiveContext: this.getActiveContext(),
-      timestamp: Engine.time.now(),
+      timestamp: Date.now(),
       reason: 'LIFECYCLE_PLAY_ACTIVE deadlock recovery',
     });
 
@@ -157,17 +186,17 @@ export class InputContextManager {
       debugInputContextManager('[InputContextManager] Context force-set to', {
         context,
         stack: this.contextStack.map((e) => ({ context: e.context, active: e.isActive })),
-        timestamp: Engine.time.now(),
+        timestamp: Date.now(),
       });
 
       // Notify waiting promises for this context
       this.contextWaitQueue = this.contextWaitQueue.filter((waitPromise) => {
         if (waitPromise.context === context) {
-          Engine.timer.clearTimeout(waitPromise.timeoutHandle);
+          clearTimeout(waitPromise.timeoutHandle);
           waitPromise.resolve();
           debugInputContextManager('[InputContextManager] Forced context wait completed', {
             context,
-            timestamp: Engine.time.now(),
+            timestamp: Date.now(),
           });
           return false;
         }
@@ -194,7 +223,7 @@ export class InputContextManager {
       if (INPUT_CONTEXT_MANAGER_DEBUG) {
         console.warn('[Input] Lock deferred: No active context', {
           contextStack: this.contextStack.map((e) => ({ context: e.context, isActive: e.isActive })),
-          timestamp: Engine.time.now(),
+          timestamp: Date.now(),
         });
       }
       return false;
@@ -253,6 +282,7 @@ export class InputContextManager {
         return false;
       }
 
+      this.attachedCanvas = canvas;
       this.lastLockChangeTime = now;
 
       const requestResult = (canvas as HTMLCanvasElement & {
@@ -260,7 +290,7 @@ export class InputContextManager {
       }).requestPointerLock?.();
       
       // Check lock state immediately after request
-      const lockStateAfterRequest = document.pointerLockElement;
+      const lockStateAfterRequest = typeof document !== 'undefined' ? document.pointerLockElement : null;
       debugInputContextManager('[InputContextManager] After requestPointerLock() call', {
         context: activeContext,
         pointerLockElement: lockStateAfterRequest ? 'ACQUIRED' : 'NOT_ACQUIRED',
@@ -270,23 +300,55 @@ export class InputContextManager {
       if (typeof requestResult === 'object' && requestResult !== null && 'catch' in requestResult) {
         (requestResult as Promise<void>).then(() => {
           debugInputContextManager('[InputContextManager] Pointer lock Promise resolved');
+          this.setFsmState('IN_GAME_LOCKED');
         }).catch((error: unknown) => {
           if (INPUT_CONTEXT_MANAGER_DEBUG) {
-            console.warn('[InputContextManager] Pointer lock request rejected', {
+            console.warn('[InputContextManager] Pointer lock request rejected by browser', {
               context: activeContext,
               error: error instanceof Error ? error.message : String(error),
             });
+          }
+          if (this.getActiveContext() === 'game') {
+            this.setFsmState('IN_GAME_PENDING_CLICK');
           }
         });
       }
       return true;
     } catch (error: unknown) {
-      console.error('[InputContextManager] Pointer lock request threw', {
-        context: activeContext,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      if (INPUT_CONTEXT_MANAGER_DEBUG) {
+        console.warn('[InputContextManager] Pointer lock request threw', {
+          context: activeContext,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      if (this.getActiveContext() === 'game') {
+        this.setFsmState('IN_GAME_PENDING_CLICK');
+      }
       return false;
     }
+  }
+
+  getFsmState(): InputFsmState {
+    return this.fsmState;
+  }
+
+  setFsmState(state: InputFsmState): void {
+    if (this.fsmState === state) return;
+    this.fsmState = state;
+    for (const listener of this.fsmListeners) {
+      try {
+        listener(state);
+      } catch (err) {
+        console.error('[InputContextManager] FSM listener threw', err);
+      }
+    }
+  }
+
+  onFsmStateChange(callback: (state: InputFsmState) => void): () => void {
+    this.fsmListeners.push(callback);
+    return () => {
+      this.fsmListeners = this.fsmListeners.filter((l) => l !== callback);
+    };
   }
 
   /**
@@ -352,7 +414,7 @@ export class InputContextManager {
         previousState: wasLocked,
         currentState: this.currentLockState,
         activeContext: this.getActiveContext(),
-        timestamp: Engine.time.now(),
+        timestamp: Date.now(),
       });
     }
   }
@@ -370,7 +432,7 @@ export class InputContextManager {
       debugInputContextManager('[InputContextManager] tryLock() deferred: active context is not GAME', {
         currentContext: activeContext,
         contextStack: this.contextStack.slice().reverse(),
-        timestamp: Engine.time.now(),
+        timestamp: Date.now(),
       });
       return false;
     }
@@ -378,7 +440,7 @@ export class InputContextManager {
     // Safe to request lock - PLAY context is active
     debugInputContextManager('[InputContextManager] tryLock() proceeding - context is GAME', {
       canvasConnected: canvas?.isConnected,
-      timestamp: Engine.time.now(),
+      timestamp: Date.now(),
     });
     return this.requestPointerLock(canvas);
   }
@@ -394,7 +456,7 @@ export class InputContextManager {
     }
 
     return new Promise((resolve, reject) => {
-      const timeoutHandle = Engine.timer.setTimeout(() => {
+      const timeoutHandle = setTimeout(() => {
         // Remove from queue and reject
         this.contextWaitQueue = this.contextWaitQueue.filter((w) => w.timeoutHandle !== timeoutHandle);
         if (INPUT_CONTEXT_MANAGER_DEBUG) {
@@ -402,7 +464,7 @@ export class InputContextManager {
             desiredContext,
             actualContext: this.getActiveContext(),
             timeoutMs: this.CONTEXT_WAIT_TIMEOUT_MS,
-            timestamp: Engine.time.now(),
+            timestamp: Date.now(),
           });
         }
         reject(new Error(`Context '${desiredContext}' not activated within ${this.CONTEXT_WAIT_TIMEOUT_MS}ms`));
@@ -420,7 +482,7 @@ export class InputContextManager {
         desiredContext,
         actualContext: this.getActiveContext(),
         timeoutMs: this.CONTEXT_WAIT_TIMEOUT_MS,
-        timestamp: Engine.time.now(),
+        timestamp: Date.now(),
       });
     });
   }
@@ -457,11 +519,11 @@ export class InputContextManager {
   cleanup(): void {
     debugInputContextManager('[InputContextManager] Cleaning up context wait queue', {
       pendingCount: this.contextWaitQueue.length,
-      timestamp: Engine.time.now(),
+      timestamp: Date.now(),
     });
 
     for (const waitPromise of this.contextWaitQueue) {
-      Engine.timer.clearTimeout(waitPromise.timeoutHandle);
+      clearTimeout(waitPromise.timeoutHandle);
       waitPromise.reject(new Error('InputContextManager cleaned up'));
     }
     this.contextWaitQueue = [];

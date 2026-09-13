@@ -1,6 +1,14 @@
 import type { Entity, Vector3 } from '../../../1-kernel/core/Entity';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { DEFAULT_MOVEMENT_TUNING_CONFIG } from '../../../3-network/network/MovementTuningConfig';
+import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
+const DEFAULT_MOVEMENT_TUNING_CONFIG = {
+  moveSpeed: PHYSICS_CONSTANTS.PLAYER_MOVE_SPEED,
+  sprintMultiplier: 1.5,
+  jumpForce: PHYSICS_CONSTANTS.PLAYER_JUMP_IMPULSE,
+  gravity: -PHYSICS_CONSTANTS.PLAYER_GRAVITY,
+  maxSpeed: PHYSICS_CONSTANTS.PLAYER_MOVE_SPEED,
+  acceleration: PHYSICS_CONSTANTS.PLAYER_MOVE_ACCELERATION,
+};
 
 interface NetworkSyncAdapter {
   setAuthorityMode(mode: 'local' | 'remote'): void;

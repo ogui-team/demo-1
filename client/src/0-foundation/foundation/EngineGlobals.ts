@@ -61,8 +61,21 @@ export const timer = {
   },
 };
 
+function resolveRuntimeEngineApi(): any {
+  return (globalThis as any).__Engine ?? null;
+}
+
+function getEngineSceneProxy(): any {
+  return resolveRuntimeEngineApi()?.getEngineScene?.() ?? null;
+}
+
 export function mountEngineGlobalProxy(): void {
-  (globalThis as any).Engine = { time, random, timer };
+  (globalThis as any).Engine = {
+    time,
+    random,
+    timer,
+    getEngineScene: getEngineSceneProxy,
+  };
 }
 
 export function unmountEngineGlobalProxy(): void {

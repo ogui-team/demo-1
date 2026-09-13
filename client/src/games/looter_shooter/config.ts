@@ -14,7 +14,7 @@
  *   import { LOOTER_CONFIG }   from './config';
  *   import { LooterFreeplayMode } from './LooterGameMode';
  *   import { GameModeSystem }  from '../../engine/game/GameModeSystem';
- *   import { WeaponSystem }    from '../../engine/systems/WeaponSystem';
+ *   import { WeaponSystem }    from '../../2-systems/gameplay/systems/combat/WeaponSystem';
  *
  *   const canvas = document.getElementById('canvas') as HTMLCanvasElement;
  *

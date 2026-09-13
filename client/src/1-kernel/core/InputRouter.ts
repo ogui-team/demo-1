@@ -61,9 +61,9 @@ export class InputRouter {
   private inputGateUntil = 0;
   private inputGateTimer: number | null = null;
   private _keyCount: number | undefined;
-  private readonly transitionGuardHandler: (event: Event) => void;
-  private readonly hardResetHandler: () => void;
-  private readonly globalPToggleHandler: (event: KeyboardEvent) => void;
+  private transitionGuardHandler!: (event: Event) => void;
+  private hardResetHandler!: () => void;
+  private globalPToggleHandler!: (event: KeyboardEvent) => void;
 
   constructor(config: InputRouterConfig) {
     this.canvas = config.canvas;
@@ -85,6 +85,22 @@ export class InputRouter {
       this.mountDebugOverlay();
     }
 
+    this.mountGlobalHandlers();
+  }
+
+  /**
+   * Rebind the routed play controller. The router keeps a static reference from
+   * construction; when a launch/gameplay phase later binds a NEW controller
+   * (e.g. the multiplayer launch path binds its own instance), the router must
+   * follow or it keeps routing keys to a dead instance while the engine-bound
+   * one (the one movement reads) never sees input.
+   */
+  setPlayController(playController: RoutedInputHandler & PointerLockHandler | undefined): void {
+    this.playController = playController;
+  }
+
+  /** Mount window/document-level global handlers (constructor tail). */
+  private mountGlobalHandlers(): void {
     this.transitionGuardHandler = (event: Event) => {
       const durationMs = (event as CustomEvent<{ durationMs?: number }>).detail?.durationMs ?? 500;
       this.armInputGate(durationMs);
@@ -98,6 +114,9 @@ export class InputRouter {
         return;
       }
       if (event.key !== 'p' && event.key !== 'P') {
+        return;
+      }
+      if (this.isTypingTarget()) {
         return;
       }
 
@@ -151,6 +170,17 @@ export class InputRouter {
 
   getCurrentContext(): InputContext {
     return this.currentContext;
+  }
+
+  getDiagnostics(): Record<string, unknown> {
+    return {
+      context: this.currentContext,
+      inputEnabled: this.inputEnabled,
+      inputGateUntil: this.inputGateUntil,
+      inputGateRemainingMs: Math.max(0, this.inputGateUntil - Date.now()),
+      pointerLocked: this.isPointerLocked(),
+      hasPlayController: !!this.playController,
+    };
   }
 
   public forceMode(mode: 'editor' | 'play'): void {

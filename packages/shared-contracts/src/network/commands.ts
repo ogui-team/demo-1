@@ -95,6 +95,27 @@ export interface InventoryDropMessage {
   instanceId: string;
 }
 
+export interface PlayerFireCommand {
+  type: 'PLAYER_FIRE';
+  seq: number;
+  ts: number;
+  weaponId: string;
+  origin: [number, number, number];
+  direction: [number, number, number];
+  targetEntityId?: string | null;
+}
+
+export interface PlayerReloadCommand {
+  type: 'PLAYER_RELOAD';
+  seq: number;
+  weaponId: string;
+}
+
+export interface WeaponSwitchCommand {
+  type: 'WEAPON_SWITCH';
+  weaponId: string;
+}
+
 export type ClientToServerMessage =
   | HostGameCommand
   | PlayerJoinCommand
@@ -107,6 +128,9 @@ export type ClientToServerMessage =
   | InventoryRequestMessage
   | InventoryMoveMessage
   | InventoryEquipMessage
-  | InventoryDropMessage;
+  | InventoryDropMessage
+  | PlayerFireCommand
+  | PlayerReloadCommand
+  | WeaponSwitchCommand;
 
 export type ClientToServerMessageType = ClientToServerMessage['type'];

@@ -1,16 +1,16 @@
 import { gameBus, type Entity, type EntityManager, type SystemCapabilities, type SystemContext, type Vector3 } from '@engine/1-kernel/core/public-api';
-import type { EntityRenderer } from '../../1-kernel/core/EntityRenderer';
+import type { EntityRenderer } from '@engine/2-systems/render/EntityRenderer';
 import type { SaveLoadManager, SavedEntity, SavedWorldState } from '../../1-kernel/core/SaveLoadManager';
 import type { EditorMenu, EditorSpawnEntry } from '../editor/EditorMenu';
 import type { DeserializeSceneOptions, SceneSerializationSystem, SerializedSceneEntity } from '../editor/SceneSerializationSystem';
-import type { PrefabDefinition, PrefabSystem } from '../../2-systems/gameplay/systems/PrefabSystem';
-import type { SpawnSystem } from '../../2-systems/gameplay/systems/SpawnSystem';
-import type { MaterialManager } from '../../2-systems/gameplay/systems/MaterialManager';
-import type { GameAudioManager } from '../../2-systems/gameplay/systems/GameAudioManager';
-import type { PathfindingSystem } from '../../2-systems/gameplay/systems/PathfindingSystem';
-import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/SpatialGridSystem';
-import { getAsset, listRuntimeAssets, registerAsset } from '../../2-systems/gameplay/systems/AssetRegistry';
-import { setEntityRuntimeLifecycleState } from '../../2-systems/gameplay/systems/RuntimeLifecycle';
+import type { PrefabDefinition, PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
+import type { MaterialManager } from '../../2-systems/gameplay/systems/assets/MaterialManager';
+import type { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
+import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
+import { getAsset, listRuntimeAssets, registerAsset } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
+import { setEntityRuntimeLifecycleState } from '../../2-systems/gameplay/systems/world/RuntimeLifecycle';
 import { BUILTIN_PREFABS } from '../../assets/prefabs';
 import {
   createDefaultModTrustPolicy,
@@ -841,192 +841,4 @@ export class TitanContentPipeline {
       definition,
     };
   }
-}
-
-function buildWorldStorageKey(name: string): string {
-  return `${TITAN_WORLD_STORAGE_PREFIX}${name}`;
-}
-
-function buildWorldAssetId(name: string): string {
-  return `world:${name}`;
-}
-
-function buildChunkAssetId(worldId: string, cellId: string): string {
-  return `chunk:${worldId}:${cellId}`;
-}
-
-function collectProceduralCellIds(bundle: WorldProductionBundle | null): string[] {
-  if (!bundle?.proceduralWorld) {
-    return [];
-  }
-  const cellIds = new Set<string>(bundle.proceduralWorld.generatedCellIds ?? []);
-  for (const override of bundle.proceduralWorld.chunkOverrides ?? []) {
-    cellIds.add(override.cellId);
-  }
-  return [...cellIds].sort();
-}
-
-function resolveCellBounds(
-  spatialGridSystem: SpatialGridSystem | null,
-  cellId: string,
-  bundleId: string,
-): SpatialCellBounds {
-  const existing = spatialGridSystem?.getCell(cellId);
-  if (existing) {
-    return { ...existing.bounds };
-  }
-  const cellSize = spatialGridSystem?.getCellSize() ?? 64;
-  const [rawX, rawZ] = cellId.split(':');
-  const cellX = Number(rawX);
-  const cellZ = Number(rawZ);
-  const x = Number.isFinite(cellX) ? cellX : 0;
-  const z = Number.isFinite(cellZ) ? cellZ : 0;
-  void bundleId;
-  return {
-    minX: x * cellSize,
-    maxX: (x + 1) * cellSize,
-    minZ: z * cellSize,
-    maxZ: (z + 1) * cellSize,
-  };
-}
-
-function parseChunkWorldId(chunkId: string): string {
-  const match = /^chunk:([^:]+):/.exec(chunkId);
-  return match?.[1] ?? 'runtime';
-}
-
-function parseChunkCellId(chunkId: string): string | null {
-  const match = /^chunk:[^:]+:(.+)$/.exec(chunkId);
-  return match?.[1] ?? null;
-}
-
-function sanitizeChunkCellId(cellId: string): string {
-  return `chunk_${cellId.replace(/:/g, '_')}`;
-}
-
-function compareSerializedEntities(left: SerializedSceneEntity, right: SerializedSceneEntity): number {
-  return [
-    left.kind.localeCompare(right.kind),
-    (left.prefabId ?? '').localeCompare(right.prefabId ?? ''),
-    left.entityType.localeCompare(right.entityType),
-    left.transform.position.x - right.transform.position.x,
-    left.transform.position.y - right.transform.position.y,
-    left.transform.position.z - right.transform.position.z,
-  ].find((value) => value !== 0) ?? 0;
-}
-
-function isTitanWorldAsset(value: unknown): value is TitanWorldAsset {
-  return typeof value === 'object'
-    && value !== null
-    && (value as { format?: unknown }).format === TITAN_WORLD_FORMAT;
-}
-
-function countWorldEntities(world: TitanWorldAsset): number {
-  return world.unassignedEntities.length + world.chunkManifest.reduce((total, chunk) => total + chunk.entityCount, 0);
-}
-
-function createSavedWorldInfo(world: TitanWorldAsset): SavedWorldState {
-  return {
-    version: world.format,
-    timestamp: world.savedAt,
-    entities: flattenWorldEntities(world),
-    engineState: world.engineState,
-    systemData: world.systemData,
-    settings: world.settings,
-  };
-}
-
-function flattenWorldEntities(world: TitanWorldAsset): SavedEntity[] {
-  const entries = [...world.unassignedEntities, ...world.chunks.flatMap((chunk) => chunk.entities)];
-  return entries.map((entry, index) => ({
-    id: entry.sourceEntityId || `serialized-${index}`,
-    type: entry.entityType,
-    active: true,
-    transform: {
-      position: entry.transform.position,
-      rotation: entry.transform.rotation,
-      scale: entry.transform.scale,
-    },
-    components: { ...entry.components },
-  }));
-}
-
-function derivePrefabCategory(prefab: PrefabDefinition): string {
-  const category = prefab.metadata?.editorMetadata?.category as string | undefined;
-  if (category) return category;
-  if (prefab.pickup) return 'Pickups';
-  if (prefab.entityType.includes('player')) return 'Characters';
-  if (prefab.entityType.includes('tree') || prefab.entityType.includes('rock') || prefab.entityType.includes('light')) return 'World';
-  if (prefab.tags?.includes('castle') || prefab.tags?.includes('dungeon') || prefab.tags?.includes('vegetation')) return 'Environment';
-  return 'Gameplay';
-}
-
-function derivePrefabGlyph(prefab: PrefabDefinition): string {
-  if (prefab.pickup) return '◌';
-  if (prefab.entityType.includes('player')) return '▲';
-  if (prefab.entityType.includes('tree')) return '♣';
-  if (prefab.entityType.includes('rock')) return '◆';
-  if (prefab.entityType.includes('light')) return '✦';
-  return '□';
-}
-
-function derivePrefabColor(prefab: PrefabDefinition): string {
-  const color = prefab.color ?? 0x9aa7b3;
-  return `#${color.toString(16).padStart(6, '0')}`;
-}
-
-function buildPrefabDescription(prefab: PrefabDefinition): string {
-  const parts = [prefab.entityType];
-  const runtimeMetadata = prefab.metadata?.runtimeMetadata ?? {};
-  if (runtimeMetadata.affinities) {
-    const biomeList = Array.isArray(runtimeMetadata.affinities)
-      ? runtimeMetadata.affinities.join(', ')
-      : String(runtimeMetadata.affinities);
-    parts.push(`affinities: ${biomeList}`);
-  }
-  if (prefab.assetKey) {
-    parts.push(`asset ${prefab.assetKey}`);
-  }
-  if (prefab.pickup) {
-    parts.push('pickup');
-  }
-  return parts.join(' · ');
-}
-
-function buildPrefabRenderData(prefab: PrefabDefinition): {
-  meshType: string;
-  color: number;
-  geometry: Record<string, unknown>;
-} {
-  if (prefab.compositeMesh?.length) {
-    return {
-      meshType: 'composite',
-      color: prefab.color ?? 0xffffff,
-      geometry: { compositeParts: prefab.compositeMesh },
-    };
-  }
-  if (prefab.assetKey) {
-    return {
-      meshType: 'custom',
-      color: prefab.color ?? 0xffffff,
-      geometry: { assetKey: prefab.assetKey },
-    };
-  }
-  return {
-    meshType: 'box',
-    color: prefab.color ?? 0xffffff,
-    geometry: { width: 1, height: 1, depth: 1 },
-  };
-}
-
-function cloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
-function humanizeId(value: string): string {
-  return value
-    .split(/[_\-]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
+}

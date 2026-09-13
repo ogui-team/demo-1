@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PhysicsSystem } from '@engine/gameplay/systems/PhysicsSystem'
+import { PhysicsSystem } from '@engine/gameplay/systems/physics/PhysicsSystem'
 
 describe('PhysicsSystem', () => {
   it('manages bodies, updates dynamic motion, and clears state', () => {

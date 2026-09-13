@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createInstance as createAssetInstance } from '../../../2-systems/gameplay/systems/AssetRegistry';
+import { createInstance as createAssetInstance } from '../../../2-systems/gameplay/systems/assets/AssetRegistry';
 
 export interface PreviewRenderData {
   meshType: string;

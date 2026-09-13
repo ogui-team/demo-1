@@ -40,7 +40,7 @@
  */
 
 import { System } from '../core/types';
-import { SystemContractStore } from '../core/SystemHealthCorridor';
+import { SystemContractStore } from '../core/SystemContract';
 
 // ─── Public types ───────────────────────────────────────────────────────────
 

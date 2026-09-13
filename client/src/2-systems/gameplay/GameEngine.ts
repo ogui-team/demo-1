@@ -24,7 +24,7 @@
  *   game.boot(canvas, MY_GAME_CONFIG);
  */
 
-import * as Engine from '../../0-foundation/foundation/Engine';
+type Engine = any;
 import type { ProjectConfig } from '@engine/1-kernel/core/public-api';
 
 export class GameEngine {

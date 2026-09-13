@@ -4,7 +4,7 @@ import {
   enforceSystemDisposeContract,
   ensureEngineSystemContract,
   type SystemCapabilities,
-} from './SystemHealthCorridor';
+} from './SystemContract';
 import {
   SystemRegistry as KernelSystemRegistry,
   type SystemRegistryLogger,

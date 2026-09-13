@@ -279,7 +279,10 @@ describe('GameSession', () => {
 
     gameSession['worldObjects'].set('obj_1', {
       id: 'obj_1',
-      entityType: 'dummy',
+      // The snapshot filter now allows custom prefab world types (editor
+      // payloads survive lobby->session sync); grunts are the disallowed
+      // class — 'dummy' objects are no longer purged (obsolete contract).
+      entityType: 'prefab_enemygrunt',
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 },
       renderData: { meshType: 'box', color: 0, geometry: { width: 1, height: 1, depth: 1 } },
@@ -327,9 +330,12 @@ describe('GameSession', () => {
     const playerEntity = gameSession['entities'].get('player-1') as any
     playerEntity.type = 'Player'
     gameSession['entities'].set('player-1', playerEntity)
+    // Custom prefab world types are allowed (flexible editor payloads);
+    // 'static_collider' is explicitly DISALLOWED by the snapshot filter and
+    // would be purged — no longer a valid "preserved" fixture.
     gameSession['worldObjects'].set('obj-1', {
       id: 'obj-1',
-      entityType: 'static_collider',
+      entityType: 'custom_editor_prefab',
       position: { x: 1, y: 1, z: 1 },
       rotation: { x: 0, y: 0, z: 0 },
       renderData: { meshType: 'box', color: 0, geometry: { width: 1, height: 1, depth: 1 } },
@@ -584,7 +590,10 @@ describe('GameSession', () => {
     })
 
     expect(broadcastRuntime.broadcastAll).toHaveBeenCalledWith(expect.objectContaining({ type: 'COMMAND_AUTHORIZED' }), expect.anything())
-    expect(gameSession.getPlayerById('player-2')?.health).toBeLessThan(100)
+    // Player-2 spawns with archetype-derived max health (165 + armor mitigation),
+    // not the legacy flat 100 — assert damage landed below its spawn value.
+    const target = gameSession.getPlayerById('player-2')
+    expect(target!.health).toBeLessThan(target!.maxHealth)
   })
 
   it('reads finite numbers and rejects invalid numeric inputs', () => {

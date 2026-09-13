@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { gameBus, EntityManager } from '@engine/core/public-api'
 import { createBoxCollider } from '@engine/gameplay/game/components/ColliderComponent'
 import { createAIControllerComponent } from '@engine/gameplay/game/components/AIControllerComponent'
-import { PathfindingSystem } from '@engine/gameplay/systems/PathfindingSystem'
+import { PathfindingSystem } from '@engine/gameplay/systems/ai/PathfindingSystem'
 
 type Vector3 = { x: number; y: number; z: number }
 

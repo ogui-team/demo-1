@@ -1,7 +1,7 @@
 import { EditorSelectionStore } from './EditorSelectionStore';
 import { getGlobalSelectionStore } from './GlobalSelectionStore';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { BiomeSelectorUI } from '../../../4-runtime/editor/tools/BiomeSelectorUI';
 
 interface InspectorPanelOptions {

@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
-import type { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
+import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { Camera2DSystem } from '../../../2-systems/gameplay/systems/2d/Camera2DSystem';
 import type { EntityManager } from '../../../1-kernel/core/EntityManager';
 

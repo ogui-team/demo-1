@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
-import type { Entity } from '../../../0-foundation/foundation/Entity';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import type { Entity } from '../../../1-kernel/core/Entity';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
-import type { MapGeneratorCleanupService, MapGeneratorCleanupLayer } from '../../../2-systems/gameplay/game/MapGeneratorCleanupService';
+import type { MapGeneratorCleanupService, MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
 import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
 

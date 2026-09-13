@@ -1,7 +1,7 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { Entity, Transform, Vector3 } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+type Engine = any;
 
 type PhysicsSystemAdapter = {
   addBody(entityId: string, config: { shape: 'aabb' | 'sphere'; radius?: number; halfExtents?: Vector3; layer?: string; isStatic?: boolean; isTrigger?: boolean; isSensor?: boolean }): void;

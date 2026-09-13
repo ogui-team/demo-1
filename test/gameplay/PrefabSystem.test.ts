@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { gameBus } from '../../client/src/1-kernel/core/EventBus'
-import { PrefabSystem } from '../../client/src/2-systems/gameplay/systems/PrefabSystem'
-import * as AssetRegistry from '../../client/src/2-systems/gameplay/systems/AssetRegistry'
+import { PrefabSystem } from '../../client/src/2-systems/gameplay/systems/spawning/PrefabSystem'
+import * as AssetRegistry from '../../client/src/2-systems/gameplay/systems/assets/AssetRegistry'
 
 vi.mock('../../client/src/assets/models', () => ({ registerBuiltinModelAssets: vi.fn() }))
 vi.mock('../../client/src/assets/prefabs', () => ({ BUILTIN_PREFABS: {} }))

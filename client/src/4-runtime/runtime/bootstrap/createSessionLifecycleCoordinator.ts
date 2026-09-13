@@ -1,4 +1,4 @@
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { type GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
 import { type GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import { type PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
@@ -6,7 +6,7 @@ import { SessionLifecycleCoordinator } from '../../../2-systems/gameplay/game/Se
 import { type WorldObjectAuthorityService } from '../../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import { type MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import { type HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
-import { type WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
+import { type WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import { setRuntimePlayerIdInState } from './hydrateStateManager';
 import { type ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
 import { type MultiplayerRuntimeCoordinator } from '../coordinators/MultiplayerRuntimeCoordinator';

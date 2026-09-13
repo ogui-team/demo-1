@@ -1,6 +1,6 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import type { AnimationComponentData, SpriteComponentData, SpriteAnimationClip2D } from '../../../../4-runtime/ui/2d/TwoDTypes';
+import type { AnimationComponentData, SpriteComponentData, SpriteAnimationClip2D } from '@engine/2-systems/render/2d/TwoDTypes';
 
 interface SpriteAnimationEntity {
   id: string;

@@ -2,9 +2,9 @@ import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSy
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
 import { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
+import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCameraStateAdapter } from '../../../2-systems/camera/CameraStateAdapter';
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import { FreeplayMode, SandboxMode, RoundBasedMode, FFAMode } from '../../../2-systems/gameplay/game/GameModeSystem';
@@ -31,9 +31,10 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
     healthSystem,
     spawnSystem,
     playerModelSystem,
+    stateManager,
   } = options;
 
-  const resolveDriftBombMarkerSpawn = (playerId: string): { x: number; y: number; z: number } | null => {
+  const resolveDriftBombMarkerSpawn = (playerId: string): { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number } } | null => {
     const mode = engineGameModes.getMode('drift_bomb');
     if (!(mode instanceof DriftBombMode)) {
       return null;
@@ -58,7 +59,18 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
 
     const selectedMarker = markerEntities[Math.floor(Engine.random.next() * markerEntities.length)];
     const position = selectedMarker.getPosition();
-    return { x: position.x, y: position.y, z: position.z };
+    let rotation = selectedMarker.getRotation();
+
+    // If marker rotation is default (0,0,0) and spawn is offset from origin, face the arena center (0,0,0)
+    if ((!rotation || (rotation.x === 0 && rotation.y === 0 && rotation.z === 0)) && (position.x !== 0 || position.z !== 0)) {
+      const yaw = Math.atan2(position.x, position.z);
+      rotation = { x: 0, y: yaw, z: 0 };
+    }
+
+    return {
+      position: { x: position.x, y: position.y, z: position.z },
+      rotation: { x: rotation.x, y: rotation.y, z: rotation.z },
+    };
   };
 
   engineGameModes.setContext({
@@ -85,19 +97,37 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
       }
       return [...players.values()];
     },
-    addScore: (_playerId: string, _delta: number) => {
+    addScore: (playerId: string, delta: number) => {
+      const path = `game.localScores.${playerId}`;
+      const current = Number(stateManager.get(path) ?? 0);
+      stateManager.set(path, current + delta);
     },
-    setScore: (_playerId: string, _score: number) => {
+    setScore: (playerId: string, score: number) => {
+      stateManager.set(`game.localScores.${playerId}`, score);
     },
     spawnPlayer: (playerId: string) => {
       const preferredDriftBombSpawn = resolveDriftBombMarkerSpawn(playerId);
+      const mode = engineGameModes.getMode('drift_bomb');
+      const team = mode instanceof DriftBombMode ? mode.getTeam(playerId) : null;
       const position = preferredDriftBombSpawn
-        ? spawnSystem.findSpawnPosition({
-            tag: `drift_bomb_${engineGameModes.getMode('drift_bomb') instanceof DriftBombMode ? (engineGameModes.getMode('drift_bomb') as DriftBombMode).getTeam(playerId) : 'player'}`,
-            preferredPosition: preferredDriftBombSpawn,
-            clearance: 2,
-          })
+        ? { ...preferredDriftBombSpawn.position }
         : spawnSystem.findSpawnPosition({ tag: 'player', clearance: 2 });
+      let rotation = preferredDriftBombSpawn?.rotation ?? { x: 0, y: 0, z: 0 };
+      if (rotation.y === 0 && (position.x !== 0 || position.z !== 0)) {
+        const yaw = Math.atan2(position.x, position.z);
+        rotation = { x: rotation.x, y: yaw, z: rotation.z };
+      }
+      const spawnDiagnostics = {
+        playerId,
+        team,
+        markerPosition: preferredDriftBombSpawn?.position ?? null,
+        selectedPosition: position,
+        registeredSpawnPoints: spawnSystem.getDebugState().points,
+      };
+      logEvent('drift_bomb', 'Player spawn resolved', spawnDiagnostics);
+      if (new URLSearchParams(window.location.search).get('driftBombDebug') === '1') {
+        console.info(`[DriftBombSpawn] resolved player=${playerId} team=${team ?? 'none'} marker=${formatPosition(preferredDriftBombSpawn?.position ?? null)} selected=${formatPosition(position)} points=${spawnDiagnostics.registeredSpawnPoints.length}`);
+      }
       if (playerId === worldRuntime.getActiveRuntimePlayerId()) {
         const loadout = engineGameModes.getSpawnLoadout(playerId);
         const maxHealth = loadout.maxHealth ?? 100;
@@ -124,16 +154,32 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
           armor,
         });
         worldRuntime.syncGasVitalsFromHealth(playerId);
-        worldRuntime.syncLocalPlayerToAuthoritativeSpawn(position, { x: 0, y: 0, z: 0 });
+        worldRuntime.syncKernelPlayerPosition(playerId, position);
+        worldRuntime.syncLocalPlayerToAuthoritativeSpawn(position, rotation);
+        Engine.getPlayController()?.setViewRotation(rotation);
         worldRuntime.getLocalPlayerBootstrapCoordinator().setLocalPlayerDead(false);
+        const actualPosition = worldRuntime.getLocalPlayerEntity()?.getPosition() ?? null;
+        const appliedDiagnostics = { ...spawnDiagnostics, actualPosition };
+        logEvent('drift_bomb', 'Player spawn applied', appliedDiagnostics);
+        if (new URLSearchParams(window.location.search).get('driftBombDebug') === '1') {
+          console.info(`[DriftBombSpawn] applied player=${playerId} requested=${formatPosition(position)} actual=${formatPosition(actualPosition)}`);
+        }
         return;
       }
       playerModelSystem.handleRespawn(playerId, position, { x: 0, y: 0, z: 0 });
     },
-    broadcastEvent: (topic: string, _data: unknown) => {
+    broadcastEvent: (topic: string, data: unknown) => {
       logEvent('engine', `mode:${topic}`);
+      stateManager.set('game.modeRuntime.lastEvent', {
+        topic,
+        data,
+        timestamp: Engine.time.now(),
+      });
     },
-    endMatch: (_winnerId: string | null | undefined, _reason: string | null | undefined) => {
+    endMatch: (winnerId: string | null | undefined, reason: string | null | undefined) => {
+      stateManager.set('game.modeRuntime.winnerId', winnerId ?? null);
+      stateManager.set('game.modeRuntime.endReason', reason ?? null);
+      logEvent('engine', 'mode:match_end', { winnerId: winnerId ?? null, reason: reason ?? null });
     },
     captureSnapshot: () => ({
       runtimePlayerId: worldRuntime.getActiveRuntimePlayerId(),
@@ -198,4 +244,9 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
   } else {
     console.warn('[GameModeContextSetup] RTS mode skipped: SpatialGridSystem unavailable');
   }
+}
+
+function formatPosition(position: { x: number; y: number; z: number } | null): string {
+  if (!position) return 'none';
+  return `(${position.x.toFixed(2)},${position.y.toFixed(2)},${position.z.toFixed(2)})`;
 }

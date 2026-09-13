@@ -1,4 +1,4 @@
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import { NetworkConnectionResolver } from '../../../3-network/network/NetworkConnectionResolver';

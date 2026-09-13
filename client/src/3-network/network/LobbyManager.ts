@@ -19,7 +19,8 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { LobbyState, MultiplayerEventMap } from './MultiplayerContracts';
 import type { RoundState } from '../../2-systems/gameplay/game/PlayerState';
-import type { MapVoting } from '../../4-runtime/ui/MapVoting';
+
+type MapVoting = any;
 
 type LobbyManagerEventMap = MultiplayerEventMap & {
   error: { message: string; code?: string };

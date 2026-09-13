@@ -30,13 +30,13 @@
  *   - Enable/disable tied to play mode via enable() / disable()
  */
 
-import { OGUI } from './OGUITheme';
-import type { InventoryGridManager, GridInventory, GridItem, ItemInfo } from '../../2-systems/gameplay/systems/InventoryGridManager';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import type { InventoryGridManager, GridInventory, GridItem, ItemInfo } from '../../2-systems/gameplay/systems/inventory/InventoryGridManager';
 import { isConsoleOpen } from '../editor/Console';
-import { getGeneratedItemIconUrl } from './GeneratedItemTextures';
+import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 

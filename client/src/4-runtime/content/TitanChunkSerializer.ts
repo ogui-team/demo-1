@@ -1,5 +1,5 @@
 import type { DeserializeSceneOptions, SceneSerializationSystem, SerializedSceneEntity } from '../editor/SceneSerializationSystem';
-import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/SpatialGridSystem';
+import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 import type { TitanChunkAsset } from './TitanContentPipeline';
 import { buildChunkAssetId, compareSerializedEntities } from './TitanContentPipelineUtils';
 

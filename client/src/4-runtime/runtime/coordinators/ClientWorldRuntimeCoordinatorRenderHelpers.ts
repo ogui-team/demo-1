@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 
 export function resolveEntityMesh(entityId: string, playerModelSystem: PlayerModelSystem): THREE.Mesh | null {

@@ -130,11 +130,17 @@ export class CollisionAuthoritySystem {
       }
     }
 
+    // Vertical skin: a capsule whose feet rest exactly on a box top is NOT
+    // colliding with that box (it is standing on it). The previous strict
+    // inequality treated feet-touching-floor as vertical overlap, rejecting
+    // every grounded position and freezing server-authoritative ground movement.
+    const verticalSkin = 0.02;
+
     return !this.getCombinedCollisionBoxes(frame).some((box) => {
       const dx = Math.max(Math.abs(position.x - box.position.x) - box.halfExtents.x, 0);
       const dz = Math.max(Math.abs(position.z - box.position.z) - box.halfExtents.z, 0);
       const dy = Math.abs(position.y - box.position.y);
-      if (dy > box.halfExtents.y + playerHalfHeight) return false;
+      if (dy > box.halfExtents.y + playerHalfHeight - verticalSkin) return false;
       return dx * dx + dz * dz < radius * radius;
     });
   }

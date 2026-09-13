@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
-import type { PathfindingSystem } from '../../../2-systems/gameplay/systems/PathfindingSystem';
-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
-import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/DummyEnemySystem';
+import type { PathfindingSystem } from '../../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
+import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { createAudioListenerComponent } from '../../../2-systems/gameplay/game/components/AudioListenerComponent';
 import { createInteractableComponent } from '../../../2-systems/gameplay/systems/components/InteractableComponent';
 
@@ -20,6 +20,7 @@ export interface DebugActionContext {
   updateDebugStatus: (message: string) => void;
   grantPlayerFireball: (playerId: string) => void;
   getCurrentDebugWeaponEntityId: () => string | null;
+  setCurrentDebugWeaponEntityId: (id: string | null) => void;
 }
 
 export function ensureLocalPlayerAudioListener(context: DebugActionContext): void {
@@ -150,7 +151,7 @@ export function spawnDebugFireballWeapon(context: DebugActionContext): string | 
   const localPlayerEntity = context.getLocalPlayerEntity();
   if (!localPlayerEntity) {
     context.updateDebugStatus('Local player entity is not ready.');
-    return;
+    return null;
   }
 
   const camera = Engine.getEngineCamera();

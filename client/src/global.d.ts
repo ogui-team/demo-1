@@ -30,6 +30,7 @@ interface EngineGlobal {
   readonly time: EngineTimeApi;
   readonly random: EngineRandomApi;
   readonly timer: EngineTimerApi;
+  [key: string]: any;
 }
 
 declare var Engine: EngineGlobal;

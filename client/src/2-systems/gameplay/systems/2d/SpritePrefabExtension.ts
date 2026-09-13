@@ -10,7 +10,7 @@ import type {
   UIPrefabData,
   SpritePrefabData,
   TilemapPrefabData,
-} from '../../../../4-runtime/ui/2d/TwoDTypes';
+} from '@engine/2-systems/render/2d/TwoDTypes';
 
 interface TwoDPrefabDefinition {
   name: string;

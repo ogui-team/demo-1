@@ -3,8 +3,8 @@ import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeM
 import type { ReplaySystem } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
-import * as Engine from '../../../0-foundation/foundation/Engine';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import type { RuntimeOverlayCoordinator } from '../coordinators/RuntimeOverlayCoordinator';
 
 function resolveEquippedCombatItemId(itemId: string | undefined): string | null {
@@ -91,12 +91,24 @@ export function bootstrapRuntimeEventHandlers(options: BootstrapRuntimeEventHand
   // PLAYER_INIT_COMPLETE fires from EntityManager once all required phases
   // have been marked. Open the NetworkSyncSystem commandSink gate so input
   // commands can flow to the server.
-  gameBus.on('PLAYER_INIT_COMPLETE', ({ playerId }) => {
+  const openInitGate = (playerId: string): void => {
     const activePlayerId = worldRuntime.getActiveRuntimePlayerId();
     if (playerId === activePlayerId) {
       (networkSyncSystem as any).setPlayerInitReady(true);
     }
-  });
+  };
+  gameBus.on('PLAYER_INIT_COMPLETE', ({ playerId }) => openInitGate(playerId));
+  // Ordering catch-up: the player may complete all init phases BEFORE this
+  // handler is registered (actualization marks phases during gameplay bootstrap,
+  // runtime event handlers attach later in sequence). In that case the emit
+  // already happened and no listener existed — re-check readiness at
+  // registration time so the gate opens idempotently.
+  {
+    const activePlayerId = worldRuntime.getActiveRuntimePlayerId();
+    if (activePlayerId && Engine.getEntityManager()?.isPlayerReady(activePlayerId)) {
+      openInitGate(activePlayerId);
+    }
+  }
 
   // ────────────────────────────────────────────────────────────────────
   // Game Mode Events

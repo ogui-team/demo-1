@@ -6,7 +6,7 @@
  * All game systems (HUD, gameplay, multiplayer client) are deferred to lazy-loaded bootstrap functions.
  */
 
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { initializeEditorUIOverlay } from '../editor/ui/EditorUIOverlay';
 
 /**

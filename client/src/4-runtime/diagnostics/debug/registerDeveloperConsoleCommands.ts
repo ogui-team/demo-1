@@ -1,6 +1,6 @@
-﻿import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
-import * as AssetLoader from '../../../2-systems/gameplay/systems/AssetLoader';
+import * as THREE from 'three';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import * as AssetLoader from '../../../2-systems/gameplay/systems/assets/AssetLoader';
 import { setContext } from '@engine/1-kernel/core/public-api';
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import type { StatusMovementDebugState } from '../../runtime/RuntimeAuxiliaryAssembly';
@@ -470,7 +470,7 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
     return `Gamemode set to ${mode}`;
   });
 
-  // ── GAS debug commands ──────────────────────────────────────────────────────
+  // -- GAS debug commands ------------------------------------------------------
 
   const resolveDebugPlayerId = (args: string[]): string | null => {
     if (args[1]) {
@@ -521,7 +521,7 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
         gasItems.equip(playerId, instance.uuid, slot as Parameters<typeof gasItems.equip>[2]);
       }
     }
-    logEvent('engine', `gas_give: ${itemId} → ${playerId}`);
+    logEvent('engine', `gas_give: ${itemId} ? ${playerId}`);
     return `Gave "${template.label}" (slot: ${slot ?? 'none'}) to ${playerId}`;
   });
 
@@ -548,7 +548,7 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
       }
       given.push(template.id);
     }
-    logEvent('engine', `gas_give_all: ${given.length} items → ${playerId}`);
+    logEvent('engine', `gas_give_all: ${given.length} items ? ${playerId}`);
     return `Gave ${given.length} items: ${given.join(', ')}`;
   });
 

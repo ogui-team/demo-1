@@ -66,7 +66,7 @@ export class Tier0ValidationSuite {
     // Test 1A.1: Verify setActiveMapCollisionLayout is called
     this.addTest('1A', '1A.1: Collision layout integration', async () => {
       try {
-        const { GameLaunchCoordinator } = await import('../../2-systems/gameplay/game/GameLaunchCoordinator');
+        const { GameLaunchCoordinator } = await import('@engine/4-runtime/runtime/GameLaunchCoordinator');
         const src = GameLaunchCoordinator.toString();
         
         const hasCalls = src.includes('setActiveMapCollisionLayout');

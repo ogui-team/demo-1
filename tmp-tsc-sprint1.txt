@@ -1,0 +1,51 @@
+﻿src/2-systems/gameplay/systems/ai/EnemyAI.ts(35,31): error TS2307: Cannot find module './physics/PhysicsSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/ai/EnemyAI.ts(36,30): error TS2307: Cannot find module './HealthSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/ai/EnemyAIExpansion.ts(30,31): error TS2307: Cannot find module './physics/PhysicsSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/ai/EnemyAIExpansion.ts(31,30): error TS2307: Cannot find module './HealthSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/ai/EnemyAIExpansion.ts(33,29): error TS2307: Cannot find module './audio/AudioEngine' or its corresponding type declarations.
+src/2-systems/gameplay/systems/ai/EnemyAIExpansion.ts(34,34): error TS2307: Cannot find module './AnalyticsService' or its corresponding type declarations.
+src/2-systems/gameplay/systems/ai/PathfindingSystem.ts(31,8): error TS2307: Cannot find module '../game/components/AIControllerComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/index.ts(7,15): error TS2307: Cannot find module './PrefabSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/index.ts(11,15): error TS2307: Cannot find module './SpawnSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/index.ts(13,15): error TS2307: Cannot find module './EnemyAI' or its corresponding type declarations.
+src/2-systems/gameplay/systems/index.ts(14,15): error TS2307: Cannot find module './EnemyAIExpansion' or its corresponding type declarations.
+src/2-systems/gameplay/systems/index.ts(20,15): error TS2307: Cannot find module './PathfindingSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/index.ts(23,15): error TS2307: Cannot find module './ProceduralLevel' or its corresponding type declarations.
+src/2-systems/gameplay/systems/index.ts(31,15): error TS2307: Cannot find module './SimulationActivationSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/index.ts(33,15): error TS2307: Cannot find module './AdaptiveRuntimeLayer' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/DummyEnemySystem.ts(15,25): error TS2307: Cannot find module '../../../0-foundation/foundation/Engine' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/DummyEnemySystem.ts(18,45): error TS2307: Cannot find module '../game/components/AIControllerComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/DummyEnemySystem.ts(19,35): error TS2307: Cannot find module '../game/components/ColliderComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/DummyEnemySystem.ts(21,42): error TS2307: Cannot find module '../../../4-runtime/ui/2d/TwoDTypes' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/DummyEnemySystem.ts(436,72): error TS7006: Parameter 'entity' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/spawning/DummyEnemySystem.ts(1121,72): error TS7006: Parameter 'entity' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/spawning/DummyEnemySystem.ts(1207,78): error TS7006: Parameter 'entry' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/spawning/HordeSystem.ts(1,25): error TS2307: Cannot find module '../../../0-foundation/foundation/Engine' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/HordeSystem.ts(6,37): error TS2307: Cannot find module '../game/GameModeSystem' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/HordeSystem.ts(407,72): error TS7006: Parameter 'entity' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(2,33): error TS2307: Cannot find module '../../../1-kernel/core/Entity' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(3,28): error TS2307: Cannot find module '../../../1-kernel/core/SceneGraph' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(4,25): error TS2307: Cannot find module '../../../1-kernel/core/EventBus' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(5,56): error TS2307: Cannot find module '../../../1-kernel/core/types' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(6,80): error TS2307: Cannot find module '../game/components/ColliderComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(7,39): error TS2307: Cannot find module '../game/components/RenderComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(8,42): error TS2307: Cannot find module '../game/components/RenderComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(9,45): error TS2307: Cannot find module '../../../3-network/network/MultiplayerContracts' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(10,44): error TS2307: Cannot find module '../../../assets/models' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(11,33): error TS2307: Cannot find module '../../../assets/prefabs' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(19,8): error TS2307: Cannot find module '../../../4-runtime/ui/2d/TwoDTypes' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(23,65): error TS2307: Cannot find module './assets/AssetRegistry' or its corresponding type declarations.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(368,42): error TS7031: Binding element 'entityId' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(368,52): error TS7031: Binding element 'networkEntityId' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/spawning/PrefabSystem.ts(368,69): error TS7031: Binding element 'prefabName' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/world/AdaptiveRuntimeLayer.ts(1,35): error TS2307: Cannot find module '../../../4-runtime/diagnostics/debug' or its corresponding type declarations.
+src/2-systems/gameplay/systems/world/AdaptiveRuntimeLayer.ts(4,30): error TS2307: Cannot find module '../../../0-foundation/foundation/state/StateManager' or its corresponding type declarations.
+src/2-systems/gameplay/systems/world/AdaptiveRuntimeLayer.ts(9,8): error TS2307: Cannot find module '../../../0-foundation/reflection' or its corresponding type declarations.
+src/2-systems/gameplay/systems/world/AdaptiveRuntimeLayer.ts(140,13): error TS7006: Parameter 'value' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/world/AdaptiveRuntimeLayer.ts(152,13): error TS7006: Parameter 'value' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/world/AdaptiveRuntimeLayer.ts(246,77): error TS7006: Parameter 'category' implicitly has an 'any' type.
+src/2-systems/gameplay/systems/world/RuntimeLifecycle.ts(2,63): error TS2307: Cannot find module '../game/components/DormantComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/world/RuntimeLifecycle.ts(7,8): error TS2307: Cannot find module '../game/components/RuntimeLifecycleComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/world/SimulationActivationSystem.ts(9,68): error TS2307: Cannot find module '../game/components/AIControllerComponent' or its corresponding type declarations.
+src/2-systems/gameplay/systems/world/SimulationActivationSystem.ts(10,40): error TS2307: Cannot find module './physics/SpatialGridSystem' or its corresponding type declarations.
+src/3-network/network/MultiplayerClient.ts(1137,22): error TS2345: Argument of type '"COMBAT_EVENT"' is not assignable to parameter of type 'keyof GameEvents'.

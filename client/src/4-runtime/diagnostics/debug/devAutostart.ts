@@ -4,6 +4,11 @@
   startLocalFreeplay: () => void;
   startEngineShowcase: () => void;
   startScriptedLevel: (levelId: string) => void;
+  startLaunchMode: (modeId: 'freeplay' | 'sandbox' | 'horde' | 'drift_bomb' | 'rts', options: {
+    mapId: string;
+    roundLengthSeconds: number;
+    botCount: number;
+  }) => void;
   hostMultiplayer: (config: {
     playerName: string;
     roomName: string;
@@ -31,7 +36,27 @@ export function runAutostartFromQuery(search: string, actions: DevAutostartActio
     actions.hideMenu();
     switch (autoStartMode) {
       case 'freeplay':
-        actions.startLocalFreeplay();
+      case 'sandbox':
+        actions.startLaunchMode('freeplay', {
+          mapId: params.get('map') ?? 'default',
+          roundLengthSeconds: readNumberParam(params, 'roundLengthSeconds', 600),
+          botCount: readNumberParam(params, 'bots', 0),
+        });
+        break;
+      case 'horde':
+        actions.startLaunchMode('horde', {
+          mapId: params.get('map') ?? 'horde_arena',
+          roundLengthSeconds: readNumberParam(params, 'roundLengthSeconds', 600),
+          botCount: readNumberParam(params, 'bots', 8),
+        });
+        break;
+      case 'driftbomb':
+      case 'driftbomb_debug':
+        actions.startLaunchMode('drift_bomb', {
+          mapId: params.get('map') ?? 'default',
+          roundLengthSeconds: readNumberParam(params, 'roundLengthSeconds', 120),
+          botCount: readNumberParam(params, 'bots', 0),
+        });
         break;
       case 'showcase':
         actions.startEngineShowcase();

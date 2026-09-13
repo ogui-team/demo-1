@@ -15,8 +15,8 @@ import { MeshBindingTable } from '../../../2-systems/render/MeshBindingTable';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { runDOD_HealthBufferTest } from '../../tests/DOD_HealthBufferTest';
 import { GameplayCommandBridge } from './GameplayCommandBridge';
-import { DamageNumberUISystem } from '../../../2-systems/gameplay/systems/DamageNumberUISystem';
-import { DummyEnemySystem } from '../../../2-systems/gameplay/systems/DummyEnemySystem';
+import { DamageNumberUISystem } from '../../../2-systems/gameplay/systems/combat/DamageNumberUISystem';
+import { DummyEnemySystem } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import { exposeBaselineCapture } from '../../diagnostics/BaselineCapture';
 
 interface KernelMoveCommand {
@@ -188,6 +188,16 @@ export class KernelMovementIntegration {
     }
     this.playerHandleById.set(playerId, handle);
     return handle;
+  }
+
+  setPlayerPosition(playerId: string, position: { x: number; y: number; z: number }): boolean {
+    const handle = this.ensurePlayerHandle(playerId, position.x, position.y, position.z);
+    if (handle == null) return false;
+    const dense = this.kernel.entities.getDenseIndex(handle);
+    if (dense < 0) return false;
+    this.kernel.positions.setWriteXYZ(dense, position.x, position.y, position.z);
+    this.kernel.positions.publish();
+    return true;
   }
 
   reservePlayerHandle(playerId: string): boolean {

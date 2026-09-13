@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getCamera } from '../../../../render/Camera';
-import { getEntityManager } from '../../../../../0-foundation/foundation/EngineRuntimeApi';
-import type { SpatialGridSystem } from '../../../systems/SpatialGridSystem';
+const getEntityManager = () => (globalThis as any).__ENGINE_PROXY__?.getEntityManager?.() ?? null;
+import type { SpatialGridSystem } from '../../../systems/physics/SpatialGridSystem';
 import type { IDisposable } from '../lifecycle';
 import type { RoutedInputHandler, Entity } from '@engine/1-kernel/core/public-api';
 
@@ -208,11 +208,13 @@ export class RTSSelectionSystem implements IDisposable, RoutedInputHandler {
   }
 
   private queryEntities(bounds: { minX: number; maxX: number; minY: number; maxY: number }): string[] {
+    const camera = getCamera();
+    if (!camera) return [];
     const results: string[] = [];
     for (const entity of this.getSelectableEntities()) {
       const position = entity.getPosition();
       const screen = new THREE.Vector3(position.x, position.y, position.z);
-      screen.project(getCamera());
+      screen.project(camera);
       const sx = ((screen.x + 1) / 2) * window.innerWidth;
       const sy = ((-screen.y + 1) / 2) * window.innerHeight;
       if (sx >= bounds.minX && sx <= bounds.maxX && sy >= bounds.minY && sy <= bounds.maxY) {
@@ -227,7 +229,7 @@ export class RTSSelectionSystem implements IDisposable, RoutedInputHandler {
     if (!entityManager) return [];
     return entityManager
       .getEntities()
-      .filter((entity) => entity.type === 'RTSUnit' || entity.getComponent('render') !== undefined);
+      .filter((entity: any) => entity.type === 'RTSUnit' || entity.getComponent('render') !== undefined);
   }
 
   private getGroundPosition(clientX: number, clientY: number): { x: number; y: number; z: number } | null {

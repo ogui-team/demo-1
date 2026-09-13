@@ -14,10 +14,10 @@
 import type { BootstrapPhaseContext } from './phase1-core';
 import type { PhaseResult } from './phase3-gameplay';
 import { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
-import { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
+import { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
-import type { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 
 export function Phase5_UIRuntime(
   ctx: BootstrapPhaseContext,

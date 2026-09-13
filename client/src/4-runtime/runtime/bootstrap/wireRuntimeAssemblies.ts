@@ -3,7 +3,7 @@ import type { WorldObjectAuthorityService } from '../../../2-systems/gameplay/ga
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import type { MultiplayerRuntimeCoordinator } from '../coordinators/MultiplayerRuntimeCoordinator';
 import type { SessionLifecycleCoordinator } from '../../../2-systems/gameplay/game/SessionLifecycleCoordinator';
-import type { GameLaunchCoordinator } from '../../../2-systems/gameplay/game/GameLaunchCoordinator';
+import type { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
 import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
 
 interface WireRuntimeAssembliesOptions {

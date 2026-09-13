@@ -79,6 +79,13 @@ export interface DeterministicRandom {
 }
 
 /**
+ * Original wall-clock Date.now, captured at module load — before any shim can
+ * override it. The unwired fallback in DeterministicTimeImpl.now() must use
+ * this (not Date.now(), which may point back at the shim → recursion).
+ */
+const originalDateNow = Date.now;
+
+/**
  * Implementation: Deterministic Time
  * 
  * Backed by engine tick system for consistency.
@@ -86,7 +93,7 @@ export interface DeterministicRandom {
 export class DeterministicTimeImpl implements DeterministicTime {
   private currentTick: number = 0;
   private tickDeltaMs: number = 16; // Default 60 FPS
-  private startTime: number = Date.now();
+  private startTime: number = originalDateNow();
   
   constructor(private gameLoop?: any) {
     if (gameLoop && gameLoop.currentTick !== undefined) {
@@ -97,8 +104,13 @@ export class DeterministicTimeImpl implements DeterministicTime {
   now(): number {
     if (this.gameLoop?.currentTick !== undefined) {
       this.currentTick = this.gameLoop.currentTick;
+      return this.currentTick * this.tickDeltaMs;
     }
-    return this.currentTick * this.tickDeltaMs;
+    // No gameLoop wired: fall back to wall-clock time. Returning the frozen
+    // tick-based value here broke every Date.now()/Engine.time.now() consumer
+    // (input sequencing, UI transition guards, cooldowns) because the
+    // unwired instance never advanced — now() was permanently 0.
+    return originalDateNow();
   }
   
   seconds(): number {
@@ -106,7 +118,12 @@ export class DeterministicTimeImpl implements DeterministicTime {
   }
   
   date(): Date {
-    return new Date(this.startTime + this.now());
+    // Unwired fallback: now() is already wall-clock; adding startTime would
+    // double-offset into the future. Only offset in tick-driven mode.
+    if (this.gameLoop?.currentTick !== undefined) {
+      return new Date(this.startTime + this.now());
+    }
+    return new Date(this.now());
   }
   
   deltaTime(): number {
@@ -118,8 +135,7 @@ export class DeterministicTimeImpl implements DeterministicTime {
       this.currentTick = this.gameLoop.currentTick;
     }
     return this.currentTick;
-  }
-  
+  }  
   setTickDelta(ms: number): void {
     this.tickDeltaMs = ms;
   }
@@ -309,9 +325,11 @@ export function injectDeterminismShim(engine?: EngineProxy): void {
     timer: new DeterministicTimerImpl(),
   };
   
-  // Save originals for reference
-  const originalDateNow = Date.now;
-  const originalMathRandom = Math.random;
+  // Save originals for reference. Guard against double-injection so a second
+  // call (e.g. re-bootstrap) cannot capture the already-shimmed functions.
+  const alreadyShimmed = win.__DETERMINISM_SHIM_ACTIVE__ === true;
+  const shimDateNow = alreadyShimmed ? originalDateNow : Date.now;
+  const originalMathRandom = alreadyShimmed ? undefined : Math.random;
   
   // Override Date.now()
   (Date as any).now = function(): number {
@@ -329,8 +347,8 @@ export function injectDeterminismShim(engine?: EngineProxy): void {
   
   // Provide access to restore if needed
   win.__RESTORE_NONDETERMINISM__ = function() {
-    Date.now = originalDateNow;
-    Math.random = originalMathRandom;
+    Date.now = shimDateNow;
+    if (originalMathRandom) Math.random = originalMathRandom;
     win.__DETERMINISM_SHIM_ACTIVE__ = false;
   };
 }

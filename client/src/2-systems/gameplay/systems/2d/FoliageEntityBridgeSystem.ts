@@ -20,6 +20,11 @@ export class FoliageEntityBridgeSystem {
     this.init(ctx);
   }
 
+  dispose(): void {
+    this.systemContext = null;
+    this.lastRevision = '';
+  }
+
   update(): void {
     const entityManager = this.systemContext?.systems.entityManager as EntityManager | undefined;
     if (!entityManager) return;

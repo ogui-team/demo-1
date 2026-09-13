@@ -1,6 +1,6 @@
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import type { Input2DComponentData, Physics2DBodyData } from '../../../../4-runtime/ui/2d/TwoDTypes';
+import type { Input2DComponentData, Physics2DBodyData } from '@engine/2-systems/render/2d/TwoDTypes';
 
 interface Input2DEntity {
   hasComponent(name: string): boolean;

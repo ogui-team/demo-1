@@ -483,13 +483,6 @@ export function applyInput(params: ApplyInputParams): void {
     runtime.isAirborne = true;
   }
 
-  // DEBUG: Log position before set
-  const positionBefore = binding.entity.getPosition();
-  const positionChanged = Math.abs(nextPosition.x - positionBefore.x) > 0.001 || Math.abs(nextPosition.z - positionBefore.z) > 0.001;
-  if (positionChanged) {
-    console.log(`[applyInput] Setting position. before=(${positionBefore.x.toFixed(2)}, ${positionBefore.y.toFixed(2)}, ${positionBefore.z.toFixed(2)}), next=(${nextPosition.x.toFixed(2)}, ${nextPosition.y.toFixed(2)}, ${nextPosition.z.toFixed(2)}), vel=(${runtime.velocity.x.toFixed(2)}, ${runtime.velocity.y.toFixed(2)}, ${runtime.velocity.z.toFixed(2)})`);
-  }
-
   binding.entity.setPosition(nextPosition);
   binding.entity.setRotation({
     ...binding.entity.getRotation(),

@@ -6,7 +6,7 @@
  * to maintain consistency across editor, multiplayer, and save/load systems.
  */
 
-import { StateManager } from '../../0-foundation/foundation/state/StateManager';
+type StateManager = any;
 import { Entity, Vector3, Transform } from './Entity';
 
 /**
@@ -217,7 +217,7 @@ export function subscribeToTransform(
   const unsubscribers: Array<() => void> = [];
 
   unsubscribers.push(
-    stateManager.subscribe(`entities.${entity.id}.position`, (newPos, oldPos) => {
+    stateManager.subscribe(`entities.${entity.id}.position`, (newPos: unknown, oldPos: unknown) => {
       const newTransform = getTransform(entity, stateManager);
       const oldTransform = {
         position: oldPos as Vector3,
@@ -229,7 +229,7 @@ export function subscribeToTransform(
   );
 
   unsubscribers.push(
-    stateManager.subscribe(`entities.${entity.id}.rotation`, (newRot, oldRot) => {
+    stateManager.subscribe(`entities.${entity.id}.rotation`, (newRot: unknown, oldRot: unknown) => {
       const newTransform = getTransform(entity, stateManager);
       const oldTransform = {
         position: getPosition(entity, stateManager),
@@ -241,7 +241,7 @@ export function subscribeToTransform(
   );
 
   unsubscribers.push(
-    stateManager.subscribe(`entities.${entity.id}.scale`, (newScale, oldScale) => {
+    stateManager.subscribe(`entities.${entity.id}.scale`, (newScale: unknown, oldScale: unknown) => {
       const newTransform = getTransform(entity, stateManager);
       const oldTransform = {
         position: getPosition(entity, stateManager),

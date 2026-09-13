@@ -1,19 +1,19 @@
-import * as Engine from '../../../0-foundation/foundation/Engine';
-import { SCHEMA_PATHS } from '../../../0-foundation/foundation/state/hydrateStateManager';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { SCHEMA_PATHS } from "@engine/4-runtime/runtime/foundation/state/hydrateStateManager";
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
-import type { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
+import type { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import type { GASBridge } from '../../../2-systems/gameplay/systems/gas/GASBridge';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
-import type { AdaptiveRuntimeLayer } from '../../../2-systems/gameplay/systems/AdaptiveRuntimeLayer';
+import type { AdaptiveRuntimeLayer } from '../../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
-import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import { getTropicalHorrorArchetype } from '@engine/2-systems/ArchetypeDefinitions';
 
-interface KernelBridgeAdapter {
+export interface KernelBridgeAdapter {
   getPlayerHandle(playerId: string): number | null;
   syncPlayerVitals(playerId: string, vitals: { hp?: number; maxHp?: number }): void;
 }
@@ -40,6 +40,23 @@ export function ensurePlayerRuntimeState(
   context: PlayerRuntimeStateContext,
   playerId: string,
 ): void {
+  // Player init registration is idempotent and MUST run before the
+  // PLAY_ACTIVE early-return below: the readiness record gates the
+  // NetworkSyncSystem commandSink (PLAYER_INIT_COMPLETE). Skipping it when the
+  // player was already actualized left the sink closed forever — inputs were
+  // detoured away from the server and the player could never move.
+  Engine.getEntityManager()?.registerPlayerInit(playerId);
+  // 'entity', 'abilities', and 'avatar' marks are likewise idempotent and
+  // belong before the early-return: the entity exists (it actualized the play
+  // state) and the model bind re-runs harmlessly. The avatar phase previously
+  // depended on the PlayerModelSystem non-repeated bind ordering — in
+  // multiplayer, a hard_reset between binds nulled the local model and the
+  // subsequent "repeated" bind skipped the mark, so PLAYER_INIT_COMPLETE never
+  // fired, the commandSink stayed closed, and the player could never move.
+  Engine.getEntityManager()?.markPlayerPhaseReady(playerId, 'entity');
+  Engine.getEntityManager()?.markPlayerPhaseReady(playerId, 'abilities');
+  Engine.getEntityManager()?.markPlayerPhaseReady(playerId, 'avatar');
+
   const currentPhase = (typeof window !== 'undefined' && (window as any).lifecycleOrchestrator?.getPhase?.()) ?? null;
   if (currentPhase === 'PLAY_ACTIVE') {
     const logEntry = `[ClientWorldRuntimeCoordinator] Skipped duplicate ensurePlayerRuntimeState call for already-active player ${playerId}`;
@@ -47,7 +64,6 @@ export function ensurePlayerRuntimeState(
     return;
   }
 
-  Engine.getEntityManager()?.registerPlayerInit(playerId);
   context.gameHUD.setPlayerId(playerId);
   context.inventorySystem.initPlayer(playerId);
   context.weaponSystem.ensurePlayer(playerId);
@@ -132,8 +148,6 @@ export function ensurePlayerRuntimeState(
   syncHealthChannelsFromGAS(context, playerId);
 
   context.gameHUD.setPlayerId(playerId);
-  Engine.getEntityManager()?.markPlayerPhaseReady(playerId, 'entity');
-  Engine.getEntityManager()?.markPlayerPhaseReady(playerId, 'abilities');
 }
 
 export function syncHealthChannelsFromGAS(context: PlayerRuntimeStateContext, playerId: string): void {

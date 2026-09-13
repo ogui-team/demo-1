@@ -37,9 +37,9 @@ describe('SnapshotFilter', () => {
 
     const result = filterAllowedEntities(inputEntities as any, inputWorld as any)
 
+    // Only 'player' entities are snapshot-relevant; static colliders and grunts are filtered.
     expect(result.entities).toEqual([
       { id: 'player_1', type: 'player' },
-      { id: 'enemy_1', type: 'static_collider' },
     ])
     expect(result.worldObjects).toEqual([{ entityType: 'player' }])
   })

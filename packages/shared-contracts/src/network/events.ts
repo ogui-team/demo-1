@@ -111,6 +111,18 @@ export interface ErrorEvent {
   code?: string;
 }
 
+export interface CombatEvent {
+  type: 'COMBAT_EVENT';
+  shooterId: string;
+  serverTick: number;
+  sequence: number;
+  weaponId: string;
+  origin: [number, number, number];
+  target: [number, number, number] | null;
+  hitEntityId: string | null;
+  hitPoint?: [number, number, number] | null;
+}
+
 export type ServerToClientMessage =
   | JoinAckEvent
   | LobbyUpdateEvent
@@ -128,6 +140,7 @@ export type ServerToClientMessage =
   | InventoryErrorEvent
   | PongEvent
   | TickSyncEvent
+  | CombatEvent
   | ErrorEvent
   | ({ type: string } & Record<string, unknown>);
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import { SpriteBatch2D, type BatchedSprite2D } from '../../../../4-runtime/ui/2d/SpriteBatch2D';
-import type { SpriteAtlas2D, TilemapComponentData, TilemapLayer2D, TwoDRenderPass } from '../../../../4-runtime/ui/2d/TwoDTypes';
+import { SpriteBatch2D, type BatchedSprite2D } from '@engine/2-systems/render/2d/SpriteBatch2D';
+import type { SpriteAtlas2D, TilemapComponentData, TilemapLayer2D, TwoDRenderPass } from '@engine/2-systems/render/2d/TwoDTypes';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 
 interface TilemapEntity {

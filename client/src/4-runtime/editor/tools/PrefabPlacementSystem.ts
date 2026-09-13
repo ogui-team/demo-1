@@ -49,6 +49,7 @@ interface WorldObjectAuthorityAdapter {
 
 interface EntityRendererAdapter {
   syncEntity(entity: Entity): void;
+  getMeshForEntity?(entityId: string): THREE.Object3D | undefined;
 }
 
 export interface PrefabPlacementSystemConfig {
@@ -342,8 +343,9 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       }
     }
 
-    if (this.scene) {
-      const intersects = this.raycastManager.raycastScene(this.mouse, activeCamera, this.scene, {
+    const activeScene = Engine.getEngineScene() ?? this.scene;
+    if (activeScene) {
+      const intersects = this.raycastManager.raycastScene(this.mouse, activeCamera, activeScene, {
         layerMask: ['world'],
       });
       if (intersects.length > 0) {
@@ -405,6 +407,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     entity.setRotation({ ...rotation });
     if (scale) entity.setScale({ ...scale });
     this.entityRenderer.syncEntity(entity);
+    this.ensurePlacedPrefabMeshAttachment(entity, prefabId);
 
     this.finalizePlacedEntity(entity, {
       entityType: options.entityType ?? entity.type,
@@ -566,12 +569,13 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       }
     }
 
-    if (this.scene) {
+    const activeScene = Engine.getEngineScene() ?? this.scene;
+    if (activeScene) {
       const originVec = new THREE.Vector3(origin.x, origin.y, origin.z);
       const directionVec = new THREE.Vector3(direction.x, direction.y, direction.z);
       this.raycaster.set(originVec, directionVec);
       const objects: THREE.Object3D[] = [];
-      this.scene.traverseVisible((object) => {
+      activeScene.traverseVisible((object: THREE.Object3D) => {
         if (matchesRaycastLayers(object, ['world'])) {
           objects.push(object);
         }
@@ -683,8 +687,9 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       }
     }
 
-    if (this.scene) {
-      const intersects = this.raycastManager.raycastScene(this.mouse, activeCamera, this.scene, {
+    const activeScene = Engine.getEngineScene() ?? this.scene;
+    if (activeScene) {
+      const intersects = this.raycastManager.raycastScene(this.mouse, activeCamera, activeScene, {
         layerMask: ['world'],
       });
       if (intersects.length > 0) {
@@ -766,6 +771,67 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
 
   private resolveAuthorityMode(): 'local' | 'replicated' {
     return this.isMultiplayerConnected?.() ? 'replicated' : 'local';
+  }
+
+  private ensurePlacedPrefabMeshAttachment(entity: Entity, prefabId: string): void {
+    const engineScene = Engine.getEngineScene();
+    if (!engineScene) {
+      return;
+    }
+
+    let mesh = this.entityRenderer.getMeshForEntity?.(entity.id);
+    if (!mesh) {
+      this.entityRenderer.syncEntity(entity);
+      mesh = this.entityRenderer.getMeshForEntity?.(entity.id);
+    }
+
+    if (!mesh) {
+      console.error('[PrefabPlacementSystem] Failed to materialize mesh for placed prefab entity', {
+        prefabId,
+        entityId: entity.id,
+      });
+      return;
+    }
+
+    if (!this.isObjectInScene(mesh, engineScene)) {
+      engineScene.add(mesh);
+      console.warn('[PrefabPlacementSystem] Reattached detached prefab mesh to active engine scene', {
+        prefabId,
+        entityId: entity.id,
+      });
+    }
+
+    const assetKey = this.getAssetKeyFromRenderComponent(entity);
+    if (assetKey && this.isFallbackMesh(mesh)) {
+      console.error('[AssetLoader] Failed to load mesh for:', assetKey);
+    }
+  }
+
+  private isObjectInScene(object: THREE.Object3D, scene: THREE.Scene): boolean {
+    let current: THREE.Object3D | null = object;
+    while (current) {
+      if (current === scene) {
+        return true;
+      }
+      current = current.parent;
+    }
+    return false;
+  }
+
+  private getAssetKeyFromRenderComponent(entity: Entity): string | null {
+    const renderData = entity.getComponent('render')?.data as { geometry?: { assetKey?: unknown } } | undefined;
+    const assetKey = renderData?.geometry?.assetKey;
+    return typeof assetKey === 'string' && assetKey.trim().length > 0 ? assetKey : null;
+  }
+
+  private isFallbackMesh(root: THREE.Object3D): boolean {
+    let missingAsset = root.userData?.missingAsset === true;
+    root.traverse((child) => {
+      if (child.userData?.missingAsset === true) {
+        missingAsset = true;
+      }
+    });
+    return missingAsset;
   }
 
   private log(message: string): void {

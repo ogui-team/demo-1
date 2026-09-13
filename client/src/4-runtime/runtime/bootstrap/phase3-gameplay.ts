@@ -11,16 +11,16 @@
  * NOTE: Designed to be called after Phase 1 & 2, with mpClient passed separately during integration
  */
 
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { BootstrapPhaseContext } from './phase1-core';
 import { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import { MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 import { CharacterActorSystem } from '../../../2-systems/gameplay/game/CharacterActorSystem';
-import { PhysicsSystem } from '../../../2-systems/gameplay/systems/PhysicsSystem';
+import { PhysicsSystem } from '../../../2-systems/gameplay/systems/physics/PhysicsSystem';
 import { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
-import { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
-import { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
-import { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
+import { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+import { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import { ObjectCreatorSystem } from '../../../2-systems/gameplay/game/ObjectCreatorSystem';
 import { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
 import { FoliageSystem } from '../../../2-systems/gameplay/systems/2d/FoliageSystem';

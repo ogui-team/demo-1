@@ -1,4 +1,4 @@
-import type { HordeSystem } from '../../2-systems/gameplay/systems/HordeSystem';
+import type { HordeSystem } from '../../2-systems/gameplay/systems/spawning/HordeSystem';
 import type { EncounterRuntimeState, IEncounterRuntime } from './RuntimeSimulationContracts';
 
 export class HordeEncounterRuntime implements IEncounterRuntime {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SpatialPartitionSystem } from '@engine/gameplay/systems/SpatialPartitionSystem'
+import { SpatialPartitionSystem } from '@engine/gameplay/systems/physics/SpatialPartitionSystem'
 
 describe('SpatialPartitionSystem', () => {
   it('returns only nearby entities within the radius and executes the query within 2ms for 5000 entities', () => {

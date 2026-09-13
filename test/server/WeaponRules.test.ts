@@ -11,6 +11,8 @@ describe('WeaponRules', () => {
       reserveAmmo: 48,
       damage: 25,
       range: 90,
+      projectileSpeed: null,
+      projectileLifetime: null,
     })
   })
 

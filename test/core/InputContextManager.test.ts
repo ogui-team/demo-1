@@ -10,12 +10,12 @@ describe('InputContextManager', () => {
 
   it('switches active context and resolves waiting promises', async () => {
     const manager = new InputContextManager()
-    const promise = manager.waitForContext('play')
+    const promise = manager.waitForContext('game')
 
-    manager.setActiveContext('play')
+    manager.setActiveContext('game')
     await expect(promise).resolves.toBeUndefined()
-    expect(manager.getActiveContext()).toBe('play')
-    expect(manager.getDiagnostics().activeContext).toBe('play')
+    expect(manager.getActiveContext()).toBe('game')
+    expect(manager.getDiagnostics().activeContext).toBe('game')
   })
 
   it('does not request pointer lock when no active play context exists', () => {
@@ -33,8 +33,9 @@ describe('InputContextManager', () => {
     document.body.appendChild(canvas)
     const requestLock = vi.fn()
     ;(canvas as any).requestPointerLock = requestLock
+    Object.defineProperty(navigator, 'webdriver', { configurable: true, value: false })
 
-    manager.setActiveContext('play')
+    manager.setActiveContext('game')
     expect(manager.tryLock(canvas)).toBe(true)
     expect(requestLock).toHaveBeenCalled()
   })

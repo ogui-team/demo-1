@@ -178,11 +178,12 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
       const correctionDistance = authoritative.transform
         ? magnitude(subtract(authoritative.transform.position, before))
         : 0;
-      const rotationCorrection = authoritative.transform
+      const authoritativeRotation = authoritative.transform?.rotation;
+      const rotationCorrection = authoritativeRotation
         ? Math.max(
-            Math.abs(angleDelta(authoritative.transform.rotation.x, beforeRotation.x)),
-            Math.abs(angleDelta(authoritative.transform.rotation.y, beforeRotation.y)),
-            Math.abs(angleDelta(authoritative.transform.rotation.z, beforeRotation.z)),
+            Math.abs(angleDelta(authoritativeRotation.x, beforeRotation.x)),
+            Math.abs(angleDelta(authoritativeRotation.y, beforeRotation.y)),
+            Math.abs(angleDelta(authoritativeRotation.z, beforeRotation.z)),
           )
         : 0;
       const requiresPositionCorrection = correctionDistance > CORRECTION_THRESHOLD && !!authoritative.transform;

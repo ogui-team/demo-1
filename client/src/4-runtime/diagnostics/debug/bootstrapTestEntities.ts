@@ -1,4 +1,4 @@
-﻿import * as Engine from '../../../0-foundation/foundation/Engine';
+﻿import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import * as Utils from '../../../0-foundation/foundation/Utils';
 import { addToScene } from '../../../2-systems/render/Scene';
 

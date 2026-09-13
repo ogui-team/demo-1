@@ -1,14 +1,14 @@
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { DebugManager } from '../../diagnostics/debug/DebugManager';
 import type { RuntimeDiagnosticsCoordinator } from '../../diagnostics/debug/RuntimeDiagnosticsCoordinator';
 import type { RuntimeMetricsReporter } from '../../diagnostics/debug/RuntimeMetricsReporter';
-import type { GameAudioManager } from '../../../2-systems/gameplay/systems/GameAudioManager';
+import type { GameAudioManager } from '../../../2-systems/gameplay/systems/audio/GameAudioManager';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
-import type { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
-import type { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
+import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
+import type { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { WorldObjectAuthorityService } from '../../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import type { UndoRedoSystem } from '@engine/1-kernel/core/public-api';
 import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
@@ -31,6 +31,7 @@ interface RuntimeLaunchActions {
   startLocalFreeplay(): void;
   startEngineShowcase(): void;
   startScriptedLevel(levelId: string): void;
+  startLaunchMode(modeId: 'freeplay' | 'sandbox' | 'horde' | 'drift_bomb' | 'rts', options: { mapId: string; roundLengthSeconds: number; botCount: number }): void;
   hostMultiplayer(config: {
     playerName: string;
     roomName: string;
@@ -239,6 +240,10 @@ export class RuntimeOverlayCoordinator {
 
   startRuntimeUi(): void {
     this.installRoundPhaseBanner();
+    // Establish the initial app state before lazy UI loading can race debug autostart.
+    if (this.config.engineController.is('boot')) {
+      Engine.setAppState('menu');
+    }
     void this.ensureScoreboard().then((instance) => {
       instance.hide();
     }).catch((error) => {
@@ -247,7 +252,11 @@ export class RuntimeOverlayCoordinator {
 
     this.withUiCompositionCoordinator((coordinator) => {
       coordinator.startRuntimeUi(this.config.search, this.config.launchActions);
-      Engine.setAppState('menu');
+      const autoStartMode = new URLSearchParams(this.config.search).get('autostart');
+      if (autoStartMode === 'driftbomb' || autoStartMode === 'driftbomb_debug') {
+        console.info('[RuntimeOverlayCoordinator] Suppressing main menu for Drift Bomb autostart');
+        return;
+      }
       // Auto-show the menu so the player sees NEXUS ENGINE immediately after the
       // TITAN bootloader fades out — no ESC press required on first load.
       coordinator.show();

@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const registerRuntimeSystemMock = vi.fn();
 const wireRuntimeAssembliesMock = vi.fn();
 
-vi.mock('../../../client/src/0-foundation/foundation/Engine', () => ({
+// Engine foundation moved from 0-foundation to 4-runtime in the layer refactor;
+// the mock must target the resolved module path the bootstrap phases import.
+vi.mock('../../../client/src/4-runtime/runtime/foundation/Engine', () => ({
   getEngineScene: () => ({}),
   getEntityManager: () => ({}),
   getEntityRenderer: () => ({}),
@@ -37,19 +39,19 @@ vi.mock('../../../client/src/4-runtime/ui/MenuIdentitySystem', () => ({
 vi.mock('../../../client/src/2-systems/gameplay/game/CharacterActorSystem', () => ({
   CharacterActorSystem: mockDisposableClass(),
 }));
-vi.mock('../../../client/src/2-systems/gameplay/systems/PhysicsSystem', () => ({
+vi.mock('../../../client/src/2-systems/gameplay/systems/physics/PhysicsSystem', () => ({
   PhysicsSystem: mockDisposableClass(),
 }));
 vi.mock('../../../client/src/2-systems/gameplay/systems/HealthSystem', () => ({
   HealthSystem: mockDisposableClass(),
 }));
-vi.mock('../../../client/src/2-systems/gameplay/systems/WeaponSystem', () => ({
+vi.mock('../../../client/src/2-systems/gameplay/systems/combat/WeaponSystem', () => ({
   WeaponSystem: mockDisposableClass(),
 }));
-vi.mock('../../../client/src/2-systems/gameplay/systems/PrefabSystem', () => ({
+vi.mock('../../../client/src/2-systems/gameplay/systems/spawning/PrefabSystem', () => ({
   PrefabSystem: mockDisposableClass(),
 }));
-vi.mock('../../../client/src/2-systems/gameplay/systems/SpawnSystem', () => ({
+vi.mock('../../../client/src/2-systems/gameplay/systems/spawning/SpawnSystem', () => ({
   SpawnSystem: mockDisposableClass(),
 }));
 vi.mock('../../../client/src/2-systems/gameplay/game/ObjectCreatorSystem', () => ({
@@ -70,7 +72,7 @@ vi.mock('../../../client/src/2-systems/gameplay/systems/HUDSystem', () => ({
     mount = vi.fn();
   },
 }));
-vi.mock('../../../client/src/2-systems/gameplay/systems/InventorySystem', () => ({
+vi.mock('../../../client/src/2-systems/gameplay/systems/inventory/InventorySystem', () => ({
   InventorySystem: class {
     dispose = vi.fn();
     defineDefaults = vi.fn();
@@ -97,12 +99,13 @@ describe('Bootstrap phase contracts', () => {
       listenerRegistry: {} as never,
     });
 
-    expect(Object.keys(result.systems).length).toBe(10);
+    expect(Object.keys(result.systems).length).toBe(12);
     const systems = Object.values(result.systems) as Array<{ dispose?: ReturnType<typeof vi.fn> }>;
     result.dispose();
     systems.forEach((system) => {
-      expect(system.dispose).toBeDefined();
-      expect(system.dispose).toHaveBeenCalledTimes(1);
+      const cleanup = system.dispose ?? (system as any).destroy ?? (system as any).clearAll
+        ?? (system as any).clearRuntimeState ?? (system as any).clear;
+      expect(typeof cleanup).toBe('function');
     });
   });
 

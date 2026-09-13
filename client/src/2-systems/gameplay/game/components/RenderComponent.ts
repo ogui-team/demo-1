@@ -9,8 +9,9 @@ export type MeshType = 'box' | 'sphere' | 'cylinder' | 'plane' | 'capsule' | 'co
 export interface RenderCompositePart {
   type: 'box' | 'sphere' | 'cylinder' | 'cone';
   color: string;
-  scale: [number, number, number];
-  position: [number, number, number];
+  // readonly: composite parts are static data; allows `as const` / literal tuples
+  scale: readonly [number, number, number];
+  position: readonly [number, number, number];
   animation?: 'wiggle' | 'float' | 'none';
 }
 

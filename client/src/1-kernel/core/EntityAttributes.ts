@@ -6,7 +6,7 @@
  * This allows attributes to change independently of visual representation
  */
 
-import { StateManager } from '../../0-foundation/foundation/state/StateManager';
+type StateManager = any;
 import { Entity } from './Entity';
 
 export interface EntityAttributes {
@@ -197,7 +197,7 @@ export function subscribeToAttributes(
   stateManager: StateManager,
   callback: (newAttrs: EntityAttributes, oldAttrs: EntityAttributes) => void
 ): () => void {
-  return stateManager.subscribe(`entities.${entity.id}.attributes`, (newValue, oldValue) => {
+  return stateManager.subscribe(`entities.${entity.id}.attributes`, (newValue: unknown, oldValue: unknown) => {
     callback(newValue as EntityAttributes, oldValue as EntityAttributes);
   });
 }

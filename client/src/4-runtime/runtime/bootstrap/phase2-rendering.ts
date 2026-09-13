@@ -5,7 +5,7 @@
  * Does not initialize anything - rendering was already setup in kernel.
  */
 
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { BootstrapPhaseContext } from './phase1-core';
 
 export function bootstrapPhase2_RenderingRuntime(ctx: BootstrapPhaseContext): void {

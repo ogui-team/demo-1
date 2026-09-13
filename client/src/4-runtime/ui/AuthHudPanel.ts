@@ -1,5 +1,5 @@
 import type { AuthProvider, AuthSnapshot, IAuthManager } from '@shared/contracts';
-import { OGUI } from './OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 type RuntimeSdkLike = {
   getService?<T>(id: string): T | undefined;

@@ -1,4 +1,4 @@
-import type { SpatialGridSystem } from '../../../systems/SpatialGridSystem';
+import type { SpatialGridSystem } from '../../../systems/physics/SpatialGridSystem';
 import type { IDisposable } from '../lifecycle';
 
 export interface RTSConstructionValidationResult {

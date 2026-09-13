@@ -10,8 +10,13 @@
  * Zero runtime dependencies.  Import freely everywhere.
  */
 
-import { gameBus } from '@engine/1-kernel/core/public-api';
-import type { SystemCapabilities } from '@engine/1-kernel/core/public-api';
+import type { SystemCapabilities } from '../index';
+
+let mutationNotifier: ((path: string, count: number) => void) | null = null;
+
+export function setReflectionMutationNotifier(fn: ((path: string, count: number) => void) | null): void {
+  mutationNotifier = fn;
+}
 
 // ── Public type aliases ───────────────────────────────────────────────────────
 
@@ -134,11 +139,9 @@ export class MetadataStore {
    * Called by `@EngineClass`.
    */
   static registerClass(className: string, friendlyName: string): void {
-    gameBus.emit('stateMutation', {
-      source: 'metadataStore',
-      path: `reflection.classes.${className}`,
-      changedCount: 1,
-    });
+    if (mutationNotifier) {
+      mutationNotifier(`reflection.classes.${className}`, 1);
+    }
     const existing = MetadataStore.classes.get(className);
     if (existing) {
       existing.friendlyName = friendlyName;
@@ -187,11 +190,9 @@ export class MetadataStore {
     propertyKey: string,
     partial:     Partial<IPropertyMetadata>,
   ): void {
-    gameBus.emit('stateMutation', {
-      source: 'metadataStore',
-      path: `reflection.properties.${className}.${propertyKey}`,
-      changedCount: 1,
-    });
+    if (mutationNotifier) {
+      mutationNotifier(`reflection.properties.${className}.${propertyKey}`, 1);
+    }
     const cls         = MetadataStore.ensureClass(className);
     const existing    = cls.properties.get(propertyKey);
     const defaults: IPropertyMetadata = {

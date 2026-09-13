@@ -55,7 +55,7 @@ describe('GameModeContextSetup', () => {
     })
 
     expect(engineGameModes.setContext).toHaveBeenCalled()
-    expect(engineGameModes.registerMode).toHaveBeenCalledTimes(4)
+    expect(engineGameModes.registerMode).toHaveBeenCalledTimes(6)
     expect(capturedContext.ctx).toBeDefined()
 
     const ctx = capturedContext.ctx

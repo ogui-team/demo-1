@@ -1,6 +1,6 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import type { AudioSystem } from '../../../2-systems/gameplay/systems/AudioSystem';
-import type { VFXSystem } from '../../../2-systems/gameplay/systems/VFXSystem';
+import type { AudioSystem } from '../../../2-systems/gameplay/systems/audio/AudioSystem';
+import type { VFXSystem } from '../../../2-systems/gameplay/systems/rendering/VFXSystem';
 
 export function wireAbilityVfxBindings(
   vfxSystem: VFXSystem,

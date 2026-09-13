@@ -7,7 +7,7 @@ import type { ServerBrowser } from './ServerBrowser';
 import { DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID, PLAY_VIEWPORT_ID } from '../runtime/RendererRebindService';
 import { TransitionGuardSystem } from './TransitionGuardSystem';
 
-type RuntimeAppState = 'menu' | 'lobby' | 'starting' | 'in_game' | 'post_game';
+type RuntimeAppState = 'menu' | 'lobby' | 'starting' | 'in_game' | 'play_in_editor' | 'post_game';
 type EngineMode = 'editor' | 'play';
 
 interface ModeListenerRegistration {
@@ -30,6 +30,7 @@ interface UICompositionCoordinatorConfig {
   };
   keyboard: {
     isInGame: () => boolean;
+    isPlayInEditor?: () => boolean;
     canSwitchModes: () => boolean;
     setEngineMode: (mode: EngineMode) => void;
     requestPlayPointerCapture?: () => void;
@@ -290,9 +291,14 @@ export class UICompositionCoordinator {
     });
   }
 
-  startRuntimeUi(search: string, actions: Pick<DevAutostartActions, 'startLocalFreeplay' | 'startEngineShowcase' | 'startScriptedLevel' | 'hostMultiplayer' | 'joinMultiplayer'>): void {
+  startRuntimeUi(search: string, actions: Pick<DevAutostartActions, 'startLocalFreeplay' | 'startEngineShowcase' | 'startScriptedLevel' | 'startLaunchMode' | 'hostMultiplayer' | 'joinMultiplayer'>): void {
     this.prewarmPersistedServerBrowser();
     this.preloadMainMenu();
+    const autoStartMode = new URLSearchParams(search).get('autostart');
+    if (autoStartMode === 'driftbomb' || autoStartMode === 'driftbomb_debug') {
+      return;
+    }
+
     this.config.mainMenu.transitionState('menu', 'app_start');
 
     if (!search.includes('autostart=')) {
@@ -306,6 +312,7 @@ export class UICompositionCoordinator {
         startLocalFreeplay: actions.startLocalFreeplay,
         startEngineShowcase: actions.startEngineShowcase,
         startScriptedLevel: actions.startScriptedLevel,
+        startLaunchMode: actions.startLaunchMode,
         hostMultiplayer: actions.hostMultiplayer,
         joinMultiplayer: actions.joinMultiplayer,
       });
@@ -570,6 +577,7 @@ export class UICompositionCoordinator {
       // Coming from live gameplay, clear runtime session first so editor opens with a clean state.
       if (this.config.keyboard.isInGame()) {
         this.config.mainMenu.closeSessionForEditorTransition();
+        this.hide();
       }
       this.setDockRootPointerEvents('auto');
       this.config.mainMenu.configureEditorFeatures();
@@ -601,10 +609,11 @@ export class UICompositionCoordinator {
     }
 
     const currentlyInGame = this.config.keyboard.isInGame();
+    const inPlayInEditor = this.config.keyboard.isPlayInEditor?.() === true;
     const menuVisible = this.isMenuVisible();
     this.config.mainMenu.log(`[App] Toggle Editor/Play key received (inGame=${currentlyInGame}, menuVisible=${menuVisible})`);
 
-    if (menuVisible && !currentlyInGame) {
+    if (menuVisible && !currentlyInGame && !inPlayInEditor) {
       return;
     }
 
@@ -615,10 +624,18 @@ export class UICompositionCoordinator {
     this.transitionGuard.arm(500);
 
     try {
-      this.config.mainMenu.log(`[App] Toggle Editor/Play requested (inGame=${currentlyInGame})`);
+      this.config.mainMenu.log(`[App] Toggle Editor/Play requested (inGame=${currentlyInGame}, playInEditor=${inPlayInEditor})`);
       if (currentlyInGame) {
         // Going to editor - move canvas into center slot
         await this.openEditor();
+      } else if (inPlayInEditor) {
+        this.config.dockLayout?.setEditorMode(true);
+        this.config.keyboard.setEngineMode('play');
+        await this.config.rendererRebind?.bindSceneRootToViewport(DEFAULT_SCENE_ROOT_ID, PLAY_VIEWPORT_ID);
+        this.hide();
+        this.config.dockLayout?.setEditorMode(false);
+        await this.config.mainMenu.onFreeplay(true);
+        this.primeGameplayPointerCapture();
       } else {
         // Going to play mode
         // Set keyboard mode to 'play' FIRST - PlayController.enable() needs this

@@ -1,4 +1,4 @@
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   cloneTropicalHorrorArchetypeAppearance,
@@ -10,9 +10,9 @@ import {
 } from '../../2-systems/ArchetypeDefinitions';
 import { HostedRoomConfig, LobbyPlayer, LobbyState, MultiplayerClient, ServerInfo } from '../../3-network/network/MultiplayerClient';
 import { NetworkConnectionResolver } from '../../3-network/network/NetworkConnectionResolver';
-import { SCHEMA_PATHS } from '../../0-foundation/foundation/state/hydrateStateManager';
+import { SCHEMA_PATHS } from '@engine/4-runtime/runtime/foundation/state/hydrateStateManager';
 import { gameBus, setContext } from '@engine/1-kernel/core/public-api';
-import { OGUI } from './OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 export interface ServerBrowserConfig {
   httpUrl: string;

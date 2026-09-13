@@ -11,7 +11,8 @@ export interface NetworkReplicatedEntityState {
   tick: number;
   transform?: {
     position: { x: number; y: number; z: number };
-    rotation: { x: number; y: number; z: number };
+    /** Absent on partial deltas (position-only); receivers preserve last-known. */
+    rotation?: { x: number; y: number; z: number };
     scale?: { x: number; y: number; z: number };
   };
   velocity?: { x: number; y: number; z: number };

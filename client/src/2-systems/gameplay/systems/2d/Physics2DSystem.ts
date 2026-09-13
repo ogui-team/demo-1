@@ -1,5 +1,5 @@
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import type { Physics2DBodyData } from '../../../../4-runtime/ui/2d/TwoDTypes';
+import type { Physics2DBodyData } from '@engine/2-systems/render/2d/TwoDTypes';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 
 interface Physics2DEntity {

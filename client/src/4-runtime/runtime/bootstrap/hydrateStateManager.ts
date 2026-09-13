@@ -1,4 +1,5 @@
-import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 
 /**
  * PHASE 2: StateManager Hydration

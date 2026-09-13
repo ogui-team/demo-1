@@ -11,6 +11,8 @@
  * - Detects regressions
  */
 
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+
 export interface PerformanceMetrics {
   timestamp: number;
   bootloaderToKernel: number; // ms

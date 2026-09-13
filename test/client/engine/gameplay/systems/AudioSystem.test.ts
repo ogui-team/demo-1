@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { SoundHandle } from '@engine/gameplay/systems/AudioEngine'
+import type { SoundHandle } from '@engine/gameplay/systems/audio/AudioEngine'
 import { gameBus, EntityManager } from '@engine/core/public-api'
 import { createAudioEmitterComponent } from '@engine/gameplay/game/components/AudioEmitterComponent'
 import { createAudioListenerComponent } from '@engine/gameplay/game/components/AudioListenerComponent'
-import { AudioSystem } from '@engine/gameplay/systems/AudioSystem'
+import { AudioSystem } from '@engine/gameplay/systems/audio/AudioSystem'
 
 class FakeAudioEngine {
   listenerUpdates: Array<{ position: { x: number; y: number; z: number }; rotation?: { x: number; y: number; z: number } }> = []

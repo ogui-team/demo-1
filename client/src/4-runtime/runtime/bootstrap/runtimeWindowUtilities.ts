@@ -1,4 +1,4 @@
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 
 export function exposeRuntimeDebugGlobals(): void {
   (window as any).__Engine = Engine;

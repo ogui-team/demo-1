@@ -1,20 +1,21 @@
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
-import type { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
+import type { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import type { GASBridge } from '../../../2-systems/gameplay/systems/gas/GASBridge';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
-import type { AdaptiveRuntimeLayer } from '../../../2-systems/gameplay/systems/AdaptiveRuntimeLayer';
+import type { AdaptiveRuntimeLayer } from '../../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
-import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
-import type { KernelBridgeAdapter } from '../../../2-systems/gameplay/game/LocalPlayerAuthorityCoordinator';
-import type { PathfindingSystem } from '../../../2-systems/gameplay/systems/PathfindingSystem';
-import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/DummyEnemySystem';
-import type { SpawnSystem } from '../../../2-systems/gameplay/systems/SpawnSystem';
+import type { PathfindingSystem } from '../../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import type { DummyEnemySystem } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
+import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 import type { DebugActionContext } from './ClientWorldRuntimeCoordinatorDebugActions';
-import type { PlayerRuntimeStateContext } from './ClientWorldRuntimeCoordinatorPlayerRuntime';
+import type { PlayerRuntimeStateContext, KernelBridgeAdapter } from './ClientWorldRuntimeCoordinatorPlayerRuntime';
+
+export type { KernelBridgeAdapter };
 
 export interface PlayerRuntimeStateContextParams {
   mpClientConnected: boolean;
@@ -67,6 +68,7 @@ export interface DebugActionContextParams {
   updateDebugStatus: (message: string) => void;
   grantPlayerFireball: (playerId: string) => void;
   getCurrentDebugWeaponEntityId: () => string | null;
+  setCurrentDebugWeaponEntityId: (id: string | null) => void;
 }
 
 export function createDebugActionContext(
@@ -83,5 +85,6 @@ export function createDebugActionContext(
     updateDebugStatus: params.updateDebugStatus,
     grantPlayerFireball: params.grantPlayerFireball,
     getCurrentDebugWeaponEntityId: params.getCurrentDebugWeaponEntityId,
+    setCurrentDebugWeaponEntityId: params.setCurrentDebugWeaponEntityId,
   };
 }

@@ -1,13 +1,11 @@
 import * as THREE from 'three';
 import { getScene } from './Scene';
 import { getRenderer } from './Renderer';
-import { onEngineUpdate } from '../../0-foundation/foundation/Engine';
 import { FogEffects } from './effects/FogEffects';
 import { LightingEffects } from './effects/LightingEffects';
 import { PostProcessing } from './postprocessing/PostProcessing';
 import { CameraEffects } from './effects/CameraEffects';
 import { RenderingEffects } from './RenderingEffects';
-import { runtimeFrameCostProfiler } from '../../4-runtime/diagnostics/debug/FrameCostProfiler';
 
 /**
  * Atmospheric Effects module
@@ -77,21 +75,15 @@ class AtmosphereManager {
       this.renderingEffects = new RenderingEffects(renderer);
     }
 
-    // Register update callback
-    const unsubscribe = onEngineUpdate((deltaTime: number) => {
-      this.update(deltaTime);
-    });
-    this.updateUnsubscribes.push(unsubscribe);
-
     console.log('Atmospheric effects initialized');
   }
 
   private update(deltaTime: number): void {
-    if (this.fogEffects) runtimeFrameCostProfiler.measure('update:atmosphere.fog', () => this.fogEffects?.update(deltaTime));
-    if (this.lightingEffects) runtimeFrameCostProfiler.measure('update:atmosphere.lighting', () => this.lightingEffects?.update(deltaTime));
-    if (this.postProcessing) runtimeFrameCostProfiler.measure('update:atmosphere.postProcessing', () => this.postProcessing?.update(deltaTime));
-    if (this.cameraEffects) runtimeFrameCostProfiler.measure('update:atmosphere.camera', () => this.cameraEffects?.update(deltaTime));
-    if (this.renderingEffects) runtimeFrameCostProfiler.measure('update:atmosphere.rendering', () => this.renderingEffects?.update(deltaTime));
+    if (this.fogEffects) this.fogEffects.update(deltaTime);
+    if (this.lightingEffects) this.lightingEffects.update(deltaTime);
+    if (this.postProcessing) this.postProcessing.update(deltaTime);
+    if (this.cameraEffects) this.cameraEffects.update(deltaTime);
+    if (this.renderingEffects) this.renderingEffects.update(deltaTime);
   }
 
   destroy(): void {

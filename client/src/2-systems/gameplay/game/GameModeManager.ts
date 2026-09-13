@@ -1,6 +1,9 @@
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import type { GameModeId } from '@shared/contracts';
-import { AuthoritativeSnapshotPayload, LobbyState, MultiplayerEventSource, WorldEntity } from '../../../3-network/network/MultiplayerContracts';
+type AuthoritativeSnapshotPayload = any;
+type LobbyState = any;
+type MultiplayerEventSource = any;
+type WorldEntity = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import {
   createDefaultPlayerState,

@@ -1,5 +1,5 @@
 import type { MultiplayerDebugStats } from '../../3-network/network/MultiplayerClient';
-import { OGUI } from './OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 export class NetGraph {
   private static readonly STORAGE_KEY = 'ps1-engine.netgraph.visible';

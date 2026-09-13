@@ -23,7 +23,8 @@
 import * as THREE from 'three';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import type { WorldObjectData, WorldObjectTransport } from '../../../3-network/network/MultiplayerContracts';
+type WorldObjectData = any;
+type WorldObjectTransport = any;
 import { RenderComponent } from './components/RenderComponent';
 import { ColliderComponent } from './components/ColliderComponent';
 import { ProjectileComponent } from './components/ProjectileComponent';

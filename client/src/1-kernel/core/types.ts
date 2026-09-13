@@ -1189,4 +1189,4 @@ export type {
   ReplicationFacade,
   SystemCapabilities,
   SystemContext,
-} from './SystemHealthCorridor';
+} from './SystemContract';

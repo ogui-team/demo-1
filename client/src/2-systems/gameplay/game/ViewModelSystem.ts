@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+type Engine = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { getGeneratedItemTexture } from '../../../4-runtime/ui/GeneratedItemTextures';
+import { getGeneratedItemTexture } from '@engine/2-systems/render/ui/GeneratedItemTextures';
+const getToolbarSystem = () => (globalThis as any).Engine?.getToolbarSystem?.() ?? null;
 
 interface ViewModelSystemConfig {
   getCamera: () => THREE.Camera | null;
@@ -59,7 +60,7 @@ export class ViewModelSystem {
     }
     camera.updateMatrixWorld(true);
 
-    const toolbarSlot = Engine.getToolbarSystem()?.getActiveSlot();
+    const toolbarSlot = getToolbarSystem()?.getActiveSlot();
     const itemId = toolbarSlot?.itemId ?? null;
     const showFireball = Boolean(this.getLocalPlayerId()) && itemId === 'debug_fireball';
     const showItemPreview = Boolean(this.getLocalPlayerId()) && !!itemId && itemId !== 'debug_fireball';

@@ -5,7 +5,35 @@
  * Initializes offline gameplay systems on top of the kernel.
  */
 
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+
+type FreeplayCoordinator = {
+  startLocalFreeplay: () => Promise<void>;
+};
+
+async function waitForGameLaunchCoordinator(timeoutMs = 5000): Promise<FreeplayCoordinator | null> {
+  const startedAt = Date.now();
+  while ((Date.now() - startedAt) < timeoutMs) {
+    const coordinator = (window as any).__gameLaunchCoordinator as FreeplayCoordinator | undefined;
+    if (coordinator && typeof coordinator.startLocalFreeplay === 'function') {
+      return coordinator;
+    }
+    await new Promise<void>((resolve) => Engine.timer.setTimeout(resolve, 16));
+  }
+  return null;
+}
+
+async function waitForScenePopulation(timeoutMs = 3000): Promise<boolean> {
+  const startedAt = Date.now();
+  while ((Date.now() - startedAt) < timeoutMs) {
+    const scene = Engine.getEngineScene();
+    if (scene && scene.children.length > 0) {
+      return true;
+    }
+    await new Promise<void>((resolve) => Engine.timer.setTimeout(resolve, 16));
+  }
+  return false;
+}
 
 /**
  * Initialize freeplay mode - set up all offline gameplay systems.
@@ -15,32 +43,32 @@ import * as Engine from '../../0-foundation/foundation/Engine';
  */
 export async function initializeMode(): Promise<void> {
   console.log('[FreeplayRuntime] 🎮 Initializing freeplay mode...');
-  
+
   try {
-    // Import the full client runtime
     const clientRuntime = await import('./bootstrapClientRuntime');
-    
-    // Bootstrap the full runtime (sets up game systems, UI, etc.)
     clientRuntime.bootstrapRuntime();
-    
-    // Give systems a moment to initialize
-    await new Promise(r => Engine.timer.setTimeout(r, 100));
-    
-    // Auto-start freeplay game
+
+    const gameLaunchCoordinator = await waitForGameLaunchCoordinator();
+    if (!gameLaunchCoordinator) {
+      console.warn('[FreeplayRuntime] gameLaunchCoordinator not available after bootstrap timeout');
+      return;
+    }
+
     try {
-      const gameLaunchCoordinator = (window as any).__gameLaunchCoordinator;
-      if (gameLaunchCoordinator && gameLaunchCoordinator.startLocalFreeplay) {
-        console.log('[FreeplayRuntime] Starting local freeplay game...');
-        await gameLaunchCoordinator.startLocalFreeplay();
-      } else {
-        console.warn('[FreeplayRuntime] gameLaunchCoordinator not available');
-      }
+      console.log('[FreeplayRuntime] Starting local freeplay game...');
+      await gameLaunchCoordinator.startLocalFreeplay();
     } catch (err) {
       console.warn('[FreeplayRuntime] Could not start freeplay:', err);
     }
 
-    console.log('[FreeplayRuntime] ✅ Freeplay mode ready!');
+    const sceneReady = await waitForScenePopulation();
+    if (!sceneReady) {
+      console.error('[FreeplayRuntime] Scene remained empty after freeplay start', {
+        sceneChildren: Engine.getEngineScene()?.children.length ?? 0,
+      });
+    }
 
+    console.log('[FreeplayRuntime] ✅ Freeplay mode ready!');
   } catch (error) {
     console.error('[FreeplayRuntime] ❌ Initialization failed:', error);
     throw error;

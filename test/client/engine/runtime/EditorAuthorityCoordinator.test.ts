@@ -8,6 +8,12 @@ vi.mock('../../../../client/src/engine/foundation/Engine', () => ({
   getEntityRenderer: vi.fn(() => ({
     syncEntity: vi.fn(),
   })),
+  time: {
+    now: vi.fn(() => 1),
+  },
+  random: {
+    next: vi.fn(() => 0.5),
+  },
 }))
 
 import { EditorAuthorityCoordinator } from '../../../../client/src/engine/runtime/EditorAuthorityCoordinator'
@@ -29,7 +35,9 @@ describe('EditorAuthorityCoordinator', () => {
 
     prefabSystem = {
       listPrefabs: vi.fn(() => ['foo_pickup', 'bar_tree']),
+      findPrefabNameByEntityType: vi.fn((entityType: string) => entityType === 'foo_pickup' ? 'foo_pickup' : null),
       getPrefab: vi.fn((prefabName: string) => {
+        if (!['foo_pickup', 'bar_tree'].includes(prefabName)) return undefined
         return {
           entityType: prefabName,
           tags: prefabName.includes('tree') ? ['prop'] : ['pickup'],
@@ -132,7 +140,7 @@ describe('EditorAuthorityCoordinator', () => {
 
     mpClient.connected = false
     expect(spawnHandler({
-      entityType: 'foo_pickup',
+      entityType: 'network_object',
       position: { x: 1, y: 1, z: 1 },
       rotation: { x: 0, y: 0, z: 0 },
       renderData: { meshType: 'box', color: 0xffffff, geometry: { width: 1, height: 1, depth: 1 } },
@@ -140,14 +148,14 @@ describe('EditorAuthorityCoordinator', () => {
 
     mpClient.connected = true
     expect(spawnHandler({
-      entityType: 'foo_pickup',
+      entityType: 'network_object',
       position: { x: 1, y: 1, z: 1 },
       rotation: { x: 0, y: 0, z: 0 },
       renderData: { meshType: 'box', color: 0xffffff, geometry: { width: 1, height: 1, depth: 1 } },
     })).toBe(true)
     expect(mpClient.sendWorldObjectPlace).toHaveBeenCalledTimes(1)
     expect(mpClient.sendWorldObjectPlace).toHaveBeenCalledWith(expect.objectContaining({
-      entityType: 'foo_pickup',
+      entityType: 'network_object',
       position: { x: 1, y: 1, z: 1 },
     }))
   })

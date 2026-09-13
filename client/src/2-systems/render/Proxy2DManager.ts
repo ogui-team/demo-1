@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Proxy2DTexturePool, type PooledRenderTarget } from './Proxy2DTexturePool';
-import type { Proxy2DComponentData } from '../../4-runtime/ui/2d/TwoDTypes';
+import type { Proxy2DComponentData } from '@engine/2-systems/render/2d/TwoDTypes';
 
 interface Proxy2DAssociation {
   entityId: string;

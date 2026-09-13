@@ -5,7 +5,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { PlayController } from '../../../../client/src/0-foundation/foundation/PlayController'
+import { PlayController } from '@engine/4-runtime/runtime/foundation/PlayController'
 import { gameBus } from '../../../../client/src/1-kernel/core/EventBus'
 import { setContext } from '../../../../client/src/1-kernel/core/InputContext'
 import { InputContextManager } from '../../../../client/src/1-kernel/core/InputContextManager'
@@ -14,6 +14,7 @@ import { isConsoleOpen } from '../../../../client/src/4-runtime/editor/Console'
 
 vi.mock('../../../../client/src/2-systems/render/Camera', () => ({
   getCamera: vi.fn(() => new THREE.PerspectiveCamera(75, 1, 0.1, 1000)),
+  getPerspectiveCamera: vi.fn(() => new THREE.PerspectiveCamera(75, 1, 0.1, 1000)),
 }))
 
 vi.mock('../../../../client/src/4-runtime/editor/Console', () => ({

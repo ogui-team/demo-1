@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { SpriteBatch2D } from '../../../../4-runtime/ui/2d/SpriteBatch2D';
-import type { ParallaxLayer2D, SpriteAtlas2D, TwoDRenderPass } from '../../../../4-runtime/ui/2d/TwoDTypes';
+import { SpriteBatch2D } from '@engine/2-systems/render/2d/SpriteBatch2D';
+import type { ParallaxLayer2D, SpriteAtlas2D, TwoDRenderPass } from '@engine/2-systems/render/2d/TwoDTypes';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 

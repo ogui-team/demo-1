@@ -369,6 +369,7 @@ export class GameSession {
   }
 
   processInput(ws: WebSocket, seq: number, _clientTs: number, input: Record<string, unknown>): void {
+    const actor = this.getPlayerByWs(ws);
     processPlayerInput({
       player: this.getPlayerByWs(ws),
       seq,

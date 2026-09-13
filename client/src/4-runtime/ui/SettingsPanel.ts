@@ -4,7 +4,7 @@
  * A modern settings submenu for touch, graphics, and audio preferences.
  * Designed to render inside MainMenuRenderer accessory panel and persist locally.
  */
-import { OGUI } from './OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 export type JoystickStyle = 'Fixed' | 'Dynamic';
 export type GraphicsQuality = 'Low' | 'Medium' | 'High' | 'Ultra';

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import * as Engine from '@engine/0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { ParameterBinding } from '../diagnostics/debug/ParameterBinding';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
@@ -23,7 +23,7 @@ import {
   disposeAvatarGroup,
   normalizeAvatarAppearance,
 } from '../../2-systems/gameplay/game/AvatarBuilder';
-import { OGUI } from './OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 const MENU_IDENTITY_STATE_PATH = 'lobby.localPlayer.appearance';
 const MENU_ARCHETYPE_STATE_PATH = 'lobby.localPlayer.archetype';

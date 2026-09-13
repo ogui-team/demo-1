@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SpawnSystem } from '@engine/gameplay/systems/SpawnSystem'
+import { SpawnSystem } from '@engine/gameplay/systems/spawning/SpawnSystem'
 
 type Vector3 = { x: number; y: number; z: number }
 
@@ -119,8 +119,9 @@ describe('SpawnSystem', () => {
     })
 
     expect(prefabSystem.create).toHaveBeenCalledWith('player_v1', { x: 0, y: 1, z: 0 })
-    expect(player.addComponent).toHaveBeenCalledTimes(2)
+    expect(player.addComponent).toHaveBeenCalledTimes(3)
     expect(player.addComponent).toHaveBeenCalledWith(expect.objectContaining({ name: 'dodPlayerAvatar' }))
     expect(player.addComponent).toHaveBeenCalledWith(expect.objectContaining({ name: 'localPlayer' }))
+    expect(player.addComponent).toHaveBeenCalledWith(expect.objectContaining({ name: 'light' }))
   })
 })

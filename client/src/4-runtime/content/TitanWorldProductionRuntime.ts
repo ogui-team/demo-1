@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { gameBus, type Entity, type EntityManager, type Vector3 } from '@engine/1-kernel/core/public-api';
-import type { EntityRenderer } from '../../1-kernel/core/EntityRenderer';
+import type { EntityRenderer } from '@engine/2-systems/render/EntityRenderer';
 import type { SerializedSceneEntity } from '../editor/SceneSerializationSystem';
-import type { PrefabDefinition, PrefabSystem } from '../../2-systems/gameplay/systems/PrefabSystem';
-import type { SpawnSystem } from '../../2-systems/gameplay/systems/SpawnSystem';
-import type { MaterialManager } from '../../2-systems/gameplay/systems/MaterialManager';
-import type { GameAudioManager } from '../../2-systems/gameplay/systems/GameAudioManager';
-import type { PathfindingSystem } from '../../2-systems/gameplay/systems/PathfindingSystem';
-import type { SpatialCellBounds } from '../../2-systems/gameplay/systems/SpatialGridSystem';
+import type { PrefabDefinition, PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
+import type { MaterialManager } from '../../2-systems/gameplay/systems/assets/MaterialManager';
+import type { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
+import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import type { SpatialCellBounds } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 import {
   WORLD_PRODUCTION_SCHEMA_VERSION,
   buildWorldProductionBundleDependencyGraph,

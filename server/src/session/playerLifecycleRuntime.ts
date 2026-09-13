@@ -48,7 +48,12 @@ export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
   const player = options.players.get(options.targetId);
   if (!player || player.dead) return;
 
-  const mitigatedAmount = Math.max(0, options.amount * (1 - Math.max(0, Math.min(0.95, player.damageReduction))));
+  // Defensive: damageReduction may be absent on legacy player states; a raw
+  // undefined would poison the whole pipeline with NaN.
+  const damageReduction = Number.isFinite(player.damageReduction)
+    ? Math.max(0, Math.min(0.95, player.damageReduction))
+    : 0;
+  const mitigatedAmount = Math.max(0, options.amount * (1 - damageReduction));
   const absorbed = Math.min(player.armor, mitigatedAmount);
   player.armor -= absorbed;
   player.health -= mitigatedAmount - absorbed;

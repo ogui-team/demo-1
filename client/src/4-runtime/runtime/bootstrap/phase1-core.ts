@@ -7,9 +7,9 @@
  * This phase DOES NOT create new systems - it just validates and retrieves.
  */
 
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { SystemContext } from '../../../1-kernel/core/public-api';
-import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import { EventListenerRegistry } from '../../../1-kernel/core/EventListenerRegistry';
 
 export interface BootstrapPhaseContext {

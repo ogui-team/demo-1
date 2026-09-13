@@ -20,8 +20,17 @@ import {
   type GameModeContext,
   type SpawnLoadout,
 } from '../game/GameModeSystem';
-import { DriftBombRoundManager, type DriftBombRoundPhase } from '../../../4-runtime/gameplay/modes/DriftBombRoundManager';
+import { DriftBombRoundManager, type DriftBombRoundPhase } from '@engine/2-systems/gameplay/modes/DriftBombRoundManager';
 import { logEvent } from '@engine/1-kernel/core/public-api';
+
+// ─── DriftBomb Class System ───────────────────────────────────────────────
+export type DriftBombClass = 'attacker' | 'defender' | 'sniper' | 'support' | 'assault';
+
+export interface PlayerClassInfo {
+  playerId: string;
+  class: DriftBombClass;
+  chosenAt: number; // frame when chosen
+}
 
 const DRIFT_BOMB_MODE_DEBUG = false;
 function debugDriftBombMode(...args: unknown[]): void {
@@ -49,48 +58,50 @@ export class DriftBombMode extends BaseGameMode {
   private contextRef: GameModeContext | null = null;
   private awaitingLocalSetup = false;
 
+  // Class selection state
+  private playerClassChoices = new Map<string, DriftBombClass>(); // playerId -> class
+  private awaitingClassSelection = false;
+
   protected onInit(ctx: GameModeContext): void {
     this.contextRef = ctx;
     ctx.broadcastEvent('match_start', { mode: this.name });
 
-    // Initialize match with current players
-    const players = ctx.getPlayers();
-    const playerIds = players.map((p) => p.id);
-    this.playerAssignments.clear();
+    // CRITICAL: Load the map BEFORE match start to prevent spawning in the void
+    ctx.broadcastEvent('load_driftbomb_map', {
+      mapName: 'drift_bomb',
+      async: true,
+      onLoadComplete: () => {
+        debugDriftBombMode('[DriftBombMode] Map loaded, proceeding with player spawn.');
+        
+        // Initialize match with current players
+        const players = ctx.getPlayers();
+        const playerIds = players.map((p) => p.id);
+        this.playerClassChoices.clear();
+        this.playerAssignments.clear();
 
-    // Solo/offline Drift Bomb needs a spectator pre-round until team selection.
-    if (playerIds.length <= 1) {
-      this.roundManager.initializeMatch([]);
-      this.awaitingLocalSetup = true;
-      this.lastPhase = 'idle';
-      this.roundStartTime = Engine.time.now();
-      debugDriftBombMode('[DriftBombMode] Waiting for local team selection before spawning player.');
-      logEvent('drift_bomb', 'Awaiting local team selection');
-      return;
-    }
+        // Class selection phase: wait for players to choose classes before team assignment
+        if (playerIds.length <= 1) {
+          this.awaitingClassSelection = true;
+          this.awaitingLocalSetup = true;
+          this.lastPhase = 'idle';
+          this.roundStartTime = Engine.time.now();
+          debugDriftBombMode('[DriftBombMode] Waiting for player class selection before team assignment.');
+          logEvent('drift_bomb', 'Awaiting class selection');
+          return;
+        }
 
-    this.awaitingLocalSetup = false;
-    this.roundManager.initializeMatch(playerIds);
+        // Multiple players: proceed with class selection UI
+        this.awaitingClassSelection = false;
+        this.awaitingLocalSetup = false;
+        this.roundManager.initializeMatch(playerIds);
 
-    // Assign teams and create assignment map
-    for (const player of players) {
-      const team = this.roundManager.getTeam(player.id);
-      if (team) {
-        this.playerAssignments.set(player.id, {
-          playerId: player.id,
-          team,
-          spawned: false,
-        });
+        // Show class selection UI to all players
+        this.broadcastClassSelectionUI();
+
+        // Wait for players to choose classes before assigning teams
+        // Team assignment will happen after all choices received
       }
-    }
-
-    // Start first round
-    this.roundManager.startNextRound();
-    this.roundStartTime = Engine.time.now();
-    this.lastPhase = 'buy_phase';
-
-    debugDriftBombMode('[DriftBombMode] Match initialized — buy phase active.');
-    logEvent('drift_bomb', 'Match started');
+    });
   }
 
   onPlayerJoin(ctx: GameModeContext, playerId: string): void {
@@ -102,7 +113,14 @@ export class DriftBombMode extends BaseGameMode {
       return;
     }
 
-    // Late join: assign to smaller team
+    // Handle class selection state
+    if (this.awaitingClassSelection) {
+      // Show class selection UI to new player
+      this.showClassSelectionUI(playerId);
+      return;
+    }
+
+    // Late join after class selection - assign to balanced team
     const attackerCount = Array.from(this.playerAssignments.values()).filter((e) => e.team === 'attacker').length;
     const defenderCount = Array.from(this.playerAssignments.values()).filter((e) => e.team === 'defender').length;
     const team = attackerCount <= defenderCount ? 'attacker' : 'defender';
@@ -113,11 +131,77 @@ export class DriftBombMode extends BaseGameMode {
       spawned: false,
     });
 
-    // Spawn late-joined player at appropriate spawn point
+    // Spawn late-joined player
     ctx.spawnPlayer(playerId);
 
-    debugDriftBombMode(`[DriftBombMode] Player "${playerId}" joined as ${team}`);
-    logEvent('drift_bomb', 'Player joined');
+    debugDriftBombMode(`[DriftBombMode] Player "${playerId}" joined as ${team} (late join)`);
+    logEvent('drift_bomb', 'Player joined (late)');
+  }
+
+  private showClassSelectionUI(playerId: string): void {
+    const classOptions: DriftBombClass[] = ['attacker', 'defender', 'sniper', 'support', 'assault'];
+
+    this.contextRef?.broadcastEvent('class_selection_available', {
+      playerId,
+      mode: this.name,
+      classOptions,
+      currentChoices: Array.from(this.playerClassChoices.entries()),
+    });
+  }
+
+  /** Broadcast the class selection UI to all connected players. */
+  private broadcastClassSelectionUI(): void {
+    const players = this.contextRef?.getPlayers() ?? [];
+    for (const player of players) {
+      this.showClassSelectionUI(player.id);
+    }
+  }
+
+  onClassChoice(ctx: GameModeContext, playerId: string, chosenClass: DriftBombClass): void {
+    this.playerClassChoices.set(playerId, chosenClass);
+    
+    debugDriftBombMode(`[DriftBombMode] Player "${playerId}" chose class: ${chosenClass}`);
+    logEvent('drift_bomb', `Player ${playerId} chose class ${chosenClass}`);
+    
+    // Check if all players have chosen classes
+    const allChosen = Array.from(this.playerClassChoices.keys()).length >= 
+      (ctx.getPlayers().length || 1);
+    
+    if (allChosen) {
+      this.finalizeTeamAssignmentBasedOnClasses();
+    }
+    
+    // Broadcast updated choices
+    this.broadcastClassSelectionUI();
+  }
+
+  private finalizeTeamAssignmentBasedOnClasses(): void {
+    const players = this.contextRef?.getPlayers() || [];
+    
+    // Reset assignments
+    this.playerAssignments.clear();
+    
+    // Assign teams based on class choice
+    for (const player of players) {
+      const chosenClass = this.playerClassChoices.get(player.id);
+      const team = chosenClass === 'attacker' || chosenClass === 'sniper' ? 'attacker' : 'defender';
+      
+      this.playerAssignments.set(player.id, {
+        playerId: player.id,
+        team,
+        spawned: false,
+      });
+      
+      debugDriftBombMode(`[DriftBombMode] Player "${player.id}" assigned to ${team} class: ${chosenClass}`);
+    }
+    
+    // Start the round
+    this.roundManager.startNextRound();
+    this.lastPhase = 'buy_phase';
+    this.roundStartTime = Engine.time.now();
+    
+    debugDriftBombMode('[DriftBombMode] Team assignment complete - buy phase starting.');
+    logEvent('drift_bomb', 'Team assignment complete, buy phase started');
   }
 
   onPlayerDeath(ctx: GameModeContext, playerId: string, _killerId?: string): void {

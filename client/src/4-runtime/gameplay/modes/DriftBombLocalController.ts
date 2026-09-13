@@ -8,7 +8,7 @@
  */
 
 import * as THREE from 'three';
-import * as Engine from '../../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
@@ -16,10 +16,10 @@ import {
   resolveTropicalHorrorArchetypeId,
 } from '../../../2-systems/ArchetypeDefinitions';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
-import type { StateManager } from '../../../0-foundation/foundation/state/StateManager';
+import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
 import { DriftBombMode } from '../../../2-systems/gameplay/modes/DriftBombMode';
-import type { PhysicsBackendMode } from '../../../2-systems/gameplay/systems/PhysicsSystem';
+import type { PhysicsBackendMode } from '../../../2-systems/gameplay/systems/physics/PhysicsSystem';
 import { DriftBombBombController, type BombWaypoint } from './DriftBombBombController';
 import { DriftBombHUDOverlay } from './DriftBombHUDOverlay';
 import { DriftBombObjectiveSystem, type MapObjectives, type SpawnZone } from './DriftBombObjectiveSystem';
@@ -254,7 +254,7 @@ export class DriftBombLocalController {
     this.resetBombPresentation();
     Engine.getToolbarSystem()?.clearPhysGunSlot();
     // Switch HUD to spectator while team picker is open
-    this.stateManager.set('ui.hud.mode', 'spectator');
+    Engine.getEngineController()?.setHudMode('spectator', 'drift-bomb:team-selection');
     this.gameHUD.setTeam('none');
 
     if (this.driftBombDebugSession) {
@@ -358,8 +358,26 @@ export class DriftBombLocalController {
     this.selectedTeam = team;
     Engine.getToolbarSystem()?.clearPhysGunSlot();
 
-    // Request capture immediately while the team-selection click still counts as a user gesture.
-    this.setTeamPickerPointerCapture(false);
+    // Synchronously request pointer lock on canvas immediately inside the user gesture callback
+    const canvas = Engine.getEngineRenderer()?.domElement || (typeof document !== 'undefined' ? document.querySelector('canvas[data-engine-canvas="true"]') as HTMLCanvasElement : null);
+    if (canvas && typeof canvas.requestPointerLock === 'function') {
+      try {
+        canvas.focus();
+        const lockRequest = canvas.requestPointerLock() as void | Promise<void>;
+        if (typeof lockRequest === 'object' && lockRequest !== null && 'catch' in lockRequest) {
+          (lockRequest as Promise<void>).catch(() => {
+            // Browser may still reject (e.g. document not focused); ignore —
+            // drag-look fallback keeps gameplay input working.
+          });
+        }
+      } catch {
+        // Ignore if browser restricts pointer lock
+      }
+    }
+
+    // Switch InputRouter to GAMEPLAY ('play') mode and enable PlayController so cursor disappears & mouse-look activates
+    Engine.getInputRouter()?.forceMode('play');
+    Engine.getPlayController()?.enable();
 
     await this.beginLocalTeamMatch(team);
 
@@ -369,7 +387,7 @@ export class DriftBombLocalController {
       team === 'attacker' ? 'You are ATTACKING — plant the drift bomb!' : 'You are DEFENDING — defuse the drift bomb!',
       4,
     );
-    this.stateManager.set('ui.hud.mode', 'play');
+    Engine.getEngineController()?.setHudMode('play', 'drift-bomb:team-selected');
   }
 
   private async beginLocalTeamMatch(team: 'attacker' | 'defender'): Promise<void> {

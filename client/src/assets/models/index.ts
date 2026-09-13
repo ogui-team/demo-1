@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { registerModelTemplate } from '../../2-systems/gameplay/systems/AssetRegistry';
+import { registerModelTemplate } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
 
 function mesh(geometry: THREE.BufferGeometry, color: number): THREE.Mesh {
   return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }));

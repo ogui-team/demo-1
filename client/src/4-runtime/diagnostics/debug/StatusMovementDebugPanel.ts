@@ -1,4 +1,4 @@
-﻿import { OGUI } from '../../ui/OGUITheme';
+﻿import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { MOVEMENT_FEEL_DEBUG_LIMITS } from '../../../3-network/network/MovementTuningConfig';
 import type { ResolvedDebugMovementState, StatusMovementDebugState } from '../../runtime/RuntimeAuxiliaryAssembly';
 

@@ -1,4 +1,4 @@
-import type { SoundCategory } from '../../systems/AudioEngine';
+import type { SoundCategory } from '../../systems/audio/AudioEngine';
 
 export interface AudioEmitterComponent {
   readonly type: 'audioEmitter';

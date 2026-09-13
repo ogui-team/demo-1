@@ -1,5 +1,5 @@
 import type { GamePlugin, PluginInitContext } from '@shared/contracts';
-import { OGUI } from '../ui/OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 
 type SnapshotValue =
   | string

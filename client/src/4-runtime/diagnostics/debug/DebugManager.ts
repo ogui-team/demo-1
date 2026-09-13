@@ -1,4 +1,4 @@
-﻿import * as Engine from '../../../0-foundation/foundation/Engine';
+﻿import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { ParameterRegistry, ParameterBinding } from './ParameterBinding';
 import { DebugUI } from './DebugUI';
 import { gameBus } from '@engine/1-kernel/core/public-api';
