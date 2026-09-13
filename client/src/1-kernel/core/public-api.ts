@@ -105,6 +105,7 @@ export type {
 // ─── System Health Corridor (System Contracts) ───────────────────────────────
 export {
   ensureEngineSystemContract,
+  enforceSystemDisposeContract,
   bindSystemContext,
   getBoundSystemContext,
   deriveSystemCapabilities,
@@ -113,6 +114,11 @@ export {
   createNetworkFacade,
   createReplicationFacade,
   markCorridorProxy,
+  markBootstrapComplete,
+  resetCorridorBootstrapState,
+  setCorridorLogger,
+  getCorridorLogger,
+  NULL_ENGINE_LOGGER,
   SystemContractStore,
 } from './SystemHealthCorridor';
 
@@ -126,6 +132,7 @@ export type {
   SystemContext,
   EngineSystem,
   ContractEntry,
+  IEngineLogger,
 } from './SystemHealthCorridor';
 
 // ─── Input System ───────────────────────────────────────────────────────────

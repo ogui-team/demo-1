@@ -348,17 +348,68 @@ interface MutableSystemShape extends Partial<EngineSystem> {
   [key: string]: unknown;
 }
 
-const corridorWarnings = new Set<string>();
+/**
+ * PHASE C2 — INJECTABLE LOGGER (audit-approved corridor rewrite, step 3).
+ *
+ * Minimal logger seam. Default: silent No-Op (tests and production hot
+ * paths must be free of console spam). The engine's bootstrap wires a real
+ * implementation; the corridor itself never touches console directly.
+ */
+export interface IEngineLogger {
+  debug(message: string): void;
+  info(message: string): void;
+  warn(message: string): void;
+  error(message: string, error?: unknown): void;
+  group?(label: string): void;
+  groupEnd?(): void;
+}
 
-function warnOnce(key: string, message: string): void {
-  if (corridorWarnings.has(key)) return;
-  corridorWarnings.add(key);
-  console.warn(message);
+export const NULL_ENGINE_LOGGER: IEngineLogger = {
+  debug() {},
+  info() {},
+  warn() {},
+  error() {},
+};
+
+/** Module-level logger slot; silent by default (C2 directive). */
+let corridorLogger: IEngineLogger = NULL_ENGINE_LOGGER;
+
+/** Replace the corridor logger (engine bootstrap / tests). */
+export function setCorridorLogger(logger: IEngineLogger | null): void {
+  corridorLogger = logger ?? NULL_ENGINE_LOGGER;
+}
+
+/** Read the corridor logger (tests). */
+export function getCorridorLogger(): IEngineLogger {
+  return corridorLogger;
+}
+
+/**
+ * PHASE C2 — EXPLICIT BOOTSTRAP LIFECYCLE FLAG.
+ *
+ * Replaces globalThis.__bootstrapState sniffing. The corridor no longer
+ * reads ANY global scope: the boot sequence (phase6CoordinatorWiring)
+ * invokes markBootstrapComplete() when corridor registration has finished,
+ * and resetCorridorBootstrapState() at teardown. Warn-on-miss heuristics
+ * key off this flag instead of guessing from global side effects.
+ * The window.__bootstrapState debug payload itself remains owned by the
+ * runtime layer (DebugMenu / hot reload read it); the corridor never
+ * touches it again.
+ */
+let corridorBootstrapComplete = false;
+
+/** Called by the boot sequence when corridor system registration is done. */
+export function markBootstrapComplete(): void {
+  corridorBootstrapComplete = true;
+}
+
+/** Called at engine teardown / test cleanup to restore initial corridor state. */
+export function resetCorridorBootstrapState(): void {
+  corridorBootstrapComplete = false;
 }
 
 function hasCompletedBootstrapRegistration(): boolean {
-  const globalScope = globalThis as { __bootstrapState?: unknown };
-  return globalScope.__bootstrapState != null;
+  return corridorBootstrapComplete;
 }
 
 export function ensureEngineSystemContract(
@@ -461,10 +512,10 @@ export function bindSystemContext(
   if (typeof candidate.getCapabilities === 'function') {
     const declared = candidate.getCapabilities();
     if (declared.usesSystemContext === false) {
-      warnOnce(`capabilities:context:${id}`, `[Corridor] ${id} reported usesSystemContext=false after context binding`);
+      corridorLogger.warn(`[Corridor] ${id} reported usesSystemContext=false after context binding`);
     }
     if (declared.usesNetworkFacade && !ctx.network.getClient() && !ctx.network.getSync()) {
-      warnOnce(`capabilities:network:${id}`, `[Corridor] ${id} declared NetworkFacade usage but no client/sync transport is available yet`);
+      corridorLogger.warn(`[Corridor] ${id} declared NetworkFacade usage but no client/sync transport is available yet`);
     }
   }
 }
@@ -529,7 +580,7 @@ export function createSystemAccessProxy(resolveSystem: (name: string) => unknown
       if (typeof prop !== 'string') return undefined;
       const resolved = resolveSystem(prop);
       if (resolved == null && hasCompletedBootstrapRegistration()) {
-        warnOnce(`systems:${prop}`, `[Corridor] ctx.systems.${prop} was accessed before the system was registered or bound`);
+        corridorLogger.warn(`[Corridor] ctx.systems.${String(prop)} was accessed before the system was registered or bound`);
       }
       return resolved;
     },
@@ -592,7 +643,7 @@ export function createNetworkFacade(deps: {
   return {
     sendCommand(cmd: GameplayCommand): void {
       if (!deps.networkManager && !currentClient) {
-        warnOnce('network:sendCommand', '[Corridor] NetworkFacade.sendCommand() was called without a network manager or attached multiplayer client');
+        corridorLogger.warn('[Corridor] NetworkFacade.sendCommand() was called without a network manager or attached multiplayer client');
         return;
       }
 
@@ -623,13 +674,13 @@ export function createNetworkFacade(deps: {
     },
     getClient(): MultiplayerClientLike | null {
       if (!currentClient && hasCompletedBootstrapRegistration()) {
-        warnOnce('network:getClient', '[Corridor] NetworkFacade.getClient() returned null because no multiplayer client is attached');
+        corridorLogger.warn('[Corridor] NetworkFacade.getClient() returned null because no multiplayer client is attached');
       }
       return currentClient;
     },
     getSync(): NetworkSyncSystemLike | null {
       if (!deps.networkSyncSystem && hasCompletedBootstrapRegistration()) {
-        warnOnce('network:getSync', '[Corridor] NetworkFacade.getSync() returned null because no network sync system is attached');
+        corridorLogger.warn('[Corridor] NetworkFacade.getSync() returned null because no network sync system is attached');
       }
       return deps.networkSyncSystem;
     },
@@ -730,11 +781,13 @@ export function enforceSystemDisposeContract(system: unknown, systemId: string):
     });
   }
 
-  if (typeof console.groupCollapsed === 'function') {
-    console.groupCollapsed('[SystemRegistry] Enforced system lifecycle contracts');
-    console.log(`✓ "${systemId}"`);
-    console.groupEnd();
+  // C2: registration confirmation goes through the injectable logger.
+  // Silent by default — production registration no longer console-spams.
+  if (typeof corridorLogger.group === 'function') {
+    corridorLogger.group('[SystemRegistry] Enforced system lifecycle contracts');
+    corridorLogger.debug(`✓ "${systemId}"`);
+    corridorLogger.groupEnd?.();
   } else {
-    console.debug(`[SystemRegistry] ✓ "${systemId}"`);
+    corridorLogger.debug(`[SystemRegistry] ✓ "${systemId}"`);
   }
 }

@@ -1,10 +1,11 @@
-import * as Engine from '../../../0-foundation/foundation/Engine';
-import type { GameLaunchCoordinator } from '../../../2-systems/gameplay/game/GameLaunchCoordinator';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { markBootstrapComplete } from '@engine/1-kernel/core/public-api';
+import type { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
-import type { InventorySystem } from '../../../2-systems/gameplay/systems/InventorySystem';
-import type { PrefabSystem } from '../../../2-systems/gameplay/systems/PrefabSystem';
-import type { WeaponSystem } from '../../../2-systems/gameplay/systems/WeaponSystem';
+import type { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
+import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import type { SystemRegistry } from '../../../1-kernel/kernel/SystemRegistry';
 import type { GASBridge } from '../../../2-systems/gameplay/systems/gas/GASBridge';
@@ -44,6 +45,9 @@ interface Phase6CoordinatorWiringOptions {
 }
 
 export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiringOptions): void {
+  // C2: explicit corridor lifecycle flag — replaces the corridor's global
+  // __bootstrapState sniffing. Set AFTER all coordinator wiring below so
+  // "registration complete" means the full boot sequence finished.
   // Expose to window for bootloader access (freeplay auto-start)
   (window as any).__gameLaunchCoordinator = options.gameLaunchCoordinator;
 
@@ -144,6 +148,10 @@ export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiring
     mpClient: options.mpClient,
     kernelMovementIntegration: options.kernelMovementIntegration,
   });
+
+  // Registration of all coordinator assemblies finished — corridor warn
+  // heuristics may now key off the explicit flag instead of global scope.
+  markBootstrapComplete();
 }
 
 /**
