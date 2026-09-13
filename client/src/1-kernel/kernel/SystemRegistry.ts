@@ -40,6 +40,7 @@
  */
 
 import { System } from '../core/types';
+import { SystemContractStore } from '../core/SystemHealthCorridor';
 
 // ─── Public types ───────────────────────────────────────────────────────────
 
@@ -113,6 +114,18 @@ export class SystemRegistry {
   private readonly now: () => number;
   private readonly logger: SystemRegistryLogger;
   private readonly messagePrefix: string;
+
+  /**
+   * C1.1 — registry-owned SystemContractStore.
+   *
+   * Contract metadata (id, capabilities, bound context) lives BESIDE the
+   * systems in this store instead of Symbol-stamped onto the objects (the
+   * Symbol stamps remain as the dual-track fallback, still written by the
+   * corridor's bind functions). Exactly one store per registry instance —
+   * no global instance; multi-engine scenarios get isolated contract stores.
+   * Cleared completely on registry teardown paths.
+   */
+  private readonly contracts = new SystemContractStore();
   private nextSequence = 0;
   private metrics: SystemRegistryMetrics = { registrations: 0, replacements: 0, removals: 0 };
 
@@ -257,6 +270,12 @@ export class SystemRegistry {
       throw error;
     }
 
+    // C1.1: contract-store track (primary). The corridor's ensure/bind
+    // functions write this store when given; direct registrations record
+    // the capability/identity entry here so every registered system is
+    // store-visible from day one.
+    this.contracts.recordCapabilities(system as object, id, {});
+
     this.logger.debug(
       `${this.messagePrefix} Registered "${id}" (${scope}${scope === 'phase' ? `:${entry.phaseId ?? 'unowned'}` : ''})`,
     );
@@ -320,6 +339,8 @@ export class SystemRegistry {
       this.metrics.registrations++;
       this.registrationOrder.push(id);
     }
+    // C1.1: silent upsert refreshes the contract-store identity mapping.
+    this.contracts.recordCapabilities(system as object, id, {});
   }
 
   /** Atomically swap a system, preserving its original scope and phase. */
@@ -400,6 +421,7 @@ export class SystemRegistry {
     }
     this.disposeSystemQuietly(entry);
     this.systems.delete(id);
+    this.contracts.remove(id);
     this.removeFromPhase(id, entry.phaseId);
     this.metrics.removals++;
     this.logger.debug(`${this.messagePrefix} Removed "${id}"`);
@@ -421,6 +443,7 @@ export class SystemRegistry {
       return;
     }
     this.systems.delete(id);
+    this.contracts.remove(id);
     this.removeFromPhase(id, entry.phaseId);
     this.metrics.removals++;
     this.logger.debug(`${this.messagePrefix} Deregistered "${id}" (no dispose)`);
@@ -469,6 +492,7 @@ export class SystemRegistry {
         this.removeSystem(id);
       }
       this.phaseOwnership.clear();
+      this.contracts.clear();
       return;
     }
 
@@ -483,6 +507,7 @@ export class SystemRegistry {
         this.removeSystem(id);
       }
       this.phaseOwnership.clear();
+      this.contracts.clear();
       return;
     }
 
@@ -492,7 +517,19 @@ export class SystemRegistry {
     }
     if (scope === 'phase') {
       this.phaseOwnership.clear();
+      // NOTE: contracts are cleaned per-id inside removeSystem(); the store
+      // is NOT flushed here — kernel-scoped contract entries must survive
+      // a phase teardown (teardown isolation invariant).
     }
+  }
+
+  /**
+   * C1.1: this registry's contract store — the primary store of corridor
+   * contract metadata (capabilities, bound contexts). Owned and lifecycle-
+   * bound to this registry instance; never global.
+   */
+  getContractStore(): SystemContractStore {
+    return this.contracts;
   }
 
   // ─── Validation & diagnostics ─────────────────────────────────────────────

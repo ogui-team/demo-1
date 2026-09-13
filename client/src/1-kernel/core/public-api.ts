@@ -112,6 +112,8 @@ export {
   deriveSystemDebugState,
   createNetworkFacade,
   createReplicationFacade,
+  markCorridorProxy,
+  SystemContractStore,
 } from './SystemHealthCorridor';
 
 export type {
@@ -123,6 +125,7 @@ export type {
   ReplicationFacade,
   SystemContext,
   EngineSystem,
+  ContractEntry,
 } from './SystemHealthCorridor';
 
 // ─── Input System ───────────────────────────────────────────────────────────

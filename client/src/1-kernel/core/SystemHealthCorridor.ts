@@ -189,6 +189,150 @@ const SYSTEM_CONTEXT_KEY = Symbol('engine.systemContext');
 const SYSTEM_CAPABILITIES_KEY = Symbol('engine.systemCapabilities');
 const SYSTEM_ID_KEY = Symbol('engine.systemId');
 
+/**
+ * PHASE C1.1 — unwrap marker for proxy transparency.
+ *
+ * createSystemAccessProxy stamps this non-enumerable symbol on every proxy
+ * it returns; SystemContractStore unwraps it during identity lookups so
+ * store.get(proxy) resolves to the proxy's root target. External proxies
+ * (user-land Proxy around a system) are NOT unwrapped — only first-party
+ * corridor proxies participate.
+ */
+export const CORRIDOR_UNWRAP_KEY = Symbol('engine.corridorUnwrap');
+const CORRIDOR_UNWRAP_KEY_INTERNAL = CORRIDOR_UNWRAP_KEY;
+
+/**
+ * PHASE C1.1 — SystemContractStore.
+ *
+ * Registry-owned contract metadata store (audit-approved corridor rewrite).
+ * Ownership rules (per directive):
+ *   - NO global/module-level store instance. Exactly one store per
+ *     SystemRegistry instance; the registry constructs, owns, and empties it
+ *     (registry dispose/clear wipes contract entries completely).
+ *   - Dual-track binding: the CONTEXT_SYMBOL stamp on the system object
+ *     remains readable AND keeps being written during binding, so legacy
+ *     call-sites that read system[CONTEXT_SYMBOL] directly never break.
+ *     The store is the PRIMARY source; the symbol is the FALLBACK.
+ *
+ * Structure:
+ *   - entries: Map<SystemId, ContractEntry> — ordered iteration for
+ *     snapshots, serialization, capability audits (WeakMap alone cannot be
+ *     traversed).
+ *   - identity: WeakMap<object, SystemId> — object-identity lookup
+ *     (proxy-transparent via unwrapTarget).
+ *
+ * Lifecycle: re-registration with a new instance for the same id replaces
+ * the identity mapping; orphaned bindings are dropped with the old entry so
+ * facades can never point at dead context state after hot reload.
+ */
+export interface ContractEntry {
+  id: string;
+  system: object;
+  context: SystemContext | null;
+  capabilities: Partial<SystemCapabilities>;
+  boundAt: number;
+}
+
+export class SystemContractStore {
+  private readonly entries = new Map<string, ContractEntry>();
+  private readonly identity = new WeakMap<object, string>();
+
+  /** Register/refresh a contract entry. Re-binding replaces prior state. */
+  bind(system: object, id: string, context: SystemContext | null, capabilities: Partial<SystemCapabilities>, now: () => number): void {
+    const existing = this.entries.get(id);
+    if (existing && existing.system !== system) {
+      // Re-registration with a NEW instance: drop the orphaned identity
+      // mapping so lookups never resolve to the dead object.
+      this.identity.delete(existing.system);
+    }
+    const entry: ContractEntry = {
+      id,
+      system,
+      context,
+      capabilities: { ...capabilities },
+      boundAt: existing?.boundAt ?? now(),
+    };
+    this.entries.set(id, entry);
+    this.identity.set(system, id);
+  }
+
+  /** Record capability metadata without a context (ensure-contract track). */
+  recordCapabilities(system: object, id: string, capabilities: Partial<SystemCapabilities>): void {
+    const entry = this.entries.get(id);
+    if (entry && entry.system === system) {
+      entry.capabilities = { ...entry.capabilities, ...capabilities };
+      return;
+    }
+    this.entries.set(id, {
+      id,
+      system,
+      context: entry?.context ?? null,
+      capabilities: { ...capabilities },
+      boundAt: entry?.boundAt ?? 0,
+    });
+    this.identity.set(system, id);
+  }
+
+  /**
+   * Identity-first lookup: resolves proxies created by
+   * createSystemAccessProxy to their root target, then falls back to the
+   * dual-track CONTEXT_SYMBOL stamp on the object itself.
+   */
+  get(system: object): ContractEntry | null {
+    const target = unwrapTarget(system);
+    const id = this.identity.get(target) ?? this.identity.get(system);
+    if (id != null) {
+      const entry = this.entries.get(id);
+      if (entry && (entry.system === target || entry.system === system)) {
+        return entry;
+      }
+    }
+    // Dual-track fallback: legacy symbol stamp (still written at bind time).
+    const context = (system as MutableSystemShape)[SYSTEM_CONTEXT_KEY] ?? null;
+    if (context == null) return null;
+    const symbolId = (system as MutableSystemShape)[SYSTEM_ID_KEY];
+    if (typeof symbolId !== 'string') return null;
+    return {
+      id: symbolId,
+      system,
+      context,
+      capabilities: (system as MutableSystemShape)[SYSTEM_CAPABILITIES_KEY] ?? {},
+      boundAt: 0,
+    };
+  }
+
+  /** Ordered iteration surface (WeakMap cannot be traversed). */
+  list(): ContractEntry[] {
+    return [...this.entries.values()];
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  /** Remove the contract entry for an id (registry removal paths). */
+  remove(id: string): void {
+    this.entries.delete(id);
+  }
+
+  /** Full teardown — invoked by registry dispose()/clear(). */
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+/** Resolve a first-party corridor proxy to its root target (no-op otherwise). */
+function unwrapTarget(system: object): object {
+  let current = system as { [CORRIDOR_UNWRAP_KEY_INTERNAL]?: object } | object;
+  // Depth-bounded unwrap chain (proxies wrapping proxies).
+  for (let depth = 0; depth < 8; depth += 1) {
+    const marker = (current as { [CORRIDOR_UNWRAP_KEY_INTERNAL]?: object })[CORRIDOR_UNWRAP_KEY_INTERNAL];
+    if (marker == null) return current;
+    current = marker;
+  }
+  return current;
+}
+
 interface MutableSystemShape extends Partial<EngineSystem> {
   destroy?: () => void;
   disable?: () => void;
@@ -217,16 +361,30 @@ function hasCompletedBootstrapRegistration(): boolean {
   return globalScope.__bootstrapState != null;
 }
 
-export function ensureEngineSystemContract(system: unknown, id: string, capabilities?: Partial<SystemCapabilities>): void {
+export function ensureEngineSystemContract(
+  system: unknown,
+  id: string,
+  capabilities?: Partial<SystemCapabilities>,
+  store?: SystemContractStore,
+): void {
   if (!isObject(system)) return;
   const candidate = system as MutableSystemShape;
 
   candidate[SYSTEM_ID_KEY] = candidate[SYSTEM_ID_KEY] ?? id;
+  const mergedCapabilities =
+    typeof capabilities === 'object'
+      ? {
+          ...(candidate[SYSTEM_CAPABILITIES_KEY] ?? {}),
+          ...capabilities,
+        }
+      : (candidate[SYSTEM_CAPABILITIES_KEY] ?? {});
   if (typeof capabilities === 'object') {
-    candidate[SYSTEM_CAPABILITIES_KEY] = {
-      ...(candidate[SYSTEM_CAPABILITIES_KEY] ?? {}),
-      ...capabilities,
-    };
+    candidate[SYSTEM_CAPABILITIES_KEY] = mergedCapabilities;
+  }
+
+  // Store track (primary) when the owning registry passed its store.
+  if (store) {
+    store.recordCapabilities(system, id, mergedCapabilities);
   }
 
   if (typeof candidate.id !== 'string') {
@@ -271,23 +429,29 @@ export function ensureEngineSystemContract(system: unknown, id: string, capabili
   }
 }
 
-export function bindSystemContext(system: unknown, id: string, ctx: SystemContext, capabilities?: Partial<SystemCapabilities>): void {
-  ensureEngineSystemContract(system, id, capabilities);
+export function bindSystemContext(
+  system: unknown,
+  id: string,
+  ctx: SystemContext,
+  capabilities?: Partial<SystemCapabilities>,
+  store?: SystemContractStore,
+): void {
+  ensureEngineSystemContract(system, id, capabilities, store);
   if (!isObject(system)) return;
 
   const candidate = system as MutableSystemShape;
+  // Dual-track: symbol stamp STAYS written (fallback for unmigrated
+  // call-sites) and the registry-owned store records the primary entry.
   candidate[SYSTEM_CONTEXT_KEY] = ctx;
-  if (typeof capabilities === 'object') {
-    candidate[SYSTEM_CAPABILITIES_KEY] = {
-      ...(candidate[SYSTEM_CAPABILITIES_KEY] ?? {}),
-      ...capabilities,
-      usesSystemContext: true,
-    };
-  } else {
-    candidate[SYSTEM_CAPABILITIES_KEY] = {
-      ...(candidate[SYSTEM_CAPABILITIES_KEY] ?? {}),
-      usesSystemContext: true,
-    };
+  const mergedCapabilities = {
+    ...(candidate[SYSTEM_CAPABILITIES_KEY] ?? {}),
+    ...capabilities,
+    usesSystemContext: true,
+  };
+  candidate[SYSTEM_CAPABILITIES_KEY] = mergedCapabilities;
+
+  if (store) {
+    store.bind(system, id, ctx, mergedCapabilities, Date.now);
   }
 
   if (typeof candidate.setSystemContext === 'function') {
@@ -305,8 +469,16 @@ export function bindSystemContext(system: unknown, id: string, ctx: SystemContex
   }
 }
 
-export function getBoundSystemContext(system: unknown): SystemContext | null {
+export function getBoundSystemContext(system: unknown, store?: SystemContractStore): SystemContext | null {
   if (!isObject(system)) return null;
+  // Store track (primary): identity lookup with proxy transparency.
+  if (store) {
+    const entry = store.get(system);
+    if (entry?.context != null) {
+      return entry.context;
+    }
+  }
+  // Dual-track fallback: legacy symbol stamp.
   return (system as MutableSystemShape)[SYSTEM_CONTEXT_KEY] ?? null;
 }
 
@@ -335,6 +507,20 @@ export function deriveSystemCapabilities(system: unknown): SystemCapabilities {
     usesSystemContext: declared.usesSystemContext ?? hasContext,
     usesNetworkFacade: declared.usesNetworkFacade ?? Boolean(hasContext && candidate[SYSTEM_CONTEXT_KEY]?.network),
   };
+}
+
+/**
+ * Stamp a first-party wrapper as corridor-transparent: store lookups that
+ * receive `wrapper` resolve to `target` (see SystemContractStore.get /
+ * unwrapTarget). Non-enumerable, non-writable — invisible to consumers.
+ */
+export function markCorridorProxy(wrapper: object, target: object): void {
+  Object.defineProperty(wrapper, CORRIDOR_UNWRAP_KEY, {
+    value: target,
+    writable: false,
+    configurable: true,
+    enumerable: false,
+  });
 }
 
 export function createSystemAccessProxy(resolveSystem: (name: string) => unknown): SystemContextSystems {
