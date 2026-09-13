@@ -36,12 +36,62 @@ import { updateCameraAspect } from '@engine/2-systems/render/Camera';
 import { setRendererSize } from '@engine/2-systems/render/Renderer';
 import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTransport';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import type { SystemContext } from '@engine/1-kernel/core/public-api';
 import { ResourceScope } from '../../lifecycle/ResourceScope';
 import type { EngineConfig, EngineInstance, EngineInternalContext } from './EngineTypes';
 
 export interface EngineBootstrapResult {
   instance: EngineInstance;
   context: EngineInternalContext;
+}
+
+/**
+ * C3 — CANONICAL SYSTEM CONTEXT DEPENDENCIES.
+ *
+ * The single input contract for context creation. Mirrors CorridorOrchestrator's
+ * OrchestrationContextDeps shape so both boot paths (bootstrapCoreEngine and
+ * corridor orchestration) feed the SAME factory with the SAME field names.
+ */
+export interface SystemContextDependencies {
+  eventBus: import('@engine/1-kernel/core/EventBus').EventBus<import('@engine/1-kernel/core/types').GameEvents>;
+  entityManager: import('@engine/1-kernel/core/EntityManager').EntityManager | null;
+  networkManager: import('@engine/3-network/network/NetworkManager').NetworkManager | null;
+  networkSyncSystem: import('@engine/3-network/network/NetworkSyncSystem').NetworkSyncSystem | null;
+  replicationSystem: import('@engine/3-network/network/ReplicationSystem').ReplicationSystem | null;
+  multiplayerClient?: import('@engine/3-network/network/MultiplayerClient').MultiplayerClient | null;
+  resourceManager: import('@engine/2-systems/gameplay/systems/assets/ResourceManager').ResourceManager | null;
+  resolveSystem?: <T = unknown>(name: string) => T | null;
+}
+
+/**
+ * C3 — CANONICAL SYSTEM CONTEXT FACTORY (Single Source of Truth).
+ *
+ * The ONLY place a SystemContext object may be assembled. All three boot
+ * paths (EngineBootstrapCore, EngineBootstrapper, CorridorOrchestrator)
+ * delegate here, guaranteeing the ~60 systems receive a 100% identical
+ * context structure: same facade wiring, same lazy systems proxy shape,
+ * same resolveSystem semantics.
+ *
+ * Circular-import safety: this module (EngineBootstrapCore) imports only
+ * from 0-foundation/1-kernel/2-systems/3-network — never from the sibling
+ * orchestrators; they import FROM here. No cycles.
+ */
+export function createSystemContext(deps: SystemContextDependencies): SystemContext {
+  const resolveSystem = deps.resolveSystem ?? ((name: string) => null);
+  return {
+    eventBus: deps.eventBus,
+    entityManager: deps.entityManager,
+    network: createNetworkFacade({
+      networkManager: deps.networkManager,
+      networkSyncSystem: deps.networkSyncSystem,
+      replicationSystem: deps.replicationSystem,
+      multiplayerClient: deps.multiplayerClient,
+    }),
+    replication: createReplicationFacade(deps.replicationSystem),
+    resources: deps.resourceManager,
+    systems: createSystemAccessProxy((name) => resolveSystem(name)),
+    resolveSystem,
+  };
 }
 
 export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: EngineConfig = {}): EngineBootstrapResult {
@@ -221,23 +271,19 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   systemRegistry.registerSystem('effectSystem', gasEffects, 'core');
   systemRegistry.registerSystem('itemInstanceSystem', gasItems, 'core');
 
-  const systemContext = {
+  const systemContext = createSystemContext({
     eventBus: gameBus,
     entityManager,
-    network: createNetworkFacade({
-      networkManager,
-      networkSyncSystem,
-      replicationSystem,
-    }),
-    replication: createReplicationFacade(replicationSystem),
-    resources: resourceManager,
+    networkManager,
+    networkSyncSystem,
+    replicationSystem,
+    resourceManager,
     // PHASE 3: the two-tier lookup (phase registry -> kernel module
     // singleton) is centralized in the runtime container — both B and C
     // resolve through the same instance, so a single scoped lookup
     // replaces the hand-rolled fallback chain.
-    systems: createSystemAccessProxy((name) => systemRegistry.getSystem(name) as any),
     resolveSystem: (name: string) => systemRegistry.getSystem(name) as any,
-  };
+  });
 
   if (!systemContext.systems['entityManager']) {
     throw new Error('[EngineCoreBootstrap] Core system access proxy failed to resolve entityManager');
