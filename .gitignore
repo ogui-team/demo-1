@@ -12,6 +12,7 @@ client/src/**/*.d.ts
 !client/src/global.d.ts
 !client/src/**/*.config.js
 !client/src/**/webpack.config.js
+client/.typescript_cache
 
 coverage/*
 .webpack_cache/*
