@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { GizmoSystem } from '@engine/editor/tools/GizmoSystem'
+import { GizmoSystem } from '@engine/4-runtime/editor/tools/GizmoSystem'
 
 describe('GizmoSystem', () => {
   beforeEach(() => {

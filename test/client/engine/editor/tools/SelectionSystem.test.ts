@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { SelectionSystem } from '@engine/editor/tools/SelectionSystem'
+import { SelectionSystem } from '@engine/4-runtime/editor/tools/SelectionSystem'
 
 describe('SelectionSystem', () => {
   beforeEach(() => {
@@ -14,6 +14,7 @@ describe('SelectionSystem', () => {
     const entityManager = {
       onEntityCreated: vi.fn(() => () => undefined),
       onEntityDestroyed: vi.fn(() => () => undefined),
+      onEntityUpdated: vi.fn(() => () => undefined),
       getEntities: vi.fn(() => [entity]),
     }
     const modeManager = { getMode: vi.fn(() => 'editor') }
@@ -51,6 +52,7 @@ describe('SelectionSystem', () => {
     const entityManager = {
       onEntityCreated: vi.fn(() => () => undefined),
       onEntityDestroyed: vi.fn(() => () => undefined),
+      onEntityUpdated: vi.fn(() => () => undefined),
       getEntities: vi.fn(() => [selectableEntity]),
     }
     const modeManager = { getMode: vi.fn(() => 'editor') }

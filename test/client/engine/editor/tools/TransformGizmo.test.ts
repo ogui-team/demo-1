@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { TransformGizmo } from '@engine/editor/tools/TransformGizmo'
+import { TransformGizmo } from '@engine/4-runtime/editor/tools/TransformGizmo'
 
 describe('TransformGizmo', () => {
   beforeEach(() => {

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { gameBus } from '../../../../client/src/engine/core/EventBus'
-import { Entity } from '../../../../client/src/engine/core/Entity'
-import { ComponentInspector } from '../../../../client/src/engine/editor/ComponentInspector'
+import { gameBus } from '@engine/1-kernel/core/EventBus'
+import { Entity } from '@engine/1-kernel/core/Entity'
+import { ComponentInspector } from '@engine/4-runtime/editor/ComponentInspector'
 
 describe('ComponentInspector', () => {
   beforeEach(() => {
@@ -26,6 +26,8 @@ describe('ComponentInspector', () => {
     const selectedPayloads: any[] = []
     const updatePayloads: any[] = []
 
+    const entityUpdateListeners: Array<(entity: unknown) => void> = []
+
     const inspector = new ComponentInspector({
       selectionSystem: {
         onSelect(callback) {
@@ -43,6 +45,10 @@ describe('ComponentInspector', () => {
       entityManager: {
         getEntity(entityId) {
           return entityId === entity.id ? entity : null
+        },
+        onEntityUpdated(callback) {
+          entityUpdateListeners.push(callback)
+          return () => {}
         },
       },
     })
@@ -67,6 +73,12 @@ describe('ComponentInspector', () => {
 
     expect(entity.getComponent('stats')?.data.nested.speed).toBe(9)
     expect(updatePayloads.at(-1)).toEqual(expect.objectContaining({ entityId: entity.id, componentName: 'stats', value: 9 }))
+
+    // Simulate the EntityManager update tick: the real EntityManager fires
+    // onEntityUpdated listeners from update()/setEntityActive (EntityManager.ts:349).
+    for (const listener of entityUpdateListeners) {
+      listener(entity)
+    }
     expect(selectedPayloads).toHaveLength(2)
 
     deselectSubscribers[0]()

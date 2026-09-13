@@ -1,20 +1,20 @@
 import * as THREE from 'three'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../../../client/src/engine/core/public-api', async () => {
-  const actual = await vi.importActual<any>('../../../../client/src/engine/core/public-api')
+vi.mock('@engine/1-kernel/core/public-api', async () => {
+  const actual = await vi.importActual<any>('@engine/1-kernel/core/public-api')
   return actual
 })
 
-import { gameBus } from '../../../../client/src/engine/core/EventBus'
-import { EntityManager } from '../../../../client/src/engine/core/EntityManager'
+import { gameBus } from '@engine/1-kernel/core/EventBus'
+import { EntityManager } from '@engine/1-kernel/core/EntityManager'
 import {
   SceneSerializationSystem,
   type SerializedSceneMap,
-} from '../../../../client/src/engine/editor/SceneSerializationSystem'
-import { EditorPainterSystem } from '../../../../client/src/engine/editor/tools/EditorPainterSystem'
-import { PrefabPlacementSystem } from '../../../../client/src/engine/editor/tools/PrefabPlacementSystem'
-import { TriggerVolumeTool } from '../../../../client/src/engine/editor/tools/TriggerVolumeTool'
+} from '@engine/4-runtime/editor/SceneSerializationSystem'
+import { EditorPainterSystem } from '@engine/4-runtime/editor/tools/EditorPainterSystem'
+import { PrefabPlacementSystem } from '@engine/4-runtime/editor/tools/PrefabPlacementSystem'
+import { TriggerVolumeTool } from '@engine/4-runtime/editor/tools/TriggerVolumeTool'
 
 describe('SceneSerializationSystem', () => {
   beforeEach(() => {
@@ -123,6 +123,7 @@ describe('SceneSerializationSystem', () => {
     const painter = new EditorPainterSystem({
       toolCoordinator,
       placementSystem,
+      scene: new THREE.Scene(),
     })
 
     const triggerTool = new TriggerVolumeTool({
@@ -142,12 +143,27 @@ describe('SceneSerializationSystem', () => {
       worldObjectAuthorityService,
     })
 
+    const groundHit = (x: number, z = 0) => ({
+      entityId: 'ground',
+      point: { x, y: 0, z },
+      normal: { x: 0, y: 1, z: 0 },
+    })
+
+    // v0.3.1 pick sequence: the painter calls pickGroundPointFromPointer
+    // TWICE per pointer event (paint pass + indicator pass, see
+    // EditorPainterSystem.handlePointerDown/Move); TriggerVolumeTool calls it
+    // ONCE per event. Painter: down(2) + move(2) + move(2) = 6 picks.
     const groundPointSpy = vi.spyOn(placementSystem, 'pickGroundPointFromPointer')
-      .mockReturnValueOnce({ entityId: 'ground', point: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } })
-      .mockReturnValueOnce({ entityId: 'ground', point: { x: 3, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } })
-      .mockReturnValueOnce({ entityId: 'ground', point: { x: 6, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 } })
-      .mockReturnValueOnce({ entityId: 'ground', point: { x: 10, y: 0, z: 10 }, normal: { x: 0, y: 1, z: 0 } })
-      .mockReturnValueOnce({ entityId: 'ground', point: { x: 14, y: 0, z: 16 }, normal: { x: 0, y: 1, z: 0 } })
+      // Painter stroke (3 events × 2 picks):
+      .mockReturnValueOnce(groundHit(0))   // pointer-down: paint pass → placed
+      .mockReturnValueOnce(groundHit(0))   // pointer-down: indicator pass
+      .mockReturnValueOnce(groundHit(3))   // move 1: indicator pass
+      .mockReturnValueOnce(groundHit(3))  // move 1: paint pass → beyond spacing 2, placed
+      .mockReturnValueOnce(groundHit(6))  // move 2: indicator pass
+      .mockReturnValueOnce(groundHit(6))  // move 2: paint pass → beyond spacing, placed
+      // TriggerVolumeTool whitebox drag (down + move, 1 pick each):
+      .mockReturnValueOnce(groundHit(10, 10)) // pointer-down: anchor
+      .mockReturnValueOnce(groundHit(14, 16)) // pointer-move: current corner
 
     gameBus.emit('EDITOR_PAINTER_CONFIG_CHANGED', {
       selectedPrefabId: 'GrassPatch',
@@ -174,7 +190,7 @@ describe('SceneSerializationSystem', () => {
     expect(triggerTool.handlePointerMove({} as MouseEvent)).toBe(true)
     expect(triggerTool.handlePointerUp({ button: 0 } as MouseEvent)).toBe(true)
 
-    expect(groundPointSpy).toHaveBeenCalledTimes(5)
+    expect(groundPointSpy).toHaveBeenCalledTimes(8)
     expect(entityManager.getEntities()).toHaveLength(4)
 
     const serializedJson = serializer.serializeScene('string')
@@ -198,8 +214,11 @@ describe('SceneSerializationSystem', () => {
 
     expect(deserializeResult).toEqual({ cleared: 0, recreated: 4 })
     expect(placePrefabSpy).toHaveBeenCalledTimes(3)
-    expect(finalizePlacedEntitySpy).toHaveBeenCalledTimes(4)
-    expect(worldObjectAuthorityService.sendPlacedEntity).toHaveBeenCalledTimes(4)
+    // v0.3.1 double-finalize: placePrefab internally finalizes (line 412) and the
+    // serializer re-finalizes prefabs for editorPlacement/hierarchy visibility
+    // (line 332) → 3 prefabs × 2 + 1 trigger volume × 1 = 7 finalize calls.
+    expect(finalizePlacedEntitySpy).toHaveBeenCalledTimes(7)
+    expect(worldObjectAuthorityService.sendPlacedEntity).toHaveBeenCalledTimes(7)
     expect(entityManager.getEntities()).toHaveLength(4)
 
     const restoredMap = serializer.serializeScene('object')
