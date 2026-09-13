@@ -1,13 +1,36 @@
-type Engine = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle } from '@engine/1-kernel/core/public-api';
+import { time, random } from '@engine/0-foundation/foundation/EngineGlobals';
 import type { SpawnSystem } from '@engine/2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { DummyEnemyVariantId } from '@engine/2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import type { GameModeSystem } from '../../game/GameModeSystem';
 
+/**
+ * Runtime surface consumed by this system. Declared locally so the 2-systems
+ * layer never imports from 4-runtime (unidirectional layering); the bootstrap
+ * layer injects the concrete implementation at construction time.
+ */
+export interface HordeRuntimeSurface {
+  getStateManagerInstance(): HordeStateStore | null;
+  getRuntimePlayerId?(): string | null;
+  getEntityManager?(): HordeEntityManagerLike | null;
+}
+
+/** Structural StateManager surface used by the horde arcade score. */
+export interface HordeStateStore {
+  getRaw(path: string): unknown;
+  set(path: string, value: unknown): boolean;
+}
+
+/** Structural EntityManager surface used for wave origin resolution. */
+export interface HordeEntityManagerLike {
+  getEntities(): Array<{ hasComponent(name: string): boolean; getPosition(): { x: number; y: number; z: number } }>;
+}
+
 interface HordeSystemConfig {
   spawnSystem: SpawnSystem;
   gameModeSystem: GameModeSystem;
+  runtime: HordeRuntimeSurface;
 }
 
 interface HordeEnemyProfile {
@@ -30,6 +53,7 @@ const MAX_WAVES = 10;
 export class HordeSystem {
   private readonly spawnSystem: SpawnSystem;
   private readonly gameModeSystem: GameModeSystem;
+  private readonly runtime: HordeRuntimeSurface;
   private readonly activeEnemies = new Set<EntityHandle>();
   private controllerGameplayActive = false;
   private controllerGameMode: string | null = null;
@@ -47,6 +71,7 @@ export class HordeSystem {
   constructor(config: HordeSystemConfig) {
     this.spawnSystem = config.spawnSystem;
     this.gameModeSystem = config.gameModeSystem;
+    this.runtime = config.runtime;
 
     const gameBusAny = gameBus as any;
     gameBusAny.on('hordeStartRequested', this.onHordeStartRequested);
@@ -136,7 +161,7 @@ export class HordeSystem {
     gameBus.emit('HORDE_STARTED', {
       wave: this.waveIndex,
       kills: this.kills,
-      timestamp: Engine.time.now(),
+      timestamp: time.now(),
     });
     this.emitWaveState('initiated');
     this.beginNextWave();
@@ -198,7 +223,7 @@ export class HordeSystem {
         status: 'stopped',
         wave: this.waveIndex,
         kills: this.kills,
-        timestamp: Engine.time.now(),
+        timestamp: time.now(),
       });
     }
   }
@@ -214,13 +239,13 @@ export class HordeSystem {
       status: 'victory',
       wave: this.waveIndex,
       kills: this.kills,
-      timestamp: Engine.time.now(),
+      timestamp: time.now(),
     });
     gameBus.emit('gameModeEnded', { modeName: 'horde', winnerId: null, reason: 'victory' });
   }
 
   private scheduleNextWave(): void {
-    this.nextWaveTimer = WAVE_DELAY_MIN + Engine.random.next() * (WAVE_DELAY_MAX - WAVE_DELAY_MIN);
+    this.nextWaveTimer = WAVE_DELAY_MIN + random.next() * (WAVE_DELAY_MAX - WAVE_DELAY_MIN);
     this.emitWaveState('waiting', { nextWaveIn: Number(this.nextWaveTimer.toFixed(2)) });
   }
 
@@ -289,7 +314,7 @@ export class HordeSystem {
   }
 
   private publishArcadeScore(status: 'waiting_to_start' | 'waiting' | 'active' | 'stopped' | 'initiated' | 'victory'): void {
-    const stateManager = Engine.getStateManagerInstance();
+    const stateManager = this.runtime.getStateManagerInstance();
     if (!stateManager?.set) {
       return;
     }
@@ -308,12 +333,12 @@ export class HordeSystem {
       status,
       finished: status === 'victory' || status === 'stopped',
       leaderboard,
-      updatedAt: Engine.time.now(),
+      updatedAt: time.now(),
     });
   }
 
-  private resolveLocalPlayerId(stateManager: ReturnType<typeof Engine.getStateManagerInstance>): string | null {
-    const runtimePlayerId = Engine.getRuntimePlayerId?.();
+  private resolveLocalPlayerId(stateManager: HordeStateStore | null): string | null {
+    const runtimePlayerId = this.runtime.getRuntimePlayerId?.();
     if (typeof runtimePlayerId === 'string' && runtimePlayerId.length > 0) {
       return runtimePlayerId;
     }
@@ -404,13 +429,13 @@ export class HordeSystem {
   }
 
   private getWaveOrigin(): { x: number; y: number; z: number } {
-    const localPlayer = Engine.getEntityManager()?.getEntities().find((entity: any) => entity.hasComponent('localPlayer'));
+    const localPlayer = this.runtime.getEntityManager?.()?.getEntities().find((entity: any) => entity.hasComponent('localPlayer'));
     const preferredPosition = localPlayer ? localPlayer.getPosition() : { x: 0, y: 1, z: 0 };
     return this.spawnSystem.findSpawnPosition({ tag: 'player', clearance: 2, preferredPosition });
   }
 
   private syncControllerState(): void {
-    const stateManager = Engine.getStateManagerInstance();
+    const stateManager = this.runtime.getStateManagerInstance();
     const gameplayActive = stateManager?.getRaw('gameplay.active') === true;
     const rawMode = stateManager?.getRaw('game.mode');
     const gameMode = typeof rawMode === 'string' && rawMode.length > 0 ? rawMode : null;

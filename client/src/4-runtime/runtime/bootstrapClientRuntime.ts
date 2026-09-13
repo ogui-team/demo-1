@@ -693,6 +693,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   hordeSystem = new HordeSystem({
     spawnSystem,
     gameModeSystem: engineGameModes,
+    runtime: {
+      getStateManagerInstance: () => Engine.getStateManagerInstance(),
+      getRuntimePlayerId: () => Engine.getRuntimePlayerId(),
+      getEntityManager: () => Engine.getEntityManager(),
+    },
   });
   console.log('[RuntimeBootstrap] Active enemy runtime path: DummyEnemySystem + PathfindingSystem');
 
