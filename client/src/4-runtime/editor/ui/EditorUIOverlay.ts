@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 /**
  * Editor UI Overlay Manager
  * 
@@ -44,7 +45,7 @@ export class EditorUIOverlay {
     this.container.style.overflow = 'hidden';
 
     this.isInitialized = true;
-    console.log('[EditorUIOverlay] Initialized DOM overlay layer');
+    editorLog('[EditorUIOverlay] Initialized DOM overlay layer');
   }
 
   /**

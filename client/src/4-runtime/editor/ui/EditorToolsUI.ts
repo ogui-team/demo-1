@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 /**
  * Editor Tools UI Manager
  * 
@@ -20,7 +21,7 @@ export class EditorToolsUI {
    */
   initialize(): void {
     if (this.isInitialized) {
-      console.warn('[EditorToolsUI] Already initialized');
+      editorWarn('[EditorToolsUI] Already initialized');
       return;
     }
 
@@ -62,7 +63,7 @@ export class EditorToolsUI {
     this.show();
 
     this.isInitialized = true;
-    console.log('[EditorToolsUI] Editor tools UI initialized (hidden by default)');
+    editorLog('[EditorToolsUI] Editor tools UI initialized (hidden by default)');
   }
 
   /**

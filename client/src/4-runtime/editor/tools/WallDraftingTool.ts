@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 import * as THREE from 'three';
 import { Entity, gameBus, SceneGraph } from '@engine/1-kernel/core/public-api';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
@@ -172,7 +173,7 @@ export class WallDraftingTool {
         try {
           this.cancelCurrentSegment();
         } catch (error) {
-          console.error('[WallDraftingTool] Error canceling segment on Escape', {
+          editorError('[WallDraftingTool] Error canceling segment on Escape', {
             error: error instanceof Error ? error.message : String(error),
             draftState: this.draftState,
           });
@@ -188,7 +189,7 @@ export class WallDraftingTool {
           timestamp: Date.now(),
         });
       } catch (error) {
-        console.error('[WallDraftingTool] Error emitting mode change on Escape', error);
+        editorError('[WallDraftingTool] Error emitting mode change on Escape', error);
       }
       return true;
     }
@@ -196,7 +197,7 @@ export class WallDraftingTool {
       try {
         this.clearDraftedGeometry();
       } catch (error) {
-        console.error('[WallDraftingTool] Error clearing draft on C key', {
+        editorError('[WallDraftingTool] Error clearing draft on C key', {
           error: error instanceof Error ? error.message : String(error),
         });
         // Continue gracefully
@@ -601,7 +602,7 @@ export class WallDraftingTool {
 
   private commitClosedRoomsToWorld(): number {
     if (!this.entityManager || !this.entityRenderer) {
-      console.warn('[WallDraftingTool] Unable to create room entities because editor entity services are unavailable.');
+      editorWarn('[WallDraftingTool] Unable to create room entities because editor entity services are unavailable.');
       return 0;
     }
 
@@ -703,7 +704,7 @@ export class WallDraftingTool {
         // Assign biome metadata
         if (this.biomeSystem) {
           this.biomeSystem.assignBiomeToRoom(roomId, this.selectedBiome);
-          console.log('[WallDraftingTool] Room biome assigned', {
+          editorLog('[WallDraftingTool] Room biome assigned', {
             roomId,
             biome: this.selectedBiome,
           });
@@ -713,13 +714,13 @@ export class WallDraftingTool {
           totalEntitiesCreated += this.spawnBiomeDecorationsForRoom(roomId, roomPolygon, this.selectedBiome);
         }
       } catch (error) {
-        console.error('[WallDraftingTool] Error grouping room entities', error);
+        editorError('[WallDraftingTool] Error grouping room entities', error);
       }
     }
 
     if (totalEntitiesCreated > 0) {
       this.clearDraftedGeometry();
-      console.log('[WallDraftingTool] Room committed', {
+      editorLog('[WallDraftingTool] Room committed', {
         totalEntities: totalEntitiesCreated,
         walls: wallIds.length,
         floor: !!floorId,
@@ -743,7 +744,7 @@ export class WallDraftingTool {
       const { center, area, bounds } = roomPolygon;
 
       if (area < 0.1) {
-        console.warn('[WallDraftingTool] Room area too small for floor');
+        editorWarn('[WallDraftingTool] Room area too small for floor');
         return null;
       }
 
@@ -791,7 +792,7 @@ export class WallDraftingTool {
         this.entityRenderer.syncEntity(floorEntity);
       }
 
-      console.log('[WallDraftingTool] Floor created', {
+      editorLog('[WallDraftingTool] Floor created', {
         id: floorEntity.id,
         center,
         area: area.toFixed(2),
@@ -800,7 +801,7 @@ export class WallDraftingTool {
 
       return floorEntity.id;
     } catch (error) {
-      console.error('[WallDraftingTool] Error creating floor', error);
+      editorError('[WallDraftingTool] Error creating floor', error);
       return null;
     }
   }
@@ -841,7 +842,7 @@ export class WallDraftingTool {
       }
 
       if (!found) {
-        console.warn('[WallDraftingTool] Incomplete closed room loop detected');
+        editorWarn('[WallDraftingTool] Incomplete closed room loop detected');
         return null;
       }
     }
@@ -931,7 +932,7 @@ export class WallDraftingTool {
       }
 
       if (!placed) {
-        console.warn('[WallDraftingTool] Unable to place biome decoration inside room', {
+        editorWarn('[WallDraftingTool] Unable to place biome decoration inside room', {
           roomId,
           biome,
           prefabId,
@@ -940,7 +941,7 @@ export class WallDraftingTool {
     }
 
     if (created > 0) {
-      console.log('[WallDraftingTool] Biome decorations spawned', {
+      editorLog('[WallDraftingTool] Biome decorations spawned', {
         roomId,
         biome,
         count: created,

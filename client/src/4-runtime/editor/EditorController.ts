@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
 import * as THREE from 'three';
 import { getCamera } from '../../2-systems/render/Camera';
 import { canWriteCamera, getCameraStateAdapter } from '../../2-systems/camera/CameraStateAdapter';
@@ -75,7 +76,7 @@ export class EditorController {
       changedCount: 1,
     });
 
-    console.log('[Editor] Camera enabled');
+    editorLog('[Editor] Camera enabled');
   }
 
   /**
@@ -87,7 +88,7 @@ export class EditorController {
     this.enabled = false;
     // CRITICAL: Clear keys immediately to prevent stale key state in next context
     if (this.keys.size > 0) {
-      console.warn('[EditorController] Clearing stale keys on disable', {
+      editorWarn('[EditorController] Clearing stale keys on disable', {
         count: this.keys.size,
         keys: Array.from(this.keys),
       });
@@ -99,7 +100,7 @@ export class EditorController {
       path: 'editorController.enabled',
       changedCount: 1,
     });
-    console.log('[Editor] Camera disabled');
+    editorLog('[Editor] Camera disabled');
   }
 
   forceSessionReset(reason = 'exit_play_mode'): void {
@@ -119,7 +120,7 @@ export class EditorController {
     if (!this._updateLogCount) this._updateLogCount = 0;
     this._updateLogCount++;
     if (this._updateLogCount % 100 === 0) {
-      console.debug(`[EditorController.update] called (every 100 frames). Enabled=${this.enabled}, Keys=${this.keys.size}`);
+      editorLog(`[EditorController.update] called (every 100 frames). Enabled=${this.enabled}, Keys=${this.keys.size}`);
     }
 
     if (!this.enabled) return;

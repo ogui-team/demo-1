@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
 /**
  * Transform System Demo & Usage Examples
  * 
@@ -21,10 +22,10 @@ import { Entity, Vector3, Transform } from '@engine/1-kernel/core/public-api';
 export function exampleGetTransformSystem() {
   const transformSystem = Engine.getTransformSystem();
   if (!transformSystem) {
-    console.error('Transform system not initialized');
+    editorError('Transform system not initialized');
     return;
   }
-  console.log('✓ Transform system available');
+  editorLog('✓ Transform system available');
 }
 
 /**
@@ -40,7 +41,7 @@ export function exampleGetPosition() {
   if (!entity) return;
 
   const position = transformSystem.getPosition(entity);
-  console.log('Entity position:', position);
+  editorLog('Entity position:', position);
   // Output: { x: 5, y: 1, z: -3 }
 }
 
@@ -59,11 +60,11 @@ export function exampleSetPosition() {
 
   // Set position (updates both entity and StateManager)
   transformSystem.setPosition(entity, { x: 10, y: 2, z: 0 });
-  console.log('✓ Position updated');
+  editorLog('✓ Position updated');
 
   // Verify it was stored in state
   const pos = transformSystem.getPosition(entity);
-  console.log('Verified position:', pos);
+  editorLog('Verified position:', pos);
 }
 
 /**
@@ -80,7 +81,7 @@ export function exampleTranslate() {
 
   // Move 1 unit right, 0.5 units up, -2 units forward
   transformSystem.translate(entity, 1, 0.5, -2);
-  console.log('✓ Entity translated');
+  editorLog('✓ Entity translated');
 }
 
 /**
@@ -98,7 +99,7 @@ export function exampleRotate() {
   // Rotate 45 degrees (π/4 radians) around Y axis
   const angle = Math.PI / 4;
   transformSystem.rotateAxis(entity, 'y', angle);
-  console.log('✓ Entity rotated 45° around Y axis');
+  editorLog('✓ Entity rotated 45° around Y axis');
 }
 
 /**
@@ -115,11 +116,11 @@ export function exampleScale() {
 
   // Double size in X, keep Y/Z same
   transformSystem.scale(entity, 2, 1, 1);
-  console.log('✓ Entity scaled');
+  editorLog('✓ Entity scaled');
 
   // Or scale uniformly
   transformSystem.scale(entity, 1.5); // 1.5x on all axes
-  console.log('✓ Entity uniformly scaled to 1.5x');
+  editorLog('✓ Entity uniformly scaled to 1.5x');
 }
 
 /**
@@ -135,7 +136,7 @@ export function exampleGetFullTransform() {
   if (!entity) return;
 
   const transform = transformSystem.getTransform(entity);
-  console.log('Full transform:', transform);
+  editorLog('Full transform:', transform);
   // Output: { position: {...}, rotation: {...}, scale: {...} }
 }
 
@@ -156,7 +157,7 @@ export function exampleSetFullTransform() {
     rotation: { x: 0, y: Math.PI / 2, z: 0 },
     scale: { x: 2, y: 2, z: 2 },
   });
-  console.log('✓ Full transform set');
+  editorLog('✓ Full transform set');
 }
 
 /**
@@ -174,9 +175,9 @@ export function exampleSubscribeToTransform() {
 
   // Subscribe to any transform changes
   const unsubscribe = transformSystem.subscribe(entity, (newTransform, oldTransform) => {
-    console.log('Transform changed:');
-    console.log('  Old:', oldTransform);
-    console.log('  New:', newTransform);
+    editorLog('Transform changed:');
+    editorLog('  Old:', oldTransform);
+    editorLog('  New:', newTransform);
 
     // Update UI inspector panels, visual gizmos, etc.
     updateInspectorPanel(entity, newTransform);
@@ -217,7 +218,7 @@ export function exampleCreateAndTransform() {
   transformSystem.setPosition(entity, { x: 5, y: 2, z: -3 });
   transformSystem.rotateAxis(entity, 'y', Math.PI / 4);
 
-  console.log('✓ Entity created and transformed:', transformSystem.getTransform(entity));
+  editorLog('✓ Entity created and transformed:', transformSystem.getTransform(entity));
 }
 
 /**
@@ -288,7 +289,7 @@ export function exampleEditorGizmo() {
         break;
     }
 
-    console.log(`✓ ${transformType} changed for ${entityId}`);
+    editorLog(`✓ ${transformType} changed for ${entityId}`);
   }
 
   // UI form submission
@@ -318,7 +319,7 @@ export function exampleBatchTransform() {
     });
   });
 
-  console.log(`✓ Transformed ${enemies.length} enemies`);
+  editorLog(`✓ Transformed ${enemies.length} enemies`);
 }
 
 /**
@@ -333,7 +334,7 @@ export function exampleGetAllTransforms() {
   const allTransforms = transformSystem.getAllTransforms();
 
   allTransforms.forEach((transform, entityId) => {
-    console.log(`${entityId}:`, transform);
+    editorLog(`${entityId}:`, transform);
   });
 
   // Output:
@@ -357,7 +358,7 @@ export function exampleRestoreTransformFromState() {
   // Sync entity's transform from StateManager
   // (useful after loading from save)
   transformSystem.syncFromState(entity);
-  console.log('✓ Entity restored from state:', transformSystem.getTransform(entity));
+  editorLog('✓ Entity restored from state:', transformSystem.getTransform(entity));
 }
 
 /**
@@ -383,12 +384,12 @@ export function exampleVerifyStateConsistency() {
   // They should match!
   const match =
     JSON.stringify(systemTransform) === JSON.stringify(entityTransform);
-  console.log('State consistency check:', match ? '✓ PASS' : '✗ FAIL');
+  editorLog('State consistency check:', match ? '✓ PASS' : '✗ FAIL');
 
   if (!match) {
-    console.warn('Transforms do not match!');
-    console.log('System:', systemTransform);
-    console.log('Entity:', entityTransform);
+    editorWarn('Transforms do not match!');
+    editorLog('System:', systemTransform);
+    editorLog('Entity:', entityTransform);
   }
 }
 
@@ -443,7 +444,7 @@ function updateInspectorPanel(entity: Entity, transform: Transform) {
   subscribe: exampleSubscribeToTransform,
 };
 
-console.log(
+editorLog(
   '%c[Transform System Demo Loaded]%c\nUsage: TransformAPI.getPosition(), TransformAPI.setPosition(), etc.\nSee TransformSystemDemo.ts for all examples.',
   'color: #0f0; font-weight: bold;',
   'color: #aaa;'

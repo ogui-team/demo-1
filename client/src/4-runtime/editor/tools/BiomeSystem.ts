@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 /**
  * Biome System
  * Manages different room biomes with associated assets and visual properties
@@ -135,7 +136,7 @@ export class BiomeSystem {
    */
   assignBiomeToRoom(roomId: string, biome: BiomeType): void {
     if (!this.biomeDefs[biome]) {
-      console.warn('[BiomeSystem] Unknown biome type', { biome, available: Object.keys(this.biomeDefs) });
+      editorWarn('[BiomeSystem] Unknown biome type', { biome, available: Object.keys(this.biomeDefs) });
       return;
     }
 
@@ -145,7 +146,7 @@ export class BiomeSystem {
       assignedAt: Date.now(),
     });
 
-    console.log('[BiomeSystem] Room assigned to biome', {
+    editorLog('[BiomeSystem] Room assigned to biome', {
       roomId,
       biome,
       label: this.biomeDefs[biome].label,
@@ -248,7 +249,7 @@ export class BiomeSystem {
    */
   updateBiomeDefinition(biome: BiomeType, updates: Partial<BiomeDefinition>): void {
     if (!this.biomeDefs[biome]) {
-      console.warn('[BiomeSystem] Cannot update unknown biome', { biome });
+      editorWarn('[BiomeSystem] Cannot update unknown biome', { biome });
       return;
     }
 
@@ -257,6 +258,6 @@ export class BiomeSystem {
       ...updates,
     };
 
-    console.log('[BiomeSystem] Biome definition updated', { biome, updates });
+    editorLog('[BiomeSystem] Biome definition updated', { biome, updates });
   }
 }

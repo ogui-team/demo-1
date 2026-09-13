@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
 /**
  * Game Console
  * CS 1.6-style in-game command console.
@@ -197,7 +198,7 @@ export class GameConsole {
 
   private submit(): void {
     if (!this.inputEl || typeof this.inputEl.value !== 'string') {
-      console.warn('[Console] submit() called but inputEl is not ready');
+      editorWarn('[Console] submit() called but inputEl is not ready');
       return;
     }
     const raw = (this.inputEl.value || '').trim();

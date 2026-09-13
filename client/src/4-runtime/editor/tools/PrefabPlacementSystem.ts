@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 import * as THREE from 'three';
 import {
   Entity,
@@ -786,7 +787,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     }
 
     if (!mesh) {
-      console.error('[PrefabPlacementSystem] Failed to materialize mesh for placed prefab entity', {
+      editorError('[PrefabPlacementSystem] Failed to materialize mesh for placed prefab entity', {
         prefabId,
         entityId: entity.id,
       });
@@ -795,7 +796,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
 
     if (!this.isObjectInScene(mesh, engineScene)) {
       engineScene.add(mesh);
-      console.warn('[PrefabPlacementSystem] Reattached detached prefab mesh to active engine scene', {
+      editorWarn('[PrefabPlacementSystem] Reattached detached prefab mesh to active engine scene', {
         prefabId,
         entityId: entity.id,
       });
@@ -803,7 +804,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
 
     const assetKey = this.getAssetKeyFromRenderComponent(entity);
     if (assetKey && this.isFallbackMesh(mesh)) {
-      console.error('[AssetLoader] Failed to load mesh for:', assetKey);
+      editorError('[AssetLoader] Failed to load mesh for:', assetKey);
     }
   }
 
@@ -836,6 +837,6 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
 
   private log(message: string): void {
     if (!this.enableLogging) return;
-    console.log(`[PrefabPlacementSystem] ${message}`);
+    editorLog(`[PrefabPlacementSystem] ${message}`);
   }
 }

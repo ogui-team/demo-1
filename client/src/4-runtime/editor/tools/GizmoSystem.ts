@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 /**
  * Gizmo System
  * Provides visual transform manipulation gizmos for selected entities
@@ -198,7 +199,7 @@ export class GizmoSystem {
     (this.raycaster as any).params.Line = { threshold: 0.05 };
 
     if (this.config.enableLogging) {
-      console.log('[GizmoSystem] Initialized');
+      editorLog('[GizmoSystem] Initialized');
     }
   }
 
@@ -372,7 +373,7 @@ export class GizmoSystem {
     this.enabled = true;
 
     if (this.config.enableLogging) {
-      console.log('[GizmoSystem] Enabled');
+      editorLog('[GizmoSystem] Enabled');
     }
   }
 
@@ -388,7 +389,7 @@ export class GizmoSystem {
     this.detachEntity();
 
     if (this.config.enableLogging) {
-      console.log('[GizmoSystem] Disabled');
+      editorLog('[GizmoSystem] Disabled');
     }
   }
 
@@ -403,7 +404,7 @@ export class GizmoSystem {
     }
 
     if (this.config.enableLogging) {
-      console.log(`[GizmoSystem] Attached to entity: ${this.selectedEntityId}`);
+      editorLog(`[GizmoSystem] Attached to entity: ${this.selectedEntityId}`);
     }
   }
 
@@ -440,7 +441,7 @@ export class GizmoSystem {
     this.hideGizmo();
 
     if (this.config.enableLogging) {
-      console.log('[GizmoSystem] Detached from entity');
+      editorLog('[GizmoSystem] Detached from entity');
     }
   }
 
@@ -452,7 +453,7 @@ export class GizmoSystem {
       this.toolCoordinator?.endGizmoDrag(reason);
     }
     if (wasDragging && this.config.enableLogging) {
-      console.log(`[GizmoSystem] Interaction cancelled: ${reason}`);
+      editorLog(`[GizmoSystem] Interaction cancelled: ${reason}`);
     }
   }
 
@@ -464,7 +465,7 @@ export class GizmoSystem {
     this.updateGizmoVisuals();
 
     if (this.config.enableLogging) {
-      console.log(`[GizmoSystem] Mode changed to: ${mode}`);
+      editorLog(`[GizmoSystem] Mode changed to: ${mode}`);
     }
   }
 
@@ -583,7 +584,7 @@ export class GizmoSystem {
     }
 
     if (this.config.enableLogging) {
-      console.log(`[GizmoSystem] Syncing transform binding via ${reason}: ${this.selectedTransformBindingPath}`);
+      editorLog(`[GizmoSystem] Syncing transform binding via ${reason}: ${this.selectedTransformBindingPath}`);
     }
 
     this.updateGizmoVisuals();
@@ -754,7 +755,7 @@ export class GizmoSystem {
           this.isDraggingBody = false;
           this.setupDragPlane(axisHits[0].point);
           if (this.config.enableLogging) {
-            console.log(`[GizmoSystem] Axis drag start: ${axisName}`);
+            editorLog(`[GizmoSystem] Axis drag start: ${axisName}`);
           }
           break;
         }
@@ -774,7 +775,7 @@ export class GizmoSystem {
         this.draggedAxis = null;
         this.setupDragPlane(bodyHits[0].point);
         if (this.config.enableLogging) {
-          console.log('[GizmoSystem] Free-body drag start');
+          editorLog('[GizmoSystem] Free-body drag start');
         }
         return true;
       }
@@ -866,7 +867,7 @@ export class GizmoSystem {
         this.applyScale(worldDelta);
       }
     } catch (error) {
-      console.error('[GizmoSystem] Transform update aborted', error);
+      editorError('[GizmoSystem] Transform update aborted', error);
       this.cancelInteraction('transform_update_error');
       return false;
     }
@@ -1090,7 +1091,7 @@ export class GizmoSystem {
   handlePointerUp(_event: MouseEvent): boolean {
     const wasDragging = this.draggedAxis !== null || this.isDraggingBody;
     if (this.draggedAxis && this.config.enableLogging) {
-      console.log(`[GizmoSystem] Drag ended on axis: ${this.draggedAxis}`);
+      editorLog(`[GizmoSystem] Drag ended on axis: ${this.draggedAxis}`);
     }
     this.draggedAxis = null;
     this.isDraggingBody = false;
@@ -1116,7 +1117,7 @@ export class GizmoSystem {
     this.setMode(next);
 
     if (this.config.enableLogging) {
-      console.log(`[GizmoSystem] Mode via double-click: ${next}`);
+      editorLog(`[GizmoSystem] Mode via double-click: ${next}`);
     }
 
     return true;
@@ -1183,7 +1184,7 @@ export class GizmoSystem {
 
       return true;
     } catch (error) {
-      console.error(`[GizmoSystem] Invalid transform target during ${accessor}`, {
+      editorError(`[GizmoSystem] Invalid transform target during ${accessor}`, {
         entityId,
         error,
       });
@@ -1261,7 +1262,7 @@ export class GizmoSystem {
     if (this.stateManager) return true;
     if (!this.warnedBeforeInit) {
       this.warnedBeforeInit = true;
-      console.warn(`[GizmoSystem] ${accessor} called before state manager/context was available`);
+      editorWarn(`[GizmoSystem] ${accessor} called before state manager/context was available`);
     }
     return false;
   }

@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 import * as THREE from 'three';
 import {
   gameBus,
@@ -328,7 +329,7 @@ export class EditorPainterSystem implements RoutedInputHandler {
 
   private log(message: string): void {
     if (!this.enableLogging) return;
-    console.log(`[EditorPainterSystem] ${message}`);
+    editorLog(`[EditorPainterSystem] ${message}`);
   }
 }
 

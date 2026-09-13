@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
 import {
   Entity,
   gameBus,
@@ -168,7 +169,7 @@ export class SceneSerializationSystem {
 
     const entries = Array.isArray(scene.entities) ? scene.entities : [];
     if (!Array.isArray(scene.entities)) {
-      console.warn('[SceneSerialization] Scene payload has no entities array; nothing will be recreated', { version: scene.version });
+      editorWarn('[SceneSerialization] Scene payload has no entities array; nothing will be recreated', { version: scene.version });
     }
 
     for (const entry of entries) {
@@ -319,7 +320,7 @@ export class SceneSerializationSystem {
         skipAuthoritySync,
       });
       if (!entity) {
-        console.warn(`[SceneSerialization] Failed to instantiate prefab "${entry.prefabId}" for entity "${entry.sourceEntityId}"`);
+        editorWarn(`[SceneSerialization] Failed to instantiate prefab "${entry.prefabId}" for entity "${entry.sourceEntityId}"`);
         return null;
       }
       this.applySerializedComponents(entity, entry.components);
@@ -338,7 +339,7 @@ export class SceneSerializationSystem {
     }
 
     if (entry.kind === 'prefab' && !entry.prefabId) {
-      console.warn(`[SceneSerialization] Entity "${entry.sourceEntityId}" is marked kind "prefab" but has no prefabId; falling back to a plain entity`);
+      editorWarn(`[SceneSerialization] Entity "${entry.sourceEntityId}" is marked kind "prefab" but has no prefabId; falling back to a plain entity`);
     }
 
     const entity = this.entityManager.createEntity(entry.entityType, { position, rotation, scale });
@@ -361,7 +362,7 @@ export class SceneSerializationSystem {
     const hasCollider = Boolean(entry.components?.collider);
     const hasRenderMesh = Boolean(entry.components?.renderMesh);
     if (!hasCollider && !hasRenderMesh) {
-      console.warn(`[SceneSerialization] Entity "${entry.sourceEntityId}" (${entry.entityType}) has no collider or renderMesh component`);
+      editorWarn(`[SceneSerialization] Entity "${entry.sourceEntityId}" (${entry.entityType}) has no collider or renderMesh component`);
     }
   }
 
@@ -381,7 +382,7 @@ export class SceneSerializationSystem {
 
   private log(message: string): void {
     if (!this.enableLogging) return;
-    console.log(`[SceneSerializationSystem] ${message}`);
+    editorLog(`[SceneSerializationSystem] ${message}`);
   }
 }
 
@@ -408,7 +409,7 @@ function compareSceneEntries(left: SerializedSceneEntity, right: SerializedScene
 
 function cloneVector3(vector: Vector3 | null | undefined, fallback: Vector3 = { x: 0, y: 0, z: 0 }): Vector3 {
   if (!vector || typeof vector.x !== 'number' || typeof vector.y !== 'number' || typeof vector.z !== 'number') {
-    console.warn('[SceneSerialization] Malformed transform vector encountered, using fallback', { vector, fallback });
+    editorWarn('[SceneSerialization] Malformed transform vector encountered, using fallback', { vector, fallback });
     return { ...fallback };
   }
   return {

@@ -15,7 +15,7 @@
  * selectionSystem.enable();
  * 
  * selectionSystem.onSelect((entityId: string) => {
- *   console.log('Selected entity:', entityId);
+ *   editorLog('Selected entity:', entityId);
  * });
  * ```
  */
@@ -28,12 +28,29 @@ import { SceneGraph } from '@engine/1-kernel/core/public-api';
 import { matchesRaycastLayers } from '@engine/1-kernel/core/public-api';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { editorError, editorLog, editorWarn } from '../EditorLogger';
 
 interface SelectionEntityManagerAdapter {
   onEntityCreated(callback: (entity: Entity) => void): () => void;
   onEntityDestroyed(callback: (entity: Entity) => void): () => void;
   onEntityUpdated(callback: (entity: Entity) => void): () => void;
   getEntities(): Entity[];
+}
+
+/**
+ * Structural facade of ModeManager (2-systems/gameplay/modes/ModeManager.ts).
+ * Only the surface the selection system may consume; the concrete ModeManager
+ * satisfies this structurally without knowing about it.
+ */
+export interface SelectionModeManagerFacade {
+  getMode?(): string;
+  registerListener?(listener: {
+    onEnterEditor?(): void;
+    onExitEditor?(): void;
+    onEnterPlay?(): void;
+    onExitPlay?(): void;
+    onMenuPreviewChange?(active: boolean): void;
+  }): () => void;
 }
 
 export interface SelectionSystemConfig {
@@ -49,7 +66,7 @@ interface Subscription {
 export class SelectionSystem {
   private scene: THREE.Scene;
   private entityManager: SelectionEntityManagerAdapter;
-  private modeManager: any;
+  private modeManager: SelectionModeManagerFacade | null;
   private camera: THREE.Camera | null;
   private config: Required<SelectionSystemConfig>;
   private systemContext: SystemContext | null = null;
@@ -83,7 +100,7 @@ export class SelectionSystem {
   constructor(
     scene: THREE.Scene,
     entityManager: SelectionEntityManagerAdapter,
-    modeManager: any,
+    modeManager: SelectionModeManagerFacade | null,
     camera: THREE.Camera,
     config: SelectionSystemConfig = {}
   ) {
@@ -112,7 +129,7 @@ export class SelectionSystem {
     );
 
     if (this.config.enableLogging) {
-      console.log('[SelectionSystem] Initialized');
+      editorLog('[SelectionSystem] Initialized');
     }
   }
 
@@ -127,7 +144,7 @@ export class SelectionSystem {
     this.entityCreatedSubscriber = this.entityManager.onEntityCreated((entity: Entity) => {
       this.selectableEntities.set(entity.id, entity);
       if (this.config.enableLogging) {
-        console.log(`[SelectionSystem] Added selectable entity: ${entity.id}`);
+        editorLog(`[SelectionSystem] Added selectable entity: ${entity.id}`);
       }
     });
 
@@ -137,7 +154,7 @@ export class SelectionSystem {
         this.deselect();
       }
       if (this.config.enableLogging) {
-        console.log(`[SelectionSystem] Removed selectable entity: ${entity.id}`);
+        editorLog(`[SelectionSystem] Removed selectable entity: ${entity.id}`);
       }
     });
 
@@ -152,7 +169,7 @@ export class SelectionSystem {
     });
 
     if (this.config.enableLogging) {
-      console.log('[SelectionSystem] Enabled');
+      editorLog('[SelectionSystem] Enabled');
     }
   }
 
@@ -171,7 +188,7 @@ export class SelectionSystem {
     this.selectableEntities.clear();
 
     if (this.config.enableLogging) {
-      console.log('[SelectionSystem] Disabled');
+      editorLog('[SelectionSystem] Disabled');
     }
   }
 
@@ -268,7 +285,7 @@ export class SelectionSystem {
     const selectionHit = this.performSelection(event.shiftKey || event.ctrlKey || event.metaKey);
 
     if (this.config.enableLogging) {
-      console.log(
+      editorLog(
         `[SelectionSystem] Click detected at (${this.mouse.x.toFixed(2)}, ${this.mouse.y.toFixed(2)})`
       );
     }
@@ -406,7 +423,7 @@ export class SelectionSystem {
   selectEntity(entityId: string): void {
     if (!this.selectableEntities.has(entityId)) {
       if (this.config.enableLogging) {
-        console.warn(`[SelectionSystem] Cannot select unknown entity: ${entityId}`);
+        editorWarn(`[SelectionSystem] Cannot select unknown entity: ${entityId}`);
       }
       return;
     }
@@ -425,14 +442,14 @@ export class SelectionSystem {
     this.updateSelectionOutlines();
 
     if (this.config.enableLogging) {
-      console.log(`[SelectionSystem] Selected entity: ${entityId}`);
+      editorLog(`[SelectionSystem] Selected entity: ${entityId}`);
     }
   }
 
   toggleEntity(entityId: string): void {
     if (!this.selectableEntities.has(entityId)) {
       if (this.config.enableLogging) {
-        console.warn(`[SelectionSystem] Cannot toggle unknown entity: ${entityId}`);
+        editorWarn(`[SelectionSystem] Cannot toggle unknown entity: ${entityId}`);
       }
       return;
     }
@@ -442,7 +459,7 @@ export class SelectionSystem {
       this.notifyDeselection(entityId);
       this.updateSelectionOutlines();
       if (this.config.enableLogging) {
-        console.log(`[SelectionSystem] Deselected entity: ${entityId}`);
+        editorLog(`[SelectionSystem] Deselected entity: ${entityId}`);
       }
       return;
     }
@@ -452,7 +469,7 @@ export class SelectionSystem {
     this.updateSelectionOutlines();
 
     if (this.config.enableLogging) {
-      console.log(`[SelectionSystem] Multi-selected entity: ${entityId}`);
+      editorLog(`[SelectionSystem] Multi-selected entity: ${entityId}`);
     }
   }
 
@@ -466,7 +483,7 @@ export class SelectionSystem {
       this.selectedEntityIds.delete(id);
       this.notifyDeselection(id);
       if (this.config.enableLogging) {
-        console.log(`[SelectionSystem] Deselected entity: ${id}`);
+        editorLog(`[SelectionSystem] Deselected entity: ${id}`);
       }
     }
 
@@ -652,7 +669,7 @@ export class SelectionSystem {
         try {
           subscriber.callback(entityId);
         } catch (error) {
-          console.error('[SelectionSystem] Error in selection callback:', error);
+          editorError('[SelectionSystem] Error in selection callback', error);
         }
       }
     }
@@ -667,7 +684,7 @@ export class SelectionSystem {
         try {
           subscriber.callback(entityId);
         } catch (error) {
-          console.error('[SelectionSystem] Error in deselection callback:', error);
+          editorError('[SelectionSystem] Error in deselection callback', error);
         }
       }
     }

@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
 import {
   Entity,
   gameBus,
@@ -371,7 +372,7 @@ export class ComponentInspector {
 
   private log(message: string): void {
     if (!this.enableLogging) return;
-    console.log(`[ComponentInspector] ${message}`);
+    editorLog(`[ComponentInspector] ${message}`);
   }
 }
 

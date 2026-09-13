@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 /**
  * Room Grouping System
  * Organizes walls, floors, and decorations into hierarchical room groups
@@ -170,7 +171,7 @@ export class RoomGroupingSystem {
       this.sceneGraph.addChild(floorGroupId, floorId);
     }
 
-    console.log('[RoomGroupingSystem] Room created', {
+    editorLog('[RoomGroupingSystem] Room created', {
       roomId,
       label,
       biome,
@@ -187,7 +188,7 @@ export class RoomGroupingSystem {
   addDecorationToRoom(roomId: string, decorationId: string): void {
     const room = this.rooms.get(roomId);
     if (!room) {
-      console.warn('[RoomGroupingSystem] Room not found', { roomId });
+      editorWarn('[RoomGroupingSystem] Room not found', { roomId });
       return;
     }
 
@@ -198,7 +199,7 @@ export class RoomGroupingSystem {
       this.sceneGraph.addChild(roomId, decorationId);
     }
 
-    console.log('[RoomGroupingSystem] Decoration added to room', {
+    editorLog('[RoomGroupingSystem] Decoration added to room', {
       roomId,
       decorationId,
       totalDecorations: room.decorationIds.length,
@@ -239,12 +240,12 @@ export class RoomGroupingSystem {
   setRoomBiome(roomId: string, biome: BiomeType): void {
     const room = this.rooms.get(roomId);
     if (!room) {
-      console.warn('[RoomGroupingSystem] Room not found', { roomId });
+      editorWarn('[RoomGroupingSystem] Room not found', { roomId });
       return;
     }
 
     room.biome = biome;
-    console.log('[RoomGroupingSystem] Room biome updated', { roomId, biome });
+    editorLog('[RoomGroupingSystem] Room biome updated', { roomId, biome });
   }
 
   /**

@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 import * as THREE from 'three';
 import { Entity, gameBus, type RoutedInputHandler } from '@engine/1-kernel/core/public-api';
 import { getCamera, switchToOrthographicCamera, switchToPerspectiveCamera } from '../../../2-systems/render/Camera';
@@ -334,12 +335,12 @@ export class SplineDraftingTool implements RoutedInputHandler {
 
   private commitDraft(): number {
     if (!this.entityManager || !this.placementFinalizer) {
-      console.warn('[SplineDraftingTool] Cannot commit spline without entity services');
+      editorWarn('[SplineDraftingTool] Cannot commit spline without entity services');
       return 0;
     }
 
     if (this.points.length < 2) {
-      console.warn('[SplineDraftingTool] Cannot commit spline with fewer than 2 points');
+      editorWarn('[SplineDraftingTool] Cannot commit spline with fewer than 2 points');
       return 0;
     }
 

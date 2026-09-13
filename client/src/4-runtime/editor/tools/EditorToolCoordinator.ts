@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 import {
   gameBus,
   type EditorTool,
@@ -331,6 +332,6 @@ export class EditorToolCoordinator {
 
   private log(message: string): void {
     if (!this.enableLogging) return;
-    console.log(`[EditorToolCoordinator] ${message}`);
+    editorLog(`[EditorToolCoordinator] ${message}`);
   }
 }

@@ -1,3 +1,4 @@
+import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
 /**
  * Editor Menu
  * In-game UI for object placement, property editing, and entity management
@@ -143,7 +144,7 @@ export class EditorMenu {
     this.initializeBuiltinSpawnEntries();
 
     if (this.config.enableLogging) {
-      console.log('[EditorMenu] Initialized');
+      editorLog('[EditorMenu] Initialized');
     }
 
     // Connect selection system
@@ -201,7 +202,7 @@ export class EditorMenu {
       this.startPreviewLoop();
 
       if (this.config.enableLogging) {
-        console.log('[EditorMenu] Opened');
+        editorLog('[EditorMenu] Opened');
       }
     }
   }
@@ -219,7 +220,7 @@ export class EditorMenu {
       this.disposePreviewRenderers();
 
       if (this.config.enableLogging) {
-        console.log('[EditorMenu] Closed');
+        editorLog('[EditorMenu] Closed');
       }
     }
   }
@@ -920,7 +921,7 @@ export class EditorMenu {
     const stateManager = Engine.getStateManagerInstance();
 
     if (!entityManager || !entityRenderer || !stateManager) {
-      console.warn('[EditorMenu] Required systems not available');
+      editorWarn('[EditorMenu] Required systems not available');
       return null;
     }
 
@@ -998,7 +999,7 @@ export class EditorMenu {
     const stateManager = Engine.getStateManagerInstance();
 
     if (!entityManager || !entityRenderer || !stateManager) {
-      console.warn('[EditorMenu] Required systems not available for item pickup spawn');
+      editorWarn('[EditorMenu] Required systems not available for item pickup spawn');
       return null;
     }
 
@@ -1025,7 +1026,7 @@ export class EditorMenu {
     const entityRenderer = Engine.getEntityRenderer();
     const stateManager = Engine.getStateManagerInstance();
     if (!entityManager || !entityRenderer || !stateManager) {
-      console.warn('[EditorMenu] Required systems not available for Dust2 template');
+      editorWarn('[EditorMenu] Required systems not available for Dust2 template');
       return null;
     }
 
@@ -1206,7 +1207,7 @@ export class EditorMenu {
   spawnObject(type: string): Entity | null {
     const spawnPos = this.getSpawnPosition();
     if (!spawnPos) {
-      console.warn('[EditorMenu] Camera not available for spawning');
+      editorWarn('[EditorMenu] Camera not available for spawning');
       return null;
     }
 
@@ -1250,7 +1251,7 @@ export class EditorMenu {
     }
 
     if (this.config.enableLogging) {
-      console.log(`[EditorMenu] Spawned ${entry.id}: ${entity.id}`);
+      editorLog(`[EditorMenu] Spawned ${entry.id}: ${entity.id}`);
     }
 
     return this.finalizeSpawnedEntity(entity, spawnPos);
@@ -1267,7 +1268,7 @@ export class EditorMenu {
     this.refreshEntityList();
 
     if (this.config.enableLogging) {
-      console.log(`[EditorMenu] Selected entity: ${entity.id}`);
+      editorLog(`[EditorMenu] Selected entity: ${entity.id}`);
     }
   }
 
@@ -1326,7 +1327,7 @@ export class EditorMenu {
     this.refreshEntityList();
 
     if (this.config.enableLogging) {
-      console.log(`[EditorMenu] Deleted entity: ${entity.id}`);
+      editorLog(`[EditorMenu] Deleted entity: ${entity.id}`);
     }
   }
 
@@ -1347,7 +1348,7 @@ export class EditorMenu {
         ? this._onEntityRemoveRequest(entity)
         : entityManager.destroyEntity(entity);
       if (!removed && this.config.enableLogging) {
-        console.warn(`[EditorMenu] Failed to remove entity during clearAll: ${entity.id}`);
+        editorWarn(`[EditorMenu] Failed to remove entity during clearAll: ${entity.id}`);
       }
     });
 
