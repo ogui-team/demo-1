@@ -1,6 +1,6 @@
 {
   "name": "ps1-game-server",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "WebSocket server for PS1 game engine",
   "main": "dist/server/src/index.js",
   "scripts": {

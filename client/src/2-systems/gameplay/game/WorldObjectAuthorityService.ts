@@ -1,7 +1,7 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { Entity, Transform, Vector3 } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-type Engine = any;
+import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 
 type PhysicsSystemAdapter = {
   addBody(entityId: string, config: { shape: 'aabb' | 'sphere'; radius?: number; halfExtents?: Vector3; layer?: string; isStatic?: boolean; isTrigger?: boolean; isSensor?: boolean }): void;
@@ -501,7 +501,7 @@ export class WorldObjectAuthorityService {
 
   private recordOperation(operation: string): void {
     this.lastOperation = operation;
-    this.lastUpdatedAt = Engine.time.now();
+    this.lastUpdatedAt = engineTime.now();
   }
 
   private getEntityManager(): EntityManagerAdapter {

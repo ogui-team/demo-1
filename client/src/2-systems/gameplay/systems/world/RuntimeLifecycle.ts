@@ -1,4 +1,4 @@
-type Engine = any;
+import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { createDormantComponent, type DormantComponent } from '../../game/components/DormantComponent';
 import {
@@ -53,7 +53,7 @@ export function setEntityRuntimeLifecycleState(
   state: RuntimeLifecycleState,
   options: LifecycleStateOptions = {},
 ): void {
-  const now = Engine.time.now();
+  const now = engineTime.now();
   const lifecycle = ensureRuntimeLifecycleComponent(entity);
   const nextChunkId = options.chunkId !== undefined ? options.chunkId : (lifecycle.chunkId ?? null);
   const shouldBeDormant = state === 'dormant';

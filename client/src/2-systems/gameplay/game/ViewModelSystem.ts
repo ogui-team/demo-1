@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-type Engine = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { getGeneratedItemTexture } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 const getToolbarSystem = () => (globalThis as any).Engine?.getToolbarSystem?.() ?? null;

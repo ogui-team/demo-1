@@ -1,4 +1,4 @@
-type Engine = any;
+import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 import { Entity, Vector3, HermeticStateStore, CommandProcessor, SYSTEM_TICK_TOKEN } from '@engine/1-kernel/core/public-api';
 import type {
   DeepReadonly,
@@ -189,7 +189,7 @@ export class InventorySystem {
           this.didEmitForceInventoryRefresh = true;
           gameBus.emit('FORCE_INVENTORY_REFRESH', {
             phase: this.activePhase,
-            timestamp: Engine.time.now(),
+            timestamp: engineTime.now(),
           });
         }
       }),

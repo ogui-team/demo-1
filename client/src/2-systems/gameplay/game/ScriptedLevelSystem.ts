@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-type Engine = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { VFXMaker, VFX_PRESETS } from '../systems/rendering/VFXMaker';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
