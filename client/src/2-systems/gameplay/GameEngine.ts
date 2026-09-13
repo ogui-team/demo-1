@@ -24,11 +24,24 @@
  *   game.boot(canvas, MY_GAME_CONFIG);
  */
 
-type Engine = any;
 import type { ProjectConfig } from '@engine/1-kernel/core/public-api';
+
+/**
+ * Engine adapter consumed by GameEngine. Declared locally so the 2-systems
+ * layer never imports from 4-runtime (unidirectional layering); the app layer
+ * passes the concrete foundation bindings when constructing a GameEngine.
+ */
+export interface GameEngineAdapter {
+  init(canvas: HTMLCanvasElement): unknown;
+  setEngineMode(mode: ProjectConfig['defaultMode']): Promise<void> | void;
+  getGasDataRegistry?(): { loadPack(pack: unknown): unknown } | null | undefined;
+  start(): void;
+}
 
 export class GameEngine {
   private booted = false;
+
+  constructor(private readonly engine: GameEngineAdapter) {}
 
   /**
    * Initialise the engine and apply `config`.
@@ -63,12 +76,12 @@ export class GameEngine {
     document.title = config.gameName;
 
     // ── 1. Core engine init ────────────────────────────────────────────────
-    Engine.init(canvas);
+    this.engine.init(canvas);
 
     // ── 2. Default mode ────────────────────────────────────────────────────
     if (config.defaultMode && config.defaultMode !== 'editor') {
       // 'editor' is the default — only switch if the game wants play mode.
-      void Engine.setEngineMode(config.defaultMode);
+      void this.engine.setEngineMode(config.defaultMode);
     }
 
     // ── 3. Game modes ──────────────────────────────────────────────────────
@@ -83,7 +96,7 @@ export class GameEngine {
 
     // ── 5. GAS data pack ───────────────────────────────────────────────────
     if (config.gasDataPack) {
-      const dataRegistry = Engine.getGasDataRegistry();
+      const dataRegistry = this.engine.getGasDataRegistry?.();
       if (dataRegistry) {
         dataRegistry.loadPack(config.gasDataPack as Parameters<typeof dataRegistry.loadPack>[0]);
         console.log('[GameEngine] GAS data pack loaded.');
@@ -99,7 +112,7 @@ export class GameEngine {
     config.onEngineReady?.();
 
     // ── 8. Start the game loop ─────────────────────────────────────────────
-    Engine.start();
+    this.engine.start();
 
     console.log(`[GameEngine] "${config.gameName}" is running.`);
   }

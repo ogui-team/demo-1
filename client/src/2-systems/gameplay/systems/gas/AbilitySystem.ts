@@ -1,22 +1,22 @@
-/**
+﻿/**
  * AbilitySystem.ts
  *
  * The GAS (Gameplay Ability System) core for the ARPG / Looter-Shooter.
  *
  * Responsibilities
- * ────────────────
- * 1. **Cooldown management** per (caster × ability).
- * 2. **Cost enforcement** — Mana and Ammo deducted before execution.
+ * â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+ * 1. **Cooldown management** per (caster Ã— ability).
+ * 2. **Cost enforcement** â€” Mana and Ammo deducted before execution.
  * 3. **Delivery execution** for all four delivery types:
- *      Hitscan   → physics.raycastFirst (mirrors WeaponSystem pattern)
- *      Projectile → physics.addBody + per-frame movement (same loop as WeaponSystem)
- *      AoE        → physics.overlapSphere (instant or ticking zone)
- *      Summon     → entityManager.createEntity + simple AI component
- * 4. **Damage scaling** — raw `ability.damage` multiplied by the caster's
+ *      Hitscan   â†’ physics.raycastFirst (mirrors WeaponSystem pattern)
+ *      Projectile â†’ physics.addBody + per-frame movement (same loop as WeaponSystem)
+ *      AoE        â†’ physics.overlapSphere (instant or ticking zone)
+ *      Summon     â†’ entityManager.createEntity + simple AI component
+ * 4. **Damage scaling** â€” raw `ability.damage` multiplied by the caster's
  *    `DamageMultiplier` attribute and `AttackSpeed` (which reduces cooldowns).
- * 5. **Effect application** — `onHitEffectIds` applied to targets,
+ * 5. **Effect application** â€” `onHitEffectIds` applied to targets,
  *    `onCastEffectIds` applied to the caster.
- * 6. **Multiplayer sync** — sends a server-authoritative gameplay command.
+ * 6. **Multiplayer sync** â€” sends a server-authoritative gameplay command.
  *
  * Dependencies mirror WeaponSystem's constructor pattern so the two can
  * coexist during a gradual migration period.
@@ -39,7 +39,16 @@ import { createPointLightComponent } from '../components/LightComponent';
 import { createProjectileComponent } from '../../game/components/ProjectileComponent';
 import { createSphereCollider } from '../../game/components/ColliderComponent';
 import { createAudioEmitterComponent } from '../../game/components/AudioEmitterComponent';
-type Engine = any;
+import { time as engineTime, random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
+
+/**
+ * Runtime surface consumed by this system. Declared locally so the 2-systems
+ * layer never imports from 4-runtime (unidirectional layering); the bootstrap
+ * layer injects the concrete implementation at construction time.
+ */
+export interface AbilityRuntimeSurface {
+  getEntityRenderer(): { syncEntity(entity: unknown): void } | null | undefined;
+}
 
 interface AbilityEntityAdapter {
   id: string;
@@ -89,7 +98,7 @@ interface ItemInstanceSystemAdapter {
   consumeAmmo(casterId: string, slot: EquipSlot, amount: number): boolean;
 }
 
-// ── Internal state types ──────────────────────────────────────────────────────
+// â”€â”€ Internal state types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface CooldownEntry {
   /** Seconds remaining until the ability can be used again. */
@@ -143,7 +152,7 @@ interface ActiveSummon {
   age:         number;
 }
 
-// ── Helper geometry ───────────────────────────────────────────────────────────
+// â”€â”€ Helper geometry â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function v3len(v: Vector3): number {
   return Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
@@ -175,8 +184,8 @@ function applySpread(dir: Vector3, spread: number): Vector3 {
     y: dir.z * right.x - dir.x * right.z,
     z: dir.x * right.y - dir.y * right.x,
   });
-  const angle = Engine.random.next() * Math.PI * 2;
-  const mag   = Engine.random.next() * Math.tan(spread);
+  const angle = engineRandom.next() * Math.PI * 2;
+  const mag   = engineRandom.next() * Math.tan(spread);
   return v3norm({
     x: dir.x + (right.x * Math.cos(angle) + up.x * Math.sin(angle)) * mag,
     y: dir.y + (right.y * Math.cos(angle) + up.y * Math.sin(angle)) * mag,
@@ -184,7 +193,7 @@ function applySpread(dir: Vector3, spread: number): Vector3 {
   });
 }
 
-// ── AbilitySystem ─────────────────────────────────────────────────────────────
+// â”€â”€ AbilitySystem â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface AbilitySystemConfig {
   registry:      DataRegistry;
@@ -196,6 +205,7 @@ export interface AbilitySystemConfig {
   entityManager: EntityManagerAdapter;
   multiplayer?:  GameplayCommandTransport;
   enableLogging?: boolean;
+  runtime?:      AbilityRuntimeSurface;
 }
 
 export type AbilityAnimationSink = (casterId: string, abilityId: string, clip: string) => void;
@@ -219,15 +229,16 @@ export class AbilitySystem {
   private em:                     EntityManagerAdapter;
   private multiplayer:            GameplayCommandTransport | null;
   private systemContext:          SystemContext | null = null;
+  private readonly runtime:      AbilityRuntimeSurface | null;
   private readonly log:           boolean;
 
-  // ── Per-entity cooldown tracking ─────────────────────────────────────────
+  // â”€â”€ Per-entity cooldown tracking â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   /** key: `${casterId}::${abilityId}` */
   private readonly cooldowns = new Map<string, CooldownEntry>();
   /** key: `${casterId}::${groupName}` */
   private readonly groupCooldowns = new Map<string, CooldownEntry>();
 
-  // ── Active world objects ──────────────────────────────────────────────────
+  // â”€â”€ Active world objects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   private readonly projectiles = new Map<string, ActiveProjectile>();
   private readonly aoeZones    = new Map<string, ActiveAoEZone>();
   /** Per-caster list of active summon entity IDs. */
@@ -238,17 +249,17 @@ export class AbilitySystem {
   private impactCounter = 0;
   private readonly impactVFX = new Map<string, { id: string; entityId: string; age: number; lifetime: number }>();
 
-  // ── Observers ─────────────────────────────────────────────────────────────
+  // â”€â”€ Observers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   private fireCallbacks: AbilityFireCallback[] = [];
   private hitCallbacks:  AbilityHitCallback[]  = [];
   private missCallbacks: AbilityMissCallback[] = [];
   private animationSink: AbilityAnimationSink | null = null;
   private movementIntentSink: AbilityMovementIntentSink | null = null;
 
-  // ── Per-entity runtime condition tags ─────────────────────────────────────
+  // â”€â”€ Per-entity runtime condition tags â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Tags are evaluated against ability.requiredTags at fire time.
   // External systems (status effects, game logic) write here.
-  /** key: casterId → Set of currently active condition tag strings. */
+  /** key: casterId â†’ Set of currently active condition tag strings. */
   private readonly conditionTags = new Map<string, Set<string>>();
 
   constructor(cfg: AbilitySystemConfig) {
@@ -261,6 +272,7 @@ export class AbilitySystem {
     this.em         = cfg.entityManager;
     this.multiplayer = cfg.multiplayer ?? null;
     this.log        = cfg.enableLogging ?? false;
+    this.runtime    = cfg.runtime ?? null;
   }
 
   init(ctx: SystemContext): void {
@@ -285,14 +297,14 @@ export class AbilitySystem {
     this.movementIntentSink = sink;
   }
 
-  // ── Condition tag API ─────────────────────────────────────────────────────
+  // â”€â”€ Condition tag API â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /** Replace the full tag set for an entity (e.g. set from status effect tick). */
   setConditionTags(casterId: string, tags: string[]): void {
     this.conditionTags.set(casterId, new Set(tags));
   }
 
-  /** Add a single tag (e.g. when an entity picks up ammo → 'HasAmmo'). */
+  /** Add a single tag (e.g. when an entity picks up ammo â†’ 'HasAmmo'). */
   addConditionTag(casterId: string, tag: string): void {
     if (!this.conditionTags.has(casterId)) this.conditionTags.set(casterId, new Set());
     this.conditionTags.get(casterId)!.add(tag);
@@ -321,7 +333,7 @@ export class AbilitySystem {
     return required.every((t) => tags.has(t));
   }
 
-  // ── Cooldown query API ────────────────────────────────────────────────────
+  // â”€â”€ Cooldown query API â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /**
    * Returns a snapshot of all currently-cooling abilities for `casterId`.
@@ -359,7 +371,7 @@ export class AbilitySystem {
     return (this.groupCooldowns.get(this._groupKey(casterId, template.cooldownGroup))?.remaining ?? 0) <= 0;
   }
 
-  // ── Primary fire entry-point ──────────────────────────────────────────────
+  // â”€â”€ Primary fire entry-point â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /**
    * Attempt to activate the item in `slot` for `casterId`.
@@ -400,7 +412,7 @@ export class AbilitySystem {
       return false;
     }
 
-    // ── Cooldown check ────────────────────────────────────────────────────
+    // â”€â”€ Cooldown check â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const cdKey  = `${casterId}::${abilityId}`;
     const cdEntry = this.cooldowns.get(cdKey);
     if (cdEntry && cdEntry.remaining > 0) return false;
@@ -409,10 +421,10 @@ export class AbilitySystem {
       if (groupRemaining > 0) return false;
     }
 
-    // ── Attribute snapshot ────────────────────────────────────────────────
+    // â”€â”€ Attribute snapshot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const attrs = this.attributes.ensure(casterId).snapshot();
 
-    // ── Required-tag check ─────────────────────────────────────────────────
+    // â”€â”€ Required-tag check â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Tags can come from EffectSystem (status effects) OR the conditionTags
     // map maintained by external systems (inventory pickups, game logic, etc.)
     for (const tag of ability.requiredTags ?? []) {
@@ -421,7 +433,7 @@ export class AbilitySystem {
       if (!inEffects && !inConditional) return false;
     }
 
-    // ── Cost deduction ────────────────────────────────────────────────────
+    // â”€â”€ Cost deduction â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if (ability.costType === 'Mana') {
       if (attrs.Mana < ability.cost) return false;
       this.attributes.ensure(casterId).applyManaDelta(-ability.cost);
@@ -438,7 +450,7 @@ export class AbilitySystem {
       this.attributes.ensure(casterId).applyHealthDelta(-ability.cost);
     }
 
-    // ── Apply effective cooldown (reduced by CooldownReduction) ───────────
+    // â”€â”€ Apply effective cooldown (reduced by CooldownReduction) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const cdReduction  = Math.min(0.9, attrs.CooldownReduction);  // max 90%
     const effectiveCd  = ability.cooldown * (1 - cdReduction) * this._getCooldownTagMultiplier(casterId, abilityId);
     this.cooldowns.set(cdKey, { remaining: effectiveCd });
@@ -450,11 +462,11 @@ export class AbilitySystem {
     }
     gameBus.emit('cooldownStarted', { entityId: casterId, abilityId, duration: effectiveCd });
 
-    // ── Calculate final damage ─────────────────────────────────────────────
+    // â”€â”€ Calculate final damage â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const scaledDamage = Math.round(ability.damage * attrs.DamageMultiplier);
     const finalDamage = abilityId === 'ability_fireball' ? 25 : scaledDamage;
 
-    // ── Fire callbacks ─────────────────────────────────────────────────────
+    // â”€â”€ Fire callbacks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const norm = v3norm(direction);
     for (const cb of this.fireCallbacks) {
       try { cb({ casterId, abilityId, origin, direction: norm }); } catch { /**/ }
@@ -468,12 +480,12 @@ export class AbilitySystem {
     }
     gameBus.emit('abilityCast', { entityId: casterId, abilityId });
 
-    // ── onCast effects ─────────────────────────────────────────────────────
+    // â”€â”€ onCast effects â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     for (const effectId of ability.onCastEffectIds ?? []) {
-      this.effects.apply(casterId, effectId, `cast:${abilityId}:${Engine.time.now()}`, 1.0);
+      this.effects.apply(casterId, effectId, `cast:${abilityId}:${engineTime.now()}`, 1.0);
     }
 
-    // ── Delivery ───────────────────────────────────────────────────────────
+    // â”€â”€ Delivery â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     switch (ability.delivery) {
       case 'Hitscan':
         this._executeHitscan(casterId, abilityId, ability, finalDamage, origin, norm, layerMask);
@@ -489,13 +501,13 @@ export class AbilitySystem {
         break;
     }
 
-    // ── Multiplayer sync ───────────────────────────────────────────────────
+    // â”€â”€ Multiplayer sync â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const abilityPayload = {
       casterId,
       abilityId,
       origin:    { x: origin.x,    y: origin.y,    z: origin.z },
       direction: { x: norm.x,      y: norm.y,      z: norm.z },
-      timestamp: Engine.time.now(),
+      timestamp: engineTime.now(),
     };
     gameBus.emit('abilityActivationRequested', {
       entityId: casterId,
@@ -507,7 +519,7 @@ export class AbilitySystem {
     return true;
   }
 
-  // ── Cooldown queries ──────────────────────────────────────────────────────
+  // â”€â”€ Cooldown queries â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   getCooldownRemaining(casterId: string, abilityId: string): number {
     return this.cooldowns.get(`${casterId}::${abilityId}`)?.remaining ?? 0;
@@ -538,7 +550,7 @@ export class AbilitySystem {
     this.conditionTags.clear();
   }
 
-  // ── Update loop ───────────────────────────────────────────────────────────
+  // â”€â”€ Update loop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /**
    * Advance all timed state: cooldowns, active projectiles, AoE zones, summon lifetimes.
@@ -655,7 +667,7 @@ export class AbilitySystem {
     }
   }
 
-  // ── Observers ─────────────────────────────────────────────────────────────
+  // â”€â”€ Observers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   onFire(cb: AbilityFireCallback): () => void {
     this.fireCallbacks.push(cb);
@@ -716,7 +728,7 @@ export class AbilitySystem {
   private sendGameplayCommand(type: string, payload: Record<string, unknown>): void {
     const network = this.systemContext?.network ?? null;
     if (network && (network.getClient() || network.getSync())) {
-      network.sendCommand({ type, payload, abilityId: typeof payload.abilityId === 'string' ? payload.abilityId : undefined, timestamp: Engine.time.now() });
+      network.sendCommand({ type, payload, abilityId: typeof payload.abilityId === 'string' ? payload.abilityId : undefined, timestamp: engineTime.now() });
       return;
     }
     if (this.multiplayer?.connected) {
@@ -751,7 +763,7 @@ export class AbilitySystem {
     };
   }
 
-  // ── Delivery implementations ──────────────────────────────────────────────
+  // â”€â”€ Delivery implementations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   private _executeHitscan(
     casterId:   string,
@@ -786,7 +798,7 @@ export class AbilitySystem {
         });
         this.emitEntityDamageEvents(hit.entityId, casterId, abilityId, appliedDamage, hit.point);
         for (const effectId of ability.onHitEffectIds ?? []) {
-          this.effects.apply(hit.entityId, effectId, `hit:${abilityId}:${Engine.time.now()}`, 1.0);
+          this.effects.apply(hit.entityId, effectId, `hit:${abilityId}:${engineTime.now()}`, 1.0);
         }
         for (const cb of this.hitCallbacks) {
           try { cb({ casterId, abilityId, targetId: hit.entityId, damage, point: hit.point }); } catch { /**/ }
@@ -883,7 +895,7 @@ export class AbilitySystem {
         position: { ...spawnPosition },
       });
     }
-    Engine.getEntityRenderer()?.syncEntity(entity as any);
+    this.runtime?.getEntityRenderer()?.syncEntity(entity as any);
     visualEntityId = entity.id;
 
     this.physics.addBody(id, {
@@ -931,7 +943,7 @@ export class AbilitySystem {
 
     const duration = cfg.duration ?? 0;
 
-    // Instant AoE — apply damage immediately, don't register a zone
+    // Instant AoE â€” apply damage immediately, don't register a zone
     if (duration <= 0 && !cfg.tickInterval) {
       const pseudoZone: ActiveAoEZone = {
         id: 'instant',
@@ -1003,9 +1015,9 @@ export class AbilitySystem {
     const casterEntity = this.em.getEntity(casterId);
     const casterPos    = casterEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
     const spawnPos: Vector3 = {
-      x: casterPos.x + (Engine.random.next() - 0.5) * 4,
+      x: casterPos.x + (engineRandom.next() - 0.5) * 4,
       y: casterPos.y,
-      z: casterPos.z + (Engine.random.next() - 0.5) * 4,
+      z: casterPos.z + (engineRandom.next() - 0.5) * 4,
     };
 
     const summonEntity = this.em.createEntity('GAS_Summon', {
@@ -1067,7 +1079,7 @@ export class AbilitySystem {
     }
   }
 
-  // ── Projectile impact ─────────────────────────────────────────────────────
+  // â”€â”€ Projectile impact â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   private _applyProjectileImpact(
     proj:            ActiveProjectile,
@@ -1090,20 +1102,20 @@ export class AbilitySystem {
       for (const tid of targets) {
         if (tid === proj.casterId || tid === proj.casterEntityId) continue;
         const body = this.physics.getBody(tid);
-        if ((body as any)?.isStatic) continue;  // ← DEFENSIVE: Skip static/editor objects
+        if ((body as any)?.isStatic) continue;  // â† DEFENSIVE: Skip static/editor objects
         const dist = v3dist(proj.position, body?.position ?? proj.position);
         const falloff = Math.max(0, 1 - dist / proj.splashRadius);
         const dmg = Math.round(proj.splashDamage * falloff);
         const appliedDamage = this.health.applyDamage(tid, { amount: dmg, type: proj.damageType as any, sourceId: proj.casterId });
         this.emitEntityDamageEvents(tid, proj.casterId, proj.abilityId, appliedDamage, proj.position);
         for (const effectId of onHitEffectIds) {
-          this.effects.apply(tid, effectId, `projectile_hit:${Engine.time.now()}`, 1.0);
+          this.effects.apply(tid, effectId, `projectile_hit:${engineTime.now()}`, 1.0);
         }
       }
       return;
     }
 
-    // ← DEFENSIVE: Skip damage to static/editor objects
+    // â† DEFENSIVE: Skip damage to static/editor objects
     const primaryBody = this.physics.getBody(primaryTargetId);
     if ((primaryBody as any)?.isStatic) return;
 
@@ -1114,7 +1126,7 @@ export class AbilitySystem {
     });
     this.emitEntityDamageEvents(primaryTargetId, proj.casterId, proj.abilityId, appliedDamage, proj.position);
     for (const effectId of onHitEffectIds) {
-      this.effects.apply(primaryTargetId, effectId, `projectile_hit:${Engine.time.now()}`, 1.0);
+      this.effects.apply(primaryTargetId, effectId, `projectile_hit:${engineTime.now()}`, 1.0);
     }
     for (const cb of this.hitCallbacks) {
       try { cb({ casterId: proj.casterId, abilityId: proj.abilityId, targetId: primaryTargetId, damage: proj.damage, point: { ...proj.position } }); } catch { /**/ }
@@ -1177,7 +1189,7 @@ export class AbilitySystem {
         castShadow: false,
       }).data,
     });
-    Engine.getEntityRenderer()?.syncEntity(entity as any);
+    this.runtime?.getEntityRenderer()?.syncEntity(entity as any);
     this.impactVFX.set(vfxId, {
       id: vfxId,
       entityId: entity.id,
@@ -1194,7 +1206,7 @@ export class AbilitySystem {
     this.projectiles.delete(id);
   }
 
-  // ── AoE damage application ────────────────────────────────────────────────
+  // â”€â”€ AoE damage application â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   private _applyAoEDamage(zone: ActiveAoEZone): void {
     const ignoreTargets = [zone.casterId];
@@ -1221,7 +1233,7 @@ export class AbilitySystem {
       if (dmg <= 0) continue;
       this.health.applyDamage(tid, { amount: dmg, type: zone.damageType as any, sourceId: zone.casterId });
       for (const effectId of zone.onHitEffectIds) {
-        this.effects.apply(tid, effectId, `aoe_hit:${zone.id}:${Engine.time.now()}`, 1.0);
+        this.effects.apply(tid, effectId, `aoe_hit:${zone.id}:${engineTime.now()}`, 1.0);
       }
       for (const cb of this.hitCallbacks) {
         try { cb({ casterId: zone.casterId, abilityId: zone.abilityId, targetId: tid, damage: dmg, point: { ...zone.center } }); } catch { /**/ }
@@ -1229,7 +1241,7 @@ export class AbilitySystem {
     }
   }
 
-  // ── Utility ───────────────────────────────────────────────────────────────
+  // â”€â”€ Utility â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /**
    * Find which equip slot currently holds the item whose active ability is `abilityId`.

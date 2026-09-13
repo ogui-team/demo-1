@@ -80,6 +80,9 @@ export function Phase3_GameplayRuntime(
     entityManager: Engine.getEntityManager()!,
     multiplayer: mpClient || null,
     enableLogging: false,
+    runtime: {
+      getEntityRenderer: () => Engine.getEntityRenderer(),
+    },
   });
 
   // Character and player model systems
