@@ -2,7 +2,6 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { listSystems } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext, EngineSystem } from '@engine/1-kernel/core/public-api';
 import type { EntityManager } from '@engine/1-kernel/core/public-api';
-import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { NetworkSyncSystem, MovementAuthorityDebugState } from '../../3-network/network/NetworkSyncSystem';
 import type { PlayerModelSystem } from '../../2-systems/gameplay/game/PlayerModelSystem';
 import type { StatusMovementModifier } from '../../3-network/network/MovementModifierContracts';
@@ -338,7 +337,7 @@ export class ControlTower implements EngineSystem {
 
   private buildReplicationState(
     networkSync: NetworkSyncSystem | null,
-    multiplayerClient: MultiplayerClient | null,
+    multiplayerClient: { getDebugStats?: () => object | null } | null,
     networkSnapshot: { ackInputSeq: number; timestamp: number } | null,
     diagnostics: {
       lastAppliedSnapshotTick?: number | null;
@@ -353,7 +352,7 @@ export class ControlTower implements EngineSystem {
       : null;
     const correctionDistance = localBinding?.correctionDistance ?? 0;
     const snapshotRate = this.snapshotTimes.length;
-    const debugStats = multiplayerClient?.getDebugStats?.() ?? null;
+    const debugStats = multiplayerClient?.getDebugStats?.() as { packetsInPerSec?: number; packetsOutPerSec?: number } | null;
 
     return {
       snapshotRate,

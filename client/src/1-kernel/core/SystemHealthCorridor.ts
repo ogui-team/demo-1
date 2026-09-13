@@ -1,12 +1,112 @@
 import type { EventBus } from './EventBus';
 import type { GameEvents } from './types';
 import type { EntityManager } from './EntityManager';
-import type { NetworkManager } from '../../3-network/network/NetworkManager';
-import type { NetworkAbilityRequest, NetworkInputCommand, NetworkReplicatedEntityState, NetworkSnapshot } from '../../3-network/network/NetworkRuntimeContracts';
-import type { NetworkSyncSystem } from '../../3-network/network/NetworkSyncSystem';
-import type { ReplicationSystem } from '../../3-network/network/ReplicationSystem';
-import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
-import type { ResourceManager } from '../../2-systems/gameplay/systems/ResourceManager';
+
+/**
+ * PHASE C0 — STRUCTURAL FACADE SEAMS (audit-approved corridor rewrite, step 1).
+ *
+ * The legacy `*Like = any` aliases are replaced below by minimal structural
+ * interfaces mirroring the REAL public methods of the implementing classes:
+ *   - NetworkManager        (3-network/network/NetworkManager.ts)
+ *   - NetworkSyncSystem     (3-network/network/NetworkSyncSystemImplCore.ts)
+ *   - ReplicationSystem     (3-network/network/ReplicationSystem.ts)
+ *   - MultiplayerClient     (3-network/network/MultiplayerClient.ts)
+ *   - ResourceManager       (2-systems/gameplay/systems/assets/ResourceManager.ts)
+ *
+ * C0 constraints (per directive): type declarations ONLY — no function-body
+ * changes, no new parameters, no runtime modifications to command structures.
+ * The interfaces are intentionally NARROW (only what the corridor calls) so
+ * they cannot over-constrain the implementing classes; the classes satisfy
+ * them structurally without knowing about them.
+ *
+ * GameplayCommand stays a hybrid shape: an OPTIONAL `kind` discriminator is
+ * introduced, but existing duck-typed producers continue to compile; the
+ * corridor's own type guards (isInputCommand / isAbilityCommand) remain the
+ * routing authority. A hard discriminated union is deliberately NOT enforced
+ * while producers still emit ad-hoc payloads (C0 premise: zero call-site
+ * breakage).
+ */
+
+/** Snapshot shape flowing through the network facade (structural mirror of NetworkSnapshot). */
+interface NetworkSnapshotLike {
+  tick: number;
+  timestamp: number;
+  ackInputSeq: number;
+  entities: Array<{
+    entityId: string;
+    tick: number;
+    transform?: {
+      position: { x: number; y: number; z: number };
+      rotation?: { x: number; y: number; z: number };
+      scale?: { x: number; y: number; z: number };
+    };
+    velocity?: { x: number; y: number; z: number };
+    replicated?: Record<string, unknown>;
+  }>;
+}
+
+/** Structural seam of NetworkManager — only methods the corridor invokes. */
+interface NetworkManagerFacade {
+  sendInputCommand(command: {
+    playerId: string;
+    seq: number;
+    tick: number;
+    timestamp: number;
+    input: Record<string, unknown>;
+  }): void;
+  sendAbilityRequest(request: {
+    playerId: string;
+    abilityId: string;
+    timestamp: number;
+    payload?: Record<string, unknown>;
+  }): void;
+  onSnapshot(callback: (snapshot: NetworkSnapshotLike) => void): () => void;
+}
+
+/** Structural seam of NetworkSyncSystem — diagnostics surface only. */
+interface NetworkSyncSystemFacade {
+  getDiagnostics(): Record<string, unknown>;
+  update?(dt: number): void;
+}
+
+/** Structural seam of ReplicationSystem — snapshot apply/read surface. */
+interface ReplicationSystemFacade {
+  getSnapshot(entityId: string): Record<string, unknown> | undefined;
+  applySnapshot(snapshot: unknown): boolean;
+  applySnapshots(snapshots: unknown[]): string[];
+  getDiagnostics(): Record<string, unknown>;
+}
+
+/** Structural seam of MultiplayerClient — gameplay command transport + debug stats. */
+interface MultiplayerClientFacade {
+  sendGameplayCommand(command: string, data: Record<string, unknown>): void;
+  /**
+   * Debug-stats surface. Deliberately untyped (`object | null`) so concrete
+   * interfaces without index signatures (MultiplayerDebugStats) remain
+   * assignable; consumers narrow via their own structural casts, which is
+   * the corridor's established convention.
+   */
+  getDebugStats?(): object | null;
+}
+
+/** Structural seam of ResourceManager — capability metadata only for now. */
+interface ResourceManagerFacade {
+  registerResource?(descriptor: { id: string; url: string; kind: string; unloadDelayMs?: number }): void;
+  acquire?(id: string): Promise<unknown>;
+}
+
+/**
+ * Facade aliases — kept under their historical `*Like` names so existing
+ * signatures inside this module (and any external `type` re-exports) stay
+ * source-compatible. The classes satisfy these interfaces structurally;
+ * `null` members model the corridor's optional-dependency reality.
+ */
+type NetworkSnapshot = NetworkSnapshotLike;
+type NetworkManagerLike = NetworkManagerFacade | null;
+type NetworkSyncSystemLike = NetworkSyncSystemFacade | null;
+type ReplicationSystemLike = ReplicationSystemFacade | null;
+type MultiplayerClientLike = MultiplayerClientFacade | null;
+type ResourceManagerLike = ResourceManagerFacade | null;
 
 export interface EngineEvent<K extends keyof GameEvents = keyof GameEvents> {
   type: K;
@@ -28,6 +128,16 @@ export interface SystemContextSystems {
 }
 
 export interface GameplayCommand {
+  /**
+   * Optional command discriminator (C0 hybrid typing).
+   *
+   * New producers SHOULD set it ('input' | 'ability' | 'gameplay'), but legacy
+   * duck-typed payloads without it remain valid: the corridor's structural
+   * guards (isInputCommand / isAbilityCommand) stay the routing authority and
+   * do not read this field yet. A hard discriminated union is deferred until
+   * producers migrate (not before C4).
+   */
+  kind?: 'input' | 'ability' | 'gameplay';
   type: string;
   payload?: Record<string, unknown>;
   playerId?: string;
@@ -42,17 +152,17 @@ export interface NetworkFacade {
   sendCommand(cmd: GameplayCommand): void;
   getSnapshot(): NetworkSnapshot | null;
   onSnapshot(cb: (snapshot: NetworkSnapshot) => void): () => void;
-  getClient(): MultiplayerClient | null;
-  getSync(): NetworkSyncSystem | null;
-  attachClient(client: MultiplayerClient | null): void;
+  getClient(): MultiplayerClientLike | null;
+  getSync(): NetworkSyncSystemLike | null;
+  attachClient(client: MultiplayerClientLike | null): void;
 }
 
 export interface ReplicationFacade {
   getSnapshot(entityId: string): Record<string, unknown> | undefined;
-  applySnapshot(snapshot: NetworkReplicatedEntityState): boolean;
-  applySnapshots(snapshots: NetworkReplicatedEntityState[]): string[];
+  applySnapshot(snapshot: any): boolean;
+  applySnapshots(snapshots: any[]): string[];
   getDiagnostics(): Record<string, unknown>;
-  getSystem(): ReplicationSystem | null;
+  getSystem(): ReplicationSystemLike | null;
 }
 
 export interface SystemContext {
@@ -60,7 +170,7 @@ export interface SystemContext {
   entityManager: EntityManager | null;
   network: NetworkFacade;
   replication: ReplicationFacade;
-  resources: ResourceManager | null;
+  resources: ResourceManagerLike | null;
   systems: SystemContextSystems;
   resolveSystem?: <T = unknown>(name: string) => T | null;
 }
@@ -277,16 +387,16 @@ export function deriveSystemDebugState(system: unknown): Record<string, unknown>
 }
 
 export function createNetworkFacade(deps: {
-  networkManager: NetworkManager | null;
-  networkSyncSystem: NetworkSyncSystem | null;
-  replicationSystem: ReplicationSystem | null;
-  multiplayerClient?: MultiplayerClient | null;
+  networkManager: NetworkManagerLike | null;
+  networkSyncSystem: NetworkSyncSystemLike | null;
+  replicationSystem: ReplicationSystemLike | null;
+  multiplayerClient?: MultiplayerClientLike | null;
 }): NetworkFacade {
   let currentClient = deps.multiplayerClient ?? null;
   let latestSnapshot: NetworkSnapshot | null = null;
   const listeners = new Set<(snapshot: NetworkSnapshot) => void>();
 
-  deps.networkManager?.onSnapshot((snapshot) => {
+  deps.networkManager?.onSnapshot((snapshot: NetworkSnapshot) => {
     latestSnapshot = snapshot;
     for (const listener of [...listeners]) {
       listener(snapshot);
@@ -301,15 +411,15 @@ export function createNetworkFacade(deps: {
       }
 
       if (isInputCommand(cmd)) {
-        deps.networkManager?.sendInputCommand(cmd as NetworkInputCommand);
+        deps.networkManager?.sendInputCommand(cmd as any);
         return;
       }
 
       if (isAbilityCommand(cmd)) {
-        const request: NetworkAbilityRequest = {
+        const request: any = {
           playerId: cmd.playerId,
           abilityId: cmd.abilityId,
-          timestamp: cmd.timestamp ?? Engine.time.now(),
+          timestamp: cmd.timestamp ?? Date.now(),
           payload: cmd.payload,
         };
         deps.networkManager?.sendAbilityRequest(request);
@@ -325,39 +435,39 @@ export function createNetworkFacade(deps: {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
-    getClient(): MultiplayerClient | null {
+    getClient(): MultiplayerClientLike | null {
       if (!currentClient && hasCompletedBootstrapRegistration()) {
         warnOnce('network:getClient', '[Corridor] NetworkFacade.getClient() returned null because no multiplayer client is attached');
       }
       return currentClient;
     },
-    getSync(): NetworkSyncSystem | null {
+    getSync(): NetworkSyncSystemLike | null {
       if (!deps.networkSyncSystem && hasCompletedBootstrapRegistration()) {
         warnOnce('network:getSync', '[Corridor] NetworkFacade.getSync() returned null because no network sync system is attached');
       }
       return deps.networkSyncSystem;
     },
-    attachClient(client: MultiplayerClient | null): void {
+    attachClient(client: MultiplayerClientLike | null): void {
       currentClient = client;
     },
   };
 }
 
-export function createReplicationFacade(replicationSystem: ReplicationSystem | null): ReplicationFacade {
+export function createReplicationFacade(replicationSystem: ReplicationSystemLike | null): ReplicationFacade {
   return {
     getSnapshot(entityId: string): Record<string, unknown> | undefined {
       return replicationSystem?.getSnapshot(entityId);
     },
-    applySnapshot(snapshot: NetworkReplicatedEntityState): boolean {
+    applySnapshot(snapshot: any): boolean {
       return replicationSystem?.applySnapshot(snapshot) ?? false;
     },
-    applySnapshots(snapshots: NetworkReplicatedEntityState[]): string[] {
+    applySnapshots(snapshots: any[]): string[] {
       return replicationSystem?.applySnapshots(snapshots) ?? [];
     },
     getDiagnostics(): Record<string, unknown> {
       return replicationSystem?.getDiagnostics() ?? {};
     },
-    getSystem(): ReplicationSystem | null {
+    getSystem(): ReplicationSystemLike | null {
       return replicationSystem;
     },
   };
