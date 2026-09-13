@@ -16,7 +16,6 @@ export type EngineMode = 'editor' | 'play';
 interface ModeState {
   currentMode: EngineMode;
   previousMode: EngineMode | null;
-  sceneState: Map<string, any>;
   menuPreviewActive: boolean;
 }
 
@@ -35,7 +34,6 @@ export interface ModeSwitchOptions {
 export class ModeManager {
   private state: ModeState;
   private listeners: Set<ModeListener> = new Set();
-  private sceneSnapshot: Map<string, any> = new Map();
   private savedCameraPosition: { x: number; y: number; z: number } | null = null;
   private savedCameraRotation: { x: number; y: number; z: number } | null = null;
   private systemContext: SystemContext | null = null;
@@ -44,7 +42,6 @@ export class ModeManager {
     this.state = {
       currentMode: 'editor',
       previousMode: null,
-      sceneState: new Map(),
       menuPreviewActive: false,
     };
   }
@@ -107,14 +104,13 @@ export class ModeManager {
     this.state.previousMode = previousMode;
     this.state.currentMode = mode;
 
-    console.log(`[Mode] Switching from ${previousMode} to ${mode}`);
     logEvent('engine', `Mode ${previousMode} → ${mode}`);
     gameBus.emit('stateChanged', { from: previousMode, to: mode });
 
     // Exit previous mode
     if (previousMode === 'editor') {
       this.notifyExitEditor();
-      this.saveSceneState();
+      this.saveEditorCameraState();
     } else if (previousMode === 'play') {
       this.notifyExitPlay();
     }
@@ -124,7 +120,7 @@ export class ModeManager {
       setCameraAuthority(options.cameraAuthority ?? 'editor');
       setContext('editor');
       this.notifyEnterEditor();
-      this.restoreSceneState();
+      this.restoreEditorCameraState();
     } else if (mode === 'play') {
       setCameraAuthority(options.cameraAuthority ?? 'game');
       setContext('game');
@@ -177,27 +173,33 @@ export class ModeManager {
   }
 
   /**
-   * Save scene state before entering play mode
+   * Persisted state contract (editor ↔ play switching):
+   *
+   * What IS persisted across a mode switch:
+   * - Editor camera transform (position + rotation). Saved on editor exit,
+   *   restored on editor re-entry via CameraStateAdapter.applySnapshot
+   *   under 'editor' authority.
+   * - Active editor selection (owned by the SelectionSystem; survives via
+   *   its own lifecycle, not through this manager).
+   * - Entity/level state (owned by the EntityManager/scene graph; editor
+   *   entities are NOT disposed by mode switching — play-mode runtime state
+   *   is layered on top and discarded, the editor world persists).
+   *
+   * What is NOT persisted here: play-mode runtime state (scores, health,
+   * projectiles) — that is intentionally ephemeral per play session.
    */
-  private saveSceneState(): void {
-    this.sceneSnapshot.clear();
-
+  private saveEditorCameraState(): void {
     const camera = getCamera();
     if (camera) {
       this.savedCameraPosition = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
       const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
       this.savedCameraRotation = { x: euler.x, y: euler.y, z: euler.z };
     }
-
-    console.log('[Mode] Scene state saved');
   }
 
-  /**
-   * Restore scene state after exiting play mode
-   */
-  private restoreSceneState(): void {
+  /** Restore the editor camera transform captured on editor exit (see contract above). */
+  private restoreEditorCameraState(): void {
     if (!this.savedCameraPosition || !this.savedCameraRotation) {
-      console.log('[Mode] No previous scene state to restore');
       return;
     }
 
@@ -208,8 +210,6 @@ export class ModeManager {
         rotation: this.savedCameraRotation,
       }, 'editor');
     }
-
-    console.log('[Mode] Scene state restored');
   }
 
   /**
@@ -259,13 +259,18 @@ export class ModeManager {
   getState(): ModeState {
     return {
       ...this.state,
-      sceneState: new Map(this.state.sceneState),
     };
+  }
+
+  /** Whether an editor camera transform is captured and restorable (see persistence contract). */
+  hasEditorCameraSnapshot(): boolean {
+    return this.savedCameraPosition !== null && this.savedCameraRotation !== null;
   }
 
   destroy(): void {
     this.listeners.clear();
-    this.sceneSnapshot.clear();
+    this.savedCameraPosition = null;
+    this.savedCameraRotation = null;
   }
 }
 
@@ -273,7 +278,6 @@ let modeManagerInstance: ModeManager | null = null;
 
 export function initModeManager(): ModeManager {
   if (modeManagerInstance) {
-    console.warn('[Mode] Mode manager already initialized');
     return modeManagerInstance;
   }
 
