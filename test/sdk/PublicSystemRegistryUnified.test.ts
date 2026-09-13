@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { PublicSystemRegistry, adaptUnifiedSystemRegistry } from '../../client/src/1-kernel/core/PublicSystemRegistry';
-import { UnifiedSystemRegistry } from '../../client/src/1-kernel/kernel/UnifiedSystemRegistry';
+import { SystemRegistry as UnifiedSystemRegistry } from '../../client/src/1-kernel/kernel/SystemRegistry';
 
 function makeDisposable(overrides: Record<string, unknown> = {}) {
   return { dispose: vi.fn(), initialize: vi.fn(), ...overrides };

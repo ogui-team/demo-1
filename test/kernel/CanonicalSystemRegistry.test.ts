@@ -1,9 +1,9 @@
-import { describe, it, expect, vi, beforeEach, type MockInstance } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-  UnifiedSystemRegistry,
+  SystemRegistry,
   type RegistrableSystem,
   type SystemRegistryLogger,
-} from '../../client/src/1-kernel/kernel/UnifiedSystemRegistry';
+} from '../../client/src/1-kernel/kernel/SystemRegistry';
 
 function makeSystem(overrides: Partial<RegistrableSystem> = {}): RegistrableSystem {
   return { initialize: vi.fn(), dispose: vi.fn(), ...overrides };
@@ -22,13 +22,17 @@ function makeLogger(): { logger: SystemRegistryLogger; warn: ReturnType<typeof v
   };
 }
 
-describe('UnifiedSystemRegistry', () => {
-  let registry: UnifiedSystemRegistry;
+/**
+ * Canonical SystemRegistry invariants (formerly the unified registry
+ * staging module; Phase 3B merge + Phase 4.1 alias removal).
+ */
+describe('SystemRegistry (canonical, scoped)', () => {
+  let registry: SystemRegistry;
   let log: ReturnType<typeof makeLogger>;
 
   beforeEach(() => {
     log = makeLogger();
-    registry = new UnifiedSystemRegistry({ now: () => 42, logger: log.logger });
+    registry = new SystemRegistry({ now: () => 42, logger: log.logger });
   });
 
   // ─── Registration semantics (legacy-pinned) ────────────────────────────────
@@ -149,6 +153,17 @@ describe('UnifiedSystemRegistry', () => {
     expect(registry.getSystemIds()).toEqual([]);
   });
 
+  it('bare clear() is the legacy full-teardown contract', () => {
+    const kDispose = vi.fn();
+    const pDispose = vi.fn();
+    registry.registerKernelSystem('inputDriver', makeSystem({ dispose: kDispose }));
+    registry.registerPhaseSystem('hud', makeSystem({ dispose: pDispose }), 'core');
+    registry.clear();
+    expect(kDispose).toHaveBeenCalledOnce();
+    expect(pDispose).toHaveBeenCalledOnce();
+    expect(registry.getSystemIds()).toEqual([]);
+  });
+
   it('phase re-registration after teardown starts clean', () => {
     const firstDispose = vi.fn();
     registry.registerPhaseSystem('hud', makeSystem({ dispose: firstDispose }), 'play');
@@ -188,13 +203,12 @@ describe('UnifiedSystemRegistry', () => {
     const sys = makeSystem();
     registry.registerPhaseSystem('gone', sys, 'core');
     registry.removeSystem('gone');
-    expect((sys.dispose as ReturnType<typeof vi.fn>) ?? vi.fn()).toBeTruthy();
     expect(registry.getMetrics().removals).toBe(1);
   });
 
   it('uses the injectable clock for registeredAt', () => {
     let clock = 100;
-    const reg = new UnifiedSystemRegistry({ now: () => clock, logger: log.logger });
+    const reg = new SystemRegistry({ now: () => clock, logger: log.logger });
     reg.registerPhaseSystem('a', makeSystem(), 'core');
     clock = 200;
     reg.registerPhaseSystem('b', makeSystem(), 'core');
@@ -210,5 +224,34 @@ describe('UnifiedSystemRegistry', () => {
     expect(registry.getSystemsByPhase('one')).toHaveLength(1);
     expect(registry.getSystemsByPhase('two')).toHaveLength(1);
     expect(registry.getSystemsByPhase('three')).toHaveLength(0);
+  });
+
+  // ─── Silent upsert + deregister (adapter contracts) ────────────────────────
+
+  it('upsertSystem stores silently: no init, no dispose, no logs', () => {
+    const init = vi.fn();
+    const dispose = vi.fn();
+    registry.upsertSystem('silent', { initialize: init, dispose });
+    expect(registry.getSystem('silent')).not.toBeNull();
+    expect(init).not.toHaveBeenCalled();
+    expect(dispose).not.toHaveBeenCalled();
+    expect(log.debug).not.toHaveBeenCalled();
+    expect(registry.getScope('silent')).toBe('kernel');
+  });
+
+  it('upsertSystem preserves phase ownership of an existing entry', () => {
+    registry.registerPhaseSystem('kept', makeSystem(), 'orig');
+    registry.upsertSystem('kept', makeSystem(), { scope: 'phase' });
+    expect(registry.getPhaseOwner('kept')).toBe('orig');
+    expect(registry.getSystemsByPhase('orig')).toHaveLength(1);
+  });
+
+  it('deregisterSystem removes without disposing', () => {
+    const dispose = vi.fn();
+    registry.registerPhaseSystem('gone', { dispose }, 'core');
+    registry.deregisterSystem('gone');
+    expect(dispose).not.toHaveBeenCalled();
+    expect(registry.getSystem('gone')).toBeNull();
+    expect(registry.getMetrics().removals).toBe(1);
   });
 });
