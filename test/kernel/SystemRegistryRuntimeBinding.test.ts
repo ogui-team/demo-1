@@ -7,11 +7,12 @@ import {
   resetKernelRegistry,
   isRuntimeRegistryBound,
 } from '../../client/src/1-kernel/core/public-api';
-import { UnifiedSystemRegistry } from '../../client/src/1-kernel/kernel/UnifiedSystemRegistry';
-import { SystemRegistry as KernelFacade } from '../../client/src/1-kernel/kernel/SystemRegistry';
+import { SystemRegistry as KernelSystemRegistry } from '../../client/src/1-kernel/kernel/SystemRegistry';
 
 /**
- * PHASE 3A binding guardrails for the core module registry (C).
+ * PHASE 3A binding guardrails for the core module registry (C),
+ * updated for the 3B merge (the canonical kernel SystemRegistry IS the
+ * runtime container — no facade wrapper anymore).
  *
  * Scenarios pinned here:
  *  1. Standalone fallback: C works without any runtime container bound
@@ -22,20 +23,16 @@ import { SystemRegistry as KernelFacade } from '../../client/src/1-kernel/kernel
  *  3. Teardown reset: unbindRuntimeRegistry()/resetKernelRegistry() restore
  *     the fallback so a subsequent bootstrap/test starts clean; lookups
  *     against the (now stale) container stop leaking through C.
- *  4. Unified lookup: B (phase-scoped) and C (kernel-scoped) registrations
- *     resolve through one container instance.
- *  5. EngineBootstrapCore parity: constructing the B facade over a shared
- *     container and binding C replicates the production wiring — the
- *     container sees both registration paths.
+ *  4. Unified lookup: phase-scoped (engine bootstrap) and kernel-scoped
+ *     (corridor) registrations resolve through one container instance.
+ *  5. EngineBootstrapCore parity: one container; C bound to it; both
+ *     registration paths visible through the same instance.
  */
-
-describe('core SystemRegistry runtime binding guardrails (Phase 3A)', () => {
-  let consoleWarn: ReturnType<typeof vi.spyOn>;
-
+describe('core SystemRegistry runtime binding guardrails (Phase 3A/3B)', () => {
   beforeEach(() => {
     // Corridor contract enforcement logs via console.groupCollapsed;
     // silence to keep test output clean. Restore in afterEach.
-    consoleWarn = vi.spyOn(console, 'groupCollapsed').mockImplementation(() => {});
+    vi.spyOn(console, 'groupCollapsed').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'groupEnd').mockImplementation(() => {});
     vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -68,7 +65,7 @@ describe('core SystemRegistry runtime binding guardrails (Phase 3A)', () => {
     // Registered before any container exists (module fallback).
     registerSystem('early_corridor_sys', earlySystem);
 
-    const container = new UnifiedSystemRegistry({ now: () => 1 });
+    const container = new KernelSystemRegistry({ now: () => 1 });
     bindRuntimeRegistry(container);
 
     expect(isRuntimeRegistryBound()).toBe(true);
@@ -80,7 +77,7 @@ describe('core SystemRegistry runtime binding guardrails (Phase 3A)', () => {
   });
 
   it('post-bind registrations land in the container, not the fallback', () => {
-    const container = new UnifiedSystemRegistry({ now: () => 1 });
+    const container = new KernelSystemRegistry({ now: () => 1 });
     bindRuntimeRegistry(container);
 
     const system = { dispose: vi.fn() };
@@ -91,7 +88,7 @@ describe('core SystemRegistry runtime binding guardrails (Phase 3A)', () => {
   });
 
   it('teardown reset detaches the container without disposing systems', () => {
-    const container = new UnifiedSystemRegistry({ now: () => 1 });
+    const container = new KernelSystemRegistry({ now: () => 1 });
     bindRuntimeRegistry(container);
     const system = { dispose: vi.fn() };
     registerSystem('teardown_sys', system);
@@ -108,7 +105,7 @@ describe('core SystemRegistry runtime binding guardrails (Phase 3A)', () => {
   });
 
   it('resetKernelRegistry is a functional alias for unbind', () => {
-    const container = new UnifiedSystemRegistry({ now: () => 1 });
+    const container = new KernelSystemRegistry({ now: () => 1 });
     bindRuntimeRegistry(container);
     expect(isRuntimeRegistryBound()).toBe(true);
 
@@ -116,18 +113,19 @@ describe('core SystemRegistry runtime binding guardrails (Phase 3A)', () => {
     expect(isRuntimeRegistryBound()).toBe(false);
   });
 
-  it('B and C resolve through one container (EngineBootstrapCore wiring parity)', () => {
-    // Production wiring from bootstrapCoreEngine: one container; B constructed
-    // over it; C bound to it.
-    const container = new UnifiedSystemRegistry({ now: () => 1 });
+  it('phase and kernel registrations resolve through one container (EngineBootstrapCore wiring parity)', () => {
+    // Production wiring from bootstrapCoreEngine (post-3B): one canonical
+    // SystemRegistry container; C bound to it.
+    const container = new KernelSystemRegistry({ now: () => 1 });
     bindRuntimeRegistry(container);
-    const facade = new KernelFacade({ unified: container });
 
-    // B path: phase-scoped registration (initialize runs synchronously).
+    // Engine bootstrap path: phase-scoped registration (initialize runs
+    // synchronously).
     const phaseSystem = { initialize: vi.fn(), dispose: vi.fn() };
-    facade.registerSystem('phase_sys', phaseSystem, 'core');
+    container.registerSystem('phase_sys', phaseSystem, 'core');
 
-    // C path: kernel-scoped silent registration (corridor contract enforced).
+    // Corridor path: kernel-scoped silent registration via C (contract
+    // enforcement inside registerSystem).
     const kernelSystem = { dispose: vi.fn() };
     registerSystem('kernel_sys', kernelSystem);
 
@@ -142,18 +140,18 @@ describe('core SystemRegistry runtime binding guardrails (Phase 3A)', () => {
 
     // Phase teardown only touches phase-scoped entries (teardown isolation
     // across the shared container):
-    facade.removePhase('core');
+    container.removePhase('core');
     expect(container.getSystem('phase_sys')).toBeNull();
     expect(container.getSystem('kernel_sys')).toBe(kernelSystem);
   });
 
   it('binding a second container re-migrates and does not double-register', () => {
-    const first = new UnifiedSystemRegistry({ now: () => 1 });
+    const first = new KernelSystemRegistry({ now: () => 1 });
     bindRuntimeRegistry(first);
     const shared = { dispose: vi.fn() };
     registerSystem('shared_sys', shared);
 
-    const second = new UnifiedSystemRegistry({ now: () => 2 });
+    const second = new KernelSystemRegistry({ now: () => 2 });
     bindRuntimeRegistry(second);
 
     expect(second.getSystem('shared_sys')).toBe(shared);

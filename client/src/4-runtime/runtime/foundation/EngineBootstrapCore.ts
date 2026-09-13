@@ -25,7 +25,6 @@ import { createInitialEngineState } from './state/engineInitialState';
 import { mountEngineGlobalProxy } from '@engine/0-foundation/foundation/EngineGlobals';
 import { initRuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
 import { bindRuntimeRegistry } from '@engine/1-kernel/core/public-api';
-import { UnifiedSystemRegistry } from '@engine/1-kernel/kernel/UnifiedSystemRegistry';
 import { initCameraStateAdapter, setStateManagerProvider } from '@engine/2-systems/camera/CameraStateAdapter';
 import { initModeManager, EngineController, NetworkManager, NetworkSyncSystem, ReplicationSystem, ResourceManager, SpatialPartitionSystem, SaveLoadManager, createNetworkFacade, createReplicationFacade, createSystemAccessProxy } from '@engine/4-runtime/runtime/BootstrapKit';
 import { SystemRegistry } from '@engine/1-kernel/kernel/SystemRegistry';
@@ -201,16 +200,15 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
     simulateAuthority: true,
   });
 
-  // PHASE 3 RUNTIME WIRING: one UnifiedSystemRegistry container for the
-  // whole engine. B (kernel facade) is constructed over it and C (core
-  // module singleton) binds its storage to it, ending the two-instance
+  // PHASE 3 RUNTIME WIRING: one canonical SystemRegistry container for the
+  // whole engine (the merged kernel SystemRegistry IS the unified registry).
+  // C (core module singleton) binds its storage to it, ending the two-tier
   // split. bindRuntimeRegistry migrates any pre-bootstrap corridor
   // registrations into the container.
-  const runtimeRegistry = new UnifiedSystemRegistry({
+  const systemRegistry = new SystemRegistry({
     messagePrefix: '[SystemRegistry]',
   });
-  bindRuntimeRegistry(runtimeRegistry);
-  const systemRegistry = new SystemRegistry({ unified: runtimeRegistry });
+  bindRuntimeRegistry(systemRegistry);
   systemRegistry.registerSystem('entityManager', entityManager, 'core');
   systemRegistry.registerSystem('networkManager', networkManager, 'core');
   systemRegistry.registerSystem('networkSyncSystem', networkSyncSystem, 'core');
@@ -237,8 +235,8 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
     // singleton) is centralized in the runtime container — both B and C
     // resolve through the same instance, so a single scoped lookup
     // replaces the hand-rolled fallback chain.
-    systems: createSystemAccessProxy((name) => runtimeRegistry.getSystem(name) as any),
-    resolveSystem: (name: string) => runtimeRegistry.getSystem(name) as any,
+    systems: createSystemAccessProxy((name) => systemRegistry.getSystem(name) as any),
+    resolveSystem: (name: string) => systemRegistry.getSystem(name) as any,
   };
 
   if (!systemContext.systems['entityManager']) {

@@ -12,8 +12,8 @@
  */
 
 import type { ISystemRegistry, IDisposable } from '@shared/contracts';
-import { UnifiedSystemRegistry } from '../kernel/UnifiedSystemRegistry';
-import type { RegistrableSystem, RegisteredSystemEntry } from '../kernel/UnifiedSystemRegistry';
+import { SystemRegistry as UnifiedSystemRegistry } from '../kernel/SystemRegistry';
+import type { RegistrableSystem, RegisteredSystemEntry } from '../kernel/SystemRegistry';
 
 /**
  * Internal SystemRegistry Interface (for wrapper to know what to access)

@@ -1509,13 +1509,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       throw new Error('SystemRegistry not initialized');
     }
 
-    // PHASE 3: pass the runtime container directly — B and C share the
-    // same UnifiedSystemRegistry instance, so the wrapper's internal lookup
-    // already sees both bootstrap (phase-scoped) and corridor-registered
-    // (kernel-scoped) systems. No manual fallback wiring needed anymore.
-    const publicSystemRegistry = new PublicSystemRegistry(
-      internalSystemRegistry.getUnifiedRegistry(),
-    );
+    // PHASE 3B: pass the runtime container directly — the merged
+    // SystemRegistry IS the container holding both bootstrap (phase-scoped)
+    // and corridor-registered (kernel-scoped) systems, so the wrapper's
+    // internal lookup sees both scopes. No manual fallback wiring needed.
+    const publicSystemRegistry = new PublicSystemRegistry(internalSystemRegistry);
     const publicEventBus = new PublicEventBus(gameBus as any);
     const pluginRegistry = new PluginRegistry();
     const gameEngineSdk = exposeGameEngineSDK(

@@ -6,9 +6,9 @@ import {
   type SystemCapabilities,
 } from './SystemHealthCorridor';
 import {
-  UnifiedSystemRegistry,
+  SystemRegistry as KernelSystemRegistry,
   type SystemRegistryLogger,
-} from '../kernel/UnifiedSystemRegistry';
+} from '../kernel/SystemRegistry';
 
 export type SystemStatus = 'active' | 'disabled' | 'error';
 
@@ -48,19 +48,19 @@ export interface RegisteredSystem {
 }
 
 /**
- * Module-scoped observability envelope layered over the unified registry.
+ * Module-scoped observability envelope layered over the canonical registry.
  *
  * SEAM 2 of the Strangler Fig migration (audit-approved): raw storage
- * (id -> system) delegates to a module-scoped UnifiedSystemRegistry
+ * (id -> system) delegates to a module-scoped kernel SystemRegistry
  * instance using kernel scope, while THIS module keeps the status/
  * metadata/metrics envelope that consumers (CorridorOrchestrator,
  * EngineController, SystemWatchdog, debug UIs) observe.
  *
  * PHASE 3 RUNTIME WIRING: bindRuntimeRegistry(container) re-points storage
- * to the engine's runtime container (EngineBootstrapCore's single
- * UnifiedSystemRegistry), migrating any fallback-registered entries into
- * it so early corridor registrations are never lost. The fallback instance
- * is retained so standalone unit tests that access this module directly
+ * to the engine's runtime container (EngineBootstrapCore's single kernel
+ * SystemRegistry), migrating any fallback-registered entries into it so
+ * early corridor registrations are never lost. The fallback instance is
+ * retained so standalone unit tests that access this module directly
  * (without a bootstrapped engine) never hit uninitialized state.
  * unbindRuntimeRegistry()/resetKernelRegistry() restore the fallback during
  * engine teardown / test cleanup to prevent cross-test leaks.
@@ -72,12 +72,12 @@ export interface RegisteredSystem {
  *  - No unregister API existed before and none is added (C never removed).
  */
 class SystemRegistry {
-  private storage: UnifiedSystemRegistry;
-  private readonly fallbackStorage: UnifiedSystemRegistry;
+  private storage: KernelSystemRegistry;
+  private readonly fallbackStorage: KernelSystemRegistry;
   private readonly envelope = new Map<string, RegisteredSystem>();
 
   constructor(options: { now?: () => number; logger?: SystemRegistryLogger } = {}) {
-    this.fallbackStorage = new UnifiedSystemRegistry({
+    this.fallbackStorage = new KernelSystemRegistry({
       now: options.now,
       logger: options.logger ?? { debug() {}, info() {}, warn() {}, error() {} },
       messagePrefix: '[SystemRegistry]',
@@ -90,7 +90,7 @@ class SystemRegistry {
    * registered on the fallback instance are migrated (upserted, no lifecycle
    * side-effects) so systems registered before bootstrap survive.
    */
-  bindRuntimeRegistry(container: UnifiedSystemRegistry): void {
+  bindRuntimeRegistry(container: KernelSystemRegistry): void {
     if (container === this.storage) return;
     for (const entry of this.storage.listSystems()) {
       container.upsertSystem(entry.id, entry.system, { scope: 'kernel' });
@@ -354,10 +354,10 @@ export function setSystemDebugValue(name: string, propertyKey: string, value: un
 
 /**
  * PHASE 3 runtime wiring: point the module registry's storage at the
- * engine's runtime container (single UnifiedSystemRegistry). Migrates
+ * engine's runtime container (single kernel SystemRegistry). Migrates
  * fallback-registered entries into it. See class docs.
  */
-export function bindRuntimeRegistry(container: UnifiedSystemRegistry): void {
+export function bindRuntimeRegistry(container: KernelSystemRegistry): void {
   registry.bindRuntimeRegistry(container);
 }
 

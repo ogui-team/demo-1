@@ -1,89 +1,280 @@
 /**
- * client/src/1-kernel/kernel/SystemRegistry.ts
+ * client/src/1-kernel/kernel/SystemRegistry.ts — CANONICAL SYSTEM REGISTRY
  *
- * BACKWARD-COMPATIBLE FACADE over UnifiedSystemRegistry (Seam 1 of the
- * Strangler Fig migration; audit-approved).
+ * End-state of the SystemRegistry Strangler Fig migration (Phases 0-3B).
+ * This file merges:
+ *  - the UnifiedSystemRegistry storage core (scopes, teardown isolation,
+ *    insertion order, init-or-rollback, injectable clock/logger), and
+ *  - the legacy phase-ownership runner surface (registerSystem/phase
+ *    semantics, diagnostics shape, printDiagnostics) that the 5 runtime
+ *    importers and 13 legacy tests consume.
  *
- * Historical role: per-engine "phase-ownership runner" registry. It lives on
- * as a thin facade so the 5 runtime importers and 13 legacy tests keep
- * working unchanged. All storage, ordering, metrics and lifecycle semantics
- * delegate to a UnifiedSystemRegistry instance configured with:
- *   - scope: 'phase' (systems are registered phase-scoped by default)
- *   - messagePrefix: '[SystemRegistry]' (byte-identical console contracts)
+ * Architecture decisions (audit-approved):
+ *  1. ONE registry, TWO EXPLICIT SCOPES: 'kernel' | 'phase'.
+ *     - 'kernel' systems are long-lived singletons (render context, input
+ *       drivers). They survive phase teardowns and reloads.
+ *     - 'phase' systems are owned by a phaseId ('core', 'play', 'edit', ...)
+ *       and are disposed together via removePhase()/clearPhase().
+ *  2. TEARDOWN ISOLATION INVARIANT: removePhase()/removePhaseSystems()/
+ *     clear('phase') only dispose 'phase'-scoped systems. Kernel-scoped
+ *     systems are never touched by phase lifecycles. clear('all') requires
+ *     { confirmFullTeardown: true }. Bare clear() is the legacy B contract
+ *     (dispose everything) retained because the B facade owned an
+ *     all-phase registry.
+ *  3. INSERTION-ORDER ITERATION: getSystemIds()/listSystems()/diagnostics
+ *     registrationOrder preserve registration order, stable across removals.
+ *  4. SYNCHRONOUS INIT-OR-ROLLBACK: registerSystem() calls initialize?.()
+ *     synchronously; a throw rolls back the registration and rethrows
+ *     (metrics.registrations stays incremented — legacy pinned quirk).
+ *  5. NO FOREIGN MUTATION: this registry never patches system objects via
+ *     Object.defineProperty or Symbol keys (SystemHealthCorridor remains
+ *     the sole patcher and is FROZEN).
+ *  6. INJECTABLE CLOCK + LOGGER: deterministic time and logging via
+ *     constructor options; defaults are Date.now()/console.
  *
- * INSTANCE ISOLATION GUARDRAIL (Phase 2): this facade owns its own
- * UnifiedSystemRegistry instance (created per facade instance, matching the
- * legacy per-engine construction pattern). It does NOT share memory with the
- * core/SystemRegistry module singleton; true instance unification happens in
- * Phase 3 when EngineBootstrapCore wires the runtime container.
- *
- * Preserved legacy semantics:
- *  - registerSystem(id, system, phaseId?, force?): synchronous initialize?.()
- *    with rollback on throw; duplicate warn without force; dispose-old on
- *    force; phaseId optional (unowned systems allowed).
- *  - removePhase(phaseId) disposes only that phase's systems.
- *  - getSystemIds()/getAllSystems() preserve insertion order.
- *  - getDiagnostics(): { totalSystems, systemsByPhase, metrics, registrationOrder }.
- *  - validateNoDuplicates()/validateAllDisposable() checks.
- *  - clear(): disposes everything (legacy B had no scope concept; the facade
- *    opts into the unified registry's full teardown since B-owned systems are
- *    all phase-scoped here by construction).
+ * Lifecycle wiring (Phase 3A): EngineBootstrapCore constructs one instance
+ * as the engine runtime container; the core module registry
+ * (1-kernel/core/SystemRegistry.ts) binds its storage to it via
+ * bindRuntimeRegistry()/unbindRuntimeRegistry(), and PublicSystemRegistry
+ * adapts it for plugin consumption.
  */
 
-import {
-  UnifiedSystemRegistry,
-  type RegistrableSystem,
-  type RegisteredSystemEntry,
-  type SystemRegistryLogger,
-  type SystemRegistryMetrics,
-} from './UnifiedSystemRegistry';
 import { System } from '../core/types';
 
-/** Diagnostics shape pinned by legacy consumers (EngineBootstrapper, SystemsPanel). */
-export interface SystemRegistryDiagnostics {
+// ─── Public types ───────────────────────────────────────────────────────────
+
+/** Explicit registry scope. Kernel systems survive phase teardowns. */
+export type SystemRegistryScope = 'kernel' | 'phase';
+
+/** System lifecycle surface understood by the registry (all optional). */
+export interface RegistrableSystem {
+  initialize?(): void;
+  dispose?(): void;
+}
+
+export interface RegisteredSystemEntry {
+  id: string;
+  system: RegistrableSystem;
+  scope: SystemRegistryScope;
+  /** Owning phase id; null for kernel-scoped systems. */
+  phaseId: string | null;
+  registeredAt: number;
+  /** Insertion sequence number — stable across removals. */
+  sequence: number;
+}
+
+export interface SystemRegistryMetrics {
+  registrations: number;
+  replacements: number;
+  removals: number;
+}
+
+export interface SystemRegistryDiagnostics extends SystemRegistryMetrics {
   totalSystems: number;
+  systemsByScope: Record<SystemRegistryScope, number>;
   systemsByPhase: Record<string, number>;
-  metrics: SystemRegistryMetrics;
+  /** Registration order (insertion). */
   registrationOrder: string[];
 }
 
-const legacyLogger: SystemRegistryLogger = {
-  debug: (msg) => console.log(msg),
-  info: (msg) => console.info(msg),
-  warn: (msg) => console.warn(msg),
-  error: (msg, err) => {
-    if (err !== undefined) console.error(msg, err);
-    else console.error(msg);
-  },
-};
+export interface SystemRegistryLogger {
+  debug(message: string): void;
+  info(message: string): void;
+  warn(message: string): void;
+  error(message: string, error?: unknown): void;
+}
 
+export interface SystemRegistryOptions {
+  /** Deterministic clock for `registeredAt` timestamps. Default: Date.now(). */
+  now?: () => number;
+  /** Injectable logger. Default: console, gated on globalThis.DEBUG_SYSTEMS. */
+  logger?: SystemRegistryLogger;
+  /**
+   * Prefix for all log/warn messages (e.g. '[SystemRegistry]'). Used by
+   * legacy facades that must reproduce their historical console output.
+   */
+  messagePrefix?: string;
+}
+
+// ─── Implementation ─────────────────────────────────────────────────────────
+
+/**
+ * Canonical system registry: storage core + legacy runner surface.
+ *
+ * Construct it bare for a fresh registry (per-engine container, tests) or
+ * pass options to control clock/logger/prefix. The class is its own
+ * storage — there is no hidden inner instance.
+ */
 export class SystemRegistry {
-  private readonly unified: UnifiedSystemRegistry;
+  private readonly systems = new Map<string, RegisteredSystemEntry>();
+  /** phaseId → Set of system ids. Kernel scope is absent from this map. */
+  private readonly phaseOwnership = new Map<string, Set<string>>();
+  private readonly registrationOrder: string[] = [];
+  private readonly now: () => number;
+  private readonly logger: SystemRegistryLogger;
+  private readonly messagePrefix: string;
+  private nextSequence = 0;
+  private metrics: SystemRegistryMetrics = { registrations: 0, replacements: 0, removals: 0 };
 
-  constructor(options: { now?: () => number; logger?: SystemRegistryLogger; unified?: UnifiedSystemRegistry } = {}) {
-    this.unified =
-      options.unified ??
-      new UnifiedSystemRegistry({
-        now: options.now,
-        logger: options.logger ?? legacyLogger,
-        messagePrefix: '[SystemRegistry]',
-      });
+  constructor(options: SystemRegistryOptions = {}) {
+    this.now = options.now ?? Date.now;
+    this.messagePrefix = options.messagePrefix ?? '[SystemRegistry]';
+    this.logger =
+      options.logger ??
+      ({
+        // Legacy B console contract: warn/error are unconditional
+        // (tests spy on console.warn directly); debug/info are noise-gated.
+        debug: (msg) => {
+          if (isDebugSystemsEnabled()) console.debug(msg);
+        },
+        info: (msg) => {
+          if (isDebugSystemsEnabled()) console.info(msg);
+        },
+        warn: (msg) => {
+          console.warn(msg);
+        },
+        error: (msg, err) => {
+          console.error(msg, err);
+        },
+      } satisfies SystemRegistryLogger);
   }
 
-  /** Escape hatch for Phase 3 container wiring. */
-  getUnifiedRegistry(): UnifiedSystemRegistry {
-    return this.unified;
-  }
+  // ─── Registration ─────────────────────────────────────────────────────────
 
   /**
-   * Register a new system or replace existing (legacy signature).
+   * Register a system (legacy runner signature).
    *
-   * Legacy contract: initialize?.() runs synchronously; a throw rolls back
-   * the registration and rethrows. Duplicate ids warn unless force=true,
-   * which disposes the old system first.
+   * Legacy contract: phase-scoped by default with optional phaseId
+   * (unowned phase systems allowed, mirroring the legacy runner).
+   * initialize?.() runs synchronously; a throw rolls back the registration
+   * and rethrows. Duplicate ids warn unless force=true, which disposes the
+   * old system first. Insertion order preserved.
    */
-  registerSystem(id: string, system: System | RegistrableSystem | object, phaseId?: string | null, force = false): void {
-    this.unified.registerSystem(id, system as RegistrableSystem, {
+  registerSystem(
+    id: string,
+    system: System | RegistrableSystem | object,
+    phaseId?: string | null,
+    force?: boolean,
+  ): void;
+
+  /**
+   * Register a system under an explicit scope (unified signature).
+   *
+   * - 'kernel' scope: long-lived singleton; phase teardowns never touch it.
+   * - 'phase' scope: owned by `phaseId`; disposed by removePhase()/
+   *     removePhaseSystems()/clear('phase').
+   */
+  registerSystem(
+    id: string,
+    system: System | RegistrableSystem | object,
+    options: {
+      scope: SystemRegistryScope;
+      phaseId?: string | null;
+      force?: boolean;
+      allowUnownedPhase?: boolean;
+    },
+  ): void;
+
+  registerSystem(
+    id: string,
+    system: System | RegistrableSystem | object,
+    phaseOrOptions?: string | null | { scope: SystemRegistryScope; phaseId?: string | null; force?: boolean; allowUnownedPhase?: boolean },
+    forceFlag?: boolean,
+  ): void {
+    if (!id || !system) {
+      throw new Error(`Invalid system registration: id=${id}`);
+    }
+
+    let scope: SystemRegistryScope;
+    let phaseId: string | null;
+    let force: boolean;
+    let allowUnownedPhase: boolean;
+
+    if (typeof phaseOrOptions === 'object' && phaseOrOptions !== null) {
+      scope = phaseOrOptions.scope;
+      phaseId = phaseOrOptions.phaseId ?? null;
+      force = phaseOrOptions.force ?? false;
+      allowUnownedPhase = phaseOrOptions.allowUnownedPhase ?? false;
+    } else {
+      scope = 'phase';
+      phaseId = phaseOrOptions ?? null;
+      force = forceFlag ?? false;
+      allowUnownedPhase = true; // legacy runner allowed phase-less registration
+    }
+
+    if (scope === 'phase' && phaseId == null && !allowUnownedPhase) {
+      throw new Error(`Phase-scoped system "${id}" requires a phaseId`);
+    }
+
+    const existing = this.systems.get(id);
+    if (existing && !force) {
+      this.logger.warn(
+        `${this.messagePrefix} System "${id}" already registered. ` +
+          `Use replaceSystem() to swap it, or set force=true.`,
+      );
+      return;
+    }
+
+    if (existing) {
+      this.disposeSystemQuietly(existing);
+      this.metrics.replacements++;
+    } else {
+      this.metrics.registrations++;
+      this.registrationOrder.push(id);
+    }
+
+    const entry: RegisteredSystemEntry = {
+      id,
+      system: system as RegistrableSystem,
+      scope,
+      phaseId: scope === 'phase' ? phaseId : null,
+      registeredAt: this.now(),
+      sequence: this.nextSequence++,
+    };
+
+    this.systems.set(id, entry);
+    if (entry.phaseId != null) {
+      this.addToPhase(entry.phaseId, id);
+    }
+
+    // Synchronous init-or-rollback (legacy contract).
+    try {
+      (system as RegistrableSystem).initialize?.();
+    } catch (error) {
+      this.systems.delete(id);
+      if (entry.phaseId != null) {
+        this.removeFromPhase(id, entry.phaseId);
+      }
+      if (existing) {
+        this.systems.set(id, existing);
+        if (existing.phaseId != null) {
+          this.addToPhase(existing.phaseId, id);
+        }
+      }
+      // registrationOrder keeps the id (legacy pinned quirk: registrations
+      // count is NOT decremented on rollback).
+      this.logger.error(`${this.messagePrefix} Initialization of "${id}" failed; rolled back.`, error);
+      throw error;
+    }
+
+    this.logger.debug(
+      `${this.messagePrefix} Registered "${id}" (${scope}${scope === 'phase' ? `:${entry.phaseId ?? 'unowned'}` : ''})`,
+    );
+  }
+
+  /** Register into the kernel scope (long-lived singleton). */
+  registerKernelSystem(id: string, system: System | RegistrableSystem, force = false): void {
+    this.registerSystem(id, system, { scope: 'kernel', force });
+  }
+
+  /** Register into a phase scope. Convenience wrapper (phaseId optional). */
+  registerPhaseSystem(
+    id: string,
+    system: System | RegistrableSystem,
+    phaseId?: string | null,
+    force = false,
+  ): void {
+    this.registerSystem(id, system, {
       scope: 'phase',
       phaseId: phaseId ?? null,
       force,
@@ -91,21 +282,127 @@ export class SystemRegistry {
     });
   }
 
-  /** Swap a system atomically, preserving its phase ownership. */
-  replaceSystem(id: string, newSystem: System | RegistrableSystem): void {
-    const phaseId = this.getPhaseOwner(id);
-    if (phaseId == null && !this.unified.hasSystem(id)) {
-      // Legacy threw implicitly via registerSystem's force path on missing id;
-      // unified replaceSystem throws an explicit error. Either way it throws.
-      this.unified.replaceSystem(id, newSystem as RegistrableSystem);
-      return;
+  /**
+   * Silent upsert used by metadata-oriented registries: stores the entry
+   * WITHOUT calling initialize() or dispose() and WITHOUT logging. Phase
+   * ownership inherits from an existing entry when present, so re-registering
+   * (the legacy "merge" pattern) preserves the original phase.
+   */
+  upsertSystem(
+    id: string,
+    system: System | RegistrableSystem | object,
+    options: { scope?: SystemRegistryScope; phaseId?: string | null } = {},
+  ): void {
+    if (!id || !system) {
+      throw new Error(`Invalid system registration: id=${id}`);
     }
-    this.unified.replaceSystem(id, newSystem as RegistrableSystem);
+    const scope = options.scope ?? 'kernel';
+    const existing = this.systems.get(id);
+    const effectivePhaseId = scope === 'phase' ? (options.phaseId ?? existing?.phaseId ?? null) : null;
+
+    const entry: RegisteredSystemEntry = {
+      id,
+      system: system as RegistrableSystem,
+      scope,
+      phaseId: effectivePhaseId,
+      registeredAt: existing?.registeredAt ?? this.now(),
+      sequence: existing?.sequence ?? this.nextSequence++,
+    };
+
+    this.systems.set(id, entry);
+    if (existing && existing.phaseId !== effectivePhaseId) {
+      this.removeFromPhase(id, existing.phaseId);
+    }
+    if (effectivePhaseId != null) {
+      this.addToPhase(effectivePhaseId, id);
+    }
+    if (!existing) {
+      this.metrics.registrations++;
+      this.registrationOrder.push(id);
+    }
   }
 
-  /** Remove a system permanently; disposes and removes from registry. */
+  /** Atomically swap a system, preserving its original scope and phase. */
+  replaceSystem(id: string, newSystem: System | RegistrableSystem | object): void {
+    const existing = this.systems.get(id);
+    if (!existing) {
+      throw new Error(`${this.messagePrefix} Cannot replace "${id}": not registered`);
+    }
+    this.registerSystem(id, newSystem, {
+      scope: existing.scope,
+      phaseId: existing.phaseId,
+      force: true,
+    });
+  }
+
+  // ─── Lookup ───────────────────────────────────────────────────────────────
+
+  getSystem<T = unknown>(id: string): T | null {
+    return (this.systems.get(id)?.system as T | undefined) ?? null;
+  }
+
+  hasSystem(id: string): boolean {
+    return this.systems.has(id);
+  }
+
+  getScope(id: string): SystemRegistryScope | null {
+    return this.systems.get(id)?.scope ?? null;
+  }
+
+  getPhaseOwner(systemId: string): string | null {
+    return this.systems.get(systemId)?.phaseId ?? null;
+  }
+
+  /** Insertion-ordered ids across both scopes. */
+  getSystemIds(): string[] {
+    return [...this.registrationOrder.filter((id) => this.systems.has(id))];
+  }
+
+  /** Insertion-ordered entries across both scopes. */
+  listSystems(): RegisteredSystemEntry[] {
+    return this.getSystemIds().map((id) => this.systems.get(id)!) as RegisteredSystemEntry[];
+  }
+
+  getSystemsByPhase(phaseId: string): Array<System | RegistrableSystem> {
+    return [...(this.phaseOwnership.get(phaseId) ?? [])]
+      .map((id) => this.systems.get(id))
+      .filter((entry): entry is RegisteredSystemEntry => entry != null)
+      .map((entry) => entry.system as System);
+  }
+
+  /** Read-only snapshot map of phase-owned systems. */
+  getPhaseSystems(phaseId: string): ReadonlyMap<string, System | RegistrableSystem> {
+    const result = new Map<string, System | RegistrableSystem>();
+    for (const id of this.phaseOwnership.get(phaseId) ?? []) {
+      const entry = this.systems.get(id);
+      if (entry) result.set(id, entry.system as System);
+    }
+    return result;
+  }
+
+  /** Read-only snapshot map of all systems (legacy B surface). */
+  getAllSystems(): ReadonlyMap<string, System | RegistrableSystem> {
+    const result = new Map<string, System | RegistrableSystem>();
+    for (const entry of this.listSystems()) {
+      result.set(entry.id, entry.system as System);
+    }
+    return result;
+  }
+
+  // ─── Removal ──────────────────────────────────────────────────────────────
+
+  /** Remove a single system by id, regardless of scope. Disposes it first. */
   removeSystem(id: string): void {
-    this.unified.removeSystem(id);
+    const entry = this.systems.get(id);
+    if (!entry) {
+      this.logger.warn(`${this.messagePrefix} System "${id}" not found`);
+      return;
+    }
+    this.disposeSystemQuietly(entry);
+    this.systems.delete(id);
+    this.removeFromPhase(id, entry.phaseId);
+    this.metrics.removals++;
+    this.logger.debug(`${this.messagePrefix} Removed "${id}"`);
   }
 
   /** Legacy alias for removeSystem. */
@@ -113,71 +410,135 @@ export class SystemRegistry {
     this.removeSystem(id);
   }
 
-  getSystem<T = unknown>(id: string): T | null {
-    return this.unified.getSystem<T>(id);
-  }
-
-  hasSystem(id: string): boolean {
-    return this.unified.hasSystem(id);
-  }
-
-  /** Read-only snapshot map (legacy returned a fresh Map copy). */
-  getAllSystems(): ReadonlyMap<string, System | RegistrableSystem> {
-    const result = new Map<string, System | RegistrableSystem>();
-    for (const entry of this.unified.listSystems()) {
-      result.set(entry.id, entry.system as System);
+  /**
+   * Remove a system WITHOUT disposing it (metrics + tracking still update).
+   * Used by adapters whose caller contract already owns disposal.
+   */
+  deregisterSystem(id: string): void {
+    const entry = this.systems.get(id);
+    if (!entry) {
+      this.logger.warn(`${this.messagePrefix} System "${id}" not found`);
+      return;
     }
-    return result;
+    this.systems.delete(id);
+    this.removeFromPhase(id, entry.phaseId);
+    this.metrics.removals++;
+    this.logger.debug(`${this.messagePrefix} Deregistered "${id}" (no dispose)`);
   }
 
-  getSystemIds(): string[] {
-    return this.unified.getSystemIds();
-  }
-
-  getSystemsByPhase(phaseId: string): Array<System | RegistrableSystem> {
-    return this.unified.getSystemsByPhase(phaseId) as Array<System>;
-  }
-
-  getPhaseOwner(systemId: string): string | null {
-    return this.unified.getPhaseOwner(systemId);
-  }
-
-  /** Remove all systems from a specific phase (hot reload). Returns removed ids. */
-  removePhase(phaseId: string): string[] {
-    return this.unified.removePhase(phaseId);
-  }
-
-  /** Legacy alias. */
+  /**
+   * Remove and dispose ALL systems in the given phase. Kernel-scoped systems
+   * are never affected. Returns removed ids (insertion order).
+   */
   removePhaseSystems(phaseId: string): string[] {
-    return this.unified.removePhaseSystems(phaseId);
+    const ids = [...(this.phaseOwnership.get(phaseId) ?? [])];
+    for (const id of ids) {
+      this.removeSystem(id);
+    }
+    this.phaseOwnership.delete(phaseId);
+    return ids;
   }
+
+  /** Alias for removePhaseSystems. */
+  removePhase(phaseId: string): string[] {
+    return this.removePhaseSystems(phaseId);
+  }
+
+  /**
+   * Dispose systems with scope-aware teardown isolation.
+   *
+   * Call forms:
+   *  - clear(): legacy B contract — full teardown of everything (the B
+   *    facade owned an all-phase registry; an explicit bare clear() is the
+   *    intentional reset).
+   *  - clear('phase'): dispose ONLY phase-scoped systems. Kernel-scoped
+   *    singletons survive (teardown isolation invariant).
+   *  - clear('kernel'): dispose ONLY kernel-scoped systems (full engine
+   *    shutdown scenario).
+   *  - clear('all', { confirmFullTeardown: true }): explicit full teardown.
+   *    Passing 'all' WITHOUT confirmation throws — a scoping mistake must
+   *    never silently flush kernel singletons.
+   */  clear(
+    scope?: SystemRegistryScope | 'all',
+    options?: { confirmFullTeardown?: boolean },
+  ): void {
+    if (scope === undefined) {
+      // Bare legacy call: full teardown (legacy B contract — the facade
+      // owned an all-phase registry, so clear() was the intentional reset).
+      for (const id of this.getSystemIds()) {
+        this.removeSystem(id);
+      }
+      this.phaseOwnership.clear();
+      return;
+    }
+
+    if (scope === 'all') {
+      if (!options?.confirmFullTeardown) {
+        throw new Error(
+          `${this.messagePrefix} clear("all") requires { confirmFullTeardown: true } — ` +
+            `refusing to dispose kernel-scoped singletons without explicit confirmation`,
+        );
+      }
+      for (const id of this.getSystemIds()) {
+        this.removeSystem(id);
+      }
+      this.phaseOwnership.clear();
+      return;
+    }
+
+    const idsInScope = this.getSystemIds().filter((id) => this.systems.get(id)?.scope === scope);
+    for (const id of idsInScope) {
+      this.removeSystem(id);
+    }
+    if (scope === 'phase') {
+      this.phaseOwnership.clear();
+    }
+  }
+
+  // ─── Validation & diagnostics ─────────────────────────────────────────────
 
   validateNoDuplicates(): boolean {
-    return this.unified.validateNoDuplicates();
+    // Map keys are unique by construction; retained for API compatibility.
+    return true;
   }
 
   validateAllDisposable(): boolean {
-    return this.unified.validateAllDisposable();
+    let allDisposable = true;
+    for (const entry of this.systems.values()) {
+      if (typeof (entry.system as { dispose?: unknown }).dispose !== 'function') {
+        this.logger.warn(`${this.messagePrefix} System "${entry.id}" has no dispose() method`);
+        allDisposable = false;
+      }
+    }
+    return allDisposable;
   }
 
   getMetrics(): SystemRegistryMetrics {
-    return this.unified.getMetrics();
+    return { ...this.metrics };
   }
 
-  getDiagnostics(): SystemRegistryDiagnostics {
-    const diag = this.unified.getDiagnostics();
+  /** Superset diagnostics: legacy B shape (metrics nested) + scope counts. */
+  getDiagnostics(): SystemRegistryDiagnostics & { metrics: SystemRegistryMetrics } {
+    const systemsByPhase: Record<string, number> = {};
+    for (const [phaseId, ids] of this.phaseOwnership) {
+      systemsByPhase[phaseId] = ids.size;
+    }
+    const kernelCount = this.listSystems().filter((entry) => entry.scope === 'kernel').length;
+    const metrics = { ...this.metrics };
     return {
-      totalSystems: diag.totalSystems,
-      systemsByPhase: diag.systemsByPhase,
-      metrics: { registrations: diag.registrations, replacements: diag.replacements, removals: diag.removals },
-      registrationOrder: diag.registrationOrder,
+      ...metrics,
+      metrics,
+      totalSystems: this.systems.size,
+      systemsByScope: { kernel: kernelCount, phase: this.systems.size - kernelCount },
+      systemsByPhase,
+      registrationOrder: this.getSystemIds(),
     };
   }
 
   /** Debug output to console (legacy shape). */
   printDiagnostics(): void {
     const diag = this.getDiagnostics();
-    console.group(`[SystemRegistry] Diagnostics`);
+    console.group(`${this.messagePrefix} Diagnostics`);
     console.log(`Total Systems: ${diag.totalSystems}`);
     console.table(diag.systemsByPhase);
     console.table(diag.metrics);
@@ -185,13 +546,43 @@ export class SystemRegistry {
     console.groupEnd();
   }
 
-  /**
-   * Clear all systems (legacy reset/testing). The facade owns an
-   * all-phase-scoped registry, so full teardown is the faithful equivalent.
-   */
-  clear(): void {
-    this.unified.clear('all', { confirmFullTeardown: true });
+  // ─── Internals ─────────────────────────────────────────────────────────────
+
+  private addToPhase(phaseId: string, id: string): void {
+    let ids = this.phaseOwnership.get(phaseId);
+    if (!ids) {
+      ids = new Set();
+      this.phaseOwnership.set(phaseId, ids);
+    }
+    ids.add(id);
+  }
+
+  private removeFromPhase(id: string, phaseId: string | null): void {
+    if (!phaseId) return;
+    const ids = this.phaseOwnership.get(phaseId);
+    ids?.delete(id);
+    if (ids && ids.size === 0) {
+      this.phaseOwnership.delete(phaseId);
+    }
+  }
+
+  private disposeSystemQuietly(entry: RegisteredSystemEntry): void {
+    try {
+      entry.system.dispose?.();
+    } catch (error) {
+      this.logger.error(`${this.messagePrefix} Error disposing "${entry.id}"`, error);
+    }
   }
 }
 
-export type { RegistrableSystem, RegisteredSystemEntry };
+function isDebugSystemsEnabled(): boolean {
+  return (globalThis as { DEBUG_SYSTEMS?: boolean }).DEBUG_SYSTEMS === true;
+}
+
+/**
+ * @deprecated Migration alias (Phase 3B naming finalization).
+ * The canonical class is SystemRegistry in this module. Use it directly;
+ * this alias exists so pre-merge import paths keep compiling and will be
+ * removed once all consumers are repointed.
+ */
+export const UnifiedSystemRegistry = SystemRegistry;
