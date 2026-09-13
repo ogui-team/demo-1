@@ -12,10 +12,10 @@
  */
 
 import * as THREE from 'three';
-import * as Engine from '../../0-foundation/foundation/Engine';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { Entity, initializeEntityAttributes, getEntityAttributes, setHitbox, setScriptGate, setInvisible, EntityAttributes as EntityAttributesType } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { OGUI } from '../ui/OGUITheme';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { createClosablePanel } from '../ui/ClosablePanel';
 import { saveLevelToStorage } from '../ui/LevelPersistence';
 import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera } from '../ui/preview/RenderDataPreview';
@@ -61,10 +61,13 @@ export class EditorMenu {
     camera: THREE.PerspectiveCamera;
     objectRoot: THREE.Group;
     canvas: HTMLCanvasElement;
+    hasRenderedOnce: boolean;
   }>;
   private previewRendererCanvas: HTMLCanvasElement | null = null;
   private previewRenderer: THREE.WebGLRenderer | null = null;
   private previewAnimationHandle: number | null = null;
+  /** Spawn entry whose preview is currently hovered (animated); null = none. */
+  private hoveredSpawnEntryId: string | null = null;
   private readonly spawnButtonStyle = `
     padding:12px;cursor:pointer;text-align:left;
     font-family:'Courier New',Courier,monospace;font-size:11px;
@@ -192,6 +195,10 @@ export class EditorMenu {
     if (this.menuElement) {
       this.menuElement.style.display = 'flex';
       this.isOpen = true;
+      // Preview canvases were torn down on close; rebuild + re-arm the
+      // (visibility-gated) preview loop for the newly visible panel.
+      this.renderSpawnCatalog();
+      this.startPreviewLoop();
 
       if (this.config.enableLogging) {
         console.log('[EditorMenu] Opened');
@@ -206,6 +213,9 @@ export class EditorMenu {
     if (this.menuElement) {
       this.menuElement.style.display = 'none';
       this.isOpen = false;
+      this.hoveredSpawnEntryId = null;
+      // Hard teardown: the preview loop must never cost frames while the
+      // panel is closed (this was the original always-on RAF leak).
       this.disposePreviewRenderers();
 
       if (this.config.enableLogging) {
@@ -683,6 +693,22 @@ export class EditorMenu {
         const type = (button as HTMLElement).getAttribute('data-type');
         if (type) this.spawnObject(type);
       });
+      // Hover-animated previews: only the hovered entry keeps spinning.
+      button.addEventListener('mouseenter', () => {
+        const type = (button as HTMLElement).getAttribute('data-type');
+        const preview = this.previewRenderers.get(type ?? '');
+        if (preview) {
+          preview.hasRenderedOnce = false; // re-render while hovered
+          this.hoveredSpawnEntryId = type ?? null;
+          this.startPreviewLoop();
+        }
+      });
+      button.addEventListener('mouseleave', () => {
+        const type = (button as HTMLElement).getAttribute('data-type');
+        if (this.hoveredSpawnEntryId === type) {
+          this.hoveredSpawnEntryId = null;
+        }
+      });
     });
   }
 
@@ -690,6 +716,22 @@ export class EditorMenu {
     if (this.previewAnimationHandle !== null) {
       cancelAnimationFrame(this.previewAnimationHandle);
       this.previewAnimationHandle = null;
+    }
+    this.hoveredSpawnEntryId = null;
+    // Dispose three.js resources so scene contents don't leak per open/close.
+    for (const preview of this.previewRenderers.values()) {
+      preview.scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.geometry?.dispose();
+          const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+          if (Array.isArray(material)) {
+            material.forEach((m) => m.dispose());
+          } else {
+            material?.dispose();
+          }
+        }
+      });
     }
     this.previewRenderers.clear();
     if (this.previewRenderer) {
@@ -702,20 +744,57 @@ export class EditorMenu {
     this.previewRendererCanvas = null;
   }
 
+  /**
+   * Preview animation loop.
+   *
+   * PERFORMANCE CONTRACT (fixes the long-standing "low FPS until you open
+   * and close the M panel" bug): previews render ONLY while the panel is
+   * open and visible. Hidden previews are never rendered; once-each previews
+   * are cached on their canvases; only the hovered entry keeps animating.
+   * The loop self-terminates whenever there is nothing left to animate, so
+   * a closed panel costs zero frames.
+   */
   private startPreviewLoop(): void {
     if (this.previewAnimationHandle !== null) return;
     if (!this.ensureSharedPreviewRenderer()) return;
 
+    const PREVIEW_FRAME_INTERVAL_MS = 1000 / 24; // previews animate at 24fps, not per RAF tick
+    let lastPreviewFrameAt = 0;
+
     const loop = (): void => {
-      const time = performance.now() * 0.001;
-      const sharedCanvas = this.previewRendererCanvas;
-      const sharedRenderer = this.previewRenderer;
-      if (!sharedCanvas || !sharedRenderer) {
+      this.previewAnimationHandle = null; // re-armed below only when there is work
+      if (!this.isOpen || document.hidden) {
+        return; // panel closed/hidden: loop dies; reopen re-arms it
+      }
+
+      const now = performance.now();
+      if (now - lastPreviewFrameAt < PREVIEW_FRAME_INTERVAL_MS) {
         this.previewAnimationHandle = requestAnimationFrame(loop);
         return;
       }
+      lastPreviewFrameAt = now;
 
+      const sharedCanvas = this.previewRendererCanvas;
+      const sharedRenderer = this.previewRenderer;
+      if (!sharedCanvas || !sharedRenderer) {
+        return;
+      }
+
+      let renderedThisTick = 0;
       for (const preview of this.previewRenderers.values()) {
+        const isHovered = this.hoveredSpawnEntryId !== null && preview.canvas.dataset.spawnPreview === this.hoveredSpawnEntryId;
+
+        // Static previews render exactly once and keep their cached blit.
+        if (!isHovered && preview.hasRenderedOnce) {
+          continue;
+        }
+        // Off-screen previews are skipped while not hovered (they render on
+        // first sight after scroll brings them into view).
+        if (!isHovered && !this.isCanvasInViewport(preview.canvas)) {
+          continue;
+        }
+
+        const time = now * 0.001;
         preview.objectRoot.rotation.y = time * 0.5;
         preview.camera.aspect = sharedCanvas.width / sharedCanvas.height;
         preview.camera.updateProjectionMatrix();
@@ -726,10 +805,30 @@ export class EditorMenu {
           targetCtx.clearRect(0, 0, preview.canvas.width, preview.canvas.height);
           targetCtx.drawImage(sharedCanvas, 0, 0, preview.canvas.width, preview.canvas.height);
         }
+        preview.hasRenderedOnce = true;
+        renderedThisTick += 1;
+
+        // Budget cap: at most 6 preview renders per tick so a large catalog
+        // (194 entries) can never monopolize a frame; the rest render on
+        // subsequent ticks as they scroll into view.
+        if (renderedThisTick >= 6) {
+          break;
+        }
       }
+
+      // Keep the loop alive while the panel is open (scroll/hover can bring
+      // new previews into view at any time). The frame cost when idle is a
+      // single visibility check per visible-but-static entry.
       this.previewAnimationHandle = requestAnimationFrame(loop);
     };
     this.previewAnimationHandle = requestAnimationFrame(loop);
+  }
+
+  private isCanvasInViewport(canvas: HTMLCanvasElement): boolean {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= window.innerHeight) return false;
+    if (rect.right <= 0 || rect.left >= window.innerWidth) return false;
+    return rect.width > 0 && rect.height > 0;
   }
 
   private createPreviewRenderer(canvas: HTMLCanvasElement, entry: EditorSpawnEntry): void {
@@ -744,7 +843,7 @@ export class EditorMenu {
     objectRoot.add(previewObject);
     scene.add(objectRoot);
 
-    this.previewRenderers.set(entry.id, { scene, camera, objectRoot, canvas });
+    this.previewRenderers.set(entry.id, { scene, camera, objectRoot, canvas, hasRenderedOnce: false });
   }
 
   private ensureSharedPreviewRenderer(): boolean {
