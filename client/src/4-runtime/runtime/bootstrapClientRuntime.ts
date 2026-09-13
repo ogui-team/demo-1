@@ -679,6 +679,12 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   networkSyncSystem.setNetworkEntityIdRegistrar(kernelMovementIntegration.getNetworkEntityIdRegistrar());
   const dummyEnemySystem = kernelMovementIntegration.getDummyEnemySystem();
   dummyEnemySystem.setEntityManager(Engine.getEntityManager());
+  dummyEnemySystem.setRuntimeSurface({
+    getEntityManager: () => Engine.getEntityManager(),
+    getEntityRenderer: () => Engine.getEntityRenderer(),
+    getStateManagerInstance: () => Engine.getStateManagerInstance(),
+    isEngineInPlayMode: () => Engine.isEngineInPlayMode(),
+  });
   dummyEnemySystem.setHealthSystem(healthSystem);
   dummyEnemySystem.setPhysicsSystem(physicsSystem);
   dummyEnemySystem.setCollisionAuthoritySystem(collisionAuthoritySystem);

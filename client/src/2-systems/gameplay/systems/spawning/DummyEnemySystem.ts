@@ -1,6 +1,6 @@
-/**
+﻿/**
  * DummyEnemySystem.ts
- * ═════════════════════════════════════════════════════════════════════════════
+ * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
  * 
  * v0.2.0 Gameplay: Spawn dummy enemies that take damage
  * 
@@ -12,7 +12,8 @@
  * - Enemies are rendered as 2D sprites in the game world
  */
 
-type Engine = any;
+import type * as THREE from 'three';
+import { time as engineTime, random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
 import { gameBus, setInvisible } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle, SimulationKernel } from '@engine/1-kernel/core/public-api';
 import { createAIControllerComponent } from '../../game/components/AIControllerComponent';
@@ -20,6 +21,35 @@ import { createBoxCollider } from '../../game/components/ColliderComponent';
 import { BinaryEntityTemplate } from '@engine/2-systems/gameplay/systems/spawning/BinaryEntityTemplate';
 import type { SpriteComponentData } from '@engine/2-systems/render/2d/TwoDTypes';
 import type { Vector3 as Vec3 } from '@shared/contracts';
+
+/**
+ * Runtime surface consumed by this system. Declared locally so the 2-systems
+ * layer never imports from 4-runtime (unidirectional layering); the bootstrap
+ * layer injects the concrete implementation at construction time.
+ */
+export interface DummyEnemyRuntimeSurface {
+  getEntityManager(): DummyEnemyEntityManagerLike | null;
+  getEntityRenderer(): DummyEnemyRendererLike | null;
+  getStateManagerInstance?(): DummyEnemyStateStoreLike | null;
+  isEngineInPlayMode?(): boolean;
+}
+
+/** Structural EntityManager surface used for local-player lookups. */
+export interface DummyEnemyEntityManagerLike {
+  getEntities(): Array<{ id: string; hasComponent(name: string): boolean; getPosition(): { x: number; y: number; z: number } }>;
+}
+
+/** Structural EntityRenderer surface used for visual syncing. */
+export interface DummyEnemyRendererLike {
+  syncEntity(entity: unknown): void;
+  getMeshForEntity(entityId: string): THREE.Object3D | null | undefined;
+}
+
+/** Structural StateManager surface used for marker visibility. */
+export interface DummyEnemyStateStoreLike {
+  get(path: string): unknown;
+  set(path: string, value: unknown): boolean;
+}
 
 interface DummyHealthSystemAdapter {
   get(entityId: string): { hp: number; maxHp: number; isDead?: boolean } | undefined;
@@ -156,6 +186,7 @@ export class DummyEnemySystem {
   private readonly FLYING_MASK_DAMAGE = 14;
   private readonly FLYING_MASK_PROJECTILE_LIFETIME = 0.92;
   private entityManager: any = null; // Reference to EntityManager for rendering
+  private runtime: DummyEnemyRuntimeSurface | null = null;
   private healthSystem: DummyHealthSystemAdapter | null = null;
   private physicsSystem: DummyPhysicsSystemAdapter | null = null;
   private kernelInitialized: boolean = false; // WATCHDOG: Track kernel readiness
@@ -211,6 +242,15 @@ export class DummyEnemySystem {
         this.createVisualEntity(dummy, dummy.handle, dummy.denseIndex);
       }
     }
+  }
+
+  /** Inject the runtime surface (bootstrap layer provides the concrete EngineRuntimeApi bindings). */
+  setRuntimeSurface(runtime: DummyEnemyRuntimeSurface): void {
+    this.runtime = runtime;
+  }
+
+  private resolveEntityManager(): DummyEnemyEntityManagerLike | null {
+    return this.runtime?.getEntityManager?.() ?? (this.entityManager as DummyEnemyEntityManagerLike | null) ?? null;
   }
 
   setHealthSystem(healthSystem: DummyHealthSystemAdapter | null): void {
@@ -344,16 +384,16 @@ export class DummyEnemySystem {
       position: [x, y, z],
       baseY: y, // CRITICAL FIX: Track base Y for idle-bob relative positioning
       isDead: false,
-      createdAt: Engine.time.now(),
+      createdAt: engineTime.now(),
       hitFlashTimer: 0,
       deathTimer: 0,
       corpseBlockerTimer: 0,
       visualEntityId: null,
       enemyType,
       variantId,
-      orbitPhase: enemyType === 'flyingMask' ? Engine.random.next() * Math.PI * 2 : undefined,
-      orbitRadius: enemyType === 'flyingMask' ? 3.0 + Engine.random.next() * 1.2 : undefined,
-      shootTimer: enemyType === 'flyingMask' ? 0.8 + Engine.random.next() * 0.8 : undefined,
+      orbitPhase: enemyType === 'flyingMask' ? engineRandom.next() * Math.PI * 2 : undefined,
+      orbitRadius: enemyType === 'flyingMask' ? 3.0 + engineRandom.next() * 1.2 : undefined,
+      shootTimer: enemyType === 'flyingMask' ? 0.8 + engineRandom.next() * 0.8 : undefined,
       shotEffectEntityId: null,
       meleeCooldown: 0,
       path: [],
@@ -433,7 +473,7 @@ export class DummyEnemySystem {
 
     const yOffset = this.idleBobActive ? Math.sin(phase) * waveAmp : 0;
     const yVelocity = this.idleBobActive ? Math.cos(phase) * waveAmp * 2 * Math.PI * waveFreq : 0;
-    const localPlayer = Engine.getEntityManager()?.getEntities().find((entity: any) => entity.hasComponent('localPlayer')) ?? null;
+    const localPlayer = this.resolveEntityManager()?.getEntities().find((entity: any) => entity.hasComponent('localPlayer')) ?? null;
     const localPlayerPosition = localPlayer?.getPosition() ?? null;
 
     // Build a snapshot of all living dummy positions for separation calculations.
@@ -501,7 +541,7 @@ export class DummyEnemySystem {
             localPlayerPosition,
           );
           dummy.pathIndex = 0;
-          dummy.pathRefreshTimer = 0.45 + Engine.random.next() * 0.15;
+          dummy.pathRefreshTimer = 0.45 + engineRandom.next() * 0.15;
         }
 
         // Choose movement target: next waypoint (if path exists) or direct line.
@@ -626,7 +666,7 @@ export class DummyEnemySystem {
               position: { x: resolvedNextX, y: nextY, z: resolvedNextZ },
             });
           }
-          console.log('[DummyEnemySystem] Melee hit → target:', healthTarget, 'dealt:', dealt);
+          console.log('[DummyEnemySystem] Melee hit â†’ target:', healthTarget, 'dealt:', dealt);
         }
       }
 
@@ -644,7 +684,7 @@ export class DummyEnemySystem {
     this.updateProjectileEffects(dt);
 
     // DEBUG: Log update status
-    if (Engine.random.next() < 0.016 && updateCount > 0) {  // ~1/60 frames
+    if (engineRandom.next() < 0.016 && updateCount > 0) {  // ~1/60 frames
       console.log(`[DummyEnemySystem] Updated ${updateCount}/${this.dummies.size} dummies with idle-bob (offset: ${yOffset.toFixed(3)})`);
     }
 
@@ -695,7 +735,7 @@ export class DummyEnemySystem {
 
         // Procedural arm animation: reaching-toward-player pose with walk cycle
         if (dummy.enemyType !== 'flyingMask' && (dummy.armL || dummy.armR)) {
-          const t = Engine.time.now() / 1000;
+          const t = engineTime.now() / 1000;
           if (dummy.armL) (dummy.armL as any).rotation.x = -Math.PI * 0.75 + Math.sin(t * 3.5) * 0.18;
           if (dummy.armR) (dummy.armR as any).rotation.x = -Math.PI * 0.75 + Math.sin(t * 3.5 + Math.PI) * 0.18;
         }
@@ -801,13 +841,13 @@ export class DummyEnemySystem {
   }
 
   private applyMarkerVisibility(entity: any, entityId: string, hideInPlay: boolean): void {
-    const shouldBeInvisible = hideInPlay && Engine.isEngineInPlayMode();
+    const shouldBeInvisible = hideInPlay && (this.runtime?.isEngineInPlayMode?.() ?? false);
     const previous = this.markerVisibilityByEntityId.get(entityId);
     if (previous === shouldBeInvisible) {
       return;
     }
 
-    const stateManager = Engine.getStateManagerInstance?.();
+    const stateManager = this.runtime?.getStateManagerInstance?.();
     if (!stateManager) {
       return;
     }
@@ -825,8 +865,8 @@ export class DummyEnemySystem {
     if (clampedRadius <= 0) {
       return { x: center.x, y: center.y, z: center.z };
     }
-    const angle = Engine.random.next() * Math.PI * 2;
-    const distance = Engine.random.next() * clampedRadius;
+    const angle = engineRandom.next() * Math.PI * 2;
+    const distance = engineRandom.next() * clampedRadius;
     return {
       x: center.x + Math.cos(angle) * distance,
       y: center.y,
@@ -838,7 +878,7 @@ export class DummyEnemySystem {
     if (!Array.isArray(pool) || pool.length === 0) {
       return { enemyType: 'default', variantId: 'decay-husk' };
     }
-    const index = Math.floor(Engine.random.next() * pool.length);
+    const index = Math.floor(engineRandom.next() * pool.length);
     const picked = pool[Math.max(0, Math.min(index, pool.length - 1))] as Record<string, unknown> | undefined;
     return picked ?? { enemyType: 'default', variantId: 'decay-husk' };
   }
@@ -975,8 +1015,8 @@ export class DummyEnemySystem {
    * Spawn dummy at random position near player
    */
   spawnRandomDummy(playerX: number, playerY: number): EntityHandle | null {
-    const offsetX = (Engine.random.next() - 0.5) * 10;
-    const offsetZ = (Engine.random.next() - 0.5) * 10;
+    const offsetX = (engineRandom.next() - 0.5) * 10;
+    const offsetZ = (engineRandom.next() - 0.5) * 10;
     return this.spawnDummy(playerX + offsetX, playerY + 1, offsetZ);
   }
 
@@ -988,7 +1028,7 @@ export class DummyEnemySystem {
    * All entities initialized with Transform + Health in O(N) time, zero intermediate objects.
    * 
    * Grid Distribution:
-   * - Arranges dummies in sqrt(N) × sqrt(N) grid around origin
+   * - Arranges dummies in sqrt(N) Ã— sqrt(N) grid around origin
    * - Spacing: 2.0 world units per cell
    * - Health: 50 HP per dummy (matching single-spawn logic)
    * 
@@ -1030,7 +1070,7 @@ export class DummyEnemySystem {
           position: [spawnX, spawnY, spawnZ],
           baseY: spawnY, // CRITICAL FIX: Track base Y for idle-bob
           isDead: false,
-          createdAt: Engine.time.now(),
+          createdAt: engineTime.now(),
           hitFlashTimer: 0,
           deathTimer: 0,
           visualEntityId: null,
@@ -1068,7 +1108,7 @@ export class DummyEnemySystem {
       handles: spawnedHandles,
       origin,
       spacing,
-      timestamp: Engine.time.now(),
+      timestamp: engineTime.now(),
     });
 
     return spawnedHandles;
@@ -1111,14 +1151,14 @@ export class DummyEnemySystem {
       dummy.shootTimer -= dt;
       if (dummy.shootTimer <= 0 && localPlayerPosition) {
         this.fireFlyingMaskShot(dummy, localPlayerPosition);
-        dummy.shootTimer = this.FLYING_MASK_SHOOT_INTERVAL_MIN + Engine.random.next() * (this.FLYING_MASK_SHOOT_INTERVAL_MAX - this.FLYING_MASK_SHOOT_INTERVAL_MIN);
+        dummy.shootTimer = this.FLYING_MASK_SHOOT_INTERVAL_MIN + engineRandom.next() * (this.FLYING_MASK_SHOOT_INTERVAL_MAX - this.FLYING_MASK_SHOOT_INTERVAL_MIN);
       }
     }
   }
 
   private fireFlyingMaskShot(dummy: DummyEnemy, localPlayerPosition: { x: number; y: number; z: number }): void {
     const shooterPosition = { x: dummy.position[0], y: dummy.position[1], z: dummy.position[2] };
-    const localPlayer = Engine.getEntityManager()?.getEntities().find((entity: any) => entity.hasComponent('localPlayer')) ?? null;
+    const localPlayer = this.resolveEntityManager()?.getEntities().find((entity: any) => entity.hasComponent('localPlayer')) ?? null;
     const targetPlayerId = this.resolveLocalDamageTarget(localPlayer?.id ?? null);
     const variant = getDummyEnemyVariant(dummy.variantId);
 
@@ -1147,7 +1187,7 @@ export class DummyEnemySystem {
       },
     });
 
-    Engine.getEntityRenderer()?.syncEntity(effectEntity as any);
+    this.runtime?.getEntityRenderer()?.syncEntity(effectEntity as any);
 
     const effectId = effectEntity.id;
     this.projectileEffects.push({
@@ -1204,7 +1244,7 @@ export class DummyEnemySystem {
 
       if (t >= 1 || effect.age >= effect.lifetime) {
         if (effect.targetPlayerId) {
-          const localPlayer = Engine.getEntityManager()?.getEntities().find((entry: any) => entry.hasComponent('localPlayer')) ?? null;
+          const localPlayer = this.resolveEntityManager()?.getEntities().find((entry: any) => entry.hasComponent('localPlayer')) ?? null;
           const currentPlayerPosition = localPlayer?.getPosition() ?? null;
           const impactRadius = Math.max(0.25, effect.impactRadius);
           const didImpact = currentPlayerPosition
@@ -1213,7 +1253,7 @@ export class DummyEnemySystem {
 
           if (didImpact) {
             const dealt = this.applyFlyingMaskImpact(effect.targetPlayerId, effect.sourceId);
-            console.log('[FlyingMask] Projectile impact hit → targetId:', effect.targetPlayerId, 'damage dealt:', dealt);
+            console.log('[FlyingMask] Projectile impact hit â†’ targetId:', effect.targetPlayerId, 'damage dealt:', dealt);
           } else {
             console.log('[FlyingMask] Projectile impact missed');
           }
@@ -1277,7 +1317,7 @@ export class DummyEnemySystem {
         ),
       });
 
-      Engine.getEntityRenderer()?.syncEntity(visualEntity as any);
+      this.runtime?.getEntityRenderer()?.syncEntity(visualEntity as any);
 
       dummy.visualEntity = visualEntity;
       dummy.visualEntityId = visualEntity.id;
@@ -1285,7 +1325,7 @@ export class DummyEnemySystem {
       this.ensureDummyPhysicsBody(dummy);
 
       // Cache arm pivot refs for procedural arm animation
-      const mesh = Engine.getEntityRenderer()?.getMeshForEntity(dummy.visualEntityId ?? '');
+      const mesh = this.runtime?.getEntityRenderer()?.getMeshForEntity(dummy.visualEntityId ?? '');
       if (mesh) {
         dummy.armL = (mesh as any).userData?.leftArmPivot ?? null;
         dummy.armR = (mesh as any).userData?.rightArmPivot ?? null;
@@ -1317,7 +1357,7 @@ export class DummyEnemySystem {
           position: [spawnX, spawnY, spawnZ],
           baseY: spawnY, // CRITICAL FIX: Track base Y for idle-bob
           isDead: false,
-          createdAt: Engine.time.now(),
+          createdAt: engineTime.now(),
           hitFlashTimer: 0,
           deathTimer: 0,
           visualEntityId: null,
@@ -1427,7 +1467,7 @@ export class DummyEnemySystem {
       return;
     }
 
-    const mesh = Engine.getEntityRenderer()?.getMeshForEntity(dummy.visualEntityId);
+    const mesh = this.runtime?.getEntityRenderer()?.getMeshForEntity(dummy.visualEntityId);
     if (!mesh) {
       return;
     }
@@ -1470,7 +1510,7 @@ export class DummyEnemySystem {
     dummy.corpseBlockerTimer = Math.max(0, (dummy.corpseBlockerTimer ?? 0) - dt);
 
     if (dummy.visualEntityId) {
-      const mesh = Engine.getEntityRenderer()?.getMeshForEntity(dummy.visualEntityId);
+      const mesh = this.runtime?.getEntityRenderer()?.getMeshForEntity(dummy.visualEntityId);
       if (mesh) {
         const collapse = Math.max(0, dummy.deathTimer / 0.42);
         const baseScale = mesh.userData.baseScale ?? { x: 1, y: 1, z: 1 };
