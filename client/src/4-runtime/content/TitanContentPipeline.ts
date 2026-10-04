@@ -53,10 +53,8 @@ import {
   derivePrefabCategory,
   derivePrefabGlyph,
   derivePrefabColor,
-  buildPrefabDescription,
   buildPrefabRenderData,
   cloneJson,
-  humanizeId,
 } from './TitanContentPipelineUtils';
 
 const TITAN_WORLD_STORAGE_PREFIX = 'titan_world_';
@@ -476,30 +474,37 @@ export class TitanContentPipeline {
 
   buildEditorSpawnLibrary(): EditorSpawnEntry[] {
     this.refreshAssetRegistry();
-    const entries: EditorSpawnEntry[] = [];
-
-    for (const asset of listRuntimeAssets('prefab')) {
-      const prefabAsset = getAsset<TitanPrefabAsset>(asset.id);
-      if (!prefabAsset) continue;
-      entries.push({
-        id: prefabAsset.id,
-        label: humanizeId(prefabAsset.id),
-        category: `Prefabs/${derivePrefabCategory(prefabAsset.definition)}`,
-        glyph: derivePrefabGlyph(prefabAsset.definition),
-        accentColor: derivePrefabColor(prefabAsset.definition),
-        description: buildPrefabDescription(prefabAsset.definition),
-        spawn: (position) => this.spawnPrefab(prefabAsset.id, position),
-        buildSpawnRequest: (position) => ({
-          entityType: prefabAsset.id,
+    return this.config.prefabSystem.getSpawnCatalog().map((catalogEntry) => {
+      const definition = this.config.prefabSystem.getPrefab(catalogEntry.id);
+      return {
+        id: catalogEntry.id,
+        label: catalogEntry.label,
+        category: catalogEntry.category,
+        glyph: catalogEntry.glyph,
+        accentColor: catalogEntry.accentColor,
+        description: catalogEntry.description,
+        prefabId: catalogEntry.id,
+        entityType: catalogEntry.entityType,
+        assetUrl: catalogEntry.assetUrl,
+        // NOT propagated: `defaultScale` and `colliderType`.
+        //
+        // They were being written here, and neither `SpawnLibraryMetadata` nor
+        // `PrefabSpawnCatalogEntry` declares them — so on a spawn library entry
+        // those two writes were excess properties that no reader could ever see.
+        // Removing them is the honest fix rather than adding two fields to a shared
+        // editor interface on the strength of a mapping nobody reads. If a default
+        // scale is wanted for the spawn library, it belongs in the prefab's
+        // `previewRenderData`, which already carries what the grid draws.
+        aliases: catalogEntry.aliases,
+        spawn: (position) => this.spawnPrefab(catalogEntry.id, position),
+        buildSpawnRequest: definition ? (position) => ({
+          entityType: catalogEntry.entityType,
           position,
           rotation: { x: 0, y: 0, z: 0 },
-          renderData: buildPrefabRenderData(prefabAsset.definition),
-        }),
-      });
-    }
-
-    entries.sort((left, right) => left.label.localeCompare(right.label));
-    return entries;
+          renderData: buildPrefabRenderData(definition),
+        }) : undefined,
+      };
+    });
   }
 
   spawnPrefab(prefabId: string, position: Vector3): Entity | null {
@@ -841,4 +846,4 @@ export class TitanContentPipeline {
       definition,
     };
   }
-}
+}

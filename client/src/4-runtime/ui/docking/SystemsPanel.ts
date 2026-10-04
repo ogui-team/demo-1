@@ -6,6 +6,22 @@ export class SystemsPanel {
   private readonly header: HTMLDivElement;
   private readonly list: HTMLDivElement;
   private readonly timer: number;
+  /**
+   * Whether the system table is showing.
+   *
+   * COLLAPSED BY DEFAULT. Every row is read-only — there is no control on this
+   * panel at all — so as a default tab it occupied the entire bottom dock to
+   * report state the designer cannot act on, and pushed the Spawn Library and
+   * Models tabs (both of which DO place things) off-screen. It is genuinely
+   * useful when something is misbehaving, which is why it is a toggle rather
+   * than a deletion.
+   *
+   * The poll keeps running while collapsed. It reads a registry snapshot, not
+   * the DOM, and stopping it would make the count in the header go stale the
+   * moment the panel was expanded without a refresh.
+   */
+  private expanded = false;
+  private readonly titleNode: Text;
 
   constructor() {
     this.root = document.createElement('div');
@@ -34,10 +50,10 @@ export class SystemsPanel {
       'color:var(--suite-fg-2)',
     ].join(';');
 
-    const refreshButton = document.createElement('button');
-    refreshButton.type = 'button';
-    refreshButton.textContent = 'Refresh';
-    refreshButton.style.cssText = [
+    const controls = document.createElement('div');
+    controls.style.cssText = 'display:flex;gap:6px;align-items:center';
+
+    const buttonStyle = [
       'height:24px',
       'border:1px solid var(--suite-border)',
       'background:var(--suite-bg-2)',
@@ -46,6 +62,18 @@ export class SystemsPanel {
       'cursor:pointer',
       'padding:0 8px',
     ].join(';');
+
+    const toggleButton = document.createElement('button');
+    toggleButton.type = 'button';
+    toggleButton.style.cssText = buttonStyle;
+    // `aria-expanded` mirrors `list.hidden`, so the control's state is
+    // announced rather than only drawn — the chevron alone reads as decoration.
+    toggleButton.setAttribute('aria-expanded', 'false');
+
+    const refreshButton = document.createElement('button');
+    refreshButton.type = 'button';
+    refreshButton.textContent = 'Refresh';
+    refreshButton.style.cssText = buttonStyle;
     refreshButton.addEventListener('click', () => this.render());
 
     this.list = document.createElement('div');
@@ -59,8 +87,26 @@ export class SystemsPanel {
       'background:var(--suite-border-soft)',
       'border:1px solid var(--suite-border-soft)',
     ].join(';');
+    this.list.hidden = true;
 
-    this.header.append(document.createTextNode('Runtime Systems'), refreshButton);
+    this.titleNode = document.createTextNode('Runtime Systems');
+    this.header.append(this.titleNode, controls);
+
+    const applyExpandedState = (): void => {
+      this.list.hidden = !this.expanded;
+      toggleButton.setAttribute('aria-expanded', String(this.expanded));
+      toggleButton.textContent = this.expanded ? 'Hide' : 'Show';
+      toggleButton.title = this.expanded
+        ? 'Collapse the read-only system list'
+        : 'Show the read-only system list';
+    };
+    toggleButton.addEventListener('click', () => {
+      this.expanded = !this.expanded;
+      applyExpandedState();
+    });
+    applyExpandedState();
+
+    controls.append(toggleButton, refreshButton);
     this.root.append(this.header, this.list);
 
     this.render();
@@ -87,7 +133,11 @@ export class SystemsPanel {
     const ids = registry.getSystemIds();
     const sorted = ids.slice().sort((a: string, b: string) => a.localeCompare(b));
 
-    this.header.firstChild!.textContent = `Runtime Systems (${diagnostics.totalSystems})`;
+    // Written to the captured title node, not `header.firstChild`: the header now
+    // holds a controls cluster as its second child, and `firstChild` would still
+    // happen to be the title — but only by position, which is exactly the kind of
+    // coupling that breaks the next time a control is prepended.
+    this.titleNode.textContent = `Runtime Systems (${diagnostics.totalSystems})`;
 
     this.list.replaceChildren();
 

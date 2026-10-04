@@ -75,6 +75,13 @@ export class EntityManager {
   private readonly entityPools = new Map<string, ObjectPool<Entity>>();
   private readonly pooledEntityTypesById = new Map<string, string>();
   private readonly entityDebugMetadata = new Map<string, EntityDebugMetadata>();
+  /**
+   * Ids created via {@link createDetachedEntity}, i.e. entities deliberately
+   * NOT mirrored into TransformSystem / SceneGraph. Tracked so `destroyEntity`
+   * can skip the matching unregister calls instead of paying for lookups that
+   * will always miss.
+   */
+  private readonly detachedEntityIds = new Set<string>();
   private entityIdCounter: number = 0;
   private createdCount = 0;
   private destroyedCount = 0;
@@ -180,11 +187,76 @@ export class EntityManager {
     return this.createEntityInternal(type, transform, false);
   }
 
+  /**
+   * Create an entity that is NOT mirrored into TransformSystem / SceneGraph.
+   *
+   * WHY THIS EXISTS
+   * ---------------
+   * `createEntity` fans out to TransformSystem (5 `stateManager.set` calls) and
+   * SceneGraph (2 more, plus a node + event emit). Every one of those `set`
+   * calls publishes a `stateMutation` on the game bus, so a single entity
+   * costs ~50ms once listeners are attached. That is fine for a few dozen
+   * authored entities and catastrophic for the 500-1000 entity stress waves:
+   * measured 36ms/enemy in TransformSystem alone, versus 0.47ms for the entire
+   * Three.js prefab. The blob spawn is fast precisely because the kernel path
+   * bypasses all of this.
+   *
+   * Safe for any entity whose transform is driven some other way — which is
+   * exactly the dummy-enemy case: `DummyEnemyVisualSync` writes
+   * `visualMesh.position` directly from the kernel position buffer every
+   * frame, and `Entity.setTransform` is a plain local field write. Nothing in
+   * the enemy update loop reads TransformSystem or SceneGraph.
+   *
+   * The entity is still tracked in `activeEntities` (so `getEntities`,
+   * `destroyEntity` and `getEntityCount` behave normally); only the two
+   * optional state-mirroring registries are skipped. Do NOT use this for
+   * entities that rely on the editor, hierarchy, or persistence, which all
+   * read from those registries.
+   */
+  createDetachedEntity(type: string, transform?: Transform): Entity {
+    return this.createEntityInternal(type, transform, false, false);
+  }
+
   createPooledEntity(type: string, transform?: Transform): Entity {
     return this.createEntityInternal(type, transform, true);
   }
 
-  private createEntityInternal(type: string, transform: Transform | undefined, pooled: boolean): Entity {
+  /**
+   * Recreate an entity from serialized data, optionally preserving an id.
+   * Unlike deserialize(), this is a single-entity lifecycle operation and can
+   * allocate a fresh id for editor duplication/undo commands.
+   */
+  createEntityFromData(data: EntityData, preferredId?: string): Entity {
+    const id = preferredId ?? this.generateEntityId();
+    if (this.activeEntities.has(id)) {
+      throw new Error(`Entity id already exists: ${id}`);
+    }
+    const entity = Entity.fromJSON({ ...data, id });
+    this.activeEntities.set(id, entity);
+    this.entityDebugMetadata.set(id, {
+      type: entity.type,
+      pooled: false,
+      createdAt: Engine.time.now(),
+      createdStack: this.captureStackTrace(),
+    });
+    if (this.config.transformSystem) this.config.transformSystem.registerEntity(entity, entity.getTransform());
+    if (this.config.sceneGraph) this.config.sceneGraph.registerEntity(entity);
+    this.createListeners.forEach((listener) => listener(entity));
+    this.createdCount += 1;
+    gameBus.emit('stateMutation', {
+      source: 'EntityManager',
+      path: `entities.${id}.restored`,
+      changedCount: 1,
+    });
+    return entity;
+  }
+
+  private createEntityInternal(
+    type: string,
+    transform: Transform | undefined,
+    pooled: boolean,
+    mirrorState: boolean = true,
+  ): Entity {
     if (this.activeEntities.size >= this.config.maxEntities) {
       console.warn('[EntityManager] Max entity limit reached');
       throw new Error('Max entity limit reached');
@@ -206,14 +278,21 @@ export class EntityManager {
       createdStack: this.captureStackTrace(),
     });
 
-    // Register entity with Transform System if available
-    if (this.config.transformSystem) {
-      this.config.transformSystem.registerEntity(entity, transform);
-    }
+    // Mirror into the state-backed registries. Skipped for detached entities
+    // (see createDetachedEntity): each of these `set` calls publishes a
+    // stateMutation, which is the dominant per-entity cost at scale.
+    if (mirrorState) {
+      // Register entity with Transform System if available
+      if (this.config.transformSystem) {
+        this.config.transformSystem.registerEntity(entity, transform);
+      }
 
-    // Register entity with SceneGraph if available
-    if (this.config.sceneGraph) {
-      this.config.sceneGraph.registerEntity(entity);
+      // Register entity with SceneGraph if available
+      if (this.config.sceneGraph) {
+        this.config.sceneGraph.registerEntity(entity);
+      }
+    } else {
+      this.detachedEntityIds.add(id);
     }
 
     if (this.config.enableLogging) {
@@ -249,15 +328,18 @@ export class EntityManager {
     entity.isActive = false;
     entity.touch();
     const pooledType = this.pooledEntityTypesById.get(id) ?? null;
+    const wasDetached = this.detachedEntityIds.delete(id);
 
-    // Unregister from Transform System if available
-    if (this.config.transformSystem) {
-      this.config.transformSystem.unregisterEntity(entity);
-    }
+    // Unregister from Transform System / SceneGraph. Detached entities were
+    // never registered, so skip the no-op lookups (see createDetachedEntity).
+    if (!wasDetached) {
+      if (this.config.transformSystem) {
+        this.config.transformSystem.unregisterEntity(entity);
+      }
 
-    // Unregister from SceneGraph if available
-    if (this.config.sceneGraph) {
-      this.config.sceneGraph.unregisterEntity(id);
+      if (this.config.sceneGraph) {
+        this.config.sceneGraph.unregisterEntity(id);
+      }
     }
 
     this.activeEntities.delete(id);

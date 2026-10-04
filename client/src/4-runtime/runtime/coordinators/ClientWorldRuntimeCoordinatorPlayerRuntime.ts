@@ -12,6 +12,7 @@ import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeM
 import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import { getTropicalHorrorArchetype } from '@engine/2-systems/ArchetypeDefinitions';
+import { applyFrontierPrimaryAttributes, applyHardcoreTag } from './AureliaCharacterProfileBinding';
 
 export interface KernelBridgeAdapter {
   getPlayerHandle(playerId: string): number | null;
@@ -72,7 +73,29 @@ export function ensurePlayerRuntimeState(
   const loadout = context.engineGameModes.getSpawnLoadout(playerId);
   const archetype = getTropicalHorrorArchetype(loadout.archetypeId);
   context.abilitySystem.setConditionTags(playerId, [...(loadout.conditionTags ?? [])]);
-  context.abilitySystem.addConditionTag(playerId, 'HasFireball');
+  // `HasFireball` is NO LONGER added unconditionally here.
+  //
+  // It used to be, on the line below this comment, for every player of every
+  // class. Only the Arcanist's starting staff grants it
+  // (`frontier-archetypes.ts` arcanist.startItems → `grantsTag: 'HasFireball'`);
+  // the Vanguard's and the Ranger's items both carry `grantsTag: null`, and
+  // `mergeConditionTags` has already folded a real `grantsTag` into
+  // `loadout.conditionTags` by the line above.
+  //
+  // So the unconditional add silently granted the Arcanist's signature ability
+  // to all three classes, and `ability_fireball`'s `requiredTags: ['HasFireball']`
+  // could never block anything — the gate read true for everyone. A class gate
+  // that always passes is indistinguishable from no gate at all: it looks like
+  // the Vanguard and the Ranger are fireball-capped, and nothing says otherwise.
+  //
+  // Do not re-add this as a blanket grant. If an ability should be available to
+  // everyone, drop its `requiredTags` instead — that is an honest statement,
+  // whereas a tag every player holds is a gate that lies about its own effect.
+  //
+  // Permadeath flag from the stored character sheet. Job tags are NOT set
+  // here — FrontierJobSystem.registerPlayer owns those, and the sheet always
+  // says 'neutral' while the player may already have sworn an oath.
+  applyHardcoreTag(context.abilitySystem, playerId);
 
   const spawnMaxHealth = loadout.maxHealth ?? 100;
   const spawnMaxShield = loadout.maxShield ?? 0;
@@ -114,6 +137,15 @@ export function ensurePlayerRuntimeState(
     gasAttrs.setBase('Mana', spawnMaxMana);
     gasAttrs.setBase('MaxShield', spawnMaxShield);
     gasAttrs.setBase('Shield', spawnMaxShield);
+    // Aurelia Frontier D2 primaries, seeded from the stored character sheet.
+    // These are SOURCE values, not modifiers: writing them via addModifiers
+    // would re-apply on every modifier flush and compound without bound.
+    // Spawn-vitals derived stats are deliberately NOT written here — they
+    // already came in through the loadout above, and writing them again would
+    // double-count. `CritChance` is the documented exception: it is not a
+    // spawn vital and `SpawnLoadout` has no field for it, so the loadout cannot
+    // carry it. See `applyFrontierPrimaryAttributes`.
+    applyFrontierPrimaryAttributes(gasAttrs, playerId);
   }
 
   if (!context.healthSystem.get(playerId)) {

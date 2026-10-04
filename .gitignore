@@ -47,3 +47,24 @@ runtime_metrics*
 # Local git metadata backups created during recovery
 .git_backup_*/
 .git_reset_tmp_*/
+
+# Tooling venvs — a Windows venv is hundreds of MB of absolute paths
+# that mean nothing on Render's Linux builder.
+.venv/
+venv/
+
+# Release archives (contains binary .rar payloads)
+dist-release/
+
+# Editor / scratch
+.vs/
+*.tsbuildinfo*
+/tmp-*.txt
+/tmp-*.log
+tsc-editor-errors.txt
+vitest-empty-world.json
+
+# Browser-harness artefacts — measurements and screenshots from a local run.
+# Local by definition: a frame-time number from one machine is not evidence about
+# the next one, so committing it would only invite it to be cited as a baseline.
+.artifacts/

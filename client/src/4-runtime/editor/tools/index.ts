@@ -9,3 +9,5 @@ export { EditorToolCoordinator } from './EditorToolCoordinator';
 export { PrefabPlacementSystem } from './PrefabPlacementSystem';
 export { EditorPainterSystem } from './EditorPainterSystem';
 export { TriggerVolumeTool } from './TriggerVolumeTool';
+export { TexturePaintTool, type GroundTextureKind, type GroundTextureConfig } from './TexturePaintTool';
+export { WhiteboxTool, type WhiteboxToolConfig } from './WhiteboxTool';

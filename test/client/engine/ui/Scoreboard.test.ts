@@ -69,7 +69,10 @@ describe('Scoreboard', () => {
 
     scoreboard.show()
     expect((scoreboard as any).root.style.display).toBe('flex')
-    expect(document.body.textContent).toContain('ROUND 1')
+    // Mixed case: the meta line reads `FFA · Round 1 · active · …`, matching the
+    // consolidation of the UI labels (ServerBrowser, TopActionBar). Only the
+    // table HEADER is uppercased, and that is CSS, not text content.
+    expect(document.body.textContent).toContain('Round 1')
     expect(document.body.textContent).toContain('Alice')
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))

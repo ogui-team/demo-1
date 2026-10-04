@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+// The spawn-resolver installer lives on the facade but is a WORLD concern, so it
+// is imported by name rather than reached for through the namespace — and the
+// namespace import above would otherwise be the only way to reach it, which is
+// how a world builder ends up depending on the whole facade for one function.
+import { setActiveSpawnResolver } from '@engine/4-runtime/runtime/foundation/EngineRuntimeApi';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
 import { gameBus, setInvisible, setRaycastLayers } from '@engine/1-kernel/core/public-api';
@@ -13,6 +18,8 @@ import {
 import { WorldObjectAuthorityService } from '../../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import { getGeneratedItemTexture } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 import { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
+import type { TerrainHeightSampler } from '../../../3-network/network/CollisionAuthoritySystem';
+import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
 import { createInteractableComponent } from '../../../2-systems/gameplay/systems/components/InteractableComponent';
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
@@ -34,6 +41,9 @@ import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeM
 import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 import { createClientDebugConsoleManager } from './ClientWorldRuntimeCoordinatorDebugConsoleManager';
+// `beginHeightMemo` is a VALUE import, unlike the `import type` lines above it.
+// It opens a build-scoped cache and has to be called, not merely referenced.
+import { beginHeightMemo } from './AureliaFrontierTerrain';
 import {
   buildMatchLevelHelper,
   clearActiveLevelHelper,
@@ -97,6 +107,19 @@ import {
   buildDefaultArena as buildDefaultArenaHelper,
   type LevelBuilderContext,
 } from './ClientWorldRuntimeCoordinatorLevelBuilders';
+import { buildAureliaFrontierWorld } from './AureliaFrontierWorldBuilder';
+import { AureliaEnvironmentController } from './AureliaEnvironmentController';
+import { AureliaZoneEditor } from '../../editor/AureliaZoneEditor';
+import { EditorOverlayVisibility } from '../../editor/EditorOverlayVisibility';
+import {
+  AURELIA_SPAWN_CLEARANCE,
+  getAureliaTerrainHeight,
+  getAureliaWalkableSurfaceHeight,
+  isAureliaWalkable,
+  resolveAureliaAnchorPositions,
+} from './AureliaFrontierTerrain';
+import { AURELIA_STARTING_SPAWN } from '../../content/AureliaSpawnZones';
+import { disposeFoliageCardTextures } from '@engine/2-systems/render/world/FoliageCards3D';
 import {
   hardResetRuntimeStateHelper,
   cleanupEditorTransitionRuntimeStateHelper,
@@ -115,6 +138,8 @@ import {
   MapGeneratorCleanupService,
   type MapGeneratorCleanupLayer,
 } from '../MapGeneratorCleanupService';
+import { readSpawnTeamFromEntity } from '../../../2-systems/gameplay/game/components/SpawnPointComponent';
+import { StaticLevelHierarchyMarkers } from '../StaticLevelHierarchyMarkers';
 
 interface KernelBridgeAdapter {
   getPlayerHandle(playerId: string): number | null;
@@ -168,6 +193,43 @@ export class ClientWorldRuntimeCoordinator {
     PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT;
   private static readonly LOCAL_CROUCH_CAMERA_OFFSET = 
     1.10;
+
+  /**
+   * Which parts of the frontier world build have completed.
+   *
+   * WHY THIS EXISTS — a launch that fails SILENTLY and in the WRONG PLACE
+   * ------------------------------------------------------------------
+   * A frontier launch was observed reaching `state: 'in_game'` with the world
+   * fully built (the level group carries 129 top-level nodes) and with ZERO
+   * entities — not even a player — while the loading overlay stayed parked at
+   * "Ready 100%". No exception, no rejection, no log line.
+   *
+   * The scene contents prove the build completed, which places the abort
+   * strictly after it. But everything after the build lives in
+   * `GameLaunchCoordinator.finishAureliaFrontierLaunch`, behind a chain of
+   * awaits, and nothing in that chain reports progress. `buildAureliaFrontierAsync`
+   * was already the one stage that DID surface progress — it is the only reason
+   * the 100% was reached at all rather than hanging at 5%.
+   *
+   * So this records the milestones a failure can be localised against. It does
+   * not attempt to repair anything: a trace that changed the state it measured
+   * would be worse than no trace, because the next reading would be of a
+   * different launch.
+   */
+  private readonly launchTrace: string[] = [];
+
+  /**
+   * Records a launch step. Called by the build itself and, via the launch
+   * coordinator's config port, by the post-build `await` chain.
+   */
+  markLaunchStep(step: string): void {
+    this.launchTrace.push(step);
+  }
+
+  /** Read-only view of the completed launch steps, newest last. */
+  getLaunchTrace(): readonly string[] {
+    return [...this.launchTrace];
+  }
 
   private static findExistingLocalPlayerEntity() {
     const entities = Engine.getEntityManager()?.getEntities() ?? [];
@@ -224,6 +286,16 @@ export class ClientWorldRuntimeCoordinator {
   private debugConsoleManager: ReturnType<typeof createClientDebugConsoleManager> | null = null;
   private debugWeaponEntityId: string | null = null;
   private lastPrefabRecoveryRequestAt = 0;
+  /**
+   * Resolver for the object the frontier smith's glow light parents itself to.
+   *
+   * Injected from bootstrap rather than constructed here, because the
+   * `WeaponPresentationSystem` needs a live camera before the coordinator
+   * exists. Held as a thunk so the director can resolve it lazily, and null
+   * until something registers one — the glow then simply stays off instead of
+   * parenting a light to nothing.
+   */
+  private weaponViewModelAnchorResolver: (() => THREE.Object3D | null) | null = null;
   // Remote-authority reconciliation is the STANDARD netcode path: without it,
   // the local player's position is never corrected from server snapshots
   // (applySnapshot preserves position, positionError is zeroed and returned),
@@ -237,6 +309,31 @@ export class ClientWorldRuntimeCoordinator {
   private readonly playerPossessionService: PlayerPossessionService;
   private readonly globalWorldLightManager: GlobalWorldLightManager;
   private readonly mapGeneratorCleanupService: MapGeneratorCleanupService;
+  private readonly staticLevelHierarchyMarkers: StaticLevelHierarchyMarkers;
+  /**
+   * Owns Aurelia's lights and fog. The engine's global light/fog setters
+   * cannot reach them because the Aurelia world builder creates its own.
+   */
+  private readonly environmentController = new AureliaEnvironmentController();
+  /**
+   * Projects Aurelia's authored zones into the ECS as editable entities with
+   * ground rings, so a zone can be selected, moved, and re-tuned without
+   * editing the zone table by hand.
+   */
+  private readonly zoneEditor: AureliaZoneEditor;
+  /**
+   * Keeps the authoring overlays (zone rings, spawner gizmos) out of the way
+   * while the game is being played.
+   *
+   * Owned here rather than in the world builder or the zone editor because both
+   * of those are torn down and rebuilt on every editor/play cycle, and a
+   * subscription that lives in a rebuilt object is a subscription that
+   * accumulates one dead listener per cycle. This coordinator is constructed
+   * once per page load, so the listener is registered once and lives as long as
+   * the world does.
+   */
+  private readonly editorOverlayVisibility: EditorOverlayVisibility;
+
   private pendingPlayLightingFallbackRequired = false;
 
   constructor(config: ClientWorldRuntimeCoordinatorConfig) {
@@ -276,6 +373,53 @@ export class ClientWorldRuntimeCoordinator {
     this.mapGeneratorCleanupService = new MapGeneratorCleanupService({
       getEntityManager: () => Engine.getEntityManager(),
       worldObjectAuthorityService: this.worldObjectAuthorityService,
+    });
+    this.zoneEditor = new AureliaZoneEditor({
+      getEntityManager: () => Engine.getEntityManager() as never,
+      getScene: () => Engine.getEngineScene(),
+      // The hierarchy panel rebuilds from the entity manager, so a zone
+      // appearing or disappearing has to be announced or the row list goes
+      // stale until the next unrelated refresh.
+      notifyHierarchyChanged: () => gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', {
+        source: 'aurelia-zone-editor',
+      }),
+    });
+    this.editorOverlayVisibility = new EditorOverlayVisibility({
+      getScene: () => Engine.getEngineScene(),
+      isPlayMode: () => Engine.isEngineInPlayMode(),
+    });
+    // Registered right here, once. `runtimeDisposers` is drained LIFO by
+    // `dispose()`, which the outer `TeardownRegistry` drives, so the listener
+    // cannot outlive the coordinator.
+    //
+    // `Engine.getModeManger` is spelled without the second `a` in the API. That
+    // is not a typo I am reproducing by accident — it is the existing exported
+    // name, and calling the correctly-spelled one would be a type error rather
+    // than a fix.
+    const modeManager = Engine.getModeManger?.() ?? null;
+    if (modeManager) {
+      const detachEditorOverlays = this.editorOverlayVisibility.attach(modeManager);
+      this.runtimeDisposers.push(detachEditorOverlays);
+    } else {
+      // No mode manager means no mode CHANGES, so the initial apply is the only
+      // one that will ever happen. Say so: silently doing nothing would leave a
+      // client that is in play mode showing the overlays for the whole session
+      // and give a reader nothing to diagnose.
+      console.warn(
+        '[EditorOverlays] No mode manager bound; overlays will follow the mode only at startup.',
+      );
+      this.editorOverlayVisibility.apply();
+    }
+    this.staticLevelHierarchyMarkers = new StaticLevelHierarchyMarkers({
+      getEntityManager: () => Engine.getEntityManager(),
+      notifyHierarchyChanged: () => gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', {
+        source: 'static-level-markers',
+      }),
+      // Nest category markers under their level marker so the Scene Hierarchy
+      // renders `Level` > `Trees`/`Rocks`/... instead of a flat sibling list.
+      reparentEntity: (entityId, parentId) => {
+        Engine.getSceneGraph()?.reparent(entityId, parentId);
+      },
     });
 
     this.localPlayerAuthorityCoordinator = createLocalPlayerAuthorityCoordinator({
@@ -388,6 +532,7 @@ export class ClientWorldRuntimeCoordinator {
     this.debugConsoleManager = null;
     this.destroyDebugWeaponEntity();
     this.playerPossessionService.dispose();
+    this.staticLevelHierarchyMarkers.clearAll();
     this.pendingMultiplayerHordeAutostart = false;
     this.multiplayerHordeAutostartAccumulator = 0;
     this.spawnDiagnosticLogTimes.clear();
@@ -426,6 +571,23 @@ export class ClientWorldRuntimeCoordinator {
     return true;
   }
 
+  /**
+   * Surfaces a transient HUD message on behalf of a bound port.
+   *
+   * The frontier director points its `notify` callbacks (alchemy outcomes,
+   * bounty payouts, cloak refusals) at `worldRuntime.showNotification?.(...)`.
+   * No such method existed, so the optional call swallowed the call and every
+   * one of those messages was dropped without a trace — the smith reported a
+   * successful enhancement to nobody.
+   *
+   * This is the same path the coordinator already uses internally for the
+   * horde announcement, exposed once rather than re-implemented, so the HUD
+   * remains the single owner of message presentation.
+   */
+  showNotification(message: string, seconds: number): void {
+    this.gameHUD.showNotification(message, seconds);
+  }
+
   getLocalFreeplayPlayerId(): string {
     return ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID;
   }
@@ -445,25 +607,125 @@ export class ClientWorldRuntimeCoordinator {
 
   getPinnedPlayerSpawnPosition(): { x: number; y: number; z: number } | null {
     const entities = Engine.getEntityManager()?.getEntities() ?? [];
-    const marker = entities.find((entity) => {
+    const candidates = entities.filter((entity) => {
       const typeLower = (entity.type ?? '').toLowerCase();
+      // Legacy possession capsules are never authored spawn points.
+      if (typeLower === 'editorplayermarker' || entity.hasComponent('editorPlayerMarker')) return false;
       if (typeLower === 'playerspawnpoint' || typeLower === 'prefab_playerspawnpoint') return true;
 
       const prefabData = entity.getComponent('prefab')?.data as { metadata?: { gameplay?: { markerType?: unknown } } } | undefined;
-      return prefabData?.metadata?.gameplay?.markerType === 'player_spawn';
+      const markerType = prefabData?.metadata?.gameplay?.markerType;
+      return typeof markerType === 'string' && markerType.includes('spawn');
     });
-    if (!marker) return null;
-    const position = marker.getPosition();
-    // Placed spawn markers are frequently dropped at ground level (y=0); clamp to
-    // standing eye height so pawns don't spawn embedded in the floor.
-    const PLAYER_SPAWN_MIN_HEIGHT = 1.6;
-    return { x: position.x, y: Math.max(position.y, PLAYER_SPAWN_MIN_HEIGHT), z: position.z };
+    if (candidates.length === 0) return null;
+
+    // A disabled or team-restricted marker must not win the pinned spawn.
+    const activeMode = getControllerGameModeHelper();
+    const eligible = candidates.filter((entity) => {
+      const data = entity.getComponent('spawnPoint')?.data as {
+        enabled?: unknown;
+        modeFilter?: unknown;
+        team?: unknown;
+      } | undefined;
+      if (data?.enabled === false) return false;
+      // Bind before testing: `Array.isArray(data?.modeFilter)` narrows the
+      // filter value, not `data`, so `data.modeFilter` stayed possibly-undefined.
+      const modeFilter = data?.modeFilter;
+      if (Array.isArray(modeFilter) && modeFilter.length > 0) {
+        const modes = modeFilter.map((mode) => String(mode).toLowerCase());
+        if (!modes.includes(String(activeMode ?? '').toLowerCase())) return false;
+      }
+      return true;
+    });
+
+    // Prefer a neutral marker; a team-specific one is only used when the mode
+    // has no neutral spawn authored.
+    const resolved = eligible.length > 0 ? eligible : candidates;
+    const marker = resolved.find((entity) => readSpawnTeamFromEntity(entity) === 'neutral') ?? resolved[0];
+    const localPosition = marker.getPosition();
+    const worldPosition = Engine.getSceneGraph()?.getWorldTransform(marker.id)?.position ?? localPosition;
+    // Preserve the marker's authored world Y. Launch-time ground validation adds
+    // standing clearance, while clamping here can hide a real hierarchy offset.
+    return { x: worldPosition.x, y: worldPosition.y, z: worldPosition.z };
+  }
+
+  /**
+   * Registers every placed spawn marker entity with the SpawnSystem, keeping
+   * its authored team in the spawn tags so mode code can select by team.
+   * Returns how many markers were registered.
+   */
+  registerPlacedSpawnMarkers(activeMode?: string | null): number {
+    const entities = Engine.getEntityManager()?.getEntities() ?? [];
+    let registered = 0;
+
+    for (const entity of entities) {
+      if (entity.hasComponent('editorPlayerMarker')) continue;
+      const hasSpawnComponent = entity.hasComponent('spawnPoint');
+      const typeLower = (entity.type ?? '').toLowerCase();
+      const prefabData = entity.getComponent('prefab')?.data as {
+        tags?: unknown;
+        metadata?: { gameplay?: { markerType?: unknown } };
+      } | undefined;
+      const markerType = prefabData?.metadata?.gameplay?.markerType;
+      const isSpawnMarker = hasSpawnComponent
+        || typeLower.includes('spawnpoint')
+        || typeLower.includes('spawn_point')
+        || (typeof markerType === 'string' && markerType.includes('spawn'));
+      if (!isSpawnMarker) continue;
+
+      const data = entity.getComponent('spawnPoint')?.data as {
+        enabled?: unknown;
+        weight?: unknown;
+        radius?: unknown;
+        modeFilter?: unknown;
+      } | undefined;
+      if (data?.enabled === false) continue;
+
+      // Bind before testing: `Array.isArray(data?.modeFilter)` narrows the
+      // filter value, not `data`, so `data.modeFilter` stayed possibly-undefined.
+      const rawModeFilter = data?.modeFilter;
+      const modeFilter = Array.isArray(rawModeFilter) ? rawModeFilter : [];
+      if (modeFilter.length > 0) {
+        const modes = modeFilter.map((mode) => String(mode).toLowerCase());
+        if (!modes.includes(String(activeMode ?? getControllerGameModeHelper() ?? '').toLowerCase())) {
+          continue;
+        }
+      }
+
+      const team = readSpawnTeamFromEntity(entity);
+      const worldTransform = Engine.getSceneGraph()?.getWorldTransform(entity.id);
+      const position = worldTransform?.position ?? entity.getPosition();
+      const weight = typeof data?.weight === 'number' && Number.isFinite(data.weight) ? data.weight : 1;
+      const radius = typeof data?.radius === 'number' && Number.isFinite(data.radius) ? data.radius : 1.5;
+
+      this.spawnSystem.registerSpawnPoint({
+        id: `placed_${entity.id}`,
+        position: { x: position.x, y: position.y, z: position.z },
+        weight,
+        radius,
+        tags: team === 'neutral' ? ['player', 'spawn'] : ['player', 'spawn', team],
+      });
+      registered += 1;
+    }
+
+    if (registered > 0) {
+      console.info('[ClientWorldRuntime] Registered placed spawn markers', { registered, activeMode: activeMode ?? null });
+    }
+    return registered;
   }
 
   setActiveLevelGroup(group: THREE.Group | null): void {
+    const engineScene = Engine.getEngineScene();
+    // Detach the previous level group from the scene so it cannot linger and
+    // double-render (e.g. duplicate ground planes after play-mode entry).
+    if (this.activeLevelGroup && this.activeLevelGroup !== group) {
+      this.staticLevelHierarchyMarkers.clearLevelGroup(this.activeLevelGroup);
+      if (engineScene) {
+        engineScene.remove(this.activeLevelGroup);
+      }
+    }
     this.activeLevelGroup = group;
     // Ensure the level group is mounted to the engine scene so it renders
-    const engineScene = Engine.getEngineScene();
     if (engineScene && group) {
       // Check if the group is already a child of the scene
       const alreadyChild = engineScene.children.some(
@@ -474,6 +736,11 @@ export class ClientWorldRuntimeCoordinator {
         console.log('[ClientWorldRuntime] Added level group to engine scene for rendering');
       }
     }
+
+    // A hard runtime reset clears the whole EntityManager. Re-registering here
+    // guarantees the static-level hierarchy markers exist for whichever level
+    // ends up active, regardless of the build/reset ordering of the caller.
+    this.staticLevelHierarchyMarkers.registerLevelGroup(group);
   }
 
   setActiveMapCollisionLayout(mapId: string, sessionId: string): void {
@@ -482,6 +749,61 @@ export class ClientWorldRuntimeCoordinator {
 
   syncCollisionAuthorityDynamicCollider(authorityId: string, localEntityId: string): void {
     this.worldObjectAuthorityService.syncDynamicCollider(authorityId, localEntityId);
+  }
+
+  /**
+   * Rebuild the navigation grid from the collider entities currently in the
+   * scene.
+   *
+   * Public so the editor -> play resume path can call it at the right moment.
+   * The grid is derived state: it is a rasterisation of every `collider`
+   * component in the entity manager, so it is only valid for the collider set
+   * that existed when it was built. `applyActiveWorldBuffer` destroys and
+   * recreates those entities, which silently invalidates the grid — it keeps
+   * marking the previous session's buildings as solid, including the cell the
+   * player is standing in. Rebuilding is cheap (one pass over the entities)
+   * and must always be the LAST step of a world restore.
+   */
+  rebuildNavMesh(): void {
+    this.pathfindingSystem.rebuildNavMesh();
+  }
+
+  /**
+   * Drive Aurelia's lighting and atmosphere.
+   *
+   * Exposed so the admin panel's environment sliders act on the world the
+   * player is actually looking at. `visibilityMeters` is the distance at which
+   * fog becomes opaque, which is the anti-sniping control: dropping it to ~50
+   * hides distant enemies behind weather rather than behind a rules change.
+   */
+  setWorldEnvironment(darkness: number, visibilityMeters: number): void {
+    this.environmentController.setEnvironment(darkness, visibilityMeters);
+  }
+
+  getEnvironmentController(): AureliaEnvironmentController {
+    return this.environmentController;
+  }
+
+  /**
+   * Re-project the zone editor entities onto the restored scene. The resume
+   * path recreates the world from the buffer, which destroys the previous zone
+   * entities; without this the Scene Hierarchy would show no zones at all until
+   * the next cold build.
+   *
+   * The `apply()` afterwards is not optional bookkeeping. `sync()` creates a
+   * FRESH overlay group with the default `visible = true`, and the world is
+   * rebuilt on every editor/play cycle — so it routinely appears long after the
+   * mode listener last fired. Without this call a client that entered play mode
+   * first and built the world second would show the rings for the whole
+   * session, which is the exact bug the overlay gate exists to prevent.
+   */
+  resyncAureliaZoneEditor(): void {
+    this.zoneEditor.sync(this.activeLevelGroup ?? undefined);
+    this.editorOverlayVisibility.apply();
+  }
+
+  getAureliaZoneEditor(): AureliaZoneEditor {
+    return this.zoneEditor;
   }
 
   rehydrateEditorPlacedColliders(): void {
@@ -494,6 +816,154 @@ export class ClientWorldRuntimeCoordinator {
     }
   }
 
+  /**
+   * Re-registers the active level group with the static-level hierarchy markers.
+   *
+   * The editor -> play fast path restores the world from the active world
+   * buffer, which reinstates the Three.js scene graph but NOT the ECS marker
+   * entities. `purgeRuntimeEntitiesForEditorRestore()` had already destroyed
+   * them, and `registerLevelGroup` only runs from the cold-build mount path, so
+   * the second and later P cycles came back with an almost empty hierarchy
+   * (only Sky Light / Skybox / World Floor).
+   *
+   * The buffer restore rebuilds the group, so `activeLevelGroup` may no longer
+   * be the object that is actually in the scene. Adopt the level-shaped group
+   * that is really mounted, then re-register it.
+   */
+  reregisterStaticLevelHierarchyMarkers(): void {
+    const scene = Engine.getEngineScene();
+    if (!scene) return;
+    const mounted = scene.children.find((child) => (
+      child.name.startsWith('aurelia_frontier')
+      || child.name.startsWith('forest_arena')
+      || (child as THREE.Group).userData?.worldProfile === 'aurelia-frontier'
+    )) as THREE.Group | undefined;
+    const levelGroup = mounted ?? this.activeLevelGroup;
+    if (!levelGroup) return;
+    this.activeLevelGroup = levelGroup;
+    this.staticLevelHierarchyMarkers.registerLevelGroup(levelGroup);
+  }
+
+  /**
+   * Restores the per-world state that the editor -> play fast path skipped.
+   *
+   * `applyActiveWorldBuffer()` reinstates the scene graph and ECS entities but
+   * not the things the COLD build derives from the level. Skipping them caused
+   * two confirmed regressions on the second and later P cycles:
+   *
+   * 1. Black sky. `buildAureliaFrontierWorld` sets `scene.background` and
+   *    `scene.fog` on the scene it builds into, but the buffer restore swaps in
+   *    a freshly rebuilt scene root whose background is null. Nothing set it
+   *    back, so the world rendered against the renderer clear colour.
+   * 2. Enemies frozen in place with an empty A* path. The nav grid is built
+   *    from the level's static colliders via `rebuildNavMesh()`, which only the
+   *    cold build calls. With an empty grid, `findPath` returned [] and
+   *    `isWalkableWorld` rejected every candidate, so the chase AND the
+   *    edge-slide fallback both produced zero velocity.
+   * 3. Player could not move after respawn. `clearActiveLevel()` calls
+   *    `setTerrainHeightSampler(null)`, and the cold build is what re-installs
+   *    the analytic Aurelia heightfield. Without it the player had no ground to
+   *    stand on and respawned on a default fallback position.
+   */
+  restoreGeneratedWorldEnvironment(): void {
+    const scene = Engine.getEngineScene();
+    if (!scene) return;
+    // Aurelia's authored atmosphere. Restored explicitly because the buffer
+    // round-trip drops scene-level background/fog.
+    if (!scene.background) {
+      scene.background = new THREE.Color(0x8fb5c8);
+    }
+    if (!scene.fog) {
+      (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x77939d, 0.0026);
+    }
+
+    // Re-install the analytic terrain heightfield so movement collision, spawn
+    // ground-correction, and the editor terrain pen all agree again. Both the
+    // shared placement query and the collision authority need it: the first
+    // for spawn ground-correction, the second for the movement floor and the
+    // ocean/thicket walkability gate.
+    TerrainHeightProvider.setBaseProvider(getAureliaTerrainHeight);
+    this.setTerrainHeightSampler({
+      sample: (x, z) => getAureliaTerrainHeight(x, z),
+      isWalkable: (x, z) => isAureliaWalkable(x, z),
+    });
+
+    // Rebuild the nav grid from the restored static colliders so A* and the
+    // walkability checks work again.
+    this.pathfindingSystem.rebuildNavMesh();
+    // The restore installed new lights and a new fog object, so the operator's
+    // darkness/visibility settings have to be re-applied on top of them.
+    this.environmentController.reapply();
+    // The buffer restore destroyed the previous zone projections along with the
+    // rest of the runtime entities, so rebuild them or the Scene Hierarchy
+    // comes back with no zone rows.
+    this.zoneEditor.sync(this.activeLevelGroup ?? undefined);
+
+    this.registerAureliaSpawnPoints();
+  }
+
+  /**
+   * Register Aurelia's single player spawn point at the central meadow.
+   *
+   * This must be a separate, re-callable step rather than a side effect of the
+   * world build. `hardResetRuntimeState` calls `spawnSystem.clearSpawnPoints()`,
+   * and the cold launch runs that reset BEFORE the build — but the resume path
+   * and several editor transitions run it after. When that ordering slipped,
+   * the registration was wiped and `SpawnSystem.findSpawnPosition` fell through
+   * to its hard-coded `{x: 0, y: 1, z: 0}` base, which is the middle of the
+   * Crownspire citadel. One call, invoked from every Aurelia launch path, keeps
+   * that from recurring.
+   */
+  private registerAureliaSpawnPoints(): void {
+    this.spawnSystem.clearSpawnPoints();
+    const startX = AURELIA_STARTING_SPAWN.x;
+    const startZ = AURELIA_STARTING_SPAWN.z;
+    const startY = getAureliaWalkableSurfaceHeight(startX, startZ) + AURELIA_SPAWN_CLEARANCE;
+    this.spawnSystem.registerSpawnPoint({
+      id: 'aurelia-start',
+      position: {
+        x: startX,
+        // The walkable SURFACE, not the bare terrain. The starting meadow has no
+        // structures over it so the two agree today, but a spawn seated on bare
+        // terrain anywhere a building stands would be placed inside its floor.
+        y: startY,
+        z: startZ,
+      },
+      weight: 1,
+      radius: 2.4,
+      tags: ['player', 'aurelia', 'aurelia_start'],
+    });
+
+    // AND the position a player with no memory is placed at.
+    //
+    // Registering the spawn POINT is not enough, and the difference between the
+    // two is the whole bug. `findSpawnPosition` consults registered points only
+    // when it is asked to, and `spawnPlayer` is called for the local player
+    // WITHOUT a position — so the registered point was never consulted and the
+    // fallback ran. Registering both makes the placement a property of the world
+    // rather than a guess made somewhere without the terrain.
+    //
+    // Resolved LAZILY, from the same two numbers, because this method can be
+    // called again when the world is rebuilt and the answer has to follow the
+    // terrain rather than the values captured at the first call.
+    //
+    // Cleared on teardown by the returned disposer; leaving it installed would
+    // make the next world spawn its player in the previous one's meadow.
+    // `?.()` and not a bare call: the field is nullable because a world that was
+    // never built never installed one, and `registerAureliaSpawnPoints` can run
+    // before the first install on a cold start. A bare call here would throw on
+    // exactly the path that is meant to be the safe one.
+    this.clearActiveSpawnResolver?.();
+    this.clearActiveSpawnResolver = setActiveSpawnResolver(() => ({
+      x: AURELIA_STARTING_SPAWN.x,
+      y: getAureliaWalkableSurfaceHeight(AURELIA_STARTING_SPAWN.x, AURELIA_STARTING_SPAWN.z) + AURELIA_SPAWN_CLEARANCE,
+      z: AURELIA_STARTING_SPAWN.z,
+    }));
+  }
+
+  /** Disposer for the installed spawn resolver. Null until one is installed. */
+  private clearActiveSpawnResolver: (() => void) | null = null;
+
   getWorldObjectAuthorityService(): WorldObjectAuthorityService {
     return this.worldObjectAuthorityService;
   }
@@ -502,13 +972,137 @@ export class ClientWorldRuntimeCoordinator {
     return this.collisionAuthoritySystem;
   }
 
+  /**
+   * True when the nav grid considers this world XZ standable. This is the
+   * single authority on "may the player stand here" and already encodes the
+   * Aurelia ocean, old-growth thicket, and level-barrier exclusions, so spawn
+   * selection must query it rather than re-deriving the rules.
+   */
+  isWorldPositionWalkable(position: { x: number; y: number; z: number }): boolean {
+    return this.pathfindingSystem.isWalkableWorld(position);
+  }
+
+  /**
+   * Move a requested position to the nearest standable footing.
+   *
+   * A position inside a blocked region is a soft-lock, not a cosmetic problem:
+   * `CollisionAuthoritySystem.resolveMovement` refuses the horizontal component
+   * and keeps only `desiredMovement.y`, so the player can jump forever but can
+   * never walk out. Both the initial spawn and the post-death respawn can land
+   * in one — an anchor's authored XZ can sit inside a building footprint, and
+   * the nav grid marks those cells blocked. This is the single remedy both
+   * callers use so the rule can never drift between them.
+   *
+   * Returns the original position when nothing walkable is found nearby, and
+   * never throws: a nav grid that is not built yet legitimately reports
+   * everything blocked, which must degrade to today's behaviour rather than
+   * abort a spawn.
+   */
+  findNearestWalkablePosition(
+    origin: { x: number; y: number; z: number },
+    maxRadius: number = 45,
+  ): { x: number; y: number; z: number } {
+    const isWalkable = (candidate: { x: number; y: number; z: number }): boolean => {
+      try {
+        if (!this.pathfindingSystem.isWalkableWorld(candidate)) return false;
+        // The nav grid is the authority on REGIONS (ocean, thicket, level
+        // barrier), but it is stamped from colliders on a debounce and is not
+        // yet authoritative at the moment a spawn is chosen. It therefore says
+        // "walkable" for a point that is inside a building.
+        //
+        // The collision authority is the authority on whether the player can
+        // actually MOVE from here, and it is consulted on every single step.
+        // Asking it too turns the soft-lock this method exists to prevent —
+        // spawn inside geometry, `resolveMovement` refuses every candidate, the
+        // player walks nowhere — from a possibility into something the spawn can
+        // simply walk out of.
+        return this.collisionAuthoritySystem.isPositionValid(
+          candidate,
+          PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS,
+          // Static geometry only: a mob walking past must not make the spawn
+          // point look blocked, or the player would be shoved around by enemies
+          // that are about to move anyway.
+          { includeNonDeterministic: false },
+        );
+      } catch {
+        return true;
+      }
+    };
+
+    if (isWalkable(origin)) return { x: origin.x, y: origin.y, z: origin.z };
+
+    // Widen the ring geometrically out to maxRadius. Aurelia's blocked regions
+    // (ocean west, old-growth east) span tens of metres, so a fixed short
+    // search would fail on the far side of a town.
+    const RING_RADII = [2, 4, 8, 12, 20, 30, 45];
+    for (const radius of RING_RADII) {
+      if (radius > maxRadius) break;
+      const steps = Math.max(8, Math.round(radius * 2));
+      for (let step = 0; step < steps; step++) {
+        const angle = (step / steps) * Math.PI * 2;
+        // Re-seat Y on the walkable surface BEFORE the test, not after it: the
+        // offset ring point is almost certainly not at the origin's altitude, and
+        // `isPositionValid` rejects a capsule whose feet are meaningfully below
+        // the ground under it. Testing at the origin's height first would throw
+        // away perfectly good footing on any slope for the wrong reason.
+        const candidateX = origin.x + Math.cos(angle) * radius;
+        const candidateZ = origin.z + Math.sin(angle) * radius;
+        const candidate = {
+          x: candidateX,
+          y: getAureliaWalkableSurfaceHeight(candidateX, candidateZ) + AURELIA_SPAWN_CLEARANCE,
+          z: candidateZ,
+        };
+        if (!isWalkable(candidate)) continue;
+        return candidate;
+      }
+    }
+
+    return { x: origin.x, y: origin.y, z: origin.z };
+  }
+
+  getWeaponSystem(): WeaponSystem {
+    return this.weaponSystem;
+  }
+
+  /**
+   * Registers the resolver for the held-weapon view model root.
+   *
+   * Exists because `FrontierAlchemySystem` parents its pooled plus-glow
+   * `PointLight` to the object it is handed, and that object is now reachable
+   * for the first time: the view model lives in the rendered scene instead of
+   * under the (unrendered) engine camera.
+   */
+  setWeaponViewModelAnchorResolver(resolver: (() => THREE.Object3D | null) | null): void {
+    this.weaponViewModelAnchorResolver = resolver;
+  }
+
+  /** The object the plus-glow should follow, or null when nothing is held. */
+  getWeaponViewModelAnchor(): THREE.Object3D | null {
+    return this.weaponViewModelAnchorResolver?.() ?? null;
+  }
+
+  getNetworkSyncSystem(): NetworkSyncSystem {
+    return this.networkSyncSystem;
+  }
+
+  getHealthSystem(): HealthSystem {
+    return this.healthSystem;
+  }
+
   getWorldObjectAuthorityDiagnostics(): Record<string, unknown> {
     return this.worldObjectAuthorityService.getDiagnostics() as Record<string, unknown>;
   }
 
   clearActiveLevel(): void {
+    // Drop the zone projections first: their entities are `serialize: true`, so
+    // a later buffer restore would otherwise stack a second set of zone rows on
+    // top of the ones already restored from the snapshot.
+    this.zoneEditor.clear();
     const scene = Engine.getEngineScene();
     if (scene && this.activeLevelGroup) {
+      // Drop the hierarchy markers BEFORE disposing the meshes they describe,
+      // otherwise the panel can render rows for geometry that is gone.
+      this.staticLevelHierarchyMarkers.clearLevelGroup(this.activeLevelGroup);
       scene.remove(this.activeLevelGroup);
     }
     this.activeLevelGroup = clearActiveLevelHelper({
@@ -517,6 +1111,36 @@ export class ClientWorldRuntimeCoordinator {
       collisionAuthoritySystem: this.collisionAuthoritySystem,
       unregisterStaticLevelGeometryFromCulling: (group) => this.unregisterStaticLevelGeometryFromCulling(group),
     });
+    // Safety net: scripted-level paths bypass the branch above, so make sure
+    // no marker row can survive a level teardown.
+    this.staticLevelHierarchyMarkers.clearAll();
+    // The heightfield belonged to the level that just went away. Leaving it
+    // installed would give the next map Aurelia's ground, slope limit, and
+    // ocean gate, so it is always cleared with the level.
+    this.setTerrainHeightSampler(null);
+    TerrainHeightProvider.setActiveMesh(null);
+    // The spawn resolver belonged to the level that just went away. Left
+    // installed, the next world would place its player at a position derived
+    // from THIS world's terrain sampler — which is already being cleared above,
+    // so it would silently read whatever the fallback says and reproduce the
+    // origin bug the resolver exists to fix.
+    if (this.clearActiveSpawnResolver !== null) {
+      this.clearActiveSpawnResolver();
+      this.clearActiveSpawnResolver = null;
+    }
+    // Foliage card textures are a module-level cache shared by every level, so
+    // without this they survived each teardown and the 1024m world's 9000
+    // cards leaked a texture set on every play/leave cycle. The cache is
+    // populated lazily, so the next build simply regenerates what it needs.
+    disposeFoliageCardTextures();
+  }
+
+  /**
+   * Route a Scene Hierarchy visibility toggle for a static level marker row to
+   * the underlying level-group meshes. Returns false for non-marker entities.
+   */
+  setStaticLevelMarkerVisible(entityId: string, visible: boolean): boolean {
+    return this.staticLevelHierarchyMarkers.setMarkerVisible(entityId, visible);
   }
 
   resetGameplayWorld(): void {
@@ -571,6 +1195,15 @@ export class ClientWorldRuntimeCoordinator {
     this.pendingPlayLightingFallbackRequired = !this.globalWorldLightManager.hasAuthoredSceneLights();
   }
 
+  /**
+   * Editor world restored: never create player capsules. Only purge legacy
+   * EditorPlayerMarker capsules left by older builds so the authored
+   * player_spawn_point remains the single spawn authority.
+   */
+  onEditorWorldRestored(): void {
+    this.playerPossessionService.materializeEditorMarker();
+  }
+
   onSceneLoadComplete(reason: string): void {
     const requiresFallbackLighting = this.pendingPlayLightingFallbackRequired
       || !this.globalWorldLightManager.hasAuthoredSceneLights();
@@ -581,6 +1214,25 @@ export class ClientWorldRuntimeCoordinator {
       this.globalWorldLightManager.clearFallbackLights();
     }
     this.pendingPlayLightingFallbackRequired = false;
+
+    // The nav grid is DERIVED state: a rasterisation of the `collider`
+    // components that existed when it was last built. Every level build just
+    // replaced those entities, so the grid currently describes the world the
+    // player just left.
+    //
+    // The visible consequence was the "enemies turn to face me and stand
+    // still" report, and it is not obvious from the outside: `findPath` answers
+    // `[]` as soon as either endpoint sits in a cell the stale grid calls
+    // blocked, so the mob falls back to a straight line at the player, and the
+    // per-step walkability gate then rejects every step of that line. The mob
+    // keeps its facing (the visual layer always faces the player) and never
+    // arrives — which reads as "the AI is broken" rather than "the map data is
+    // one level old".
+    //
+    // `restoreGeneratedWorldEnvironment` already rebuilds for exactly this
+    // reason (see its comment list); this is the same obligation for every
+    // other level path, and one pass over the entities is cheap.
+    this.rebuildNavMesh();
 
     this.networkSyncSystem.reconcile(`scene_load_complete:${reason}`);
     this.networkSyncSystem.syncTransform(`scene_load_complete:${reason}`);
@@ -651,7 +1303,22 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   releasePossessedPlayerToEditor(): boolean {
+    // Capture the camera and remove runtime pawns before resetting bindings.
     const result = this.playerPossessionService.releaseToEditorMode();
+    const cleanupContext: EditorTransitionRuntimeResetContext = {
+      stopInputSending: () => this.stopInputSending(),
+      localPlayerBootstrapCoordinator: this.localPlayerBootstrapCoordinator,
+      playerModelSystem: this.playerModelSystem,
+      globalWorldLightManager: this.globalWorldLightManager,
+      setPendingPlayLightingFallbackRequired: (value) => { this.pendingPlayLightingFallbackRequired = value; },
+      cleanupGeneratedMapArtifacts: (reason) => this.cleanupGeneratedMapArtifacts(reason),
+      collisionAuthoritySystem: this.collisionAuthoritySystem,
+      networkSyncSystem: this.networkSyncSystem,
+      vfxMaker: this.vfxMaker,
+      gameBus,
+    };
+    // A missing pawn can still leave a stale controller/network player binding.
+    cleanupEditorTransitionRuntimeStateHelper(cleanupContext);
     if (!result.success) {
       this.warnSpawnDiagnostic('Editor release failed', { reason: result.reason });
     }
@@ -694,6 +1361,29 @@ export class ClientWorldRuntimeCoordinator {
     this.debugWeaponEntityId = null;
   }
 
+  /**
+   * Resolves the camera presentation for the local player.
+   *
+   * WAS: `this.mpClient.connected && this.mpClient.inGame ? 'firstperson' : 'thirdperson'`
+   * — a multiplayer-connection test standing in for a camera decision. The
+   * mapping was also inverted with respect to how the two modes are meant to
+   * feel, and because Aurelia Frontier is offline (the launch disconnects any
+   * multiplayer session, see `GameLaunchCoordinator.runAureliaFrontierLaunch`),
+   * *every* solo session resolved to the third-person boom. The boom parks the
+   * camera 4 m behind and 1.8 m above the capsule while discarding the
+   * `lookAtTarget` it computes, so the view sat beside the player rather than
+   * behind them and drifted as the capsule turned — the "camera is not flush
+   * with me" symptom.
+   *
+   * The playable modes (Aurelia Frontier, freeplay, horde, scripted) are first
+   * person, so the camera rides inside the capsule's head. RTS is the one mode
+   * that installs `RTSCameraSystem`, which writes the camera itself every
+   * frame; it keeps the boom slot so the two do not fight over the transform.
+   */
+  private resolveLocalCameraMode(): 'firstperson' | 'thirdperson' {
+    return getControllerGameModeHelper() === 'rts' ? 'thirdperson' : 'firstperson';
+  }
+
   syncCameraToLocalPlayerEntity(): void {
     ensureClientDebugLocalPlayerAudioListener(this.getDebugActionContext());
     syncCameraToLocalPlayerEntityHelper({
@@ -702,7 +1392,7 @@ export class ClientWorldRuntimeCoordinator {
       getLocalPlayerEntity: () => this.getLocalPlayerEntity(),
       localStandCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_STAND_CAMERA_OFFSET,
       localCrouchCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_CROUCH_CAMERA_OFFSET,
-      cameraMode: 'thirdperson', // default to third-person; can be overridden per-mode
+      cameraMode: this.resolveLocalCameraMode(),
     });
   }
 
@@ -717,7 +1407,7 @@ export class ClientWorldRuntimeCoordinator {
       getLocalPlayerEntity: () => this.getLocalPlayerEntity(),
       localStandCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_STAND_CAMERA_OFFSET,
       localCrouchCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_CROUCH_CAMERA_OFFSET,
-      cameraMode: 'thirdperson',
+      cameraMode: this.resolveLocalCameraMode(),
     });
   }
 
@@ -748,11 +1438,48 @@ export class ClientWorldRuntimeCoordinator {
     this.localPlayerBootstrapCoordinator.requestAuthoritativeSpawnSync();
   }
 
+  /**
+   * Is the world ready to accept a spawn / replication packet from `source`?
+   *
+   * WHAT THIS USED TO CHECK, AND WHY IT WAS WORTHLESS
+   * -------------------------------------------------
+   * It tested that `networkSyncSystem`, `prefabSystem` and `playerModelSystem`
+   * existed and had three methods. All three are `private readonly` fields
+   * assigned unconditionally in the constructor from a required config, with
+   * no optional construction path and no reassignment. So `missing` was always
+   * empty, this always returned `true`, and the `warnSpawnDiagnostic` line
+   * below was unreachable.
+   *
+   * That mattered because this is the ONE instrument in the spawn path whose
+   * job is to say "a replication subsystem is not ready". It could not print.
+   * A reader chasing "remote avatars never appear" would find a clean
+   * diagnostics stream and conclude the snapshot path was fine — which is
+   * exactly the wrong conclusion, and the reason the actual causes (a remote
+   * human culled by the relevance radius, and a stale-prune gated on a
+   * non-empty peer set) stayed invisible.
+   *
+   * WHAT IT CHECKS NOW
+   * ------------------
+   * The one thing that genuinely arrives late: the engine scene the avatar
+   * groups are added to. An avatar group added to a scene that does not exist
+   * yet is silently un-drawable, and that looks exactly like "the partner never
+   * arrived" from the outside.
+   *
+   * It deliberately does NOT test the local player id. A snapshot can legitimately
+   * arrive before the id is bound — the id is often resolved FROM the snapshot —
+   * so gating on it would drop exactly the packets this path exists to apply.
+   *
+   * The constructor-injected systems are still checked, but as a cheap
+   * invariant rather than the headline: if one of them ever became optional
+   * they would now be reported instead of crashing the first snapshot.
+   */
   assertSpawnSystemsReady(source: string, options: { strict?: boolean } = {}): boolean {
     const missing: string[] = [];
     if (!this.networkSyncSystem || typeof this.networkSyncSystem.applyAuthoritativeSnapshot !== 'function') missing.push('NetworkSyncSystem');
     if (!this.prefabSystem || typeof this.prefabSystem.createByEntityType !== 'function') missing.push('PrefabSystem');
     if (!this.playerModelSystem || typeof this.playerModelSystem.syncFromPayload !== 'function') missing.push('PlayerModelSystem');
+    if (!Engine.getEngineScene()) missing.push('EngineScene');
+
     if (missing.length === 0) return true;
 
     const detail = { source, missing };
@@ -783,8 +1510,11 @@ export class ClientWorldRuntimeCoordinator {
     };
   }
 
-  registerArenaSpawnPoints(kind: 'test' | 'default' | 'forest'): void {
-    registerArenaSpawnPointsHelper(this.getSpawnHelpersContext(), kind);
+  registerArenaSpawnPoints(
+    kind: 'test' | 'default' | 'forest',
+    groundHeightAt?: (x: number, z: number) => number,
+  ): void {
+    registerArenaSpawnPointsHelper(this.getSpawnHelpersContext(), kind, groundHeightAt);
   }
 
   registerScriptedSpawnPoints(levelId: string): { x: number; y: number; z: number } {
@@ -815,6 +1545,12 @@ export class ClientWorldRuntimeCoordinator {
       scriptedLevelSystem: this.scriptedLevelSystem,
       registerStaticLevelGeometryForCulling: (group) => this.registerStaticLevelGeometryForCulling(group),
       tagGeneratedBoundsEntity: (entity, layer) => this.tagGeneratedBoundsEntity(entity, layer),
+      // The one field that turns the batch path ON. Without this line the world
+      // builder's `collisionAuthority` is always undefined, it silently takes the
+      // ECS-entity branch, and the static-collider phase goes back to creating
+      // three thousand entities — which is the 95–99 % loading bar, unchanged,
+      // with nothing in the log to say so.
+      collisionAuthority: this.collisionAuthoritySystem,
     };
   }
 
@@ -895,18 +1631,140 @@ export class ClientWorldRuntimeCoordinator {
       });
     }
 
+    // Surface the authored static level contents (trees, rocks, ground, …) in
+    // the ECS-driven Scene Hierarchy as locked read-only markers.
+    this.staticLevelHierarchyMarkers.registerLevelGroup(levelGroup);
+
     return levelGroup;
   }
 
   buildMatchLevel(sessionId: string, map = 'forest_arena'): THREE.Group {
+    if (map === 'aurelia_frontier') {
+      // Aurelia generation is staged and async so the loading overlay can paint.
+      // The real group is produced later by the promise, which adopts it via
+      // setActiveLevelGroup. The synchronous contract still has to return a
+      // Group, so hand back a detached placeholder that is NOT mounted: mounting
+      // an empty group would mount a second, bogus "active level" and make the
+      // finished level get torn down on the next clearActiveLevel().
+      this.setActiveMapCollisionLayout(map, sessionId);
+      void this.buildAureliaFrontierAsync(sessionId);
+      return new THREE.Group();
+    }
     const level = buildMatchLevelHelper({
       scriptedLevelSystem: this.scriptedLevelSystem,
       setActiveMapCollisionLayout: (layout, id) => this.setActiveMapCollisionLayout(layout, id),
+      buildAureliaFrontier: (id) => this.buildAureliaFrontier(id),
       buildForestArena: (id) => this.buildForestArena(id),
       buildFlatTestMap: (id) => this.buildFlatTestMap(id),
       buildRTSTestMap: (id) => this.buildRTSTestMap(id),
     }, sessionId, map);
     return this.ensureLevelMountedToEngineScene(level, `build_match:${map}`);
+  }
+
+  /**
+   * Builds the Aurelia world, reporting progress and yielding a frame between
+   * stages. Resolves with the mounted level group.
+   */
+  async buildAureliaFrontierAsync(sessionId: string, reportBuildProgress?: (label: string, progress: number) => Promise<void> | void): Promise<THREE.Group> {
+    // THE BUILD MEMO LIVES HERE, in a try/finally, rather than inside the
+    // builder.
+    //
+    // The builder asks for the terrain height and the forest density roughly
+    // forty thousand times — fifteen thousand prop candidates, each sampling the
+    // density and then a clearance test that samples the terrain again — and each
+    // sample is four fbm octaves plus a ridge. Cached at half-metre granularity
+    // for the duration of the build, that collapses by about an order of
+    // magnitude.
+    //
+    // Owned by the CALLER because the builder is one thousand lines long and a
+    // `finally` at its far end is a line that will eventually be lost in a merge.
+    // Opening and closing it across 8 lines here makes the lifetime of the cache
+    // obvious and impossible to split, and the token guarantees it closes even
+    // when the build throws — a memo left installed would answer with
+    // pre-edit terrain for the rest of the session, which reads as "the terrain
+    // pen stopped working" and has nothing to do with the pen.
+    const endHeightMemo = beginHeightMemo();
+    let level: THREE.Group;
+    this.markLaunchStep('aurelia:build:start');
+    try {
+      level = await buildAureliaFrontierWorld({
+        ...this.getLevelBuilderContext(),
+        tagGeneratedBoundsEntity: (entity, layer) => this.tagGeneratedBoundsEntity(entity, layer),
+        registerTerrainHeightSampler: (sampler) => this.setTerrainHeightSampler(sampler),
+        reportBuildProgress,
+      }, sessionId);
+    } finally {
+      endHeightMemo();
+    }
+    // Aurelia is a discovery game, so there is exactly ONE place the player
+    // can start: the central meadow. The other anchors remain valid respawn
+    // targets (the death director uses AURELIA_RESPAWN_ANCHORS) but are not
+    // registered as spawn points, so the world is entered from one known place
+    // and the rest is uncovered by walking.
+    this.markLaunchStep('aurelia:build:generated');
+    this.registerAureliaSpawnPoints();
+    this.markLaunchStep('aurelia:build:spawnPointsRegistered');
+    this.pathfindingSystem.rebuildNavMesh();
+    this.markLaunchStep('aurelia:build:navMeshRebuilt');
+    // The world builder just installed a fresh set of lights and a fresh
+    // FogExp2 with authored daytime values. Re-apply the operator's current
+    // environment settings on top, otherwise building or restoring the world
+    // silently resets darkness and visibility back to noon.
+    this.environmentController.reapply();
+    // Project the authored zones into the ECS so they are visible and editable
+    // in the editor. Done after the level is mounted so the rings can be
+    // parented under it and torn down with it.
+    const mounted = this.ensureLevelMountedToEngineScene(level, 'build_aurelia_frontier');
+    this.zoneEditor.sync(mounted);
+    // The world builder and `sync()` have both just created FRESH overlay
+    // groups with the default `visible = true`. This build runs after the mode
+    // was chosen, so no mode listener has fired since — without this call the
+    // rings and the ~35 spawner gizmos are drawn over the game for the rest of
+    // the session. See `resyncAureliaZoneEditor` for the same reasoning on the
+    // resume path.
+    this.editorOverlayVisibility.apply();
+    this.markLaunchStep('aurelia:build:editorOverlaysApplied');
+    // The async build resolves after whoever kicked it off already called
+    // setActiveLevelGroup with a placeholder. Claim ownership of the real
+    // group now so clearActiveLevel() detaches and un-markers THIS level
+    // instead of leaving the finished level orphaned in the scene.
+    this.setActiveLevelGroup(mounted);
+    this.markLaunchStep('aurelia:build:mounted');
+    return mounted;
+  }
+
+  /**
+   * Fire-and-forget build used by the synchronous level-builder contract. New
+   * call sites should prefer {@link buildAureliaFrontierAsync} so they can await
+   * the group and surface build progress.
+   */
+  buildAureliaFrontier(sessionId: string): THREE.Group {
+    // Same placeholder contract as buildMatchLevel: the real group arrives via
+    // the promise and adopts itself through setActiveLevelGroup.
+    void this.buildAureliaFrontierAsync(sessionId);
+    return new THREE.Group();
+  }
+
+  /**
+   * Installs (or clears) the terrain heightfield used as the movement floor.
+   * Non-terrain maps must clear it, or box-based collision would inherit
+   * Aurelia's ground and slope rules.
+   */
+  setTerrainHeightSampler(sampler: TerrainHeightSampler | null): void {
+    this.collisionAuthoritySystem.setTerrainHeightSampler(sampler);
+    // The nav grid must be gated by the same terrain, otherwise the two
+    // disagree: the player would be turned back at the water while agents
+    // pathed straight through it. The sampler shape is identical, so the same
+    // object is passed to both.
+    this.pathfindingSystem.setTerrainSampler(sampler);
+  }
+
+  getTerrainHeightSampler(): TerrainHeightSampler | null {
+    return this.collisionAuthoritySystem.getTerrainHeightAt(0, 0) === null
+      ? null
+      : {
+        sample: (x, z) => this.collisionAuthoritySystem.getTerrainHeightAt(x, z) ?? 0,
+      };
   }
 
   buildMinimalTestArena(sessionId: string): THREE.Group {

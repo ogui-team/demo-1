@@ -226,6 +226,161 @@ export const VFX_PRESETS: Record<string, Omit<ParticleEmitterConfig, 'origin'>> 
     billboard: true,
     volume: { x: 0.2, y: 0.2, z: 0.2 },
   },
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // THE WEAPON SET — one per damage type, so a weapon is identifiable by its flash
+  // ═══════════════════════════════════════════════════════════════════════════
+  //
+  // These exist because there were EIGHT presets for THIRTY weapons, and six of
+  // the eight were orange. Ten weapons shared `bulletImpactSpark` and therefore
+  // shared a flash that told the player nothing about what had just hit them —
+  // the same problem the GAS damage-type palette solved on the ability side, and
+  // solved separately because the weapon path never goes through GAS.
+  //
+  // The colours are drawn from `DAMAGE_TYPE_VISUALS` in the gas CombatTypes, so
+  // an ice weapon's flash and an ice ability's burst are the same blue. They are
+  // duplicated here rather than imported because this file is in the rendering
+  // layer and importing a gameplay contract into it would invert the dependency;
+  // if the two ever drift, the weapon flash is the one that will be re-tuned.
+
+  /** Frost. Cold white-blue into deep blue, and the particles DRIFT rather than fall. */
+  frostImpact: {
+    label: 'Frost Impact',
+    capacity: 40,
+    spawnRate: 0,
+    loop: false,
+    burstCount: 26,
+    lifetime: { min: 0.35, max: 0.7 },
+    startSize: { min: 0.08, max: 0.2 },
+    endSize: { min: 0.02, max: 0.09 },
+    velocity: {
+      min: { x: -2.2, y: -0.3, z: -2.2 },
+      max: { x: 2.2, y: 1.4, z: 2.2 },
+    },
+    // Near-zero gravity, so the shards hang and fall apart sideways. A negative
+    // gravity here would make ice behave like fire, which is the exact confusion
+    // these presets exist to remove.
+    gravity: -0.4,
+    colorStart: 0xdff4ff,
+    colorEnd: 0x3d8fbf,
+    additive: true,
+    billboard: true,
+    volume: { x: 0.5, y: 0.5, z: 0.5 },
+  },
+
+  /** Arc discharge. Short, fast, white-hot. */
+  arcImpact: {
+    label: 'Arc Impact',
+    capacity: 40,
+    spawnRate: 0,
+    loop: false,
+    burstCount: 30,
+    lifetime: { min: 0.08, max: 0.22 },
+    startSize: { min: 0.05, max: 0.16 },
+    endSize: { min: 0.01, max: 0.05 },
+    velocity: {
+      min: { x: -5.5, y: -4, z: -5.5 },
+      max: { x: 5.5, y: 6, z: 5.5 },
+    },
+    gravity: -3,
+    colorStart: 0xffffff,
+    colorEnd: 0x6a4fd8,
+    additive: true,
+    billboard: true,
+    volume: { x: 0.45, y: 0.45, z: 0.45 },
+  },
+
+  /** Venom. Slow, sinking, green. */
+  venomImpact: {
+    label: 'Venom Impact',
+    capacity: 36,
+    spawnRate: 0,
+    loop: false,
+    burstCount: 22,
+    lifetime: { min: 0.5, max: 1.0 },
+    startSize: { min: 0.09, max: 0.22 },
+    endSize: { min: 0.03, max: 0.12 },
+    velocity: {
+      min: { x: -1.4, y: 0.1, z: -1.4 },
+      max: { x: 1.4, y: 1.6, z: 1.4 },
+    },
+    // Positive gravity: the droplets FALL. Venom that rose looked like sparks.
+    gravity: -1.8,
+    colorStart: 0xd6ff9a,
+    colorEnd: 0x2f6b1c,
+    additive: true,
+    billboard: true,
+    volume: { x: 0.5, y: 0.5, z: 0.5 },
+  },
+
+  /** A blade catching something. No sparks — a thin, cold arc of motion. */
+  bladeImpact: {
+    label: 'Blade Impact',
+    capacity: 26,
+    spawnRate: 0,
+    loop: false,
+    burstCount: 14,
+    lifetime: { min: 0.15, max: 0.3 },
+    startSize: { min: 0.04, max: 0.11 },
+    endSize: { min: 0.01, max: 0.04 },
+    velocity: {
+      min: { x: -2.8, y: 0.4, z: -2.8 },
+      max: { x: 2.8, y: 2.4, z: 2.8 },
+    },
+    gravity: -2.4,
+    // Deliberately NOT additive and NOT orange. A blade hitting something used to
+    // throw the same orange spark as a pistol, which is why melee read as
+    // "somehow also a gun".
+    colorStart: 0xe8f0ff,
+    colorEnd: 0x6a7a90,
+    additive: false,
+    billboard: true,
+    volume: { x: 0.35, y: 0.35, z: 0.35 },
+  },
+
+  /** Stone on stone. Dust, weight, almost no light. */
+  bluntImpact: {
+    label: 'Blunt Impact',
+    capacity: 30,
+    spawnRate: 0,
+    loop: false,
+    burstCount: 20,
+    lifetime: { min: 0.3, max: 0.65 },
+    startSize: { min: 0.1, max: 0.28 },
+    endSize: { min: 0.06, max: 0.2 },
+    velocity: {
+      min: { x: -1.6, y: 0.2, z: -1.6 },
+      max: { x: 1.6, y: 2.2, z: 1.6 },
+    },
+    gravity: -2.2,
+    colorStart: 0xb0a894,
+    colorEnd: 0x4a4438,
+    additive: false,
+    billboard: true,
+    volume: { x: 0.5, y: 0.5, z: 0.5 },
+  },
+
+  /** A plasma round landing. Wide, bright, long-lived. */
+  plasmaImpact: {
+    label: 'Plasma Impact',
+    capacity: 44,
+    spawnRate: 0,
+    loop: false,
+    burstCount: 32,
+    lifetime: { min: 0.4, max: 0.9 },
+    startSize: { min: 0.12, max: 0.34 },
+    endSize: { min: 0.04, max: 0.16 },
+    velocity: {
+      min: { x: -3, y: -0.5, z: -3 },
+      max: { x: 3, y: 2.6, z: 3 },
+    },
+    gravity: -0.8,
+    colorStart: 0xe0f6ff,
+    colorEnd: 0x8a3ddb,
+    additive: true,
+    billboard: true,
+    volume: { x: 0.6, y: 0.6, z: 0.6 },
+  },
 };
 
 export class VFXMaker {

@@ -539,9 +539,7 @@ export class EngineController {
   private syncRuntimeMode(reason: string): void {
     const s = this._systems;
     const cameraAuthority =
-      this._state === 'in_game'
-        ? this._runtimeMode === 'play' ? 'game' : 'editor'
-        : this._state === 'play_in_editor' ? 'editor' : 'menu';
+      this._runtimeMode === 'editor' ? 'editor' : this._state === 'in_game' ? 'game' : 'menu';
 
     // ─ CRITICAL FIX: Input context must respect runtime mode FIRST ─
     // - If runtimeMode === 'editor': input context is ALWAYS 'editor' (menu, freeplay, in-game editing)

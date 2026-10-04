@@ -1,11 +1,30 @@
 ---
 title: "DOM-Overlay Architecture for Editor UI"
 created: 2026-05-12
-updated: 2026-05-12
-status: "implemented"
+updated: 2026-10-03
+status: "partially superseded — see WARNING below"
 ---
 
 # DOM-Overlay Architecture Implementation
+
+> **WARNING — this document was stale until 2026-10-03, and it caused a bug.**
+>
+> It described a three-layer world (`#canvas` → `#editor-ui-container` → `#ui`)
+> and omitted the layer that actually carries the editor UI: `.editor-dock-layout`
+> at **z-index 1200**, injected at runtime by `EditorDockLayout.ensureStyle()`.
+> Every pointer-path claim below was written against a DOM that no longer exists.
+>
+> The specific damage: the "Pointer Events Strategy" section asserted
+> *"Canvas (default pointer-events: auto)"*. That was true in play mode and false
+> in editor mode, where the canvas is re-parented into the dock's center slot and
+> **inherits** `pointer-events: none`. Believing the doc produced a confident,
+> wrong diagnosis of a broken drag-and-drop path on 2026-10-02 — the reasoning
+> chain was checked against this sentence rather than against the DOM.
+>
+> Also wrong, verified 2026-10-03: `EditorToolsUI` is never constructed (both
+> code samples below that reference it are fiction), `#editor-ui-container` is
+> initialized but **empty**, and `#ui` is hidden after boot. The browser snippets
+> in "Testing" query `#editor-tools-toolbar`, an element that never exists.
 
 ## Overview
 
@@ -17,27 +36,22 @@ The editor UI now uses an **industry-standard DOM-Overlay pattern** for clean se
 - **Purpose**: Exclusive 3D rendering using THREE.js
 - **Content**: Scene graph, entities, gizmos, visual debug rendering
 - **Input**: Handles all 3D viewport interactions (camera controls, entity selection, gizmo dragging)
-- **Styling**: `position: absolute; top: 0; left: 0; width: 100%; height: 100%;`
-- **Key Detail**: Never contains HTML UI elements
+- **Styling**: `position: fixed; inset: 0` in play mode, `position: absolute; inset: 0` in editor mode. Both `z-index: 1`. Set in `RendererRebindService.bindSceneRootToViewport`, **not** in CSS — the stylesheet only sets `position/top/left/width/height`.
+- **Key Detail**: Never contains HTML UI elements, and it is **re-parented** between play and editor mode (see "Where the canvas actually lives")
 
 ```html
 <canvas id="canvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1;"></canvas>
 ```
 
-### Layer 2: Editor UI Container (z-index: 2) - Interactive HTML/CSS UI
-- **Purpose**: Host all interactive editor controls and panels
-- **Content**: Tool buttons, inspector panels, hierarchy views, selectors
+### Layer 2: Editor UI Container (z-index: 2) - **initialized but EMPTY**
+- **Purpose**: Was intended to host all interactive editor controls and panels
+- **Status**: `initializeEditorUIOverlay()` runs at boot (`bootstrapMinimalRuntime.ts:35`), but `mountElement()` is never called on any active path, so `#editor-ui-container` has no children. It is a no-op layer today — every visible panel is mounted into the dock instead.
 - **Pointer Events**: 
   - Container has `pointer-events: none` (clicks pass through to canvas)
-  - Children have `pointer-events: auto` (clicks captured by UI)
-- **Styling**: `position: absolute; top: 0; left: 0; width: 100%; height: 100%;`
-- **Interaction Model**: 
-  - Click on UI element → handled by UI element
-  - Click on empty space → passes through to canvas for viewport interactions
+  - Children have `pointer-events: auto` (clicks captured by UI) — currently a rule with nothing to match
 
 ```html
 <div id="editor-ui-container" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; overflow: hidden;">
-  <!-- All interactive UI elements mount here -->
 </div>
 
 <style>
@@ -47,15 +61,39 @@ The editor UI now uses an **industry-standard DOM-Overlay pattern** for clean se
 </style>
 ```
 
-### Layer 3: Bootloader Messages (z-index: 1000) - Status & Loading UI
+### Layer 3: Dock (z-index: 1200) - **the real editor UI layer**
+- **Purpose**: Panel docking for the editor shell
+- **Status**: This is what actually renders the editor UI. `TopActionBar` in the topbar slot, `Hierarchy` left, `Inspector` right, `Systems` bottom — all mounted in `createRuntimeUiCompositionCoordinator.ts` via `dockLayout.setPanel(...)` / `setTopbar(...)`.
+- **Stylesheet**: injected at runtime by `EditorDockLayout.ensureStyle()` into `document.head`, not present in `index.html`
+- **Pointer Events**: root and all layout wrappers are `none`; only `__panel` and `__handle` are `auto`. Full table and rationale in "Pointer Events Strategy".
+
+This layer was missing from this document entirely until 2026-10-03. It is the highest-z-index persistent layer and the reason editor clicks behave the way they do.
+
+### Layer 4: Bootloader Messages (z-index: 1000) - Status & Loading UI
 - **Purpose**: High-priority loading messages and status displays during bootstrap
 - **Content**: "Initializing...", error messages, status updates
-- **Behavior**: Appears above all other UI during engine startup, typically fades out once ready
+- **Behavior**: Hidden after boot — `bootloader.ts:565` sets `display: none`. Note this is **below** the dock (1200) but above `#canvas` (1) and `#editor-ui-container` (2).
 - **Styling**: `position: absolute; top: 0; left: 0; width: 100%;`
 
 ```html
 <div id="ui" style="position: absolute; top: 0; left: 0; width: 100%; height: 100vh; z-index: 1000; pointer-events: none;"></div>
 ```
+
+### Full z-index census
+
+Higher z-index wins. Collected 2026-10-03.
+
+| Layer | z-index | pointer-events | Active |
+|---|---|---|---|
+| `#canvas` | 1 | `auto` (explicit) | yes |
+| `#editor-ui-container` | 2 | `none` (empty) | initialized, unused |
+| `#ui` | 1000 | `none` | no — hidden after boot |
+| Bootloader UI | 9999 | inline | only during boot |
+| `.editor-dock-layout` | **1200** | `none` root, `auto` panels | **yes — the editor** |
+| Editor speed OSD | 1300 | `none` | when in editor mode |
+| `#engine-hotkey-hint` | 8990 | `none` | yes |
+| `#cs-main-menu` | 9000 | inline | yes |
+| `#flythrough-overlay` | 1000 | `none` | F9 only |
 
 ## Why DOM-Overlay Instead of HTML-in-Canvas?
 
@@ -121,85 +159,158 @@ overlay.mountElement(panel);
 - `createPanel(options)` - Create styled container
 - `createButton(options)` - Create styled button
 
-### 2. EditorToolsUI (Toolbar & Tool Buttons)
+### 2. EditorToolsUI — **DEAD, do not follow this section**
 **File**: [client/src/4-runtime/editor/ui/EditorToolsUI.ts](client/src/4-runtime/editor/ui/EditorToolsUI.ts)
 
-Renders the editor tool buttons and coordinates tool selection events.
+⚠️ **The code samples below are fiction.** `EditorToolsUI` is never constructed.
+`getEditorToolsUI` and `initializeEditorToolsUI` have no callers, and
+`createRuntimeUiCompositionCoordinator.ts` — cited here as mounting it — contains
+no import and no instantiation of it across all 1870 lines.
+
+The toolbar it described was replaced by `TopActionBar` in the dock's topbar slot
+(`createRuntimeUiCompositionCoordinator.ts:693` and `:1588`). It also sets
+`#editor-tools-toolbar`, an element that never appears in a live DOM, so the
+browser checks in "Testing the Implementation" that query it cannot run.
+
+The original (stale) description:
 
 ```typescript
+// NOT PRESENT ANYWHERE — kept only so the drift is traceable.
 import { initializeEditorToolsUI } from './EditorToolsUI';
 
-// In UI coordinator:
 const toolsUI = initializeEditorToolsUI();
-
-// UI automatically renders:
-// - SELECT, PAINT, WHITEBOX, DRAW WALLS tool buttons
-// - UNDO, REDO, SAVE action buttons
-// - All with neon cyan styling
 ```
 
-**Features**:
-- Auto-rendering toolbar at top-left of screen
-- Neon cyan styling (cyberpunk aesthetic)
-- Hover effects and visual feedback
-- Event emission to coordinator for tool changes
-- Status message display capability
+Delete this section together with `EditorToolsUI.ts` when that is scheduled. It
+has three dead locals of its own (`terrainBtn`, `wallDraftBtn`, `splineDraftBtn`
+are created and never appended).
 
 ### 3. Bootstrap Integration
 **File**: [client/src/4-runtime/runtime/bootstrap/createRuntimeUiCompositionCoordinator.ts](client/src/4-runtime/runtime/bootstrap/createRuntimeUiCompositionCoordinator.ts)
 
 The DOM-Overlay is initialized during runtime UI composition:
 
-1. Minimal runtime bootstrap initializes canvas
-2. EditorUIOverlay initialized with canvas ready
-3. EditorToolsUI created and mounted to overlay
-4. Other UI panels (Inspector, Hierarchy, etc.) can mount to overlay
+1. Minimal runtime bootstrap initializes the canvas (`bootstrapMinimalRuntime.ts:26-31`)
+2. `initializeEditorUIOverlay()` runs (`:35`) — but mounts nothing, see Layer 2
+3. `EditorDockLayout` injects its stylesheet and mounts as the real editor layer (`createRuntimeUiCompositionCoordinator.ts:78`)
+4. Panels mount into dock slots: `setPanel('left'|'right'|'bottom', …)` and `setTopbar(…)` (`:1585-1588`)
 
 ```typescript
-// In bootstrapMinimalRuntime.ts:
-import { initializeEditorUIOverlay } from './EditorUIOverlay';
+// Real, verified wiring — createRuntimeUiCompositionCoordinator.ts
+const dockLayout = new EditorDockLayout();            // :78
+const topActionBar = new TopActionBar({ /* … */ });  // :693
 
-Engine.init(canvas, config);
-initializeEditorUIOverlay();
-
-// In createRuntimeUiCompositionCoordinator.ts:
-import { EditorToolsUI } from './EditorToolsUI';
-
-const editorToolsUI = new EditorToolsUI();
-editorToolsUI.initialize();
-
-// Listen for custom events:
-window.addEventListener('editor:undo-requested', () => {
-  applyEditorUndo();
-});
-window.addEventListener('editor:redo-requested', () => {
-  applyEditorRedo();
-});
-window.addEventListener('editor:save-requested', () => {
-  void saveCurrentMap();
-});
+dockLayout.setPanel('left', 'Hierarchy', hierarchyPanel.getElement());     // :1585
+dockLayout.setPanel('right', 'Inspector', inspectorPanel.getElement());    // :1586
+dockLayout.setPanel('bottom', 'Systems', tabbedBottomPanel.getElement());  // :1587
+dockLayout.setTopbar(topActionBar.getElement());                           // :1588
 ```
+
+Stylesheets are injected at runtime, not shipped in `index.html`:
+- `EditorDockLayout.ensureStyle()` → `<style id="editor-dock-layout-style">`
+- `ThemeManager.ensureVariables()` → `<style id="engine-suite-theme-vars">` (the `--suite-*` variables)
+- `OGUITheme.injectOGUIStylesheet()` → `<style id="ogui-stylesheet">`
 
 ## Pointer Events Strategy
 
-### Default Behavior
-```
-User Click
-    ↓
-#editor-ui-container (pointer-events: none) → passes through
-    ↓
-Canvas (default pointer-events: auto)
-    ↓
-3D viewport interaction (camera, gizmo, selection)
+### The rule that decides everything
+
+`pointer-events` is an **inherited** CSS property, and — this is the part that
+is easy to get wrong — **a descendant can re-enable it**. A parent with
+`pointer-events: none` does *not* make its children untouchable; a child that
+declares `auto` is a fully hit-testable element. That is what makes the overlay
+pattern work at all, and it is the reason the drag-and-drop failure below is
+invisible to left-click testing.
+
+The corollary is the trap: an element that inherits `none` and never declares its
+own value is **not a hit target**, and no amount of left-click testing will
+reveal it.
+
+### Layer 0 (undocumented until 2026-10-03): the dock
+
+`.editor-dock-layout` is `position: fixed; inset: 0; z-index: 1200`, injected by
+`EditorDockLayout.ensureStyle()` into `document.head` at runtime. It sits **above**
+`#canvas`, `#editor-ui-container` and `#ui`, and it is almost entirely
+transparent to pointer input:
+
+| Element | pointer-events | Where |
+|---|---|---|
+| `.editor-dock-layout` | `none` (root) | `EditorDockLayout.ts:23` |
+| `.editor-dock-layout--is-dragging` | `auto` (during dock resize only) | `EditorDockLayout.ts:30` |
+| `__viewport` | `none` | `EditorDockLayout.ts:40` |
+| `__grid` | `none` | `EditorDockLayout.ts:46` |
+| `__slot` (all four, incl. `--center`) | `none` | `EditorDockLayout.ts:57`, `:114` |
+| `__panel` | **`auto`** | `EditorDockLayout.ts:74` |
+| `__handle` | **`auto`** | `EditorDockLayout.ts:134` |
+
+`--center` is deliberately transparent and carries the reason in a comment
+(`EditorDockLayout.ts:107-115`): with `auto` it swallowed every left click over
+the viewport, because it stacks above the viewport layer that owns the canvas.
+
+### Where the canvas actually lives
+
+The canvas is **re-parented**, not fixed:
+
+- **Play** → appended to `document.body`, `position: fixed; inset: 0; z-index: 1`
+- **Editor** → `host.replaceChildren(canvas)` into `#editor-center-viewport`,
+  which *is* `slotMap.center`, `position: absolute; inset: 0; z-index: 1`
+
+Both in `RendererRebindService.bindSceneRootToViewport`. In editor mode the
+canvas therefore inherits `pointer-events: none` from the center slot. As of
+2026-10-03 `RendererRebindService.ts:70` declares `canvas.style.pointerEvents =
+'auto'` before the re-parent, which is what re-admits it to the hit test
+without making the slot interactive again.
+
+**Verify with the DOM, not with this document:**
+
+```javascript
+// The canvas is only a hit target if it declares its own value.
+getComputedStyle(document.getElementById('canvas')).pointerEvents   // expect "auto", NOT "none"
+
+// What the browser actually resolves a point to. This is the ground truth.
+document.elementFromPoint(innerWidth / 2, innerHeight / 2)
 ```
 
-### Interactive Element Behavior
+### Default behavior (corrected)
+
+```
+User left click
+    ↓
+window-level listeners — InputManager binds here and NEVER reads event.target,
+so left click works regardless of hit-testing
+    ↓
+editor chain routes by target: InputRouter.isViewportSurfaceTarget / isUiTarget
+```
+
+That last line is the asymmetry that hid the drag bug for so long: the pointer
+path tolerates a canvas that is not a hit target, the HTML5 drag path does not.
+
+### HTML5 drag-and-drop — different rules entirely
+
+The browser runs its **own** hit test for `dragover` / `drop` and dispatches to
+whatever it finds. Consequences that bit us:
+
+1. **An element that is not a hit target can never receive `drop`.**
+2. **Window-level listeners still see the event.** A `window` capture listener
+   receives any event that propagates to `window`, whatever the target. So the
+   "forbidden cursor" symptom is *not* reliable evidence that no handler ran —
+   if a `dragover` was already `preventDefault()`ed somewhere, the drop does fire
+   and simply arrives at an element nobody owns.
+3. **A listener on a `pointer-events: none` element only ever fires via
+   bubbling** from a hit-tested descendant. It is not itself reachable.
+
+The prefab drop therefore uses a **window-level capture** net
+(`createRuntimeUiCompositionCoordinator.ts`), which no amount of layering,
+z-index or `pointer-events` can defeat, guarded so a drop the canvas already
+handled is not committed twice.
+
+### Interactive element behavior
 ```
 User Click on UI Element
     ↓
-#editor-ui-container > button (pointer-events: auto) → captured
+.editor-dock-layout__panel (pointer-events: auto) → captured
     ↓
-Event listener on button → handles click
+Event listener on panel → handles click
     ↓
 Canvas doesn't receive event
 ```
@@ -214,7 +325,7 @@ Canvas doesn't receive event
 </div>
 ```
 
-**CSS Rule**:
+**CSS Rule** (in `client/src/index.html:44-46`):
 ```css
 #editor-ui-container > * {
   pointer-events: auto;
@@ -225,6 +336,16 @@ This allows:
 1. Nested elements inside UI panels to inherit parent's pointer-events
 2. Empty space in container to pass clicks through to canvas
 3. Fine-grained control via element-level styles
+
+### Do not set an inline `pointer-events` on the dock root
+
+`UICompositionCoordinator` used to write `root.style.pointerEvents = 'auto'` when
+the editor opened, and to clear it to `'none'` on prefab-drag start. The inline
+`auto` **beats** the stylesheet's `none`, so the first prefab drag promoted the
+full-viewport dock root to a hit target covering the entire window at z-index
+1200 — every later viewport click resolved to the dock root instead of the
+canvas. `releaseDockRootPointerEvents()` now removes the inline property instead
+of setting a value, so the stylesheet stays authoritative.
 
 ## Adding New UI Elements to Overlay
 
@@ -385,7 +506,7 @@ box-shadow: 0 0 10px rgba(0, 217, 255, 0.3);
 
 ### Manual Testing
 1. Open editor in browser (no flags needed)
-2. Verify toolbar appears at top-left
+2. Verify the dock appears (left Hierarchy, right Inspector, bottom Systems, top TopActionBar)
 3. Click tool buttons → verify tool changes
 4. Click empty canvas → verify viewport responds
 5. Drag gizmo → verify entity transforms
@@ -395,16 +516,25 @@ box-shadow: 0 0 10px rgba(0, 217, 255, 0.3);
 ```javascript
 // In browser console:
 
-// Test 1: UI button receives click
-document.querySelector('#editor-tools-toolbar button').click();
+// Test 1: is the canvas actually a hit target?
+// This is the check that matters. Left click works even when this is "none",
+// because InputManager listens on window and never reads event.target.
+getComputedStyle(document.getElementById('canvas')).pointerEvents
+// Expect "auto". If this says "none", HTML5 drag-and-drop onto the viewport
+// will silently do nothing.
 
-// Test 2: Check pointer-events value
+// Test 2: ground truth — what does the browser resolve a point to?
+document.elementFromPoint(innerWidth / 2, innerHeight / 2)
+// In the editor this must be the canvas, NOT a dock slot or the dock root.
+
+// Test 3: the dock root must not carry an inline pointer-events
+document.querySelector('.editor-dock-layout').style.pointerEvents
+// Expect "" (empty = stylesheet decides). An "auto" here means a full-viewport
+// hit target is sitting on top of the canvas.
+
+// Test 4: the empty overlay layer
 getComputedStyle(document.getElementById('editor-ui-container')).pointerEvents
-// Should output: "none"
-
-// Test 3: Check container children
-getComputedStyle(document.querySelector('#editor-tools-toolbar')).pointerEvents
-// Should output: "auto"
+// "none" — and it has no children, see Layer 2.
 ```
 
 ### Cross-Browser Testing
@@ -479,16 +609,20 @@ overlay.mountElement(button);
 ## Future Enhancements
 
 ### Planned
-- Drag-and-drop support for UI panels
-- Resizable panels
+- Multi-select drag for prefabs
+- Paint-drag directly in the viewport
 - Minimizable UI sections
 - Custom theme system
 
 ### Possible
 - Window management for multi-document editing
 - Tab groups for organization
-- Docking regions (top, left, right, bottom)
 - Context menus for UI elements
+
+### Already implemented (was listed here as future)
+- ~~Drag-and-drop support for UI panels~~ — implemented; see the window-level drop net in "HTML5 drag-and-drop"
+- ~~Resizable panels~~ — `__handle` elements, `EditorDockLayout.ts:132-135`
+- ~~Docking regions (top, left, right, bottom)~~ — implemented; `__slot--topbar/left/center/right/bottom`. The center slot deliberately stays pointer-transparent, see Layer 3.
 
 ## References
 

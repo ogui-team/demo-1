@@ -10,6 +10,7 @@ import { logEvent } from '@engine/1-kernel/core/public-api';
 import { FreeplayMode, SandboxMode, RoundBasedMode, FFAMode } from '../../../2-systems/gameplay/game/GameModeSystem';
 import { HordeGameMode } from '../../../2-systems/gameplay/game/HordeGameMode';
 import { DriftBombMode } from '../../../2-systems/gameplay/modes/DriftBombMode';
+import { AureliaFrontierMode } from '../../../2-systems/gameplay/modes/AureliaFrontierMode';
 import { RTSGamemodeOrchestrator } from '../../../2-systems/gameplay/modes/rts/RTSGamemodeOrchestrator';
 import type { IRTSGamemodeConfig } from '../../../2-systems/gameplay/modes/rts/lifecycle';
 
@@ -132,13 +133,42 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
         const loadout = engineGameModes.getSpawnLoadout(playerId);
         const maxHealth = loadout.maxHealth ?? 100;
         const maxShield = loadout.maxShield ?? 0;
-        const armor = loadout.armor ?? healthSystem.get(playerId)?.armor ?? 0;
+
+        // `armor` is NOT written here, and that is deliberate.
+        //
+        // This used to carry its own copy of the armour derivation:
+        //
+        //   const armor = clampArmorFraction(loadout.armor ?? healthSystem.get(playerId)?.armor ?? 0);
+        //
+        // and passed it into BOTH `register` and `syncVitals` below. That was a
+        // second, divergent answer to a question `ensurePlayerRuntimeState` had
+        // already answered — and the two disagreed. `ensurePlayerRuntimeState`
+        // falls back to the archetype sheet (`loadout.armor ?? archetype.stats.armor`);
+        // this one fell back to whatever the existing HealthSystem component
+        // happened to hold, then to 0.
+        //
+        // Worse, the clamp was the bug rather than the guard against it.
+        // `armor` is a FRACTION, and `HealthSystem` already clamps it to [0, 1].
+        // So a mode that declared a hit-point POOL — `armor: 15`, which is
+        // exactly what `AureliaFrontierMode` used to ship — was silently turned
+        // into 1.0 by that clamp, i.e. 100% damage reduction and an invulnerable
+        // player. Normalising the pool here did not prevent the inversion; it
+        // performed it deterministically, in one place, at every spawn.
+        //
+        // The class owns the damage-reduction fraction
+        // (`FRONTIER_ARCHETYPES[x].vitals.armor` — 0.35 / 0.18 / 0.12). The one
+        // other place that used to answer this question independently,
+        // `AureliaSkillApplication`, no longer writes `armor` either — no skill
+        // modifier touches damage reduction, so it had no reason to.
+        //
+        // A respawn deliberately does not restore armour: the split between "this
+        // character's armour" and "this life's absorb pool" is what made the two
+        // read as interchangeable. `syncVitals` below resets hp/shield only.
 
         worldRuntime.ensurePlayerRuntimeState(playerId);
         if (!healthSystem.get(playerId)) {
           healthSystem.register(playerId, {
             maxHp: maxHealth,
-            armor,
             revivable: true,
             maxShield,
             shield: maxShield,
@@ -151,7 +181,6 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
           maxHp: maxHealth,
           shield: maxShield,
           maxShield,
-          armor,
         });
         worldRuntime.syncGasVitalsFromHealth(playerId);
         worldRuntime.syncKernelPlayerPosition(playerId, position);
@@ -224,6 +253,7 @@ export function setupGameModeContext(options: GameModeContextSetupOptions): void
   engineGameModes.registerMode(new FreeplayMode());
   engineGameModes.registerMode(new HordeGameMode());
   engineGameModes.registerMode(new DriftBombMode());
+  engineGameModes.registerMode(new AureliaFrontierMode());
   engineGameModes.registerMode(new SandboxMode());
   engineGameModes.registerMode(new RoundBasedMode());
   engineGameModes.registerMode(new FFAMode());

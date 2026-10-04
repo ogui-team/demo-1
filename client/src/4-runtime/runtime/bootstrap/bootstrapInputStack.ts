@@ -20,12 +20,16 @@
 import { PlayController } from '@engine/4-runtime/runtime/foundation/PlayController';
 import { InputRouter } from '@engine/1-kernel/core/InputRouter';
 import { InputManager } from '@engine/1-kernel/core/InputManager';
+import { gameBus } from '@engine/1-kernel/core/EventBus';
+import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { EditorController } from '@engine/4-runtime/editor/EditorController';
 
 export interface GameplayInputStack {
   playController: PlayController;
   inputRouter: InputRouter;
   inputManager: InputManager;
+  editorController: EditorController | null;
 }
 
 export interface BootstrapInputStackOptions {
@@ -60,6 +64,7 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
       playController: existing,
       inputRouter: existingRouter,
       inputManager: Engine.getInputManager() ?? new InputManager(existingRouter),
+      editorController: Engine.getEditorController(),
     };
   }
 
@@ -69,20 +74,43 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
     playController.setScene(engineScene);
   }
 
+  // ─ EDITOR FREE-FLY CAMERA (Hazard C topology) ─
+  // EditorController existed only on the never-called full bootstrap path
+  // (EngineBootstrapper.ts:555); on the live boot route the editor camera
+  // never received ticks or WASD input. Construct it here and register it
+  // with the EngineController so its update() runs in editor mode.
+  const engineController = Engine.getEngineController();
+  const editorController = new EditorController({
+    moveSpeed: 8,
+    minMoveSpeed: 0.5,
+    maxMoveSpeed: 60,
+    getSelectionSystem: () => Engine.getSelectionSystem() as any,
+    getEntityRenderer: () => Engine.getEntityRenderer() as any,
+    getGizmoSystem: () => Engine.getGizmoSystem() as any,
+    forceSessionReset: (reason) => {
+      engineController?.setRuntimeMode('editor', `editor-controller:${reason}`);
+    },
+  });
+  if (engineController) {
+    engineController.registerSystems({ editorController });
+  }
+
   const inputRouter = new InputRouter({
     canvas: options.canvas,
     playController,
+    editorController,
     enableDebugOverlay: false,
   });
   const inputManager = new InputManager(inputRouter);
 
   // Context binding state transition (not lazy getter registration).
-  Engine.bindEngineInputStack({ playController, inputRouter, inputManager });
+  Engine.bindEngineInputStack({ playController, editorController, inputRouter, inputManager });
 
-  // Constraint 6 — deterministic teardown: InputManager.disable() clears all
-  // window/document listeners it registered via its listener registry.
+  // Release the routed controllers and global listeners together.
   options.teardown.register(() => {
     inputManager.dispose();
+    inputRouter.destroy();
+    editorController.destroy();
     playController.disable();
   });
 
@@ -94,14 +122,23 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
 
   // Mode transitions drive controller enablement symmetrically: enter-play
   // enables the play controller, exit-play disables it (EngineLifecycleManager
-  // parity with the full bootstrap path).
+  // parity with the full bootstrap path). The editor controller mirrors this:
+  // enabled while editing, disabled while playing (also registered via
+  // EngineLifecycleManager's enableEditorRuntimeLifecycle contract).
   if (options.modeManager) {
     const unsubscribeMode = options.modeManager.registerListener({
       onEnterPlay: () => {
         playController.enable();
+        editorController.disable();
       },
       onExitPlay: () => {
         playController.disable();
+      },
+      onEnterEditor: () => {
+        editorController.enable();
+      },
+      onExitEditor: () => {
+        editorController.disable();
       },
     }) as (() => void) | void;
     if (typeof unsubscribeMode === 'function') {
@@ -109,7 +146,91 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
     }
   }
 
-  console.log('[GameplayInputStack] Bound PlayController + InputRouter + InputManager at gameplay bootstrap phase');
+  // A same-mode startup does not emit enter hooks. Activate the initial mode
+  // explicitly so the freshly constructed editor is not left disabled.
+  if (engineController?.getRuntimeMode() === 'play') {
+    playController.enable();
+  } else {
+    editorController.enable();
+  }
 
-  return { playController, inputRouter, inputManager };
+  // ─ EDITOR TOOL INPUT CHAIN (Hazard C topology) ─
+  // The drafting/painting tools are constructed by bootstrapEditorDraftingStack
+  // (which runs before this module); the chain below resolves each tool lazily
+  // on every event so late-bound stacks (bindEngineEditorStack) are picked up
+  // too. Mirrors the full-path composite chain at EngineBootstrapper.ts:650-680.
+  type OptionalHandler = { [K in keyof RoutedInputHandler]?: RoutedInputHandler[K] };
+  const chain = (select: () => (OptionalHandler | null | undefined)[]): RoutedInputHandler => ({
+    handleKeyDown: (event) => select().some((tool) => tool?.handleKeyDown?.(event) === true),
+    handleKeyUp: (event) => select().some((tool) => tool?.handleKeyUp?.(event) === true),
+    handlePointerDown: (event) => select().some((tool) => tool?.handlePointerDown?.(event) === true),
+    handlePointerMove: (event) => select().some((tool) => tool?.handlePointerMove?.(event) === true),
+    handlePointerUp: (event) => select().some((tool) => tool?.handlePointerUp?.(event) === true),
+    handleDoubleClick: (event) => select().some((tool) => tool?.handleDoubleClick?.(event) === true),
+    handleWheel: (event) => select().some((tool) => tool?.handleWheel?.(event) === true),
+  });
+
+  const editorToolHandlers: RoutedInputHandler = chain(() => [
+    Engine.getSplineDraftingTool(),
+    Engine.getWallDraftingTool(),
+    Engine.getTriggerVolumeTool(),
+    Engine.getEditorPainterSystem(),
+    Engine.getTerrainPenTool(),
+    Engine.getTexturePaintTool(),
+    Engine.getPrefabPlacementSystem(),
+  ]);
+
+  inputRouter.setEditorHandlers({
+    editorTool: editorToolHandlers,
+    editorSelection: Engine.getSelectionSystem() ?? undefined,
+    editorGizmo: Engine.getGizmoSystem() ?? undefined,
+    editorController,
+  });
+
+  // ── LATE-BOUND ROUTED HANDLERS (Hazard C topology) ──
+  //
+  // The router is constructed above with ONLY canvas/playController/
+  // editorController. The remaining routed slots are constructor-only in
+  // `InputRouterConfig` and therefore have to be attached through their
+  // setters, exactly like `RuntimeAuxiliaryAssembly.register()` does for the
+  // combat system (RuntimeAuxiliaryAssembly.ts:311-312).
+  //
+  // The toolbar binding was missing entirely. `InputRouter.handleWheel` chains
+  // `gameModeHandler → physGun → toolbarSystem → combatSystem`; with
+  // `this.toolbarSystem === undefined` every invocation is a no-op
+  // (`invoke()` returns false for a missing handler), so the chain fell through
+  // to combatSystem, which drives `InventorySystem.quickSwap` on the ECS
+  // inventory — a store the offline/Aurelia loadout never populates, so it
+  // returned false and the wheel was silently dropped. The same missing binding
+  // also killed the 1-5 hotkeys in `handleKeyDown`.
+  //
+  // `bootstrapGameplayInventoryStack` runs before this module, so the toolbar
+  // instance already exists here.
+  inputRouter.setToolbarSystem(Engine.getToolbarSystem() ?? undefined);
+  inputRouter.setPhysGun(Engine.getPhysGunSystem() ?? undefined);
+
+  // ── PRIMARY TRIGGER (full-auto) ───────────────────────────────────────────
+  //
+  // Over the bus, not by handing the router the weapon system. `WeaponSystem` is
+  // built in a gameplay phase that runs AFTER this module, so there is no
+  // instance to pass here — a direct call site would be a binding to whatever
+  // exists at this moment, which is nothing. The router reports the edge it
+  // observed; the weapon system latches it whenever it comes up.
+  //
+  // That ordering also means the FIRST press of a session can arrive before any
+  // subscriber exists. That is harmless by construction: the weapon system
+  // starts every player with `triggerHeld = false`, and a dropped press is a
+  // dropped press, not a stuck trigger. A dropped RELEASE would be the dangerous
+  // one, which is why the router's own release paths (window pointerup, blur,
+  // visibilitychange, context switch, teardown) are unconditional and do not
+  // depend on any subscriber being present.
+  inputRouter.setTriggerSink({
+    setTriggerHeld: (held) => {
+      gameBus.emit('input:trigger', { held });
+    },
+  });
+
+  console.log('[GameplayInputStack] Bound PlayController + EditorController + InputRouter + InputManager at gameplay bootstrap phase');
+
+  return { playController, inputRouter, inputManager, editorController };
 }

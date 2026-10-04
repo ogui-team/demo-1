@@ -6,8 +6,10 @@ import {
   NetworkHitValidationRequest,
   NetworkInputCommand,
 } from './NetworkRuntimeContracts';
+import { resolveAuthoritativeMovementSpeed } from './LocalPlayerMovementSpeed';
 import { applyInput, applyRotation, resolveStatusMovementModifier } from './NetworkMovementPrediction';
 import type { NetworkSyncBinding } from './NetworkSyncSystemImpl';
+import type { NetworkSyncRemoteBindOptions } from './NetworkSyncSystemTypes';
 import { DEFAULT_MOVEMENT_TUNING_CONFIG } from './MovementTuningConfig';
 
 export function registerPlayer(context: any, binding: NetworkSyncBinding, options: { local?: boolean } = {}): void {
@@ -25,6 +27,11 @@ export function registerPlayer(context: any, binding: NetworkSyncBinding, option
     entity: binding.entity,
     instance: binding.replicatedInstance,
     velocityProvider: () => context.getVelocity(binding.playerId),
+    // Explicit, not left to the default. `registerPlayer` is also the entry
+    // point for non-local bindings created by gameplay code that DO own their
+    // entity, and this system has to be the one that tears them down when they
+    // leave relevance — and the one that writes their transform.
+    mode: 'authoritative',
   });
   if (PERF_DEBUG_ENABLED && context.movementState.has(binding.playerId)) {
     console.log('[NetworkSyncSystem] Resetting movement state for player bind', {
@@ -106,19 +113,157 @@ export function bindLocalPlayer(context: any, playerId: string, entity: any, opt
     }
   }
 
+  // The single choke point every local bind passes through, so this is also the
+  // right place to mint the local `replicatedInstance`.
+  //
+  // It did not used to be. `NetworkSyncBinding.replicatedInstance` existed and
+  // `registerPlayer` forwarded it as `instance`, but all six callers passed the
+  // same four-key options object without it — so `binding.instance` was
+  // `undefined`, and `ReplicationSystem.applySnapshot`'s
+  // `if (binding.instance && snapshot.replicated)` guard could never be true.
+  // The server's authoritative `moveSpeed` / `damageReduction` /
+  // `damageMultiplier` / `attackSpeed` had no destination on this client.
+  //
+  // Minting here rather than at each call site is the same reasoning as
+  // `resolveAuthoritativeMovementSpeed` a few lines down: a future seventh bind
+  // site cannot reintroduce the omission by forgetting. An explicit
+  // `options.replicatedInstance` still wins, so a caller that owns a
+  // long-lived mirror (a reconnect, a respawn) can supply its own.
+  const replicatedInstance = options.replicatedInstance
+    ?? context.resolveReplicatedInstance?.(playerId);
+
   registerPlayer(context, {
     playerId,
     entity,
-    movementSpeed: options.movementSpeed,
+    // Resolved HERE, at the single choke point every local bind passes
+    // through, rather than at each of the six call sites. They all used to
+    // pass `DEFAULT_MOVEMENT_TUNING_CONFIG.maxSpeed` (a flat 6), which meant a
+    // Ranger whose sheet derives 7.37 predicted locally at 6 for the whole
+    // session. Resolving once, here, also means a future seventh bind site
+    // cannot reintroduce the constant by forgetting.
+    //
+    // An explicit `options.movementSpeed` still wins: authority and
+    // reconciliation paths pass a snapshot-derived value on purpose.
+    movementSpeed: resolveAuthoritativeMovementSpeed(context, options.movementSpeed),
     acceleration: options.acceleration,
     collisionRadius: options.collisionRadius,
-    replicatedInstance: options.replicatedInstance,
+    replicatedInstance,
     networkEntityId: options.networkEntityId ?? playerId,
   }, { local: true });
 }
 
 export function setAbilityValidator(context: any, validator: (request: NetworkAbilityRequest) => boolean | string): void {
   context.abilityValidator = validator;
+}
+
+/**
+ * Bind a REMOTE player so the replication layer has somewhere to write the
+ * server's authoritative state.
+ *
+ * This function did not exist. Remote players were given no binding at all:
+ * `PlayerModelSystem.spawnPlayer` created their entity and drove its transform
+ * through interpolation, and `ReplicationSystem.applySnapshots` silently
+ * returned `false` for every remote snapshot because `bindings.get(entityId)`
+ * was `undefined`. Nothing crashed, which is why it went unnoticed — there was
+ * simply no path by which a remote player's stats could ever be read.
+ *
+ * It is intentionally NOT `registerPlayer`. That one also seeds a movement
+ * runtime state, claims a kernel network handle, and tags the spatial
+ * partition entry as a simulation participant. A remote player is none of
+ * those: it is a read-only mirror. The one thing it must have is a replication
+ * binding, because `applySnapshot` needs one before it will apply a snapshot.
+ *
+ * The entity itself is still driven by `PlayerModelSystem`'s interpolation, so
+ * the binding is registered with velocity suppression left to that system and
+ * no prediction runtime is created here. Calling this repeatedly for the same
+ * player is a no-op beyond refreshing the instance, which matters because it is
+ * driven from the snapshot path.
+ */
+export function bindRemotePlayer(
+  context: any,
+  playerId: string,
+  entity: any,
+  options: NetworkSyncRemoteBindOptions = {},
+): void {
+  if (!playerId || !entity) {
+    console.warn('[NetworkSyncSystem] bindRemotePlayer called without a player id or entity', {
+      playerId,
+      entityId: entity?.id,
+    });
+    return;
+  }
+
+  const networkEntityId = options.networkEntityId ?? playerId;
+  const existingBinding = context.bindings.get(playerId);
+
+  // Idempotent rebind. The snapshot path calls this every tick for every
+  // visible player; re-registering an unchanged binding would churn the
+  // `ReplicationSystem` Map and, worse, drop the `lastSnapshots` entry that
+  // delta comparison depends on.
+  if (existingBinding) {
+    const existingInstance = (existingBinding as NetworkSyncBinding).replicatedInstance;
+    if (existingInstance === options.replicatedInstance && existingBinding.entity === entity) {
+      return;
+    }
+    if (existingInstance !== options.replicatedInstance && existingInstance !== undefined) {
+      // The instance is being swapped out. Forget the delta baseline: the new
+      // object has none of the old object's values, and keeping the old
+      // baseline would make the first real change look unchanged.
+      context.replicationSystem.unregisterBinding(networkEntityId);
+      context.bindings.delete(playerId);
+      context.networkEntityIdsByPlayer.set(playerId, networkEntityId);
+    }
+  }
+
+  context.bindings.set(playerId, {
+    playerId,
+    entity,
+    collisionRadius: options.collisionRadius,
+    replicatedInstance: options.replicatedInstance,
+    networkEntityId,
+  });
+  context.networkEntityIdsByPlayer.set(playerId, networkEntityId);
+
+  context.replicationSystem.registerBinding(networkEntityId, {
+    entity,
+    instance: options.replicatedInstance,
+    // The entity belongs to `PlayerModelSystem`: it is destroyed by that
+    // system's own stale-prune and its transform is driven by that system's
+    // interpolation. `'mirror'` keeps this system out of both, and leaves the
+    // state mirror as its only job.
+    mode: 'mirror',
+  });
+
+  if (options.collisionRadius !== undefined) {
+    context.spatialPartition.updateEntry(entity.id, entity.getPosition(), {
+      radius: options.collisionRadius,
+      tags: [entity.type, 'networked'],
+      isActive: entity.isActive,
+      lastUsedTime: entity.lastUsedTime,
+    });
+  }
+}
+
+/**
+ * Drop a remote player's replication binding.
+ *
+ * Separate from `unregisterBinding` because a remote player's entity is owned
+ * by `PlayerModelSystem`, not by the sync system. This releases only what the
+ * sync system holds: the binding, the id mapping, and the delta baseline. The
+ * caller destroys the entity.
+ */
+export function unbindRemotePlayer(context: any, playerId: string): void {
+  const binding = context.bindings.get(playerId) as NetworkSyncBinding | undefined;
+  if (!binding) {
+    return;
+  }
+  const networkEntityId = binding.networkEntityId
+    ?? context.networkEntityIdsByPlayer.get(playerId)
+    ?? playerId;
+
+  context.replicationSystem.unregisterBinding(networkEntityId);
+  context.bindings.delete(playerId);
+  context.networkEntityIdsByPlayer.delete(playerId);
 }
 
 export function queueLocalInput(context: any, input: Record<string, unknown>): NetworkInputCommand | null {

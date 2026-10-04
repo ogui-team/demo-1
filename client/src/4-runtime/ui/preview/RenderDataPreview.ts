@@ -60,17 +60,15 @@ function createPreviewMaterial(color: THREE.Color): THREE.MeshStandardMaterial {
 }
 
 export function buildRenderDataPreview(renderData: PreviewRenderData): THREE.Object3D | null {
+  if (renderData.meshType === 'custom') {
+    const assetKey = String(renderData.geometry.assetKey ?? '');
+    if (!assetKey) return null;
+    return createAssetInstance(assetKey);
+  }
+
   const color = new THREE.Color(renderData.color ?? 0x888888);
   const material = createPreviewMaterial(color);
-
   switch (renderData.meshType) {
-    case 'custom': {
-      const assetKey = String(renderData.geometry.assetKey ?? '');
-      if (!assetKey) return null;
-      const assetInstance = createAssetInstance(assetKey);
-      if (!assetInstance) return null;
-      return assetInstance;
-    }
     case 'composite': {
       const group = new THREE.Group();
       const parts = Array.isArray(renderData.geometry.compositeParts)
@@ -113,6 +111,30 @@ export function buildRenderDataPreview(renderData: PreviewRenderData): THREE.Obj
       const height = Number(renderData.geometry.height ?? scale?.[1] ?? 1);
       const depth = Number(renderData.geometry.depth ?? scale?.[2] ?? 1);
       const geometry = new THREE.BoxGeometry(width, height, depth);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+    case 'wedge': {
+      const width = Number(renderData.geometry.width ?? 1);
+      const height = Number(renderData.geometry.height ?? 1);
+      const depth = Number(renderData.geometry.depth ?? 1);
+      const halfWidth = width * 0.5;
+      const halfHeight = height * 0.5;
+      const halfDepth = depth * 0.5;
+      const positions = new Float32Array([
+        -halfWidth, -halfHeight, -halfDepth,
+         halfWidth, -halfHeight, -halfDepth,
+         halfWidth, -halfHeight,  halfDepth,
+        -halfWidth, -halfHeight,  halfDepth,
+        -halfWidth,  halfHeight,  halfDepth,
+         halfWidth,  halfHeight,  halfDepth,
+      ]);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setIndex([0, 2, 1, 0, 3, 2, 0, 1, 4, 1, 5, 4, 3, 4, 5, 3, 5, 2, 0, 4, 3, 1, 2, 5]);
+      geometry.computeVertexNormals();
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -177,6 +199,7 @@ export function buildRenderDataPreview(renderData: PreviewRenderData): THREE.Obj
       return mesh;
     }
     default:
+      material.dispose();
       return null;
   }
 }

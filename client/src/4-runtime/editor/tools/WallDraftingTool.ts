@@ -39,6 +39,20 @@ interface WallDraftingEntityManagerAdapter {
     type: string,
     transform?: { position?: { x: number; y: number; z: number }; rotation?: { x: number; y: number; z: number } },
   ): Entity;
+  /**
+   * Present because the room-grouping port demands it, not because this tool
+   * reads an entity.
+   *
+   * `RoomGroupingSystem.createRoom` only calls `createEntity` itself, but it
+   * stores the manager it is handed so `setRoomBiome` can write the biome onto
+   * the room's entities later. The stored field is typed `RoomEntityManager`,
+   * which requires `getEntity`, so the parameter — and therefore this adapter —
+   * has to provide it. Declaring only what a given method calls is the better
+   * rule, and it is the one this class used; it just is not available when the
+   * value is being passed on to something that needs more than the current call
+   * does.
+   */
+  getEntity(id: string): Entity | null | undefined;
 }
 
 interface WallDraftingEntityRendererAdapter {
@@ -138,15 +152,21 @@ export class WallDraftingTool {
     }
 
     this.lifecycleDisposers.push(
-      gameBus.on('EDITOR_MODE_CHANGED', ({ mode }) => {
+      gameBus.on('EDITOR_MODE_CHANGED', ({ mode, previousMode }) => {
         if (mode === 'WALL_DRAFTING') {
           this.activateDraftingCamera();
           return;
         }
-        if (this.draftState === 'DRAWING') {
-          this.cancelCurrentSegment();
+        // Only restore when WE owned the previous drafting mode. Without this
+        // guard, every drafting tool's listener restored the perspective camera
+        // on any mode change, so the last-registered listener overwrote the
+        // newly activated drafting camera of the other tool.
+        if (previousMode === 'WALL_DRAFTING') {
+          if (this.draftState === 'DRAWING') {
+            this.cancelCurrentSegment();
+          }
+          this.restorePerspectiveCamera();
         }
-        this.restorePerspectiveCamera();
       }),
       gameBus.on('WALL_DRAFTING_CLEAR_REQUESTED', () => {
         this.clearDraftedGeometry();
@@ -165,6 +185,10 @@ export class WallDraftingTool {
     if (!this.isActive()) return false;
     if (event.code === 'Space') {
       this.spaceHeld = true;
+      event.preventDefault();
+      return true;
+    }
+    if (event.repeat) {
       event.preventDefault();
       return true;
     }
@@ -281,14 +305,18 @@ export class WallDraftingTool {
 
   handleWheel(event: WheelEvent): boolean {
     if (!this.isActive()) return false;
-    event.preventDefault();
     const camera = getCamera();
     if (camera instanceof THREE.OrthographicCamera) {
+      event.preventDefault();
       const zoomStep = event.deltaY < 0 ? 0.1 : -0.1;
       camera.zoom = Math.max(0.2, Math.min(10, camera.zoom + zoomStep));
       camera.updateProjectionMatrix();
+      return true;
     }
-    return true;
+    // Perspective camera means drafting camera activation failed or was
+    // overwritten; do not consume the wheel event so EditorController can
+    // still dolly the camera.
+    return false;
   }
 
   private startPan(clientX: number, clientY: number): void {

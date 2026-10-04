@@ -33,6 +33,8 @@ const ITEM_IDS = [
   'weapon_shotgun',
   'weapon_rifle',
   'weapon_knife',
+  'weapon_shortsword',
+  'weapon_longsword',
   'weapon_smg',
   'armor_vest',
   'armor_helmet',

@@ -201,10 +201,11 @@ export function createProceduralPrefabEntity(
   random: () => number,
 ): SerializedSceneEntity {
   const position = randomPosition(bounds, random);
+  const isEnemyPopulationZone = !entry.prefabId && Boolean(entry.enemyType);
   return {
     sourceEntityId: `procedural:${cellId}:${index}:${countIndex}`,
-    kind: 'prefab',
-    entityType: entry.prefabId ?? 'procedural_prefab',
+    kind: isEnemyPopulationZone ? 'entity' : 'prefab',
+    entityType: isEnemyPopulationZone ? 'TitanEnemyPopulationZone' : entry.prefabId ?? 'procedural_prefab',
     prefabId: entry.prefabId ?? null,
     authority: 'local',
     transform: {
@@ -216,7 +217,28 @@ export function createProceduralPrefabEntity(
       },
       scale: { x: 1, y: 1, z: 1 },
     },
-    components: {},
+    components: isEnemyPopulationZone
+      ? {
+        enemySpawner: {
+          zone: `titan:${cellId}:${index}`,
+          maxAlive: Math.max(1, Math.min(24, entry.maxCount ?? entry.minCount ?? 1)),
+          spawnRadius: Math.max(2, Math.min(18, entry.maxSpacing ?? 8)),
+          spawnIntervalSec: Math.max(2, Math.min(30, entry.minSpacing ?? 4)),
+          hideInPlay: true,
+          spatialDormancy: true,
+          enemyPool: [{
+            enemyType: entry.enemyType,
+            variantId: entry.enemyVariantId,
+          }],
+        },
+        editorPlacement: {
+          serialize: true,
+          kind: 'entity',
+          entityType: 'TitanEnemyPopulationZone',
+          authority: 'local',
+        },
+      }
+      : {},
   };
 }
 

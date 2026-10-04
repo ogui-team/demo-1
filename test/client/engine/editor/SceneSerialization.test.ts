@@ -161,9 +161,10 @@ describe('SceneSerializationSystem', () => {
       .mockReturnValueOnce(groundHit(3))  // move 1: paint pass → beyond spacing 2, placed
       .mockReturnValueOnce(groundHit(6))  // move 2: indicator pass
       .mockReturnValueOnce(groundHit(6))  // move 2: paint pass → beyond spacing, placed
-      // TriggerVolumeTool whitebox drag (down + move, 1 pick each):
+      // Whitebox drag (down + move + up, 1 pick each):
       .mockReturnValueOnce(groundHit(10, 10)) // pointer-down: anchor
       .mockReturnValueOnce(groundHit(14, 16)) // pointer-move: current corner
+      .mockReturnValueOnce(groundHit(14, 16)) // pointer-up: commit corner
 
     gameBus.emit('EDITOR_PAINTER_CONFIG_CHANGED', {
       selectedPrefabId: 'GrassPatch',
@@ -186,11 +187,11 @@ describe('SceneSerializationSystem', () => {
 
     activeTool = 'WHITEBOX'
 
-    expect(triggerTool.handlePointerDown({ button: 0, preventDefault: vi.fn() } as unknown as MouseEvent)).toBe(true)
-    expect(triggerTool.handlePointerMove({} as MouseEvent)).toBe(true)
-    expect(triggerTool.handlePointerUp({ button: 0 } as MouseEvent)).toBe(true)
+    expect(triggerTool.handlePointerDown({ button: 0, clientX: 0, clientY: 0, preventDefault: vi.fn() } as unknown as MouseEvent)).toBe(true)
+    expect(triggerTool.handlePointerMove({ clientX: 20, clientY: 20 } as unknown as MouseEvent)).toBe(true)
+    expect(triggerTool.handlePointerUp({ button: 0, clientX: 20, clientY: 20 } as unknown as MouseEvent)).toBe(true)
 
-    expect(groundPointSpy).toHaveBeenCalledTimes(8)
+    expect(groundPointSpy).toHaveBeenCalledTimes(9)
     expect(entityManager.getEntities()).toHaveLength(4)
 
     const serializedJson = serializer.serializeScene('string')
@@ -198,7 +199,7 @@ describe('SceneSerializationSystem', () => {
 
     expect(initialMap.entityCount).toBe(4)
     expect(initialMap.entities.filter((entity) => entity.kind === 'prefab')).toHaveLength(3)
-    expect(initialMap.entities.filter((entity) => entity.kind === 'triggerVolume')).toHaveLength(1)
+    expect(initialMap.entities.filter((entity) => entity.kind === 'whitebox')).toHaveLength(1)
 
     for (const entity of [...entityManager.getEntities()]) {
       entityManager.destroyEntity(entity.id)
@@ -214,9 +215,8 @@ describe('SceneSerializationSystem', () => {
 
     expect(deserializeResult).toEqual({ cleared: 0, recreated: 4 })
     expect(placePrefabSpy).toHaveBeenCalledTimes(3)
-    // v0.3.1 double-finalize: placePrefab internally finalizes (line 412) and the
-    // serializer re-finalizes prefabs for editorPlacement/hierarchy visibility
-    // (line 332) → 3 prefabs × 2 + 1 trigger volume × 1 = 7 finalize calls.
+    // placePrefab internally finalizes and the serializer re-finalizes prefabs;
+    // the plain whitebox is finalized once during restore.
     expect(finalizePlacedEntitySpy).toHaveBeenCalledTimes(7)
     expect(worldObjectAuthorityService.sendPlacedEntity).toHaveBeenCalledTimes(7)
     expect(entityManager.getEntities()).toHaveLength(4)

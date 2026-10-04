@@ -8,6 +8,39 @@ export interface ReplicationBinding {
   entity: Entity;
   instance?: object;
   velocityProvider?: () => Vector3 | undefined;
+  /**
+   * How much of this entity this system is responsible for. Defaults to
+   * `'authoritative'`.
+   *
+   * `'authoritative'` — this system owns the entity. It writes the transform
+   * from each snapshot, and `cleanupRemovedEntities` destroys the entity when
+   * the id stops appearing. Use it for the local player and for any replicated
+   * entity this system is the only owner of.
+   *
+   * `'mirror'` — the entity belongs to somebody else, and this system only
+   * mirrors the server's state onto `instance`. It neither writes the transform
+   * nor destroys the entity.
+   *
+   * WHY ONE MODE AND NOT TWO BOOLEANS
+   * ---------------------------------
+   * `applyTransform` and `ownsEntity` are separate concerns that must always
+   * agree: a binding that writes a transform but refuses to destroy the entity
+   * strands it, and one that destroys without writing fights its owner. Two
+   * independent `boolean` flags mean every call site can set half of it and get
+   * a combination nobody intended. A single enum makes the two halves
+   * inseparable by construction.
+   *
+   * The `'mirror'` case is a remote player. Its `Entity` is created and
+   * destroyed by `PlayerModelSystem`, which ALSO drives the transform through
+   * snapshot interpolation. Without this distinction the two systems write the
+   * same transform from two different sources — the interpolation and the raw
+   * snapshot — and everything that samples `entity.getPosition()` between them
+   * sees the avatar jump; and when a partner leaves the server's relevance
+   * radius, `cleanupRemovedEntities` would destroy the model entity behind
+   * `PlayerModelSystem`'s back, which then destroys it a second time while
+   * `update` is still writing positions into it.
+   */
+  mode?: 'authoritative' | 'mirror';
 }
 
 function cloneVector(vector: Vector3 | undefined): Vector3 | undefined {
@@ -177,7 +210,15 @@ export class ReplicationSystem {
     const binding = this.bindings.get(snapshot.entityId);
     if (!binding) return false;
 
-    if (snapshot.transform) {
+    const isMirror = binding.mode === 'mirror';
+
+    // A `'mirror'` binding deliberately does NOT receive the transform. Its owner
+    // drives it from the same snapshot through interpolation, and writing the raw
+    // value here as well would put two different transforms on one entity: every
+    // reader between the two writes would see the avatar jump to its un-
+    // interpolated position. The state mirror below is the whole point of the
+    // binding.
+    if (snapshot.transform && !isMirror) {
       const current = binding.entity.getTransform();
       binding.entity.setTransform({
         position: options.preservePosition ? current.position : snapshot.transform.position,
@@ -249,9 +290,13 @@ export class ReplicationSystem {
         const binding = this.bindings.get(removedId);
         if (binding) {
           const entity = binding.entity;
-          
+
+          // A `'mirror'` binding is released, not destroyed: the entity belongs to
+          // another system which runs its own debounced stale-prune.
+          const ownsEntity = binding.mode !== 'mirror';
+
           // Try to destroy entity in game world via EntityManager
-          if (this.entityManager && entity) {
+          if (ownsEntity && this.entityManager && entity) {
             try {
               this.entityManager.destroyEntity(entity);
             } catch (e) {
@@ -261,7 +306,7 @@ export class ReplicationSystem {
               });
             }
           }
-          
+
           // Remove from replication tracking
           this.unregisterBinding(removedId);
         }

@@ -1,6 +1,6 @@
 import { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import { PlayerRuntimeState, RoundState, sortPlayersForScoreboard } from '../../2-systems/gameplay/game/PlayerState';
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OGUI, OGUI_RADIUS, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 
 interface DriftBombScoreboardState {
   phase: string;
@@ -15,6 +15,72 @@ interface DriftBombScoreboardState {
 }
 
 export class Scoreboard {
+  /**
+   * The one grid definition both scoreboards share.
+   *
+   * The FFA and Drift Bomb tables are different column sets over the same
+   * surface, and each used to carry its own `grid-template-columns` string
+   * inline. Two copies of a layout is two places to forget a `gap` change.
+   *
+   * Seven tracks: a wide name column, five numeric ones, a wide equipment
+   * column. The Drift Bomb table has five columns and renders into the same
+   * template — the trailing tracks simply stay empty, which is why both
+   * tables keep their numbers on the same vertical rules instead of each
+   * drifting into its own rhythm.
+   */
+  private static readonly GRID = 'display:grid;grid-template-columns:2fr repeat(5,1fr) 2fr;gap:10px 14px;padding:8px 14px;';
+
+  // Derived from GRID at call time rather than in a field initialiser, so the
+  // header, the rows and the template can never be out of step with each other.
+  private static headerGrid(): string {
+    return `${Scoreboard.GRID}border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:9px;letter-spacing:1.5px;text-transform:uppercase;`;
+  }
+
+  /** FFA columns: name, kills, deaths, ping, level, health, equipment. */
+  private static readonly FFA_COLUMNS: ReadonlyArray<[string, 'left' | 'right']> = [
+    ['Player', 'left'],
+    ['K', 'right'],
+    ['D', 'right'],
+    ['Ping', 'right'],
+    ['Lvl', 'right'],
+    ['HP', 'right'],
+    ['Equipment', 'left'],
+  ];
+
+  /** Drift Bomb columns: team, rounds won, alive, economy, objective. */
+  private static readonly DRIFT_COLUMNS: ReadonlyArray<[string, 'left' | 'right']> = [
+    ['Team', 'left'],
+    ['Rounds Won', 'right'],
+    ['Alive', 'right'],
+    ['Economy', 'right'],
+    ['Objective', 'right'],
+  ];
+
+  /**
+   * One row's shell.
+   *
+   * Numbers are right-aligned and set in tabular figures, so a column of
+   * scores is a column: the eye compares digit positions instead of
+   * re-measuring each cell's width. Ping carries its unit in the cell, because
+   * a bare `42` in a column headed "Ping" is a number nobody can act on.
+   */
+  private static rowGrid(isLead: boolean, isAlternate: boolean): string {
+    return `${Scoreboard.GRID}border-left:3px solid ${isLead ? OGUI.borderSel : 'transparent'};background:${isAlternate ? OGUI.bgRow : 'transparent'};font-size:11px;font-variant-numeric:tabular-nums;`;
+  }
+
+  /** A single cell. Text-only, so network-supplied names cannot become markup. */
+  private static _cell(text: string, align: 'left' | 'right', color: string): HTMLSpanElement {
+    const span = document.createElement('span');
+    span.textContent = text;
+    span.style.color = color;
+    span.style.textAlign = align;
+    // Long equipment strings must not blow out the column width.
+    span.style.overflow = 'hidden';
+    span.style.textOverflow = 'ellipsis';
+    span.style.whiteSpace = 'nowrap';
+    return span;
+  }
+
   private stateManager: StateManager;
   private root: HTMLDivElement;
   private titleEl: HTMLDivElement;
@@ -40,8 +106,10 @@ export class Scoreboard {
     this._applyTableStyle();
     this._applyFooterStyle();
 
-    this.titleEl.textContent = 'SCOREBOARD';
-    this.footerEl.textContent = 'TAB: Hold to view scoreboard';
+    this.titleEl.textContent = 'Scoreboard';
+    // Sentence case with a key cap, rather than the shouty "TAB: Hold to view
+    // scoreboard" — the player is already holding the key to read this.
+    this.footerEl.textContent = 'Hold Tab to view  ·  Release to dismiss';
 
     this.root.appendChild(this.titleEl);
     this.root.appendChild(this.metaEl);
@@ -70,7 +138,11 @@ export class Scoreboard {
     this.hide();
     while (this.unsubscribeFns.length > 0) this.unsubscribeFns.pop()?.();
     if (this.keyDownHandler) window.removeEventListener('keydown', this.keyDownHandler);
-    if (this.keyUpHandler) window.removeEventListener('keyup', this.keyUpHandler);
+    if (this.keyUpHandler) {
+      window.removeEventListener('keyup', this.keyUpHandler);
+      // Registered in `_attachKeyboard` alongside the keyup handler.
+      window.removeEventListener('blur', this.keyUpHandler as EventListener);
+    }
     this.root.remove();
   }
 
@@ -86,14 +158,16 @@ export class Scoreboard {
 
     const seconds = round ? Math.max(0, Math.ceil(round.timeRemainingMs / 1000)) : 0;
     this.metaEl.textContent = round
-      ? `FFA  |  ROUND ${round.roundNumber}  |  ${round.status.toUpperCase()}  |  KILL LIMIT ${round.killLimit}  |  ${seconds}s`
-      : 'FFA  |  WAITING FOR ROUND DATA';
+      ? `FFA   ·   Round ${round.roundNumber}   ·   ${String(round.status)}   ·   Kill limit ${round.killLimit}   ·   ${seconds}s`
+      : 'FFA   ·   Waiting for round data';
 
-    this.tableEl.innerHTML = '';
+    this.tableEl.textContent = '';
 
     const header = document.createElement('div');
-    header.style.cssText = `display:grid;grid-template-columns:2fr repeat(5,1fr) 2fr;gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:11px;letter-spacing:1px;text-transform:uppercase;`;
-    header.innerHTML = '<span>Player</span><span>K</span><span>D</span><span>Ping</span><span>Lvl</span><span>HP</span><span>Equipment</span>';
+    header.style.cssText = Scoreboard.headerGrid();
+    for (const [label, align] of Scoreboard.FFA_COLUMNS) {
+      header.appendChild(Scoreboard._cell(label, align, OGUI.textSec));
+    }
     this.tableEl.appendChild(header);
 
     if (players.length === 0) {
@@ -106,17 +180,22 @@ export class Scoreboard {
 
     players.forEach((player, index) => {
       const row = document.createElement('div');
-      const medalColor = index === 0 ? OGUI.textWhite : OGUI.textSec;
-      row.style.cssText = `display:grid;grid-template-columns:2fr repeat(5,1fr) 2fr;gap:12px;padding:10px 14px;border-left:3px solid ${index === 0 ? OGUI.borderSel : 'transparent'};background:${index % 2 === 0 ? OGUI.bgRow : 'transparent'};color:${medalColor};`;
-      row.innerHTML = `
-        <span>${this._escape(player.name)}${player.dead ? ' [DEAD]' : ''}</span>
-        <span>${player.kills}</span>
-        <span>${player.deaths}</span>
-        <span>${player.ping}</span>
-        <span>${player.level}</span>
-        <span>${player.health}</span>
-        <span>${this._escape(player.equipment.join(', '))}</span>
-      `;
+      const isLeader = index === 0;
+      row.style.cssText = Scoreboard.rowGrid(isLeader, index % 2 === 0);
+      // The leader's marker is a left rule, not a colour change on the text:
+      // the text colour is already carrying the dead/alive state.
+      const cells: Array<[string, 'left' | 'right']> = [
+        [`${player.name}${player.dead ? '  [dead]' : ''}`, 'left'],
+        [String(player.kills), 'right'],
+        [String(player.deaths), 'right'],
+        [`${player.ping} ms`, 'right'],
+        [String(player.level), 'right'],
+        [String(player.health), 'right'],
+        [player.equipment.join(', '), 'left'],
+      ];
+      for (const [value, align] of cells) {
+        row.appendChild(Scoreboard._cell(value, align, isLeader ? OGUI.textWhite : OGUI.textSec));
+      }
       this.tableEl.appendChild(row);
     });
   }
@@ -124,41 +203,52 @@ export class Scoreboard {
   private renderDriftBomb(): void {
     const driftState = (this.stateManager.get('driftBomb.scoreboard') as DriftBombScoreboardState | null) ?? null;
     if (!driftState) {
-      this.metaEl.textContent = 'DRIFT BOMB  |  WAITING FOR ROUND DATA';
-      this.tableEl.innerHTML = '';
+      this.metaEl.textContent = 'Drift Bomb  |  Waiting for round data';
+      this.tableEl.textContent = '';
       return;
     }
 
     const seconds = Math.max(0, Math.ceil(driftState.phaseTimeRemaining));
-    this.metaEl.textContent = `DRIFT BOMB  |  ROUND ${driftState.roundNumber}  |  ${driftState.phase.toUpperCase()}  |  ${seconds}s`;
+    this.metaEl.textContent = `Drift Bomb  |  Round ${driftState.roundNumber}  |  ${driftState.phase}  |  ${seconds}s`;
 
-    this.tableEl.innerHTML = '';
+    this.tableEl.textContent = '';
     const header = document.createElement('div');
-    header.style.cssText = `display:grid;grid-template-columns:2fr repeat(4,1fr);gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:11px;letter-spacing:1px;text-transform:uppercase;`;
-    header.innerHTML = '<span>Team</span><span>Rounds Won</span><span>Alive</span><span>Economy</span><span>Objective</span>';
+    header.style.cssText = Scoreboard.headerGrid();
+    for (const [label, align] of Scoreboard.DRIFT_COLUMNS) {
+      header.appendChild(Scoreboard._cell(label, align, OGUI.textSec));
+    }
     this.tableEl.appendChild(header);
 
-    const attackerRow = document.createElement('div');
-    attackerRow.style.cssText = `display:grid;grid-template-columns:2fr repeat(4,1fr);gap:12px;padding:10px 14px;border-left:3px solid ${OGUI.borderSel};background:${OGUI.bgRow};color:${OGUI.textWhite};`;
-    attackerRow.innerHTML = `
-      <span>ATTACKERS</span>
-      <span>${driftState.attackersRoundsWon}</span>
-      <span>${driftState.attackersAlive}</span>
-      <span>$${driftState.attackerEconomy}</span>
-      <span>PLANT</span>
-    `;
-    this.tableEl.appendChild(attackerRow);
+    // `rowIndex` is the zebra position, not the team side. The two teams are
+    // attacker and defender, NOT first and second in a list, so tying the
+    // stripe to the team would mean the defenders row is the only one in the
+    // table without a background — which reads as "this team is disabled".
+    const row = (
+      label: string,
+      rounds: number,
+      alive: number,
+      economy: number,
+      objective: string,
+      isLead: boolean,
+      rowIndex: number,
+    ): void => {
+      const el = document.createElement('div');
+      el.style.cssText = Scoreboard.rowGrid(isLead, rowIndex % 2 === 0);
+      const cells: Array<[string, 'left' | 'right']> = [
+        [label, 'left'],
+        [String(rounds), 'right'],
+        [String(alive), 'right'],
+        [`$${economy}`, 'right'],
+        [objective, 'right'],
+      ];
+      for (const [value, align] of cells) {
+        el.appendChild(Scoreboard._cell(value, align, isLead ? OGUI.textWhite : OGUI.textSec));
+      }
+      this.tableEl.appendChild(el);
+    };
 
-    const defenderRow = document.createElement('div');
-    defenderRow.style.cssText = `display:grid;grid-template-columns:2fr repeat(4,1fr);gap:12px;padding:10px 14px;border-left:3px solid transparent;color:${OGUI.textSec};`;
-    defenderRow.innerHTML = `
-      <span>DEFENDERS</span>
-      <span>${driftState.defendersRoundsWon}</span>
-      <span>${driftState.defendersAlive}</span>
-      <span>$${driftState.defenderEconomy}</span>
-      <span>DEFUSE</span>
-    `;
-    this.tableEl.appendChild(defenderRow);
+    row('Attackers', driftState.attackersRoundsWon, driftState.attackersAlive, driftState.attackerEconomy, 'Plant', true, 0);
+    row('Defenders', driftState.defendersRoundsWon, driftState.defendersAlive, driftState.defenderEconomy, 'Defuse', false, 1);
   }
 
   private _attachState(): void {
@@ -177,10 +267,17 @@ export class Scoreboard {
   }
 
   private _attachKeyboard(): void {
+    // Tab is a HOLD gesture: the scoreboard appears on keydown and disappears
+    // on keyup. A keyup that never arrives (window blur, focus change mid-hold)
+    // would otherwise leave the overlay stuck open over a live match, so the
+    // blur path clears it too.
     this.keyDownHandler = (event: KeyboardEvent) => {
       if (event.key === 'Tab') {
         event.preventDefault();
         this.show();
+      }
+      if (event.key === 'Escape' && this.visible) {
+        this.hide();
       }
     };
     this.keyUpHandler = (event: KeyboardEvent) => {
@@ -191,12 +288,9 @@ export class Scoreboard {
     };
     window.addEventListener('keydown', this.keyDownHandler);
     window.addEventListener('keyup', this.keyUpHandler);
-  }
-
-  private _escape(text: string): string {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
+    // Same reference, different event type: `blur` carries no `key`, which is
+    // exactly the point — the keyup we are waiting for will never arrive.
+    window.addEventListener('blur', this.keyUpHandler as EventListener);
   }
 
   private _applyRootStyle(): void {
@@ -206,35 +300,49 @@ export class Scoreboard {
     style.left = '50%';
     style.transform = 'translateX(-50%)';
     style.width = 'min(960px, 92vw)';
-    style.maxHeight = '70vh';
+    // The root must NOT clip. It used to carry `overflow: hidden` AND a
+    // `max-height`, which meant the header and footer were painted outside the
+    // box whenever the player list was long enough to hit the cap — the score
+    // table scrolled while the title scrolled out of existence. Only the table
+    // scrolls.
     style.display = 'flex';
     style.flexDirection = 'column';
-    style.overflow = 'hidden';
     style.zIndex = '9200';
     style.border = `1px solid ${OGUI.border}`;
     style.background = OGUI.bgBase;
     style.backdropFilter = 'blur(4px)';
-    style.boxShadow = '0 20px 60px rgba(0,0,0,0.45)';
+    style.boxShadow = OGUI_SHADOW.panel;
     style.fontFamily = OGUI.font;
     style.userSelect = 'none';
+    // Non-interactive by design: the scoreboard is held open with Tab while
+    // the player still has to be able to aim.
     style.pointerEvents = 'none';
+    // The corner radius is the one place this panel deviates from the strictly
+    // square OGUI look, and it is deliberate: it separates a transient overlay
+    // from the static panels without adding a second border.
+    style.borderRadius = OGUI_RADIUS.md;
   }
 
   private _applyTitleStyle(): void {
     const style = this.titleEl.style;
-    style.padding = '14px 18px 6px';
+    style.padding = '14px 18px 4px';
     style.color = OGUI.textHead;
-    style.fontSize = '18px';
+    style.fontSize = '13px';
     style.fontWeight = 'bold';
+    // 18px + 4px tracking is a display size for a HUD overlay, not a panel
+    // header; at that size it competes with the numbers it is labelling.
     style.letterSpacing = '4px';
+    style.textTransform = 'uppercase';
   }
 
   private _applyMetaStyle(): void {
     const style = this.metaEl.style;
     style.padding = '0 18px 12px';
     style.color = OGUI.textSec;
-    style.fontSize = '11px';
+    style.fontSize = '10px';
     style.letterSpacing = '1px';
+    // The score column is read as a column, not a sentence.
+    style.fontVariantNumeric = 'tabular-nums';
   }
 
   private _applyTableStyle(): void {
@@ -242,13 +350,18 @@ export class Scoreboard {
     style.display = 'flex';
     style.flexDirection = 'column';
     style.overflowY = 'auto';
+    // The scroll cap belongs here, on the element that actually scrolls.
+    style.maxHeight = '62vh';
   }
 
   private _applyFooterStyle(): void {
     const style = this.footerEl.style;
-    style.padding = '10px 18px 14px';
+    style.padding = '10px 18px 12px';
     style.color = OGUI.textDim;
     style.fontSize = '10px';
     style.letterSpacing = '1px';
+    // A rule above the hint separates the data from the chrome, so the last
+    // row does not read as part of the hint.
+    style.borderTop = `1px solid ${OGUI.borderDim}`;
   }
 }

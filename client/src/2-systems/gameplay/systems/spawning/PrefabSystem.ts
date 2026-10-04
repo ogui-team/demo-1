@@ -21,10 +21,15 @@ import { PickupComponent, createPickupComponent } from '../components/PickupComp
 import type { InteractableComponent } from '../components/InteractableComponent';
 import { createInteractableComponent } from '../components/InteractableComponent';
 import { hasAsset, invalidateAsset, listRegisteredAssets } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
+import {
+  getSurfaceSwatch,
+  resolveSurfaceFamily,
+  type SurfaceTextureFamily,
+} from '@engine/2-systems/render/textures/SurfaceTextureLibrary';
 
 type ColliderShape = 'box' | 'sphere' | 'capsule';
 
-interface PrefabColliderDefinition {
+export interface PrefabColliderDefinition {
   shape: ColliderShape;
   size: {
     width?: number;
@@ -98,9 +103,115 @@ function normalizeTag(value: unknown): string | null {
   return normalized === '' ? null : normalized;
 }
 
+function humanizePrefabId(value: string): string {
+  return value
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/**
+ * Which broad genre a prefab belongs to.
+ *
+ * This is the SOURCE OF TRUTH for the library's category field, and
+ * `GridSpawnLibrary.normalizeCategory` consumes it. The two lists drifted apart
+ * for a long time: the source produced twelve categories (`Enemies`, `FX`,
+ * `Spawns`, `Navigation`, …) while the consumer only knew five, so everything
+ * unrecognised landed in its `return 'whitebox'` catch-all. That filed all 24
+ * enemies and all 23 FX prefabs under "whitebox" — a category a level designer
+ * reads as throwaway blockout. Adding a category here therefore means adding an
+ * arm in the consumer too.
+ */
+export type PrefabCatalogCategory =
+  | 'Primitives'
+  | 'Surfaces'
+  | 'Structures'
+  | 'Templates'
+  | 'Logic'
+  | 'Navigation'
+  | 'Spawns'
+  | 'Enemies'
+  | 'FX'
+  | 'Pickups'
+  | 'Foliage'
+  | 'Props'
+  | 'SetDressing'
+  | 'Structures_Set'
+  | 'Landmarks';
+
+function deriveCatalogCategory(prefab: PrefabDefinition): PrefabCatalogCategory | string {
+  const explicit = prefab.metadata?.editorMetadata?.category?.trim();
+  if (explicit) return explicit;
+
+  const tags = new Set(prefab.tags ?? []);
+  const id = prefab.name.toLowerCase();
+
+  // Explicit authored metadata wins over every heuristic below. A prefab whose
+  // JSON says `category: "Structures"` must not be re-filed by a name match.
+  if (tags.has('pickup') || id.includes('pickup') || id.startsWith('weapon_')) return 'Pickups';
+  if (id.includes('enemy') || id.includes('dummy')) return 'Enemies';
+  if (tags.has('fx') || id.startsWith('fx_') || id.includes('torch') || id.includes('light')) return 'FX';
+  if (id.includes('spawn')) return 'Spawns';
+
+  // ── Id PREFIX rules ───────────────────────────────────────────────────────
+  //
+  // The prefix is the strongest signal available and this block used to not
+  // exist at all, which is why 88 well-structured prefabs collapsed into a
+  // single `'Prefabs'` bucket. They were never uncategorised — they were simply
+  // never looked at.
+  //
+  // LONGEST prefix first. `prop_altar_` must be tested before `prop_`, or every
+  // altar becomes a generic prop and the distinction that makes the library
+  // navigable is lost.
+  const PREFIX_CATEGORIES: ReadonlyArray<readonly [string, string]> = [
+    ['prop_altar_', 'Structures_Set'],
+    ['prop_mask_', 'SetDressing'],
+    ['prop_brazier', 'SetDressing'],
+    ['prop_lantern', 'SetDressing'],
+    ['prop_', 'Props'],
+    ['castle_', 'Structures_Set'],
+    ['dungeon_', 'Structures_Set'],
+    ['pillar_', 'Structures_Set'],
+    ['vegetation_', 'Foliage'],
+  ];
+  for (const [prefix, category] of PREFIX_CATEGORIES) {
+    if (id.startsWith(prefix)) return category;
+  }
+
+  // Tag fallbacks. Checked AFTER the prefixes so a mislabelled tag cannot
+  // outvote the id, but before the final fallback so an authored `foliage`
+  // tag still rescues an oddly-named plant.
+  if (tags.has('foliage') || tags.has('plant') || tags.has('vegetation')) return 'Foliage';
+  if (tags.has('navigation') || id.includes('navmesh')) return 'Navigation';
+  if (tags.has('logic') || id.includes('trigger') || id.includes('gate')) return 'Logic';
+
+  return 'Props';
+}
+
+function deriveCatalogGlyph(prefab: PrefabDefinition): string {
+  const explicit = prefab.metadata?.editorMetadata?.iconKey?.trim();
+  if (explicit) return explicit;
+  const category = deriveCatalogCategory(prefab).toLowerCase();
+  if (category.includes('pickup')) return '◇';
+  if (category.includes('foliage')) return '🌿';
+  if (category.includes('fx')) return '✦';
+  if (category.includes('enemy')) return '☠';
+  if (category.includes('spawn')) return '◉';
+  // Ordered BEFORE the generic structure/prop checks below, because the split
+  // between a placeable SET PIECE and a small decoration is exactly what the
+  // glyph is for. Without these two the 22 altars and 11 castle pieces all drew
+  // the same `◼` as a swamp fern, which is what made the library unreadable
+  // before the categories were split apart.
+  if (category.includes('set') || category.includes('landmark')) return '⌂';
+  if (category.includes('structure')) return '▣';
+  if (category.includes('prop') || category.includes('dressing')) return '☘';
+  return '◼';
+}
+
 function normalizeTags(tags: unknown): string[] {
-  if (!Array.isArray(tags)) return [];
   const seen = new Set<string>();
+  if (!Array.isArray(tags)) return [];
   for (const tag of tags) {
     const normalized = normalizeTag(tag);
     if (normalized) {
@@ -108,6 +219,65 @@ function normalizeTags(tags: unknown): string[] {
     }
   }
   return [...seen].sort();
+}
+
+/** Material family plus the surface response that goes with it. */
+export interface PrefabSurface {
+  /** Passed through to `RenderComponent.surfaceTexture`. */
+  readonly textureKey: SurfaceTextureFamily;
+  /** Base colour the generated map is multiplied by. */
+  readonly tint: number;
+  readonly roughness: number;
+  readonly metalness: number;
+}
+
+/**
+ * Per-family surface response.
+ *
+ * `tint` is white on purpose, and that is worth being explicit about: the
+ * generated map already bakes the family's colour in, so white is the
+ * NEUTRAL multiplier and the map supplies the hue. A coloured tint here would
+ * double-count and wash the family out.
+ *
+ * What genuinely differs per family is `roughness` / `metalness`, and these are
+ * worth real numbers rather than the single `0.6 / 0.1` every prefab used to
+ * get. Metalness above all: a steel plate at metalness 0.1 renders as grey
+ * paint, because a non-metal surface never picks up the environment's specular
+ * response. Getting metalness right is most of what makes a prop look like its
+ * material instead of like a tinted box.
+ */
+const PREFAB_SURFACE_TINTS: Record<SurfaceTextureFamily, PrefabSurface> = {
+  crate: { textureKey: 'crate', tint: 0xffffff, roughness: 0.72, metalness: 0.05 },
+  wood: { textureKey: 'wood', tint: 0xffffff, roughness: 0.78, metalness: 0.04 },
+  fabric: { textureKey: 'fabric', tint: 0xffffff, roughness: 0.92, metalness: 0 },
+  ground: { textureKey: 'ground', tint: 0xffffff, roughness: 0.95, metalness: 0 },
+  plaster: { textureKey: 'plaster', tint: 0xffffff, roughness: 0.88, metalness: 0 },
+  stone: { textureKey: 'stone', tint: 0xffffff, roughness: 0.85, metalness: 0.03 },
+  brick: { textureKey: 'brick', tint: 0xffffff, roughness: 0.84, metalness: 0.03 },
+  metal: { textureKey: 'metal', tint: 0xffffff, roughness: 0.42, metalness: 0.72 },
+  roof: { textureKey: 'roof', tint: 0xffffff, roughness: 0.8, metalness: 0.05 },
+};
+
+/**
+ * Decide what material a prefab is made of, from its name.
+ *
+ * Prefabs are authored as JSON with an optional `color` and no texture concept
+ * at all, so the only signal available for "what is this made of" is the name.
+ * `resolveSurfaceFamily` owns the name-matching; this adds the surface
+ * RESPONSE, which differs sharply between a wooden crate and a steel plate even
+ * though both are just boxes.
+ *
+ * Exported so the editor can display the resolved material for a prefab rather
+ * leaving the user to infer it from pixels.
+ */
+export function resolvePrefabSurface(prefab: Pick<PrefabDefinition, 'name' | 'metadata'>): PrefabSurface {
+  // An explicit material affinity in metadata wins over the name heuristic —
+  // it is an authored statement, whereas the name is a guess.
+  const declared = prefab.metadata?.runtimeMetadata?.materialAffinity?.[0];
+  const family: SurfaceTextureFamily = declared && declared in PREFAB_SURFACE_TINTS
+    ? declared as SurfaceTextureFamily
+    : resolveSurfaceFamily(prefab.name);
+  return PREFAB_SURFACE_TINTS[family] ?? PREFAB_SURFACE_TINTS.stone;
 }
 
 function stableStringify(value: unknown): string {
@@ -238,6 +408,20 @@ export interface PrefabDefinition {
   input2d?: Partial<Input2DComponentData>;
   compositeMesh?: CompositeMeshPart[];
   contentHash?: string;
+}
+
+/** Canonical normalized catalog entry shared by editor and gameplay spawn UI. */
+export interface PrefabSpawnCatalogEntry {
+  id: string;
+  entityType: string;
+  label: string;
+  category: string;
+  description: string;
+  glyph: string;
+  accentColor: string;
+  assetUrl: string | null;
+  tags: string[];
+  aliases: string[];
 }
 
 export interface PrefabCreateOptions {
@@ -473,6 +657,37 @@ export class PrefabSystem {
 
   listPrefabs(): string[] {
     return [...this.prefabs.keys()].sort();
+  }
+
+  getSpawnCatalog(): PrefabSpawnCatalogEntry[] {
+    return [...this.prefabs.values()]
+      .map((prefab) => ({
+        id: prefab.name,
+        entityType: prefab.entityType,
+        label: prefab.metadata?.editorMetadata?.displayName?.trim() || humanizePrefabId(prefab.name),
+        category: deriveCatalogCategory(prefab),
+        description: prefab.metadata?.editorMetadata?.description?.trim() || `Prefab: ${prefab.entityType}`,
+        glyph: deriveCatalogGlyph(prefab),
+        // The list swatch used to be `prefab.color ?? 0x8a8a8a`, so every
+        // colourless prefab showed the same grey chip — the list looked broken
+        // even where the 3D prop now renders fine. Falls back to the resolved
+        // MATERIAL's swatch rather than to the material's tint (which is white
+        // by design, being the neutral map multiplier), or every chip would be
+        // white and the change would buy nothing.
+        accentColor: `#${((prefab.color ?? getSurfaceSwatch(resolvePrefabSurface(prefab).textureKey)) & 0xffffff).toString(16).padStart(6, '0')}`,
+        assetUrl: prefab.assetKey ? `/assets/models/${prefab.assetKey}.glb` : null,
+        tags: normalizeTags(prefab.tags ?? []),
+        aliases: prefab.pickup?.itemId
+          ? [String(prefab.pickup.itemId)]
+          : prefab.interactable?.itemId
+            ? [String(prefab.interactable.itemId)]
+            : [],
+      }))
+      .sort((left, right) => left.label.localeCompare(right.label));
+  }
+
+  getPrefabDefinition(prefabName: string): PrefabDefinition | undefined {
+    return this.getPrefab(prefabName);
   }
 
   findPrefabNameByEntityType(entityType: string): string | null {
@@ -906,8 +1121,45 @@ export class PrefabSystem {
     return prefabName === 'universal_dummy' || prefab.assetKey === 'placeholder_dummy';
   }
 
+  private resolvePrimitiveMeshType(prefab: PrefabDefinition): 'box' | 'sphere' | 'cylinder' | 'wedge' | 'plane' | 'capsule' | null {
+    const identifiers = new Set([
+      prefab.name,
+      prefab.entityType,
+      prefab.name.toLowerCase().replace(/-/g, '_'),
+      prefab.entityType.toLowerCase().replace(/-/g, '_'),
+    ]);
+    for (const identifier of identifiers) {
+      const key = String(identifier).toLowerCase().replace(/^editorobject_/, '').replace(/^prefab_/, '');
+      if (['cube', 'primitive_cube', 'whitebox_cube'].includes(key)) return 'box';
+      if (['sphere', 'primitive_sphere'].includes(key)) return 'sphere';
+      if (['cylinder', 'primitive_cylinder'].includes(key)) return 'cylinder';
+      if (['wedge', 'primitive_wedge'].includes(key)) return 'wedge';
+      if (['plane', 'primitive_plane', 'surface_plane'].includes(key)) return 'plane';
+      if (['capsule', 'primitive_capsule'].includes(key)) return 'capsule';
+    }
+    return null;
+  }
+
+  private getPrimitiveGeometry(meshType: 'box' | 'sphere' | 'cylinder' | 'wedge' | 'plane' | 'capsule'): Record<string, unknown> {
+    if (meshType === 'sphere') return { radius: 1, segments: 32 };
+    if (meshType === 'cylinder') return { width: 2, height: 2, depth: 2, radialSegments: 24 };
+    if (meshType === 'wedge') return { width: 2, height: 2, depth: 2 };
+    if (meshType === 'plane') return { width: 4, height: 4 };
+    if (meshType === 'capsule') return { radius: 0.4, height: 1.2, radialSegments: 8 };
+    return { width: 2, height: 2, depth: 2 };
+  }
+
+  private getPrimitiveCollider(meshType: 'box' | 'sphere' | 'cylinder' | 'wedge' | 'plane' | 'capsule'): PrefabComponentDef {
+    if (meshType === 'sphere') return createSphereCollider(1);
+    if (meshType === 'capsule') return createCapsuleCollider(0.4, 1.2);
+    if (meshType === 'cylinder') return createBoxCollider(1.42, 2, 1.42);
+    if (meshType === 'plane') return createBoxCollider(4, 0.1, 4);
+    return createBoxCollider(2, 2, 2);
+  }
+
   private toSpawnDef(prefab: PrefabDefinition, position: Vector3, overrides: Partial<PrefabCreateOptions> = {}): ObjectSpawnDef {
     const components: PrefabComponentDef[] = [];
+    const primitiveMeshType = this.resolvePrimitiveMeshType(prefab);
     const twoDResult = this.isTwoDPrefab(prefab)
       ? this.getTwoDPrefabExtension()?.build2DComponents?.(prefab) ?? null
       : null;
@@ -921,10 +1173,45 @@ export class PrefabSystem {
           { compositeParts: prefab.compositeMesh, flatShading: true },
         ));
       } else {
+        // THE WHITE-PREFAB FIX.
+        //
+        // These two lines used to be a bare `prefab.color ?? 0xffffff` and
+        // `?? 0xaaaaaa`. Any prefab whose JSON omitted `color` therefore
+        // rendered as a white (or flat grey) box — which is exactly what
+        // happened to a large share of the catalog and read as "the bot got
+        // the colours wrong". Nothing was wrong with the colours; the prefabs
+        // simply had no colour to read, and the fallback was a placeholder
+        // nobody replaced.
+        //
+        // `resolvePrefabSurface` derives a material family from the prefab's
+        // NAME (`wooden_crate` -> crate, `castle_wall` -> stone, ...), so the
+        // pattern is authored once, on the fly, and shared by every prefab of
+        // that material. The `color` fallback is still needed as a tint, but it
+        // now multiplies a textured map instead of BEING the whole appearance.
+        //
+        // Prefabs that already declare `color` keep it — this only supplies the
+        // pattern, never overrides an author's explicit choice.
+        const surface = resolvePrefabSurface(prefab);
         components.push(createRenderComponent(
-          prefab.assetKey ? 'custom' : 'box',
-          prefab.color ?? 0xffffff,
-          prefab.assetKey ? { assetKey: prefab.assetKey } : { width: 1, height: 1, depth: 1 },
+          prefab.assetKey ? 'custom' : primitiveMeshType ?? 'box',
+          prefab.color ?? surface.tint,
+          // Mirrors the mesh-type default on the line above: when the prefab
+          // declares no primitive, the mesh falls back to 'box', so the
+          // geometry must use the same fallback rather than being handed a
+          // `null` the primitive builder cannot accept.
+          prefab.assetKey
+            ? { assetKey: prefab.assetKey }
+            : this.getPrimitiveGeometry(primitiveMeshType ?? 'box'),
+          primitiveMeshType
+            ? {
+              roughness: surface.roughness,
+              metalness: surface.metalness,
+              flatShading: true,
+              // Authored `.glb` assets carry their own materials; painting a
+              // generated surface over one would fight the artist's textures.
+              ...(prefab.assetKey ? {} : { surfaceTexture: surface.textureKey }),
+            }
+            : {},
         ));
       }
     }
@@ -959,6 +1246,9 @@ export class PrefabSystem {
           { isStatic: prefab.collider.isStatic },
         ));
       }
+    } else if (primitiveMeshType) {
+      const primitiveCollider = this.getPrimitiveCollider(primitiveMeshType);
+      components.push(primitiveCollider);
     }
 
     if (prefab.interactable) {

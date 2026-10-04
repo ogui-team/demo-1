@@ -126,6 +126,15 @@ export class SettingsPanel {
   private onBackCb: (() => void) | null = null;
   private onChangeCb: ((state: SettingsState) => void) | null = null;
 
+  /**
+   * The controls currently on screen, each able to re-read its own value.
+   *
+   * Cleared and rebuilt by `render()`, which is what makes a tab switch the
+   * only path that can leave a stale control behind: a control that is no
+   * longer in the tree is not in this list either.
+   */
+  private readonly liveControls: Array<{ sync: (state: SettingsState) => void }> = [];
+
   constructor(initialState?: SettingsState) {
     this.state = initialState ? { ...initialState } : loadSettingsState();
     this.element = document.createElement('div');
@@ -159,14 +168,46 @@ export class SettingsPanel {
     this.render();
   }
 
+  /**
+   * Applies a value change WITHOUT rebuilding the panel.
+   *
+   * This is the whole fix for the slider bug, and the distinction is not
+   * cosmetic.
+   *
+   * `updateState` used to end in `render()`, and `render()` starts with
+   * `this.element.innerHTML = ''`. A range input fires `input` continuously
+   * while it is being dragged — so every pixel of drag destroyed the entire
+   * panel and rebuilt it, focus and all. The slider element under the pointer
+   * was replaced mid-gesture, so the drag died, and the row under the cursor
+   * became a different control than the one that was grabbed.
+   *
+   * A toggle and a cycle button carry the same problem in a milder form: the
+   * button that was clicked vanished and was replaced by an identical one, so
+   * focus was silently lost after every press and a keyboard user was dumped
+   * back to the top of the document.
+   *
+   * So: a value change updates the affected control in place and leaves the
+   * DOM alone. Only a tab switch, which genuinely changes which controls exist,
+   * still rebuilds.
+   */
   private updateState(patch: Partial<SettingsState>): void {
     this.state = { ...this.state, ...patch };
     this.onChangeCb?.(this.getState());
-    this.render();
+    this.refreshVisibleControls();
+  }
+
+  /** Writes current state into the controls that are already on screen. */
+  private refreshVisibleControls(): void {
+    for (const control of this.liveControls) control.sync(this.state);
   }
 
   private render(): void {
     this.element.innerHTML = '';
+    // Drop the previous set before building the next. A control left in this
+    // list after its element was removed from the DOM would keep writing into
+    // a detached subtree, which is how a "the panel shows last session's
+    // value" bug happens.
+    this.liveControls.length = 0;
 
     const titleBar = document.createElement('div');
     titleBar.textContent = 'Settings';
@@ -198,7 +239,7 @@ export class SettingsPanel {
     if (this.activeTab === 'touch') {
       panel.appendChild(this.createToggleRow(
         'Invert Touchscreen Y-Axis',
-        this.state.invertTouchYAxis,
+        (s) => s.invertTouchYAxis,
         'Reverse vertical motion for touchscreen look/aim.',
         (value) => this.updateState({ invertTouchYAxis: value }),
       ));
@@ -213,7 +254,7 @@ export class SettingsPanel {
       ));
       panel.appendChild(this.createCycleRow(
         'Virtual Joystick Style',
-        this.state.joystickStyle,
+        (s) => s.joystickStyle,
         ['Fixed', 'Dynamic'] as JoystickStyle[],
         'Choose a fixed or dynamic on-screen joystick layout.',
         (value) => this.updateState({ joystickStyle: value }),
@@ -221,39 +262,39 @@ export class SettingsPanel {
     } else if (this.activeTab === 'video') {
       panel.appendChild(this.createCycleRow(
         'Graphics Quality',
-        this.state.graphicsQuality,
+        (s) => s.graphicsQuality,
         ['Low', 'Medium', 'High', 'Ultra'] as GraphicsQuality[],
         'Select the overall rendering quality preset.',
         (value) => this.updateState({ graphicsQuality: value }),
       ));
       panel.appendChild(this.createCycleRow(
         'Frame Rate Limit',
-        this.state.frameRateLimit,
+        (s) => s.frameRateLimit,
         ['30 FPS', '60 FPS', '120 FPS', 'Uncapped'] as FrameRateLimit[],
         'Choose a frame rate cap for smooth performance.',
         (value) => this.updateState({ frameRateLimit: value }),
       ));
       panel.appendChild(this.createToggleRow(
         'Motion Blur',
-        this.state.motionBlur,
+        (s) => s.motionBlur,
         'Enable or disable motion blur effects.',
         (value) => this.updateState({ motionBlur: value }),
       ));
       panel.appendChild(this.createToggleRow(
         'Bloom',
-        this.state.bloom,
+        (s) => s.bloom,
         'Enable or disable screen bloom in post-processing.',
         (value) => this.updateState({ bloom: value }),
       ));
       panel.appendChild(this.createToggleRow(
         'V-Sync',
-        this.state.vSync,
+        (s) => s.vSync,
         'Toggle vertical sync to eliminate tearing.',
         (value) => this.updateState({ vSync: value }),
       ));
       panel.appendChild(this.createCycleRow(
         'Render Pipeline',
-        this.state.renderPipelineMode,
+        (s) => s.renderPipelineMode,
         ['Raw', 'Passthrough', 'Pixelated', 'Crunchy'] as RenderPipelineMode[],
         'Switch the runtime render pass between legacy, pixelation, and crunchy shader modes.',
         (value) => this.updateState({ renderPipelineMode: value }),
@@ -278,7 +319,7 @@ export class SettingsPanel {
       ));
       panel.appendChild(this.createToggleRow(
         'Dithering',
-        this.state.ditherEnabled,
+        (s) => s.ditherEnabled,
         'Apply dithering to soften banding in the crunchy shader.',
         (value) => this.updateState({ ditherEnabled: value }),
       ));
@@ -340,7 +381,12 @@ export class SettingsPanel {
     return button;
   }
 
-  private createToggleRow(label: string, enabled: boolean, description: string, onChange: (value: boolean) => void): HTMLDivElement {
+  private createToggleRow(
+    label: string,
+    get: (state: SettingsState) => boolean,
+    description: string,
+    set: (value: boolean) => void,
+  ): HTMLDivElement {
     const row = document.createElement('div');
     this.applyControlRowStyle(row);
 
@@ -358,15 +404,27 @@ export class SettingsPanel {
 
     const toggle = document.createElement('button');
     toggle.type = 'button';
-    toggle.textContent = enabled ? 'ON' : 'OFF';
     toggle.style.minWidth = '80px';
     toggle.style.padding = '10px 14px';
     toggle.style.borderRadius = '999px';
-    toggle.style.border = `1px solid ${enabled ? OGUI.toggleOn : OGUI.border}`;
-    toggle.style.background = enabled ? 'rgba(112,168,112,0.18)' : 'rgba(255,255,255,0.04)';
-    toggle.style.color = enabled ? OGUI.toggleOn : '#c8d2e1';
     toggle.style.cursor = 'pointer';
-    toggle.addEventListener('click', () => onChange(!enabled));
+    // Without this the state is a word on a button and nothing else: the
+    // pressed/unpressed distinction is invisible to a screen reader, and this
+    // is a control whose entire purpose is to be in one of two states.
+    toggle.setAttribute('aria-pressed', 'false');
+
+    // The paint is factored out so the click path and the external state sync
+    // go through the same code. Two copies of this is how a toggle ends up
+    // green with `aria-pressed="false"`.
+    const paint = (enabled: boolean): void => {
+      toggle.textContent = enabled ? 'ON' : 'OFF';
+      toggle.style.border = `1px solid ${enabled ? OGUI.toggleOn : OGUI.border}`;
+      toggle.style.background = enabled ? 'rgba(112,168,112,0.18)' : 'rgba(255,255,255,0.04)';
+      toggle.style.color = enabled ? OGUI.toggleOn : '#c8d2e1';
+      toggle.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    };
+
+    toggle.addEventListener('click', () => set(!get(this.state)));
     labelWrapper.appendChild(toggle);
     row.appendChild(labelWrapper);
 
@@ -376,15 +434,18 @@ export class SettingsPanel {
     desc.style.color = '#9ab2d4';
     desc.style.marginTop = '8px';
     row.appendChild(desc);
+
+    this.liveControls.push({ sync: (state) => paint(get(state)) });
+    paint(get(this.state));
     return row;
   }
 
   private createCycleRow<T extends string>(
     label: string,
-    current: T,
+    get: (state: SettingsState) => T,
     options: T[],
     description: string,
-    onChange: (value: T) => void,
+    set: (value: T) => void,
   ): HTMLDivElement {
     const row = document.createElement('div');
     this.applyControlRowStyle(row);
@@ -403,7 +464,6 @@ export class SettingsPanel {
 
     const valueButton = document.createElement('button');
     valueButton.type = 'button';
-    valueButton.textContent = current;
     valueButton.style.minWidth = '110px';
     valueButton.style.padding = '10px 14px';
     valueButton.style.borderRadius = '18px';
@@ -411,10 +471,27 @@ export class SettingsPanel {
     valueButton.style.background = 'rgba(255,255,255,0.04)';
     valueButton.style.color = '#c7d4eb';
     valueButton.style.cursor = 'pointer';
+
+    // The index comes from CURRENT state, not from the value captured when the
+    // row was built. It used to be `options.indexOf(current)` with `current`
+    // read once at construction, so after the first click the button's label
+    // moved to the next option while the next click still advanced from the
+    // original one — the value visibly snapped back and the control had to be
+    // clicked twice to move two steps.
     valueButton.addEventListener('click', () => {
-      const nextIndex = (options.indexOf(current) + 1) % options.length;
-      onChange(options[nextIndex]);
+      const index = options.indexOf(get(this.state));
+      const nextIndex = index < 0 ? 0 : (index + 1) % options.length;
+      set(options[nextIndex]);
     });
+
+    const paint = (current: T): void => {
+      valueButton.textContent = current;
+      // The option list is not visible anywhere in this panel — four graphics
+      // presets are only discoverable by clicking and seeing what changes.
+      // Announcing them here is what makes the button usable without a pointer.
+      valueButton.setAttribute('aria-label', `${label}: ${current}. Options: ${options.join(', ')}`);
+    };
+
     labelWrapper.appendChild(valueButton);
     row.appendChild(labelWrapper);
 
@@ -424,6 +501,9 @@ export class SettingsPanel {
     desc.style.color = '#9ab2d4';
     desc.style.marginTop = '8px';
     row.appendChild(desc);
+
+    this.liveControls.push({ sync: (state) => paint(get(state)) });
+    paint(get(this.state));
     return row;
   }
 

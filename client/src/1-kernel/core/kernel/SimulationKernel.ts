@@ -6,6 +6,9 @@ import { InventoryStorage } from './InventoryStorage';
 import { HealthStorage } from './HealthStorage';
 import { AbilityStorage } from './AbilityStorage';
 import { AnimationEffectStorage } from './AnimationEffectStorage';
+import { HitstopStorage } from './HitstopStorage';
+import { ActionStateStorage } from './ActionStateStorage';
+import { PoiseStorage } from './PoiseStorage';
 import { PhaseResolveGate2 } from './PhaseResolveGate2';
 import { BinaryTraceCoordinator } from './BinaryTraceCoordinator';
 import { TickManager } from './TickManager';
@@ -33,6 +36,33 @@ export class SimulationKernel {
   readonly healths: HealthStorage;
   readonly abilities: AbilityStorage;
   readonly animations: AnimationEffectStorage;
+  /**
+   * Per-entity hit-freeze ticks. Swapped in `destroyEntity` like every other
+   * buffer — see the comment there. Owned by the combat-feel layer
+   * (`2-systems/gameplay/systems/feel/FeelCoordinator`), which is why it lives
+   * here rather than there: this layer cannot import upward.
+   */
+  readonly hitstops: HitstopStorage;
+
+  /**
+   * Typed frame data: which action an entity is in, which frame, and which
+   * FrameFlags apply. Swapped in `destroyEntity` like every other buffer.
+   *
+   * This is the prerequisite for two things in the combat-feel layer that cannot
+   * work without it: input buffering can only drain on a cooldown today because
+   * nothing can answer "is this action cancellable right now", and hitstop needs a
+   * per-action clock to freeze rather than a world clock.
+   */
+  readonly actions: ActionStateStorage;
+  /**
+   * Per-entity posture: how much interruption a mob can absorb before it staggers.
+   *
+   * Same placement argument as `hitstops`, and the same rule about who ticks it —
+   * neither storage advances itself here. The taxonomy ("this swing costs 40
+   * poise") belongs to the combat layer above, and so does deciding when the
+   * regeneration clock runs; this only owns the numbers and the swap on destroy.
+   */
+  readonly poise: PoiseStorage;
   readonly commands: KernelCommandQueue;
   readonly tickManager: TickManager;
   readonly interpolationSystem: any;
@@ -58,6 +88,9 @@ export class SimulationKernel {
     this.healths = new HealthStorage(config.maxEntities);
     this.abilities = new AbilityStorage(config.maxEntities);
     this.animations = new AnimationEffectStorage(config.maxEntities);
+    this.hitstops = new HitstopStorage(config.maxEntities);
+    this.actions = new ActionStateStorage(config.maxEntities);
+    this.poise = new PoiseStorage(config.maxEntities);
     this.commands = new KernelCommandQueue(config.commandCapacity);
     this.tickManager = new TickManager(60); // 60 Hz kernel ticks
     this.interpolationSystem = { interpolate: () => {} };
@@ -143,8 +176,57 @@ export class SimulationKernel {
     this.inventories.setItemId(dense, SimulationKernel.DEFAULT_SPAWN_ITEM_ID);
   }
 
+  /**
+   * Destroys an entity AND compacts every SoA buffer behind the registry swap.
+   *
+   * `EntityRegistry` keeps dense indices contiguous, so releasing one is a
+   * swap-remove: the last entity moves into the hole. The registry only holds
+   * indices, and the per-entity data lives in six separate buffers addressed by
+   * that same dense number — so without the compaction below, the entity that
+   * just moved keeps reading the destroyed entity's row.
+   *
+   * THAT WAS THE "KILLING A MOB TELEPORTS A NEIGHBOUR ONTO THE CORPSE" BUG.
+   * The victim is whichever entity held the highest dense index, which is
+   * always the most recently spawned one — so the mob nearest the fresh corpse
+   * was the mob that snapped onto it, every single kill. It inherited the
+   * corpse's position, its velocity, and `health = 0` with it, and the renderer
+   * drew it there on the next frame.
+   *
+   * Every buffer is listed explicitly rather than reflected over: a silently
+   * unregistered buffer is the same bug wearing a new hat, and the list is
+   * short enough to read.
+   */
   destroyEntity(handle: EntityHandle): boolean {
-    return this.entities.destroy(handle);
+    const swap = this.entities.destroyWithSwap(handle);
+    if (swap === null) {
+      return false;
+    }
+    if (swap.movedFromDense < 0) {
+      // The destroyed entity already held the last dense index, so no row
+      // moved and there is nothing to compact.
+      return true;
+    }
+
+    const from = swap.movedFromDense;
+    const to = swap.vacatedDense;
+    this.positions.swapDense(from, to);
+    this.velocities.swapDense(from, to);
+    this.healths.swapDense(from, to);
+    this.inventories.swapDense(from, to);
+    this.abilities.swapDense(from, to);
+    this.animations.swapDense(from, to);
+    this.hitstops.swapDense(from, to);
+    // Same reason, extended to frame data: without this, a mob that dies mid-swing
+    // hands its frame, its SUPER_ARMOR and its invulnerability window to whichever
+    // entity slides into the vacated row — which reads as a neighbour that cannot
+    // be interrupted and is briefly immune.
+    this.actions.swapDense(from, to);
+    // Without this a staggered mob that dies hands its stagger — and its super
+    // armour flag — to whichever entity slides into the vacated row. The visible
+    // symptom is a freshly spawned mob that cannot be interrupted at all, or one
+    // that plays a knockdown it never earned.
+    this.poise.swapDense(from, to);
+    return true;
   }
 
   /**
@@ -272,7 +354,9 @@ export class SimulationKernel {
     // Drain commands with built-in dispatcher
     this.commands.drain(builtInCommandConsumer);
 
-    const activeCount = this.entities.activeCount;
+const activeCount = this.entities.activeCount;
+    this.hitstops.setActiveCount(activeCount);
+    this.actions.setActiveCount(activeCount);
     this.positions.publishAuthoritative();
     this.positions.copyAuthoritativeReadToWrite(activeCount);
 

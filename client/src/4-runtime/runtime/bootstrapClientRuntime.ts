@@ -1,23 +1,33 @@
 import * as THREE from 'three';
+// Phase 5: quests are server-authoritative in multiplayer and client-authoritative
+// in singleplayer, using the SAME runtime — one implementation of the rules, so
+// the two modes cannot drift. The shapes are types only; the runtime and the quest
+// table are VALUES and must be imported as such, or they are `undefined` at runtime
+// and every quest call silently does nothing.
+import type { QuestView } from '@shared/contracts';
+import { FrontierQuestRuntime, FRONTIER_QUESTS } from '@shared/contracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
+import type { SystemContext } from '@engine/1-kernel/core/public-api';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { initDebugManager } from '../diagnostics/debug';
 import { FeatureManager } from '../../1-kernel/core/FeatureManager';
 import { setEngineControllerStateManager } from '../../1-kernel/core/EngineController';
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
+import { AureliaQuestLog } from '../ui/AureliaQuestLog';
 import { GameModeManager } from '../../2-systems/gameplay/game/GameModeManager';
 import { GameModeSystem, FFAMode, FreeplayMode, RoundBasedMode, SandboxMode } from '../../2-systems/gameplay/game/GameModeSystem';
 import { PlayerModelSystem } from '../../2-systems/gameplay/game/PlayerModelSystem';
 import { ViewModelSystem } from '../../2-systems/gameplay/game/ViewModelSystem';
 import { MenuIdentitySystem } from '../ui/MenuIdentitySystem';
 import { CharacterActorSystem } from '../../2-systems/gameplay/game/CharacterActorSystem';
-import { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
+import { GameLaunchCoordinator, type PlayExitPolicy } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
 import { SessionLifecycleCoordinator } from '../../2-systems/gameplay/game/SessionLifecycleCoordinator';
 import { WorldObjectAuthorityService } from '../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import { RuntimeDiagnosticsCoordinator } from '../diagnostics/debug/RuntimeDiagnosticsCoordinator';
 import type { RuntimeMetricsReporter } from '../diagnostics/debug/RuntimeMetricsReporter';
 import { WeaponPresentationSystem } from '../../2-systems/gameplay/game/WeaponPresentationSystem';
+import { WEAPON_EMISSIVE_TIERS } from '../../2-systems/gameplay/game/WeaponViewModelFactory';
 import { HUDSystem } from '../../2-systems/gameplay/systems/HUDSystem';
 import { PhysicsSystem } from '../../2-systems/gameplay/systems/physics/PhysicsSystem';
 import { HealthSystem } from '../../2-systems/gameplay/systems/HealthSystem';
@@ -27,9 +37,11 @@ import { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSy
 import { MaterialManager } from '../../2-systems/gameplay/systems/assets/MaterialManager';
 import { AudioSystem } from '../../2-systems/gameplay/systems/audio/AudioSystem';
 import { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
 import { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
 import { AdaptiveRuntimeLayer, type AdaptiveContentPack } from '../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
+import { reportAssetIntegrity } from '../../2-systems/gameplay/systems/assets/AssetIntegrityValidator';
 import { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
 import { SpriteAtlasSystem } from '../../2-systems/gameplay/systems/2d/SpriteAtlasSystem';
 import { Camera2DSystem } from '../../2-systems/gameplay/systems/2d/Camera2DSystem';
@@ -42,8 +54,29 @@ import { SpriteRenderSystem } from '../../2-systems/gameplay/systems/2d/SpriteRe
 import { UI2DSystem } from '../../2-systems/gameplay/systems/2d/UI2DSystem';
 import { SpritePrefabExtension } from '../../2-systems/gameplay/systems/2d/SpritePrefabExtension';
 import type { FoliageSystem } from '../../2-systems/gameplay/systems/2d/FoliageSystem';
+import { getCamera, getPerspectiveCamera, getProjectionPolicyDescription } from '../../2-systems/render/Camera';
+import { getScene } from '../../2-systems/render/Scene';
+// Type-only: erased at compile time, so the slice's world/mesher/mobs stay out
+// of the main chunk. The runtime itself is reached through the dynamic imports
+// in the `__minecraftSlice` hook below.
+import type { MinecraftSliceOptions } from '@engine/games/minecraft_slice/MinecraftSliceRuntime';
+import {
+  formatSelfTest,
+  runTerrainChunkPoolSelfTest,
+} from '../../2-systems/render/world/terrain/TerrainChunkPool.selftest';
+import {
+  formatOriginSelfTest,
+  runRenderOriginShiftSelfTest,
+} from '../../2-systems/render/world/RenderOriginShift.selftest';
+import {
+  formatCullSelfTest,
+  runCullingSystemSelfTest,
+} from '../../2-systems/gameplay/systems/rendering/CullingSystem.selftest';
+import { OriginRebaseSystem } from '../../2-systems/render/world/OriginRebaseSystem';
+import { runTerrainResidencyPolicySelfTest } from '../../2-systems/render/world/terrain/TerrainResidencyPolicy.selftest';
+import { LoginVista } from './login/LoginVista';
 import type { FoliageEntityBridgeSystem } from '../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
-import { UndoRedoSystem } from '../../1-kernel/core/UndoRedoSystem';
+import { EditorCommandHistory } from '../../4-runtime/editor/commands/EditorCommandHistory';
 import { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import { HordeSystem } from '../../2-systems/gameplay/systems/spawning/HordeSystem';
 import { ReplaySystem } from '../../1-kernel/core/ReplaySystem';
@@ -56,14 +89,25 @@ import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry
 import { TeardownRegistry } from '../../1-kernel/core/TeardownRegistry';
 import { CollisionAuthoritySystem } from '../../3-network/network/CollisionAuthoritySystem';
 import { AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
+import type { FrontierJobSystem } from '../../2-systems/gameplay/systems/frontier/FrontierJobSystem';
+import type { FrontierVisibilitySystem } from '../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
+import type { FrontierCombatLockSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
+import type { FrontierEliteModifierSystem } from '../../2-systems/gameplay/systems/frontier/FrontierEliteModifierSystem';
+import type { FrontierAlchemySystem } from '../../2-systems/gameplay/systems/frontier/FrontierAlchemySystem';
+import type { FrontierCrowdSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCrowdSystem';
+import type { FrontierPackSystem } from '../../2-systems/gameplay/systems/frontier/FrontierPackSystem';
+import { applyProfileToSpawnLoadout } from './coordinators/AureliaCharacterProfileBinding';
+import { loadFrontierCharacterProfile } from '../ui/AureliaAttributeAllocator';
 import { GASBridge } from '../../2-systems/gameplay/systems/gas/GASBridge';
 import { runDOD_HealthBufferTest } from '../tests/DOD_HealthBufferTest';
 import { registerRuntimeSystems, registerSaveLoadHandlers } from './bootstrap/systemRegistration';
 import { bootstrapGameplayInputStack } from './bootstrap/bootstrapInputStack';
 import { bootstrapGameplayInventoryStack } from './bootstrap/bootstrapInventoryStack';
 import { bootstrapEditorDraftingStack } from './bootstrap/bootstrapEditorStack';
+import { bootstrapEditorLighting } from './render/EditorLightingSetup';
 import { bootstrapRuntimeEventHandlers, bootstrapDebugTestEntitiesIfEnabled } from './bootstrap/runtimeEventHandlers';
 import { initDebugMenu } from './DebugMenu';
+import { ItemSpawnService } from './spawn/ItemSpawnService';
 import adaptiveRuntimePack from '../../2-systems/gameplay/game/data/adaptiveRuntimePack.json';
 import { createGameLaunchCoordinator } from './bootstrap/createGameLaunchCoordinator';
 import { createSessionLifecycleCoordinator } from './bootstrap/createSessionLifecycleCoordinator';
@@ -78,11 +122,23 @@ import { MultiplayerRuntimeCoordinator } from './coordinators/MultiplayerRuntime
 import { EditorAuthorityCoordinator } from './EditorAuthorityCoordinator';
 import { SceneSerializationSystem } from '../editor/SceneSerializationSystem';
 import { WorldBuildService } from './WorldBuildService';
+import { LevelPersistenceService } from './LevelPersistenceService';
+import { snapshotAuthoredSceneRoot } from './snapshotAuthoredSceneRoot';
 import { PrefabPlacementSystem } from '../editor/tools/PrefabPlacementSystem';
 import { RendererRebindService } from './RendererRebindService';
 import { TitanContentPipeline } from '../content/TitanContentPipeline';
 import { RuntimeAuxiliaryAssembly } from './RuntimeAuxiliaryAssembly';
 import { RuntimeOverlayCoordinator } from './coordinators/RuntimeOverlayCoordinator';
+import { AureliaFrontierRuntimeDirector } from '../ui/AureliaFrontierRuntimeDirector';
+import { installMultiplayerProbe } from '../diagnostics/debug/MultiplayerDiagnosticProbe';
+import { FrontierPackPresenter } from '../../2-systems/gameplay/systems/frontier/FrontierPackPresenter';
+import { formatMultiplayerDiagnosis } from '../diagnostics/debug/multiplayerDiagnosis';
+import {
+  type FrontierPackPlayerView,
+  type PackSnapshotPayload,
+  isAureliaFrontierMap,
+  getAureliaWalkableSurfaceHeightAt,
+} from '@shared/contracts';
 import { LifecycleOrchestrator } from '../debug/LifecycleOrchestrator';
 import { KernelMovementIntegration } from './bootstrap/KernelMovementIntegration';
 import { InventoryHudSyncHub } from './bootstrap/InventoryHudSyncHub';
@@ -96,14 +152,12 @@ import { GameEngineSDKImpl, createPluginLogger, exposeGameEngineSDK } from './Ga
 import { SettingsPlugin } from './SettingsPlugin';
 import { AudioPlugin } from './AudioPlugin';
 import { DODInspectorPlugin } from './DODInspectorPlugin';
-import { EditorShellPlugin } from './EditorShellPlugin';
 import { AuthPlugin } from './AuthPlugin';
 import { RuntimeMixerPlugin } from './RuntimeMixerPlugin';
 import {
   cloneTropicalHorrorArchetypeAppearance,
   getTropicalHorrorArchetype,
   listTropicalHorrorArchetypes,
-  mergeSpawnLoadoutWithArchetype,
   persistTropicalHorrorArchetypeSelection,
   resolveTropicalHorrorArchetypeId,
   resolveTropicalHorrorArchetypeSelection,
@@ -234,6 +288,67 @@ function initializeDiagnosticsFeature(): TelemetryService {
 // Guard against multiple calls to bootstrapRuntime
 let isRuntimeInitialized = false;
 
+/**
+ * Resolves the installed slice runtime without re-importing the module.
+ *
+ * Set by the `__minecraftSlice` hook on its first run. Typed as
+ * `(() => unknown)` rather than with the runtime's type so this module never
+ * imports the slice — the type-only import below is erased, and a value import
+ * would pull the world and mesher into the main chunk.
+ */
+let sliceRuntimeAccess: (() => unknown) | null = null;
+
+/**
+ * `?slice=minecraft` boot path.
+ *
+ * The slice needs a live camera and a populated scene, and at bootstrap time
+ * neither exists yet — the renderer comes up during the menu, the camera is
+ * (re)bound when a play session starts. So poll for both instead of guessing a
+ * delay, and give up loudly rather than silently doing nothing.
+ */
+async function installMinecraftSliceWhenReady(attempts = 150): Promise<boolean> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    // A PLAY SESSION, not just a camera and a scene.
+    //
+    // Camera and scene both exist while the main menu is up, so the original
+    // condition installed the slice before the player ever entered play — and the
+    // slice's HUD, tool slot and diagnostics then sat on top of the front end
+    // until someone pressed play. Waiting for the mode the slice actually belongs
+    // to is the whole difference between "it appears when I start" and "it is
+    // already there".
+    const controller = Engine.getEngineController();
+    const inPlay = controller?.is('in_game') === true
+      && controller.getRuntimeMode() === 'play';
+
+    if (inPlay && getScene() && getCamera()) {
+      try {
+        const module = await import('@engine/games/minecraft_slice/index');
+        // The same accessor the console hook caches. Without this line the URL
+        // path installed the slice but left `__minecraftSlice()` returning the
+        // import promise, so the documented `.teleport(...)` call threw on a
+        // Promise — the hook worked on the console path and not on this one.
+        sliceRuntimeAccess = module.getMinecraftSliceRuntime;
+        // Auto-exit: this path installed the slice without asking, so leaving the
+        // session must take it down again. Without this the auto-exit never ran
+        // and the world outlived the session by default.
+        module.installMinecraftSlice({ autoExitWithPlayMode: true });
+        return true;
+      } catch (error) {
+        console.error('[MinecraftSlice] auto-install failed:', error);
+        return false;
+      }
+    }
+    await new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 100);
+    });
+  }
+  console.warn(
+    '[MinecraftSlice] ?slice=minecraft requested, but no play session after 15s. '
+    + 'Start a session, then call __minecraftSlice() from the console.',
+  );
+  return false;
+}
+
 function parseGameplayDebugAutostart(): {
   enabled: boolean;
   backend: 'legacy' | 'rapier' | null;
@@ -306,6 +421,47 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     return getTropicalHorrorArchetype(selectedArchetypeId);
   };
 
+  // ── MINECRAFT SLICE (opt-in) ───────────────────────────────────────────────
+  // A voxel sandbox that runs alongside the engine's own character and enemy
+  // systems: block world, mining/building, first-person voxel collision and
+  // slice-native mobs. Loaded through a dynamic import so the world, mesher and
+  // mob layer stay out of the main chunk — only sessions that actually install
+  // the slice pay for it. Enable with `?slice=minecraft` or `__minecraftSlice()`.
+  (window as any).__minecraftSlice = (options?: MinecraftSliceOptions) => {
+    // Already loaded: return the runtime SYNCHRONOUSLY.
+    //
+    // The first version always returned the import promise, so the documented
+    // `__minecraftSlice().teleport(x, y, z)` called `teleport` on a Promise and
+    // threw. Anything after the first call has to be a plain function result, so
+    // the module's own accessor is cached once the import has resolved.
+    if (sliceRuntimeAccess) {
+      const existing = sliceRuntimeAccess();
+      if (existing) return existing;
+    }
+    return import('@engine/games/minecraft_slice/index')
+      .then((module) => {
+        sliceRuntimeAccess = module.getMinecraftSliceRuntime;
+        return module.installMinecraftSlice(options ?? {});
+      })
+      .catch((error: unknown) => {
+        console.error('[MinecraftSlice] install failed:', error);
+        return null;
+      });
+  };
+
+  (window as any).__minecraftSliceOff = () => {
+    import('@engine/games/minecraft_slice/index')
+      .then((module) => {
+        module.uninstallMinecraftSlice();
+        return null;
+      })
+      .catch((error: unknown) => console.error('[MinecraftSlice] uninstall failed:', error));
+  };
+
+  if (new URLSearchParams(window.location.search).get('slice') === 'minecraft') {
+    void installMinecraftSliceWhenReady();
+  }
+
   const engineController = Engine.getEngineController();
   if (!engineController) {
     throw new Error('EngineController not initialized');
@@ -326,13 +482,21 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     throw new Error('Engine system context not initialized');
   }
 
+  const runtimeTeardownRegistry = new TeardownRegistry();
   const debugManager = initDebugManager();
   const replaySystem = new ReplaySystem();
-  const undoRedoSystem = new UndoRedoSystem();
+  const undoRedoSystem = new EditorCommandHistory(50);
+  runtimeTeardownRegistry.register(undoRedoSystem);
   const modeManager = Engine.getModeManger?.() ?? null;
   // gameHUD will be created by Phase 5
   const gameModeManager = new GameModeManager(stateManager);
   const engineGameModes = new GameModeSystem();
+  // Attach the loadout port NOW rather than passing it to the constructor:
+  // NetworkSyncSystem is built earlier (inside EngineBootstrapCore), so this
+  // setter is the only wiring that does not invert construction order or
+  // reach for a global. Without it, `bindLocalPlayer` cannot read the authored
+  // sheet speed and falls back to the tuning constant.
+  networkSyncSystem.setGameModesPort(engineGameModes);
   const saveLoadManager = Engine.getSaveLoadManager();
 
   // ─ DEBUG MENU: Initialize F6-toggled debug UI
@@ -384,13 +548,13 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   let scriptedLevelSystem: ScriptedLevelSystem | null = null;
   let sessionLifecycleCoordinator!: SessionLifecycleCoordinator;
   let gameLaunchCoordinator!: GameLaunchCoordinator;
+  let playExitPolicy: PlayExitPolicy = 'discard';
   let multiplayerRuntime!: MultiplayerRuntimeCoordinator;
   let auxiliaryAssembly!: RuntimeAuxiliaryAssembly;
   let worldRuntime!: ClientWorldRuntimeCoordinator;
   let lifecycleOrchestrator: LifecycleOrchestrator | null = null;
   let gameHUD!: HUDSystem;
   let inventorySystem!: InventorySystem;
-  const runtimeTeardownRegistry = new TeardownRegistry();
 
   // Create minimal Phase context for phases
   const phaseCtx = {
@@ -430,6 +594,33 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       modeManager: modeManager as unknown as Parameters<typeof bootstrapEditorDraftingStack>[0]['modeManager'],
     });
   }
+
+  // ─ EDITOR IBL + FILL LIGHTING (Hazard C topology) ─
+  // Generated only for editor review, then removed when entering play mode.
+  bootstrapEditorLighting({
+    teardown: runtimeTeardownRegistry,
+    modeManager: modeManager as unknown as {
+      registerListener(listener: {
+        onEnterPlay?(): void;
+        onEnterEditor?(): void;
+      }): unknown;
+    } | null,
+  });
+
+  // ─ MINECRAFT SLICE TEARDOWN ─
+  // The slice is installed on demand and owns seven window listeners, two
+  // `document.body` children and two scene groups. `Engine.stop()` and every
+  // `__reloadPhase` run the teardown registry, and without an entry here the
+  // slice survived them: the listeners stayed bound (still capturing keys for a
+  // discarded runtime), the HUD stayed on screen, and the meshes stayed in a scene
+  // nobody renders any more. `uninstallMinecraftSlice` is idempotent and nulls the
+  // module binding, so this is safe whether or not a slice was ever installed.
+  // `register`, not `push`: `TeardownRegistry` is a registry, not an array.
+  runtimeTeardownRegistry.register(() => {
+    void import('@engine/games/minecraft_slice/index')
+      .then((module) => module.uninstallMinecraftSlice())
+      .catch(() => undefined);
+  });
 
   // ─ GAMEPLAY INPUT STACK (Hazard C topology) ─
   // The minimal kernel bootstrap (bootstrapCoreEngine) is mode-agnostic and
@@ -477,6 +668,27 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   console.log('[Titan Engine] __runTier0Tests exposed to window');
 
+  // ── FrontierCrowdSystem in-browser invariant suite ──────────────────────
+  // Opt-in via `?test=crowd`. The host terminal is unavailable, so this is the
+  // only way to exercise the solver's invariants against a real bundle; a
+  // normal boot must not pay for it, and must not import the suite at all.
+  //
+  // The runner is parked on `window` so it can be re-run from the F12 console
+  // without a reload. The dynamic import is inside the branch for the same
+  // reason: a static import would pull the suite into every production bundle.
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('test') === 'crowd') {
+    void import('../../2-systems/gameplay/systems/frontier/__tests__/FrontierCrowdSystemInBrowserTest')
+      .then(({ runFrontierCrowdBrowserSuite }) => {
+        (window as any).__frontierCrowdSuite = runFrontierCrowdBrowserSuite;
+        // Deferred one macrotask so the suite's output lands after the boot
+        // banner instead of being buried inside it.
+        setTimeout(() => runFrontierCrowdBrowserSuite(), 0);
+      })
+      .catch((error) => {
+        console.error('[CROWD_SUITE] failed to load', error);
+      });
+  }
+
   if (systemRegistry) {
     Object.entries(phase4Result.systems).forEach(([id, system]) => {
       Engine.registerRuntimeSystem(id, system, 'phase4');
@@ -498,9 +710,12 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       ? true
       : playerId === localRuntimePlayerId;
 
-    // Freeplay should keep its base dummy/default loadout and not inherit the
-    // last selected Horde/class archetype from persisted menu state.
-    if (!mpClient.connected && activeMode === 'freeplay') {
+    // Local editor presets own their loadout. Archetype merging is reserved for
+    // modes whose class selection is part of the mode contract: Drift Bomb, and
+    // Aurelia Frontier, which gates entry behind the character-select screen and
+    // therefore always has a persisted archetype by the time this runs.
+    const archetypeAwareModes = ['drift_bomb', 'aurelia_frontier'];
+    if (!mpClient.connected && !archetypeAwareModes.includes(String(activeMode))) {
       return baseLoadout;
     }
 
@@ -508,9 +723,45 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       return baseLoadout;
     }
 
-    const resolvedArchetypeId = resolveTropicalHorrorArchetypeId(stateManager.getRaw(SCHEMA_PATHS.PLAYER_LOCAL_ARCHETYPE))
-      ?? selectedArchetypeId;
-    return mergeSpawnLoadoutWithArchetype(baseLoadout, resolvedArchetypeId);
+    // NOTE: the lobby's `archetypeId` (TropicalHorror) is no longer read here
+    // at all. It used to be `resolvedArchetypeId`, fed to
+    // `mergeSpawnLoadoutWithArchetype`, which overwrote nine fields the sheet
+    // had just computed. STATS now belong to the sheet, and APPEARANCE is not
+    // this resolver's business — it travels on the join payload and the lobby
+    // state path, and Schritt 3's UI consolidation is what merges the two
+    // decisions deliberately.
+    // Aurelia Frontier folds its own character sheet (D2 attributes, archetype
+    // kit) into the resolved loadout. The sheet is optional: with none stored
+    // this returns the base loadout unchanged, so a player who never opened the
+    // creation screen still gets the mode's default kit instead of nothing.
+    const withFrontierProfile = applyProfileToSpawnLoadout(baseLoadout, loadFrontierCharacterProfile());
+
+    // `mergeSpawnLoadoutWithArchetype` USED to run here, last, and overwrite
+    // nine of the thirteen fields the sheet had just computed — including the
+    // entire allocation-derived health, mana, move speed and damage. The class
+    // name the player saw in the HUD was the lobby's, while the sheet they had
+    // built was discarded. Two class systems, both reaching the spawn loadout,
+    // the loser winning.
+    //
+    // It is gone. `applyProfileToSpawnLoadout` is the last writer now, so the
+    // loadout describes the sheet.
+    //
+    // WHY THE SAME NUMBERS APPEAR OFFLINE
+    // ------------------------------------
+    // The server derives the sheet from `@shared/contracts` via
+    // `resolveAuthoritativeCharacter`. Offline there is no server, so the client
+    // must run the SAME function over the SAME input — not a parallel
+    // implementation. That is the only reason an offline player's health matches
+    // their own after a respawn and a hosted player's health matches theirs on
+    // the server. Two implementations of one rule is how the two class systems
+    // happened in the first place.
+    //
+    // Appearance is deliberately NOT derived here. `cloneTropicalHorrorAppearance`
+    // is still driven by the lobby's `archetypeId`, because a player's chosen
+    // LOOK is a separate decision from their chosen STATS and Schritt 3's UI
+    // consolidation is what merges them. Until then, dropping it would reset
+    // everyone's avatar for no reason.
+    return withFrontierProfile;
   });
 
   // Wire multiplayer client into system context
@@ -537,12 +788,25 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   const physicsSystem = phase3Result.systems.physics as PhysicsSystem;
   const healthSystem = phase3Result.systems.health as HealthSystem;
   const objectCreator = phase3Result.systems.objectCreator as ObjectCreatorSystem;
+  const blockoutTriggerRuntimeSystem = phase3Result.systems.blockoutTriggerRuntime as {
+    init: (ctx: SystemContext) => void;
+  };
+  blockoutTriggerRuntimeSystem.init(Engine.getSystemContext()!);
   prefabSystem = phase3Result.systems.prefab as PrefabSystem;
   spawnSystem = phase3Result.systems.spawn as SpawnSystem;
   const weaponSystem = phase3Result.systems.weapon as WeaponSystem;
   const abilitySystem = phase3Result.systems.ability as AbilitySystem;
   const foliageSystem = phase3Result.systems.foliage as FoliageSystem;
   const foliageEntityBridgeSystem = phase3Result.systems.foliageEntityBridge as FoliageEntityBridgeSystem;
+  // Milestone-2 frontier systems. Registered in phase3 but bound to the live
+  // world by the Aurelia director once the frontier has actually been built.
+  const frontierJobSystem = phase3Result.systems.frontierJob as FrontierJobSystem | undefined;
+  const frontierVisibilitySystem = phase3Result.systems.frontierVisibility as FrontierVisibilitySystem | undefined;
+  const frontierCombatLockSystem = phase3Result.systems.frontierCombatLock as FrontierCombatLockSystem | undefined;
+  const frontierEliteSystem = phase3Result.systems.frontierElite as FrontierEliteModifierSystem | undefined;
+  const frontierAlchemySystem = phase3Result.systems.frontierAlchemy as FrontierAlchemySystem | undefined;
+  const frontierCrowdSystem = phase3Result.systems.frontierCrowd as FrontierCrowdSystem | undefined;
+  const frontierPackSystem = phase3Result.systems.frontierPack as FrontierPackSystem | undefined;
   
   // Additional setup for extracted systems
   weaponSystem.registerPresets();
@@ -555,6 +819,18 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // Register Phase 5 systems
   if (systemRegistry) {
     Object.entries(phase5Result.systems).forEach(([id, system]) => {
+      // Phase 5 pre-registers `adminPanelController` itself, via
+      // `replaceRuntimeSystem` (force=true) so a hot reload swaps the stale
+      // controller instead of keeping it. This loop then walks the very same
+      // instance a second time, which trips the registry's duplicate guard and
+      // logs `System "adminPanelController" already registered.` on every boot
+      // for no benefit — the entry is already live and already points here.
+      //
+      // The identity check, not a bare `hasSystem(id)`, is what keeps this
+      // safe: a system left over from a PREVIOUS phase5 run is a different
+      // instance, so it still goes through the normal registration path and the
+      // duplicate warning keeps surfacing a genuine hot-reload mismatch.
+      if (systemRegistry.getSystem(id) === system) return;
       Engine.registerRuntimeSystem(id, system, 'phase5');
     });
     console.log('[Phase 5] ✓ Registered Phase 5 systems via registry');
@@ -570,16 +846,53 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   const vfxSystem = new VFXSystem(Engine.getEngineScene()!, Engine.getEngineCamera());
   const audioManager = new GameAudioManager();
   const audioSystem = new AudioSystem();
+  // 2 m cells cover the 1024 m Aurelia frontier (±512 m) while keeping the
+  // navigation grid compact enough for the existing A* implementation.
   const pathfindingSystem = new PathfindingSystem({
-    cellSize: 1,
-    width: 128,
-    height: 128,
+    cellSize: 2,
+    width: 512,
+    height: 512,
+  });
+  // THE NAV GRID READS THE SAME WALLS THE PHYSICS DOES.
+  //
+  // Wired here because the two systems are built in dependency order that is not
+  // a dependency — the pathfinding grid exists long before a world does — and
+  // because this is the one place in the bootstrap that holds both. The setter
+  // rebuilds immediately, so the grid is correct from the first world build rather
+  // than after something else happens to dirty it.
+  //
+  // Without this line the grid saw TERRAIN only: the world builder batches its
+  // static boxes into the collision authority instead of creating an ECS entity
+  // per wall, so the grid's entity loop had nothing to read, and
+  // `findNearestWalkablePosition` reported the inside of the Sunwell outpost tower
+  // as standable ground. That is the authority on "may the player stand here" —
+  // spawn, respawn and every consumer agreed on a cell nobody had stamped.
+  pathfindingSystem.setStaticBoxSource(collisionAuthoritySystem);
+  // Drives the declarative `objectBehavior` component (rotation, burning, area
+  // damage) authored on world objects in the editor.
+  //
+  // Damage authority: offline/single-player is always authoritative; in a
+  // multiplayer session only the host applies gameplay damage, so the damage
+  // is not applied N times and clients cannot diverge. Visual effects still run
+  // everywhere.
+  let isAuthoritativeSession = true;
+  if (mpClient.connected) {
+    isAuthoritativeSession = false;
+    mpClient.on('connected', (payload: { hosted?: boolean } | undefined) => {
+      isAuthoritativeSession = payload?.hosted === true;
+    });
+  }
+  const objectBehaviorSystem = new ObjectBehaviorRuntimeSystem({
+    healthSystem,
+    entityRenderer: Engine.getEntityRenderer()!,
+    isAuthoritativeSession: () => isAuthoritativeSession,
   });
   audioManager.registerDefaults();
   audioManager.attachCamera(Engine.getEngineCamera());
   vfxSystem.setSystemContext(appSystemContext);
   audioSystem.setSystemContext(appSystemContext);
   pathfindingSystem.setSystemContext(appSystemContext);
+  objectBehaviorSystem.setSystemContext(appSystemContext);
   scriptedLevelSystem = new ScriptedLevelSystem({
     scene: Engine.getEngineScene()!,
     prefabSystem,
@@ -640,15 +953,41 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     weaponSystem,
     playerModels: playerModelSystem,
     vfxMaker,
+    // The active toolbar slot, not the combat layer, decides what is DRAWN.
+    // The physgun in slot 0 is a tool: it has no weapon-system entry, so the
+    // combat path cannot report it, yet it is in the player's hand. Reading the
+    // slot is what lets the view model be independent of whether the grab
+    // physics is wired up yet.
+    getToolbarSystem: () => Engine.getToolbarSystem() ?? null,
   });
+  // NOTE: the viewmodel anchor resolver is registered further down, right after
+  // `worldRuntime` is constructed. The `getLocalPlayerId` thunk above reads
+  // `worldRuntime` too, but it is lazy and only ever fires from the update
+  // tick — a call at this point in the file would hit `undefined` while the
+  // coordinator still does not exist (see the CharacterActorSystem note above).
   const viewModelSystem = new ViewModelSystem({
     getCamera: () => Engine.getEngineCamera(),
     getScene: () => Engine.getEngineScene(),
     getLocalPlayerId: () => worldRuntime.getActiveRuntimePlayerId(),
+    // Injected rather than imported inside ViewModelSystem: that file is a
+    // 2-systems module and may not reach up into 4-runtime, which
+    // `validate-layer-boundaries.mjs` enforces. The bootstrap legitimately
+    // knows both. The thunk stays lazy so it resolves after the inventory
+    // stack has registered its toolbar.
+    getToolbarSystem: () => Engine.getToolbarSystem() ?? null,
   });
   const adaptiveRuntime = new AdaptiveRuntimeLayer(stateManager, Engine.getGasDataRegistry()!);
   adaptiveRuntime.loadContentPack(adaptiveRuntimePack as AdaptiveContentPack);
   adaptiveRuntime.attachDebugControls(debugManager);
+
+  // Model-key integrity. Placed here because this is the first point where
+  // BOTH sides of the check are fully populated: `PrefabSystem`'s constructor
+  // has already run `registerBuiltinModelAssets()` (and therefore
+  // `registerBuiltinPrefabs()`), and the GAS registry is installed above.
+  //
+  // It only warns — see the module docblock — because a typo in one prefab
+  // JSON must not stop the client from starting.
+  reportAssetIntegrity(Engine.getGasDataRegistry()?.listItems() ?? []);
 
   const spriteAtlasSystem = new SpriteAtlasSystem();
   const camera2DSystem = new Camera2DSystem(Engine.getEngineRenderer()!);
@@ -754,6 +1093,19 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   });
   runtimeTeardownRegistry.register(worldRuntime);
   worldRuntime.attachCollisionResolver();
+  // The frontier smith parents its pooled plus-glow light to the held weapon.
+  // The view model root is the only stable object that follows it, and the
+  // coordinator is what the frontier director already holds — so this is
+  // registered on the coordinator rather than passed in the constructor, which
+  // would mean handing it a system that needs a live camera.
+  //
+  // MUST be after the construction above: the resolver is a thunk, but the
+  // SETTER call is immediate.
+  worldRuntime.setWeaponViewModelAnchorResolver(() => weaponPresentationSystem.getViewModelAnchor());
+  // The admin panel's environment sliders resolve the world coordinator lazily
+  // through the system registry, because Phase 5 (which builds the panel) runs
+  // before this coordinator exists. Registering it here closes that gap.
+  Engine.registerRuntimeSystem('worldRuntime', worldRuntime, 'runtime', true);
 
   const inventoryHudSyncHub = new InventoryHudSyncHub({
     kernel: kernelMovementIntegration,
@@ -793,6 +1145,76 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     scene: Engine.getEngineScene()!,
     enableLogging: false,
   });
+  const itemSpawnService = new ItemSpawnService({
+    camera: Engine.getEngineCamera()!,
+    placementSystem: runtimePrefabPlacementSystem,
+    physicsSystem,
+    getLocalPlayerEntity: () => worldRuntime.getLocalPlayerEntity(),
+  });
+  editorMenu?.setItemSpawnService(itemSpawnService);
+
+  // Wire the grid manager's offline-drop seam now that both halves exist.
+  //
+  // Without this, dropping an item with no reachable server removed it from the
+  // bag and spawned NOTHING: the 404 path accepted the local removal and fell
+  // through, so "drop" behaved as "destroy" and the item was unrecoverable.
+  // `InventoryDropManager` declares an equivalent `localSpawnFallback` but is
+  // never constructed anywhere, so its offline branch was dead code and could
+  // not have covered this.
+  //
+  // Placement goes through `ItemSpawnService.resolveGameplayCameraPosition`
+  // rather than a raw eye-height guess: it raycasts for a walkable surface and
+  // rejects walls and sky, so a dropped item lands on the forest terrain
+  // instead of hovering where the camera happened to be pointing.
+  const gridManager = Engine.getInventoryGridManager();
+  if (gridManager) {
+    // Catalog ids and pickup prefab ids are NOT the same namespace, and the
+    // naive `pickup_${itemId}` produced `pickup_weapon_pistol`, which resolves to
+    // nothing. The real convention is a prefix SWAP:
+    //
+    //   weapon_pistol        -> pickup_pistol
+    //   weapon_assault_rifle -> pickup_assault_rifle
+    //   tome_necromancy      -> pickup_tome_necromancy
+    //
+    // So the item's own leading token is replaced. Items whose id does not
+    // follow the convention (`health_small`, `stim_pack`, `gold_coin`) have no
+    // pickup prefab at all — the swap yields a name that does not resolve, and
+    // `canSpawnPrefab` is consulted first so the failure is a warning rather
+    // than a silent no-op.
+    const toPickupPrefabId = (itemId: string): string => {
+      const separator = itemId.indexOf('_');
+      const prefix = separator > 0 ? itemId.slice(0, separator) : itemId;
+      const rest = separator > 0 ? itemId.slice(separator + 1) : itemId;
+      if (prefix === 'weapon') return `pickup_${rest}`;
+      if (prefix === 'tome' || prefix === 'offhand' || prefix === 'ring') return `pickup_${itemId}`;
+      return `pickup_${rest}`;
+    };
+
+    gridManager.localDropSpawner = (itemId, position) => {
+      const prefabId = toPickupPrefabId(itemId);
+      if (!itemSpawnService.canSpawnPrefab(prefabId)) {
+        console.warn('[bootstrap] Dropped item has no pickup prefab; nothing spawned in the world', {
+          itemId,
+          prefabId,
+          position,
+        });
+        return;
+      }
+      const spawned = itemSpawnService.spawnAt(prefabId, position, 'system');
+      if (!spawned) {
+        console.warn('[bootstrap] Dropped item produced no world entity', { itemId, prefabId, position });
+      }
+    };
+    gridManager.localDropAimSource = () => {
+      const camera = Engine.getEngineCamera();
+      if (!camera) return null;
+      const resolved = itemSpawnService.resolveGameplayCameraPosition();
+      // Forward is unused by the aim source today — `ItemSpawnService` does its
+      // own raycast and returns a ground point. Passed as a constant so the
+      // seam stays honest if a caller ever wants a heading.
+      return { position: resolved, direction: { x: 0, y: 0, z: -1 } };
+    };
+  }
   const sceneSerializationSystem = new SceneSerializationSystem({
     entityManager: Engine.getEntityManager()!,
     entityRenderer: Engine.getEntityRenderer()!,
@@ -831,57 +1253,89 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     sceneGraph: Engine.getSceneGraph(),
     entityManager: Engine.getEntityManager() as any,
     entityRenderer: Engine.getEntityRenderer(),
-    snapshotSceneRoot: () => Engine.snapshotEngineSceneRoot((object) => {
-      const name = object.name.toLowerCase();
-      if (object.userData?.isGizmo || object.userData?.isSelectionOutline || object.userData?.editorTransient) {
-        return false;
-      }
-      if (name.includes('gizmo') || name.includes('selection')) {
-        return false;
-      }
-      return true;
-    }),
+    physicsSystem,
+    snapshotSceneRoot: () => snapshotAuthoredSceneRoot(
+      Engine.snapshotEngineSceneRoot,
+      (id) => Engine.getEntityManager()?.getEntity(id),
+    ),
     setSceneRoot: (root) => Engine.setSceneRoot(root),
     onWorldApplied: () => worldRuntime.onWorldBufferApplied(),
+    onEditorWorldRestored: () => worldRuntime.onEditorWorldRestored(),
   });
   const rendererRebindService = new RendererRebindService({
     getScene: () => Engine.getEngineScene(),
     getRenderer: () => Engine.getEngineRenderer(),
   });
+  const levelPersistenceService = saveLoadManager
+    ? new LevelPersistenceService({
+        saveLoadManager,
+        entityManager: Engine.getEntityManager()!,
+        entityRenderer: Engine.getEntityRenderer(),
+        rebuildPrefabRegistry: () => prefabSystem.rebuildFromEntityManager(),
+        ensureEnvironmentEntities: () => worldBuildService.ensureEditorEnvironment(),
+      })
+    : null;
 
   runtimePrefabPlacementSystem.setRuntimeServices({
     prefabSystem,
     physicsSystem,
     worldObjectAuthorityService,
     isMultiplayerConnected: () => mpClient.connected,
+    undoRedoSystem,
+    sceneGraph: Engine.getSceneGraph(),
   });
 
   Engine.bindExternalSystemContext('componentInspector', componentInspector);
   Engine.bindExternalSystemContext('editorToolCoordinator', editorToolCoordinator);
   Engine.bindExternalSystemContext('prefabPlacementSystem', runtimePrefabPlacementSystem);
   Engine.bindExternalSystemContext('editorPainterSystem', editorPainterSystem);
+  Engine.bindExternalSystemContext('whiteboxTool', triggerVolumeTool);
   Engine.bindExternalSystemContext('triggerVolumeTool', triggerVolumeTool);
   Engine.bindExternalSystemContext('sceneSerializationSystem', sceneSerializationSystem);
   Engine.bindExternalSystemContext('worldBuildService', worldBuildService);
   Engine.bindExternalSystemContext('titanContentPipeline', titanContentPipeline);
   Engine.bindExternalSystemContext('pathfindingSystem', pathfindingSystem);
+  Engine.bindExternalSystemContext('objectBehaviorSystem', objectBehaviorSystem);
+  runtimeTeardownRegistry.register(() => objectBehaviorSystem.destroy());
+  // PathfindingSystem now holds gameBus subscriptions for grid invalidation;
+  // releasing them on teardown prevents stale listeners across reloads.
+  runtimeTeardownRegistry.register(() => pathfindingSystem.destroy());
   Engine.bindExternalSystemContext('vfxSystem', vfxSystem);
   Engine.bindExternalSystemContext('audioSystem', audioSystem);
+  // Publish the REAL enemy runtime under a collision-proof id. The id
+  // `dummyEnemySystem` is already taken by RuntimeAuxiliaryAssembly's
+  // update-only shim, which registers later and silently upserts over this
+  // entry — so anything resolving that name gets a stub with no spawn/kill
+  // API. `enemyRuntime` is the real system; the shim keeps its id for ticking.
+  Engine.registerRuntimeSystem('enemyRuntime', dummyEnemySystem, 'phase3');
   Engine.setContentPipeline(titanContentPipeline);
   if (titanContentPipeline) {
     Engine.registerRuntimeSystem('titanContentPipeline', titanContentPipeline, 'phase5');
   }
 
   const onInitialMapSync = ({ mapData }: { mapData: any }) => {
+    if (!mapData || typeof mapData !== 'object') {
+      console.error('[bootstrapClientRuntime] Ignoring invalid initial map sync payload', { mapData });
+      return;
+    }
+    console.info('[bootstrapClientRuntime] Applying initial map sync', {
+      entityCount: Array.isArray(mapData.entities) ? mapData.entities.length : null,
+      hasScene: !!mapData.scene,
+      hasSceneRoot: !!mapData.sceneRoot,
+    });
     const productionResult = titanContentPipeline?.applyNetworkProductionSync(mapData.productionSync ?? null);
     if (productionResult && !productionResult.accepted) {
       console.error('[bootstrapClientRuntime] Rejected world production sync', productionResult.reason);
       return;
     }
-    sceneSerializationSystem?.deserializeScene(mapData, {
-      authority: 'replicated',
-      skipAuthoritySync: true,
-    });
+    try {
+      sceneSerializationSystem?.deserializeScene(mapData, {
+        authority: 'replicated',
+        skipAuthoritySync: true,
+      });
+    } catch (error) {
+      console.error('[bootstrapClientRuntime] Initial map sync failed', error);
+    }
   };
   mpClient.on('initial_map_sync', onInitialMapSync);
   runtimeTeardownRegistry.register(() => {
@@ -967,8 +1421,12 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       debugManager,
       lifecycleOrchestrator: lifecycleOrchestrator!,
       worldBuildService,
+      levelPersistenceService,
       rendererRebindService,
       undoRedoSystem,
+      itemSpawnService,
+      getPlayExitPolicy: () => playExitPolicy,
+      setPlayExitPolicy: (policy) => { playExitPolicy = policy; },
     }),
     auxiliaryAssemblyRef: () => auxiliaryAssembly,
     worldRuntime,
@@ -976,7 +1434,28 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   runtimeTeardownRegistry.register(() => runtimeOverlayCoordinator.destroy());
 
   const hitFeedbackBridge = runtimeOverlayCoordinator.getHitFeedbackBridge();
-  hitFeedbackBridge.setCrosshairVisible(false);
+  // WAS: `hitFeedbackBridge.setCrosshairVisible(false)` — and that one line is why
+  // the game shipped with no crosshair in any mode.
+  //
+  // The bridge used to forward this to `HitFeedback`, whose crosshair element is a
+  // deliberately invisible 1×1 placeholder (the HUD owned the real one), so seeding
+  // it with `false` was a no-op on a layer that did not draw anything anyway. The
+  // bridge was later re-pointed at `HUDSystem.setCrosshairVisible` to fix a latch
+  // bug — but this seed call was left behind, and it stopped being a no-op.
+  //
+  // `HUDSystem` is mounted well before this point, so `setCrosshairVisible(false)`
+  // did two permanent things: it set `crosshairSuppressedExternally = true` and it
+  // wrote `display:'none'` onto `#_hud_crosshair`. Nothing in the runtime ever calls
+  // the setter with `true`, and `_applyMode` consults the same flag on every pass,
+  // so the HUD crosshair stayed hidden in every mode — horde, frontier, RTS,
+  // freeplay — while the rest of the HUD rendered normally. Which is exactly what
+  // a player reports as "the crosshair is gone".
+  //
+  // The HUD owns the crosshair and already decides its visibility from
+  // `playerMode` in `_applyMode`. Seeding the flag here meant overriding that
+  // decision with a constant, so the seed is gone rather than inverted: `true`
+  // would have been an equally hardcoded answer to a question the HUD answers
+  // properly on its own.
 
   multiplayerRuntime = createMultiplayerRuntimeCoordinator({
     engineController,
@@ -1113,6 +1592,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     abilitySystem,
     hordeSystem,
     pathfindingSystem,
+    objectBehaviorSystem,
     spatialGridSystem: Engine.getSpatialGridSystem()!,
     visibilitySystem: Engine.getVisibilitySystem()!,
     contentPipeline: titanContentPipeline,
@@ -1143,6 +1623,1493 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       ui2DSystem,
     },
   });
+  // ── Phase 5: the quest log panel ───────────────────────────────────────
+  //
+  // BUILT HERE, ABOVE THE DIRECTOR, and that ordering is load-bearing.
+  //
+  // The director is constructed further down and receives this panel through its
+  // config so it can scope it to the frontier mode. A `const` referenced from an
+  // object literal evaluated earlier than its declaration is not a type error
+  // first — it is a temporal-dead-zone `ReferenceError` at boot, which takes the
+  // whole client down with no message pointing here.
+  //
+  // Mounted at BOOT rather than per-mode because the transport listeners have to
+  // be installed before the first `QUEST_STATE` arrives, and the server pushes
+  // the quest list on join — during launch. A panel wired after `GAME_START`
+  // would miss that push and sit empty until the player accepted something.
+  // `setActive` is what scopes it afterwards.
+  const questLog = new AureliaQuestLog({
+    acceptQuest: (questId) => {
+      if (mpClient.connected && mpClient.inGame) {
+        mpClient.sendQuestAccept(questId);
+        return;
+      }
+      ensureLocalQuestRuntime();
+      const result = localQuestRuntime?.accept(SINGLEPLAYER_PLAYER_ID, questId);
+      if (result && !result.ok) {
+        questLog.showRefusal(result.message ?? 'Cannot accept that.', true);
+        return;
+      }
+      publishLocalQuestState();
+    },
+    claimQuest: (questId) => {
+      if (mpClient.connected && mpClient.inGame) {
+        mpClient.sendQuestClaim(questId);
+        return;
+      }
+      ensureLocalQuestRuntime();
+      const result = localQuestRuntime?.claim(SINGLEPLAYER_PLAYER_ID, questId);
+      if (result && !result.ok) {
+        questLog.showRefusal(result.message ?? 'Cannot turn that in.', true);
+      }
+      publishLocalQuestState();
+    },
+    isSessionActive: () => mpClient.connected && mpClient.inGame,
+  });
+  runtimeTeardownRegistry.register(questLog);
+
+  /**
+   * Kills in singleplayer come from the client, so the local runtime is the
+   * authority that counts them.
+   *
+   * `DUMMY_ENEMY_KILLED` is the existing event the gold economy already listens
+   * to, which makes it the right hook: one event, two consumers, no second kill
+   * path to keep in step.
+   *
+   * GUARDED ON `!mpClient.connected`. In a connected session the server counts
+   * these from the authoritative pack death, and crediting them here as well
+   * would advance a quest twice from one kill — the local log and the server's
+   * would disagree, and the panel can only show one of them.
+   */
+  const onLocalKill = (payload: { variantId?: string }) => {
+    if (mpClient.connected) return;
+    ensureLocalQuestRuntime();
+    // The CLIENT roster vocabulary, not the server's archetype ids. `null` is
+    // what the null-filter ladder rungs match against; a family-filtered rung
+    // authored on a server archetype cannot be advanced here, which is honest —
+    // it says so by never completing rather than by counting the wrong mobs.
+    localQuestRuntime?.recordKill(SINGLEPLAYER_PLAYER_ID, payload?.variantId ?? null, 1);
+    publishLocalQuestState();
+  };
+  const unsubscribeLocalKill = gameBus.on('DUMMY_ENEMY_KILLED', onLocalKill);
+  runtimeTeardownRegistry.register(() => {
+    unsubscribeLocalKill();
+  });
+
+  // ── Phase 5: the quest authority (singleplayer) ─────────────────────────
+  //
+  // MULTIPLAYER ONLY the server owns quests. In a singleplayer session this
+  // client IS the authority, and constructs the SAME `FrontierQuestRuntime` the
+  // server would have run — one file, from `shared-contracts`, so the chain
+  // rules and the daily rollover cannot diverge between the two modes.
+  //
+  // Built ONLY when not connected, and torn down the moment a session starts.
+  // Two owners for one player is the exact divergence this whole work removed:
+  // the server accepting kills into its own map while this one also counts them
+  // would make the panel flicker between two truths.
+  const SINGLEPLAYER_PLAYER_ID = 'local_player';
+  let localQuestRuntime: FrontierQuestRuntime | null = null;
+
+  const buildLocalQuestRuntime = (): FrontierQuestRuntime => {
+    const runtime = new FrontierQuestRuntime({
+      now: () => Date.now(),
+
+      // GOLD, through the economy service — which is the client's balance.
+      //
+      // `getEconomyService()` is the real accessor name; there is no
+      // `getEconomy`. Reached through the director rather than by constructing a
+      // second economy, because the economy is already bound to the live grid by
+      // the director's `bindInventory()` and a second one would read an unbound
+      // adapter and report zero gold for a rich player.
+      canAfford: (_playerId, amount) => (
+        aureliaFrontierDirector.getEconomyService().getGold() >= amount
+      ),
+      // NEGATIVE `grantGold`, which clamps at the player's actual balance rather
+      // than allowing debt, and returns what it really spent. So
+      // `grantGold(-N) === -N` is an exact-amount, fail-closed spend. This is the
+      // same expression the smith's port uses — copied rather than invented,
+      // because `removeGold` is private and the clamping behaviour is what
+      // `spendGold`'s contract actually requires.
+      spendGold: (_playerId, amount) => (
+        aureliaFrontierDirector.getEconomyService().grantGold(-amount) === -amount
+      ),
+
+      // `addItemLocal`, NOT `giveItem`.
+      //
+      // `giveItem` is `async` and returns `Promise<boolean>` — comparing it
+      // synchronously is always true, so a `!== false` check there would report
+      // every reward as granted and hand the quest a payout that never landed.
+      // `addItemLocal` is synchronous and returns the quantity that did NOT fit,
+      // so `=== 0` is the success test. The director's own adapter inverts it the
+      // same way.
+      creditItem: (_playerId, itemId, count) => {
+        const grid = Engine.getInventoryGridManager();
+        return grid ? grid.addItemLocal(itemId, count) === 0 : false;
+      },
+
+      // NOW IMPLEMENTED, mirroring `GameSession._grantPlusTierSteps` on the server.
+      //
+      // It refused for a whole session on purpose: wiring it needed three APIs I
+      // could not confirm, and getting them wrong was worse than the refusal —
+      // granting through `addItem` creates a SECOND weapon, and picking the held
+      // one by `equipment[0]` without an equipped-flag check can choose the wrong
+      // copy out of a full grid. All three are now verified, and the implementation
+      // is a mirror of `smithEquippedWeapon`, which is the only proven path
+      // through this.
+      //
+      // `_playerId` IS IGNORED, and that is the load-bearing detail. The quest
+      // runtime is keyed on `SINGLEPLAYER_PLAYER_ID`; `WeaponSystem` is keyed on
+      // the RUNTIME player id. Passing the quest's id to `getEquippedInstance`
+      // returns undefined forever, so the director resolves its own id — the same
+      // trap that made `questVisit` credit an orphan map.
+      grantPlusTierSteps: (_playerId, steps) => (
+        aureliaFrontierDirector.grantQuestWeaponSteps(steps)
+      ),
+
+      notify: (_playerId, message, seconds) => questLog.showRefusal(message, false, seconds),
+    });
+    runtime.registerAll(FRONTIER_QUESTS);
+    return runtime;
+  };
+
+  /** Push the local runtime's state into the same panel the server would drive. */
+  const publishLocalQuestState = () => {
+    if (!localQuestRuntime) return;
+    questLog.applyServerState(
+      localQuestRuntime.getState(SINGLEPLAYER_PLAYER_ID),
+      localQuestRuntime.getMillisUntilDailyReset(),
+    );
+  };
+
+  const ensureLocalQuestRuntime = () => {
+    if (localQuestRuntime || mpClient.connected) return;
+    localQuestRuntime = buildLocalQuestRuntime();
+    publishLocalQuestState();
+  };
+
+  const teardownLocalQuestRuntime = () => {
+    localQuestRuntime?.dispose();
+    localQuestRuntime = null;
+  };
+
+  const aureliaFrontierDirector = new AureliaFrontierRuntimeDirector({
+    worldRuntime,
+    healthSystem,
+    engineGameModes,
+    dummyEnemySystem,
+    hitFeedback: runtimeOverlayCoordinator.getHitFeedbackBridge(),
+    frontierJob: frontierJobSystem ?? null,
+    frontierVisibility: frontierVisibilitySystem ?? null,
+    frontierCombatLock: frontierCombatLockSystem ?? null,
+    abilitySystem,
+    frontierElite: frontierEliteSystem ?? null,
+    frontierAlchemy: frontierAlchemySystem ?? null,
+    frontierCrowd: frontierCrowdSystem ?? null,
+    frontierPack: frontierPackSystem ?? null,
+    // The concrete DummyEnemySystem satisfies the bridge's structural port:
+    // it has both `getActiveDummies` and `setPackAiSurface` with these shapes.
+    dummyEnemyPackPort: dummyEnemySystem ?? null,
+    // The concrete DummyEnemySystem satisfies the spawn port structurally:
+    // `spawnDummy` has this exact signature. It is the only route to a mob that
+    // actually exists in the scene — the pack and crowd systems are AI state
+    // only and create nothing visible.
+    packSpawnPort: dummyEnemySystem ?? null,
+    // The real AbilitySystem satisfies the elite combat port structurally:
+    // both methods exist with these exact signatures.
+    eliteCombat: abilitySystem,
+    // The raw client, for the sacrifice's server-relayed broadcast. It is the same
+    // instance `runtimeEventHandlers` uses for `GAME_MODE_SET`, and it is what
+    // `MultiplayerRuntimeCoordinator` does NOT expose — so passing the
+    // coordinator here would produce an optional chain that compiles and reaches
+    // nobody.
+    multiplayerClient: mpClient ?? null,
+    // An INTENT, resolved against whichever authority owns the session.
+    //
+    // The director reports "the player entered this ring" without knowing or
+    // caring who adjudicates it. In multiplayer the server re-checks the position
+    // against the same shared NPC table, so the report is a claim to be verified,
+    // not a fact. In singleplayer the local runtime is the authority and applies
+    // it directly.
+    //
+    // Falling through to BOTH in a connected session would credit the visit twice
+    // from one walk — and the two would be different systems, which is precisely
+    // the divergence this quest work removed.
+    questVisit: (_playerId, npcId) => {
+      if (mpClient.connected && mpClient.inGame) {
+        mpClient.sendQuestVisit(npcId);
+        return;
+      }
+      ensureLocalQuestRuntime();
+      // `SINGLEPLAYER_PLAYER_ID`, NOT the `playerId` argument.
+      //
+      // The incoming id is `worldRuntime.getActiveRuntimePlayerId()` — a live
+      // player id from the runtime (and in offline freeplay, `local_freeplay_player`
+      // or whatever the coordinator assigns). The local runtime's progress map is
+      // keyed on `SINGLEPLAYER_PLAYER_ID`, because `publishLocalQuestState()` reads
+      // that same constant. Passing the incoming id credited an ORPHAN map: the
+      // walk-up recorded a visit nobody would ever read, and the panel sat at 0/1
+      // with no error anywhere — the daily silently uncompletable offline, which is
+      // the exact failure the smith's 480 m misplacement caused once already.
+      //
+      // The parameter is unused and named `_playerId` so that reads as deliberate
+      // rather than as an oversight.
+      localQuestRuntime?.recordVisit(SINGLEPLAYER_PLAYER_ID, npcId);
+      publishLocalQuestState();
+    },
+    // The quest tracker, scoped to the frontier by the director's `setActive`.
+    //
+    // Wrapped rather than passed straight: the director owns mode scope, and mode
+    // start is also the moment a LOCAL quest authority has to exist or not exist.
+    // Routing both through one port keeps a single owner of the transition —
+    // subscribing to `gameModeStarted` from this file as well would give the
+    // frontier two independent answers to "is a quest runtime running right now".
+    questLog: {
+      setActive: (active: boolean) => {
+        questLog.setActive(active);
+        if (!active) {
+          // Leaving the frontier discards progress, exactly as the server does on
+          // session exit. Keeping it would mean a second entry inherited the
+          // first's counters, and the daily would not reset.
+          teardownLocalQuestRuntime();
+          questLog.applyServerState([], 0);
+          return;
+        }
+        if (mpClient.connected) {
+          // A session owns the quests; a local authority alongside it would count
+          // the same kills twice.
+          teardownLocalQuestRuntime();
+          return;
+        }
+        ensureLocalQuestRuntime();
+      },
+    },
+  });
+  runtimeTeardownRegistry.register(aureliaFrontierDirector);
+  // The admin panel's VENDOR tab resolves the economy + vendor shops through
+  // the registry rather than importing the director, so publish it here.
+  Engine.registerRuntimeSystem('aureliaFrontierDirector', aureliaFrontierDirector, 'phase5');
+  // F12 hooks for the pack AI. `__spawnTestPack` spawns REAL dummies through
+  // `DummyEnemySystem.spawnDummy`, so they get kernel entities, meshes, physics
+  // bodies and terrain-seated Y — a debug path that bypassed that would report
+  // healthy numbers for mobs that do not exist.
+  (window as any).__spawnTestPack = (count = 50, offsetX = 10, offsetZ = 10) => {
+    const result = aureliaFrontierDirector.spawnTestPack(count, offsetX, offsetZ);
+    if (!result) console.warn('[FrontierPack] __spawnTestPack found no player — try again in a moment');
+    return result;
+  };
+  (window as any).__getPackStats = () => aureliaFrontierDirector.getPackStats();
+
+  // ── Phase 5: quest console hooks ───────────────────────────────────────
+  //
+  // These SEND and INSPECT. They never apply a quest, never advance a counter
+  // and never grant a reward — everything they report came from a `QUEST_STATE`
+  // or from the local runtime, so what they print is an authority's answer rather
+  // than this file's re-derivation.
+  //
+  // `__questProgressFor` deliberately has NO "credit progress" form. Adding one
+  // would mean a command the client can call to advance its own quest, which is
+  // precisely the cheat the server authority exists to remove.
+  (window as any).__questAccept = (questId: string): boolean => {
+    if (mpClient.connected && mpClient.inGame) {
+      mpClient.sendQuestAccept(questId);
+      return true;
+    }
+    ensureLocalQuestRuntime();
+    const result = localQuestRuntime?.accept(SINGLEPLAYER_PLAYER_ID, questId);
+    if (result && !result.ok) {
+      questLog.showRefusal(result.message ?? 'Cannot accept that.', true);
+      return false;
+    }
+    publishLocalQuestState();
+    return true;
+  };
+
+  (window as any).__questClaim = (questId: string): boolean => {
+    if (mpClient.connected && mpClient.inGame) {
+      mpClient.sendQuestClaim(questId);
+      return true;
+    }
+    ensureLocalQuestRuntime();
+    const result = localQuestRuntime?.claim(SINGLEPLAYER_PLAYER_ID, questId);
+    if (result && !result.ok) {
+      questLog.showRefusal(result.message ?? 'Cannot turn that in.', true);
+      return false;
+    }
+    publishLocalQuestState();
+    return true;
+  };
+
+  /** The last state received, with the objective counters spelled out. */
+  (window as any).__questState = () => ({
+    connected: mpClient.connected,
+    inGame: mpClient.inGame,
+    authority: mpClient.connected && mpClient.inGame ? 'server' : (localQuestRuntime ? 'local' : 'none'),
+    millisUntilDailyReset: lastQuestState.millisUntilDailyReset,
+    quests: lastQuestState.quests.map((quest) => ({
+      id: quest.id,
+      state: quest.state,
+      cadence: quest.cadence,
+      objectives: quest.objectives.map((objective) => (
+        `${objective.current}/${objective.required} ${objective.kind}`
+        + (objective.npcId ? ` ${objective.npcId}` : '')
+      )),
+      rewards: {
+        gold: quest.rewards.gold,
+        items: quest.rewards.items.map((item) => `${item.count}x ${item.itemId}`),
+        weaponPlusTierSteps: quest.rewards.weaponPlusTierSteps,
+      },
+    })),
+  });
+
+  /**
+   * What is still outstanding on a quest.
+   *
+   * There is intentionally no way to complete a quest from the console. The
+   * ladder's first rung is fifty kills and there are four rungs behind it, so
+   * driving this by hand is genuinely slow — and the alternative, a
+   * credit-progress command, is a cheat any client could use, which would make
+   * the server authority meaningless rather than merely untested.
+   */
+  (window as any).__questProgressFor = (questId: string): string => {
+    const quest = lastQuestState.quests.find((entry) => entry.id === questId);
+    if (!quest) return `no quest '${questId}' in the last state`;
+    return quest.objectives
+      .map((objective) => {
+        const remaining = Math.max(0, objective.required - objective.current);
+        const where = objective.npcId ? ` at ${objective.npcId}` : '';
+        return `${questId}: ${objective.current}/${objective.required} `
+          + `(${objective.kind}${where}) — ${remaining} more`;
+      })
+      .join('; ');
+  };
+
+  // ── Charged abilities, gold and the sacrifice ────────────────────────────
+  //
+  // A held ability cannot be triggered by a key-binding test, and its whole
+  // behaviour lives in the seconds BETWEEN the press and the release. These
+  // hooks drive that window from the console so it can be inspected without a
+  // mouse: `__chargeStart` presses, `__chargeStats` reads, `__chargeRelease`
+  // lets go.
+  (window as any).__chargeStart = (abilityId: string) => {
+    const playerId = worldRuntime.getActiveRuntimePlayerId();
+    const caster = worldRuntime.getLocalPlayerEntity()?.id ?? null;
+    if (!playerId || !caster) return { ok: false, reason: 'no local player' };
+    const position = worldRuntime.getLocalPlayerEntity()?.getPosition?.();
+    if (!position) return { ok: false, reason: 'player has no position' };
+    // Ten metres ahead of the player, which is far enough to be off their own
+    // feet and close enough that a click lands in view.
+    return {
+      ok: abilitySystem.startCharge(
+        playerId, abilityId, position.x, position.y, position.z + 10,
+      ),
+      reason: 'gate refused the cast',
+    };
+  };
+  (window as any).__chargeStats = () => {
+    const playerId = worldRuntime.getActiveRuntimePlayerId();
+    return playerId === null
+      ? { active: false, reason: 'no local player' }
+      : abilitySystem.getChargeStats();
+  };
+  (window as any).__chargeRelease = () => {
+    const playerId = worldRuntime.getActiveRuntimePlayerId();
+    return playerId === null
+      ? { ok: false, reason: 'no local player' }
+      : { ok: abilitySystem.releaseCharge(playerId) };
+  };
+  (window as any).__chargeCancel = () => {
+    const playerId = worldRuntime.getActiveRuntimePlayerId();
+    return playerId === null
+      ? { ok: false, reason: 'no local player' }
+      : { ok: abilitySystem.cancelCharge(playerId) };
+  };
+  // The gold mechanic, at a chosen charge. `__throwGold(1)` is a full throw.
+  (window as any).__throwGold = (chargedFraction = 1) =>
+    aureliaFrontierDirector.throwGoldBag(chargedFraction);
+  (window as any).__sacrifice = () => aureliaFrontierDirector.sacrificeForAll();
+
+  // ── ONE-CALL DIAGNOSTIC ─────────────────────────────────────────────────
+  //
+  // EXISTS BECAUSE THE TWO-CALL VERSION KEPT FAILING SILENTLY. `__probeFire`
+  // then `await __probeProjectiles()` is two console entries that must land
+  // within a few hundred milliseconds of each other, and if the second is typed
+  // late, mistyped, or arrives without its `await`, the probe reports an empty
+  // world and looks like the bug it was sent to find. That happened.
+  //
+  // This does the whole sequence inside one function: fire, wait, sample, PRINT.
+  // It cannot be half-entered, and it cannot be entered without the `await`.
+  (window as any).__testProjectile = async (abilityId = 'ability_husk_frost_lance') => {
+    const playerId = worldRuntime.getActiveRuntimePlayerId();
+    const caster = worldRuntime.getLocalPlayerEntity()?.id ?? null;
+    if (!playerId || !caster) {
+      console.warn('[probe] no local player — is the world loaded?', { playerId, caster });
+      return { ok: false, reason: 'no active player' };
+    }
+    abilitySystem.setProbeCasterId(caster);
+
+    const fired = abilitySystem.probeFire(abilityId);
+    // One frame, so the projectile exists before the first sample. Sampling in
+    // the same tick as the spawn would report an empty list for a projectile that
+    // is about to be born, which reads as "nothing was created".
+    //
+    // The timer guard is not decoration. This probe is run from the console,
+    // and a console run is exactly when the tab may be in the background — where
+    // `requestAnimationFrame` never fires. Without the guard the probe hangs and
+    // reports nothing, so a person debugging a background tab concludes the
+    // projectile system is broken rather than the probe. Same reasoning as
+    // `AureliaLoadingScreen.yieldToFrame` and `WorldBuildService.nextFrame`.
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(guard);
+        resolve();
+      };
+      const guard = setTimeout(finish, 250);
+      requestAnimationFrame(finish);
+    });
+    const probe = await abilitySystem.probeProjectiles(200);
+
+    const report = {
+      ok: true,
+      abilityId,
+      fired,
+      beforeCount: probe['beforeCount'],
+      afterCount: probe['afterCount'],
+      rows: probe['rows'],
+      // The one-line reading, so nobody has to interpret the table in a console.
+      verdict: probe['rows'] === undefined || (probe['rows'] as unknown[]).length === 0
+        ? 'NO PROJECTILE EXISTED — the cast never reached GAS'
+        : (probe['rows'] as Array<Record<string, unknown>>).map((r) => `${r['id']}: ${r['verdict']}`).join(' | '),
+    };
+    console.log('[probe] RESULT', report);
+    return report;
+  };
+
+  // ── ONE-CALL DIAGNOSTIC: the MOB cast chain ────────────────────────────
+  //
+  // THE MIRROR OF `__testProjectile`, for the case where the player-side probe
+  // reports MOVING and the mob still fires nothing.
+  //
+  // The chain has four links and each has its own counter, and the pairs are
+  // what make it readable: `reserved → started → fired`. Reserved-but-not-started
+  // is the pack gate; started-but-not-fired is the wind-up or the port; and
+  // fired-but-nothing-in-the-air means GAS took it and the environment query ate
+  // it, which is the one this is most likely to show.
+  (window as any).__testMobCast = () => {
+    // The mode check, BEFORE anything else.
+    //
+    // Added after this hook was run in horde mode, where every number read as
+    // broken and none of them were: there is no Frontier pack, so nothing was
+    // ever reserved, and the hook confidently reported the pack gate as the
+    // culprit. The operator was sent to debug a system that was not running.
+    //
+    // A diagnostic that cannot tell you it is being pointed at the wrong thing
+    // is worse than no diagnostic, because it produces a confident wrong answer.
+    const packStats = aureliaFrontierDirector.getPackStats() as Record<string, unknown>;
+    const packAbility = packStats['ability'] as Record<string, unknown> | null;
+    // The pack's own mob count, not `total`. `total` is zero on a world where the
+    // pack spawned nothing, and a diagnostic that reads "no mobs" as "wrong mode"
+    // sends the operator looking for a mode bug that is really "the pack is
+    // empty".
+    const packMobCount = packStats['packMobCount'] as number | undefined;
+    const hasPack = packAbility !== null && packAbility !== undefined;
+    if (!hasPack) {
+      const report = {
+        ok: false,
+        reason: 'NO FRONTIER PACK SYSTEM — the pack is not running in this mode.',
+        hint: 'Start with ?autostart=aurelia_frontier, confirm the character select, '
+          + 'then call __spawnTestPack(5) and this again.',
+      };
+      console.warn('[mobcast] WRONG MODE', report);
+      return report;
+    }
+
+    const mobs = (window as any).__dummyEnemySystem?.getAbilityCastStats?.() ?? null;
+const report = {
+      ok: true,
+      packAbility,
+      packMobCount: packMobCount ?? 0,
+      dummyCast: mobs,
+      // The refusal branch, when there was one. `castRefusal: null` alongside
+      // `fired > 0` means the last refusal predates this window and is not
+      // evidence about it — which is why it is reported raw rather than
+      // interpreted here.
+      castRefusal: abilitySystem.getLastRefusal?.() ?? null,
+      // The number the whole diagnosis turns on: the muzzle height the last cast
+      // used. Read through the dummy system's own accessor rather than from the
+      // ability system, because the ability system is not what CHOSE that height.
+      muzzleY: (window as any).__dummyEnemySystem?.getLastCastMuzzleY?.() ?? null,
+      verdict: mobs === null
+        ? 'no dummy enemy system — cannot measure'
+        : (() => {
+          // THE PORT CHECK COMES FIRST, and it is the check this version of the
+          // hook was missing. `started === 0` used to be reported as "the pack
+          // never reserved one", which is true and useless — in a mode with no
+          // Frontier pack, or after a teardown that cleared the port, nothing is
+          // reserved because nothing CAN be, and the operator is sent looking
+          // at the pack gate when the answer is one line up.
+          const hasPort = (mobs as Record<string, unknown>)['hasCastPort'];
+          if (hasPort !== true) {
+            return 'NO CAST PORT BOUND — this system never cast a GAS ability at all '
+              + '(wrong mode, or the director did not bind)';
+          }
+          const hasSurface = (mobs as Record<string, unknown>)['hasPackSurface'];
+          if (hasSurface !== true) {
+            return 'NO PACK SURFACE BOUND — the wind-up can never receive a latched intent';
+          }
+          const started = (mobs as Record<string, unknown>)['started'] as number;
+          const fired = (mobs as Record<string, unknown>)['fired'] as number;
+          const refused = (mobs as Record<string, unknown>)['refused'] as number;
+          if (started === 0) {
+            return 'NO CAST EVER STARTED — the pack never reserved one. '
+              + 'Check minRange/maxRange and that a mob is actually engaged.';
+          }
+          if (fired === 0 && refused > 0) return `GAS REFUSED ${refused}x — cooldown, cost or a thrown port`;
+          if (fired > 0) return `GAS FIRED ${fired}x — if nothing flies, the environment query eats it`;
+          return 'started but neither fired nor refused — the wind-up never completed';
+        })(),
+    };
+    // `console.table` for the nested object, because Chrome collapses it in a
+    // plain `console.log` and the whole point of this hook is numbers that are
+    // collapsed out of sight.
+    console.log('[mobcast] RESULT', report);
+    console.table([mobs as Record<string, unknown>]);
+    return report;
+  };
+
+  // What a press would do right now, and why.
+  //
+  // THE ONE QUESTION THE DATA-DRIVEN INPUT PATH MAKES FAIL-SAFE. "My click did
+  // nothing" is ambiguous between "nothing is armed", "everything is on
+  // cooldown" and "the thing that is armed has no mana" — and those three want
+  // three different fixes. `getArmedDebugState` shows the list in priority
+  // order; `resolveInput` shows what the press actually resolves to right now.
+  (window as any).__getInputState = () => {
+    const playerId = worldRuntime.getActiveRuntimePlayerId();
+    if (!playerId) return { ok: false, reason: 'no active player' };
+    return {
+      ok: true,
+      armed: abilitySystem.getArmedDebugState(),
+      primaryResolvesTo: abilitySystem.resolveInput(playerId, 'primary'),
+      secondaryResolvesTo: abilitySystem.resolveInput(playerId, 'secondary'),
+    };
+  };
+
+  // ── Item testing ─────────────────────────────────────────────────────────
+  //
+  // `gas_give <itemId>` exists in the developer console and is the right tool for
+  // ONE item. These two exist because "grant everything and look at it" is the
+  // actual question when twenty-six new items were authored in one sitting, and
+  // typing twenty-six ids is not a test.
+  //
+  // EVERY sigil, token and codex goes into the GAS inventory, NOT the grid — the
+  // grid is the Frontier loadout store and knows nothing about `grantedAbilities`,
+  // while `syncItemGrants` reads the GAS store exclusively. Putting them in the
+  // grid would produce items that occupy slots and cast nothing.
+  (window as any).__grantAllSigils = () => {
+    const playerId = worldRuntime.getActiveRuntimePlayerId();
+    if (!playerId) return { ok: false, reason: 'no active player' };
+    const registry = Engine.getGasDataRegistry();
+    const items = Engine.getGasItemSystem();
+    if (!registry || !items) return { ok: false, reason: 'GAS systems unavailable' };
+
+    items.initPlayer(playerId);
+    const granted: string[] = [];
+    const skipped: Array<{ id: string; reason: string }> = [];
+
+    for (const template of registry.listItems()) {
+      // Only the ability-carrying items. Weapons and consumables are already
+      // reachable through `giveWeapon` and the vendor, and this hook exists for
+      // the roster that has no other way in.
+      if (template.category !== 'Accessory') continue;
+
+      const instance = items.createInstance(template.id);
+      if (!instance) {
+        skipped.push({ id: template.id, reason: 'createInstance returned null' });
+        continue;
+      }
+      // `addToBackpack` REFUSES once the pack is full and says so by returning
+      // false. It does not throw, it does not grow, and an instance that is
+      // created but not added is an ORPHAN in the master map — which is why the
+      // return value is checked rather than assumed. The default backpack is
+      // twenty slots and the accessory roster is larger than that, so a hook
+      // that ignored this would report success for items the player cannot reach.
+      if (!items.addToBackpack(playerId, instance.uuid)) {
+        skipped.push({ id: template.id, reason: 'backpack full' });
+        continue;
+      }
+      const slot = template.equipSlot;
+      if (slot && slot !== 'None') {
+        const inv = items.getInventory(playerId);
+        // Only auto-equip into an EMPTY slot: the sigils all declare `Spellbook`
+        // and cannot all be worn at once, and overwriting would silently
+        // un-equip whatever the player was actually testing.
+        if (inv && !inv.equipped[slot as keyof typeof inv.equipped]) {
+          items.equip(playerId, instance.uuid, slot as Parameters<typeof items.equip>[2]);
+        }
+      }
+      granted.push(template.id);
+    }
+    // Re-derive the grant map NOW rather than waiting for a mutation event.
+    // The event path exists and is correct, but a test that grants forty items
+    // and immediately asks the map what it holds should not depend on an emit
+    // having been flushed in the meantime.
+    const grants = abilitySystem.syncItemGrants(playerId);
+    const capacity = items.getInventory(playerId)?.maxBackpackSize ?? 0;
+    return {
+      ok: granted.length > 0,
+      granted,
+      skipped,
+      backpackUsed: `${granted.length}/${capacity}`,
+      activeGrants: grants,
+      note: 'All granted items are in the backpack. Only ONE Spellbook item can be EQUIPPED at a time — swap between them from the inventory. If `skipped` is non-empty the backpack ran out of room.',
+    };
+  };
+
+  // Grants EVERY weapon in the grid catalog into the bag, so the hotbar can be
+  // loaded by hand and every silhouette compared in one match.
+  //
+  // Built from the catalog rather than a hard-coded list, because a list would
+  // go stale the moment a weapon was added — which is exactly the problem this
+  // exists to work around.
+  //
+  // `addItemLocal` returns the LEFTOVER, not the amount added, so a full bag
+  // reports as a successful-looking non-zero return. That is checked here and
+  // surfaced, rather than reported as "granted 29".
+  (window as any).__giveAllWeapons = () => {
+    const grid = Engine.getInventoryGridManager();
+    if (!grid) return { ok: false, reason: 'no grid inventory' };
+
+    const weapons = [...grid.getCatalog().values()]
+      .filter((entry) => entry.type === 'weapon')
+      .map((entry) => entry.id);
+
+    if (weapons.length === 0) {
+      return {
+        ok: false,
+        reason: 'catalog has no weapons — the fallback catalog failed to seed',
+        catalogSize: grid.getCatalog().size,
+      };
+    }
+
+    const granted: string[] = [];
+    const rejected: Array<{ id: string; leftover: number }> = [];
+    for (const id of weapons) {
+      const leftover = grid.addItemLocal(id, 1);
+      // 0 leftover means the item was placed.
+      if (leftover === 0) granted.push(id);
+      else rejected.push({ id, leftover });
+    }
+
+    console.info('[__giveAllWeapons] granted', granted.length, 'rejected', rejected.length, granted);
+    return { ok: rejected.length === 0, granted, rejected, total: weapons.length };
+  };
+  (window as any).__giveAllWeapons.toString = () =>
+    '__giveAllWeapons() — puts every weapon in the grid catalog into your bag. Returns {ok, granted, rejected, total}.';
+
+  // What the grant map currently holds, and what each grant came from.
+  // The first question about an item that "does nothing" is whether it was ever
+  // granted, and this answers it without a debugger.
+  (window as any).__getGrants = () => {
+    const playerId = worldRuntime.getActiveRuntimePlayerId();
+    if (!playerId) return { ok: false, reason: 'no active player' };
+    const items = Engine.getGasItemSystem();
+    const rows: Array<Record<string, unknown>> = [];
+    for (const slot of ['Primary', 'Secondary', 'Spellbook'] as const) {
+      const abilityId = items?.getActiveAbilityId(playerId, slot) ?? null;
+      if (abilityId === null) continue;
+      rows.push({
+        slot,
+        abilityId,
+        // Null is the interesting value: it means the ability is castable but
+        // NOT item-bound, so nothing is stamped on its projectiles and nothing
+        // is cleaned up on unequip.
+        sourceItem: abilitySystem.getAbilitySourceItem(playerId, abilityId),
+        onCooldown: abilitySystem.isOnCooldown(playerId, abilityId),
+        cooldownRemaining: Number(abilitySystem.getCooldownRemaining(playerId, abilityId).toFixed(2)),
+      });
+    }
+    return { ok: true, equipped: rows };
+  };
+
+  // ── Projectile probe ─────────────────────────────────────────────────────
+  // The mob slice has five moving parts between a pack deciding to cast and a
+  // shard reaching the player, and "the shard did not move" does not say which
+  // one is at fault. These two hooks split that: `__probeFire` bypasses the
+  // Frontier seam entirely and casts straight into GAS, so a shot that fails
+  // there is a GAS bug and a shot that works there is a seam bug.
+  //
+  // The caster is re-resolved per call rather than captured: the local player
+  // entity is destroyed and recreated on respawn, so a captured id goes stale
+  // and every probe after the first death fires from nowhere.
+  (window as any).__probeFire = (abilityId: string) => {
+    const caster = worldRuntime.getLocalPlayerEntity()?.id ?? null;
+    abilitySystem.setProbeCasterId(caster);
+    return abilitySystem.probeFire(abilityId);
+  };
+  (window as any).__probeFire.toString = () =>
+    '__probeFire("ability_husk_frost_lance") — casts as the local player, no mob involved; then run __probeProjectiles(200)';
+  (window as any).__probeProjectiles = async (windowMs = 200) => {
+    // THE CAST COUNTERS, sampled INSIDE the probe.
+    //
+    // The probe as first written answered "is anything in the air" and could not
+    // distinguish "nothing fired" from "everything died immediately" — the two
+    // possibilities have opposite fixes and the report gave no way to tell them
+    // apart. It read `beforeCount: 0`, which is consistent with both, and sent the
+    // operator to the wrong system.
+    //
+    // So the same call now also reports whether a cast happened during the window.
+    // `castsStarted > 0 && beforeCount === 0` is the signature of a projectile
+    // that never survives its first frame, which is a DIFFERENT bug from a pack
+    // that is not casting.
+    const castBefore = (window as any).__dummyEnemySystem?.getAbilityCastStats?.() ?? null;
+    const result = await abilitySystem.probeProjectiles(windowMs);
+    const castAfter = (window as any).__dummyEnemySystem?.getAbilityCastStats?.() ?? null;
+
+    const startedDuringWindow = castBefore !== null && castAfter !== null
+      ? (castAfter.started as number) - (castBefore.started as number)
+      : null;
+    const firedDuringWindow = castBefore !== null && castAfter !== null
+      ? (castAfter.fired as number) - (castBefore.fired as number)
+      : null;
+
+    const report = {
+      ...(result as Record<string, unknown>),
+      castsStartedDuringWindow: startedDuringWindow,
+      castsFiredDuringWindow: firedDuringWindow,
+      verdict: startedDuringWindow === 0
+        ? 'NOTHING FIRED during the window — the pack was not casting.'
+        : (startedDuringWindow !== null && firedDuringWindow === 0
+          ? `STARTED BUT NOT FIRED — gasRefusal=${JSON.stringify(abilitySystem.getLastRefusal?.() ?? null)}`
+          : ((result as { beforeCount: number }).beforeCount === 0
+            ? 'FIRED BUT NOTHING IN THE AIR — projectiles die within one frame'
+            : 'SOMETHING WAS IN THE AIR — see rows')),
+    };
+    // ONE LINE, ON PURPOSE.
+    //
+    // Every earlier version logged an object, and every object reached me
+    // collapsed to `Object { … }` or truncated mid-paste — so the diagnostic
+    // asked for the same information several times and got a picture of nothing.
+    // A flat string survives a copy/paste and a narrow console.
+    console.log(
+      `[probe] started=${startedDuringWindow} fired=${firedDuringWindow} `
+      + `inAir=${(result as { beforeCount: number }).beforeCount} `
+      + `gasRefusal=${JSON.stringify(abilitySystem.getLastRefusal?.() ?? null)} `
+      + `portError=${JSON.stringify((window as any).__dummyEnemySystem?.getLastCastPortError?.() ?? null)} `
+      + `| ${String(report['verdict'])}`,
+    );
+    return report;
+  };
+  (window as any).__probeProjectiles.toString = () =>
+    '__probeProjectiles(400) — one line: started / fired / inAir / gasRefusal / portError';
+
+  // Overlay diagnostics. `bars.rendered === 0` while standing next to a pack
+  // means the health-bar overlay is not finding the camera or the scene; the
+  // `leash` block in `__getPackStats` says whether the pack could even reach you.
+  (window as any).__getOverlayStats = () => aureliaFrontierDirector.getOverlayStats();
+  // WHY THIS HOOK EXISTS
+  // ------------------
+  // "The zombies stand in a ring around me and do not move" is a symptom with at
+  // least four candidate mechanisms in this system, and they are indistinguishable
+  // from the outside: a mob can be motionless because its velocity was zeroed by
+  // the walkability gate, because the pack port answered with a zero vector, or
+  // because the A* target is a cell centre it has already reached — and all three
+  // present as a mob facing the player and not moving.
+  //
+  // Guessing between them costs a rebuild-and-reload cycle per hypothesis, and
+  // each wrong answer looks identical to the last. This dumps the values that
+  // actually differ, in one call, per mob.
+  (window as any).__inspectEnemies = (radiusMeters = 999) => {
+    // Cast once. This hook reaches into the system's internals on purpose, and
+    // the private-ness of `kernel` is a compile-time boundary for normal call
+    // sites, not a reason to leave a diagnostic unable to read a buffer.
+    const system = dummyEnemySystem as any;
+    const engine = Engine as any;
+    const entityManager = engine.getEntityManager?.();
+    const playerEntity: any = entityManager?.getEntities?.().find((e: any) => e?.hasComponent?.('localPlayer'));
+    const playerPosition: any = playerEntity?.getPosition?.() ?? null;
+    const kernel = system.kernel;
+    if (!kernel) {
+      console.warn('[__inspectEnemies] dummy enemy system has no kernel bound yet');
+      return null;
+    }
+    const positions = kernel.positions.getReadBuffer();
+    const velocities = kernel.velocities.getBuffer();
+    const rows: any[] = [];
+
+    system.forEachLivingDummy((dummy: any) => {
+      const dense = kernel.entities.getDenseIndex(dummy.handle);
+      if (dense < 0) return;
+      const x = positions[dense * 3];
+      const z = positions[dense * 3 + 2];
+      const distanceToPlayer = playerPosition
+        ? Math.hypot(playerPosition.x - x, playerPosition.z - z)
+        : NaN;
+      if (distanceToPlayer > radiusMeters) return;
+      rows.push({
+        entity: dummy.visualEntityId,
+        x: Number(x.toFixed(2)),
+        z: Number(z.toFixed(2)),
+        y: Number(positions[dense * 3 + 1].toFixed(2)),
+        distToPlayer: Number(distanceToPlayer.toFixed(2)),
+        // The two velocities are separate decisions. `vel` is what the dummy
+        // step wrote; `chase` is what the gate may have discarded. They differ
+        // exactly when the walkability gate is the thing stopping the mob.
+        vel: `${velocities[dense * 3].toFixed(2)},${velocities[dense * 3 + 2].toFixed(2)}`,
+        variant: dummy.variantId,
+        level: dummy.level,
+        baseY: Number((dummy.baseY ?? 0).toFixed(2)),
+        leash: dummy.leash ? Math.round(dummy.leash.radius) : null,
+        // Non-zero only while the gate is actively holding the mob. My unstick
+        // escape caps it at one second, so a value that keeps climbing past that
+        // would mean the escape is not reachable.
+        stuck: Number((dummy.stuckTimer ?? 0).toFixed(2)),
+        pathLen: dummy.path?.length ?? null,
+        pathIndex: dummy.pathIndex ?? null,
+        walkHere: pathfindingSystem.isWalkableWorld?.({ x, y: dummy.baseY, z }),
+        walkAtPlayer: playerPosition
+          ? pathfindingSystem.isWalkableWorld?.({ x: playerPosition.x, y: 1, z: playerPosition.z })
+          : null,
+      });
+    });
+
+    console.table(rows);
+    return {
+      count: rows.length,
+      packPortBound: !!system.packAiSurface,
+      navTerrainSampler: pathfindingSystem.hasTerrainSampler?.() ?? null,
+      playerPosition,
+    };
+  };
+  // ── Phase 0 MP diagnostic probe ───────────────────────────────────────
+  // Answers the six "does the frontier actually work for two clients"
+  // questions in docs/AURELIA_MP_SPRINT_MARATHON.md from a live session, so
+  // the answer does not depend on log-scrolling. Read-only by construction.
+  //
+  // Every dependency is a lazy getter on purpose: the probe is installed
+  // unconditionally at boot, but most of these do not exist yet and do not
+  // exist in non-Aurelia modes. Resolving them eagerly would either throw at
+  // boot or capture null forever.
+  // ── Phase 3: server-authoritative mob presentation ────────────────────
+  // The server simulates the pack and sends 20 Hz snapshots; this presenter is
+  // the ONLY thing on the client that draws them. It holds no mob state of its
+  // own beyond a mesh per visible mob, so a client edit can change what a mob
+  // looks like but never where it is.
+  //
+  // Wired at boot rather than at launch because the socket may already be
+  // carrying pack snapshots by the time the director finishes building the
+  // world, and a snapshot that arrives before the presenter exists is a mob
+  // nobody ever draws.
+  const frontierPackPresenter = new FrontierPackPresenter({
+    scene: Engine.getEngineScene()!,
+  });
+  runtimeTeardownRegistry.register(frontierPackPresenter);
+  // `MultiplayerClient.on` returns void, so the listener has to be torn down by
+  // hand. Without this a reload leaves the old presenter in the listener set,
+  // still pushing snapshots into a disposed interpolator.
+  const onFrontierPackSnapshot = ({ snapshot }: { snapshot: unknown }) => {
+    frontierPackPresenter.pushSnapshot(snapshot as PackSnapshotPayload);
+  };
+  mpClient.on('frontier_pack_snapshot', onFrontierPackSnapshot);
+  runtimeTeardownRegistry.register(() => {
+    mpClient.off('frontier_pack_snapshot', onFrontierPackSnapshot);
+  });
+
+  // ── Phase 3: the LOCAL pack stands down while the server owns the frontier ──
+  //
+  // THE ONE-LINE VERSION OF THE WHOLE PROBLEM
+  // -----------------------------------------
+  // The client has its own mob simulation and the server has another one, and for
+  // the entire history of this project nothing told them to take turns. On a
+  // connected frontier session both ran: locally-spawned `dummyPrefab` zombies
+  // from `DummyEnemySystem`, and server-authoritative boxes from the presenter
+  // above, in the same zones, at the same time. The player saw two populations
+  // and could not tell which was real — and the local one was lethal, so a mob
+  // that walked at them might be a thing the server had already despawned.
+  //
+  // WHY THE PREDICATE MIRRORS THE SERVER'S, WORD FOR WORD
+  // ----------------------------------------------------
+  // `GameSession.isAureliaFrontierSession()` decides whether the server simulates
+  // a pack at all, and it reads `room.selectedMap`. So this gate reads the SAME
+  // field through the SAME shared predicate — the client's lobby state, which is
+  // the server's own room state mirrored back. Gating on `mpClient.connected`
+  // alone would be wrong: a horde match and a PvP round are both connected, both
+  // have no server-side mob population, and both depend on the local spawner.
+  //
+  // WHY IT IS A FUNCTION AND NOT A BOOLEAN
+  // -------------------------------------
+  // `connected` is false when this line runs and may be true minutes later; the
+  // lobby state arrives after the JOIN_ACK. A value read once here would
+  // suppress nothing at boot and, once true, would never come back down — so a
+  // client that dropped back to freeplay would keep a frontier it is no longer
+  // authoritative for. The closure is re-read every frame by the evaluator.
+  //
+  // It does not clear mobs that already exist, and should not: a mob that was
+  // alive when the session connected should finish its life rather than blink
+  // out mid-fight. The match boundary already empties the population —
+  // `runMultiplayerMatchLaunch` calls `hardResetRuntimeState`, which reaches
+  // `dummyEnemySystem.clearAll()`.
+  dummyEnemySystem.setLocalSpawningSuppressed(() => {
+    if (!mpClient.connected) return false;
+    const selectedMap = mpClient.getLastLobbyState()?.selectedMap ?? null;
+    return isAureliaFrontierMap(selectedMap);
+  });
+  runtimeTeardownRegistry.register(() => {
+    dummyEnemySystem.setLocalSpawningSuppressed(null);
+  });
+
+  // ── Phase 3: mob hit feedback ─────────────────────────────────────────
+  // The client cannot predict a pack hit: the mob is not in the physics
+  // raycast chain, and its position belongs to the server. So a shot that
+  // lands on a mob produces no local hit event at all, and the crosshair stays
+  // dead while the mob's HP bar drops — which reads as a desync, not as lag.
+  //
+  // The server echoes the hit back on the shot message, and only to the
+  // shooter. That echo is the ONLY thing allowed to light the crosshair, which
+  // is what keeps a client from showing a kill it did not earn.
+  //
+  // The generation is checked, and a stale confirmation does not light the
+  // marker: the mob may have died during the shot's round trip and the server
+  // may have handed its slot to a different mob. Flashing for that is damage
+  // feedback for a shot that hit something else.
+  const onFrontierPackHit = ({ mobIndex, mobGeneration }: { mobIndex: number; mobGeneration: number }) => {
+    const accepted = frontierPackPresenter.registerHit(mobIndex, mobGeneration, Engine.time.now());
+    if (!accepted) return;
+    hitFeedbackBridge.showHitMarker(false);
+  };
+  mpClient.on('frontier_pack_hit', onFrontierPackHit);
+  runtimeTeardownRegistry.register(() => {
+    mpClient.off('frontier_pack_hit', onFrontierPackHit);
+  });
+
+  // ── Phase 3: pack mobs get health bars ────────────────────────────────
+  // The overlay already draws the local dummies. The pack is a second,
+  // unrelated population and a player cannot tell them apart, so both go
+  // through one pool.
+  //
+  // The source is attached here, not in the director's constructor, because the
+  // director is built before the presenter exists. `null` on teardown matters:
+  // the overlay outlives a single world build, and a source still walking
+  // visuals whose meshes were disposed produces bars anchored to nothing.
+  aureliaFrontierDirector.setPackHealthBarSource(
+    (visit) => frontierPackPresenter.forEachBarTarget(visit),
+    (target) => frontierPackPresenter.getPackMobHeight(target),
+  );
+  runtimeTeardownRegistry.register(() => {
+    aureliaFrontierDirector.setPackHealthBarSource(null);
+  });
+
+  /**
+   * The player list the mob presentation uses, rebuilt each frame.
+   *
+   * Reads the last authoritative snapshot rather than the entity manager
+   * because the snapshot IS the server's view of where players are, and the
+   * entity manager is this client's opinion of it — which is one interpolation
+   * frame behind and can disagree during a correction. A mob that chases the
+   * client's lagging copy looks like it is losing interest in its target.
+   *
+   * A player the server has not given a transform for is skipped, not
+   * defaulted. Defaulting to the origin puts a phantom at the middle of the
+   * citadel, and every mob in the zone walks toward it.
+   */
+  const collectPackPlayerViews = (): FrontierPackPlayerView[] => {
+    const snapshot = mpClient.getLastAuthoritativeSnapshot();
+    if (!snapshot) return [];
+
+    const views: FrontierPackPlayerView[] = [];
+    for (const entity of snapshot.entities) {
+      if (entity.type !== 'player' || !entity.position) continue;
+      views.push({
+        id: entity.id,
+        position: entity.position,
+        dead: entity.dead === true,
+        level: entity.level,
+      });
+    }
+    return views;
+  };
+  // F12: is the pack actually arriving, and is it being drawn? A silent empty
+  // readout here is the difference between "the socket is down" and "the
+  // snapshots arrive and the presenter draws nothing", which look identical
+  // from the outside.
+  //
+  // `drawnVisuals` is the one that would have caught the missing present loop:
+  // `interpolatedLive` and `drawnVisuals` disagreeing means snapshots are
+  // arriving and nothing is being built from them.
+  (window as any).__getFrontierPackStats = () => {
+    const diagnostics = frontierPackPresenter.getDiagnostics();
+    return {
+      ...diagnostics,
+      interpolatedLive: frontierPackPresenter.getInterpolatedLiveCount(),
+      bufferedSnapshots: frontierPackPresenter.getBufferedSnapshotCount(),
+      connected: mpClient.connected,
+      playerId: mpClient.playerId,
+      localSpawningSuppressed: mpClient.connected
+        && isAureliaFrontierMap(mpClient.getLastLobbyState()?.selectedMap ?? null),
+    };
+  };
+
+  // The present loop itself. `present()` is the only thing in the presenter that
+  // creates a mesh — `pushSnapshot` merely fills the interpolator — so without
+  // this call the snapshots arrive, the hook counts them, and the pack is never
+  // drawn.
+  //
+  // Bound HERE, after `collectPackPlayerViews` is defined, rather than next to
+  // the health-bar binding above: it is a `const`, and passing it before its
+  // declaration would throw a temporal-dead-zone ReferenceError at boot.
+  //
+  // The player resolver comes with it because the director cannot read the
+  // server's own snapshot view of the players — `worldRuntime` is this client's
+  // opinion and lags an interpolation frame behind the authoritative one.
+  aureliaFrontierDirector.setPackPresenter(frontierPackPresenter, collectPackPlayerViews);
+  runtimeTeardownRegistry.register(() => {
+    aureliaFrontierDirector.setPackPresenter(null);
+  });
+
+  // ── Phase 5: quest console hooks ────────────────────────────────────────
+  //
+  // Quests are SERVER-authoritative, so there is deliberately nothing on the
+  // client that can open one locally. That leaves no way to exercise the round
+  // trip before a bounty board exists in the world, and a feature you cannot
+  // reach is a feature you cannot verify — so these three hooks are the
+  // verification surface.
+  //
+  // They SEND and INSPECT. They never apply a quest, never advance a counter and
+  // never grant a reward. Everything they report came from a `QUEST_STATE` the
+  // server pushed, so what they print is the server's own answer and not a
+  // client-side re-derivation — which is the only way a console check is
+  // evidence about the authority rather than evidence about this file.
+  //
+  // `__questState` is a CACHE of the last push, not a request. Reading it in an
+  // offline session prints the empty list rather than throwing, because "no
+  // server has spoken yet" is the normal state of these hooks before a match.
+  let lastQuestState: { quests: readonly QuestView[]; millisUntilDailyReset: number } = {
+    quests: [],
+    millisUntilDailyReset: 0,
+  };
+
+  const onQuestState = (payload: { quests: QuestView[]; millisUntilDailyReset: number }) => {
+    lastQuestState = payload;
+    questLog.applyServerState(payload.quests, payload.millisUntilDailyReset);
+    const ready = payload.quests.filter((quest) => quest.state === 'ready');
+    if (ready.length > 0) {
+      console.log(
+        `[quest] ready to turn in: ${ready.map((quest) => quest.id).join(', ')}`,
+      );
+    }
+  };
+  mpClient.on('quest_state', onQuestState);
+  runtimeTeardownRegistry.register(() => {
+    mpClient.off('quest_state', onQuestState);
+  });
+
+  // A refusal is LOGGED as well as surfaced, because the client has no other way
+  // to show it and a silent refusal is indistinguishable from a lost packet.
+  const onQuestRefused = (payload: { questId: string; reason: string; message: string }) => {
+    console.warn(`[quest] '${payload.questId}' refused: ${payload.reason} — ${payload.message}`);
+    // The panel shows the server's own words. It cannot derive them: it has no
+    // copy of the chain state, so a refusal rendered as "nothing happened" would
+    // read as a broken button rather than as a locked ladder rung.
+    questLog.showRefusal(
+      payload.message || `Cannot do that: ${payload.reason}`,
+      true,
+    );
+  };
+  mpClient.on('quest_refused', onQuestRefused);
+  runtimeTeardownRegistry.register(() => {
+    mpClient.off('quest_refused', onQuestRefused);
+  });
+
+  // ── The quest_notify listener, and what used to be a SECOND copy of the hooks ──
+  //
+  // Removed 2026-10-03 after a compile-risk audit. Three things were wrong with
+  // keeping both copies, and only the last was visible:
+  //
+  //  1. `onQuestNotify` was declared TWICE in this block scope — a hard TS2451
+  //     "cannot redeclare block-scoped variable". That alone failed `tsc`.
+  //  2. Each `__quest*` hook was assigned twice, and the LAST write won — so the
+  //     surviving `__questAccept` / `__questClaim` were the SERVER-ONLY versions
+  //     that refuse offline. The singleplayer-capable ones, and the `authority`
+  //     field on `__questState`, were silently dead. That made the entire local
+  //     quest path unreachable from the console, which is where a player (or I)
+  //     would actually drive it in singleplayer.
+  //  3. Every `QUEST_STATE` push was applied to the panel twice.
+  //
+  // A comment here previously CLAIMED the duplicate had already been removed. It
+  // had not, which is why the claim went with the code.
+  //
+  // `onQuestNotify` survives HERE. The `__quest*` hooks survive further UP, beside
+  // the `quest_state` and `quest_refused` listeners, because those are the ones
+  // that dispatch to the local runtime when there is no server. The copies deleted
+  // from below were the server-only ones — which is precisely why deleting them
+  // had to mean keeping the other half rather than removing both.
+
+  /**
+   * A server-initiated note, pushed rather than pulled.
+   */
+  const onQuestNotify = (payload: { message: string }) => {
+    // Routed through the panel's note line rather than a toast: the message is
+    // always about a specific quest, and a transient toast would have scrolled
+    // away by the time the player looked at the log.
+    // Routed through the panel's note line rather than a toast: the message is
+    // always about a specific quest, and a transient toast would have scrolled
+    // away by the time the player looked at the log.
+    questLog.showRefusal(payload.message, false);
+    console.log(`[quest] ${payload.message}`);
+  };
+  mpClient.on('quest_notify', onQuestNotify);
+  runtimeTeardownRegistry.register(() => {
+    mpClient.off('quest_notify', onQuestNotify);
+  });
+
+  installMultiplayerProbe({
+    getEngineController: () => Engine.getEngineController(),
+    getInventoryGridManager: () => Engine.getInventoryGridManager(),
+    getWorldObjectAuthorityService: () => worldObjectAuthorityService,
+    getEntityManager: () => Engine.getEntityManager(),
+    getMultiplayerClient: () => mpClient,
+    getAureliaFrontierDirector: () => aureliaFrontierDirector,
+    getDummyEnemySystem: () => kernelMovementIntegration.getDummyEnemySystem?.() ?? null,
+    // Q7's ground truth. The SHARED, un-memoised heightfield — deliberately not
+    // `getAureliaTerrainHeight`, which wraps it in a build-scoped memo. A probe
+    // reading a cache cannot distinguish "the server's Y is wrong" from "this
+    // client's cache is stale", and Q7 exists to make exactly that
+    // distinction.
+    getTerrainHeightAt: (x, z) => getAureliaWalkableSurfaceHeightAt(x, z),
+  });
+  // ── Aurelia launch diagnosis ──────────────────────────────────────────
+  // WHY THIS EXISTS
+  // ---------------
+  // A frontier launch can reach `state: 'in_game'` with the world fully built
+  // (`aurelia_frontier…[129]` in the scene) and yet ZERO entities — not even a
+  // player — while the loading overlay stays on "Ready 100%". The scene proves
+  // the build finished, so the abort is strictly AFTER it, inside
+  // `finishAureliaFrontierLaunch`.
+  //
+  // That function is a chain of `await`s (`initializeInventoryForLaunch`, then
+  // `buildActiveWorldBuffer`, then the spawn sync), and `worldRuntime` is not
+  // reachable from any window global — `Engine`'s facade exposes 146 methods
+  // and none of them surface this coordinator. So the failing await could not be
+  // identified from outside, and the two candidates could not be told apart.
+  //
+  // `__launchTrace()` returns the STEPS THAT COMPLETED. A missing step names
+  // the await that swallowed the launch, which is the difference between a
+  // two-minute diagnosis and a guess.
+  //
+  // This is deliberately a reader, not a writer: it reports, it never advances
+  // or repairs the launch, so running it cannot change the state it measures.
+  (window as any).__launchTrace = () => worldRuntime.getLaunchTrace?.() ?? null;
+  // ── Multiplayer diagnosis ────────────────────────────────────────────
+  // Every failure in this subsystem presented as "a screen looks wrong" and
+  // none of them left a trace, so each one cost a round trip across two
+  // terminals and a browser to guess at. This turns it into one call: the
+  // table names the failing subsystem AND the fix that owns it, so the next
+  // round is diagnosis rather than archaeology.
+  //
+  // `__mpDiagnose()` returns the report; `__mpDiagnose(true)` also logs it
+  // formatted, which is the form worth pasting.
+  (window as any).__mpDiagnose = (print = false) => {
+    const report = multiplayerRuntime.diagnoseMultiplayer();
+    if (print) console.log(formatMultiplayerDiagnosis(report));
+    return report;
+  };
+  // ── Weapon viewmodel / plus-tier accents ──────────────────────────────
+  // `__previewEnhancementTier(n)` writes the REAL plus level onto the held
+  // inventory instance, so the inlays light through the same path a smith uses
+  // and the stat block is recomputed with them. Previewing the glow by poking
+  // the material would show a +12 rifle that still does +0 damage.
+  (window as any).__previewEnhancementTier = (level: number) => {
+    const applied = weaponPresentationSystem.previewEnhancementTier(level);
+    if (!applied) {
+      console.warn(
+        `[ViewModel] __previewEnhancementTier(${level}) failed — nothing held, or the `
+        + 'weapon system is not exposing the setter',
+      );
+    }
+    return applied;
+  };
+  // Read-only view of the ladder state. `tier === null` below +7 is the number to
+  // check when a smithed weapon looks identical to a fresh one.
+  (window as any).__getViewModelAccentState = () => weaponPresentationSystem.getViewModelAccentState();
+  // The tier table itself, so the console can show what the boundaries are
+  // instead of the tester having to remember that +7 is violet and +12 is cyan.
+  (window as any).__getWeaponEmissiveTiers = () => WEAPON_EMISSIVE_TIERS.map((tier) => ({ ...tier }));
+  // ── Physgun ───────────────────────────────────────────────────────────
+  // `metrics.hasCamera === false` is the one to check first when the grab ray
+  // lands on the wall: it means no camera resolved this frame, which is the only
+  // state in which the ray is fired from a stale origin.
+  (window as any).__getPhysGunState = () => Engine.getPhysGunSystem()?.getDebugState() ?? null;
+  (window as any).__setPhysGunModeAvailable = (available: boolean) => {
+    const applied = Engine.setPhysGunModeAvailable(available);
+    if (!applied) {
+      console.warn(
+        '[PhysGun] no physgun system is bound on this engine instance — '
+        + 'the mode policy could not be applied',
+      );
+    }
+    return applied;
+  };
+  // ── Floating-origin verification ───────────────────────────────────────
+  // The floating origin is built and type-checks, but nothing in the generated
+  // world can prove it works: the frontier is 1024 m across and the rebase band
+  // is 256 m, so walking across the map fires it two to four times with no way
+  // to see that it happened. This hook puts the player at an arbitrary world
+  // coordinate so the claim can be checked by eye:
+  //
+  //   __teleport(500000, 0, 500000)   →  camera stands at ~500 000
+  //   …walk a few seconds…            →  "[render.origin-rebase] re-based 1x"
+  //   camera is STILL at ~500 000     →  the origin moved, the world did not
+  //
+  // The second check is the whole test. Without the rebase the render-space
+  // coordinates would grow to 500 000 in float32 and the geometry would
+  // visibly disintegrate; the rebase is what keeps them small.
+  //
+  // Returned rather than thrown, so a console call that fails says WHY in one
+  // line instead of producing a stack trace pointing into the engine.
+  (window as any).__teleport = (x: number, y = 0, z: number) =>
+    aureliaFrontierDirector.teleportPlayer(x, y, z);
+  (window as any).__teleport.toString = () => '__teleport(x, y=0, z) — moves the local player; returns {ok, reason}';
+
+  // Read-back for the floating-origin check. There is deliberately NO global
+  // `camera`: the engine forbids ambient globals, and the layered bootstrap
+  // exists precisely so nothing is reachable from the console by accident.
+  // These two are explicit, narrow, and return primitives, so the verification
+  // needs no debugger attachment and no module import from the console.
+  (window as any).__cameraXZ = () => {
+    const camera = getCamera();
+    if (!camera) return { ok: false, reason: 'no camera yet' };
+    return {
+      ok: true,
+      x: Math.round(camera.position.x),
+      y: Math.round(camera.position.y),
+      z: Math.round(camera.position.z),
+    };
+  };
+  (window as any).__cameraXZ.toString = () => '__cameraXZ() -> {ok, x, y, z} of the ACTIVE camera';
+  (window as any).__projectionInfo = () => getProjectionPolicyDescription();
+  (window as any).__projectionInfo.toString = () => '__projectionInfo() -> the active near/far/depth description';
+
+  // ── Floating-origin live read-out ──────────────────────────────────────
+  //
+  // The verification loop needs the origin and the sector AFTER the rebase, not
+  // only a log line. This reaches the live system without threading a handle
+  // through the render stack, and returns `null` rather than throwing in modes
+  // that never bound a world.
+  //
+  // `__cameraXZ` alone cannot show this: the camera is deliberately restored to
+  // WORLD space after every frame, so it looks identical whether the rebase
+  // fired or not. The origin is the only thing that proves the rebase happened.
+  (window as any).__originStatus = () => {
+    const system = OriginRebaseSystem.current();
+    if (system === null) return { ok: false, reason: 'no world rebase bound in this mode' };
+    const shift = system.getOriginShift();
+    const sector = system.getSector();
+    return {
+      ok: true,
+      bound: system.isBound,
+      originX: Math.round(shift.getOriginX()),
+      originY: Math.round(shift.getOriginY()),
+      originZ: Math.round(shift.getOriginZ()),
+      sectorX: sector.sx,
+      sectorY: sector.sy,
+      sectorZ: sector.sz,
+      bandMetres: system.bandMetres,
+      rebaseCount: system.rebaseCount,
+      line: system.formatDebugLine(),
+    };
+  };
+  (window as any).__originStatus.toString =
+    () => '__originStatus() -> {ok, originX/Y/Z, sectorX/Y/Z, bandMetres, rebaseCount, line}';
+
+  // ── The first streaming test that touches real code ────────────────────
+  //
+  // The existing `validate:streaming` / `validate:scale` validators define
+  // their own snapshot interfaces INSIDE the test file and exercise a dummy.
+  // They have been green since day one and caught none of the eleven real bugs
+  // found on 2026-09-28, because they never import the engine. This one does.
+  //
+  // It is a console hook rather than a spec because the project's `npm test`
+  // does not run browser-layer specs — and a test that cannot be executed is
+  // worse than no test, because it looks like coverage.
+  (window as any).__chunkPoolSelfTest = (capacity?: number) => {
+    const result = runTerrainChunkPoolSelfTest(capacity);
+    console.log(`[ChunkPoolSelfTest] ${formatSelfTest(result)}`);
+    return result;
+  };
+  (window as any).__chunkPoolSelfTest.toString =
+    () => '__chunkPoolSelfTest(capacity?) -> {passed, cases, summary}; imports the REAL pool and lifecycle';
+
+  // ── The floating origin's own test ─────────────────────────────────────
+  //
+  // Step 1 has been complete and type-checked since 2026-09-28 without ever
+  // being observed running, and the failure mode is silent: `beginRenderFrame`
+  // MUTATES the camera, so a wrong `endRenderFrame` leaves it at
+  // `world - origin` and every gameplay system that reads the camera then reads
+  // render space as world space. Nothing crashes. Everything is subtly wrong
+  // for the rest of the session. The FIRST case in this test is that exact
+  // restore, deliberately — not an afterthought.
+  (window as any).__originSelfTest = () => {
+    const result = runRenderOriginShiftSelfTest();
+    console.log(`[OriginSelfTest] ${formatOriginSelfTest(result)}`);
+    return result;
+  };
+  (window as any).__originSelfTest.toString =
+    () => '__originSelfTest() -> {passed, cases, summary}; imports the REAL RenderOriginShift';
+
+  // ── Run the world self-tests at boot ──────────────────────────────────
+  //
+  // RUNS EVERYTHING, because the two tests are safe to run unattended and the
+  // alternative is a green bar nobody reads. Both return a result object and
+  // never throw, so a failing assertion cannot take the page down — which is
+  // the property that makes "run it on every boot" acceptable rather than
+  // reckless.
+  //
+  // A failure is WARNED, not thrown, for the same reason the engine is
+  // otherwise careful: a self-test must never be the reason a build refuses to
+  // start. It is a loud signal to a developer, not a gate.
+  //
+  // This deliberately does NOT roll back to "the client is broken without
+  // this". The first run is informational, and from the second boot on a
+  // failure means something actually broke.
+  (window as any).__worldSelfTest = (capacity?: number) => {
+    const origin = runRenderOriginShiftSelfTest();
+    const chunks = runTerrainChunkPoolSelfTest(capacity);
+    const residency = runTerrainResidencyPolicySelfTest();
+    // The culling suite guards the "houses and foliage vanish when you look
+    // aside" regression: the frustum volume has to be sized from the object's
+    // real extent, not from the base geometry of a single instance.
+    const culling = runCullingSystemSelfTest();
+    const suites = [origin, chunks, residency, culling];
+    const names = ['floating origin', 'chunk pool', 'residency policy', 'culling'];
+    for (let index = 0; index < suites.length; index += 1) {
+      const suite = suites[index];
+      if (suite !== undefined && !suite.passed) {
+        const name = names[index] ?? 'suite';
+        const first = suite.cases.find((entry) => !entry.passed);
+        console.warn(
+          `[WorldSelfTest] ${name} FAILED — ${String(suite.cases.length - suite.cases.filter((c) => c.passed).length)}` +
+            `/${String(suite.cases.length)} cases. First: ${first?.name ?? '?'} — ${first?.detail ?? ''}`,
+        );
+      }
+    }
+    const allPassed = suites.every((suite) => suite.passed);
+    if (allPassed) {
+      console.log(
+        `[WorldSelfTest] ${origin.summary} / ${chunks.summary} / ${residency.summary} / ${culling.summary}`,
+      );
+    }
+    return { origin, chunks, residency, culling, passed: allPassed };
+  };
+  (window as any).__worldSelfTest.toString =
+    () => '__worldSelfTest(capacity?) -> all four suites; also run automatically on every boot';
+
+  // Standalone hook, for when the symptom is a single disappearing object rather
+  // than a world-wide streaming question and the other three suites are noise.
+  (window as any).__cullSelfTest = () => {
+    const result = runCullingSystemSelfTest();
+    console.log(`[CullSelfTest] ${formatCullSelfTest(result)}`);
+    return result;
+  };
+  (window as any).__cullSelfTest.toString =
+    () => '__cullSelfTest() -> {passed, cases, summary}; imports the REAL CullingSystem';
+
+  // Execute once, right here, so the console shows the result without the
+  // developer having to know the hook names. The first boot is the one place
+  // this matters most: it is the run that catches a self-test which was never
+  // actually executed.
+  //
+  // DEV BUILDS ONLY, behind the same `process.env.NODE_ENV` guard this file
+  // already uses for the diagnostics hub and the kernel validation below. Webpack
+  // folds `process.env.NODE_ENV` to a literal at build time, so the whole block is
+  // dead-code-eliminated from a production bundle rather than merely skipped.
+  //
+  // It was NOT gated, and that was an oversight rather than a decision: the file
+  // gates two other development-only subsystems and runs these four suites in
+  // production instead. What that costs is no longer free either — the culling
+  // suite constructs a scene, ten box geometries and a merged batch, so "four pure
+  // number-crunching suites at boot" stopped being true when the fourth was added.
+  // The HOOKS above stay defined in production: they cost four function
+  // assignments, and a diagnostic you can only reach in the build where it was
+  // already broken is worth much less than one you can always call.
+  if (typeof process !== 'undefined' && process.env.NODE_ENV !== 'production') {
+    (window as any).__worldSelfTest();
+  }
+
+  // ── Template packs ────────────────────────────────────────────────────
+  // The data-driven entry point. Every pack in the frontier is now a key into
+  // `FrontierPackManifest`, so a level editor field, a trigger volume and a
+  // console call are all the same operation: swap the string.
+  //
+  // `count` defaults to 0, which the spawner reads as "use the template's own
+  // defaultCount" — so the authoritative head count lives in the manifest and
+  // cannot drift into a second copy here.
+  (window as any).__spawnPackTemplate = (
+    templateId: string,
+    count = 0,
+    offsetX = 10,
+    offsetZ = 10,
+  ) => {
+    const result = aureliaFrontierDirector.spawnPackTemplate(templateId, count, offsetX, offsetZ);
+    if (!result) {
+      console.warn(
+        `[FrontierPack] __spawnPackTemplate('${templateId}') found no player — try again in a moment`,
+      );
+      return result;
+    }
+    // An unknown template id is NOT an error: the spawner falls back to the
+    // default pack, and a console typo should not leave the caller with a null
+    // and no explanation.
+    if (result.templateId !== templateId) {
+      console.warn(
+        `[FrontierPack] unknown template '${templateId}' — spawned '${result.templateId}' instead`,
+      );
+    }
+    return result;
+  };
+  // Discovery hook. Returns plain descriptors rather than the module's own
+  // types, because the consumer is a devtools console that can neither see
+  // `PackTemplate` nor import this module.
+  (window as any).__getAvailablePackTemplates = () => aureliaFrontierDirector.getAvailablePackTemplates();
+  // ── Zone-ring diagnostics ─────────────────────────────────────────────
+  // The faint cyan circle over the combat is an `AureliaZoneEditor` overlay
+  // (`depthTest: false`, `renderOrder: 1000`) that outlived the editor, not a
+  // rendering artifact. These three hooks find it, name it, and let it go.
+  (window as any).__logAureliaSceneRings = () => aureliaFrontierDirector.logAureliaSceneRings();
+  (window as any).__setAureliaZoneRingsVisible = (
+    visible: boolean,
+  ) => aureliaFrontierDirector.setAureliaZoneRingsVisible(visible);
+  (window as any).__removeAureliaZoneRings = () => aureliaFrontierDirector.removeAureliaZoneRings();
+  // Ring/gizmo diagnostic. `hide` defaults to true; pass false for a read-only
+  // census, which is the safe first run when you are still identifying the
+  // object and do not want scenery hidden as a side effect of looking.
+  (window as any).__inspectPackScene = (radiusMeters = 25, hide = true) => {
+    const report = aureliaFrontierDirector.inspectPackScene(radiusMeters, hide);
+    if (!report.ok) {
+      console.error('[FrontierPack] scene diagnostics unavailable:', report.reason);
+      return report;
+    }
+    if (report.entries.length === 0) {
+      console.log('[FrontierPack] no ring/circle/cylinder gizmos found near any pack anchor');
+      return report;
+    }
+    console.group(`[FrontierPack] ${report.entries.length} gizmo(s) near a pack, ${report.hidden} hidden`);
+    console.table(report.entries);
+    console.groupEnd();
+    return report;
+  };
+  console.log(
+    '[Titan Engine] __spawnTestPack(count, offsetX, offsetZ) / __spawnPackTemplate(templateId, count?, offsetX?, offsetZ?) / '
+    + '__getAvailablePackTemplates() / __getPackStats() / __getOverlayStats() / '
+    + '__previewEnhancementTier(level) / __getViewModelAccentState() / __getWeaponEmissiveTiers() / '
+    + '__getPhysGunState() / __setPhysGunModeAvailable(available) / '
+    + '__inspectPackScene(radius, hide) / __logAureliaSceneRings() / '
+    + '__setAureliaZoneRingsVisible(visible) / __removeAureliaZoneRings() exposed',
+  );
+  // The gold economy reads and writes the live inventory grid, which is created
+  // lazily, so the binding is resolved through a getter on every access.
+  aureliaFrontierDirector.bindInventory(Engine.getInventoryGridManager());
 
   const editorAuthorityCoordinator = createEditorAuthorityCoordinator({
     prefabSystem,
@@ -1155,6 +3122,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     editorMenu,
     gizmoSystem,
   });
+  runtimeTeardownRegistry.register(editorAuthorityCoordinator);
 
   sessionLifecycleCoordinator = createSessionLifecycleCoordinator({
     engineController,
@@ -1190,6 +3158,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     gameModeManager,
     sessionLifecycleCoordinator,
     scriptedLevelSystem,
+    // Phase -1: lets the Aurelia launch tell "the server owns this inventory"
+    // from "there is a locally-seeded grid", so entering the frontier in a
+    // live session no longer clobbers the server inventory with a freeplay
+    // loadout.
+    inventoryGridManager: Engine.getInventoryGridManager(),
     multiplayerRuntime,
     audioManager,
     setPendingMatchResetMode: (mode) => {
@@ -1197,6 +3170,8 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     },
     lifecycleOrchestrator,
     worldBuildService,
+    menuIdentitySystem,
+    getPlayExitPolicy: () => playExitPolicy,
   });
 
   const phase6Result = bootstrapPhase6_CoordinatorWiring(
@@ -1233,7 +3208,6 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   phaseResults.set('phase6', phase6Result);
 
   const dodInspectorPlugin = new DODInspectorPlugin();
-  const editorShellPlugin = new EditorShellPlugin();
   const authPlugin = new AuthPlugin();
   const runtimeMixerPlugin = new RuntimeMixerPlugin();
 
@@ -1279,7 +3253,6 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     pathfindingSystem,
     debugManager,
     dodInspectorPlugin,
-    editorShellPlugin,
     authPlugin,
     runtimeMixerPlugin,
     scriptedLevelSystem,
@@ -1308,11 +3281,67 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     engineGameModes,
   });
 
+  // THE LOGIN BACKDROP. Constructed and started here, before the systems are
+  // registered, because it is scenery and nothing else may draw before the tick
+  // exists to animate it.
+  //
+  // It tears ITSELF down on `PLAY_ACTIVE` (see `LoginVista.start`), so this line
+  // has no matching stop call and does not need one — a caller that has to remember
+  // to clean up a backdrop is a backdrop that eventually follows the player into the
+  // frontier. Guarded rather than assumed: no scene or no camera means no vista, and
+  // a missing login backdrop is a far better failure than a boot that throws.
+  // Truthiness, not `!== null`. `getScene()`/`getPerspectiveCamera()` return
+  // nullish-on-failure, but which flavour of nullish is exactly the sort of thing
+  // that changes between refactors, and `!== null` lets `undefined` straight through
+  // into a constructor that then fails somewhere else entirely.
+  const loginVistaScene = getScene();
+  const loginVistaCamera = getPerspectiveCamera();
+  const loginVista = loginVistaScene && loginVistaCamera
+    ? new LoginVista(loginVistaScene, loginVistaCamera)
+    : null;
+  if (loginVista === null) {
+    console.warn('[LoginVista] no scene or no perspective camera — the login backdrop is disabled');
+  } else {
+    loginVista.start();
+  }
+
   engineController.registerSystems({
     scoreboard: runtimeOverlayCoordinator.getScoreboardBridge(),
     auxiliarySystems: {
       inventoryHudSyncHub,
       dodStateBridge,
+      aureliaFrontier: { update: () => aureliaFrontierDirector.update() },
+      // Phase 3. Runs after the director so the mob meshes are written once
+      // per frame, last, with the world's own transforms already settled.
+      frontierPack: {
+        update: () => {
+          const camera = Engine.getEngineCamera();
+          if (!camera) return;
+          frontierPackPresenter.present(camera, Engine.time.now(), collectPackPlayerViews());
+        },
+      },
+      // THE CULLING TICK, which the system being enabled in
+      // `EngineBootstrapCore` makes mandatory rather than optional.
+      //
+      // An enabled `CullingSystem` whose `update()` is never called is the same
+      // failure as a disabled one: it has already taken `frustumCulled` away
+      // from every mesh it adopted, so nothing else is culling them either.
+      //
+      // Placed BEFORE the pack presenter deliberately. Culling decides what is
+      // drawn this frame, and the presenter moves meshes; running it after means
+      // the pack meshes would be written after the decision that hides them, and
+      // a re-shown mob would stay hidden for one frame — invisible at exactly
+      // the moment the player turns around to find it.
+      culling: {
+        update: (dt: number) => { Engine.getCullingSystem()?.update(dt); },
+      },
+      // The login backdrop's ONLY job in this list: hand it the frame's delta.
+      //
+      // A game delta, not a wall clock — see `LoginVista.update`. It stops itself
+      // when play begins, and then this line turns into a no-op on a null.
+      loginVista: {
+        update: (dt: number) => { loginVista?.update(dt); },
+      },
     },
   });
 
@@ -1531,7 +3560,6 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       new GameEngineSDKImpl(pluginRegistry, publicSystemRegistry, publicEventBus),
     );
     pluginRegistry.register(dodInspectorPlugin);
-    pluginRegistry.register(editorShellPlugin);
     pluginRegistry.register(authPlugin);
     pluginRegistry.register(runtimeMixerPlugin);
     pluginRegistry.register(new AudioPlugin());

@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { SpriteBatch2D } from '@engine/ui/2d/SpriteBatch2D'
+// `@engine/ui/*` resolves to `client/src/4-runtime/ui/`, which has no `2d/`
+// directory — SpriteBatch2D is a RENDER concern and lives in
+// `client/src/2-systems/render/2d/`. Routed through the existing
+// `@engine/render/*` alias rather than a hand-relative path, so it keeps working
+// if either layer moves again.
+import { SpriteBatch2D } from '@engine/render/2d/SpriteBatch2D'
 
 describe('SpriteBatch2D', () => {
   beforeEach(() => {

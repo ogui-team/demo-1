@@ -87,6 +87,9 @@ export class InMemoryUserIdentityStore implements UserIdentityRepository {
 
     const userIdPrefix = process.env.AUTH_USER_ID_PREFIX ?? 'usr';
     const userId = `${userIdPrefix}_${randomUUID().replace(/-/g, '').slice(0, 18)}`;
+    // Only ever 'play' on self sign-up. Admin is a deployment grant made in
+    // ADMIN_API_TOKEN, not something a provider can assert, so a compromised
+    // or misconfigured OAuth identity can never widen its own permissions.
     const permissions = ['play'];
 
     const createdRecord: UserIdentityRecord = {

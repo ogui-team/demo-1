@@ -96,6 +96,9 @@ describe('RuntimeOverlayCoordinator', () => {
     expect(ui.showServerBrowser).toHaveBeenCalled()
     expect(ui.reopenServerBrowserToList).toHaveBeenCalledWith('list')
     expect(ui.prewarmPersistedServerBrowser).toHaveBeenCalled()
-    expect(ui.startRuntimeUi).toHaveBeenCalledWith('', (coordinator as any).config.launchActions)
+    expect(ui.startRuntimeUi).toHaveBeenCalledWith('', {
+      ...(coordinator as any).config.launchActions,
+      openEditor: expect.any(Function),
+    })
   })
 })

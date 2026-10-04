@@ -1,5 +1,4 @@
 import { normalizeAvatarAppearance, type AvatarAppearance } from './gameplay/game/AvatarBuilder';
-import type { SpawnLoadout } from './gameplay/game/GameModeSystem';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   TROPICAL_HORROR_ARCHETYPE_IDS,
@@ -28,20 +27,6 @@ export interface TropicalHorrorArchetypeDefinition extends Omit<SharedTropicalHo
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
-}
-
-function uniqueStrings(values: string[]): string[] {
-  return [...new Set(values.filter(Boolean))];
-}
-
-function cloneStartAmmo(startAmmo?: Record<string, { current: number; reserve: number }>): Record<string, { current: number; reserve: number }> | undefined {
-  if (!startAmmo) {
-    return undefined;
-  }
-
-  return Object.fromEntries(
-    Object.entries(startAmmo).map(([weaponId, ammo]) => [weaponId, { ...ammo }]),
-  );
 }
 
 function toClientArchetypeDefinition(definition: SharedTropicalHorrorArchetypeDefinition): TropicalHorrorArchetypeDefinition {
@@ -90,29 +75,27 @@ export function resolveTropicalHorrorArchetypeSelection(search: string, storage?
   return storageCandidate ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
 }
 
-export function mergeSpawnLoadoutWithArchetype(baseLoadout: SpawnLoadout, archetypeId: TropicalHorrorArchetypeId): SpawnLoadout {
-  const archetype = getTropicalHorrorArchetype(archetypeId);
-  const preserveBaseWeapons = baseLoadout.weapons.length === 1 && baseLoadout.weapons[0] === 'pistol'
-    ? []
-    : baseLoadout.weapons;
-
-  return {
-    ...baseLoadout,
-    weapons: uniqueStrings([...archetype.spawn.weapons, ...preserveBaseWeapons]),
-    startAmmo: {
-      ...(cloneStartAmmo(baseLoadout.startAmmo) ?? {}),
-      ...(cloneStartAmmo(archetype.spawn.startAmmo) ?? {}),
-    },
-    maxHealth: archetype.stats.maxHealth,
-    maxMana: archetype.stats.maxMana,
-    maxShield: archetype.stats.maxShield,
-    armor: archetype.stats.armor,
-    moveSpeed: archetype.stats.moveSpeed,
-    damageMultiplier: archetype.stats.damageMultiplier,
-    attackSpeed: archetype.stats.attackSpeed,
-    playerClass: archetype.stats.classLabel,
-    archetypeId: archetype.id,
-    appearance: cloneTropicalHorrorArchetypeAppearance(archetype.id),
-    conditionTags: uniqueStrings([...(baseLoadout.conditionTags ?? []), ...archetype.spawn.conditionTags]),
-  };
-}
+// `mergeSpawnLoadoutWithArchetype` was deleted here on 2026-10-01.
+//
+// It ran LAST in the spawn-loadout resolver and overwrote nine of thirteen
+// fields — including the allocation-derived maxHealth, maxMana, moveSpeed and
+// damageMultiplier that `applyProfileToSpawnLoadout` had just computed from the
+// player's own sheet. The class name on the loadout was the LOBBY's
+// (`Ravager` / `Shaman` / `Stalker`) while the sheet the player had built
+// (`vanguard` / `ranger` / `arcanist`) was discarded, and the equipped weapon
+// was the lobby's too, prepended ahead of the one the sheet granted.
+//
+// Two class systems both reaching one loadout, with the loser winning, is the
+// failure this whole consolidation exists to remove — so the function is gone
+// rather than merely uncalled. Leaving it exported means the next person to
+// wire a second resolver reaches for it, and the bug returns with no test
+// failing.
+//
+// The TropicalHorror archetype is still the source of the player's APPEARANCE
+// and of the lobby's class badge. What it no longer does is decide stats.
+//
+// One casualty to be aware of: this also removed a silent unit swap. Line 109
+// assigned `armor: archetype.stats.armor` — a FRACTION, 0.08 to 0.18 — into the
+// loadout's `armor` field, which `AureliaFrontierMode` fills with an ABSOLUTE
+// 15. Two units in one field, and the merge was the code that swapped them.
+// Neither side has been reconciled yet; see the open armor-semantics question.

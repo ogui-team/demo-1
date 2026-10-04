@@ -73,4 +73,40 @@ export class PositionStorage {
     this.authoritativeWriter = this.authoritativeReader;
     this.authoritativeReader = nextReader;
   }
+
+  /**
+   * Moves one dense index's data onto another, after a registry swap-remove.
+   *
+   * FOUR pages have to be moved, not one, and the reason is the double
+   * buffering: `reader`/`writer` and `authoritativeReader`/`authoritativeWriter`
+   * are just two references each pointing at one of the two pages in a pair, and
+   * `publish()` swaps the references without touching the bytes. A caller holds
+   * a live reference to the page it is writing into, so "which page is current"
+   * is not knowable from inside the storage.
+   *
+   * Moving only the current reader would leave the write page — the one the
+   * next `publish()` promotes, and the one `copyReadToWrite` fills from a
+   * different generation — holding the destroyed entity's coordinates, and the
+   * teleported mob would reappear one frame later.
+   *
+   * `from` and `to` are dense indices. The vacated row is left as-is: it is
+   * beyond `activeCount` from the next `create()`'s point of view, and every
+   * writer overwrites its row before it is read.
+   */
+  swapDense(from: number, to: number): void {
+    if (from === to) return;
+    if (!Number.isInteger(from) || !Number.isInteger(to)) return;
+    if (from < 0 || to < 0 || from >= this.capacity || to >= this.capacity) return;
+
+    const fromBase = from * 3;
+    const toBase = to * 3;
+    for (const page of [this.readPage, this.writePage, this.authoritativeReadPage, this.authoritativeWritePage]) {
+      const x = page[fromBase];
+      const y = page[fromBase + 1];
+      const z = page[fromBase + 2];
+      page[toBase] = x;
+      page[toBase + 1] = y;
+      page[toBase + 2] = z;
+    }
+  }
 }

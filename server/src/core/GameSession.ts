@@ -1,6 +1,21 @@
 import { WebSocket } from 'ws';
-import type { TropicalHorrorArchetypeId } from '@shared/contracts';
-import { PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES } from '@shared/contracts';
+import type { TropicalHorrorArchetypeId, FrontierArchetypeId } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS } from '@shared/contracts';
+// Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
+// can use real tiers and real population caps instead of the hard-coded tier 1
+// it was born with. The table is content, not behaviour, which is what makes it
+// safe to read from the server at all.
+import { AURELIA_SPAWN_ZONES } from '@shared/contracts';
+import { isAureliaFrontierMap } from '@shared/contracts';
+// The quest table and shapes live in shared-contracts so the server and the client
+// read ONE definition rather than two that drift. See `quest-contracts.ts` for why
+// the state machine stayed on the client and this did not move.
+import { FRONTIER_QUESTS } from '@shared/contracts';
+// Where the quest-givers stand. Shared with the client on purpose: the client
+// reports "I walked into this ring" and this side decides whether that is true,
+// and two sides computing one ring from one table cannot disagree.
+import { getAureliaNpc, isInsideNpcRange } from '@shared/contracts';
+import { FrontierQuestRuntime } from '../actor/FrontierQuestRuntime';
 import type {
   PlayerState,
   EntityState,
@@ -10,7 +25,60 @@ import type {
 // Re-export types for use by session runtimes
 export type { PlayerState, EntityState };
 import { AuthoritativeActorRuntime } from '../actor/AuthoritativeActorRuntime';
+import {
+  createFrontierServerMobProfile,
+  createSeededRandom,
+  FRONTIER_SERVER_MOB_PROFILE_ID,
+  pruneMobMemory,
+  type MobMemory,
+} from '../actor/FrontierServerMob';
 import { isActorPositionUsable, resolveActorMovement } from '../actor/ActorRuntimeSupport';
+import {
+  FrontierPackRuntime,
+  PACK_ARCHETYPES_BY_ID,
+  type FrontierMobDeath,
+  type FrontierPackMob,
+  type PackZone,
+} from '../actor/FrontierPackRuntime';
+import { createLootRoller, PICKUP_COOLDOWN_MS } from '../actor/FrontierLootTable';
+import {
+  PackSnapshotSender,
+  type PackSnapshotPayload,
+} from '../actor/FrontierPackSnapshot';
+import {
+  buildDropWorldObject,
+  InMemoryDropPickupStore,
+  resolveItemPickup,
+} from '../gameplay/ItemPickupCommands';
+// Phase 4: the server inventory writer. This replaces the `creditItem: () =>
+// false` stub that left every loot drop on the ground.
+import {
+  creditItem,
+  MAX_ENHANCEMENT_LEVEL,
+  type CreditedItemMetadata,
+} from '../gameplay/ServerInventoryWriter';
+// The quest weapon-step reward. The DECISION lives in `planPlusTierStepGrant` so
+// it can be tested without booting a session; this file keeps only the write,
+// because the write is what owns the dirty flag, the version bump, the disk save
+// and the change event.
+import { planPlusTierStepGrant } from '../gameplay/PlusTierSteps';
+// The server-side gold balance. Gold is an inventory item on both sides, not a
+// `PlayerState` field, so this reads the grid — see `GOLD_ITEM_IDS` for why five
+// denominations are one balance.
+//
+// `getGoldBalance` is deliberately NOT imported here. It was, via a
+// `_getGoldBalance` wrapper that nothing called: the only plausible consumer was
+// a diagnostics entry, and `getNetworkDiagnostics()` is served by an
+// UNAUTHENTICATED `/status`. A per-player economic figure on an open endpoint is
+// a leak, so the wrapper is gone rather than left waiting to be wired up to one.
+// Per-player gold is reachable through `goldPorts`, which is private, and through
+// the quest runtime's own `canAfford`/`spendGold` ports — both session-internal.
+import {
+  canAfford,
+  spendGold,
+  type GoldBalancePorts,
+} from '../gameplay/GoldBalance';
+import { inventoryManager } from '../system/InventoryManager';
 import { CollisionAuthoritySystem, CollisionHistoryFrame } from '../collision/CollisionAuthoritySystem';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION } from '../snapshot/SnapshotContract';
 import { type LobbyRoom, type RoundState } from '../sessionContracts';
@@ -38,16 +106,30 @@ import { applyAbilityMovementStatuses } from '../gameplay/StatusEffects';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
 import { ensureWeaponState, resetWeaponState, updateWeaponRuntime, type WeaponRuntimeState } from '../rules/WeaponRuntime';
 import { createWorldObjectFromRequest, getWorldObjectHalfExtents, nextWorldObjectId, type WorldObjectState } from '../world/WorldObjects';
+import {
+  canClientMutateWorldObject,
+  objectHalfExtents,
+  WorldObjectStore,
+  type ManagedWorldObject,
+} from '../world/WorldObjectStore';
+import { WorldObjectMapView } from '../world/WorldObjectMapView';
+import {
+  createWorldObjectIntentPorts,
+  executeWorldObjectCommand,
+  isWorldObjectCommand,
+  mapWorldObjectAction,
+  toReplicated,
+} from '../gameplay/WorldObjectCommands';
 import { captureEntityHistoryFrame, findClosestHistoryFrame, type EntityHistoryFrame, validatePlayerRayTarget } from '../session/combatValidationRuntime';
 import { processPlayerInput } from '../session/playerInputRuntime';
 import { syncJoinedPlayerState } from '../session/playerJoinRuntime';
-import { applyPlayerDamage, processRespawns, respawnPlayer, scheduleRespawn } from '../session/playerLifecycleRuntime';
+import { applyPlayerDamage, processRespawns, regenPlayerShields, respawnPlayer, scheduleRespawn } from '../session/playerLifecycleRuntime';
 import { applyPlayerArchetypeState, createPlayerState, getPlayerSpawnPoint, resetPlayerRuntimeState } from '../session/playerSessionRuntime';
 import { SpawnPointRegistry } from '../session/SpawnPointRegistry';
 import { isEntityAllowedForSnapshot, isWorldObjectAllowedForSnapshot } from '../session/SnapshotFilter';
 import { SpawnSystem } from '../session/SpawnSystem';
 import { activateRoundState, advanceActiveRoundClock, buildPlayerScoreSummary, completeRoundState, createScheduledRoundState, selectRoundWinner } from '../session/roundLifecycle';
-import { applyActivePlayerMovement } from '../session/tickRuntime';
+import { applyActivePlayerMovement, updateActorRuntimeForPopulations, type ActorPopulationRequest } from '../session/tickRuntime';
 import { DiagnosticsHelper } from '../session/DiagnosticsHelper';
 import { CollisionHelpers } from '../session/CollisionHelpers';
 import {
@@ -56,6 +138,44 @@ import {
   validateAbilityUse, buildAbilityMovementIntent,
 } from '../session/playerValidationRuntime';
 import { broadcastAll, broadcastOthers, sendTo } from '../session/broadcastRuntime';
+
+/**
+ * Live mobs of the frontier server-mob profile, and the session-wide cap.
+ *
+ * Both are 1 and small. The sprint plan's Phase 2 acceptance test is "one
+ * server-authoritative mob replicates cleanly" — raising the population before
+ * that passes would turn one unverified assumption into N of them and make a
+ * failure much harder to read. Phase 3 raises these once replication is proven.
+ */
+const FRONTIER_SERVER_MOB_MAX_INSTANCES = 1;
+const FRONTIER_SERVER_MOB_POPULATION_BUDGET = 1;
+
+/**
+ * Fold a session id into a 32-bit seed.
+ *
+ * FNV-1a rather than `parseInt` or a char sum: session ids are strings, and a
+ * weak fold would put `room-1` and `room-11` on the same stream, so two
+ * simultaneously-running sessions would produce identical mob behaviour and
+ * any comparison between them would be meaningless.
+ */
+function hashSessionId(sessionId: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < sessionId.length; index += 1) {
+    hash ^= sessionId.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * Read an item's enhancement level out of its grid metadata.
+ *
+ * MOVED to `gameplay/PlusTierSteps.ts` as `readEnhancementLevel`. It used to be a
+ * private function here, which meant the rule could only be exercised by booting
+ * a `GameSession` — so it had no test and could only be verified by reading it.
+ * The re-export below keeps every existing import site working.
+ */
+export { readEnhancementLevel } from '../gameplay/PlusTierSteps';
 
 export function sanitizePlayerAppearancePayload(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object') return null;
@@ -93,7 +213,6 @@ const PLAYER_AIR_CONTROL_FACTOR = PHYSICS_CONSTANTS.PLAYER_AIR_CONTROL_FACTOR;
 const ROUND_START_DELAY_MS = 1200;
 const SHIELD_DASH_HORIZONTAL_IMPULSE = PHYSICS_CONSTANTS.SHIELD_DASH_HORIZONTAL_IMPULSE;
 const ALLOW_DEBUG_STATUS_HOOKS = process.env.NODE_ENV !== 'production' && process.env.DISABLE_DEBUG_STATUS_HOOKS !== '1';
-const SNAPSHOT_RELEVANCE_RADIUS = 72;
 
 
 export class GameSession {
@@ -103,8 +222,21 @@ export class GameSession {
   private players: Map<string, PlayerState> = new Map();
   private entities: Map<string, EntityState> = new Map();
   private wsToId: Map<WebSocket, string> = new Map();
+  private botSockets: Map<string, WebSocket> = new Map();
+  private botNextShotAt: Map<string, number> = new Map();
   private snapshots: Map<string, Map<string, Record<string, unknown>>> = new Map();
-  private worldObjects: Map<string, WorldObjectState> = new Map();
+  /**
+   * The authoritative world-object set, including the ownership the plain
+   * `worldObjects` map had no room for. Every read and write of world-object
+   * state goes through here; the raw map is kept only as the mirror the
+   * snapshot and join paths iterate.
+   */
+  private readonly worldObjectStore = new WorldObjectStore();
+  /**
+   * Facade over the store, so the ~20 existing read/write sites keep working
+   * while ownership is enforced underneath. See `WorldObjectMapView`.
+   */
+  private readonly worldObjects = new WorldObjectMapView(this.worldObjectStore);
   private weaponStates: Map<string, WeaponRuntimeState> = new Map();
   private entityHistoryFrames: EntityHistoryFrame[] = [];
   private collisionHistoryFrames: CollisionHistoryFrame[] = [];
@@ -112,6 +244,8 @@ export class GameSession {
   private abilityCooldowns: Map<string, Map<string, number>> = new Map();
   private activeSummons: Map<string, Array<{ abilityId: string; expiresAt: number }>> = new Map();
   private worldObjectSequence = 0;
+  /** Counters surfaced by the diagnostics dump; see `getDiagnostics()`. */
+  private readonly worldObjectCommandStats = { accepted: 0, rejected: 0, clamped: 0 };
   private readonly collisionAuthority: CollisionAuthoritySystem;
   private readonly actorRuntime: AuthoritativeActorRuntime;
   private readonly spawnSystem: SpawnSystem;
@@ -131,8 +265,56 @@ export class GameSession {
     this.sessionId = room.id;
     this.room = room;
     this.tickRate = tickRate;
+    // Assigned here rather than in a field initialiser, because `sessionId` is
+    // set on the line above and a field initialiser would have run first.
+    this.frontierMobRandom = createSeededRandom(hashSessionId(this.sessionId));
     this.spawnPointRegistry = new SpawnPointRegistry();
     this.collisionAuthority = new CollisionAuthoritySystem(room.selectedMap, room.id);
+
+    // Phase 3/4. One PRNG stream for the whole world simulation — the mob
+    // profile and the pack share it deliberately, because two streams would
+    // make the pack's spawn pattern depend on whether a Phase 2 mob happened to
+    // be alive, which is the kind of invisible coupling that makes a
+    // reproduction impossible.
+    this.frontierPackRuntime = new FrontierPackRuntime({
+      sessionId: this.sessionId,
+      random: this.frontierMobRandom,
+      getPlayers: () => [...this.players.values()].map((player) => ({
+        id: player.id,
+        position: player.position,
+        dead: player.dead,
+        level: player.level,
+      })),
+      isPositionUsable: (position, radius) => this._isActorPositionUsable(position, radius),
+      applyDamageToPlayer: (playerId, amount, sourceId) => this.applyDamage(playerId, amount, sourceId),
+      rollLoot: createLootRoller(() => this.frontierPackRuntime.nextDropWorldObjectId()),
+    });
+
+    // Phase 5: the quest authority. Every port is a thin wrapper over something
+    // that already exists, so the runtime holds no inventory or weapon reference
+    // of its own — it asks, and a refusal comes back as a value rather than as a
+    // log line.
+    //
+    // `now` is `Date.now()` rather than the session's seeded PRNG: a day boundary
+    // is a wall-clock event, and deriving it from a reproducible stream would make
+    // the daily reset depend on session seed. The seed is for spawns and loot.
+    this.questRuntime = new FrontierQuestRuntime({
+      now: () => Date.now(),
+      canAfford: (playerId, amount) => canAfford(playerId, amount, this.goldPorts),
+      spendGold: (playerId, amount) => spendGold(playerId, amount, this.goldPorts).ok,
+      creditItem: (playerId, itemId, count) => this._creditItemToPlayer(playerId, itemId, count, undefined),
+      // A weapon step needs the HELD weapon, which is per-player actor state the
+      // session owns. Refusing is the honest answer when there is none: a step
+      // with no weapon to apply it to is not a step banked, and pretending
+      // otherwise would let a player farm plus tiers by dropping their gun.
+      grantPlusTierSteps: (playerId, steps) => this._grantPlusTierSteps(playerId, steps),
+      notify: (playerId, message) => {
+        const player = this.players.get(playerId);
+        if (!player?.ws) return;
+        this._sendTo(player.ws, { type: 'QUEST_NOTIFY', message });
+      },
+    });
+    this.questRuntime.registerAll(FRONTIER_QUESTS);
 
 
     this.roundState = {
@@ -179,7 +361,15 @@ export class GameSession {
         }
         
         const hadExisting = this.worldObjects.has(object.id);
-        this.worldObjects.set(object.id, object as WorldObjectState);
+        // Actor-driven objects are the server's own: they are created, moved
+        // and destroyed by `AuthoritativeActorRuntime`, never by a client. The
+        // `serverAuthoritative` flag is what makes `canClientMutateWorldObject`
+        // refuse a legacy `WORLD_OBJECT_UPDATE` for them, which is how a client
+        // is stopped from dragging a server-driven actor somewhere the server
+        // will immediately snap it back from.
+        this.worldObjects.withWriteMeta({ ownerPlayerId: null, serverAuthoritative: true }, () => {
+          this.worldObjects.set(object.id, object as WorldObjectState);
+        });
         this.collisionAuthority.upsertDynamicCollider(object.id, object.position, halfExtents);
         return hadExisting;
       },
@@ -212,7 +402,17 @@ export class GameSession {
       if (!isWorldObjectAllowedForSnapshot(object)) {
         continue;
       }
-      this.worldObjects.set(object.id, object);
+      // Seeded objects come from the lobby, where a player may have placed
+      // them. Carrying that ownership across the lobby→session handover is
+      // what stops the placer from losing the ability to move their own prop
+      // the moment the round starts. A player-less staged object (staged by the
+      // server) stays server-driven.
+      const stagedOwner = typeof (object as unknown as { placedByPlayerId?: unknown }).placedByPlayerId === 'string'
+        ? (object as unknown as { placedByPlayerId: string }).placedByPlayerId
+        : null;
+      this.worldObjects.withWriteMeta({ ownerPlayerId: stagedOwner, serverAuthoritative: stagedOwner === null }, () => {
+        this.worldObjects.set(object.id, object);
+      });
       this.collisionAuthority.upsertDynamicCollider(object.id, object.position, getWorldObjectHalfExtents(object, readFiniteNumber));
       seeded += 1;
     }
@@ -220,6 +420,126 @@ export class GameSession {
       this.purgeDisallowedReplicatedObjects('seed_world_objects');
     }
     return seeded;
+  }
+
+  /**
+   * The frontier server mob's per-instance AI state.
+   *
+   * Owned by the session because the session creates the profile, but keyed by
+   * runtime actor id — the profile itself is stateless by design, so a second
+   * session in the same process gets its own map and cannot see this one's
+   * mobs thinking.
+   */
+  private readonly frontierMobMemory = new Map<string, MobMemory>();
+  private frontierMobRegistered = false;
+  /**
+   * One PRNG stream per session, seeded from the session id and built in the
+   * constructor rather than at field-declaration time.
+   *
+   * `sessionId` is assigned in the constructor body, so a field initialiser
+   * that reads it would run before that assignment and hash `undefined`. The
+   * stream is also created eagerly on purpose: a lazily created one would be
+   * reseeded on every profile registration, so re-entering the frontier in the
+   * same session would produce a different wander pattern than the first visit.
+   */
+  private readonly frontierMobRandom: () => number;
+  /**
+   * Phase 3: the server-authoritative mob population.
+   *
+   * Created in the constructor because its ports capture `this`, and creating
+   * it lazily would mean the first mob tick happens against half-built
+   * session state. It costs nothing when idle — the tick returns immediately
+   * on an empty zone list.
+   */
+  private readonly frontierPackRuntime: FrontierPackRuntime;
+  /** Phase 4: server-side loot bookkeeping, keyed by world-object id. */
+  private readonly dropPickupStore = new InMemoryDropPickupStore();
+  private frontierPackZonesArmed = false;
+  /**
+   * The mob snapshot sender. Owns the cadence, so the 60 Hz tick can call it
+   * every frame and it decides which frames actually go on the wire.
+   */
+  private readonly packSnapshotSender = new PackSnapshotSender();
+  /** Set when the zone set changes, forcing the next snapshot to be full. */
+  private packSnapshotNeedsFull = true;
+  /**
+   * Phase 5: the server-authoritative quest state.
+   *
+   * Quests moved from client-local to server-owned on 2026-10-02. The shapes and
+   * the authored content live in `shared-contracts` so both sides read one
+   * table; this runtime owns the per-player progress, the chain gating and the
+   * payout. Its clock, gold and item grants are all ports, so the daily rollover
+   * is testable and a refused payout cannot touch the real inventory directly.
+   *
+   * Created in the constructor because its ports capture `this`.
+   */
+  private readonly questRuntime: FrontierQuestRuntime;
+  /**
+   * Slot -> generation as of the last snapshot actually sent.
+   *
+   * A slot is recycled when its mob dies, so the client can be holding the dead
+   * mob's generation while the server has moved on. Comparing against this is
+   * what tells us a delta would be merged into the wrong mob, and forces a full
+   * snapshot instead.
+   */
+  private readonly lastPackMobGeneration = new Map<number, number>();
+
+  /**
+   * Register the frontier mob profile, once.
+   *
+   * Lazy rather than in the constructor because the profile needs ports that
+   * are only meaningful once the session is running, and because a session
+   * that never enters Aurelia should not have a profile it will never use.
+   */
+  private _ensureFrontierMobProfile(): void {
+    if (this.frontierMobRegistered) return;
+    this.frontierMobRegistered = true;
+
+    this.actorRuntime.registerProfile(createFrontierServerMobProfile({
+      getPlayers: () => [...this.players.values()].map((player) => ({
+        id: player.id,
+        position: player.position,
+        dead: player.dead,
+      })),
+      isPositionUsable: (position, radius) => this._isActorPositionUsable(position, radius),
+      // Seeded from the session id, never `Math.random()`. A non-reproducible
+      // wander makes the determinism hash diverge between clients, which is
+      // exactly the failure the frontier world builder already avoids. Seeded
+      // per session so two sessions in one process do not share a sequence.
+      random: this.frontierMobRandom,
+      candidateSpawnPoints: () => this._collectMobSpawnCandidates(),
+      getWorldPopulation: () => this.actorRuntime.getActorCount(),
+      maxInstances: FRONTIER_SERVER_MOB_MAX_INSTANCES,
+      worldPopulationBudget: FRONTIER_SERVER_MOB_POPULATION_BUDGET,
+    }, this.frontierMobMemory));
+  }
+
+  /**
+   * Where a server mob may try to spawn.
+   *
+   * Derived from live players rather than a hard-coded list: a mob that spawns
+   * 400 m from anyone is a mob the client never renders usefully and the server
+   * pays a full tick cost for. An offset ring around each player also gives the
+   * two clients' mobs the same *purpose* — nearby, visible, fightable — which
+   * is what makes the Phase 2 acceptance test ("both clients see the same mob")
+   * actually observable.
+   */
+  private _collectMobSpawnCandidates(): Vec3[] {
+    const candidates: Vec3[] = [];
+    for (const player of this.players.values()) {
+      if (player.dead) continue;
+      // A deterministic ring: eight points at 24 m. No randomness, so two
+      // clients resolving the same session agree on what "spawn point 3" is.
+      for (let step = 0; step < 8; step += 1) {
+        const angle = (step / 8) * Math.PI * 2;
+        candidates.push({
+          x: player.position.x + Math.cos(angle) * 24,
+          y: player.position.y,
+          z: player.position.z + Math.sin(angle) * 24,
+        });
+      }
+    }
+    return candidates;
   }
 
   start(): void {
@@ -250,6 +570,8 @@ export class GameSession {
     name: string,
     appearance?: Record<string, unknown> | null,
     archetypeId?: TropicalHorrorArchetypeId | null,
+    frontierArchetypeId?: FrontierArchetypeId | string | null,
+    allocation?: unknown,
   ): PlayerState {
     const existing = this.players.get(id);
     const spawn = this._resolvePlayerSpawnPoint(this.players.size, id);
@@ -258,12 +580,14 @@ export class GameSession {
       name,
       appearance,
       archetypeId,
+      frontierArchetypeId,
+      allocation,
       spawn,
       now: Date.now(),
     });
 
     if (existing) {
-      applyPlayerArchetypeState(player, archetypeId, player.equipment);
+      applyPlayerArchetypeState(player, archetypeId, player.equipment, frontierArchetypeId, allocation);
     }
 
     player.ws = ws;
@@ -325,6 +649,25 @@ export class GameSession {
       round: this.roundState,
     });
 
+    // Phase 5: the full quest list, on join.
+    //
+    // HERE and not in `onGameStart` for two reasons. The `INVENTORY_SYNC` send
+    // that sits next to it lives in the lobby's start callback, which the LATE-JOIN
+    // path (`index.ts`) never runs — so copying that precedent would quietly skip
+    // everyone who joins a session already in progress, which is the exact player
+    // most likely to open a quest log. And `addPlayer` is the one place every
+    // arrival passes through, including `addBots`.
+    //
+    // Before the `setImmediate` bootstrap below, deliberately: the client should
+    // never have to wait a tick to know what is on offer.
+    //
+    // The gate is the frontier map. `room.selectedMap` is settled before the
+    // session is constructed — the map vote resolves immediately before the start
+    // callback fires — so this is never racing the lobby.
+    if (this.isAureliaFrontierSession()) {
+      this._pushQuestState(id);
+    }
+
     // Push an immediate bootstrap packet so late joiners do not depend on the
     // client-side FULL_SYNC_REQ winning a race against early empty deltas.
     setImmediate(() => {
@@ -336,6 +679,29 @@ export class GameSession {
     });
 
     return player;
+  }
+
+  addBots(count: number): void {
+    const botCount = Math.max(0, Math.min(15, Math.floor(count)));
+    for (let index = 0; index < botCount; index += 1) {
+      const id = `bot_${this.sessionId}_${index + 1}`;
+      if (this.players.has(id)) continue;
+      const socket = {
+        readyState: WebSocket.OPEN,
+        send: (_payload: string) => undefined,
+      } as unknown as WebSocket;
+      this.botSockets.set(id, socket);
+      const bot = this.addPlayer(
+        socket,
+        id,
+        `BOT ${index + 1}`,
+        { ...cloneTropicalHorrorArchetypeAppearance(DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID) },
+        DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
+      );
+      bot.isBot = true;
+      this._syncPlayerEntity(id);
+      this.botNextShotAt.set(id, 0);
+    }
   }
 
   removePlayer(ws: WebSocket): void {
@@ -352,6 +718,11 @@ export class GameSession {
     this.weaponStates.delete(id);
     this.abilityCooldowns.delete(id);
     this.activeSummons.delete(id);
+    // A disconnected player cannot release what they were carrying, so the
+    // store releases it for them. Without this the crate stays locked to a
+    // player id that will never send another intent — the prop is then
+    // immovable for the rest of the round, with no error anywhere.
+    this._releaseWorldObjectsHeldBy(id, 'player_disconnected');
     this._broadcastScoreUpdate();
 
     if (this.roundState.status === 'active' && this.players.size <= 1) {
@@ -420,6 +791,15 @@ export class GameSession {
         },
       }),
       applyDamage: (targetId, amount, sourceId) => this.applyDamage(targetId, amount, sourceId),
+      resolveMobHit: (request) => this._raycastFrontierMobs(request.origin, request.direction, request.range),
+      damageFrontierMob: (mobIndex, amount, sourcePlayerId) => this._damageFrontierMob(mobIndex, amount, sourcePlayerId),
+      // Phase 5. Gated on the frontier map HERE rather than in
+      // `GameplayCommands`, so the generic command file stays map-agnostic and a
+      // PvP session that never wires these has no quests to accept. Fail-closed:
+      // a wrong map means no quest, not a quest in the wrong game.
+      acceptQuest: (playerId, questId) => this._handleQuestAccept(playerId, questId),
+      claimQuest: (playerId, questId) => this._handleQuestClaim(playerId, questId),
+      visitNpc: (playerId, npcId) => this._handleNpcVisit(playerId, npcId),
       validateAbilityUse: (nextActor, abilityId, nextData, now) => validateAbilityUse(nextActor, abilityId, nextData, now, {
         collisionAuthority: this.collisionAuthority,
         gameSession: {
@@ -471,7 +851,6 @@ export class GameSession {
       clamp01: (value) => clamp01(value),
       allowDebugStatusHooks: ALLOW_DEBUG_STATUS_HOOKS,
     });
-
     // **AUTHORITATIVE BROADCAST**: Send validated command back to ALL clients
     // This ensures the command sender sees the server's validation result
     this._broadcastAll({
@@ -512,7 +891,46 @@ export class GameSession {
       return;
     }
 
+    // ─ World-object intents ────────────────────────────────────────────────
+    // Checked before `shouldIgnoreLegacyAction` and before the legacy
+    // world-object cases below, because this is the authoritative path and the
+    // legacy channels are the fallback for objects nobody is holding.
+    const worldObjectCommand = mapWorldObjectAction(action)
+      ?? (isWorldObjectCommand(action) ? action : null);
+    if (worldObjectCommand) {
+      this._handleWorldObjectCommand(actor, worldObjectCommand, data);
+      return;
+    }
+
+    // ─ Phase 4: loot pickup intent ─────────────────────────────────────────
+    // Checked before the legacy channels for the same reason as above: this is
+    // the authoritative path for loot, and the legacy `WORLD_OBJECT_REMOVE` is
+    // a prop channel that must not be able to delete a drop.
+    if (action === 'item_pickup_intent' || action === 'ITEM_PICKUP_INTENT') {
+      this._handleItemPickupIntent(actor, data);
+      return;
+    }
+
     if (shouldIgnoreLegacyAction(action)) {
+      return;
+    }
+
+    // ─ One writer, enforced ────────────────────────────────────────────────
+    // A legacy `WORLD_OBJECT_UPDATE` / `_REMOVE` for an object that currently
+    // has a holder (or that the server drives itself) is dropped here. Without
+    // this the two channels fight over the same object and the loser is
+    // whichever message the clients happen to process last — which is how a
+    // crate used to snap back to its old position on every other player.
+    if (
+      (action === 'WORLD_OBJECT_UPDATE' || action === 'WORLD_OBJECT_REMOVE' || action === 'WORLD_OBJECT_PLACE')
+      && !canClientMutateWorldObject(this._getManagedWorldObject(String(data.id ?? '')), actor.id)
+    ) {
+      this.worldObjectCommandStats.rejected += 1;
+      console.warn('[GameSession] Refused client world-object write on a server-owned object', {
+        action,
+        objectId: data.id,
+        playerId: actor.id,
+      });
       return;
     }
 
@@ -527,7 +945,12 @@ export class GameSession {
       createWorldObjectFromRequest: (nextData: Record<string, unknown>, actorId: string) => this._createWorldObjectFromRequest(nextData, actorId),
       getWorldObject: (id: string) => this.worldObjects.get(id),
       setWorldObject: (id: string, object: WorldObjectState) => {
-        this.worldObjects.set(id, object);
+        // A client placement names its author, which is the whole point: the
+        // object now has a writer, and a different client pushing it will be
+        // refused until it is released.
+        this.worldObjects.withWriteMeta({ ownerPlayerId: actor.id, serverAuthoritative: false }, () => {
+          this.worldObjects.set(id, object);
+        });
       },
       deleteWorldObject: (id: string) => {
         this.worldObjects.delete(id);
@@ -751,6 +1174,20 @@ export class GameSession {
     const winner = selectRoundWinner(this.players.values());
     this.roundState = completeRoundState(this.roundState, winner?.id ?? null, reason);
 
+    // Phase 2: despawn the frontier mob on round end and drop its AI memory.
+    // The actor runtime's own teardown happens in the tick driver on the
+    // `ended` branch; this only reclaims the per-instance records, which the
+    // runtime knows nothing about. Left in place they would grow by one entry
+    // per mob death for the lifetime of the process.
+    if (this.frontierMobRegistered) {
+      this.actorRuntime.destroyProfile(FRONTIER_SERVER_MOB_PROFILE_ID);
+      const liveActorIds = new Set(this.actorRuntime.listInstances(FRONTIER_SERVER_MOB_PROFILE_ID).map((actor) => actor.id));
+      const pruned = pruneMobMemory(this.frontierMobMemory, liveActorIds);
+      if (pruned > 0) {
+        console.log('[GameSession] Pruned frontier mob memory on round end', { pruned });
+      }
+    }
+
     this._broadcastAll({
       type: 'ROUND_END',
       round: this.roundState,
@@ -822,6 +1259,17 @@ export class GameSession {
     this._updatePlayerStatusMovementModifiers(now);
     this._processRespawns();
     if (this.roundState.status === 'active') {
+      // Shield pool refill. Runs BEFORE movement so a player who is hit this
+      // tick and has already waited out the delay gets its pool topped up in
+      // the same tick; `applyPlayerDamage` sets `lastDamageAt` afterwards and
+      // the next tick's guard reads the fresh value.
+      regenPlayerShields({
+        players: this.players.values(),
+        now,
+        step,
+        syncPlayerEntity: (playerId: string) => this._syncPlayerEntity(playerId),
+      });
+      this._updateBots(now);
       applyActivePlayerMovement({
         players: this.players.values(),
         step,
@@ -845,10 +1293,483 @@ export class GameSession {
         },
         syncPlayerEntity: (playerId: string) => this._syncPlayerEntity(playerId),
       });
+
+      // Phase 2: the actor runtime is now actually driven. Before this it was
+      // constructed, hosted and broadcast-capable, but `updateActorRuntimeForRound`
+      // was never called from anywhere in production — only from its unit test.
+      // That is why the frontier mobs were, and had to remain, client-side: no
+      // server tick was ever advancing an actor.
+      //
+      // `resolveActorPopulationRequests` is deliberately the only source of
+      // profile demand. When it returns an empty list — every mode that is not
+      // Aurelia — nothing spawns, so this cannot change existing behaviour.
+      updateActorRuntimeForPopulations(
+        this.actorRuntime,
+        this.roundState.status,
+        this.resolveActorPopulationRequests(),
+        step,
+      );
+
+      // Phase 3: the pack. Separate from the actor runtime above on purpose —
+      // the actor runtime drives a handful of individually-spawned actors, this
+      // drives a whole population. They will merge when the pack's needs turn
+      // out to be a superset; splitting them now keeps each testable alone.
+      if (this.isAureliaFrontierSession()) {
+        this._armFrontierPackZones();
+        this.frontierPackRuntime.tick(step);
+        this.frontierPackRuntime.syncSoaFromMobs();
+        this._broadcastPackSnapshot(now);
+
+        // Quest dailies roll over on a wall-clock day boundary, which is not a
+        // simulation event and must NOT be advanced by `step` — accumulating it
+        // by frame time would make the reset drift with tick length and with how
+        // long the tick was blocked. So it reads the clock and compares, and does
+        // one cheap check per PLAYER rather than per quest.
+        this.questRuntime.update();
+      }
     }
     this.purgeDisallowedReplicatedObjects('tick');
     this._captureHistoryFrame(now);
     this._broadcastWorldDelta();
+  }
+
+  /**
+   * Which actor profiles this session wants alive, and how many of each.
+   *
+   * Returns an EMPTY list for every mode that is not Aurelia, and that is the
+   * entire safety mechanism for this call site: no request means no spawn, so
+   * the existing PvP/horde/scripted rounds behave exactly as they did before
+   * the actor runtime was ever ticked.
+   *
+   * The count is a *target*, re-evaluated every tick rather than pushed once.
+   * A profile whose target drops to zero therefore despawns continuously rather
+   * than needing someone to remember a teardown call — which is what stops
+   * mobs from being left walking and tick-consuming after the players leave.
+   *
+   * Phase 3 replaces the body of this method with the real frontier pack
+   * policy. Until then it returns nothing, so no server-authoritative mob
+   * exists yet. That is intentional: the sprint plan requires ONE working
+   * server mob before the pack runtime is ported, and this method is the seam
+   * where that first mob goes.
+   */
+  /**
+   * Is this session an Aurelia Frontier round?
+   *
+   * The single gate for every Phase 2-4 behaviour. Gating on the map rather
+   * than the mode is a limitation, not a preference: the server only knows the
+   * map, and a wrong guess would put server mobs and loot into a PvP round.
+   * When the server learns the game mode authoritatively this becomes an exact
+   * check, and it should be tightened then.
+   */
+  private isAureliaFrontierSession(): boolean {
+    // Phase 3: the shared predicate, not an inline `includes('aurelia')`. The
+    // behaviour is identical — `isAureliaFrontierMap` IS substring matching, and
+    // says so — but the single definition is what the client, the lobby and the
+    // collision layout all use, so the frontier cannot be recognised by one
+    // layer and missed by another.
+    return isAureliaFrontierMap(this.room.selectedMap);
+  }
+
+  /**
+   * Declare the pack zones for this world.
+   *
+   * Derived from the AUTHORED zone table, not from live players. The table now
+   * lives in `@shared/contracts` (it used to sit in the client, which is why
+   * this method used to hard-code `tier: 1` and ring each player with a 40 m
+   * circle). Both of those were placeholders standing in for data the server
+   * simply could not read, and a placeholder for "how hard is this district" is
+   * not conservative — it is a second, wrong answer.
+   *
+   * WHY NOT ONE ZONE PER PLAYER ANYMORE
+   * ----------------------------------
+   * Ringing each player created a distinct zone per player, which reintroduces
+   * exactly the per-player phasing the design forbids: with two players 200 m
+   * apart there were two zones, two populations, and each client saw only the
+   * half it stood in. The shared-zone rule means a zone belongs to a place, and
+   * a player who walks in joins the population that is already there.
+   *
+   * WHY THE REAL `populationCap` AND NOT A CONSTANT
+   * ----------------------------------------------
+   * The authored caps run 4-14 and they encode the intended density of each
+   * district. A constant either floods a meadow or empties a fort, and the
+   * number to raise for the bandwidth question is now per zone and authored,
+   * not one global dial.
+   */
+  private _armFrontierPackZones(): void {
+    if (this.frontierPackZonesArmed) return;
+    this.frontierPackZonesArmed = true;
+
+    const zones: PackZone[] = AURELIA_SPAWN_ZONES.map((zone) => ({
+      id: zone.id,
+      center: { x: zone.x, y: 0, z: zone.z },
+      radius: zone.radius,
+      populationTarget: zone.populationCap,
+      // The real level band, not a guess. `FrontierPackRuntime.pickArchetype`
+      // branches on this, so a level-12 district now actually gets the harder
+      // archetypes instead of the level-1 grunt the hard-coded value produced.
+      tier: zone.level,
+      // These two were dropped here, which is why mobs ignored the authored
+      // spawn points entirely: `findSpawnPosition` sampled the whole
+      // 64-160 m disc, so a meadow with populationCap 4 could put all four
+      // mobs 60 m off in a direction the player was not facing. The authored
+      // density was never expressed.
+      spawnerCount: zone.spawnerCount,
+      spawnRadius: zone.spawnRadius,
+    }));
+
+    this.frontierPackRuntime.setZones(zones);
+    // A changed zone set is the one thing a delta snapshot cannot express:
+    // mobs that used to be in the list are simply absent, and absence is not a
+    // field. Without forcing a full send, every client would keep rendering the
+    // previous zone's population as ghosts.
+    this.packSnapshotNeedsFull = true;
+  }
+
+  /**
+   * Send a mob snapshot if the cadence allows it.
+   *
+   * Called from the 60 Hz tick; the sender decides. The split is deliberate —
+   * the tick should not have to know the snapshot rate, and the sender should
+   * not have to know the tick rate.
+   */
+  private _broadcastPackSnapshot(now: number): void {
+    const mobs = this.frontierPackRuntime.listMobs();
+    const healthByIndex = new Map<number, number>();
+    for (const mob of mobs) healthByIndex.set(mob.index, mob.health);
+
+    // Checked BEFORE the build so the very next snapshot is already full. A mob
+    // in a recycled slot would otherwise be sent as a delta, and the client
+    // would merge it into the dead mob's visual instead of replacing it.
+    if (this._hasRecycledPackSlot(mobs)) this.packSnapshotNeedsFull = true;
+
+    const payload = this.packSnapshotSender.maybeBuild({
+      tick: this.tick,
+      timestamp: now,
+      mobs,
+      healthByIndex,
+      // The sender owns the delta baseline; this argument is only here to satisfy
+      // the shape. Passing a real map here would let the two disagree about
+      // which frame is "previous", and the symptom would be a spurious dirty
+      // flag on every send.
+      previousHealthByIndex: new Map(),
+      forceFull: this.packSnapshotNeedsFull,
+    });
+
+    this.packSnapshotNeedsFull = false;
+    if (!payload) return;
+
+    // Recorded after a successful send only, so a skipped frame cannot leave a
+    // stale generation that would look like a recycle on the next real send.
+    // Replaces rather than merges: a mob that despawned must be forgotten, or its
+    // generation would linger and be compared against a future occupant.
+    this.lastPackMobGeneration.clear();
+    for (const mob of mobs) this.lastPackMobGeneration.set(mob.index, mob.generation);
+
+    this._broadcastAll({ type: 'FRONTIER_PACK_SNAPSHOT', snapshot: payload });
+  }
+
+  /**
+   * Does a slot now hold a different mob than when we last sent it?
+   *
+   * A slot is recycled when its mob dies, so the client can be holding the dead
+   * mob's generation while the server has already moved on. Until a full
+   * snapshot tells the client which generation is current, its
+   * `ensureVisual` would keep the corpse's health and mesh for the new mob. One
+   * extra full frame when a slot changes hands is far cheaper than a mob drawn
+   * with another mob's health.
+   *
+   * A mob in a slot we have never sent is NOT a recycle — it is a first send,
+   * which the client's opening full snapshot already covers. So the first
+   * generation recorded for a slot is a baseline, not a change.
+   */
+  private _hasRecycledPackSlot(mobs: readonly FrontierPackMob[]): boolean {
+    for (const mob of mobs) {
+      const known = this.lastPackMobGeneration.get(mob.index);
+      if (known !== undefined && known !== mob.generation) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Damage a pack mob, place whatever it dropped, and report the death.
+   *
+   * The bridge between the pack's pure damage resolution and the world's
+   * replication: the pack decides *what* dropped and *whether anything died*,
+   * this places it and tells everyone. Kept as its own method because the pack
+   * has no business knowing that world objects exist.
+   *
+   * The death is now OBSERVABLE, and that is the point of the narrowing below.
+   * This method used to iterate a drop array, which was `[]` for a mob that
+   * survived and equally `[]` for a mob that died and dropped nothing — so
+   * "did anything just die" had no answer here at all, and a kill counter built
+   * on this path would have counted only the kills that happened to be generous.
+   * Every loot table in `FrontierLootTable` has a `nothingChance`, and
+   * `loot_elite` rolls three times, so a dry death is the common case rather
+   * than the edge one.
+   */
+  private _damageFrontierMob(mobIndex: number, amount: number, sourcePlayerId: string): void {
+    const outcome = this.frontierPackRuntime.damageMob(mobIndex, amount, sourcePlayerId);
+
+    if (!outcome.died) return;
+
+    for (const drop of outcome.drops) {
+      this._placeLootDrop(drop);
+    }
+
+    // The kill hook. Fires on EVERY death, before the drops are considered and
+    // independently of them, because "a mob died" and "a mob dropped something"
+    // are unrelated facts and a consumer that inferred the first from the second
+    // would be wrong exactly on the kills that matter.
+    //
+    // Unconditional rather than gated on `isAureliaFrontierSession()`: reaching
+    // this method at all means a pack mob was resolved, and a pack mob only
+    // exists on the frontier map. A gate here would be a second source of truth
+    // for a fact the caller has already established.
+    this._onFrontierMobKilled(outcome);
+
+    if (outcome.drops.length > 0) {
+      console.log('[GameSession] Frontier mob looted', {
+        mobIndex,
+        archetypeId: outcome.archetypeId,
+        sourcePlayerId,
+        drops: outcome.drops.length,
+      });
+    }
+  }
+
+  /**
+   * A pack mob died. The single choke point for anything that reacts to a kill.
+   *
+   * Quest progress is credited HERE, and this is the reason it is worth the
+   * indirection: a kill counter needs per-player state and a family name, neither
+   * of which `damageMob` knows anything about. Reaching into the pack for the
+   * archetype at a call site would re-derive "did this die" from a signal that
+   * cannot answer it, and a counter reading the loot array would have counted
+   * only the kills that happened to drop something.
+   *
+   * The family passed is the ARCHETYPE id, because that is what the server's
+   * pack actually spawns. `FRONTIER_SERVER_ENEMY_FAMILIES` is the matching
+   * vocabulary; the client zone-roster variants are a different naming of a
+   * related thing and `resolveQuestEnemyFamily` deliberately refuses to translate
+   * between them.
+   *
+   * No kill is credited to a player whose id does not resolve, and no credit is
+   * given for a death with no killer — `killedByPlayerId` is the shooter as
+   * `player_shoot` saw them, which for a mob-killed-by-terrain would not exist.
+   */
+  private _onFrontierMobKilled(death: FrontierMobDeath): void {
+    if (!death.killedByPlayerId) return;
+    if (!this.players.has(death.killedByPlayerId)) return;
+
+    this.questRuntime.recordKill(death.killedByPlayerId, death.archetypeId, 1);
+
+    // The state is pushed rather than pulled: a kill can complete a quest, and a
+    // panel that only refreshed on open would sit at 49/50 until the player
+    // reopened it. Only when progress actually changed, so the common kill does
+    // not put a quest payload on the wire.
+    this._pushQuestState(death.killedByPlayerId);
+  }
+
+  /**
+   * Send one player's quest state to them.
+   *
+   * One-directional on purpose. A quest log is private — pushing it to every
+   * client would leak what everyone else is doing, and there is no second player
+   * who benefits from it.
+   */
+  private _pushQuestState(playerId: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws) return;
+    this._sendTo(player.ws, {
+      type: 'QUEST_STATE',
+      quests: this.questRuntime.getState(playerId),
+      millisUntilDailyReset: this.questRuntime.getMillisUntilDailyReset(),
+    });
+  }
+
+  /**
+   * `quest_accept` — take a quest, and tell the player why not if it cannot.
+   *
+   * The refusal is sent back as a `QUEST_REFUSED` rather than being swallowed,
+   * because the client cannot derive it: it has no copy of the chain state, so an
+   * accepted-looking quest with a silent no-op would read to the player as a bug
+   * in the bounty board.
+   */
+  private _handleQuestAccept(playerId: string, questId: string): void {
+    if (!this.isAureliaFrontierSession()) return;
+    const result = this.questRuntime.accept(playerId, questId);
+    if (!result.ok) {
+      this._sendQuestRefusal(playerId, questId, result.reason ?? 'not-available', result.message ?? '');
+      return;
+    }
+    this._pushQuestState(playerId);
+  }
+
+  /**
+   * `quest_claim` — turn a finished quest in and pay out.
+   *
+   * The payout happens inside `questRuntime.claim`, which is all-or-nothing on the
+   * one grant that can fail on its own terms (an item into a full grid). A refusal
+   * therefore leaves the quest `ready` and the player able to retry, which is why
+   * this always re-pushes state: on a refusal the HUD has to show the quest is
+   * still waiting, not silently swallow the click.
+   */
+  private _handleQuestClaim(playerId: string, questId: string): void {
+    if (!this.isAureliaFrontierSession()) return;
+    const result = this.questRuntime.claim(playerId, questId);
+    if (!result.ok) {
+      this._sendQuestRefusal(playerId, questId, result.reason ?? 'not-complete', result.message ?? '');
+    }
+    this._pushQuestState(playerId);
+  }
+
+  private _sendQuestRefusal(playerId: string, questId: string, reason: string, message: string): void {
+    const player = this.players.get(playerId);
+    if (!player?.ws) return;
+    this._sendTo(player.ws, { type: 'QUEST_REFUSED', questId, reason, message });
+  }
+
+  /**
+   * `quest_visit` — the player says they walked into an NPC's ring.
+   *
+   * VERIFIED AGAINST THE PLAYER'S OWN POSITION, which is the entire reason this is
+   * a server command and not a client-side call. The client reporting the visit is
+   * a convenience; the client deciding it would let any player complete the daily
+   * from a field by sending `quest_visit` with the right id, and there is no way
+   * for a quest system to tell that apart from walking to the smith.
+   *
+   * The check is `isInsideNpcRange` against `AURELIA_NPCS` — the same table the
+   * client reads, which is why it lives in shared-contracts. Two sides computing
+   * the same ring from one table cannot disagree about what "standing at the
+   * smith" means.
+   *
+   * The NPC id is resolved through `getAureliaNpc` first, so an unknown id is
+   * refused rather than creating an entry that no quest will ever match.
+   *
+   * NO STATE IS CHANGED unless something moved, so a duplicated message costs one
+   * position check and nothing else. `recordVisit` is idempotent per objective
+   * anyway, but refusing early keeps a spam source off the progress map.
+   */
+  private _handleNpcVisit(playerId: string, npcId: string): void {
+    if (!this.isAureliaFrontierSession()) return;
+
+    const npc = getAureliaNpc(npcId);
+    if (!npc) return;
+
+    const player = this.players.get(playerId);
+    if (!player) return;
+    if (!isInsideNpcRange(npc, player.position.x, player.position.z)) return;
+
+    this.questRuntime.recordVisit(playerId, npcId);
+    this._pushQuestState(playerId);
+  }
+
+  /**
+   * Raycast the pack against a shot, respecting world geometry.
+   *
+   * The geometry check is the entire reason this is a method and not a direct
+   * call into `frontierPackRuntime.raycastMobs`. A mob raycast that ignored
+   * walls would let a player shoot through a building, which is the most
+   * obvious cheat a frontier mob system can ship with — and it would be
+   * invisible in a test that only checks "did the ray reach a mob".
+   */
+  private _raycastFrontierMobs(
+    origin: Vec3,
+    direction: Vec3,
+    range: number,
+  ): { mobIndex: number; mobGeneration: number; mobDistance: number } | null {
+    if (!this.isAureliaFrontierSession()) return null;
+    if (this.frontierPackRuntime.getMobCount() === 0) return null;
+
+    const hit = this.frontierPackRuntime.raycastMobs(origin, direction, range);
+    if (!hit) return null;
+
+    const geometryHit = this.collisionAuthority.raycast(origin, direction, hit.distance);
+    if (geometryHit && geometryHit.distance <= hit.distance) return null;
+
+    return { mobIndex: hit.mobIndex, mobGeneration: hit.mobGeneration, mobDistance: hit.distance };
+  }
+
+  /**
+   * Archetype lookup for the session.
+   *
+   * Exposed so the snapshot path can label a mob without the pack runtime
+   * having to replicate its whole archetype table.
+   */
+  private _frontierArchetypeLabel(archetypeId: string): string {
+    return PACK_ARCHETYPES_BY_ID.get(archetypeId)?.label ?? archetypeId;
+  }
+
+  private resolveActorPopulationRequests(): ActorPopulationRequest[] {
+    // Phase 2: armed only on the Aurelia map. Every other mode returns an empty
+    // list, which means no request, which means no spawn — so this call site
+    // cannot change PvP, horde or scripted behaviour. The gate is the map
+    // because the server only knows the map, and a wrong guess here would put
+    // a mob in a PvP round.
+    if (!this.isAureliaFrontierSession()) return [];
+
+    this._ensureFrontierMobProfile();
+
+    // One mob. Deliberately. The sprint plan requires a single working
+    // server-authoritative mob before the pack runtime is ported, so raising
+    // this number before that mob is verified end to end would multiply an
+    // unverified assumption rather than test it.
+    return [{ profileId: FRONTIER_SERVER_MOB_PROFILE_ID, targetCount: 1 }];
+  }
+
+  private _updateBots(now: number): void {
+    for (const bot of this.players.values()) {
+      if (!bot.isBot || bot.dead) continue;
+      const target = [...this.players.values()]
+        .filter((candidate) => candidate.id !== bot.id && !candidate.dead)
+        .sort((left, right) => distance(bot.position, left.position) - distance(bot.position, right.position))[0];
+      if (!target) continue;
+
+      const dx = target.position.x - bot.position.x;
+      const dz = target.position.z - bot.position.z;
+      const planarDistance = Math.hypot(dx, dz);
+      const yaw = Math.atan2(dx, -dz);
+      processPlayerInput({
+        player: bot,
+        seq: bot.lastInputSeq + 1,
+        now,
+        currentTick: this.tick,
+        tickRate: this.tickRate,
+        isRoundActive: true,
+        jumpBufferSeconds: PLAYER_JUMP_BUFFER_SECONDS,
+        sanitizeInput: () => sanitizePlayerInput({
+          input: {
+            forward: planarDistance > 3,
+            sprint: planarDistance > 12,
+            yaw,
+            pitch: 0,
+          },
+          currentRotation: bot.rotation,
+          readFiniteNumber: (value) => readFiniteNumber(value),
+          sanitizeAngle: (value, fallback) => sanitizeAngle(value, fallback),
+          sanitizePitch: (value, fallback) => sanitizePitch(value, fallback),
+        }),
+      });
+      bot.rotation.y = yaw;
+
+      const nextShotAt = this.botNextShotAt.get(bot.id) ?? 0;
+      if (planarDistance <= 28 && now >= nextShotAt) {
+        const origin = { x: bot.position.x, y: bot.position.y + PLAYER_EYE_HEIGHT, z: bot.position.z };
+        const aimY = target.position.y + PLAYER_EYE_HEIGHT;
+        const length = Math.hypot(dx, aimY - origin.y, dz) || 1;
+        const socket = this.botSockets.get(bot.id);
+        if (socket) {
+          this.handleGameplayCommand(socket, 'player_shoot', {
+            weapon: bot.equipment[0] ?? 'pistol',
+            origin,
+            direction: { x: dx / length, y: (aimY - origin.y) / length, z: dz / length },
+            timestamp: now,
+            shotId: `bot_shot_${bot.id}_${this.tick}`,
+          });
+        }
+        this.botNextShotAt.set(bot.id, now + 450 + Math.random() * 350);
+      }
+    }
   }
 
   private _processRespawns(): void {
@@ -1059,6 +1980,21 @@ export class GameSession {
       maxShield: player.maxArmor,
       mana: player.mana,
       maxMana: player.maxMana,
+      // Sheet speed. Alongside `shield`/`maxArmor` here because this whitelist
+      // is the actual wire payload: a field the server derives but does not
+      // name here never leaves the process, however authoritative it is on
+      // `PlayerState`. That was already true of `damageReduction`,
+      // `damageMultiplier` and `attackSpeed`, which the server computes and
+      // stores but has never replicated.
+      moveSpeed: player.moveSpeed,
+      // These three have been server-authoritative since the character sheet
+      // landed, and `_toEntityState` simply never named them. The client holds
+      // matching `@Replicated()` properties on `PlayerStats`, so the decorator
+      // was live and the payload was empty — the fields were written to the
+      // wire only for the first time here.
+      damageReduction: player.damageReduction,
+      damageMultiplier: player.damageMultiplier,
+      attackSpeed: player.attackSpeed,
       dead: player.dead,
       name: player.name,
       archetypeId: player.archetypeId,
@@ -1073,8 +2009,9 @@ export class GameSession {
       currentAmmo: weaponState?.currentAmmo,
       reserveAmmo: weaponState?.reserveAmmo,
       isReloading: weaponState?.isReloading,
+      isBot: player.isBot === true,
       statusMovementModifier: player.statusMovementModifier ? cloneStatusMovementModifier(player.statusMovementModifier) : null,
-      IS_PLAYER_CONTROLLED: true,
+       IS_PLAYER_CONTROLLED: player.isBot !== true,
     };
   }
 
@@ -1130,6 +2067,325 @@ export class GameSession {
     return getWorldObjectHalfExtents(worldObject, (value: unknown) => readFiniteNumber(value));
   }
 
+  /**
+   * Run one authoritative world-object intent.
+   *
+   * `now` is read from the server clock at the moment of handling, never from
+   * the packet: the speed budget is `maxSpeed * elapsed`, and a client that
+   * could choose its own `elapsed` would get an unbounded move for the price of
+   * a single field in the JSON.
+   */
+  private _handleWorldObjectCommand(
+    actor: PlayerState,
+    command: Parameters<typeof executeWorldObjectCommand>[0]['command'],
+    data: Record<string, unknown>,
+  ): void {
+    const accepted = executeWorldObjectCommand({
+      store: this.worldObjectStore,
+      actor,
+      command,
+      data,
+      now: Date.now(),
+      ports: createWorldObjectIntentPorts({
+        distanceBetween: (left, right) => distance(left, right),
+        isPositionValid: (position, radius, halfHeight) => this.collisionAuthority.isPositionValid(position, radius, undefined, halfHeight),
+      }),
+      broadcastAll: (message) => this._broadcastAll(message),
+      syncCollider: (object) => this._syncWorldObjectCollider(object),
+      onRejected: (reason) => {
+        this.worldObjectCommandStats.rejected += 1;
+        if (reason === 'held_by_other' || reason === 'invalid_position') {
+          // The only two rejections worth a line per occurrence. The rest are
+          // ordinary noise from a client that clicked slightly too late.
+          console.warn('[GameSession] World-object intent rejected', { command, reason, playerId: actor.id, objectId: data.id });
+        }
+      },
+    });
+
+    if (accepted) {
+      this.worldObjectCommandStats.accepted += 1;
+    }
+  }
+
+  /** Keep the collision authority's view of an object aligned with the store. */
+  private _syncWorldObjectCollider(object: ManagedWorldObject): void {
+    const halfExtents = objectHalfExtents(object);
+    this.collisionAuthority.upsertDynamicCollider(object.id, object.position, halfExtents);
+  }
+
+  /**
+   * Place a rolled drop into the world and register its pickup state.
+   *
+   * The world object is server-owned from the moment it is created, which is
+   * what stops a client from moving a corpse. That matters mechanically, not
+   * just conceptually: a movable drop is a drop two players can drag apart
+   * before either reaches it, and the cooldown then blocks the winner for
+   * reasons they cannot see.
+   */
+  private _placeLootDrop(drop: {
+    worldObjectId: string;
+    itemId: string;
+    quantity: number;
+    position: Vec3;
+    enhancementLevel?: number;
+    isCorrupted?: boolean;
+    affixes?: string[];
+    sourceTableId?: string;
+  }): void {
+    const now = Date.now();
+    const worldObject = buildDropWorldObject(
+      drop.worldObjectId,
+      drop.itemId,
+      drop.quantity,
+      drop.position,
+      now + PICKUP_COOLDOWN_MS,
+      // Phase 4: the smith outcome rides onto the drop. It was rolled at death,
+      // so it must be persisted HERE rather than rolled again at pickup — a
+      // player who walks away and comes back must get the same item, and a
+      // player who picks it up and drops it again must not reroll on the way
+      // back to the corpse.
+      drop.enhancementLevel === undefined
+        ? undefined
+        : {
+            enhancementLevel: drop.enhancementLevel,
+            isCorrupted: drop.isCorrupted,
+            affixes: drop.affixes,
+            sourceTableId: drop.sourceTableId ?? 'loot_low',
+          },
+    );
+
+    this.worldObjects.withWriteMeta({ ownerPlayerId: null, serverAuthoritative: true }, () => {
+      this.worldObjects.set(worldObject.id, worldObject);
+    });
+    this.dropPickupStore.registerDrop(
+      worldObject.id,
+      drop.itemId,
+      drop.quantity,
+      now,
+      PICKUP_COOLDOWN_MS,
+    );
+    this._syncWorldObjectCollider(this.worldObjects.getManaged(worldObject.id)!);
+    this._broadcastAll({ type: 'WORLD_OBJECT_PLACE', object: worldObject });
+  }
+
+  /**
+   * Handle `item_pickup_intent`.
+   *
+   * The credit port is the important part: it is a no-op returning false until
+   * the server has an inventory writer. Returning false means the drop is NOT
+   * consumed, so a pickup that cannot be honoured leaves the loot on the ground
+   * rather than deleting it. The player is told why, which is the difference
+   * between "the game ate my drop" and "loot pickup is not wired to the server
+   * inventory yet".
+   */
+  private _handleItemPickupIntent(actor: PlayerState, data: Record<string, unknown>): void {
+    const dropId = typeof data.id === 'string' ? data.id.trim() : '';
+    if (!dropId) return;
+
+    const result = resolveItemPickup({
+      store: this.dropPickupStore,
+      actor,
+      request: { playerId: actor.id, dropId, now: Date.now() },
+      isDrop: (worldObjectId) => this.dropPickupStore.getDrop(worldObjectId) !== undefined,
+      getDropPosition: (worldObjectId) => this.worldObjects.get(worldObjectId)?.position ?? null,
+      distanceBetween: (left, right) => distance(left, right),
+      // Phase 4, previously the last missing switch: this was `() => false`,
+      // which is why every drop spawned, replicated, and stayed on the ground.
+      //
+      // It stayed on the ground because `resolveItemPickup` consumes a drop ONLY
+      // after this returns true — the stub made "cannot pick up loot" the
+      // failure mode instead of "loot vanishes", which is the correct direction
+      // to fail while the feature is being built.
+      //
+      // Note what is NOT threaded through here: the smith roll happened
+      // upstream in `_placeLootDrop`, and its outcome reached the drop as a
+      // world-object component. This port receives the persisted metadata; it
+      // never accepts an `enhancementLevel` from the client, because the client
+      // does not know it and a client that could send it would be handing
+      // itself +12 scrap weapons.
+      creditItem: (playerId, itemId, quantity) => this._creditItemToPlayer(
+        playerId,
+        itemId,
+        quantity,
+        this._readDropMetadata(dropId),
+      ),
+    });
+
+    if (!result.accepted) {
+      this._sendTo(actor.ws, {
+        type: 'ITEM_PICKUP_REJECTED',
+        dropId,
+        reason: result.reason,
+        availableAt: result.availableAt ?? null,
+      });
+      if (result.reason === 'drop_not_found' || result.reason === 'on_cooldown') {
+        console.log('[GameSession] Pickup refused', { dropId, playerId: actor.id, reason: result.reason });
+      }
+      return;
+    }
+
+    // Reached only once a credit port exists and reported success.
+    this.worldObjects.delete(dropId);
+    this.dropPickupStore.forgetDrop(dropId);
+    this.collisionAuthority.removeDynamicCollider(dropId);
+    this._broadcastAll({ type: 'WORLD_OBJECT_REMOVE', id: dropId });
+    this._sendTo(actor.ws, {
+      type: 'ITEM_PICKUP_CONFIRMED',
+      dropId,
+      itemId: result.itemId,
+      quantity: result.quantity,
+    });
+  }
+
+  /**
+   * Read a placed drop's persisted metadata for the inventory writer.
+   *
+   * Reads the world object's own metadata rather than a side table, so there is
+   * one record of what a drop is. A side table would be a second truth, and the
+   * two would disagree the moment a drop is rebuilt or re-synced.
+   *
+   * Every field is validated here rather than trusted. The metadata is
+   * server-written, but it round-trips through the snapshot, so a value that
+   * survived the wire is not automatically a value worth crediting.
+   */
+  private _readDropMetadata(dropId: string): CreditedItemMetadata | undefined {
+    const metadata = this.worldObjects.get(dropId)?.metadata;
+    if (!metadata) return undefined;
+
+    const bag: CreditedItemMetadata = {};
+    const level = metadata.enhancementLevel;
+    if (typeof level === 'number' && Number.isInteger(level) && level >= 0 && level <= MAX_ENHANCEMENT_LEVEL) {
+      bag.enhancementLevel = level;
+    }
+    if (typeof metadata.isCorrupted === 'boolean') {
+      bag.isCorrupted = metadata.isCorrupted;
+    }
+    if (Array.isArray(metadata.affixes)) {
+      bag.affixes = metadata.affixes.filter((entry): entry is string => typeof entry === 'string');
+    }
+    if (typeof metadata.sourceTableId === 'string' && metadata.sourceTableId.length > 0) {
+      bag.sourceTableId = metadata.sourceTableId;
+    }
+
+    // Nothing valid survived, so there is no per-instance state to preserve and
+    // the item may stack. Returning undefined rather than an empty bag is what
+    // makes that decision — see `hasPerInstanceState`.
+    if (Object.keys(bag).length === 0) return undefined;
+    return bag;
+  }
+
+  /**
+   * Credit a picked-up item into the player's server inventory.
+   *
+   * Returns false on every failure, and the caller does not consume the drop.
+   * That ordering is load-bearing: a full grid, an unknown item, or an
+   * out-of-range enhancement level all leave the loot on the ground where it
+   * can be retried after the player frees a slot, rather than deleting it.
+   */
+  private _creditItemToPlayer(
+    playerId: string,
+    itemId: string,
+    quantity: number,
+    metadata: CreditedItemMetadata | undefined,
+  ): boolean {
+    return creditItem({ playerId, itemId, quantity, metadata }, {
+      givePlain: (id, item, qty) => inventoryManager.giveItem(id, item, qty),
+      giveInstance: (id, item, qty, bag) =>
+        inventoryManager.giveInstance(id, item, qty, bag as unknown as Record<string, unknown>),
+    });
+  }
+
+  /**
+   * The gold ports, wired once.
+   *
+   * `get()` and NOT `getOrCreate()`, and that is a deliberate asymmetry with
+   * every other inventory read in this file. `getOrCreate` seeds a default kit
+   * for an id it has never seen and caches it, so using it here would mean asking
+   * "how much gold does this player have" could CREATE a phantom inventory for a
+   * player who has never connected — and then price that phantom as a real one.
+   * `get` returns `null` for an unloaded player, and `getGoldBalance` reports that
+   * as `known: false` rather than as zero.
+   *
+   * A `null` here is the fail-closed direction: `canAfford` refuses, so an
+   * unreadable player is never treated as a rich one.
+   */
+  private readonly goldPorts: GoldBalancePorts = {
+    getInventory: (playerId) => inventoryManager.get(playerId),
+    removeItem: (playerId, itemId, quantity) =>
+      inventoryManager.removeItem(playerId, itemId, quantity).ok,
+  };
+
+  /**
+   * Apply plus-tier steps to the player's HELD weapon.
+   *
+   * A step is not an item and not a number on the player: the weapon system owns
+   * the plus ladder and decides what a step means for the weapon in hand. So this
+   * refuses when there is no held weapon, rather than banking the step somewhere
+   * and hoping it is applied later.
+   *
+   * The refusal is deliberate and worth stating, because the alternative is a
+   * player who drops their weapon, claims a quest, gets nothing, and has no way
+   * to tell that apart from a quest whose reward failed. Banking would also make
+   * "how many steps do I have" a second, invisible balance that disagrees with
+   * the weapon's actual tier.
+   *
+   * `FrontierSmithRoll.getPlusBand` is the band table if this ever needs to
+   * report which band a step falls in; it is deliberately NOT consulted here,
+   * because a quest reward is a flat grant and not a roll.
+   */
+  private _grantPlusTierSteps(playerId: string, steps: number): boolean {
+    const player = this.players.get(playerId);
+    const heldWeaponId = player?.equipment?.[0];
+
+    // The item's own enhancement level lives in the inventory grid's metadata, and
+    // writing it is a per-instance operation: every weapon in the bag is a distinct
+    // instance with its own level. `ServerInventoryWriter` refuses an out-of-range
+    // level, so the ceiling is applied by the planner rather than discovered as a
+    // refusal.
+    //
+    // `get` and not `getOrCreate`, for the same reason the gold ports use `get`:
+    // asking "what may this reward upgrade" must never CREATE an inventory for a
+    // player who has none.
+    const inventory = inventoryManager.get(playerId);
+    const plan = planPlusTierStepGrant(inventory, heldWeaponId ?? null, steps);
+    if (!plan.ok || plan.instanceId === null || plan.metadata === null) {
+      return false;
+    }
+
+    // In place, on the SAME instance. `giveInstance` would have created a second
+    // weapon, and cleaning that up afterwards is a `removeItem` that cannot tell
+    // the two copies apart. The full bag is written, because `setInstanceMetadata`
+    // REPLACES rather than merges — a partial write would strip the affixes.
+    return inventoryManager
+      .setInstanceMetadata(playerId, plan.instanceId, plan.metadata)
+      .ok;
+  }
+
+  /**
+   * Release everything `playerId` carried and replicate the change.
+   *
+   * Called from `removePlayer`. The broadcast is unconditional rather than
+   * conditional on the count, because a client that never learns a crate was
+   * released keeps rendering the last position it was told about — and that
+   * position may be inside a wall, if the holder died there.
+   */
+  private _releaseWorldObjectsHeldBy(playerId: string, reason: string): void {
+    const released = this.worldObjectStore.releaseAllFor(playerId);
+    if (released.length === 0) return;
+
+    for (const object of released) {
+      this._syncWorldObjectCollider(object);
+      this._broadcastAll({ type: 'WORLD_OBJECT_UPDATE', object: toReplicated(object) });
+    }
+    console.log('[GameSession] Released world objects', { playerId, reason, count: released.length });
+  }
+
+  /** The store's ownership-aware view of an object, for the writer rule. */
+  private _getManagedWorldObject(id: string): ManagedWorldObject | undefined {
+    if (!id) return undefined;
+    return this.worldObjectStore.get(id);
+  }
+
   private _createWorldObjectFromRequest(data: Record<string, unknown>, actorId: string): WorldObjectState | null {
     return createWorldObjectFromRequest(
       data,
@@ -1148,6 +2404,22 @@ export class GameSession {
 
   private _broadcastOthers(excludePlayerId: string, message: unknown): void {
     broadcastOthers(excludePlayerId, message, { players: this.players });
+  }
+
+  /**
+   * Tell the rest of THIS session that a player left.
+   *
+   * Public because the disconnect path lives in the server's socket handler,
+   * not here, and it used to announce the departure through the process-wide
+   * `clients` set. Every other in-session message goes through
+   * `_broadcastOthers`, so the leave notice was the single one that reached
+   * unrelated rooms.
+   *
+   * Must be called AFTER `removePlayer`, so the departing player is already
+   * out of `this.players` and cannot receive their own leave notice.
+   */
+  notifyOthersPlayerLeft(playerId: string): void {
+    this._broadcastOthers(playerId, { type: 'PLAYER_LEAVE', playerId });
   }
 
   private _broadcastAll(message: unknown): void {
@@ -1196,19 +2468,71 @@ export class GameSession {
     return 2000 + Math.floor(Math.random() * 3000);
   }
 
-  getProtocolHandshake(): { collisionAuthority: { version: number; checksum: string }; snapshotSchemaVersion: number } {
-    return {
-      collisionAuthority: this.collisionAuthority.getHandshake(),
-      snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
-    };
-  }
+/**
+ * The handshake, as sent in `GAME_START.protocol` and `JOIN_ACK.protocol`.
+ *
+ * The RETURN TYPE used to narrow `collisionAuthority` to `{version, checksum}`,
+ * which was a lie about the wire: `getHandshake()` has returned three fields since
+ * the geometry fingerprint was added, TypeScript annotations do not strip
+ * properties at runtime, and `colliderChecksum` was therefore already reaching
+ * clients while the type said it was not there.
+ *
+ * That is the worst kind of wrong — the annotation actively discouraged anyone from
+ * reading the field, which is exactly how "the client never checks the geometry"
+ * would have survived a refactor. The type now names the whole shape.
+ */
+getProtocolHandshake(): {
+  collisionAuthority: {
+    version: number;
+    checksum: string;
+    colliderChecksum: string;
+  };
+  snapshotSchemaVersion: number;
+} {
+  return {
+    collisionAuthority: this.collisionAuthority.getHandshake(),
+    snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
+  };
+}
 
   getNetworkDiagnostics(): Record<string, unknown> {
+    // `heldWorldObjectCount` is the number to watch during multiplayer testing:
+    // it should equal the number of objects currently held, and any object
+    // stuck in that state after its holder left is a stranded-prop bug.
+    let heldWorldObjectCount = 0;
+    for (const object of this.worldObjectStore.values()) {
+      if (object.holderPlayerId) heldWorldObjectCount += 1;
+    }
+
     return {
       sessionId: this.sessionId,
       tickRate: this.tickRate,
       worldObjectCount: this.worldObjects.size,
+      heldWorldObjectCount,
+      worldObjectCommands: { ...this.worldObjectCommandStats },
       actorRuntime: this.actorRuntime.getDiagnostics(),
+      // Frontier pack telemetry, previously unreachable.
+      //
+      // `FrontierPackRuntime.getDiagnostics()` has existed since Phase 3 and was
+      // called from NOTHING, so `occupancyRatio` — the measurement the sprint plan
+      // asked for instead of an assumption — has never once been observable. It
+      // also carries the two allocator invariants worth watching:
+      // `mobCount + freeSlotCount === maxActors` (a slot leak) and
+      // `slotGenerationsExhausted` (the ABA window no longer closed).
+      //
+      // Aggregate only: no per-mob positions, no player identity.
+      frontierPack: this.frontierPackRuntime.getDiagnostics(),
+      // Quest counts, NOT quest contents.
+      //
+      // `/status` is UNAUTHENTICATED (`index.ts`, no `requireAdminApi`, unlike
+      // `/inventory/give`), so anything added here is readable by anyone who can
+      // reach the port. `getDebugState()` is session-level counts with no player
+      // ids and no objective progress — deliberately, because the per-player quest
+      // log is private and `_pushQuestState` is socket-scoped for that reason.
+      // Do NOT add `getState(playerId)` or a gold balance to this method: a live
+      // per-player economic figure on an open endpoint is the exact leak the
+      // quest log's privacy depends on not happening.
+      quests: this.questRuntime.getDebugState(),
       ...this.snapshotDiagnostics,
     };
   }

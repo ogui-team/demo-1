@@ -5,6 +5,17 @@ export interface RegisteredAssetInfo {
   key: string;
   source: 'template' | 'loader';
   variants?: number;
+  /**
+   * What the loader actually holds, for `source: 'loader'` entries.
+   *
+   * `AssetLoader`'s registry is NOT models-only — it also stores textures
+   * (`kind: 'texture'`) alongside GLTFs. `listRegisteredAssets` flattened both
+   * into one list, so consumers that assume "registered asset == drawable model"
+   * show a permanent blank tile for every texture. Callers must check this.
+   *
+   * Absent for procedural `template` entries, which are always models.
+   */
+  kind?: AssetLoader.AssetKind;
 }
 
 export type RuntimeAssetType = 'model' | 'texture' | 'material' | 'audio' | 'prefab' | 'world' | 'chunk';
@@ -315,7 +326,10 @@ export function listRegisteredAssets(): RegisteredAssetInfo[] {
     result.push({ key, source: 'template', variants: 1 + (entry.options?.lods?.length ?? 0) });
   }
   for (const item of AssetLoader.listAssets()) {
-    result.push({ key: item.name, source: 'loader' });
+    // `kind` is passed through rather than filtered here: this function is a
+    // general inventory and other callers legitimately want textures too. It is
+    // the model-shaped consumers (ModelBrowserPanel) that must opt out.
+    result.push({ key: item.name, source: 'loader', kind: item.kind });
   }
   result.sort((a, b) => a.key.localeCompare(b.key));
   return result;

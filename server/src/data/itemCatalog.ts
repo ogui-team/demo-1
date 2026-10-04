@@ -5,9 +5,22 @@
  * gridW / gridH are in inventory grid cells (1 cell = 44 × 44 px on the client).
  * color is a CSS colour string used as the icon background.
  * symbol is the short text shown inside the icon.
+ *
+ * NOT the authority on where a piece of gear goes — that is
+ * `EquipmentKind`/`EquipmentSlot` in `@shared/contracts`, and `equipment` below
+ * only says this item is that KIND of gear. The client mirrors this file in
+ * `FALLBACK_ITEM_CATALOG`, and the two are kept in step by
+ * `FrontierLootCatalogSuite` rather than by hand.
  */
 
-export type ItemCategory = 'weapon' | 'armor' | 'consumable' | 'ammo' | 'key' | 'misc';
+import type { EquipmentKind, ItemCategory } from '@shared/contracts';
+
+/**
+ * Re-exported so existing importers of `itemCatalog` keep working while the
+ * definition lives with the equipment contract both sides need.
+ */
+export type { ItemCategory };
+
 
 export interface CatalogItem {
   id:          string;
@@ -22,6 +35,12 @@ export interface CatalogItem {
   color:       string;
   /** Short text / symbol drawn on the icon */
   symbol:      string;
+  /**
+   * Present iff this item is wearable. Absent is the normal case, not zero —
+   * a `null` here would be a third spelling of "no" alongside undefined and
+   * missing, and only one of them survives a JSON round trip predictably.
+   */
+  equipment?:  EquipmentKind;
 }
 
 export const ITEM_CATALOG: CatalogItem[] = [
@@ -46,43 +65,51 @@ export const ITEM_CATALOG: CatalogItem[] = [
   },
 
   // ── Weapons ──────────────────────────────────────────────────────────────
+  // `equipment: 'weapon'` on every one of these, for the same reason the armor
+  // block below carries `equipment`: `InventoryManager.toggleEquip` reads that
+  // field and nothing else to decide whether an item is wearable. Without it,
+  // `toggleEquip(playerId, pistolId, 'weapon')` answered
+  // "weapon_pistol is not equipment" and NO weapon in the game could ever be
+  // unequipped or swapped — while `makeDefaultInventory` was equipping a pistol
+  // by writing `equipment.weapon` directly, so the catalog and the code that
+  // reads it disagreed about the same object.
   {
-    id: 'weapon_pistol', label: 'Pistol', type: 'weapon',
+    id: 'weapon_pistol', label: 'Pistol', type: 'weapon', equipment: 'weapon',
     gridW: 2, gridH: 1, maxStack: 1,
     description: '9 mm sidearm. Accurate at medium range.',
     stats: { damage: 20, range: 30, rateOfFire: 3 },
     color: '#101828', symbol: 'PST',
   },
   {
-    id: 'weapon_shotgun', label: 'Shotgun', type: 'weapon',
+    id: 'weapon_shotgun', label: 'Shotgun', type: 'weapon', equipment: 'weapon',
     gridW: 2, gridH: 3, maxStack: 1,
     description: 'Pump-action scatter gun. Devastating at close range.',
     stats: { damage: 60, range: 10, rateOfFire: 1 },
     color: '#1a1a28', symbol: 'SHG',
   },
   {
-    id: 'weapon_rifle', label: 'Assault Rifle', type: 'weapon',
+    id: 'weapon_rifle', label: 'Assault Rifle', type: 'weapon', equipment: 'weapon',
     gridW: 2, gridH: 3, maxStack: 1,
     description: 'Full-auto rifle. Reliable across distances.',
     stats: { damage: 35, range: 60, rateOfFire: 8 },
     color: '#0c1820', symbol: 'RFL',
   },
   {
-    id: 'weapon_rifle_ar', label: 'Assault Rifle', type: 'weapon',
+    id: 'weapon_rifle_ar', label: 'Assault Rifle', type: 'weapon', equipment: 'weapon',
     gridW: 2, gridH: 3, maxStack: 1,
     description: 'Drift Bomb attacker rifle loadout.',
     stats: { damage: 35, range: 60, rateOfFire: 8 },
     color: '#0c1820', symbol: 'RFL',
   },
   {
-    id: 'weapon_knife', label: 'Combat Knife', type: 'weapon',
+    id: 'weapon_knife', label: 'Combat Knife', type: 'weapon', equipment: 'weapon',
     gridW: 1, gridH: 2, maxStack: 1,
     description: 'Silent melee. One-hit kill from behind.',
     stats: { damage: 45, range: 1, rateOfFire: 2 },
     color: '#101a1a', symbol: 'KNF',
   },
   {
-    id: 'weapon_smg', label: 'SMG', type: 'weapon',
+    id: 'weapon_smg', label: 'SMG', type: 'weapon', equipment: 'weapon',
     gridW: 2, gridH: 2, maxStack: 1,
     description: 'Compact submachine gun. High rate of fire.',
     stats: { damage: 22, range: 25, rateOfFire: 12 },
@@ -90,19 +117,57 @@ export const ITEM_CATALOG: CatalogItem[] = [
   },
 
   // ── Armor ─────────────────────────────────────────────────────────────────
+  // `equipment` is what separates these from the coarse `type: 'armor'` the rest
+  // of the catalog still uses. Two pieces share that type and occupy different
+  // slots, which is exactly why the slot cannot be derived from `type`.
   {
-    id: 'armor_vest', label: 'Kevlar Vest', type: 'armor',
+    id: 'armor_vest', label: 'Kevlar Vest', type: 'armor', equipment: 'armor',
     gridW: 2, gridH: 3, maxStack: 1,
     description: 'Ballistic vest. +50 armor points.',
     stats: { armor: 50 },
     color: '#0c0c1e', symbol: 'VES',
   },
   {
-    id: 'armor_helmet', label: 'Helmet', type: 'armor',
+    id: 'armor_helmet', label: 'Helmet', type: 'armor', equipment: 'helm',
     gridW: 2, gridH: 2, maxStack: 1,
     description: 'Ballistic helmet. +20 armor points.',
     stats: { armor: 20 },
     color: '#0c0c1e', symbol: 'HLM',
+  },
+  {
+    id: 'armor_boots', label: 'Iron Greaves', type: 'armor', equipment: 'boots',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Plated boots. +14 armor, +8% move speed.',
+    stats: { armor: 14, moveSpeed: 8 },
+    color: '#14101c', symbol: 'BOT',
+  },
+  {
+    id: 'armor_gloves', label: 'Smithing Gauntlets', type: 'armor', equipment: 'gloves',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Heavy leather. +12 armor, +6 strength.',
+    stats: { armor: 12, strength: 6 },
+    color: '#1c1408', symbol: 'GLV',
+  },
+  {
+    id: 'armor_belt', label: 'Girdle of the Watch', type: 'armor', equipment: 'belt',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'A reinforced girdle. +10 armor, +10 vitality.',
+    stats: { armor: 10, vitality: 10 },
+    color: '#181008', symbol: 'BLT',
+  },
+  {
+    id: 'amulet_wolf', label: 'Wolf-Amulet', type: 'armor', equipment: 'amulet',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'A cold wolf carved in bone. +9 strength, +9 dexterity.',
+    stats: { strength: 9, dexterity: 9 },
+    color: '#1a1a10', symbol: 'WLF',
+  },
+  {
+    id: 'ring_maw', label: 'Ring of the Maw', type: 'armor', equipment: 'ring',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'A plain iron band. +7 strength, +7 dexterity.',
+    stats: { strength: 7, dexterity: 7 },
+    color: '#20180c', symbol: 'RNG',
   },
 
   // ── Ammo ──────────────────────────────────────────────────────────────────
@@ -172,6 +237,147 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#1e1408', symbol: 'SHL',
   },
 
+  // ── Frontier loot ids (added 2026-10-02) ───────────────────────────────────
+  //
+  // WHY THESE EXIST NOW
+  // --------------------
+  // `FrontierLootTable.LOOT_TABLES` has referenced all fourteen of these ids
+  // since the server loot tables were written. None of them was in this catalog,
+  // and none was in the client's `FALLBACK_ITEM_CATALOG` either — so the defect
+  // was not "the server was missing what the client had", it was "fourteen ids
+  // were invented in a drop table and never existed anywhere".
+  //
+  // The failure was silent and total for the affected rows: the roll succeeded,
+  // `buildDropWorldObject` produced a real server-owned world object, the drop
+  // replicated to every client and sat on the ground looking perfectly lootable.
+  // Picking it up called `creditItem`, which looked the id up in `CATALOG_MAP`,
+  // missed, and returned `{ ok: false, reason: 'Unknown item id' }` — and
+  // `resolveItemPickup` deliberately does NOT consume a drop whose credit failed.
+  // So the corpse kept its loot forever and the pickup was refused with a reason
+  // the player never sees. Only `health_small` and `ammo_9mm` of `loot_low` ever
+  // worked.
+  //
+  // Authored here rather than copied, because there was nothing to copy. The
+  // client's catalog is a superset of the server's in every other respect; these
+  // fourteen were the only ids missing from BOTH.
+  //
+  // THE GOLD ROWS ARE ONE BALANCE, NOT FOUR
+  // ---------------------------------------
+  // `gold_small` / `_medium` / `_large` / `_elite` exist so the drop tables can
+  // express a per-tier quantity in a single weighted row — a `loot_low` kill
+  // rolls 3-12, a `loot_elite` kill rolls 100-400. They are NOT four currencies.
+  // `GOLD_ITEM_IDS` below is the authority on that, and the server-side balance
+  // check sums every id in it, so a player who has only ever looted elites still
+  // has one number to spend. A checker that only counted `gold_coin` would read
+  // zero for a player holding 400 elite gold, which is the exact bug this
+  // section exists to remove.
+  {
+    id: 'gold_small', label: 'Gold Coins (small)', type: 'misc',
+    gridW: 1, gridH: 1, maxStack: 999,
+    description: 'A few coins. Adds to your purse.',
+    color: '#2e2405', symbol: 'GLD',
+  },
+  {
+    id: 'gold_medium', label: 'Gold Coins (medium)', type: 'misc',
+    gridW: 1, gridH: 1, maxStack: 999,
+    description: 'A purse of coins. Adds to your purse.',
+    color: '#33290a', symbol: 'GLD',
+  },
+  {
+    id: 'gold_large', label: 'Gold Coins (large)', type: 'misc',
+    gridW: 1, gridH: 1, maxStack: 999,
+    description: 'A heavy purse. Adds to your purse.',
+    color: '#3a2e0d', symbol: 'GLD',
+  },
+  {
+    id: 'gold_elite', label: 'Gold Coins (elite)', type: 'misc',
+    gridW: 1, gridH: 1, maxStack: 999,
+    description: 'A champion\'s ransom. Adds to your purse.',
+    color: '#453612', symbol: 'GLD',
+  },
+  {
+    id: 'health_medium', label: 'Field Dressing', type: 'consumable',
+    gridW: 1, gridH: 2, maxStack: 3,
+    description: 'Restores 45 HP.',
+    stats: { heal: 45 },
+    color: '#2e1414', symbol: 'HP',
+  },
+  {
+    id: 'health_large', label: 'Trauma Kit', type: 'consumable',
+    gridW: 2, gridH: 2, maxStack: 2,
+    description: 'Restores 100 HP.',
+    stats: { heal: 100 },
+    color: '#3a1010', symbol: 'H+',
+  },
+  {
+    id: 'weapon_scimitar', label: 'Scimitar', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'Curved frontier blade. Fast in the hand.',
+    stats: { damage: 40, range: 1, rateOfFire: 3 },
+    color: '#182018', symbol: 'SCM',
+  },
+  {
+    id: 'weapon_bow', label: 'Longbow', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'Draws further than any handgun reaches.',
+    stats: { damage: 55, range: 50, rateOfFire: 1 },
+    color: '#1a2018', symbol: 'BOW',
+  },
+  {
+    id: 'armor_leather', label: 'Leather Armour', type: 'armor', equipment: 'armor',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'Supple boiled hide. Light protection.',
+    stats: { damageReduction: 0.15 },
+    color: '#241a10', symbol: 'LTH',
+  },
+  {
+    id: 'armor_chain', label: 'Chain Mail', type: 'armor', equipment: 'armor',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'Riveted rings. Heavy, and worth it.',
+    stats: { damageReduction: 0.3 },
+    color: '#1c1c24', symbol: 'CHN',
+  },
+  {
+    id: 'ammo_rifle', label: 'Rifle Cartridges', type: 'ammo',
+    gridW: 1, gridH: 1, maxStack: 6,
+    description: 'Bolt-action cartridges for the long guns.',
+    stats: { rounds: 20 },
+    color: '#161a10', symbol: '556',
+  },
+  {
+    id: 'potion_focus', label: 'Focus Draught', type: 'consumable',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'Steadies the aim. +10% damage for 60 s.',
+    stats: { damageMultiplierBonus: 0.1 },
+    color: '#101a28', symbol: 'FOC',
+  },
+  {
+    id: 'potion_heal', label: 'War Tonic', type: 'consumable',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'Knits flesh fast. Restores 60 HP over time.',
+    stats: { heal: 60 },
+    color: '#1a1028', symbol: 'TON',
+  },
+  {
+    id: 'rune_shard', label: 'Rune Shard', type: 'misc',
+    gridW: 1, gridH: 1, maxStack: 20,
+    description: 'A splinter of frontier stonework. Sells well to collectors.',
+    color: '#181828', symbol: 'RUN',
+  },
+  {
+    // Copied VERBATIM from the client catalog, which is the only place this item
+    // existed until now. Four separate sites name it as the smith's consumable:
+    // `FrontierAlchemySystem` spends one on every +roll, `FrontierLootService`
+    // drops it from elites, `FrontierQuestContent` pays it on two ladder rungs
+    // and the daily, and three vendor rows sell it. Without a server entry the
+    // quest reward was ungrantable — `creditItem` would have refused it exactly
+    // the way it refused the fourteen above.
+    id: 'frontier_elixir', label: 'Refinement Elixir', type: 'consumable',
+    gridW: 1, gridH: 1, maxStack: 20,
+    description: 'Consumed by the smith when attempting a +roll. Elite champions carry them.',
+    color: '#1d2b3a', symbol: 'ELX',
+  },
+
   // ── Tools ──────────────────────────────────────────────────────────────────
   {
     id: 'physgun_tool', label: 'Physics Gun', type: 'misc',
@@ -196,8 +402,25 @@ export const ITEM_CATALOG: CatalogItem[] = [
   },
   {
     id: 'gold_coin', label: 'Gold', type: 'misc',
-    gridW: 1, gridH: 1, maxStack: 99,
-    description: 'Currency unit.',
+    gridW: 1, gridH: 1,
+    // 999, raised from 99 on 2026-10-02.
+    //
+    // The four tiered denominations above are all 999, and `gold_coin` alone at 99
+    // meant a player who could afford a 700-gold skill needed EIGHT rows of
+    // `gold_coin` to hold it. `addItemLocal` tops up partial stacks first, so
+    // those eight rows ate eight cells of a 10x6 grid for what is conceptually one
+    // number — and `AureliaEconomyService.removeGold` had to drain across rows to
+    // pay a single purchase.
+    //
+    // The client already said 999 in two places (`GOLD_ITEM_MAX_STACK` and its
+    // `FALLBACK_ITEM_CATALOG`), so this also resolves a disagreement where the
+    // SERVER was the odd one out. `test/server/ItemCatalog.test.ts` asserted 99
+    // and is updated with this — that assertion was pinning the defect.
+    //
+    // `GoldBalance` sums across rows whatever the cap, so nothing there depended
+    // on the old value; only its explanatory comment needed correcting.
+    maxStack: 999,
+    description: 'Crown currency. Enemies drop it; vendors take it.',
     color: '#1e1600', symbol: 'GLD',
   },
   {
@@ -213,3 +436,52 @@ export const ITEM_CATALOG: CatalogItem[] = [
 export const CATALOG_MAP = new Map<string, CatalogItem>(
   ITEM_CATALOG.map((item) => [item.id, item]),
 );
+
+/**
+ * Every catalog id that counts as gold, in one place.
+ *
+ * Gold is an INVENTORY ITEM on both sides, not a field on `PlayerState` — the
+ * client has always done it this way (`AureliaEconomyService` reads the
+ * `gold_coin` stack through a narrow adapter) and the server had no currency at
+ * all until quests needed to ask "can this player afford the daily".
+ *
+ * The four tiered ids exist so `LOOT_TABLES` can put a per-tier quantity in one
+ * weighted row. They are the same money: a `loot_elite` kill rolling 400 of
+ * `gold_elite` has to read as 400 gold to a balance check, or the most valuable
+ * money in the game is invisible to the one thing that spends it.
+ *
+ * So this list is the authority, and a balance is the SUM of every stack whose id
+ * appears here. Adding a new gold denomination means adding it here, not adding
+ * another `startsWith('gold')` at the call site — a prefix test would also admit
+ * `goldsmith_contract`, which is a quest item, not a wage.
+ *
+ * FIVE entries, and the count is load-bearing: a test asserts that every id here
+ * exists in `ITEM_CATALOG`, so adding an id to this list without adding the item
+ * would fail loudly rather than read a player as broke.
+ *
+ * RESOLVED 2026-10-02, in two parts. The stack cap was the server's outlier and
+ * moved 99 → 999 (see the `gold_coin` entry above). And the client no longer reads
+ * gold through a single id: `AureliaEconomyService.GOLD_ITEM_IDS` mirrors this
+ * list and `getGold()` sums across all five, so the HUD and vendor prices agree
+ * with the server on the same inventory.
+ *
+ * This list and that mirror are the pair, and nothing enforces that they stay in
+ * step: they are separate packages with separate build targets, and
+ * `FrontierLootCatalogSuite` checks ids only — never fields or lists. Stated here
+ * as loudly as it can be.
+ */
+export const GOLD_ITEM_IDS: readonly string[] = [
+  'gold_coin',
+  'gold_small',
+  'gold_medium',
+  'gold_large',
+  'gold_elite',
+];
+
+/** Fast membership test for the set above. */
+const GOLD_ITEM_ID_SET: ReadonlySet<string> = new Set(GOLD_ITEM_IDS);
+
+/** Is this catalog id money? */
+export function isGoldItemId(itemId: string): boolean {
+  return GOLD_ITEM_ID_SET.has(itemId);
+}

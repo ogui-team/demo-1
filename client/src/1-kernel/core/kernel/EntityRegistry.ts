@@ -42,6 +42,30 @@ function decodeGeneration(handle: EntityHandle): number {
   return handle >>> SLOT_BITS;
 }
 
+/**
+ * What `destroy` did to the DENSE ordering.
+ *
+ * The registry keeps dense indices contiguous (`0 .. activeCount-1`), so
+ * removing one is a swap-remove: the entity that occupied the last dense index
+ * is moved into the hole. The registry only knows about INDICES — every piece of
+ * per-entity data lives in a separate Structure-of-Arrays buffer indexed by the
+ * same dense number, and none of them is reachable from here.
+ *
+ * Without this report the SoA buffers keep the data where it was, so the entity
+ * that just moved reads whatever the destroyed entity left behind. It is not a
+ * subtle drift: the living entity adopts the dead one's position, health and
+ * velocity wholesale, and the renderer draws it there.
+ */
+export interface EntityDestroySwap {
+  /** The dense index vacated by the destroyed entity. */
+  vacatedDense: number;
+  /**
+   * The dense index whose data must be moved into {@link vacatedDense}, or -1
+   * when the destroyed entity already held the last dense index (nothing moved).
+   */
+  movedFromDense: number;
+}
+
 export class EntityRegistry {
   private readonly capacity: number;
   private readonly generations: Uint16Array;
@@ -97,9 +121,23 @@ export class EntityRegistry {
   }
 
   destroy(handle: EntityHandle): boolean {
+    return this.destroyWithSwap(handle) !== null;
+  }
+
+  /**
+   * Releases a slot and reports the dense-index swap it caused.
+   *
+   * `SimulationKernel.destroyEntity` is the caller that matters: it owns every
+   * SoA buffer and is the only place that can move the corresponding rows
+   * before the next frame reads them. Callers that use the registry standalone
+   * (no buffers attached) can keep calling `destroy`.
+   *
+   * @returns the swap to apply, or null when the handle was already dead.
+   */
+  destroyWithSwap(handle: EntityHandle): EntityDestroySwap | null {
     const slot = decodeSlot(handle);
     if (!this.isHandleAlive(handle)) {
-      return false;
+      return null;
     }
 
     const dense = this.slotToDense[slot];
@@ -124,7 +162,7 @@ export class EntityRegistry {
       this.handleToNetworkId.delete(handle);
     }
 
-    return true;
+    return { vacatedDense: dense, movedFromDense: dense === lastDense ? -1 : lastDense };
   }
 
   isHandleAlive(handle: EntityHandle): boolean {

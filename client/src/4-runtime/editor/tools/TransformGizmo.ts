@@ -154,7 +154,13 @@ export class TransformGizmo {
     window.addEventListener('mousedown', this.mouseDownHandler);
     window.addEventListener('wheel', this.wheelHandler);
 
-    if (!this.scene.getObjectByName('gizmoGroup')) {
+    // Namespaced, because `GizmoSystem` also asks the scene for an object
+    // called "gizmoGroup" before adding its own (GizmoSystem.ts:601). Two
+    // systems sharing a scene-graph name meant whichever mounted first added
+    // its group, and the other was silently never added — an invisible gizmo
+    // with no error anywhere.
+    this.gizmoGroup.name = 'transformGizmoGroup';
+    if (!this.scene.getObjectByName(this.gizmoGroup.name)) {
       this.scene.add(this.gizmoGroup);
     }
 
@@ -193,8 +199,26 @@ export class TransformGizmo {
    * Update gizmo visuals based on current mode
    */
   private updateGizmoVisuals(): void {
-    // Clear existing arrows
+    // Dispose the outgoing arrows before dropping them.
+    //
+    // `Object3D.clear()` detaches children from the graph; it does not release
+    // their geometry or materials. Every call allocated three fresh ArrowHelpers
+    // (a line, a cone, and their materials each), so switching modes — and
+    // `updateGizmoVisuals` runs on every entity change — leaked three GPU
+    // resources per call, held for the lifetime of the page. The helpers are
+    // owned by the group being cleared, so disposing them here is correct.
+    this.gizmoGroup.children.forEach((child) => {
+      const disposable = child as THREE.Mesh & {
+        geometry?: THREE.BufferGeometry;
+        material?: THREE.Material | THREE.Material[];
+      };
+      disposable.geometry?.dispose();
+      const material = disposable.material;
+      if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
+      else material?.dispose();
+    });
     this.gizmoGroup.clear();
+
     this.arrowHelperX = null;
     this.arrowHelperY = null;
     this.arrowHelperZ = null;
@@ -231,22 +255,28 @@ export class TransformGizmo {
         break;
 
       case 'rotate':
-        // Create rotation indicator circles (simplified - just arrows with different scale)
+        // Rotation handles, shortened relative to the translate ones.
+        //
+        // The axis each handle points along is the axis it rotates. These were
+        // a cyclic permutation of the correct mapping — X pointed at +Y, Y at
+        // +Z, Z at +X — so the red handle on the Y axis dragged the X rotation.
+        // The colours and the field names now agree with the direction they
+        // point, which is also the only convention anyone can guess correctly.
         const rotScale = this.arrowSize * 0.7;
         this.arrowHelperX = new THREE.ArrowHelper(
-          new THREE.Vector3(0, 1, 0),
+          new THREE.Vector3(1, 0, 0),
           origin,
           rotScale,
           this.arrowColors.x
         );
         this.arrowHelperY = new THREE.ArrowHelper(
-          new THREE.Vector3(0, 0, 1),
+          new THREE.Vector3(0, 1, 0),
           origin,
           rotScale,
           this.arrowColors.y
         );
         this.arrowHelperZ = new THREE.ArrowHelper(
-          new THREE.Vector3(1, 0, 0),
+          new THREE.Vector3(0, 0, 1),
           origin,
           rotScale,
           this.arrowColors.z
@@ -304,9 +334,20 @@ export class TransformGizmo {
     if (e.button !== 0 || !this.entity || !this.camera) return; // Left click only
     if ((e.target as HTMLElement).closest('#editor-menu')) return; // Ignore menu clicks
 
-    // Update mouse position
-    const rect = (this.camera as any).domElement?.getBoundingClientRect();
-    if (!rect) return;
+    // Update mouse position.
+    //
+    // The canvas comes from the document, not from the camera. `THREE.Camera`
+    // has no `domElement` property, so `(this.camera as any).domElement` was
+    // always `undefined`, `getBoundingClientRect` was never reached, and this
+    // method returned before doing anything — which meant axis dragging AND
+    // `cycleMode()` on click were both unreachable, not just slow.
+    //
+    // `GizmoSystem.updateMouse` (the working gizmo) resolves the canvas the same
+    // way; this is the same lookup rather than a second convention.
+    const canvas = document.querySelector('canvas[data-engine-canvas="true"]');
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
 
     this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;

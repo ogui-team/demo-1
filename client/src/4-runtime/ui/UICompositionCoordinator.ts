@@ -1,4 +1,5 @@
 import type { Group } from 'three';
+import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { InGamePlayerMode } from './InGameModePanel';
@@ -22,8 +23,16 @@ interface MultiplayerGameStartPayload {
   late?: boolean;
 }
 
+const REPEATED_EDITOR_COMMAND_KEYS: ReadonlySet<string> = new Set(['k', 's', 'z', 'y', 'r']);
+
+export function shouldSuppressRepeatedEditorCommand(event: KeyboardEvent): boolean {
+  return event.repeat
+    && (event.ctrlKey || event.metaKey)
+    && REPEATED_EDITOR_COMMAND_KEYS.has(event.key.toLowerCase());
+}
+
 interface UICompositionCoordinatorConfig {
-  registerModeListener?: (listener: ModeListenerRegistration) => void;
+  registerModeListener?: (listener: ModeListenerRegistration) => void | (() => void);
   shortcuts?: {
     undo?: () => void;
     redo?: () => void;
@@ -46,11 +55,28 @@ interface UICompositionCoordinatorConfig {
     onHorde: () => void;
     onDriftBomb: () => void;
     onLaunchMode?: (modeId: string, options: GameModeLaunchOptions) => void;
+    /**
+     * Voxel sandbox launch.
+     *
+     * Deliberately NOT routed through onLaunchMode: the slice has no map, no
+     * round timer and no bot budget, it is a block world laid over a normal
+     * freeplay session. Forcing it through the launch screen would mean
+     * inventing three settings that do nothing.
+     */
+    onLaunchMinecraftSlice?: () => void | Promise<void>;
+    /**
+     * Editor -> play resume. Restores an already-built world from the in-memory
+     * active world buffer instead of re-running the cold build.
+     */
+    resumeGameMode?: (modeId: string) => Promise<void> | void;
+    onOpenModeInEditor?: (modeId: string, options: GameModeLaunchOptions) => Promise<void> | void;
     onQuickStart: () => void;
     onStartLevel: (levelId: string) => void;
     onExit: () => void;
     closeSessionForEditorTransition: () => void;
     restoreEditorWorldFromBuffer?: () => Promise<boolean> | boolean;
+    /** Captures the currently generated world into the editor world buffer. */
+    buildActiveWorldBuffer?: (reason: string) => Promise<{ success: boolean; reason?: string }>;
     builtInMaps: readonly string[];
     configureEditorFeatures: () => void;
     stopMusic: () => void;
@@ -137,13 +163,26 @@ export class UICompositionCoordinator {
   private readonly hardResetHandler: () => void;
   private readonly spawnLibraryDragStartHandler: () => void;
   private readonly spawnLibraryDragEndHandler: () => void;
+  private modeListenerDisposers: Array<() => void> = [];
   private currentDockRoot: HTMLElement | null = null;
+  /**
+   * Game mode of the current play session, used to resume the SAME mode when
+   * the P toggle goes editor -> play. Tracked here because the toggle can fire
+   * long after the launch entry point returned.
+   */
+  private activeGameModeId: string | null = null;
 
   constructor(config: UICompositionCoordinatorConfig) {
     this.config = config;
     this.builtInMaps = new Set(config.mainMenu.builtInMaps);
     this.keyboardHandler = (event: KeyboardEvent) => {
       const inEditorWorkspace = this.config.mainMenu.getCurrentMode() === 'editor';
+
+      if (shouldSuppressRepeatedEditorCommand(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
 
       if (inEditorWorkspace && (event.key === 'F1' || event.key === 'Escape')) {
         event.preventDefault();
@@ -213,6 +252,9 @@ export class UICompositionCoordinator {
         if (event.repeat) {
           return;
         }
+        if (this.config.inGamePanel?.client?.connected === true) {
+          return;
+        }
         void this.toggleEditorPlay();
         return;
       }
@@ -265,7 +307,7 @@ export class UICompositionCoordinator {
       this.setDockRootPointerEvents('none');
     };
     this.spawnLibraryDragEndHandler = () => {
-      this.setDockRootPointerEvents('auto');
+      this.releaseDockRootPointerEvents();
     };
 
     window.addEventListener('keydown', this.keyboardHandler, true);
@@ -277,21 +319,24 @@ export class UICompositionCoordinator {
     window.addEventListener('editor:spawn-library-drag-end', this.spawnLibraryDragEndHandler as EventListener, true);
     this.renderHotkeyHint();
     this.rebindSpawnLibraryDragDelegates();
-    this.config.registerModeListener?.({
+    const disposeModeListener = this.config.registerModeListener?.({
       onEnterPlay: () => {
         this.config.dockLayout?.setEditorMode(false);
         this.hide();
       },
       onEnterEditor: () => {
         this.hide();
-        this.setDockRootPointerEvents('auto');
+        this.releaseDockRootPointerEvents();
         this.config.dockLayout?.setEditorMode(true);
         this.rebindSpawnLibraryDragDelegates();
       },
     });
+    if (typeof disposeModeListener === 'function') {
+      this.modeListenerDisposers.push(disposeModeListener);
+    }
   }
 
-  startRuntimeUi(search: string, actions: Pick<DevAutostartActions, 'startLocalFreeplay' | 'startEngineShowcase' | 'startScriptedLevel' | 'startLaunchMode' | 'hostMultiplayer' | 'joinMultiplayer'>): void {
+  startRuntimeUi(search: string, actions: Pick<DevAutostartActions, 'startLocalFreeplay' | 'startEngineShowcase' | 'startScriptedLevel' | 'startLaunchMode' | 'hostMultiplayer' | 'joinMultiplayer' | 'openEditor'>): void {
     this.prewarmPersistedServerBrowser();
     this.preloadMainMenu();
     const autoStartMode = new URLSearchParams(search).get('autostart');
@@ -315,6 +360,17 @@ export class UICompositionCoordinator {
         startLaunchMode: actions.startLaunchMode,
         hostMultiplayer: actions.hostMultiplayer,
         joinMultiplayer: actions.joinMultiplayer,
+        // The autostart path bypassed `openMultiplayer`, which is the only
+        // caller of `showServerBrowser` on the manual route. It must be opened
+        // explicitly here or the lobby is invisible. The preset pre-fills the
+        // host dialog rather than connecting, so the room is never created
+        // invisibly behind the server list.
+        showMultiplayerLobby: (preset) => (
+          preset
+            ? this.showHostDialogPreset(preset)
+            : this.showServerBrowser()
+        ),
+        openEditor: () => this.openEditor(),
       });
     }).catch((error) => {
       console.error('[UICompositionCoordinator] Failed to load autostart helpers', error);
@@ -370,6 +426,29 @@ export class UICompositionCoordinator {
     await browser.show();
   }
 
+  /**
+   * Opens the host dialog pre-filled, for the `?autostart=host` entry point.
+   *
+   * Not a convenience: the autostart path cannot call `hostLobby` itself. Doing
+   * so connects the socket behind the server list, and the room it creates is
+   * then invisible — the player presses "HOST GAME" and creates a second one.
+   */
+  async showHostDialogPreset(preset: {
+    roomName?: string;
+    map?: string;
+    mode?: 'ffa' | 'horde' | 'drift_bomb';
+    maxPlayers?: number;
+    botCount?: number;
+    killLimit?: number;
+    roundDurationSec?: number;
+  }): Promise<void> {
+    const browser = await this.ensureServerBrowser();
+    // The dialog is a child of the browser root, so the browser has to be
+    // visible first or the dialog renders behind a hidden subtree.
+    await browser.show();
+    await browser.showHostDialogPreset(preset);
+  }
+
   async reopenServerBrowserToList(status: string): Promise<void> {
     const browser = await this.ensureServerBrowser();
     await browser.reopenToServerList(status);
@@ -416,6 +495,9 @@ export class UICompositionCoordinator {
   }
 
   destroy(): void {
+    while (this.modeListenerDisposers.length > 0) {
+      this.modeListenerDisposers.pop()?.();
+    }
     window.removeEventListener('keydown', this.keyboardHandler, true);
     window.removeEventListener('keyup', this.keyupHandler, true);
     document.removeEventListener('pointerlockchange', this.pointerLockChangeHandler, true);
@@ -426,6 +508,7 @@ export class UICompositionCoordinator {
     this.detachSpawnLibraryDragDelegates();
     this.mainMenu?.destroy();
     this.serverBrowser?.destroy();
+    document.getElementById('engine-hotkey-hint')?.remove();
     void this.ensureInGameModePanel().then((panel) => {
       panel.destroy();
     }).catch(() => {
@@ -444,6 +527,32 @@ export class UICompositionCoordinator {
       return;
     }
     root.style.pointerEvents = value;
+  }
+
+  /**
+   * Drops the inline override and hands the dock back to its stylesheet value.
+   *
+   * `setDockRootPointerEvents('auto')` looked like the obvious counterpart to the
+   * drag-start call, but it is not: the stylesheet already declares
+   * `pointer-events: none` on `.editor-dock-layout`, and an INLINE `auto` beats
+   * that. So the first prefab drag permanently promoted the full-viewport dock
+   * root to a hit target — a `position: fixed; inset: 0` element covering the
+   * whole window, sitting above the canvas at z-index 1200. Every subsequent
+   * viewport click then resolved to the dock root instead of the canvas.
+   *
+   * That is the same class of bug the center-slot fix removed one layer up, and
+   * it was still live: `openEditor()` and the editor-mode listener also write an
+   * inline `auto`, so the state persisted across mode switches too.
+   */
+  private releaseDockRootPointerEvents(): void {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const root = document.querySelector('.editor-dock-layout') as HTMLElement | null;
+    if (!root) {
+      return;
+    }
+    root.style.removeProperty('pointer-events');
   }
 
   private rebindSpawnLibraryDragDelegates(): void {
@@ -515,7 +624,12 @@ export class UICompositionCoordinator {
       this.primeGameplayPointerCapture();
       this.config.mainMenu.onDriftBomb();
     });
+    menu.onLaunchMinecraftSlice(() => {
+      this.primeGameplayPointerCapture();
+      void this.config.mainMenu.onLaunchMinecraftSlice?.();
+    });
     menu.onLaunchMode((modeId, options) => {
+      this.activeGameModeId = modeId;
       this.primeGameplayPointerCapture();
       if (this.config.mainMenu.onLaunchMode) {
         this.config.mainMenu.onLaunchMode(modeId, options);
@@ -537,6 +651,13 @@ export class UICompositionCoordinator {
     });
     menu.onOpenEditor(() => {
       void this.openEditor();
+    });
+    // "OPEN IN EDITOR" on a generated world (e.g. Aurelia Frontier) must build
+    // the world, capture it into the editor buffer, and only then switch to the
+    // editor. Without this registration the callback stays null and the mode is
+    // left half-launched, which surfaces as a black screen.
+    menu.onOpenModeInEditor((modeId, options) => {
+      void this.openGeneratedModeInEditor(modeId, options);
     });
     menu.onOpenMultiplayer(() => {
       this.openMultiplayer();
@@ -571,7 +692,50 @@ export class UICompositionCoordinator {
     menu.setIdentityPanel(this.config.mainMenu.getIdentityPanel());
   }
 
-  private async openEditor(): Promise<void> {
+  /**
+   * Generates a procedural mode's world, captures it into the editor world
+   * buffer, and then enters the editor with that world loaded.
+   *
+   * Order matters: `openEditor()` calls `clearActiveLevel()`, so the buffer must
+   * be captured while the generated level is still alive. Restoring the
+   * generated geometry into the editor would rebuild thousands of instanced
+   * props, so the buffer is captured as data and the static level group is
+   * dropped in favour of the editor's own representation.
+   */
+  public async openGeneratedModeInEditor(modeId: string, options: GameModeLaunchOptions): Promise<void> {
+    this.transitionGuard.arm(500);
+    try {
+      this.config.mainMenu.log(`[App] Generating ${modeId} for editor handoff`);
+      if (this.config.mainMenu.onLaunchMode) {
+        this.config.mainMenu.onLaunchMode(modeId, options);
+      }
+      // onLaunchMode is synchronous at the call site but the world build and
+      // inventory init are async, so yield until the level group exists.
+      await this.waitForGeneratedLevel();
+
+      const captured = await (this.config.mainMenu.buildActiveWorldBuffer?.('open_mode_in_editor')
+        ?? Promise.resolve({ success: false }));
+      this.config.mainMenu.log(`[App] Editor handoff capture: ${captured?.success ? 'ok' : 'failed'}`);
+      await this.openEditor();
+    } catch (error) {
+      this.config.mainMenu.log(`[App] Editor handoff failed: ${String(error)}`);
+      throw error;
+    } finally {
+      this.transitionGuard.releaseInputLock();
+    }
+  }
+
+  /** Polls briefly for the generated level to finish building. */
+  private async waitForGeneratedLevel(timeoutMs = 4000): Promise<boolean> {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (this.config.mainMenu.getHasActiveLevel()) return true;
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    }
+    return this.config.mainMenu.getHasActiveLevel();
+  }
+
+  public async openEditor(): Promise<void> {
     this.transitionGuard.arm(500);
     try {
       // Coming from live gameplay, clear runtime session first so editor opens with a clean state.
@@ -579,17 +743,25 @@ export class UICompositionCoordinator {
         this.config.mainMenu.closeSessionForEditorTransition();
         this.hide();
       }
-      this.setDockRootPointerEvents('auto');
+      this.releaseDockRootPointerEvents();
       this.config.mainMenu.configureEditorFeatures();
       this.config.mainMenu.stopMusic();
-      this.config.mainMenu.clearActiveLevel();
+      // NOTE: clearActiveLevel() is deliberately NOT called here. It tears down
+      // the active level group (and its hierarchy markers) unconditionally,
+      // which destroyed the Aurelia world before it could ever be snapshotted
+      // or restored. The editor restore path below is what decides what the
+      // editor scene contains: it replays the active world buffer when one
+      // exists, and only falls back to the blank preview map when it does not.
       const restoredFromBuffer = await (this.config.mainMenu.restoreEditorWorldFromBuffer?.() ?? Promise.resolve(false));
       if (!restoredFromBuffer && !this.config.mainMenu.getHasActiveLevel()) {
         this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildEditorPreviewLevel());
       }
-      this.config.dockLayout?.setEditorMode(true);
       this.rebindSpawnLibraryDragDelegates();
       await this.config.rendererRebind?.bindSceneRootToViewport(DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID);
+      // Show the dock/toolbar only after the scene root is rebound so the
+      // toolbar does not pop in mid-transition while the world is still
+      // restoring.
+      this.config.dockLayout?.setEditorMode(true);
 
       this.config.keyboard.setEngineMode('editor');
       this.config.mainMenu.setEngineMode('editor');
@@ -604,6 +776,9 @@ export class UICompositionCoordinator {
   }
 
   private async toggleEditorPlay(): Promise<void> {
+    if (this.config.inGamePanel?.client?.connected === true) {
+      return;
+    }
     if (this.transitionGuard.isActive()) {
       return;
     }
@@ -628,27 +803,28 @@ export class UICompositionCoordinator {
       if (currentlyInGame) {
         // Going to editor - move canvas into center slot
         await this.openEditor();
-      } else if (inPlayInEditor) {
-        this.config.dockLayout?.setEditorMode(true);
-        this.config.keyboard.setEngineMode('play');
-        await this.config.rendererRebind?.bindSceneRootToViewport(DEFAULT_SCENE_ROOT_ID, PLAY_VIEWPORT_ID);
-        this.hide();
-        this.config.dockLayout?.setEditorMode(false);
-        await this.config.mainMenu.onFreeplay(true);
-        this.primeGameplayPointerCapture();
       } else {
-        // Going to play mode
-        // Set keyboard mode to 'play' FIRST - PlayController.enable() needs this
-        this.config.keyboard.setEngineMode('play');
-        this.primeGameplayPointerCapture();
-        this.config.mainMenu.log(`[App] Keyboard input mode switched to PLAY`);
-        
-        await this.config.rendererRebind?.bindSceneRootToViewport(DEFAULT_SCENE_ROOT_ID, PLAY_VIEWPORT_ID);
+        // Hiding the menu restores the current (still editor) input context.
+        // Do that before capture so it cannot release the P gesture's lock.
         this.hide();
+        // Reparent synchronously before capture: moving a locked canvas drops
+        // its lock. Request within the P gesture, without waiting for the
+        // bind's asynchronous layout flush; launch still awaits layout below.
+        const viewportReady = this.config.rendererRebind?.bindSceneRootToViewport(DEFAULT_SCENE_ROOT_ID, PLAY_VIEWPORT_ID);
+        this.primeGameplayPointerCapture();
+        await viewportReady;
         this.config.dockLayout?.setEditorMode(false);
-        
-        // Now start freeplay with keyboard already in play mode
-        await this.config.mainMenu.onFreeplay(true);
+        // Resume the mode that is actually in play, not a generic freeplay.
+        // Routing this through onFreeplay() unconditionally re-entered
+        // "LOCAL FREEPLAY", so leaving Aurelia and pressing P again silently
+        // downgraded the session to the flat test arena. resumeGameMode also
+        // restores the world from the in-memory buffer instead of re-running
+        // the staged cold build, which is what made the toggle feel slow.
+        if (this.activeGameModeId && this.activeGameModeId !== 'freeplay') {
+          await this.config.mainMenu.resumeGameMode?.(this.activeGameModeId);
+        } else {
+          await this.config.mainMenu.onFreeplay(true);
+        }
       }
     } catch (error) {
       throw error;
@@ -663,7 +839,7 @@ export class UICompositionCoordinator {
     }
 
     this.transitionGuard.releaseInputLock();
-    this.setDockRootPointerEvents('auto');
+    this.releaseDockRootPointerEvents();
     this.config.keyboard.setEngineMode('editor');
     this.config.mainMenu.setEngineMode('editor');
     this.config.dockLayout?.setEditorMode(true);
@@ -671,18 +847,25 @@ export class UICompositionCoordinator {
   }
 
   private loadMap(name: string): void {
-    if (this.builtInMaps.has(name)) {
-      this.config.mainMenu.clearActiveLevel();
-      this.config.mainMenu.stopMusic();
-      this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildBuiltInMap(name));
-      this.config.mainMenu.setEngineMode('editor');
-      this.config.mainMenu.log(`[App] Built-in map loaded: ${name}`);
-      return;
-    }
+    // Guard the scene swap so the shell/toolbar fade and input is blocked
+    // during the level transition (parity with openEditor/toggleEditorPlay).
+    this.transitionGuard.arm(500);
+    try {
+      if (this.builtInMaps.has(name)) {
+        this.config.mainMenu.clearActiveLevel();
+        this.config.mainMenu.stopMusic();
+        this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildBuiltInMap(name));
+        this.config.mainMenu.setEngineMode('editor');
+        this.config.mainMenu.log(`[App] Built-in map loaded: ${name}`);
+        return;
+      }
 
-    this.config.mainMenu.loadSavedMap(name);
-    this.config.mainMenu.setEngineMode('editor');
-    this.config.mainMenu.log(`[App] Loaded map: ${name}`);
+      this.config.mainMenu.loadSavedMap(name);
+      this.config.mainMenu.setEngineMode('editor');
+      this.config.mainMenu.log(`[App] Loaded map: ${name}`);
+    } finally {
+      this.transitionGuard.releaseInputLock();
+    }
   }
 
   private openMultiplayer(): void {
@@ -756,13 +939,73 @@ export class UICompositionCoordinator {
     return this.inGameModePanelPromise;
   }
 
+  /**
+   * The engine hotkey strip.
+   *
+   * It used to be one `<p>` of inline-styled text written into `#ui` — a layer
+   * the bootloader sets to `display: none` as soon as the runtime comes up. The
+   * hint was therefore invisible for the entire time it was meant to be useful,
+   * and the styling (11px, `sans-serif`) was not the engine's anyway.
+   *
+   * It is a real element now, on the OGUI scale, with proper key caps. It is
+   * non-interactive: `pointer-events: none` keeps it from ever intercepting a
+   * click meant for the world.
+   */
   private renderHotkeyHint(): void {
-    const uiElement = document.getElementById('ui');
-    if (!uiElement) return;
-    uiElement.innerHTML = `
-      <p style="color: #888; font-size: 11px; font-family: sans-serif;">
-        F1 / ESC: Main Menu &nbsp;|&nbsp; F2: Control Tower &nbsp;|&nbsp; F3: Debug Panel &nbsp;|&nbsp; P: Toggle Editor/Play
-      </p>
-    `;
+    if (typeof document === 'undefined') return;
+
+    const existing = document.getElementById('engine-hotkey-hint');
+    if (existing) existing.remove();
+
+    const container = document.createElement('div');
+    container.id = 'engine-hotkey-hint';
+    Object.assign(container.style, {
+      position: 'fixed',
+      bottom: '2px',
+      left: '50%',
+      transform: 'translateX(-50%)',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '10px',
+      padding: '0 8px',
+      zIndex: '8990',
+      fontFamily: OGUI.font,
+      fontSize: '9px',
+      letterSpacing: '1px',
+      color: OGUI.textDim,
+      userSelect: 'none',
+      pointerEvents: 'none',
+      whiteSpace: 'nowrap',
+    });
+
+    const hints: Array<[string, string]> = [
+      ['F1', 'Menu'],
+      ['F2', 'Control Tower'],
+      ['F3', 'Debug'],
+      ['P', 'Editor / Play'],
+    ];
+
+    for (const [key, label] of hints) {
+      const group = document.createElement('span');
+      Object.assign(group.style, {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '4px',
+      });
+
+      // `.ogui-kbd` is the shared key-cap primitive from the OGUI stylesheet.
+      const cap = document.createElement('span');
+      cap.className = 'ogui-kbd';
+      cap.textContent = key;
+
+      const text = document.createElement('span');
+      text.textContent = label;
+
+      group.appendChild(cap);
+      group.appendChild(text);
+      container.appendChild(group);
+    }
+
+    document.body.appendChild(container);
   }
 }

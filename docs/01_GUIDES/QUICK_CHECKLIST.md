@@ -24,13 +24,24 @@ cd client && npm run type-check
 
 ## 🐛 Debugging Workflow
 
-### 1. **In-Game Debug Menu**
+### 1. **Admin & Debug Panel (start here)**
+- Press **Ctrl+Shift+D** in game (or click the **ADMIN** button, top-right)
+- Tabs: CHEATS · SIM · SPAWNER · RENDER · CONSOLE
+- Noclip, god mode, teleport, enemy spawning, time scale, frame stepping,
+  wireframe/collision toggles, and the embedded console with history
+
+**Docs**: [ADMIN_PANEL.md](ADMIN_PANEL.md)
+
+> ⚠️ Do **not** bind F1–F4, F6, or `` ` `` to a new overlay — they are owned.
+> See the hotkey ownership table in [ADMIN_PANEL.md](ADMIN_PANEL.md).
+
+### 2. **Legacy Debug Menu (F6)**
 - Press **F6** in game
 - Shows: FPS, draw calls, entity count, memory, network status
 
 **Docs**: [DEBUG_MENU_F6_GUIDE.md](DEBUG_MENU_F6_GUIDE.md)
 
-### 2. **Browser Console (F12)**
+### 3. **Browser Console (F12)**
 Run these commands:
 ```javascript
 // Check chunk loading

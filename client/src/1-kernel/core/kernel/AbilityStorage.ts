@@ -29,4 +29,13 @@ export class AbilityStorage {
   clear(activeCount: number): void {
     this.primaryAbilityIds.fill(0, 0, activeCount);
   }
+
+  /** Moves one dense index's data onto another, after a registry swap-remove. */
+  swapDense(from: number, to: number): void {
+    if (from === to) return;
+    if (!Number.isInteger(from) || !Number.isInteger(to)) return;
+    if (from < 0 || to < 0 || from >= this.capacity || to >= this.capacity) return;
+
+    this.primaryAbilityIds[to] = this.primaryAbilityIds[from];
+  }
 }

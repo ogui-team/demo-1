@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { getPerspectiveCamera } from '@engine/2-systems/render/Camera';
+import {
+  applyGameCursor,
+  clearGameCursor,
+  LOCKED_CURSOR_STYLE,
+} from '@engine/2-systems/render/GameCursor';
+import { disposeGroundCursorDecal, getGroundCursorDecal } from '@engine/2-systems/render/GroundCursorDecal';
 import { isConsoleOpen } from '@engine/4-runtime/editor/Console';
 import { gameBus } from '@engine/1-kernel/core/EventBus';
 import { setContext } from '@engine/1-kernel/core/InputContext';
@@ -7,6 +13,13 @@ import { InputContextManager } from '@engine/1-kernel/core/InputContextManager';
 import type { LifecycleOrchestrator } from '@engine/4-runtime/debug/LifecycleOrchestrator';
 
 const PLAY_CONTROLLER_DEBUG = false;
+
+/**
+ * World-up used to derive the fly-mode strafe vector. Module scope so the hot
+ * path allocates nothing: `crossVectors` would otherwise write into a fresh
+ * vector every frame.
+ */
+const FLY_UP = new THREE.Vector3(0, 1, 0);
 function debugPlayController(...args: unknown[]): void {
   if (PLAY_CONTROLLER_DEBUG) {
     console.debug(...args);
@@ -62,6 +75,34 @@ export class PlayController {
 
   // ─ SAFE-INPUT-GATING: Retry mechanism for deferred pointer lock requests ─
   private pendingLockState: 'IDLE' | 'PENDING_LOCK' = 'IDLE';
+  /**
+   * Wall-clock stamp of the last lock attempt, in ms.
+   *
+   * WAS `Engine.time.now()`, and that was the bug this comment exists to
+   * prevent being reintroduced.
+   *
+   * `Engine.time` is the engine's SIMULATION clock — it advances with rendered
+   * frames, not with real time. Two situations make it useless as a retry
+   * interval:
+   *
+   * 1. It starts at 0 and `lastLockAttemptTime` started at 0 too, so the very
+   *    first attempt computes `0 - 0 = 0`, which is `< MIN_RETRY_INTERVAL_MS`
+   *    and therefore DEFERRED. A player who has never locked the pointer cannot
+   *    ever lock it, because every attempt looks like a retry that came too
+   *    soon after a previous attempt that never happened.
+   * 2. In a backgrounded tab the simulation does not advance at all, so the
+   *    interval never elapses no matter how long the player waits.
+   *
+   * Measured live: `lastLockAttemptTime: 0`, `Engine.time.now(): 0`,
+   * `mouseLocked: false`. The observable symptom is exactly what a player
+   * reports — the game is playable, shooting works, but the camera only turns
+   * while a mouse button is held, because `handlePointerMove` falls through to
+   * its drag-look branch whenever `mouseLocked` is false.
+   *
+   * `performance.now()` is monotonic, always advancing, and independent of both
+   * frame production and the network. It is the correct clock for a UI retry
+   * gate.
+   */
   private lastLockAttemptTime = 0;
   private readonly MIN_RETRY_INTERVAL_MS = 100; // Retry at most once per 100ms
   private canvas: HTMLCanvasElement | null = null;
@@ -107,6 +148,16 @@ export class PlayController {
   private _updateLogCount = 0;
   private _keyDownLogCount = 0;
 
+  /**
+   * Free-camera flight. While on, `update()` drives the camera transform
+   * directly and emits no movement input, so the simulation and network
+   * prediction never see the player moving.
+   */
+  private flyMode = false;
+  private readonly flySpeed = 18;
+  private readonly flyBoostMultiplier = 4;
+  /** Vertical velocity, integrated so climb and descent have real inertia. */
+  private flyVerticalVelocity = 0;
   private getCursorTarget(): HTMLElement | null {
     if (this.canvas instanceof HTMLElement && this.canvas.isConnected) {
       return this.canvas;
@@ -116,20 +167,124 @@ export class PlayController {
     return canvas instanceof HTMLElement ? canvas : null;
   }
 
+  /**
+   * There is NO reticle in this class, and that is deliberate.
+   *
+   * It used to build one — a `div[data-play-reticle]` appended to `document.body`
+   * at `z-index: 1100`, shown only under pointer lock, because the browser
+   * suppresses the OS cursor in exactly that state and a `cursor: url(...)` cannot
+   * cover it. That reasoning was correct and the layer worked; what it missed is
+   * that the HUD already ships a reticle that does not depend on pointer lock at
+   * all, since it is a DOM element too:
+   *
+   *   `HUDSystem._buildDOM()` → `#_hud_crosshair`, four 1×7 px ticks plus a dimmer
+   *   centre dot, inside the HUD root at `z-index: 1000`, shown whenever
+   *   `playerMode === 'play'`.
+   *
+   * That crosshair was invisible for every player in every mode because a boot
+   * call in `bootstrapClientRuntime` seeded its suppression flag with `false` and
+   * nothing ever cleared it. With that fixed, a second reticle here would put two
+   * aim indicators on the same pixel of screen — the HUD's at `1000`, this one at
+   * `1100`, both centred, both drawing a gap-and-dot. `HUDSystem` says so itself:
+   * "There is exactly ONE crosshair, and it belongs to HUDSystem."
+   *
+   * So this class owns the pointer half of the dual cursor and nothing else. The
+   * reticle half is the HUD's, and the HUD decides when to draw it.
+   */
+
+  /**
+   * The last cursor state actually written to the DOM, or `null` when nothing has
+   * been written yet. Exists so `syncCursorState()` can run every frame without
+   * touching `style.cursor` on the 99 frames out of 100 where nothing changed.
+   * `null` is deliberately distinct from `false`: it means "unknown", so the first
+   * call always writes.
+   */
+  private cursorStateApplied: boolean | null = null;
+
+  /**
+   * The two cursor states, which are NOT opposites of the same thing.
+   *
+   * Locked: `none`. Under pointer lock the OS arrow is already suppressed by the
+   * browser and has no meaningful position — the look direction comes from
+   * accumulated `movementX/Y`, not from where the pointer sits — so there is
+   * nothing to draw. `#_hud_crosshair` carries the aiming, and it is a DOM
+   * element, so pointer lock does not affect it.
+   *
+   * Unlocked: the game crosshair, on the canvas only. This state is not a rare
+   * fallback: pointer lock is requested from a real user gesture and rejected on
+   * autostart, so a session that never gets a gesture to click plays unlocked the
+   * whole time. Leaving the default browser arrow there costs nothing in latency
+   * but claims the wrong thing — a 3D world wants a reticle, and the player is
+   * drag-looking rather than pointing at anything.
+   *
+   * `document.body` is explicitly cleared rather than given the crosshair: a
+   * crosshair over menus and admin panels would be a lie about what the pointer
+   * is for.
+   */
   private setGameplayCursorHidden(hidden: boolean): void {
-    const cursor = hidden ? 'none' : '';
     const target = this.getCursorTarget();
-    if (target) {
-      target.style.cursor = cursor;
+
+    if (hidden) {
+      if (target) target.style.cursor = LOCKED_CURSOR_STYLE;
+      if (document.body) document.body.style.cursor = LOCKED_CURSOR_STYLE;
+      return;
     }
 
-    if (document.body) {
-      document.body.style.cursor = cursor;
-    }
+    applyGameCursor(target);
+    if (document.body) clearGameCursor(document.body);
+  }
+
+  /**
+   * The one place that decides what the pointer looks like, derived from the live
+   * DOM state instead of being told what the state is.
+   *
+   * WHY DERIVED INSTEAD OF SET AT TRANSITION POINTS
+   * ----------------------------------------------
+   * `setGameplayCursorHidden(hidden)` is a *command*, and a command can be wrong.
+   * It was previously called from three places — `enable()`, `disable()` and
+   * `onPointerLockChange()` — and `enable()` passed a literal `false`. If the
+   * pointer lock is ALREADY held when `enable()` runs, that command takes the
+   * browser-suppressed OS cursor state and stacks a CSS crosshair on top of it,
+   * which is a cursor in a position that means nothing while the camera is being
+   * turned by `movementX/Y`. Nothing ever repairs it either, because
+   * `pointerlockchange` only fires on a *change* — and none is coming.
+   *
+   * That is not a hypothetical ordering. `startHorde` runs
+   * `activateLocalGameplayInput()` (which calls `enable()`) and only afterwards
+   * asks for the lock; the menu click path primes the lock *before* the launch;
+   * and `InputContextManager` retries the lock from a window click listener that
+   * can win the race against the launch sequence.
+   *
+   * Reading `document.pointerLockElement` makes the decision a pure function of
+   * observable state, so it cannot go stale — and calling it from `update()` every
+   * frame means a lock that is acquired, lost, or handed to another element is
+   * reflected within one frame, whether or not this class was the one that asked
+   * for it. The dirty check keeps that to one comparison per frame.
+   */
+  private syncCursorState(): void {
+    // `!= null` and NOT `!== null`, deliberately: the property is typed optional on
+    // the cast below, and `undefined !== null` is true. An environment where the
+    // property is simply absent — a DOM shim, a test environment that never pins
+    // it, a browser build that does not implement pointer lock at all — would then
+    // read as PERMANENTLY LOCKED: the cursor is set to `none` for the whole session
+    // and `handlePointerMove` is forced down the drag-look branch forever. That is
+    // the exact failure the `lastLockAttemptTime` comment above describes, arrived at
+    // from the opposite direction, and it is invisible because the symptom is "my
+    // mouse only turns while I hold a button".
+    const locked = Boolean((document as { pointerLockElement?: unknown }).pointerLockElement);
+    this.mouseLocked = locked;
+    const hide = this.enabled && locked;
+    if (this.cursorStateApplied === hide) return;
+    this.cursorStateApplied = hide;
+    this.setGameplayCursorHidden(hide);
   }
 
   setScene(scene: THREE.Scene): void {
     this.scene = scene;
+    // A scene change means the old decal is parented to a world that is being torn
+    // down, so it is released here rather than left pointing at the outgoing scene.
+    // Re-created on the next update against whatever scene arrives.
+    disposeGroundCursorDecal();
   }
 
   /**
@@ -233,7 +388,7 @@ export class PlayController {
     this.enabled = true;
     this.isPlayActive = true;
     this.setupVirtualTouchControls();
-    this.setGameplayCursorHidden(false);
+    this.syncCursorState();
     this.pointerlockChangeHandler = () => this.onPointerLockChange();
     document.addEventListener('pointerlockchange', this.pointerlockChangeHandler);
     gameBus.emit('stateMutation', {
@@ -255,6 +410,10 @@ export class PlayController {
     this.resetVirtualTouchState();
     this.teardownVirtualTouchControls();
     this.setGameplayCursorHidden(false);
+    // The canvas may have been swapped or detached while this controller was
+    // enabled, so the next `enable()` has to write the cursor again rather than
+    // trust a cached match against an element that is no longer there.
+    this.cursorStateApplied = null;
 
     // Exit pointer lock if active
     if (this.mouseLocked) {
@@ -274,6 +433,127 @@ export class PlayController {
       changedCount: 1,
     });
     infoPlayController('[Play] Player controller disabled');
+  }
+
+  isFlyModeEnabled(): boolean {
+    return this.flyMode;
+  }
+
+  /**
+   * Movement payload tag telling an authoritative server that the local entity
+   * is in an admin/fly state.
+   *
+   * Fly mode moves the camera without touching the player entity, so the
+   * simulated body is stationary and would look like a player standing still
+   * while their view swings wildly across the map. A future server-side
+   * movement validator comparing the camera-relative view against the
+   * authoritative body would read that as a speedhack or a teleport and either
+   * correct the player or flag the session.
+   *
+   * The tag is carried alongside the input so the server can exempt an
+   * acknowledged admin entity from the movement bounds check instead of
+   * guessing. It is part of the local input stream only; the offline path never
+   * sends it, and `PlayController` still emits no movement input while flying.
+   */
+  getMovementAuthorityTag(): 'normal' | 'admin_fly' {
+    return this.flyMode ? 'admin_fly' : 'normal';
+  }
+
+  /**
+   * Toggle free-camera flight.
+   *
+   * Entering fly snaps the camera to the player's eye position so the view does
+   * not jump somewhere unrelated. Leaving it hands the camera back to the player
+   * and zeroes the accumulated vertical velocity, otherwise the next landing
+   * inherits a leftover climb or dive.
+   */
+  setFlyMode(enabled: boolean): void {
+    if (this.flyMode === enabled) return;
+    this.flyMode = enabled;
+    this.flyVerticalVelocity = 0;
+
+    if (enabled) {
+      const camera = this.camera ?? getPerspectiveCamera();
+      if (camera) {
+        this.camera = camera;
+        const player = this.getBoundEntityPosition();
+        if (player) {
+          camera.position.set(player.x, player.y, player.z);
+        }
+        this.lookRotation = {
+          x: camera.rotation.x,
+          y: camera.rotation.y,
+          z: camera.rotation.z,
+        };
+      }
+      this.resetVirtualTouchState();
+    } else {
+      // Snap the camera back onto the player so the transition is not a jump cut.
+      const camera = this.camera ?? getPerspectiveCamera();
+      const player = this.getBoundEntityPosition();
+      if (camera && player) {
+        camera.position.set(player.x, player.y, player.z);
+      }
+    }
+  }
+
+  private getBoundEntityPosition(): { x: number; y: number; z: number } | null {
+    if (!this.boundEntityId) return null;
+    try {
+      const entity = Engine.getEntityManager()?.getEntity(this.boundEntityId);
+      return entity?.getPosition?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Fly the camera. WASD moves in the view plane, Space/Ctrl (or Q/E) climb and
+   * descend, Shift boosts. Vertical motion is integrated rather than applied
+   * directly so it has weight, which makes judging height far easier than
+   * instant position snapping.
+   */
+  private updateFlyMode(deltaTime: number): void {
+    const camera = this.camera ?? getPerspectiveCamera();
+    if (!camera) return;
+    this.camera = camera;
+
+    const boost = this.isActionPressed(['Shift'], ['ShiftLeft', 'ShiftRight'])
+      ? this.flyBoostMultiplier
+      : 1;
+    const speed = this.flySpeed * boost;
+
+    const forwardInput = (this.isActionPressed(['w', 'W'], ['KeyW']) ? 1 : 0)
+      - (this.isActionPressed(['s', 'S'], ['KeyS']) ? 1 : 0);
+    const strafeInput = (this.isActionPressed(['d', 'D'], ['KeyD']) ? 1 : 0)
+      - (this.isActionPressed(['a', 'A'], ['KeyA']) ? 1 : 0);
+    // Space and Control are the natural pair, but both are already used by the
+    // normal jump/crouch path, and Q/E are free. Accept all of them so the mode
+    // feels right whichever the player reaches for first.
+    const climbInput = (this.isActionPressed([' '], ['Space']) || this.isActionPressed(['e', 'E'], ['KeyE']) ? 1 : 0)
+      - (this.isActionPressed(['Control'], ['ControlLeft', 'ControlRight']) || this.isActionPressed(['q', 'Q'], ['KeyQ']) ? 1 : 0);
+
+    const forward = new THREE.Vector3();
+    camera.getWorldDirection(forward);
+    forward.normalize();
+
+    // Right vector is forward x world-up, so strafing stays level even when the
+    // camera is pitched straight up or down.
+    const right = new THREE.Vector3().crossVectors(forward, FLY_UP).normalize();
+
+    camera.position
+      .addScaledVector(forward, forwardInput * speed * deltaTime)
+      .addScaledVector(right, strafeInput * speed * deltaTime);
+
+    // Critically-damped-ish: accelerate toward the target vertical velocity so
+    // it ramps in and decays instead of snapping, and clamp so a long hold
+    // cannot build up an absurd dive.
+    const targetVertical = climbInput * speed;
+    const verticalLerp = 1 - Math.exp(-12 * deltaTime);
+    this.flyVerticalVelocity += (targetVertical - this.flyVerticalVelocity) * verticalLerp;
+    const maxVertical = speed * 2;
+    this.flyVerticalVelocity = Math.max(-maxVertical, Math.min(maxVertical, this.flyVerticalVelocity));
+    camera.position.y += this.flyVerticalVelocity * deltaTime;
   }
 
   /**
@@ -305,7 +585,18 @@ export class PlayController {
     if (!this.enabled) {
       return;
     }
-    
+
+    // Re-derive the reticle/cursor pair every frame rather than trusting that
+    // every transition was routed through `onPointerLockChange`. Pointer lock can
+    // be taken, dropped, or handed to another element without this class being
+    // the one that asked — the menu primes it, the browser drops it when a tab
+    // loses focus, and `InputRouter` releases it on a context switch. A state
+    // that is only updated on the events this class subscribes to is a state
+    // that can disagree with the DOM, and the disagreement is invisible: the
+    // player sees a world with no crosshair and no cursor. One comparison per
+    // frame is cheaper than that.
+    this.syncCursorState();
+
     if (!this.camera) {
       this.camera = getPerspectiveCamera();
     }
@@ -326,6 +617,37 @@ export class PlayController {
       }
     }
 
+    // The world-space half of the dual cursor. Placed here because this class
+    // already owns the cursor — `setGameplayCursorHidden` above — and because this
+    // is the one place that knows BOTH the aim direction and whether the pointer
+    // is locked, which is the whole decision:
+    //
+    //   locked   → the aim is the camera's forward axis, i.e. screen centre. There
+    //              is no pointer position to use, and the last one the browser sent
+    //              before it locked is stale by however long ago that was.
+    //   unlocked → the aim is the pointer, which for this controller means the
+    //              drag-look position, and that is the case where a ring settles
+    //              visibly behind the arrow and the split is doing its job.
+    if (this.scene) {
+      const decal = getGroundCursorDecal(this.scene, this.camera);
+      if (this.mouseLocked || !this.lastPointerPosition) {
+        decal.update(0, 0);
+      } else {
+        const rect = this.getCursorTarget()?.getBoundingClientRect?.();
+        // A null rect is a canvas that is not laid out yet. Feeding unnormalised
+        // pixels into the NDC would put the ring somewhere in the world rather than
+        // merely being wrong, so screen centre is the safe answer.
+        if (!rect || rect.width <= 0 || rect.height <= 0) {
+          decal.update(0, 0);
+        } else {
+          decal.update(
+            ((this.lastPointerPosition.x - rect.left) / rect.width) * 2 - 1,
+            -(((this.lastPointerPosition.y - rect.top) / rect.height) * 2 - 1),
+          );
+        }
+      }
+    }
+
     if (this.useVirtualTouchControls) {
       const lookDeltaX = this.lookStickAxis.x * this.virtualLookPixelsPerSecond * deltaTime;
       const lookDeltaY = this.lookStickAxis.y * this.virtualLookPixelsPerSecond * deltaTime;
@@ -342,6 +664,7 @@ export class PlayController {
       }
     }
 
+
     // BRIDGE: Emit movement input to gameBus so NetworkSyncSystem (in network domain) can receive it
     // This fixes the "Movement Silo" by making input available across domains via the global event bus
     const movementInput = this.getMovementInput();
@@ -352,6 +675,16 @@ export class PlayController {
       infoPlayController(`[PlayController.update MOVEMENT] f=${movementInput.forward} b=${movementInput.backward} l=${movementInput.left} r=${movementInput.right} jump=${movementInput.jump} sprint=${movementInput.sprint} hasMovement=${hasMovement}`);
     }
     
+    // Fly mode takes over the camera entirely and never emits movement input.
+    // Noclip alone (gravity off, collider dropped) leaves the player drifting
+    // wherever the last velocity pointed with no way to climb or descend, which
+    // is useless for inspecting a map. Fly drives the camera transform directly
+    // and detaches it from the player so ordinary input cannot fight it.
+    if (this.flyMode) {
+      this.updateFlyMode(deltaTime);
+      return;
+    }
+
     const reconciliationActive = this.isReconciliationOverrideActive();
     const reconciliationPositionOverride = reconciliationActive ? this.reconciliationPositionOverride ?? undefined : undefined;
     gameBus.emit('playerMovementInputCaptured', {
@@ -524,9 +857,16 @@ export class PlayController {
 
   private attemptPointerLock(): void {
     try {
-      const now = Engine.time.now();
+      // Wall clock, NOT `Engine.time.now()` — see the note on
+      // `lastLockAttemptTime` for why the simulation clock deadlocks the first
+      // attempt. `performance.now()` is monotonic and always advancing, so the
+      // retry gate measures real elapsed time regardless of whether frames are
+      // being produced.
+      const now = typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
       const timeSinceLastAttempt = now - this.lastLockAttemptTime;
-      
+
       debugPlayController('[PlayController] attemptPointerLock() called', {
         now,
         lastLockAttemptTime: this.lastLockAttemptTime,
@@ -534,9 +874,15 @@ export class PlayController {
         threshold: this.MIN_RETRY_INTERVAL_MS,
         willDefer: timeSinceLastAttempt < this.MIN_RETRY_INTERVAL_MS,
       });
-      
-      // Check retry interval to avoid spam
-      if (timeSinceLastAttempt < this.MIN_RETRY_INTERVAL_MS) {
+
+      // Check retry interval to avoid spam.
+      //
+      // The first attempt is ALWAYS allowed, whatever the clock says. The gate
+      // exists to throttle a user mashing the click, and a genuine first
+      // attempt has nothing to throttle against — comparing it against the
+      // initial 0 made the gate defer the one attempt that mattered.
+      const isFirstAttempt = this.lastLockAttemptTime === 0;
+      if (!isFirstAttempt && timeSinceLastAttempt < this.MIN_RETRY_INTERVAL_MS) {
         if (this.pendingLockState === 'IDLE') {
           debugPlayController('[PlayController] Lock attempt deferred - too soon', {
             timeSinceLastAttempt,
@@ -608,13 +954,13 @@ export class PlayController {
   }
 
   private onPointerLockChange(): void {
-    this.mouseLocked = (document as any).pointerLockElement !== null;
-    if (this.mouseLocked) {
+    const wasLocked = this.mouseLocked;
+    this.syncCursorState();
+
+    if (this.mouseLocked && !wasLocked) {
       this.dragLookActive = false;
       this.lastPointerPosition = null;
     }
-
-    this.setGameplayCursorHidden(this.enabled && this.mouseLocked);
 
     if (this.mouseLocked) {
       infoPlayController('[Play] Mouse locked');
@@ -717,6 +1063,23 @@ export class PlayController {
         jump,
         crouch,
       },
+      // Raw `lookRotation`, deliberately NOT smoothed.
+      //
+      // DO NOT put a spring here, even though `feel/SpringDamper` exists and the
+      // camera would tolerate one. `yaw`/`pitch` from this method are the payload
+      // of `playerMovementInputCaptured`, which is what multiplayer prediction and
+      // reconciliation consume. Smoothing the emitted angle makes it LAG the
+      // camera that is actually on screen, so the client predicts movement along
+      // an older heading than the player is looking along; the predicted position
+      // and the rendered camera disagree, drift crosses
+      // `reconciliationDriftThreshold`, and reconciliation snaps the player back.
+      //
+      // The reported symptom was "I get yanked away, and W walks me backwards or
+      // sideways" — which is that reconciliation fight, not a movement bug.
+      //
+      // The general rule this encodes: a spring may smooth anything that only
+      // affects the CAMERA, and nothing that feeds the input payload. FOV
+      // impulses and camera position follow use springs; this does not.
       yaw: this.lookRotation.y,
       pitch: this.lookRotation.x,
     };

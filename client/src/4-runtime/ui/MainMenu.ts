@@ -7,7 +7,16 @@
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import * as THREE from 'three';
 import { MainMenuRenderer, SubMenuDef } from './MainMenuRenderer';
-import { setContext, type Entity } from '@engine/1-kernel/core/public-api';
+import { setContext } from '@engine/1-kernel/core/public-api';
+import {
+  createFlythroughCameraSystem,
+  disposeFlythroughCameraSystem,
+  isFlythroughCameraActive,
+} from '@engine/4-runtime/runtime/flythrough/FlythroughCameraRuntime';
+import type { FlythroughCameraSystem } from '@engine/2-systems/render/cinematic';
+import { buildInfoPanel } from './MainMenuInfoPanel';
+import { AuthHudPanel } from './AuthHudPanel';
+import { isLoginVistaDriving } from '@engine/4-runtime/runtime/login/LoginVista';
 import { SettingsPanel, loadSettingsState, saveSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
 
@@ -82,7 +91,9 @@ export type MenuScreen =
   | 'options'
   | 'presets'
   | 'multiplayer'
-  | 'settings';
+  | 'login'
+  | 'settings'
+  | 'info';
 
 // ─── Built-in presets ─────────────────────────────────────────────────
 
@@ -185,6 +196,8 @@ export class MainMenu {
   private _onLaunchMode: ((modeId: string, options: GameModeLaunchOptions) => void) | null = null;
   private _onHorde: (() => void) | null = null;
   private _onDriftBomb: (() => void) | null = null;
+  private _onLaunchMinecraftSlice: (() => void) | null = null;
+  private _onOpenModeInEditor: ((modeId: string, options: GameModeLaunchOptions) => void) | null = null;
   private _onLoadMap: ((name: string) => void) | null = null;
   private _onSaveMap: ((name: string) => void) | null = null;
   private _onExit: (() => void) | null = null;
@@ -213,8 +226,46 @@ export class MainMenu {
   };
   private settingsState: SettingsState;
   private settingsPanel: SettingsPanel;
+  /**
+   * The controls reference panel, built once on first use.
+   *
+   * Cached because it is rendered from `FlythroughKeymap`, and rebuilding it per
+   * visit would hand `renderCurrent` a fresh node each time — the accessory
+   * panel swaps by node identity, so a rebuild mid-render leaves the previous
+   * one mounted and detached rather than replacing it.
+   */
+  private infoPanel: HTMLElement | null = null;
+  /**
+   * The sign-in panel, built on first visit to the login screen.
+   *
+   * Cached for the same reason `infoPanel` is: `setAccessoryPanel` replaces by node
+   * identity, so rebuilding per visit would leave the previous node mounted and
+   * detached. `AuthHudPanel` additionally starts a 1 s binding poll in its
+   * constructor, so a rebuild per visit would leak a timer per visit.
+   */
+  private authPanel: AuthHudPanel | null = null;
+  /**
+   * The cinematic fly-through.
+   *
+   * Constructed here rather than lazily on the menu entry so the F9 hotkey
+   * exists from boot — a hotkey that only works after you have found the entry
+   * that creates it is not a hotkey. It is a singleton, so a second MainMenu
+   * gets the same instance instead of a second camera owner.
+   */
+  private readonly flythrough: FlythroughCameraSystem;
 
   constructor(cfg: MainMenuConfig = {}) {
+    this.flythrough = createFlythroughCameraSystem();
+    // Leaving the demo returns to this menu. Registered before `show()` so a
+    // fly-through that ends during the constructor's own `show()` still lands
+    // somewhere coherent.
+    this.flythrough.setExitHandler(() => this.show());
+    // Entering it from the F9 hotkey has to hide this menu too, or the overlay
+    // just covers the demo. The system invokes this BEFORE it snapshots the
+    // camera, so the pre-menu transform is the one that gets restored.
+    this.flythrough.setStartHandler(() => {
+      if (this._visible) this.hide({ preserveInputContext: true });
+    });
     this.renderer = new MainMenuRenderer();
     this.renderer.onHover = (i: number) => this.hoverIndex(i);
     this.renderer.onClick = (i: number) => this.clickIndex(i);
@@ -233,6 +284,8 @@ export class MainMenu {
   onFreeplay(cb: () => void): void { this._onFreeplay = cb; }
   onHorde(cb: () => void): void { this._onHorde = cb; }
   onDriftBomb(cb: () => void): void { this._onDriftBomb = cb; }
+  onLaunchMinecraftSlice(cb: () => void): void { this._onLaunchMinecraftSlice = cb; }
+  onOpenModeInEditor(cb: (modeId: string, options: GameModeLaunchOptions) => void): void { this._onOpenModeInEditor = cb; }
   onQuickStart(cb: () => void): void { this._onQuickStart = cb; }
   onStartLevel(cb: (levelId: string) => void): void { this._onStartLevel = cb; }
   onOpenEditor(cb: () => void): void { this._onOpenEditor = cb; }
@@ -279,16 +332,32 @@ export class MainMenu {
     this.buildRootMenu();
     this.renderer.show();
     this._menuCameraAngle = 0;
-    this.startMenuCameraMotion();
+    // Camera ownership is exclusive. The fly-through drives the same camera from
+    // the engine update phase, and two writers on one transform is not a blend —
+    // it is whichever one ran last, which flickers between the menu orbit and the
+    // cinematic path once per frame.
+    //
+    // The login vista is a THIRD writer and needed the same guard, so it announces
+    // itself the same way. It matters more here than it does for the fly-through:
+    // the orbit below is a 3.8 m close orbit around the PLAYER, framed on their
+    // chest, which is right for a character showcase and wrong for a login vista.
+    // Before this check the two fought every frame from opposite ends of the scale —
+    // the vista at 300 m and 62° FOV, the menu at 3.8 m and whatever the last set.
+    if (!isFlythroughCameraActive() && !isLoginVistaDriving()) {
+      this.startMenuCameraMotion();
+    }
     this.renderCurrent();
   }
 
   hide(options?: { preserveInputContext?: boolean }): void {
+    const wasVisible = this._visible;
     this._visible = false;
     this.renderer.hide();
     this.setCustomizeActive(false);
     getModeManager()?.setMenuPreviewActive(false);
-    if (!options?.preserveInputContext) {
+    // State transitions may hide an already-hidden menu after play captured
+    // the pointer. Only a real menu dismissal should restore input context.
+    if (wasVisible && !options?.preserveInputContext) {
       setContext(Engine.getAuthoritativeInputContext());
     }
     this.stopMenuCameraMotion();
@@ -309,13 +378,17 @@ export class MainMenu {
       {
         id: 'multiplayer',
         label: 'PLAY ONLINE',
-        description: 'Join or host a multiplayer game via LAN or online server.',
-        action: () => { this.hide(); this._onOpenMultiplayer?.(); },
+        description: 'Sign in, then join or host a multiplayer game via LAN or online server.',
+        // STAYS IN THE MENU. This used to `hide()` and jump straight to the
+        // multiplayer flow, which meant the sign-in step had nowhere to live: any
+        // panel it mounted was torn down by the very hide it triggered. The menu
+        // now goes to the sign-in screen instead, and CONTINUE leaves.
+        action: () => this.openLoginScreen(),
       },
       {
         id: 'play',
         label: 'HOST MATCH / SOLO',
-        description: 'Choose game mode (Horde, Bomb Defusal, RTS, Sandbox) and start playing.',
+        description: 'Choose game mode (Horde, Bomb Defusal, RTS, Minecraft Slice, Sandbox) and start playing.',
         action: () => this.openPlayScreen(),
       },
       {
@@ -331,6 +404,18 @@ export class MainMenu {
         action: () => this.openToolsScreen(),
       },
       {
+        id: 'flythrough',
+        label: 'TECH DEMO — CAMERA FLYTHROUGH [F9]',
+        description: 'Cinematic GPU tech demo: six shots over a generated landscape, live draw-call and frame-time readout, letterbox framing. ESC or F9 exits.',
+        action: () => this.startFlythrough(),
+      },
+      {
+        id: 'flythroughControls',
+        label: 'TECH DEMO — CONTROLS',
+        description: 'Every fly-through hotkey, the URL parameters that shape a run, and the keys the engine has already claimed.',
+        action: () => this.openInfoScreen(),
+      },
+      {
         id: 'exit',
         label: 'EXIT / RELOAD',
         description: 'Close active session state and reload the engine runtime.',
@@ -338,6 +423,42 @@ export class MainMenu {
       },
     ];
     this.selectedIndex = 0;
+  }
+
+  /**
+   * Launch the cinematic fly-through.
+   *
+   * Hides the menu WITHOUT restoring the input context: the fly-through pushes
+   * its own `ui` context and pops it on exit, and handing the context back to
+   * `getAuthoritativeInputContext()` here would immediately fight that. The menu
+   * re-opens through the fly-through's exit handler, which is the only thing that
+   * should be deciding where the user lands.
+   */
+  private startFlythrough(): void {
+    this.hide({ preserveInputContext: true });
+    if (!this.flythrough.start()) {
+      // Start refused (no camera yet, no shots) — put the user back where they
+      // were instead of leaving them staring at an empty frame.
+      this.show();
+    }
+  }
+
+  /**
+   * The fly-through controls reference.
+   *
+   * An ordinary screen rather than a direct panel mount, so it clears itself on
+   * ESC and gets a title and a footer like every other one. The reference itself
+   * lives in the accessory panel; the item list carries only the way back, so the
+   * list is not empty and the selection index stays valid.
+   */
+  private openInfoScreen(): void {
+    this.infoPanel ??= buildInfoPanel();
+    this.screen = 'info';
+    this.items = [
+      { id: 'back', label: '← Back', action: () => this.goRoot() },
+    ];
+    this.selectedIndex = 0;
+    this.renderCurrent();
   }
 
   private openToolsScreen(): void {
@@ -600,6 +721,12 @@ export class MainMenu {
         action: () => this.openModeLaunchScreen('freeplay'),
       },
       {
+        id: 'aurelia_frontier',
+        label: 'Aurelia Frontier',
+        description: 'Explore a large frontier of towns, citadels, roads, ruins, and roaming enemies.',
+        action: () => this.openModeLaunchScreen('aurelia_frontier'),
+      },
+      {
         id: 'drift_bomb',
         label: 'Drift Bomb',
         description: 'Counter-Strike inspired bomb defusal and tactical combat.',
@@ -610,6 +737,12 @@ export class MainMenu {
         label: 'RTS Strategy',
         description: 'Command units, manage build placement, and control the battlefield.',
         action: () => this.openModeLaunchScreen('rts'),
+      },
+      {
+        id: 'minecraft_slice',
+        label: 'Minecraft Slice',
+        description: 'Block world sandbox: mine and place blocks, and fight blocky mobs on voxel collision.',
+        action: () => this.launchMinecraftSlice(),
       },
       {
         id: 'modes',
@@ -639,6 +772,19 @@ export class MainMenu {
     this.renderCurrent();
   }
 
+  /**
+   * The slice is an overlay, not a mode with a map and round settings, so it
+   * skips the launch screen entirely and goes straight to a session.
+   */
+  private launchMinecraftSlice(): void {
+    this.hide({ preserveInputContext: true });
+    if (!this._onLaunchMinecraftSlice) {
+      console.warn('[MainMenu] Minecraft Slice launch handler is not wired — no session started.');
+      return;
+    }
+    this._onLaunchMinecraftSlice();
+  }
+
   private openModeLaunchScreen(modeId: string): void {
     this.screen = 'launch';
     this.pendingLaunchMode = modeId;
@@ -651,11 +797,14 @@ export class MainMenu {
   private getDefaultLaunchSettings(modeId: string): GameModeLaunchOptions {
     const maps = this.getAvailableLaunchMaps();
     return {
-      mapId: maps.length > 0 ? maps[0] : 'default',
+      mapId: modeId === 'aurelia_frontier'
+        ? 'aurelia_frontier'
+        : maps.length > 0 ? maps[0] : 'default',
       roundLengthSeconds:
         modeId === 'rts' ? 240
           : modeId === 'horde' ? 180
           : modeId === 'drift_bomb' ? 120
+          : modeId === 'aurelia_frontier' ? 0
           : 90,
       botCount:
         modeId === 'rts' ? 6
@@ -692,12 +841,16 @@ export class MainMenu {
     this.items = [
       { id: 'launch_header', label: `Start ${modeId.replace('_', ' ').toUpperCase()}`, header: true, action: () => {} },
       { id: 'launch_map', label: `Map: ${currentMap}`, description: 'Choose the map for this match.', action: () => this.openMapSelectionScreen() },
-      { id: 'launch_round', label: `Round Length: ${this.pendingLaunchOptions.roundLengthSeconds}s`, description: 'Adjust the total match time.', action: () => {
-        this.pendingLaunchOptions.roundLengthSeconds = Math.min(300, this.pendingLaunchOptions.roundLengthSeconds + 30);
+      { id: 'launch_round', label: modeId === 'aurelia_frontier' ? 'Duration: Open World' : `Round Length: ${this.pendingLaunchOptions.roundLengthSeconds}s`, description: modeId === 'aurelia_frontier' ? 'This frontier has no round timer.' : 'Adjust the total match time.', action: () => {
+        this.pendingLaunchOptions.roundLengthSeconds = this.pendingLaunchMode === 'aurelia_frontier'
+          ? 0
+          : Math.min(300, this.pendingLaunchOptions.roundLengthSeconds + 30);
         this.renderLaunchScreen();
       } },
-      { id: 'launch_round_down', label: 'Round Length -30s', description: 'Reduce round length.', action: () => {
-        this.pendingLaunchOptions.roundLengthSeconds = Math.max(30, this.pendingLaunchOptions.roundLengthSeconds - 30);
+      { id: 'launch_round_down', label: modeId === 'aurelia_frontier' ? 'Duration: Open World' : 'Round Length -30s', description: modeId === 'aurelia_frontier' ? 'This frontier has no round timer.' : 'Reduce round length.', action: () => {
+        this.pendingLaunchOptions.roundLengthSeconds = this.pendingLaunchMode === 'aurelia_frontier'
+          ? 0
+          : Math.max(30, this.pendingLaunchOptions.roundLengthSeconds - 30);
         this.renderLaunchScreen();
       } },
       { id: 'launch_bots', label: `Bots: ${this.pendingLaunchOptions.botCount}`, description: 'Adjust the number of AI opponents.', action: () => {
@@ -718,6 +871,15 @@ export class MainMenu {
         if (modeId === 'horde') this._onHorde?.();
         if (modeId === 'drift_bomb') this._onDriftBomb?.();
       } },
+      ...(modeId === 'aurelia_frontier' ? [{
+        id: 'launch_open_editor',
+        label: 'OPEN IN EDITOR',
+        description: 'Generate Aurelia Frontier, capture it into the editor buffer, and open editor tools.',
+        action: () => {
+          this.hide({ preserveInputContext: true });
+          this._onOpenModeInEditor?.(modeId, this.pendingLaunchOptions);
+        },
+      }] : []),
       { id: 'launch_back', label: '← Back', action: () => { this.pendingLaunchMode = null; this.goRoot(); } },
     ];
     this.selectedIndex = 1;
@@ -742,6 +904,47 @@ export class MainMenu {
       { id: 'map_select_back', label: '← Back', action: () => this.renderLaunchScreen() },
     ];
     this.selectedIndex = this.items.length > 1 ? 1 : 0;
+    this.renderCurrent();
+  }
+
+  /**
+   * PLAY ONLINE → sign in.
+   *
+   * An explicit CONTINUE rather than "advance the moment auth succeeds", and the
+   * reason is that this screen is a VIEW, not a controller: `AuthHudPanel` binds its
+   * auth service lazily by polling, so the moment of success is not observable from
+   * here without a second subscription to the same manager. Guessing at that moment
+   * is how you end up launching a multiplayer session as an anonymous guest because
+   * a snapshot arrived one frame after the click.
+   *
+   * So the user signs in, sees the panel say so, and presses CONTINUE. One extra key
+   * press, and no coupling to when the OAuth round trip happens to land.
+   */
+  private openLoginScreen(): void {
+    this.screen = 'login';
+    this.items = [
+      {
+        id: 'login_header',
+        label: 'Sign in to play online',
+        header: true,
+        action: () => {},
+      },
+      {
+        id: 'login_continue',
+        label: 'CONTINUE',
+        description: 'Open the multiplayer browser. Sign in above first — guest access works too.',
+        action: () => {
+          this.hide();
+          this._onOpenMultiplayer?.();
+        },
+      },
+      {
+        id: 'login_back',
+        label: '← Back',
+        action: () => this.goRoot(),
+      },
+    ];
+    this.selectedIndex = 1;
     this.renderCurrent();
   }
 
@@ -846,6 +1049,14 @@ export class MainMenu {
   // ─── Rendering delegation ────────────────────────────────────────
 
   private renderCurrent(): void {
+    // Dropped FIRST, on every screen, and re-set only by the screen that owns it.
+    //
+    // The alternative is clearing it in each branch, which is four more places to
+    // forget — and the failure is silent and sticky: a login panel left mounted under
+    // a settings screen or the launch menu, floating over the vista with nobody
+    // owning it. Clearing unconditionally costs one call and cannot drift.
+    this.renderer.clearBottomPanel();
+
     const screenTitle: Record<MenuScreen, string> = {
       root: 'NEXUS ENGINE',
       play: 'Play',
@@ -861,7 +1072,9 @@ export class MainMenu {
       options: 'Feature Toggles',
       presets: 'Feature Presets',
       multiplayer: 'Multiplayer',
+      login: 'Sign In',
       settings: 'Settings',
+      info: 'Controls',
     };
 
     const sub: SubMenuDef = {
@@ -885,6 +1098,24 @@ export class MainMenu {
     } else if (this.screen === 'settings') {
       this.renderer.setAccessoryPanel(this.settingsPanel.element);
       this.renderer.setUpdatesPanelVisible(false);
+    } else if (this.screen === 'login') {
+      // Bottom-centre, not the accessory column. Mounted HERE because
+      // `renderCurrent` is the only place that decides which panel belongs to which
+      // screen — a screen that mounts its own panel survives until something else
+      // overwrites it.
+      if (this.authPanel === null) this.authPanel = new AuthHudPanel();
+      this.authPanel.setWideLayout(true);
+      this.renderer.setBottomPanel(this.authPanel.getElement());
+      this.renderer.setAccessoryPanel(null);
+      this.renderer.setUpdatesPanelVisible(false);
+    } else if (this.screen === 'info') {
+      // Mounted HERE rather than at the call site. `renderCurrent` is the only
+      // place that decides which panel belongs to which screen, so a screen that
+      // mounts its own panel bypasses that decision: the panel survives until
+      // something else overwrites it, and every other screen's teardown path
+      // (`root`, the `else` branch) is what finally clears it.
+      this.renderer.setAccessoryPanel(this.infoPanel);
+      this.renderer.setUpdatesPanelVisible(false);
     } else if (this.screen === 'root') {
       this.renderer.setAccessoryPanel(null);
       this.renderer.setUpdatesPanelVisible(true);
@@ -900,7 +1131,7 @@ export class MainMenu {
     }
 
     if (this.screen === 'root') {
-      this.renderer.setFooter('F1: Toggle Menu • F3: Debug • F6: Debug Panel');
+      this.renderer.setFooter('F1: Toggle Menu • F3: Debug • F6: Debug Panel • F9: Camera Flythrough Demo');
     } else {
       this.renderer.setFooter('ESC to go back • deterministic multiplayer • editor-ready');
     }
@@ -1000,6 +1231,13 @@ export class MainMenu {
     const engineCamera = Engine.getEngineCamera();
     const scene = Engine.getEngineScene();
     if (!engineCamera || !scene || this._menuCameraFrame !== null) return;
+    // Checked HERE as well as in `show()`. The guard in `show()` is a snapshot taken
+    // once, and the world does not stand still for it: `MainMenu` is constructed and
+    // shown during the boot, while the login vista is constructed further down the
+    // same file. So the menu took the camera first, the vista started second, and
+    // from then on two loops wrote the same transform — which is what the "the
+    // camera is still fighting in the main menu" report was.
+    if (isFlythroughCameraActive() || isLoginVistaDriving()) return;
 
     this._menuCameraOriginalPosition = {
       x: engineCamera.position.x,
@@ -1022,8 +1260,26 @@ export class MainMenu {
 
     let lastFrameTime = performance.now();
     const tick = () => {
+      this._menuCameraFrame = null;
+
       if (!engineCamera || !this._visible) {
-        this._menuCameraFrame = null;
+        return;
+      }
+
+      // RE-CHECKED EVERY FRAME, not once at `show()`.
+      //
+      // This is the fix for two loops writing one transform. A guard evaluated only
+      // when the menu opens cannot see a camera owner that appeared afterwards, and
+      // in this boot the login vista is created *after* the menu is already visible.
+      //
+      // It gives the camera up entirely — frame handle cleared, loop gone — rather
+      // than idling. An idle loop would have to keep re-deciding whether to resume,
+      // and its saved transform would be stale by the time ownership came back.
+      // `show()` restarts it if the menu is ever shown again, which is the only
+      // reachable path back: the vista stops on `PLAY_ACTIVE`, and entering play
+      // hides the menu.
+      if (isFlythroughCameraActive() || isLoginVistaDriving()) {
+        this.releaseMenuCameraOwnership();
         return;
       }
 
@@ -1054,6 +1310,24 @@ export class MainMenu {
     this._menuCameraFrame = requestAnimationFrame(tick);
   }
 
+  /**
+   * Give the camera up completely: loop, saved transform, saved atmosphere.
+   *
+   * WHO OWNS THE CAMERA OWNS RESTORING IT. Dropping the saved position here is what
+   * makes that true — the menu captured it when the menu started driving, and by the
+   * time another owner takes over the camera has moved somewhere that has nothing to
+   * do with what the menu captured. Restoring it on `hide()` would teleport the new
+   * owner's camera to a pre-menu position on the frame the menu closes, which is the
+   * same class of bug as two loops writing one transform, just one frame wide instead
+   * of every frame.
+   */
+  private releaseMenuCameraOwnership(): void {
+    this._menuCameraOriginalPosition = null;
+    this._menuCameraOriginalRotation = null;
+    this._menuOriginalBackground = null;
+    this._menuOriginalFog = null;
+  }
+
   private stopMenuCameraMotion(): void {
     if (this._menuCameraFrame !== null) {
       cancelAnimationFrame(this._menuCameraFrame);
@@ -1075,8 +1349,13 @@ export class MainMenu {
     }
 
     if (scene) {
-      scene.background = this._menuOriginalBackground;
-      scene.fog = this._menuOriginalFog;
+      // Only restore what the menu actually took over. Writing the captured
+      // values back unconditionally clobbered world-owned atmosphere: a menu
+      // that opened while the background was already null (which happens on
+      // the editor <-> play cycle) recorded null and then wrote null back on
+      // hide, leaving the resumed world with a black sky and no fog.
+      if (this._menuOriginalBackground) scene.background = this._menuOriginalBackground;
+      if (this._menuOriginalFog) scene.fog = this._menuOriginalFog;
     }
 
     this._menuCameraOriginalPosition = null;
@@ -1089,7 +1368,17 @@ export class MainMenu {
 
   destroy(): void {
     this.stopMenuCameraMotion();
+    // Stops a running fly-through and restores the camera, lighting, fog and
+    // input context before the key listener goes away — otherwise the system
+    // would be torn down still holding the camera it is supposed to give back.
+    this.flythrough.setExitHandler(null);
+    this.flythrough.setStartHandler(null);
+    disposeFlythroughCameraSystem();
     if (this._keyHandler) window.removeEventListener('keydown', this._keyHandler);
+    // Also stops `AuthHudPanel`'s binding poll — a panel left alive keeps a 1 s
+    // `setInterval` running against a torn-down runtime.
+    this.authPanel?.destroy();
+    this.authPanel = null;
     this.renderer.destroy();
   }
 }

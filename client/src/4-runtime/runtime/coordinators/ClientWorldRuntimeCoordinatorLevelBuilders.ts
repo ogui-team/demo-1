@@ -5,11 +5,33 @@ import { getGeneratedItemTexture } from "@engine/2-systems/render/ui/GeneratedIt
 import type { Entity } from '../../../1-kernel/core/Entity';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import type { MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
+import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
+import {
+  beginForestHeightMemo,
+  createForestTerrainSampler,
+  getForestTerrainHeight,
+} from './ForestArenaTerrain';
 
 export interface LevelBuilderContext {
   scriptedLevelSystem: ScriptedLevelSystem | null;
   registerStaticLevelGeometryForCulling: (group: THREE.Group) => void;
   tagGeneratedBoundsEntity: (entity: Entity, layer: MapGeneratorCleanupLayer) => void;
+  /**
+   * The collision authority, so a builder can REGISTER static geometry with it
+   * instead of creating an ECS entity per collider.
+   *
+   * OPTIONAL, and the reason is not defensiveness — it is that this context is
+   * assembled in six places and five of them are test arenas which have no
+   * business paying for a broadphase.
+   *
+   * It was absent while a builder already reached for it through a cast, and
+   * that is the worst shape this field could have had: the code compiled, the
+   * batch path was unreachable, and the 95–99 % loading phase kept building three
+   * thousand entities with no error and no warning anywhere. Declaring it means
+   * the compiler can see a builder using it, and a builder NOT using it says so
+   * by not asking.
+   */
+  collisionAuthority?: CollisionAuthoritySystem;
 }
 
 function hashSeed(str: string): number {
@@ -51,6 +73,7 @@ export function buildMinimalTestArena(context: LevelBuilderContext, sessionId: s
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(28, 28), material(0x45413a));
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
+  setRaycastLayers(ground, ['world', 'noninteractive']);
   group.add(ground);
 
   for (const [x, z, width, depth] of [
@@ -88,18 +111,10 @@ export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string
   group.name = `flat_test_map_${sessionId}`;
 
   if (includeGround) {
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(160, 160, 32, 32),
-      new THREE.MeshLambertMaterial({
-        color: 0xffffff,
-        map: createCheckerboardTexture(),
-        flatShading: true,
-      }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    setRaycastLayers(ground, ['world', 'noninteractive']);
-    group.add(ground);
+    // The displaced terrain replaces the old flat checkerboard outright rather
+    // than being added alongside it: two coplanar 160x160 grounds would z-fight
+    // across the whole surface and the placement raycast could hit either one.
+    addEditorTerrain(group);
   }
 
   const skybox = new THREE.Mesh(
@@ -121,8 +136,13 @@ export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string
     new THREE.CylinderGeometry(1.8, 1.8, 0.08, 18),
     new THREE.MeshLambertMaterial({ color: 0xc8913f, flatShading: true }),
   );
+  spawnMarker.name = 'editor_debug_spawn_marker';
   spawnMarker.position.set(0, 0.04, 0);
   spawnMarker.visible = false;
+  // Culling owns Object3D.visible for registered static meshes. Preserve the
+  // intentionally hidden test marker instead of making it visible on the first
+  // culling pass.
+  spawnMarker.userData.forceHidden = true;
   group.add(spawnMarker);
 
   const sampleCrate = new THREE.Mesh(
@@ -136,16 +156,145 @@ export function buildFlatTestMap(context: LevelBuilderContext, sessionId: string
       new THREE.MeshLambertMaterial({ map: getGeneratedItemTexture('ammo_9mm'), color: 0xffffff, flatShading: true }),
     ],
   );
+  sampleCrate.name = 'editor_debug_sample_crate';
   sampleCrate.position.set(4, 1.1, -4);
   sampleCrate.castShadow = true;
   sampleCrate.visible = false;
+  sampleCrate.userData.forceHidden = true;
   group.add(sampleCrate);
 
+  // TERRAIN, so placement has something to aim at.
+  //
+  // The flat checkerboard is a `PlaneGeometry` — a single quad whose raycast
+  // requires a near-perfect hit and which has no relief to judge height against.
+  // More importantly, the level group was not reliably present in the scene the
+  // placement raycast reads, so every drop fell through to the INFINITE y=0
+  // fallback plane and landed at the origin or kilometres away.
+  //
+  // Displacing the grid gives three things the flat plane could not:
+  //   - a mesh that `raycastScene` actually hits, so `pickGroundPointFromScreen`
+  //     returns a real surface point instead of the fallback,
+  //   - readable relief, so "is that object sitting on the ground or floating"
+  //     becomes answerable at a glance,
+  //   - a slope to place things on, which is the case the placement code was
+  //     never exercised against.
+  //
+  // Deterministic and seeded, so reopening the editor gives the same scene.
+  // Kept to the existing 160x160 extent so nothing about the spawn marker or
+  // the sample crate has to move.
+  // Terrain relief builds toward the edges; the props below sit on it.
   scene.background = new THREE.Color(0xa7cbe7);
   (scene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0xa7cbe7, 90, 220);
   scene.add(group);
   context.registerStaticLevelGeometryForCulling(group);
   return group;
+}
+
+/** Extent of the editor preview terrain, in metres. Matches the old plane. */
+const EDITOR_TERRAIN_SIZE = 160;
+/** Grid resolution. 48 gives ~3.3 m cells — enough relief to read, cheap to build. */
+const EDITOR_TERRAIN_SEGMENTS = 48;
+/** Peak relief in metres. Gentle: this is a reference surface, not a landscape. */
+const EDITOR_TERRAIN_RELIEF = 2.4;
+
+/**
+ * Deterministic value noise for the editor terrain.
+ *
+ * Self-contained rather than reusing `ForestArenaTerrain`, because that module's
+ * constants (`FOREST_HALF_EXTENT = 58`, a walkability rule that blocks the old
+ * growth) describe a PLAYABLE MAP. Coupling the editor's reference surface to
+ * playable-map rules would mean an editor-only change silently altered where
+ * things can be placed in a shipped level.
+ */
+function editorTerrainHeight(localX: number, localZ: number): number {
+  // Two octaves is enough to break up the plane without making placement
+  // unpredictable — a designer clicking a spot should be able to see where the
+  // ground actually is.
+  const broad = Math.sin(localX * 0.055) * Math.cos(localZ * 0.048);
+  const fine = Math.sin((localX + localZ) * 0.13) * 0.35;
+  const centreFalloff = 1 - Math.min(1, Math.hypot(localX, localZ) / (EDITOR_TERRAIN_SIZE * 0.5));
+  // Flatten toward the middle so the spawn point stays at a walkable, level spot
+  // and the relief builds up toward the edges — where a designer is placing
+  // things and wants to see the ground.
+  return (broad + fine) * EDITOR_TERRAIN_RELIEF * centreFalloff;
+}
+
+/**
+ * Adds a displaced ground plane plus a few reference props.
+ *
+ * The props are not decoration: they are raycast targets at KNOWN positions, so
+ * a designer can drop something and check it lands where they aimed without
+ * having to trust the ground alone.
+ */
+function addEditorTerrain(group: THREE.Group): void {
+  const half = EDITOR_TERRAIN_SIZE / 2;
+  const geometry = new THREE.PlaneGeometry(EDITOR_TERRAIN_SIZE, EDITOR_TERRAIN_SIZE, EDITOR_TERRAIN_SEGMENTS, EDITOR_TERRAIN_SEGMENTS);
+  const positions = geometry.attributes.position as THREE.BufferAttribute;
+  // A PlaneGeometry is authored in XY and rotated flat afterwards, so the
+  // displacement has to read localY as world Z — getting this backwards puts the
+  // hills on the wrong axis and the terrain no longer matches what was aimed at.
+  for (let i = 0; i < positions.count; i++) {
+    const localX = positions.getX(i);
+    const localZ = positions.getY(i);
+    positions.setZ(i, editorTerrainHeight(localX, -localZ));
+  }
+  positions.needsUpdate = true;
+  geometry.computeVertexNormals();
+
+  const ground = new THREE.Mesh(
+    geometry,
+    new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      map: createCheckerboardTexture(),
+      flatShading: true,
+    }),
+  );
+  // Name kept as `static_level_ground`, NOT renamed to something editor-specific.
+  // `TexturePaintTool` and `InspectorPanel` resolve the paintable surface by this
+  // exact name (`surfaceId: 'static_level_ground'`), so a rename would silently
+  // make the terrain unpaintable while everything still looked fine. The
+  // `isStaticLevelGround` userData flag is what the other four call sites check;
+  // this one consumer reads the name, and both have to stay.
+  ground.name = 'static_level_ground';
+  ground.userData.isStaticLevelGround = true;
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  // `world` so `pickGroundPointFromScreen`'s scene raycast considers it. The
+  // flat plane used `['world', 'noninteractive']`; `world` is the layer the
+  // placement raycast actually filters on, which is the whole point of this mesh.
+  setRaycastLayers(ground, ['world']);
+  group.add(ground);
+
+  // Reference props, seated on the terrain so they double as height markers.
+  const rockMaterial = new THREE.MeshLambertMaterial({ color: 0x6f6a63, flatShading: true });
+  const treeTrunkMaterial = new THREE.MeshLambertMaterial({ color: 0x5f3a11, flatShading: true });
+  const treeLeafMaterial = new THREE.MeshLambertMaterial({ color: 0x1c6f2f, flatShading: true });
+
+  for (const [index, [offsetX, offsetZ, scale]] of ([[-18, -12, 1.6], [22, 8, 1.1], [-6, 26, 1.9]] as const).entries()) {
+    const baseY = editorTerrainHeight(offsetX, -offsetZ);
+
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.2 * scale, 0), rockMaterial);
+    rock.name = `editor_reference_rock_${index}`;
+    rock.position.set(offsetX, baseY + 0.5 * scale, offsetZ);
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    setRaycastLayers(rock, ['world']);
+    group.add(rock);
+
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 3.2, 8), treeTrunkMaterial);
+    trunk.name = `editor_reference_trunk_${index}`;
+    trunk.position.set(offsetX + 6, baseY + 1.6 * scale, offsetZ + 4);
+    trunk.castShadow = true;
+    setRaycastLayers(trunk, ['world']);
+    group.add(trunk);
+
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.6 * scale, 10, 8), treeLeafMaterial);
+    canopy.name = `editor_reference_canopy_${index}`;
+    canopy.position.set(trunk.position.x, baseY + 3.6 * scale, trunk.position.z);
+    canopy.castShadow = true;
+    setRaycastLayers(canopy, ['world']);
+    group.add(canopy);
+  }
 }
 
 export function buildRTSTestMap(context: LevelBuilderContext, sessionId: string): THREE.Group {
@@ -289,6 +438,7 @@ export function buildHordeArena(context: LevelBuilderContext, sessionId: string)
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(48, 48), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
+  setRaycastLayers(ground, ['world', 'noninteractive']);
   group.add(ground);
 
   const walls = [
@@ -415,18 +565,90 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   const rngRange = (min: number, max: number) => min + rng() * (max - min);
   const createMaterial = (hex: number) => new THREE.MeshLambertMaterial({ color: hex, flatShading: true });
 
-  const groundGeo = new THREE.PlaneGeometry(120, 120, 8, 8);
+  // Tessellated finely enough that the displaced mesh agrees with the analytic
+  // sampler. 8 segments over 120 m is one quad per 15 m, which cannot represent
+  // hills at all — the vertices would land on the heightfield but the faces
+  // between them would cut straight through it, and the player would appear to
+  // walk on air over every rise. 96 segments is 1.25 m per quad, comfortably
+  // finer than the 22 m noise wavelength, so the mesh interpolates the
+  // heightfield rather than approximating it.
+  const GROUND_SEGMENTS = 96;
+  const groundGeo = new THREE.PlaneGeometry(120, 120, GROUND_SEGMENTS, GROUND_SEGMENTS);
+  // Displace every vertex onto the SAME function the sampler reads, before the
+  // mesh exists in the scene. Built in the plane's local space (x, y) and then
+  // rotated flat, so local +Y becomes world −Z — hence sampling with `-y`.
+  const groundPositions = groundGeo.getAttribute('position');
+  for (let index = 0; index < groundPositions.count; index += 1) {
+    const localX = groundPositions.getX(index);
+    const localY = groundPositions.getY(index);
+    groundPositions.setZ(index, getForestTerrainHeight(localX, -localY, seed));
+  }
+  groundPositions.needsUpdate = true;
+  groundGeo.computeVertexNormals();
+
   const ground = new THREE.Mesh(groundGeo, createMaterial(0x2a4a1e));
+  ground.name = 'forest_ground';
+  ground.userData.isStaticLevelGround = true;
+  ground.userData.staticLevelCategory = 'Ground';
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.05;
   ground.receiveShadow = true;
+  setRaycastLayers(ground, ['world', 'noninteractive']);
   group.add(ground);
+
+  // ── Terrain sampler: THE reason the player does not fall out of the world ──
+  //
+  // Installed BEFORE anything is placed, and it is the single authority for
+  // "where is the ground" in this level. Aurelia has always done this
+  // (`AureliaFrontierWorldBuilder` → `registerTerrainHeightSampler`) and no
+  // other map did, which is why forest_arena dropped the player through itself:
+  // the movement code rests the player on `terrainSampler.sample()`, not on the
+  // broadphase floor box, so with no sampler gravity integrated forever and
+  // `groundHeight` never updated.
+  //
+  // `closeHeightMemo` is returned so the caller can scope the cache to the
+  // build. It is deliberately NOT called here: the memo is read by the movement
+  // step long after this function returns, so closing it inside the builder
+  // would just throw away the cache the runtime still wants.
+  const closeHeightMemo = beginForestHeightMemo();
+  void closeHeightMemo;
+  context.collisionAuthority?.setTerrainHeightSampler(createForestTerrainSampler(seed));
+
+  // ── Lighting ──────────────────────────────────────────────────────────────
+  //
+  // The arena used to ship with NO lights at all: it set `scene.background` and
+  // a dense `FogExp2`, so every surface was lit by nothing and the level read as
+  // a black void. That is the "pitch black" half of the report, and it is
+  // independent of the fall — with the floor fixed you would still be standing
+  // in the dark.
+  //
+  // Three lights, deliberately not one: a hemisphere for sky-vs-ground bounce
+  // (so canopies are lit from above and trunks from below), a warm sun for
+  // shape and shadow, and a dim fill from the opposite side so the north face
+  // of a trunk is not pure black. A single directional would leave half of
+  // every box unlit and the low-poly forms would lose their facets.
+  const ambient = new THREE.HemisphereLight(0x9fc490, 0x2a3a20, 0.85);
+  group.add(ambient);
+  const sun = new THREE.DirectionalLight(0xfff0d0, 1.15);
+  sun.position.set(40, 70, 25);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  group.add(sun);
+  const fill = new THREE.DirectionalLight(0x6f8fa8, 0.35);
+  fill.position.set(-35, 20, -30);
+  group.add(fill);
 
   for (let index = 0; index < 20; index += 1) {
     const width = rngRange(2, 7);
     const depth = rngRange(2, 6);
     const patch = new THREE.Mesh(new THREE.BoxGeometry(width, 0.05, depth), createMaterial(0x3a2e18));
-    patch.position.set(rngRange(-50, 50), 0.01, rngRange(-50, 50));
+    patch.name = `forest_dirt_patch_${index + 1}`;
+    patch.userData.staticLevelCategory = 'Dirt Patches';
+    const patchX = rngRange(-50, 50);
+    const patchZ = rngRange(-50, 50);
+    // Follow the terrain: a flat disc at y=0.01 on a 0.85 m hill is either buried
+    // or floating, and 20 of them read as litter either way.
+    patch.position.set(patchX, getForestTerrainHeight(patchX, patchZ, seed) + 0.03, patchZ);
     patch.rotation.y = rng() * Math.PI;
     group.add(patch);
   }
@@ -434,6 +656,7 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   const trunkMat = createMaterial(0x4a3018);
   const canopyMat = createMaterial(0x1a4a18);
   const darkCanopyMat = createMaterial(0x0e321a);
+  let firepitGroupCount = 0;
   for (let index = 0; index < 60; index += 1) {
     let tx: number;
     let tz: number;
@@ -443,17 +666,26 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
     const canopyR = rngRange(1.5, 3.5);
     const canopyH = rngRange(3, 6);
 
+    const treeIndex = index + 1;
+    const groundY = getForestTerrainHeight(tx, tz, seed);
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(trunkR * 0.6, trunkR, treeH, 6), trunkMat);
-    trunk.position.set(tx, treeH / 2, tz);
+    trunk.name = `forest_tree_${treeIndex}_trunk`;
+    trunk.userData.staticLevelCategory = 'Trees';
+    // Trunk base ON the terrain, so `groundY + treeH / 2` and not `treeH / 2`.
+    trunk.position.set(tx, groundY + treeH / 2, tz);
     group.add(trunk);
 
     const canopy = new THREE.Mesh(new THREE.ConeGeometry(canopyR, canopyH, 7), rng() > 0.3 ? canopyMat : darkCanopyMat);
-    canopy.position.set(tx, treeH + canopyH * 0.35, tz);
+    canopy.name = `forest_tree_${treeIndex}_canopy`;
+    canopy.userData.staticLevelCategory = 'Trees';
+    canopy.position.set(tx, groundY + treeH + canopyH * 0.35, tz);
     group.add(canopy);
 
     if (rng() > 0.5) {
       const upperCanopy = new THREE.Mesh(new THREE.ConeGeometry(canopyR * 0.65, canopyH * 0.8, 6), canopyMat);
-      upperCanopy.position.set(tx, treeH + canopyH * 0.85, tz);
+      upperCanopy.name = `forest_tree_${treeIndex}_canopy_top`;
+      upperCanopy.userData.staticLevelCategory = 'Trees';
+      upperCanopy.position.set(tx, groundY + treeH + canopyH * 0.85, tz);
       group.add(upperCanopy);
     }
   }
@@ -463,7 +695,12 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   for (let index = 0; index < 30; index += 1) {
     const radius = rngRange(0.3, 1.8);
     const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(radius, 1), rng() > 0.5 ? rockMat : darkRockMat);
-    rock.position.set(rngRange(-55, 55), radius * 0.4, rngRange(-55, 55));
+    rock.name = `forest_rock_${index + 1}`;
+    rock.userData.staticLevelCategory = 'Rocks';
+    const rockX = rngRange(-55, 55);
+    const rockZ = rngRange(-55, 55);
+    // Half-buried on the terrain, matching the previous `radius * 0.4` intent.
+    rock.position.set(rockX, getForestTerrainHeight(rockX, rockZ, seed) + radius * 0.4, rockZ);
     rock.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
     group.add(rock);
   }
@@ -477,7 +714,9 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
     const bz = Math.sin(angle) * perimeterR;
     const height = rngRange(0.8, 2.2);
     const barrier = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, height, 5), barrierMat);
-    barrier.position.set(bx, height / 2, bz);
+    barrier.name = `forest_barrier_post_${index + 1}`;
+    barrier.userData.staticLevelCategory = 'Perimeter Barriers';
+    barrier.position.set(bx, getForestTerrainHeight(bx, bz, seed) + height / 2, bz);
     barrier.rotation.y = rng() * 0.4;
     group.add(barrier);
   }
@@ -487,13 +726,16 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
     const pitMat = createMaterial(0x4b3320);
     const emberMat = new THREE.MeshBasicMaterial({ color: 0xff8b3d, transparent: true, opacity: 0.85 });
     const logMat = createMaterial(0x5e452d);
+    // One ground height for the whole group, so the pit, its logs and its glow
+    // cannot disagree about where the floor is.
+    const base = getForestTerrainHeight(x, z, seed);
 
     const pit = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.3, 12), pitMat);
-    pit.position.set(x, 0.15, z);
+    pit.position.set(x, base + 0.15, z);
     firepit.add(pit);
 
     const ember = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.05, 12), emberMat);
-    ember.position.set(x, 0.25, z);
+    ember.position.set(x, base + 0.25, z);
     ember.rotation.x = -Math.PI / 2;
     firepit.add(ember);
 
@@ -501,22 +743,25 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
     for (let logIndex = 0; logIndex < logCount; logIndex += 1) {
       const angle = (logIndex / logCount) * Math.PI * 2 + rng() * 0.4;
       const log = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6), logMat);
-      log.position.set(x + Math.cos(angle) * 0.5, 0.2, z + Math.sin(angle) * 0.5);
+      log.position.set(x + Math.cos(angle) * 0.5, base + 0.2, z + Math.sin(angle) * 0.5);
       log.rotation.z = angle + Math.PI / 2;
       firepit.add(log);
     }
 
     const light = new THREE.PointLight(0xffb56a, 1.2, 18, 2);
-    light.position.set(x, 0.5, z);
+    light.position.set(x, base + 0.5, z);
     firepit.add(light);
     const glow = new THREE.Mesh(
       new THREE.CircleGeometry(1.3, 16),
       new THREE.MeshBasicMaterial({ color: 0xffa350, transparent: true, opacity: 0.28, side: THREE.DoubleSide }),
     );
     glow.rotation.x = -Math.PI / 2;
-    glow.position.set(x, 0.05, z);
+    glow.position.set(x, base + 0.05, z);
     firepit.add(glow);
 
+    firepit.name = `forest_firepit_${firepitGroupCount + 1}`;
+    firepit.userData.staticLevelCategory = 'Firepits';
+    firepitGroupCount += 1;
     group.add(firepit);
   };
 
@@ -524,7 +769,11 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   for (let index = 0; index < 8; index += 1) {
     const angle = (index / 8) * Math.PI * 2;
     const stone = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.3, 0.5), spawnMat);
-    stone.position.set(Math.cos(angle) * 3, 0.15, Math.sin(angle) * 3);
+    stone.name = `forest_spawn_stone_${index + 1}`;
+    stone.userData.staticLevelCategory = 'Spawn Stones';
+    const stoneX = Math.cos(angle) * 3;
+    const stoneZ = Math.sin(angle) * 3;
+    stone.position.set(stoneX, getForestTerrainHeight(stoneX, stoneZ, seed) + 0.15, stoneZ);
     stone.rotation.y = angle;
     group.add(stone);
   }
@@ -542,14 +791,28 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   const mistGeo = new THREE.CircleGeometry(60, 32);
   const mistMat = new THREE.MeshBasicMaterial({ color: 0x3a6040, transparent: true, opacity: 0.08, depthWrite: false });
   const mist = new THREE.Mesh(mistGeo, mistMat);
+  mist.name = 'forest_mist';
+  mist.userData.staticLevelCategory = 'Atmosphere';
   mist.rotation.x = -Math.PI / 2;
   mist.position.y = 0.5;
   group.add(mist);
 
+  group.userData.staticLevelMapId = 'forest_arena';
+  group.userData.staticLevelLabel = 'Forest Arena';
+
   const engineScene = Engine.getEngineScene();
   if (engineScene) {
-    engineScene.background = new THREE.Color(0x0f1b0e);
-    (engineScene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x1a2e14, 0.018);
+    // Linear fog, and a much lighter one than the 0.018 `FogExp2` this used to
+    // ship. Exponential density 0.018 is near-opaque by 100 m — on a 116 m arena
+    // it swallowed everything past the spawn stones, so even with the lights
+    // fixed the level would read as a dark tunnel rather than a forest.
+    //
+    // The background is also lifted from near-black 0x0f1b0e to a canopy green.
+    // Fog blends toward the background colour, so a black background made the
+    // fog itself black and there was nothing to see even at close range; the
+    // two have to agree or the horizon shows a seam.
+    engineScene.background = new THREE.Color(0x2a3f24);
+    (engineScene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0x2a3f24, 26, 105);
   }
 
   scene.add(group);
@@ -573,6 +836,7 @@ export function buildDefaultArena(context: LevelBuilderContext, sessionId: strin
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.05;
   ground.receiveShadow = true;
+  setRaycastLayers(ground, ['world', 'noninteractive']);
   group.add(ground);
 
   const wallMat = createMaterial(0x2a2520);

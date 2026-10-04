@@ -6,6 +6,8 @@ export type {
 export {
   SNAPSHOT_SCHEMA_VERSION,
   SNAPSHOT_DELTA_MODE,
+  SNAPSHOT_RELEVANCE_RADIUS,
+  PLAYER_REPLICATION_RADIUS,
 } from './snapshot';
 export type {
   SnapshotProtocolHandshake,

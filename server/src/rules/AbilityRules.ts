@@ -32,6 +32,34 @@ export interface AbilityStatusApplicationProfile {
 
 export type AbilityDelivery = 'Hitscan' | 'Projectile' | 'AoE' | 'Summon';
 
+/**
+ * Condition tags an ability demands before the server will honour the cast.
+ *
+ * WHY THIS TABLE EXISTS ON THE SERVER AT ALL
+ * ------------------------------------------
+ * The client enforces these through GAS (`AbilitySystem.hasAllTags`), and it
+ * enforces them correctly. That is exactly the problem: the client enforcing a
+ * rule the server does not know about is not authorisation, it is a suggestion.
+ * A client that dropped the check, or replayed the `use_ability` message
+ * directly, could cast anything in this table — and the server validated only
+ * mana, cooldown, distance and delivery geometry, so the cast succeeded.
+ *
+ * `ability_fireball` is the concrete case: it is granted solely by the Arcanist
+ * staff (`grantsTag: 'HasFireball'` on `spiritSwarmStaff`). Before this table the
+ * server accepted the cast from a Vanguard.
+ *
+ * The values are duplicated from the client's ability definitions rather than
+ * imported, for the reason `FrontierSmithRoll`'s plus bands are duplicated: the
+ * server must not resolve a security-relevant table through a module the client
+ * can ship a different version of. A drift test pins the two tables.
+ *
+ * `null` means "any player may cast this" and is explicit rather than absent, so
+ * a forgotten entry reads as a decision instead of an oversight.
+ */
+export const ABILITY_REQUIRED_TAGS: Readonly<Record<string, readonly string[] | null>> = {
+  ability_fireball: ['HasFireball'],
+};
+
 export interface AbilityValidationProfile {
   delivery: AbilityDelivery;
   cooldownSec: number;

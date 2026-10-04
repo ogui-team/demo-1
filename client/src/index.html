@@ -3,6 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!--
+    COOP/COEP — cross-origin isolation, declared twice on purpose.
+
+    The HTTP headers are the real mechanism and both deploy paths already set
+    them: `client/webpack.config.js` `devServer.headers`, and `server/src/index.ts`
+    as a global middleware registered BEFORE `express.static`, so the header is
+    present on index.html and not only on the API routes.
+
+    These meta tags are the fallback for a static host that serves the client
+    WITHOUT the Express server in front of it (S3, GitHub Pages, a CDN, a preview
+    bucket). There is no nginx/vercel config in this repo, so on such a host the
+    headers simply do not exist, `crossOriginIsolated` silently drops to false,
+    and the SharedArrayBuffer path degrades to its ArrayBuffer fallback without
+    anything logging why.
+
+    These meta tags CANNOT grant isolation on their own — isolation is decided
+    by the response headers — but declaring both the header form and the meta
+    form keeps the two paths from drifting apart, and makes the requirement
+    visible to anyone reading this file.
+  -->
+  <meta http-equiv="Cross-Origin-Opener-Policy" content="same-origin" />
+  <meta http-equiv="Cross-Origin-Embedder-Policy" content="require-corp" />
+
   <title>NEXUS Engine</title>
   <style>
     * {

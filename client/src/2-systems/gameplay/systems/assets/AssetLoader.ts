@@ -113,6 +113,10 @@ function getFallbackLightColor(prefabId: string): number {
 function createProceduralPlaceholder(modelAsset: string, prefabId?: string): THREE.Group {
   const placeholder = new THREE.Group();
   placeholder.name = prefabId || modelAsset;
+  placeholder.userData.assetLoadFallback = true;
+  placeholder.userData.missingAsset = true;
+  placeholder.userData.assetKey = modelAsset;
+  placeholder.userData.prefabId = prefabId ?? modelAsset;
 
   const id = (prefabId ?? modelAsset).toLowerCase();
   if (id.startsWith('enemy_') || modelAsset.toLowerCase().startsWith('enemy_')) {

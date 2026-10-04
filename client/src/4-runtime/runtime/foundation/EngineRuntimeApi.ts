@@ -3,9 +3,16 @@ import { initScene, getScene } from '@engine/2-systems/render/Scene';
 import { snapshotSceneRoot, replaceSceneRoot } from '@engine/2-systems/render/Scene';
 import { initCamera, updateCameraAspect, getCamera } from '@engine/2-systems/render/Camera';
 import { initRenderer, render, setRendererSize, getRenderer } from '@engine/2-systems/render/Renderer';
-import { initLights, updateGlobalSunlight } from '@engine/2-systems/render/Lights';
-import { initFog, setFogDensity, setFogColor } from '@engine/2-systems/render/Fog';
+import { initLights, updateGlobalSunlight, setAmbientIntensity, setDirectionalColor, setDirectionalIntensity, setSunAngles } from '@engine/2-systems/render/Lights';
+import { initFog, setFogDensity, setFogColor, getFogConfig } from '@engine/2-systems/render/Fog';
 import { startGameLoop, stopGameLoop, onUpdate, onRender, getGameLoopStats } from './GameLoop';
+import {
+  setEngineTimeScale,
+  getEngineTimeScale,
+  requestEngineFrameStep,
+  getPendingStepFrames,
+  clearPendingStepFrames,
+} from './GameLoop';
 import { initAtmosphericEffects, getAtmosphereManager } from '@engine/2-systems/render/AtmosphericEffects';
 import { getCameraAuthority, getCameraStateAdapter, initCameraStateAdapter, setCameraAuthority, setCameraAuthorityController } from '@engine/2-systems/camera/CameraStateAdapter';
 import { PS1RenderingPipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
@@ -75,8 +82,50 @@ import {
   SimulationActivationSystem,
 } from '@engine/4-runtime/runtime/BootstrapKit';
 import { LightingSystem } from '@engine/2-systems/gameplay/systems/rendering/LightingSystem';
+import type { AbilitySystem } from '@engine/2-systems/gameplay/systems/gas/AbilitySystem';
+
+/**
+ * The world's answer to "where does a player with no memory start".
+ *
+ * A MODULE STORE rather than a hard-coded table, because the spawn zone is a
+ * property of the WORLD and the world builder is the only thing that knows it.
+ * Hard-coding `AURELIA_STARTING_SPAWN` here would make every map spawn at the
+ * Sunwell meadow and would put a gameplay table into a file that is otherwise a
+ * facade over the kernel.
+ *
+ * Installed by whoever builds a world and cleared on teardown. Null means no
+ * world has an opinion, and the one caller falls back to the origin with a
+ * warning — a fallback it documents rather than a default it pretends about.
+ */
+let activeSpawnResolver: (() => { x: number; y: number; z: number } | null) | null = null;
+
+/**
+ * Installs the spawn resolver for the world about to be built, and returns a
+ * function that clears it.
+ *
+ * Returns the CLEARER rather than clearing in place, because world teardown and
+ * world build are different places and a build that forgets to clear leaves the
+ * previous world's spawn zone live in the next one — which is the same class of
+ * bug as the grant map surviving a mode change.
+ */
+export function setActiveSpawnResolver(
+  resolver: (() => { x: number; y: number; z: number } | null) | null,
+): () => void {
+  activeSpawnResolver = resolver;
+  return () => {
+    // Only clear if we are still the installed one. A late teardown from the
+    // previous world must not unregister the resolver a newer world installed.
+    if (activeSpawnResolver === resolver) activeSpawnResolver = null;
+  };
+}
+
+function getActiveSpawnResolver(): { x: number; y: number; z: number } | null {
+  if (activeSpawnResolver === null) return null;
+  return activeSpawnResolver();
+}
 import { createCapsuleCollider } from '@engine/2-systems/gameplay/game/components/ColliderComponent';
 import { TerrainPenTool } from '@engine/4-runtime/editor/tools/TerrainPenTool';
+import { TexturePaintTool } from '@engine/4-runtime/editor/tools/TexturePaintTool';
 import { WallDraftingTool } from '@engine/4-runtime/editor/tools/WallDraftingTool';
 import { SplineDraftingTool } from '@engine/4-runtime/editor/tools/SplineDraftingTool';
 import { BiomeSystem } from '@engine/4-runtime/editor/tools/BiomeSystem';
@@ -135,6 +184,7 @@ let prefabPlacementSystem: PrefabPlacementSystem | null = null;
 let editorPainterSystem: EditorPainterSystem | null = null;
 let triggerVolumeTool: TriggerVolumeTool | null = null;
 let terrainPenTool: TerrainPenTool | null = null;
+let texturePaintTool: TexturePaintTool | null = null;
 let wallDraftingTool: WallDraftingTool | null = null;
 let splineDraftingTool: SplineDraftingTool | null = null;
 let biomeSystem: BiomeSystem | null = null;
@@ -199,7 +249,7 @@ export function suspendRuntimeLifecycle(): void {
 }
 
 export function resumeRuntimeLifecycle(): void {
-  if (!currentContext) return;
+    if (!currentContext) return;
   currentContext.inputManager?.enable();
   if (getEngineModeInternal(currentContext) === 'play') {
     enablePlayRuntimeLifecycleInternal(currentContext, false);
@@ -214,6 +264,7 @@ function resolveInventoryPlayerId(): string | null {
 }
 
 export function bindEngineContext(context: EngineInternalContext): void {
+  currentContext = context;
   modeManager = context.modeManager;
   editorController = context.editorController;
   playController = context.playController;
@@ -232,6 +283,7 @@ export function bindEngineContext(context: EngineInternalContext): void {
   editorPainterSystem = context.editorPainterSystem;
   triggerVolumeTool = context.triggerVolumeTool;
   terrainPenTool = context.terrainPenTool;
+  texturePaintTool = context.texturePaintTool;
   wallDraftingTool = context.wallDraftingTool;
   splineDraftingTool = context.splineDraftingTool;
   biomeSystem = context.biomeSystem;
@@ -305,8 +357,10 @@ export function clearEngineContext(): void {
   editorToolCoordinator = null;
   prefabPlacementSystem = null;
   editorPainterSystem = null;
+  triggerVolumeTool?.destroy();
   triggerVolumeTool = null;
   terrainPenTool = null;
+  texturePaintTool = null;
   wallDraftingTool = null;
   splineDraftingTool = null;
   biomeSystem = null;
@@ -381,9 +435,17 @@ export function destroyRuntimeOnStop(): void {
  */
 export function bindEngineInputStack(stack: {
   playController?: PlayController | null;
+  editorController?: EditorController | null;
   inputRouter?: InputRouter | null;
   inputManager?: InputManager | null;
 }): void {
+  if (stack.editorController) {
+    editorController = stack.editorController;
+    if (currentContext) {
+      currentContext.editorController = stack.editorController;
+    }
+    (stack.inputRouter ?? inputRouter)?.setEditorHandlers({ editorController });
+  }
   if (stack.playController) {
     playController = stack.playController;
     if (currentContext) {
@@ -513,6 +575,7 @@ export function onEngineUpdate(callback: (deltaTime: number) => void): () => voi
 }
 
 export { getGameLoopStats };
+export { setEngineTimeScale, getEngineTimeScale, requestEngineFrameStep, getPendingStepFrames, clearPendingStepFrames };
 
 /**
  * Handle window resize
@@ -590,6 +653,26 @@ export function setEngineFogDensity(density: number): void {
  */
 export function setEngineFogColor(color: number): void {
   setFogColor(color);
+}
+
+export function getEngineFogConfig() {
+  return getFogConfig();
+}
+
+export function setEngineSunAngles(azimuth: number, elevation: number): void {
+  setSunAngles(azimuth, elevation);
+}
+
+export function setEngineSunColor(color: number): void {
+  setDirectionalColor(color);
+}
+
+export function setEngineSunIntensity(intensity: number): void {
+  setDirectionalIntensity(intensity);
+}
+
+export function setEngineAmbientIntensity(intensity: number): void {
+  setAmbientIntensity(intensity);
 }
 
 /**
@@ -834,6 +917,12 @@ export function getTriggerVolumeTool(): TriggerVolumeTool | null {
   return triggerVolumeTool;
 }
 
+export function disposeTriggerVolumeTool(): void {
+  triggerVolumeTool?.destroy();
+  triggerVolumeTool = null;
+  if (currentContext) currentContext.triggerVolumeTool = null;
+}
+
 export function getWallDraftingTool(): WallDraftingTool | null {
   return wallDraftingTool;
 }
@@ -842,22 +931,59 @@ export function getSplineDraftingTool(): SplineDraftingTool | null {
   return splineDraftingTool;
 }
 
+export function getTerrainPenTool(): TerrainPenTool | null {
+  return terrainPenTool;
+}
+
+export function getTexturePaintTool(): TexturePaintTool | null {
+  return texturePaintTool;
+}
+
+export function getEditorController(): EditorController | null {
+  return editorController;
+}
+
 /**
  * Bind a late-constructed editor drafting stack (EditorToolCoordinator +
- * WallDraftingTool + SplineDraftingTool). The runtime bootstrap phase owns
- * construction; this performs the context-equivalent binding so the Engine
- * getters resolve live instances. Registration happens at bootstrap
+ * WallDraftingTool + SplineDraftingTool + EditorPainterSystem + TerrainPenTool
+ * + TriggerVolumeTool + BiomeSystem + RoomGroupingSystem). The runtime bootstrap
+ * phase owns construction; this performs the context-equivalent binding so the
+ * Engine getters resolve live instances. Registration happens at bootstrap
  * boundaries, never lazily inside getters (Constraint 2).
  */
 export function bindEngineEditorStack(stack: {
   editorToolCoordinator?: EditorToolCoordinator | null;
   wallDraftingTool?: WallDraftingTool | null;
   splineDraftingTool?: SplineDraftingTool | null;
+  editorPainterSystem?: EditorPainterSystem | null;
+  terrainPenTool?: TerrainPenTool | null;
+  texturePaintTool?: TexturePaintTool | null;
+  triggerVolumeTool?: TriggerVolumeTool | null;
+  biomeSystem?: BiomeSystem | null;
+  roomGroupingSystem?: RoomGroupingSystem | null;
+  prefabPlacementSystem?: PrefabPlacementSystem | null;
+  selectionSystem?: SelectionSystem | null;
+  gizmoSystem?: GizmoSystem | null;
 }): void {
   if (stack.editorToolCoordinator) {
     editorToolCoordinator = stack.editorToolCoordinator;
     if (currentContext) {
       currentContext.editorToolCoordinator = stack.editorToolCoordinator;
+    }
+  }
+  if (stack.selectionSystem && !selectionSystem) {
+    // Late-constructed selection system from the minimal-boot editor stack
+    // path (EngineBootstrapCore leaves it null). Only bind when not already
+    // present so a later bind cannot clobber the full-bootstrap instance.
+    selectionSystem = stack.selectionSystem;
+    if (currentContext) {
+      currentContext.selectionSystem = stack.selectionSystem;
+    }
+  }
+  if (stack.gizmoSystem && !gizmoSystem) {
+    gizmoSystem = stack.gizmoSystem;
+    if (currentContext) {
+      currentContext.gizmoSystem = stack.gizmoSystem;
     }
   }
   if (stack.wallDraftingTool) {
@@ -872,11 +998,63 @@ export function bindEngineEditorStack(stack: {
       currentContext.splineDraftingTool = stack.splineDraftingTool;
     }
   }
+  if (stack.editorPainterSystem) {
+    editorPainterSystem = stack.editorPainterSystem;
+    if (currentContext) {
+      currentContext.editorPainterSystem = stack.editorPainterSystem;
+    }
+  }
+  if (stack.terrainPenTool) {
+    terrainPenTool = stack.terrainPenTool;
+    if (currentContext) {
+      currentContext.terrainPenTool = stack.terrainPenTool;
+    }
+  }
+  if (stack.texturePaintTool) {
+    texturePaintTool = stack.texturePaintTool;
+    if (currentContext) {
+      currentContext.texturePaintTool = stack.texturePaintTool;
+    }
+  }
+  if (stack.triggerVolumeTool) {
+    triggerVolumeTool = stack.triggerVolumeTool;
+    if (currentContext) {
+      currentContext.triggerVolumeTool = stack.triggerVolumeTool;
+    }
+  }
+  if (stack.biomeSystem) {
+    biomeSystem = stack.biomeSystem;
+    if (currentContext) {
+      currentContext.biomeSystem = stack.biomeSystem;
+    }
+  }
+  if (stack.roomGroupingSystem) {
+    roomGroupingSystem = stack.roomGroupingSystem;
+    if (currentContext) {
+      currentContext.roomGroupingSystem = stack.roomGroupingSystem;
+    }
+  }
+  if (stack.prefabPlacementSystem) {
+    prefabPlacementSystem = stack.prefabPlacementSystem;
+    if (currentContext) {
+      currentContext.prefabPlacementSystem = stack.prefabPlacementSystem;
+    }
+  }
   gameBus.emit('stateMutation', {
     source: 'EngineRuntimeApi',
     path: 'engine.editorStack.bound',
-    changedCount: [stack.editorToolCoordinator, stack.wallDraftingTool, stack.splineDraftingTool]
-      .filter(Boolean).length,
+    changedCount: [
+      stack.editorToolCoordinator,
+      stack.wallDraftingTool,
+      stack.splineDraftingTool,
+      stack.editorPainterSystem,
+      stack.terrainPenTool,
+      stack.texturePaintTool,
+      stack.triggerVolumeTool,
+      stack.biomeSystem,
+      stack.roomGroupingSystem,
+      stack.prefabPlacementSystem,
+    ].filter(Boolean).length,
   });
 }
 
@@ -993,6 +1171,27 @@ export function getInputRouter(): InputRouter | null {
 
 export function getPhysGunSystem(): PhysGunSystem | null {
   return physGunSystem;
+}
+
+/**
+ * Whether the current game mode offers the physgun grab tool.
+ *
+ * REVERSIBLE, and the one place the mode policy should be applied from the
+ * outside. The old `disablePhysGun()` call in the launch path latched the whole
+ * system off with no inverse, so a mode that turned the tool off could not turn
+ * it back on without leaving and re-entering Play mode.
+ *
+ * No-ops when no physgun was constructed (a minimal boot), and reports that
+ * rather than pretending: a policy that silently does nothing is how "the
+ * physgun does not work" stays a mystery.
+ *
+ * @returns whether the policy was applied.
+ */
+export function setPhysGunModeAvailable(available: boolean): boolean {
+  const system = physGunSystem;
+  if (!system) return false;
+  system.setModeAvailable(available);
+  return true;
 }
 
 export function getInventoryGridManager(): InventoryGridManager | null {
@@ -1363,6 +1562,36 @@ export function getGasEffectSystem(): EffectSystem | null {
 
 export function getGasItemSystem(): ItemInstanceSystem | null {
   return gasItems;
+}
+
+/**
+ * The ability system.
+ *
+ * NOT NAMED `getGasAbilitySystem` on purpose. The ability system is registered
+ * under the id `abilitySystem` by `phase3-gameplay`, and `getGas*` on this
+ * facade currently means "the GAS data stores constructed in core bootstrap".
+ * The ability system is constructed later and registered in the system map, so
+ * naming it with the same prefix would imply a lifecycle it does not have.
+ *
+ * Null before `phase3-gameplay` runs, which every caller treats as "no abilities
+ * in this mode".
+ */
+export function getGasAbilitySystem(): AbilitySystem | null {
+  const systems = getSystemContext()?.systems as Record<string, unknown> | undefined;
+  return (systems?.['abilitySystem'] as AbilitySystem | undefined) ?? null;
+}
+
+/**
+ * Where a local player with no remembered position should be placed.
+ *
+ * NULL MEANS "THIS WORLD HAS NO OPINION", and every caller must fall back
+ * rather than treat it as the origin. It is null on any map that does not set it,
+ * and the fallback is documented where it is used — because the failure when
+ * nobody sets it is a player inside a keep, and it looks like a physics bug
+ * rather than like a missing registration.
+ */
+export function getAureliaSpawnResolver(): { x: number; y: number; z: number } | null {
+  return getActiveSpawnResolver();
 }
 
 export { time, random, timer } from '@engine/0-foundation/foundation/EngineGlobals';

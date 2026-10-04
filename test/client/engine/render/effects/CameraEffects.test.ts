@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { initCamera } from '@engine/render/Camera'
+import { initCameraStateAdapter, setStateManagerProvider } from '@engine/camera/CameraStateAdapter'
 import { CameraEffects } from '@engine/render/effects/CameraEffects'
 
 describe('CameraEffects', () => {
@@ -10,6 +11,15 @@ describe('CameraEffects', () => {
 
   it('applies sway and preserves camera state when disabled', () => {
     const camera = initCamera()
+    // Sway is written as a position OFFSET on the shared camera-state adapter, not
+    // by moving the camera, and `update()` is a deliberate no-op when no adapter
+    // exists. Without one wired, the effect can never move anything.
+    setStateManagerProvider(() => ({
+      subscribe: () => () => undefined,
+      update: () => undefined,
+      get: () => undefined,
+    }))
+    initCameraStateAdapter()
     const effect = new CameraEffects({ swaySpeed: 1, swayIntensity: 0.1, jitterIntensity: 0.01 })
 
     expect(effect.isEnabled()).toBe(true)

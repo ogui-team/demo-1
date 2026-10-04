@@ -15,14 +15,19 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCameraStateAdapter } from '../../2-systems/camera/CameraStateAdapter';
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OGUI, OGUI_MOTION, OGUI_RADIUS, OGUI_SPACE, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 
 export interface HitFeedbackConfig {
-  hitMarkerColor?: string;      // default '#ff2200'
-  killMarkerColor?: string;     // default '#ffdd00'
-  hitMarkerDuration?: number;   // ms, default 120
-  screenShakeIntensity?: number;// world units, default 0.05
-  screenShakeDuration?: number; // ms, default 180
+  /** Defaults to `OGUI.hitFlash`, not a red — the HUD's own comment says so. */
+  hitMarkerColor?: string;
+  /** Defaults to `OGUI.killFlash`: brighter, to separate a kill from a hit. */
+  killMarkerColor?: string;
+  /** ms the hit marker stays up. Default 120. */
+  hitMarkerDuration?: number;
+  /** World units of camera displacement at full intensity. Default 0.05. */
+  screenShakeIntensity?: number;
+  /** ms for the shake to decay to zero. Default 180. */
+  screenShakeDuration?: number;
   enableLogging?: boolean;
 }
 
@@ -48,6 +53,11 @@ export class HitFeedback {
   private crosshairEl: HTMLElement | null = null;
   private damageDirectionEls: Partial<Record<DamageDirection, HTMLElement>> = {};
   private damageDirectionTimeout: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * When true the death overlay shows the auto-respawn placeholder instead of
+   * the wave/main-menu buttons. Set per death by the runtime coordinator.
+   */
+  private deathActionsSuppressed = false;
 
   // Screen shake state
   private shakeIntensity = 0;
@@ -172,37 +182,90 @@ export class HitFeedback {
   /** Show full-screen death overlay. */
   showDeathScreen(killedById: string): void {
     if (!this.deathOverlayEl) return;
-    const hasActions = Boolean(this.deathScreenActions?.onRespawnWaveOne || this.deathScreenActions?.onMainMenu);
+    const hasActions = !this.deathActionsSuppressed
+      && Boolean(this.deathScreenActions?.onRespawnWaveOne || this.deathScreenActions?.onMainMenu);
     this.deathActionLocked = false;
 
+    // Rebuilt with DOM nodes, not markup.
+    //
+    // `killedById` is a network-supplied id, and it was interpolated straight
+    // into an `innerHTML` string — on the one screen the player is guaranteed
+    // to be looking at, and the one where a name containing markup is most
+    // likely to appear. Assigned as text instead.
+    this.deathOverlayEl.textContent = '';
+
+    const headline = document.createElement('div');
+    Object.assign(headline.style, {
+      fontSize: '32px',
+      letterSpacing: '6px',
+      color: OGUI.deathText,
+      textTransform: 'uppercase',
+    });
+    headline.textContent = 'You died';
+
+    const byLine = document.createElement('div');
+    Object.assign(byLine.style, {
+      fontSize: '12px',
+      marginTop: '10px',
+      color: OGUI.hpLow,
+    });
+    byLine.textContent = killedById ? `by ${killedById}` : '';
+
+    this.deathOverlayEl.appendChild(headline);
+    this.deathOverlayEl.appendChild(byLine);
+
     if (hasActions) {
-      this.deathOverlayEl.innerHTML =
-        `<div style="font-size:32px;letter-spacing:6px;color:${OGUI.deathText};">YOU DIED</div>` +
-        `<div style="font-size:12px;margin-top:10px;color:${OGUI.hpLow};">by ${killedById}</div>` +
-        `<div style="display:flex;gap:12px;margin-top:22px;pointer-events:auto;">` +
-          `<button data-death-action="respawn" style="padding:10px 14px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.08);color:${OGUI.textPri};font-family:${OGUI.font};font-size:11px;letter-spacing:0.8px;cursor:pointer;">RESPAWN WAVE 1</button>` +
-          `<button data-death-action="menu" style="padding:10px 14px;border:1px solid rgba(255,255,255,0.2);background:rgba(0,0,0,0.35);color:${OGUI.textPri};font-family:${OGUI.font};font-size:11px;letter-spacing:0.8px;cursor:pointer;">MAIN MENU</button>` +
-        `</div>`;
+      const actions = document.createElement('div');
+      Object.assign(actions.style, {
+        display: 'flex',
+        gap: '12px',
+        marginTop: '22px',
+        pointerEvents: 'auto',
+      });
 
-      const respawnButton = this.deathOverlayEl.querySelector('[data-death-action="respawn"]') as HTMLButtonElement | null;
-      const menuButton = this.deathOverlayEl.querySelector('[data-death-action="menu"]') as HTMLButtonElement | null;
+      const makeAction = (text: string, background: string, handler: (() => void) | undefined): HTMLButtonElement => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = text;
+        Object.assign(button.style, {
+          padding: '10px 14px',
+          border: `1px solid ${OGUI.borderSel}`,
+          background,
+          color: OGUI.textPri,
+          fontFamily: OGUI.font,
+          fontSize: '11px',
+          letterSpacing: '0.8px',
+          textTransform: 'uppercase',
+          cursor: 'pointer',
+        });
+        if (handler) {
+          button.addEventListener('click', () => {
+            if (this.deathActionLocked) return;
+            this.deathActionLocked = true;
+            handler();
+          });
+        }
+        return button;
+      };
 
-      respawnButton?.addEventListener('click', () => {
-        if (this.deathActionLocked) return;
-        this.deathActionLocked = true;
+      actions.appendChild(makeAction('Respawn wave 1', OGUI.bgSelected, () => {
         this.deathScreenActions?.onRespawnWaveOne?.();
-      });
-
-      menuButton?.addEventListener('click', () => {
-        if (this.deathActionLocked) return;
-        this.deathActionLocked = true;
+      }));
+      actions.appendChild(makeAction('Main menu', 'rgba(0,0,0,0.35)', () => {
         this.deathScreenActions?.onMainMenu?.();
-      });
+      }));
+      this.deathOverlayEl.appendChild(actions);
     } else {
-      this.deathOverlayEl.innerHTML =
-        `<div style="font-size:32px;letter-spacing:6px;color:${OGUI.deathText};">YOU DIED</div>` +
-        `<div style="font-size:12px;margin-top:10px;color:${OGUI.hpLow};">by ${killedById}</div>` +
-        `<div style="font-size:10px;margin-top:18px;color:${OGUI.textDim};letter-spacing:2px;">RESPAWNING...</div>`;
+      const pending = document.createElement('div');
+      Object.assign(pending.style, {
+        fontSize: '10px',
+        marginTop: '18px',
+        color: OGUI.textDim,
+        letterSpacing: '2px',
+        textTransform: 'uppercase',
+      });
+      pending.textContent = 'Respawning…';
+      this.deathOverlayEl.appendChild(pending);
     }
 
     this.deathOverlayEl.style.opacity = '1';
@@ -214,7 +277,7 @@ export class HitFeedback {
     if (!hasActions) {
       this.deathTimeout = setTimeout(() => {
         if (this.deathOverlayEl) {
-          this.deathOverlayEl.style.transition = 'opacity 1s ease';
+          this.deathOverlayEl.style.transition = `opacity ${OGUI_MOTION.slow} ${OGUI_MOTION.ease}`;
           this.deathOverlayEl.style.opacity = '0';
         }
       }, 2500);
@@ -237,9 +300,45 @@ export class HitFeedback {
     this.deathScreenActions = actions;
   }
 
-  /** Show / hide persistent crosshair. */
-  setCrosshairVisible(visible: boolean): void {
-    if (this.crosshairEl) this.crosshairEl.style.display = visible ? 'block' : 'none';
+  /**
+   * Suppresses the death-screen action buttons, forcing the auto-respawn path.
+   *
+   * "RESPAWN WAVE 1" is horde-mode vocabulary. Persistent open-world modes have
+   * no waves, so offering it there (as happened in Aurelia Frontier) offered a
+   * control that did not describe the mode the player was actually in.
+   */
+  setDeathActionsSuppressed(suppressed: boolean): void {
+    this.deathActionsSuppressed = suppressed;
+  }
+
+  /**
+   * Show / hide the persistent crosshair.
+   *
+   * DEPRECATED as a crosshair control, and it no longer touches the HUD.
+   *
+   * This used to reach for `document.getElementById('_hud_crosshair')` and write
+   * `display` on it, on the strength of a comment claiming the HUD "is the only
+   * thing that writes its `display`" — which this method contradicted three lines
+   * later. Two writers on one element is what forced `HUDSystem._applyMode` into
+   * reading the element back to guess who hid it, and that read-back latched the
+   * reticle off for the rest of the session.
+   *
+   * The observable damage was worse than a fight between two writers. This layer
+   * is constructed LAZILY on the first connected shot, and its coordinator seeds
+   * the visibility flag with `false` — so the first hit marker arrived by writing
+   * `display: 'none'` onto the HUD's crosshair. Shoot something, lose your aim
+   * point, with no error anywhere.
+   *
+   * Callers that genuinely need the reticle hidden now go through
+   * `HUDSystem.setCrosshairVisible`, which owns the decision and survives a mode
+   * switch. The method is kept because it is still on the public bridge, and it
+   * still hides this layer's own placeholder node so nothing can occupy the
+   * centre of the screen; it just no longer reaches outside its own DOM.
+   */
+  setCrosshairVisible(_visible: boolean): void {
+    // The local node holds no visual content; hide it unconditionally so nothing
+    // occupies the centre of the screen.
+    if (this.crosshairEl) this.crosshairEl.style.display = 'none';
   }
 
   // ─── Per-frame update (screen shake) ────────────────────────────────────────
@@ -298,49 +397,82 @@ export class HitFeedback {
   // ─── DOM builders ────────────────────────────────────────────────────────────
 
   private _buildCrosshair(): void {
+    // There is exactly ONE crosshair, and it belongs to HUDSystem.
+    //
+    // This used to build a second one — a `+` glyph in `monospace` at 20px,
+    // absolutely centred on the same container. Both were mounted, so the
+    // player aimed through two reticles stacked on the same pixel, rendered in
+    // two different fonts at two different sizes, and the HUD's four-tick
+    // version underneath a plus sign. It is also a plain text character, which
+    // means its weight, size and baseline came from the font rather than from
+    // the interface.
+    //
+    // The element is kept because `setCrosshairVisible` is a public API other
+    // systems call, and because this layer's damage indicators are positioned
+    // relative to the same centre. What is removed is the second reticle.
     this.crosshairEl = document.createElement('div');
     Object.assign(this.crosshairEl.style, {
       position: 'absolute',
       top: '50%',
       left: '50%',
-      width: '14px',
-      height: '14px',
+      width: '1px',
+      height: '1px',
       transform: 'translate(-50%, -50%)',
-      color: 'rgba(255,255,255,0.85)',
-      fontSize: '20px',
-      lineHeight: '14px',
-      textAlign: 'center',
-      fontFamily: 'monospace',
       pointerEvents: 'none',
       userSelect: 'none',
-      textShadow: '0 0 3px #000',
+      // No visual content. The HUD owns the reticle; this node survives only so
+      // the visibility toggle keeps working for callers that already use it.
+      opacity: '0',
     });
-    this.crosshairEl.textContent = '+';
     this.container!.appendChild(this.crosshairEl);
   }
 
   private _buildHitMarker(): void {
+    // Four diagonal ticks, not the "✕" glyph.
+    //
+    // An `✕` is a font-dependent character: its weight and size came from
+    // whatever monospace the platform substituted, it sat on a text baseline
+    // rather than on the centre of the box, and it is the single element the
+    // player is looking straight at when they need to know whether a shot
+    // connected. Four ticks are the same mark, drawn by the interface, and
+    // they read clearly at any resolution.
     this.hitMarkerEl = document.createElement('div');
     Object.assign(this.hitMarkerEl.style, {
       position: 'absolute',
       top: '50%',
       left: '50%',
-      width: '20px',
-      height: '20px',
+      width: '26px',
+      height: '26px',
       transform: 'translate(-50%, -50%)',
-      fontSize: '24px',
-      lineHeight: '20px',
-      textAlign: 'center',
-      fontFamily: 'monospace',
-      fontWeight: 'bold',
       color: this.cfg.hitMarkerColor,
       opacity: '0',
-      transition: 'opacity 0.05s',
+      transition: `opacity ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
       pointerEvents: 'none',
       userSelect: 'none',
-      textShadow: '0 0 6px currentColor',
     });
-    this.hitMarkerEl.textContent = '✕';
+
+    // Upper-left to lower-right, and the mirror of it.
+    for (const [offsetX, offsetY, rotate] of [
+      ['-8px', '-8px', '45deg'],
+      ['8px', '8px', '45deg'],
+      ['8px', '-8px', '-45deg'],
+      ['-8px', '8px', '-45deg'],
+    ] as const) {
+      const tick = document.createElement('div');
+      Object.assign(tick.style, {
+        position: 'absolute',
+        left: offsetX,
+        top: offsetY,
+        width: '7px',
+        height: '2px',
+        background: 'currentColor',
+        boxShadow: '0 0 6px currentColor',
+        transform: `translate(-50%, -50%) rotate(${rotate})`,
+        borderRadius: OGUI_RADIUS.sm,
+      });
+      this.hitMarkerEl.appendChild(tick);
+    }
+
     this.container!.appendChild(this.hitMarkerEl);
   }
 
@@ -358,17 +490,22 @@ export class HitFeedback {
   }
 
   private _buildDamageDirectionIndicators(): void {
+    // The four direction markers. They were `OGUI.hitFlash` — the same neutral
+    // grey as the crosshair — with a white glow, so the marker that is supposed
+    // to say "damage came from THAT side" was the same colour as the thing you
+    // are aiming past. They now carry the damage red, which is the one colour
+    // the interface reserves for "this is hurting you".
     const makeIndicator = (direction: DamageDirection, style: Partial<CSSStyleDeclaration>): void => {
       const el = document.createElement('div');
       Object.assign(el.style, {
         position: 'absolute',
         left: '50%',
         top: '50%',
-        background: OGUI.hitFlash,
+        background: OGUI.dmgFlash,
+        border: `1px solid ${OGUI.hpLow}`,
         opacity: '0',
         pointerEvents: 'none',
-        transition: 'opacity 0.2s ease',
-        boxShadow: '0 0 10px rgba(255,255,255,0.5)',
+        transition: `opacity ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
         ...style,
       });
       this.container!.appendChild(el);
@@ -417,7 +554,9 @@ export class HitFeedback {
       flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
-      fontFamily: '"Courier New", monospace',
+      // Was `"Courier New", monospace` — a different font from the rest of the
+      // interface, on the one screen the player is guaranteed to read.
+      fontFamily: OGUI.font,
       pointerEvents: 'none',
     });
     this.container!.appendChild(this.deathOverlayEl);
@@ -427,7 +566,12 @@ export class HitFeedback {
     this.killBannerEl = document.createElement('div');
     Object.assign(this.killBannerEl.style, {
       position: 'absolute',
-      top: '20%',
+      // Sits at 20% — the same band the HUD uses for the spectator banner
+      // (anchored at 13%). A kill while spectating is not a real combination,
+      // but the notification panel occupies that band too and the two would
+      // overlap. 26% clears the HUD's notification and stays in the upper
+      // third, where a kill confirmation belongs.
+      top: '26%',
       left: '50%',
       transform: 'translateX(-50%) translateY(0)',
       color: OGUI.killFlash,
@@ -435,8 +579,16 @@ export class HitFeedback {
       fontSize: '13px',
       letterSpacing: '3px',
       textTransform: 'uppercase',
+      // Carries the same panel treatment as every other HUD message. It was
+      // bare text on the scene, so a gold kill banner over a bright desert
+      // was the one confirmation the player could miss.
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.md}`,
+      background: OGUI.bgBase,
+      border: `1px solid ${OGUI.border}`,
+      borderRadius: OGUI_RADIUS.none,
+      boxShadow: OGUI_SHADOW.panel,
       opacity: '0',
-      transition: 'opacity 0.2s, transform 0.2s',
+      transition: `opacity ${OGUI_MOTION.base} ${OGUI_MOTION.ease}, transform ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
       pointerEvents: 'none',
       whiteSpace: 'nowrap',
     });
@@ -454,8 +606,13 @@ export class HitFeedback {
       fontFamily: OGUI.font,
       fontSize: '16px',
       fontWeight: 'bold',
+      // Two hits in the same frame produce "-8" and "-112" side by side. Without
+      // tabular figures the popup re-centres on every different digit count, so
+      // the number appears to move as it is being read.
+      fontVariantNumeric: 'tabular-nums',
+      textShadow: '0 1px 4px rgba(0,0,0,0.95)',
       opacity: '0',
-      transition: 'opacity 0.3s, transform 0.3s',
+      transition: `opacity ${OGUI_MOTION.slow} ${OGUI_MOTION.ease}, transform ${OGUI_MOTION.slow} ${OGUI_MOTION.ease}`,
       pointerEvents: 'none',
     });
     this.container!.appendChild(this.damageLabelEl);

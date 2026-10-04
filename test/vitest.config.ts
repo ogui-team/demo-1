@@ -104,12 +104,27 @@ export default defineConfig({
         replacement: path.resolve(__dirname, '../client/src/4-runtime/runtime/foundation/$1.ts'),
       },
       {
-        find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/foundation\/state\/(StateManager|hydrateStateManager|FlightRecorder)(?:\.ts)?$/,
-        replacement: path.resolve(__dirname, '../client/src/4-runtime/runtime/foundation/state/$1.ts'),
+        // COMPLETE, not a three-name whitelist. It used to name only
+        // `StateManager|hydrateStateManager|FlightRecorder`, so
+        // `foundation/state/engineInitialState` fell through to the general
+        // `foundation/*` rule immediately below and resolved into
+        // 0-foundation, where it has never existed. The suite could not load and
+        // no compiler said so, because `test/` is in no tsconfig.
+        find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/foundation\/state\/(.*)$/,
+        replacement: path.resolve(__dirname, '../client/src/4-runtime/runtime/foundation/state') + '/$1',
       },
       {
         find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/foundation\/(.*)$/,
         replacement: path.resolve(__dirname, '../client/src/0-foundation/foundation/$1'),
+      },
+      {
+        // `EntityRenderer` is the one file that moved OUT of the kernel, so the
+        // general `core/*` rule below sends it to 1-kernel/core where it is not
+        // — 1-kernel/core/public-api.ts states that in as many words. It has to
+        // sit ABOVE that rule: Vite takes the first match and does not
+        // reconsider it.
+        find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/core\/EntityRenderer$/,
+        replacement: path.resolve(__dirname, '../client/src/2-systems/render/EntityRenderer'),
       },
       {
         find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/core\/(.*)$/,
@@ -132,8 +147,15 @@ export default defineConfig({
         replacement: path.resolve(__dirname, '../client/src/4-runtime/runtime') + '/$1',
       },
       {
+        // Also not where `ui/*` generally lands. `OGUITheme` is a render concern
+        // and lives under 2-systems/render/ui; 4-runtime/ui has no such file, so
+        // the general rule below produced an unresolvable path. Must precede it.
+        find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/ui\/OGUITheme$/,
+        replacement: path.resolve(__dirname, '../client/src/2-systems/render/ui/OGUITheme'),
+      },
+      {
         find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/ui\/(.*)$/,
-        replacement: path.resolve(__dirname, '../client/src/4-runtime/ui') + '/$1',
+        replacement: path.resolve(__dirname, '../client/src/4-runtime/ui/$1'),
       },
       {
         find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/diagnostics\/(.*)$/,
@@ -164,6 +186,20 @@ export default defineConfig({
         replacement: path.resolve(__dirname, '../client/src/3-network/network') + '/$1',
       },
       {
+        // `0-foundation/foundation` holds only EngineGlobals, EventBus, index,
+        // TeardownRegistry, TerrainHeightProvider, Utils. `Engine.ts` is NOT
+        // there — it moved to 4-runtime/runtime/foundation — so the
+        // `0-foundation/*` rule mapped it to a file that does not exist.
+        find: /^(?:\/|(?:\.\.\/)+)?client\/src\/0-foundation\/foundation\/Engine$/,
+        replacement: path.resolve(__dirname, '../client/src/4-runtime/runtime/foundation/Engine'),
+      },
+      {
+        // `kernel/*` was `SystemRegistry` only; everything else under it
+        // (SimulationKernel, HealthStorage, ...) had no rule at all.
+        find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/kernel\/(.*)$/,
+        replacement: path.resolve(__dirname, '../client/src/1-kernel/kernel') + '/$1',
+      },
+      {
         find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/kernel\/SystemRegistry$/,
         replacement: path.resolve(__dirname, '../client/src/1-kernel/kernel/SystemRegistry'),
       },
@@ -178,6 +214,17 @@ export default defineConfig({
       {
         find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/tests\/(.*)$/,
         replacement: path.resolve(__dirname, '../client/src/4-runtime/tests') + '/$1',
+      },
+      {
+        // The barrel. No rule matched `client/src/engine/index` at all, because
+        // every `engine/…` rule above demands a subdirectory segment. LAST, so
+        // it cannot shadow any of them.
+        find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine$/,
+        replacement: path.resolve(__dirname, '../client/src/index'),
+      },
+      {
+        find: /^(?:\/|(?:\.\.\/)+)?client\/src\/engine\/index$/,
+        replacement: path.resolve(__dirname, '../client/src/index'),
       },
       {
         find: /^@engine\/render\/(.*)$/,

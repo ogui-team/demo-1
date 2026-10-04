@@ -489,6 +489,9 @@ export class InventorySystem {
     this.defineItem('weapon_spiritSwarmStaff', { type: 'weapon', label: 'Spirit-Swarm Staff', icon: 'SWS', weaponKey: 'spiritSwarmStaff', autoEquip: true, maxStack: 1 });
     this.defineItem('weapon_poisonBlowgun', { type: 'weapon', label: 'Poison Blowgun', icon: 'PBG', weaponKey: 'poisonBlowgun', autoEquip: true, maxStack: 1 });
     this.defineItem('weapon_shotgun', { type: 'weapon', label: 'Shotgun', icon: 'SG', weaponKey: 'shotgun', autoEquip: true, maxStack: 1, pickupRadius: 1.8, prefabName: 'pickup_shotgun' });
+    this.defineItem('weapon_pistol', { type: 'weapon', label: 'Pistol', icon: 'PST', weaponKey: 'pistol', autoEquip: true, maxStack: 1, pickupRadius: 1.8, prefabName: 'pickup_pistol' });
+    this.defineItem('weapon_shortsword', { type: 'weapon', label: 'Frontier Shortsword', icon: 'SWD', weaponKey: 'shortsword', autoEquip: true, maxStack: 1 });
+    this.defineItem('weapon_longsword', { type: 'weapon', label: 'Crown Longsword', icon: 'LNG', weaponKey: 'longsword', autoEquip: true, maxStack: 1 });
     this.defineItem('weapon_rifle', { type: 'weapon', label: 'Rifle', icon: 'RF', weaponKey: 'rifle', autoEquip: true, maxStack: 1 });
   }
 

@@ -33,6 +33,38 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+/**
+ * The mesh surface this file actually reads, declared structurally.
+ *
+ * WHY NOT `asMesh = object as THREE.Mesh`
+ * ---------------------------------------
+ * `isInstancedMesh`, `boundingSphere`, `boundingBox` and `computeBoundingBox`
+ * are all `InstancedMesh`-or-later members in the installed three types; none of
+ * them is on `Mesh`. Casting an `Object3D` to `Mesh` therefore type-checked the
+ * access pattern but not the accesses, and ten errors sat in this one file as a
+ * result. A structural type states exactly the surface used, so an object that
+ * does not have it fails at the cast instead of failing ten lines later.
+ *
+ * This is the same discipline `CameraStateAdapter` documents for its camera
+ * checks: capability by shape, not by nominal type. It also survives the
+ * two-distinct-`three`-copies situation, where `instanceof` silently reports
+ * false for identical versions.
+ *
+ * `boundingSphere`/`boundingBox` are optional because an ordinary `Mesh` has
+ * them undefined until computed — the branches below test for exactly that.
+ */
+interface CullableMeshLike {
+  readonly isInstancedMesh?: boolean;
+  boundingSphere?: THREE.Sphere;
+  boundingBox?: THREE.Box3;
+  computeBoundingBox?: () => void;
+  geometry?: THREE.BufferGeometry;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
 export interface LODLevel {
   geometry:  THREE.BufferGeometry;
   /** Distance at which this level is used (exclusive upper bound). */
@@ -136,12 +168,37 @@ export class CullingSystem {
     return this.enabled;
   }
 
+  /**
+   * Turn culling on or off — and RETURN THE TAKEOVER either way.
+   *
+   * THE INVARIANT, made structural instead of documented: an object this system
+   * adopts is never left with `frustumCulled === false` and nobody managing it.
+   * That state is the total failure — three.js has stood down and `update()` is
+   * not running, so nothing culls anything and every mesh in the world is
+   * submitted every frame with no error and no dropped frame rate to notice it by.
+   *
+   * The first version only flipped a boolean and restored `visible`. That left
+   * `frustumCulled = false` on every adopted object, so "disabled" was precisely
+   * the broken state, and the fix everyone reaches for — `setEnabled(false)` — was
+   * the bug. A boolean flag cannot carry this; what carries it is giving the
+   * object back to three.js, which then filters the frustum properly.
+   *
+   * The trade is honest and worth stating: while disabled, the DISTANCE limit
+   * stops being applied. Objects past `cullMaxDistance` come back, because the
+   * system that enforced it is the one that stood down. That is the correct
+   * degradation — frustum culling without a distance limit is merely conservative,
+   * whereas no culling at all is not.
+   */
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (!enabled) {
-      for (const entry of this.cullEntries.values()) {
+    for (const entry of this.cullEntries.values()) {
+      // Symmetric: enabled takes the takeover, disabled hands it back.
+      entry.object.frustumCulled = !enabled;
+      if (!enabled) {
         entry.object.visible = entry.object.userData.forceHidden !== true;
       }
+    }
+    if (!enabled) {
       this.visibleCount = this.cullEntries.size;
       this.culledCount = 0;
       this.lastCullChecks = this.cullEntries.size;
@@ -177,6 +234,16 @@ export class CullingSystem {
   }
 
   unregisterForCulling(id: string): void {
+    const entry = this.cullEntries.get(id);
+    if (entry === undefined) return;
+    // Hand the object back to three.js.
+    //
+    // This line did not exist, and its absence is a leak of authority rather than
+    // of memory: `registerForCulling` set `frustumCulled = false`, and dropping the
+    // entry without restoring it leaves an object that three.js no longer filters
+    // and this system no longer manages. It is drawn every frame, forever, and no
+    // counter moves — the diagnostics report it as neither registered nor visible.
+    entry.object.frustumCulled = true;
     this.cullEntries.delete(id);
     gameBus.emit('stateMutation', {
       source: 'cullingSystem',
@@ -284,12 +351,33 @@ export class CullingSystem {
     let culledCount = 0;
     let checks = 0;
 
+    const cameraPosition = this.camera.getWorldPosition(new THREE.Vector3());
     for (const entry of this.cullEntries.values()) {
-      // Update bounding sphere world position
       entry.object.updateWorldMatrix(false, false);
-      entry.boundingSphere.center.setFromMatrixPosition(entry.object.matrixWorld);
+      const rawCenter = entry.object.userData.cullCenter as { x?: number; y?: number; z?: number } | undefined;
+      const centerX = rawCenter?.x;
+      const centerY = rawCenter?.y;
+      const centerZ = rawCenter?.z;
+      const customCenter = isFiniteNumber(centerX)
+        && isFiniteNumber(centerY)
+        && isFiniteNumber(centerZ)
+        ? { x: centerX, y: centerY, z: centerZ }
+        : null;
+      const customRadius = Number(entry.object.userData.cullRadius);
+      const maxDistance = Number(entry.object.userData.cullMaxDistance);
 
-      const visible = this.frustum.intersectsSphere(entry.boundingSphere) && entry.object.userData.forceHidden !== true;
+      if (customCenter) {
+        entry.boundingSphere.center.set(customCenter.x, customCenter.y, customCenter.z);
+      } else {
+        entry.boundingSphere.center.setFromMatrixPosition(entry.object.matrixWorld);
+      }
+
+      const withinDistance = !Number.isFinite(maxDistance)
+        || maxDistance <= 0
+        || cameraPosition.distanceTo(entry.boundingSphere.center) <= maxDistance + (Number.isFinite(customRadius) ? customRadius : 0);
+      const visible = withinDistance
+        && this.frustum.intersectsSphere(entry.boundingSphere)
+        && entry.object.userData.forceHidden !== true;
       entry.object.visible = visible;
       checks += 1;
       if (visible) visibleCount += 1;
@@ -336,6 +424,16 @@ export class CullingSystem {
       mesh.geometry.dispose();
     }
     this.batchedMeshes = [];
+    // Give every adopted object back to three.js before dropping the bookkeeping.
+    //
+    // Same reasoning as `unregisterForCulling`, and it matters more here because
+    // this runs on teardown: a hot reload disposes the system and builds a new one
+    // against the SAME scene, so without this the scene fills up with meshes that
+    // the previous runtime switched off and the new one never adopted. Nothing logs
+    // it, nothing counts it, and the cost grows with every reload.
+    for (const entry of this.cullEntries.values()) {
+      entry.object.frustumCulled = true;
+    }
     this.cullEntries.clear();
     this.lodEntries.clear();
   }

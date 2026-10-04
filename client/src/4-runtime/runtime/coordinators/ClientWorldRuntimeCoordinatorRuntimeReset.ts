@@ -63,6 +63,7 @@ export interface EditorTransitionRuntimeResetContext {
   cleanupGeneratedMapArtifacts: (reason: string) => void;
   collisionAuthoritySystem: CollisionAuthoritySystem;
   networkSyncSystem: NetworkSyncSystem;
+  vfxMaker?: Pick<VFXMaker, 'clear'>;
   gameBus: GameBusPublish;
 }
 
@@ -86,6 +87,8 @@ export function hardResetRuntimeStateHelper(context: RuntimeResetContext, reason
   context.weaponSystem.clearAll();
   context.inventorySystem.clearAll();
   context.healthSystem.clearAll();
+  Engine.getSystemRegistry?.()?.getSystem<{ clear?: () => void }>('physicsSystem')?.clear?.();
+  Engine.getSystemRegistry?.()?.getSystem<{ stopAll?: () => void }>('audioSystem')?.stopAll?.();
   Engine.getGasEffectSystem()?.clearAll();
   Engine.getGasItemSystem()?.clearAll();
   Engine.getGasAttributeStore()?.clearAll();
@@ -105,6 +108,9 @@ export function hardResetRuntimeStateHelper(context: RuntimeResetContext, reason
 export function cleanupEditorTransitionRuntimeStateHelper(context: RuntimeCleanupContext): void {
   context.stopInputSending();
   context.cleanupGeneratedMapArtifacts('editor_transition');
+  context.vfxMaker?.clear();
+  Engine.getSystemRegistry?.()?.getSystem<{ clear?: () => void }>('physicsSystem')?.clear?.();
+  Engine.getSystemRegistry?.()?.getSystem<{ stopAll?: () => void }>('audioSystem')?.stopAll?.();
   context.collisionAuthoritySystem.clearDynamicColliders();
   context.collisionAuthoritySystem.clearStaticLayout('editor_transition');
   context.localPlayerBootstrapCoordinator.reset();

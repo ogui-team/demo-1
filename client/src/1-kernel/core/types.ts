@@ -48,7 +48,7 @@ export interface InventoryGridItem {
 /** Stable, globally-unique identifier for a live entity. */
 export type EntityID = string;
 
-export type EditorTool = 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN';
+export type EditorTool = 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'TEXTURE';
 export type EditorMode = 'OBJECT_SELECT' | 'WALL_DRAFTING' | 'SPLINE_DRAFTING';
 
 export type EditorComponentPathSegment = string | number;
@@ -108,6 +108,17 @@ export interface Component {
  *   gameBus.emit('itemPicked', { entityId: 'e_42', itemId: 'health_small', quantity: 1 });
  */
 export interface GameEvents {
+  /** A level-blockout trigger reported an entity entering its volume. */
+  BLOCKOUT_TRIGGER_ENTERED: {
+    triggerId: string;
+    entityId: string;
+    triggerType: 'Checkpoint' | 'KillZone' | 'JumpPad' | 'CustomEvent';
+    customEvent?: string;
+    impulse?: number;
+    position: { x: number; y: number; z: number };
+    timestamp: number;
+  };
+
   /** Request a change of the active editor tool. */
   EDITOR_TOOL_CHANGE_REQUESTED: {
     tool: EditorTool;
@@ -274,6 +285,20 @@ export interface GameEvents {
     timestamp: number;
   };
 
+  /**
+   * The Scene Hierarchy tree must re-render. Emitted by the hierarchy panel
+   * itself (reparent/rename/delete) and by systems that mirror static level
+   * markers into the tree. All fields are optional because different
+   * emitters know different subsets of the change.
+   */
+  EDITOR_HIERARCHY_INVALIDATED: {
+    entityId?: EntityID;
+    parentId?: EntityID | null;
+    groupId?: EntityID;
+    source?: string;
+    timestamp?: number;
+  };
+
   /** Entity position snapped to a floor hit. */
   EDITOR_ENTITY_SNAPPED_TO_FLOOR: {
     entityId: EntityID;
@@ -301,7 +326,15 @@ export interface GameEvents {
     timestamp: number;
   };
 
-  /** Trigger volume whitebox entity created. */
+  /** Authored level-blockout whitebox created. */
+  EDITOR_WHITEBOX_CREATED: {
+    entityId: EntityID;
+    center: { x: number; y: number; z: number };
+    size: { x: number; y: number; z: number };
+    timestamp: number;
+  };
+
+  /** Legacy trigger volume whitebox entity created. */
   EDITOR_TRIGGER_VOLUME_CREATED: {
     entityId: EntityID;
     center: { x: number; y: number; z: number };
@@ -321,6 +354,69 @@ export interface GameEvents {
     changedCount: number;
   };
 
+  /**
+   * A frontier enemy died.
+   *
+   * DECLARED HERE BECAUSE THREE SUBSCRIBERS WERE CASTING AROUND IT. `DUMMY_ENEMY_KILLED`
+   * is emitted by `DummyEnemySystem` and consumed by the frontier director (loot
+   * payout), the vendor HUD (kill bounty) and the elite modifier (champion
+   * cleanup) — and none of those three keys existed in `GameEvents`. Every one of
+   * them had to write `gameBus.on('DUMMY_ENEMY_KILLED', (payload: any) => …)` plus
+   * an `as never` or a double cast, which is the compiler correctly reporting that
+   * an untyped event crossing the bus has no payload contract at all.
+   *
+   * Declaring it once here is what turns `payload: any` into `payload: DummyEnemyKilledEvent`
+   * and removes the casts. An event that is emitted but not declared is a wire
+   * with no schema: a renamed field on the emitter side is invisible to every
+   * subscriber.
+   */
+  DUMMY_ENEMY_KILLED: {
+    /** Visual entity id of the dead enemy, or null once cleanup has run. */
+    entityId: string | null;
+    /** Kernel handle, for systems that address enemies by handle rather than id. */
+    handle: number;
+    variantId: string;
+    level: number;
+    /** Player credited with the kill, when there was one. */
+    killerId?: string | null;
+    /** Where it died — the frontier reads this for the loot roll. */
+    position?: { x: number; y: number; z: number };
+  };
+
+  /** A frontier enemy was spawned. Consumed by the elite modifier. */
+  DUMMY_SPAWNED: {
+    handle: number;
+    entityId?: string;
+    position: { x: number; y: number; z: number };
+    enemyType: 'default' | 'flyingMask';
+    variantId: string;
+    level: number;
+    /** Template role, when the mob came from a pack manifest. */
+    packRole?: number;
+    /** Silhouette multiplier actually applied to the visual. */
+    visualScale?: number;
+  };
+
+  /**
+   * The primary attack trigger went down or came up.
+   *
+   * DECLARED FOR THE SAME REASON AS `DUMMY_ENEMY_KILLED`, and this one is a
+   * wiring diagram rather than a convenience. `InputRouter` is constructed in
+   * `bootstrapInputStack`, which runs BEFORE the gameplay phases that build
+   * `WeaponSystem` — so the router cannot be handed the weapon system at
+   * construction time, and a direct call site would have to wait for an object
+   * that does not exist yet. The bus removes the ordering constraint: the router
+   * emits the edge it observed, and the weapon system subscribes whenever it
+   * happens to be built.
+   *
+   * Edges, not a level. The consumer latches it; the bus carries the transition
+   * only, so a subscriber that attaches mid-press cannot mistake "I have never
+   * seen an event" for "the button is up" and start a weapon firing.
+   */
+  'input:trigger': {
+    held: boolean;
+  };
+
   /** Persistence lifecycle event emitted by save/load/export/import operations. */
   persistenceLifecycle: {
     action: 'serialize' | 'deserialize' | 'save' | 'load' | 'export' | 'import' | 'delete';
@@ -328,7 +424,18 @@ export interface GameEvents {
     success?: boolean;
     entitiesCreated?: number;
     settingsApplied?: number;
-  };     
+    /**
+     * Why a `success: false` failed, in words a player or a log reader can act on.
+     *
+     * Optional because most failures are silent by construction — the emitters
+     * that have a specific cause emit it, and the ones that do not have nothing
+     * useful to add. A `success: false` with no reason is still a valid payload;
+     * what was not valid was emitting a reason and having the type refuse it,
+     * which pushed the only debugging information the caller had into an error
+     * that the type checker flagged at the call site.
+     */
+    reason?: string;
+  };
 
   /** A streamed world chunk was loaded into the runtime. */
   CHUNK_LOADED: {
@@ -379,6 +486,27 @@ export interface GameEvents {
     wasClean?: boolean;
   };
 
+  /**
+   * An enemy melee swing connected.
+   *
+   * Emitted by `DummyEnemySystem` for every swing that deals damage, consumed
+   * by `FrontierEliteModifierSystem` to apply the Cold affix chill.
+   *
+   * It was absent from this map because the emitter went through
+   * `(gameBus as any).emit(...)`. That cast satisfies the emitter and defeats
+   * the subscription check simultaneously — which is exactly why the
+   * subscriber's `gameBus.on('ENEMY_MELEE_HIT', …)` was a compile error while
+   * the code silently ran. Declaring it types BOTH ends; the emitter no longer
+   * needs its `as any`.
+   */
+  ENEMY_MELEE_HIT: {
+    sourceId: string;
+    /** Null when the swing connected but no live health target was resolved. */
+    targetId: string | null;
+    damage: number;
+    position: { x: number; y: number; z: number };
+  };
+
   /** Server-confirmed combat resolution broadcast (hitscan/projectile hit). */
   COMBAT_EVENT: {
     shooterId: string;
@@ -411,6 +539,21 @@ export interface GameEvents {
     entityId?: string;
     entityType?: string;
     mappedWorldObjects?: number;
+    /**
+     * Who holds the lock now, and who held it before.
+     *
+     * Both belong here because a `holder_changed` event WITHOUT them is not
+     * information — a consumer that cannot tell the new holder from the old one
+     * has to re-read the whole authority table to work out what changed, which
+     * defeats the point of an event that exists to announce a change. Optional,
+     * because most `worldObjectAuthority` emissions are mapping or build events
+     * that have no holder at all.
+     *
+     * `previousHolderPlayerId` is `null` when the object had no holder, which is
+     * the acquire case — not an absent field, and the two are distinguishable.
+     */
+    holderPlayerId?: string;
+    previousHolderPlayerId?: string | null;
   };
 
   /** A stale snapshot entity was dropped because no prefab exists on client. */
@@ -668,12 +811,28 @@ export interface GameEvents {
     maxShield: number;
   };
 
+  /**
+   * Something damaged an entity.
+   *
+   * `sourceKind` is what lets a listener tell "a bullet arrived HERE" from "a rocket
+   * detonated NEAR here" — the hitscan path reports the raycast impact point, the
+   * projectile paths report the projectile's own position, so a listener reasoning
+   * about precision is reasoning wrongly on one of the two without it.
+   *
+   * OPTIONAL, and that is a statement about the senders rather than about the
+   * listeners: no listener reads it today. Declaring it required would have been
+   * wrong in the other direction — it would have rejected the two projectile emitters
+   * at compile time, which is the correct outcome for a *new* emitter and a
+   * pointless one for existing code that has no reason to set a field nobody reads.
+   */
   ENTITY_HIT: {
     targetId: EntityID;
     sourceId?: EntityID;
     abilityId?: string;
     amount: number;
     position: { x: number; y: number; z: number };
+    /** 'hitscan' = impact point. 'projectile' = the projectile's own position. */
+    sourceKind?: 'hitscan' | 'projectile';
     remainingHp?: number | null;
     maxHp?: number | null;
     killed?: boolean;
@@ -1110,13 +1269,43 @@ export interface GameEvents {
       tick: number;
       timestamp: number;
       ackInputSeq: number;
+      /**
+       * The highest input sequence the server has processed. Distinct from
+       * `ackInputSeq`, and it takes precedence over it:
+       * `resolveLastProcessedInputSequence` (NetworkSyncRuntime.ts:111) reads
+       * this field first and only falls back to `ackInputSeq`, and the value it
+       * returns is what prunes the pending-input queue.
+       *
+       * It was missing here while the producer emitted it
+       * (`_toForcedNetworkSnapshot`), so this declaration described less than
+       * the channel actually carries. Harmless to the compiler — the payload is
+       * a function result, so no excess-property check fires — but anyone
+       * reading this map would conclude the field does not exist.
+       */
+      lastProcessedInput?: number;
       lastProcessedInputTick?: number;
       entities: Array<{
         entityId: string;
         tick: number;
+        /**
+         * OPTIONAL ROTATION, and required to be so.
+         *
+         * The producer (`MultiplayerClient._toForcedNetworkSnapshot`) forwards
+         * `entity.rotation` verbatim, which is genuinely absent for a partial
+         * delta that MOVED an entity without TURNING it. Declaring it required
+         * here would have forced somebody to invent a value, and the obvious
+         * invention — zero — is the bug this shape was written to prevent:
+         * `ReplicationSystem.applySnapshot` then has no choice but to coerce,
+         * and every player snaps to facing north on every full sync.
+         *
+         * `position` stays REQUIRED for the same reason and the opposite
+         * outcome: a transform with no position is not a transform update, and
+         * the producer filters those entities out entirely rather than emitting a
+         * half-record.
+         */
         transform?: {
           position: { x: number; y: number; z: number };
-          rotation: { x: number; y: number; z: number };
+          rotation?: { x: number; y: number; z: number };
           scale?: { x: number; y: number; z: number };
         };
         velocity?: { x: number; y: number; z: number };

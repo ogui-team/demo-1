@@ -256,13 +256,22 @@ describe('InventoryManager', () => {
     expect(equipVest.inventory.equippedArmor).toBe(vest.instanceId)
     expect(vest.equipped).toBe(true)
 
-    const helmetResult = manager.giveItem('player-12', 'armor_helmet', 1)
-    const helmet = helmetResult.inventory.items.find((item) => item.itemId === 'armor_helmet')!
-    const equipHelmet = manager.toggleEquip('player-12', helmet.instanceId, 'armor')
+    // The displaced item is a SECOND VEST, not the helmet this used to use,
+    // and that is the point of the change. `toggleEquip` runs
+    // `kindFitsSlot(kind, slot)` against the two-axis equipment contract, and a
+    // helmet is kind `helm` with slots `['helm']` — so putting one in the
+    // `armor` slot is a cross-slot write the contract now refuses on purpose.
+    // `armor_vest` is the only catalog entry whose equipment kind is `armor`,
+    // which also makes it the only thing that can displace one.
+    const spareResult = manager.giveItem('player-12', 'armor_vest', 1)
+    const spare = spareResult.inventory.items.find(
+      (item) => item.itemId === 'armor_vest' && item.instanceId !== vest.instanceId,
+    )!
+    const equipSpare = manager.toggleEquip('player-12', spare.instanceId, 'armor')
 
-    expect(equipHelmet.ok).toBe(true)
-    expect(equipHelmet.inventory.equippedArmor).toBe(helmet.instanceId)
-    expect(helmet.equipped).toBe(true)
+    expect(equipSpare.ok).toBe(true)
+    expect(equipSpare.inventory.equippedArmor).toBe(spare.instanceId)
+    expect(spare.equipped).toBe(true)
     expect(vest.equipped).toBe(false)
   })
 

@@ -1,0 +1,109 @@
+/**
+ * The weapon profile table must be COMPLETE — and the reason it needs a test is
+ * the reason it was broken for months.
+ *
+ * WHAT WENT WRONG, AND WHY NOBODY NOTICED
+ * ---------------------------------------
+ * `WeaponPresentationSystem.getWeaponVisualProfile` has a three-step fallback:
+ * own entry, then silhouette-class representative, then a neutral default. It can
+ * never fail to return a profile. That is a genuinely good property for a runtime
+ * path and it is exactly why 18 of 30 weapons had no profile of their own: a
+ * war scythe inherited the macuahuitl's recoil axes AND its three material
+ * colours, and nothing anywhere said so.
+ *
+ * So the assertion cannot be "does every weapon look right" — that needs a human
+ * with a mouse. It is "does every weapon have an entry", which is a property of
+ * the data and belongs in CI.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { WEAPON_PRESETS } from '../../packages/shared-contracts/src/gameplay/weapons';
+
+const read = (relative: string): string =>
+  readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8');
+
+/**
+ * Every weapon id the presentation system must have an opinion about.
+ *
+ * A LITERAL list, not derived from the presets, and that is the whole point. The
+ * derived version — "every preset key" — would pass automatically and would catch
+ * nothing at all, because the failure mode is not a missing preset, it is a
+ * preset the table forgot. A literal is a claim about what this game ships, and it
+ * has to be updated by a person deciding that a new weapon deserves a new feel.
+ */
+const WEAPON_KEYS: readonly string[] = [
+  // Generation 1.
+  'pistol', 'shotgun', 'smg', 'rifle', 'burstRifle', 'grenadeLauncher',
+  'debug_fireball', 'flareGun', 'macuahuitl', 'shortsword', 'longsword',
+  'spiritSwarmStaff', 'poisonBlowgun',
+  // Loot expansion.
+  'revolver', 'machinePistol', 'repeater', 'marksmanRifle', 'scatterGun',
+  'autoShotgun', 'nailgun', 'arcProjector', 'flamethrower', 'plasmaCarbine',
+  'warScythe', 'glaive', 'stoneHammer', 'karambit', 'boneCudgel',
+  'spiritLantern', 'boneCaster',
+];
+
+describe('WeaponVisualProfile table', () => {
+  const source = read('../../client/src/2-systems/gameplay/game/WeaponPresentationSystem.ts');
+
+  it('covers every weapon this game ships', () => {
+    const listed = new Set(WEAPON_KEYS);
+    const missing = WEAPON_KEYS.filter((key) => !source.includes(`${key}:`));
+    // Reported per key rather than as a count, because "3 weapons have no
+    // profile" is not actionable and "arcProjector has no profile" is.
+    expect({ missing }).toEqual({ missing: [] });
+  });
+
+  it('lists no key that the registry does not ship', () => {
+    // The other direction. A profile for a deleted weapon is never noticed by
+    // playing, because nothing can equip it any more.
+    const unknown = WEAPON_KEYS.filter((key) => WEAPON_PRESETS[key] === undefined);
+    expect(unknown).toEqual([]);
+  });
+
+  it('has the same count as the registry', () => {
+    // A blunt backstop for the case where someone adds a preset and forgets both
+    // the profile and this file. The two per-key checks above give better
+    // messages; this one fails first on the common case.
+    expect(WEAPON_KEYS.length).toBe(Object.keys(WEAPON_PRESETS).length);
+  });
+
+  it('gives each weapon three DISTINCT material colours', () => {
+    // Not "three colours" — three DIFFERENT ones. A profile whose body, grip and
+    // accent are all one hex is not a material scheme, it is a shape with a
+    // colour, and it reads as an untextured placeholder at a glance.
+    const blocks = source.split(/\n    [a-zA-Z]+: \{/g);
+    const flat = blocks.filter((b) => WEAPON_KEYS.some((key) => b.trimStart().startsWith(key)));
+    const collapsed = flat.filter((b) => {
+      const colors = [...b.matchAll(/(?:body|grip|accent)Color:\s*0x[0-9a-fA-F]+/g)].map((m) => m[0]);
+      return new Set(colors).size < 3;
+    });
+    expect(collapsed.map((b) => b.trimStart().slice(0, 24))).toEqual([]);
+  });
+});
+
+describe('The projectile colour table', () => {
+  const source = read('../../client/src/2-systems/gameplay/systems/combat/WeaponSystem.ts');
+
+  it('does not name a weapon the registry does not ship', () => {
+    // Every `case '...':` inside `resolveProjectileColor`. A stale case is dead
+    // code that looks like coverage.
+    const fn = source.slice(source.indexOf('private resolveProjectileColor'));
+    const cases = [...fn.matchAll(/case '([a-zA-Z]+)':/g)].map((m) => m[1] as string);
+    const unknown = cases.filter((key) => WEAPON_PRESETS[key] === undefined);
+    expect(unknown).toEqual([]);
+  });
+
+  it('gives the two energy weapons different colours', () => {
+    // The regression this function exists to prevent: an arc projector and
+    // anything else sharing one colour in the air.
+    const fn = source.slice(source.indexOf('private resolveProjectileColor'));
+    const colors = [...fn.matchAll(/case '([a-zA-Z]+)':\s*return (0x[0-9a-fA-F]+)/g)];
+    const arc = colors.find((c) => c[1] === 'arcProjector')?.[2];
+    const plasma = colors.find((c) => c[1] === 'plasmaCarbine')?.[2];
+    expect(arc).toBeDefined();
+    expect(plasma).toBeDefined();
+    expect(arc).not.toBe(plasma);
+  });
+});

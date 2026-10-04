@@ -21,13 +21,17 @@ function ensureStyle(): void {
   inset: 0;
   z-index: 1200;
   pointer-events: none;
-  display: none;
+  display: block;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 150ms ease, visibility 150ms ease;
 }
 .editor-dock-layout.editor-dock-layout--is-dragging {
   pointer-events: auto;
 }
 .editor-dock-layout.is-active {
-  display: block;
+  opacity: 1;
+  visibility: visible;
 }
 .editor-dock-layout__viewport {
   position: absolute;
@@ -102,7 +106,12 @@ function ensureStyle(): void {
 }
 .editor-dock-layout__slot--center {
   position: relative;
-  pointer-events: auto;
+  /* The center slot is a grid sibling that stacks ABOVE the viewport layer
+     (z-index 1) which owns the canvas. With pointer-events:auto the slot
+     swallowed every left click over the whole viewport area; the routed
+     editor chain then saw the slot div as event.target instead of the canvas.
+     It holds no interactive content of its own, so it must stay transparent. */
+  pointer-events: none;
 }
 .editor-dock-layout__center-workspace {
   pointer-events: none;
@@ -116,6 +125,9 @@ function ensureStyle(): void {
   letter-spacing: 0.09em;
   color: var(--suite-fg-2);
   text-transform: uppercase;
+  /* Purely decorative label — must not become a pointer target. */
+  pointer-events: none;
+  user-select: none;
 }
 .editor-dock-layout__handle {
   position: absolute;

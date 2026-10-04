@@ -1,19 +1,25 @@
 import { editorError, editorInfo, editorLog, editorWarn } from '../EditorLogger';
 /**
  * Editor UI Overlay Manager
- * 
+ *
  * Manages the DOM overlay layer for editor UI using the industry-standard
- * DOM-Overlay pattern. This keeps the 3D canvas at z-index 1 for rendering,
- * and places all interactive HTML/CSS UI elements in a separate container
- * at z-index 2 on top of the canvas.
- * 
- * The canvas receives all mouse/keyboard events that are not explicitly
- * handled by UI elements due to pointer-events management.
- * 
- * Architecture:
- * - Canvas (z-index: 1) - WebGL 3D rendering
- * - Editor UI Container (z-index: 2) - Interactive HTML/CSS panels
- * - Bootloader UI (z-index: 1000) - Loading/error messages
+ * DOM-Overlay pattern.
+ *
+ * ⚠️ THIS LAYER IS INITIALIZED BUT EMPTY (verified 2026-10-03).
+ * `initialize()` runs at boot (`bootstrapMinimalRuntime.ts:35`) and sets inline
+ * styles that duplicate the ones `index.html:32-41` already declares by CSS.
+ * But `mountElement()` is never called on any active path, so
+ * `#editor-ui-container` has no children and captures nothing.
+ *
+ * The editor UI that people actually see is mounted into `.editor-dock-layout`
+ * (z-index 1200) by `createRuntimeUiCompositionCoordinator.ts` — `TopActionBar`
+ * in the topbar slot, `Hierarchy` left, `Inspector` right, `Systems` bottom. That
+ * layer did not appear in this file's original architecture comment, which
+ * described only three layers and was therefore misleading about both z-order
+ * and pointer behavior.
+ *
+ * Kept for the API surface (`createPanel` / `createButton` / `mountElement`), not
+ * because anything needs it today. See docs/DOM_OVERLAY_ARCHITECTURE.md.
  */
 
 export class EditorUIOverlay {

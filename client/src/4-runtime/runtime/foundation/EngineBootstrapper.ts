@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { initScene, getScene } from '@engine/2-systems/render/Scene';
 import { snapshotSceneRoot, replaceSceneRoot } from '@engine/2-systems/render/Scene';
 import { initCamera, updateCameraAspect, getCamera } from '@engine/2-systems/render/Camera';
-import { initRenderer, render, setRendererSize, getRenderer } from '@engine/2-systems/render/Renderer';
+import { initRenderer, render, setRendererSize, getRenderer, setRenderOrigin } from '@engine/2-systems/render/Renderer';
 import { initLights, updateGlobalSunlight } from '@engine/2-systems/render/Lights';
 import { initFog, setFogDensity, setFogColor } from '@engine/2-systems/render/Fog';
 import { startGameLoop, stopGameLoop, onUpdate, onRender } from './GameLoop';
@@ -75,6 +75,9 @@ import { orchestrateCorridorManifest } from './CorridorOrchestrator';
 import { LightingSystem } from '@engine/2-systems/gameplay/systems/rendering/LightingSystem';
 import { createCapsuleCollider } from '@engine/2-systems/gameplay/game/components/ColliderComponent';
 import { TerrainPenTool } from '@engine/4-runtime/editor/tools/TerrainPenTool';
+import { TexturePaintTool } from '@engine/4-runtime/editor/tools/TexturePaintTool';
+import type { RenderOriginShift } from '@engine/2-systems/render/world/RenderOriginShift';
+import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 import { WallDraftingTool } from '@engine/4-runtime/editor/tools/WallDraftingTool';
 import { SplineDraftingTool } from '@engine/4-runtime/editor/tools/SplineDraftingTool';
 import { BiomeSystem } from '@engine/4-runtime/editor/tools/BiomeSystem';
@@ -209,7 +212,18 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
 
   const entityRenderer = new EntityRenderer(entityManager, scene, false, stateManager, null);
   const cullingSystem = new CullingSystem(camera, scene, 0.1);
-  cullingSystem.setEnabled(false);
+  // LEFT ENABLED, mirroring `EngineBootstrapCore.ts`. This line used to read
+  // `cullingSystem.setEnabled(false)` and it was the exact failure the core
+  // bootstrap documents in a long comment right above its own construction:
+  // `registerForCulling` sets `frustumCulled = false` on everything it adopts,
+  // because it applies a DISTANCE limit as well as the frustum. So a disabled
+  // system means three.js no longer culls AND `update()` returns immediately —
+  // nothing culls, and every mesh in the world is submitted every frame with no
+  // error anywhere.
+  //
+  // It survived because this path is dormant, which is the worst possible
+  // lifespan for a bug: nothing exercises it, and the day someone revives the
+  // path they inherit a silent GPU regression rather than an error.
   entityRenderer.setCullingSystem(cullingSystem);
 
   // Initialize inventory grid system
@@ -231,6 +245,15 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     entityRenderer,
     stateManager,
     // interactionManager injected below after construction
+    // Resolved per frame rather than captured. The P-editor's orthographic switch
+    // REPLACES the engine camera, so a captured perspective reference makes the
+    // grab ray aim into the abandoned frustum — the crosshair drifts off the
+    // object and the grab lands on whatever the old camera pointed at, with
+    // nothing in the log to explain it.
+    getCamera: () => {
+      const live = getCamera();
+      return live instanceof THREE.PerspectiveCamera ? live : null;
+    },
   });
 
   // Initialize modular interaction + highlight system
@@ -404,6 +427,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   });
   const editorToolCoordinator = new EditorToolCoordinator();
   gizmoSystem.setEntityManager(entityManager);
+  gizmoSystem.setEntityRenderer(entityRenderer);
   gizmoSystem.setToolCoordinator(editorToolCoordinator);
   if (sceneGraph) gizmoSystem.setSceneGraph(sceneGraph);
   if (sceneGraph && selectionSystem) selectionSystem.setSceneGraph(sceneGraph);
@@ -446,6 +470,20 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     enabled: true,
     canPaint: () => editorToolCoordinator?.getActiveTool() === 'TERRAIN',
   });
+  // Phase 0: the ground-texture painter. A complete 518-line tool that was
+  // never constructed — 'TEXTURE' has been a valid `EditorTool` in the kernel
+  // all along (core/types.ts:51), so the mode was reserved and reachable from
+  // the UI, but nothing answered to it.
+  //
+  // Positional constructor, unlike its siblings above which take a config
+  // object. The predicate mirrors TerrainPenTool exactly: the tool asks the
+  // coordinator whether it is the active mode rather than subscribing to mode
+  // changes, so no teardown wiring is needed for the mode itself.
+  const texturePaintTool = new TexturePaintTool(
+    scene,
+    camera,
+    () => editorToolCoordinator?.getActiveTool() === 'TEXTURE',
+  );
 
   const biomeSystem = new BiomeSystem();
   const roomGroupingSystem = new RoomGroupingSystem(sceneGraph);
@@ -542,6 +580,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
       gizmoSystem.setSelectedEntityIds(activeSelectionSystem.getSelectedIds());
     };
 
+    activeSelectionSystem.bindGizmoTransformChangeSource(gizmoSystem);
     const selectUnsub = activeSelectionSystem.onSelect(() => {
       syncGizmoSelection();
     });
@@ -554,6 +593,11 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
 
   const editorController = new EditorController({
     moveSpeed: 8,
+    minMoveSpeed: 0.5,
+    maxMoveSpeed: 60,
+    getSelectionSystem: () => selectionSystem as any,
+    getEntityRenderer: () => entityRenderer as any,
+    getGizmoSystem: () => gizmoSystem as any,
     forceSessionReset: (reason) => {
       engineController?.setRuntimeMode('editor', `editor-controller:${reason}`);
     },
@@ -658,17 +702,20 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
         || wallDraftingTool?.handlePointerDown?.(event)
         || triggerVolumeTool?.handlePointerDown?.(event)
         || editorPainterSystem.handlePointerDown?.(event)
-        || terrainPenTool?.handlePointerDown?.(event),
+        || terrainPenTool?.handlePointerDown?.(event)
+        || texturePaintTool?.handlePointerDown?.(event),
       handlePointerMove: (event) => splineDraftingTool?.handlePointerMove?.(event)
         || wallDraftingTool?.handlePointerMove?.(event)
         || triggerVolumeTool?.handlePointerMove?.(event)
         || editorPainterSystem.handlePointerMove?.(event)
-        || terrainPenTool?.handlePointerMove?.(event),
+        || terrainPenTool?.handlePointerMove?.(event)
+        || texturePaintTool?.handlePointerMove?.(event),
       handlePointerUp: (event) => splineDraftingTool?.handlePointerUp?.(event)
         || wallDraftingTool?.handlePointerUp?.(event)
         || triggerVolumeTool?.handlePointerUp?.(event)
         || editorPainterSystem.handlePointerUp?.(event)
-        || terrainPenTool?.handlePointerUp?.(event),
+        || terrainPenTool?.handlePointerUp?.(event)
+        || texturePaintTool?.handlePointerUp?.(event),
       handleDoubleClick: (event) => splineDraftingTool?.handleDoubleClick?.(event)
         || wallDraftingTool?.handleDoubleClick?.(event)
         || triggerVolumeTool?.handleDoubleClick?.(event)
@@ -1347,11 +1394,51 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     // DummyEnemySystem might not be registered yet, will inject on first render
   }
 
+  // ── Chunk-seed worker pool ───────────────────────────────────────────────
+  //
+  // DELIBERATELY NOT HERE.
+  //
+  // `EngineBootstrapper` is not on the default boot route: the bootloader
+  // imports `bootstrapClientRuntime`, which reaches core through
+  // `Engine.initCore()` → `bootstrapCoreEngine`. An earlier revision of this
+  // file constructed the pool, and the result was a build that compiled,
+  // booted, and had no pool at all — `window.__chunkSeedPool` was undefined and
+  // nothing logged an error. The pool now lives in `EngineBootstrapCore`,
+  // beside the floating-origin bind for the same reason.
+  //
+  // Constructing it twice would also be wrong: two pools means two sets of
+  // worker realms, two handshakes, and two teardown paths racing to terminate
+  // realms the other still owns.
+
   runRuntimeCapabilityAuditHook();
 
   console.log('Engine initialized');
   logEvent('engine', 'Engine bootstrap complete');
   gameConsole.log('System bootstrap complete');
+
+  const teardownWhiteboxTool = (): void => {
+    triggerVolumeTool?.destroy();
+    texturePaintTool?.dispose();
+  };
+  cleanupCallbacks.push(teardownWhiteboxTool);
+
+  // Floating origin, mirroring the identical wiring in `EngineBootstrapCore`.
+  //
+  // Both bootstrap paths build an `EngineInternalContext`, and the context type
+  // now requires the holder — so this file has to supply one. Supplying
+  // `{ current: null }` would have been the smaller edit and would have been
+  // wrong: the monolithic path renders through its OWN `renderingPipeline`, so
+  // an unbound origin here means the floating origin works in one boot mode and
+  // is silently absent in the other. Same failure mode as wiring only two of
+  // the three render entry points, one level up.
+  const renderOriginHolder: { current: RenderOriginShift | null } = { current: null };
+  const originRebase = new OriginRebaseSystem();
+  originRebase.bind({
+    rendererModule: { setRenderOrigin },
+    ps1Pipeline: renderingPipeline,
+    renderOriginHolder,
+  });
+  cleanupCallbacks.push(() => originRebase.dispose());
 
   const context: EngineInternalContext = {
     scene,
@@ -1368,6 +1455,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     editorPainterSystem,
     triggerVolumeTool,
     terrainPenTool,
+    texturePaintTool,
     wallDraftingTool,
     splineDraftingTool,
     biomeSystem,
@@ -1420,6 +1508,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     baseSceneRenderTarget,
     renderingPipeline,
     crunchyModernPipeline,
+    renderOrigin: renderOriginHolder,
   };
 
   return {

@@ -4,11 +4,21 @@ const mocks = vi.hoisted(() => ({
   normalizeAvatarAppearance: vi.fn(() => ({ skin: 'default' })),
 }))
 
-vi.mock('@engine/core/public-api', () => ({
-  gameBus: {
-    emit: mocks.gameBusEmit,
-  },
-}))
+// Partial: `public-api` re-exports ~200 symbols, and the bootstrap chain
+// `Engine → EngineBootstrapper → TexturePaintTool` constructs an `EventBus` at
+// module scope. A factory listing only `gameBus.emit` left `EventBus`
+// undefined, so the suite died at load rather than reaching an assertion.
+//
+// `gameBus` is re-spread and then overridden rather than replaced wholesale: it
+// is a real bus with `on`/`off`/`clear` that the StateManager under test uses,
+// and handing it a bare `{ emit }` would break the very thing being tested.
+vi.mock('@engine/core/public-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/core/public-api')>()
+  return {
+    ...actual,
+    gameBus: { ...actual.gameBus, emit: mocks.gameBusEmit },
+  }
+})
 
 vi.mock('../../../client/src/engine/gameplay/game/AvatarBuilder', () => ({
   normalizeAvatarAppearance: mocks.normalizeAvatarAppearance,

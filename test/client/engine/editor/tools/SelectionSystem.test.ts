@@ -45,6 +45,70 @@ describe('SelectionSystem', () => {
     expect(system.isEnabled()).toBe(false)
   })
 
+  it('refreshes selection outlines on gizmo events and frame updates', () => {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1000)
+    const entity = { id: 'entity-1', type: 'Object' }
+    const entityManager = {
+      onEntityCreated: vi.fn(() => () => undefined),
+      onEntityDestroyed: vi.fn(() => () => undefined),
+      onEntityUpdated: vi.fn(() => () => undefined),
+      getEntities: vi.fn(() => [entity]),
+    }
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1))
+    mesh.name = 'entity_entity-1'
+    scene.add(mesh)
+    const system = new SelectionSystem(scene, entityManager as any, { getMode: () => 'editor' }, camera)
+    system.enable()
+    system.selectEntity('entity-1')
+
+    const setFromObject = vi.spyOn(THREE.BoxHelper.prototype, 'setFromObject')
+    const updateWorldMatrix = vi.spyOn(mesh, 'updateWorldMatrix')
+    const emitTransformChange = (): void => undefined
+    let notifyTransformChange = (): void => undefined
+    system.bindGizmoTransformChangeSource({ onTransformChange: (handler) => { notifyTransformChange = handler; return () => undefined } })
+
+    setFromObject.mockClear()
+    updateWorldMatrix.mockClear()
+    notifyTransformChange()
+    expect(updateWorldMatrix).toHaveBeenCalledWith(true, true)
+    setFromObject.mockClear()
+    system.update(1 / 60)
+    expect(setFromObject).toHaveBeenCalledTimes(0)
+
+    setFromObject.mockRestore()
+    updateWorldMatrix.mockRestore()
+    system.destroy()
+  })
+
+  it('resolves a child mesh to the root ECS entity id', () => {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1000)
+    const entity = { id: 'root-entity', type: 'Object' }
+    const entityManager = {
+      onEntityCreated: vi.fn(() => () => undefined),
+      onEntityDestroyed: vi.fn(() => () => undefined),
+      onEntityUpdated: vi.fn(() => () => undefined),
+      getEntities: vi.fn(() => [entity]),
+    }
+    const root = new THREE.Group()
+    root.name = 'entity_root-entity'
+    root.userData.entityId = 'root-entity'
+    const child = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial())
+    child.name = 'visual-child'
+    child.userData.entityId = 'visual-child'
+    root.add(child)
+    scene.add(root)
+    const system = new SelectionSystem(scene, entityManager as any, { getMode: () => 'editor' }, camera)
+
+    // The root-preference in `getEntityIdFromMesh` is driven by the ECS registry,
+    // which only `enable()` populates from `entityManager.getEntities()`. Without
+    // it nothing is a "real ECS entity" and the nearest ancestor id always wins.
+    system.enable()
+    expect((system as any).getEntityIdFromMesh(child)).toBe('root-entity')
+    system.destroy()
+  })
+
   it('selects multiple entities in a subtree when scene graph is set', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1000)

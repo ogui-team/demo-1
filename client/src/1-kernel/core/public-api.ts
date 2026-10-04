@@ -64,8 +64,8 @@ export {
 } from './Transform';
 
 // ─── Event System ────────────────────────────────────────────────────────────
-export { gameBus } from './EventBus';
-export type { EventBus } from './EventBus';
+export { gameBus, EventBus } from './EventBus';
+export type { Listener } from './EventBus';
 
 export { logEvent, getRecentEvents } from './EventLogger';
 

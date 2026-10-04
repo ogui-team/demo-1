@@ -151,4 +151,22 @@ export class AnimationEffectStorage {
     this.deathStateBuffer.fill(DeathState.ALIVE, 0, activeCount);
     this.deathTimerBuffer.fill(0, 0, activeCount);
   }
+
+  /**
+   * Moves one dense index's data onto another, after a registry swap-remove.
+   *
+   * This is the buffer that decides whether the kernel respawns an entity at the
+   * fixed respawn point `(0, 1, 0)` (`PhaseResolveGate2`). A dead row that
+   * survives its owner would be inherited by whichever entity is swapped into
+   * it, and that entity would be relocated to the origin by a death it never
+   * had.
+   */
+  swapDense(from: number, to: number): void {
+    if (from === to) return;
+    if (!Number.isInteger(from) || !Number.isInteger(to)) return;
+    if (from < 0 || to < 0 || from >= this.capacity || to >= this.capacity) return;
+
+    this.deathStateBuffer[to] = this.deathStateBuffer[from];
+    this.deathTimerBuffer[to] = this.deathTimerBuffer[from];
+  }
 }

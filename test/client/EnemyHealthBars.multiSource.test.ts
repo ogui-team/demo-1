@@ -1,0 +1,187 @@
+/**
+ * EnemyHealthBars — the multi-source behaviour added in Phase 3.
+ *
+ * There is one overlay and two mob populations now: the local `DummyEnemySystem`
+ * dummies and the server-authoritative pack. They share a slot pool, and that
+ * sharing is the thing worth testing — the failure is not "no bars", it is
+ * "both populations fight over one pool and half the bars vanish".
+ */
+
+import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import { EnemyHealthBars } from '../../client/src/4-runtime/ui/EnemyHealthBars'
+import type { EnemyHealthBarTarget, EnemyHealthBarsConfig } from '../../client/src/4-runtime/ui/EnemyHealthBars'
+
+function makeHarness() {
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1000)
+  camera.position.set(0, 2, 0)
+  camera.updateMatrixWorld()
+  return { scene, camera }
+}
+
+function target(id: string, x = 0, z = 0): EnemyHealthBarTarget {
+  return {
+    visualEntityId: id,
+    position: [x, 0, z] as const,
+    enemyType: 'default',
+    visualScale: 1,
+  }
+}
+
+const fixedHeight = (_: EnemyHealthBarTarget) => 1.8
+
+function makeBars(
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  forEachTarget: EnemyHealthBarsConfig['forEachTarget'],
+  extra: Partial<EnemyHealthBarsConfig> = {},
+): EnemyHealthBars {
+  return new EnemyHealthBars({
+    getScene: () => scene,
+    getCamera: () => camera,
+    forEachTarget,
+    mobHeight: fixedHeight,
+    ...extra,
+  })
+}
+
+describe('EnemyHealthBars', () => {
+  it('draws nothing without a camera', () => {
+    const { scene } = makeHarness()
+    const bars = makeBars(scene, null as unknown as THREE.Camera, (visit) => {
+      visit(target('a'), 1)
+    })
+
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(0)
+  })
+
+  it('renders one bar per live mob', () => {
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('a'), 1)
+      visit(target('b', 2), 0.5)
+    })
+
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(2)
+  })
+
+  it('renders bars from BOTH sources into one pool', () => {
+    // The whole point of the Phase 3 change. Two sources, one pool, one
+    // generation — if the second source released the first source's slots, this
+    // would report 2 instead of 4.
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('dummy-1'), 1)
+      visit(target('dummy-2'), 1)
+    })
+
+    bars.setAdditionalMobSource((visit) => {
+      visit(target('pack:1'), 1)
+      visit(target('pack:2'), 1)
+    }, fixedHeight)
+
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(4)
+  })
+
+  it('stops rendering a second-source mob once it is detached', () => {
+    // On a P-toggle the world is rebuilt and the presenter goes away. A source
+    // still walking disposed visuals produces bars anchored to nothing, so the
+    // detach has to take effect on the very next frame.
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('dummy-1'), 1)
+    })
+    bars.setAdditionalMobSource((visit) => {
+      visit(target('pack:1'), 1)
+    }, fixedHeight)
+
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(2)
+
+    bars.setAdditionalMobSource(null)
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(1)
+  })
+
+  it('uses the second source own height resolver', () => {
+    // A pack elite is taller than a grunt. A single shared height pins one
+    // bar above its mob and inside the other, and it is the reason the
+    // resolver is a parameter rather than a constant.
+    const { scene, camera } = makeHarness()
+    const heights: number[] = []
+    const bars = makeBars(scene, camera, () => {}, {
+      forEachTarget: (visit) => {
+        visit(target('dummy-1'), 1)
+        heights.push(fixedHeight(target('dummy-1')))
+      },
+    })
+
+    bars.setAdditionalMobSource(
+      (visit) => visit(target('pack:1'), 1),
+      () => 4.4,
+    )
+    bars.update()
+
+    // The primary resolver is never used for the pack mob, and the additional
+    // one never runs for the dummy.
+    expect(heights).toEqual([1.8])
+    expect(bars.getDebugState().rendered).toBe(2)
+  })
+
+  it('does not share a slot between two mobs with the same id', () => {
+    // The bug this guards is silent: one bar flicking between two mobs. The
+    // presenter namespaces pack ids as `pack:<index>` precisely so a pack mob
+    // cannot collide with a local dummy's id.
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('shared-id'), 1)
+    })
+    bars.setAdditionalMobSource((visit) => {
+      visit(target('pack:0'), 1)
+    }, fixedHeight)
+
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(2)
+  })
+
+  it('drops a mob past the distance cut instead of pooling it forever', () => {
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('far', 5000), 1)
+    }, { maxDistance: 10 })
+
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(0)
+    // Nothing was ever claimed, so the pool must not have grown for it.
+    expect(bars.getDebugState().pooled).toBe(0)
+  })
+
+  it('hides a bar on a dead mob', () => {
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('dying'), 0)
+    })
+
+    bars.update()
+    expect(bars.getDebugState().rendered).toBe(0)
+  })
+
+  it('reuses a slot across frames so bars do not flicker', () => {
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('a'), 1)
+    })
+
+    bars.update()
+    const first = bars.getDebugState().pooled
+    for (let frame = 0; frame < 10; frame += 1) bars.update()
+
+    // A mob that is culled one frame and visible the next must keep the SAME
+    // slot. Growing the pool here is the flicker bug.
+    expect(bars.getDebugState().pooled).toBe(first)
+  })
+})

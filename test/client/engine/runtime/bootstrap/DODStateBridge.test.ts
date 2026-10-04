@@ -2,14 +2,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const onHandlers: Record<string, Function> = {}
 
-vi.mock('@engine/core/public-api', () => ({
-  gameBus: {
-    on: vi.fn((event: string, callback: Function) => {
-      onHandlers[event] = callback
-    }),
-    emit: vi.fn(),
-  },
-}))
+// Partial: `public-api` re-exports ~200 symbols, and `DODStateBridge` imports
+// `SCHEMA_PATHS` (a value) from `hydrateStateManager`, which pulls the whole
+// bootstrap chain and constructs an `EventBus` at module scope. The closed
+// factory left it undefined and the suite died at load.
+vi.mock('@engine/core/public-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/core/public-api')>()
+  return {
+    ...actual,
+    gameBus: {
+      ...actual.gameBus,
+      on: vi.fn((event: string, callback: Function) => {
+        onHandlers[event] = callback
+      }),
+      emit: vi.fn(),
+    },
+  }
+})
 
 import { gameBus } from '@engine/core/public-api'
 import { DODStateBridge } from '../../../../../client/src/engine/runtime/bootstrap/DODStateBridge'

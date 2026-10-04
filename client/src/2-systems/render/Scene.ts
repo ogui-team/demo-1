@@ -17,6 +17,20 @@ export function getScene(): THREE.Scene | null {
   return scene;
 }
 
+function cloneSceneObject(object: THREE.Object3D): THREE.Object3D {
+  const clone = object.clone(true);
+  clone.traverse((child) => {
+    // Custom culling registrations point at the original objects, not clones.
+    // Never persist a frame's visibility result into the next play/editor world.
+    if (typeof child.userData.cullingRegistrationId === 'string') {
+      delete child.userData.cullingRegistrationId;
+      child.visible = child.userData.forceHidden !== true;
+      child.frustumCulled = true;
+    }
+  });
+  return clone;
+}
+
 export function snapshotSceneRoot(filter?: (object: THREE.Object3D) => boolean): THREE.Group | null {
   if (!scene) return null;
 
@@ -27,7 +41,7 @@ export function snapshotSceneRoot(filter?: (object: THREE.Object3D) => boolean):
     if (filter && !filter(child)) {
       continue;
     }
-    root.add(child.clone(true));
+    root.add(cloneSceneObject(child));
   }
 
   return root;
@@ -39,7 +53,7 @@ export function replaceSceneRoot(root: THREE.Object3D): void {
     scene.remove(scene.children[0]);
   }
   for (const child of [...root.children]) {
-    scene.add(child.clone(true));
+    scene.add(cloneSceneObject(child));
   }
 }
 

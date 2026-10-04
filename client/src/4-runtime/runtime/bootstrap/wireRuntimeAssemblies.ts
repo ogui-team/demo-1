@@ -33,5 +33,15 @@ export function wireRuntimeAssemblies(options: WireRuntimeAssembliesOptions): vo
     sendWorldObjectPlace: (obj) => options.mpClient.sendWorldObjectPlace(obj),
     sendWorldObjectUpdate: (obj) => options.mpClient.sendWorldObjectUpdate(obj),
     sendWorldObjectRemove: (id) => options.mpClient.sendWorldObjectRemove(id),
+    // The three holder-lock intents. Wired through the same transport so a
+    // disconnected socket fails the `isConnected()` gate inside the service
+    // rather than throwing here.
+    sendWorldObjectGrab: (id) => options.mpClient.sendWorldObjectGrab(id),
+    sendWorldObjectMoveIntent: (id, position) => options.mpClient.sendWorldObjectMoveIntent(id, position),
+    sendWorldObjectRelease: (id) => options.mpClient.sendWorldObjectRelease(id),
   });
+  // Resolved lazily rather than captured: the service is constructed long
+  // before a session exists, so a captured id would freeze at null for the
+  // whole run and every move intent would be declined as "not the holder".
+  options.worldObjectAuthorityService.setLocalPlayerIdResolver(() => options.mpClient.playerId || null);
 }

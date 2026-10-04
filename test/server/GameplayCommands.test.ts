@@ -7,6 +7,12 @@ const createDefaultOptions = () => ({
     rotation: { x: 0, y: 0, z: 0 },
     equipment: ['weapon_pistol'],
     mana: 50,
+    attackSpeed: 1,
+    // `player_shoot` scales mob damage by this, and it did not exist here, so
+    // a shooting test in this file was multiplying by `undefined` and asserting
+    // against NaN. The `as any` hid it from the type checker, which is exactly
+    // what a cast is for.
+    damageMultiplier: 1,
   } as any,
   command: 'weapon_equip' as const,
   data: {},

@@ -16,11 +16,6 @@ interface PossessionResult {
   reason?: string;
 }
 
-interface PendingEditorMarkerState {
-  position: Vector3;
-  rotation: Vector3;
-}
-
 interface PhysicsBodyLike {
   position: Vector3;
   velocity: Vector3;
@@ -38,7 +33,6 @@ export class PlayerPossessionService {
   private readonly getMapRootNode: (() => THREE.Object3D | null) | null;
   private gravityRestoreTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPossessedEntityId: string | null = null;
-  private pendingEditorMarker: PendingEditorMarkerState | null = null;
 
   constructor(config: PlayerPossessionServiceConfig) {
     this.networkSyncSystem = config.networkSyncSystem;
@@ -125,9 +119,13 @@ export class PlayerPossessionService {
   }
 
   releaseToEditorMode(): PossessionResult {
+    this.clearGravityRestoreTimer();
+    this.clearEditorPlayerMarkers();
+
     const entityManager = Engine.getEntityManager();
     const runtimePlayers = this.collectRuntimePlayerEntities();
     const player = this.resolvePossessedPlayer() ?? runtimePlayers[0] ?? null;
+    this.lastPossessedEntityId = null;
     if (!player || !entityManager) {
       return { success: false, reason: 'no_player_entity' };
     }
@@ -176,12 +174,6 @@ export class PlayerPossessionService {
       entityManager.destroyEntity(entityId);
     }
 
-    this.lastPossessedEntityId = null;
-    this.pendingEditorMarker = {
-      position: { ...releasePos },
-      rotation: { ...rotation },
-    };
-
     console.log('[Physics] Released player to editor and removed runtime player entities', {
       playerPosition,
       releasePos,
@@ -194,49 +186,10 @@ export class PlayerPossessionService {
     };
   }
 
+  /** Compatibility hook: remove legacy capsules without creating editor entities. */
   materializeEditorMarker(): string | null {
-    const pendingMarker = this.pendingEditorMarker;
-    if (!pendingMarker) {
-      return null;
-    }
-
-    const entityManager = Engine.getEntityManager();
-    const entityRenderer = Engine.getEntityRenderer();
-    if (!entityManager || !entityRenderer) {
-      return null;
-    }
-
     this.clearEditorPlayerMarkers();
-
-    const marker = entityManager.createEntity('EditorPlayerMarker', {
-      position: { ...pendingMarker.position },
-      rotation: { ...pendingMarker.rotation },
-    });
-    marker.addComponent({
-      name: 'editorPlayerMarker',
-      data: { frozen: true },
-    });
-    marker.addComponent({
-      name: 'render',
-      data: {
-        meshType: 'custom',
-        color: 0xffffff,
-        geometry: { assetKey: 'model_player_avatar' },
-      },
-    });
-    marker.addComponent({
-      name: 'editorPlacement',
-      data: {
-        serialize: false,
-        kind: 'entity',
-        entityType: 'EditorPlayerMarker',
-        authority: 'local',
-        label: 'Player',
-      },
-    });
-    entityRenderer.syncEntity(marker);
-    this.pendingEditorMarker = null;
-    return marker.id;
+    return null;
   }
 
   private clearEditorPlayerMarkers(): void {
@@ -360,9 +313,13 @@ export class PlayerPossessionService {
       mapRoot.updateWorldMatrix(true, true);
     }
 
+    // Ground-validated spawn: when a ground hit exists the pawn always
+    // materializes at standing height above the ground — never at the raw
+    // (potentially sky-high) editor camera altitude. The camera altitude is
+    // only used as a fallback when no ground exists below (void maps).
     const safeGroundHeight = this.getGroundHeightAtWorldPosition(cameraWorldPos);
     const targetWorldY = safeGroundHeight !== null
-      ? Math.max(cameraWorldPos.y + yOffset, safeGroundHeight + 1.0)
+      ? safeGroundHeight + 1.0
       : cameraWorldPos.y + yOffset;
 
     const worldSpawnVector = new THREE.Vector3(cameraWorldPos.x, targetWorldY, cameraWorldPos.z);

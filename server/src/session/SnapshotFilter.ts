@@ -9,10 +9,10 @@
 
 import type { EntityState } from '../core/GameSession';
 import type { WorldObjectState } from '../world/WorldObjects';
+import { PLAYER_REPLICATION_RADIUS, SNAPSHOT_RELEVANCE_RADIUS } from '@shared/contracts';
 
 const SNAPSHOT_ALLOWED_ENTITY_TYPES = new Set(['player']);
 const SNAPSHOT_ALLOWED_WORLD_OBJECT_TYPES = new Set(['player', 'barrier', 'box', 'sphere', 'tree', 'prop', 'pickup', 'interactable', 'world_object']);
-const SNAPSHOT_RELEVANCE_RADIUS = 72;
 
 /**
  * Check if an entity should be included in snapshot broadcasts.
@@ -81,10 +81,22 @@ export function filterAllowedEntities(
 
 /**
  * Get diagnostic info about snapshot filtering.
+ *
+ * `relevanceRadius` is reported by IMPORTING the constant that actually
+ * governs the wire, not by redeclaring it. This module used to carry its own
+ * `SNAPSHOT_RELEVANCE_RADIUS = 72` that nothing in the filter ever read: the
+ * real radius lives in `GameSession` and is passed to `broadcastWorldDelta`.
+ * Two constants with the same name and value meant tuning the radius from this
+ * diagnostics output changed nothing at all, and the one number a reader would
+ * most want to see was the one guaranteed to be fiction.
  */
 export function getSnapshotFilterDiagnostics(): Record<string, unknown> {
   return {
     allowedEntityTypes: Array.from(SNAPSHOT_ALLOWED_ENTITY_TYPES),
     relevanceRadius: SNAPSHOT_RELEVANCE_RADIUS,
+    // Player entities bypass the radius entirely, so reporting only
+    // `relevanceRadius` would describe a filter that no longer applies to the
+    // only entity type on the wire.
+    playerReplicationRadius: PLAYER_REPLICATION_RADIUS,
   };
 }

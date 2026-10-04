@@ -93,18 +93,67 @@ export class PlayerStats {
 
   // ── Combat ────────────────────────────────────────────────────────────────
 
+  // ─ REPLICATION CONTRACT ──────────────────────────────────────────────────
+  //
+  // `applyReplicatedState` (0-foundation/reflection/SerializationUtils.ts)
+  // writes ONLY properties carrying `@Replicated()`. A field that is merely
+  // `@SaveGame()` is persisted to disk and silently dropped on the wire — the
+  // server sent it, the transport carried it, and the receiving instance kept
+  // whatever the client derived locally. That is exactly what happened to
+  // `damageMultiplier` and `attackSpeed`: both were authoritative on
+  // `EntityState` and written by `GameSession._toEntityState` since the
+  // character sheet landed, and neither had the decorator.
+  //
+  // The four fields below are the server-authoritative combat scalars. They are
+  // `@Replicated` so a joining client stops carrying a locally-derived copy.
+  //
+  // UNIT CONTRACT — do not "simplify" these into one another:
+  //   • `damageReduction` is a FRACTION [0, 0.95] and multiplies incoming
+  //     damage. It is NOT a pool and NOT hit points.
+  //   • `armor` on the client is ALSO a fraction [0, 1.0]. The 1.0 upper bound
+  //     is deliberate: it is what lets a legitimate godmode state — cutscene,
+  //     spawn protection — render correctly. Do not lower it to 0.95 to
+  //     "match" the server.
+  //     There is deliberately NO normalising helper for this field. The old
+  //     `clampArmorFraction` in gameModeContextSetup.ts WAS the bug, not the
+  //     guard against it: `Math.max(0, Math.min(1, value))` turned a declared
+  //     hit-point pool (`armor: 15`) into 1.0 and made the player invulnerable.
+  //     It is gone, and the duplicate write path went with it. `HealthSystem`
+  //     applies the [0, 1] clamp itself, and ArmorFractionGuard.test.ts asserts
+  //     directly against `HealthSystem` — no wrapper in between — so nothing
+  //     can reintroduce the conversion while still passing.
+  //   • The server's `shield`/`maxShield` are the ABSOLUTE absorb pool, and are
+  //     deliberately NOT mirrored here. Pool and fraction are different concepts
+  //     that once shared a name; conflating them is the armour-inversion bug.
+
   @EditorProperty({ type: 'number', label: 'Damage ×', category: 'Combat', min: 0.1, max: 5.0, step: 0.05,
-    tooltip: 'Global damage output multiplier (1.0 = base).' })
+    tooltip: 'Global damage output multiplier (1.0 = base). Server-authoritative.' })
+  @Replicated()
   @SaveGame()
   damageMultiplier = DEFAULT_ARCHETYPE.stats.damageMultiplier;
 
   @EditorProperty({ type: 'number', label: 'Attack Speed ×', category: 'Combat', min: 0.1, max: 3.0, step: 0.05 })
+  @Replicated()
   @SaveGame()
   attackSpeed = DEFAULT_ARCHETYPE.stats.attackSpeed;
 
-  @EditorProperty({ type: 'number', label: 'Armor', category: 'Combat', min: 0, max: 200 })
+  @EditorProperty({ type: 'number', label: 'Damage Reduction', category: 'Combat', min: 0, max: 0.95, step: 0.01,
+    tooltip: 'Fraction of incoming damage removed, multiplied (not a pool). Server-authoritative.' })
   @Replicated()
   @SaveGame()
+  damageReduction = 0;
+
+  @EditorProperty({ type: 'number', label: 'Armor', category: 'Combat', min: 0, max: 1, step: 0.01,
+    tooltip: 'Client armor FRACTION [0, 1]. 1.0 is intentional — cutscene and spawn-protection godmode.' })
+  @Replicated()
+  @SaveGame()
+  // Default left as the archetype value, NOT wrapped in a clamp.
+  //
+  // A clamp here would be a second, untested authority on a field whose
+  // historical failure was precisely a clamp: `Math.min(1, 15)` is how a
+  // hit-point pool became 100% damage reduction. `HealthSystem` owns the
+  // [0, 1] contract and ArmorFractionGuard.test.ts pins it against
+  // `HealthSystem` directly. `applyArchetype` is what assigns the real value.
   armor = DEFAULT_ARCHETYPE.stats.armor;
 
   // ── Movement ──────────────────────────────────────────────────────────────

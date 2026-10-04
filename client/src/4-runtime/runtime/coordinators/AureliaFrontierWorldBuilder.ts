@@ -1,0 +1,1666 @@
+import * as THREE from 'three';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { setRaycastLayers } from '@engine/1-kernel/core/public-api';
+import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
+import type { Entity } from '../../../1-kernel/core/Entity';
+import type { LevelBuilderContext } from './ClientWorldRuntimeCoordinatorLevelBuilders';
+import type { TerrainHeightSampler } from '../../../3-network/network/CollisionAuthoritySystem';
+import { AureliaInstancedProps, getAureliaRegionId } from './AureliaInstancedProps';
+import { AURELIA_VENDORS } from './AureliaEconomyService';
+// The quest-giver positions. Shared rather than re-declared: the client's
+// proximity check and the SERVER's visit validation both read this table, so a
+// second copy here would be a third coordinate set that can disagree with the
+// one the quest logic uses.
+import { AURELIA_NPCS, SUNWELL_BOARD_NPC_ID } from '@shared/contracts';
+import {
+  createFoliageCardMaterial,
+  createUnitCrossQuadGeometry,
+} from '@engine/2-systems/render/world/FoliageCards3D';
+import { AURELIA_SPAWN_ZONES } from '../../content/AureliaSpawnZones';
+// The built-geometry record `addCollider` fills, and the shape the collision
+// authority fingerprints. Shared so the record cannot drift from the type the
+// handshake compares.
+import type { AureliaStructureBox } from '@shared/contracts';
+import { EDITOR_OVERLAY_GROUP_NAME } from '../../editor/EditorOverlayVisibility';
+import {
+  AURELIA_ANCHORS,
+  AURELIA_FOREST_EDGE,
+  AURELIA_OCEAN_EDGE,
+  AURELIA_PLAYABLE_HALF,
+  AURELIA_REGIONS,
+  AURELIA_ROADS,
+  AURELIA_SEA_LEVEL,
+  AURELIA_WORLD_HALF,
+  AURELIA_WORLD_SIZE,
+  CITADEL_TERRACE,
+  getAureliaForestDensity,
+  getAureliaTerrainHeight,
+  isAureliaOcean,
+  isAureliaWalkable,
+  isInsideFlatZone,
+  isOutsideAureliaBounds,
+} from './AureliaFrontierTerrain';
+
+export const AURELIA_SPAWN_POINTS = AURELIA_ANCHORS;
+
+interface AureliaWorldContext extends LevelBuilderContext {
+  tagGeneratedBoundsEntity: (entity: Entity, layer: 'static-world-bounds' | 'generated-collision-hull') => void;
+  /** Registers the heightfield as the authoritative world floor for movement. */
+  registerTerrainHeightSampler: (sampler: TerrainHeightSampler | null) => void;
+  /**
+   * Reports build progress and yields to the browser so a loading overlay can
+   * paint. Long world generation must never block the main thread in one block,
+   * otherwise the overlay itself never renders.
+   */
+  reportBuildProgress?: (label: string, progress: number) => Promise<void> | void;
+}
+
+interface WorldPoint {
+  x: number;
+  z: number;
+}
+
+interface Blocker {
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  depth: number;
+}
+
+/** Terrain mesh tessellation: 1024 m / 256 ≈ 4 m per quad. */
+const TERRAIN_SEGMENTS = 256;
+
+const PROP_COLOR = {
+  grassLow: new THREE.Color(0x4c6b39),
+  grassHigh: new THREE.Color(0x5d7a41),
+  dry: new THREE.Color(0x7d8446),
+  sand: new THREE.Color(0xa89468),
+  rock: new THREE.Color(0x6f6d66),
+  snow: new THREE.Color(0xd8dee2),
+  seabed: new THREE.Color(0x3a4f55),
+  forestFloor: new THREE.Color(0x33452a),
+};
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 0xffffffff;
+  };
+}
+
+function distanceSquared(a: WorldPoint, b: WorldPoint): number {
+  const dx = a.x - b.x;
+  const dz = a.z - b.z;
+  return dx * dx + dz * dz;
+}
+
+function pointSegmentDistance(point: WorldPoint, a: WorldPoint, b: WorldPoint): number {
+  const abx = b.x - a.x;
+  const abz = b.z - a.z;
+  const denominator = abx * abx + abz * abz;
+  if (denominator === 0) return Math.sqrt(distanceSquared(point, a));
+  const t = Math.max(0, Math.min(1, ((point.x - a.x) * abx + (point.z - a.z) * abz) / denominator));
+  return Math.hypot(point.x - (a.x + abx * t), point.z - (a.z + abz * t));
+}
+
+/** Distance to the nearest authored road centre line. */
+export function getAureliaRoadDistance(x: number, z: number): number {
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const road of AURELIA_ROADS) {
+    nearest = Math.min(nearest, pointSegmentDistance({ x, z }, road.a, road.b) - road.width * 0.5);
+  }
+  return nearest;
+}
+
+function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprite {
+  if (typeof document === 'undefined') return new THREE.Sprite();
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 96;
+  const context = canvas.getContext('2d');
+  if (!context) return new THREE.Sprite();
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = 'rgba(14, 12, 10, 0.84)';
+  context.fillRect(8, 14, 496, 68);
+  context.strokeStyle = color;
+  context.lineWidth = 5;
+  context.strokeRect(8, 14, 496, 68);
+  context.fillStyle = color;
+  context.font = 'bold 32px Georgia';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(text, 256, 50);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(scale, scale * 0.1875, 1);
+  return sprite;
+}
+
+/**
+ * Ground height for every placement in this builder. Reads go through
+ * {@link TerrainHeightProvider.getHeightAt} so authoring, movement collision,
+ * and the editor terrain pen always agree. While the builder is running the
+ * analytic function is the registered provider, so this is exact.
+ */
+function groundAt(x: number, z: number): number {
+  return TerrainHeightProvider.getHeightAt(x, z);
+}
+
+/**
+ * Lowest ground sample under a footprint. Foundation slabs are sunk to this
+ * value so nothing ever floats above a slope or sinks into one.
+ */
+function lowestGroundUnder(x: number, z: number, halfWidth: number, halfDepth: number, samples = 3): number {
+  let lowest = Number.POSITIVE_INFINITY;
+  for (let ix = -samples; ix <= samples; ix += 1) {
+    for (let iz = -samples; iz <= samples; iz += 1) {
+      const px = x + (ix / samples) * halfWidth;
+      const pz = z + (iz / samples) * halfDepth;
+      lowest = Math.min(lowest, groundAt(px, pz));
+    }
+  }
+  return lowest;
+}
+
+/**
+ * Tag every mesh in a subtree with a `staticLevelCategory`, which is what the
+ * editor's Scene Hierarchy groups rows by.
+ *
+ * Without this the Aurelia level produced a single bare "Static Level" row: the
+ * only builder that ever set `staticLevelCategory` was the flat test map, so
+ * `summarizeGroup()` found nothing to group and every settlement, tree, and
+ * rock stayed invisible to the panel.
+ *
+ * Tags the whole subtree rather than individual meshes because the assemblies
+ * below are already grouped — one call covers a citadel, an outpost, or a
+ * forest sector, and it keeps working when meshes are added inside them later.
+ */
+function tagStaticLevelCategory(object: THREE.Object3D, category: string): void {
+  object.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.userData.staticLevelCategory = category;
+    }
+  });
+}
+
+export async function buildAureliaFrontierWorld(context: AureliaWorldContext, sessionId: string): Promise<THREE.Group> {
+  const scene = Engine.getEngineScene();
+  if (!scene) throw new Error('Scene not available');
+
+  // Progress reporting also yields a frame, which is what lets the loading
+  // overlay paint. A single synchronous build would freeze the main thread and
+  // the overlay would never appear at all.
+  const report = async (label: string, progress: number): Promise<void> => {
+    const notify = context.reportBuildProgress;
+    if (!notify) return;
+    await notify(label, progress);
+  };
+  await report('Carving the coastline', 0.05);
+
+  const root = new THREE.Group();
+  root.name = `aurelia_frontier_${sessionId}`;
+  root.userData.worldProfile = 'aurelia-frontier';
+  root.userData.mapSize = { width: AURELIA_WORLD_SIZE, depth: AURELIA_WORLD_SIZE };
+  root.userData.playableHalf = AURELIA_PLAYABLE_HALF;
+
+  // Register the analytic heightfield before any placement happens, so every
+  // groundAt() call below resolves through the same function the collision
+  // authority will use.
+  TerrainHeightProvider.setBaseProvider(getAureliaTerrainHeight);
+  // NOTE: the build-scoped height/density memo is opened by the CALLER, in a
+  // try/finally — not here. Opening it here and closing it before the return
+  // would leak it whenever anything below throws, and a memo left installed
+  // answers with pre-edit terrain for the rest of the session. See
+  // `ClientWorldRuntimeCoordinator.buildAureliaFrontierAsync`.
+
+  const random = seededRandom(0xa17e11a);
+  const material = (color: number, emissive = 0x000000) =>
+    new THREE.MeshLambertMaterial({ color, emissive, flatShading: true });
+
+  const roadMaterial = material(0x8b704b);
+  const fieldAMaterial = material(0x8e9d3c);
+  const fieldBMaterial = material(0xc0a64a);
+  const stoneMaterial = material(0x6d6c66);
+  const stoneDarkMaterial = material(0x42443f);
+  const foundationMaterial = material(0x55534c);
+  const woodMaterial = material(0x6c462a);
+  const roofMaterial = material(0x792f2a);
+  const barkMaterial = material(0x53412a);
+  const leafMaterial = material(0x2c5a30);
+  const leafDarkMaterial = material(0x1d4026);
+  const verdantLeafMaterial = material(0x3f7a3a);
+  const verdantBarkMaterial = material(0x6a5a34);
+  const waterMaterial = new THREE.MeshLambertMaterial({
+    color: 0x2f6f92,
+    transparent: true,
+    opacity: 0.8,
+    flatShading: true,
+  });
+
+  const blockers: Blocker[] = [];
+  // The built geometry only — see `addCollider`. Half-extents, because the
+  // collision hash and the collision authority both speak half-extents, and
+  // converting here rather than at each call site means there is exactly one
+  // conversion in the file.
+  const structureBoxes: AureliaStructureBox[] = [];
+  const instancedProps = new AureliaInstancedProps();
+  const unitBoxGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const unitCylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 6);
+  const unitConeGeometry = new THREE.ConeGeometry(1, 1, 7);
+  const unitRockGeometry = new THREE.IcosahedronGeometry(1, 0);
+
+  const addBlocker = (x: number, y: number, z: number, width: number, height: number, depth: number): void => {
+    blockers.push({ x, y, z, width, height, depth });
+  };
+
+  const addBox = (
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    width: number,
+    height: number,
+    depth: number,
+    boxMaterial: THREE.Material,
+    rotationY = 0,
+  ): void => {
+    instancedProps.addBox(
+      getAureliaRegionId(x, z),
+      name,
+      unitBoxGeometry,
+      boxMaterial,
+      x,
+      y,
+      z,
+      width,
+      height,
+      depth,
+      rotationY,
+    );
+  };
+
+  const addCollider = (x: number, y: number, z: number, width: number, height: number, depth: number): void => {
+    addBlocker(x, y, z, width, height, depth);
+    // ALSO recorded as BUILT GEOMETRY, which is what it always has been.
+    //
+    // `addCollider` is the structure path — `placeOnTerrain`, `localMesh`,
+    // `addCitadelMesh`, `addFortMesh`, the outpost towers and the town wells all
+    // come through here, and vegetation, market stalls, quest boards and the ruins
+    // call `addBlocker` directly. So this array is exactly the set of structures,
+    // separated from the props for the first time.
+    //
+    // It exists so the collision handshake can compare this builder's literals
+    // against the server's copy in `shared-contracts/world/aurelia-structures.ts`.
+    // Before it, the two could only be compared by hand: `staticBoxes` holds all
+    // three thousand of everything, and a blocker carries no kind tag, so the
+    // buildings could not be picked back out of it.
+    //
+    // `addBlocker` still receives the box as well — the two arrays are not
+    // alternatives, and nothing here changes which boxes collide.
+    structureBoxes.push({
+      id: '',
+      position: { x, y, z },
+      halfExtents: { x: width * 0.5, y: height * 0.5, z: depth * 0.5 },
+    });
+  };
+
+  /**
+   * Builds a structure on the terrain. A solid foundation slab is sunk to the
+   * lowest ground sample under the footprint, so the building rests on solid
+   * ground on slopes and flat lowlands alike. Returns the build platform Y.
+   */
+  const placeOnTerrain = (
+    name: string,
+    x: number,
+    z: number,
+    width: number,
+    depth: number,
+    buildHeight: number,
+    bodyMaterial: THREE.Material,
+  ): number => {
+    const padMargin = 1.6;
+    const padHalfWidth = width * 0.5 + padMargin;
+    const padHalfDepth = depth * 0.5 + padMargin;
+    const padLowest = lowestGroundUnder(x, z, padHalfWidth, padHalfDepth);
+    const platform = padLowest + buildHeight;
+    const bodyHeight = Math.max(0.6, platform - padLowest);
+    const padHeight = bodyHeight + 0.5;
+
+    addBox(`${name}_foundation`, x, padLowest - padHeight * 0.5 + 0.25, z, padHalfWidth * 2, padHeight, padHalfDepth * 2, foundationMaterial);
+    addBox(`${name}_body`, x, padLowest + bodyHeight * 0.5, z, width, bodyHeight, depth, bodyMaterial);
+    addCollider(x, padLowest + bodyHeight * 0.5, z, padHalfWidth * 2, Math.max(1.5, bodyHeight), padHalfDepth * 2);
+    return platform;
+  };
+
+  // ── Terrain ───────────────────────────────────────────────────────────────
+  await report('Raising the Stonecrag Spine', 0.12);
+  const terrainGeometry = new THREE.PlaneGeometry(
+    AURELIA_WORLD_SIZE,
+    AURELIA_WORLD_SIZE,
+    TERRAIN_SEGMENTS,
+    TERRAIN_SEGMENTS,
+  );
+  const terrainPositions = terrainGeometry.getAttribute('position');
+  const terrainColors = new Float32Array(terrainPositions.count * 3);
+  const color = new THREE.Color();
+
+  for (let index = 0; index < terrainPositions.count; index += 1) {
+    // PlaneGeometry is authored in XY; after the -90° X rotation local X maps
+    // to world X and local Y maps to world -Z.
+    const x = terrainPositions.getX(index);
+    const z = -terrainPositions.getY(index);
+    const height = groundAt(x, z);
+    terrainPositions.setZ(index, height);
+
+    const nx = x / AURELIA_WORLD_HALF;
+    const nz = z / AURELIA_WORLD_HALF;
+    const forest = getAureliaForestDensity(x, z);
+
+    color.copy(PROP_COLOR.grassLow).lerp(
+      PROP_COLOR.grassHigh,
+      Math.max(0, Math.min(1, 0.5 + height * 0.09)),
+    );
+    if (forest > 0.05) color.lerp(PROP_COLOR.forestFloor, Math.min(1, forest * 0.85));
+    if (nx < -0.72) color.lerp(PROP_COLOR.sand, Math.min(1, (-nx - 0.72) * 6));
+    if (height < AURELIA_SEA_LEVEL) color.lerp(PROP_COLOR.seabed, Math.min(1, (AURELIA_SEA_LEVEL - height) * 0.8));
+    if (height > 18) color.lerp(PROP_COLOR.rock, Math.min(1, (height - 18) / 22));
+    if (height > 34) color.lerp(PROP_COLOR.snow, Math.min(1, (height - 34) / 16));
+    if (nz > 0.6) color.lerp(PROP_COLOR.dry, Math.min(1, (nz - 0.6) * 2) * 0.5);
+
+    terrainColors[index * 3] = color.r;
+    terrainColors[index * 3 + 1] = color.g;
+    terrainColors[index * 3 + 2] = color.b;
+  }
+  terrainGeometry.setAttribute('color', new THREE.BufferAttribute(terrainColors, 3));
+  terrainGeometry.computeVertexNormals();
+
+  const terrain = new THREE.Mesh(
+    terrainGeometry,
+    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
+  );
+  terrain.name = 'aurelia_terrain';
+  terrain.userData.isStaticLevelGround = true;
+  terrain.userData.aureliaTerrain = true;
+  terrain.userData.staticLevelCategory = 'Terrain';
+  terrain.rotation.x = -Math.PI / 2;
+  terrain.receiveShadow = true;
+  setRaycastLayers(terrain, ['world', 'noninteractive']);
+  root.add(terrain);
+
+  // ── Ocean ─────────────────────────────────────────────────────────────────
+  // The terrain function guarantees only the ocean basin sits below this plane,
+  // so a single full-world water surface is sufficient.
+  const sea = new THREE.Mesh(
+    new THREE.PlaneGeometry(AURELIA_WORLD_SIZE, AURELIA_WORLD_SIZE, 1, 1),
+    waterMaterial,
+  );
+  sea.name = 'aurelia_ocean';
+  sea.userData.isAureliaWater = true;
+  sea.userData.staticLevelCategory = 'Ocean';
+  sea.rotation.x = -Math.PI / 2;
+  sea.position.y = AURELIA_SEA_LEVEL;
+  sea.renderOrder = 1;
+  setRaycastLayers(sea, ['world', 'noninteractive']);
+  root.add(sea);
+
+  // Hand the heightfield to the collision authority: ocean, deep thicket, and
+  // the level barrier all become hard movement boundaries.
+  context.registerTerrainHeightSampler({
+    sample: (x, z) => getAureliaTerrainHeight(x, z),
+    isWalkable: isAureliaWalkable,
+  });
+
+  // ── Roads ─────────────────────────────────────────────────────────────────
+  // Roads are ribbon meshes that follow the terrain instead of flat boxes.
+  await report('Laying the Old Road', 0.34);
+  {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    let vertexOffset = 0;
+
+    for (const road of AURELIA_ROADS) {
+      const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
+      const steps = Math.max(6, Math.ceil(length / 8));
+      const dx = (road.b.x - road.a.x) / length;
+      const dz = (road.b.z - road.a.z) / length;
+      const px = -dz;
+      const pz = dx;
+      const halfWidth = road.width * 0.5;
+
+      for (let step = 0; step <= steps; step += 1) {
+        const t = step / steps;
+        const cx = road.a.x + (road.b.x - road.a.x) * t;
+        const cz = road.a.z + (road.b.z - road.a.z) * t;
+        for (const side of [-1, 1]) {
+          const vx = cx + px * halfWidth * side;
+          const vz = cz + pz * halfWidth * side;
+          positions.push(vx, groundAt(vx, vz) + 0.07, vz);
+        }
+      }
+      for (let step = 0; step < steps; step += 1) {
+        const base = vertexOffset + step * 2;
+        indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      }
+      vertexOffset += (steps + 1) * 2;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const roads = new THREE.Mesh(geometry, roadMaterial);
+    roads.name = 'aurelia_roads';
+    tagStaticLevelCategory(roads, 'Roads');
+    roads.receiveShadow = true;
+    roads.userData.isAureliaRoad = true;
+    setRaycastLayers(roads, ['world', 'noninteractive']);
+    root.add(roads);
+  }
+
+  // ── Fields ────────────────────────────────────────────────────────────────
+  await report('Sowing the lowland fields', 0.38);
+  const fields = [
+    { x: -128, z: 178, w: 74, d: 44, rotation: 0.1 },
+    { x: -196, z: 6, w: 62, d: 38, rotation: -0.22 },
+    { x: 118, z: 208, w: 68, d: 40, rotation: 0.32 },
+    { x: 168, z: 44, w: 58, d: 36, rotation: -0.12 },
+    { x: -58, z: -104, w: 66, d: 38, rotation: 0.18 },
+    { x: 236, z: -168, w: 60, d: 40, rotation: -0.28 },
+  ];
+  for (const field of fields) {
+    const cos = Math.cos(field.rotation);
+    const sin = Math.sin(field.rotation);
+    for (let row = 0; row < 6; row += 1) {
+      const offsetZ = -field.d / 2 + (row + 0.5) * (field.d / 6);
+      const wx = field.x + offsetZ * sin;
+      const wz = field.z - offsetZ * cos;
+      const width = field.w - row * 3;
+      const stripDepth = field.d / 7;
+      addBox('field_strip', wx, groundAt(wx, wz) + 0.06, wz, width, 0.12, stripDepth,
+        row % 2 === 0 ? fieldAMaterial : fieldBMaterial, field.rotation);
+    }
+    for (const side of [-1, 1]) {
+      const fx = field.x + side * field.w * 0.5 * cos;
+      const fz = field.z - side * field.w * 0.5 * sin;
+      addBox('field_fence', fx, groundAt(fx, fz) + 0.9, fz, 0.28, 1.8, field.d + 4, woodMaterial, field.rotation);
+    }
+  }
+
+  // ── Towns ─────────────────────────────────────────────────────────────────
+  // Every town sits in an authored flat zone, and each structure additionally
+  // gets a foundation slab sunk to its lowest ground sample.
+  const addTown = (name: string, center: WorldPoint, rotation: number): void => {
+    const centerGround = groundAt(center.x, center.z);
+    const town = new THREE.Group();
+    town.name = name.toLowerCase().replace(/\s+/g, '_');
+    town.position.set(center.x, centerGround, center.z);
+    town.rotation.y = rotation;
+    root.add(town);
+
+    const cos = Math.cos(rotation);
+    const sin = Math.sin(rotation);
+    const toWorld = (lx: number, lz: number): WorldPoint => ({
+      x: center.x + lx * cos + lz * sin,
+      z: center.z - lx * sin + lz * cos,
+    });
+
+    const localMesh = (
+      localName: string,
+      lx: number,
+      lz: number,
+      width: number,
+      height: number,
+      depth: number,
+      meshMaterial: THREE.Material,
+      lift = 0,
+    ): void => {
+      const world = toWorld(lx, lz);
+      const worldGround = groundAt(world.x, world.z);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), meshMaterial);
+      mesh.name = `${town.name}_${localName}`;
+      mesh.position.set(lx, worldGround - centerGround + lift + height / 2, lz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      setRaycastLayers(mesh, ['world', 'noninteractive']);
+      town.add(mesh);
+      addCollider(world.x, worldGround + lift + height / 2, world.z, width, height, depth);
+    };
+
+    // Houses, each on a sunken foundation pad.
+    for (const [lx, lz, width, depth, height] of [
+      [-16, -14, 12, 9, 7],
+      [15, -15, 14, 10, 8],
+      [-18, 13, 11, 11, 6],
+      [16, 14, 12, 10, 7],
+      [0, 19, 8, 7, 5],
+      [-4, -4, 7, 6, 5],
+    ] as Array<[number, number, number, number, number]>) {
+      const world = toWorld(lx, lz);
+      const padLowest = lowestGroundUnder(world.x, world.z, width * 0.5 + 1, depth * 0.5 + 1);
+      const padLowestLocal = padLowest - centerGround;
+      localMesh('foundation', lx, lz, width + 2, Math.max(0.6, height + 0.4), depth + 2, foundationMaterial, -height);
+      void padLowestLocal;
+      localMesh('house', lx, lz, width, height, depth, stoneMaterial);
+      localMesh('roof', lx, lz, width + 1.8, 2.8, depth + 1.8, roofMaterial, height);
+    }
+
+    // Curtain wall with a gate gap on the north side.
+    const wallHeight = 5;
+    const halfSpan = 27;
+    for (const [lx, lz, width, depth] of [
+      [-halfSpan, 0, 1.4, 54],
+      [halfSpan, 0, 1.4, 54],
+      [0, -halfSpan, 34, 1.4],
+      [-20, halfSpan, 14, 1.4],
+      [20, halfSpan, 14, 1.4],
+    ] as Array<[number, number, number, number]>) {
+      localMesh('wall', lx, lz, width, wallHeight, depth, stoneDarkMaterial);
+      localMesh('battlement', lx, lz, width + 0.6, 1.2, depth + 0.6, stoneMaterial, wallHeight);
+    }
+    for (const lx of [-11, 11]) {
+      localMesh('gate_post', lx, halfSpan, 2.4, 7, 2.4, stoneDarkMaterial);
+    }
+    localMesh('gate_arch', 0, halfSpan, 24, 2, 2.4, woodMaterial, 7);
+
+    const wellWorld = toWorld(0, 0);
+    const well = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 1.2, 12), stoneDarkMaterial);
+    well.name = `${town.name}_well`;
+    well.position.set(0, groundAt(wellWorld.x, wellWorld.z) - centerGround + 0.6, 0);
+    well.receiveShadow = true;
+    setRaycastLayers(well, ['world', 'noninteractive']);
+    town.add(well);
+    addCollider(wellWorld.x, groundAt(wellWorld.x, wellWorld.z) + 0.6, wellWorld.z, 4.4, 1.2, 4.4);
+
+    const label = createLabelSprite(name, name === 'Emberfall' ? '#f0a45d' : '#8ed6a0', 18);
+    label.position.set(0, 24, -4);
+    town.add(label);
+    // Tagged last: `traverse` only sees what is already attached, so tagging
+    // here is what makes the whole town show up as one hierarchy row.
+    tagStaticLevelCategory(town, name);
+  };
+
+  addTown('Willowmere', { x: -318, z: 268 }, 0.18);
+  addTown('Emberfall', { x: 296, z: -262 }, -0.28);
+  addTown('Greenford', { x: -58, z: 316 }, 0.06);
+  // ── Crownspire Citadel ────────────────────────────────────────────────────
+  await report('Building Crownspire Citadel', 0.5);
+  const citadelBase = groundAt(0, 0);
+  const citadelRoot = new THREE.Group();
+  citadelRoot.name = 'crownspire_citadel';
+  citadelRoot.position.set(0, citadelBase, 0);
+  root.add(citadelRoot);
+
+  const addCitadelMesh = (
+    name: string,
+    x: number,
+    z: number,
+    width: number,
+    height: number,
+    depth: number,
+    meshMaterial: THREE.Material,
+    lift = 0,
+  ): void => {
+    const worldGround = groundAt(x, z);
+    const base = worldGround - citadelBase + lift;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), meshMaterial);
+    mesh.name = `crownspire_${name}`;
+    mesh.position.set(x, base + height / 2, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    setRaycastLayers(mesh, ['world', 'noninteractive']);
+    citadelRoot.add(mesh);
+    addCollider(x, worldGround + lift + height / 2, z, width, height, depth);
+  };
+
+  // Citadel terrace: one wide foundation slab under the whole keep.
+  {
+    // Dimensions come from `CITADEL_TERRACE` in the terrain module — the same
+    // constant that places respawn anchors on this floor. One definition, so the
+    // slab the player sees, the collider they stand on, and the height a respawn
+    // is seated at cannot drift apart.
+    const terraceLowest = lowestGroundUnder(0, 0, CITADEL_TERRACE.halfWidth, CITADEL_TERRACE.halfDepth);
+    const terraceHeight = Math.max(0.8, citadelBase - terraceLowest + 0.6);
+    const terraceTop = terraceLowest + CITADEL_TERRACE.topLift;
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(CITADEL_TERRACE.width, terraceHeight, CITADEL_TERRACE.depth),
+      foundationMaterial,
+    );
+    mesh.name = 'crownspire_terrace';
+    mesh.position.set(0, terraceLowest - citadelBase - terraceHeight * 0.5 + CITADEL_TERRACE.topLift, 0);
+    mesh.receiveShadow = true;
+    setRaycastLayers(mesh, ['world', 'noninteractive']);
+    citadelRoot.add(mesh);
+
+    // The collider, which this slab did not have.
+    //
+    // Every other citadel piece registers one (`addCitadelMesh` does it at the
+    // bottom, the tower shafts do it individually) — the terrace was the single
+    // exception, so the courtyard was a mesh the player could see and walk
+    // straight through, while the collision floor underneath stayed on bare
+    // terrain. Anywhere the slab's top sat above the terrain, the player stood
+    // inside the foundation with the floor above their head: the "two metres
+    // under the ground inside the castle" report, exactly.
+    //
+    // `addCollider` takes WORLD coordinates (see `addCitadelMesh`, which passes
+    // `worldGround + …` rather than the root-relative `base`), so the Y here is
+    // the world-space centre of the same box the mesh occupies, derived so the
+    // collider's top lands on the mesh's top exactly.
+    addCollider(
+      0,
+      terraceTop - terraceHeight * 0.5,
+      0,
+      CITADEL_TERRACE.width,
+      terraceHeight,
+      CITADEL_TERRACE.depth,
+    );
+  }
+
+  addCitadelMesh('keep', 0, 0, 30, 22, 24, stoneMaterial);
+  addCitadelMesh('keep_roof', 0, 0, 33, 4, 27, roofMaterial, 22);
+  addCitadelMesh('inner_hall', 0, -32, 24, 13, 15, stoneMaterial);
+  addCitadelMesh('inner_hall_roof', 0, -32, 27, 3, 18, roofMaterial, 13);
+
+  for (const [x, z] of [[-42, -26], [42, -26], [-42, 30], [42, 30]] as Array<[number, number]>) {
+    const worldGround = groundAt(x, z);
+    const base = worldGround - citadelBase;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5, 20, 8), stoneMaterial);
+    shaft.name = 'crownspire_tower_shaft';
+    shaft.position.set(x, base + 10, z);
+    shaft.castShadow = true;
+    setRaycastLayers(shaft, ['world', 'noninteractive']);
+    citadelRoot.add(shaft);
+    addCollider(x, worldGround + 10, z, 9, 20, 9);
+
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 2, 8), stoneDarkMaterial);
+    crown.name = 'crownspire_tower_crown';
+    crown.position.set(x, base + 21, z);
+    setRaycastLayers(crown, ['world', 'noninteractive']);
+    citadelRoot.add(crown);
+
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(5, 8, 8), roofMaterial);
+    spire.name = 'crownspire_tower_spire';
+    spire.position.set(x, base + 26, z);
+    spire.castShadow = true;
+    setRaycastLayers(spire, ['world', 'noninteractive']);
+    citadelRoot.add(spire);
+  }
+
+  for (const [x, z, width, depth] of [
+    [0, -46, 96, 2.6],
+    [-48, 2, 2.6, 76],
+    [48, 2, 2.6, 76],
+    [-26, 44, 44, 2.6],
+    [26, 44, 44, 2.6],
+  ] as Array<[number, number, number, number]>) {
+    addCitadelMesh('curtain', x, z, width, 11, depth, stoneDarkMaterial);
+    for (let offset = -Math.floor(width / 5); offset <= Math.floor(width / 5); offset += 1) {
+      if (width > depth) addCitadelMesh('battlement', x + offset * 5, z, 2.4, 1.6, depth + 1, stoneMaterial, 11);
+      else addCitadelMesh('battlement', x, z + offset * 5, width + 1, 1.6, 2.4, stoneMaterial, 11);
+    }
+  }
+  for (const x of [-9, 9]) {
+    addCitadelMesh('gate', x, 44, 4, 12, 3, woodMaterial);
+  }
+  for (const [x, z] of [[-34, 10], [34, 10], [-34, -34], [34, -34]] as Array<[number, number]>) {
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 8), roofMaterial);
+    banner.name = 'citadel_banner';
+    banner.position.set(x, groundAt(x, z) - citadelBase + 14, z);
+    banner.material.side = THREE.DoubleSide;
+    setRaycastLayers(banner, ['world', 'noninteractive']);
+    citadelRoot.add(banner);
+  }
+  const citadelLabel = createLabelSprite('CROWNSPIRE CITADEL', '#f2d06b', 26);
+  citadelLabel.position.set(0, 46, 0);
+  citadelRoot.add(citadelLabel);
+  // Tagged after construction so `traverse` sees every citadel mesh.
+  tagStaticLevelCategory(citadelRoot, 'Crownspire Citadel');
+
+  // ── Verdant Hollow: the forest faction tree fort ─────────────────────────
+  await report('Raising the Verdant Hollow', 0.6);
+  const fortCenter = { x: 356, z: 292 };
+  const fortBase = groundAt(fortCenter.x, fortCenter.z);
+  const fortRoot = new THREE.Group();
+  fortRoot.name = 'verdant_hollow_fort';
+  fortRoot.position.set(fortCenter.x, fortBase, fortCenter.z);
+  root.add(fortRoot);
+
+  const addFortMesh = (
+    name: string,
+    lx: number,
+    lz: number,
+    width: number,
+    height: number,
+    depth: number,
+    meshMaterial: THREE.Material,
+    lift = 0,
+  ): void => {
+    const worldX = fortCenter.x + lx;
+    const worldZ = fortCenter.z + lz;
+    const worldGround = groundAt(worldX, worldZ);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), meshMaterial);
+    mesh.name = `verdant_${name}`;
+    mesh.position.set(lx, worldGround - fortBase + lift + height / 2, lz);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    setRaycastLayers(mesh, ['world', 'noninteractive']);
+    fortRoot.add(mesh);
+    addCollider(worldX, worldGround + lift + height / 2, worldZ, width, height, depth);
+  };
+
+  // Raised timber platform on trunk stilts, levelled above the forest floor.
+  const fortPlatform = 8;
+  addFortMesh('platform', 0, 0, 48, 1.6, 48, woodMaterial, fortPlatform);
+  for (const [lx, lz] of [[-20, -20], [20, -20], [-20, 20], [20, 20], [0, 0], [0, -20], [0, 20], [-20, 0], [20, 0]] as Array<[number, number]>) {
+    const worldX = fortCenter.x + lx;
+    const worldZ = fortCenter.z + lz;
+    const worldGround = groundAt(worldX, worldZ);
+    addFortMesh('stilts', lx, lz, 3.2, Math.max(2, fortPlatform - (worldGround - fortBase)), 3.2, verdantBarkMaterial, 0);
+  }
+  for (const [lx, lz, w, d] of [
+    [-14, -14, 12, 10],
+    [14, -14, 12, 10],
+    [-14, 14, 12, 10],
+    [14, 14, 12, 10],
+  ] as Array<[number, number, number, number]>) {
+    addFortMesh('longhouse', lx, lz, w, 7, d, verdantBarkMaterial, fortPlatform + 0.8);
+    addFortMesh('thatch', lx, lz, w + 2.4, 3.4, d + 2.4, leafDarkMaterial, fortPlatform + 7.8);
+  }
+  for (const [lx, lz] of [[-23, 0], [23, 0], [0, -23], [0, 23]] as Array<[number, number]>) {
+    addFortMesh('palisade', lx, lz, lx === 0 ? 46 : 2.2, 6, lz === 0 ? 46 : 2.2, woodMaterial, fortPlatform + 0.8);
+  }
+  const fortLabel = createLabelSprite('VERDANT HOLLOW', '#8fd07a', 24);
+  fortLabel.position.set(0, fortPlatform + 28, 0);
+  fortRoot.add(fortLabel);
+  // Tagged after construction so `traverse` sees every fort mesh.
+  tagStaticLevelCategory(fortRoot, 'Verdant Hollow');
+
+  // ── Outposts ──────────────────────────────────────────────────────────
+  //
+  // THE AUTHORED XZ IS THE STANDING SPOT, NOT THE BUILDING FOOTPRINT
+  // ---------------------------------------------------------------------
+  // `(x, z)` is the outpost's anchor: it is what `AURELIA_ANCHORS` publishes,
+  // what `AURELIA_STARTING_SPAWN` is derived from (`sunwell-meadow` is zone 0),
+  // and what `AURELIA_RESPAWN_ANCHORS` sends a dead player back to. Building the
+  // tower ON that point is a soft-lock, and not a subtle one.
+  //
+  // `resolveMovement` validates a step against `overlapsAnyBox`, and a player
+  // capsule standing inside a box has `dx === 0 && dz === 0` for every candidate
+  // until it is `halfExtent + radius` metres clear — 4.3 m here. No single step
+  // can ever be that long, so the full move, both axis-separated slides and the
+  // dynamic-blocker escape all fail, `resolveMovement` returns `{x: 0, y, z: 0}`
+  // every tick, and the player stands in the tower unable to walk, jump out, or
+  // even take a step. The spawn nudge does not save it either: it asks the nav
+  // grid, which is stamped on a debounce and is not yet authoritative at the
+  // moment the player is placed.
+  //
+  // So the geometry moves and the anchor keeps its meaning: the outpost is built
+  // a clear distance away, and `(x, z)` stays the open ground you arrive on. The
+  // offset is comfortably larger than the 4.3 m an escape needs, and the hall
+  // moves with the tower so the pair still reads as one camp.
+  const OUTPOST_BUILD_OFFSET_Z = 15;
+
+  const addOutpost = (name: string, x: number, z: number, towerHeight = 12): void => {
+    // The authored point stays the anchor; the BUILDING sits south of it.
+    const buildX = x;
+    const buildZ = z + OUTPOST_BUILD_OFFSET_Z;
+    const base = groundAt(buildX, buildZ);
+    const outpostRoot = new THREE.Group();
+    outpostRoot.name = `${name.toLowerCase().replace(/\s+/g, '_')}_outpost`;
+    outpostRoot.position.set(buildX, base, buildZ);
+    root.add(outpostRoot);
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, towerHeight, 8), stoneMaterial);
+    shaft.name = `${name}_tower`;
+    shaft.position.y = towerHeight / 2;
+    shaft.castShadow = true;
+    setRaycastLayers(shaft, ['world', 'noninteractive']);
+    outpostRoot.add(shaft);
+    addCollider(buildX, base + towerHeight / 2, buildZ, 7, towerHeight, 7);
+
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 1.6, 8), stoneDarkMaterial);
+    crown.name = `${name}_crown`;
+    crown.position.y = towerHeight + 0.8;
+    setRaycastLayers(crown, ['world', 'noninteractive']);
+    outpostRoot.add(crown);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(4, 4, 8), roofMaterial);
+    roof.name = `${name}_roof`;
+    roof.position.y = towerHeight + 3.6;
+    outpostRoot.add(roof);
+
+    placeOnTerrain(`${name}_hall`, buildX + 12, buildZ, 11, 8, 6, stoneMaterial);
+
+    const label = createLabelSprite(name, '#c6e5ff', 11);
+    label.position.set(0, towerHeight + 12, 0);
+    outpostRoot.add(label);
+    // Tagged after construction so it covers what was just built.
+    tagStaticLevelCategory(outpostRoot, `${name} Outpost`);
+  };
+
+  addOutpost('Greenward', -196, 92);
+  addOutpost('Sunwell', 178, 128);
+  addOutpost('Ash Watch', -142, -236, 14);
+  addOutpost('Riverwatch', 196, -104);
+  addOutpost('Saltgate', 22, -128, 11);
+
+  // ── Vendor stalls ─────────────────────────────────────────────────────────
+  await report('Opening the market stalls', 0.68);
+  // A market stall per vendor: a counter, an awning, crates, and a hanging
+  // sign. The interaction ring is implicit — the economy service treats the
+  // vendor's authored XZ as the trigger position, so the geometry only has to
+  // read as a stall the player walks up to.
+  for (const vendor of AURELIA_VENDORS) {
+    const base = groundAt(vendor.x, vendor.z);
+    const stall = new THREE.Group();
+    stall.name = `${vendor.id}_stall`;
+    stall.position.set(vendor.x, base, vendor.z);
+    root.add(stall);
+
+    const verdant = vendor.faction === 'verdant';
+    const counterMaterial = verdant ? verdantBarkMaterial : woodMaterial;
+    const clothMaterial = verdant ? verdantLeafMaterial : roofMaterial;
+
+    // Counter, sunk to the lowest ground under the footprint.
+    const counterHalfWidth = 3.2;
+    const counterHalfDepth = 1.4;
+    const counterLowest = lowestGroundUnder(vendor.x, vendor.z, counterHalfWidth, counterHalfDepth);
+    const counterHeight = Math.max(1.0, base - counterLowest + 1.1);
+    const counter = new THREE.Mesh(
+      new THREE.BoxGeometry(counterHalfWidth * 2, counterHeight, counterHalfDepth * 2),
+      counterMaterial,
+    );
+    counter.name = `${vendor.id}_counter`;
+    counter.position.set(0, counterLowest - base + counterHeight * 0.5, 0);
+    counter.castShadow = true;
+    counter.receiveShadow = true;
+    setRaycastLayers(counter, ['world', 'noninteractive']);
+    stall.add(counter);
+    addCollider(vendor.x, counterLowest + counterHeight * 0.5, vendor.z, counterHalfWidth * 2, counterHeight, counterHalfDepth * 2);
+
+    // Awning posts and roof.
+    for (const [ox, oz] of [[-2.6, -1.1], [2.6, -1.1], [-2.6, 1.1], [2.6, 1.1]] as Array<[number, number]>) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.4, 0.3), counterMaterial);
+      post.name = `${vendor.id}_post`;
+      post.position.set(ox, counterLowest - base + counterHeight + 1.7, oz);
+      post.castShadow = true;
+      setRaycastLayers(post, ['world', 'noninteractive']);
+      stall.add(post);
+    }
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.3, 3.4), clothMaterial);
+    awning.name = `${vendor.id}_awning`;
+    awning.position.set(0, counterLowest - base + counterHeight + 3.5, 0);
+    awning.castShadow = true;
+    setRaycastLayers(awning, ['world', 'noninteractive']);
+    stall.add(awning);
+
+    // Crates beside the stall, purely visual dressing.
+    for (let index = 0; index < 3; index += 1) {
+      const cx = -3.4 - (index % 2) * 0.9;
+      const cz = -0.8 + index * 0.9;
+      const size = 0.7 + (index % 2) * 0.25;
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), counterMaterial);
+      crate.name = `${vendor.id}_crate`;
+      crate.position.set(cx, groundAt(vendor.x + cx, vendor.z + cz) - base + size * 0.5, cz);
+      crate.castShadow = true;
+      setRaycastLayers(crate, ['world', 'noninteractive']);
+      stall.add(crate);
+    }
+
+    const sign = createLabelSprite(vendor.name.toUpperCase(), verdant ? '#8fd07a' : '#f0c07a', 12);
+    sign.position.set(0, counterLowest - base + counterHeight + 6, 0);
+    stall.add(sign);
+    // Tagged after construction so the whole stall becomes one hierarchy row.
+    tagStaticLevelCategory(stall, 'Vendor Stalls');
+  }
+
+  // ── Quest NPCs ───────────────────────────────────────────────────────────
+  //
+  // The bounty board and the smith. `AURELIA_NPCS` is the AUTHORITATIVE position
+  // list — the same table the client's proximity check and the SERVER's visit
+  // validation both read — so this is a renderer for it and not a second source
+  // of coordinates. Moving an NPC means editing the shared table, and this
+  // follows automatically.
+  //
+  // PARENTED INTO THE LEVEL GROUP DELIBERATELY. That is what makes add and
+  // teardown free: `buildAureliaFrontierAsync` mounts the level, registers the
+  // subtree for culling and tags it for the scene hierarchy, and
+  // `clearActiveLevelHelper` disposes every geometry and material under it. Owning
+  // these from the director instead would mean a second lifecycle to keep correct
+  // for two objects that never change during a session.
+  //
+  // THE GEOMETRY IS PER-MESH AND DELIBERATELY NOT SHARED. The level teardown
+  // disposes whatever it finds, so a hoisted or cached `BoxGeometry` would be
+  // destroyed out from under every other mesh using it — which is exactly the
+  // trap `AvatarBuilder`'s module-level `geometryCache` presents. Two NPCs at six
+  // primitives each is not a case worth optimising.
+  //
+  // Y IS READ, NEVER AUTHORED. `groundAt` samples the terrain, so both land on
+  // Sunwell's flat pad (which resolves to 2.9 m) regardless of what the heightmap
+  // does later. Hard-coding 2.9 would be right today and wrong the moment anyone
+  // touches the terrain.
+  await report('Posting the bounty board', 0.70);
+  const npcMaterial = material(0x5a4a33);
+  const npcAccentMaterial = material(0x8a6a32);
+
+  for (const npc of AURELIA_NPCS) {
+    const base = groundAt(npc.x, npc.z);
+    const stand = new THREE.Group();
+    stand.name = npc.id;
+    stand.position.set(npc.x, base, npc.z);
+    root.add(stand);
+
+    const isBoard = npc.id === SUNWELL_BOARD_NPC_ID;
+
+    if (isBoard) {
+      // A notice board IS a board on posts, so it is built as one rather than as
+      // an abstract marker: two posts, a panel, a pitched cap. A player who walks
+      // up to this should be able to read what it is without a nameplate.
+      for (const ox of [-0.8, 0.8]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.5, 0.22), npcMaterial);
+        post.name = `${npc.id}_post`;
+        post.position.set(ox, 1.25, 0);
+        post.castShadow = true;
+        setRaycastLayers(post, ['world', 'noninteractive']);
+        stand.add(post);
+      }
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.3, 0.14), npcAccentMaterial);
+      panel.name = `${npc.id}_panel`;
+      panel.position.set(0, 2.05, 0);
+      panel.castShadow = true;
+      setRaycastLayers(panel, ['world', 'noninteractive']);
+      stand.add(panel);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 0.42), npcMaterial);
+      cap.name = `${npc.id}_cap`;
+      cap.position.set(0, 2.78, 0);
+      cap.castShadow = true;
+      setRaycastLayers(cap, ['world', 'noninteractive']);
+      stand.add(cap);
+
+      // A collider, and a SMALL one. `placeOnTerrain` documents why this matters:
+      // a player capsule standing inside a collider box reads `dx === 0 && dz === 0`
+      // for every escape candidate until it is clear by `halfExtent + radius`, so
+      // an oversized box is a soft-lock rather than a subtle one. The board is
+      // thin, so its collider is too.
+      addCollider(npc.x, base + 1.4, npc.z, 2.2, 2.8, 0.5);
+    } else {
+      // The smith, as a figure. Proportioned from `MODEL_PROFILES` in
+      // `AvatarBuilder` — the same blocky silhouette the player and every remote
+      // player already uses, so an NPC standing next to a player reads as the same
+      // kind of body. Built from primitives rather than `createAvatarGroup` for
+      // the shared-geometry reason above, and because `createAvatarGroup` tags
+      // every descendant `playerModel = true`, which would put an NPC into the
+      // player raycast path.
+      const legHeight = 0.72;
+      const torsoHeight = 0.78;
+      const body = new THREE.Group();
+      body.position.set(0, 0, 0);
+
+      for (const ox of [-0.16, 0.16]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, legHeight, 0.24), npcMaterial);
+        leg.position.set(ox, legHeight * 0.5, 0);
+        leg.castShadow = true;
+        setRaycastLayers(leg, ['world', 'noninteractive']);
+        body.add(leg);
+      }
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.58, torsoHeight, 0.34), npcAccentMaterial);
+      torso.position.set(0, legHeight + torsoHeight * 0.5, 0);
+      torso.castShadow = true;
+      setRaycastLayers(torso, ['world', 'noninteractive']);
+      body.add(torso);
+
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), material(0xd8b48c));
+      head.position.set(0, legHeight + torsoHeight + 0.17, 0);
+      head.castShadow = true;
+      setRaycastLayers(head, ['world', 'noninteractive']);
+      body.add(head);
+
+      // An anvil beside him, because a smith standing next to nothing is a
+      // question and a smith standing next to an anvil is an answer. Two boxes:
+      // the base and the waist.
+      const anvilBase = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.3, 0.5), npcMaterial);
+      anvilBase.position.set(1.2, 0.15, 0.3);
+      anvilBase.castShadow = true;
+      setRaycastLayers(anvilBase, ['world', 'noninteractive']);
+      body.add(anvilBase);
+      const anvilWaist = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.24, 0.3), npcMaterial);
+      anvilWaist.position.set(1.2, 0.42, 0.3);
+      anvilWaist.castShadow = true;
+      setRaycastLayers(anvilWaist, ['world', 'noninteractive']);
+      body.add(anvilWaist);
+
+      stand.add(body);
+      // Torso only — a full-body collider would be a box the player has to escape,
+      // and the quest ring is proximity on the AUTHORITY side, not a wall.
+      addCollider(npc.x, base + 0.9, npc.z, 0.9, 1.8, 0.6);
+    }
+
+    const label = createLabelSprite(npc.label.toUpperCase(), '#f0c07a', 11);
+    label.position.set(0, isBoard ? 3.6 : 2.6, 0);
+    stand.add(label);
+    // Tagged after construction so the whole stand becomes one hierarchy row.
+    tagStaticLevelCategory(stand, 'Quest NPCs');
+  }
+
+  // ── River and bridges ─────────────────────────────────────────────────────
+  await report('Cutting the river', 0.72);
+  const riverPath = (t: number): WorldPoint => {
+    const z = -420 + t * 840;
+    return { x: 244 + Math.sin(t * Math.PI * 2.4) * 46, z };
+  };
+  for (const t of [0.22, 0.46, 0.7]) {
+    const point = riverPath(t);
+    const previous = riverPath(Math.max(0, t - 0.01));
+    const next = riverPath(Math.min(1, t + 0.01));
+    const angle = Math.atan2(next.z - previous.z, next.x - previous.x);
+    const y = groundAt(point.x, point.z);
+    addBox('aurelia_bridge', point.x, y + 0.45, point.z, 34, 0.7, 9, woodMaterial, -angle);
+    addBox('bridge_rail', point.x, y + 1.5, point.z, 34, 0.3, 0.3, stoneDarkMaterial, -angle);
+  }
+  {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    const steps = 90;
+    const halfWidth = 13;
+    for (let step = 0; step <= steps; step += 1) {
+      const t = step / steps;
+      const point = riverPath(t);
+      const previous = riverPath(Math.max(0, t - 0.01));
+      const next = riverPath(Math.min(1, t + 0.01));
+      const dx = next.x - previous.x;
+      const dz = next.z - previous.z;
+      const length = Math.hypot(dx, dz) || 1;
+      const px = -dz / length;
+      const pz = dx / length;
+      for (const side of [-1, 1]) {
+        const vx = point.x + px * halfWidth * side;
+        const vz = point.z + pz * halfWidth * side;
+        positions.push(vx, Math.max(AURELIA_SEA_LEVEL + 0.35, groundAt(vx, vz) + 0.14), vz);
+      }
+    }
+    for (let step = 0; step < steps; step += 1) {
+      const base = step * 2;
+      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const river = new THREE.Mesh(geometry, waterMaterial);
+    river.name = 'aurelia_river';
+    tagStaticLevelCategory(river, 'River');
+    river.renderOrder = 1;
+    setRaycastLayers(river, ['world', 'noninteractive']);
+    root.add(river);
+  }
+
+  // ── Level barrier ─────────────────────────────────────────────────────────
+  // A visible wall of rock along the barrier. The walkability gate and the
+  // collision slope check turn the player back well before reaching this, so it
+  // reads as terrain rather than as an invisible wall.
+  await report('Sealing the frontier', 0.78);
+  for (let index = 0; index < 340; index += 1) {
+    const angle = (index / 340) * Math.PI * 2;
+    const radius = AURELIA_PLAYABLE_HALF + 8 + (random() - 0.5) * 16;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    if (isAureliaOcean(x, z)) continue;
+    const scale = 10 + random() * 9;
+    instancedProps.addRock(
+      getAureliaRegionId(x, z),
+      'rampart-rock',
+      unitRockGeometry,
+      stoneDarkMaterial,
+      x,
+      groundAt(x, z) + scale * 0.3,
+      z,
+      scale,
+      random() * Math.PI,
+      random() * Math.PI,
+      random() * Math.PI,
+    );
+  }
+
+  // ── Scattered props ───────────────────────────────────────────────────────
+  // Collider count is deliberately limited: the nav mesh rebuilds every frame,
+  // so thousands of tree colliders would dominate the frame budget. Large trees
+  // and boulders get a collider; everything else is visual only.
+  const isPlacementClear = (x: number, z: number, roadClearance: number): boolean => {
+    if (isOutsideAureliaBounds(x, z, -6)) return false;
+    if (isAureliaOcean(x, z)) return false;
+    if (isInsideFlatZone(x, z, 4)) return false;
+    if (getAureliaRoadDistance(x, z) < roadClearance) return false;
+    return true;
+  };
+
+  // Forest: density driven, so the east is old growth and the west stays open.
+  await report('Growing the Verdant Deep', 0.84);
+  const TREE_COUNT = 5200;
+  for (let index = 0; index < TREE_COUNT; index += 1) {
+    const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+    const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+    const density = getAureliaForestDensity(x, z);
+    if (density < 0.08 || random() > density) continue;
+    if (!isPlacementClear(x, z, 6)) continue;
+
+    const regionId = getAureliaRegionId(x, z);
+    const verdant = x > AURELIA_FOREST_EDGE - 120;
+    const y = groundAt(x, z);
+    const trunkMaterial = verdant ? verdantBarkMaterial : barkMaterial;
+    const canopyMaterial = verdant ? verdantLeafMaterial : leafMaterial;
+    const height = 8 + random() * 9 + density * 4;
+    instancedProps.addCylinder(regionId, 'tree-trunk', unitCylinderGeometry, trunkMaterial, x, y + height / 2, z, 0.55, height);
+    for (let layer = 0; layer < 3; layer += 1) {
+      instancedProps.addCone(
+        regionId,
+        layer % 2 === 0 ? 'tree-canopy-light' : 'tree-canopy-dark',
+        unitConeGeometry,
+        layer % 2 === 0 ? canopyMaterial : leafDarkMaterial,
+        x,
+        y + height * 0.72 + layer * 2.6,
+        z,
+        3.6 - layer * 0.75,
+        5.2,
+      );
+    }
+    // Only the TALL trees get a collider, and that is a load-time decision with a
+    // visible consequence, so the threshold is where the cost goes.
+    //
+    // A collider here is not a physics proxy — it is a full ECS entity with
+    // components (`AureliaFrontierWorldBuilder.ts:1295`), created in the 95–99 %
+    // phase, which is the phase that looks like a hang. The nav mesh is rasterised
+    // from every one of them afterwards, off the progress bar entirely.
+    //
+    // 13 m was a share of the height distribution that happened to be authored
+    // rather than chosen: `8 + random()*9 + density*4` tops out at 21 and bottoms
+    // at 8, so 13 catches roughly the upper third. Raised to 16 — which takes the
+    // top ~25 % — for two reasons that point the same way: a 4 m trunk is not
+    // something a player walks into and feels, and a player who cannot walk
+    // through the distant treeline can still see it, so the collider is buying
+    // blocking behaviour for trees nobody interacts with.
+    //
+    // The trade is stated rather than hidden: tall trees stay solid, short ones
+    // become passable, and a player who notices a specific tree is walk-through
+    // now has a lever to raise this.
+    if (height > 16) addCollider(x, y + 3, z, 1.3, 6, 1.3);
+    // Yield periodically: a 5,200-iteration loop with several instanced adds per
+    // tree is long enough to stall the frame and freeze the loading overlay.
+    if ((index + 1) % 800 === 0) {
+      await report('Growing the Verdant Deep', 0.84 + 0.03 * (index / TREE_COUNT));
+    }
+  }
+
+  // Boulders and outcrops, denser high on the mountain spine.
+  await report('Scattering boulders', 0.9);
+  const ROCK_COUNT = 900;
+  for (let index = 0; index < ROCK_COUNT; index += 1) {
+    const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+    const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+    if (!isPlacementClear(x, z, 5)) continue;
+    const y = groundAt(x, z);
+    if (y < 16 && random() > 0.25) continue;
+    const scale = 0.8 + random() * 2.6;
+    instancedProps.addRock(
+      getAureliaRegionId(x, z),
+      index % 3 === 0 ? 'rock-dark' : 'rock-light',
+      unitRockGeometry,
+      index % 3 === 0 ? stoneDarkMaterial : stoneMaterial,
+      x,
+      y + scale * 0.4,
+      z,
+      scale,
+      random() * Math.PI,
+      random() * Math.PI,
+      random() * Math.PI,
+    );
+    if (scale > 2) addCollider(x, y + scale * 0.4, z, scale * 1.6, scale, scale * 1.6);
+    if ((index + 1) % 300 === 0) {
+      await report('Scattering boulders', 0.9 + 0.03 * (index / ROCK_COUNT));
+    }
+  }
+
+  // Ground foliage: crossed-quad alpha-tested cards. The earlier cone-based
+  // "tufts" read as little triangles poking out of the ground, so this replaces
+  // them with the two-quads-crossed look used by the 2D foliage system. Cards
+  // are instanced per sector, so tens of thousands still cost one draw call.
+  await report('Dressing the lowlands', 0.93);
+  const GRASS_CARD_COUNT = 9000;
+  const unitCardGeometry = createUnitCrossQuadGeometry();
+  const grassCardMaterial = createFoliageCardMaterial('grass', 0.5);
+  const fernCardMaterial = createFoliageCardMaterial('fern', 0.35);
+  const reedCardMaterial = createFoliageCardMaterial('reed', 0.6);
+
+  for (let index = 0; index < GRASS_CARD_COUNT; index += 1) {
+    const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+    const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+    const density = getAureliaForestDensity(x, z);
+    // Grass thins out in the deep forest, where ferns and shade plants take over.
+    if (random() < density * 0.75) continue;
+    if (!isPlacementClear(x, z, 2.5)) continue;
+    const y = groundAt(x, z);
+    if (y < AURELIA_SEA_LEVEL + 0.3) continue;
+
+    const regionId = getAureliaRegionId(x, z);
+    // A forest floor gets ferns, open lowland gets grass, and damp river
+    // bottoms get reeds, so the three card types read as distinct biomes.
+    const kind = density > 0.35 ? 1 : random() < 0.12 ? 2 : 0;
+    const material = kind === 1 ? fernCardMaterial : kind === 2 ? reedCardMaterial : grassCardMaterial;
+    const width = kind === 1 ? 1.6 + random() * 1.1 : 0.9 + random() * 0.8;
+    const height = kind === 1 ? 0.8 + random() * 0.7 : 0.45 + random() * 0.55;
+
+    instancedProps.addFoliageCard(
+      regionId,
+      kind === 1 ? 'fern-card' : kind === 2 ? 'reed-card' : 'grass-card',
+      unitCardGeometry,
+      material,
+      x,
+      y - 0.05,
+      z,
+      width,
+      height,
+      random() * Math.PI,
+    );
+    if ((index + 1) % 2000 === 0) {
+      await report('Dressing the lowlands', 0.93 + 0.02 * (index / GRASS_CARD_COUNT));
+    }
+  }
+
+  // Shattered grove ruins: a landmark ruin field in Crown territory.
+  for (let index = 0; index < 18; index += 1) {
+    const angle = (index / 18) * Math.PI * 2;
+    const x = -232 + Math.cos(angle) * 30;
+    const z = 168 + Math.sin(angle) * 30;
+    const y = groundAt(x, z);
+    const height = 5 + random() * 8;
+    addBox('shattered_column', x, y + height / 2, z, 2.4, height, 2.4, stoneDarkMaterial, angle);
+    addCollider(x, y + height / 2, z, 2.4, height, 2.4);
+  }
+  const groveLabel = createLabelSprite('SHATTERED GROVE', '#b8d5a0', 18);
+  groveLabel.position.set(-232, groundAt(-232, 168) + 20, 168);
+  root.add(groveLabel);
+
+  // Regional name labels.
+  for (const region of AURELIA_REGIONS) {
+    if (region.id === 'crownspire') continue;
+    const tint = region.faction === 'verdant' ? '#8fd07a' : '#9fc4e8';
+    const label = createLabelSprite(region.label.toUpperCase(), tint, region.faction === 'verdant' ? 20 : 16);
+    label.position.set(region.x, groundAt(region.x, region.z) + 48, region.z);
+    root.add(label);
+  }
+
+  // Directional boundary markers naming each side of the frontier.
+  for (const [text, angle] of [
+    ['OCEAN OF AURELIA', Math.PI],
+    ['VERDANT DEEP', 0],
+    ['STONECRAG SPINE', -Math.PI / 2],
+    ['SUNWARD DOWNS', Math.PI / 2],
+  ] as Array<[string, number]>) {
+    const radius = AURELIA_PLAYABLE_HALF - 30;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    const marker = createLabelSprite(text, '#d8c48a', 22);
+    marker.position.set(x, groundAt(x, z) + 36, z);
+    root.add(marker);
+  }
+
+  instancedProps.build(root);
+  // `build()` keeps the meshes attached; only teardown calls `dispose()`.
+  instancedProps.releaseSources();
+  await report('Waking the frontier', 0.95);
+
+  // ── Population zones ──────────────────────────────────────────────────────
+  // Spawners are no longer scattered uniformly across the whole map. Each
+  // spawner belongs to a named zone that carries its own roster, level band,
+  // and population cap, and most zones stay locked until the player walks into
+  // them. See AureliaSpawnZones for the authored table.
+  const entityManager = Engine.getEntityManager();
+  // Segments per spawner ring. 48 was the old value and it is plenty: these are
+  // straight-line gizmos with `depthTest: false`, so there is no silhouette
+  // curvature to resolve. Declared here rather than down with CHUNK_SIZE because
+  // the spawner loop below runs first, and a `const` further down the file would
+  // still be in its temporal dead zone when this runs.
+  const RING_SEGMENTS = 48;
+  // The single parent for every spawner gizmo, created next to the zones loop
+  // rather than inside it so it exists whether or not any zone places a site.
+  // Named `EDITOR_OVERLAY_GROUP_NAME` so `EditorOverlayVisibility` suppresses
+  // the whole set when the client enters play mode — these are authoring
+  // affordances (`depthTest: false`, `renderOrder: 900`, drawn over the
+  // combat), and the zone rings hang off the same name so one flag covers both.
+  const overlayRoot = new THREE.Group();
+  overlayRoot.name = EDITOR_OVERLAY_GROUP_NAME;
+  root.add(overlayRoot);
+  for (const zone of AURELIA_SPAWN_ZONES) {
+    // Rejection-sample the zone's spawner sites on walkable, above-water
+    // ground. The density of attempts is bounded, so a badly placed zone
+    // degrades to fewer spawners rather than stalling the build.
+    const placedSites: WorldPoint[] = [];
+    for (let index = 0; index < zone.spawnerCount; index++) {
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const angle = random() * Math.PI * 2;
+        const distance = Math.sqrt(random()) * zone.radius;
+        const x = zone.x + Math.cos(angle) * distance;
+        const z = zone.z + Math.sin(angle) * distance;
+        if (!isAureliaWalkable(x, z)) continue;
+        const y = groundAt(x, z);
+        if (y < AURELIA_SEA_LEVEL + 0.5) continue;
+        // Keep spawners apart so their populations do not merge into one clump.
+        const minSeparation = zone.spawnRadius * 2;
+        if (placedSites.some((site) => distanceSquared(site, { x, z }) < minSeparation * minSeparation)) continue;
+        placedSites.push({ x, z });
+
+        const spawner = entityManager?.createEntity('AureliaEnemySpawner', {
+          position: { x, y: y + 0.2, z },
+          rotation: { x: 0, y: 0, z: 0 },
+        });
+        if (!spawner) break;
+        spawner.addComponent({
+          name: 'enemySpawner',
+          data: {
+            // `aureliaZoneId` is what the spawn system keys off. The pool and
+            // level stay in the component too so the editor Inspector can
+            // still show and tweak them by hand.
+            aureliaZoneId: zone.id,
+            // `enemyPool` below is DISPLAY-ONLY on a zoned spawner, and that is
+            // worth knowing before anyone edits it in the Inspector. A spawner
+            // tagged with `aureliaZoneId` is owned by that zone, so the roster
+            // the zone decides is the roster that is used: the evaluator's
+            // `registry.roll(zone, …)` branch returns the enemy AND its
+            // `packRole`, and `pickSpawnerEntry(spawner.enemyPool)` in the
+            // untagged branch is never reached.
+            //
+            // So this copy exists for the Inspector to show, and to keep the
+            // component self-describing — not because editing it does anything.
+            // Changing a district's composition means changing its `roster` in
+            // `AureliaSpawnZones`, not this.
+            zone: zone.label,
+            biome: zone.biome,
+            zoneLevel: zone.level,
+            levelVariance: zone.levelVariance,
+            locked: zone.locked,
+            maxAlive: Math.max(1, Math.ceil(zone.populationCap / Math.max(1, placedSites.length))),
+            spawnRadius: zone.spawnRadius,
+            spawnIntervalSec: 9,
+            // Keep the spawner markers readable during play. They are the only
+            // in-world signal of where a zone's population comes from and how
+            // wide its leash is, and they default to hidden. Debug overlays
+            // that must not appear can still set this back to true.
+            hideInPlay: false,
+            // Carries the roster's `packRole` through unchanged, which matters
+            // for the ONE path that does read it: a spawner whose zone id is
+            // cleared in the Inspector becomes untagged, falls to the untagged
+            // branch, and would otherwise lose every role on the way.
+            //
+            // The inline parameter type is deliberately NOT restated. It used to
+            // list three fields, which is a structural copy of the roster's own
+            // type — so any field added to `AureliaZoneEnemy` was silently
+            // dropped at this exact line, and a role could be added to the
+            // content and appear to work. Letting the type come from the roster
+            // makes that class of edit a compile error instead.
+            enemyPool: zone.roster.map((entry) => ({
+              enemyType: entry.enemyType,
+              variantId: entry.variantId,
+              weight: entry.weight,
+              packRole: entry.packRole,
+            })),
+          },
+        });
+
+        // Spawner gizmo: a translucent column over the site plus rings.
+        //
+        // TWO RINGS, because there are two different circles and drawing one of
+        // them was actively misleading. The old gizmo drew a single ring at
+        // `zone.spawnRadius` (12-16 m) and the comment claimed it was "the leash
+        // the spawned enemies inherit". It is not — the leash is the whole
+        // district, `zone.radius` (110-160 m), assigned in the spawner evaluator.
+        // So the one thing the player could see was a box an order of magnitude
+        // SMALLER than the one the mobs were actually free to walk in, and it
+        // read as the leash: "they are stuck in this little circle". They were
+        // not stuck; the circle was lying.
+        //
+        //   inner  — where a new mob can APPEAR (the spawn radius)
+        //   outer  — where it is allowed to GO   (the leash, i.e. the district)
+        //
+        // The two coincide only when a district is tiny, which is why the lie
+        // survived as long as the starting meadow.
+        //
+        // `depthTest: false` keeps both readable through terrain, and the rings
+        // carry `editorNonPickable` so clicking the ground inside a spawner does
+        // not grab the gizmo.
+        const gizmo = new THREE.Group();
+        gizmo.name = `aurelia_spawner_gizmo_${zone.id}`;
+
+        const column = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.35, 0.35, 6, 8, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: zone.locked ? 0xd08a5f : 0x5fd0c8,
+            transparent: true,
+            opacity: 0.28,
+            depthTest: false,
+            side: THREE.DoubleSide,
+          }),
+        );
+        column.position.set(x, 3, z);
+        gizmo.add(column);
+
+        // Built by hand rather than with `setFromPoints`, which allocates a
+        // fresh Vector3 per segment and a fresh BufferGeometry per ring.
+        // Each ring gets its OWN buffer: two BufferAttributes over one shared
+        // array would be the same geometry, so the second ring would overwrite
+        // the first's vertices and both would draw the outer circle.
+        const makeRing = (radius: number, opacity: number): THREE.Line => {
+          const positions = new Float32Array((RING_SEGMENTS + 1) * 3);
+          for (let i = 0; i <= RING_SEGMENTS; i++) {
+            const a = (i / RING_SEGMENTS) * Math.PI * 2;
+            positions[i * 3] = x + Math.cos(a) * radius;
+            positions[i * 3 + 1] = y + 0.35;
+            positions[i * 3 + 2] = z + Math.sin(a) * radius;
+          }
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+          const line = new THREE.Line(
+            geometry,
+            new THREE.LineBasicMaterial({
+              color: zone.locked ? 0xd08a5f : 0x5fd0c8,
+              transparent: true,
+              opacity,
+              depthTest: false,
+            }),
+          );
+          line.renderOrder = 900;
+          line.userData.editorNonPickable = true;
+          return line;
+        };
+
+        // Faint: the spawn ring is a "mobs appear here" hint, not a wall.
+        gizmo.add(makeRing(zone.spawnRadius, 0.4));
+        // Brighter: this is the leash, the boundary the player can actually
+        // reason about. Drawn around the DISTRICT, not around this site — the
+        // district is shared by every spawner in it, so this is one circle
+        // repeated per site. Overlapping copies at full strength are harmless.
+        gizmo.add(makeRing(zone.radius, 0.7));
+        gizmo.renderOrder = 900;
+        // Every gizmo into ONE group, named for the flag
+        // `EditorOverlayVisibility` drives. A per-gizmo `visible` would need
+        // ~35 separate writes per mode toggle and would drift the moment a
+        // gizmo rebuilt itself; a single named parent is one property and
+        // cannot half-apply.
+        overlayRoot.add(gizmo);
+
+        break;
+      }
+    }
+  }
+
+  // ── Static colliders ──────────────────────────────────────────────────────
+  //
+  // THIS PHASE WAS 95–99 % OF THE LOADING BAR, and the reason was not the
+  // arithmetic. It was `createEntity` — three thousand full ECS entities, each
+  // with a component, each one individually destructible, each one the nav mesh
+  // later iterating. Chunking it with yields fixed the BAR but not the WORK: the
+  // overlay animated beautifully over a build that still took as long.
+  //
+  // The colliders are now BATCH-REGISTERED with the collision authority: one
+  // array, one grid rebuild, no entities. That is the difference between
+  // "chunked" and "fast", and it is why this phase can go back to reporting a
+  // real progress value — there is something to report.
+  //
+  // Individual semantics are preserved: each blocker keeps its own box with its
+  // own extent and its own identity, so `findFloorY` still returns the highest
+  // tree top under the player's feet rather than the top of a merged cluster.
+  // That is the property a chunk-collider approach would have had to give up.
+  // Straight off the context, with no cast. It was reached through a cast while
+  // the field was undeclared on `LevelBuilderContext`, which is the worst shape a
+  // dependency can have: it compiled, it was always `undefined` at runtime, and
+  // the fallback branch quietly rebuilt the three thousand entities this is
+  // supposed to avoid. A cast cannot fail; a declared optional field can be
+  // forgotten in exactly one place — and now that place is a type error.
+  const collisionAuthority = context.collisionAuthority;
+
+  const CHUNK_SIZE = 600;
+  let batchedBoxes: Array<{
+    id: string;
+    position: { x: number; y: number; z: number };
+    halfExtents: { x: number; y: number; z: number };
+  }> = [];
+
+  for (let start = 0; start < blockers.length; start += CHUNK_SIZE) {
+    const slice = blockers.slice(start, start + CHUNK_SIZE);
+    if (collisionAuthority !== undefined) {
+      // Half-extents, not full size: the collision authority stores half, and a
+      // blocker carries `width`/`height`/`depth`. The halving happens HERE and
+      // is the one place it happens — passing full sizes through would produce
+      // boxes twice as large as the trees, which is a collision bug that looks
+      // like the trees being invisible rather than like a factor-of-two error.
+      for (let i = 0; i < slice.length; i += 1) {
+        const blocker = slice[i];
+        if (!blocker) continue;
+        batchedBoxes.push({
+          id: `aurelia-blocker-${start + i}`,
+          position: { x: blocker.x, y: blocker.y, z: blocker.z },
+          halfExtents: {
+            x: blocker.width * 0.5,
+            y: blocker.height * 0.5,
+            z: blocker.depth * 0.5,
+          },
+        });
+      }
+    } else {
+      // NO AUTHORITY BOUND: keep the entity path. Not as a fallback for
+      // correctness — the authority is what the movement code reads, and these
+      // boxes would be invisible to it. It is here because an editor preview
+      // without a collision system should still show something solid, and a
+      // world with no collision at all is a worse failure than a slow one.
+      for (const blocker of slice) {
+        const entity = entityManager?.createEntity('AureliaStaticCollider', {
+          position: { x: blocker.x, y: blocker.y, z: blocker.z },
+          rotation: { x: 0, y: 0, z: 0 },
+        });
+        if (!entity) continue;
+        entity.addComponent({
+          name: 'collider',
+          data: {
+            shape: 'box',
+            size: { width: blocker.width, height: blocker.height, depth: blocker.depth },
+            isTrigger: false,
+          },
+        });
+        context.tagGeneratedBoundsEntity(entity, 'static-world-bounds');
+      }
+    }
+    await report(
+      'Settling the foundations',
+      0.95 + 0.04 * (start / Math.max(1, blockers.length)),
+    );
+  }
+
+  if (collisionAuthority !== undefined && batchedBoxes.length > 0) {
+    const registered = collisionAuthority.batchRegisterStaticColliders(batchedBoxes);
+    // Hand the built geometry to the authority for the handshake fingerprint. The
+    // server derives the same set from `aurelia-structures.ts` and sends its hash at
+    // protocol time; comparing the two is what catches the shared table and this file
+    // drifting apart, which until now was only knowable by reading both.
+    collisionAuthority.setDeclaredStructureColliders(structureBoxes);
+
+    // THE HALF OF THE DRIFT CHECK THE HANDSHAKE CANNOT DO. `GAME_START` arrives
+    // before this build, so at protocol time the local side is the shared table
+    // compared against itself. Here the local side is the boxes this builder
+    // actually produced, so a match means both descriptions still agree.
+    //
+    // `verifyRemoteColliderChecksum` THROWS on a mismatch, and this lets it. Playing
+    // on would mean hits judged against walls this client does not render, and every
+    // symptom of that reads as netcode — hours in the wrong layer. Aborting the build
+    // is survivable.
+    //
+    // `unavailable` is reported LOUDLY rather than passed over. It means the server
+    // never delivered a fingerprint, or the builder and the network client hold
+    // different collision-authority instances — both are exactly the kind of thing
+    // that otherwise leaves a check which looks like it ran and did not.
+    const fingerprint = collisionAuthority.verifyRemoteColliderChecksum();
+    if (fingerprint === 'unavailable') {
+      console.warn(
+        '[Aurelia] Frontier geometry was NOT verified against the server: no collider '
+        + 'checksum was delivered. Either the server is too old to send one, or this '
+        + 'builder and the network client hold different collision-authority instances. '
+        + 'Line-of-sight geometry is unverified for this session.',
+      );
+    }
+
+    const broadphase = collisionAuthority.getBroadphaseDebugState();
+    console.log(
+      `[Aurelia] Batched ${registered} static colliders in one pass — `
+      + `no ECS entities. Broadphase: ${(broadphase['boxes'] as number)} boxes in `
+      + `${(broadphase['cells'] as number)} cells of `
+      + `${(broadphase['cellSizeMeters'] as number)}m. `
+      + `Built geometry: ${structureBoxes.length} boxes, checksum `
+      + `${collisionAuthority.getLocalColliderChecksum()} (${fingerprint} vs server).`,
+    );
+    batchedBoxes = [];
+  } else if (collisionAuthority === undefined) {
+    // LOUD, because this is the failure that looks like success. The build
+    // completes, the progress bar moves, the map loads — and three thousand
+    // collider entities were created, which is the cost the batch path exists to
+    // remove. A warning here is the difference between a 4-second load and a
+    // mystery.
+    console.warn(
+      '[Aurelia] No collision authority on the builder context — falling back to '
+      + 'one ECS entity per static collider. The load will be slow. '
+      + 'Check that getLevelBuilderContext() passes `collisionAuthority`.',
+    );
+  }
+
+  // ── Lighting and atmosphere ───────────────────────────────────────────────
+  const ambient = new THREE.AmbientLight(0xa8c5d8, 0.6);
+  ambient.name = 'aurelia_ambient_light';
+  root.add(ambient);
+
+  const hemisphere = new THREE.HemisphereLight(0xbcd7ea, 0x4a5b3c, 0.55);
+  hemisphere.name = 'aurelia_hemisphere_light';
+  root.add(hemisphere);
+
+  const sun = new THREE.DirectionalLight(0xffe6b0, 1.2);
+  sun.name = 'aurelia_sun';
+  sun.position.set(-260, 420, 210);
+  sun.castShadow = true;
+  root.add(sun);
+
+  scene.background = new THREE.Color(0x8fb5c8);
+  (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x77939d, 0.0026);
+
+  scene.add(root);
+  context.registerStaticLevelGeometryForCulling(root);
+  await report('Ready', 1);
+  return root;
+}
+
+/** Boundary constants re-exported for the compass, the director, and the HUD. */
+export const AURELIA_BOUNDARY_REFS = {
+  oceanEdge: AURELIA_OCEAN_EDGE,
+  forestEdge: AURELIA_FOREST_EDGE,
+  playableHalf: AURELIA_PLAYABLE_HALF,
+} as const;

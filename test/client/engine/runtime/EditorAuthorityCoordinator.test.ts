@@ -115,6 +115,9 @@ describe('EditorAuthorityCoordinator', () => {
     const spawnLibrary = editorMenu.setSpawnLibrary.mock.calls[0][0]
     expect(spawnLibrary).toHaveLength(2)
     expect(spawnLibrary[0]).toMatchObject({ id: 'foo_pickup', category: 'Pickups' })
+    // A second branch of the classifier, so "the derived category reaches the
+    // library" cannot pass by there being exactly one category in play.
+    expect(spawnLibrary[1]).toMatchObject({ id: 'bar_tree', category: 'Environment' })
 
     spawnLibrary[0].spawn({ x: 1, y: 2, z: 3 })
     expect(spawnSystem.spawnPrefab).toHaveBeenCalledWith('foo_pickup', expect.objectContaining({ position: { x: 1, y: 2, z: 3 } }))

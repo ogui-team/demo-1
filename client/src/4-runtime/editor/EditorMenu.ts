@@ -16,11 +16,11 @@ import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { Entity, initializeEntityAttributes, getEntityAttributes, setHitbox, setScriptGate, setInvisible, EntityAttributes as EntityAttributesType } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { createClosablePanel } from '../ui/ClosablePanel';
 import { saveLevelToStorage } from '../ui/LevelPersistence';
 import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera } from '../ui/preview/RenderDataPreview';
 import type { SpawnLibraryMetadata } from '../ui/SpawnLibraryMetadata';
+import type { ItemSpawnService } from '../runtime/spawn/ItemSpawnService';
 
 export interface EditorMenuConfig {
   container?: HTMLElement;
@@ -55,8 +55,10 @@ export class EditorMenu {
   private _keyHandler: ((event: KeyboardEvent) => void) | null = null;
   private config: Required<EditorMenuConfig>;
   private builtinSpawnEntries: EditorSpawnEntry[] = [];
+  private immutableBuiltinSpawnEntries: EditorSpawnEntry[] = [];
   private librarySpawnEntries: EditorSpawnEntry[] = [];
   private closePanelDispose: (() => void) | null = null;
+  private itemSpawnService: ItemSpawnService | null = null;
   private previewRenderers = new Map<string, {
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
@@ -92,23 +94,23 @@ export class EditorMenu {
     };
   }) => boolean) | null = null;
 
-  setOnEntityPlaced(cb: (data: { id: string; entityType: string; position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; renderData: any }) => void): void {
+  setOnEntityPlaced(cb: ((data: { id: string; entityType: string; position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; renderData: any }) => void) | null): void {
     this._onEntityPlaced = cb;
   }
 
-  setOnEntityRemoved(cb: (id: string) => void): void {
+  setOnEntityRemoved(cb: ((id: string) => void) | null): void {
     this._onEntityRemoved = cb;
   }
 
-  setOnTransformApplied(cb: (data: { id: string; before: { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; scale: { x: number; y: number; z: number } }; after: { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; scale: { x: number; y: number; z: number } } }) => void): void {
+  setOnTransformApplied(cb: ((data: { id: string; before: { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; scale: { x: number; y: number; z: number } }; after: { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; scale: { x: number; y: number; z: number } } }) => void) | null): void {
     this._onTransformApplied = cb;
   }
 
-  setOnEntityRemoveRequest(cb: (entity: Entity) => boolean): void {
+  setOnEntityRemoveRequest(cb: ((entity: Entity) => boolean) | null): void {
     this._onEntityRemoveRequest = cb;
   }
 
-  setOnSpawnRequested(cb: (data: {
+  setOnSpawnRequested(cb: ((data: {
     entityType: string;
     position: { x: number; y: number; z: number };
     rotation: { x: number; y: number; z: number };
@@ -117,12 +119,14 @@ export class EditorMenu {
       color: number;
       geometry: Record<string, unknown>;
     };
-  }) => boolean): void {
+  }) => boolean) | null): void {
     this._onSpawnRequested = cb;
   }
 
   setSpawnLibrary(entries: EditorSpawnEntry[]): void {
     this.librarySpawnEntries = [...entries];
+    const canonicalAliases = new Set(entries.flatMap((entry) => entry.aliases ?? []));
+    this.builtinSpawnEntries = this.immutableBuiltinSpawnEntries.filter((entry) => !canonicalAliases.has(entry.id));
     this.renderSpawnCatalog();
     window.dispatchEvent(new CustomEvent('editor:spawn-library-updated', {
       detail: { entries: this.getSpawnLibraryEntries() },
@@ -130,7 +134,31 @@ export class EditorMenu {
   }
 
   getSpawnLibraryEntries(): EditorSpawnEntry[] {
-    return [...this.builtinSpawnEntries, ...this.librarySpawnEntries];
+    return this.getSpawnEntries();
+  }
+
+  getCanonicalSpawnCatalog(): SpawnLibraryMetadata[] {
+    return this.getSpawnEntries().map((entry) => ({
+      id: entry.prefabId ?? entry.id,
+      label: entry.label,
+      category: entry.category,
+      description: entry.description,
+      glyph: entry.glyph,
+      accentColor: entry.accentColor,
+      previewRenderData: entry.previewRenderData,
+      prefabId: entry.prefabId ?? entry.id,
+      entityType: entry.entityType,
+      assetUrl: entry.assetUrl,
+      // Carried through, unlike `defaultScale`/`colliderType` before this
+      // projection dropped them: the grid search tokenises `tags`, so omitting
+      // it here made that search arm dead for every entry.
+      tags: entry.tags,
+      aliases: entry.aliases ?? [entry.id],
+    }));
+  }
+
+  setItemSpawnService(service: ItemSpawnService | null): void {
+    this.itemSpawnService = service;
   }
 
   constructor(config: EditorMenuConfig = {}) {
@@ -142,6 +170,7 @@ export class EditorMenu {
 
     this.containerElement = this.config.container;
     this.initializeBuiltinSpawnEntries();
+    this.immutableBuiltinSpawnEntries = [...this.builtinSpawnEntries];
 
     if (this.config.enableLogging) {
       editorLog('[EditorMenu] Initialized');
@@ -318,7 +347,7 @@ export class EditorMenu {
       ">
         <div>
           <div style="color:#c0c0c0;font-size:13px;letter-spacing:4px;font-weight:bold;">OBJECT EDITOR</div>
-          <div style="color:#585858;font-size:9px;letter-spacing:2px;margin-top:2px;">[M] TOGGLE &nbsp;·&nbsp; DRAG RIGHT EDGE TO RESIZE</div>
+          <div style="color:#585858;font-size:9px;letter-spacing:2px;margin-top:2px;">[${(this.config.hotkey ?? 'm').toUpperCase()}] TOGGLE &nbsp;·&nbsp; DRAG RIGHT EDGE TO RESIZE</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <button id="editor-save-btn" style="${closeBtn}padding:6px 12px;min-width:90px;">SAVE LEVEL</button>
@@ -359,7 +388,7 @@ export class EditorMenu {
         font-size:10px;line-height:1.8;color:#606060;letter-spacing:0.5px;
       ">
         <span style="color:#a0a0a0;letter-spacing:1px;">EDITOR</span>
-        &nbsp;·&nbsp; Press <strong>Q</strong> to toggle editor menu
+        &nbsp;·&nbsp; Press <strong>${(this.config.hotkey ?? 'm').toUpperCase()}</strong> to toggle editor menu
         &nbsp;·&nbsp; Drag right edge to resize
       </div>
 
@@ -518,6 +547,8 @@ export class EditorMenu {
     this.builtinSpawnEntries = [
       { id: 'cube', label: 'Cube', category: 'Primitives', glyph: '□', accentColor: '#d68f5b', description: 'Simple blockout cube for collision and scale checks.', spawn: (position) => this.spawnPrimitive('cube', position), buildSpawnRequest: (position) => this.buildPrimitiveSpawnRequest('cube', position) },
       { id: 'sphere', label: 'Sphere', category: 'Primitives', glyph: '◉', accentColor: '#6d9cff', description: 'Round debug marker for focal points and pickups.', spawn: (position) => this.spawnPrimitive('sphere', position), buildSpawnRequest: (position) => this.buildPrimitiveSpawnRequest('sphere', position) },
+      { id: 'cylinder', label: 'Cylinder', category: 'Primitives', glyph: '⬮', accentColor: '#9a7fd1', description: 'Procedural cylinder primitive for ramps, columns, and collision checks.', spawn: (position) => this.spawnPrimitive('cylinder', position), buildSpawnRequest: (position) => this.buildPrimitiveSpawnRequest('cylinder', position) },
+      { id: 'wedge', label: 'Wedge', category: 'Primitives', glyph: '◢', accentColor: '#8eb56a', description: 'Procedural wedge primitive for ramps and slopes.', spawn: (position) => this.spawnPrimitive('wedge', position), buildSpawnRequest: (position) => this.buildPrimitiveSpawnRequest('wedge', position) },
       { id: 'plane', label: 'Plane', category: 'Surfaces', glyph: '▱', accentColor: '#7bcf8c', description: 'Flat surface for floor, decal, and collision experiments.', spawn: (position) => this.spawnPrimitive('plane', position), buildSpawnRequest: (position) => this.buildPrimitiveSpawnRequest('plane', position) },
       { id: 'arch', label: 'Arch', category: 'Structures', glyph: '∩', accentColor: '#b08fdf', description: 'Arched opening for paths, portals and decorative structures.', spawn: (position) => this.spawnPrimitive('arch', position), buildSpawnRequest: (position) => this.buildPrimitiveSpawnRequest('arch', position) },
       { id: 'dust2_template', label: 'Dust2 Shell', category: 'Templates', glyph: '∴', accentColor: '#d6b56c', description: 'Spawn a Dust2-inspired level shell with bombsite walls, mid connector, and walkways.', spawn: (position) => this.spawnDust2Template(position) },
@@ -543,7 +574,11 @@ export class EditorMenu {
   }
 
   private getSpawnEntries(): EditorSpawnEntry[] {
-    return [...this.builtinSpawnEntries, ...this.librarySpawnEntries];
+    const canonicalAliases = new Set(this.librarySpawnEntries.flatMap((entry) => entry.aliases ?? []));
+    return [
+      ...this.builtinSpawnEntries.filter((entry) => !canonicalAliases.has(entry.id)),
+      ...this.librarySpawnEntries,
+    ];
   }
 
   private translateSpawnCategory(category: string): string {
@@ -942,6 +977,14 @@ export class EditorMenu {
         entity = entityManager.createEntity('EditorObject_Sphere', { position: spawnPos, rotation: { x: 0, y: 0, z: 0 } });
         renderData = { meshType: 'sphere', color: 0x6b9eff, geometry: { radius: 1, segments: 32 } };
         break;
+      case 'cylinder':
+        entity = entityManager.createEntity('EditorObject_Cylinder', { position: spawnPos, rotation: { x: 0, y: 0, z: 0 } });
+        renderData = { meshType: 'cylinder', color: 0xaaaaaa, roughness: 0.6, metalness: 0.1, geometry: { width: 2, height: 2, depth: 2, radialSegments: 24 } };
+        break;
+      case 'wedge':
+        entity = entityManager.createEntity('EditorObject_Wedge', { position: spawnPos, rotation: { x: 0, y: 0, z: 0 } });
+        renderData = { meshType: 'wedge', color: 0xaaaaaa, roughness: 0.6, metalness: 0.1, geometry: { width: 2, height: 2, depth: 2 } };
+        break;
       case 'plane':
         entity = entityManager.createEntity('EditorObject_Plane', { position: spawnPos, rotation: { x: -Math.PI / 2, y: 0, z: 0 } });
         renderData = { meshType: 'plane', color: 0x90ee90, geometry: { width: 4, height: 4 } };
@@ -1124,6 +1167,20 @@ export class EditorMenu {
           rotation: { x: 0, y: 0, z: 0 },
           renderData: { meshType: 'sphere', color: 0x6b9eff, geometry: { radius: 1, segments: 32 } },
         };
+      case 'cylinder':
+        return {
+          entityType: 'EditorObject_Cylinder',
+          position: { ...position },
+          rotation: { x: 0, y: 0, z: 0 },
+          renderData: { meshType: 'cylinder', color: 0xaaaaaa, geometry: { width: 2, height: 2, depth: 2, radialSegments: 24 } },
+        };
+      case 'wedge':
+        return {
+          entityType: 'EditorObject_Wedge',
+          position: { ...position },
+          rotation: { x: 0, y: 0, z: 0 },
+          renderData: { meshType: 'wedge', color: 0xaaaaaa, geometry: { width: 2, height: 2, depth: 2 } },
+        };
       case 'plane':
         return {
           entityType: 'EditorObject_Plane',
@@ -1205,14 +1262,22 @@ export class EditorMenu {
    * Spawn object at camera position
    */
   spawnObject(type: string): Entity | null {
-    const spawnPos = this.getSpawnPosition();
+    const entry = this.getSpawnEntries().find((item) => item.id === type || item.label.toLowerCase() === type.toLowerCase());
+    if (!entry) return null;
+    const spawnPos = this.itemSpawnService?.resolveGameplayCameraPosition() ?? this.getSpawnPosition();
     if (!spawnPos) {
       editorWarn('[EditorMenu] Camera not available for spawning');
       return null;
     }
 
-    const entry = this.getSpawnEntries().find((item) => item.id === type || item.label.toLowerCase() === type.toLowerCase());
-    if (!entry) return null;
+    if (this.itemSpawnService?.canSpawnPrefab(entry.id)) {
+      const entity = this.itemSpawnService.spawnAt(entry.id, spawnPos, 'ui');
+      if (entity) {
+        this.selectEntity(entity);
+        this.refreshEntityList();
+      }
+      return entity;
+    }
 
     const spawnRequest = entry.buildSpawnRequest?.(spawnPos) ?? null;
     if (spawnRequest && this._onSpawnRequested?.(spawnRequest)) {

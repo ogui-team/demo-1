@@ -8,6 +8,7 @@ vi.mock('@engine/1-kernel/core/public-api', async () => {
 
 import { gameBus } from '@engine/1-kernel/core/EventBus'
 import { EditorPainterSystem } from '@engine/4-runtime/editor/tools/EditorPainterSystem'
+import { FOLIAGE_PAINT_TEST_PREFAB_IDS, resolveFoliagePaintTestPrefabs } from '@engine/4-runtime/editor/tools/FoliagePaintPrefabs'
 
 describe('EditorPainterSystem', () => {
   beforeEach(() => {
@@ -17,7 +18,11 @@ describe('EditorPainterSystem', () => {
   it('paints prefabs with spacing enforcement during an active paint stroke', () => {
     const beginPaintStroke = vi.fn(() => true)
     const endPaintStroke = vi.fn(() => true)
-    const placePrefab = vi.fn()
+    // Must model SUCCESS. `paintAtPointer` records lastPaintPoint/lastPaintAt only
+    // after a placement came back, so a double returning undefined reads as a
+    // failed paint, never records a position, and spacing never suppresses
+    // anything — which places a third prefab.
+    const placePrefab = vi.fn(() => ({ id: 'painted' }))
     const groundHit = (x: number) => ({
       entityId: 'ground',
       point: { x, y: 0, z: 0 },
@@ -71,11 +76,67 @@ describe('EditorPainterSystem', () => {
 
     expect(beginPaintStroke).toHaveBeenCalledTimes(1)
     expect(placePrefab).toHaveBeenCalledTimes(2)
-    expect(placePrefab).toHaveBeenNthCalledWith(1, 'GrassPatch', expect.objectContaining({ position: { x: 0, y: 0, z: 0 } }))
-    expect(placePrefab).toHaveBeenNthCalledWith(2, 'GrassPatch', expect.objectContaining({ position: { x: 3, y: 0, z: 0 } }))
+    expect(placePrefab).toHaveBeenNthCalledWith(1, 'GrassPatch', expect.objectContaining({ position: { x: 0, y: 0.05, z: 0 } }))
+    expect(placePrefab).toHaveBeenNthCalledWith(2, 'GrassPatch', expect.objectContaining({ position: { x: 3, y: 0.05, z: 0 } }))
     expect(endPaintStroke).toHaveBeenCalledWith('pointer_up')
 
     nowSpy.mockRestore()
+    system.destroy()
+  })
+
+  it('exposes exactly the three built-in foliage paint test prefabs', () => {
+    const entries = [
+      { id: 'tree_dead' },
+      { id: 'vegetation_mushroom_cluster' },
+      { id: 'vegetation_grass_cluster' },
+      { id: 'tree_pine' },
+    ]
+    expect(FOLIAGE_PAINT_TEST_PREFAB_IDS).toEqual([
+      'tree_pine',
+      'vegetation_grass_cluster',
+      'vegetation_mushroom_cluster',
+    ])
+    expect(resolveFoliagePaintTestPrefabs(entries)).toEqual([
+      { id: 'tree_pine' },
+      { id: 'vegetation_grass_cluster' },
+      { id: 'vegetation_mushroom_cluster' },
+    ])
+  })
+
+  it('offsets foliage above the surface and safely handles failed placement', () => {
+    const placePrefab = vi.fn(() => null)
+    const system = new EditorPainterSystem({
+      toolCoordinator: {
+        getActiveTool: () => 'PAINT',
+        beginPaintStroke: vi.fn(() => true),
+        endPaintStroke: vi.fn(() => true),
+      },
+      placementSystem: {
+        pickGroundPointFromPointer: vi.fn(() => ({
+          entityId: 'editor_ground_plane',
+          point: { x: 0, y: 0, z: 0 },
+          normal: { x: 0, y: 1, z: 0 },
+        })),
+        placePrefab,
+      } as any,
+      scene: new THREE.Scene(),
+    })
+    gameBus.emit('EDITOR_PAINTER_CONFIG_CHANGED', {
+      selectedPrefabId: 'tree_pine',
+      spacing: 0.1,
+      randomRotation: 0,
+      randomScaleMin: 1,
+      randomScaleMax: 1,
+      timestamp: Date.now(),
+    })
+
+    const event = { button: 0, preventDefault: vi.fn() } as unknown as MouseEvent
+    expect(system.handlePointerDown(event)).toBe(true)
+    expect(placePrefab).toHaveBeenCalledWith('tree_pine', expect.objectContaining({
+      position: { x: 0, y: 0.05, z: 0 },
+      source: 'paint',
+    }))
+    expect(() => system.handlePointerUp({ button: 0 } as MouseEvent)).not.toThrow()
     system.destroy()
   })
 })

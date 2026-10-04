@@ -16,7 +16,7 @@ interface PreloadCache {
 
 export class PreloadingStrategy {
   private preloadCache: Map<string, PreloadCache> = new Map();
-  private idleTimer: NodeJS.Timeout | null = null;
+  private idleTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   private lastUserInteraction: number = 0;
   private preloadThreshold = 500; // ms of idle before preload
   private userBehaviorHistory: string[] = [];

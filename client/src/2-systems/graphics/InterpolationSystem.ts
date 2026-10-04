@@ -16,6 +16,7 @@
 
 import { SimulationKernel } from '../../1-kernel/core/kernel/SimulationKernel';
 import { TickManager } from '../../1-kernel/core/kernel/TickManager';
+import { getVisualTimeScale } from './BulletTimeClock';
 
 export interface InterpolationConfig {
   enableExtrapolation: boolean;
@@ -35,6 +36,13 @@ export class InterpolationSystem {
   private currentPositions: Float32Array;
   private velocities: Float32Array;
   private visualPositions: Float32Array; // Output buffer
+
+  /**
+   * The alpha actually used last frame, which is what the bullet-time stall
+   * eases FROM. Not the same as the raw alpha: the two diverge during a stall,
+   * and it is the visual one that has to be continuous across the tick reset.
+   */
+  private visualAlpha = 0;
 
   constructor(
     kernel: SimulationKernel,
@@ -64,7 +72,7 @@ export class InterpolationSystem {
    * Outputs interpolated positions for visual rendering
    */
   update(activeCount: number): Float32Array {
-    const alpha = this.tickManager.calculateRenderAlpha();
+    const alpha = this.resolveVisualAlpha(this.tickManager.calculateRenderAlpha());
 
     // Fetch current buffer state
     const readBuffer = this.kernel.positions.getReadBuffer(); // Last tick (published)
@@ -103,7 +111,12 @@ export class InterpolationSystem {
         // Predict how far the entity will move in the remaining time of this tick
         // Scale: 0.0 at tick start, 1.0 at tick end, then predicts into future
         const extrapolationTime = (1.0 - alpha) * (1000 / 60); // ms until next tick
-        const extrapolationScale = (extrapolationTime / 1000) * this.config.extrapolationScale;
+        // Also scaled by the visual clock: extrapolating a full tick ahead
+        // during a stall would hand every entity back the exact lead the held
+        // alpha just removed, and the world would keep moving at full speed
+        // while looking like it was frozen.
+        const extrapolationScale = (extrapolationTime / 1000) * this.config.extrapolationScale
+          * getVisualTimeScale();
 
         visualX += velX * extrapolationScale;
         visualY += velY * extrapolationScale;
@@ -126,6 +139,52 @@ export class InterpolationSystem {
     }
 
     return this.visualPositions;
+  }
+
+  /**
+   * Turn the raw per-tick alpha into the alpha the camera actually draws with.
+   *
+   * WHY THIS AND NOT THE SIMULATION
+   * ------------------------------
+   * A fixed 60 Hz simulation cannot be slowed without changing what it
+   * simulates. So the stall is applied here, to the only place where a position
+   * is turned into something on screen: the visual interpolation. The
+   * authoritative buffer keeps advancing at 60 Hz exactly as before, and when
+   * the ramp finishes the visual alpha snaps back to the raw one — which is
+   * what the world was doing all along.
+   *
+   * THE TICK-BOUNDARY HOLD
+   * ----------------------
+   * `calculateRenderAlpha()` ramps 0 → 1 within a tick and then snaps back to 0
+   * when the next tick publishes. Easing toward a value that just jumped
+   * backwards would drag the alpha down with it and every entity would visibly
+   * lurch once per tick — 60 lurches a second at full speed. So a backwards
+   * jump is treated as "a new tick started, stay where you are": the visual
+   * alpha holds its value while the raw alpha climbs away from it.
+   *
+   * The consequence is that a stalled world advances in 60 discrete steps per
+   * real second, each 1/60 s of simulation. That stepping is not a bug in this
+   * code — it is the honest shape of slow motion over a fixed-step sim, and it
+   * is the same stepping the player already sees at full speed, just spread out.
+   */
+  private resolveVisualAlpha(rawAlpha: number): number {
+    const visualScale = getVisualTimeScale();
+
+    // At or above 1 there is nothing to stretch. Skipping the branch entirely
+    // is what guarantees a stalled world and a normal world produce bit-identical
+    // output once the ramp completes.
+    if (visualScale >= 1) {
+      this.visualAlpha = rawAlpha;
+      return rawAlpha;
+    }
+
+    // Raw alpha went backwards: the tick rolled over. Hold.
+    if (rawAlpha < this.visualAlpha) {
+      return this.visualAlpha;
+    }
+
+    this.visualAlpha += (rawAlpha - this.visualAlpha) * visualScale;
+    return this.visualAlpha;
   }
 
   /**
@@ -152,7 +211,7 @@ export class InterpolationSystem {
 
     const msUntilNext = this.tickManager.msUntilNextTick();
     console.debug(
-      `[InterpolationSystem] Alpha=${alpha.toFixed(3)}, Entities=${activeCount}, NextTickIn=${msUntilNext.toFixed(1)}ms | ${samples.join(' | ')}`,
+      `[InterpolationSystem] Alpha=${alpha.toFixed(3)}, VisualScale=${getVisualTimeScale().toFixed(2)}, Entities=${activeCount}, NextTickIn=${msUntilNext.toFixed(1)}ms | ${samples.join(' | ')}`,
     );
   }
 }

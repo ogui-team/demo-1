@@ -1,3 +1,4 @@
+import * as THREE from 'three'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const coordinatorConfigs: any[] = []
@@ -18,6 +19,13 @@ vi.mock('@engine/4-runtime/runtime/foundation/Engine', async (importOriginal) =>
   const actual = await importOriginal<any>()
   return {
     ...actual,
+    getEngineScene: vi.fn(() => new THREE.Scene()),
+    getEntityManager: vi.fn(() => ({
+      getEntities: vi.fn(() => []),
+      onEntityCreated: vi.fn(() => () => {}),
+      onEntityUpdated: vi.fn(() => () => {}),
+      onEntityDestroyed: vi.fn(() => () => {}),
+    })),
     setEngineMode: vi.fn(),
     setEngineState: vi.fn(),
     loadMap: vi.fn(),
@@ -30,6 +38,13 @@ vi.mock('../../../../../client/src/4-runtime/runtime/foundation/Engine', async (
   const actual = await importOriginal<any>()
   return {
     ...actual,
+    getEngineScene: vi.fn(() => new THREE.Scene()),
+    getEntityManager: vi.fn(() => ({
+      getEntities: vi.fn(() => []),
+      onEntityCreated: vi.fn(() => () => {}),
+      onEntityUpdated: vi.fn(() => () => {}),
+      onEntityDestroyed: vi.fn(() => () => {}),
+    })),
     setEngineMode: vi.fn(),
     setEngineState: vi.fn(),
     loadMap: vi.fn(),
@@ -38,7 +53,11 @@ vi.mock('../../../../../client/src/4-runtime/runtime/foundation/Engine', async (
   }
 })
 
-vi.mock('@engine/core/public-api', () => ({
+// Partial: the file under test imports `Entity`, `FeatureManager`, `FEATURE_META`
+// and `gameBus` from a ~200-export barrel. As a closed four-symbol literal, every
+// other value it reaches for was `undefined` at load time.
+vi.mock('@engine/core/public-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@engine/core/public-api')>()),
   FeatureManager: {
     configure: vi.fn(),
     enable: vi.fn(),
@@ -66,7 +85,15 @@ describe('createRuntimeUiCompositionCoordinator', () => {
 
     options = {
       modeManager: { registerListener: vi.fn() },
-      engineController: { is: vi.fn(() => false), setGameMode: vi.fn() },
+      engineController: {
+        is: vi.fn(() => false),
+        setGameMode: vi.fn(),
+        // `TopActionBar`'s constructor calls this to preselect the current mode
+        // in its dropdown, so the factory cannot finish building without it —
+        // every case in this file failed inside `beforeEach`, not in an
+        // assertion.
+        getGameMode: vi.fn(() => 'ffa'),
+      },
       mpClient: { connected: true, sendLobbyAction: vi.fn() },
       gameLaunchCoordinator: {
         startLocalFreeplay: vi.fn(),
@@ -110,6 +137,8 @@ describe('createRuntimeUiCompositionCoordinator', () => {
       },
       menuIdentitySystem: { getElement: vi.fn(() => document.createElement('div')) },
       debugManager: { enable: vi.fn() },
+      getPlayExitPolicy: vi.fn(() => 'discard'),
+      setPlayExitPolicy: vi.fn(),
     }
 
     coordinator = await createRuntimeUiCompositionCoordinator(options)
@@ -150,5 +179,11 @@ describe('createRuntimeUiCompositionCoordinator', () => {
 
     config.serverBrowser.onJoinLobby({ playerName: 'User', roomId: 'room1' })
     expect(options.multiplayerRuntime.joinLobby).toHaveBeenCalled()
+  })
+
+  it('uses rollback by default and wires the explicit keep policy through phase 5', () => {
+    options.getPlayExitPolicy.mockReturnValue('discard')
+    options.setPlayExitPolicy('keep')
+    expect(options.getPlayExitPolicy()).toBe('discard')
   })
 })

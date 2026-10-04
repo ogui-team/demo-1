@@ -4,6 +4,7 @@ export type {
   NetworkAuthorityMode,
   RemotePredictionMode,
   NetworkSyncBinding,
+  NetworkSyncRemoteBindOptions,
   NetworkMovementIntent,
   MovementAuthorityDebugState,
   MovementTuningDebugState,

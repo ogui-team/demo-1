@@ -11,7 +11,7 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { PrefabPlacementSystem } from './PrefabPlacementSystem';
 
 interface ToolCoordinatorAdapter {
-  getActiveTool(): 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN';
+  getActiveTool(): 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'TEXTURE';
   beginPaintStroke(reason?: string): boolean;
   endPaintStroke(reason?: string): boolean;
 }
@@ -52,6 +52,9 @@ export class EditorPainterSystem implements RoutedInputHandler {
   private lastPaintPoint: Vector3 | null = null;
   private lastPaintAt = 0;
   private readonly minPaintIntervalMs = 50;
+  private readonly indicatorUp = new THREE.Vector3(0, 1, 0);
+  private readonly indicatorNormal = new THREE.Vector3();
+  private readonly indicatorOffset = new THREE.Vector3();
 
   private paintIndicatorObject: THREE.Line | null = null;
 
@@ -202,30 +205,47 @@ export class EditorPainterSystem implements RoutedInputHandler {
 
     const scale = randomBetween(this.config.randomScaleMin, this.config.randomScaleMax);
     const rotationY = THREE.MathUtils.degToRad(randomBetween(0, this.config.randomRotation));
+    const spawnPosition = this.offsetAboveSurface(hit.point, hit.normal, 0.05);
     const entity = this.placementSystem.placePrefab(this.config.selectedPrefabId, {
-      position: { ...hit.point },
+      position: spawnPosition,
       rotation: { x: 0, y: rotationY, z: 0 },
       scale: { x: scale, y: scale, z: scale },
       source: 'paint',
     });
 
-    if (!entity) {
-      this.spawnEditorMenuPrefabFallback(this.config.selectedPrefabId, hit.point, rotationY, scale);
+    if (!entity && !this.spawnEditorMenuPrefabFallback(this.config.selectedPrefabId, spawnPosition, rotationY, scale)) {
+      return;
     }
 
     this.lastPaintPoint = { ...hit.point };
     this.lastPaintAt = now;
   }
 
-  private spawnEditorMenuPrefabFallback(prefabId: string, point: Vector3, rotationY: number, scale: number): void {
+  private offsetAboveSurface(point: Vector3, normal: Vector3, distance: number): Vector3 {
+    const normalLength = Math.hypot(normal.x, normal.y, normal.z);
+    const scale = normalLength > Number.EPSILON ? 1 / normalLength : 0;
+    return {
+      x: point.x + normal.x * scale * distance,
+      y: point.y + normal.y * scale * distance,
+      z: point.z + normal.z * scale * distance,
+    };
+  }
+
+  private spawnEditorMenuPrefabFallback(prefabId: string, point: Vector3, rotationY: number, scale: number): boolean {
     const editorMenu = Engine.getEditorMenu?.();
-    if (!editorMenu) return;
+    if (!editorMenu) return false;
 
     const entry = editorMenu.getSpawnLibraryEntries()?.find((item) => item.id === prefabId);
-    if (!entry?.spawn) return;
+    if (!entry?.spawn) return false;
 
-    const entity = entry.spawn({ x: point.x, y: point.y, z: point.z });
-    if (!entity) return;
+    let entity: ReturnType<NonNullable<typeof entry.spawn>>;
+    try {
+      entity = entry.spawn({ x: point.x, y: point.y, z: point.z });
+    } catch (error) {
+      editorError('[EditorPainterSystem] Foliage spawn failed', { prefabId, error });
+      return false;
+    }
+    if (!entity) return false;
 
     entity.setRotation({ x: 0, y: rotationY, z: 0 });
     entity.setScale({ x: scale, y: scale, z: scale });
@@ -245,6 +265,7 @@ export class EditorPainterSystem implements RoutedInputHandler {
     }
 
     Engine.getEntityRenderer()?.syncEntity(entity);
+    this.placementSystem.recordSpawnedEntity(entity);
     gameBus.emit('EDITOR_PREFAB_PLACED', {
       prefabId,
       entityId: entity.id,
@@ -259,6 +280,7 @@ export class EditorPainterSystem implements RoutedInputHandler {
       path: `entities.${entity.id}`,
       changedCount: 1,
     });
+    return true;
   }
 
   private endStroke(reason: string): void {
@@ -287,13 +309,14 @@ export class EditorPainterSystem implements RoutedInputHandler {
       transparent: true,
       opacity: 0.8,
       depthWrite: false,
+      depthTest: false,
     });
 
     const indicator = new THREE.LineLoop(geometry, material);
     indicator.name = 'FoliagePaintIndicator';
     indicator.visible = false;
-    indicator.matrixAutoUpdate = false;
-    indicator.renderOrder = 999;
+    indicator.matrixAutoUpdate = true;
+    indicator.renderOrder = 1001;
     scene.add(indicator);
     return indicator;
   }
@@ -311,11 +334,17 @@ export class EditorPainterSystem implements RoutedInputHandler {
     material.color.setHex(isActive ? 0xffffff : 0x888888);
     material.opacity = isActive ? 0.8 : 0.4;
 
-    const position = new THREE.Vector3(hit.point.x, hit.point.y + 0.05, hit.point.z);
-    this.paintIndicatorObject.position.copy(position);
-    const up = new THREE.Vector3(0, 1, 0);
-    this.paintIndicatorObject.quaternion.setFromUnitVectors(up, new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z).normalize());
-    this.paintIndicatorObject.updateMatrix();
+    this.indicatorNormal.set(hit.normal.x, hit.normal.y, hit.normal.z);
+    if (this.indicatorNormal.lengthSq() < Number.EPSILON) this.indicatorNormal.copy(this.indicatorUp);
+    else this.indicatorNormal.normalize();
+    this.indicatorOffset.copy(this.indicatorNormal).multiplyScalar(0.05);
+    this.paintIndicatorObject.position.set(
+      hit.point.x + this.indicatorOffset.x,
+      hit.point.y + this.indicatorOffset.y,
+      hit.point.z + this.indicatorOffset.z,
+    );
+    this.paintIndicatorObject.quaternion.setFromUnitVectors(this.indicatorUp, this.indicatorNormal);
+    this.paintIndicatorObject.updateMatrixWorld();
   }
 
   private hidePaintIndicator(): void {

@@ -64,6 +64,69 @@ describe('PrefabSystem', () => {
     expect(objectCreator.savePrefab).toHaveBeenCalledWith('box', expect.any(Object))
   })
 
+  it('exposes one normalized spawn catalog with asset and alias metadata', () => {
+    prefabSystem.registerPrefab('pickup_fireball', {
+      name: 'Fireball',
+      entityType: 'Prefab_Fireball',
+      assetKey: 'model_fireball',
+      color: 0xff8800,
+      collider: { shape: 'box', size: { width: 1, height: 1, depth: 1 } },
+      pickup: { pickupKind: 'item', itemId: 'debug_fireball' },
+      metadata: {
+        editorMetadata: { category: 'Tomes', displayName: 'Fireball Tome', description: 'Shared spawn definition.' },
+      },
+    })
+
+    expect(prefabSystem.getSpawnCatalog()).toEqual([expect.objectContaining({
+      id: 'pickup_fireball',
+      entityType: 'Prefab_Fireball',
+      label: 'Fireball Tome',
+      category: 'Tomes',
+      assetUrl: '/assets/models/model_fireball.glb',
+      aliases: ['debug_fireball'],
+    })])
+
+    // `collider` is not surfaced in the catalog, and that is deliberate. The
+    // catalog entry is what the SPAWN UI reads to render a card and describe an
+    // asset; a `colliderType` readout on it looked like the prefab's collider
+    // travelled with the card, while the collider itself is built from
+    // `prefab.collider` at instantiate time. The next test pins THAT, so removing
+    // the readout leaves the behaviour it duplicated covered.
+    const [entry] = prefabSystem.getSpawnCatalog()
+    expect(entry).not.toHaveProperty('colliderType')
+  })
+
+  it('builds the collider from the prefab definition, independently of the catalog', () => {
+    prefabSystem.registerPrefab('pickup_fireball', {
+      name: 'Fireball',
+      entityType: 'Prefab_Fireball',
+      collider: { shape: 'box', size: { width: 1, height: 1, depth: 1 } },
+      pickup: { pickupKind: 'item', itemId: 'debug_fireball' },
+    })
+
+    prefabSystem.create('pickup_fireball', { x: 0, y: 0, z: 0 })
+
+    // Pinned on the SPAWN DEF, which is the boundary this module owns — not on
+    // the created entity.
+    //
+    // `create()` hands the def to `ObjectCreator.spawn` and never adds the
+    // collider itself; that `addComponent` happens one layer down, where
+    // `ObjectCreatorSystem` wraps each component's `type` into the
+    // `{ name, data }` envelope. `objectCreator` is a stub here, so an
+    // assertion of `name: 'collider'` on the entity would test the mock, not the
+    // code. What `PrefabSystem` is responsible for is that the collider is IN
+    // the def, with the shape and size taken from the prefab definition — which
+    // is exactly what the removed `colliderType` catalog readout duplicated.
+    expect(objectCreator.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        components: expect.arrayContaining([
+          expect.objectContaining({ type: 'collider', shape: 'box', size: { width: 1, height: 1, depth: 1 } }),
+        ]),
+      }),
+      null,
+    )
+  })
+
   it('creates a prefab instance and emits prefabCreated', () => {
     prefabSystem.registerPrefab('box', {
       name: 'Box',

@@ -14,6 +14,20 @@ export interface GameplayEvent {
   cooldown?: number;
   movementIntent?: PlayerMovementIntent;
   timestamp: number;
+  /**
+   * Phase 3: the pack mob this shot connected with, if any.
+   *
+   * Carried on the shot rather than as its own event so a fast weapon cannot
+   * pair the wrong hit with the wrong trigger pull — `shotId` is the
+   * correlation key and it is already in this message.
+   *
+   * `mobGeneration` is the generation the raycast saw. `mobIndex` alone is not
+   * enough: the index is a recycled slot, a shot takes a round trip, and the
+   * mob can die and the slot be refilled before this confirmation reaches the
+   * client. With the generation the client can tell "my hit landed" from "this
+   * hit is about a mob that no longer exists".
+   */
+  mobHit?: { mobIndex: number; mobGeneration: number; mobDistance: number; damage: number };
 }
 
 export interface PlayerMovementIntent {

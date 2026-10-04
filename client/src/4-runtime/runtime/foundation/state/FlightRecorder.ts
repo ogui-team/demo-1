@@ -39,6 +39,11 @@ export class FlightRecorder {
   private buffer: FlightRecorderEntry[] = [];
   private frameCounter = 0;
   private clickListener: ((event: MouseEvent) => void) | null = null;
+  private sampleFrame: number | null = null;
+  // The sampler re-arms itself every frame and nothing could ever take it out
+  // of rotation, so `dispose()` left an infinite rAF loop running for the life
+  // of the page — including after `Engine.stop()`.
+  private disposed = false;
 
   constructor() {
     if (typeof document !== 'undefined') {
@@ -82,6 +87,14 @@ export class FlightRecorder {
   }
 
   public dispose(): void {
+    // Stop the sampler first: it is the only part of this class that keeps
+    // itself alive after the recorder is meant to be gone.
+    this.disposed = true;
+    if (this.sampleFrame !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.sampleFrame);
+    }
+    this.sampleFrame = null;
+
     if (this.clickListener && typeof document !== 'undefined') {
       document.removeEventListener('click', this.clickListener, { passive: true } as AddEventListenerOptions);
       this.clickListener = null;
@@ -102,12 +115,14 @@ export class FlightRecorder {
   };
 
   private sampleTicks(): void {
+    if (this.disposed) return;
+
     this.frameCounter += 1;
     if (this.frameCounter >= 60) {
       this.recordAction('tick_sample', { sampledFrames: this.frameCounter });
       this.frameCounter = 0;
     }
-    requestAnimationFrame(() => this.sampleTicks());
+    this.sampleFrame = requestAnimationFrame(() => this.sampleTicks());
   }
 }
 

@@ -35,7 +35,7 @@ import { SceneGraph } from '@engine/1-kernel/core/public-api';
 import * as TransformSystem from '@engine/1-kernel/core/public-api';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
 
-export type GizmoMode = 'translate' | 'rotate' | 'scale';
+export type GizmoMode = 'select' | 'translate' | 'rotate' | 'scale';
 export type AxisType = 'x' | 'y' | 'z';
 
 export interface GizmoSystemConfig {
@@ -86,6 +86,10 @@ interface GizmoEntityManagerAdapter {
   onEntityUpdated(callback: (entity: Entity) => void): () => void;
 }
 
+interface GizmoEntityRendererAdapter {
+  syncEntity(entity: Entity): void;
+}
+
 interface ModeManagerAdapter {
   getMode?(): string;
   registerListener?(listener: {
@@ -111,6 +115,7 @@ export class GizmoSystem {
   private selectedEntityIds: string[] = [];
   private selectedTransformBindingPath: string | null = null;
   private mode: GizmoMode = 'translate';
+  private hasExplicitSelectMode = false;
   private orientationMode: 'world' | 'local' = 'world';
   private snapSettings = {
     enabled: false,
@@ -125,12 +130,16 @@ export class GizmoSystem {
 
   // EntityManager for entity lookup
   private entityManager: GizmoEntityManagerAdapter | null = null;
+  private entityRenderer: GizmoEntityRendererAdapter | null = null;
   private entityDestroyedDisposer: (() => void) | null = null;
   private entityUpdatedDisposer: (() => void) | null = null;
+  private hierarchyDisposer: (() => void) | null = null;
+  private modeListenerDisposer: (() => void) | null = null;
   private lifecycleDisposers: Array<() => void> = [];
 
   // SceneGraph for world-transform lookups (parented entities)
   private sceneGraph: SceneGraph | null = null;
+  private readonly transformChangeSubscribers = new Set<() => void>();
   private onEntityTransformCommitted: ((data: GizmoTransformCommitBatch) => void) | null = null;
   private toolCoordinator: {
     canUseGizmo(): boolean;
@@ -145,12 +154,12 @@ export class GizmoSystem {
   private draggedAxis: AxisType | null = null;
   private isDraggingBody: boolean = false;        // free-drag on entity mesh
   private dragPlane: THREE.Plane = new THREE.Plane();
-  private dragStartEntityPos: THREE.Vector3 = new THREE.Vector3(); // entity pos at drag start
+  private dragStartEntityPos: THREE.Vector3 = new THREE.Vector3(); // centroid at drag start
   private dragStartPlanePoint: THREE.Vector3 = new THREE.Vector3(); // ray-plane hit at drag start
+  private dragStartCentroid: THREE.Vector3 = new THREE.Vector3();
   private dragSelectionIds: string[] = [];
   private dragStartSnapshots: Map<string, GizmoTransformSnapshot> = new Map();
   private dragStartScale = { x: 1, y: 1, z: 1 };
-  private dragStartRotation = { x: 0, y: 0, z: 0 };
 
   constructor(
     scene: THREE.Scene,
@@ -177,7 +186,7 @@ export class GizmoSystem {
 
     // Setup mode listener
     if (this.modeManager?.registerListener) {
-      this.modeManager.registerListener({
+      this.modeListenerDisposer = this.modeManager.registerListener({
         onEnterEditor: () => this.enable(),
         onExitEditor: () => this.disable(),
         onEnterPlay: () => this.disable(),
@@ -240,6 +249,8 @@ export class GizmoSystem {
         selectedEntityIds: [...this.selectedEntityIds],
         selectedTransformBindingPath: this.selectedTransformBindingPath,
         isDragging: this.isDragging(),
+        isTransformLocked: this.selectedEntityId ? this.isEntityTransformLocked(this.selectedEntityId) : false,
+        selectionCentroid: this.getSelectionCentroid()?.toArray() ?? null,
         hasEntityManager: this.entityManager !== null,
         hasSceneGraph: this.sceneGraph !== null,
         hasSystemContext: this.systemContext !== null,
@@ -272,9 +283,11 @@ export class GizmoSystem {
    * Called from Engine after EntityManager is wired.
    */
   setSceneGraph(sceneGraph: SceneGraph): void {
+    this.hierarchyDisposer?.();
+    this.hierarchyDisposer = null;
     this.sceneGraph = sceneGraph;
     // Subscribe to hierarchy changes — refresh gizmo if the selected entity moves in hierarchy
-    this.sceneGraph.onHierarchyChanged((event) => {
+    this.hierarchyDisposer = this.sceneGraph.onHierarchyChanged((event) => {
       if (this.selectedEntityId && event.entityId === this.selectedEntityId) {
         this.updateGizmoVisuals();
       }
@@ -283,6 +296,19 @@ export class GizmoSystem {
 
   setOnEntityTransformCommitted(callback: ((data: GizmoTransformCommitBatch) => void) | null): void {
     this.onEntityTransformCommitted = callback;
+  }
+
+  setEntityRenderer(entityRenderer: GizmoEntityRendererAdapter | null): void {
+    this.entityRenderer = entityRenderer;
+  }
+
+  onTransformChange(handler: () => void): () => void {
+    this.transformChangeSubscribers.add(handler);
+    return () => this.transformChangeSubscribers.delete(handler);
+  }
+
+  private emitTransformChange(): void {
+    for (const subscriber of this.transformChangeSubscribers) subscriber();
   }
 
   setToolCoordinator(coordinator: {
@@ -296,6 +322,7 @@ export class GizmoSystem {
   setOrientationMode(mode: 'world' | 'local'): void {
     this.orientationMode = mode;
     this.updateGizmoVisuals();
+    this.publishGizmoState();
   }
 
   toggleOrientationMode(): void {
@@ -314,6 +341,12 @@ export class GizmoSystem {
     };
   }
 
+  /** Refresh the visual gizmo after an inspector transform edit. */
+  refreshSelectedTransform(): void {
+    this.cancelInteraction('inspector_transform');
+    this.updateGizmoVisuals();
+  }
+
   private getAxisDirection(axisName: AxisType): THREE.Vector3 {
     const direction = new THREE.Vector3(
       axisName === 'x' ? 1 : 0,
@@ -321,7 +354,8 @@ export class GizmoSystem {
       axisName === 'z' ? 1 : 0,
     );
 
-    if (this.orientationMode === 'local' && this.selectedEntityId) {
+    const usesLocalSpace = this.orientationMode === 'local' || this.mode === 'scale';
+    if (usesLocalSpace && this.selectedEntityId) {
       const entityObject = this.scene.getObjectByName(`entity_${this.selectedEntityId}`) as THREE.Object3D | null;
       if (entityObject) {
         return direction.applyQuaternion(entityObject.getWorldQuaternion(new THREE.Quaternion())).normalize();
@@ -410,6 +444,10 @@ export class GizmoSystem {
 
   setSelectedEntityIds(entityIds: string[]): void {
     const nextIds = Array.from(new Set(entityIds.filter(Boolean)));
+    const selectionChanged = nextIds.join('\u0000') !== this.selectedEntityIds.join('\u0000');
+    if (selectionChanged && !this.hasExplicitSelectMode) {
+      this.mode = 'translate';
+    }
     if (nextIds.length === 0) {
       this.detachEntity();
       return;
@@ -462,7 +500,9 @@ export class GizmoSystem {
    */
   setMode(mode: GizmoMode): void {
     this.mode = mode;
+    this.hasExplicitSelectMode = mode === 'select';
     this.updateGizmoVisuals();
+    this.publishGizmoState();
 
     if (this.config.enableLogging) {
       editorLog(`[GizmoSystem] Mode changed to: ${mode}`);
@@ -485,7 +525,7 @@ export class GizmoSystem {
   }
 
   update(_dt: number): void {
-    if (!this.enabled) {
+    if (!this.enabled || this.mode === 'select') {
       this.hideGizmo();
       return;
     }
@@ -522,29 +562,29 @@ export class GizmoSystem {
     if (!this.ensureRuntimeBindings('updateGizmoVisuals')) return;
     this.hideGizmo();
 
-    if (!this.selectedEntityId) return;
+    if (!this.selectedEntityId || this.mode === 'select') return;
+    const editableIds = this.getTransformSelectionIds()
+      .filter((entityId) => !this.isEntityTransformLocked(entityId));
+    if (editableIds.length === 0) return;
 
-    // Prefer world-transform from SceneGraph (correct for parented entities).
-    // Fall back to raw StateManager position for unparented entities.
-    let position: { x: number; y: number; z: number } | undefined;
-
-    if (this.sceneGraph) {
-      const worldT = this.sceneGraph.getWorldTransform(this.selectedEntityId);
-      position = worldT.position;
-    } else {
-      position = this.stateManager.get(`entities.${this.selectedEntityId}.position`) as
-        | { x: number; y: number; z: number }
-        | undefined;
-    }
-
+    const position = this.getSelectionCentroid();
     if (!position) return;
 
     this.setGizmoPosition(position);
-
+    this.gizmoGroup.visible = true;
+    this.gizmoGroup.quaternion.identity();
     const gizmoSize = this.computeGizmoScale();
     this.gizmoGroup.scale.setScalar(gizmoSize);
 
     // Show axes based on mode
+    //
+    // No `case 'select'` here: the guard on line 566 returns early when
+    // `this.mode === 'select'`, so by the time this switch is reached the mode
+    // provably cannot be 'select'. The case was unreachable, and since the
+    // switch has no `default` it would not have done anything even if it were
+    // reached — which is why it never showed up as a bug. The unreachable
+    // `GizmoMode` value stays legal on the field; it is just handled by the
+    // early return, where the "no gizmo" decision actually belongs.
     switch (this.mode) {
       case 'translate':
         this.showTranslateGizmo();
@@ -564,7 +604,11 @@ export class GizmoSystem {
   }
 
   private syncGizmoToSelectedEntity(): void {
-    const position = this.getSelectedEntityWorldPosition();
+    if (this.mode === 'select') {
+      this.hideGizmo();
+      return;
+    }
+    const position = this.getSelectionCentroid();
     if (!position) {
       this.hideGizmo();
       return;
@@ -592,14 +636,47 @@ export class GizmoSystem {
 
   private getSelectedEntityWorldPosition(): { x: number; y: number; z: number } | undefined {
     if (!this.selectedEntityId) return undefined;
-
-    if (this.sceneGraph) {
-      return this.sceneGraph.getWorldTransform(this.selectedEntityId).position;
-    }
-
+    if (this.sceneGraph) return this.sceneGraph.getWorldTransform(this.selectedEntityId).position;
     return this.stateManager.get(`entities.${this.selectedEntityId}.position`) as
       | { x: number; y: number; z: number }
       | undefined;
+  }
+
+  private getSelectionCentroid(): THREE.Vector3 | null {
+    const ids = this.getTransformSelectionIds();
+    if (ids.length === 0) return null;
+    const primaryTransform = this.selectedEntityId ? this.getTransformSnapshot(this.selectedEntityId) : null;
+    const primaryFallback = primaryTransform
+      ? new THREE.Vector3(primaryTransform.position.x, primaryTransform.position.y, primaryTransform.position.z)
+      : new THREE.Vector3();
+    if (!Number.isFinite(primaryFallback.x) || !Number.isFinite(primaryFallback.y) || !Number.isFinite(primaryFallback.z)) {
+      const object = this.selectedEntityId ? this.scene.getObjectByName(`entity_${this.selectedEntityId}`) : null;
+      if (object) object.getWorldPosition(primaryFallback);
+    }
+    const center = new THREE.Vector3();
+    let count = 0;
+    for (const entityId of ids) {
+      const object = this.scene.getObjectByName(`entity_${entityId}`);
+      if (object) {
+        object.updateWorldMatrix(true, true);
+        const bounds = new THREE.Box3().setFromObject(object);
+        if (!bounds.isEmpty()) {
+          center.add(bounds.getCenter(new THREE.Vector3()));
+          count += 1;
+          continue;
+        }
+      }
+      const transform = this.getTransformSnapshot(entityId);
+      if (!transform) continue;
+      center.add(new THREE.Vector3(transform.position.x, transform.position.y, transform.position.z));
+      count += 1;
+    }
+    if (count === 0) return primaryFallback;
+    const centroid = center.multiplyScalar(1 / count);
+    if (!Number.isFinite(centroid.x) || !Number.isFinite(centroid.y) || !Number.isFinite(centroid.z)) {
+      centroid.copy(primaryFallback);
+    }
+    return centroid;
   }
 
   private setGizmoPosition(position: { x: number; y: number; z: number }): void {
@@ -608,6 +685,15 @@ export class GizmoSystem {
 
   private computeGizmoScale(): number {
     if (!this.selectedEntityId || !this.camera) return 1;
+
+    const bounds = this.getSelectionBounds();
+    if (bounds) {
+      const size = bounds.getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z, 1);
+      const center = bounds.getCenter(new THREE.Vector3());
+      const distance = center.distanceTo(this.camera.position);
+      return Math.max(1, maxDim * 0.25, distance * 0.06);
+    }
 
     const mesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`);
     const baseScale = new THREE.Vector3(1, 1, 1);
@@ -620,6 +706,19 @@ export class GizmoSystem {
     }
 
     return 1;
+  }
+
+  private getSelectionBounds(): THREE.Box3 | null {
+    const bounds = new THREE.Box3();
+    let found = false;
+    for (const entityId of this.getTransformSelectionIds()) {
+      const object = this.scene.getObjectByName(`entity_${entityId}`);
+      if (!object) continue;
+      object.updateWorldMatrix(true, true);
+      bounds.union(new THREE.Box3().setFromObject(object));
+      found = true;
+    }
+    return found ? bounds : null;
   }
 
   /**
@@ -709,6 +808,7 @@ export class GizmoSystem {
    */
   private hideGizmo(): void {
     this.gizmoGroup.clear();
+    this.gizmoGroup.visible = false;
     for (const axis of this.axes.values()) {
       axis.mesh = null;
       axis.arrow = null;
@@ -730,7 +830,8 @@ export class GizmoSystem {
    * Handle mouse down — detect axis hit OR body hit for free drag
    */
   handlePointerDown(event: MouseEvent): boolean {
-    if (event.button !== 0 || !this.enabled || !this.selectedEntityId) return false;
+    if (event.button !== 0 || !this.enabled || !this.selectedEntityId || this.mode === 'select') return false;
+    if (this.getTransformSelectionIds().some((entityId) => this.isEntityTransformLocked(entityId))) return false;
     if (this.modeManager?.getMode?.() !== 'editor') return false;
     if ((event.target as HTMLElement).closest?.('#editor-menu')) return false;
     if (this.toolCoordinator && !this.toolCoordinator.canUseGizmo()) return false;
@@ -795,7 +896,8 @@ export class GizmoSystem {
     if (!this.ensureRuntimeBindings('setupDragPlane')) return;
     if (!this.selectedEntityId || !this.camera) return;
 
-    this.dragSelectionIds = this.getTransformSelectionIds();
+    this.dragSelectionIds = this.getTransformSelectionIds()
+      .filter((entityId) => !this.isEntityTransformLocked(entityId));
     this.dragStartSnapshots.clear();
     for (const entityId of this.dragSelectionIds) {
       const snapshot = this.getTransformSnapshot(entityId);
@@ -806,26 +908,20 @@ export class GizmoSystem {
 
     const primarySnapshot = this.selectedEntityId ? this.dragStartSnapshots.get(this.selectedEntityId) : null;
     if (!primarySnapshot) return;
+    const centroid = this.getSelectionCentroid();
+    if (!centroid) return;
 
     // Use camera forward as the drag plane normal so the plane always faces the camera.
     const camDir = new THREE.Vector3();
     this.camera.getWorldDirection(camDir);
+    this.dragPlane.setFromNormalAndCoplanarPoint(camDir, centroid);
 
-    // CRITICAL FIX: Place drag plane at entity center, not at hit point
-    // This ensures proportional movement when dragging from anywhere on the enlarged gizmo
-    const entityCenterWorldPos = new THREE.Vector3(
-      primarySnapshot.position.x,
-      primarySnapshot.position.y,
-      primarySnapshot.position.z
-    );
-    this.dragPlane.setFromNormalAndCoplanarPoint(camDir, entityCenterWorldPos);
-
-    // Cache entity position + rotation + scale at drag start
-    this.dragStartEntityPos.set(primarySnapshot.position.x, primarySnapshot.position.y, primarySnapshot.position.z);
-    this.rotationBase = { ...primarySnapshot.rotation };
-    this.dragStartRotation = { ...this.rotationBase };
+    // Cache the shared pivot and each entity's transform at drag start.
+    this.dragStartEntityPos.copy(centroid);
+    this.dragStartCentroid.copy(centroid);
     this.scaleBase = { ...primarySnapshot.scale };
     this.dragStartScale = { ...this.scaleBase };
+    this.gizmoGroup.quaternion.identity();
 
     // Cache ray-plane intersection at drag start
     // This represents where the current mouse ray intersects the drag plane at the entity center
@@ -904,11 +1000,11 @@ export class GizmoSystem {
     if (!this.ensureRuntimeBindings('applyBodyDrag')) return;
     if (!this.selectedEntityId) return;
 
-    // Move freely across the camera-facing plane
+    // Move across the camera-facing plane, snapped to the active world grid.
     const newPos = {
-      x: this.dragStartEntityPos.x + worldDelta.x,
-      y: this.dragStartEntityPos.y + worldDelta.y,
-      z: this.dragStartEntityPos.z + worldDelta.z,
+      x: this.snapValue(this.dragStartEntityPos.x + worldDelta.x, this.snapSettings.translate),
+      y: this.snapValue(this.dragStartEntityPos.y + worldDelta.y, this.snapSettings.translate),
+      z: this.snapValue(this.dragStartEntityPos.z + worldDelta.z, this.snapSettings.translate),
     };
 
     this.applyPositionUpdate(newPos);
@@ -928,9 +1024,9 @@ export class GizmoSystem {
     if (!primarySnapshot) return;
 
     const delta = {
-      x: newPos.x - primarySnapshot.position.x,
-      y: newPos.y - primarySnapshot.position.y,
-      z: newPos.z - primarySnapshot.position.z,
+      x: newPos.x - this.dragStartEntityPos.x,
+      y: newPos.y - this.dragStartEntityPos.y,
+      z: newPos.z - this.dragStartEntityPos.z,
     };
 
     for (const entityId of this.dragSelectionIds) {
@@ -944,7 +1040,17 @@ export class GizmoSystem {
       });
     }
 
+    this.syncDragSelectionMeshes();
     this.gizmoGroup.position.set(newPos.x, newPos.y, newPos.z);
+    this.emitTransformChange();
+  }
+
+  private syncDragSelectionMeshes(): void {
+    if (!this.entityRenderer) return;
+    for (const entityId of this.dragSelectionIds) {
+      const entity = this.entityManager?.getEntity(entityId);
+      if (entity) this.entityRenderer.syncEntity(entity);
+    }
   }
 
   private applyWorldPositionToEntity(entityId: string, newPos: { x: number; y: number; z: number }): void {
@@ -956,15 +1062,11 @@ export class GizmoSystem {
       this.sceneGraph.setWorldPosition(entityId, newPos);
     } else {
       this.stateManager.set(`entities.${entityId}.position`, newPos);
-    }
-
-    if (this.entityManager) {
-      const entity = this.entityManager.getEntity(entityId);
+      const entity = this.entityManager?.getEntity(entityId);
       if (entity) entity.setPosition(newPos);
+      const mesh = this.scene.getObjectByName(`entity_${entityId}`);
+      if (mesh) mesh.position.set(newPos.x, newPos.y, newPos.z);
     }
-
-    const mesh = this.scene.getObjectByName(`entity_${entityId}`);
-    if (mesh) mesh.position.set(newPos.x, newPos.y, newPos.z);
   }
 
   /**
@@ -975,38 +1077,61 @@ export class GizmoSystem {
     if (!this.ensureRuntimeBindings('applyRotation')) return;
     if (!this.draggedAxis || !this.selectedEntityId) return;
 
-    // Use the component of worldDelta perpendicular to the axis as angle magnitude
-    const axisDir = this.getAxisDirection(this.draggedAxis);
-    const tangent = new THREE.Vector3().copy(worldDelta);
-    const projected = tangent.dot(axisDir);
-    tangent.addScaledVector(axisDir, -projected); // remove component along axis
-    const angle = this.snapValue(tangent.length() * 2, this.snapSettings.rotate); // radians — scale as desired
-
-    // Determine sign from cross product in camera space (which way the drag is going)
-    const cross = new THREE.Vector3().crossVectors(axisDir, worldDelta);
-    const camDir = new THREE.Vector3();
-    this.camera!.getWorldDirection(camDir);
-    const sign = cross.dot(camDir) >= 0 ? 1 : -1;
-
-    const newRot = {
-      x: this.rotationBase.x + (this.draggedAxis === 'x' ? sign * angle : 0),
-      y: this.rotationBase.y + (this.draggedAxis === 'y' ? sign * angle : 0),
-      z: this.rotationBase.z + (this.draggedAxis === 'z' ? sign * angle : 0),
-    };
+    const axisDir = this.getAxisDirection(this.draggedAxis).normalize();
+    // `worldDelta` is CUMULATIVE (offset from drag start), so the angle below is
+    // the ABSOLUTE angle for this drag — not a per-frame increment. See
+    // `dragFrameRotation` for why that distinction is the whole bug.
+    const tangent = worldDelta.clone().addScaledVector(axisDir, -worldDelta.dot(axisDir));
+    const angle = this.snapValue(tangent.length() * 2, this.snapSettings.rotate);
+    const camDir = this.camera!.getWorldDirection(new THREE.Vector3());
+    const sign = axisDir.cross(worldDelta).dot(camDir) >= 0 ? 1 : -1;
+    const deltaRotation = new THREE.Quaternion().setFromAxisAngle(axisDir, sign * angle);
+    const centroid = this.dragStartCentroid;
 
     for (const entityId of this.dragSelectionIds) {
       const snapshot = this.dragStartSnapshots.get(entityId);
       if (!snapshot) continue;
 
+      const offset = new THREE.Vector3(
+        snapshot.position.x - centroid.x,
+        snapshot.position.y - centroid.y,
+        snapshot.position.z - centroid.z,
+      ).applyQuaternion(deltaRotation);
+      this.applyWorldPositionToEntity(entityId, {
+        x: centroid.x + offset.x,
+        y: centroid.y + offset.y,
+        z: centroid.z + offset.z,
+      });
+
+      // Base the rotation on the snapshot taken AT DRAG START, not on the
+      // entity's live rotation. Reading the live value made the result depend on
+      // how many pointermove events had already fired, which compounded with the
+      // cumulative-delta bug above. `rotationBase`/`dragStartRotation` were
+      // captured for exactly this and never read — the object visibly "slipped"
+      // back toward its start orientation as you dragged.
+      const base = snapshot.rotation;
+      const initialRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+        base.x,
+        base.y,
+        base.z,
+        'XYZ',
+      ));
+      const worldRotation = deltaRotation.clone().multiply(initialRotation);
+      const nextEuler = new THREE.Euler().setFromQuaternion(worldRotation, 'XYZ');
       this.applyRotationToEntity(entityId, {
-        x: snapshot.rotation.x + (this.draggedAxis === 'x' ? sign * angle : 0),
-        y: snapshot.rotation.y + (this.draggedAxis === 'y' ? sign * angle : 0),
-        z: snapshot.rotation.z + (this.draggedAxis === 'z' ? sign * angle : 0),
+        x: nextEuler.x,
+        y: nextEuler.y,
+        z: nextEuler.z,
       });
     }
 
-    const mesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`);
-    if (mesh) mesh.rotation.set(newRot.x, newRot.y, newRot.z);
+    this.syncDragSelectionMeshes();
+    // ABSOLUTE, not incremental. `premultiply(deltaRotation)` compounded onto a
+    // gizmo that was never reset between frames, so the gizmo visual raced away
+    // from the object it was supposed to be attached to. Setting it outright
+    // keeps the handle glued to the selection for the whole drag.
+    this.gizmoGroup.quaternion.copy(deltaRotation);
+    this.emitTransformChange();
   }
 
   private applyRotationToEntity(entityId: string, newRot: { x: number; y: number; z: number }): void {
@@ -1014,15 +1139,15 @@ export class GizmoSystem {
       return;
     }
 
-    this.stateManager.set(`entities.${entityId}.rotation`, newRot);
-
-    if (this.entityManager) {
-      const entity = this.entityManager.getEntity(entityId);
+    if (this.sceneGraph) {
+      this.sceneGraph.setWorldRotation(entityId, newRot);
+    } else {
+      this.stateManager.set(`entities.${entityId}.rotation`, newRot);
+      const entity = this.entityManager?.getEntity(entityId);
       if (entity) entity.setRotation(newRot);
+      const mesh = this.scene.getObjectByName(`entity_${entityId}`);
+      if (mesh) mesh.rotation.set(newRot.x, newRot.y, newRot.z);
     }
-
-    const mesh = this.scene.getObjectByName(`entity_${entityId}`);
-    if (mesh) mesh.rotation.set(newRot.x, newRot.y, newRot.z);
   }
 
   /**
@@ -1039,9 +1164,15 @@ export class GizmoSystem {
     const factor = Math.max(0.01, 1 + signedDelta);
 
     const newScale = {
-      x: this.draggedAxis === 'x' ? Math.max(0.01, this.scaleBase.x * factor) : this.scaleBase.x,
-      y: this.draggedAxis === 'y' ? Math.max(0.01, this.scaleBase.y * factor) : this.scaleBase.y,
-      z: this.draggedAxis === 'z' ? Math.max(0.01, this.scaleBase.z * factor) : this.scaleBase.z,
+      x: this.draggedAxis === 'x'
+        ? Math.max(0.01, this.snapValue(this.scaleBase.x * factor, this.snapSettings.scale))
+        : this.scaleBase.x,
+      y: this.draggedAxis === 'y'
+        ? Math.max(0.01, this.snapValue(this.scaleBase.y * factor, this.snapSettings.scale))
+        : this.scaleBase.y,
+      z: this.draggedAxis === 'z'
+        ? Math.max(0.01, this.snapValue(this.scaleBase.z * factor, this.snapSettings.scale))
+        : this.scaleBase.z,
     };
 
     for (const entityId of this.dragSelectionIds) {
@@ -1049,14 +1180,21 @@ export class GizmoSystem {
       if (!snapshot) continue;
 
       this.applyScaleToEntity(entityId, {
-        x: this.draggedAxis === 'x' ? Math.max(0.01, snapshot.scale.x * factor) : snapshot.scale.x,
-        y: this.draggedAxis === 'y' ? Math.max(0.01, snapshot.scale.y * factor) : snapshot.scale.y,
-        z: this.draggedAxis === 'z' ? Math.max(0.01, snapshot.scale.z * factor) : snapshot.scale.z,
+        x: this.draggedAxis === 'x'
+          ? Math.max(0.01, this.snapValue(snapshot.scale.x * factor, this.snapSettings.scale))
+          : snapshot.scale.x,
+        y: this.draggedAxis === 'y'
+          ? Math.max(0.01, this.snapValue(snapshot.scale.y * factor, this.snapSettings.scale))
+          : snapshot.scale.y,
+        z: this.draggedAxis === 'z'
+          ? Math.max(0.01, this.snapValue(snapshot.scale.z * factor, this.snapSettings.scale))
+          : snapshot.scale.z,
       });
     }
 
-    const mesh = this.scene.getObjectByName(`entity_${this.selectedEntityId}`);
-    if (mesh) mesh.scale.set(newScale.x, newScale.y, newScale.z);
+    this.syncDragSelectionMeshes();
+    this.gizmoGroup.scale.set(newScale.x, newScale.y, newScale.z);
+    this.emitTransformChange();
   }
 
   private applyScaleToEntity(entityId: string, newScale: { x: number; y: number; z: number }): void {
@@ -1064,21 +1202,16 @@ export class GizmoSystem {
       return;
     }
 
-    this.stateManager.set(`entities.${entityId}.scale`, newScale);
-
-    if (this.entityManager) {
-      const entity = this.entityManager.getEntity(entityId);
+    if (this.sceneGraph) {
+      this.sceneGraph.setWorldScale(entityId, newScale);
+    } else {
+      this.stateManager.set(`entities.${entityId}.scale`, newScale);
+      const entity = this.entityManager?.getEntity(entityId);
       if (entity) entity.setScale?.(newScale);
+      const mesh = this.scene.getObjectByName(`entity_${entityId}`);
+      if (mesh) mesh.scale.set(newScale.x, newScale.y, newScale.z);
     }
-
-    const mesh = this.scene.getObjectByName(`entity_${entityId}`);
-    if (mesh) mesh.scale.set(newScale.x, newScale.y, newScale.z);
   }
-
-  /**
-   * Cache rotation at drag start so rotation delta is stable across all frames
-   */
-  private rotationBase: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 };
 
   /**
    * Cache scale at drag start so scale delta is stable across all frames
@@ -1173,6 +1306,11 @@ export class GizmoSystem {
         return false;
       }
 
+      if (this.isEntityTransformLocked(entityId)) {
+        this.cancelInteraction(`${accessor}:locked_entity`);
+        return false;
+      }
+
       if (this.sceneGraph) {
         const worldTransform = this.sceneGraph.getWorldTransform(entityId);
         const { x, y, z } = worldTransform.position;
@@ -1191,6 +1329,18 @@ export class GizmoSystem {
       this.cancelInteraction(`${accessor}:exception`);
       return false;
     }
+  }
+
+  private isEntityTransformLocked(entityId: string): boolean {
+    const entity = this.entityManager?.getEntity(entityId);
+    if (!entity) return false;
+
+    if (entity.type === 'WorldGround' || entity.type === 'EditorObject_Floor') {
+      return true;
+    }
+
+    const locked = entity.getComponent('locked')?.data as { immovable?: unknown } | undefined;
+    return locked?.immovable === true;
   }
 
   private getTransformSelectionIds(): string[] {
@@ -1215,27 +1365,39 @@ export class GizmoSystem {
     });
   }
 
+  private publishGizmoState(): void {
+    gameBus.emit('stateMutation', {
+      source: 'GizmoSystem',
+      path: 'editor.gizmo',
+      changedCount: 1,
+    });
+  }
+
   private getTransformSnapshot(entityId: string): GizmoTransformSnapshot | null {
-    let position: { x: number; y: number; z: number } | undefined;
     if (this.sceneGraph) {
-      position = this.sceneGraph.getWorldTransform(entityId).position;
-    } else {
-      position = this.stateManager.get(`entities.${entityId}.position`) as
-        | { x: number; y: number; z: number }
-        | undefined;
+      const worldTransform = this.sceneGraph.getWorldTransform(entityId);
+      const position = worldTransform.position;
+      const rotation = worldTransform.rotation;
+      const scale = worldTransform.scale ?? { x: 1, y: 1, z: 1 };
+      if (!position || !rotation || !scale) return null;
+      return {
+        id: entityId,
+        position: { ...position },
+        rotation: { ...rotation },
+        scale: { ...scale },
+      };
     }
 
+    const position = this.stateManager.get(`entities.${entityId}.position`) as
+      | { x: number; y: number; z: number }
+      | undefined;
     const rotation = this.stateManager.get(`entities.${entityId}.rotation`) as
       | { x: number; y: number; z: number }
       | undefined;
     const scale = this.stateManager.get(`entities.${entityId}.scale`) as
       | { x: number; y: number; z: number }
       | undefined;
-
-    if (!position || !rotation || !scale) {
-      return null;
-    }
-
+    if (!position || !rotation || !scale) return null;
     return {
       id: entityId,
       position: { ...position },
@@ -1251,6 +1413,10 @@ export class GizmoSystem {
     this.disable();
     this.entityDestroyedDisposer?.();
     this.entityUpdatedDisposer?.();
+    this.hierarchyDisposer?.();
+    this.modeListenerDisposer?.();
+    this.setOnEntityTransformCommitted(null);
+    this.transformChangeSubscribers.clear();
     while (this.lifecycleDisposers.length > 0) {
       this.lifecycleDisposers.pop()?.();
     }

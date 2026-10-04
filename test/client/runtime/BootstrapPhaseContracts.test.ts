@@ -5,19 +5,28 @@ const wireRuntimeAssembliesMock = vi.fn();
 
 // Engine foundation moved from 0-foundation to 4-runtime in the layer refactor;
 // the mock must target the resolved module path the bootstrap phases import.
-vi.mock('../../../client/src/4-runtime/runtime/foundation/Engine', () => ({
-  getEngineScene: () => ({}),
-  getEntityManager: () => ({}),
-  getEntityRenderer: () => ({}),
-  getSceneGraph: () => ({}),
-  getSpatialPartitionSystem: () => ({}),
-  getGasDataRegistry: () => ({}),
-  getGasAttributeStore: () => ({}),
-  getGasEffectSystem: () => ({}),
-  getGasItemSystem: () => ({}),
-  getModeManger: () => ({}) as unknown,
-  registerRuntimeSystem: registerRuntimeSystemMock,
-}));
+//
+// Partial mock via `importOriginal`. The closed literal it replaced listed
+// eleven getters, and `phase5-ui.ts:103` calls `Engine.getSystemRegistry()` —
+// which was not among them, so the suite aborted with `No "getSystemRegistry"
+// export is defined on the … mock` instead of reaching its assertions.
+vi.mock('../../../client/src/4-runtime/runtime/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../client/src/4-runtime/runtime/foundation/Engine')>();
+  return {
+    ...actual,
+    getEngineScene: () => ({}),
+    getEntityManager: () => ({}),
+    getEntityRenderer: () => ({}),
+    getSceneGraph: () => ({}),
+    getSpatialPartitionSystem: () => ({}),
+    getGasDataRegistry: () => ({}),
+    getGasAttributeStore: () => ({}),
+    getGasEffectSystem: () => ({}),
+    getGasItemSystem: () => ({}),
+    getModeManger: () => ({}) as unknown,
+    registerRuntimeSystem: registerRuntimeSystemMock,
+  };
+});
 
 function mockDisposableClass(methods: Record<string, unknown> = {}) {
   return class {
@@ -58,7 +67,20 @@ vi.mock('../../../client/src/2-systems/gameplay/game/ObjectCreatorSystem', () =>
   ObjectCreatorSystem: mockDisposableClass(),
 }));
 vi.mock('../../../client/src/2-systems/gameplay/systems/gas/AbilitySystem', () => ({
-  AbilitySystem: mockDisposableClass(),
+  // `setShakeSink` is a REAL port, called unguarded by phase3 when it wires the
+  // `FeelCoordinator` (trauma shake behind the ability system's impact VFX). A
+  // bare `mockDisposableClass()` has only `dispose`, so Phase 3 threw
+  // `abilitySystem.setShakeSink is not a function` before reaching any assertion
+  // — and the Phase 6 reload case failed as a knock-on, because the reload runs
+  // Phase 3 inside a try/catch that swallows it and never reaches `removePhase`.
+  //
+  // The lesson is the one the Engine mock above already documents: a mock that
+  // lags the production surface fails as a TypeError at a call site, which reads
+  // like a broken bootstrap rather than a stale factory.
+  AbilitySystem: class {
+    dispose = vi.fn();
+    setShakeSink = vi.fn();
+  },
 }));
 vi.mock('../../../client/src/3-network/network/MultiplayerClient', () => ({
   MultiplayerClient: mockDisposableClass(),
@@ -99,7 +121,26 @@ describe('Bootstrap phase contracts', () => {
       listenerRegistry: {} as never,
     });
 
-    expect(Object.keys(result.systems).length).toBe(12);
+    // The COUNT is deliberately not asserted. This phase grows — it builds 20
+    // systems, and it built 12 when this line was written — and a total says
+    // nothing about whether the phase did its job; it only ever breaks. What is
+    // contracted is that the gameplay spine and the whole Frontier pack runtime
+    // come back, and that every system handed out is disposable below.
+    expect(Object.keys(result.systems)).toEqual(expect.arrayContaining([
+      'physics',
+      'health',
+      'weapon',
+      'ability',
+      'characterActor',
+      'playerModel',
+      'frontierJob',
+      'frontierVisibility',
+      'frontierCombatLock',
+      'frontierElite',
+      'frontierAlchemy',
+      'frontierCrowd',
+      'frontierPack',
+    ]));
     const systems = Object.values(result.systems) as Array<{ dispose?: ReturnType<typeof vi.fn> }>;
     result.dispose();
     systems.forEach((system) => {

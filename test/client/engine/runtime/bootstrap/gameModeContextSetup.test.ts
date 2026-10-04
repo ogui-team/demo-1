@@ -55,7 +55,22 @@ describe('GameModeContextSetup', () => {
     })
 
     expect(engineGameModes.setContext).toHaveBeenCalled()
-    expect(engineGameModes.registerMode).toHaveBeenCalledTimes(6)
+    // Names, not a count. This asserted `toHaveBeenCalledTimes(6)` while the
+    // setup registered seven, so every mode added since the test was written
+    // turned a green line red and nobody learned WHICH one changed — the count
+    // fails identically whether you gained a mode or lost one. The set of ids
+    // says the same thing and localises the difference to a diff.
+    const registeredIds = (engineGameModes.registerMode as unknown as ReturnType<typeof vi.fn>)
+      .mock.calls.map((call) => (call[0] as { name: string }).name)
+    expect(new Set(registeredIds)).toEqual(new Set([
+      'freeplay',
+      'horde',
+      'drift_bomb',
+      'aurelia_frontier',
+      'sandbox',
+      'round',
+      'ffa',
+    ]))
     expect(capturedContext.ctx).toBeDefined()
 
     const ctx = capturedContext.ctx

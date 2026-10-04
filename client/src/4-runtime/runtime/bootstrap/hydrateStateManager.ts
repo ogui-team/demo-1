@@ -62,7 +62,7 @@ export function hydrateStateManager(stateManager: StateManager): void {
     stateManager.set('entities.count', 0);
 
     // Initialize physics state defaults
-    stateManager.set('physics.gravity', 9.81);
+    stateManager.set('physics.gravity', -9.81);
     stateManager.set('physics.isSimulating', true);
 
     // Initialize rendering state defaults
@@ -70,6 +70,10 @@ export function hydrateStateManager(stateManager: StateManager): void {
     stateManager.set('rendering.fogColor', 0x334444);
     stateManager.set('rendering.ambientLight', 0.4);
     stateManager.set('rendering.directionalLight', 0.8);
+    stateManager.set('lighting.sunAzimuth', 45);
+    stateManager.set('lighting.sunElevation', 55);
+    stateManager.set('lighting.sunColor', 0xfff1d6);
+    stateManager.set('debug.showColliders', false);
 
     console.info('[Bootstrap Phase 2] StateManager hydration complete ✓');
   } catch (error) {

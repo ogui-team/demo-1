@@ -144,6 +144,17 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     return typeof stateMode === 'string' && stateMode.length > 0 ? stateMode : null;
   };
 
+  // The two mode buttons are the only entries in this file whose `set` does
+  // not end in `debugManager.refreshUI()`, so the panel's Mode row keeps
+  // rendering the value the mode had BEFORE the click. Pressing "Play Mode
+  // [P]" visibly did nothing in the one place that reports the mode, which is
+  // the worst possible place for it — the F1 row is what a person looks at to
+  // confirm the toggle landed.
+  //
+  // The refresh is unconditional rather than conditional on the setEngineMode
+  // call succeeding: the guards above can decline the transition (in_game,
+  // starting), and in that case the panel should still show the unchanged mode
+  // rather than keep a stale one.
   debugManager.addParameter('Mode', {
     id: 'mode_editor',
     name: 'Editor Mode [E]',
@@ -151,6 +162,7 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     get: () => Engine.getEngineMode(),
     set: () => {
       if (!engineController.is('in_game') && !engineController.is('starting')) Engine.setEngineMode('editor');
+      debugManager.refreshUI();
     },
   });
 
@@ -161,6 +173,7 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     get: () => Engine.getEngineMode(),
     set: () => {
       if (!engineController.is('in_game') && !engineController.is('starting')) Engine.setEngineMode('play');
+      debugManager.refreshUI();
     },
   });
 
@@ -257,6 +270,35 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     set: (value) => Engine.setEnginePipelineEnabled(Boolean(value)),
   });
 
+  // ── Sliders whose value the pipeline cannot be read back from ─────────────
+  //
+  // `EngineRuntimeApi` exposes setters for film grain, vignette, dithering,
+  // colour bits and fog — and NO matching getters. These five bindings therefore
+  // returned a hardcoded constant from `get`, and `DebugUI` refreshes every
+  // 250 ms, so every one of them snapped back to that constant a fraction of a
+  // second after the user let go of the thumb. The pipeline genuinely received
+  // the new value; the panel simply could not show it.
+  //
+  // The fix is a local mirror of the last value written, not a pipeline getter:
+  // the slider now reflects what the user set, which is what a control is for.
+  // The mirror is seeded from the same constants the old `get` returned, so the
+  // initial state is unchanged.
+  //
+  // `pipeline_enabled` above is not in this group because `isEnginePipelineEnabled`
+  // exists and does read the real state — which is what makes the difference
+  // visible: one control in the same group works, and these did not.
+  const pipelineMirror = {
+    grain: 0.08,
+    vignette: 0.5,
+    dither: 0.25,
+    colorBits: 5,
+    fog: 0.3,
+  };
+
+  // Same problem, separate mirror because the value is a string. Seeded from
+  // the constant the old getter returned so the initial swatch is unchanged.
+  const fogColorMirror = { hex: '#334444' };
+
   debugManager.addParameter('PS1 Pipeline', {
     id: 'pipeline_grain',
     name: 'Film Grain',
@@ -264,8 +306,11 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     min: 0,
     max: 0.3,
     step: 0.005,
-    get: () => 0.08,
-    set: (value) => Engine.setEnginePipelineFilmGrain(Number(value)),
+    get: () => pipelineMirror.grain,
+    set: (value) => {
+      pipelineMirror.grain = Number(value);
+      Engine.setEnginePipelineFilmGrain(pipelineMirror.grain);
+    },
   });
 
   debugManager.addParameter('PS1 Pipeline', {
@@ -275,8 +320,11 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     min: 0,
     max: 1,
     step: 0.05,
-    get: () => 0.5,
-    set: (value) => Engine.setEnginePipelineVignette(Number(value)),
+    get: () => pipelineMirror.vignette,
+    set: (value) => {
+      pipelineMirror.vignette = Number(value);
+      Engine.setEnginePipelineVignette(pipelineMirror.vignette);
+    },
   });
 
   debugManager.addParameter('PS1 Pipeline', {
@@ -286,8 +334,11 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     min: 0,
     max: 1,
     step: 0.01,
-    get: () => 0.25,
-    set: (value) => Engine.setEnginePipelineDithering(Number(value)),
+    get: () => pipelineMirror.dither,
+    set: (value) => {
+      pipelineMirror.dither = Number(value);
+      Engine.setEnginePipelineDithering(pipelineMirror.dither);
+    },
   });
 
   debugManager.addParameter('PS1 Pipeline', {
@@ -297,8 +348,11 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     min: 2,
     max: 8,
     step: 1,
-    get: () => 5,
-    set: (value) => Engine.setEnginePipelineColorBits(Number(value)),
+    get: () => pipelineMirror.colorBits,
+    set: (value) => {
+      pipelineMirror.colorBits = Number(value);
+      Engine.setEnginePipelineColorBits(pipelineMirror.colorBits);
+    },
   });
 
   debugManager.addParameter('PS1 Pipeline', {
@@ -308,8 +362,14 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     min: 0,
     max: 1,
     step: 0.01,
-    get: () => 0.3,
-    set: (value) => Engine.setEnginePipelineFog(Number(value)),
+    // Same mirror as the four above — the pipeline has `setFogIntensity` and
+    // no reader, so the constant this used to return was what the thumb kept
+    // snapping back to.
+    get: () => pipelineMirror.fog,
+    set: (value) => {
+      pipelineMirror.fog = Number(value);
+      Engine.setEnginePipelineFog(pipelineMirror.fog);
+    },
   });
 
   debugManager.addParameter('Atmosphere', {
@@ -363,9 +423,15 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     id: 'fog_color',
     name: 'Color',
     type: 'color',
-    get: () => '#334444',
+    // Mirrored for the same reason as the pipeline sliders, and with a sharper
+    // consequence: a colour picker that resets is worse than a slider that
+    // resets, because the user cannot tell WHICH colour got applied — the swatch
+    // kept showing the original while the fog changed to something else.
+    get: () => fogColorMirror.hex,
     set: (value) => {
-      const hexColor = parseInt(String(value).replace('#', ''), 16);
+      const raw = String(value);
+      const hexColor = parseInt(raw.replace('#', ''), 16);
+      fogColorMirror.hex = raw.startsWith('#') ? raw : `#${raw}`;
       Engine.setEngineFogColor(hexColor);
     },
   });
@@ -562,9 +628,14 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     type: 'input',
     get: () => {
       const player = gameModeManager.getPlayer(mpClient.playerId);
-      return player?.name ?? mpClient.playerId ?? 'â€”';
+      return player?.name ?? mpClient.playerId ?? '—';
     },
-    set: () => {},
+    // Was `set: () => {}`, which rendered an editable text field that discarded
+    // whatever was typed, with no message. The name comes from the server's
+    // player record and there is no client-side path to change it, so it is
+    // reported rather than offered as an input.
+    readOnly: true,
+    readOnlyReason: 'Set by the server on join',
   });
 
   debugManager.addParameter('Character', {
@@ -578,7 +649,10 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
       const player = gameModeManager.getPlayer(mpClient.playerId);
       return player?.health ?? 100;
     },
-    set: () => {},
+    // Same as above: the slider was draggable and the value reverted, because
+    // health is authoritative on the server and this binding never wrote it.
+    readOnly: true,
+    readOnlyReason: 'Server-authoritative',
   });
 
   debugManager.addParameter('Character', {
@@ -610,7 +684,8 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     name: 'Kills',
     type: 'input',
     get: () => String(gameModeManager.getPlayer(mpClient.playerId)?.kills ?? 0),
-    set: () => {},
+    readOnly: true,
+    readOnlyReason: 'Match result',
   });
 
   debugManager.addParameter('Character', {
@@ -618,7 +693,8 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     name: 'Deaths',
     type: 'input',
     get: () => String(gameModeManager.getPlayer(mpClient.playerId)?.deaths ?? 0),
-    set: () => {},
+    readOnly: true,
+    readOnlyReason: 'Match result',
   });
 
   debugManager.addParameter('Character', {
@@ -627,10 +703,13 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     type: 'input',
     get: () => {
       const camera = Engine.getEngineCamera();
-      if (!camera) return 'â€”';
+      // Was a Latin-1 mojibake: the em-dash had been written as three bytes and
+      // then re-read as characters, so the panel rendered "â€”" literally.
+      if (!camera) return '—';
       return `${camera.position.x.toFixed(1)}, ${camera.position.y.toFixed(1)}, ${camera.position.z.toFixed(1)}`;
     },
-    set: () => {},
+    readOnly: true,
+    readOnlyReason: 'Camera state',
   });
 
   debugManager.addParameter('Character', {
@@ -638,7 +717,8 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     name: 'Ping (ms)',
     type: 'input',
     get: () => String(gameModeManager.getPlayer(mpClient.playerId)?.ping ?? 0),
-    set: () => {},
+    readOnly: true,
+    readOnlyReason: 'Measured by the network layer',
   });
 
   debugManager.addParameter('Match', {
@@ -646,7 +726,8 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     name: 'Status',
     type: 'input',
     get: () => gameModeManager.getRound().status,
-    set: () => {},
+    readOnly: true,
+    readOnlyReason: 'Driven by the game mode',
   });
 
   debugManager.addParameter('Match', {
@@ -657,9 +738,11 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     max: 100,
     step: 1,
     get: () => gameModeManager.getRound().killLimit,
-    set: () => {
-      debugManager.refreshUI();
-    },
+    // The `set` only called `refreshUI()`, which re-read the same constant and
+    // redrew the thumb where it already was. So the slider looked completely
+    // inert — no error, no revert, just nothing happening.
+    readOnly: true,
+    readOnlyReason: 'Set by the round configuration',
   });
 
   debugManager.addParameter('Match', {
@@ -670,7 +753,8 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     max: 1800,
     step: 1,
     get: () => Math.max(0, Math.ceil(gameModeManager.getRound().timeRemainingMs / 1000)),
-    set: () => {},
+    readOnly: true,
+    readOnlyReason: 'Round clock',
   });
 
   debugManager.addParameter('Match', {
@@ -678,7 +762,8 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     name: 'Round #',
     type: 'input',
     get: () => String(gameModeManager.getRound().roundNumber),
-    set: () => {},
+    readOnly: true,
+    readOnlyReason: 'Driven by the game mode',
   });
 
   debugManager.addParameter('Match', {
@@ -687,10 +772,11 @@ export function registerMainDebugBindings(options: RegisterMainDebugBindingsOpti
     type: 'input',
     get: () => {
       const winnerId = gameModeManager.getRound().winnerId;
-      if (!winnerId) return 'â€”';
+      if (!winnerId) return '—';
       return gameModeManager.getPlayer(winnerId)?.name ?? winnerId;
     },
-    set: () => {},
+    readOnly: true,
+    readOnlyReason: 'Resolved when the round ends',
   });
 
   debugManager.addParameter('Match', {

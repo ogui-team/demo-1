@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { EditorSelectionStore } from '../../client/src/4-runtime/ui/docking/EditorSelectionStore';
 import { HierarchyPanel } from '../../client/src/4-runtime/ui/docking/HierarchyPanel';
 
@@ -18,10 +18,39 @@ describe('Editor repair smoke tests', () => {
     const selectionStore = new EditorSelectionStore();
     const hierarchy = new HierarchyPanel({ selectionStore, entityManager });
 
-    const rows = Array.from(hierarchy.getElement().querySelectorAll('button'));
-    expect(rows.map((row) => row.textContent)).toEqual(['Apple', 'Box', 'Cube']);
+    // The panel header's "Create Folder" button is a sibling of the list, and every
+    // row ends with the 👁 / 🔓 toggle glyphs, so rows are selected by their own
+    // marker and the label is read from `dataset.label` (the same value
+    // `updateRow` writes) instead of the button's full textContent.
+    const rows = Array.from(hierarchy.getElement().querySelectorAll<HTMLButtonElement>('button[data-node-id]'));
+    expect(rows.map((row) => row.dataset.label)).toEqual(['Apple', 'Box', 'Cube']);
 
     hierarchy.destroy();
+  });
+
+  it('scrolls the primary hierarchy row into view when viewport selection changes', () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    const entityManager = {
+      getEntities: () => [
+        { id: 'first', type: 'Entity', label: 'First' },
+        { id: 'second', type: 'Entity', label: 'Second' },
+      ],
+      onEntityCreated: () => () => {},
+      onEntityUpdated: () => () => {},
+      onEntityDestroyed: () => () => {},
+    };
+    const selectionStore = new EditorSelectionStore();
+    const hierarchy = new HierarchyPanel({ selectionStore, entityManager });
+
+    selectionStore.selectEntity('second');
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+
+    hierarchy.destroy();
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   });
 
   it('selection store toggles and clears correctly', () => {

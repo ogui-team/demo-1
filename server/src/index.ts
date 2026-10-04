@@ -14,13 +14,16 @@ import { ITEM_CATALOG } from './data/itemCatalog';
 import { getLatestRuntimeMetrics, saveRuntimeMetrics, type RuntimeMetricsSample } from './system/RuntimeMetricsStore';
 import { generateDeterministicPlayerId } from './utils/DeterministicIdHash';  // ─ TIER 0D: Deterministic IDs ─
 import { sessionMiddleware } from './auth/session-middleware';
+import { requireAdminApi } from './auth/admin-guard';
 import { oauthRouter } from './auth/oauth-routes';
 import { resolveAuthFromRequest, toRequestLike } from './auth/request-auth';
 import { webSocketIdentityTunnel } from './auth/websocket-identity';
 import { resolvePlayerIdForConnection } from './auth/player-id';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
+  isEquipmentSlot,
   resolveTropicalHorrorArchetypeId,
+  sanitizeFrontierArchetypeId,
   type ClientToServerMessage,
 } from '@shared/contracts';
 
@@ -55,7 +58,8 @@ const app    = express();
 const server = createServer(app);
 const WS_MAX_PAYLOAD_BYTES = Number(process.env.WS_MAX_PAYLOAD_BYTES ?? 64 * 1024);
 const wss    = new WebSocketServer({ server, maxPayload: WS_MAX_PAYLOAD_BYTES });
-const PORT   = process.env.PORT || 8080;
+const PORT   = Number(process.env.PORT ?? 8080);
+const HOST   = process.env.HOST ?? '0.0.0.0';
 const HTTP_JSON_LIMIT = process.env.HTTP_JSON_LIMIT ?? '128kb';
 const CLIENT_DIST_CANDIDATES = [
   path.resolve(process.cwd(), 'client', 'dist'),
@@ -68,6 +72,54 @@ const CLIENT_DIST_DIR = CLIENT_DIST_CANDIDATES.find((candidate) => fs.existsSync
 console.log(`[Server] CWD: ${process.cwd()}`);
 console.log(`[Server] CLIENT_DIST_CANDIDATES: ${CLIENT_DIST_CANDIDATES.join(' | ')}`);
 console.log(`[Server] CLIENT_DIST_DIR: ${CLIENT_DIST_DIR ?? '(not found)'}`);
+
+// ── SHARED-CONTRACTS STALENESS GUARD ────────────────────────────────────────
+//
+// This process resolves `@shared/contracts` through `node_modules`, whose
+// `packages/shared-contracts/package.json` points `main` at `dist/index.js`.
+// TypeScript's `paths` mapping in `server/tsconfig.json` points at `src/` — but
+// that mapping only steers the COMPILER. It does not exist at runtime.
+//
+// So the two disagree in exactly the dangerous way: `npm run type-check` and
+// `npm run build` compile against `src/` and pass, while `npm start` — which
+// runs `dist/server/src/index.js` — loads `dist/`. A stale `dist/` is therefore
+// invisible to every check the project has, and the failure surfaces later as a
+// character sheet the server cannot validate.
+//
+// The concrete failure this catches: `frontier-archetypes` was added to
+// `src/gameplay/index.ts` after the last build, so it is absent from
+// `dist/gameplay/index.js`. `FRONTIER_ARCHETYPES` is then `undefined` at
+// runtime and `FRONTIER_ARCHETYPES['vanguard']` in
+// `playerSessionRuntime.resolveFrontierCharacter` throws a TypeError on the
+// FIRST player who joins — not at startup, where it would have been obvious.
+//
+// Exported so a test can assert the guard without booting a server.
+export function reportStaleSharedContracts(): boolean {
+  // `sanitizeFrontierArchetypeId` lives in `frontier-archetypes`. It has a
+  // total signature (unknown -> string | null) and touches no engine state, so
+  // calling it is a safe probe for "did this module survive the build?".
+  let healthy = true;
+  try {
+    if (sanitizeFrontierArchetypeId('vanguard') === null) {
+      healthy = false;
+    }
+  } catch {
+    healthy = false;
+  }
+
+  if (!healthy) {
+    console.error(
+      '[Server] STALE @shared/contracts — the Frontier character-sheet module is missing from dist/.\n'
+      + '         Server code resolves @shared/contracts via node_modules → dist/, while\n'
+      + '         tsconfig paths point the compiler at src/. This build did not include it.\n'
+      + '         Run:  npm --prefix packages/shared-contracts run build\n'
+      + '         Characters will fail to resolve until you do.',
+    );
+  }
+  return healthy;
+}
+
+reportStaleSharedContracts();
 const MAX_MALFORMED_MESSAGES = 3;
 const MAX_RATE_LIMIT_VIOLATIONS = 5;
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -184,17 +236,34 @@ app.use('/auth', oauthRouter);
 
 const clients = new Set<WebSocket>();
 
-function broadcast(data: string, exclude?: WebSocket): void {
-  for (const c of clients) {
-    if (c !== exclude && c.readyState === WebSocket.OPEN) c.send(data);
-  }
-}
+// A process-wide `broadcast(data, exclude)` used to live here and send
+// PLAYER_LEAVE to every socket in every room. It is gone because it was the
+// wrong scope for the only message that used it: session state must reach one
+// session, not every client the process happens to hold. Anything genuinely
+// global belongs on `clients` deliberately, and anything scoped to a room
+// belongs on `LobbyManager`, whose `broadcastRoomState` iterates the room.
+//
+// `clients` is still the connection registry (add/delete/size) and is not
+// itself a broadcast channel.
 
 // ─── Lobby + Session management ───────────────────────────────────────────────
 
 const lobbyManager = new LobbyManager(BACKEND_FINGERPRINT);
 
-function createRoomProtocol(roomId: string, mapId: string): { collisionAuthority: { version: number; checksum: string }; snapshotSchemaVersion: number } {
+/**
+ * The lobby-time protocol envelope, sent as `JOIN_ACK.protocol`.
+ *
+ * The return annotation used to narrow `collisionAuthority` to `{version, checksum}`
+ * while `getHandshake()` returned three fields. Annotations do not strip properties,
+ * so `colliderChecksum` was already crossing the wire — and the annotation actively
+ * discouraged anyone from reading it, which is how "the client never checks the
+ * frontier geometry" would have survived a refactor. Same wart as the one already
+ * fixed on `GameSession.getProtocolHandshake`.
+ */
+function createRoomProtocol(roomId: string, mapId: string): {
+  collisionAuthority: { version: number; checksum: string; colliderChecksum: string };
+  snapshotSchemaVersion: number;
+} {
   const collisionAuthority = new CollisionAuthoritySystem(mapId, roomId);
   return {
     collisionAuthority: collisionAuthority.getHandshake(),
@@ -341,7 +410,18 @@ lobbyManager.onGameStart((room) => {
 
   // Move all lobby players into the game session
   for (const p of room.players.values()) {
-    session.addPlayer(p.ws, p.id, p.name, p.appearance ?? null, p.archetypeId);
+    // Both class ids travel together on purpose: `archetypeId` decides the
+    // appearance, `frontierArchetypeId` decides the stats. They are still two
+    // separate systems until the UI consolidation merges the sheets.
+    session.addPlayer(
+      p.ws,
+      p.id,
+      p.name,
+      p.appearance ?? null,
+      p.archetypeId,
+      p.frontierArchetypeId ?? null,
+      p.allocation ?? null,
+    );
     const identityBinding = webSocketIdentityTunnel.get(p.ws);
     // Send game start signal individually
     if (p.ws.readyState === WebSocket.OPEN) {
@@ -360,8 +440,9 @@ lobbyManager.onGameStart((room) => {
   }
 
   sessions.set(room.id, session);
+  session.addBots(room.botCount);
   session.start();
-  console.log(`[Server] Session ${room.id} started with ${room.players.size} player(s).`);
+  console.log(`[Server] Session ${room.id} started with ${room.players.size} player(s) and ${room.botCount} bot(s).`);
 });
 
 // ─── Connection handler ───────────────────────────────────────────────────────
@@ -455,6 +536,10 @@ wss.on('connection', (ws: WebSocket, req) => {
         const settings = (msg.settings as RoomCreateOptions | undefined) ?? {};
         const appearance = sanitizePlayerAppearancePayload(msg.appearance);
         const archetypeId = resolveTropicalHorrorArchetypeId(msg.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
+        const frontierArchetypeId = sanitizeFrontierArchetypeId(msg.frontierArchetypeId);
+        // The allocation is forwarded UNVALIDATED on purpose: it is a client
+        // payload shape, and playerSessionRuntime sanitises it before use.
+        const allocation = msg.allocation ?? null;
         const room = lobbyManager.createRoom({
           name: settings.name,
           map: settings.map,
@@ -462,6 +547,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           maxPlayers: settings.maxPlayers,
           killLimit: settings.killLimit,
           roundDurationSec: settings.roundDurationSec,
+           botCount: settings.botCount,
         });
 
         const roomProtocol = createRoomProtocol(room.id, room.selectedMap);
@@ -469,7 +555,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           break;
         }
 
-        if (!lobbyManager.joinRoom(ws, room.id, playerId, name, appearance, archetypeId)) {
+        if (!lobbyManager.joinRoom(ws, room.id, playerId, name, appearance, archetypeId, frontierArchetypeId, allocation)) {
           ws.send(JSON.stringify({ type: 'ERROR', message: 'Failed to host room' }));
           break;
         }
@@ -515,6 +601,9 @@ wss.on('connection', (ws: WebSocket, req) => {
         const allowLateJoin = msg.allowLateJoin === true;
         const appearance = sanitizePlayerAppearancePayload(msg.appearance);
         const archetypeId = resolveTropicalHorrorArchetypeId(msg.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
+        const frontierArchetypeId = sanitizeFrontierArchetypeId(msg.frontierArchetypeId);
+        // Forwarded UNVALIDATED on purpose — playerSessionRuntime sanitises it.
+        const allocation = msg.allocation ?? null;
         const candidate = requestedRoomId ? lobbyManager.getRoom(requestedRoomId) : undefined;
 
         // Late join: emit GAME_START only when the target room is genuinely in-game.
@@ -537,7 +626,7 @@ wss.on('connection', (ws: WebSocket, req) => {
               late:      true,
               protocol:  activeSession.getProtocolHandshake(),
             }));
-            activeSession.addPlayer(ws, playerId, name, appearance, archetypeId);
+            activeSession.addPlayer(ws, playerId, name, appearance, archetypeId, frontierArchetypeId, allocation);
             console.log(`[Server] Player ${playerId} late-joined session ${candidate.id}`);
             break;
           }
@@ -573,7 +662,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           break;
         }
 
-        if (!lobbyManager.joinRoom(ws, room.id, playerId, name, appearance, archetypeId)) {
+        if (!lobbyManager.joinRoom(ws, room.id, playerId, name, appearance, archetypeId, frontierArchetypeId, allocation)) {
           ws.send(JSON.stringify({ type: 'ERROR', message: 'Room is full or unavailable' }));
           break;
         }
@@ -661,7 +750,7 @@ wss.on('connection', (ws: WebSocket, req) => {
               readFiniteNumber,
             );
             if (object) {
-              room.stagedWorldObjects.set(object.id, object as any);
+              room.stagedWorldObjects.set(object.id, { ...object, placedByPlayerId: playerId } as any);
               relayLobbyWorldObject(room as any, { type: 'WORLD_OBJECT_PLACE', object });
             }
           } else if (action === 'WORLD_OBJECT_UPDATE') {
@@ -673,6 +762,15 @@ wss.on('connection', (ws: WebSocket, req) => {
             if (!existing) {
               break;
             }
+            // Same writer rule as the session: the placer of a staged object
+            // owns it until it is removed. Previously any client could update
+            // any staged object, so a second player in the lobby silently
+            // overwrote the first player's prop before the round even started.
+            const placedBy = typeof existing.placedByPlayerId === 'string' ? existing.placedByPlayerId : null;
+            if (placedBy && placedBy !== playerId) {
+              console.warn('[Lobby] Refused staged world-object write by a non-owner', { objectId, playerId, placedBy });
+              break;
+            }
             const updated = {
               ...existing,
               position: (messageData.position as typeof existing.position) ?? existing.position,
@@ -680,6 +778,7 @@ wss.on('connection', (ws: WebSocket, req) => {
               renderData: (messageData.renderData as typeof existing.renderData) ?? existing.renderData,
               components: (messageData.components as typeof existing.components) ?? existing.components,
               metadata: (messageData.metadata as typeof existing.metadata) ?? existing.metadata,
+              placedByPlayerId: placedBy,
               updatedAt: Date.now(),
             };
             room.stagedWorldObjects.set(objectId, updated);
@@ -737,7 +836,12 @@ wss.on('connection', (ws: WebSocket, req) => {
         const result = inventoryManager.toggleEquip(
           playerId,
           msg.instanceId as string,
-          (msg.slot as 'weapon' | 'armor') || 'weapon',
+          // Validated rather than asserted. The cast this used to carry
+          // (`as 'weapon' | 'armor'`) told the compiler nothing and stopped
+          // nothing: any string from any client reached `toggleEquip` and was
+          // used as a record key. A guard on the wire is what actually keeps
+          // `equipment` free of keys no UI can ever render.
+          isEquipmentSlot(msg.slot) ? msg.slot : 'weapon',
         );
         ws.send(JSON.stringify({ type: 'INVENTORY_SYNC', inventory: result.inventory }));
         break;
@@ -771,11 +875,15 @@ wss.on('connection', (ws: WebSocket, req) => {
     const session = sessions.get(sessionId);
     if (session) {
       session.removePlayer(ws);
-      // Notify remaining players
-      broadcast(JSON.stringify({
-        type: 'PLAYER_LEAVE',
-        playerId,
-      }), ws);
+      // Notify the rest of THIS session — not the process.
+      //
+      // This used to go through `broadcast(...)`, which iterates the module
+      // level `clients` set spanning every room and every session in the
+      // process. A client in an unrelated lobby therefore received
+      // PLAYER_LEAVE for a stranger and ran the client-side teardown for a
+      // player id it had never seen. `GameSession._broadcastOthers` is the
+      // session-scoped channel and is what every other in-session message uses.
+      session.notifyOthersPlayerLeft(playerId);
       if (session.getPlayerCount() === 0) {
         session.stop();
         sessions.delete(sessionId);
@@ -850,7 +958,20 @@ app.post('/inventory/:playerId/equip', (req, res) => {
   const { playerId } = req.params;
   const { instanceId, slot } = req.body ?? {};
   if (!playerId || !instanceId) { res.status(400).json({ error: 'missing fields' }); return; }
-  const result = inventoryManager.toggleEquip(playerId, instanceId, slot || 'weapon');
+  // Rejected here rather than defaulted. The old route passed `slot || 'weapon'`
+  // straight through, so a stale client asking for a slot this server has never
+  // heard of got a 200 and an inventory with `equipment[garbage]` written into
+  // it — a permanent entry that no slot list can render and no client will ever
+  // show. A 400 is the honest answer for an unknown slot.
+  if (!isEquipmentSlot(slot)) {
+    res.status(400).json({ error: `unknown equipment slot: ${String(slot)}` });
+    return;
+  }
+  const result = inventoryManager.toggleEquip(playerId, instanceId, slot);
+  if (!result.ok) {
+    res.status(409).json({ error: result.reason, inventory: result.inventory });
+    return;
+  }
   res.json({ inventory: result.inventory });
 });
 
@@ -868,13 +989,57 @@ app.post('/inventory/:playerId/drop', (req, res) => {
 });
 
 /**
- * Give an item to a player — used by admin console commands or world pickups.
+ * Give an item to a player — admin console / server-side quest reward only.
  * Body: { playerId, itemId, quantity? }
+ *
+ * GATED: this writes into an arbitrary `playerId` taken from the request
+ * body, so it is only reachable with the admin API token. The loot chain
+ * credits in-process through `ServerInventoryWriter` and never comes through
+ * here. See `auth/admin-guard.ts` for why a token and not a role check.
  */
-app.post('/inventory/give', (req, res) => {
+app.post('/inventory/give', requireAdminApi, (req, res) => {
   const { playerId, itemId, quantity } = req.body ?? {};
   if (!playerId || !itemId) { res.status(400).json({ error: 'missing fields' }); return; }
   const result = inventoryManager.giveItem(playerId, itemId, Number(quantity) || 1);
+  if (result.ok) {
+    res.json({ inventory: result.inventory });
+  } else {
+    res.status(409).json({ error: result.reason, inventory: result.inventory });
+  }
+});
+
+/**
+ * Credit a distinct item instance carrying metadata (Phase 4).
+ * Body: { playerId, itemId, quantity?, metadata }
+ *
+ * GATED: identical reasoning to `/inventory/give` — admin API token required.
+ *
+ * NOT reachable by the loot chain as a route — the loot chain credits in-process
+ * through `ServerInventoryWriter`, because the enhancement level must never
+ * cross the network. That route is also why this endpoint stays admin-only even
+ * once it is authenticated: a gameplay path that let a CLIENT post an
+ * enhancement level would hand out +12 scrap weapons. If a quest reward is ever
+ * driven from a request, it has to roll server-side and pass the outcome,
+ * exactly like the loot path does.
+ */
+app.post('/inventory/give-instance', requireAdminApi, (req, res) => {
+  const { playerId, itemId, quantity, metadata } = req.body ?? {};
+  if (!playerId || !itemId) { res.status(400).json({ error: 'missing fields' }); return; }
+  if (metadata !== undefined && (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata))) {
+    res.status(400).json({ error: 'metadata must be an object' }); return;
+  }
+
+  const level = (metadata as Record<string, unknown> | undefined)?.enhancementLevel;
+  if (level !== undefined && (!Number.isInteger(level) || Number(level) < 0 || Number(level) > 12)) {
+    res.status(400).json({ error: 'enhancementLevel must be an integer 0-12' }); return;
+  }
+
+  const result = inventoryManager.giveInstance(
+    playerId,
+    itemId,
+    Number(quantity) || 1,
+    (metadata ?? {}) as Record<string, unknown>,
+  );
   if (result.ok) {
     res.json({ inventory: result.inventory });
   } else {
@@ -971,7 +1136,7 @@ app.get('/servers', (_req, res) => {
 
 const shouldStartServer = process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true'
 if (shouldStartServer) {
-  server.listen(PORT, () => {
-    console.log(`[Server] WebSocket + HTTP server running on port ${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`[Server] WebSocket + HTTP server running on ${HOST}:${PORT}`);
   });
 }

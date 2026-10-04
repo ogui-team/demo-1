@@ -10,6 +10,11 @@ import {
   NetworkSnapshot,
 } from './NetworkRuntimeContracts';
 import type { StatusMovementModifier } from './MovementModifierContracts';
+// Imported as a TYPE, not re-exported only: `bindRemotePlayer` below uses it
+// as a parameter type. The re-export at the bottom of this file does not bring
+// the name into local scope, so without this import the parameter resolved to
+// nothing and TS reported `Cannot find name 'NetworkSyncRemoteBindOptions'`.
+import type { NetworkSyncRemoteBindOptions } from './NetworkSyncSystemTypes';
 import {
   DEFAULT_MOVEMENT_FEEL_DEBUG_CONFIG,
   createResolvedMovementTuningConfig,
@@ -62,6 +67,8 @@ import {
 import {
   registerPlayer as registerPlayerImpl,
   bindLocalPlayer as bindLocalPlayerImpl,
+  bindRemotePlayer as bindRemotePlayerImpl,
+  unbindRemotePlayer as unbindRemotePlayerImpl,
   setAbilityValidator as setAbilityValidatorImpl,
   queueLocalInput as queueLocalInputImpl,
   stepLocalInput as stepLocalInputImpl,
@@ -162,6 +169,7 @@ export type {
   NetworkAuthorityMode,
   RemotePredictionMode,
   NetworkSyncBinding,
+  NetworkSyncRemoteBindOptions,
   NetworkMovementIntent,
   MovementAuthorityDebugState,
   MovementTuningDebugState,
@@ -200,6 +208,14 @@ export class NetworkSyncSystem {
 
   /** Kernel bridge — registered by bootstrap to keep DOD buffers in sync with network bindings. */
   private networkEntityIdRegistrar: NetworkEntityIdRegistrar | null = null;
+  /**
+   * Mints the `replicatedInstance` for a local bind when the caller supplied
+   * none. Installed by the runtime coordinator, which owns the concrete mirror
+   * type — this layer must not name a 2-systems class, since 3-network is
+   * below 2-systems in the dependency direction and a 2 → 3 import is what the
+   * architecture forbids.
+   */
+  private replicatedStateFactory: ((playerId: string) => object) | null = null;
   /** Emitted once per session when the first snapshot containing the local player is applied. */
   private hasEmittedFullSyncData = false;
 
@@ -236,6 +252,20 @@ export class NetworkSyncSystem {
 
   setSystemContext(ctx: SystemContext): void {
     this.init(ctx);
+  }
+
+  /**
+   * Attaches the game-mode loadout port used to seed local movement speed.
+   *
+   * A setter rather than a constructor argument because the two systems are
+   * built independently: `EngineBootstrapCore` constructs NetworkSyncSystem
+   * long before `bootstrapClientRuntime` constructs the GameModeSystem, and
+   * threading the port through the constructor would invert that order or
+   * force a global. Missing port is a supported state — the resolver then
+   * falls back to the tuning constant, which is the pre-existing behaviour.
+   */
+  setGameModesPort(port: { getSpawnLoadout(playerId: string): { moveSpeed?: number } | undefined } | undefined): void {
+    (this as unknown as { gameModes?: unknown }).gameModes = port;
   }
 
   getCapabilities(): SystemCapabilities {
@@ -363,6 +393,57 @@ export class NetworkSyncSystem {
 
   bindLocalPlayer(playerId: string, entity: Entity, options: Omit<NetworkSyncBinding, 'playerId' | 'entity'> = {}): void {
     bindLocalPlayerImpl(this, playerId, entity, options);
+  }
+
+  /**
+   * Bind a remote player to the replication layer.
+   *
+   * Remote players previously had no binding, so every remote snapshot was
+   * dropped by `ReplicationSystem.applySnapshot` (it returns `false` when
+   * `bindings.get(entityId)` is undefined) and the authoritative stat fields
+   * had no destination. The player's visible transform continues to come from
+   * `PlayerModelSystem`'s interpolation; this only gives the replication layer
+   * a target to write the server's state into.
+   */
+  bindRemotePlayer(playerId: string, entity: Entity, options: NetworkSyncRemoteBindOptions = {}): void {
+    bindRemotePlayerImpl(this, playerId, entity, options);
+  }
+
+  unbindRemotePlayer(playerId: string): void {
+    unbindRemotePlayerImpl(this, playerId);
+  }
+
+  /**
+   * Install the factory that mints a local player's `replicatedInstance`.
+   *
+   * Optional: with no factory installed, `bindLocalPlayer` behaves exactly as
+   * it did before this existed (no `instance`, no `applyReplicatedState`), which
+   * is what keeps non-multiplayer modes free of a new required dependency.
+   */
+  setReplicatedStateFactory(factory: ((playerId: string) => object) | null): void {
+    this.replicatedStateFactory = factory;
+  }
+
+  private resolveReplicatedInstance(playerId: string): object | undefined {
+    if (!this.replicatedStateFactory) return undefined;
+    try {
+      return this.replicatedStateFactory(playerId);
+    } catch (error) {
+      // A throwing factory must not take the local bind down with it. Without
+      // an instance the player still moves, still reconciles, still renders —
+      // they just do not receive the server's stat mirror. A hard failure here
+      // would turn a cosmetic loss into an unplayable session.
+      console.error('[NetworkSyncSystem] replicatedStateFactory threw; continuing without a stat mirror', {
+        playerId,
+        error,
+      });
+      return undefined;
+    }
+  }
+
+  /** The `replicatedInstance` currently bound to a player, if any. */
+  getReplicatedInstance(playerId: string): object | undefined {
+    return this.bindings.get(playerId)?.replicatedInstance;
   }
 
   setAbilityValidator(validator: (request: NetworkAbilityRequest) => boolean | string): void {

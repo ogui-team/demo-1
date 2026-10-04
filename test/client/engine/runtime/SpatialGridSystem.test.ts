@@ -10,10 +10,15 @@ vi.mock('@engine/1-kernel/core/public-api', () => ({
 import { SpatialGridSystem } from '../../../../client/src/2-systems/gameplay/systems/physics/SpatialGridSystem'
 
 function createEntityStub(id: string, position: { x: number; y: number; z: number }) {
-  const data = { id, position }
+  // `getPosition` reads through the holder, not through the `position` argument:
+  // a closure over the argument made `entity.position = {…}` invisible, so the
+  // grid never saw the entity move and re-binned nothing.
+  const holder: { position: { x: number; y: number; z: number } } = { position }
   return {
     id,
-    getPosition: () => ({ ...data.position }),
+    get position() { return holder.position },
+    set position(next: { x: number; y: number; z: number }) { holder.position = next },
+    getPosition: () => ({ ...holder.position }),
     getComponent: vi.fn(() => undefined),
     hasComponent: vi.fn(() => false),
   }

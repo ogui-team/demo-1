@@ -1,0 +1,164 @@
+/**
+ * The 2026-09-30 zone doubling, and the two things it broke.
+ *
+ * WHAT CHANGED
+ * ------------
+ * `radius`, `spawnRadius` and `populationCap` doubled in all ten zones.
+ *
+ * All three, together, because they are not three independent knobs. Zone
+ * density is `populationCap / (π · radius²)`: doubling the radius alone
+ * QUARTERS the density per square metre while the mob count stays at 85, so
+ * every district reads emptier and the world looks less alive rather than
+ * more. The radius is how far a district reaches; the cap is how much lives in
+ * it. "Bigger districts with more to find in them" is both moving.
+ *
+ * `spawnRadius` moves with them because it is the radius of the cluster a
+ * single spawner owns. Holding it fixed while the district grew fourfold would
+ * have left a few tight clumps in a much larger disc — mobs technically "in"
+ * the zone, zone still visibly empty, which is the exact symptom the meadow's
+ * own radius comment records having been fixed once already.
+ *
+ * WHAT IT BROKE, AND IS FIXED HERE
+ * --------------------------------
+ * 1. The mob LEASH is `zone.radius`, and the mob integration path runs no
+ *    bounds test of its own. A leash disc centred 356 m from the origin with a
+ *    300 m radius reaches x = 656 on a map that ends at 496, and `applyLeash`
+ *    writes its clamped position straight into the buffer — so a mob would be
+ *    deliberately parked on impassable ground. Clamped now.
+ *
+ * 2. Zone discs overlap, and `AureliaZoneRegistry` charged a mob to the FIRST
+ *    zone whose disc contained it. `sunwell-meadow` is index 0, so once its
+ *    disc grew it swallowed Verdant Hollow's inner region 242 m away; Verdant
+ *    Hollow's `alive` read 0 while full of mobs, and since `isReadyToSpawn`
+ *    gates on `alive >= populationCap`, that district never hit its cap and
+ *    kept spawning past it. Nearest-centre now.
+ */
+
+import { describe, expect, it } from 'vitest'
+import {
+  AURELIA_SPAWN_ZONES,
+  AURELIA_PLAYABLE_HALF,
+  AURELIA_STARTING_ZONE_ID,
+  resolveAureliaLeashRadius,
+  getAureliaSpawnZone,
+} from '../../packages/shared-contracts/src/world/aurelia-zones'
+import { MAX_FRONTIER_PACK_ACTORS } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
+
+const doubled = (
+  zoneId: string,
+) => {
+  const authored = getAureliaSpawnZone(zoneId as never)
+  if (!authored) throw new Error(`no such zone: ${zoneId}`)
+  return authored
+}
+
+describe('zone doubling', () => {
+  it('exposes every zone by id, so the assertions below are about real data', () => {
+    // A precondition rather than a tautology: if `getAureliaSpawnZone` stopped
+    // resolving ids, the `undefined` guards below would skip the real
+    // assertions and this file would go green while testing nothing.
+    for (const zone of AURELIA_SPAWN_ZONES) {
+      expect(doubled(zone.id).id).toBe(zone.id)
+    }
+  })
+
+  it('doubled radius, spawnRadius and populationCap in every zone', () => {
+    // Spelled as the pre-doubling values so the test states the contract
+    // rather than restating whatever the table currently says — a table read
+    // would pass after any change, including a change nobody intended.
+    const before: Record<string, [number, number, number]> = {
+      'sunwell-meadow': [64, 12, 4],
+      'willowmere-orchard': [140, 13, 7],
+      'greenford-fields': [150, 14, 6],
+      'old-road': [130, 15, 9],
+      'crownspire-approach': [110, 12, 10],
+      'emberfall-approach': [145, 13, 9],
+      'ash-wastes': [160, 16, 11],
+      'riverwatch-bend': [120, 12, 7],
+      'saltgate-shore': [130, 15, 8],
+      'verdant-hollow': [150, 14, 14],
+    }
+
+    expect(AURELIA_SPAWN_ZONES).toHaveLength(Object.keys(before).length)
+
+    for (const zone of AURELIA_SPAWN_ZONES) {
+      const original = before[zone.id]
+      expect(original, `unrecorded zone ${zone.id} — add it to the table above`).toBeDefined()
+      if (!original) continue
+      expect(zone.radius, `${zone.id} radius`).toBe(original[0] * 2)
+      expect(zone.spawnRadius, `${zone.id} spawnRadius`).toBe(original[1] * 2)
+      expect(zone.populationCap, `${zone.id} populationCap`).toBe(original[2] * 2)
+    }
+  })
+
+  it('doubles the total mob budget without exceeding the session cap', () => {
+    // 85 -> 170. The session-wide cap is 256, and it is the reason the caps
+    // could move at all: a smaller headroom would have meant the far-field
+    // districts silently losing their populations to the cap.
+    const total = AURELIA_SPAWN_ZONES.reduce((sum, zone) => sum + zone.populationCap, 0)
+    expect(total).toBe(170)
+    expect(total).toBeLessThan(MAX_FRONTIER_PACK_ACTORS)
+  })
+
+  it('raises the mob COUNT even though the area quadrupled', () => {
+    // The point of the exercise. Density per m² necessarily falls (that is
+    // what "bigger zones" means), but there must be strictly more mobs, or the
+    // world is emptier than before and the change has missed entirely.
+    const areaBefore = 64 * 64
+    const countBefore = 4
+    const meadow = doubled(AURELIA_STARTING_ZONE_ID)
+    const areaAfter = meadow.radius * meadow.radius
+    const countAfter = meadow.populationCap
+
+    expect(countAfter).toBeGreaterThan(countBefore)
+    expect(areaAfter).toBeGreaterThan(areaBefore)
+    // Sanity on the density claim itself, so the comment above is not folklore.
+    expect(countAfter / areaAfter).toBeLessThan(countBefore / areaBefore)
+  })
+})
+
+describe('leash clamp', () => {
+  it('never lets a leash disc reach past the playable world', () => {
+    // THE regression. The mob path runs no bounds test, and `applyLeash`
+    // writes its result into the position buffer unconditionally, so a leash
+    // that overhangs the edge parks mobs on impassable ground on purpose.
+    for (const zone of AURELIA_SPAWN_ZONES) {
+      const leash = resolveAureliaLeashRadius(zone)
+      const reachesX = Math.abs(zone.x) + leash
+      const reachesZ = Math.abs(zone.z) + leash
+
+      expect(reachesX, `${zone.id}: leash reaches x=${reachesX.toFixed(0)}, world ends at ${AURELIA_PLAYABLE_HALF}`)
+        .toBeLessThanOrEqual(AURELIA_PLAYABLE_HALF)
+      expect(reachesZ, `${zone.id}: leash reaches z=${reachesZ.toFixed(0)}, world ends at ${AURELIA_PLAYABLE_HALF}`)
+        .toBeLessThanOrEqual(AURELIA_PLAYABLE_HALF)
+    }
+  })
+
+  it('clamps the map-edge districts and leaves the interiors alone', () => {
+    // Not a silent cap: Verdant Hollow is centred 356 m from the origin, so a
+    // 300 m disc there is geometrically impossible on a 496 m map. The
+    // doubling is genuinely undone for that district, and saying so is the
+    // only honest description.
+    const verdant = doubled('verdant-hollow')
+    expect(verdant.radius).toBe(300)
+    expect(resolveAureliaLeashRadius(verdant)).toBe(AURELIA_PLAYABLE_HALF - Math.abs(verdant.x))
+    expect(resolveAureliaLeashRadius(verdant)).toBeLessThan(verdant.radius)
+
+    // An interior district keeps its authored radius: the clamp is a world
+    // constraint, not a blanket discount.
+    const meadow = doubled('sunwell-meadow')
+    expect(resolveAureliaLeashRadius(meadow)).toBe(meadow.radius)
+  })
+
+  it('uses the tighter of the two axes, since a disc is symmetric', () => {
+    // A zone offset mostly on X has less room on X than on Z, and taking the
+    // larger of the two would let the disc hang off the near edge.
+    const zone = { x: 400, z: 0, radius: 300 }
+    expect(resolveAureliaLeashRadius(zone)).toBe(AURELIA_PLAYABLE_HALF - 400)
+  })
+
+  it('never returns less than the 2m floor, even for a zone at the origin edge', () => {
+    expect(resolveAureliaLeashRadius({ x: AURELIA_PLAYABLE_HALF, z: 0, radius: 300 })).toBe(2)
+    expect(resolveAureliaLeashRadius({ x: 0, z: 0, radius: 0 })).toBe(2)
+  })
+})

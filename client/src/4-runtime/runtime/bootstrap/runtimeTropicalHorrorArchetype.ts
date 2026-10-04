@@ -5,7 +5,6 @@ import {
   cloneTropicalHorrorArchetypeAppearance,
   getTropicalHorrorArchetype,
   listTropicalHorrorArchetypes,
-  mergeSpawnLoadoutWithArchetype,
   persistTropicalHorrorArchetypeSelection,
   resolveTropicalHorrorArchetypeId,
   resolveTropicalHorrorArchetypeSelection,

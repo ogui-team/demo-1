@@ -1,14 +1,18 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { Object3D } from 'three';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { SaveLoadManager, SavedWorldState } from '../../1-kernel/core/SaveLoadManager';
 import type { SceneSerializationSystem, SerializedSceneMap } from '../editor/SceneSerializationSystem';
-import { createSpotLightComponent } from '../../2-systems/gameplay/systems/components/LightComponent';
 
 interface EntityAdapter {
   id: string;
   active: boolean;
   type?: string;
   hasComponent?(name: string): boolean;
+  addComponent?(component: { name: string; data: Record<string, unknown> }): void;
+  getPosition?(): { x: number; y: number; z: number };
+  setPosition?(position: { x: number; y: number; z: number }): void;
+  setVelocity?(velocity: { x: number; y: number; z: number }): void;
 }
 
 interface EntityManagerAdapter {
@@ -23,6 +27,17 @@ interface EntityRendererAdapter {
   rebindSceneMeshes?(): void;
 }
 
+interface PhysicsCommitAdapter {
+  update(positions: Map<string, { x: number; y: number; z: number }>, deltaTime: number): Map<string, { x: number; y: number; z: number }>;
+  getBody?(entityId: string): { isStatic?: boolean } | undefined;
+  setVelocity?(entityId: string, velocity: { x: number; y: number; z: number }): void;
+  raycastFirst?(
+    origin: { x: number; y: number; z: number },
+    direction: { x: number; y: number; z: number },
+    options: { maxDistance: number; layerMask?: string[]; ignore?: string[] },
+  ): { entityId: string; point: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number } } | null;
+}
+
 interface SceneGraphNode {
   entityId: string;
 }
@@ -30,6 +45,8 @@ interface SceneGraphNode {
 interface SceneGraphAdapter {
   getAllNodes(): Map<string, Readonly<SceneGraphNode>>;
   unregisterEntity(entityId: string): void;
+  getWorldTransform?(entityId: string): { position: { x: number; y: number; z: number }; rotation?: { x: number; y: number; z: number }; scale?: { x: number; y: number; z: number } };
+  setWorldPosition?(entityId: string, position: { x: number; y: number; z: number }): void;
 }
 
 export interface ActiveWorldBuffer {
@@ -53,9 +70,14 @@ export interface WorldBuildServiceConfig {
   sceneGraph: SceneGraphAdapter | null;
   entityManager: EntityManagerAdapter | null;
   entityRenderer?: EntityRendererAdapter | null;
+  physicsSystem?: PhysicsCommitAdapter | null;
   snapshotSceneRoot?: (() => Object3D | null) | null;
   setSceneRoot?: ((root: Object3D) => void) | null;
   onWorldApplied?: (() => void) | null;
+  /** Invoked AFTER restoreEditorWorldFromBuffer finishes — the editor world
+   * is stable here, making it the correct point to materialize persistent
+   * editor representations (e.g. the player start marker). */
+  onEditorWorldRestored?: (() => void) | null;
 }
 
 export interface WorldBuildResult {
@@ -70,9 +92,11 @@ export class WorldBuildService {
   private readonly sceneGraph: SceneGraphAdapter | null;
   private readonly entityManager: EntityManagerAdapter | null;
   private readonly entityRenderer: EntityRendererAdapter | null;
+  private readonly physicsSystem: PhysicsCommitAdapter | null;
   private readonly snapshotSceneRoot: (() => Object3D | null) | null;
   private readonly setSceneRoot: ((root: Object3D) => void) | null;
   private readonly onWorldApplied: (() => void) | null;
+  private readonly onEditorWorldRestored: (() => void) | null;
   private activeWorldBuffer: ActiveWorldBuffer | null = null;
 
   constructor(config: WorldBuildServiceConfig) {
@@ -81,9 +105,11 @@ export class WorldBuildService {
     this.sceneGraph = config.sceneGraph;
     this.entityManager = config.entityManager;
     this.entityRenderer = config.entityRenderer ?? null;
+    this.physicsSystem = config.physicsSystem ?? null;
     this.snapshotSceneRoot = config.snapshotSceneRoot ?? null;
     this.setSceneRoot = config.setSceneRoot ?? null;
     this.onWorldApplied = config.onWorldApplied ?? null;
+    this.onEditorWorldRestored = config.onEditorWorldRestored ?? null;
   }
 
   async buildActiveWorldBuffer(reason: string, options: WorldBuildOptions = {}): Promise<WorldBuildResult> {
@@ -147,6 +173,11 @@ export class WorldBuildService {
     return this.activeWorldBuffer;
   }
 
+  /** Materialize baseline floor/sky/light entities without touching user content. */
+  ensureEditorEnvironment(): void {
+    this.ensureEnvironmentEntities();
+  }
+
   async restoreEditorWorldFromBuffer(): Promise<{ success: boolean; entitiesCreated: number; settingsApplied: number }> {
     if (!this.activeWorldBuffer || !this.sceneSerializationSystem) {
       return { success: false, entitiesCreated: 0, settingsApplied: 0 };
@@ -168,6 +199,10 @@ export class WorldBuildService {
     await this.waitForWorldStabilization(this.activeWorldBuffer.scene.entityCount);
     this.rebindWorldVisuals();
     this.onWorldApplied?.();
+    // Persistent editor representations (player start marker) materialize
+    // AFTER the editor world is restored and stable — after purge ran, so
+    // the marker is not destroyed as a runtime entity.
+    this.onEditorWorldRestored?.();
     return {
       success: true,
       entitiesCreated: result.recreated,
@@ -177,6 +212,10 @@ export class WorldBuildService {
 
   async applyActiveWorldBuffer(): Promise<{ success: boolean; entitiesCreated: number; settingsApplied: number }> {
     if (!this.activeWorldBuffer || !this.saveLoadManager) {
+      console.warn('[WorldBuildService] Cannot apply active world buffer', {
+        hasBuffer: !!this.activeWorldBuffer,
+        hasSaveLoadManager: !!this.saveLoadManager,
+      });
       return { success: false, entitiesCreated: 0, settingsApplied: 0 };
     }
 
@@ -184,8 +223,18 @@ export class WorldBuildService {
     // EntityRenderer can rebind to existing scene objects after hard reset.
     if (this.activeWorldBuffer.sceneRoot && this.setSceneRoot) {
       const orderedRoot = this.orderSceneRootForApply(this.activeWorldBuffer.sceneRoot, this.activeWorldBuffer.includeLights);
+      console.info('[WorldBuildService] Applying scene root', {
+        childCount: orderedRoot.children.length,
+        includeLights: this.activeWorldBuffer.includeLights,
+        reason: this.activeWorldBuffer.reason,
+      });
       this.setSceneRoot(orderedRoot);
       this.entityRenderer?.rebindSceneMeshes?.();
+    } else {
+      console.warn('[WorldBuildService] Active world has no scene root; keeping generated runtime arena', {
+        hasSceneRoot: !!this.activeWorldBuffer.sceneRoot,
+        hasSceneRootSetter: !!this.setSceneRoot,
+      });
     }
 
     const result = this.saveLoadManager.deserializeWorld(this.orderRuntimeWorldForApply(this.activeWorldBuffer.runtimeWorld));
@@ -200,13 +249,22 @@ export class WorldBuildService {
     };
   }
 
-  mergeRuntimeWorldIntoActiveBuffer(reason = 'onExitPlayMode'): { success: boolean; mergedEntities: number; newEntityIds: string[] } {
+  mergeRuntimeWorldIntoActiveBuffer(reason = 'onExitPlayMode'): { success: boolean; mergedEntities: number; newEntityIds: string[]; rejectedEntityIds: string[] } {
     if (!this.activeWorldBuffer || !this.saveLoadManager) {
-      return { success: false, mergedEntities: 0, newEntityIds: [] };
+      return { success: false, mergedEntities: 0, newEntityIds: [], rejectedEntityIds: [] };
     }
 
+    const baselineEntityIds = new Set(this.activeWorldBuffer.runtimeWorld.entities.map((entity) => entity.id));
+    this.validateRuntimeTransforms(reason, baselineEntityIds);
     const runtimeSnapshot = this.saveLoadManager.serializeWorld({ includeRuntimeEntities: false, excludeEditorOnlyEntities: true });
-    const merged = this.mergeWorldStates(this.activeWorldBuffer.runtimeWorld, runtimeSnapshot);
+    // Exclude player entities from the merge: the play entry path spawns its
+    // own local player, so persisting a player from a previous session into
+    // the buffer duplicated the player on every P cycle.
+    const sanitizedSnapshot: SavedWorldState = {
+      ...runtimeSnapshot,
+      entities: runtimeSnapshot.entities.filter((entity) => !this.isPlayerEntity(entity)),
+    };
+    const merged = this.mergeWorldStates(this.activeWorldBuffer.runtimeWorld, sanitizedSnapshot);
     const refreshedScene = this.sceneSerializationSystem?.serializeScene('object') ?? this.activeWorldBuffer.scene;
     const mergedScene = this.mergeSceneMaps(this.activeWorldBuffer.scene, refreshedScene);
     this.activeWorldBuffer = {
@@ -222,7 +280,35 @@ export class WorldBuildService {
       success: true,
       mergedEntities: this.activeWorldBuffer.runtimeWorld.entities.length,
       newEntityIds: merged.newEntityIds,
+      rejectedEntityIds: merged.rejectedEntityIds,
     };
+  }
+
+  commitRuntimePhysics(_reason: string): { success: boolean; updatedEntities: number } {
+    if (!this.physicsSystem?.update || !this.entityManager?.getEntities) {
+      return { success: false, updatedEntities: 0 };
+    }
+
+    const positions = new Map<string, { x: number; y: number; z: number }>();
+    const entities = [...this.entityManager.getEntities()];
+    for (const entity of entities) {
+      const position = entity.getPosition?.();
+      if (position) positions.set(entity.id, { ...position });
+    }
+
+    try {
+      const updated = this.physicsSystem.update(positions, 1 / 60);
+      for (const [entityId, position] of updated) {
+        const entity = this.entityManager.getEntity?.(entityId);
+        if (!entity || !entity.setPosition || !this.isValidWorldPosition(position)) continue;
+        this.setEntityWorldPosition(entity, position);
+        this.physicsSystem.setVelocity?.(entityId, { x: 0, y: 0, z: 0 });
+      }
+      return { success: true, updatedEntities: updated.size };
+    } catch (error) {
+      console.warn('[WorldBuildService] Final physics tick failed; preserving last stable ECS transforms', error);
+      return { success: false, updatedEntities: 0 };
+    }
   }
 
   private hasSpawnCandidate(scene: SerializedSceneMap): boolean {
@@ -287,6 +373,90 @@ export class WorldBuildService {
     return Boolean(entity.components?.light) || entity.type.toLowerCase().includes('light');
   }
 
+  private isValidWorldPosition(position: { x: number; y: number; z: number } | null | undefined): boolean {
+    if (!position) return false;
+    if (![position.x, position.y, position.z].every((value) => Number.isFinite(value))) return false;
+    return Math.max(Math.abs(position.x), Math.abs(position.y), Math.abs(position.z)) <= 1_000_000;
+  }
+
+  private setEntityWorldPosition(entity: EntityAdapter, position: { x: number; y: number; z: number }): void {
+    if (this.sceneGraph?.getWorldTransform && this.sceneGraph.setWorldPosition) {
+      this.sceneGraph.setWorldPosition(entity.id, position);
+      return;
+    }
+    entity.setPosition?.({ ...position });
+  }
+
+  private validateRuntimeTransforms(reason: string, baselineEntityIds: Set<string>): void {
+    if (!this.entityManager?.getEntities || !this.physicsSystem?.raycastFirst) return;
+    const floorRays: Array<{ entity: EntityAdapter; origin: { x: number; y: number; z: number } }> = [];
+
+    for (const entity of this.entityManager.getEntities()) {
+      if (this.isRuntimePlayerEntity(entity)) continue;
+      const position = entity.getPosition?.();
+      if (!position || !this.isValidWorldPosition(position)) {
+        console.warn('[WorldBuildService] Rejecting invalid runtime transform during editor commit', {
+          reason,
+          entityId: entity.id,
+          position,
+        });
+        continue;
+      }
+      const localPosition = position;
+      const worldPosition = this.sceneGraph?.getWorldTransform?.(entity.id)?.position;
+      const validPosition = worldPosition && this.isValidWorldPosition(worldPosition)
+        ? worldPosition
+        : localPosition;
+      if (this.sceneGraph?.setWorldPosition) this.setEntityWorldPosition(entity, validPosition);
+      if (!baselineEntityIds.has(entity.id)) {
+        floorRays.push({ entity, origin: { x: validPosition.x, y: validPosition.y, z: validPosition.z } });
+      }
+    }
+
+    let snapped = 0;
+    for (const candidate of floorRays) {
+      const body = this.physicsSystem.getBody?.(candidate.entity.id);
+      if (body?.isStatic || candidate.entity.type?.toLowerCase().includes('skybox')) continue;
+      const hit = this.physicsSystem.raycastFirst(
+        { x: candidate.origin.x, y: candidate.origin.y + 4, z: candidate.origin.z },
+        { x: 0, y: -1, z: 0 },
+        { maxDistance: 32, layerMask: ['environment'], ignore: [candidate.entity.id] },
+      );
+      if (hit && Math.abs(hit.normal.y) >= 0.45) {
+        this.setEntityWorldPosition(candidate.entity, hit.point);
+      } else {
+        // No nearby physics surface is not permission to persist a sky spawn.
+        this.setEntityWorldPosition(candidate.entity, { x: candidate.origin.x, y: 0.05, z: candidate.origin.z });
+      }
+      this.physicsSystem.setVelocity?.(candidate.entity.id, { x: 0, y: 0, z: 0 });
+      snapped += 1;
+    }
+    if (snapped > 0) {
+      console.info('[WorldBuildService] Ground-snapped play-mode objects before editor commit', { reason, snapped });
+    }
+  }
+
+  /**
+   * Mirrors the player type/marker set from purgeRuntimeEntitiesForEditorRestore
+   * so the merge path and the purge path agree on what counts as a player.
+   */
+  private isPlayerEntity(entity: SavedWorldState['entities'][number]): boolean {
+    const typeLower = entity.type.toLowerCase();
+    if (typeLower === 'localplayer' || typeLower === 'player' || typeLower === 'remoteplayer') {
+      return true;
+    }
+    const components = entity.components as Record<string, { localPlayer?: unknown; dodPlayerAvatar?: unknown; editorPlayerMarker?: unknown }> | undefined;
+    return Boolean(components?.localPlayer || components?.dodPlayerAvatar || components?.editorPlayerMarker);
+  }
+
+  private isRuntimePlayerEntity(entity: EntityAdapter): boolean {
+    const typeLower = entity.type?.toLowerCase() ?? '';
+    return typeLower === 'localplayer' || typeLower === 'player' || typeLower === 'remoteplayer'
+      || entity.hasComponent?.('localPlayer') === true
+      || entity.hasComponent?.('dodPlayerAvatar') === true
+      || entity.hasComponent?.('editorPlayerMarker') === true;
+  }
+
   private isLightObject(object: Object3D): boolean {
     const candidate = object as Object3D & { isLight?: boolean };
     return candidate.isLight === true
@@ -294,11 +464,16 @@ export class WorldBuildService {
       || object.userData?.light === true;
   }
 
-  private mergeWorldStates(base: SavedWorldState, runtime: SavedWorldState): { runtimeWorld: SavedWorldState; newEntityIds: string[] } {
+  private mergeWorldStates(base: SavedWorldState, runtime: SavedWorldState): { runtimeWorld: SavedWorldState; newEntityIds: string[]; rejectedEntityIds: string[] } {
     const mergedById = new Map(base.entities.map((entity) => [entity.id, entity]));
     const newEntityIds: string[] = [];
+    const rejectedEntityIds: string[] = [];
 
     for (const runtimeEntity of runtime.entities) {
+      if (!this.isValidWorldPosition(runtimeEntity.transform?.position)) {
+        rejectedEntityIds.push(runtimeEntity.id);
+        continue;
+      }
       if (!mergedById.has(runtimeEntity.id)) {
         newEntityIds.push(runtimeEntity.id);
       }
@@ -321,13 +496,16 @@ export class WorldBuildService {
         hierarchy: this.filterHierarchy(mergedHierarchy, allowedIds),
       },
       newEntityIds,
+      rejectedEntityIds,
     };
   }
 
   private mergeSceneMaps(base: SerializedSceneMap, updated: SerializedSceneMap): SerializedSceneMap {
     const mergedById = new Map(base.entities.map((entry) => [entry.sourceEntityId, entry]));
     for (const entry of updated.entities) {
-      mergedById.set(entry.sourceEntityId, entry);
+      if (this.isValidWorldPosition(entry.transform?.position)) {
+        mergedById.set(entry.sourceEntityId, entry);
+      }
     }
 
     const mergedEntities = [...mergedById.values()];
@@ -418,9 +596,44 @@ export class WorldBuildService {
     }
   }
 
+  /**
+   * One frame, with the same hidden-tab guarantee `yieldToFrame` provides.
+   *
+   * WHY THIS NEEDS THE GUARD — and it is not hypothetical
+   * ---------------------------------------------------
+   * `requestAnimationFrame` does not fire in a hidden tab. The browser throttles
+   * it to zero. This method is awaited by `waitForWorldStabilization`, which
+   * loops up to FOUR times, and that in turn is awaited by
+   * `buildActiveWorldBuffer` — which sits directly in the frontier launch path,
+   * between the finished world build and the player's spawn.
+   *
+   * Observed consequence, measured: a frontier launch in a background tab
+   * reached 100% "Ready" with the world fully built (`[129]` scene nodes) and
+   * then stopped dead — zero entities, not even a player, overlay never
+   * dismissed, no exception, no rejection. The launch trace pinned it to this
+   * exact await.
+   *
+   * So the symptom is a launch that silently stops between two steps that both
+   * report success. The frame request is kept, because on a visible tab the real
+   * frame must still win and the stabilisation poll must observe a genuine
+   * frame; the timer only decides the outcome when the browser has told us it
+   * will not paint at all.
+   */
   private async nextFrame(): Promise<void> {
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = (): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(guard);
+          resolve();
+        };
+        // 250 ms is ~15 frames at 60 Hz: never reached on a visible tab, so the
+        // real frame keeps its meaning; reached only when rAF is throttled out.
+        const guard = setTimeout(finish, 250);
+        window.requestAnimationFrame(finish);
+      });
       return;
     }
 
@@ -445,6 +658,25 @@ export class WorldBuildService {
     }
   }
 
+  /**
+   * Detect a mesh-based static ground (e.g. from buildFlatTestMap level
+   * groups) in the live scene. The entity-type check alone misses these, and
+   * creating the entity-based WorldGround on top of a mesh ground rendered
+   * two coincident ground planes (z-fighting).
+   */
+  private hasSceneMeshGround(): boolean {
+    const scene = Engine.getEngineScene();
+    if (!scene) return false;
+    let found = false;
+    scene.traverse((object) => {
+      if (found) return;
+      if (object.userData?.isStaticLevelGround === true) {
+        found = true;
+      }
+    });
+    return found;
+  }
+
   private ensureEnvironmentEntities(): void {
     if (!this.entityManager || !this.entityManager.getEntities || !this.entityManager.createEntity || !this.entityRenderer) {
       return;
@@ -461,34 +693,73 @@ export class WorldBuildService {
       const skyboxEntity = this.entityManager.createEntity('Skybox', {
         position: { x: 0, y: 70, z: 0 },
         rotation: { x: 0, y: 0, z: 0 },
-      }) as unknown as { addComponent?: (component: { name: string; data: Record<string, unknown> }) => void };
-      skyboxEntity?.addComponent?.({
-        name: 'render',
-        data: {
-          meshType: 'box',
-          color: 0x8eb6d8,
-          geometry: { width: 520, height: 220, depth: 520 },
-        },
       });
-      skyboxEntity?.addComponent?.({
+      if (skyboxEntity?.addComponent) {
+        skyboxEntity.addComponent({
+          name: 'render',
+          data: {
+            meshType: 'box',
+            // Sky-blue, but the important part is `transparent` + low opacity
+            // below: this box is 520x220x520 and ENCLOSES the player. It was
+            // rendered fully opaque and lit, so it read as a giant white wall
+            // filling the screen that the player could walk straight through —
+            // it has no collider, by design. Rendering it as a faint, unlit
+            // shell keeps the horizon tint without occluding play.
+            color: 0x8eb6d8,
+            geometry: { width: 520, height: 220, depth: 520 },
+            transparent: true,
+            opacity: 0.08,
+            emissive: 0x8eb6d8,
+            emissiveIntensity: 1,
+            roughness: 1,
+            metalness: 0,
+            flatShading: false,
+          },
+        });
+        skyboxEntity.addComponent({
+          name: 'editorPlacement',
+          data: {
+            serialize: true,
+            kind: 'entity',
+            entityType: 'Skybox',
+            authority: 'local',
+            label: 'Skybox',
+          },
+        });
+      }
+      if (skyboxEntity) {
+        this.entityRenderer.syncEntity(skyboxEntity);
+      }
+    }
+
+    const hasGroundEntity = existing.has('WorldGround') || existing.has('EditorObject_Floor');
+    if (!hasGroundEntity && this.hasSceneMeshGround()) {
+      // The checkerboard/editor level ground can be mesh-only. Expose it as a
+      // non-rendering ECS marker so it appears as a locked WORLD FLOOR row in
+      // the hierarchy without creating duplicate geometry.
+      const groundMarker = this.entityManager.createEntity('WorldGround', {
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { x: 0, y: 0, z: 0 },
+      });
+      groundMarker?.addComponent?.({
+        name: 'locked',
+        data: { reason: 'static_ground', immovable: true },
+      });
+      groundMarker?.addComponent?.({
         name: 'editorPlacement',
         data: {
           serialize: true,
           kind: 'entity',
-          entityType: 'Skybox',
+          entityType: 'WorldGround',
           authority: 'local',
-          label: 'Skybox',
+          label: 'WORLD FLOOR',
         },
       });
-      this.entityRenderer.syncEntity(skyboxEntity as any);
-    }
-
-    const hasGroundEntity = existing.has('WorldGround') || existing.has('EditorObject_Floor');
-    if (!hasGroundEntity) {
+    } else if (!hasGroundEntity) {
       const groundEntity = this.entityManager.createEntity('WorldGround', {
         position: { x: 0, y: 0, z: 0 },
         rotation: { x: -Math.PI / 2, y: 0, z: 0 },
-      }) as unknown as { addComponent?: (component: { name: string; data: Record<string, unknown> }) => void };
+      });
       groundEntity?.addComponent?.({
         name: 'render',
         data: {
@@ -525,15 +796,25 @@ export class WorldBuildService {
           label: 'Ground',
         },
       });
-      this.entityRenderer.syncEntity(groundEntity as any);
+      if (groundEntity) {
+        this.entityRenderer.syncEntity(groundEntity);
+      }
     }
 
-    const hasSkylightEntity = existing.has('Skylight') || existing.has('WorldSkylight');
+    // A single "Skylight" is the editor baseline. `Skylight` and `SkyLight` are
+    // the SAME authored light (the capitalisation differs in the type string),
+    // but the two guards below were written independently and each created its
+    // own entity, so every world ended up with two directional lights: a
+    // "Skylight" and a "Sky Light" row in the hierarchy. Treat the pair as one
+    // slot and create only the canonical `Skylight`.
+    const hasSkylightEntity = existing.has('Skylight')
+      || existing.has('WorldSkylight')
+      || existing.has('SkyLight');
     if (!hasSkylightEntity) {
       const skylightEntity = this.entityManager.createEntity('Skylight', {
         position: { x: 0, y: 40, z: 0 },
         rotation: { x: -0.8, y: 0.6, z: 0 },
-      }) as unknown as { addComponent?: (component: { name: string; data: Record<string, unknown> }) => void };
+      });
       skylightEntity?.addComponent?.({
         name: 'light',
         data: {
@@ -553,48 +834,14 @@ export class WorldBuildService {
           label: 'Skylight',
         },
       });
-      this.entityRenderer.syncEntity(skylightEntity as any);
+      if (skylightEntity) {
+        this.entityRenderer.syncEntity(skylightEntity);
+      }
     }
-
-    if (!existing.has('SkyLight')) {
-      const skyLightEntity = this.entityManager.createEntity('SkyLight', {
-        position: { x: 0, y: 20, z: -12 },
-        rotation: { x: -0.7, y: 0.7, z: 0 },
-      }) as unknown as { addComponent?: (component: { name: string; data: Record<string, unknown> }) => void };
-      const skyLightComponent = createSpotLightComponent({
-        color: 0xfff1d6,
-        intensity: 1.45,
-        distance: 40,
-        decay: 2,
-        angle: Math.PI * 0.28,
-        penumbra: 0.35,
-        castShadow: true,
-        targetOffset: { x: 0, y: -18, z: 12 },
-      });
-      skyLightEntity?.addComponent?.({
-        name: 'light',
-        data: skyLightComponent.data as unknown as Record<string, unknown>,
-      });
-      skyLightEntity?.addComponent?.({
-        name: 'editorPlacement',
-        data: {
-          serialize: true,
-          kind: 'entity',
-          entityType: 'SkyLight',
-          authority: 'local',
-          label: 'Sky Light',
-        },
-      });
-      skyLightEntity?.addComponent?.({
-        name: 'render',
-        data: {
-          meshType: 'sphere',
-          color: 0xfff1b0,
-          geometry: { radius: 0.75, segments: 12 },
-        },
-      });
-      this.entityRenderer.syncEntity(skyLightEntity as any);
-    }
+    // The former `SkyLight` spotlight block was removed here. It duplicated the
+    // `Skylight` directional light above (only the type-name capitalisation
+    // differed), which is why the hierarchy showed both a "Sky Light" and a
+    // "Skylight" row. The canonical `Skylight` above owns the baseline light.
   }
 
   private purgeRuntimeEntitiesForEditorRestore(): void {

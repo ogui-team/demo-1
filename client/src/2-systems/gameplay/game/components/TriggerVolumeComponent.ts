@@ -4,12 +4,17 @@ export interface TriggerVolumeSize {
   z: number;
 }
 
+export type TriggerVolumeType = 'Checkpoint' | 'KillZone' | 'JumpPad' | 'CustomEvent';
+
 export interface TriggerVolumeComponent {
   readonly type: 'triggerVolume';
   size: TriggerVolumeSize;
   enabled?: boolean;
   tags?: string[];
   editorColor?: number;
+  triggerType?: TriggerVolumeType;
+  customEvent?: string;
+  impulse?: number;
 }
 
 export function createTriggerVolumeComponent(
@@ -25,6 +30,9 @@ export function createTriggerVolumeComponent(
     },
     enabled: true,
     tags: [],
+    triggerType: 'CustomEvent',
+    customEvent: 'trigger.custom',
+    impulse: 12,
     ...overrides,
   };
 }

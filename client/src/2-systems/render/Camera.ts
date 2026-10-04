@@ -1,5 +1,15 @@
 import * as THREE from 'three';
 import { getCameraAuthority, getCameraStateAdapter } from '../camera/CameraStateAdapter';
+import {
+  applyProjectionPolicy,
+  defaultClassicPolicy,
+  describe as describeProjection,
+  resolveBootProjectionPolicy,
+  resolveProjectionPolicy,
+  type ProjectionPolicyConfig,
+  type ProjectionPolicyReport,
+  type ProjectionPolicyRequest,
+} from './world/ProjectionPolicy';
 
 /**
  * Camera module
@@ -15,12 +25,65 @@ let cameraMode: EditorCameraMode = 'PERSPECTIVE';
 
 const ORTHO_FRUSTUM_SIZE = 40;
 
+/**
+ * Phase 0 / B3: single owner of near/far/FOV. Previously hardcoded as
+ * `(75, aspect, 0.1, 1000)` in two places, which capped the world at 1 km
+ * regardless of any streaming work. Resolved lazily to the classic policy
+ * (near 0.1, far 5000) so the default path is a 5x draw-distance widening at
+ * an unchanged depth ratio — visually indistinguishable from before, but with
+ * headroom for Step 2's chunk rings.
+ *
+ * Lazy is load-bearing, not laziness: `initRenderer()` reads
+ * `logarithmicDepthBuffer` out of this report at CONSTRUCTION time, so
+ * `?logdepth=1` has to be consulted before the renderer exists and
+ * `?logdepth=0`/absent has to leave the default alone.
+ */
+let projectionReport: ProjectionPolicyReport | null = null;
+
+function resolveProjectionReport(): ProjectionPolicyReport {
+  if (projectionReport === null) {
+    projectionReport = resolveBootProjectionPolicy();
+  }
+  return projectionReport;
+}
+
+/**
+ * Apply an explicit projection policy and re-project the live camera.
+ *
+ * Call BEFORE `initCamera()` when the renderer must be rebuilt (the
+ * logarithmic path needs `logarithmicDepthBuffer` on the WebGLRenderer, which
+ * is a construction-time flag — see ProjectionPolicy.ts).
+ */
+export function setProjectionPolicy(request: ProjectionPolicyRequest): ProjectionPolicyReport {
+  const report = resolveProjectionPolicy(request);
+  projectionReport = report;
+  if (activeCamera) {
+    applyProjectionPolicy(activeCamera, report.config);
+  }
+  return report;
+}
+
+/** One-line description of the active projection, for the debug overlay. */
+export function getProjectionPolicyDescription(): string {
+  return describeProjection(resolveProjectionReport());
+}
+
+/**
+ * The resolved policy. `Renderer.ts` reads `logarithmicDepthBuffer` from this
+ * at WebGLRenderer construction time — it is a construction flag, so the
+ * renderer cannot infer it later.
+ */
+export function getProjectionPolicyConfig(): ProjectionPolicyConfig {
+  return resolveProjectionReport().config;
+}
+
 export function initCamera(): THREE.PerspectiveCamera {
+  const projection = resolveProjectionReport().config;
   perspectiveCamera = new THREE.PerspectiveCamera(
-    75,
+    projection.fovDegrees,
     window.innerWidth / window.innerHeight,
-    0.1,
-    1000,
+    projection.nearMetres,
+    projection.farMetres,
   );
   perspectiveCamera.name = 'mainPerspectiveCamera';
   activeCamera = perspectiveCamera;
@@ -44,13 +107,20 @@ export function createOrthographicCamera(): THREE.OrthographicCamera {
   const aspect = window.innerWidth / window.innerHeight;
   const halfHeight = ORTHO_FRUSTUM_SIZE / 2;
   const halfWidth = halfHeight * aspect;
+  const projection = resolveProjectionReport().config;
+  // `const` was missing here before Phase 0: `ortho` was an undeclared
+  // identifier. ES modules are always strict mode, so this was not a silent
+  // global — `createOrthographicCamera()` threw a ReferenceError, and with it
+  // `switchToOrthographicCamera()`, i.e. every switch into the orthographic
+  // editor camera. It survived because the dev bundler runs with
+  // `transpileOnly: true` and never type-checked.
   const ortho = new THREE.OrthographicCamera(
     -halfWidth,
     halfWidth,
     halfHeight,
     -halfHeight,
-    0.1,
-    1000,
+    projection.nearMetres,
+    projection.farMetres,
   );
   ortho.name = 'mainOrthographicCamera';
   ortho.zoom = 2;
@@ -73,11 +143,12 @@ export function switchToOrthographicCamera(): THREE.OrthographicCamera | null {
 
 export function switchToPerspectiveCamera(): THREE.PerspectiveCamera | null {
   if (!perspectiveCamera) {
+    const projection = resolveProjectionReport().config;
     perspectiveCamera = new THREE.PerspectiveCamera(
-      75,
+      projection.fovDegrees,
       window.innerWidth / window.innerHeight,
-      0.1,
-      1000,
+      projection.nearMetres,
+      projection.farMetres,
     );
     perspectiveCamera.name = 'mainPerspectiveCamera';
   }
@@ -139,4 +210,20 @@ export function updateCameraAspect(width: number, height: number): void {
     activeCamera.bottom = -halfHeight;
     activeCamera.updateProjectionMatrix();
   }
+}
+
+/**
+ * Phase 0 / B4 leak fix: release every camera reference held by this module.
+ *
+ * `Camera.ts` kept three module-level `THREE.Camera` references that were
+ * never cleared, so a level teardown followed by a new level boot handed the
+ * previous level's cameras back out of `getCamera()`. Idempotent by
+ * construction — every field is assigned, never conditionally skipped.
+ */
+export function disposeCamera(): void {
+  activeCamera = null;
+  perspectiveCamera = null;
+  orthographicCamera = null;
+  cameraMode = 'PERSPECTIVE';
+  projectionReport = null;
 }

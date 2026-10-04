@@ -23,7 +23,7 @@ export function suspendRuntimeLifecycle(context: EngineInternalContext): void {
 }
 
 export function resumeRuntimeLifecycle(context: EngineInternalContext): void {
-  context.inputManager?.enable();
+    context.inputManager?.enable();
   if (getEngineMode(context) === 'play') {
     enablePlayRuntimeLifecycle(context, false);
     return;
@@ -32,10 +32,10 @@ export function resumeRuntimeLifecycle(context: EngineInternalContext): void {
 }
 
 export function enableEditorRuntimeLifecycle(context: EditorLifecycleContext): void {
-  context.editorController?.enable();
-  context.playController?.disable();
-  context.selectionSystem?.enable();
-  console.log('[Engine] Editor lifecycle enabled');
+    context.editorController?.enable();
+    context.playController?.disable();
+    context.selectionSystem?.enable();
+    console.log('[Engine] Editor lifecycle enabled');
 }
 
 export function disableEditorRuntimeLifecycle(context: EditorLifecycleContext, resetReason?: string): void {

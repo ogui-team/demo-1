@@ -54,17 +54,16 @@ export async function initExtended(config: ExtendedConfig = {}): Promise<void> {
 }
 
 export function start(): void {
-  if (!isInitialized) {
-    console.error('Engine must be initialized before starting');
-    return;
-  }
-  if (isStarted) {
-    return;
-  }
-
-  resumeRuntimeLifecycle();
-  startEngineLoop();
-  isStarted = true;
+    if (!isInitialized) {
+        console.error('Engine must be initialized before starting');
+        return;
+    }
+    if (isStarted) {
+        return;
+    }
+    resumeRuntimeLifecycle();
+    startEngineLoop();
+    isStarted = true;
 }
 
 export function stop(): void {

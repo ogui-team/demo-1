@@ -3,7 +3,10 @@ import * as THREE from 'three';
 import {
   Entity,
   gameBus,
+  type EntityData,
+  type UndoRedoSystem,
   matchesRaycastLayers,
+  setRaycastLayers,
   type RoutedInputHandler,
   type SystemCapabilities,
   type SystemContext,
@@ -11,21 +14,34 @@ import {
 } from '@engine/1-kernel/core/public-api';
 import { getCamera } from '../../../2-systems/render/Camera';
 import { ViewportRaycastManager } from './ViewportRaycastManager';
+import { DeleteEntityCommand, SpawnEntityCommand } from '../commands/EditorEntityTransactions';
+import {
+  createSpawnPointComponent,
+  readSpawnTeamFromEntity,
+} from '../../../2-systems/gameplay/game/components/SpawnPointComponent';
 
 interface SelectionSystemAdapter {
   getSelectedEntity(): Entity | null;
+  getSelectedIds?(): string[];
+  setSelectedIds?(ids: string[]): void;
 }
 
 interface EntityManagerAdapter {
   getEntity(entityId: string): Entity | null | undefined;
   getEntities(): Iterable<Entity>;
   destroyEntity(idOrEntity: string | Entity): boolean;
+  createEntityFromData(data: EntityData, preferredId?: string): Entity;
+  createEntity?(type: string, transform?: {
+    position?: { x: number; y: number; z: number };
+    rotation?: { x: number; y: number; z: number };
+    scale?: { x: number; y: number; z: number };
+  }): Entity;
 }
 
 interface ToolCoordinatorAdapter {
-  getActiveTool(): 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN';
+  getActiveTool(): 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'TEXTURE';
   isBusy(): boolean;
-  setActiveTool(tool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN', reason?: string, source?: 'ui' | 'hotkey' | 'system'): boolean;
+  setActiveTool(tool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'TEXTURE', reason?: string, source?: 'ui' | 'hotkey' | 'system'): boolean;
 }
 
 interface PrefabSystemAdapter {
@@ -33,6 +49,7 @@ interface PrefabSystemAdapter {
   getPrefab(name: string): unknown;
   findPrefabNameByEntityType(entityType: string): string | null;
   listPrefabs?: () => string[];
+  rebuildFromEntityManager?: () => void;
 }
 
 interface PhysicsSystemAdapter {
@@ -41,6 +58,16 @@ interface PhysicsSystemAdapter {
     direction: Vector3,
     options: { maxDistance: number; layerMask?: string[]; ignore?: string[] },
   ): { entityId: string; point: Vector3; normal: Vector3 } | null;
+  addBody?(entityId: string, config: {
+    shape: 'aabb' | 'sphere';
+    halfExtents?: { x: number; y: number; z: number };
+    radius?: number;
+    layer?: string;
+    isStatic?: boolean;
+    isTrigger?: boolean;
+    isSensor?: boolean;
+  }): void;
+  removeBody?(entityId: string): void;
 }
 
 interface WorldObjectAuthorityAdapter {
@@ -68,6 +95,11 @@ export interface PrefabPlacementRuntimeServices {
   physicsSystem?: PhysicsSystemAdapter | null;
   worldObjectAuthorityService?: WorldObjectAuthorityAdapter | null;
   isMultiplayerConnected?: (() => boolean) | null;
+  undoRedoSystem?: UndoRedoSystem | null;
+  sceneGraph?: {
+    getParent(entityId: string): string | null | undefined;
+    addChild(parentId: string, childId: string): void;
+  } | null;
 }
 
 export interface GroundRayHit {
@@ -75,6 +107,32 @@ export interface GroundRayHit {
   point: Vector3;
   normal: Vector3;
 }
+
+/**
+ * Vertical tolerance for the last-resort Y=0 ground plane, relative to the
+ * active camera. A click is meant to place an object on the visible floor near
+ * the view; anything outside this band is a mis-projection, not a placement.
+ */
+const MAX_PLACEMENT_HEIGHT_ABOVE_CAMERA = 6;
+const MAX_PLACEMENT_DEPTH_BELOW_CAMERA = 400;
+
+/**
+ * How far from the camera the last-resort ground plane may place an object.
+ *
+ * The fallback plane is INFINITE, so without this a ray that grazes it lands
+ * arbitrarily far away — a drop near the top-left of the screen resolved to
+ * (-1332, 0, -1046) with the camera at (0, 5, 10). `MAX_PLACEMENT_DEPTH_BELOW_CAMERA`
+ * does not help, because it compares Y and every point on a y=0 plane shares
+ * the same Y.
+ *
+ * Sized to the editor's own working volume rather than to gameplay distances:
+ * the placement camera is a free-fly inspect camera, and 120 m is far enough to
+ * reach across any map worth placing into while still being somewhere the player
+ * can immediately fly to and see. Deliberately well under
+ * `ItemSpawnService.MAX_VALID_WORLD_COORDINATE` (1e6), so a clamped placement
+ * can never be rejected downstream as out of range.
+ */
+const MAX_FALLBACK_PLANE_RADIUS = 120;
 
 export interface PrefabDropPayload {
   prefabId: string;
@@ -88,6 +146,7 @@ export interface PlacePrefabOptions {
   rotation?: Vector3;
   scale?: Vector3;
   source?: 'ui' | 'paint' | 'system' | 'biome_room_generation';
+  selectAfterPlacement?: boolean;
   snapOffsetY?: number;
   entityType?: string;
   authority?: 'local' | 'replicated';
@@ -112,10 +171,16 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   private readonly raycaster = new THREE.Raycaster();
   private readonly raycastManager = new ViewportRaycastManager();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly fallbackPoint = new THREE.Vector3();
+  private readonly fallbackNormal = new THREE.Vector3(0, 1, 0);
+  private readonly worldNormal = new THREE.Vector3();
+  private readonly cameraWorldPosition = new THREE.Vector3();
   private prefabSystem: PrefabSystemAdapter | null = null;
   private physicsSystem: PhysicsSystemAdapter | null = null;
   private worldObjectAuthorityService: WorldObjectAuthorityAdapter | null = null;
   private isMultiplayerConnected: (() => boolean) | null = null;
+  private undoRedoSystem: UndoRedoSystem | null = null;
+  private sceneGraph: { getParent(entityId: string): string | null | undefined; addChild(parentId: string, childId: string): void } | null = null;
   private systemContext: SystemContext | null = null;
   private readonly lifecycleDisposers: Array<() => void> = [];
   private lastSpawnEventSignature: string | null = null;
@@ -150,17 +215,35 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         });
       }),
       gameBus.on('EDITOR_DELETE_ENTITY_REQUESTED', ({ entityId }) => {
-        this.entityManager.destroyEntity(entityId);
+        const entity = this.entityManager.getEntity(entityId);
+        if (!entity || this.isProtectedEntity(entity)) return;
+        const entityData = entity.toJSON();
+        const parentId = this.sceneGraph?.getParent(entityId) ?? null;
+        if (!this.entityManager.destroyEntity(entityId)) return;
+        this.recordDeleteCommand(entityData, parentId);
       }),
       gameBus.on('EDITOR_RENAME_ENTITY_REQUESTED', ({ entityId, newName }) => {
         const entity = this.entityManager.getEntity(entityId);
-        if (entity && (entity as any).label !== undefined) {
-          (entity as any).label = newName;
-        }
+        if (!entity) return;
+        const placement = entity.getComponent('editorPlacement');
+        entity.addComponent({
+          name: 'editorPlacement',
+          data: {
+            ...(placement?.data ?? {}),
+            serialize: (placement?.data as { serialize?: boolean } | undefined)?.serialize ?? true,
+            label: newName,
+          },
+        });
+        entity.touch();
+        gameBus.emit('stateMutation', {
+          source: 'EditorHierarchy',
+          path: `entities.${entity.id}.editorPlacement.label`,
+          changedCount: 1,
+        });
       }),
       gameBus.on('EDITOR_DUPLICATE_ENTITY_REQUESTED', ({ entityId }) => {
         const entity = this.entityManager.getEntity(entityId);
-        if (!entity) return;
+        if (!entity || this.isProtectedEntity(entity)) return;
         
         // Get entity transform
         const position = entity.getPosition ? entity.getPosition() : { x: 0, y: 0, z: 0 };
@@ -168,19 +251,30 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         const scale = entity.getScale ? entity.getScale() : { x: 1, y: 1, z: 1 };
         
         // Offset the duplicate position by 0.5 units on X axis
+        const boundsSize = this.getEntityBoundsSize(entity);
         const newPosition = {
-          x: position.x + 0.5,
+          x: position.x + Math.max(1, boundsSize.x),
           y: position.y,
           z: position.z,
         };
         
-        // Create a new entity of the same type
-        this.placePrefab(entity.type, {
+        const duplicateData = entity.toJSON();
+        duplicateData.transform = {
           position: newPosition,
           rotation,
           scale,
-          source: 'system',
+        };
+        const duplicate = this.entityManager.createEntityFromData(duplicateData);
+        duplicate.setPosition(newPosition);
+        duplicate.setRotation(rotation);
+        duplicate.setScale(scale);
+        this.entityRenderer.syncEntity(duplicate);
+        this.finalizePlacedEntity(duplicate, {
+          entityType: duplicate.type,
+          authority: this.resolveAuthorityMode(),
         });
+        this.selectionSystem.setSelectedIds?.([duplicate.id]);
+        this.recordSpawnCommand(duplicate);
       }),
       gameBus.on('EDITOR_SNAP_TO_FLOOR_REQUESTED', ({ entityId, maxDistance, epsilon }) => {
         this.snapEntityToFloor(entityId, maxDistance, epsilon);
@@ -204,6 +298,8 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     if (services.physicsSystem !== undefined) this.physicsSystem = services.physicsSystem;
     if (services.worldObjectAuthorityService !== undefined) this.worldObjectAuthorityService = services.worldObjectAuthorityService;
     if (services.isMultiplayerConnected !== undefined) this.isMultiplayerConnected = services.isMultiplayerConnected;
+    if (services.undoRedoSystem !== undefined) this.undoRedoSystem = services.undoRedoSystem;
+    if (services.sceneGraph !== undefined) this.sceneGraph = services.sceneGraph;
   }
 
   update(_dt: number): void {
@@ -244,6 +340,20 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   handleKeyDown(event: KeyboardEvent): boolean {
     if (event.repeat) return false;
 
+    // Editor-mode guard, matching `SelectionSystem.handlePointerDown`
+    // (SelectionSystem.ts:288-292).
+    //
+    // Without it every shortcut below was live in the running game: `Delete`
+    // deleted entities out of a live match, `Ctrl+D` duplicated them, `1`/`2`/`3`
+    // switched tools mid-play, and `End` snapped a player to the floor. These
+    // are routed as keyboard input, so unlike a mouse click they have no other
+    // way of being scoped to the editor.
+    const runtimeMode = Engine.getEngineController()?.getRuntimeMode?.()
+      ?? Engine.getStateManagerInstance()?.getRaw('mode');
+    if (runtimeMode && runtimeMode !== 'editor') {
+      return false;
+    }
+
     if (event.code === 'Digit1') {
       event.preventDefault();
       return this.toolCoordinator.setActiveTool('SELECT', 'hotkey_select', 'hotkey');
@@ -272,23 +382,26 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       return true;
     }
     if (event.code === 'Delete' || event.code === 'Backspace') {
-      const selected = this.selectionSystem.getSelectedEntity();
-      if (!selected) return false;
-      event.preventDefault();
-      gameBus.emit('EDITOR_DELETE_ENTITY_REQUESTED', {
-        entityId: selected.id,
-        timestamp: Date.now(),
+      const selectedIds = this.selectionSystem.getSelectedIds?.() ?? (this.selectionSystem.getSelectedEntity() ? [this.selectionSystem.getSelectedEntity()!.id] : []);
+      const deletable = selectedIds.filter((id) => {
+        const entity = this.entityManager.getEntity(id);
+        return !!entity && !this.isProtectedEntity(entity);
       });
+      if (deletable.length === 0) return false;
+      event.preventDefault();
+      deletable.forEach((entityId) => gameBus.emit('EDITOR_DELETE_ENTITY_REQUESTED', {
+        entityId,
+        timestamp: Date.now(),
+      }));
       return true;
     }
     if ((event.ctrlKey || event.metaKey) && event.code === 'KeyD') {
       const selected = this.selectionSystem.getSelectedEntity();
-      if (!selected) return false;
+      if (!selected || this.isProtectedEntity(selected)) return false;
       event.preventDefault();
-      const pos = selected.getPosition();
-      this.placePrefab(selected.type, {
-        position: { x: pos.x + 1, y: pos.y, z: pos.z },
-        source: 'system',
+      gameBus.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', {
+        entityId: selected.id,
+        timestamp: Date.now(),
       });
       return true;
     }
@@ -299,95 +412,228 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     return false;
   }
 
+  private isProtectedEntity(entity: Entity): boolean {
+    if (entity.type === 'WorldGround' || entity.type === 'EditorObject_Floor') return true;
+    const locked = entity.getComponent('locked')?.data as { immovable?: unknown } | undefined;
+    if (locked?.immovable === true) return true;
+    const transformLock = entity.getComponent('editorProperties')?.data as {
+      isTransformLocked?: unknown;
+      transformLocked?: unknown;
+    } | undefined;
+    return transformLock?.isTransformLocked === true || transformLock?.transformLocked === true;
+  }
+
+  private getEntityBoundsSize(entity: Entity): { x: number; y: number; z: number } {
+    const mesh = this.entityRenderer.getMeshForEntity?.(entity.id);
+    if (!mesh) return { x: 1, y: 1, z: 1 };
+    mesh.updateWorldMatrix(true, true);
+    const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3());
+    return {
+      x: Number.isFinite(size.x) && size.x > 0 ? size.x : 1,
+      y: Number.isFinite(size.y) && size.y > 0 ? size.y : 1,
+      z: Number.isFinite(size.z) && size.z > 0 ? size.z : 1,
+    };
+  }
+
   canResolvePrefab(prefabIdOrEntityType: string): boolean {
-    return this.resolvePrefabIdentifier(prefabIdOrEntityType) !== null;
+    return this.resolvePrefabIdentifier(prefabIdOrEntityType) !== null
+      || this.resolveProceduralPrimitive(prefabIdOrEntityType) !== null;
   }
 
   handleDrop(data: PrefabDropPayload): Entity | null {
     const groundHit = this.pickGroundPointFromScreen(data.clientX, data.clientY);
+    if (!groundHit) {
+      // NO SILENT ORIGIN. This used to fall back to `{ x: 0, y: 0.05, z: 0 }`,
+      // which is indistinguishable from "the player dropped it in the middle of
+      // the map" — the exact symptom this path was reported for. A miss has to be
+      // a miss, so the caller can decide whether to retry or refuse.
+      console.warn('[PrefabPlacementSystem] Drop resolved to no ground point; refusing to place at a default position.', {
+        prefabId: data.prefabId,
+        clientX: data.clientX,
+        clientY: data.clientY,
+      });
+      return null;
+    }
     return this.placePrefab(data.prefabId, {
-      position: groundHit
-        ? { x: groundHit.point.x, y: groundHit.point.y, z: groundHit.point.z }
-        : undefined,
+      position: { x: groundHit.point.x, y: groundHit.point.y, z: groundHit.point.z },
       source: data.source ?? 'ui',
     });
   }
 
-  private pickGroundPointFromScreen(clientX: number, clientY: number, maxDistance = 4096): GroundRayHit | null {
-    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
+  public pickGroundPointFromScreen(clientX: number, clientY: number, maxDistance = 4096): GroundRayHit | null {
+    return this.pickGroundPointFromClient(clientX, clientY, maxDistance);
+  }
+
+  public pickGroundPointFromPointer(event: MouseEvent, maxDistance = 4096): GroundRayHit | null {
+    return this.pickGroundPointFromClient(event.clientX, event.clientY, maxDistance);
+  }
+
+  /**
+   * The canvas that screen coordinates should be interpreted against.
+   *
+   * `document.querySelector('canvas')` is NOT a safe fallback here, and it was
+   * the fallback. The editor panel tree mounts one canvas per spawn-library
+   * card and per model-browser thumbnail — 360+ of them — and `querySelector`
+   * returns the FIRST in DOM order, which is a 260x120 thumbnail laid out at
+   * 0x0, not the viewport. A placement pick against that rect produces a
+   * nonsense NDC and silently misses the ground.
+   *
+   * Order of preference:
+   *   1. The renderer's own canvas, which is the viewport by definition.
+   *   2. The largest laid-out canvas. Size is the only signal that
+   *      distinguishes the viewport from a thumbnail, since thumbnails have no
+   *      distinguishing attribute — and an unpainted 0x0 one loses to a real
+   *      viewport automatically.
+   *
+   * The old code also called `getEngineRenderer` off the `Engine` module
+   * namespace and re-`.call()`-ed it, which only worked by accident. This reads
+   * it directly.
+   */
+  private resolveViewportCanvas(): HTMLCanvasElement | null {
+    const rendererDom = Engine.getEngineRenderer?.()?.domElement;
+    if (rendererDom instanceof HTMLCanvasElement) return rendererDom;
+
+    const gameCanvas = document.getElementById('canvas');
+    if (gameCanvas instanceof HTMLCanvasElement) return gameCanvas;
+
+    let best: HTMLCanvasElement | null = null;
+    let bestArea = 0;
+    for (const candidate of document.querySelectorAll<HTMLCanvasElement>('canvas')) {
+      const rect = candidate.getBoundingClientRect();
+      const area = rect.width * rect.height;
+      if (area > bestArea) {
+        bestArea = area;
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  private pickGroundPointFromClient(clientX: number, clientY: number, maxDistance: number): GroundRayHit | null {
+    const canvas = this.resolveViewportCanvas();
     if (!canvas) return null;
 
     const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
     this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     const activeCamera = getCamera() ?? this.camera;
     this.raycaster.setFromCamera(this.mouse, activeCamera);
-    const origin = {
-      x: this.raycaster.ray.origin.x,
-      y: this.raycaster.ray.origin.y,
-      z: this.raycaster.ray.origin.z,
-    };
-    const direction = {
-      x: this.raycaster.ray.direction.x,
-      y: this.raycaster.ray.direction.y,
-      z: this.raycaster.ray.direction.z,
-    };
+    this.raycaster.far = maxDistance;
 
     if (this.physicsSystem) {
-      const hit = this.physicsSystem.raycastFirst(origin, direction, {
-        maxDistance,
-        layerMask: ['environment'],
-      });
-      if (hit) {
-        return hit;
-      }
+      const hit = this.physicsSystem.raycastFirst(
+        this.raycaster.ray.origin,
+        this.raycaster.ray.direction,
+        { maxDistance, layerMask: ['environment'] },
+      );
+      if (hit && this.isUsableGroundNormal(hit.normal)) return hit;
     }
 
     const activeScene = Engine.getEngineScene() ?? this.scene;
     if (activeScene) {
-      const intersects = this.raycastManager.raycastScene(this.mouse, activeCamera, activeScene, {
+      const intersections = this.raycastManager.raycastScene(this.mouse, activeCamera, activeScene, {
         layerMask: ['world'],
       });
-      if (intersects.length > 0) {
-        const first = intersects[0];
-        const normal = first.face
-          ? first.face.normal.clone().transformDirection(first.object.matrixWorld).normalize()
-          : new THREE.Vector3(0, 1, 0);
+      for (const intersection of intersections) {
+        if (intersection.distance > maxDistance || !this.isPlacementSurface(intersection.object)) continue;
+
+        intersection.object.updateMatrixWorld(true);
+        this.worldNormal.copy(intersection.face?.normal ?? this.fallbackNormal);
+        this.worldNormal.transformDirection(intersection.object.matrixWorld).normalize();
+        if (!this.isUsableGroundNormal(this.worldNormal)) continue;
+
         return {
-          entityId: 'editor_ground_mesh',
-          point: {
-            x: first.point.x,
-            y: first.point.y,
-            z: first.point.z,
-          },
-          normal: {
-            x: normal.x,
-            y: normal.y,
-            z: normal.z,
-          },
+          entityId: String(intersection.object.userData?.entityId ?? 'editor_ground_mesh'),
+          point: intersection.point,
+          normal: this.worldNormal,
         };
       }
     }
 
-    const fallbackPoint = new THREE.Vector3();
-    const planeHit = this.raycaster.ray.intersectPlane(this.groundPlane, fallbackPoint);
+    const planeHit = this.raycaster.ray.intersectPlane(this.groundPlane, this.fallbackPoint);
     if (!planeHit) {
       return null;
     }
 
+    const cameraPosition = activeCamera.getWorldPosition(this.cameraWorldPosition);
+
+    // Guard the last-resort Y=0 plane. `intersectPlane` happily returns a point
+    // for rays that point upward or almost parallel, which placed objects far
+    // above the map whenever the real ground was not hit (e.g. the ray went
+    // over the terrain edge or no static ground was loaded yet). A placement
+    // click is always meant to land on or near the camera's own floor level, so
+    // reject anything outside that band.
+    if (!this.isWithinPlacementBand(this.fallbackPoint.y, cameraPosition.y)) {
+      return null;
+    }
+
+    // CLAMP THE RAY, NOT THE POINT.
+    //
+    // This plane is INFINITE, so a ray that grazes it — which is what every ray
+    // through the upper part of the screen does when the camera looks slightly
+    // down — lands arbitrarily far away. Measured live: a drop near the top-left
+    // resolved to (-1332, 0, -1046), over a kilometre from a camera at
+    // (0, 5, 10). `isWithinPlacementBand` could not catch it, because it only
+    // compares Y and every point on a y=0 plane shares the same Y.
+    //
+    // So the horizontal distance is bounded here. Clamping the RAY (rather than
+    // clamping the resulting XZ afterwards) keeps the dropped point on the line
+    // the cursor is actually pointing down, which is the whole point of a
+    // screen-space placement: moving the hit to a fixed radius around the camera
+    // would slide the object sideways off the cursor's ray and no longer track
+    // where the player aimed.
+    const dx = this.fallbackPoint.x - cameraPosition.x;
+    const dz = this.fallbackPoint.z - cameraPosition.z;
+    const horizontalDistance = Math.hypot(dx, dz);
+    if (horizontalDistance > MAX_FALLBACK_PLANE_RADIUS) {
+      const scale = MAX_FALLBACK_PLANE_RADIUS / horizontalDistance;
+      this.fallbackPoint.x = cameraPosition.x + dx * scale;
+      this.fallbackPoint.z = cameraPosition.z + dz * scale;
+    }
+
     return {
       entityId: 'editor_ground_plane',
-      point: {
-        x: fallbackPoint.x,
-        y: fallbackPoint.y,
-        z: fallbackPoint.z,
-      },
-      normal: { x: 0, y: 1, z: 0 },
+      point: this.fallbackPoint,
+      normal: this.fallbackNormal,
     };
   }
 
+  /**
+   * True when a candidate ground height is plausible for a click that was meant
+   * to place an object near the current camera.
+   */
+  private isWithinPlacementBand(candidateY: number, cameraY: number): boolean {
+    if (!Number.isFinite(candidateY) || !Number.isFinite(cameraY)) return false;
+    // Allow placing below the camera (looking down at a floor) and slightly
+    // above it, but never far overhead and never a total miss.
+    const maxAboveCamera = MAX_PLACEMENT_HEIGHT_ABOVE_CAMERA;
+    const maxBelowCamera = MAX_PLACEMENT_DEPTH_BELOW_CAMERA;
+    return candidateY <= cameraY + maxAboveCamera && candidateY >= cameraY - maxBelowCamera;
+  }
+
+  private isUsableGroundNormal(normal: Vector3): boolean {
+    return Number.isFinite(normal.x) && Number.isFinite(normal.y) && Number.isFinite(normal.z) && normal.y >= 0.15;
+  }
+
+  private isPlacementSurface(object: THREE.Object3D): boolean {
+    if (object.userData?.editorTransient || object.userData?.isEditorHelper) return false;
+
+    for (let current: THREE.Object3D | null = object; current; current = current.parent) {
+      const name = current.name.toLowerCase();
+      if (current.userData?.isEditorHelper || /(?:^|[-_\s])(skybox|sky[-_\s]?dome|sky)(?:$|[-_\s])/.test(name)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   placePrefab(prefabIdOrEntityType: string, options: PlacePrefabOptions = {}): Entity | null {
+    const proceduralPrimitive = this.placeProceduralPrimitive(prefabIdOrEntityType, options);
+    if (proceduralPrimitive) return proceduralPrimitive;
+
     const prefabSystem = this.prefabSystem;
     const prefabId = this.resolvePrefabIdentifier(prefabIdOrEntityType);
     if (!prefabSystem || !prefabId) {
@@ -398,25 +644,121 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     const position = options.position ?? this.getDefaultSpawnPosition();
     const rotation = options.rotation ?? { x: 0, y: 0, z: 0 };
     const scale = options.scale;
-    const entity = prefabSystem.create(prefabId, position, {
-      rotation,
-      scale,
-      networked: false,
-    });
+    let entity: Entity;
+    try {
+      entity = prefabSystem.create(prefabId, position, {
+        rotation,
+        scale,
+        networked: false,
+      });
+    } catch (error) {
+      this.log(`Failed to create prefab ${prefabId}: ${String(error)}`);
+      return null;
+    }
 
     entity.setPosition({ ...position });
     entity.setRotation({ ...rotation });
     if (scale) entity.setScale({ ...scale });
     this.entityRenderer.syncEntity(entity);
     this.ensurePlacedPrefabMeshAttachment(entity, prefabId);
+    this.normalizePlacedPrefabPivot(entity);
 
     this.finalizePlacedEntity(entity, {
       entityType: options.entityType ?? entity.type,
       authority: options.authority ?? this.resolveAuthorityMode(),
       skipAuthoritySync: options.skipAuthoritySync,
     });
+    if (options.selectAfterPlacement) this.selectionSystem.setSelectedIds?.([entity.id]);
+    this.recordSpawnCommand(entity);
 
     return entity;
+  }
+
+  private placeProceduralPrimitive(identifier: string, options: PlacePrefabOptions): Entity | null {
+    const primitive = this.resolveProceduralPrimitive(identifier);
+    if (!primitive) return null;
+    if (typeof this.entityManager.createEntity !== 'function') {
+      editorWarn('[PrefabPlacementSystem] EntityManager cannot create procedural primitives', { identifier });
+      return null;
+    }
+    const position = options.position ?? this.getDefaultSpawnPosition();
+    const entity = this.entityManager.createEntity(primitive.entityType, {
+      position,
+      rotation: options.rotation ?? { x: 0, y: 0, z: 0 },
+      scale: options.scale ?? { x: 1, y: 1, z: 1 },
+    });
+    entity.addComponent({
+      name: 'render',
+      data: {
+        meshType: primitive.meshType,
+        color: 0xaaaaaa,
+        roughness: 0.6,
+        metalness: 0.1,
+        geometry: primitive.geometry,
+      },
+    });
+    entity.addComponent({ name: 'collider', data: primitive.collider });
+    this.entityRenderer.syncEntity(entity);
+    this.finalizePlacedEntity(entity, {
+      entityType: primitive.entityType,
+      authority: options.authority ?? this.resolveAuthorityMode(),
+      skipAuthoritySync: options.skipAuthoritySync,
+    });
+    if (options.selectAfterPlacement) this.selectionSystem.setSelectedIds?.([entity.id]);
+    this.recordSpawnCommand(entity);
+    return entity;
+  }
+
+  private resolveProceduralPrimitive(identifier: string): {
+    entityType: string;
+    meshType: 'box' | 'sphere' | 'cylinder' | 'wedge' | 'plane' | 'capsule';
+    geometry: Record<string, unknown>;
+    collider: Record<string, unknown>;
+  } | null {
+    const key = String(identifier).trim().toLowerCase().replace(/-/g, '_');
+    if (key === 'cube' || key === 'primitive_cube' || key === 'whitebox_cube') {
+      return {
+        entityType: 'EditorObject_Cube', meshType: 'box',
+        geometry: { width: 2, height: 2, depth: 2 },
+        collider: { type: 'collider', shape: 'box', size: { width: 2, height: 2, depth: 2 } },
+      };
+    }
+    if (key === 'sphere' || key === 'primitive_sphere') {
+      return {
+        entityType: 'EditorObject_Sphere', meshType: 'sphere',
+        geometry: { radius: 1, segments: 32 },
+        collider: { type: 'collider', shape: 'sphere', size: { radius: 1 } },
+      };
+    }
+    if (key === 'cylinder' || key === 'primitive_cylinder') {
+      return {
+        entityType: 'EditorObject_Cylinder', meshType: 'cylinder',
+        geometry: { width: 2, height: 2, depth: 2, radialSegments: 24 },
+        collider: { type: 'collider', shape: 'box', size: { width: 1.42, height: 2, depth: 1.42 } },
+      };
+    }
+    if (key === 'wedge' || key === 'primitive_wedge') {
+      return {
+        entityType: 'EditorObject_Wedge', meshType: 'wedge',
+        geometry: { width: 2, height: 2, depth: 2 },
+        collider: { type: 'collider', shape: 'box', size: { width: 2, height: 2, depth: 2 } },
+      };
+    }
+    if (key === 'plane' || key === 'primitive_plane' || key === 'surface_plane') {
+      return {
+        entityType: 'EditorObject_Plane', meshType: 'plane',
+        geometry: { width: 4, height: 4 },
+        collider: { type: 'collider', shape: 'box', size: { width: 4, height: 0.1, depth: 4 } },
+      };
+    }
+    if (key === 'capsule' || key === 'primitive_capsule') {
+      return {
+        entityType: 'EditorObject_Capsule', meshType: 'capsule',
+        geometry: { radius: 0.4, height: 1.2, radialSegments: 8 },
+        collider: { type: 'collider', shape: 'capsule', size: { capsuleRadius: 0.4, capsuleHeight: 1.2 } },
+      };
+    }
+    return null;
   }
 
   finalizePlacedEntity(entity: Entity, options: FinalizePlacementOptions = {}): void {
@@ -443,16 +785,97 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     });
   }
 
+  private getEditorCommandServices(): {
+    entityManager: {
+      getEntity(entityId: string): Entity | null | undefined;
+      destroyEntity(idOrEntity: string | Entity): boolean;
+      createEntityFromData(data: EntityData, preferredId?: string): Entity;
+    };
+    entityRenderer: { syncEntity(entity: Entity): void };
+    sceneGraph: { getParent(entityId: string): string | null | undefined; addChild(parentId: string, childId: string): void } | null;
+    selection: { setSelectedIds(ids: string[]): void } | null;
+    physicsSystem: { addBody?: NonNullable<PhysicsSystemAdapter['addBody']>; removeBody?: NonNullable<PhysicsSystemAdapter['removeBody']> } | null;
+    onEntityRestored: (entity: Entity) => void;
+  } {
+    const setSelectedIds = this.selectionSystem.setSelectedIds?.bind(this.selectionSystem);
+    return {
+      entityManager: this.entityManager,
+      entityRenderer: this.entityRenderer,
+      sceneGraph: this.sceneGraph,
+      selection: setSelectedIds ? { setSelectedIds } : null,
+      physicsSystem: this.physicsSystem
+        ? { addBody: this.physicsSystem.addBody?.bind(this.physicsSystem), removeBody: this.physicsSystem.removeBody?.bind(this.physicsSystem) }
+        : null,
+      onEntityRestored: () => this.prefabSystem?.rebuildFromEntityManager?.(),
+    };
+  }
+
+  private recordSpawnCommand(entity: Entity): void {
+    if (!this.undoRedoSystem) return;
+    this.undoRedoSystem.pushCompletedAction(new SpawnEntityCommand(
+      entity.toJSON(),
+      this.getEditorCommandServices(),
+    ));
+  }
+
+  public recordSpawnedEntity(entity: Entity): void {
+    this.recordSpawnCommand(entity);
+  }
+
+  public selectPlacedEntity(entity: Entity): void {
+    this.selectionSystem.setSelectedIds?.([entity.id]);
+  }
+
+  public syncEntityPhysics(entity: Entity): void {
+    const collider = entity.getComponent('collider')?.data as {
+      shape?: string;
+      size?: { width?: number; height?: number; depth?: number; radius?: number };
+      isTrigger?: boolean;
+    } | undefined;
+    if (!collider || !this.physicsSystem?.addBody) return;
+    const size = collider.size ?? {};
+    const isSphere = collider.shape === 'sphere';
+    this.physicsSystem.removeBody?.(entity.id);
+    this.physicsSystem.addBody(entity.id, {
+      shape: isSphere ? 'sphere' : 'aabb',
+      halfExtents: isSphere ? undefined : {
+        x: Math.max(0.005, Number(size.width ?? 1) * 0.5),
+        y: Math.max(0.005, Number(size.height ?? 1) * 0.5),
+        z: Math.max(0.005, Number(size.depth ?? 1) * 0.5),
+      },
+      radius: isSphere ? Math.max(0.01, Number(size.radius ?? 0.5)) : undefined,
+      layer: collider.isTrigger ? 'trigger' : 'environment',
+      isStatic: true,
+      isTrigger: collider.isTrigger === true,
+      isSensor: collider.isTrigger === true,
+    });
+  }
+
+  private recordDeleteCommand(entityData: EntityData, parentId: string | null): void {
+    if (!this.undoRedoSystem) return;
+    this.undoRedoSystem.pushCompletedAction(new DeleteEntityCommand(
+      entityData,
+      this.getEditorCommandServices(),
+      `Delete ${entityData.type}`,
+      parentId,
+    ));
+  }
+
   private stampEditorPlacementMetadata(entity: Entity, options: FinalizePlacementOptions): void {
     const existing = entity.getComponent('editorPlacement')?.data as Record<string, unknown> | undefined;
     const prefabData = entity.getComponent('prefab')?.data as { prefabName?: string } | undefined;
-    const kind = entity.hasComponent('triggerVolume')
-      ? 'triggerVolume'
-      : entity.hasComponent('light')
-        ? 'light'
-        : prefabData?.prefabName
-          ? 'prefab'
-          : 'entity';
+    const existingIsWhitebox = entity.type === 'Whitebox'
+      || (existing?.isWhitebox === true)
+      || (existing?.paintable === true);
+    const kind = existingIsWhitebox
+      ? 'whitebox'
+      : entity.hasComponent('triggerVolume')
+        ? 'triggerVolume'
+        : entity.hasComponent('light')
+          ? 'light'
+          : prefabData?.prefabName
+            ? 'prefab'
+            : 'entity';
 
     const label = this.createEditorPlacementLabel(
       entity,
@@ -474,6 +897,33 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
         authority: options.authority ?? this.resolveAuthorityMode(),
         label,
       },
+    });
+
+    this.stampSpawnPointDefaults(entity);
+  }
+
+  /**
+   * Spawn markers get an editable `spawnPoint` component the moment they are
+   * placed, seeded from the prefab's baked team so team-specific prefabs open
+   * with the right value instead of defaulting to "Neutral".
+   */
+  private stampSpawnPointDefaults(entity: Entity): void {
+    if (entity.hasComponent('spawnPoint')) return;
+
+    const typeLower = (entity.type ?? '').toLowerCase();
+    const prefabData = entity.getComponent('prefab')?.data as {
+      tags?: unknown;
+      metadata?: { gameplay?: { markerType?: unknown } };
+    } | undefined;
+    const markerType = String(prefabData?.metadata?.gameplay?.markerType ?? '').toLowerCase();
+    const isSpawnMarker = typeLower.includes('spawnpoint')
+      || typeLower.includes('spawn_point')
+      || markerType.includes('spawn');
+    if (!isSpawnMarker) return;
+
+    entity.addComponent({
+      name: 'spawnPoint',
+      data: createSpawnPointComponent({ team: readSpawnTeamFromEntity(entity) }),
     });
   }
 
@@ -658,79 +1108,6 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     return placement?.kind === 'prefab';
   }
 
-  pickGroundPointFromPointer(event: MouseEvent, maxDistance = 4096): GroundRayHit | null {
-    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null;
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-    const activeCamera = getCamera() ?? this.camera;
-    this.raycaster.setFromCamera(this.mouse, activeCamera);
-    const origin = {
-      x: this.raycaster.ray.origin.x,
-      y: this.raycaster.ray.origin.y,
-      z: this.raycaster.ray.origin.z,
-    };
-    const direction = {
-      x: this.raycaster.ray.direction.x,
-      y: this.raycaster.ray.direction.y,
-      z: this.raycaster.ray.direction.z,
-    };
-
-    if (this.physicsSystem) {
-      const hit = this.physicsSystem.raycastFirst(origin, direction, {
-        maxDistance,
-        layerMask: ['environment'],
-      });
-      if (hit) {
-        return hit;
-      }
-    }
-
-    const activeScene = Engine.getEngineScene() ?? this.scene;
-    if (activeScene) {
-      const intersects = this.raycastManager.raycastScene(this.mouse, activeCamera, activeScene, {
-        layerMask: ['world'],
-      });
-      if (intersects.length > 0) {
-        const first = intersects[0];
-        const normal = first.face
-          ? first.face.normal.clone().transformDirection(first.object.matrixWorld).normalize()
-          : new THREE.Vector3(0, 1, 0);
-        return {
-          entityId: 'editor_ground_mesh',
-          point: {
-            x: first.point.x,
-            y: first.point.y,
-            z: first.point.z,
-          },
-          normal: {
-            x: normal.x,
-            y: normal.y,
-            z: normal.z,
-          },
-        };
-      }
-    }
-
-    const fallbackPoint = new THREE.Vector3();
-    const planeHit = this.raycaster.ray.intersectPlane(this.groundPlane, fallbackPoint);
-    if (!planeHit) {
-      return null;
-    }
-
-    return {
-      entityId: 'editor_ground_plane',
-      point: {
-        x: planeHit.x,
-        y: planeHit.y,
-        z: planeHit.z,
-      },
-      normal: { x: 0, y: 1, z: 0 },
-    };
-  }
-
   private getDefaultSpawnPosition(): Vector3 {
     const activeCamera = getCamera() ?? this.camera;
     const cameraPosition = new THREE.Vector3();
@@ -774,6 +1151,32 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
     return this.isMultiplayerConnected?.() ? 'replicated' : 'local';
   }
 
+  private normalizePlacedPrefabPivot(entity: Entity): void {
+    const mesh = this.entityRenderer.getMeshForEntity?.(entity.id);
+    if (!mesh) return;
+
+    const originalPosition = mesh.position.clone();
+    mesh.position.set(0, 0, 0);
+    mesh.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(mesh);
+    mesh.position.copy(originalPosition);
+    mesh.updateWorldMatrix(true, true);
+
+    if (!Number.isFinite(bounds.min.y) || !Number.isFinite(bounds.max.y)) return;
+
+    const current = entity.getPosition();
+    const groundedY = current.y - bounds.min.y;
+    if (Math.abs(current.y - groundedY) <= 0.0001) return;
+
+    entity.setPosition({ x: current.x, y: groundedY, z: current.z });
+    this.entityRenderer.syncEntity(entity);
+    editorInfo('[PrefabPlacementSystem] Normalized placed prefab pivot to ground', {
+      entityId: entity.id,
+      localBoundsMinY: bounds.min.y,
+      groundedY,
+    });
+  }
+
   private ensurePlacedPrefabMeshAttachment(entity: Entity, prefabId: string): void {
     const engineScene = Engine.getEngineScene();
     if (!engineScene) {
@@ -802,9 +1205,23 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
       });
     }
 
+    // Ensure placed prefabs are editor-selectable: SelectionSystem raycasts
+    // only meshes whose raycast layers include 'editor'. Meshes materialized
+    // outside EntityRenderer's createMeshForEntity (e.g. prefab templates or
+    // fallback paths) can miss the layer tag and become unclickable.
+    setRaycastLayers(mesh, ['world', 'editor']);
+
     const assetKey = this.getAssetKeyFromRenderComponent(entity);
     if (assetKey && this.isFallbackMesh(mesh)) {
-      editorError('[AssetLoader] Failed to load mesh for:', assetKey);
+      entity.addComponent({
+        name: 'assetLoadFallback',
+        data: { assetKey, prefabId, fallback: true },
+      });
+      editorWarn('[AssetLoader] Using procedural fallback mesh for placed prefab', {
+        prefabId,
+        entityId: entity.id,
+        assetKey,
+      });
     }
   }
 

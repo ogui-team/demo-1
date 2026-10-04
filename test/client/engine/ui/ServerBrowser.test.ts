@@ -11,7 +11,17 @@ describe('ServerBrowser', () => {
   })
 
   afterEach(() => {
-    vi.runAllTimers()
+    // `vi.runAllTimers()` cannot be used for teardown here. `ServerBrowser`
+    // owns a 5s refresh poll (`_startAutoRefresh`), so a live interval makes
+    // `runAllTimers` spin until Vitest aborts at 10000 timers. That abort is
+    // reported against this line, which buries whatever assertion actually
+    // failed: an early `expect` throw skips the test's own `destroy()`, the
+    // interval survives, and teardown masks the real error.
+    //
+    // No test depends on timers being flushed — `reopenToServerList` is called
+    // with `refresh = false`, and the fake client resolves via microtasks.
+    // Clearing discards pending timers without executing an unbounded chain.
+    vi.clearAllTimers()
     vi.useRealTimers()
   })
 
@@ -28,6 +38,12 @@ describe('ServerBrowser', () => {
     on(event: string, callback: Function): void {
       if (!this.listeners.has(event)) this.listeners.set(event, new Set())
       this.listeners.get(event)?.add(callback)
+    }
+
+    // Required by `ServerBrowser.destroy()`. The real client has it; without it
+    // the test double would make teardown throw and hide the assertion result.
+    off(event: string, callback: Function): void {
+      this.listeners.get(event)?.delete(callback)
     }
 
     emit(event: string, data: unknown): void {
@@ -87,7 +103,9 @@ describe('ServerBrowser', () => {
     )
 
     await browser.reopenToServerList('Disconnected', false)
-    expect(document.body.textContent).toContain('SERVER BROWSER')
+    // Mixed case, matching Scoreboard and TopActionBar. `text-transform:
+    // uppercase` on the header is CSS and never reaches `textContent`.
+    expect(document.body.textContent).toContain('Server browser')
     expect(document.body.textContent).toContain('Disconnected')
 
     ;(browser as any).servers = await fakeClient.fetchServers()

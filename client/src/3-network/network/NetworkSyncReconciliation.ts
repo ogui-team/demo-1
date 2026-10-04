@@ -20,6 +20,37 @@ const LOCAL_DESYNC_WARNING_STREAK = PHYSICS_CONSTANTS.CLIENT_DESYNC_WARNING_STRE
 const CORRECTION_THRESHOLD = PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD;
 const POSITION_ERROR_DECAY_MS = PHYSICS_CONSTANTS.CLIENT_POSITION_ERROR_DECAY_MS;
 
+/**
+ * The movement speed a snapshot says this player has.
+ *
+ * WHY A SEPARATE READER INSTEAD OF THE USUAL RESOLVER
+ * ---------------------------------------------------
+ * `resolveAuthoritativeMovementSpeed` reads the character's authored SHEET (the
+ * mode's spawn loadout) and falls back to a flat constant. That is right for
+ * the FIRST bind, which happens before any snapshot has arrived and needs a
+ * starting guess.
+ *
+ * These two call sites are the opposite situation. They re-bind a player the
+ * snapshot has just described, so the snapshot IS the answer. They used to pass
+ * the constant, which meant a respawn silently downgraded an authoritative
+ * speed to a guess — in FFA that is 6 locally against 5.7 on the wire, so the
+ * client predicted at one rate and was corrected to another every tick.
+ *
+ * Returns `undefined` when the snapshot carries no usable number. The caller
+ * passes that straight through to `bindLocalPlayer`, whose own resolver then
+ * falls back to the sheet/constant — which is the correct behaviour for a
+ * partial snapshot, and is why this returns undefined rather than defaulting
+ * here: defaulting here would hide the difference between "the server says 6"
+ * and "the server did not say".
+ */
+export function readSnapshotMovementSpeed(
+  snapshot: NetworkReplicatedEntityState | undefined,
+): number | undefined {
+  const value = snapshot?.replicated?.moveSpeed;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return value;
+}
+
 export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapshot): void {
   context.lastAppliedSnapshotTick = snapshot.tick;
   context.lastServerTick = snapshot.tick;
@@ -55,10 +86,17 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
     }
 
     const localEntity = context.entityManager.getEntities().find((candidate: any) => candidate.hasComponent('localPlayer'));
-    const currentNetworkEntityId = context.networkEntityIdsByPlayer.get(controlledPlayerId);
+    const currentNetworkEntityId = context.networkManager?.getNetworkEntityId?.(controlledPlayerId) ?? context.networkEntityIdsByPlayer.get(controlledPlayerId);
     if (localEntity && currentNetworkEntityId && currentNetworkEntityId !== controlledSnapshot.entityId) {
       context.bindLocalPlayer(controlledPlayerId, localEntity, {
-        movementSpeed: DEFAULT_MOVEMENT_TUNING_CONFIG.maxSpeed,
+        // From the SNAPSHOT, not the constant. Both re-bind paths below used to
+        // pass `DEFAULT_MOVEMENT_TUNING_CONFIG.maxSpeed` (a flat 6), which
+        // silently overrode the server-authoritative speed the snapshot carries
+        // in `replicated.moveSpeed`. In FFA that constant is 6 while the wire
+        // says 5.7, so after any respawn the client predicted at one rate and
+        // was corrected to another every tick — exactly the drift
+        // `m14_movement_seed_from_loadout` exists to catch.
+        movementSpeed: readSnapshotMovementSpeed(controlledSnapshot),
         acceleration: DEFAULT_MOVEMENT_TUNING_CONFIG.acceleration,
         collisionRadius: 0.8,
         networkEntityId: controlledSnapshot.entityId,
@@ -79,7 +117,8 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
 
       if (localEntity) {
         context.bindLocalPlayer(controlledPlayerId, localEntity, {
-          movementSpeed: DEFAULT_MOVEMENT_TUNING_CONFIG.maxSpeed,
+          // Same reason as above — the snapshot is the authority for speed.
+          movementSpeed: readSnapshotMovementSpeed(controlledSnapshot),
           acceleration: DEFAULT_MOVEMENT_TUNING_CONFIG.acceleration,
           collisionRadius: 0.8,
           networkEntityId: controlledSnapshot.entityId,
@@ -196,6 +235,13 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         });
 
         const currentPosition = before;
+        if (authoritative.transform && Math.abs(authoritative.transform.position.y - currentPosition.y) > 0.0001) {
+          localBinding.entity.setPosition({
+            x: currentPosition.x,
+            y: authoritative.transform.position.y,
+            z: currentPosition.z,
+          });
+        }
         const runtime = context.movementState.get(localBinding.playerId) ?? {
           ...createMovementRuntimeState(context.tick),
           groundHeight: currentPosition.y,
@@ -240,7 +286,18 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         preserveRotation,
       });
 
-      const after = localBinding.entity.getPosition();
+      let after = localBinding.entity.getPosition();
+      if (authoritative.transform) {
+        const authoritativeY = authoritative.transform.position.y;
+        if (Math.abs(authoritativeY - after.y) > 0.0001) {
+          localBinding.entity.setPosition({
+            x: after.x,
+            y: authoritativeY,
+            z: after.z,
+          });
+          after = localBinding.entity.getPosition();
+        }
+      }
       const runtime = context.movementState.get(localBinding.playerId) ?? {
         ...createMovementRuntimeState(context.tick),
         groundHeight: after.y,
@@ -279,11 +336,21 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         const authoritativePos = authoritative.transform.position;
         runtime.positionError = {
           x: authoritativePos.x - after.x,
-          y: authoritativePos.y - after.y,
+          // Never decay vertical reconciliation over time. A delayed Y
+          // correction is perceived as a smooth fall/glide and fights the
+          // authoritative gravity/collision result on every snapshot.
+          y: 0,
           z: authoritativePos.z - after.z,
         };
         runtime.positionErrorDecayRemaining = POSITION_ERROR_DECAY_MS;
         runtime.lastReconciliationTime = Engine.time.now();
+        if (Math.abs(authoritativePos.y - after.y) > 0.0001) {
+          localBinding.entity.setPosition({
+            x: after.x,
+            y: authoritativePos.y,
+            z: after.z,
+          });
+        }
         console.log('[INPUT_REPLAY] Correction Applied', {
           playerId: localBinding.playerId,
           correctionDistance,
@@ -331,9 +398,6 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
       runtime.sustainedHighDriftFrames = correctionDistance >= LOCAL_DESYNC_WARNING_DISTANCE
         ? runtime.sustainedHighDriftFrames + 1
         : 0;
-
-      runtime.jumpRequested = false;
-      runtime.jumpBufferRemaining = 0;
 
       context.movementState.set(localBinding.playerId, runtime);
 

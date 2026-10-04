@@ -76,6 +76,7 @@ export function getControllerGameModeHelper(): string | null {
 export interface BuildMatchLevelContext {
   scriptedLevelSystem: ScriptedLevelSystem | null;
   setActiveMapCollisionLayout: (map: string, sessionId: string) => void;
+  buildAureliaFrontier: (sessionId: string) => THREE.Group;
   buildForestArena: (sessionId: string) => THREE.Group;
   buildFlatTestMap: (sessionId: string) => THREE.Group;
   buildRTSTestMap: (sessionId: string) => THREE.Group;
@@ -86,6 +87,11 @@ export function buildMatchLevelHelper(
   sessionId: string,
   map = 'forest_arena',
 ): THREE.Group {
+  if (map === 'aurelia_frontier') {
+    context.setActiveMapCollisionLayout(map, sessionId);
+    return context.buildAureliaFrontier(sessionId);
+  }
+
   if (map === 'forest_arena') {
     context.setActiveMapCollisionLayout(map, sessionId);
     return context.buildForestArena(sessionId);
@@ -142,14 +148,32 @@ export function clearActiveLevelHelper(context: ClearActiveLevelContext): THREE.
     context.unregisterStaticLevelGeometryFromCulling(context.activeLevelGroup);
     Engine.getEngineScene()?.remove(context.activeLevelGroup);
     context.activeLevelGroup.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.geometry?.dispose?.();
-        const material = object.material;
-        if (Array.isArray(material)) {
-          material.forEach((entry) => entry.dispose?.());
-        } else {
-          material?.dispose?.();
-        }
+      // Disposes anything that OWNS GPU RESOURCES, not just `THREE.Mesh`.
+      //
+      // This used to test `object instanceof THREE.Mesh` alone, and
+      // `THREE.Line` / `LineLoop` / `LineSegments` / `Points` all extend
+      // `Object3D` directly rather than `Mesh` — so every line in the level was
+      // skipped: its `BufferGeometry` and its material were never released.
+      //
+      // The lines are not a handful of decorative extras. The Aurelia zone
+      // rings are 10 `LineLoop`s and the spawner gizmos are 2 `Line`s each
+      // across roughly 35 sites, and the world is torn down and rebuilt on
+      // every editor/play cycle. That is on the order of a hundred geometry
+      // and a hundred material allocations per cycle that were never freed,
+      // on a path whose entire job is freeing them.
+      //
+      // Keyed on the presence of a `geometry` rather than on a type list, so a
+      // new line-ish primitive is covered by construction instead of needing to
+      // be remembered here. `Scene` and `Group` have no `geometry`, so they
+      // are excluded without a type check.
+      const disposable = object as THREE.Mesh;
+      if (!disposable.geometry) return;
+      disposable.geometry?.dispose?.();
+      const material = disposable.material;
+      if (Array.isArray(material)) {
+        material.forEach((entry) => entry.dispose?.());
+      } else {
+        material?.dispose?.();
       }
     });
     context.activeLevelGroup = null;

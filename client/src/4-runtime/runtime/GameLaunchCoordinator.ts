@@ -1,9 +1,57 @@
 import * as Engine from './foundation/Engine';
+import * as THREE from 'three';
 import type { Group } from 'three';
 import type { RoundState } from '@engine/2-systems/gameplay/game/PlayerState';
+import {
+  hideLoadingScreen,
+  hideLoadingScreenAfterDelay,
+  setLoadingProgress,
+  showLoadingScreen,
+  yieldToFrame,
+} from '../ui/AureliaLoadingScreen';
+import {
+  AURELIA_SPAWN_CLEARANCE,
+  getAureliaTerrainHeight,
+} from './coordinators/AureliaFrontierTerrain';
+import { AURELIA_STARTING_SPAWN } from '../content/AureliaSpawnZones';
+// Phase 3: lets the multiplayer launch recognise the frontier by MAP rather than
+// by string-matching the map id inline, and keeps that recognition in one place
+// shared with the server.
+import { isAureliaFrontierMap } from '@shared/contracts';
+// Phase 3: the frontier's own MODE id. It differs from the map id only in name,
+// but the mode is what switches the frontier HUDs and death rules on, and
+// activating `'round'` for a frontier map left the world right and the rules
+// wrong.
+import { AURELIA_FRONTIER_MODE_ID } from '@engine/2-systems/gameplay/modes/AureliaFrontierMode';
 
 type Vector3Like = { x: number; y: number; z: number };
 type ResetPhase = 'soft' | 'full';
+
+/** Standing clearance above validated ground for ground-validated spawns. */
+const GROUND_SPAWN_CLEARANCE = 1.0;
+/** Downward ground-ray search distance for spawn validation. */
+const GROUND_RAY_MAX_DISTANCE = 1000;
+
+/**
+ * Game modes that offer the physgun grab tool.
+ *
+ * A NAMED SET, and the single source of truth for the policy. It was
+ * `selectedGameMode === 'freeplay'` plus a one-way `disablePhysGun()` — the
+ * exclusion list was an enumeration buried in a launch method, so nobody could
+ * answer "can I use the physgun in the frontier" without reading the launch path,
+ * and the tool could not be switched back on at runtime.
+ *
+ * The physgun moves props. It is a convenience, not a combat advantage, so the
+ * single-player and survival modes get it; competitive and parity-sensitive modes
+ * would not. Add a mode here to grant it, remove it to revoke.
+ */
+const PHYSGUN_ENABLED_MODES: ReadonlySet<string> = new Set([
+  'freeplay',
+  'frontier',
+  'aurelia_frontier',
+  'horde',
+  'editor',
+]);
 
 interface ScriptedLevelListEntry {
   id: string;
@@ -32,6 +80,14 @@ export interface MultiplayerGameStartPayload {
   late?: boolean;
 }
 
+/**
+ * PIE world handoff policy. The default is a clean rollback: the active
+ * world buffer captured on play entry is the editor baseline. Keeping
+ * simulation changes is deliberately explicit so accidental play-session
+ * mutations cannot silently rewrite the editor scene.
+ */
+export type PlayExitPolicy = 'discard' | 'keep';
+
 export interface GameLaunchCoordinatorConfig {
   getAvailableScriptedLevels: () => ScriptedLevelListEntry[];
   getCurrentPlayerId: () => string | null;
@@ -41,7 +97,8 @@ export interface GameLaunchCoordinatorConfig {
   enableMultiplayerFeature: () => void;
   stopMusic: () => void;
   isInGame: () => boolean;
-  isMultiplayerConnected: () => boolean;
+  // `isMultiplayerConnected` is declared once, further down with the comment
+  // explaining why it is read at the END of a launch rather than the start.
   disconnectMultiplayerSession: () => void;
   transitionState: (state: 'menu' | 'lobby' | 'starting' | 'in_game' | 'play_in_editor' | 'post_game', reason: string) => void;
   hardResetRuntimeState: (reason: string, options?: { allowInGame?: boolean }) => void;
@@ -51,13 +108,52 @@ export interface GameLaunchCoordinatorConfig {
   buildScriptedLevel: (levelId: string) => Group | null;
   buildFlatTestMap: (mapId: string) => Group | null;
   buildMatchLevel: (sessionId: string, mapId: string) => Group | null;
+  /**
+   * Staged, awaited Aurelia build that reports progress. Used instead of
+   * `buildMatchLevel` for the frontier so a loading overlay can render.
+   */
+  buildAureliaFrontierAsync?: (
+    sessionId: string,
+    reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
+  ) => Promise<Group | null>;
+  /**
+   * Runs the Diablo-style character gate before the world is generated. When
+   * absent the launch proceeds directly, so the gate is an optional gate rather
+   * than a hard dependency.
+   */
+  openCharacterSelect?: () => Promise<{ archetypeId: string } | null>;
   setActiveLevelGroup: (group: Group | null) => void;
   registerStaticLevelGeometryForCulling: (group: Group) => void;
   registerScriptedSpawnPoints: (levelId: string) => Vector3Like;
   buildHordeArena: (sessionId: string) => Group | null;
-  registerArenaSpawnPoints: (kind: 'default' | 'test' | 'forest') => void;
+  registerArenaSpawnPoints: (
+    kind: 'default' | 'test' | 'forest',
+    /** Ground height at a world XZ; supplied only by levels with real terrain. */
+    groundHeightAt?: (x: number, z: number) => number,
+  ) => void;
+  /**
+   * The active level's terrain sampler, or null on a flat map.
+   *
+   * Read back by the launch so the spawn ring can be placed ON the ground
+   * rather than at a guessed Y. Deliberately a getter and not a setter: the
+   * level builder owns installation, and the launch only consumes it.
+   */
+  getTerrainHeightSampler?: () => { sample(x: number, z: number): number } | null;
   findFreeplaySpawnPosition: () => Vector3Like;
+  /**
+   * True when the world will let a player stand at this XZ. Used to keep spawn
+   * selection from dropping the player inside ocean, thicket, or the level
+   * barrier, where horizontal movement is refused but jumping still works.
+   */
+  isSpawnPointWalkable?: (position: Vector3Like) => boolean;
+  /**
+   * Shared remedy for a position inside a blocked region. Owned by
+   * ClientWorldRuntimeCoordinator so the initial spawn and the post-death
+   * respawn apply the identical rule.
+   */
+  findNearestWalkablePosition?: (origin: Vector3Like) => Vector3Like;
   getSpawnLoadoutWeapons: (playerId: string) => string[];
+  getCurrentGameMode?: () => string | null;
   showNotification: (text: string, durationSeconds: number) => void;
   initOfflineInventoryGrid: (playerId: string, weaponIds: string[]) => Promise<void> | void;
   setRuntimePlayerId: (playerId: string | null) => void;
@@ -74,9 +170,45 @@ export interface GameLaunchCoordinatorConfig {
   getCameraPosition?: () => Vector3Like | null;
   getCameraRotation?: () => Vector3Like | null;
   getPinnedPlayerSpawnPosition?: () => Vector3Like | null;
+  /**
+   * Registers author-placed spawn markers (team assignment, weight, mode
+   * filter) with the SpawnSystem so they are used instead of the procedural
+   * ring. Safe to call when the map has no markers.
+   */
+  registerPlacedSpawnMarkers?: (activeMode?: string | null) => number;
   setRuntimeMetricsSession: (kind: 'multiplayer' | 'scripted' | 'freeplay', identifier: string) => void;
   setRuntimePlayerIdInState: (playerId: string | null) => void;
   getLocalFreeplayPlayerId: () => string;
+  /**
+   * The identity a launch should run under: the multiplayer player id when a
+   * session is connected, otherwise the offline freeplay id.
+   *
+   * The distinction matters and used to be missing. `getActiveRuntimePlayerId`
+   * already returns the right value in both cases, so the launch used to skip
+   * it and call `getLocalFreeplayPlayerId` unconditionally — which handed every
+   * connected client the id `local_freeplay_player`, a name the server has
+   * never heard of. Two players in one session then had to be distinguished by
+   * their WebSocket, not by their id, and anything keyed on the id (inventory
+   * grid, status systems, save/load) silently collided.
+   */
+  getActiveRuntimePlayerId: () => string | null;
+  /**
+   * True when a live multiplayer session is connected.
+   *
+   * Read at the *end* of a launch, not just at the start, so a socket that
+   * dropped mid-build is not mistaken for an offline run.
+   */
+  isMultiplayerConnected: () => boolean;
+  /**
+   * True once the server has sent inventory state for this session.
+   *
+   * A launch must not call `initOfflineInventoryGrid` when this is true: that
+   * would seed a local grid for the freeplay id on top of a server-owned
+   * inventory, and every later server sync would fight the local writes. The
+   * grid manager being non-null is not a sufficient test — it exists offline
+   * too.
+   */
+  hasServerInventorySource?: () => boolean;
   getCachedLobbyState: () => CachedLobbyState | null;
   getCachedRoundState: () => CachedRoundState | null;
   getNextRoundNumber: () => number;
@@ -84,20 +216,84 @@ export interface GameLaunchCoordinatorConfig {
   prepareRoundInitialization: (reason: string, phase: ResetPhase) => void;
   setLocalPlayerDead: (dead: boolean) => void;
   syncFreeplayWorldObjects: (mapId: string) => void;
+  /**
+   * Whether the current game mode offers the physgun grab tool.
+   *
+   * Reversible, and separate from the Play-mode lifecycle. The old
+   * `disablePhysGun()` was a one-way latch: a mode that turned the tool off could
+   * not turn it back on without leaving and re-entering Play mode, and the
+   * toolbar's slot 0 had already been emptied — so the tool was unreachable
+   * rather than merely inactive.
+   */
+  setPhysGunAvailable?: (available: boolean) => void;
+  /** Legacy one-way disable, kept for any caller that still reaches for it. */
   disablePhysGun: () => void;
   resetLifecycle: () => void;
   suppressNextMenuShow: () => void;
   getEngineMode: () => 'editor' | 'play';
+  /** Defaults to 'discard'; 'keep' is an explicit editor/debug action. */
+  getPlayExitPolicy?: () => PlayExitPolicy;
   buildActiveWorldBuffer: (reason: string) => Promise<{ success: boolean; reason?: string }>;
+  /**
+   * Records that a named launch step completed. Read back with `__launchTrace()`.
+   *
+   * WHY: a frontier launch was seen reaching `state: 'in_game'` with the world
+   * built and ZERO entities, overlay stuck at "Ready 100%", no exception. The
+   * scene proves the build finished, so the abort is in the `await` chain after
+   * it — but that chain reported nothing, so the failing await could not be told
+   * from any two candidates. Marking the boundaries is what turns "somewhere
+   * after the build" into a specific step.
+   *
+   * Optional and writer-only on purpose: the coordinator that owns the trace
+   * lives behind a facade that does not expose it, so nothing can read the trace
+   * through the config surface. Optional so a minimal test facade does not have
+   * to grow a method it has no use for.
+   */
+  markLaunchStep?: (step: string) => void;
   applyActiveWorldBuffer: () => Promise<{ success: boolean; entitiesCreated: number; settingsApplied: number }>;
   rehydrateEditorPlacedColliders?: () => void;
-  mergeRuntimeWorldIntoActiveBuffer?: (reason: string) => { success: boolean; mergedEntities: number; newEntityIds: string[] };
+  /**
+   * Rebuilds the Scene Hierarchy rows for the restored static level geometry.
+   * Required by the editor -> play fast path, which restores the scene graph
+   * without re-running the cold build that normally registers those markers.
+   */
+  reregisterStaticLevelHierarchyMarkers?: () => void;
+  /**
+   * Restores scene background/fog and rebuilds the nav grid, both of which the
+   * editor -> play fast path skips. Without it the world comes back with a
+   * black sky and enemies frozen because every A* path is empty.
+   */
+  restoreGeneratedWorldEnvironment?: () => void;
+  /**
+   * Rebuilds the nav grid from the collider entities that
+   * `applyActiveWorldBuffer` just recreated. Separate from
+   * `restoreGeneratedWorldEnvironment` because ORDER MATTERS: the grid must be
+   * rebuilt after the world restore, not before it, or it is derived from the
+   * previous session's collider set and the player's own spawn cell reads as
+   * blocked.
+   */
+  rebuildNavMeshAfterWorldRestore?: () => void;
+  mergeRuntimeWorldIntoActiveBuffer?: (reason: string) => { success: boolean; mergedEntities: number; newEntityIds: string[]; rejectedEntityIds?: string[] };
+  commitRuntimePhysics?: (reason: string) => { success: boolean; updatedEntities: number };
   onSceneLoadComplete?: (reason: string) => void;
 }
 
 export class GameLaunchCoordinator {
   private readonly config: GameLaunchCoordinatorConfig;
   private isFirstPlay: boolean = true;
+  private hasCommittedPlayState = false;
+  /**
+   * Set by {@link resumeGameMode} for the duration of a single editor -> play
+   * resume. When it matches the launching mode, the world is already in the
+   * active world buffer and the staged cold build can be skipped.
+   */
+  private resumeModeId: string | null = null;
+  /**
+   * In-flight launch promise, awaited by {@link resumeGameMode}. A resume must
+   * keep `resumeModeId` set until the launch finishes, and startLaunchMode
+   * dispatches with `void`, so the promise has to be captured here.
+   */
+  private pendingLaunch: Promise<void> | null = null;
   private pendingEditorSpawnPosition: Vector3Like | null = null;
   private pendingEditorSpawnRotation: Vector3Like | null = null;
 
@@ -119,28 +315,197 @@ export class GameLaunchCoordinator {
   }
 
   private registerModeSpawnPoints(mapId: string, fallbackKind: 'default' | 'test' | 'forest'): void {
+    // Phase 3: the frontier is entered at `AURELIA_STARTING_SPAWN` and nowhere
+    // else — it is a discovery game, so the player must arrive in the one
+    // unlocked meadow and uncover the rest by walking.
+    //
+    // This check has to come FIRST, and it has to exist at all. `buildMatchLevel`
+    // already called `registerAureliaSpawnPoints()` a few lines earlier, and
+    // without this guard the next line would register the procedural ARENA ring
+    // on top of it — silently replacing the meadow with an 8-point circle
+    // centred on the origin, which is the middle of the Crownspire citadel.
+    // The singleplayer frontier launch never hit this because it calls
+    // `registerModeSpawnPoints` only on the non-frontier branches.
+    if (isAureliaFrontierMap(mapId)) return;
+
     if (this.isScriptedLevelMap(mapId)) {
       this.config.registerScriptedSpawnPoints(mapId);
+      this.config.registerPlacedSpawnMarkers?.(this.getActiveModeId());
       return;
     }
 
-    this.config.registerArenaSpawnPoints(mapId === 'forest_arena' ? 'forest' : fallbackKind);
+    // The forest arena is the only built-in map whose ground is not flat, so it
+    // is the only one that can tell the spawn ring where the ground actually
+    // is. Passing its sampler here is what stops a spawn on a slope from
+    // dropping the player a metre — the ring's radius (24) sits inside the
+    // terrain's blend band, so a fixed `y: 1` is wrong for most seeds.
+    if (mapId === 'forest_arena') {
+      const sampler = this.config.getTerrainHeightSampler?.();
+      const groundHeightAt = sampler
+        ? (x: number, z: number): number => sampler.sample(x, z)
+        : undefined;
+      this.config.registerArenaSpawnPoints('forest', groundHeightAt);
+    } else {
+      this.config.registerArenaSpawnPoints(fallbackKind);
+    }
+
+    // Author-placed markers (with their team assignment) win over the
+    // procedural spawn ring. Without this, dragging a Player Spawn Point from
+    // the library had no effect on where players actually spawn.
+    const placed = this.config.registerPlacedSpawnMarkers?.(this.getActiveModeId()) ?? 0;
+    if (placed > 0) {
+      console.log(`[GameLaunch] Using ${placed} author-placed spawn marker(s) instead of the procedural ring`, {
+        mapId,
+      });
+    }
+  }
+
+  private getActiveModeId(): string | null {
+    return this.config.getCurrentGameMode?.() ?? null;
   }
 
   private getCollisionLayoutId(mapId: string): string {
     return this.isScriptedLevelMap(mapId) ? `scripted:${mapId}` : mapId;
   }
 
-  private syncOrPossessLocalPlayer(spawnPosition: Vector3Like): void {
+  /**
+   * The player id a launch should run under.
+   *
+   * Deliberately re-evaluated at the point of use rather than captured at the
+   * start of the launch. A cold Aurelia build runs for seconds to tens of
+   * seconds, and a socket can drop inside that window; a value read up front
+   * would keep running the whole launch under a player id the server no longer
+   * knows.
+   */
+  private resolveLaunchPlayerId(mode: string): string {
+    const runtimeId = this.config.getActiveRuntimePlayerId();
+    if (runtimeId) return runtimeId;
+    const freeplayId = this.config.getLocalFreeplayPlayerId();
+    console.log(`[GameLaunch] ${mode}: no session; using offline id ${freeplayId}`);
+    return freeplayId;
+  }
+
+  /**
+   * Seed the inventory grid, unless the server owns it.
+   *
+   * `initOfflineInventoryGrid` is a *local* seeder: it writes a grid for
+   * `playerId` and nothing else. Calling it while a session is connected seeds
+   * the offline grid for the freeplay id and then lets the server's inventory
+   * sync overwrite it — which is how you get an inventory that looks correct on
+   * the first frame and silently reverts a moment later, with no error anywhere.
+   *
+   * So the rule is narrow and stated once: offline grid seeding happens only
+   * when there is no server inventory source. When the session is live but has
+   * not sent inventory yet, we do nothing and say so — an empty grid that gets
+   * filled by the server is correct, a locally-seeded grid that gets clobbered
+   * is a bug report.
+   */
+  private async initializeInventoryForLaunch(playerId: string, mode: string): Promise<void> {
+    this.config.markLaunchStep?.(`${mode}:inventory:start`);
+    const multiplayer = this.config.isMultiplayerConnected();
+
+    if (multiplayer) {
+      const serverOwns = this.config.hasServerInventorySource?.() ?? false;
+      if (serverOwns) {
+        console.log(`[GameLaunch] ${mode}: server-owned inventory active; skipping offline grid seed`);
+        this.config.markLaunchStep?.(`${mode}:inventory:serverOwned`);
+        return;
+      }
+      // Connected but no server inventory yet. Still do NOT seed offline: the
+      // sync is in flight, and a local seed would win the race on arrival.
+      console.warn(
+        `[GameLaunch] ${mode}: multiplayer connected but no server inventory source reported; ` +
+        'not seeding the offline grid. If items are missing, check the inventory sync on the server.',
+      );
+      this.config.markLaunchStep?.(`${mode}:inventory:noServerSource`);
+      return;
+    }
+
+    await this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+    this.config.markLaunchStep?.(`${mode}:inventory:gridSeeded`);
+  }
+
+  private syncOrPossessLocalPlayer(spawnPosition: Vector3Like, explicitRotation?: Vector3Like | null): void {
     // Always sync to the calculated spawn position, not possession offset
     // This ensures editor→play toggle respects the selected spawn position
     // Use the editor camera rotation captured before play startup mutates runtime state.
-    const spawnRotation = this.pendingEditorSpawnRotation
+    // An explicit rotation wins: when the launch did NOT come from the editor
+    // there is no captured rotation, and falling through to the live camera
+    // would hand the player the boot-time transform
+    // (`{x: -0.4636, ...}`, engineInitialState) — a 26° downward stare.
+    const spawnRotation = explicitRotation
+      ?? this.pendingEditorSpawnRotation
       ?? this.config.getCameraRotation?.()
       ?? { x: 0, y: 0, z: 0 };
     this.config.syncLocalPlayerToAuthoritativeSpawn(spawnPosition, spawnRotation);
     this.pendingEditorSpawnPosition = null;
     this.pendingEditorSpawnRotation = null;
+  }
+
+  /**
+   * Ground-validated spawn Y: casts a downward ray against visible world
+   * geometry from a bounded world-space origin. Only upward-facing surfaces
+   * are accepted, so skybox shells and vertical walls cannot win the probe.
+   * If no ground is reachable, spawn at ground clearance rather than retaining
+   * a potentially sky-high editor camera or hierarchy marker altitude.
+   */
+  private validateSpawnAgainstGround(candidate: Vector3Like): Vector3Like {
+    // Defensive against minimal Engine facades (tests mock the surface
+    // partially); absent scene access falls back to ground clearance.
+    const getScene = (Engine as { getEngineScene?: typeof Engine.getEngineScene }).getEngineScene;
+    const scene = typeof getScene === 'function' ? getScene.call(Engine) : null;
+    if (!scene) {
+      return { x: candidate.x, y: GROUND_SPAWN_CLEARANCE, z: candidate.z };
+    }
+
+    const probeY = Math.min(candidate.y + GROUND_SPAWN_CLEARANCE, GROUND_RAY_MAX_DISTANCE - 1);
+    const origin = new THREE.Vector3(candidate.x, probeY, candidate.z);
+    const raycaster = new THREE.Raycaster(origin, new THREE.Vector3(0, -1, 0), 0, GROUND_RAY_MAX_DISTANCE);
+    const candidates: THREE.Object3D[] = [];
+    scene.traverseVisible((object) => {
+      if ((object as THREE.Mesh).isMesh) {
+        candidates.push(object);
+      }
+    });
+
+    const intersections = raycaster.intersectObjects(candidates, true);
+    const groundHit = intersections.find((intersection) => {
+      const object = intersection.object;
+      if (object.name.toLowerCase().includes('skybox')) return false;
+      if (object.userData?.isStaticLevelGround === true) return true;
+      const normal = intersection.face?.normal.clone().transformDirection(object.matrixWorld).normalize();
+      // Only upward-facing surfaces can be a player ground plane. This prevents
+      // walls and the large non-interactive skybox from winning the downward ray.
+      return normal ? normal.y >= 0.35 : false;
+    });
+    if (!groundHit) {
+      // An editor camera may legitimately be hundreds of metres above the
+      // ground. Never preserve that altitude when no ground was reachable.
+      const fallbackProbe = this.probeGroundBelow(scene, candidate.x, 1_000, candidate.z);
+      return {
+        x: candidate.x,
+        y: (fallbackProbe?.y ?? 0) + GROUND_SPAWN_CLEARANCE,
+        z: candidate.z,
+      };
+    }
+
+    return { x: candidate.x, y: groundHit.point.y + GROUND_SPAWN_CLEARANCE, z: candidate.z };
+  }
+
+  private probeGroundBelow(scene: THREE.Scene, x: number, startY: number, z: number): { y: number } | null {
+    const origin = new THREE.Vector3(x, startY, z);
+    const raycaster = new THREE.Raycaster(origin, new THREE.Vector3(0, -1, 0), 0, GROUND_RAY_MAX_DISTANCE);
+    const candidates: THREE.Object3D[] = [];
+    scene.traverseVisible((object) => {
+      if ((object as THREE.Mesh).isMesh && !object.name.toLowerCase().includes('skybox')) {
+        candidates.push(object);
+      }
+    });
+    const hit = raycaster.intersectObjects(candidates, true).find((intersection) => {
+      const normal = intersection.face?.normal.clone().transformDirection(intersection.object.matrixWorld).normalize();
+      return normal ? normal.y >= 0.35 : false;
+    });
+    return hit ? { y: hit.point.y } : null;
   }
 
   private getForceSpawnPosition(): Vector3Like | null {
@@ -164,25 +529,69 @@ export class GameLaunchCoordinator {
     return null;
   }
 
-  private selectSpawnPosition(defaultSpawn: Vector3Like, context: 'scripted' | 'freeplay' | 'horde' | 'drift_bomb', isEditorToggle: boolean = false): Vector3Like {
+  private selectSpawnPosition(defaultSpawn: Vector3Like, context: 'scripted' | 'freeplay' | 'horde' | 'drift_bomb', isEditorToggle = false): Vector3Like {
+    // Every branch funnels through here, so the walkability guard runs last and
+    // applies uniformly to forced, pinned, and default spawns.
+    const chosen = this.resolvePreferredSpawnPosition(defaultSpawn, context, isEditorToggle);
+    return this.nudgeSpawnToWalkableGround(chosen, context);
+  }
+
+  /**
+   * A spawn inside a blocked region is a soft-lock: `resolveMovement` refuses
+   * the horizontal component and keeps only `desiredMovement.y`, so the player
+   * can jump but can never walk out. The world can hand back such a point
+   * legitimately (an editor camera parked over the sea, a pinned marker dropped
+   * on the thicket edge), so search outward for the nearest legal footing
+   * before giving up and keeping the original.
+   */
+  private nudgeSpawnToWalkableGround(spawn: Vector3Like, context: string): Vector3Like {
+    const findNearest = this.config.findNearestWalkablePosition;
+    if (typeof findNearest !== 'function') return spawn;
+
+    // The shared helper owns the spiral search and the fail-open contract, so
+    // the initial spawn and the post-death respawn can never disagree about
+    // what counts as standable ground.
+    const relocated = findNearest(spawn);
+    if (relocated.x === spawn.x && relocated.z === spawn.z) {
+      const isWalkable = this.config.isSpawnPointWalkable;
+      const confirmedBlocked = typeof isWalkable === 'function' && !isWalkable(spawn);
+      if (confirmedBlocked) {
+        console.warn(
+          `[GameLaunch] ${context}: no walkable ground found within 45m of spawn (x=${spawn.x.toFixed(1)}, z=${spawn.z.toFixed(1)}); keeping original spawn`,
+        );
+      }
+      return spawn;
+    }
+
+    // Re-seat Y against the real scene geometry. The helper uses the analytic
+    // heightfield, but an editor camera spawn can sit over authored meshes that
+    // the terrain function does not describe.
+    const grounded = this.validateSpawnAgainstGround(relocated);
+    console.warn(
+      `[GameLaunch] ${context}: spawn point is inside a blocked region (x=${spawn.x.toFixed(1)}, z=${spawn.z.toFixed(1)}); relocated to (${grounded.x.toFixed(1)}, ${grounded.y.toFixed(1)}, ${grounded.z.toFixed(1)})`,
+    );
+    return grounded;
+  }
+
+  private resolvePreferredSpawnPosition(defaultSpawn: Vector3Like, context: 'scripted' | 'freeplay' | 'horde' | 'drift_bomb', isEditorToggle: boolean): Vector3Like {
     // If in EDITOR_TOGGLE mode, use hard spawn priority
     if (isEditorToggle) {
       const forceSpawn = this.getForceSpawnPosition();
       if (forceSpawn) {
-        // Ensure minimum ground clearance: player should not spawn at Y=0
-        const correctedSpawn = { ...forceSpawn, y: Math.max(forceSpawn.y, 1.0) };
-        console.log(`[GameLaunch] ${context}: using forced editor camera position (ground-corrected)`);
-        return correctedSpawn;
+        // Ground-validated: never spawn mid-air at raw camera altitude.
+        const validatedSpawn = this.validateSpawnAgainstGround(forceSpawn);
+        console.log(`[GameLaunch] ${context}: using forced editor camera position (ground-validated):`, validatedSpawn);
+        return validatedSpawn;
       }
     }
 
     // Standard priority (non-EDITOR_TOGGLE or fallback)
     const pinnedSpawn = this.config.getPinnedPlayerSpawnPosition?.() ?? null;
     if (pinnedSpawn) {
-      // Ensure minimum ground clearance: player should not spawn at Y=0
-      const correctedSpawn = { ...pinnedSpawn, y: Math.max(pinnedSpawn.y, 1.0) };
-      console.log(`[GameLaunch] ${context}: using pinned PlayerSpawnPoint prefab position (ground-corrected):`, correctedSpawn);
-      return correctedSpawn;
+      // Ground-validated: never spawn mid-air at raw marker altitude.
+      const validatedSpawn = this.validateSpawnAgainstGround(pinnedSpawn);
+      console.log(`[GameLaunch] ${context}: using pinned PlayerSpawnPoint prefab position (ground-validated):`, validatedSpawn);
+      return validatedSpawn;
     }
 
     // Ensure minimum ground clearance for default spawn position
@@ -259,6 +668,7 @@ export class GameLaunchCoordinator {
 
   startScriptedLevel(levelId: string): void {
     console.log(`[GameLaunch] Starting SCRIPTED level: ${levelId}`);
+    this.hasCommittedPlayState = false;
     this.config.setActiveMapCollisionLayout(`scripted:${levelId}`, levelId);
     this.config.setPendingMatchResetMode('full');
     this.config.setRuntimeMetricsSession('scripted', this.getRuntimeMetricsIdentifier(levelId));
@@ -314,6 +724,11 @@ export class GameLaunchCoordinator {
       case 'horde':
         void this.startHorde(options);
         break;
+      case 'aurelia_frontier':
+        // Tracked so resumeGameMode() can await the launch deterministically.
+        this.pendingLaunch = this.startAureliaFrontier(options);
+        void this.pendingLaunch;
+        break;
       case 'drift_bomb':
         this.startDriftBomb(options);
         break;
@@ -322,6 +737,295 @@ export class GameLaunchCoordinator {
         break;
       default:
         console.warn('[GameLaunch] Unknown launch mode:', modeId, options);
+    }
+  }
+
+  async startAureliaFrontier(launchOptions?: GameModeLaunchOptions): Promise<void> {
+    showLoadingScreen();
+    try {
+      // Aurelia is normally resumed from the editor with P, and P means "start
+      // playing where I am looking", so the editor camera is the player's
+      // chosen starting point THERE. Capture it before any world work
+      // overwrites the camera transform.
+      //
+      // GATED on an editor-originated launch. This used to capture
+      // unconditionally, so the main-menu ("Play → Aurelia Frontier → START")
+      // and `?autostart=aurelia_frontier` paths captured the camera too — and a
+      // camera always exists, so the value was the boot-time default
+      // `{x: 0, y: 5, z: 10}` from `engineInitialState`. That point sits inside
+      // the Crownspire citadel footprint, so every non-editor launch spawned
+      // the player inside the castle, wedged between its wall colliders, and
+      // the authored Sunwell Meadow start was unreachable. The camera branch
+      // also returns before `selectSpawnPosition`, so a pinned PlayerSpawnPoint
+      // marker never got a say either.
+      //
+      // `resumeModeId` is set by {@link resumeGameMode} for the whole duration
+      // of the P-toggle resume and cleared in its `finally`, which is exactly
+      // the editor-originated window.
+      const isEditorOriginated = this.resumeModeId === 'aurelia_frontier';
+      this.pendingEditorSpawnPosition = isEditorOriginated
+        ? this.config.getCameraPosition?.() ?? null
+        : null;
+      this.pendingEditorSpawnRotation = isEditorOriginated
+        ? this.config.getCameraRotation?.() ?? null
+        : null;
+      // Resume path: the world is already in the active world buffer, so skip
+      // the staged cold build and restore the in-memory scene instead.
+      if (this.resumeModeId === 'aurelia_frontier') {
+        // The resume path has no staged build to report from, so without a
+        // synthetic tick the bar would sit at 0% for the whole restore. Drive
+        // it with a promise so the overlay still paints while the buffer is
+        // replayed; the real progress bar is the cold build's.
+        setLoadingProgress({ label: 'Restoring the frontier', progress: 0.5 });
+        const resumeResult = await this.config.applyActiveWorldBuffer();
+        if (resumeResult.success) {
+          console.log('[GameLaunch] Restored Aurelia world from buffer (fast path)');
+          this.config.rehydrateEditorPlacedColliders?.();
+          this.config.reregisterStaticLevelHierarchyMarkers?.();
+          // The nav grid is derived from the `AureliaStaticCollider` entities
+          // that `applyActiveWorldBuffer` just recreated, so it has to be
+          // rebuilt AFTER the restore. Rebuilding before it (as this path
+          // used to) left the grid built from the previous session's collider
+          // set, which is why the player's own spawn cell read as blocked and
+          // every chase path came back empty until something forced a
+          // rebuild from the admin panel.
+          this.config.rebuildNavMeshAfterWorldRestore?.();
+          // The cold path resets runtime state and transitions into `in_game`
+          // before building. The resume path skips that work, so it still has
+          // to transition out of `play_in_editor`, otherwise the player is
+          // never handed a live session (no HUD, no input context, no enemy
+          // simulation).
+          this.hasCommittedPlayState = false;
+          this.config.setPendingMatchResetMode('full');
+          this.config.setRuntimeMetricsSession('freeplay', this.getRuntimeMetricsIdentifier('aurelia_frontier'));
+          this.config.configureFeatures({
+            fog: true,
+            visualEffects: true,
+            enemyAI: true,
+            audio: true,
+            weapons: true,
+            proceduralLevels: true,
+            debugTools: true,
+          });
+          // MUST come after configureFeatures(). VisualStyle._applyFog owns
+          // scene.background/fog and rewrites both from the feature config, and
+          // it runs as a side effect of configureFeatures. Restoring the
+          // atmosphere before that meant configureFeatures immediately stomped
+          // it again, which is why the sky came back black after every resume.
+          this.config.restoreGeneratedWorldEnvironment?.();
+          if (!this.config.isInGame()) {
+            this.config.transitionState('in_game', 'aurelia_frontier');
+          }
+          await this.finishAureliaFrontierLaunch(launchOptions);
+          return;
+        }
+        console.warn('[GameLaunch] Aurelia buffer resume failed; falling back to cold build', resumeResult);
+      }
+      await this.runAureliaFrontierLaunch(launchOptions);
+    } catch (error) {
+      // Never leave the overlay covering a failed launch: the player would have
+      // no way back to the menu.
+      hideLoadingScreen();
+      throw error;
+    }
+  }
+
+  /**
+   * Shared tail of the Aurelia launch: the player/state bring-up that does not
+   * depend on whether the world was cold-built or restored from the buffer.
+   */
+  private async finishAureliaFrontierLaunch(launchOptions?: GameModeLaunchOptions): Promise<void> {
+    // Phase -1: the launch id used to be `getLocalFreeplayPlayerId()`, a
+    // constant. In multiplayer that handed every client the same id, so the two
+    // of them were indistinguishable to anything keyed on player id. Resolve
+    // the real runtime identity and fall back to the freeplay id only when
+    // there genuinely is no session.
+    const playerId = this.resolveLaunchPlayerId('aurelia_frontier');
+    this.config.setRuntimePlayerId(playerId);
+    this.config.setRuntimePlayerIdInState(playerId);
+    this.config.ensurePlayerRuntimeState(playerId);
+    this.config.setLocalPlayerDead(false);
+    this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
+    this.config.showGameplayUi();
+    this.activateLocalGameplayInput('aurelia_frontier');
+    this.config.requestGameplayPointerCapture?.();
+    this.config.activateGameMode('aurelia_frontier');
+    await this.initializeInventoryForLaunch(playerId, 'aurelia_frontier');
+    this.config.setHudMode('play');
+    this.config.disablePhysGun();
+    // Only reached when the launch came from the editor (see the gate in
+    // `startAureliaFrontier`). There the editor camera IS the player's chosen
+    // starting point. Every other path falls through to the authored Sunwell
+    // Meadow start below.
+    if (this.pendingEditorSpawnPosition) {
+      const validated = this.validateSpawnAgainstGround(this.pendingEditorSpawnPosition);
+      this.config.showNotification('Aurelia Frontier: explore the Old Road, settlements, and Crownspire Citadel.', 8);
+      console.log('[GameLaunch] aurelia_frontier: using editor camera position (ground-validated):', validated);
+      this.syncOrPossessLocalPlayer(validated);
+      this.config.onSceneLoadComplete?.('aurelia_frontier');
+      // Delayed so the first rendered frame is not hidden behind a black flash.
+      hideLoadingScreenAfterDelay();
+      this.pendingEditorSpawnPosition = null;
+      this.pendingEditorSpawnRotation = null;
+      return;
+    }
+    // Spawn at Sunwell Meadow — the authored starting zone, and the SAME point
+    // `ClientWorldRuntimeCoordinator.registerAureliaSpawnPoints` hands to the
+    // SpawnSystem. Two authorities for "where does the player start" is how
+    // these drifted apart in the first place.
+    //
+    // The old anchor was `crownspire-gate` (0, 66), which is inside the
+    // citadel footprint. The capsule spawned among the wall colliders, so
+    // `resolveMovement` refused every horizontal step and the player could
+    // only jump — the "spawned in the castle and cannot move at all" report.
+    // It also sat inside `crownspire-approach` (centre 0,96, discoveryRadius
+    // 80), a LOCKED level-6 zone: standing there auto-discovered it on the
+    // first frame, so high-level enemies spawned on top of the player, which
+    // is what read as "enemies attacking beside the player".
+    //
+    // `sunwell-meadow` is the one zone unlocked from the start, and it holds
+    // level-1 creatures — the intended opening view.
+    const startX = AURELIA_STARTING_SPAWN.x;
+    const startZ = AURELIA_STARTING_SPAWN.z;
+    const spawnPosition = this.selectSpawnPosition(
+      { x: startX, y: getAureliaTerrainHeight(startX, startZ) + AURELIA_SPAWN_CLEARANCE, z: startZ },
+      'freeplay',
+      false,
+    );
+    this.syncOrPossessLocalPlayer(spawnPosition, { x: 0, y: 0, z: 0 });
+    this.config.showNotification('Aurelia Frontier: you arrive at Sunwell Meadow.', 8);
+    this.config.onSceneLoadComplete?.('aurelia_frontier');
+    // Delayed so the first rendered frame is not hidden behind a black flash.
+    hideLoadingScreenAfterDelay();
+  }
+
+  private async runAureliaFrontierLaunch(launchOptions?: GameModeLaunchOptions): Promise<void> {
+    // The character gate is an interactive UI overlay, not a build stage, so
+    // the loading screen must be hidden BEFORE it opens. showLoadingScreen()
+    // is called above at z-index 12000 and the gate sits at 11500, so the bar
+    // painted over the character sheet and stayed at 0% for the entire time the
+    // player was choosing a class — the progress never moved because no build
+    // stage had run yet.
+    hideLoadingScreen();
+    // Character gate first: the class choice is written into the state paths
+    // that the spawn loadout and avatar appearance read, so it must resolve
+    // before the player entity and inventory are created below.
+    const character = await this.config.openCharacterSelect?.() ?? null;
+    if (character === null && this.config.openCharacterSelect) {
+      // The player backed out of the gate: return to the menu untouched.
+      console.log('[GameLaunch] Aurelia Frontier character select cancelled');
+      return;
+    }
+    if (character) {
+      console.log(`[GameLaunch] Character chosen: ${character.archetypeId}`);
+    }
+
+    // The gate is gone now; the world build is what the bar is for. Re-show it
+    // so the staged progress reports have an overlay to paint into. Without
+    // this the bar stays hidden while the frontier carves itself.
+    showLoadingScreen();
+
+    const selectedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default'
+      ? launchOptions.mapId
+      : 'aurelia_frontier';
+    console.log(`[GameLaunch] Starting AURELIA FRONTIER (map=${selectedMapId})`);
+    this.hasCommittedPlayState = false;
+    this.config.setActiveMapCollisionLayout(selectedMapId, 'aurelia_frontier');
+    this.config.setPendingMatchResetMode('full');
+    // Phase -1 of the MP sprint: this line USED TO call
+    // `disconnectMultiplayerSession()` whenever a session was connected, which
+    // meant entering Aurelia kicked the client out of multiplayer. It cannot be
+    // worked around downstream — the socket was already closed by the time the
+    // world finished building, so every identity/inventory/replication fix
+    // further down this file would have had nothing to attach to.
+    //
+    // The other launch paths (freeplay, horde, scripted, drift_bomb, RTS) still
+    // disconnect, and that is correct: those are single-player modes and the
+    // client asks the server for a different match. Aurelia is the mode being
+    // made multiplayer-capable, so it is the one that must preserve the
+    // session. If you are changing this line, read
+    // docs/AURELIA_MP_SPRINT_MARATHON.md first.
+    this.config.setRuntimeMetricsSession(
+      this.config.isMultiplayerConnected() ? 'multiplayer' : 'freeplay',
+      this.getRuntimeMetricsIdentifier(selectedMapId),
+    );
+    this.config.hardResetRuntimeState('aurelia_frontier', { allowInGame: true });
+    this.config.configureFeatures({
+      fog: true,
+      visualEffects: true,
+      enemyAI: true,
+      audio: true,
+      weapons: true,
+      proceduralLevels: true,
+      debugTools: true,
+    });
+    if (!this.config.isInGame()) {
+      this.config.transitionState('in_game', 'aurelia_frontier');
+    }
+
+    // World generation is staged so the loading overlay can paint between
+    // stages; without the yield a single synchronous build would freeze the
+    // main thread and the overlay would never render at all.
+    const levelGroup = await this.config.buildAureliaFrontierAsync?.(
+      'aurelia_frontier',
+      async (label, progress) => {
+        setLoadingProgress({ label, progress });
+        await yieldToFrame();
+      },
+    ) ?? this.config.buildMatchLevel('aurelia_frontier', selectedMapId);
+    this.config.setActiveLevelGroup(levelGroup);
+    if (levelGroup) {
+      this.config.registerStaticLevelGeometryForCulling(levelGroup);
+    }
+    this.config.syncFreeplayWorldObjects(selectedMapId);
+
+    // Snapshot the generated frontier into the active world buffer so a later
+    // P-toggle back into the editor has something to restore, then run the
+    // shared bring-up tail.
+    this.config.markLaunchStep?.('aurelia:buffer:start');
+    const aureliaBufferResult = await this.config.buildActiveWorldBuffer('aurelia_frontier');
+    this.config.markLaunchStep?.('aurelia:buffer:done');
+    if (!aureliaBufferResult.success) {
+      console.warn('[GameLaunch] Failed to snapshot Aurelia world buffer', {
+        reason: aureliaBufferResult.reason ?? 'unknown',
+      });
+    } else {
+      console.log('[GameLaunch] Aurelia world buffer snapshotted');
+    }
+
+    this.config.markLaunchStep?.('aurelia:tail:begin');
+    await this.finishAureliaFrontierLaunch(launchOptions);
+    this.config.markLaunchStep?.('aurelia:tail:done');
+  }
+
+  /**
+   * Editor -> play resume for a generated world.
+   *
+   * Pressing P back into Aurelia used to trigger a full cold launch, which
+   * re-ran the staged 256x256 terrain build plus thousands of props and made the
+   * toggle feel like a long stall. The world is already in memory in the active
+   * world buffer that `openEditor()` restored, so re-apply that instead.
+   */
+  async resumeGameMode(modeId: string): Promise<void> {
+    this.resumeModeId = modeId;
+    this.pendingLaunch = null;
+    try {
+      // Aurelia is a timed-free sandbox: roundLengthSeconds 0 disables the
+      // round timer and botCount 0 disables bots. These must match the cold
+      // launch options in devAutostart.ts, otherwise the resumed session comes
+      // up with a different ruleset than the one the player left.
+      this.startLaunchMode(modeId, {
+        mapId: modeId === 'aurelia_frontier' ? 'aurelia_frontier' : 'default',
+        roundLengthSeconds: 0,
+        botCount: 0,
+      });
+      // startLaunchMode dispatches the launch with `void`, so await the
+      // captured promise. Keeping resumeModeId set for the whole launch is what
+      // lets startAureliaFrontier take the buffer-restore fast path.
+      await this.pendingLaunch;
+    } finally {
+      this.resumeModeId = null;
+      this.pendingLaunch = null;
     }
   }
 
@@ -393,6 +1097,7 @@ export class GameLaunchCoordinator {
     const launchLabel = launchOptions
       ? `map=${launchOptions.mapId}, time=${launchOptions.roundLengthSeconds}s, bots=${launchOptions.botCount}`
       : 'editor world';
+    this.hasCommittedPlayState = false;
 
     if (isEditorToggle) {
       this.pendingEditorSpawnPosition = this.config.getCameraPosition?.() ?? null;
@@ -497,21 +1202,47 @@ export class GameLaunchCoordinator {
     this.config.ensurePlayerRuntimeState(playerId);
     this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
+    const selectedGameMode = isEditorToggle ? this.config.getCurrentGameMode?.() ?? 'freeplay' : 'freeplay';
+    this.config.activateGameMode(selectedGameMode);
     await this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
     this.config.showGameplayUi();
-    this.activateLocalGameplayInput('freeplay');
+    this.activateLocalGameplayInput(selectedGameMode);
     const toolbar = Engine.getToolbarSystem();
     toolbar?.enable();
+    // The physgun's mode policy, in ONE place.
+    //
+    // It used to be `setPhysGunEnabled(mode === 'freeplay')` followed by a
+    // one-way `disablePhysGun()`. Three problems in one line: the frontier and
+    // the horde were excluded by an enumeration nobody could find, `disable()`
+    // had no inverse, and emptying the toolbar's slot 0 meant the tool was not
+    // merely inactive but unreachable until Play mode was re-entered.
+    //
+    // A named set is greppable and reversible. Add a mode here to give it the
+    // grab tool; remove it to take it away. The physgun is a convenience tool for
+    // moving props, not a combat advantage, so the survival modes get it.
+    const physGunAvailable = PHYSGUN_ENABLED_MODES.has(selectedGameMode);
+    toolbar?.setPhysGunEnabled(physGunAvailable);
+    // The injected hook first, the Engine facade as the fallback. The facade is
+    // guaranteed to reach the system (`getPhysGunSystem()` is bound from the
+    // engine context), whereas the config hook depends on whichever assembly
+    // site built this coordinator — and a policy that silently no-ops because of
+    // a missing optional callback is the exact class of bug this replaces.
+    if (this.config.setPhysGunAvailable) {
+      this.config.setPhysGunAvailable(physGunAvailable);
+    } else {
+      Engine.setPhysGunModeAvailable?.(physGunAvailable);
+    }
     if (toolbar) {
       console.log('[GameLaunch] Toolbar lifecycle state', toolbar.getDiagnostics());
     }
     console.log('[GameLaunch] Gameplay inventory UI armed', {
       playerId,
+      gameMode: selectedGameMode,
       toolbarEnabled: toolbar?.isEnabled() ?? false,
+      physGunAvailable,
     });
     this.config.requestGameplayPointerCapture?.();
-    console.log(`[GameLaunch] Calling activateGameMode('freeplay')`);
-    this.config.activateGameMode('freeplay');
+    console.log(`[GameLaunch] Activated gamemode '${selectedGameMode}'`);
 
     const spawnPosition = this.selectSpawnPosition(this.config.findFreeplaySpawnPosition(), 'freeplay', isEditorToggle);
     console.log(`[GameLaunch] Syncing player to spawn position:`, spawnPosition);
@@ -525,6 +1256,7 @@ export class GameLaunchCoordinator {
       ? `map=${launchOptions.mapId}, bots=${launchOptions.botCount}`
       : 'default arena';
     console.log(`[GameLaunch] Starting HORDE MODE (${launchLabel})`);
+    this.hasCommittedPlayState = false;
     const selectedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default' ? launchOptions.mapId : 'horde_arena';
     this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(selectedMapId), 'horde_mode');
     this.config.setPendingMatchResetMode('full');
@@ -549,14 +1281,19 @@ export class GameLaunchCoordinator {
       this.config.transitionState('in_game', 'horde');
     }
 
-    let levelGroup = this.config.buildHordeArena('horde_mode');
+    // Build EXACTLY ONE level group. Both builders mount their group into the
+    // engine scene directly, so building the fallback first and then replacing
+    // it orphaned the horde arena (walls/obstacle boxes) inside the scene —
+    // those leftovers stayed visible on top of the requested map.
+    let levelGroup: Group | null = null;
     if (launchOptions?.mapId && launchOptions.mapId !== 'default') {
-      const customGroup = this.config.buildMatchLevel('horde_mode', launchOptions.mapId);
-      if (customGroup) {
-        levelGroup = customGroup;
-      } else {
+      levelGroup = this.config.buildMatchLevel('horde_mode', launchOptions.mapId);
+      if (!levelGroup) {
         console.error(`[GameLaunch] Custom horde map "${launchOptions.mapId}" failed to build; falling back to default horde arena`);
       }
+    }
+    if (!levelGroup) {
+      levelGroup = this.config.buildHordeArena('horde_mode');
     }
 
     this.config.setActiveLevelGroup(levelGroup);
@@ -600,6 +1337,7 @@ export class GameLaunchCoordinator {
       ? `map=${launchOptions.mapId}, time=${launchOptions.roundLengthSeconds}s, bots=${launchOptions.botCount}`
       : 'debug map';
     console.log(`[GameLaunch] Starting DRIFT BOMB MODE (${launchLabel})`);
+    this.hasCommittedPlayState = false;
     this.config.setHudMode('loading');
     this.config.showNotification(`Loading Drift Bomb: ${launchLabel}`, 2);
     const selectedMapId = launchOptions?.mapId && launchOptions.mapId !== 'default' ? launchOptions.mapId : 'drift_bomb_debug_map';
@@ -626,14 +1364,17 @@ export class GameLaunchCoordinator {
       this.config.transitionState('in_game', 'drift_bomb');
     }
 
-    let levelGroup = this.config.buildFlatTestMap('drift_bomb_debug_map');
+    // Same single-group rule as startHorde: never build a fallback level that
+    // would then be orphaned inside the engine scene by a custom map.
+    let levelGroup: Group | null = null;
     if (launchOptions?.mapId && launchOptions.mapId !== 'default') {
-      const customGroup = this.config.buildMatchLevel('drift_bomb_debug_map', launchOptions.mapId);
-      if (customGroup) {
-        levelGroup = customGroup;
-      } else {
+      levelGroup = this.config.buildMatchLevel('drift_bomb_debug_map', launchOptions.mapId);
+      if (!levelGroup) {
         console.error(`[GameLaunch] Custom drift bomb map "${launchOptions.mapId}" failed to build; falling back to flat test map`);
       }
+    }
+    if (!levelGroup) {
+      levelGroup = this.config.buildFlatTestMap('drift_bomb_debug_map');
     }
     this.config.setActiveLevelGroup(levelGroup);
     this.registerModeSpawnPoints(selectedMapId, 'test');
@@ -664,6 +1405,7 @@ export class GameLaunchCoordinator {
 
   startEngineShowcase(): void {
     console.log('[GameLaunch] Starting ENGINE SHOWCASE mode');
+    this.hasCommittedPlayState = false;
     this.config.setHudMode('play');
     this.config.showNotification('Engine Showcase mode activated', 5);
     this.config.activateGameMode('showcase');
@@ -699,23 +1441,70 @@ export class GameLaunchCoordinator {
   }
 
   onExitPlayMode(): void {
-    if (this.config.getEngineMode() !== 'play') {
+    if (this.config.getEngineMode() !== 'play' || this.hasCommittedPlayState) {
       return;
     }
 
-    const dummyEnemySystem = Engine.getSystemRegistry()?.getSystem<{ clearAll?: () => void }>('dummyEnemySystem');
-    dummyEnemySystem?.clearAll?.();
-    console.log('[GameLaunch] Cleared runtime enemy visuals before editor handoff');
+    // The registry id `dummyEnemySystem` is an UPDATE-ONLY SHIM registered by
+    // RuntimeAuxiliaryAssembly: `{ update: dt => ... }`. It has no `clearAll`,
+    // so `?.clearAll?.()` silently no-ops and every dummy survives the P cycle
+    // while the log below cheerfully claims success. The real system is
+    // published as `enemyRuntime`.
+    //
+    // Resolve by CAPABILITY, not by id: a registry id does not imply a real
+    // instance, and probing degrades to "nothing cleared" rather than a lie.
+    const registry = Engine.getSystemRegistry();
+    const enemyCandidates = ['enemyRuntime', 'dummyEnemySystem', 'enemySpawner']
+      .map((id) => registry?.getSystem<{ clearAll?: () => void; getActiveDummies?: () => unknown[] }>(id));
+    const realEnemySystem = enemyCandidates.find(
+      (candidate) => candidate && typeof candidate.getActiveDummies === 'function',
+    );
+    if (realEnemySystem) {
+      realEnemySystem.clearAll?.();
+      console.log('[GameLaunch] Cleared runtime enemy visuals before editor handoff');
+    } else {
+      console.warn('[GameLaunch] No enemy system with a real clearAll() found; dummies may survive the editor handoff');
+    }
 
-    // Clear all velocities on all entities before merging back to editor
-    // This prevents velocity carryover from play mode affecting editor mode movement
-    console.log('[GameLaunch] Clearing all entity velocities before exit...');
+    // Clear player avatars/entities before the editor handoff: the editor
+    // restore purges player entities (purgeRuntimeEntitiesForEditorRestore),
+    // but avatar MESHES live in PlayerModelSystem's scene groups. Without
+    // this, each P cycle left the previous session's avatar mesh behind and
+    // the player visually duplicated.
+    this.config.clearPlayerModels();
+    console.log('[GameLaunch] Cleared player model avatars before editor handoff');
+
+    // Play mode must be transactional: restore the buffer captured at play
+    // entry by default. Physics/runtime objects are cleaned up by the editor
+    // restore path and must not silently rewrite the authored scene.
+    const exitPolicy = this.config.getPlayExitPolicy?.() ?? 'discard';
+    if (exitPolicy === 'discard') {
+      this.clearAllVelocitiesForEditorTransition();
+      this.hasCommittedPlayState = true;
+      console.log('[GameLaunch] Discarding play-session mutations; restoring editor baseline', {
+        reason: 'onExitPlayMode',
+        policy: exitPolicy,
+      });
+      return;
+    }
+
+    console.log('[GameLaunch] Committing final physics tick because Keep Simulation Changes is active');
+    const physicsCommit = this.config.commitRuntimePhysics?.('onExitPlayMode') ?? { success: false, updatedEntities: 0 };
+    if (!physicsCommit.success) {
+      console.warn('[GameLaunch] Final physics tick unavailable; keeping last stable ECS transforms');
+    }
+
+    console.log('[GameLaunch] Clearing all entity velocities before editor commit...');
     this.clearAllVelocitiesForEditorTransition();
 
-    // Merge play-mode edits back into the editor buffer so moved/edited editor
-    // objects persist when returning to the editor.
+    if (this.hasCommittedPlayState) return;
     const mergeResult = this.config.mergeRuntimeWorldIntoActiveBuffer?.('onExitPlayMode');
-    console.log('[GameLaunch] Merged runtime world into editor buffer on exit', mergeResult ?? { success: false });
+    this.hasCommittedPlayState = true;
+    console.log('[GameLaunch] Merged validated runtime world into editor buffer because Keep Simulation Changes is active', {
+      ...(mergeResult ?? { success: false }),
+      finalPhysicsTick: physicsCommit,
+      policy: exitPolicy,
+    });
   }
 
   private clearAllVelocitiesForEditorTransition(): void {
@@ -749,6 +1538,22 @@ export class GameLaunchCoordinator {
   }
 
   startMultiplayerMatch(data: MultiplayerGameStartPayload): void {
+    // Phase 3: the frontier build is STAGED and ASYNC, and this method is
+    // `void` by contract. The synchronous `buildMatchLevel` below hands back an
+    // EMPTY placeholder group and kicks the real build off as a floating
+    // promise — correct for a caller that does not need the world yet, and
+    // wrong here, because this method then continues to place a player, a
+    // camera and a HUD into a scene with nothing in it. That is the grey
+    // screen: gameplay systems live, the world does not exist yet.
+    //
+    // So the tail of this method runs inside a continuation, and every step
+    // that needs a world waits for one. The connection is never torn down in
+    // the meantime, so the session survives the build — which is the thing
+    // this whole phase was about.
+    void this.runMultiplayerMatchLaunch(data);
+  }
+
+  private async runMultiplayerMatchLaunch(data: MultiplayerGameStartPayload): Promise<void> {
     if (!this.config.isMultiplayerConnected()) {
       console.warn('[GameLaunch] Ignoring multiplayer launch without active multiplayer connection', {
         map: data.map,
@@ -759,13 +1564,75 @@ export class GameLaunchCoordinator {
     }
 
     console.log(`[GameLaunch] Starting MULTIPLAYER: map=${data.map}, mode=${data.mode}, sessionId=${data.sessionId}`);
+    // Phase 3: one line per decision on the frontier path, because the failure
+    // this guards against is SILENT. A grey screen with a working viewmodel has
+    // at least three unrelated causes — GAME_START discarded by the session
+    // guard, a map id that never arrived, a build that failed — and they look
+    // identical from the outside. These lines are the only thing that tells
+    // them apart without a debugger.
+    const isFrontierLaunch = isAureliaFrontierMap(data.map);
+    if (isFrontierLaunch) {
+      console.log('[GameLaunch] Frontier MP launch trace', {
+        map: data.map,
+        mode: data.mode,
+        sessionId: data.sessionId,
+        late: data.late === true,
+        connected: this.config.isMultiplayerConnected(),
+        hasAsyncBuilder: typeof this.config.buildAureliaFrontierAsync === 'function',
+        hasCharacterGate: typeof this.config.openCharacterSelect === 'function',
+        collisionLayout: this.getCollisionLayoutId(data.map),
+      });
+
+      // Phase 3: the character gate, which the singleplayer frontier launch has
+      // always run and this path never did. The class choice is written into the
+      // state paths that the spawn loadout and the avatar appearance read, so
+      // skipping it is not a cosmetic difference: the player enters the frontier
+      // as whatever archetype the last session left behind, and if nothing ever
+      // wrote one, as nothing at all.
+      //
+      // It runs HERE, before the reset and before the build, for two reasons.
+      // First, the reset below clears the very state paths the gate writes, so
+      // a gate placed after it would be erased by its own launch. Second, the
+      // gate is an interactive overlay and the build takes tens of seconds: the
+      // player chooses a class first, then watches the world appear, which is
+      // the order the singleplayer path has always used.
+      //
+      // Backing out leaves the session live rather than joining a match the
+      // player declined to enter. The server has already started the match by
+      // the time GAME_START arrives, so a cancel here is a local decision not to
+      // play it — which is what a cancel button means anywhere else in the game.
+      const character = await this.config.openCharacterSelect?.() ?? null;
+      if (character === null && this.config.openCharacterSelect) {
+        console.log('[GameLaunch] Frontier MP character select cancelled — staying in the lobby');
+        this.config.transitionState('lobby', 'frontier_character_cancelled');
+        return;
+      }
+      if (character) {
+        console.log(`[GameLaunch] Frontier MP character chosen: ${character.archetypeId}`);
+      }
+    }
     // Gate 1A: MODE-SCOPED COLLISION - Load collision for multiplayer mode immediately
     this.config.setActiveMapCollisionLayout(this.getCollisionLayoutId(data.map), data.sessionId);
     
     this.config.enableMultiplayerFeature();
     this.config.setPendingMatchResetMode('full');
     this.config.setRuntimeMetricsSession('multiplayer', this.getRuntimeMetricsIdentifier(data.sessionId));
-    this.config.hardResetRuntimeState(`multiplayer_match:${data.sessionId}`);
+    // `allowInGame: true` is LOAD-BEARING here and was missing until Phase 3.
+    //
+    // `hardResetRuntimeState` REFUSES to run while the client is in a play
+    // session, and it is being called on exactly that path: the host is already
+    // `in_game` (or `PLAY_ACTIVE`) by the time the lobby starts the match.
+    // Without the flag the reset was refused, the previous level stayed
+    // mounted, the frontier build never ran, and the symptom was a grey screen
+    // with a working viewmodel — gameplay systems alive, world absent, and
+    // nothing in any log to say the reset had been skipped.
+    //
+    // Why the flag is safe HERE and not everywhere: this call is not a player
+    // pressing "reset" mid-fight. It is a match boundary. The session is live,
+    // the map is changing, and refusing the reset would leave this client
+    // playing the PREVIOUS match's world while the server has already started a
+    // new one — worse than tearing down cleanly, because that is silent.
+    this.config.hardResetRuntimeState(`multiplayer_match:${data.sessionId}`, { allowInGame: true });
 
     if (!data.late) {
       this.config.transitionState('starting', 'multiplayer_game_start');
@@ -774,19 +1641,93 @@ export class GameLaunchCoordinator {
       this.config.transitionState('starting', 'multiplayer_game_start_late');
       this.config.transitionState('in_game', 'multiplayer_game_start_late');
     }
-    const levelGroup = this.config.buildMatchLevel(data.sessionId, data.map);
+    // World generation is staged so the loading overlay can paint between
+    // stages; without the yield a single synchronous build would freeze the
+    // main thread and the overlay would never render at all.
+    //
+    // Phase 3: the frontier takes the SAME staged path here as the
+    // singleplayer launch does. It used to take the synchronous
+    // `buildMatchLevel`, which returns an empty placeholder for this map and
+    // starts the real build in the background — so the player was placed into
+    // a world that did not exist yet and the overlay was never shown, because
+    // the loading screen belongs to the frontier build path and not to this
+    // one.
+    const isFrontier = isAureliaFrontierMap(data.map);
+    let levelGroup: THREE.Group | null = null;
+    if (isFrontier) {
+      // The overlay, not a silent wait. A staged frontier build runs for tens
+      // of seconds; without this the player is dropped into an empty scene and
+      // given no indication that anything is coming. `showLoadingScreen` is
+      // deliberately NOT called before the frontier character gate anywhere
+      // else in this file, because the gate is an interactive overlay the bar
+      // would cover — but a multiplayer launch has no gate at all, so here the
+      // bar is the only feedback there is.
+      showLoadingScreen();
+      setLoadingProgress({ label: 'Preparing the frontier', progress: 0 });
+      try {
+        levelGroup = await this.config.buildAureliaFrontierAsync?.(
+          data.sessionId,
+          async (label, progress) => {
+            setLoadingProgress({ label, progress });
+            await yieldToFrame();
+          },
+        ) ?? this.config.buildMatchLevel(data.sessionId, data.map);
+      } catch (error) {
+        // A failed build must not strand the overlay on screen forever. The
+        // session is still live, so the player gets whatever world exists plus
+        // a notification, rather than a permanent loading bar and a game that
+        // cannot be left.
+        console.error('[GameLaunch] Frontier build failed during multiplayer launch', error);
+        this.config.showNotification(
+          'The frontier failed to build. The session is still live.',
+          10,
+        );
+        hideLoadingScreen();
+        return;
+      }
+    } else {
+      levelGroup = this.config.buildMatchLevel(data.sessionId, data.map);
+    }
+
+    if (isFrontier) {
+      // Delayed, so the first rendered frame is not hidden behind a black
+      // flash — same reason the singleplayer frontier launch does it here.
+      hideLoadingScreenAfterDelay();
+      console.log('[GameLaunch] Frontier MP world ready', {
+        children: levelGroup?.children.length ?? 0,
+      });
+    }
+
     this.config.setActiveLevelGroup(levelGroup);
     this.config.ensureGameplayUiActive();
     this.registerModeSpawnPoints(data.map, 'default');
     this.config.setLocalPlayerDead(false);
 
     // Ensure spawn loadout resolution uses the selected multiplayer mode.
-    const selectedMode = data.mode === 'horde'
-      ? 'horde'
-      : data.mode === 'drift_bomb'
-        ? 'drift_bomb'
-        : 'round';
+    //
+    // Phase 3: the frontier is a MAP but it also has its own MODE, and it is
+    // the mode that switches on the frontier HUDs (`AureliaCompassHUD`,
+    // `FrontierJobHUD`), the death director and the exploration rules. Falling
+    // through to `'round'` here left all of that off in a frontier session while
+    // the world itself was the frontier — the mode and the map disagreed, and
+    // the symptom is a correct world with none of its UI.
+    const selectedMode = isFrontier
+      ? AURELIA_FRONTIER_MODE_ID
+      : data.mode === 'horde'
+        ? 'horde'
+        : data.mode === 'drift_bomb'
+          ? 'drift_bomb'
+          : 'round';
     this.config.activateGameMode(selectedMode);
+
+    // The physgun ships in the frontier by policy (`PHYSGUN_ENABLED_MODES`),
+    // but a multiplayer launch never applied that policy at all — it ran
+    // whatever the previous launch left configured. On a frontier session that
+    // means the tool the mode grants is silently unavailable, and the player
+    // cannot grab the crate that Phase 1's holder lock was built for.
+    if (isFrontier) {
+      Engine.setPhysGunModeAvailable?.(PHYSGUN_ENABLED_MODES.has(selectedMode));
+    }
 
     const playerId = this.config.getCurrentPlayerId();
     if (playerId) {
@@ -802,6 +1743,24 @@ export class GameLaunchCoordinator {
     }
 
     this.config.onSceneLoadComplete?.(`multiplayer:${data.map}`);
+
+    // Phase 3: the frontier has no round.
+    //
+    // A round on an open world is not a shorter match, it is a countdown to an
+    // `endRound` nobody wins: there is no kill limit that means anything when
+    // the enemies are the server's own pack, and no score. The singleplayer
+    // frontier launch already established this — it passes
+    // `roundLengthSeconds: 0` and the mode is never a round — so the multiplayer
+    // path has to agree, or a frontier MP session quietly ends itself after
+    // three minutes with one player declared the winner of a world they just
+    // arrived in.
+    //
+    // `isFrontier` is declared up where the world is built; this is a re-read
+    // of the same predicate and must not disagree with it.
+    if (isFrontier) {
+      console.log('[GameLaunch] MULTIPLAYER on the frontier — no round timer, no score');
+      return;
+    }
 
     const cachedLobby = this.config.getCachedLobbyState();
     const cachedRound = this.config.getCachedRoundState();

@@ -1,9 +1,18 @@
 import { EditorSelectionStore } from './EditorSelectionStore';
 
+interface HierarchyEntity {
+  id: string;
+  type: string;
+  label?: string;
+  visible?: boolean;
+  transformLocked?: boolean;
+  isFolder?: boolean;
+}
+
 interface EntityManagerAdapter {
-  getEntities(): Array<{ id: string; type: string; label?: string }>;
-  onEntityCreated(cb: (entity: { id: string; type: string; label?: string }) => void): () => void;
-  onEntityUpdated?(cb: (entity: { id: string; type: string; label?: string }) => void): () => void;
+  getEntities(): HierarchyEntity[];
+  onEntityCreated(cb: (entity: HierarchyEntity) => void): () => void;
+  onEntityUpdated?(cb: (entity: HierarchyEntity) => void): () => void;
   onEntityDestroyed(cb: (entity: { id: string; type: string }) => void): () => void;
 }
 
@@ -22,6 +31,13 @@ interface HierarchyPanelOptions {
   entityManager: EntityManagerAdapter;
   gameBus?: GameBusAdapter;
   sceneGraph?: SceneGraphAdapter;
+  groupSelected?: (entityIds: string[]) => string | null;
+  reparentEntity?: (entityId: string, parentId: string | null) => boolean;
+  ungroupEntity?: (entityId: string) => boolean;
+  createFolder?: (parentId: string | null) => string | null;
+  setVisibility?: (entityId: string, visible: boolean, recursive: boolean) => boolean;
+  setTransformLocked?: (entityId: string, locked: boolean, recursive: boolean) => boolean;
+  renameEntity?: (entityId: string, newName: string) => boolean;
 }
 
 export class HierarchyPanel {
@@ -29,6 +45,13 @@ export class HierarchyPanel {
   private readonly entityManager: EntityManagerAdapter;
   private readonly gameBus?: GameBusAdapter;
   private readonly sceneGraph?: SceneGraphAdapter;
+  private readonly groupSelected?: (entityIds: string[]) => string | null;
+  private readonly reparentEntity?: (entityId: string, parentId: string | null) => boolean;
+  private readonly ungroupEntity?: (entityId: string) => boolean;
+  private readonly createFolder?: (parentId: string | null) => string | null;
+  private readonly setVisibility?: (entityId: string, visible: boolean, recursive: boolean) => boolean;
+  private readonly setTransformLocked?: (entityId: string, locked: boolean, recursive: boolean) => boolean;
+  private readonly renameEntity?: (entityId: string, newName: string) => boolean;
   private readonly root: HTMLDivElement;
   private readonly list: HTMLDivElement;
   private readonly rowMap = new Map<string, HTMLButtonElement>();
@@ -37,6 +60,7 @@ export class HierarchyPanel {
   private readonly contextMenu: HTMLDivElement;
   private contextTargetId: string | null = null;
   private renameInput: HTMLInputElement | null = null;
+  private draggedEntityId: string | null = null;
   private readonly destroyFns: Array<() => void> = [];
 
   constructor(options: HierarchyPanelOptions) {
@@ -44,6 +68,13 @@ export class HierarchyPanel {
     this.entityManager = options.entityManager;
     this.gameBus = options.gameBus;
     this.sceneGraph = options.sceneGraph;
+    this.groupSelected = options.groupSelected;
+    this.reparentEntity = options.reparentEntity;
+    this.ungroupEntity = options.ungroupEntity;
+    this.createFolder = options.createFolder;
+    this.setVisibility = options.setVisibility;
+    this.setTransformLocked = options.setTransformLocked;
+    this.renameEntity = options.renameEntity;
 
     this.root = document.createElement('div');
     this.root.dataset.uiInteractive = 'true';
@@ -62,12 +93,30 @@ export class HierarchyPanel {
     header.style.cssText = [
       'padding:8px 10px',
       'border-bottom:1px solid var(--suite-border-soft)',
+      'display:flex',
+      'align-items:center',
+      'gap:8px',
       'font-size:10px',
       'letter-spacing:0.08em',
       'text-transform:uppercase',
       'color:var(--suite-fg-2)',
     ].join(';');
-    header.textContent = 'Scene Hierarchy';
+    const headerTitle = document.createElement('span');
+    headerTitle.textContent = 'Scene Hierarchy';
+    headerTitle.style.cssText = 'flex:1;';
+    const createFolderButton = document.createElement('button');
+    createFolderButton.type = 'button';
+    createFolderButton.textContent = 'Create Folder';
+    createFolderButton.title = 'Create a logical, non-rendering folder';
+    createFolderButton.style.cssText = 'height:22px;padding:0 7px;border:1px solid var(--suite-border);background:var(--suite-bg-2);color:var(--suite-fg-1);font-size:9px;cursor:pointer;';
+    createFolderButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const selectedId = this.selectionStore.getState().nodeId;
+      const selected = selectedId ? this.entityManager.getEntities().find((entity) => entity.id === selectedId) : null;
+      const parentId = selected?.isFolder ? selected.id : null;
+      this.createFolder?.(parentId);
+    });
+    header.append(headerTitle, createFolderButton);
 
     this.list = document.createElement('div');
     this.list.dataset.uiInteractive = 'true';
@@ -116,7 +165,18 @@ export class HierarchyPanel {
     const entities = this.entityManager.getEntities().slice();
     if (!this.sceneGraph) {
       for (const entity of this.sortEntities(entities)) {
-        this.addRow(entity.id, entity.label ?? entity.type);
+        this.addRow(
+          entity.id,
+          entity.label ?? entity.type,
+          0,
+          false,
+          false,
+          {
+            visible: entity.visible !== false,
+            locked: entity.transformLocked === true,
+            isFolder: entity.isFolder === true,
+          },
+        );
       }
       this.setSelected(this.selectedIds);
       return;
@@ -124,7 +184,7 @@ export class HierarchyPanel {
 
     const entityMap = new Map(entities.map((entity) => [entity.id, entity]));
     const visited = new Set<string>();
-    const renderEntity = (entity: { id: string; type: string; label?: string }, depth: number): void => {
+    const renderEntity = (entity: HierarchyEntity, depth: number): void => {
       if (visited.has(entity.id)) {
         return;
       }
@@ -133,10 +193,21 @@ export class HierarchyPanel {
         this.sceneGraph!
           .getChildren(entity.id)
           .map((childId) => entityMap.get(childId))
-          .filter((child): child is { id: string; type: string; label?: string } => !!child),
+          .filter((child): child is HierarchyEntity => !!child),
       );
       const isCollapsed = this.collapsedIds.has(entity.id);
-      this.addRow(entity.id, entity.label ?? entity.type, depth, visibleChildren.length > 0, isCollapsed);
+      this.addRow(
+        entity.id,
+        entity.label ?? entity.type,
+        depth,
+        visibleChildren.length > 0,
+        isCollapsed,
+        {
+          visible: entity.visible !== false,
+          locked: entity.transformLocked === true,
+          isFolder: entity.isFolder === true,
+        },
+      );
       if (!isCollapsed) {
         for (const child of visibleChildren) {
           renderEntity(child, depth + 1);
@@ -175,7 +246,7 @@ export class HierarchyPanel {
     this.setSelected(this.selectedIds);
   }
 
-  private sortEntities<T extends { id: string; type: string; label?: string }>(entities: T[]): T[] {
+  private sortEntities<T extends HierarchyEntity>(entities: T[]): T[] {
     return entities.slice().sort((left, right) => {
       const leftLabel = left.label?.toLowerCase() ?? left.type.toLowerCase();
       const rightLabel = right.label?.toLowerCase() ?? right.type.toLowerCase();
@@ -185,7 +256,14 @@ export class HierarchyPanel {
     });
   }
 
-  private addRow(entityId: string, label: string, depth = 0, hasChildren = false, isCollapsed = false): void {
+  private addRow(
+    entityId: string,
+    label: string,
+    depth = 0,
+    hasChildren = false,
+    isCollapsed = false,
+    state: { visible: boolean; locked: boolean; isFolder: boolean } = { visible: true, locked: false, isFolder: false },
+  ): void {
     if (this.rowMap.has(entityId)) {
       return;
     }
@@ -209,8 +287,13 @@ export class HierarchyPanel {
     ].join(';');
     row.dataset.nodeId = entityId;
     row.dataset.label = label;
+    row.dataset.visible = String(state.visible);
+    row.dataset.locked = String(state.locked);
+    row.dataset.folder = String(state.isFolder);
     row.dataset.uiInteractive = 'true';
     row.dataset.pointerBarrier = 'true';
+    row.draggable = true;
+    row.style.opacity = state.visible ? '1' : '0.45';
 
     if (hasChildren) {
       const arrow = document.createElement('span');
@@ -240,8 +323,29 @@ export class HierarchyPanel {
       row.appendChild(spacer);
     }
 
-    const labelNode = document.createTextNode(label);
+    const labelNode = document.createTextNode(state.isFolder ? `📁 ${label}` : label);
     row.appendChild(labelNode);
+    const visibilityButton = this.createRowToggle('👁', 'Toggle visibility', state.visible, (event) => {
+      event.stopPropagation();
+      const nextVisible = !(row.dataset.visible === 'true');
+      row.dataset.visible = String(nextVisible);
+      visibilityButton.setAttribute('aria-pressed', String(nextVisible));
+      row.style.opacity = nextVisible ? '1' : '0.45';
+      this.setVisibility?.(entityId, nextVisible, state.isFolder);
+      if (state.isFolder) this.updateRowStateRecursive(entityId, nextVisible, null);
+    });
+    visibilityButton.dataset.action = 'visibility';
+    const lockButton = this.createRowToggle(state.locked ? '🔒' : '🔓', 'Toggle transform lock', state.locked, (event) => {
+      event.stopPropagation();
+      const nextLocked = !(row.dataset.locked === 'true');
+      row.dataset.locked = String(nextLocked);
+      lockButton.textContent = nextLocked ? '🔒' : '🔓';
+      lockButton.setAttribute('aria-pressed', String(nextLocked));
+      this.setTransformLocked?.(entityId, nextLocked, state.isFolder);
+      if (state.isFolder) this.updateRowStateRecursive(entityId, null, nextLocked);
+    });
+    lockButton.dataset.action = 'transform-lock';
+    row.append(visibilityButton, lockButton);
 
     row.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -264,6 +368,36 @@ export class HierarchyPanel {
       this.openContextMenu(event.clientX, event.clientY);
     });
 
+    row.addEventListener('dragstart', (event) => {
+      this.draggedEntityId = entityId;
+      event.dataTransfer?.setData('text/x-engine-entity-id', entityId);
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+    });
+    row.addEventListener('dragover', (event) => {
+      if (!this.draggedEntityId || this.draggedEntityId === entityId) return;
+      if (row.dataset.folder !== 'true' && !hasChildren) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      row.style.borderTop = '1px solid var(--suite-accent)';
+    });
+    row.addEventListener('dragleave', () => {
+      row.style.borderTop = '0';
+    });
+    row.addEventListener('drop', (event) => {
+      row.style.borderTop = '0';
+      if (!this.draggedEntityId || this.draggedEntityId === entityId) return;
+      if (row.dataset.folder !== 'true' && !hasChildren) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.reparentEntity?.(this.draggedEntityId, entityId)) {
+        this.draggedEntityId = null;
+      }
+    });
+    row.addEventListener('dragend', () => {
+      this.draggedEntityId = null;
+      row.style.borderTop = '0';
+    });
+
     row.addEventListener('mouseenter', () => {
       if (this.selectedIds.has(entityId)) return;
       row.style.background = 'var(--suite-accent-soft)';
@@ -276,6 +410,63 @@ export class HierarchyPanel {
 
     this.rowMap.set(entityId, row);
     this.list.appendChild(row);
+  }
+
+  private updateRowStateRecursive(entityId: string, visible: boolean | null, locked: boolean | null): void {
+    for (const childId of this.sceneGraph?.getChildren(entityId) ?? []) {
+      const row = this.rowMap.get(childId);
+      if (row) {
+        if (visible !== null) {
+          row.dataset.visible = String(visible);
+          row.style.opacity = visible ? '1' : '0.45';
+          row.querySelector<HTMLElement>('[data-action="visibility"]')
+            ?.setAttribute('aria-pressed', String(visible));
+        }
+        if (locked !== null && row.dataset.folder !== 'true') {
+          row.dataset.locked = String(locked);
+          const lockButton = row.querySelector<HTMLElement>('[data-action="transform-lock"]');
+          if (lockButton) {
+            lockButton.textContent = locked ? '🔒' : '🔓';
+            lockButton.setAttribute('aria-pressed', String(locked));
+          }
+        }
+      }
+      this.updateRowStateRecursive(childId, visible, locked);
+    }
+  }
+
+  private createRowToggle(
+    icon: string,
+    title: string,
+    active: boolean,
+    onToggle: (event: MouseEvent) => void,
+  ): HTMLSpanElement {
+    const toggle = document.createElement('span');
+    toggle.role = 'button';
+    toggle.tabIndex = 0;
+    toggle.title = title;
+    toggle.setAttribute('aria-label', title);
+    toggle.setAttribute('aria-pressed', String(active));
+    toggle.textContent = icon;
+    toggle.style.cssText = [
+      'display:inline-flex',
+      'align-items:center',
+      'justify-content:center',
+      'min-width:20px',
+      'height:20px',
+      'padding:0 3px',
+      'box-sizing:border-box',
+      'font-size:11px',
+      'cursor:pointer',
+      'user-select:none',
+    ].join(';');
+    toggle.addEventListener('click', onToggle);
+    toggle.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      onToggle(new MouseEvent('click'));
+    });
+    return toggle;
   }
 
   private removeRow(entityId: string): void {
@@ -326,7 +517,10 @@ export class HierarchyPanel {
     const submitRename = (): void => {
       const newName = input.value.trim();
       if (newName && newName !== currentLabel) {
-        this.gameBus?.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName });
+        const callbackAccepted = this.renameEntity?.(entityId, newName) ?? false;
+        if (!callbackAccepted) {
+          this.gameBus?.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName });
+        }
         this.updateRow(entityId, newName);
       }
       this.removeRenameOverlay();
@@ -369,18 +563,17 @@ export class HierarchyPanel {
       this.renderRows();
       return;
     }
-
     row.dataset.label = label;
-    const firstChild = row.firstChild;
-    if (firstChild && firstChild.nodeType === Node.ELEMENT_NODE) {
-      row.replaceChildren(firstChild, document.createTextNode(label));
-    } else {
-      row.replaceChildren(document.createTextNode(label));
-    }
+    // Row state icons are children too; a full render keeps their current
+    // pressed/folder state while refreshing the authoritative entity adapter.
+    this.renderRows();
   }
 
   private setSelected(selectedIds: Set<string>): void {
-    this.selectedIds = new Set(selectedIds);
+    const nextSelectedIds = new Set(selectedIds);
+    const selectionChanged = nextSelectedIds.size !== this.selectedIds.size
+      || [...nextSelectedIds].some((id) => !this.selectedIds.has(id));
+    this.selectedIds = nextSelectedIds;
     for (const [id, row] of this.rowMap.entries()) {
       if (this.selectedIds.has(id)) {
         row.style.background = 'var(--suite-accent-soft)';
@@ -389,6 +582,16 @@ export class HierarchyPanel {
         row.style.background = 'transparent';
         row.style.color = 'var(--suite-fg-0)';
       }
+    }
+
+    // Keep the primary selection visible when the selection originated in the
+    // viewport (or another dock), without scrolling on every hierarchy rerender.
+    if (selectionChanged) {
+      const primaryId = nextSelectedIds.values().next().value as string | undefined;
+      const primaryRow = primaryId ? this.rowMap.get(primaryId) : undefined;
+      // scrollIntoView is missing in some headless DOM implementations; the
+      // optional call keeps hierarchy rendering safe in those environments.
+      primaryRow?.scrollIntoView?.({ block: 'nearest' });
     }
   }
 
@@ -425,6 +628,9 @@ export class HierarchyPanel {
     const isCollapsed = !!(target && this.collapsedIds.has(target));
     const actions: Array<{ id: string; label: string; enabled: boolean }> = [
       { id: 'toggle', label: hasChildren ? (isCollapsed ? 'Expand children' : 'Collapse children') : 'Collapse/Expand', enabled: hasChildren },
+      { id: 'group', label: 'Group selected', enabled: this.selectedIds.size > 1 && !!this.groupSelected },
+      { id: 'folder', label: 'Create child folder', enabled: !!target && !!this.createFolder },
+      { id: 'ungroup', label: 'Ungroup', enabled: !!target && !!this.ungroupEntity },
       { id: 'rename', label: 'Rename', enabled: !!target },
       { id: 'duplicate', label: 'Duplicate', enabled: !!target },
       { id: 'delete', label: 'Delete', enabled: !!target },
@@ -456,6 +662,16 @@ export class HierarchyPanel {
         }
         if (action.id === 'delete') {
           this.gameBus?.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: targetId });
+        } else if (action.id === 'group') {
+          const groupId = this.groupSelected?.([...this.selectedIds]) ?? null;
+          if (groupId) {
+            this.selectionStore.selectEntity(groupId, 'Group');
+          }
+        } else if (action.id === 'ungroup') {
+          this.ungroupEntity?.(targetId);
+        } else if (action.id === 'folder') {
+          const folderId = this.createFolder?.(targetId);
+          if (folderId) this.selectionStore.selectEntity(folderId, 'Folder');
         } else if (action.id === 'rename') {
           const row = this.rowMap.get(targetId);
           if (row) {

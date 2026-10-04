@@ -1,4 +1,4 @@
-import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
+﻿import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
@@ -25,6 +25,7 @@ import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 import { orchestrateCorridorManifest } from '@engine/4-runtime/runtime/foundation/CorridorOrchestrator';
 import { registerSystemMetadata } from '@engine/1-kernel/core/public-api';
 import { getContextDeps } from './support';
+import { getBoundFeelCoordinator } from './phase3-gameplay';
 
 export interface RegisterSystemMetadataOptions {
   mpClient: MultiplayerClient;
@@ -71,7 +72,6 @@ export interface RegisterSystemMetadataOptions {
   pathfindingSystem: PathfindingSystem;
   debugManager: unknown;
   dodInspectorPlugin: unknown;
-  editorShellPlugin: unknown;
   authPlugin: unknown;
   runtimeMixerPlugin: unknown;
   scriptedLevelSystem: unknown | null;
@@ -135,12 +135,31 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
     pathfindingSystem,
     debugManager,
     dodInspectorPlugin,
-    editorShellPlugin,
     authPlugin,
     runtimeMixerPlugin,
     scriptedLevelSystem,
     hordeSystem,
-  } = options;
+} = options;
+
+  // ── Combat-feel audio ducking ──
+  //
+  // Bound HERE, rather than from the gameplay phase, because this is the first
+  // place the real `AudioSystem` is in scope. The coordinator polls the provider
+  // until it yields a port, so it does not matter whether Phase 3 has already run
+  // by the time this executes — the binding completes whenever the audio engine
+  // exists, in either order.
+  //
+  // Both members are checked because `FeelAudioPort` requires them. A backend
+  // missing either does not satisfy the port, and would compile into a duck call
+  // that quietly does nothing if the check were skipped.
+  getBoundFeelCoordinator()?.setAudioProvider(() => {
+    const backend = audioSystem?.getAudioBackend?.();
+    if (!backend || !backend.duck || !backend.injectTransient) return null;
+    return {
+      duck: backend.duck.bind(backend),
+      injectTransient: backend.injectTransient.bind(backend),
+    };
+  });
 
   // Primary system registration (collision authority, characters, physics, etc.)
   orchestrateCorridorManifest({
@@ -320,6 +339,18 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
         metadata: { displayName: 'Pathfinding System', category: 'Gameplay', order: 33 },
         capabilities: { usesEventBus: true, exposesDebug: true, deterministic: true },
       },
+      // NO corridor-manifest entry for frontierCrowdSystem / frontierPackSystem.
+      //
+      // They are already registered by the phase 3 loop in
+      // `bootstrapClientRuntime`, which calls `Engine.registerRuntimeSystem` for
+      // every entry of `createdSystems`. Adding them here as well gave one
+      // object two registry ids in two different registries — the admin panel
+      // would have listed the crowd system twice, and the two entries could
+      // disagree about debug state.
+      //
+      // This manifest is for systems the phase loops do NOT register. The
+      // frontier pack AI is reachable for inspection through
+      // `aureliaFrontierDirector.getPackStats()`.
       {
         id: 'prefabSystem',
         system: prefabSystem,
@@ -441,12 +472,6 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
         id: 'dodInspectorPlugin',
         system: dodInspectorPlugin,
         metadata: { displayName: 'DOD Inspector Plugin', category: 'Debug', order: 3 },
-        capabilities: { exposesDebug: true, deterministic: false },
-      },
-      {
-        id: 'editorShellPlugin',
-        system: editorShellPlugin,
-        metadata: { displayName: 'Editor Shell Plugin', category: 'Debug', order: 4 },
         capabilities: { exposesDebug: true, deterministic: false },
       },
       {

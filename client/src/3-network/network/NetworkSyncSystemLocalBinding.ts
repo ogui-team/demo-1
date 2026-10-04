@@ -19,6 +19,7 @@ export function ensureLocalPlayerBinding(context: any): string | null {
     return null;
   }
   context.bindLocalPlayer(fallbackPlayerId, entity, {
+    // Resolved centrally in bindLocalPlayer; see LocalPlayerMovementSpeed.
     movementSpeed: DEFAULT_MOVEMENT_TUNING_CONFIG.maxSpeed,
     acceleration: DEFAULT_MOVEMENT_TUNING_CONFIG.acceleration,
     collisionRadius: 0.8,

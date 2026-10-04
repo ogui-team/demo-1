@@ -104,6 +104,12 @@ export class UndoRedoSystem {
     this.emit();
   }
 
+  dispose(): void {
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+    this.listeners.clear();
+  }
+
   snapshot(): UndoRedoSnapshot {
     return {
       undoDepth: this.undoStack.length,

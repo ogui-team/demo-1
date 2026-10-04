@@ -34,10 +34,23 @@ export interface RoomGroupMetadata {
   label: string; // e.g. "Forest Room 1"
 }
 
+/** The slice of the entity manager this system needs. */
+type RoomEntityManager = { getEntity(id: string): Entity | null | undefined };
+
 export class RoomGroupingSystem {
   private sceneGraph: SceneGraph;
   private rooms: Map<string, RoomGroupMetadata> = new Map();
   private roomCounter: Map<BiomeType, number> = new Map();
+  /**
+   * The manager the most recent `createRoom` was called with.
+   *
+   * `createRoom` takes it as a parameter rather than receiving it in the
+   * constructor, so `setRoomBiome` had no handle on the entities it needs to
+   * update. Remembering the last one seen is what lets the setter write the
+   * component through; without it the method could only touch the private map,
+   * which is exactly the desync this exists to fix.
+   */
+  private entityManager: RoomEntityManager | null = null;
 
   constructor(sceneGraph: SceneGraph) {
     this.sceneGraph = sceneGraph;
@@ -51,7 +64,7 @@ export class RoomGroupingSystem {
    * @returns The room parent entity ID
    */
   createRoom(
-    entityManager: { createEntity(type: string, config?: any): Entity },
+    entityManager: RoomEntityManager & { createEntity(type: string, config?: any): Entity },
     biome: BiomeType,
     wallIds: string[],
     floorId?: string,
@@ -59,7 +72,9 @@ export class RoomGroupingSystem {
     // Create room parent entity
     const roomNumber = (this.roomCounter.get(biome) ?? 0) + 1;
     this.roomCounter.set(biome, roomNumber);
-    
+    // Remembered so `setRoomBiome` can reach the room entities later.
+    this.entityManager = entityManager;
+
     const label = `${biome.charAt(0).toUpperCase() + biome.slice(1)} Room ${roomNumber}`;
     
     const roomEntity = entityManager.createEntity('EditorObject_Room', {
@@ -245,6 +260,39 @@ export class RoomGroupingSystem {
     }
 
     room.biome = biome;
+
+    // Writes the component, not just the in-memory map.
+    //
+    // `createRoom` stores `biome` on the entity's `room` component, and that
+    // component is what the Inspector reads and what serialization exports. This
+    // setter only touched the private map, so the two went out of step the
+    // moment a biome was changed: the Inspector kept showing the old value, the
+    // save file kept the old value, and the change existed only until the map
+    // was rebuilt.
+    //
+    // The component is the source of truth, so the source of truth is updated.
+    //
+    // `Entity` has no `setComponent`: components live in a `Map` keyed by name
+    // and `addComponent` sets by key, so re-adding under the same name is the
+    // replacement. `getComponent` returns the component object, whose `data` is
+    // the payload — hence the spread below, which preserves the fields
+    // `createRoom` wrote (label, wallCount, hasFloor, createdAt).
+    const entity = this.entityManager?.getEntity(roomId) ?? null;
+    const roomComponent = entity?.getComponent?.('room');
+    if (entity && roomComponent) {
+      entity.addComponent({
+        name: 'room',
+        data: { ...roomComponent.data, biome },
+      });
+    } else {
+      // No component to update. Warned rather than silently dropped, because
+      // the map now claims a value the world does not have.
+      editorWarn('[RoomGroupingSystem] Room entity or component missing; biome not persisted', {
+        roomId,
+        biome,
+      });
+    }
+
     editorLog('[RoomGroupingSystem] Room biome updated', { roomId, biome });
   }
 

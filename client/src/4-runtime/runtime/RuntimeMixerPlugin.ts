@@ -16,6 +16,13 @@ const MIXER_SERVICE_ID = 'runtime.mixer';
 const INSPECTOR_SERVICE_ID = 'inspector';
 const PERSISTENCE_SERVICE_ID = 'state.persistence';
 
+/**
+ * Window event used by the F6 Debug Menu to show/hide the mixer/inspector/
+ * persistence HUD panels. The services are always live; only the debug panels
+ * are gated behind this toggle.
+ */
+export const RUNTIME_MIXER_TOGGLE_EVENT = 'debug:toggle-runtime-mixer';
+
 interface HudRuntimeHost {
   upsertRuntimePanel(panelId: string, panel: HUDRuntimePanelDefinition): void;
   removeRuntimePanel(panelId: string): void;
@@ -68,8 +75,42 @@ export class RuntimeMixerService implements IRuntimeMixerService {
 
   constructor(private readonly context: PluginInitContext, private readonly hud: HudRuntimeHost | null) {
     this.trackIds = this.discoverTracks();
-    // Disabled: Don't render debug panels during gameplay
-    // this.renderHud();
+    // Panels are off during gameplay by default; the F6 Debug Menu can reveal
+    // them. They are rendered on demand, not on every track change.
+    this.detachToggleHandler();
+    this.attachToggleHandler();
+  }
+
+  private panelsVisible = false;
+  private toggleHandler: (() => void) | null = null;
+
+  private attachToggleHandler(): void {
+    if (this.toggleHandler || typeof window === 'undefined') return;
+    this.toggleHandler = () => {
+      this.setPanelsVisible(!this.panelsVisible);
+    };
+    window.addEventListener(RUNTIME_MIXER_TOGGLE_EVENT, this.toggleHandler);
+  }
+
+  private detachToggleHandler(): void {
+    if (this.toggleHandler && typeof window !== 'undefined') {
+      window.removeEventListener(RUNTIME_MIXER_TOGGLE_EVENT, this.toggleHandler);
+    }
+    this.toggleHandler = null;
+  }
+
+  /** Show or hide the debug HUD panels owned by the mixer services. */
+  setPanelsVisible(visible: boolean): void {
+    this.panelsVisible = visible;
+    if (visible) {
+      this.renderHud();
+    } else {
+      this.hud?.removeRuntimePanel('runtime-mixer');
+    }
+  }
+
+  arePanelsVisible(): boolean {
+    return this.panelsVisible;
   }
 
   listTracks(): RuntimeMixerTrackState[] {
@@ -108,8 +149,9 @@ export class RuntimeMixerService implements IRuntimeMixerService {
       enabled,
       isolatedTrack: this.isolatedTrack,
     });
-    // Disabled: Don't render debug panels during gameplay
-    // this.renderHud();
+    if (this.panelsVisible) {
+      this.renderHud();
+    }
     return true;
   }
 
@@ -127,8 +169,9 @@ export class RuntimeMixerService implements IRuntimeMixerService {
     this.context.gameBus.emit('plugin:runtime-mixer:isolation-changed', {
       isolatedTrack: this.isolatedTrack,
     });
-    // Disabled: Don't render debug panels during gameplay
-    // this.renderHud();
+    if (this.panelsVisible) {
+      this.renderHud();
+    }
   }
 
   handleHudToggle(payload: any): void {
@@ -162,6 +205,8 @@ export class RuntimeMixerService implements IRuntimeMixerService {
   }
 
   dispose(): void {
+    this.detachToggleHandler();
+    this.panelsVisible = false;
     for (const trackId of this.trackIds) {
       this.restoreTrack(trackId);
     }
@@ -277,6 +322,8 @@ export class InspectorService implements IInspectorService {
   private readonly disposers: Array<() => void> = [];
   private readonly selectionSystem: SelectionSystemAdapter | null;
   private readonly entityManager: EntityManagerAdapter | null;
+  private toggleHandler: (() => void) | null = null;
+  private panelsVisible = false;
 
   constructor(private readonly context: PluginInitContext, private readonly hud: HudRuntimeHost | null) {
     this.selectionSystem = this.resolveSelectionSystem();
@@ -289,21 +336,46 @@ export class InspectorService implements IInspectorService {
     const onSelect = this.selectionSystem?.onSelect;
     if (typeof onSelect === 'function') {
       this.disposers.push(onSelect.call(this.selectionSystem, () => {
-        // Disabled: Don't render debug panels during gameplay
-        // this.renderSelectedEntityPanel();
+        if (this.panelsVisible) {
+          this.renderSelectedEntityPanel();
+        }
       }));
     }
 
     const onDeselect = this.selectionSystem?.onDeselect;
     if (typeof onDeselect === 'function') {
       this.disposers.push(onDeselect.call(this.selectionSystem, () => {
-        // Disabled: Don't render debug panels during gameplay
-        // this.renderSelectedEntityPanel();
+        if (this.panelsVisible) {
+          this.renderSelectedEntityPanel();
+        }
       }));
     }
 
-    // Disabled: Don't render debug panels during gameplay
-    // this.renderSelectedEntityPanel();
+    this.attachToggleHandler();
+  }
+
+  private attachToggleHandler(): void {
+    if (this.toggleHandler || typeof window === 'undefined') return;
+    this.toggleHandler = () => {
+      this.setPanelsVisible(!this.panelsVisible);
+    };
+    window.addEventListener(RUNTIME_MIXER_TOGGLE_EVENT, this.toggleHandler);
+  }
+
+  private detachToggleHandler(): void {
+    if (this.toggleHandler && typeof window !== 'undefined') {
+      window.removeEventListener(RUNTIME_MIXER_TOGGLE_EVENT, this.toggleHandler);
+    }
+    this.toggleHandler = null;
+  }
+
+  setPanelsVisible(visible: boolean): void {
+    this.panelsVisible = visible;
+    if (visible) {
+      this.renderSelectedEntityPanel();
+    } else {
+      this.hud?.removeRuntimePanel('inspector');
+    }
   }
 
   inspectSelectedEntity(): InspectorEntitySnapshot | null {
@@ -362,12 +434,15 @@ export class InspectorService implements IInspectorService {
       path,
       value: nextValue,
     });
-    // Disabled: Don't render debug panels during gameplay
-    // this.renderSelectedEntityPanel();
+    if (this.panelsVisible) {
+      this.renderSelectedEntityPanel();
+    }
     return true;
   }
 
   dispose(): void {
+    this.detachToggleHandler();
+    this.panelsVisible = false;
     while (this.disposers.length > 0) {
       this.disposers.pop()?.();
     }
@@ -545,13 +620,16 @@ export class StatePersistenceService implements IStatePersistenceService {
 
   private readonly disposers: Array<() => void> = [];
   private mapName = 'runtime-snapshot';
+  private toggleHandler: (() => void) | null = null;
+  private panelsVisible = false;
 
   constructor(private readonly context: PluginInitContext, private readonly hud: HudRuntimeHost | null) {
     this.disposers.push(this.context.eventBus.on('plugin:state-persistence:set-name', (payload) => {
       if (payload && typeof payload.value === 'string' && payload.value.trim()) {
         this.mapName = payload.value.trim();
-        // Disabled: Don't render debug panels during gameplay
-        // this.renderHud();
+        if (this.panelsVisible) {
+          this.renderHud();
+        }
       }
     }));
 
@@ -586,8 +664,31 @@ export class StatePersistenceService implements IStatePersistenceService {
       void this.importFromPicker();
     }));
 
-    // Disabled: Don't render debug panels during gameplay
-    // this.renderHud();
+    this.attachToggleHandler();
+  }
+
+  private attachToggleHandler(): void {
+    if (this.toggleHandler || typeof window === 'undefined') return;
+    this.toggleHandler = () => {
+      this.setPanelsVisible(!this.panelsVisible);
+    };
+    window.addEventListener(RUNTIME_MIXER_TOGGLE_EVENT, this.toggleHandler);
+  }
+
+  private detachToggleHandler(): void {
+    if (this.toggleHandler && typeof window !== 'undefined') {
+      window.removeEventListener(RUNTIME_MIXER_TOGGLE_EVENT, this.toggleHandler);
+    }
+    this.toggleHandler = null;
+  }
+
+  setPanelsVisible(visible: boolean): void {
+    this.panelsVisible = visible;
+    if (visible) {
+      this.renderHud();
+    } else {
+      this.hud?.removeRuntimePanel('state-persistence');
+    }
   }
 
   saveMap(name: string): boolean {
@@ -638,6 +739,8 @@ export class StatePersistenceService implements IStatePersistenceService {
   }
 
   dispose(): void {
+    this.detachToggleHandler();
+    this.panelsVisible = false;
     while (this.disposers.length > 0) {
       this.disposers.pop()?.();
     }

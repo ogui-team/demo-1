@@ -82,6 +82,104 @@ describe('PrefabPlacementSystem', () => {
     system.destroy()
   })
 
+  it('rejects non-upward physics hits and falls back to the y=0 placement plane', () => {
+    document.body.innerHTML = '<canvas></canvas>'
+    const canvas = document.querySelector('canvas')!
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600,
+      toJSON: () => ({}),
+    })
+    const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1000)
+    camera.position.set(0, 5, 0)
+    camera.lookAt(0, 0, 0)
+    // `lookAt` writes the quaternion AFTER its own matrix update, so matrixWorld
+    // is still identity. `Raycaster.setFromCamera` reads matrixWorld, and an
+    // identity-world ray starts inside the y=0 plane and never intersects it —
+    // which reads as "no ground". The render loop keeps this fresh in production.
+    camera.updateMatrixWorld(true)
+    const system = new PrefabPlacementSystem({
+      selectionSystem: { getSelectedEntity: () => null },
+      toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
+      entityManager: { getEntity: () => null, getEntities: () => [], destroyEntity: () => false },
+      entityRenderer: { syncEntity: vi.fn() },
+      camera,
+    })
+    system.setRuntimeServices({
+      physicsSystem: {
+        raycastFirst: vi.fn(() => ({ entityId: 'wall', point: { x: 0, y: 4, z: 0 }, normal: { x: 0, y: -1, z: 0 } })),
+      },
+    })
+
+    const hit = system.pickGroundPointFromScreen(400, 300)
+    // The last-resort plane is y=0 EXACTLY, matching this test's own name. The
+    // 0.05 m lift above the surface is the caller's job — `handleDrop`'s no-hit
+    // branch and `EditorPainterSystem.offsetAboveSurface(..., 0.05)` — so baking
+    // it in here would double-offset every painted prefab.
+    expect(hit).toEqual(expect.objectContaining({ entityId: 'editor_ground_plane', point: expect.objectContaining({ y: 0 }), normal: { x: 0, y: 1, z: 0 } }))
+
+    system.destroy()
+    canvas.remove()
+  })
+
+  it('grounds a newly placed prefab by its mesh bounding-box minimum', () => {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 2, 1),
+      new THREE.MeshBasicMaterial(),
+    )
+    const entity = new Entity('placed_tree', 'TreePrefab')
+    const system = new PrefabPlacementSystem({
+      selectionSystem: { getSelectedEntity: () => null },
+      toolCoordinator: { getActiveTool: () => 'SELECT', isBusy: () => false, setActiveTool: vi.fn(() => true) },
+      entityManager: { getEntity: () => entity, getEntities: () => [entity], destroyEntity: () => false },
+      entityRenderer: { syncEntity: vi.fn(), getMeshForEntity: () => mesh },
+      camera: new THREE.PerspectiveCamera(),
+    })
+    system.setRuntimeServices({
+      prefabSystem: {
+        create: () => entity,
+        getPrefab: (name: string) => name === 'TreePrefab' ? { name } : null,
+        findPrefabNameByEntityType: () => null,
+        listPrefabs: () => ['TreePrefab'],
+      },
+    })
+
+    system.placePrefab('TreePrefab', { position: { x: 2, y: 3, z: -1 } })
+
+    expect(entity.getPosition()).toEqual({ x: 2, y: 4, z: -1 })
+    system.destroy()
+    mesh.geometry.dispose()
+    ;(mesh.material as THREE.Material).dispose()
+  })
+
+  it('returns null instead of aborting a paint stroke when prefab creation throws', () => {
+    const system = new PrefabPlacementSystem({
+      selectionSystem: { getSelectedEntity: () => null },
+      toolCoordinator: {
+        getActiveTool: () => 'PAINT',
+        isBusy: () => false,
+        setActiveTool: vi.fn(() => true),
+      },
+      entityManager: {
+        getEntity: () => null,
+        getEntities: () => [],
+        destroyEntity: () => false,
+      },
+      entityRenderer: { syncEntity: vi.fn() },
+      camera: new THREE.PerspectiveCamera(),
+    })
+    system.setRuntimeServices({
+      prefabSystem: {
+        create: vi.fn(() => { throw new Error('broken prefab asset') }),
+        getPrefab: vi.fn((name: string) => ({ name })),
+        findPrefabNameByEntityType: (entityType: string) => entityType === 'tree_pine' ? 'tree_pine' : null,
+        listPrefabs: () => ['tree_pine'],
+      },
+    })
+
+    expect(system.placePrefab('tree_pine', { position: { x: 1, y: 0, z: 2 }, source: 'paint' })).toBeNull()
+    system.destroy()
+  })
+
   it('snaps arbitrary entities to the floor by entity id instead of relying on the current selection', () => {
     const entity = new Entity('crate_1', 'Crate')
     entity.setPosition({ x: 5, y: 10, z: -2 })

@@ -164,6 +164,24 @@ export class RapierPhysicsKernel {
     }
   }
 
+  getBodyPosition(entityId: string): Vector3 | null {
+    const record = this.bodies.get(entityId);
+    if (!record) return null;
+    const body = record.body as any;
+    const translation = typeof body?.translation === 'function' ? body.translation() : null;
+    if (!translation || ![translation.x, translation.y, translation.z].every(Number.isFinite)) return null;
+    return { x: translation.x, y: translation.y, z: translation.z };
+  }
+
+  getBodyVelocity(entityId: string): Vector3 | null {
+    const record = this.bodies.get(entityId);
+    if (!record) return null;
+    const body = record.body as any;
+    const velocity = typeof body?.linvel === 'function' ? body.linvel() : null;
+    if (!velocity || ![velocity.x, velocity.y, velocity.z].every(Number.isFinite)) return null;
+    return { x: velocity.x, y: velocity.y, z: velocity.z };
+  }
+
   step(): void {
     if (!this.initialized || !this.world) {
       return;

@@ -18,7 +18,14 @@ export class ThemeManager {
     const style = document.createElement('style');
     style.id = THEME_STYLE_ID;
     style.textContent = `
+/* \`color-scheme: dark\` tells the browser to render its own widgets — the
+   scrollbars on every scrollable dock panel, the corner, the focus ring
+   fallback — in dark. Without it the browser assumes light, and the
+   \`overflow: auto\` panels in this suite (CommandPalette, HierarchyPanel,
+   InspectorPanel) got a bright default scrollbar drawn over a #151b22
+   surface. Console.ts already sets it by hand for exactly this reason. */
 :root {
+  color-scheme: dark;
   --suite-bg-0: #11161c;
   --suite-bg-1: #151b22;
   --suite-bg-2: #1b232c;

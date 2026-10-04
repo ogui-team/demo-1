@@ -570,11 +570,32 @@ export class TitanWorldProductionRuntime {
     }
 
     for (let index = 0; index < targetEntries; index += 1) {
-      const entry = pickWeightedEntry(spawnEntries, random);
-      if (!entry?.prefabId) {
+      const picked = pickWeightedEntry(spawnEntries, random);
+      // Two reasons to skip this draw, both of which used to be dereferenced
+      // blind below:
+      //   1. `pickWeightedEntry` can return nothing — an empty or fully
+      //      zero-weighted table. `entry.enemyType` on a nullish `entry` was a
+      //      guaranteed TypeError, not a graceful "no spawns here".
+      //   2. Its entries carry an OPTIONAL `id`, while
+      //      `createProceduralPrefabEntity` requires a string. The spread
+      //      `{ ...entry, minCount, maxCount }` therefore produced
+      //      `id: string | undefined` and was rejected at the call.
+      // Skipping is consistent with the prefabId/enemyType guard right below,
+      // which already drops unusable table rows.
+      if (!picked || typeof picked.id !== 'string') continue;
+      const entry = picked;
+      if (!entry.prefabId && !entry.enemyType) {
         continue;
       }
       const count = randomInt(entry.minCount ?? 1, entry.maxCount ?? entry.minCount ?? 1, random);
+      if (entry.enemyType && !entry.prefabId) {
+        entities.push(createProceduralPrefabEntity(cellId, index, 0, {
+          ...entry,
+          minCount: 1,
+          maxCount: Math.max(8, Math.min(24, count)),
+        }, bounds, random));
+        continue;
+      }
       for (let countIndex = 0; countIndex < count; countIndex += 1) {
         entities.push(createProceduralPrefabEntity(cellId, index, countIndex, entry, bounds, random));
       }

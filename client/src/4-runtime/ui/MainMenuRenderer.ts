@@ -34,6 +34,7 @@ export class MainMenuRenderer {
   private versionEl: HTMLDivElement;
   private footerEl: HTMLDivElement;
   private accessoryHost: HTMLDivElement;
+  private bottomHost: HTMLDivElement;
   private updatesPanel: HTMLDivElement;
 
   onHover: ((index: number) => void) | null = null;
@@ -74,6 +75,21 @@ export class MainMenuRenderer {
     this.accessoryHost = document.createElement('div');
     this.applyAccessoryHostStyle();
     this.contentRow.appendChild(this.accessoryHost);
+
+    // Bottom-centre host, for the sign-in controls.
+    //
+    // A THIRD mounting point, because the accessory column is the wrong place for a
+    // sign-in form: it is a right-hand column sized for reference panels, so a login
+    // form mounted there sits in the corner and reads as a debug panel — which is
+    // exactly what it looked like. Account controls belong under the art, centred,
+    // the way every game that has them does it, because that is where the eye lands
+    // after reading the logo.
+    //
+    // Out of flow (`position: absolute`), so it does not disturb the column layout of
+    // the root flex container above it.
+    this.bottomHost = document.createElement('div');
+    this.applyBottomHostStyle();
+    this.root.appendChild(this.bottomHost);
 
     this.updatesPanel = document.createElement('div');
     this.applyUpdatesPanelStyle();
@@ -202,8 +218,35 @@ export class MainMenuRenderer {
     this.accessoryHost.appendChild(element);
   }
 
+  /**
+   * Mount a panel bottom-centre. `null` clears it.
+   *
+   * Separate from `setAccessoryPanel` on purpose: the two hosts are independent, and
+   * a screen that wants one must not have the other silently emptied by a later
+   * render. Every screen decides its own panels in `renderCurrent`, and the `else`
+   * branch there is what clears both.
+   */
+  setBottomPanel(element: HTMLElement | null): void {
+    this.bottomHost.innerHTML = '';
+    if (!element) {
+      this.bottomHost.style.display = 'none';
+      return;
+    }
+    this.bottomHost.style.display = 'flex';
+    // The host is click-through; the panel is not. Set here rather than in the
+    // panel's own styles so a caller can mount ANY element without having to know
+    // the host swallows pointers.
+    element.style.pointerEvents = 'auto';
+    this.bottomHost.appendChild(element);
+  }
+
   show(): void {
     this.root.style.display = 'flex';
+  }
+
+  /** Drop the bottom panel. Screens that mount nothing must clear it themselves. */
+  clearBottomPanel(): void {
+    this.setBottomPanel(null);
   }
 
   hide(): void {
@@ -231,8 +274,20 @@ export class MainMenuRenderer {
     s.zIndex = String(OGUI.zMenu);
     s.fontFamily = "'Inter', system-ui, sans-serif";
     s.userSelect = 'none';
-    // Solid lightweight dark backdrop instead of expensive GPU blur
-    s.backgroundColor = 'rgba(6, 11, 22, 0.88)';
+    // A SIDE SCIM, NOT A FLAT FILL.
+    //
+    // This was `backgroundColor: rgba(6,11,22,0.88)` — 88% opaque across the whole
+    // viewport — which is the right call only while there is nothing behind the menu.
+    // Now that the login backdrop is a real 3D vista, a flat fill hides 88% of it and
+    // the work is invisible. Hence a gradient: opaque under the text column on the
+    // left, thinning to a haze on the right where the vista is the content.
+    //
+    // IT NEVER REACHES ZERO. A gradient that ends fully transparent makes any text or
+    // panel on the right unreadable over a bright vista, and "legible" outranks
+    // "maximal vista" for a screen people have to type a password into. The
+    // `backdrop-filter` alternative was already rejected for GPU cost and stays
+    // rejected: a gradient is free and does not readback.
+    s.background = 'linear-gradient(100deg, rgba(6,11,22,0.94) 0%, rgba(6,11,22,0.90) 38%, rgba(6,11,22,0.62) 68%, rgba(6,11,22,0.46) 100%)';
     s.color = '#ffffff';
   }
 
@@ -311,6 +366,34 @@ export class MainMenuRenderer {
     s.border = '1px solid rgba(255, 255, 255, 0.1)';
     s.overflow = 'hidden';
     s.height = '100%';
+  }
+
+  /**
+   * Bottom-centre host.
+   *
+   * `bottom: 7vh` rather than a pixel value, so it holds its distance from the
+   * controls on a short window — a login form that overlaps the footer on a laptop
+   * is worse than one that sits slightly high on a tall monitor.
+   *
+   * No background of its own: the panel brings its own. A second scrim here would
+   * darken the vista in exactly the one place it is supposed to be visible.
+   *
+   * `pointerEvents: none` on the HOST with the panel re-enabling them on itself: an
+   * invisible 920px-wide box across the bottom of the screen would otherwise eat
+   * clicks aimed at the menu behind it, and it is `display: none` whenever empty, so
+   * the risk only exists while something is mounted.
+   */
+  private applyBottomHostStyle(): void {
+    const s = this.bottomHost.style;
+    s.position = 'absolute';
+    s.left = '50%';
+    s.bottom = '7vh';
+    s.transform = 'translateX(-50%)';
+    s.display = 'none';
+    s.alignItems = 'flex-end';
+    s.gap = '14px';
+    s.maxWidth = 'min(920px, 92vw)';
+    s.pointerEvents = 'none';
   }
 
   private applyUpdatesPanelStyle(): void {

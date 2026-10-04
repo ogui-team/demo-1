@@ -1,14 +1,32 @@
+import * as THREE from 'three';
 import { EditorSelectionStore } from './EditorSelectionStore';
 import { getGlobalSelectionStore } from './GlobalSelectionStore';
-import { gameBus } from '@engine/1-kernel/core/public-api';
+import { gameBus, type Entity } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { BiomeSelectorUI } from '../../../4-runtime/editor/tools/BiomeSelectorUI';
+import { resolveFoliagePaintTestPrefabs } from '../../../4-runtime/editor/tools/FoliagePaintPrefabs';
+import { emitGroundTexturePaintConfig, type GroundTextureKind } from '../../../4-runtime/editor/tools/TexturePaintTool';
+import {
+  addPreviewGround,
+  addStandardPreviewLights,
+  buildRenderDataPreview,
+  createPreviewCamera,
+} from '../preview/RenderDataPreview';
+import {
+  SPAWN_TEAM_OPTIONS,
+  createSpawnPointComponent,
+  readSpawnTeamFromEntity,
+  type SpawnTeam,
+} from '../../../2-systems/gameplay/game/components/SpawnPointComponent';
 
 interface InspectorPanelOptions {
   selectionStore: EditorSelectionStore;
   toggleFeature: (feature: 'fog' | 'audio' | 'debugTools') => void;
-  requestTool: (tool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'SPLINE') => void;
+  requestTool: (tool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'TEXTURE' | 'SPLINE') => void;
 }
+
+/** Display precision per transform field, used by inputs and scrub labels alike. */
+const FIELD_DECIMALS: Record<string, number> = { position: 2, scale: 2, rotation: 1 };
 
 export class InspectorPanel {
   private readonly root: HTMLDivElement;
@@ -20,12 +38,42 @@ export class InspectorPanel {
   private readonly paintToolButton: HTMLButtonElement;
   private readonly whiteboxToolButton: HTMLButtonElement;
   private readonly splineToolButton: HTMLButtonElement;
+  private readonly terrainToolButton: HTMLButtonElement;
+  private readonly textureToolButton: HTMLButtonElement;
+  private texturePaintConfig = {
+    selectedTexture: 'grass' as GroundTextureKind,
+    brushRadius: 3,
+    strength: 0.65,
+    paintMode: 'brushed' as 'brushed' | 'material',
+  };
   private currentSelectionType: 'none' | 'map-node' | 'entity' | 'entities' = 'none';
   private lastEntitySelectionPayload: any = null;
   private selectionPullFrame: number | null = null;
   private lastSelectionVersion = -1;
+  private readonly transformInputs = new Map<string, HTMLInputElement>();
+  private uniformScaleLocked = false;
+  // ─ INSPECTION PREVIEW ─
+  // One offscreen WebGL context is shared by every preview thumbnail; a second
+  // context per card would exhaust the browser's context limit.
+  private previewRenderer: THREE.WebGLRenderer | null = null;
+  private previewRendererCanvas: HTMLCanvasElement | null = null;
+  private previewFrame: number | null = null;
+  private previewScene: THREE.Scene | null = null;
+  private previewCamera: THREE.PerspectiveCamera | null = null;
+  private previewObject: THREE.Object3D | null = null;
+  private previewCanvas: HTMLCanvasElement | null = null;
+  private previewBoundsLabel: HTMLDivElement | null = null;
+  /**
+   * Last written W|H|D triple, so `updateBoundsLabel` can skip the rebuild.
+   *
+   * That method runs once per frame from `syncLiveTransformFields`; without this
+   * it rebuilt three DOM chips sixty times a second.
+   */
+  private previewBoundsText: string | null = null;
+  private previewEntityId: string | null = null;
+  private previewSpinHandle: number | null = null;
   private currentEditorMode: string = 'OBJECT_SELECT';
-  private currentEditorTool: 'SELECT' | 'PAINT' | 'WHITEBOX' = 'SELECT';
+  private currentEditorTool: 'SELECT' | 'PAINT' | 'WHITEBOX' | 'TERRAIN' | 'TEXTURE' = 'SELECT';
   private painterConfig = {
     selectedPrefabId: null as string | null,
     spacing: 1.5,
@@ -53,6 +101,10 @@ export class InspectorPanel {
     this.updateToolOptions();
   };
 
+  private readonly handleWorldSettingsRefresh = (): void => {
+    if (this.options.selectionStore.getState().type === 'none') this.renderWorldSettings();
+  };
+
   constructor(private readonly options: InspectorPanelOptions) {
     this.root = document.createElement('div');
     this.root.dataset.uiInteractive = 'true';
@@ -77,11 +129,20 @@ export class InspectorPanel {
     this.paintToolButton = this.createActionButton('Foliage Paint', () => this.options.requestTool('PAINT'));
     this.whiteboxToolButton = this.createActionButton('Whitebox', () => this.options.requestTool('WHITEBOX'));
     this.splineToolButton = this.createActionButton('Spline Draft', () => this.options.requestTool('SPLINE'));
+    this.terrainToolButton = this.createActionButton('Terrain Sculpt', () => this.options.requestTool('TERRAIN'));
+    this.textureToolButton = this.createActionButton('Texture Paint', () => this.options.requestTool('TEXTURE'));
+    this.selectToolButton.style.display = 'inline-flex';
+    this.paintToolButton.style.display = 'inline-flex';
+    this.whiteboxToolButton.style.display = 'inline-flex';
+    this.splineToolButton.style.display = 'inline-flex';
+
     toolSection.append(
       this.selectToolButton,
       this.paintToolButton,
       this.whiteboxToolButton,
       this.splineToolButton,
+      this.terrainToolButton,
+      this.textureToolButton,
     );
 
     this.toolOptionsSection = document.createElement('div');
@@ -102,11 +163,20 @@ export class InspectorPanel {
       const next = state.label ?? state.nodeId ?? 'none';
       this.selectionLine.textContent = `Selection: ${next}`;
       this.currentSelectionType = state.type;
-      if (state.type === 'entity' && this.lastEntitySelectionPayload?.entityId === state.nodeId) {
-        this.renderComponents(this.lastEntitySelectionPayload);
+      if (state.type === 'entity') {
+        // Resolve the payload from the live entity rather than from a cached
+        // selection payload. The selection store fires BEFORE the selection
+        // system publishes EDITOR_ENTITY_SELECTED, so a cached payload is
+        // always one step behind — and null on a viewport click, because the
+        // viewport path never published one at all. Reading the entity here is
+        // what actually closes the loop.
+        this.showEntity(state.nodeId);
       } else if (state.type === 'entities') {
         this.renderMultiSelectionSummary(state.selectedIds ?? []);
       } else if (state.type === 'none') {
+        this.lastEntitySelectionPayload = null;
+        this.renderWorldSettings();
+      } else {
         this.safeReplaceChildren(this.componentSection);
       }
     });
@@ -114,18 +184,34 @@ export class InspectorPanel {
 
     this.destroyFns.push(gameBus.on('EDITOR_ENTITY_SELECTED', (payload) => {
       this.lastEntitySelectionPayload = payload;
+      // This subscription is a refresh signal for gizmo/component edits on an
+      // ALREADY selected entity, not a re-selection. When the store points at a
+      // different entity the store's own subscriber owns that transition; here
+      // we only re-render in place. (The previous `&&` condition could never
+      // bail out, and the missing `||` made the guard dead code.)
       const selectionState = this.options.selectionStore.getState();
-      if (selectionState.type !== 'entity' && selectionState.nodeId !== payload.entityId) return;
-      this.renderComponents(payload);
+      if (selectionState.type === 'entity' && selectionState.nodeId === payload.entityId) {
+        this.renderComponents(payload);
+      }
     }));
     this.destroyFns.push(gameBus.on('EDITOR_ENTITY_DESELECTED', () => {
       this.lastEntitySelectionPayload = null;
-      this.safeReplaceChildren(this.componentSection);
+      if (this.options.selectionStore.getState().type === 'none') this.renderWorldSettings();
+      else this.safeReplaceChildren(this.componentSection);
     }));
+    this.destroyFns.push(() => window.removeEventListener('editor:world-settings-refresh', this.handleWorldSettingsRefresh));
+    window.addEventListener('editor:world-settings-refresh', this.handleWorldSettingsRefresh);
 
     // Listen for editor mode changes to update tool options
     this.destroyFns.push(gameBus.on('EDITOR_TOOL_CHANGED', this.handleEditorToolChanged));
     this.destroyFns.push(gameBus.on('EDITOR_MODE_CHANGED', this.handleEditorModeChanged));
+    const spawnLibraryUpdated = (): void => {
+      if (this.currentEditorTool === 'PAINT') {
+        this.renderPaintToolOptions();
+      }
+    };
+    window.addEventListener('editor:spawn-library-updated', spawnLibraryUpdated);
+    this.destroyFns.push(() => window.removeEventListener('editor:spawn-library-updated', spawnLibraryUpdated));
 
     this.updateToolButtons();
     this.startSelectionPullLoop();
@@ -140,6 +226,10 @@ export class InspectorPanel {
       window.cancelAnimationFrame(this.selectionPullFrame);
       this.selectionPullFrame = null;
     }
+    this.disposePreview();
+    this.previewRenderer?.dispose();
+    this.previewRenderer = null;
+    this.previewRendererCanvas = null;
     while (this.destroyFns.length > 0) {
       this.destroyFns.pop()?.();
     }
@@ -173,6 +263,8 @@ export class InspectorPanel {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;
+    button.setAttribute('aria-pressed', 'false');
+    button.dataset.active = 'false';
     button.style.cssText = [
       'height:28px',
       'border:1px solid var(--suite-border)',
@@ -193,10 +285,22 @@ export class InspectorPanel {
     }
 
     const tick = () => {
-      const snapshot = getGlobalSelectionStore().getSnapshot();
-      if (snapshot.version !== this.lastSelectionVersion) {
-        this.lastSelectionVersion = snapshot.version;
-        this.pullSelectionSnapshot(snapshot);
+      // Skipped entirely while the panel is hidden — see `isPanelVisible`.
+      // The frame is still re-requested, so the loop resumes on its own the
+      // moment the panel is shown again; nothing has to restart it.
+      if (this.isPanelVisible()) {
+        // The runtime SelectionSystem is the authoritative source; the global
+        // snapshot store is only a cache that a legacy publisher may or may not
+        // have filled. Polling the runtime first keeps the panel correct either
+        // way, and costs one Set read per frame.
+        this.syncSelectionFromRuntime();
+
+        const snapshot = getGlobalSelectionStore().getSnapshot();
+        if (snapshot.version !== this.lastSelectionVersion) {
+          this.lastSelectionVersion = snapshot.version;
+          this.pullSelectionSnapshot(snapshot);
+        }
+        this.syncLiveTransformFields();
       }
       this.selectionPullFrame = window.requestAnimationFrame(tick);
     };
@@ -204,12 +308,31 @@ export class InspectorPanel {
     this.selectionPullFrame = window.requestAnimationFrame(tick);
   }
 
+  /**
+   * True when the panel is actually on screen.
+   *
+   * The dock hides collapsed panels with `visibility`/`opacity` rather than
+   * unmounting them, so a hidden Inspector still had its rAF loop running: a
+   * selection read, nine `toFixed` calls and a bounds measurement every frame,
+   * for a panel nobody could see. That is the cost of the inspector on every
+   * frame of every session, whether or not the inspector is open.
+   *
+   * `checkVisibility()` is the browser's own answer and stays correct when the
+   * dock changes how it hides a panel, so this does not have to know about the
+   * dock's styling.
+   */
+  private isPanelVisible(): boolean {
+    if (typeof document === 'undefined') return false;
+    if (document.hidden) return false;
+    return this.root.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }
+
   private pullSelectionSnapshot(snapshot: { selectedId: string | null; payload: unknown | null }): void {
     const selectionState = this.options.selectionStore.getState();
     if (!snapshot.selectedId) {
       if (selectionState.type === 'none') {
         this.lastEntitySelectionPayload = null;
-        this.safeReplaceChildren(this.componentSection);
+        this.renderWorldSettings();
       }
       return;
     }
@@ -226,21 +349,251 @@ export class InspectorPanel {
     this.renderComponents(snapshot.payload as any);
   }
 
-  private readonly hiddenInspectorComponents = new Set(['render', 'collider', 'prefab', 'editorPlacement']);
+  /**
+   * Second, independent selection source.
+   *
+   * The global selection store is only written by the legacy ComponentInspector,
+   * which is never constructed on the live bootstrap path. Relying on it alone
+   * meant the inspector stayed blank. Reading the runtime SelectionSystem
+   * directly means a viewport click reaches this panel even with no publisher
+   * event at all, and it also repairs the store's payload cache as a side
+   * effect so the pull loop and the Hierarchy stay in sync.
+   */
+  private syncSelectionFromRuntime(): void {
+    const selectionSystem = Engine.getSelectionSystem();
+    if (!selectionSystem) return;
+
+    const selectedIds = selectionSystem.getSelectedIds();
+    const state = this.options.selectionStore.getState();
+
+    if (selectedIds.length === 0) {
+      if (state.type !== 'none') return;
+      return;
+    }
+
+    const primaryId = selectedIds[0];
+    if (state.type === 'entity' && state.nodeId === primaryId) {
+      // Already showing this entity; keep the live bounds readout fresh.
+      this.updateBoundsLabel(primaryId);
+      return;
+    }
+
+    const entity = this.resolveEntity(primaryId);
+    if (!entity) {
+      this.renderUnresolvedEntity(primaryId);
+      return;
+    }
+    // Advance the store so the selection line, Hierarchy and this panel agree.
+    this.options.selectionStore.selectEntity(primaryId, this.getEntityDisplayName(primaryId, entity.type));
+  }
+
+  private readonly hiddenInspectorComponents = new Set(['render', 'collider', 'triggerVolume', 'prefab', 'editorPlacement']);
+
+  private renderWorldSettings(): void {
+    this.disposePreview();
+    this.safeReplaceChildren(this.componentSection);
+    this.transformInputs.clear();
+    const state = Engine.getStateManagerInstance();
+    const getNumber = (path: string, fallback: number): number => {
+      const value = state?.get(path);
+      return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+    };
+    const getBoolean = (path: string, fallback: boolean): boolean => {
+      const value = state?.get(path);
+      return typeof value === 'boolean' ? value : fallback;
+    };
+    const section = this.createSection('World & Environment Settings');
+    const update = (updates: Record<string, string | number | boolean>): void => {
+      Engine.updateEngineState(updates);
+    };
+    this.appendSliderInput(section, 'Sun Azimuth', getNumber('lighting.sunAzimuth', 45), 0, 360, 1, (value) => {
+      update({ 'lighting.sunAzimuth': value });
+    });
+    this.appendSliderInput(section, 'Sun Elevation', getNumber('lighting.sunElevation', 55), 10, 85, 1, (value) => {
+      update({ 'lighting.sunElevation': value });
+    });
+    this.appendSliderInput(section, 'Sun Intensity', getNumber('lighting.directionalIntensity', 0.8), 0, 5, 0.05, (value) => {
+      update({ 'lighting.directionalIntensity': value });
+    });
+    this.appendSliderInput(section, 'Ambient / Sky', getNumber('lighting.ambientIntensity', 0.4), 0, 2, 0.05, (value) => {
+      update({ 'lighting.ambientIntensity': value });
+    });
+    this.appendColorInput(section, 'Sun Color', getNumber('lighting.sunColor', 0xfff1d6), (value) => {
+      update({ 'lighting.sunColor': value });
+    });
+    this.appendCheckbox(section, 'Fog Enabled', getBoolean('fog.enabled', true), (checked) => {
+      update({ 'fog.enabled': checked });
+    });
+    this.appendColorInput(section, 'Fog Color', getNumber('fog.color', 0x334444), (value) => {
+      update({ 'fog.color': value });
+    });
+    this.appendSliderInput(section, 'Fog Density', getNumber('fog.density', 0.02), 0, 0.05, 0.001, (value) => {
+      update({ 'fog.density': value });
+    });
+    this.appendNumberInput(section, 'Gravity (m/s²)', getNumber('physics.gravity', -9.81), (value) => {
+      if (Number.isFinite(value) && value <= 0) update({ 'physics.gravity': value });
+    }, { step: 0.1, max: 0 });
+    this.appendCheckbox(section, 'Show Colliders (Alt+C)', getBoolean('debug.showColliders', false), (checked) => {
+      update({ 'debug.showColliders': checked });
+    });
+    this.componentSection.appendChild(section);
+  }
 
   private isHiddenComponent(name: string): boolean {
+    // `objectBehavior` and `spawnPoint` are intentionally NOT hidden: they get
+    // purpose-built editor sections below. Hiding them here would duplicate
+    // them as raw JSON dumps.
+    if (name === 'objectBehavior' || name === 'spawnPoint') return false;
     return this.hiddenInspectorComponents.has(name) || name.startsWith('editor');
   }
 
-  private renderComponents(payload: any): void {
+  /**
+   * Resolve an entity id from the viewport click and render its inspector.
+   *
+   * Ids reach us from two very different producers: the ECS (bare `entity.id`)
+   * and Three.js scene nodes (`entity_<id>` userData/names, or a visual-only
+   * child id). A strict `getEntity(id)` therefore misses perfectly valid
+   * targets, so resolution is tolerant: exact, then prefix-stripped, then a
+   * suffix match on the numeric/hex tail.
+   */
+  private resolveEntity(entityId: string | null | undefined): Entity | null {
+    if (!entityId) return null;
+    const entityManager = Engine.getEntityManager();
+    if (!entityManager) return null;
+
+    const direct = entityManager.getEntity(entityId);
+    if (direct) return direct;
+
+    const trimmed = entityId.startsWith('entity_') ? entityId.slice('entity_'.length) : entityId;
+    if (trimmed !== entityId) {
+      const withoutPrefix = entityManager.getEntity(trimmed);
+      if (withoutPrefix) return withoutPrefix;
+    }
+
+    // Sub-mesh ids are often suffixed (mesh_12, entity_7_part_2). Match the
+    // longest entity id that prefixes the value so a child still resolves to
+    // its owning entity instead of showing "not found".
+    const candidates = entityManager.getEntities()
+      .filter((entity) => entityId === entity.id || trimmed === entity.id || entityId.startsWith(`${entity.id}_`));
+    if (candidates.length === 0) return null;
+    return candidates.reduce((longest, entity) => (entity.id.length > longest.id.length ? entity : longest));
+  }
+
+  /** Render the inspector for a resolved entity, or explain why it cannot. */
+  private showEntity(entityId: string | null | undefined): void {
+    const entity = this.resolveEntity(entityId);
+    // Was two unconditional `console.log` calls on the selection path. Clicking
+    // through a scene filled the developer console with inspector chatter, in an
+    // editor that ships its OWN console panel — so the two users of the tool had
+    // completely different logs for the same session, and the noisy one was the
+    // engine's.
+    //
+    // The failure case keeps its message: an id that did not resolve is the one
+    // thing here worth knowing about, and the visible `renderUnresolvedEntity`
+    // state already names it too.
+    if (entity) {
+      this.lastEntitySelectionPayload = this.buildSelectionPayload(entity);
+      this.renderComponents(this.lastEntitySelectionPayload);
+      return;
+    }
+    console.warn('[InspectorPanel] Selection did not resolve to an entity:', entityId);
+    this.renderUnresolvedEntity(entityId);
+  }
+
+  /**
+   * Visible failure state. An empty panel is indistinguishable from "the click
+   * never arrived"; naming the unresolved id makes the break point obvious in
+   * the UI and not just in the console.
+   */
+  private renderUnresolvedEntity(entityId: string | null | undefined): void {
+    this.disposePreview();
     this.safeReplaceChildren(this.componentSection);
+    const message = document.createElement('div');
+    message.style.cssText = 'font-size:11px;color:var(--suite-fg-1);padding:8px;line-height:1.5;';
+    // Was German, in an interface that is English everywhere else. It is also
+    // the one message that appears precisely when something has gone wrong, so
+    // it is the worst possible place to switch language on the reader.
+    message.textContent = `No entity with ID "${entityId ?? 'null'}" found in the EntityManager`;
+    message.dataset.inspectorUnresolved = 'true';
+    this.componentSection.appendChild(message);
+  }
+
+  /** Build the same selection payload shape the legacy ComponentInspector emitted. */
+  private buildSelectionPayload(entity: Entity): any {
+    return {
+      entityId: entity.id,
+      entityType: entity.type,
+      transform: {
+        position: entity.getPosition(),
+        rotation: entity.getRotation(),
+        scale: entity.getScale(),
+      },
+      components: entity.getComponents().map((component) => ({
+        name: component.name,
+        data: component.data,
+      })),
+      selectedAt: Date.now(),
+    };
+  }
+
+  private renderComponents(payload: any): void {
+    this.disposePreview();
+    this.safeReplaceChildren(this.componentSection);
+    this.transformInputs.clear();
 
     const typeLabel = document.createElement('div');
     typeLabel.textContent = `Type: ${payload.entityType}`;
     typeLabel.style.cssText = 'font-size:11px;color:var(--suite-fg-2);padding:4px 0;';
-    this.componentSection.appendChild(typeLabel);
+    const nameRow = document.createElement('div');
+    nameRow.style.cssText = 'display:flex;align-items:center;gap:6px;margin:4px 0 8px;';
+    const nameLabel = document.createElement('span');
+    nameLabel.textContent = 'Name';
+    nameLabel.style.cssText = 'font-size:11px;color:var(--suite-fg-2);width:46px;';
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.value = this.getEntityDisplayName(payload.entityId, payload.entityType);
+    nameInput.style.cssText = 'flex:1;min-width:0;height:24px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 6px;box-sizing:border-box;';
+    const commitName = (): void => {
+      const value = nameInput.value.trim();
+      if (!value) {
+        nameInput.value = this.getEntityDisplayName(payload.entityId, payload.entityType);
+        return;
+      }
+      gameBus.emit('EDITOR_RENAME_ENTITY_REQUESTED', {
+        entityId: payload.entityId,
+        newName: value,
+        timestamp: Date.now(),
+      });
+    };
+    nameInput.addEventListener('change', commitName);
+    nameInput.addEventListener('blur', commitName);
+    nameRow.append(nameLabel, nameInput);
+    this.componentSection.append(typeLabel, nameRow);
 
-    if (payload.transform) {
+    const components = payload.components ?? [];
+    const renderComponent = components.find((component: { name: string }) => component.name === 'render');
+    const triggerComponent = components.find((component: { name: string }) => component.name === 'triggerVolume');
+
+    // Prefab-backed entities report their mesh as `renderMesh` (and composite
+    // prefabs carry a `compositeParts` array instead of a geometry). Both used
+    // to fall through to the raw-JSON branch, which is why a placed rock showed
+    // no size controls at all. Normalize onto a single shape first.
+    const renderMeshComponent = components.find((component: { name: string }) => component.name === 'renderMesh');
+    const effectiveRenderData = renderComponent?.data
+      ?? renderMeshComponent?.data
+      ?? (renderMeshComponent ? {} : undefined);
+
+    if (effectiveRenderData) {
+      // Preview first: it establishes the bounds readout the geometry section
+      // then explains, so the panel reads top-down like an engine editor.
+      this.componentSection.appendChild(this.renderPreviewSection(payload, effectiveRenderData));
+      if (this.isBlockoutEntity(payload, effectiveRenderData, Boolean(triggerComponent))) {
+        this.componentSection.appendChild(this.renderBlockoutSection(payload, effectiveRenderData, triggerComponent?.data));
+      }
+      this.componentSection.appendChild(this.renderMaterialSection(payload.entityId, effectiveRenderData));
+      this.componentSection.appendChild(this.renderGeometrySection(payload.entityId, effectiveRenderData));
+    }
+    if (payload.transform && this.isTransformEditable(payload)) {
       this.componentSection.appendChild(this.renderTransformSection(payload.entityId, payload.transform));
     }
 
@@ -251,9 +604,201 @@ export class InspectorPanel {
         this.componentSection.appendChild(section);
       }
     }
+
+    // Behaviour/effects are always offered, even when the entity has no
+    // `objectBehavior` component yet, so any object can be given effects.
+    this.componentSection.appendChild(this.renderBehaviorSection(payload));
+
+    // Spawn markers (player spawn points) expose their team assignment here so
+    // one prefab can serve every mode instead of needing a prefab per team.
+    if (this.isSpawnMarkerEntity(payload)) {
+      this.componentSection.appendChild(this.renderSpawnPointSection(payload));
+    }
+  }
+
+  private isSpawnMarkerEntity(payload: any): boolean {
+    const typeLower = String(payload.entityType ?? '').toLowerCase();
+    if (typeLower.includes('spawnpoint') || typeLower.includes('spawn_point')) return true;
+    const components = payload.components ?? [];
+    if (components.some((component: { name: string }) => component.name === 'spawnPoint')) return true;
+    const prefab = components.find((component: { name: string }) => component.name === 'prefab')?.data;
+    const tags = Array.isArray(prefab?.tags) ? prefab.tags.map((tag: unknown) => String(tag).toLowerCase()) : [];
+    return tags.includes('spawn') || prefab?.metadata?.gameplay?.markerType != null;
+  }
+
+  private renderSpawnPointSection(payload: any): HTMLElement {
+    const section = this.createSection('Spawn Point');
+    const entityId = payload.entityId;
+    const existing = (payload.components ?? [])
+      .find((component: { name: string }) => component.name === 'spawnPoint');
+    const data = existing?.data
+      ? createSpawnPointComponent(existing.data as Partial<Parameters<typeof createSpawnPointComponent>[0]>)
+      : createSpawnPointComponent();
+
+    // Show the team baked into the prefab until the author overrides it, so
+    // team-specific prefabs do not look like "Neutral" by default.
+    const entity = Engine.getEntityManager()?.getEntity(entityId);
+    const resolvedTeam: SpawnTeam = entity ? readSpawnTeamFromEntity(entity) : (data.team ?? 'neutral');
+    if (!existing && resolvedTeam !== 'neutral') {
+      data.team = resolvedTeam;
+    }
+
+    this.appendSelectInput(section, 'Team', data.team, SPAWN_TEAM_OPTIONS.map((option) => ({
+      value: option.value,
+      label: option.label,
+    })), (value) => {
+      this.emitComponentUpdate(entityId, 'spawnPoint', ['team'], value);
+    });
+    this.appendSliderInput(section, 'Weight', data.weight, 0.1, 20, 0.1, (value) => {
+      this.emitComponentUpdate(entityId, 'spawnPoint', ['weight'], value);
+    });
+    this.appendSliderInput(section, 'Search Radius', data.radius, 0.25, 12, 0.25, (value) => {
+      this.emitComponentUpdate(entityId, 'spawnPoint', ['radius'], value);
+    });
+    this.appendCheckbox(section, 'Enabled', data.enabled, (checked) => {
+      this.emitComponentUpdate(entityId, 'spawnPoint', ['enabled'], checked);
+    });
+
+    const modeFilter = Array.isArray(data.modeFilter) ? data.modeFilter : [];
+    this.appendTextInput(section, 'Mode Filter', modeFilter.join(', '), (value) => {
+      const modes = value
+        .split(',')
+        .map((entry) => entry.trim().toLowerCase())
+        .filter((entry) => entry.length > 0);
+      this.emitComponentUpdate(entityId, 'spawnPoint', ['modeFilter'], modes);
+    });
+    const hint = document.createElement('div');
+    hint.textContent = modeFilter.length === 0
+      ? 'Empty filter: this spawn is used in every game mode.'
+      : `Only used in: ${modeFilter.join(', ')}`;
+    hint.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-top:2px;';
+    section.appendChild(hint);
+
+    return section;
+  }
+
+  /**
+   * Data-driven effects for a world object: continuous rotation, burning with
+   * area damage, and a plain damage zone. The whole effect list is emitted as
+   * one payload so the component stays a coherent snapshot (and undo-able).
+   */
+  private renderBehaviorSection(payload: any): HTMLElement {
+    const section = this.createSection('Behavior / Effects');
+    const entityId = payload.entityId;
+    const existing = (payload.components ?? [])
+      .find((component: { name: string }) => component.name === 'objectBehavior');
+    const effects: any[] = Array.isArray(existing?.data?.effects) ? existing.data.effects : [];
+
+    const commit = (nextEffects: any[]): void => {
+      this.emitComponentUpdate(entityId, 'objectBehavior', ['effects'], nextEffects);
+    };
+    const updateAt = (index: number, patch: Record<string, unknown>): void => {
+      commit(effects.map((effect, effectIndex) => (
+        effectIndex === index ? { ...effect, ...patch } : effect
+      )));
+    };
+    const addEffect = (effect: Record<string, unknown>): void => {
+      commit([...effects, effect]);
+    };
+    const removeAt = (index: number): void => {
+      commit(effects.filter((_, effectIndex) => effectIndex !== index));
+    };
+
+    if (effects.length === 0) {
+      const hint = document.createElement('div');
+      hint.textContent = 'No effects. Add rotation, fire or a damage zone below.';
+      hint.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-bottom:5px;';
+      section.appendChild(hint);
+    }
+
+    effects.forEach((effect, index) => {
+      const kind = String(effect?.kind ?? 'rotate');
+      const block = this.createSection(kind === 'rotate' ? `Rotate #${index + 1}`
+        : kind === 'burn' ? `Fire / Burn #${index + 1}`
+          : `Damage Zone #${index + 1}`);
+
+      if (kind === 'rotate') {
+        this.appendSelectInput(block, 'Axis', String(effect.axis ?? 'y'), [
+          { value: 'x', label: 'X' },
+          { value: 'y', label: 'Y' },
+          { value: 'z', label: 'Z' },
+        ], (value) => updateAt(index, { axis: value }));
+        this.appendNumberInput(block, 'Speed (°/s)', Number(effect.speedDegPerSec ?? 30), (value) => {
+          updateAt(index, { speedDegPerSec: value });
+        }, { step: 5, min: -720, max: 720 });
+        this.appendCheckbox(block, 'Enabled', effect.enabled !== false, (checked) => {
+          updateAt(index, { enabled: checked });
+        });
+      } else if (kind === 'burn') {
+        this.appendNumberInput(block, 'Damage / s', Number(effect.damagePerSecond ?? 8), (value) => {
+          updateAt(index, { damagePerSecond: Math.max(0, value) });
+        }, { step: 1, min: 0, max: 200 });
+        this.appendNumberInput(block, 'Radius (m)', Number(effect.radius ?? 3), (value) => {
+          updateAt(index, { radius: Math.max(0.1, value) });
+        }, { step: 0.25, min: 0.1, max: 60 });
+        this.appendNumberInput(block, 'Duration (s, 0 = ∞)', Number(effect.durationSec ?? 10), (value) => {
+          updateAt(index, { durationSec: Math.max(0, value) });
+        }, { step: 1, min: 0, max: 3600 });
+        this.appendSliderInput(block, 'Glow', Number(effect.glowIntensity ?? 1.6), 0, 8, 0.1, (value) => {
+          updateAt(index, { glowIntensity: value });
+        });
+        this.appendCheckbox(block, 'Enabled', effect.enabled !== false, (checked) => {
+          updateAt(index, { enabled: checked });
+        });
+      } else {
+        this.appendNumberInput(block, 'Damage / s', Number(effect.damagePerSecond ?? 5), (value) => {
+          updateAt(index, { damagePerSecond: Math.max(0, value) });
+        }, { step: 1, min: 0, max: 200 });
+        this.appendNumberInput(block, 'Radius (m)', Number(effect.radius ?? 3), (value) => {
+          updateAt(index, { radius: Math.max(0.1, value) });
+        }, { step: 0.25, min: 0.1, max: 60 });
+        this.appendSelectInput(block, 'Affects', String(effect.affect ?? 'all'), [
+          { value: 'all', label: 'Everything' },
+          { value: 'player', label: 'Player only' },
+          { value: 'enemies', label: 'Enemies only' },
+        ], (value) => updateAt(index, { affect: value }));
+        this.appendCheckbox(block, 'Enabled', effect.enabled !== false, (checked) => {
+          updateAt(index, { enabled: checked });
+        });
+      }
+
+      const removeButton = document.createElement('button');
+      removeButton.type = 'button';
+      removeButton.textContent = 'Remove effect';
+      removeButton.style.cssText = 'height:22px;margin-top:4px;border:1px solid var(--suite-border);background:var(--suite-bg-0);color:var(--suite-fg-1);font-size:10px;cursor:pointer;';
+      removeButton.addEventListener('click', () => removeAt(index));
+      block.appendChild(removeButton);
+      section.appendChild(block);
+    });
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;';
+    actions.append(
+      this.createSmallButton('+ Rotate', () => addEffect({
+        kind: 'rotate', axis: 'y', speedDegPerSec: 30, enabled: true,
+      })),
+      this.createSmallButton('+ Fire', () => addEffect({
+        kind: 'burn', damagePerSecond: 8, radius: 3, durationSec: 10, glowIntensity: 1.6, enabled: true,
+      })),
+      this.createSmallButton('+ Damage Zone', () => addEffect({
+        kind: 'damageZone', damagePerSecond: 5, radius: 3, affect: 'all', enabled: true,
+      })),
+    );
+    section.appendChild(actions);
+    return section;
+  }
+
+  private createSmallButton(label: string, onClick: () => void): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.style.cssText = 'height:24px;padding:0 8px;border:1px solid var(--suite-border);background:var(--suite-bg-2);color:var(--suite-fg-0);font-size:10px;cursor:pointer;';
+    button.addEventListener('click', onClick);
+    return button;
   }
 
   private renderMultiSelectionSummary(selectedIds: string[]): void {
+    this.disposePreview();
     this.safeReplaceChildren(this.componentSection);
 
     const summary = document.createElement('div');
@@ -294,12 +839,546 @@ export class InspectorPanel {
     }
   }
 
+  private isTransformEditable(payload: any): boolean {
+    const locked = (payload.components ?? []).find((component: { name: string }) => component.name === 'locked');
+    return locked?.data?.immovable !== true;
+  }
+
+  private getEntityDisplayName(entityId: string, fallback: string): string {
+    const entity = Engine.getEntityManager()?.getEntity(entityId);
+    const label = entity?.getComponent('editorPlacement')?.data?.label;
+    return typeof label === 'string' && label.trim() ? label : fallback;
+  }
+
+  private isBlockoutEntity(payload: any, renderData: any, hasTriggerVolume: boolean): boolean {
+    if (hasTriggerVolume) return true;
+    // Every primitive-style entity benefits from the width/height/depth
+    // controls, prefab-backed or not. Composite prefabs are handled by the
+    // dedicated geometry section instead.
+    const components = payload.components ?? [];
+    if (components.some((component: { name: string }) => component.name === 'prefab')) {
+      return renderData?.meshType !== 'composite' && !renderData?.compositeParts;
+    }
+    const placement = components.find((component: { name: string }) => component.name === 'editorPlacement')?.data;
+    const authoringKind = String(placement?.kind ?? '').toLowerCase();
+    const entityType = String(payload.entityType ?? '').toLowerCase();
+    if (authoringKind === 'primitive' || authoringKind === 'blockout' || authoringKind === 'whitebox') {
+      return true;
+    }
+    return /(?:primitive|blockout|whitebox)/.test(entityType)
+      && ['box', 'cylinder', 'wedge'].includes(String(renderData?.meshType ?? ''));
+  }
+
+  /**
+   * Size controls for the underlying mesh. Composite prefabs scale as a whole
+   * via the transform section, so only a uniform "Model Scale" is offered
+   * there instead of misleading per-part dimensions.
+   */
+  private renderGeometrySection(entityId: string, data: any): HTMLElement {
+    // "Mesh Geometry", not "Geometry".
+    //
+    // The blockout section right below it used to be headed "Geometry /
+    // Blockout" and showed the same three numbers, so the two read as one
+    // section duplicated. They are not: this one writes `render.geometry` (the
+    // mesh the renderer draws) and the other writes the `blockout` component
+    // (the volume used for collision and gameplay). Naming the owner is what
+    // makes the distinction obvious instead of looking like a mistake.
+    const section = this.createSection('Mesh Geometry');
+    const meshType = String(data?.meshType ?? 'box');
+    const isComposite = meshType === 'composite' || Array.isArray(data?.compositeParts);
+
+    if (isComposite) {
+      const partCount = Array.isArray(data?.compositeParts) ? data.compositeParts.length : 0;
+      const info = document.createElement('div');
+      info.textContent = partCount > 0
+        ? `Composite prefab (${partCount} parts) — use Scale below to resize.`
+        : 'Composite prefab — use Scale below to resize.';
+      info.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-bottom:5px;';
+      section.appendChild(info);
+      return section;
+    }
+
+    if (meshType === 'sphere' || meshType === 'capsule') {
+      const geometry = data?.geometry ?? {};
+      const radius = Number(geometry.radius ?? (meshType === 'capsule' ? geometry.capsuleRadius : 1));
+      this.appendNumberInput(section, 'Radius', Number.isFinite(radius) ? radius : 1, (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['geometry', 'radius'], Math.max(0.01, value));
+      }, { step: 0.05, min: 0.01 });
+      if (meshType === 'capsule') {
+        this.appendNumberInput(section, 'Height', Number(geometry.capsuleHeight ?? 1.2), (value) => {
+          this.emitComponentUpdate(entityId, 'render', ['geometry', 'capsuleHeight'], Math.max(0.01, value));
+        }, { step: 0.05, min: 0.01 });
+      } else {
+        this.appendNumberInput(section, 'Segments', Number(geometry.segments ?? 16), (value) => {
+          this.emitComponentUpdate(entityId, 'render', ['geometry', 'segments'], Math.max(3, Math.floor(value)));
+        }, { step: 1, min: 3, max: 64 });
+      }
+      return section;
+    }
+
+    if (meshType === 'plane') {
+      const geometry = data?.geometry ?? {};
+      this.appendNumberInput(section, 'Width', Number(geometry.width ?? 160), (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['geometry', 'width'], Math.max(0.01, value));
+      }, { step: 1, min: 0.01 });
+      this.appendNumberInput(section, 'Depth', Number(geometry.depth ?? 160), (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['geometry', 'depth'], Math.max(0.01, value));
+      }, { step: 1, min: 0.01 });
+      return section;
+    }
+
+    // box / cylinder / cone / wedge and everything else with a sized footprint
+    const geometry = data?.geometry ?? {};
+    const isCylinderLike = meshType === 'cylinder' || meshType === 'cone';
+    if (isCylinderLike) {
+      this.appendNumberInput(section, 'Radius Top', Number(geometry.radiusTop ?? 0.5), (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['geometry', 'radiusTop'], Math.max(0.01, value));
+      }, { step: 0.05, min: 0.01 });
+      this.appendNumberInput(section, 'Radius Bottom', Number(geometry.radiusBottom ?? geometry.radiusTop ?? 0.5), (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['geometry', 'radiusBottom'], Math.max(0.01, value));
+      }, { step: 0.05, min: 0.01 });
+      this.appendNumberInput(section, 'Height', Number(geometry.height ?? 2), (value) => {
+        this.emitComponentUpdate(entityId, 'render', ['geometry', 'height'], Math.max(0.01, value));
+      }, { step: 0.05, min: 0.01 });
+      return section;
+    }
+
+    this.appendNumberInput(section, 'Width', Number(geometry.width ?? 1), (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['geometry', 'width'], Math.max(0.01, value));
+    }, { step: 0.05, min: 0.01 });
+    this.appendNumberInput(section, 'Height', Number(geometry.height ?? 1), (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['geometry', 'height'], Math.max(0.01, value));
+    }, { step: 0.05, min: 0.01 });
+    this.appendNumberInput(section, 'Depth', Number(geometry.depth ?? 1), (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['geometry', 'depth'], Math.max(0.01, value));
+    }, { step: 0.05, min: 0.01 });
+    return section;
+  }
+
+  private renderBlockoutSection(payload: any, renderData: any, triggerData: any): HTMLElement {
+    const section = this.createSection('Blockout Volume');
+    const colliderData = (payload.components ?? []).find((component: { name: string }) => component.name === 'collider')?.data;
+
+    // Read the dimensions from the BLOCKOUT component, because that is what
+    // `commit` writes them to.
+    //
+    // The state object was built from `renderData.geometry` — the mesh
+    // component — while every commit below wrote the whole object into
+    // `blockout`. So the fields displayed one component's numbers and saved
+    // them into another: editing a value emitted a `blockout` update, the panel
+    // re-rendered from `render.geometry`, and the number snapped back to what
+    // the mesh said. Two sections, two sources, and the edit appeared to do
+    // nothing at all.
+    //
+    // `renderGeometrySection` above owns the mesh component and shows the same
+    // three numbers for it. Both sections are legitimate — a blockout volume
+    // and a mesh are different things — but each must read what it writes.
+    const blockout = (payload.components ?? []).find((component: { name: string }) => component.name === 'blockout')?.data
+      ?? {};
+    // Same rule for the form. `renderData.meshType` stays the fallback, because
+    // it is the right seed for an entity that has never had a blockout
+    // component at all.
+    const currentForm = ['box', 'cylinder', 'wedge'].includes(String(blockout.form))
+      ? String(blockout.form)
+      : ['box', 'cylinder', 'wedge'].includes(String(renderData?.meshType))
+        ? String(renderData.meshType)
+        : 'box';
+    const state = {
+      form: currentForm,
+      width: Math.max(0.01, Number(blockout.width ?? 1)),
+      height: Math.max(0.01, Number(blockout.height ?? 1)),
+      depth: Math.max(0.01, Number(blockout.depth ?? 1)),
+      collisionMode: colliderData ? (colliderData.isTrigger ? 'trigger' : 'solid') : 'none',
+      triggerType: String(triggerData?.triggerType ?? 'CustomEvent'),
+      customEvent: String(triggerData?.customEvent ?? 'trigger.custom'),
+      impulse: Math.max(0.01, Number(triggerData?.impulse ?? 12)),
+      enabled: triggerData?.enabled !== false,
+    };
+    const commit = (): void => {
+      this.emitComponentUpdate(payload.entityId, 'blockout', [], { ...state });
+    };
+
+    this.appendSelectInput(section, 'Form', state.form, [
+      { value: 'box', label: 'Box' },
+      { value: 'cylinder', label: 'Cylinder' },
+      { value: 'wedge', label: 'Ramp / Wedge' },
+    ], (value) => {
+      state.form = value as typeof state.form;
+      commit();
+    });
+    this.appendNumberInput(section, 'Width (X)', state.width, (value) => {
+      state.width = Math.max(0.01, value);
+      commit();
+    }, { step: 0.1, min: 0.01 });
+    this.appendNumberInput(section, 'Height (Y)', state.height, (value) => {
+      state.height = Math.max(0.01, value);
+      commit();
+    }, { step: 0.1, min: 0.01 });
+    this.appendNumberInput(section, 'Depth (Z)', state.depth, (value) => {
+      state.depth = Math.max(0.01, value);
+      commit();
+    }, { step: 0.1, min: 0.01 });
+    this.appendSelectInput(section, 'Collision', state.collisionMode, [
+      { value: 'solid', label: 'Solid Collision' },
+      { value: 'trigger', label: 'Trigger Volume' },
+      { value: 'none', label: 'No Collision' },
+    ], (value) => {
+      state.collisionMode = value as typeof state.collisionMode;
+      commit();
+    });
+
+    if (state.collisionMode === 'trigger') {
+      this.appendSelectInput(section, 'Trigger Type', state.triggerType, [
+        { value: 'Checkpoint', label: 'Checkpoint' },
+        { value: 'KillZone', label: 'KillZone' },
+        { value: 'JumpPad', label: 'JumpPad' },
+        { value: 'CustomEvent', label: 'CustomEvent' },
+      ], (value) => {
+        state.triggerType = value as typeof state.triggerType;
+        commit();
+      });
+      if (state.triggerType === 'CustomEvent') {
+        this.appendTextInput(section, 'Event Name', state.customEvent, (value) => {
+          const eventName = value.trim();
+          if (!eventName) return;
+          state.customEvent = eventName;
+          commit();
+        });
+      }
+      if (state.triggerType === 'JumpPad') {
+        this.appendNumberInput(section, 'Upward Impulse', state.impulse, (value) => {
+          state.impulse = Math.max(0.01, value);
+          commit();
+        }, { step: 0.5, min: 0.01 });
+      }
+      this.appendCheckbox(section, 'Enabled', state.enabled, (checked) => {
+        state.enabled = checked;
+        commit();
+      });
+    }
+    return section;
+  }
+
+  /**
+   * Selected-object preview plus its world-space bounds readout.
+   *
+   * Answers the two questions that arise the moment an object is selected:
+   * "what am I looking at?" and "how big is it?". The thumbnail is a real
+   * offscreen Three.js render of the actual render component, so a prefab
+   * composite and a whitebox box are both shown faithfully, and hovering spins
+   * the model so the silhouette is readable from any angle.
+   */
+  private renderPreviewSection(payload: any, renderData: any): HTMLElement {
+    const section = this.createSection('Preview');
+    const entityId = String(payload.entityId);
+
+    const stage = document.createElement('div');
+    stage.style.cssText = [
+      'position:relative',
+      'width:100%',
+      'height:150px',
+      'border:1px solid var(--suite-border)',
+      'background:linear-gradient(180deg, #12161f 0%, #0a0d14 100%)',
+      'overflow:hidden',
+      'box-sizing:border-box',
+    ].join(';');
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 150;
+    canvas.style.cssText = 'display:block;width:100%;height:100%;';
+    canvas.dataset.uiInteractive = 'true';
+    stage.appendChild(canvas);
+
+    const hint = document.createElement('div');
+    hint.textContent = 'Hover to rotate';
+    hint.style.cssText = [
+      'position:absolute',
+      'left:6px',
+      'bottom:4px',
+      'font-size:9px',
+      'color:var(--suite-fg-2)',
+      'pointer-events:none',
+      'user-select:none',
+    ].join(';');
+    stage.appendChild(hint);
+
+    section.appendChild(stage);
+
+    // World-space bounds readout, mirroring the Unreal "Dimensions" block.
+    const boundsLabel = document.createElement('div');
+    boundsLabel.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:10px;color:var(--suite-fg-2);';
+    section.appendChild(boundsLabel);
+
+    this.previewCanvas = canvas;
+    this.previewBoundsLabel = boundsLabel;
+    this.previewEntityId = entityId;
+    this.updateBoundsLabel(entityId);
+
+    this.startPreview(entityId, renderData, canvas);
+    return section;
+  }
+
+  /** Spin the preview model while the pointer is over the thumbnail. */
+  private startPreview(entityId: string, renderData: any, canvas: HTMLCanvasElement): void {
+    this.stopPreviewSpin();
+    if (!this.ensurePreviewRenderer(canvas.width, canvas.height)) return;
+
+    const scene = new THREE.Scene();
+    addStandardPreviewLights(scene);
+    addPreviewGround(scene);
+
+    const object = buildRenderDataPreview({
+      meshType: String(renderData?.meshType ?? 'box'),
+      color: Number(renderData?.color ?? 0x888888),
+      geometry: (renderData?.geometry ?? {}) as Record<string, unknown>,
+    });
+    if (!object) {
+      this.drawPreviewFallback(canvas, String(renderData?.meshType ?? 'mesh'));
+      return;
+    }
+    object.rotation.set(-0.18, 0.4, 0);
+    scene.add(object);
+
+    this.previewScene = scene;
+    this.previewObject = object;
+    this.previewCamera = createPreviewCamera(canvas);
+
+    const render = (): void => {
+      if (!this.previewRenderer || !this.previewScene || !this.previewCamera || !this.previewCanvas) return;
+      this.previewRenderer.render(this.previewScene, this.previewCamera);
+      const ctx = this.previewCanvas.getContext('2d');
+      if (ctx && this.previewRendererCanvas) {
+        ctx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
+        ctx.drawImage(this.previewRendererCanvas, 0, 0, this.previewCanvas.width, this.previewCanvas.height);
+      }
+    };
+
+    render();
+
+    // Hover-to-spin: driven by pointer enter/leave rather than a permanent
+    // rAF loop so an idle inspector costs nothing.
+    const onEnter = (): void => {
+      if (this.previewSpinHandle !== null) return;
+      let last = performance.now();
+      const tick = (timestamp: number): void => {
+        if (!this.previewObject || !this.previewCanvas) {
+          this.previewSpinHandle = null;
+          return;
+        }
+        const dt = Math.max(0, Math.min(0.1, (timestamp - last) / 1000));
+        last = timestamp;
+        this.previewObject.rotation.y += dt * 0.6;
+        this.previewObject.rotation.y %= Math.PI * 2;
+        render();
+        this.previewSpinHandle = requestAnimationFrame(tick);
+      };
+      this.previewSpinHandle = requestAnimationFrame(tick);
+    };
+    const onLeave = (): void => this.stopPreviewSpin();
+    canvas.addEventListener('pointerenter', onEnter);
+    canvas.addEventListener('pointerleave', onLeave);
+  }
+
+  private stopPreviewSpin(): void {
+    if (this.previewSpinHandle === null) return;
+    cancelAnimationFrame(this.previewSpinHandle);
+    this.previewSpinHandle = null;
+  }
+
+  private drawPreviewFallback(canvas: HTMLCanvasElement, label: string): void {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.font = '12px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`no preview: ${label}`, canvas.width / 2, canvas.height / 2);
+  }
+
+  /**
+   * Measure the selected entity from its live collider or render geometry and
+   * report the world-space size. Falls back to the render geometry when the
+   * entity has no collider, and to the transform scale for prefabs whose mesh
+   * size is not expressed in the render component.
+   */
+  private updateBoundsLabel(entityId: string): void {
+    const label = this.previewBoundsLabel;
+    if (!label) return;
+
+    const size = this.measureEntitySize(entityId);
+    if (!size) {
+      if (this.previewBoundsText !== '—') {
+        label.textContent = 'Dimensions: —';
+        this.previewBoundsText = '—';
+      }
+      return;
+    }
+
+    const format = (value: number): string => value.toFixed(2);
+    const w = `W ${format(size.x)}`;
+    const h = `H ${format(size.y)}`;
+    const d = `D ${format(size.z)}`;
+
+    // Recreated only when the numbers actually changed.
+    //
+    // This is called from `syncLiveTransformFields`, which runs once per frame
+    // from the panel's rAF loop. It used to clear the label and build three
+    // fresh `<span>` chips every time — 180 element allocations a second, for
+    // a readout that changes only while the gizmo is moving or a value is
+    // typed. The text compare is the whole fix: when nothing moved, nothing is
+    // touched, and the loop costs three string builds.
+    if (this.previewBoundsText === `${w}|${h}|${d}`) return;
+    this.previewBoundsText = `${w}|${h}|${d}`;
+
+    label.textContent = '';
+    const add = (text: string, title: string): void => {
+      const chip = document.createElement('span');
+      chip.textContent = text;
+      chip.title = title;
+      chip.style.cssText = 'padding:2px 5px;border:1px solid var(--suite-border);background:var(--suite-bg-0);color:var(--suite-fg-1);';
+      label.appendChild(chip);
+    };
+    add(w, 'Width (world X)');
+    add(h, 'Height (world Y)');
+    add(d, 'Depth (world Z)');
+  }
+
+  /** World-space size of an entity, or null when it cannot be determined. */
+  private measureEntitySize(entityId: string): { x: number; y: number; z: number } | null {
+    const entity = Engine.getEntityManager()?.getEntity(entityId);
+    if (!entity) return null;
+
+    const collider = entity.getComponent('collider')?.data as Record<string, any> | undefined;
+    if (collider) {
+      const halfExtents = collider.halfExtents ?? collider.size;
+      const scale = entity.getScale?.() ?? { x: 1, y: 1, z: 1 };
+      const readAxis = (value: unknown, axis: 'x' | 'y' | 'z'): number => {
+        const raw = Array.isArray(value) ? Number(value['xyz'.indexOf(axis)]) : Number((value as any)?.[axis]);
+        return Number.isFinite(raw) && raw !== 0 ? Math.abs(raw) : 1;
+      };
+      return {
+        x: readAxis(halfExtents, 'x') * 2 * Math.abs(Number(scale.x) || 1),
+        y: readAxis(halfExtents, 'y') * 2 * Math.abs(Number(scale.y) || 1),
+        z: readAxis(halfExtents, 'z') * 2 * Math.abs(Number(scale.z) || 1),
+      };
+    }
+
+    const renderData = (entity.getComponent('render')?.data ?? entity.getComponent('renderMesh')?.data) as Record<string, any> | undefined;
+    const geometry = renderData?.geometry as Record<string, any> | undefined;
+    if (renderData && geometry) {
+      const scale = entity.getScale?.() ?? { x: 1, y: 1, z: 1 };
+      const sx = Math.abs(Number(scale.x) || 1);
+      const sy = Math.abs(Number(scale.y) || 1);
+      const sz = Math.abs(Number(scale.z) || 1);
+      const raw = {
+        x: Number(geometry.width ?? NaN),
+        y: Number(geometry.height ?? NaN),
+        z: Number(geometry.depth ?? NaN),
+      };
+      if (Number.isFinite(raw.x) && Number.isFinite(raw.y) && Number.isFinite(raw.z)) {
+        return { x: raw.x * sx, y: raw.y * sy, z: raw.z * sz };
+      }
+      const radius = Number(geometry.radius ?? NaN);
+      if (Number.isFinite(radius)) {
+        const diameter = radius * 2;
+        return { x: diameter * sx, y: diameter * sy, z: diameter * sz };
+      }
+    }
+    return null;
+  }
+
+  private ensurePreviewRenderer(width: number, height: number): boolean {
+    if (typeof document === 'undefined') return false;
+    if (!this.previewRenderer || !this.previewRendererCanvas) {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.style.display = 'none';
+      try {
+        this.previewRenderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+        this.previewRenderer.setClearColor(0x000000, 0);
+        this.previewRenderer.setPixelRatio(1);
+      } catch (error) {
+        // A preview is a nicety: never let a missing WebGL context break the
+        // inspector.
+        console.warn('[InspectorPanel] Preview renderer unavailable', error);
+        this.previewRenderer = null;
+        this.previewRendererCanvas = null;
+        return false;
+      }
+      this.previewRendererCanvas = canvas;
+    } else {
+      if (this.previewRendererCanvas.width !== width || this.previewRendererCanvas.height !== height) {
+        this.previewRendererCanvas.width = width;
+        this.previewRendererCanvas.height = height;
+      }
+      this.previewRenderer.setSize(width, height, false);
+    }
+    return this.previewRenderer !== null;
+  }
+
+  private disposePreview(): void {
+    this.stopPreviewSpin();
+    this.previewScene?.clear();
+    this.previewScene = null;
+    this.previewObject = null;
+    this.previewCamera = null;
+    this.previewCanvas = null;
+    this.previewBoundsLabel = null;
+    this.previewEntityId = null;
+  }
+
+  private renderMaterialSection(entityId: string, data: any): HTMLElement {
+    const section = this.createSection('Material');
+
+    // A composite's colour lives PER PART, in the prefab JSON, and
+    // `applyMaterialSettings` deliberately skips composite subtrees so those
+    // authored values survive. Offering a single top-level swatch here would be
+    // a control that silently does nothing — worse than not offering it, because
+    // it looks like the colours are editable and they are not.
+    if (data?.meshType === 'composite' || Array.isArray(data?.compositeParts)) {
+      const partCount = Array.isArray(data?.compositeParts) ? data.compositeParts.length : 0;
+      const info = document.createElement('div');
+      info.textContent = `Per-part colours (${partCount} parts) — authored in the prefab.`;
+      info.style.cssText = 'font-size:10px;color:var(--suite-fg-2);margin-bottom:5px;';
+      section.appendChild(info);
+      return section;
+    }
+
+    this.appendColorInput(section, 'Color', Number(data?.color ?? 0xffffff), (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['color'], value);
+    });
+    // Surface finish: the texture-mode select is the per-object counterpart to
+    // the Texture Paint tool, which brushes the flag onto whatever is under the
+    // cursor. Picking it here re-projects the object so the user can see which
+    // surfaces are actually paintable before switching tools.
+    this.appendSelectInput(section, 'Surface Finish', String(data?.textureMode ?? 'none'), [
+      { value: 'none', label: 'Default' },
+      { value: 'prototypeGrid', label: 'Prototype Grid' },
+      { value: 'painter', label: 'Painted' },
+    ], (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['textureMode'], value === 'none' ? undefined : value);
+    });
+    this.appendSliderInput(section, 'Roughness', Number(data?.roughness ?? 0.8), 0, 1, 0.01, (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['roughness'], value);
+    });
+    this.appendSliderInput(section, 'Metalness', Number(data?.metalness ?? 0), 0, 1, 0.01, (value) => {
+      this.emitComponentUpdate(entityId, 'render', ['metalness'], value);
+    });
+    this.appendCheckbox(section, 'Wireframe', data?.wireframe === true, (checked) => {
+      this.emitComponentUpdate(entityId, 'render', ['wireframe'], checked);
+    });
+    return section;
+  }
+
   private renderTransformSection(entityId: string, transform: any): HTMLElement {
     const section = this.createSection('Transform');
 
     // Position row
     const positionLabel = document.createElement('div');
-    positionLabel.textContent = 'Position';
+    positionLabel.textContent = 'Position (m)';
     positionLabel.style.cssText = 'font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--suite-fg-2);padding-top:4px;';
     section.appendChild(positionLabel);
 
@@ -307,91 +1386,101 @@ export class InspectorPanel {
     positionRow.style.cssText = 'display:grid;grid-template-columns:repeat(3, 1fr);gap:4px;margin-bottom:8px;';
 
     for (const axis of ['x', 'y', 'z'] as const) {
-      const label = document.createElement('span');
-      label.textContent = axis.toUpperCase();
-      label.style.cssText = 'font-size:9px;color:var(--suite-fg-2);';
-
-      const { container: inputContainer, input } = this.createTransformNumberInput({
-        value: String(transform.position[axis]?.toFixed?.(2) ?? transform.position[axis] ?? 0),
+      const currentValue = Number(transform.position?.[axis] ?? 0);
+      const field = 'position' as const;
+      const inputOptions = {
+        entityId,
+        field,
+        axis,
+        value: currentValue.toFixed(FIELD_DECIMALS.position),
         step: '0.1',
-        onChange: (value) => {
-          gameBus.emit('EDITOR_UPDATE_COMPONENT', {
-            entityId,
-            componentName: 'transform',
-            path: ['position', axis],
-            value,
-            source: 'editor_inspector',
-            timestamp: Date.now(),
-          });
-        },
-      });
-      inputContainer.prepend(label);
+        onChange: (value: number) => this.applyTransformInput(entityId, field, axis, value),
+      };
+      const { container: inputContainer, input } = this.createTransformNumberInput(inputOptions);
+      this.transformInputs.set(this.transformInputKey(entityId, 'position', axis), input);
+      inputContainer.prepend(this.createScrubLabel(axis, inputOptions.value, inputOptions.step, (value) => {
+        // Precision follows the FIELD (position/scale in metres, rotation in
+        // whole degrees), not the axis — comparing an axis against a field name
+        // never matched, so the scrub label always fell back to 0 decimals and
+        // truncated every scrubbed position to an integer.
+        input.value = value.toFixed(FIELD_DECIMALS[field] ?? 2);
+        this.applyTransformInput(entityId, field, axis, value);
+      }));
       positionRow.appendChild(inputContainer);
     }
     section.appendChild(positionRow);
 
     // Rotation row
     const rotationLabel = document.createElement('div');
-    rotationLabel.textContent = 'Rotation';
+    rotationLabel.textContent = 'Rotation (degrees)';
     rotationLabel.style.cssText = 'font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--suite-fg-2);padding-top:4px;';
     section.appendChild(rotationLabel);
 
     const rotationRow = document.createElement('div');
     rotationRow.style.cssText = 'display:grid;grid-template-columns:repeat(3, 1fr);gap:4px;margin-bottom:8px;';
 
-    for (const axis of ['x', 'y', 'z'] as const) {
-      const label = document.createElement('span');
-      label.textContent = axis.toUpperCase();
-      label.style.cssText = 'font-size:9px;color:var(--suite-fg-2);';
-
-      const { container: inputContainer, input } = this.createTransformNumberInput({
-        value: String(transform.rotation[axis]?.toFixed?.(2) ?? transform.rotation?.[axis] ?? 0),
-        step: '0.1',
-        onChange: (value) => {
-          gameBus.emit('EDITOR_UPDATE_COMPONENT', {
-            entityId,
-            componentName: 'transform',
-            path: ['rotation', axis],
-            value,
-            source: 'editor_inspector',
-            timestamp: Date.now(),
-          });
-        },
-      });
-      inputContainer.prepend(label);
+    for (const [axis, labelText] of [['x', 'Pitch'], ['y', 'Yaw'], ['z', 'Roll']] as const) {
+      const degrees = this.radiansToDisplayDegrees(Number(transform.rotation?.[axis] ?? 0));
+      const field = 'rotation' as const;
+      const inputOptions = {
+        entityId,
+        field,
+        axis,
+        value: degrees.toFixed(FIELD_DECIMALS.rotation),
+        step: '1',
+        onChange: (value: number) => this.applyTransformInput(entityId, field, axis, value),
+      };
+      const { container: inputContainer, input } = this.createTransformNumberInput(inputOptions);
+      this.transformInputs.set(this.transformInputKey(entityId, 'rotation', axis), input);
+      inputContainer.prepend(this.createScrubLabel(labelText, inputOptions.value, inputOptions.step, (value) => {
+        input.value = value.toFixed(FIELD_DECIMALS.rotation);
+        this.applyTransformInput(entityId, field, axis, value);
+      }));
       rotationRow.appendChild(inputContainer);
     }
     section.appendChild(rotationRow);
 
     // Scale row
+    const scaleHeader = document.createElement('div');
+    scaleHeader.style.cssText = 'display:flex;align-items:center;gap:6px;';
     const scaleLabel = document.createElement('div');
     scaleLabel.textContent = 'Scale';
-    scaleLabel.style.cssText = 'font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--suite-fg-2);padding-top:4px;';
-    section.appendChild(scaleLabel);
+    scaleLabel.style.cssText = 'flex:1;font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--suite-fg-2);padding-top:4px;';
+    const uniformButton = document.createElement('button');
+    uniformButton.type = 'button';
+    uniformButton.title = 'Uniform Scale Lock';
+    uniformButton.setAttribute('aria-pressed', String(this.uniformScaleLocked));
+    uniformButton.textContent = this.uniformScaleLocked ? '🔒 Uniform' : '🔓 Uniform';
+    uniformButton.style.cssText = 'height:22px;border:1px solid var(--suite-border);background:var(--suite-bg-0);color:var(--suite-fg-1);font-size:9px;cursor:pointer;';
+    uniformButton.addEventListener('click', () => {
+      this.uniformScaleLocked = !this.uniformScaleLocked;
+      uniformButton.textContent = this.uniformScaleLocked ? '🔒 Uniform' : '🔓 Uniform';
+      uniformButton.setAttribute('aria-pressed', String(this.uniformScaleLocked));
+    });
+    scaleHeader.append(scaleLabel, uniformButton);
+    section.appendChild(scaleHeader);
 
     const scaleRow = document.createElement('div');
     scaleRow.style.cssText = 'display:grid;grid-template-columns:repeat(3, 1fr);gap:4px;margin-bottom:8px;';
 
     for (const axis of ['x', 'y', 'z'] as const) {
-      const label = document.createElement('span');
-      label.textContent = axis.toUpperCase();
-      label.style.cssText = 'font-size:9px;color:var(--suite-fg-2);';
-
-      const { container: inputContainer, input } = this.createTransformNumberInput({
-        value: String(transform.scale[axis]?.toFixed?.(2) ?? transform.scale?.[axis] ?? 1),
+      const currentValue = Number(transform.scale?.[axis] ?? 1);
+      const field = 'scale' as const;
+      const inputOptions = {
+        entityId,
+        field,
+        axis,
+        value: currentValue.toFixed(FIELD_DECIMALS.scale),
         step: '0.1',
-        onChange: (value) => {
-          gameBus.emit('EDITOR_UPDATE_COMPONENT', {
-            entityId,
-            componentName: 'transform',
-            path: ['scale', axis],
-            value,
-            source: 'editor_inspector',
-            timestamp: Date.now(),
-          });
-        },
-      });
-      inputContainer.prepend(label);
+        min: '0.01',
+        onChange: (value: number) => this.applyTransformInput(entityId, field, axis, value),
+      };
+      const { container: inputContainer, input } = this.createTransformNumberInput(inputOptions);
+      this.transformInputs.set(this.transformInputKey(entityId, 'scale', axis), input);
+      inputContainer.prepend(this.createScrubLabel(axis.toUpperCase(), inputOptions.value, inputOptions.step, (value) => {
+        input.value = value.toFixed(FIELD_DECIMALS.scale);
+        this.applyTransformInput(entityId, field, axis, value);
+      }));
       scaleRow.appendChild(inputContainer);
     }
     section.appendChild(scaleRow);
@@ -399,7 +1488,12 @@ export class InspectorPanel {
     return section;
   }
 
-  private createTransformNumberInput(options: { value: string; step: string; onChange: (value: number) => void }): { container: HTMLDivElement; input: HTMLInputElement } {
+  private createTransformNumberInput(options: {
+    value: string;
+    step: string;
+    min?: string;
+    onChange: (value: number) => void;
+  }): { container: HTMLDivElement; input: HTMLInputElement } {
     const container = document.createElement('div');
     container.style.cssText = 'display:flex;flex-direction:column;gap:2px;position:relative;';
 
@@ -407,14 +1501,17 @@ export class InspectorPanel {
     input.type = 'number';
     input.value = options.value;
     input.step = options.step;
+    if (options.min !== undefined) input.min = options.min;
     input.style.cssText = 'width:100%;height:24px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 26px 0 4px;box-sizing:border-box;';
     input.dataset.uiInteractive = 'true';
 
-    input.addEventListener('change', () => {
+    const commitValue = (): void => {
       const value = Number.parseFloat(input.value);
       if (!Number.isFinite(value)) return;
       options.onChange(value);
-    });
+    };
+    input.addEventListener('input', commitValue);
+    input.addEventListener('change', commitValue);
 
     const arrows = document.createElement('div');
     arrows.style.cssText = 'position:absolute;top:50%;right:4px;transform:translateY(-50%);display:flex;flex-direction:column;gap:1px;';
@@ -436,6 +1533,143 @@ export class InspectorPanel {
     arrows.append(createArrowButton('▲', Number(options.step)), createArrowButton('▼', -Number(options.step)));
     container.append(input, arrows);
     return { container, input };
+  }
+
+  private createScrubLabel(
+    text: string,
+    initialValue: string,
+    step: string,
+    onCommit: (value: number) => void,
+  ): HTMLSpanElement {
+    const label = document.createElement('span');
+    label.textContent = text;
+    label.title = 'Click and drag horizontally to scrub';
+    label.style.cssText = [
+      'font-size:9px',
+      'font-weight:600',
+      'color:var(--suite-fg-2)',
+      'cursor:ew-resize',
+      'user-select:none',
+      'touch-action:none',
+      'padding:1px 2px',
+      'border-radius:2px',
+    ].join(';');
+
+    let startX = 0;
+    let startValue = 0;
+    let dragging = false;
+    const sensitivity = Number(step) <= 0.1 ? 0.01 : 1;
+
+    label.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dragging = true;
+      startX = event.clientX;
+      startValue = Number.parseFloat(label.dataset.value ?? initialValue) || 0;
+      label.setPointerCapture?.(event.pointerId);
+    });
+    label.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      const multiplier = event.shiftKey ? 0.1 : 1;
+      const next = Math.round((startValue + (event.clientX - startX) * sensitivity * multiplier) / sensitivity) * sensitivity;
+      label.dataset.value = String(next);
+      onCommit(next);
+    });
+    const stopScrubbing = (event: PointerEvent): void => {
+      if (!dragging) return;
+      dragging = false;
+      label.releasePointerCapture?.(event.pointerId);
+    };
+    label.addEventListener('pointerup', stopScrubbing);
+    label.addEventListener('pointercancel', stopScrubbing);
+    return label;
+  }
+
+  private transformInputKey(entityId: string, field: 'position' | 'rotation' | 'scale', axis: 'x' | 'y' | 'z'): string {
+    return `${entityId}:${field}:${axis}`;
+  }
+
+  private applyTransformInput(
+    entityId: string,
+    field: 'position' | 'rotation' | 'scale',
+    axis: 'x' | 'y' | 'z',
+    displayValue: number,
+  ): void {
+    if (!Number.isFinite(displayValue)) return;
+    const value = field === 'rotation' ? this.displayDegreesToRadians(displayValue) : displayValue;
+    if (field === 'scale' && this.uniformScaleLocked) {
+      const scale = Math.max(0.01, value);
+      gameBus.emit('EDITOR_UPDATE_COMPONENT', {
+        entityId,
+        componentName: 'transform',
+        path: ['scale'],
+        value: { x: scale, y: scale, z: scale },
+        source: 'editor_inspector',
+        timestamp: Date.now(),
+      });
+      Engine.getGizmoSystem()?.refreshSelectedTransform();
+      return;
+    }
+
+    gameBus.emit('EDITOR_UPDATE_COMPONENT', {
+      entityId,
+      componentName: 'transform',
+      path: [field, axis],
+      value,
+      source: 'editor_inspector',
+      timestamp: Date.now(),
+    });
+    Engine.getGizmoSystem()?.refreshSelectedTransform();
+  }
+
+  private radiansToDisplayDegrees(radians: number): number {
+    const degrees = radians * 180 / Math.PI;
+    return ((degrees % 360) + 360) % 360;
+  }
+
+  private displayDegreesToRadians(degrees: number): number {
+    // Normalize, then convert. This used to route the DEGREES value back
+    // through `radiansToDisplayDegrees` first, which multiplies by 180/PI as if
+    // it were radians: typing 270 produced 270 * 180/PI = 15469.86…, wrapped to
+    // 349.86°, and committed 6.106 rad instead of the 3PI/2 the field was
+    // showing. Every rotation edit was corrupted — the number field, the ▲/▼
+    // buttons and the scrub label all feed this. Normalizing keeps the round
+    // trip stable (the field displays 0..360), which is all the old call was
+    // ever for.
+    const normalized = ((degrees % 360) + 360) % 360;
+    // Divide before multiplying. `normalized * Math.PI / 180` rounds the product
+    // first, which lands whole-degree values a ULP away from the radian figure
+    // the entity actually holds; this form divides exactly for them.
+    return (normalized / 180) * Math.PI;
+  }
+
+  private syncLiveTransformFields(): void {
+    if (this.transformInputs.size === 0) return;
+    const selectedId = this.options.selectionStore.getState().nodeId;
+    const entity = selectedId ? Engine.getEntityManager()?.getEntity(selectedId) : null;
+    if (!entity) return;
+
+    const position = entity.getPosition();
+    const rotation = entity.getRotation();
+    const scale = entity.getScale();
+    const values: Record<string, string> = {
+      [this.transformInputKey(entity.id, 'position', 'x')]: position.x.toFixed(2),
+      [this.transformInputKey(entity.id, 'position', 'y')]: position.y.toFixed(2),
+      [this.transformInputKey(entity.id, 'position', 'z')]: position.z.toFixed(2),
+      [this.transformInputKey(entity.id, 'rotation', 'x')]: this.radiansToDisplayDegrees(rotation.x).toFixed(1),
+      [this.transformInputKey(entity.id, 'rotation', 'y')]: this.radiansToDisplayDegrees(rotation.y).toFixed(1),
+      [this.transformInputKey(entity.id, 'rotation', 'z')]: this.radiansToDisplayDegrees(rotation.z).toFixed(1),
+      [this.transformInputKey(entity.id, 'scale', 'x')]: scale.x.toFixed(2),
+      [this.transformInputKey(entity.id, 'scale', 'y')]: scale.y.toFixed(2),
+      [this.transformInputKey(entity.id, 'scale', 'z')]: scale.z.toFixed(2),
+    };
+    for (const [key, input] of this.transformInputs) {
+      const value = values[key];
+      if (value !== undefined && document.activeElement !== input) input.value = value;
+    }
+    // Keep the dimensions readout in step with gizmo drags and typed scale
+    // values, so W/H/D always describe the object as it currently stands.
+    if (this.previewEntityId === entity.id) this.updateBoundsLabel(entity.id);
   }
 
   private renderComponentSection(entityId: string, component: { name: string; data: any }): HTMLElement {
@@ -628,6 +1862,62 @@ export class InspectorPanel {
     section.appendChild(row);
   }
 
+  private appendSliderInput(
+    section: HTMLElement,
+    labelText: string,
+    initial: number,
+    min: number,
+    max: number,
+    step: number,
+    onCommit: (value: number) => void,
+  ): void {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:grid;grid-template-columns:110px 1fr 42px;align-items:center;gap:6px;margin-bottom:5px;';
+    const label = document.createElement('span');
+    label.textContent = labelText;
+    label.style.cssText = 'font-size:11px;color:var(--suite-fg-2);';
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(initial);
+    input.style.cssText = 'width:100%;accent-color:var(--suite-accent);';
+    const value = document.createElement('span');
+    value.textContent = initial.toFixed(2);
+    value.style.cssText = 'font-size:10px;color:var(--suite-fg-1);text-align:right;';
+    const commit = (): void => {
+      const next = Math.min(max, Math.max(min, Number.parseFloat(input.value)));
+      if (!Number.isFinite(next)) return;
+      value.textContent = next.toFixed(2);
+      onCommit(next);
+    };
+    input.addEventListener('input', commit);
+    row.append(label, input, value);
+    section.appendChild(row);
+  }
+
+  private appendTextInput(
+    section: HTMLElement,
+    labelText: string,
+    initial: string,
+    onCommit: (value: string) => void,
+  ): void {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:6px;margin-bottom:4px;';
+    const label = document.createElement('span');
+    label.textContent = labelText;
+    label.style.cssText = 'font-size:11px;color:var(--suite-fg-2);width:110px;';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = initial;
+    input.style.cssText = 'width:150px;height:24px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 8px;box-sizing:border-box;';
+    input.dataset.uiInteractive = 'true';
+    input.addEventListener('change', () => onCommit(input.value));
+    row.append(label, input);
+    section.appendChild(row);
+  }
+
   private appendSelectInput(
     section: HTMLElement,
     labelText: string,
@@ -724,16 +2014,32 @@ export class InspectorPanel {
 
   private updateToolButtons(): void {
     const setState = (button: HTMLButtonElement, active: boolean): void => {
-      button.style.background = active ? 'var(--suite-bg-selected)' : 'var(--suite-bg-2)';
+      // `--suite-bg-3`, not `--suite-bg-selected`.
+      //
+      // `ThemeManager` defines bg-0..bg-3 and nothing called "selected", so
+      // every active tool button resolved `var(--suite-bg-selected)` to an
+      // invalid value. The property then fell back to `initial`, which for
+      // `background` means transparent — the active tool lost its background
+      // entirely and the only remaining cue was the border colour. bg-3 is
+      // the lightest step in the scale, which is what "selected" was asking
+      // for in the first place.
+      button.style.background = active ? 'var(--suite-bg-3)' : 'var(--suite-bg-2)';
       button.style.borderColor = active ? 'var(--suite-accent)' : 'var(--suite-border)';
       button.style.color = 'var(--suite-fg-0)';
       button.style.fontWeight = active ? 'bold' : 'normal';
+      // Expose the active tool to assistive tech and to the e2e/diagnostic
+      // hooks: without this there is no way to confirm from the DOM that a tool
+      // click actually committed its state transition.
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      button.dataset.active = active ? 'true' : 'false';
     };
 
     setState(this.selectToolButton, this.currentEditorTool === 'SELECT' && this.currentEditorMode === 'OBJECT_SELECT');
     setState(this.paintToolButton, this.currentEditorTool === 'PAINT');
     setState(this.whiteboxToolButton, this.currentEditorTool === 'WHITEBOX');
     setState(this.splineToolButton, this.currentEditorMode === 'SPLINE_DRAFTING');
+    setState(this.terrainToolButton, this.currentEditorTool === 'TERRAIN');
+    setState(this.textureToolButton, this.currentEditorTool === 'TEXTURE');
   }
 
   private emitPainterConfigChanged(): void {
@@ -890,32 +2196,124 @@ export class InspectorPanel {
     this.toolOptionsSection.style.display = 'block';
   }
 
+  private renderTexturePaintOptions(): void {
+    this.safeReplaceChildren(this.toolOptionsSection);
+    const section = this.createSection('Texture Paint');
+    const instruction = document.createElement('div');
+    instruction.textContent = 'Paint the ground or authored whitebox surfaces with the selected material.';
+    instruction.style.cssText = 'font-size:11px;color:var(--suite-fg-2);margin-bottom:8px;';
+    section.appendChild(instruction);
+
+    const modeRow = document.createElement('div');
+    modeRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;';
+    modeRow.append(document.createTextNode('Paint Mode'));
+    const modeSelect = document.createElement('select');
+    modeSelect.style.cssText = 'flex:1;height:28px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 8px;';
+    for (const [value, label] of [['brushed', 'Brushed Texture'], ['material', 'Assign Material']] as const) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      modeSelect.appendChild(option);
+    }
+    modeSelect.value = this.texturePaintConfig.paintMode;
+    modeSelect.addEventListener('change', () => {
+      this.texturePaintConfig.paintMode = modeSelect.value as 'brushed' | 'material';
+      this.emitTexturePaintConfigChanged();
+    });
+    modeRow.appendChild(modeSelect);
+    section.appendChild(modeRow);
+
+    const textureRow = document.createElement('div');
+    textureRow.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-bottom:8px;';
+    const textureLabel = document.createElement('span');
+    textureLabel.textContent = 'Texture';
+    textureLabel.style.cssText = 'font-size:11px;color:var(--suite-fg-2);';
+    const textureSelect = document.createElement('select');
+    textureSelect.style.cssText = 'width:100%;height:28px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 8px;';
+    for (const [value, label] of [
+      ['grass', 'Grass'],
+      ['dirt', 'Dirt'],
+      ['brick', 'Brick'],
+      ['concrete', 'Concrete'],
+      ['wood', 'Wood'],
+    ] as const) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      textureSelect.appendChild(option);
+    }
+    textureSelect.value = this.texturePaintConfig.selectedTexture;
+    textureSelect.addEventListener('change', () => {
+      this.texturePaintConfig.selectedTexture = textureSelect.value as GroundTextureKind;
+      this.emitTexturePaintConfigChanged();
+    });
+    textureRow.append(textureLabel, textureSelect);
+    section.appendChild(textureRow);
+
+    const radiusInput = document.createElement('input');
+    radiusInput.type = 'range';
+    radiusInput.min = '0.5';
+    radiusInput.max = '10';
+    radiusInput.step = '0.5';
+    radiusInput.value = String(this.texturePaintConfig.brushRadius);
+    const radiusValue = document.createElement('span');
+    radiusValue.textContent = `${this.texturePaintConfig.brushRadius.toFixed(1)} units`;
+    const radiusRow = document.createElement('div');
+    radiusRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;';
+    radiusRow.append(document.createTextNode('Brush radius'), radiusInput, radiusValue);
+    radiusInput.addEventListener('input', () => {
+      this.texturePaintConfig.brushRadius = Number.parseFloat(radiusInput.value);
+      radiusValue.textContent = `${this.texturePaintConfig.brushRadius.toFixed(1)} units`;
+      this.emitTexturePaintConfigChanged();
+    });
+    section.appendChild(radiusRow);
+
+    const strengthInput = document.createElement('input');
+    strengthInput.type = 'range';
+    strengthInput.min = '0.1';
+    strengthInput.max = '1';
+    strengthInput.step = '0.05';
+    strengthInput.value = String(this.texturePaintConfig.strength);
+    const strengthValue = document.createElement('span');
+    strengthValue.textContent = `${Math.round(this.texturePaintConfig.strength * 100)}%`;
+    const strengthRow = document.createElement('div');
+    strengthRow.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    strengthRow.append(document.createTextNode('Opacity'), strengthInput, strengthValue);
+    strengthInput.addEventListener('input', () => {
+      this.texturePaintConfig.strength = Number.parseFloat(strengthInput.value);
+      strengthValue.textContent = `${Math.round(this.texturePaintConfig.strength * 100)}%`;
+      this.emitTexturePaintConfigChanged();
+    });
+    section.appendChild(strengthRow);
+
+    this.toolOptionsSection.appendChild(section);
+    this.toolOptionsSection.style.display = 'block';
+    this.emitTexturePaintConfigChanged();
+  }
+
+  private emitTexturePaintConfigChanged(): void {
+    emitGroundTexturePaintConfig({
+      ...this.texturePaintConfig,
+      surfaceId: 'static_level_ground',
+    });
+  }
+
   private renderPaintToolOptions(): void {
     this.safeReplaceChildren(this.toolOptionsSection);
 
     const section = this.createSection('Paint Tool');
     const instruction = document.createElement('div');
-    instruction.textContent = 'Choose a foliage prefab to paint onto the ground.';
+    instruction.textContent = 'Choose one of the three foliage test prefabs, then click and drag across the ground.';
     instruction.style.cssText = 'font-size:11px;color:var(--suite-fg-2);margin-bottom:6px;';
     section.appendChild(instruction);
 
-    const paintablePrefabs = Engine.getEditorMenu()?.getSpawnLibraryEntries()?.filter((entry) => {
-      const category = String(entry.category ?? '').toLowerCase();
-      const label = String(entry.label ?? '').toLowerCase();
-      const id = String(entry.id ?? '').toLowerCase();
-      return category.includes('foliage')
-        || category.includes('flora')
-        || label.includes('foliage')
-        || label.includes('flora')
-        || label.includes('mushroom')
-        || label.includes('vegetation')
-        || id.startsWith('foliage_')
-        || id.startsWith('vegetation_');
-    }) ?? [];
+    const paintablePrefabs = resolveFoliagePaintTestPrefabs(
+      Engine.getEditorMenu()?.getSpawnLibraryEntries() ?? [],
+    );
 
     if (paintablePrefabs.length === 0) {
       const empty = document.createElement('div');
-      empty.textContent = 'No foliage spawn entries are available yet.';
+      empty.textContent = 'The three foliage test prefabs are not registered yet.';
       empty.style.cssText = 'font-size:11px;color:var(--suite-fg-2);padding:8px 0;';
       section.appendChild(empty);
       this.toolOptionsSection.appendChild(section);
@@ -1037,6 +2435,11 @@ export class InspectorPanel {
     // Hide tool options by default
     this.toolOptionsSection.style.display = 'none';
     this.safeReplaceChildren(this.toolOptionsSection);
+
+    if (this.currentEditorTool === 'TEXTURE') {
+      this.renderTexturePaintOptions();
+      return;
+    }
 
     if (this.currentEditorTool === 'PAINT') {
       this.renderPaintToolOptions();

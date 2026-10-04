@@ -1,0 +1,1227 @@
+/**
+ * FrontierPackRuntime — the server-authoritative frontier mob population.
+ *
+ * THIS IS A PORT, NOT A MOVE. The client still owns its own pack system
+ * (`FrontierPackSystem`, `FrontierCrowdSystem`, `FrontierPackSpawner`) for the
+ * single-player case, and nothing here imports any of them. The sprint plan is
+ * explicit that shared code between client and server is the failure mode to
+ * avoid: those three systems sit on the client side of a layering boundary and
+ * pull in entity managers, meshes and the crowd grid. Coupling the server to
+ * them would make the server untestable without a browser and would mean a
+ * rendering change could break replication.
+ *
+ * So everything here is written against plain numbers. That is also why it is
+ * readable: the whole runtime is a Map of structs and a tick function.
+ *
+ * WHY STRUCTURED ARRAYS AND NOT OBJECTS
+ * -------------------------------------
+ * The claim that the client's `FrontierCrowdSystem` is allocation-free was
+ * verified (`Float32Array`, `MAX_ACTORS = 256`) — but that property belongs to
+ * the *original*, and this sprint plan's own open question says so explicitly:
+ * the properties of the original do not transfer to a reimplementation. So
+ * this is SoA from the start rather than copied afterwards, and the numbers
+ * are exposed through `getDiagnostics()` so the assumption can be measured
+ * instead of assumed. See the open question in the plan, section 7.5.
+ *
+ * THE ZONE MODEL
+ * --------------
+ * Shared zones, not per-player phasing. The design decision is recorded in
+ * memory (`aurelia-design-decisions.md` §2): players standing together must be
+ * able to attack the same mob, and per-player zones cause ghosting — player A
+ * sees mobs player B cannot, and A's hits land on things B does not know
+ * exist. So a mob belongs to a zone, a zone is simulated once, and the number
+ * of mobs a zone costs does not grow with the player count.
+ */
+
+import { type Vec3 } from '../sessionContracts';
+import {
+  MAX_FRONTIER_PACK_ACTORS,
+  PACK_ARCHETYPES,
+  PACK_ARCHETYPES_BY_ID,
+  encodePackState,
+  PACK_ATTACK_WINDUP_SECONDS,
+  PACK_ATTACK_COOLDOWN_SECONDS,
+  type FrontierPackPlayerView,
+  type PackMobArchetype,
+  type PackMobState,
+} from '@shared/contracts';
+
+export { MAX_FRONTIER_PACK_ACTORS, PACK_ARCHETYPES, PACK_ARCHETYPES_BY_ID };
+// `FrontierPackPlayerView` is deliberately NOT re-exported here. It is exported
+// further down, next to the port that actually uses it, where it carries a
+// comment saying which shape it is. Listing it in both places is a duplicate
+// identifier, and keeping the bulk list free of it means there is exactly one
+// place in this file that names it.
+export type { PackMobArchetype, PackMobState };
+
+/** A zone: a shared spawn area simulated once for every player in it. */
+export interface PackZone {
+  id: string;
+  center: Vec3;
+  radius: number;
+  /** How many mobs this zone should keep alive. Re-evaluated every tick. */
+  populationTarget: number;
+  /**
+   * Zone tier, drives which archetypes spawn here.
+   *
+   * NOT "1-6": the authored table reaches 12 (`verdant-hollow`). `rollArchetype`
+   * handled 12 correctly all along; the old comment claiming a 1-6 range was
+   * stale and would have led someone to clamp it.
+   */
+  tier: number;
+  /**
+   * How many authored spawn points this zone has. Zero or less means "no
+   * authored spawners, fall back to the whole disc".
+   *
+   * Authored per zone (3-6) and previously dropped on the floor by
+   * `_armFrontierPackZones`, which mapped only radius/cap/level. Mobs were
+   * then scattered across the entire disc rather than around the points the
+   * level designer actually placed.
+   */
+  spawnerCount: number;
+  /**
+   * How far, in metres, a mob may spawn from its chosen spawner.
+   *
+   * Authored per zone (12-16 m). This is the number that expresses the
+   * intended density: without it, `populationCap: 4` in a 64 m radius meadow
+   * could place all four mobs 60 m from the centre.
+   */
+  spawnRadius: number;
+}
+
+/** The player shape the pack reads. Re-exported from the shared contract. */
+export type { FrontierPackPlayerView };
+
+/** Everything the runtime needs from the outside world, as ports. */
+export interface FrontierPackRuntimePorts {
+  /**
+   * Live players. Read-only — the runtime never writes to a player, and the
+   * player's own health is the server's, not the pack's.
+   */
+  getPlayers: () => FrontierPackPlayerView[];
+  /**
+   * Is this position legal ground for a capsule of this radius?
+   *
+   * Mandatory, not optional. A pack runtime that could spawn into a wall would
+   * reproduce the soft-lock class of bug the player spawn logic has hit three
+   * times, and 50 mobs make it fifty times more likely.
+   */
+  isPositionUsable: (position: Vec3, radius: number) => boolean;
+  /** Seeded PRNG in [0, 1). `Math.random()` is forbidden — see the mob module. */
+  random: () => number;
+  /** Session id, used to make object ids unique. */
+  sessionId: string;
+  /**
+   * Apply damage to a player. Injected rather than reaching into the player map
+   * so the pack's combat resolution is testable without a session.
+   */
+  applyDamageToPlayer: (playerId: string, amount: number, sourceId: string) => void;
+  /**
+   * Roll a drop for a dead mob, placed at the mob's position.
+   *
+   * The roller takes the position rather than inventing one: the pack knows
+   * where the mob died and the loot table knows nothing about the world, so
+   * keeping the position out here means the roll stays a pure function of
+   * (archetype, rng) and can be tested without a world.
+   */
+  rollLoot: (archetype: PackMobArchetype, position: Vec3, roll: () => number) => FrontierLootDrop[];
+}
+
+export interface FrontierLootDrop {
+  itemId: string;
+  quantity: number;
+  position: Vec3;
+  /** World-object id the server will own once this drop is placed. */
+  worldObjectId: string;
+  /**
+   * Phase 4: the smith roll that already happened for this drop.
+   *
+   * ROLLED AT DEATH, PERSISTED ON PICKUP. That ordering is the whole reason
+   * this field exists: `attemptSmithRoll` runs when the mob dies, so the
+   * outcome is known long before anyone walks over the corpse. Rolling again
+   * at pickup would mean a player could reroll by walking away and coming back,
+   * and a player who picks up a drop, sees it, and drops it must get the SAME
+   * item back — not a new roll on the same corpse.
+   *
+   * Absent for drops from a table with no smith roll attached. Absence means
+   * "no metadata", not "level zero": `ServerInventoryWriter` treats a missing
+   * level as a stackable plain item and a present one as a distinct instance.
+   */
+  enhancementLevel?: number;
+  /** Set when the roll produced a corrupted weapon. Blocks it at the gate. */
+  isCorrupted?: boolean;
+  /** Rolled affixes, opaque to the inventory. */
+  affixes?: string[];
+  /** Which table produced this drop, for analytics and for a rebuild. */
+  sourceTableId?: string;
+}
+
+/**
+ * What one `damageMob` call actually did.
+ *
+ * Exists because "a list of drops" could not say whether anything died. Every
+ * consumer that is not the loot placer — a quest kill counter, a kill feed,
+ * per-killer attribution, an exp award — needs to know that a death happened,
+ * and the array shape made a dry kill indistinguishable from a survivable one.
+ *
+ * `archetypeId` and `position` are captured before the mob's slot is recycled,
+ * which is the only moment they are true. Reading them from a consumer after the
+ * fact would describe whichever mob now occupies the slot.
+ *
+ * `killedByPlayerId` is the shooter as the command layer saw them. It is
+ * reported whether or not anything consumes it yet.
+ */
+export interface FrontierMobDeath {
+  died: true;
+  /** The archetype that died, e.g. `pack_common_mid`. */
+  archetypeId: string;
+  /** Where it died, captured before the slot was released. */
+  position: Vec3;
+  /** The player credited with the kill, as passed down from `player_shoot`. */
+  killedByPlayerId: string;
+  /** What it dropped. Empty is normal — every table has a `nothingChance`. */
+  drops: FrontierLootDrop[];
+}
+
+/** The union `damageMob` returns, so callers narrow on `died`. */
+export type FrontierMobDamageOutcome = FrontierMobDeath | { died: false };
+
+/**
+ * The "no mob, or the mob lived" case, as a frozen singleton.
+ *
+ * Every non-death path returns this same object. A fresh literal per call would
+ * allocate on a path that runs once per bullet, and the value carries no
+ * information — a caller that needs to distinguish "no such mob" from "survived"
+ * should ask `getMobCount()` or the snapshot, not infer it from this.
+ *
+ * `Object.freeze` is not decoration. Without it a consumer that wrote
+ * `outcome.drops.push(...)` would mutate the ONE shared alive-record, and the
+ * next non-lethal bullet anywhere in the session would return a death carrying
+ * somebody else's fabricated drop. The freeze is what makes returning a shared
+ * object safe at all.
+ *
+ * Annotated `as const` rather than `as FrontierMobDamageOutcome` so the type
+ * stays `{ readonly died: false }` and NOT the whole union. Widening it to the
+ * union here would erase the discriminant at the declaration, and a caller could
+ * assign this into a `FrontierMobDeath` slot with no error — which is the one
+ * thing the union exists to prevent. It is still assignable to
+ * `FrontierMobDamageOutcome` at every return site, because that is a supertype.
+ */
+export const ALIVE_MOB_DAMAGE: { readonly died: false } = Object.freeze({ died: false });
+
+/**
+ * The runtime.
+ *
+ * A Map of live mobs keyed by a stable index, plus the SoA side-arrays that
+ * carry the per-frame state. The duplication is deliberate: the SoA arrays are
+ * what the tick reads in a tight loop, while the Map is what a snapshot, a
+ * damage lookup or a debug query reads. Keeping one representation and casting
+ * it into the other every tick would allocate exactly what the SoA layout
+ * exists to avoid.
+ */
+export class FrontierPackRuntime {
+  private readonly ports: FrontierPackRuntimePorts;
+  private readonly zones: PackZone[] = [];
+
+  /** Stable index -> mob. The authoritative identity map. */
+  private readonly mobs = new Map<number, FrontierPackMob>();
+  private nextDropSequence = 0;
+
+  // ── Slot allocator: generational, so an index is recycled safely ──────────
+  //
+  // The index is a SLOT (the SoA arrays below are indexed by it) and a slot has
+  // to come back when a mob dies, or a long session runs the pool dry. It used
+  // to be a monotonic counter, which meant the pool was really a one-way
+  // ticket: `MAX_FRONTIER_PACK_ACTORS` is 256, `spawnMob` returned null forever
+  // once 256 mobs had EVER been spawned, and `clear()` did not reset the
+  // counter — so a session's frontier population died permanently and silently
+  // after a few minutes of play.
+  //
+  // Recycling an index is only safe if a stale reference to the previous
+  // occupant can be told apart from the current one. That is what
+  // `slotGeneration` is for: the generation is bumped on release and travels
+  // with the mob on the wire (see `PackMobSnapshot.g`), so a snapshot for a
+  // dead mob is rejected instead of being applied to whoever took its slot.
+  // Without it, recycling would introduce the ghost-hit bug rather than
+  // remove one.
+
+  /** Slot -> generation. Bumped on every release. Never reset by `clear()`. */
+  private readonly slotGeneration = new Uint16Array(MAX_FRONTIER_PACK_ACTORS);
+  /** LIFO free-slot stack, pre-filled descending so the first spawn takes 0. */
+  private readonly freeSlots = new Uint32Array(MAX_FRONTIER_PACK_ACTORS);
+  private freeSlotCount = 0;
+
+  // ── SoA state, indexed by the mob's slot ──────────────────────────────────
+  // Written ONCE per tick by `syncSoaFromMobs` and read by the snapshot path.
+  // The per-mob Map above stays the authority; these arrays exist so a
+  // snapshot is a straight read over contiguous memory instead of a walk of
+  // 256 objects.
+  //
+  // There is deliberately no target index here. A target is a player id, not a
+  // slot, and encoding it as a slot index would need a second lookup table to
+  // resolve back — an array that exists to be converted, which is a worse design
+  // than the string it replaced. The snapshot carries the mob's state bit, not
+  // its target, and the client does not need to know who a mob is chasing.
+  private readonly soaState = new Uint8Array(MAX_FRONTIER_PACK_ACTORS);
+  private readonly soaHealth = new Float32Array(MAX_FRONTIER_PACK_ACTORS);
+  private readonly soaPosX = new Float32Array(MAX_FRONTIER_PACK_ACTORS);
+  private readonly soaPosY = new Float32Array(MAX_FRONTIER_PACK_ACTORS);
+  private readonly soaPosZ = new Float32Array(MAX_FRONTIER_PACK_ACTORS);
+  private readonly soaYaw = new Float32Array(MAX_FRONTIER_PACK_ACTORS);
+
+  private lastTickSpawned = 0;
+  private lastTickRemoved = 0;
+  private lastTickDamageEvents = 0;
+  private lastDropsSpawned = 0;
+
+  constructor(ports: FrontierPackRuntimePorts) {
+    this.ports = ports;
+    // Generations start at 1, never 0, so a `g` of 0 on the wire is always a
+    // malformed record rather than a legitimate "first use of this slot".
+    this.slotGeneration.fill(1);
+    this.resetSlotAllocator();
+  }
+
+  /**
+   * Refill the free-slot stack with every slot, lowest index last.
+   *
+   * Descending order means the first pop returns slot 0, so an unfilled pool
+   * hands out indices in ascending order and a mob's first index is its
+   * position in the initial spawn order — the same ordering the old monotonic
+   * counter produced, which keeps the existing tests' expectations meaningful.
+   */
+  private resetSlotAllocator(): void {
+    for (let i = 0; i < MAX_FRONTIER_PACK_ACTORS; i += 1) {
+      this.freeSlots[i] = MAX_FRONTIER_PACK_ACTORS - 1 - i;
+    }
+    this.freeSlotCount = MAX_FRONTIER_PACK_ACTORS;
+  }
+
+  /** Take a slot, or -1 when the population is genuinely at the cap. */
+  private acquireSlot(): number {
+    if (this.freeSlotCount === 0) return -1;
+    this.freeSlotCount -= 1;
+    return this.freeSlots[this.freeSlotCount];
+  }
+
+  /**
+   * Return a slot and bump its generation, so every outstanding reference to
+   * the slot's previous occupant is now provably stale.
+   */
+  private releaseSlot(index: number): void {
+    this.slotGeneration[index] = (this.slotGeneration[index] + 1) & 0xffff;
+    this.freeSlots[this.freeSlotCount] = index;
+    this.freeSlotCount += 1;
+  }
+
+  /**
+   * Declare the zones this world contains.
+   *
+   * Replaces the list rather than merging, because the world's zones are fixed
+   * at build time and a partial merge would leave a removed zone alive with its
+   * mobs still walking.
+   */
+  setZones(zones: readonly PackZone[]): void {
+    this.zones.length = 0;
+    for (const zone of zones) this.zones.push({ ...zone, center: { ...zone.center } });
+  }
+
+  getZones(): readonly PackZone[] {
+    return this.zones;
+  }
+
+  getMobCount(): number {
+    return this.mobs.size;
+  }
+
+  getMob(index: number): FrontierPackMob | undefined {
+    return this.mobs.get(index);
+  }
+
+  listMobs(): FrontierPackMob[] {
+    return [...this.mobs.values()];
+  }
+
+  /**
+   * Advance the whole population by one tick.
+   *
+   * The order is fixed and load-bearing:
+   *   1. reconcile population per zone (spawn / despawn)
+   *   2. decide each mob's state
+   *   3. resolve separation
+   *   4. integrate movement
+   *   5. resolve melee
+   *
+   * Separation before integration, not after: separating after integration
+   * would move mobs without re-checking whether the new position is legal, so
+   * a crowd pushed into a wall would end up in it. The client's
+   * `FrontierPackBridge` documents the same ordering constraint for the same
+   * reason, and the fact that both need it is the argument for keeping the two
+   * implementations honest about it.
+   */
+  tick(dt: number): void {
+    if (this.zones.length === 0) {
+      // A world with no zones has no mobs — but they still have to be RELEASED.
+      //
+      // Returning here outright meant a removed zone kept its mobs alive
+      // forever, holding their slots, exactly as `setZones` promises it must not
+      // ("a partial merge would leave a removed zone alive with its mobs still
+      // walking"). The session only ever arms the pack once, so this path is
+      // cheap; it is not the reason the pack exists.
+      for (const mob of [...this.mobs.values()]) this.removeMob(mob);
+      return;
+    }
+
+    const spawned = this.reconcilePopulation();
+    const players = this.ports.getPlayers();
+
+    for (const mob of this.mobs.values()) {
+      this.decideState(mob, players, dt);
+    }
+
+    this.resolveSeparation();
+
+    for (const mob of this.mobs.values()) {
+      this.integrate(mob, dt);
+    }
+
+    this.resolveMelee(players);
+
+    this.lastTickSpawned = spawned;
+  }
+
+  /**
+   * Bring every zone to its population target.
+   *
+   * A target, not a command, evaluated every tick — the same contract the
+   * actor runtime uses. A zone that empties because its players walked away
+   * therefore refills itself, and a zone whose target drops despawns, without
+   * anything having to remember to call a cleanup.
+   */
+  private reconcilePopulation(): number {
+    let spawned = 0;
+
+    for (const zone of this.zones) {
+      const target = Math.max(0, Math.min(zone.populationTarget, MAX_FRONTIER_PACK_ACTORS));
+      const live = this.mobsInZone(zone);
+
+      // Reclaim strays FIRST, before the over-population check.
+      //
+      // A mob that lured a player out of its zone is still OWNED by this zone
+      // (`zoneId`), so it counts in `live` and can therefore be selected for
+      // removal. Reclaiming here — rather than only when `live.length >
+      // target` — is what makes the total population converge on `Σ caps`
+      // instead of drifting above it by however many mobs are currently
+      // chasing someone.
+      const strays = this.mobsStrayedFrom(zone);
+      const straySet = new Set(strays);
+      for (const stray of strays) {
+        this.removeMob(stray);
+      }
+      const settled = live.length - strays.length;
+
+      if (settled > target) {
+        // Despawn the farthest from the zone centre, not the oldest. A mob that
+        // is far away is the one the client is least likely to be rendering, so
+        // removing it is the least visible despawn.
+        const survivors = live.filter((mob) => !straySet.has(mob));
+        const ranked = [...survivors].sort((left, right) =>
+          distanceSq(right.position, zone.center) - distanceSq(left.position, zone.center));
+        for (const mob of ranked.slice(0, Math.max(0, survivors.length - target))) {
+          this.removeMob(mob);
+        }
+        continue;
+      }
+
+      for (let index = settled; index < target; index += 1) {
+        if (this.mobs.size >= MAX_FRONTIER_PACK_ACTORS) break;
+        const mob = this.spawnMob(zone);
+        if (!mob) break;
+        spawned += 1;
+      }
+    }
+
+    return spawned;
+  }
+
+  /**
+   * Mobs that count toward a zone's population.
+   *
+   * `zoneId` is the OWNERSHIP test and the distance test is only a tie-break
+   * for counting. This split is the fix for a leak this file had already been
+   * bitten by once — the header comment at the top records a "session's
+   * frontier population died permanently and silently" bug, which is exactly
+   * what an under-counted population produces again.
+   *
+   * `mobsInZone` used to apply the radius filter on its own, and despawn
+   * selected only from this list. So a mob that chased a player out of its
+   * zone stopped counting as live — its zone spawned a replacement — while no
+   * zone could ever select it for removal, because it was not in any zone's
+   * live list. Total population became `Σ caps + (mobs currently lured)`, and
+   * kiting a pack made every other district under-fill. The only global brake
+   * was the `MAX_FRONTIER_PACK_ACTORS` check in the spawn loop.
+   */
+  private mobsInZone(zone: PackZone): FrontierPackMob[] {
+    const out: FrontierPackMob[] = [];
+    for (const mob of this.mobs.values()) {
+      if (mob.zoneId !== zone.id) continue;
+      out.push(mob);
+    }
+    return out;
+  }
+
+  /**
+   * Mobs that have been pulled so far from their zone that they no longer
+   * belong to it, and must be reclaimed before the zone refills.
+   *
+   * Separated from `mobsInZone` so the despawn ranking below can use the
+   * distance it actually wants — "farthest from the centre" — while the
+   * population count stays ownership-based. The two questions are different,
+   * and answering both with one filtered list is what leaked.
+   */
+  private mobsStrayedFrom(zone: PackZone): FrontierPackMob[] {
+    const out: FrontierPackMob[] = [];
+    for (const mob of this.mobs.values()) {
+      if (mob.zoneId !== zone.id) continue;
+      // KEEP the ones that are TOO FAR. Skipping them here would invert the
+      // method's whole contract: `strays` would become "the mobs still inside
+      // their own zone", the reconcile loop would delete exactly those, and
+      // every mob in every zone would be removed and respawned on every single
+      // tick. The mob count would stay correct, which is why a population test
+      // would pass while every mob object was being replaced 60 times a second.
+      if (distanceSq(mob.position, zone.center) <= zone.radius * zone.radius) continue;
+      out.push(mob);
+    }
+    return out;
+  }
+
+  /**
+   * Spawn one mob in a zone, at a legal position.
+   *
+   * Bounded search, deterministic walk order, seeded archetype roll. Returns
+   * null when no legal ground was found within the bound, which is a legitimate
+   * outcome — the zone stays under its target rather than the runtime hanging
+   * or spawning a mob into a wall.
+   */
+  private spawnMob(zone: PackZone): FrontierPackMob | null {
+    const archetype = this.rollArchetype(zone);
+    const position = this.findSpawnPosition(zone, archetype);
+    if (!position) return null;
+
+    const index = this.acquireSlot();
+    if (index < 0) return null;
+
+    const mob: FrontierPackMob = {
+      index,
+      generation: this.slotGeneration[index],
+      archetypeId: archetype.id,
+      zoneId: zone.id,
+      position: { ...position },
+      /**
+       * Copied, not aliased. A mob that returns to "its spawn point" must
+       * return to where it spawned, not follow a later mutation of the same
+       * object — and sharing the reference would let separation or integration
+       * quietly rewrite the home position.
+       */
+      spawnPosition: { ...position },
+      rotation: { x: 0, y: 0, z: 0 },
+      health: archetype.maxHealth,
+      state: 'wander',
+      targetPlayerId: null,
+      stateSeconds: 0,
+      // Offset from the zone centre, so "wander" has somewhere to wander to.
+      // Modulo, not random: reproducible for a given mob index.
+      wanderPhase: ((index * 2.399963) % (Math.PI * 2)),
+      wanderRadius: 4 + ((index % 7) * 1.3),
+    };
+
+    this.mobs.set(index, mob);
+    this.writeSoa(mob);
+    return mob;
+  }
+
+  /**
+   * Which archetype spawns here.
+   *
+   * Weighted by zone tier, and *not* uniform: a level-1 zone that spawns
+   * elites one time in four is unplayable, and a level-6 zone with no elites is
+   * pointless. The weights are a first pass; the plan's Phase 3 explicitly
+   * defers balance, and these are here so the mechanism is exercised.
+   */
+  private rollArchetype(zone: PackZone): PackMobArchetype {
+    const roll = this.ports.random();
+
+    // Elite chance rises with tier but is capped, because the authored table
+    // runs to level 12 and an uncapped linear ramp would make Verdant Hollow
+    // (tier 12) an elite-only zone — 50% elites in the deepest district is not
+    // a difficulty curve, it is a wall. The cap is 25%: past that the tier
+    // expresses itself through which COMMON archetype spawns, and by tier 6
+    // that is always `pack_common_high`.
+    const eliteChance = zone.tier <= 2 ? 0 : Math.min(0.25, (zone.tier - 2) * 0.05);
+    if (roll < eliteChance) {
+      return PACK_ARCHETYPES_BY_ID.get('pack_elite')!;
+    }
+
+    if (zone.tier <= 2) return PACK_ARCHETYPES_BY_ID.get('pack_common_low')!;
+    if (zone.tier <= 4) {
+      return this.ports.random() < 0.5
+        ? PACK_ARCHETYPES_BY_ID.get('pack_common_low')!
+        : PACK_ARCHETYPES_BY_ID.get('pack_common_mid')!;
+    }
+    return this.ports.random() < 0.35
+      ? PACK_ARCHETYPES_BY_ID.get('pack_common_mid')!
+      : PACK_ARCHETYPES_BY_ID.get('pack_common_high')!;
+  }
+
+  private findSpawnPosition(zone: PackZone, archetype: PackMobArchetype): Vec3 | null {
+    const radius = Math.max(archetype.halfExtents.x, archetype.halfExtents.z);
+
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      // Uniform disc sampling: r = R * sqrt(u). Without the sqrt the density
+      // concentrates at the centre, because ring area grows as 2*pi*r. This is
+      // the same rule the client's spawner follows and it is deliberate, not
+      // drift — see memory `aurelia-design-decisions.md` §1.
+      const angle = this.ports.random() * Math.PI * 2;
+      const distance = zone.radius * Math.sqrt(this.ports.random());
+      // Authored spawners take precedence over the whole disc.
+      //
+      // `AureliaSpawnZone` carries `spawnerCount` (3-6) and `spawnRadius`
+      // (12-16 m) per zone, and both were silently dropped: `_armFrontierPackZones`
+      // mapped only radius, populationCap and level, so mobs were scattered
+      // across the entire 64-160 m disc instead of around a few authored
+      // points. The authored density was therefore never expressed — a meadow
+      // with populationCap 4 could put all four mobs 60 m off in a direction
+      // the player was not facing, which reads as "the zone is at cap but
+      // looks empty".
+      //
+      // Only the ORIGIN moves; the sqrt disc rule and the 12-attempt budget are
+      // unchanged, and the spawner choice is deterministic per attempt, so two
+      // clients resolving the same tick still agree.
+      let originX = zone.center.x;
+      let originZ = zone.center.z;
+      if (zone.spawnerCount > 0) {
+        // A stable per-attempt spawner index. Deliberately NOT random: the
+        // attempt number alone must pick the spawner, or a retry could land in
+        // a different spawner and the "is this position usable" check would be
+        // answering a different question each time.
+        const spawnerIndex = attempt % zone.spawnerCount;
+        const spawnerAngle = (spawnerIndex / zone.spawnerCount) * Math.PI * 2;
+        const spawnerSpread = zone.radius / (zone.spawnerCount + 1);
+        originX = zone.center.x + Math.cos(spawnerAngle) * spawnerSpread;
+        originZ = zone.center.z + Math.sin(spawnerAngle) * spawnerSpread;
+      }
+      const effectiveRadius = zone.spawnerCount > 0 ? zone.spawnRadius : zone.radius;
+      const candidate: Vec3 = {
+        x: originX + Math.cos(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001)),
+        y: zone.center.y,
+        z: originZ + Math.sin(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001)),
+      };
+      if (this.ports.isPositionUsable(candidate, radius)) return candidate;
+    }
+    return null;
+  }
+
+  private writeSoa(mob: FrontierPackMob): void {
+    this.soaState[mob.index] = encodePackState(mob.state);
+    this.soaHealth[mob.index] = mob.health;
+    this.soaPosX[mob.index] = mob.position.x;
+    this.soaPosY[mob.index] = mob.position.y;
+    this.soaPosZ[mob.index] = mob.position.z;
+    this.soaYaw[mob.index] = mob.rotation.y;
+  }
+
+  /**
+   * Chase / return / wander, plus the aggro stickiness that makes a pack feel
+   * like a pack.
+   */
+  private decideState(
+    mob: FrontierPackMob,
+    players: FrontierPackPlayerView[],
+    dt: number,
+  ): void {
+    const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+    if (!archetype) return;
+    mob.stateSeconds += dt;
+
+    // Stickiness: a mob does not drop a target the instant the player leaves
+    // range. Without this, a player running in a circle drags the whole pack
+    // through repeated target switches, and each switch resets the mob's
+    // position target — the mob visibly twitches instead of tracking.
+    if (mob.targetPlayerId) {
+      const still = players.find((player) => player.id === mob.targetPlayerId && !player.dead);
+      if (still && distanceSq(mob.position, still.position) <= archetype.detectionRange * archetype.detectionRange * 1.44) {
+        // A mob mid-swing stays in `attack`. Resetting it to `chase` here would
+        // cancel the windup on the very next tick, and the attack cycle would
+        // never complete — the mob would flicker into the attack pose and back
+        // out forever, and `stateSeconds` would be zeroed each time so the hit
+        // could never land.
+        if (mob.state !== 'chase' && mob.state !== 'attack') {
+          mob.state = 'chase';
+          mob.stateSeconds = 0;
+        }
+        return;
+      }
+      mob.targetPlayerId = null;
+    }
+
+    const nearest = this.nearestPlayer(mob.position, players, archetype.detectionRange);
+    if (nearest) {
+      mob.targetPlayerId = nearest.id;
+      mob.state = 'chase';
+      mob.stateSeconds = 0;
+      return;
+    }
+
+    if (mob.state === 'chase') {
+      // Lost the player: walk back to the spawn point rather than freezing
+      // where they were last seen. A mob that stops dead reads as a broken
+      // entity, and a mob that keeps chasing the last known position walks
+      // into the void.
+      mob.state = 'return';
+      mob.stateSeconds = 0;
+      return;
+    }
+
+    if (mob.state === 'return') {
+      if (distanceSq(mob.position, mob.spawnPosition) < 4) {
+        mob.state = 'wander';
+        mob.stateSeconds = 0;
+      }
+      return;
+    }
+
+    mob.state = 'wander';
+  }
+
+  private nearestPlayer(
+    from: Vec3,
+    players: FrontierPackPlayerView[],
+    range: number,
+  ): { id: string; position: Vec3 } | null {
+    let best: { id: string; position: Vec3 } | null = null;
+    let bestDistanceSq = range * range;
+    for (const player of players) {
+      if (player.dead) continue;
+      const distance = distanceSq(from, player.position);
+      if (distance >= bestDistanceSq) continue;
+      bestDistanceSq = distance;
+      best = { id: player.id, position: player.position };
+    }
+    return best;
+  }
+
+  /**
+   * Asymmetric separation, one pass, capped displacement.
+   *
+   * Reuses the client's approach (an O(n) grid would be premature at 256 mobs)
+   * but is written independently — the client's `FrontierCrowdSystem` uses a
+   * spatial hash and typed arrays that have no business on the server.
+   *
+   * The cap matters: unbounded separation lets three mobs meeting in a narrow
+   * street push each other metres in one tick, and the integrator then has to
+   * resolve that against a wall it never saw. Capping the nudge makes the
+   * movement legible and the collision response boring.
+   */
+  private resolveSeparation(): void {
+    const list = [...this.mobs.values()];
+    const MAX_NUDGE_METERS = 0.35;
+
+    for (let i = 0; i < list.length; i += 1) {
+      const left = list[i];
+      for (let j = i + 1; j < list.length; j += 1) {
+        const right = list[j];
+        if (left.zoneId !== right.zoneId) continue;
+
+        const dx = right.position.x - left.position.x;
+        const dz = right.position.z - left.position.z;
+        const distanceSq = dx * dx + dz * dz;
+        if (distanceSq > 4) continue;
+
+        let nx: number;
+        let nz: number;
+        if (distanceSq < 0.0001) {
+          // Exactly coincident, so there is no direction to read off the offset.
+          // Skipping the pair is what let a whole pack that spawned onto one
+          // point never separate — the one configuration separation exists for.
+          // The heading comes from the two slots rather than `random()`, so the
+          // pass stays reproducible and does not consume the spawn stream.
+          const angle = (left.index * 2.399963 + right.index * 0.5) % (Math.PI * 2);
+          nx = Math.cos(angle) * MAX_NUDGE_METERS;
+          nz = Math.sin(angle) * MAX_NUDGE_METERS;
+        } else {
+          const distance = Math.sqrt(distanceSq);
+          const push = (2 - distance) * 0.5;
+          if (push <= 0) continue;
+
+          nx = (dx / distance) * Math.min(push, MAX_NUDGE_METERS);
+          nz = (dz / distance) * Math.min(push, MAX_NUDGE_METERS);
+        }
+
+        // Gated through the SAME `isPositionUsable` port that `findSpawnPosition`
+        // and `integrate` both honour.
+        //
+        // It used to write `left.position` and `right.position` directly, so
+        // separation was the one move in this file that skipped the player and
+        // geometry test. The tick-order comment above claims "separation before
+        // integration … so a crowd pushed into a wall would end up in it" — a
+        // guarantee the code did not make, because the guarantee was only ever
+        // applied to the SUBSEQUENT integration step, never to this write.
+        //
+        // What that produced: a mob resting exactly on the contact floor can be
+        // shoved 0.35 m inward by its neighbour, to ~0.95 m from the player, and
+        // then STAYS there. `integrate` cannot correct it, because a mob inside
+        // its own stop range returns before the escape candidate is ever
+        // evaluated — so the overlap is permanent, not a one-frame artifact of
+        // a crowd moving. Nudging symmetrically also means each mob needs its
+        // own validity test; testing once and applying to both would be a
+        // different bug.
+        // Each mob gets its own radius from its OWN archetype, looked up rather
+        // than cached on the mob: `FrontierPackMob` carries `archetypeId`, not
+        // geometry, so `halfExtents` has exactly one home.
+        const leftArchetype = PACK_ARCHETYPES_BY_ID.get(left.archetypeId);
+        const rightArchetype = PACK_ARCHETYPES_BY_ID.get(right.archetypeId);
+        if (!leftArchetype || !rightArchetype) continue;
+        const leftRadius = Math.max(leftArchetype.halfExtents.x, leftArchetype.halfExtents.z);
+        const rightRadius = Math.max(rightArchetype.halfExtents.x, rightArchetype.halfExtents.z);
+        const leftNext = { x: left.position.x - nx, y: left.position.y, z: left.position.z - nz };
+        const rightNext = { x: right.position.x + nx, y: right.position.y, z: right.position.z + nz };
+        if (this.ports.isPositionUsable(leftNext, leftRadius)) {
+          left.position.x = leftNext.x;
+          left.position.z = leftNext.z;
+        }
+        if (this.ports.isPositionUsable(rightNext, rightRadius)) {
+          right.position.x = rightNext.x;
+          right.position.z = rightNext.z;
+        }
+      }
+    }
+  }
+
+  /**
+   * Move the mob toward its goal.
+   *
+   * The position write goes to the mob record; writing back to the SoA happens
+   * once per tick in `syncSoaFromMobs`, not here, so the hot loop does not pay
+   * for dual bookkeeping sixty times a second.
+   */
+  private integrate(mob: FrontierPackMob, dt: number): void {
+    const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+    if (!archetype) return;
+
+    let goal: Vec3;
+    let stopRange: number;
+
+    switch (mob.state) {
+      case 'chase': {
+        const target = this.ports.getPlayers().find((player) => player.id === mob.targetPlayerId && !player.dead);
+        if (!target) return;
+        goal = target.position;
+        stopRange = archetype.meleeRange;
+        break;
+      }
+      case 'attack': {
+        // Committed to a swing: plant the feet and keep facing the target.
+        //
+        // Without this, `attack` fell through to the wander `default` branch
+        // and the mob would stroll away on its orbit DURING its own windup —
+        // the tell would fire while the mob visibly walked off, and the range
+        // check in `resolveMelee` would then usually abandon the swing before
+        // the damage landed. A windup has to be a still, readable frame.
+        const target = this.ports.getPlayers().find((player) => player.id === mob.targetPlayerId && !player.dead);
+        if (target) {
+          const dx = target.position.x - mob.position.x;
+          const dz = target.position.z - mob.position.z;
+          if (Math.abs(dx) > 0.0001 || Math.abs(dz) > 0.0001) {
+            mob.rotation.y = Math.atan2(-dx, -dz);
+          }
+        }
+        return;
+      }
+      case 'return':
+        goal = mob.spawnPosition;
+        stopRange = 1.0;
+        break;
+      default: {
+        // Wander on a slow deterministic orbit around the spawn point, so the
+        // pack breathes instead of standing in a grid.
+        mob.wanderPhase += dt * 0.35;
+        goal = {
+          x: mob.spawnPosition.x + Math.cos(mob.wanderPhase) * mob.wanderRadius,
+          y: mob.spawnPosition.y,
+          z: mob.spawnPosition.z + Math.sin(mob.wanderPhase) * mob.wanderRadius,
+        };
+        stopRange = 1.2;
+        break;
+      }
+    }
+
+    const dx = goal.x - mob.position.x;
+    const dz = goal.z - mob.position.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance <= stopRange) return;
+
+    // Wander is slower than chase — a mob that never slows down reads as a
+    // laser and gives the player no rhythm to fight against.
+    const speed = mob.state === 'wander' ? archetype.moveSpeed * 0.5 : archetype.moveSpeed;
+    const step = Math.min(speed * dt, distance - stopRange);
+    const nextX = mob.position.x + (dx / distance) * step;
+    const nextZ = mob.position.z + (dz / distance) * step;
+
+    const radius = Math.max(archetype.halfExtents.x, archetype.halfExtents.z);
+    const candidate: Vec3 = { x: nextX, y: mob.position.y, z: nextZ };
+    if (this.ports.isPositionUsable(candidate, radius)) {
+      mob.position.x = nextX;
+      mob.position.z = nextZ;
+    }
+
+    mob.rotation.y = Math.atan2(-(goal.x - mob.position.x), -(goal.z - mob.position.z));
+  }
+
+  /**
+   * Melee resolution.
+   *
+   * Server-side on purpose: the client sends a fire *intent*, the server tests
+   * it against its own positions, and the damage is applied here. A client that
+   * reported "I hit that mob" would be a client that decides who lives.
+   *
+   * THE ATTACK CYCLE THIS NOW HAS
+   * -----------------------------
+   * There was no attack cycle. A mob that closed to melee range simply stopped
+   * and dealt `maxHealth * 0.05` on a flat 0.9 s timer, so "about to hit me"
+   * and "standing next to me" were the same picture: the player got a damage
+   * number with no tell and no way to react to one. `idle` and `dead` were
+   * declared states that nothing ever assigned, and `attack` did not exist.
+   *
+   * The cycle is now chase → attack (windup, replicated, no damage yet) →
+   * hit lands → cooldown → chase. Damage fires on the FRAME the windup
+   * completes, not on a timer that happened to be running, so the tell the
+   * client draws and the damage the server applies are the same event.
+   */
+  private resolveMelee(players: FrontierPackPlayerView[]): void {
+    let damageEvents = 0;
+
+    for (const mob of this.mobs.values()) {
+      // A mob in `attack` is mid-swing and has already taken its damage
+      // decision for this swing; the windup branch below owns it from here.
+      if (mob.state !== 'chase' && mob.state !== 'attack') continue;
+      if (!mob.targetPlayerId) continue;
+      const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+      if (!archetype) continue;
+
+      const target = players.find((player) => player.id === mob.targetPlayerId && !player.dead);
+      if (!target) continue;
+
+      // ── Windup completion: the hit lands ────────────────────────────────
+      if (mob.state === 'attack') {
+        // The target died or walked out mid-swing. Abandon the swing rather
+        // than hitting thin air, and go back to chasing whatever is nearest.
+        if (distanceSq(mob.position, target.position) > archetype.meleeRange * archetype.meleeRange * 1.44) {
+          mob.state = 'chase';
+          mob.stateSeconds = 0;
+          continue;
+        }
+        if (mob.stateSeconds < PACK_ATTACK_WINDUP_SECONDS) continue;
+
+        this.ports.applyDamageToPlayer(target.id, archetype.maxHealth * 0.05, `pack:${archetype.id}`);
+        damageEvents += 1;
+        // Into cooldown. The mob stays in `attack` so the client keeps seeing
+        // the recovery pose rather than snapping back to a chase walk.
+        mob.stateSeconds = 0;
+        continue;
+      }
+
+      // ── Windup entry ────────────────────────────────────────────────────
+      if (distanceSq(mob.position, target.position) > archetype.meleeRange * archetype.meleeRange) continue;
+      // One swing per cooldown, not one per tick. A 60 Hz tick rate would
+      // otherwise apply 60 hits a second, which is a different game from the
+      // one the client's damage numbers describe.
+      if (mob.stateSeconds < PACK_ATTACK_COOLDOWN_SECONDS) continue;
+
+      mob.state = 'attack';
+      mob.stateSeconds = 0;
+    }
+
+    this.lastTickDamageEvents = damageEvents;
+  }
+
+  /**
+   * Copy the authoritative mob records into the SoA arrays.
+   *
+   * Once per tick, after integration, so the arrays a snapshot reads are
+   * consistent with each other. Doing it inside the movement loop instead
+   * would mean a snapshot could observe half-updated state.
+   */
+  syncSoaFromMobs(): void {
+    for (const mob of this.mobs.values()) {
+      if (mob.index >= MAX_FRONTIER_PACK_ACTORS) continue;
+      this.soaState[mob.index] = encodePackState(mob.state);
+      this.soaHealth[mob.index] = mob.health;
+      this.soaPosX[mob.index] = mob.position.x;
+      this.soaPosY[mob.index] = mob.position.y;
+      this.soaPosZ[mob.index] = mob.position.z;
+      this.soaYaw[mob.index] = mob.rotation.y;
+    }
+  }
+
+  /**
+   * Apply damage to a mob and roll its loot on death.
+   *
+   * `sourcePlayerId` is threaded all the way through from the `player_shoot`
+   * command, and is REPORTED in the outcome when a mob dies — it is no longer
+   * discarded. Nothing consumes it yet; it is here because per-killer attribution
+   * (quest kill counters, a kill feed, loot-on-killer) is impossible to add
+   * later if the id is thrown away here, and trivial to add if it survives.
+   *
+   * RETURNS A RECORD, NOT AN ARRAY. This signature used to return
+   * `FrontierLootDrop[]`, where `[]` meant both "the mob survived" and "the mob
+   * died and its `nothingChance` swallowed the roll". Those are the two cases a
+   * kill counter most needs to tell apart, and the old shape could not express
+   * the difference — so every consumer would have had to guess, and a quest that
+   * counted `drops.length` would have counted nothing at all on a dry kill.
+   *
+   * The record also carries `archetypeId` and `position`, both read BEFORE the
+   * mob is removed. After `removeMob` the record is gone, so a consumer that
+   * wanted to know what died or where would be reading a recycled slot — which
+   * is how loot ends up at (0,0,0).
+   */
+  damageMob(mobIndex: number, amount: number, sourcePlayerId: string): FrontierMobDamageOutcome {
+    const mob = this.mobs.get(mobIndex);
+    if (!mob) return ALIVE_MOB_DAMAGE;
+    mob.health -= amount;
+    if (mob.health > 0) return ALIVE_MOB_DAMAGE;
+
+    const archetypeId = mob.archetypeId;
+    // Remember the death position before the mob is removed: after removal the
+    // record is gone, and dropping loot at (0,0,0) because the position was
+    // read too late is a bug that only shows up at the world origin.
+    const deathPosition: Vec3 = { ...mob.position };
+    this.removeMob(mob);
+
+    const archetype = PACK_ARCHETYPES_BY_ID.get(archetypeId);
+    // A death is reported even when the archetype is unknown, so a kill counter
+    // cannot silently skip a mob because the loot table was misconfigured. The
+    // two failure modes are different: "nobody died" and "somebody died and we
+    // could not describe them" are not the same event, and conflating them is
+    // what made the old `[]` return unusable.
+    if (!archetype) {
+      return {
+        died: true,
+        archetypeId,
+        position: deathPosition,
+        killedByPlayerId: sourcePlayerId,
+        drops: [],
+      };
+    }
+
+    const drops = this.ports.rollLoot(archetype, deathPosition, this.ports.random);
+    this.lastDropsSpawned += drops.length;
+    return {
+      died: true,
+      archetypeId,
+      position: deathPosition,
+      killedByPlayerId: sourcePlayerId,
+      drops,
+    };
+  }
+
+  private removeMob(mob: FrontierPackMob): void {
+    this.mobs.delete(mob.index);
+    // The slot goes back to the pool and its generation moves on, so a packet
+    // still in flight for this mob no longer matches whoever takes the slot.
+    this.releaseSlot(mob.index);
+    // Clear the SoA slot rather than leaving a stale position a snapshot could
+    // read as a live mob at the old coordinates.
+    this.soaState[mob.index] = encodePackState('dead');
+    this.soaHealth[mob.index] = 0;
+    this.soaPosX[mob.index] = 0;
+    this.soaPosY[mob.index] = 0;
+    this.soaPosZ[mob.index] = 0;
+    this.lastTickRemoved += 1;
+  }
+
+  /** Despawn everything. Called on round teardown. */
+  clear(): void {
+    // Release each live slot rather than wiping the map. `resetSlotAllocator`
+    // refills the free list WITHOUT touching the generations, so a client still
+    // holding a mob from before the clear saw the same generation on the
+    // post-clear occupant of that slot — the ABA window the generation exists to
+    // close, re-opened at exactly the moment a round boundary makes it likely.
+    for (const mob of [...this.mobs.values()]) this.releaseSlot(mob.index);
+    this.mobs.clear();
+    this.soaState.fill(encodePackState('dead'));
+    this.soaHealth.fill(0);
+    this.lastTickSpawned = 0;
+    this.lastTickRemoved = 0;
+    this.lastDropsSpawned = 0;
+  }
+
+  /**
+   * A fresh world-object id for a drop.
+   *
+   * A monotonic counter rather than a random suffix, because a drop id that
+   * cannot repeat matters more than one that looks nice — and a random id can
+   * collide, which is how a player picks up somebody else's corpse.
+   */
+  nextDropWorldObjectId(): string {
+    this.nextDropSequence += 1;
+    return `pack_drop_${this.ports.sessionId}_${this.nextDropSequence}`;
+  }
+
+  /**
+   * Raycast against the mob population and return the nearest hit.
+   *
+   * THIS IS WHAT MAKES A MOB SHOOTABLE, and it exists as a separate method
+   * rather than by registering a collider per mob for two reasons:
+   *
+   * 1. `CollisionAuthoritySystem.upsertDynamicCollider` keys on an id and stores
+   *    a box. 256 mobs would mean 256 collider upserts *and* removals per
+   *    despawn, on top of the box list every `raycast` already walks. This
+   *    walks the mobs directly and stops at the first hit inside the weapon's
+   *    range, so the cost is proportional to the mobs actually in front of the
+   *    shooter rather than to the world.
+   *
+   * 2. A mob is a game object, not geometry. Putting it in the collision
+   *    authority would let it block player movement, which is a balance
+   *    decision nobody has made.
+   *
+   * Returns the mob's slot index AND its generation — the same pair the
+   * snapshot uses, so the client can tie a hit effect to something it is
+   * already drawing and can tell that drawing apart from the slot's next
+   * occupant.
+   */
+  raycastMobs(
+    origin: Vec3,
+    direction: Vec3,
+    range: number,
+  ): { mobIndex: number; mobGeneration: number; distance: number } | null {
+    const length = Math.hypot(direction.x, direction.y, direction.z);
+    if (length < 0.0001) return null;
+    // Normalised so `projection` is a true distance and the range comparison
+    // means what it reads as. The caller sanitises direction, but a component
+    // should not have to trust that.
+    const dx = direction.x / length;
+    const dy = direction.y / length;
+    const dz = direction.z / length;
+
+    let bestIndex = -1;
+    let bestGeneration = 0;
+    let bestDistance = range;
+
+    for (const mob of this.mobs.values()) {
+      const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+      if (!archetype) continue;
+
+      // Aim at the mob's centre, not its feet. Testing the feet means a shot
+      // that visibly passes through the chest misses.
+      //
+      // `mob.position.y` IS the feet: the spawn sets it to the zone's plane
+      // height and `integrate` only ever writes x and z. The body then spans
+      // `y … y + 2*halfExtents.y` — 1.8 m for a grunt — so its centre is one
+      // half-height above the origin value.
+      //
+      // Using the feet as the centre is not a small offset. `sanitizeOrigin`
+      // hands the ray the shooter's EYE height, 1.65 m, and the height test
+      // below is `|offsetY| > halfExtents.y`, i.e. a cylinder centred on the
+      // feet and reaching only 0.9 m up. A level shot at a mob on the same
+      // ground therefore has offsetY = -1.65 exactly, which exceeds every
+      // archetype's half-height (0.9 / 1.0 / 1.1 / 1.5) — so NO mob in the
+      // game could be hit by a shot fired straight ahead at a mob standing on
+      // level ground. The player had to visibly aim down at the shins, and
+      // the comment above promised the opposite behaviour.
+      const centerY = mob.position.y + archetype.halfExtents.y;
+      const toTarget = {
+        x: mob.position.x - origin.x,
+        y: centerY - origin.y,
+        z: mob.position.z - origin.z,
+      };
+      const projection = toTarget.x * dx + toTarget.y * dy + toTarget.z * dz;
+      // Behind the shooter, or beyond the weapon: not a hit. `<= 0` rather than
+      // `< 0` because a shooter inside a mob's own radius should still hit it.
+      if (projection <= 0 || projection >= bestDistance) continue;
+
+      const closest = {
+        x: origin.x + dx * projection,
+        y: origin.y + dy * projection,
+        z: origin.z + dz * projection,
+      };
+      const offsetX = mob.position.x - closest.x;
+      const offsetY = centerY - closest.y;
+      const offsetZ = mob.position.z - closest.z;
+
+      // A cylinder test against the archetype's own radius, so a big elite is
+      // genuinely easier to hit than a grunt rather than being the same
+      // 1.4 m dot for both.
+      const radius = Math.max(archetype.halfExtents.x, archetype.halfExtents.z) + 0.4;
+      const height = archetype.halfExtents.y;
+      if (Math.abs(offsetY) > height) continue;
+      if (offsetX * offsetX + offsetZ * offsetZ > radius * radius) continue;
+
+      bestIndex = mob.index;
+      bestGeneration = mob.generation;
+      bestDistance = projection;
+    }
+
+    if (bestIndex < 0) return null;
+    return { mobIndex: bestIndex, mobGeneration: bestGeneration, distance: bestDistance };
+  }
+
+  getDiagnostics(): Record<string, unknown> {
+    return {
+      mobCount: this.mobs.size,
+      zoneCount: this.zones.length,
+      maxActors: MAX_FRONTIER_PACK_ACTORS,
+      // Slots on the free list. `mobCount + freeSlotCount` must always equal
+      // `maxActors`; if it ever does not, the allocator has leaked a slot.
+      freeSlotCount: this.freeSlotCount,
+      // True once ANY slot's 16-bit generation has wrapped. Not a failure — a
+      // slot aliasing its own 65536-recycles-ago occupant needs 65536 reuse
+      // cycles of that one slot, which no session reaches — but it is the
+      // honest signal that the ABA window is no longer mathematically closed.
+      slotGenerationsExhausted: this.slotGeneration.some(
+        (generation) => (generation & 0xffff) === 0xffff,
+      ),
+      lastTickSpawned: this.lastTickSpawned,
+      lastTickRemoved: this.lastTickRemoved,
+      lastTickDamageEvents: this.lastTickDamageEvents,
+      lastDropsSpawned: this.lastDropsSpawned,
+      // The measurement the plan asked for instead of an assumption: how many
+      // mobs are actually live, against the cap the client's crowd system uses.
+      occupancyRatio: this.mobs.size / MAX_FRONTIER_PACK_ACTORS,
+    };
+  }
+}
+
+/** The per-mob record. Mutated in place; the SoA arrays mirror it once a tick. */
+export interface FrontierPackMob {
+  /**
+   * The SoA slot, recycled on death.
+   *
+   * NOT an identity on its own: it is reused. Pair it with `generation`.
+   */
+  index: number;
+  /**
+   * Bumped every time `index` is released. Travels on the wire as
+   * `PackMobSnapshot.g` so the client can reject a record for a mob that has
+   * already died instead of applying it to the slot's new occupant.
+   */
+  generation: number;
+  archetypeId: string;
+  zoneId: string;
+  position: Vec3;
+  /** Where this mob spawned. The return-to anchor after it loses a target. */
+  spawnPosition: Vec3;
+  rotation: Vec3;
+  health: number;
+  state: PackMobState;
+  targetPlayerId: string | null;
+  stateSeconds: number;
+  wanderPhase: number;
+  wanderRadius: number;
+}
+
+function distanceSq(a: Vec3, b: Vec3): number {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const dz = a.z - b.z;
+  return dx * dx + dy * dy + dz * dz;
+}

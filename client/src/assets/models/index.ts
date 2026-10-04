@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { registerModelTemplate } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
-
-function mesh(geometry: THREE.BufferGeometry, color: number): THREE.Mesh {
-  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }));
-}
+import { mesh } from './shared';
+import { ALTAR_MODELS } from './altars';
+import { FETISH_MODELS } from './fetish';
+import { FX_MODELS } from './fx';
+import { ENEMY_MODELS } from './enemies';
 
 function createCrate(): THREE.Group {
   const group = new THREE.Group();
@@ -314,6 +315,26 @@ function createShotgunPickup(): THREE.Group {
   return group;
 }
 
+function createSmgPickup(): THREE.Group {
+  const group = new THREE.Group();
+  const receiver = mesh(new THREE.BoxGeometry(0.56, 0.15, 0.09), 0x3f4448);
+  receiver.position.set(0, 0.13, 0);
+  const barrel = mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.34, 6), 0x4a4a4a);
+  barrel.rotation.z = Math.PI / 2;
+  barrel.position.set(0.44, 0.13, 0);
+  const grip = mesh(new THREE.BoxGeometry(0.09, 0.22, 0.08), 0x2b2b2b);
+  grip.rotation.z = -0.22;
+  grip.position.set(-0.1, 0.0, 0);
+  // Straight box magazine rather than a curve: at pickup scale the curve is
+  // invisible, and a slanted box reads as a crooked gun.
+  const mag = mesh(new THREE.BoxGeometry(0.07, 0.26, 0.06), 0x232323);
+  mag.position.set(0.0, -0.06, 0);
+  const stock = mesh(new THREE.BoxGeometry(0.26, 0.09, 0.07), 0x30302c);
+  stock.position.set(-0.4, 0.11, 0);
+  group.add(receiver, barrel, grip, mag, stock);
+  return group;
+}
+
 function createTomeDark(): THREE.Group {
   const group = new THREE.Group();
   const cover = mesh(new THREE.BoxGeometry(0.5, 0.7, 0.08), 0x1a0a2e);
@@ -450,4 +471,33 @@ export function registerBuiltinModelAssets(): void {
   registerModelTemplate('model_assault_rifle', createAssaultRiflePickup);
   registerModelTemplate('model_sniper_rifle', createSniperRiflePickup);
   registerModelTemplate('model_grenade_launcher', createGrenadeLauncherPickup);
+  registerModelTemplate('model_smg', createSmgPickup);
+
+  // Alias, not a rename. `DataRegistry` points two item templates at
+  // `model_shotgun`, which has never existed — the registry has only ever
+  // held `model_weapon_shotgun`. Renaming the registered key would fix the
+  // registry and break `pickup_shotgun.json`, which correctly says
+  // `model_weapon_shotgun`; the two sites disagree, so one of them has to
+  // bend. Registering the alias bends neither content file: both vocabularies
+  // resolve, and a future rename can drop this line once the item templates
+  // are corrected at their own definition site.
+  registerModelTemplate('model_shotgun', createShotgunPickup);
+
+  // ── Tropical-horror families ──────────────────────────────────────────────
+  // 65 models that `tropical_horror_prefabs.ts` declared as assetKeys but that
+  // had no builder behind them. Every one of them rendered as the grey
+  // wireframe fallback. They live in three sibling modules — altars, fetish,
+  // fx — because 65 builders appended to this file would bury the original 33
+  // and make the whole library unreadable in one screen.
+  //
+  // Registration is table-driven rather than 65 call lines: the families
+  // already export their own key/builder pairs, and a new model becomes one
+  // entry in its family's table instead of a line here plus a line over
+  // there. That keeps the key and the builder adjacent, which is the property
+  // that lets the asset-integrity validator find a mismatch by reading one
+  // array instead of diffing two files.
+  for (const [key, factory] of ALTAR_MODELS) registerModelTemplate(key, factory);
+  for (const [key, factory] of FETISH_MODELS) registerModelTemplate(key, factory);
+  for (const [key, factory] of FX_MODELS) registerModelTemplate(key, factory);
+  for (const [key, factory] of ENEMY_MODELS) registerModelTemplate(key, factory);
 }

@@ -1,3 +1,16 @@
+import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
+
+/**
+ * Adds a close affordance to an existing overlay and returns its disposer.
+ *
+ * The button used to be a bare "✕" glyph in a circle: a font-dependent
+ * character as its only label, a 30px hit area on the control that is the sole
+ * way out of the panel, and no accessible name for it. It is now a labelled
+ * text button on the OGUI palette, sized to be a comfortable target, and
+ * announced as what it does.
+ *
+ * Escape and a click on the backdrop both close the panel, as before.
+ */
 export function createClosablePanel(rootElement: HTMLElement): () => void {
   if (!rootElement.style.position || rootElement.style.position === 'static') {
     rootElement.style.position = 'relative';
@@ -5,35 +18,46 @@ export function createClosablePanel(rootElement: HTMLElement): () => void {
 
   const closeButton = document.createElement('button');
   closeButton.type = 'button';
-  closeButton.textContent = '✕';
+  closeButton.textContent = 'Close';
+  // The visible label says "Close"; this says what it is and does, for a
+  // screen reader that never sees the visible text as anything but two words.
+  closeButton.setAttribute('aria-label', 'Close panel');
   closeButton.style.cssText = `
     position:absolute;
     top:10px;
     right:10px;
-    width:30px;
+    /* 30px was below the comfortable minimum for a pointer target, and this
+       button is the only way out of the panel it belongs to. */
+    min-width:64px;
     height:30px;
-    border:none;
-    border-radius:50%;
-    background:rgba(18,18,18,0.92);
-    color:#f0f0f0;
-    font-size:16px;
+    padding:0 12px;
+    border:1px solid ${OGUI.border};
+    background:${OGUI.bgSunken};
+    color:${OGUI.textSec};
+    font-family:${OGUI.font};
+    font-size:10px;
+    letter-spacing:2px;
+    text-transform:uppercase;
+    border-radius:${OGUI_RADIUS.sm};
     cursor:pointer;
     z-index:10001;
-    box-shadow:0 0 0 1px rgba(255,255,255,0.05);
+    transition:color ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}, border-color ${OGUI_MOTION.fast} ${OGUI_MOTION.ease};
   `;
 
   const onClose = (): void => {
     rootElement.style.display = 'none';
   };
 
-  const clickHandler = (event: MouseEvent): void => {
-    if (event.target === closeButton) {
-      event.preventDefault();
-      onClose();
-    }
+  const closeButtonClickHandler = (): void => {
+    onClose();
   };
 
   const overlayClickHandler = (event: MouseEvent): void => {
+    // Clicking the backdrop closes the panel. Only a click that lands on the
+    // backdrop ITSELF counts — a click that started on a row inside the panel
+    // and was released outside it must not close the panel the user was
+    // interacting with. `mousedown` on the root is the closest thing to that
+    // and is what this used to use.
     if (event.target === rootElement) {
       event.preventDefault();
       onClose();
@@ -47,13 +71,13 @@ export function createClosablePanel(rootElement: HTMLElement): () => void {
     }
   };
 
-  closeButton.addEventListener('click', clickHandler);
+  closeButton.addEventListener('click', closeButtonClickHandler);
   rootElement.addEventListener('mousedown', overlayClickHandler);
   window.addEventListener('keydown', escHandler, true);
   rootElement.appendChild(closeButton);
 
   const dispose = (): void => {
-    closeButton.removeEventListener('click', clickHandler);
+    closeButton.removeEventListener('click', closeButtonClickHandler);
     rootElement.removeEventListener('mousedown', overlayClickHandler);
     window.removeEventListener('keydown', escHandler, true);
     if (closeButton.parentElement) {

@@ -117,15 +117,19 @@ export class SplineDraftingTool implements RoutedInputHandler {
     }
 
     this.lifecycleDisposers.push(
-      gameBus.on('EDITOR_MODE_CHANGED', ({ mode }) => {
+      gameBus.on('EDITOR_MODE_CHANGED', ({ mode, previousMode }) => {
         if (mode === 'SPLINE_DRAFTING') {
           this.activateDraftingCamera();
           return;
         }
-        if (this.draftState === 'DRAWING') {
-          this.cancelCurrentPath();
+        // Only restore when WE owned the previous drafting mode (see
+        // WallDraftingTool for the full rationale).
+        if (previousMode === 'SPLINE_DRAFTING') {
+          if (this.draftState === 'DRAWING') {
+            this.cancelCurrentPath();
+          }
+          this.restorePerspectiveCamera();
         }
-        this.restorePerspectiveCamera();
       }),
       gameBus.on('SPLINE_DRAFTING_CLEAR_REQUESTED', () => {
         this.clearDraft();
@@ -150,6 +154,10 @@ export class SplineDraftingTool implements RoutedInputHandler {
     if (!this.isActive()) return false;
     if (event.code === 'Space') {
       this.spaceHeld = true;
+      event.preventDefault();
+      return true;
+    }
+    if (event.repeat) {
       event.preventDefault();
       return true;
     }

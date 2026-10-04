@@ -20,6 +20,7 @@ import type { GameAudioManager } from '../../2-systems/gameplay/systems/audio/Ga
 import type { AudioSystem } from '../../2-systems/gameplay/systems/audio/AudioSystem';
 import type { HordeSystem } from '../../2-systems/gameplay/systems/spawning/HordeSystem';
 import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import type { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
 import type { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
 import type { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import type { AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
@@ -47,6 +48,10 @@ export interface HitFeedbackBridge extends UpdatableBridge {
   showKillConfirm(targetId: string): void;
   showDeathScreen(killedById: string): void;
   setDeathActions(actions: { onRespawnWaveOne?: () => void; onMainMenu?: () => void } | null): void;
+  /**
+   * Suppresses the death-screen action buttons so non-wave modes auto-respawn.
+   */
+  setDeathActionsSuppressed(suppressed: boolean): void;
   hideDeathScreen(): void;
   destroy(): void;
 }
@@ -83,6 +88,7 @@ export interface RuntimeAuxiliaryAssemblyConfig {
   abilitySystem: AbilitySystem;
   hordeSystem: HordeSystem;
   pathfindingSystem: PathfindingSystem;
+  objectBehaviorSystem: ObjectBehaviorRuntimeSystem;
   spatialGridSystem: SpatialGridSystem;
   visibilitySystem: VisibilitySystem;
   contentPipeline: TitanContentPipeline | null;

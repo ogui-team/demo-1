@@ -24,6 +24,17 @@ interface WorldObjectData {
     isStaticCollider?: boolean;
     cleanupLayer?: 'static-world-bounds' | 'generated-collision-hull';
   };
+  /**
+   * Who the server says is carrying this, or null when it is at rest.
+   *
+   * Absent on payloads the *client* originated, which is exactly right: a
+   * client never gets to declare that it holds something. The server is the
+   * only source of this field, so it is also the only thing that can grant the
+   * local player write access to a previously foreign object.
+   */
+  holderPlayerId?: string | null;
+  /** Server-derived velocity, for short extrapolation after a release. */
+  velocity?: Vector3;
 }
 
 interface EntityManagerAdapter {
@@ -65,6 +76,15 @@ interface WorldObjectTransportAdapter {
   sendWorldObjectPlace(obj: WorldObjectData): void;
   sendWorldObjectUpdate(obj: WorldObjectData): void;
   sendWorldObjectRemove(id: string): void;
+  /**
+   * The three holder-lock intents. Optional so an offline/partial transport —
+   * and every existing test double — keeps working unchanged; when they are
+   * absent the service falls back to its previous direct-write behaviour rather
+   * than silently dropping props on the floor.
+   */
+  sendWorldObjectGrab?(id: string): void;
+  sendWorldObjectMoveIntent?(id: string, position: Vector3): void;
+  sendWorldObjectRelease?(id: string): void;
 }
 
 export interface WorldObjectAuthorityServiceConfig {
@@ -86,6 +106,23 @@ export class WorldObjectAuthorityService {
   private readonly authorityToLocalEntity = new Map<string, string>();
   private readonly localToAuthorityEntity = new Map<string, string>();
   private readonly cleanupLayerByAuthorityId = new Map<string, 'static-world-bounds' | 'generated-collision-hull'>();
+  /**
+   * Which player the server has locked to which object.
+   *
+   * Kept separate from the id maps because it is *ownership*, not identity: a
+   * player id never appears as a local entity id, and the lock is what decides
+   * whether a transform is written directly or sent as an intent.
+   */
+  private readonly holderByAuthorityId = new Map<string, string>();
+  /**
+   * Resolves the local player's network id, or null offline.
+   *
+   * Supplied by the bootstrapper rather than captured from the transport,
+   * because the service is built before `mpClient` is connected and a captured
+   * value would freeze at null for the whole session. Optional so the service
+   * stays constructible in isolation.
+   */
+  private localPlayerIdResolver: (() => string | null) | null = null;
   private transport: WorldObjectTransportAdapter | null = null;
   private systemContext: SystemContext | null = null;
   private physicsSystem: PhysicsSystemAdapter | null = null;
@@ -138,6 +175,10 @@ export class WorldObjectAuthorityService {
     this.transport = transport;
   }
 
+  setLocalPlayerIdResolver(resolver: (() => string | null) | null): void {
+    this.localPlayerIdResolver = resolver;
+  }
+
   bindTransport(transport: WorldObjectTransportAdapter | null): void {
     this.transport = transport;
     transport?.on?.('world_object_place', ({ object }) => {
@@ -163,6 +204,7 @@ export class WorldObjectAuthorityService {
     this.authorityToLocalEntity.clear();
     this.localToAuthorityEntity.clear();
     this.cleanupLayerByAuthorityId.clear();
+    this.holderByAuthorityId.clear();
     this.recordOperation('cleared');
     gameBus.emit('worldObjectAuthority', {
       action: 'cleared',
@@ -188,6 +230,70 @@ export class WorldObjectAuthorityService {
     return authorityId !== null && authorityId !== entityId;
   }
 
+  /**
+   * The server's holder lock for an object, or null when it is at rest.
+   *
+   * This is the single predicate the rest of the system asks before writing a
+   * transform. Exposed publicly because the physgun needs it: a tool holding a
+   * crate must send an intent, not move the crate.
+   */
+  getHolderPlayerId(authorityIdOrEntityId: string): string | null {
+    const authorityId = this.getAuthorityIdForLocalEntity(authorityIdOrEntityId) ?? authorityIdOrEntityId;
+    return this.holderByAuthorityId.get(authorityId) ?? null;
+  }
+
+  /**
+   * The player's own network id, or null while offline.
+   *
+   * Needed to compare against a holder id. Resolved through the transport
+   * rather than a constructor argument because the service is constructed long
+   * before a session exists.
+   */
+  getLocalPlayerId(): string | null {
+    return this.localPlayerIdResolver?.() ?? null;
+  }
+
+  /**
+   * Ask the server to take the holder lock on an object.
+   *
+   * Returns false when there is no connected transport with intent support, so
+   * the caller can keep its offline behaviour instead of entering a state where
+   * it is holding something nobody will ever move.
+   */
+  requestWorldObjectGrab(authorityIdOrEntityId: string): boolean {
+    const authorityId = this.getAuthorityIdForLocalEntity(authorityIdOrEntityId) ?? authorityIdOrEntityId;
+    if (!this.transport?.isConnected() || !this.transport.sendWorldObjectGrab) return false;
+    this.transport.sendWorldObjectGrab(authorityId);
+    this.recordOperation('requested_grab');
+    return true;
+  }
+
+  /**
+   * Ask the server to move a held object.
+   *
+   * Silently declines when this client does not hold the object, which is the
+   * server-side rule mirrored locally: without the local check, a client whose
+   * grab was refused would keep sending intents for a prop it is not carrying,
+   * flooding the command path with guaranteed rejections.
+   */
+  requestWorldObjectMove(authorityIdOrEntityId: string, position: Vector3): boolean {
+    const authorityId = this.getAuthorityIdForLocalEntity(authorityIdOrEntityId) ?? authorityIdOrEntityId;
+    if (!this.transport?.isConnected() || !this.transport.sendWorldObjectMoveIntent) return false;
+    if (this.getHolderPlayerId(authorityId) !== this.getLocalPlayerId()) return false;
+    this.transport.sendWorldObjectMoveIntent(authorityId, position);
+    this.recordOperation('requested_move');
+    return true;
+  }
+
+  /** Give up the lock. The object is left wherever the last move put it. */
+  requestWorldObjectRelease(authorityIdOrEntityId: string): boolean {
+    const authorityId = this.getAuthorityIdForLocalEntity(authorityIdOrEntityId) ?? authorityIdOrEntityId;
+    if (!this.transport?.isConnected() || !this.transport.sendWorldObjectRelease) return false;
+    this.transport.sendWorldObjectRelease(authorityId);
+    this.recordOperation('requested_release');
+    return true;
+  }
+
   trackLocalPlacement(entityId: string): void {
     this.authorityToLocalEntity.set(entityId, entityId);
     this.localToAuthorityEntity.set(entityId, entityId);
@@ -202,6 +308,7 @@ export class WorldObjectAuthorityService {
 
   untrack(authorityId: string): string | null {
     const localEntityId = this.authorityToLocalEntity.get(authorityId) ?? null;
+    this.holderByAuthorityId.delete(authorityId);
     if (localEntityId) {
       this.authorityToLocalEntity.delete(authorityId);
       this.localToAuthorityEntity.delete(localEntityId);
@@ -233,6 +340,7 @@ export class WorldObjectAuthorityService {
   }
 
   spawnOrUpdateRemoteObject(obj: WorldObjectData): { localEntityId: string; spawned: boolean } | null {
+    this.trackHolder(obj.id, obj.holderPlayerId ?? null);
     const existingLocalEntityId = this.getLocalEntityId(obj.id);
     if (existingLocalEntityId) {
       this.applyRemoteUpdate(obj);
@@ -305,7 +413,9 @@ export class WorldObjectAuthorityService {
     }
   }
 
-  applyRemoteUpdate(obj: Pick<WorldObjectData, 'id' | 'position' | 'rotation' | 'components'>): boolean {
+  applyRemoteUpdate(obj: Pick<WorldObjectData, 'id' | 'position' | 'rotation' | 'components' | 'holderPlayerId' | 'velocity'>): boolean {
+    this.trackHolder(obj.id, obj.holderPlayerId ?? null);
+
     const localEntityId = this.getLocalEntityId(obj.id);
     if (!localEntityId) {
       console.warn('[WorldObjectAuthorityService] Remote update dropped; no mapping for authorityId', obj.id);
@@ -404,11 +514,47 @@ export class WorldObjectAuthorityService {
     }
   }
 
+  /**
+   * Push a locally-moved entity's transform to the network.
+   *
+   * THE ONE-WRITER RULE, CLIENT SIDE
+   * --------------------------------
+   * There are two reasons this returns without sending anything:
+   *
+   *  1. The entity is not locally owned — a replicated proxy. Its transform is
+   *     the server's to say, and this has always been true.
+   *  2. **NEW.** The object has an active holder lock, and this client is not
+   *     the holder. Previously that case fell through to (1) for a *different*
+   *     reason: `getOwnedAuthorityId` compares the authority id to the entity
+   *     id, so a remotely-placed crate was already non-writable. What is new is
+   *     the *local* holder case — this client IS the holder, the authority id
+   *     is still its own, and a direct write would be a second writer racing
+   *     the server's `world_object_move` broadcast.
+   *
+   * So the holder check comes first and covers both directions. When this
+   * client holds the object, an intent goes out instead of a write, and the
+   * server's broadcast is what moves the local proxy.
+   */
   syncOwnedEntity(entity: Entity): boolean {
     const authorityId = this.getOwnedAuthorityId(entity.id);
     if (!authorityId) return false;
 
     this.syncDynamicCollider(authorityId, entity.id);
+
+    const holder = this.getHolderPlayerId(authorityId);
+    if (holder) {
+      if (holder === this.getLocalPlayerId() && this.transport?.isConnected() && this.transport.sendWorldObjectMoveIntent) {
+        // Local prediction stays: the physgun has already moved the entity
+        // this frame, and the client is allowed to show that immediately. The
+        // server's reply corrects it if the intent was clamped or refused.
+        this.transport.sendWorldObjectMoveIntent(authorityId, entity.getPosition());
+        this.recordOperation('sent_move_intent');
+      } else {
+        this.recordOperation('suppressed_locked_write');
+      }
+      return true;
+    }
+
     const payload = this.buildWorldObjectPayload(entity, authorityId);
     if (payload && this.transport?.isConnected()) {
       this.transport.sendWorldObjectUpdate(payload);
@@ -502,6 +648,33 @@ export class WorldObjectAuthorityService {
   private recordOperation(operation: string): void {
     this.lastOperation = operation;
     this.lastUpdatedAt = engineTime.now();
+  }
+
+  /**
+   * Record or clear the server's holder lock for an object.
+   *
+   * Accepts `undefined` as "no information" so a legacy payload that predates
+   * the field is not read as a release — treating a missing field as `null`
+   * would silently revoke a live lock every time an old packet shape arrived,
+   * which would look to the player like other players' crates suddenly became
+   * grabbable mid-carry.
+   */
+  private trackHolder(authorityId: string, holderPlayerId: string | null | undefined): void {
+    if (holderPlayerId === undefined) return;
+    if (holderPlayerId === null) {
+      this.holderByAuthorityId.delete(authorityId);
+      return;
+    }
+    const previous = this.holderByAuthorityId.get(authorityId) ?? null;
+    this.holderByAuthorityId.set(authorityId, holderPlayerId);
+    if (previous !== holderPlayerId) {
+      gameBus.emit('worldObjectAuthority', {
+        action: 'holder_changed',
+        authorityId,
+        holderPlayerId,
+        previousHolderPlayerId: previous,
+      });
+    }
   }
 
   private getEntityManager(): EntityManagerAdapter {

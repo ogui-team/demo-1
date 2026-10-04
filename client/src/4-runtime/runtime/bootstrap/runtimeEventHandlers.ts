@@ -5,12 +5,19 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { ClientWorldRuntimeCoordinator } from '../coordinators/ClientWorldRuntimeCoordinator';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+import { readFrontierItemMetadata } from '../../../2-systems/gameplay/systems/frontier/FrontierLootContract';
+import { resolveCombatWeaponKey } from '../../../2-systems/gameplay/systems/combat/WeaponContracts';
 import type { RuntimeOverlayCoordinator } from '../coordinators/RuntimeOverlayCoordinator';
 
+/**
+ * Grid item id → combat definition key.
+ *
+ * The alias table and the id vocabulary live in the shared contracts, next to
+ * `WEAPON_PRESETS` itself, so the toolbar and this bridge can never disagree
+ * about which item maps to which weapon.
+ */
 function resolveEquippedCombatItemId(itemId: string | undefined): string | null {
-  if (!itemId) return null;
-  if (itemId === 'debug_fireball') return itemId;
-  return itemId.startsWith('weapon_') ? itemId.replace(/^weapon_/, '') : null;
+  return resolveCombatWeaponKey(itemId);
 }
 
 export interface BootstrapRuntimeEventHandlersOptions {
@@ -74,16 +81,35 @@ export function bootstrapRuntimeEventHandlers(options: BootstrapRuntimeEventHand
   // are confirmed (via the subsequent PLAYER_INIT_COMPLETE event).
 
   gameBus.on('INVENTORY_READY', ({ playerId, equippedWeapon, equippedArmor, items }) => {
-    const equippedWeaponItem = typeof equippedWeapon === 'string'
-      ? items.find((item: { instanceId?: string }) => item.instanceId === equippedWeapon)
-      : null;
-    const equippedWeaponId = resolveEquippedCombatItemId(
-      typeof equippedWeaponItem?.itemId === 'string' ? equippedWeaponItem.itemId : undefined,
-    );
+    // Register EVERY grid weapon as a combat instance and carry its plus level
+    // across.
+    //
+    // The grid inventory has been instance-based all along, and the combat
+    // layer was not, so this handler is where the two identities finally meet.
+    // It is also the ONLY place `GridItem.metadata` (which is where the smith
+    // stores enhancementLevel) reaches the shot that consumes it — a bag item
+    // that was upgraded to +7 used to shoot with flat base damage.
+    let equippedInstanceId: string | null = null;
 
-    if (equippedWeaponId) {
-      weaponSystem.equip(playerId, equippedWeaponId);
+    for (const item of items ?? []) {
+      const instanceId = (item as { instanceId?: unknown })?.instanceId;
+      if (typeof instanceId !== 'string' || !instanceId) continue;
+      const itemId = (item as { itemId?: unknown }).itemId;
+      const combatId = resolveEquippedCombatItemId(typeof itemId === 'string' ? itemId : undefined);
+      if (!combatId) continue;
+      if (!weaponSystem.registerInstance(playerId, instanceId, combatId)) continue;
+
+      const metadata = readFrontierItemMetadata((item as { metadata?: unknown }).metadata);
+      if (metadata) {
+        weaponSystem.setEnhancement(playerId, instanceId, metadata.enhancementLevel, metadata.isCorrupted);
+      }
+      if (instanceId === equippedWeapon) equippedInstanceId = instanceId;
     }
+
+    if (equippedInstanceId) {
+      weaponSystem.equipInstance(playerId, equippedInstanceId);
+    }
+
     stateManager.set(`player.${playerId}.inventory`, { items, equippedWeapon, equippedArmor });
     Engine.getEntityManager()?.markPlayerPhaseReady(playerId, 'inventory');
   });

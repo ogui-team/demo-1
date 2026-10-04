@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@engine/1-kernel/core/public-api', () => ({
-  gameBus: {
-    emit: vi.fn(),
-  },
-}))
+// Partial: `TitanStreamingSystem` does `import * as Engine`, which reaches
+// `EngineBootstrapper → TexturePaintTool` and builds an `EventBus` at module
+// scope. The closed factory left it undefined, so the suite failed at load.
+vi.mock('@engine/1-kernel/core/public-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/1-kernel/core/public-api')>()
+  return {
+    ...actual,
+    gameBus: { ...actual.gameBus, emit: vi.fn() },
+  }
+})
 
 import { TitanContentPipeline } from '../../../../client/src/4-runtime/content/TitanContentPipeline'
 import { clearRegistry, getAsset, listRuntimeAssets, registerAsset } from '../../../../client/src/2-systems/gameplay/systems/assets/AssetRegistry'
@@ -21,6 +26,19 @@ describe('TitanContentPipeline', () => {
   const prefabSystem = {
     listPrefabs: vi.fn(() => ['tree_oak']),
     getPrefab: vi.fn((name: string) => (name === 'tree_oak' ? prefabDefinition : null)),
+    getSpawnCatalog: vi.fn(() => [{
+      id: 'tree_oak',
+      entityType: 'tree_oak',
+      label: 'Tree Oak',
+      category: 'Foliage',
+      description: 'Tree Oak prefab',
+      glyph: '🌿',
+      accentColor: '#88aa44',
+      assetUrl: '/assets/models/tree_oak.glb',
+      defaultScale: { x: 1, y: 1, z: 1 },
+      colliderType: null,
+      aliases: [],
+    }]),
     remove: vi.fn(),
   }
   const spawnSystem = {

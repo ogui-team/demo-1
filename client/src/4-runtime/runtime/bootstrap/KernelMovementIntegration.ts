@@ -61,9 +61,21 @@ export class KernelMovementIntegration {
   private dodStatusAccumulator = 0;
 
   constructor() {
+    // Capacity note: this is a HARD ceiling — `spawnFromBlob` silently drops
+    // every entity past it (the admin panel's stress test reported
+    // "spawned 2048/10000" with no error). It was 2048, which predates the
+    // STRESS tab and capped every wave at 2048 enemies.
+    //
+    // The SoA buffers are Float32/Uint32 arrays sized by capacity, so cost is
+    // linear: ~14 floats/entities across positions, velocities, healths and
+    // inventories. 65536 is ~3.7MB of buffers and leaves room for the
+    // "thousands of enemies" stress case the panel advertises. Buffers are
+    // allocated lazily and reused across sessions, so a high cap costs
+    // address space, not per-frame work — iteration is bounded by
+    // `activeCount`, not capacity.
     const { kernel, transactional } = initTransactionalKernel({
-      maxEntities: 2048,
-      commandCapacity: 4096,
+      maxEntities: 65536,
+      commandCapacity: 65536,
     });
     this.kernel = kernel;
     this.transactional = transactional;
@@ -103,6 +115,11 @@ export class KernelMovementIntegration {
         // Mock: create entity with default values
         return this.kernel.createEntity(0, 0, 0);
       },
+      // The migration releases entities, and the registry it was handed is the
+      // live kernel registry with the kernel's buffers behind it. Releasing
+      // through the kernel keeps those buffers compacted with the swap; the
+      // registry alone would move the index and leave the data behind.
+      destroyEntity: (handle) => this.kernel.destroyEntity(handle),
     });
 
     // ─ ATOMIC BINDING WATCHDOG: Pass EntityRegistry + PositionStorage to MeshBindingTable ─

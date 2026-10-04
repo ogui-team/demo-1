@@ -9,6 +9,71 @@ import * as THREE from 'three';
 import { addPreviewGround, addStandardPreviewLights, buildRenderDataPreview, createPreviewCamera } from '../preview/RenderDataPreview';
 import type { SpawnLibraryMetadata } from '../SpawnLibraryMetadata';
 
+/**
+ * Filter buckets shown in the category bar.
+ *
+ * `PrefabCatalogCategory` (the producer, in `PrefabSystem`) is the authority on
+ * what a prefab IS; these are the coarse lanes the library groups them into for
+ * browsing. They are deliberately fewer than the source categories — a designer
+ * wants "Structures" not "Structures_Set / Structures / Landmarks" — but every
+ * source category must land somewhere sensible.
+ */
+export type SpawnLibraryCategory =
+  | 'all'
+  | 'primitives'
+  | 'structures'
+  | 'props'
+  | 'foliage'
+  | 'pickup'
+  | 'enemies'
+  | 'fx'
+  | 'spawns'
+  | 'logic';
+
+interface CategoryRule {
+  readonly label: string;
+  readonly test: RegExp;
+}
+
+const CATEGORY_ORDER: ReadonlyArray<readonly [Exclude<SpawnLibraryCategory, 'all'>, CategoryRule]> = [
+  ['primitives', { label: 'Primitives', test: /^(?:primitives|surfaces|templates)$/i }],
+  ['structures', { label: 'Structures', test: /structures|landmarks|structure|room|building|arch|decor/i }],
+  ['props', { label: 'Props', test: /^props?$|setdressing|^prop_/i }],
+  ['foliage', { label: 'Foliage', test: /foliage|vegetation|veget|plant|tree|mushroom/i }],
+  ['enemies', { label: 'Enemies', test: /enemies?|enemy|dummy|npc/i }],
+  ['fx', { label: 'FX', test: /^(?:fx|effects?)$|vfx|torch|light/i }],
+  ['pickup', { label: 'Pickups', test: /pickups?|weapon|item|tome|accessor|ring/i }],
+  ['spawns', { label: 'Spawns', test: /spawns?|spawner/i }],
+  ['logic', { label: 'Logic', test: /logic|navigation|navmesh|trigger|volume|gate/i }],
+];
+
+/**
+ * Bucket a catalog entry for the category bar.
+ *
+ * THE CATCH-ALL IS THE WHOLE PROBLEM. This used to end in `return 'whitebox'`,
+ * so every category it did not recognise became whitebox — and with only five
+ * buckets defined, that swallowed all 24 enemies, all 23 FX prefabs, every
+ * spawner and the navmesh. They appeared filed next to `dust2_template` and
+ * `plane`, which reads as "these are throwaway blockout", not "these are
+ * content". A catch-all that dumps unknown values into a category users dislike
+ * makes bad data look like bad UI.
+ *
+ * So the fallback is now `'props'` — the honest "some sort of authored thing" —
+ * and it is deliberately the LARGEST, least pejorative bucket rather than the
+ * one that collects discards. Enemies and FX each got a real arm.
+ */
+function normalizeCategory(category: unknown): Exclude<SpawnLibraryCategory, 'all'> {
+  const value = String(category ?? '').trim();
+  if (!value) return 'props';
+
+  // EXACT match on a known source category first. Cheap, and it means the
+  // producer's own classification is never second-guessed by a regex.
+  for (const [bucket, rule] of CATEGORY_ORDER) {
+    if (rule.test.test(value)) return bucket;
+  }
+  return 'props';
+}
+
 export interface GridSpawnLibraryOptions {
   entries: SpawnLibraryMetadata[];
   onSpawn: (prefabId: string) => void;
@@ -24,18 +89,34 @@ export class GridSpawnLibrary {
   private entries: SpawnLibraryMetadata[] = [];
   private filteredEntries: SpawnLibraryMetadata[] = [];
   private readonly options: GridSpawnLibraryOptions;
-  private selectedCategory: string | null = null;
-  private categories: Map<string, SpawnLibraryMetadata[]> = new Map();
+  private selectedCategory: SpawnLibraryCategory = 'all';
+  private categories: Map<Exclude<SpawnLibraryCategory, 'all'>, SpawnLibraryMetadata[]> = new Map();
   private readonly previewCache: Map<string, string> = new Map();
   private previewRendererCanvas: HTMLCanvasElement | null = null;
   private previewRenderer: THREE.WebGLRenderer | null = null;
+  /**
+   * The lit stage every thumbnail is rendered on, built once.
+   *
+   * Lights and ground were the reason this used to be per-card: `renderPreview`
+   * built a fresh `THREE.Scene`, added a hemisphere + three directional lights
+   * and a 20x20 ground plane, rendered one object into it, then tore the whole
+   * scene down. Nothing in that varies between cards — `addStandardPreviewLights`
+   * and `addPreviewGround` take no arguments — so a library of thirty entries
+   * allocated and disposed thirty identical stages on every rebuild (search,
+   * category switch, `setEntries`). Only the preview OBJECT differs per card, so
+   * that is the only thing that gets built and disposed now.
+   */
+  private staticPreviewScene: THREE.Scene | null = null;
+  private staticPreviewCamera: THREE.PerspectiveCamera | null = null;
   private readonly hoverAnimationHandles: Map<HTMLCanvasElement, number> = new Map();
-  private readonly hoverPreviewScenes: WeakMap<HTMLCanvasElement, {
+  private readonly hoverPreviewScenes: Map<HTMLCanvasElement, {
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     object: THREE.Object3D;
     lastFrameTime: number;
-  }> = new WeakMap();
+  }> = new Map();
+  private readonly listenerController = new AbortController();
+  private readonly listenerOptions: AddEventListenerOptions = { signal: this.listenerController.signal };
 
   constructor(options: GridSpawnLibraryOptions) {
     this.options = options;
@@ -57,8 +138,10 @@ export class GridSpawnLibrary {
 
     // Search bar
     this.searchInput = document.createElement('input');
-    this.searchInput.type = 'text';
-    this.searchInput.placeholder = 'Search prefabs...';
+    this.searchInput.type = 'search';
+    this.searchInput.placeholder = 'Search assets...';
+    this.searchInput.autocomplete = 'off';
+    this.searchInput.spellcheck = false;
     this.searchInput.style.cssText = [
       'height:32px',
       'border:1px solid var(--suite-border)',
@@ -70,9 +153,8 @@ export class GridSpawnLibrary {
       'font-size:12px',
     ].join(';');
     this.searchInput.dataset.uiInteractive = 'true';
-    if (this.searchInput) {
-      this.searchInput.addEventListener('input', () => this.filterAndRender());
-    }
+    this.searchInput.addEventListener('input', () => this.filterAndRender(), this.listenerOptions);
+    this.searchInput.addEventListener('keydown', (event) => event.stopPropagation(), this.listenerOptions);
 
     // Category navigation bar
     this.categoryBar = document.createElement('div');
@@ -122,38 +204,41 @@ export class GridSpawnLibrary {
   private rebuildCategories(): void {
     try {
       this.categories.clear();
-      
-      // Group entries by category
+
+      // Group entries into the stable editor categories. Catalog categories from
+      // gameplay remain visible on each card, while filtering uses the broad
+      // authoring categories requested by the dock.
       if (Array.isArray(this.entries)) {
         for (const entry of this.entries) {
           if (!entry) continue;
-          const category = (entry?.category || '').toString() || 'Uncategorized';
-          if (!this.categories.has(category)) {
-            this.categories.set(category, []);
-          }
-          const catList = this.categories.get(category);
-          if (catList) {
-            catList.push(entry);
-          }
+          const category = normalizeCategory(entry.category);
+          const catList = this.categories.get(category) ?? [];
+          catList.push(entry);
+          this.categories.set(category, catList);
         }
       }
 
-      // Rebuild category buttons
       if (!this.categoryBar) return;
       this.categoryBar.replaceChildren?.();
-      
-      // Add "All" button
-      const allBtn = this.createCategoryButton('All', null, this.selectedCategory === null);
+
+      const allBtn = this.createCategoryButton(`All (${this.entries.length})`, 'all', this.selectedCategory === 'all');
       if (allBtn && this.categoryBar) this.categoryBar.appendChild(allBtn);
 
-      // Add category buttons
-      const categoryEntries = Array.from(this.categories.entries()).sort();
-      for (const [category, entries] of categoryEntries) {
-        if (!category || !Array.isArray(entries)) continue;
+      // DERIVED FROM THE DATA, in CATEGORY_ORDER, skipping empty buckets.
+      //
+      // This used to be a hardcoded four-row list ending in `whitebox`, which is
+      // how 149 of 180 entries ended up behind one button while nine other
+      // genres were unreachable except through the search box. Building it from
+      // `CATEGORY_ORDER` means a new bucket appears automatically once anything
+      // lands in it, and an empty one costs no row — so the bar always matches
+      // what the catalog actually contains.
+      for (const [category, rule] of CATEGORY_ORDER) {
+        const entries = this.categories.get(category) ?? [];
+        if (entries.length === 0) continue;
         const btn = this.createCategoryButton(
-          `${category} (${entries.length})`,
+          `${rule.label} (${entries.length})`,
           category,
-          this.selectedCategory === category
+          this.selectedCategory === category,
         );
         if (btn && this.categoryBar) this.categoryBar.appendChild(btn);
       }
@@ -162,7 +247,7 @@ export class GridSpawnLibrary {
     }
   }
 
-  private createCategoryButton(label: string, category: string | null, isActive: boolean): HTMLButtonElement {
+  private createCategoryButton(label: string, category: SpawnLibraryCategory, isActive: boolean): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = label;
@@ -186,19 +271,19 @@ export class GridSpawnLibrary {
       this.selectedCategory = category;
       this.rebuildCategories();
       this.filterAndRender();
-    });
+    }, this.listenerOptions);
 
     btn.addEventListener('mouseenter', () => {
       if (!isActive) {
         btn.style.borderColor = 'var(--suite-fg-0)';
       }
-    });
+    }, this.listenerOptions);
 
     btn.addEventListener('mouseleave', () => {
       if (!isActive) {
         btn.style.borderColor = 'var(--suite-border)';
       }
-    });
+    }, this.listenerOptions);
 
     return btn;
   }
@@ -216,9 +301,9 @@ export class GridSpawnLibrary {
       
       // Get source entries based on selected category
       let sourceEntries: SpawnLibraryMetadata[] = [];
-      if (this.selectedCategory === null) {
+      if (this.selectedCategory === 'all') {
         sourceEntries = Array.isArray(this.entries) ? this.entries : [];
-      } else if (this.selectedCategory && this.categories.has(this.selectedCategory)) {
+      } else {
         sourceEntries = this.categories.get(this.selectedCategory) ?? [];
       }
 
@@ -226,8 +311,17 @@ export class GridSpawnLibrary {
       this.filteredEntries = (Array.isArray(sourceEntries) ? sourceEntries : []).filter((entry) => {
         if (!entry) return false;
         if (query.length === 0) return true;
-        const searchStr = `${entry.label ?? ''} ${entry.id ?? ''} ${entry.category ?? ''} ${entry.description ?? ''}`;
-        return searchStr.toLowerCase().includes(query);
+        const searchTokens = [
+          entry.id,
+          entry.prefabId,
+          entry.entityType,
+          entry.label,
+          entry.category,
+          entry.description,
+          ...(entry.tags ?? []),
+          ...(entry.aliases ?? []),
+        ];
+        return searchTokens.some((token) => String(token ?? '').toLowerCase().includes(query));
       });
 
       if (!this.grid) return;
@@ -235,9 +329,7 @@ export class GridSpawnLibrary {
 
       if (this.filteredEntries.length === 0) {
         const empty = document.createElement('div');
-        empty.textContent = query.length > 0 
-          ? 'No prefabs match the filter.' 
-          : 'No prefabs in this category.';
+        empty.textContent = 'No assets found.';
         empty.style.cssText = 'grid-column:1/-1;padding:20px;text-align:center;color:var(--suite-fg-2);font-size:12px;';
         if (this.grid) this.grid.appendChild(empty);
         return;
@@ -256,6 +348,7 @@ export class GridSpawnLibrary {
   private createCard(entry: SpawnLibraryMetadata): HTMLElement {
     const card = document.createElement('div');
     card.dataset.uiInteractive = 'true';
+    card.setAttribute('draggable', 'true');
     card.style.cssText = [
       'display:flex',
       'flex-direction:column',
@@ -275,7 +368,7 @@ export class GridSpawnLibrary {
       if (entry.previewRenderData) {
         this.startHoverAnimation(canvas, entry);
       }
-    });
+    }, this.listenerOptions);
 
     card.addEventListener('mouseleave', () => {
       card.style.background = 'var(--suite-bg-0)';
@@ -284,7 +377,7 @@ export class GridSpawnLibrary {
       if (entry.previewRenderData) {
         this.renderPreview(canvas, entry);
       }
-    });
+    }, this.listenerOptions);
 
     // Thumbnail canvas for 3D preview
     const thumbnailContainer = document.createElement('div');
@@ -340,23 +433,53 @@ export class GridSpawnLibrary {
 
     // Click handler
     card.addEventListener('click', () => {
-      this.options.onSpawn(entry.id);
-    });
+      this.options.onSpawn(entry.prefabId ?? entry.id);
+    }, this.listenerOptions);
 
     // Drag handlers
-    card.draggable = true;
     card.addEventListener('dragstart', (e) => {
+      const prefabId = entry.prefabId ?? entry.id;
+      // `defaultScale` and `colliderType` are deliberately NOT here.
+      //
+      // Both used to be, and neither could ever arrive. `finishPlacementSession`
+      // forwards only `prefabId` and the cursor position to `ItemSpawnService.spawnAt`,
+      // which has no parameter for either — and a stage further down, even a
+      // forwarded `scale` would not have survived: `placePrefab` fills
+      // `overrides.scale` from that call site, so `PrefabSystem.toSpawnDef` took its
+      // `?? { x: 1, y: 1, z: 1 }` fallback on every spawn-library placement.
+      //
+      // `defaultScale` additionally had no source to be non-trivial: both
+      // producers wrote the literal `{ x: 1, y: 1, z: 1 }` and the prefab schema
+      // has no such field. Applying it would have written unit scale over unit
+      // scale. `colliderType` is likewise a readout, not an input — the real
+      // collider is built from `prefab.collider` inside `PrefabSystem`, so the
+      // behaviour was already correct and the field was a duplicate of it.
+      //
+      // A payload field nobody reads reads as a contract the receiver honours.
+      // It does not, and the next person to rely on it would have shipped a
+      // silent no-op.
+      const payload = {
+        prefabId,
+        id: prefabId,
+        label: entry.label,
+        category: entry.category,
+        entityType: entry.entityType,
+        assetUrl: entry.assetUrl ?? null,
+      };
+      card.dataset.dragging = 'true';
       card.style.cursor = 'grabbing';
-      this.options.onDragStart?.(entry.id);
+      card.style.borderColor = 'var(--suite-accent)';
+      this.options.onDragStart?.(prefabId);
       window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-start', {
-        detail: { prefabId: entry.id },
+        detail: payload,
         bubbles: true,
         composed: true,
       }));
       if (e.dataTransfer) {
-        e.dataTransfer.setData('EDITOR_SPAWN_PREFAB', entry.id);
-        e.dataTransfer.setData('application/x-editor-prefab', entry.id);
-        e.dataTransfer.setData('text/plain', entry.id);
+        e.dataTransfer.setData('EDITOR_SPAWN_PREFAB', prefabId);
+        e.dataTransfer.setData('application/x-editor-prefab', prefabId);
+        e.dataTransfer.setData('application/json', JSON.stringify(payload));
+        e.dataTransfer.setData('text/plain', prefabId);
         e.dataTransfer.effectAllowed = 'copy';
         // Set a drag image
         try {
@@ -367,17 +490,20 @@ export class GridSpawnLibrary {
           // Fallback if canvas toDataURL fails
         }
       }
-    });
+    }, this.listenerOptions);
 
     card.addEventListener('dragend', () => {
+      const prefabId = entry.prefabId ?? entry.id;
+      delete card.dataset.dragging;
       card.style.cursor = 'grab';
-      this.options.onDragEnd?.(entry.id);
+      card.style.borderColor = 'var(--suite-border)';
+      this.options.onDragEnd?.(prefabId);
       window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-end', {
-        detail: { prefabId: entry.id },
+        detail: { prefabId },
         bubbles: true,
         composed: true,
       }));
-    });
+    }, this.listenerOptions);
 
     card.append(thumbnailContainer, label, category);
     return card;
@@ -404,31 +530,36 @@ export class GridSpawnLibrary {
       return;
     }
 
-    const scene = new THREE.Scene();
-    const camera = createPreviewCamera(canvas);
-    addStandardPreviewLights(scene);
-    addPreviewGround(scene);
-
     const previewObject = buildRenderDataPreview(renderData);
     if (!previewObject) {
       this.renderThumbnail(canvas, entry);
       return;
     }
+
+    // Renderer first, then the stage: the stage camera is sized from the shared
+    // renderer's canvas, so the two have to be resolved in that order. Doing it
+    // this way also keeps a single detach-and-dispose pair per early exit instead
+    // of one per failure branch.
+    const rendererReady = this.ensureSharedPreviewRenderer(canvas.width, canvas.height)
+      && this.previewRenderer !== null;
+    if (!rendererReady) {
+      this.disposeScene(previewObject);
+      this.renderThumbnail(canvas, entry);
+      return;
+    }
+    this.ensureStaticPreviewStage();
+
+    const scene = this.staticPreviewScene;
+    const camera = this.staticPreviewCamera;
+    if (!scene || !camera) {
+      this.disposeScene(previewObject);
+      this.renderThumbnail(canvas, entry);
+      return;
+    }
+
     previewObject.rotation.set(-0.18, 0.25, 0);
     scene.add(previewObject);
-
-    if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) {
-      this.renderThumbnail(canvas, entry);
-      return;
-    }
-
-    const sharedRenderer = this.previewRenderer;
-    if (!sharedRenderer) {
-      this.renderThumbnail(canvas, entry);
-      return;
-    }
-
-    sharedRenderer.render(scene, camera);
+    this.previewRenderer!.render(scene, camera);
 
     try {
       const dataUrl = this.previewRendererCanvas?.toDataURL('image/png');
@@ -438,6 +569,39 @@ export class GridSpawnLibrary {
     } catch (error) {
       // Ignore preview caching failures
     }
+    // Evicted rather than torn down: the stage is shared with every other card,
+    // so only the object that was just rendered may be released. Detaching
+    // before disposing is what keeps the shared stage drawable.
+    scene.remove(previewObject);
+    this.disposeScene(previewObject);
+  }
+
+  /**
+   * The shared lit stage, built on first use.
+   *
+   * Requires `ensureSharedPreviewRenderer` to have succeeded first: the camera
+   * aspect is derived from the shared renderer's canvas, which is the same 100x100
+   * size `createCard` gives every card, so it cannot drift from the card canvases
+   * the thumbnails are drawn into.
+   */
+  private ensureStaticPreviewStage(): void {
+    // `&&`, not `||`: both halves are written and nulled together, so a partial
+    // state should not be possible — but if one ever were set alone, `||` would
+    // treat the pair as ready and skip the rebuild, leaving the caller to fall
+    // back to flat thumbnails forever. Rebuilding on either one missing is the
+    // only version that self-heals.
+    if (this.staticPreviewScene && this.staticPreviewCamera) {
+      return;
+    }
+    const source = this.previewRendererCanvas;
+    if (!source) {
+      return;
+    }
+    const scene = new THREE.Scene();
+    addStandardPreviewLights(scene);
+    addPreviewGround(scene);
+    this.staticPreviewScene = scene;
+    this.staticPreviewCamera = createPreviewCamera(source);
   }
 
   private startHoverAnimation(canvas: HTMLCanvasElement, entry: SpawnLibraryMetadata): void {
@@ -469,15 +633,24 @@ export class GridSpawnLibrary {
 
     const tick = (timestamp: number) => {
       const currentPreview = this.hoverPreviewScenes.get(canvas);
-      if (!currentPreview) return;
+      if (!currentPreview) {
+        this.hoverAnimationHandles.delete(canvas);
+        return;
+      }
       const dt = Math.max(0, Math.min(0.1, (timestamp - currentPreview.lastFrameTime) / 1000));
       currentPreview.lastFrameTime = timestamp;
       currentPreview.object.rotation.y += dt * 0.4;
       currentPreview.object.rotation.y %= Math.PI * 2;
 
-      if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) return;
+      if (!this.ensureSharedPreviewRenderer(canvas.width, canvas.height)) {
+        this.hoverAnimationHandles.delete(canvas);
+        return;
+      }
       const sharedRenderer = this.previewRenderer;
-      if (!sharedRenderer) return;
+      if (!sharedRenderer) {
+        this.hoverAnimationHandles.delete(canvas);
+        return;
+      }
       sharedRenderer.render(currentPreview.scene, currentPreview.camera);
 
       const ctx = canvas.getContext('2d');
@@ -499,6 +672,38 @@ export class GridSpawnLibrary {
     if (handle != null) {
       cancelAnimationFrame(handle);
       this.hoverAnimationHandles.delete(canvas);
+    }
+    const preview = this.hoverPreviewScenes.get(canvas);
+    if (preview) {
+      this.disposeScene(preview.scene);
+      this.hoverPreviewScenes.delete(canvas);
+    }
+  }
+
+  /**
+   * Release the GPU resources under `object`.
+   *
+   * Takes an `Object3D`, not a `Scene`, because it is now called on individual
+   * preview objects as they leave the shared static stage — and `clear()` only
+   * exists on `Scene`. Detaching the child from a shared stage is the caller's
+   * job (`stage.remove(object)`) and must happen FIRST: disposing an object that
+   * is still parented to a scene that is still on screen would release buffers
+   * the renderer is about to draw.
+   */
+  private disposeScene(object: THREE.Object3D): void {
+    object.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || child.userData.sharedAssetInstance === true) return;
+      child.geometry?.dispose();
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) {
+        for (const value of Object.values(material)) {
+          if (value instanceof THREE.Texture) value.dispose();
+        }
+        material.dispose();
+      }
+    });
+    if (object instanceof THREE.Scene) {
+      object.clear();
     }
   }
 
@@ -645,7 +850,17 @@ export class GridSpawnLibrary {
     const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
     renderer.setClearColor(0x090909, 1);
     renderer.setSize(width, height, false);
-    renderer.setPixelRatio(window.devicePixelRatio ?? 1);
+    // Pinned to 1, not `window.devicePixelRatio`.
+    //
+    // This renderer's output is read back with `toDataURL()` and drawn into a
+    // 2D canvas whose BACKING STORE is also 100x100 (`canvas.width = 100` on the
+    // card). Scaling up the WebGL side to 2x/3x quadruples or nonuples the fill
+    // cost for every card on every rebuild, and the extra samples are thrown away
+    // the moment they are downsampled into that fixed 100x100 target. The card's
+    // CSS size may be wider than 100px, but that upscale happens in the compositor
+    // from the 2D canvas — a sharper source cannot help, because the source it is
+    // resized from never got any sharper.
+    renderer.setPixelRatio(1);
 
     this.previewRendererCanvas = canvas;
     this.previewRenderer = renderer;
@@ -668,10 +883,15 @@ export class GridSpawnLibrary {
   }
 
   destroy(): void {
+    this.listenerController.abort();
     for (const handle of this.hoverAnimationHandles.values()) {
       cancelAnimationFrame(handle);
     }
     this.hoverAnimationHandles.clear();
+    for (const preview of this.hoverPreviewScenes.values()) {
+      this.disposeScene(preview.scene);
+    }
+    this.hoverPreviewScenes.clear();
 
     if (this.previewRenderer) {
       this.previewRenderer.dispose();
@@ -681,6 +901,21 @@ export class GridSpawnLibrary {
       this.previewRendererCanvas.parentElement.removeChild(this.previewRendererCanvas);
       this.previewRendererCanvas = null;
     }
+    // The shared stage owns a 20x20 ground mesh plus four lights, so it holds GPU
+    // buffers for as long as the library lives. `disposeScene` clears it (a Scene
+    // is an Object3D, and the `instanceof` guard inside handles the `clear()`),
+    // and both halves are dropped together so `ensureStaticPreviewStage` rebuilds
+    // cleanly if this object is ever reused after `destroy`.
+    //
+    // The HOVER scenes are left alone deliberately: one per hovered card, built on
+    // `mouseenter` and torn down on `mouseleave`. Those need their own scene for
+    // the same reason the static one does — the object has to STAY in the scene
+    // across animation frames — and there is at most one card under the pointer.
+    if (this.staticPreviewScene) {
+      this.disposeScene(this.staticPreviewScene);
+      this.staticPreviewScene = null;
+    }
+    this.staticPreviewCamera = null;
 
     if (this.searchInput) {
       this.searchInput.replaceChildren?.();

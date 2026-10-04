@@ -31,7 +31,7 @@ interface RuntimeLaunchActions {
   startLocalFreeplay(): void;
   startEngineShowcase(): void;
   startScriptedLevel(levelId: string): void;
-  startLaunchMode(modeId: 'freeplay' | 'sandbox' | 'horde' | 'drift_bomb' | 'rts', options: { mapId: string; roundLengthSeconds: number; botCount: number }): void;
+  startLaunchMode(modeId: 'freeplay' | 'sandbox' | 'horde' | 'aurelia_frontier' | 'drift_bomb' | 'rts', options: { mapId: string; roundLengthSeconds: number; botCount: number }): void;
   hostMultiplayer(config: {
     playerName: string;
     roomName: string;
@@ -40,6 +40,7 @@ interface RuntimeLaunchActions {
     killLimit: number;
     roundDurationSec: number;
     maxPlayers: number;
+    botCount?: number;
     forceStart: boolean;
   }): void;
   joinMultiplayer(config: { playerName: string; roomId: string | null; autoReady: boolean }): void;
@@ -96,7 +97,6 @@ export class RuntimeOverlayCoordinator {
   private netGraphPromise: Promise<NetGraph> | null = null;
   private hitFeedbackInstance: HitFeedback | null = null;
   private hitFeedbackPromise: Promise<HitFeedback> | null = null;
-  private hitFeedbackCrosshairVisible = false;
   private uiCompositionCoordinator: UICompositionCoordinator | null = null;
   private uiCompositionCoordinatorPromise: Promise<UICompositionCoordinator> | null = null;
   private runtimeIssueInspector: RuntimeIssueInspector | null = null;
@@ -108,6 +108,8 @@ export class RuntimeOverlayCoordinator {
   private readonly roundPhaseDisposers: Array<() => void> = [];
   private readonly runtimeDisposers: Array<() => void> = [];
   private deathScreenActions: DeathScreenActions | null = null;
+  /** Suppresses the wave/main-menu death buttons for non-wave game modes. */
+  private deathActionsSuppressed = false;
 
   constructor(config: RuntimeOverlayCoordinatorConfig) {
     this.config = config;
@@ -181,12 +183,24 @@ export class RuntimeOverlayCoordinator {
           this.hitFeedbackInstance.setDeathActions(actions);
         }
       },
+      setDeathActionsSuppressed: (suppressed: boolean): void => {
+        this.deathActionsSuppressed = suppressed;
+        if (this.hitFeedbackInstance) {
+          this.hitFeedbackInstance.setDeathActionsSuppressed(suppressed);
+        }
+      },
       hideDeathScreen: (): void => {
         this.hitFeedbackInstance?.hideDeathScreen();
       },
+      // The crosshair belongs to HUDSystem, so this is the HUD's decision to make and
+      // is routed there — NOT to `HitFeedback`. That layer used to write
+      // `display` on the HUD's element by id, and because it is constructed lazily
+      // on the first connected shot and used to be seeded with `false`, the first
+      // hit marker took the reticle with it: shoot something, lose your aim
+      // point. `HUDSystem.setCrosshairVisible` owns the state, so a mode switch
+      // no longer silently undoes the caller's decision either.
       setCrosshairVisible: (visible: boolean): void => {
-        this.hitFeedbackCrosshairVisible = visible;
-        this.hitFeedbackInstance?.setCrosshairVisible(visible);
+        this.config.gameHUD.setCrosshairVisible(visible);
       },
       update: (dt: number): void => {
         this.hitFeedbackInstance?.update(dt);
@@ -239,6 +253,15 @@ export class RuntimeOverlayCoordinator {
   }
 
   startRuntimeUi(): void {
+    const fullscreenParam = new URLSearchParams(this.config.search).get('fullscreen')?.toLowerCase();
+    const fullscreenDisabled = fullscreenParam === '0'
+      || fullscreenParam === 'false'
+      || fullscreenParam === 'off';
+    if (!fullscreenDisabled) {
+      this.requestBrowserFullscreen();
+    } else {
+      console.info('[RuntimeOverlayCoordinator] Browser fullscreen disabled by URL parameter');
+    }
     this.installRoundPhaseBanner();
     // Establish the initial app state before lazy UI loading can race debug autostart.
     if (this.config.engineController.is('boot')) {
@@ -251,7 +274,15 @@ export class RuntimeOverlayCoordinator {
     });
 
     this.withUiCompositionCoordinator((coordinator) => {
-      coordinator.startRuntimeUi(this.config.search, this.config.launchActions);
+      coordinator.startRuntimeUi(this.config.search, {
+        ...this.config.launchActions,
+        openEditor: () => {
+          (async () => {
+            const coordinator = await this.config.createUiCompositionCoordinator();
+            coordinator.openEditor();
+          })();
+        },
+      });
       const autoStartMode = new URLSearchParams(this.config.search).get('autostart');
       if (autoStartMode === 'driftbomb' || autoStartMode === 'driftbomb_debug') {
         console.info('[RuntimeOverlayCoordinator] Suppressing main menu for Drift Bomb autostart');
@@ -261,6 +292,29 @@ export class RuntimeOverlayCoordinator {
       // TITAN bootloader fades out — no ESC press required on first load.
       coordinator.show();
     }, 'startRuntimeUi');
+  }
+
+  private requestBrowserFullscreen(): void {
+    if (typeof document === 'undefined' || typeof document.documentElement.requestFullscreen !== 'function') {
+      return;
+    }
+
+    const request = (): void => {
+      if (document.fullscreenElement) return;
+      void document.documentElement.requestFullscreen().catch(() => {
+        // Browsers require a user gesture for fullscreen. The gesture fallback
+        // below retries once on the first interaction without interrupting boot.
+      });
+    };
+
+    request();
+    const retry = (): void => {
+      request();
+      window.removeEventListener('pointerdown', retry);
+      window.removeEventListener('keydown', retry);
+    };
+    window.addEventListener('pointerdown', retry, { once: true, passive: true });
+    window.addEventListener('keydown', retry, { once: true });
   }
 
   registerLazyBindings(): void {
@@ -492,8 +546,8 @@ export class RuntimeOverlayCoordinator {
       this.hitFeedbackPromise = import('../../ui/HitFeedback').then(({ HitFeedback }) => {
         const instance = new HitFeedback({ enableLogging: false });
         instance.mount(Engine.getEngineCamera()!);
-        instance.setCrosshairVisible(this.hitFeedbackCrosshairVisible);
         instance.setDeathActions(this.deathScreenActions);
+        instance.setDeathActionsSuppressed(this.deathActionsSuppressed);
         this.hitFeedbackInstance = instance;
         return instance;
       });

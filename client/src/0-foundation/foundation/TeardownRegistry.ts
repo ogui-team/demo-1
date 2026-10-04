@@ -35,6 +35,11 @@ export class TeardownRegistry {
   private readonly teardowns: Array<() => void> = [];
   private disposed = false;
 
+  /** Number of cleanup callbacks still owned by this registry. */
+  public get size(): number {
+    return this.teardowns.length;
+  }
+
   public register(target: TeardownTarget): () => void {
     if (this.disposed) {
       this.executeTarget(target);

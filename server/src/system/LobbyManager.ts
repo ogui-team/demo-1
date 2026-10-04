@@ -10,7 +10,9 @@ import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   cloneTropicalHorrorArchetypeAppearance,
   resolveTropicalHorrorArchetypeId,
+  sanitizeFrontierArchetypeId,
   type TropicalHorrorArchetypeId,
+  type FrontierArchetypeId,
 } from '@shared/contracts';
 
 export class LobbyManager {
@@ -50,6 +52,10 @@ export class LobbyManager {
         ? options.spawnPoints.map((point) => ({ ...point }))
         : getDefaultSpawnPointsForMap(options.map ?? 'map_default'),
       stagedWorldObjects: new Map(),
+       botCount: Math.max(0, Math.min(15, Math.min(
+         Math.floor(options.botCount ?? 0),
+         Math.max(0, Math.max(2, Math.min(16, options.maxPlayers ?? 8)) - 1),
+       ))),
     };
 
     this.rooms.set(id, room);
@@ -60,7 +66,7 @@ export class LobbyManager {
   getOrCreateRoom(defaultMap: string, defaultMode: GameModeId): LobbyRoom {
     this.pruneDisconnectedRooms();
     for (const room of this.rooms.values()) {
-      if (room.status === 'waiting' && room.players.size < room.maxPlayers) {
+      if (room.status === 'waiting' && room.players.size + room.botCount < room.maxPlayers) {
         return room;
       }
     }
@@ -80,9 +86,11 @@ export class LobbyManager {
     playerName: string,
     appearance?: Record<string, unknown> | null,
     archetypeId?: TropicalHorrorArchetypeId | null,
+    frontierArchetypeId?: FrontierArchetypeId | string | null,
+    allocation?: unknown,
   ): boolean {
     const room = this.rooms.get(roomId);
-    if (!room || room.status === 'in_game' || room.players.size >= room.maxPlayers) return false;
+     if (!room || room.status === 'in_game' || room.players.size + room.botCount >= room.maxPlayers) return false;
 
     const isHost = room.players.size === 0;
     const resolvedArchetypeId = resolveTropicalHorrorArchetypeId(archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
@@ -97,6 +105,8 @@ export class LobbyManager {
       // always has non-null data to broadcast — preventing the 'blue pill' fallback.
       appearance: appearance ? { ...appearance } : { ...cloneTropicalHorrorArchetypeAppearance(resolvedArchetypeId) },
       archetypeId: resolvedArchetypeId,
+      frontierArchetypeId,
+      allocation,
     });
     if (isHost) room.hostId = playerId;
 
@@ -187,16 +197,38 @@ export class LobbyManager {
           if (typeof data.name === 'string' && data.name.trim()) room.name = data.name.trim();
           if (typeof data.killLimit === 'number') room.killLimit = Math.max(1, Math.min(100, data.killLimit));
           if (typeof data.roundDurationSec === 'number') room.roundDurationSec = Math.max(30, Math.min(1800, data.roundDurationSec));
-          if (typeof data.maxPlayers === 'number') room.maxPlayers = Math.max(2, Math.min(16, data.maxPlayers));
+           if (typeof data.maxPlayers === 'number') {
+             room.maxPlayers = Math.max(2, Math.min(16, data.maxPlayers));
+             room.botCount = Math.min(room.botCount, Math.max(0, room.maxPlayers - room.players.size));
+           }
         }
         break;
       case 'LOBBY_ARCHETYPE': {
+        // Two class systems on one lobby action. Each half is applied ONLY when
+        // the action actually carries it, because the picker may send just one:
+        // writing `undefined` over a stored value here would silently discard
+        // the choice the player made in the other sheet. A resolver returning
+        // null is not a "keep what you had" — it is a fallthrough, and the two
+        // must not be confused.
         const nextArchetypeId = resolveTropicalHorrorArchetypeId(data.archetypeId);
+        const nextFrontierArchetypeId = data.frontierArchetypeId !== undefined
+          ? sanitizeFrontierArchetypeId(data.frontierArchetypeId)
+          : null;
+        const hasFrontierArchetype = data.frontierArchetypeId !== undefined;
         if (actor && nextArchetypeId) {
           actor.archetypeId = nextArchetypeId;
           // Keep appearance in sync so syncJoinedPlayerState broadcasts the right
           // visual to any player who joins after the archetype switch.
           actor.appearance = { ...cloneTropicalHorrorArchetypeAppearance(nextArchetypeId) };
+        }
+        if (actor && hasFrontierArchetype) {
+          // Stored RESOLVED, or null when the action carried an id this server
+          // does not know: a rejected value has to overwrite the old one, or a
+          // player could keep a class they no longer chose.
+          actor.frontierArchetypeId = nextFrontierArchetypeId;
+        }
+        if (actor && 'allocation' in data) {
+          actor.allocation = data.allocation;
         }
         break;
       }
@@ -348,13 +380,26 @@ export class LobbyManager {
       }
     }
 
+    const botPlayers = Array.from({ length: room.botCount }, (_, index) => ({
+      id: `bot_${room.id}_${index + 1}`,
+      name: `BOT ${index + 1}`,
+      ping: 0,
+      ready: true,
+      isHost: false,
+      isBot: true,
+      archetypeId: DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
+    }));
+
     const payload = JSON.stringify({
       type: 'LOBBY_UPDATE',
       lobby: {
         roomId: room.id,
         roomName: room.name,
         backendFingerprint: this.backendFingerprint,
-        players: Array.from(room.players.values()).map(({ ws: _ws, ...rest }) => rest),
+        players: [
+          ...Array.from(room.players.values()).map(({ ws: _ws, ...rest }) => rest),
+          ...botPlayers,
+        ],
         selectedMap: room.selectedMap,
         selectedMode: room.selectedMode,
         status: room.status,

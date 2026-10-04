@@ -5,7 +5,32 @@ import { buildDebugStatusOverride, refreshPlayerStatusMovementModifier, type Sta
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
 import { ensureWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
 
-export type GameplayCommand = 'weapon_equip' | 'weapon_reload' | 'player_shoot' | 'use_ability' | 'debug_set_status_movement';
+export type GameplayCommand =
+  | 'weapon_equip'
+  | 'weapon_reload'
+  | 'player_shoot'
+  | 'use_ability'
+  | 'debug_set_status_movement'
+  /**
+   * Phase 5: accept a quest.
+   *
+   * Separate from `debug_set_status_movement` in the practical sense that this one
+   * is a normal gameplay command a client sends without special permission, and
+   * it inherits the 30/s `GAMEPLAY_COMMAND` rate-limit bucket automatically —
+   * rate limiting is keyed off the MESSAGE TYPE in `index.ts`, not off the command
+   * string.
+   */
+  | 'quest_accept'
+  /** Phase 5: hand a finished quest in and take the reward. */
+  | 'quest_claim'
+  /**
+   * Phase 5: the player entered an NPC's ring, advancing a `visit` objective.
+   *
+   * An INTENT, not an assertion. The client reports where it walked; the session
+   * decides whether that is true, because a client allowed to *claim* a visit
+   * could complete the daily by standing still.
+   */
+  | 'quest_visit';
 
 export interface GameplayCommandActor extends StatusTrackedPlayer {
   id: string;
@@ -13,6 +38,21 @@ export interface GameplayCommandActor extends StatusTrackedPlayer {
   equipment: string[];
   mana: number;
   attackSpeed: number;
+  /**
+   * The attacker's outgoing damage scale.
+   *
+   * Declared here, non-optional, because BOTH damage paths in this file depend
+   * on it: the player path via `applyDamage`, and the mob path directly. It was
+   * previously reachable only through the `PlayerState` the session happens to
+   * pass, so the mob path could not read it without the generic constraint
+   * admitting to it — the exact shape of bug where a narrow interface hides a
+   * rule the implementation needs.
+   *
+   * Non-optional matches `PlayerState`, which always populates it from the
+   * archetype. A `?? 1` here would silently paper over a future actor that
+   * forgot to set it.
+   */
+  damageMultiplier: number;
   pendingMovementIntent?: PlayerMovementIntent | null;
 }
 
@@ -30,6 +70,48 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
   sanitizeTimestamp: (raw: unknown) => number;
   validateHitscan: (playerId: string, weaponId: string, origin: Vec3, direction: Vec3, timestamp: number) => string | null;
   applyDamage: (targetId: string, amount: number, sourceId: string) => void;
+  /**
+   * Phase 5: accept / turn in a quest.
+   *
+   * Optional for the same reason `resolveMobHit` is — this file must not depend on
+   * the quest runtime, so a PvP session that wires neither keeps working and
+   * simply has no quests. Each port is also the place where the MAP gate lives:
+   * the session answers "not a frontier session" by not wiring them, rather than
+   * this file learning what a map is.
+   *
+   * Both take the player id from `actor`, never from `data`. A command that let a
+   * client name whose quest to accept would be a command any player could use on
+   * anyone else's log.
+   */
+  acceptQuest?: (playerId: string, questId: string) => void;
+  claimQuest?: (playerId: string, questId: string) => void;
+  /**
+   * The player entered an NPC's ring.
+   *
+   * Takes the npc id from the wire and the player id from `actor`, never the
+   * other way round. The port is NOT expected to trust the id: the session checks
+   * the player's own position against `AURELIA_NPCS` before crediting, so a
+   * forged `quest_visit` from a player standing in a field credits nothing.
+   */
+  visitNpc?: (playerId: string, npcId: string) => void;
+  /**
+   * Raycast the server-authoritative frontier mob population.
+   *
+   * Optional, so this file has no dependency on the pack runtime and every
+   * existing caller and test double keeps working unchanged. When absent, mobs
+   * simply are not shootable — which is the pre-Phase-3 behaviour, and the
+   * right failure direction: a missing hook means "you cannot kill a mob", not
+   * "you can kill anything".
+   */
+  resolveMobHit?: (request: {
+    playerId: string;
+    origin: Vec3;
+    direction: Vec3;
+    weaponId: string;
+    range: number;
+    timestamp: number;
+  }) => { mobIndex: number; mobGeneration: number; mobDistance: number } | null;
+  damageFrontierMob?: (mobIndex: number, amount: number, sourcePlayerId: string) => void;
   validateAbilityUse: (actor: TActor, abilityId: string, data: Record<string, unknown>, now: number) => { accepted: boolean; cooldownSec: number; manaCost: number };
   resolveAbilityProjectileTarget: (playerId: string, origin: Vec3, direction: Vec3, range: number, timestamp: number) => string | null;
   buildAbilityMovementIntent: (actor: TActor, abilityId: string, data: Record<string, unknown>) => PlayerMovementIntent | undefined;
@@ -116,6 +198,64 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       if (hitId) {
         options.applyDamage(hitId, rule.damage, actor.id);
       }
+      // Phase 3: server-authoritative frontier mobs are NOT in the collision
+      // authority — deliberately, since putting them there would let them block
+      // player movement, a balance decision nobody has made. That means the
+      // hitscan above cannot see them and returns no hit.
+      //
+      // So the shooting path needs a second raycast. It is a port rather than an
+      // extension, and it is the missing half of "a player can kill a mob".
+      // `resolveMobHit` is injected so this file keeps no knowledge of the pack
+      // runtime; the session supplies the implementation.
+      const mobHit = options.resolveMobHit?.({
+        playerId: actor.id,
+        origin,
+        direction,
+        weaponId,
+        range: rule.range,
+        timestamp,
+      });
+      // Scaled by the same multiplier the PLAYER damage path applies, which
+      // `GameSession.applyDamage` does and the pack path did not.
+      //
+      // This is an asymmetry, not a rounding difference: `applyDamage` looks
+      // up the attacker and multiplies, then `damageFrontierMob` bypasses it
+      // entirely by calling the pack runtime directly. So a player with any
+      // damage buff hit players for more and mobs for less, from the same
+      // trigger pull.
+      //
+      // The multiplier is applied HERE, at the one place both damage paths
+      // pass through, rather than inside `damageFrontierMob` — that port is
+      // also used by the dev/test paths, and duplicating a balance rule into
+      // it would create a second place to forget it.
+      //
+      // Rounded to 2 decimals and clamped at zero, EXACTLY as
+      // `GameSession.applyDamage` does for players. "The same multiplier" is
+      // not the same as "the rule": both numbers come off one trigger pull and
+      // must be on identical footing at the MULTIPLIER stage.
+      //
+      // That stage is where parity is claimed, and only there. The stages
+      // after it are still not symmetric: `applyPlayerDamage` applies
+      // `damageReduction` and consumes armor, and a mob has neither. That is a
+      // deliberate consequence of mobs living outside the collision authority,
+      // and closing it is a balance decision, not a copy-paste — so it is named
+      // here rather than papered over by claiming full equivalence.
+      //
+      // NOT applied here: the client's `enhancementLevel` and
+      // `skillDamageBonus`. Those live in the client's recomputed stat block,
+      // and accepting them from the wire would mean trusting the client with
+      // its own damage numbers. The server owns the weapon table until it
+      // mirrors the smith and skill systems; that gap is a real one and is
+      // recorded rather than papered over by trusting the shooter.
+      //
+      // Hoisted ABOVE the `if`, because the hit-feedback event below reports the
+      // same figure. Declaring it inside the block and reading it in the event
+      // spread is a block-scope error: a compile failure, and at runtime a
+      // `ReferenceError` on every single mob hit.
+      const scaledDamage = Math.max(0, Math.round(rule.damage * actor.damageMultiplier * 100) / 100);
+      if (mobHit) {
+        options.damageFrontierMob?.(mobHit.mobIndex, scaledDamage, actor.id);
+      }
 
       options.syncPlayerEntity(actor.id);
       options.pushGameplayEvent({
@@ -127,6 +267,35 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
         hitId,
         shotId,
         timestamp,
+        // Phase 3: the mob result travels back on the shot that caused it.
+        //
+        // A separate `mob_hit` event would be cleaner in isolation, but it
+        // costs a second packet per trigger pull and — worse — it can arrive
+        // after the *next* shot, so a fast weapon pairs the wrong hit with the
+        // wrong shot. The shotId is already the correlation key; reusing it means
+        // the client can drop a hit that arrives after its shot was superseded.
+        //
+        // Only the SHOOTER is told. Broadcasting a hit confirmation for every
+        // bullet in a firefight is noise; the mob's HP reaches everyone through
+        // the snapshot, which is the only thing they act on.
+        //
+        // The generation rides along so the client can recognise a confirmation
+        // for a mob that died mid-flight and whose slot has since been refilled.
+        ...(mobHit
+          ? {
+              mobHit: {
+                mobIndex: mobHit.mobIndex,
+                mobGeneration: mobHit.mobGeneration,
+                mobDistance: mobHit.mobDistance,
+                // The SAME number that was applied above, not the raw weapon
+                // table value. Reporting the pre-multiplier figure meant a
+                // buffed shooter's hit marker read lower than the damage the
+                // mob actually took — the client was told one thing and the
+                // mob's HP bar did another, from one trigger pull.
+                damage: scaledDamage,
+              },
+            }
+          : {}),
       });
       break;
     }
@@ -177,9 +346,61 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       options.syncPlayerEntity(actor.id);
       break;
     }
+    case 'quest_accept': {
+      // A dead player cannot walk to a bounty board, so acceptance is refused.
+      // NOT refused on the claim side as well: a player who is killed by the
+      // finishing blow arrives here dead with a completed quest, and refusing
+      // that turn-in would mean the reward is only collectable by not dying —
+      // which is a strange tax on a quest that was already earned.
+      if (actor.dead) break;
+      const questId = sanitizeQuestId(data.questId);
+      if (!questId) break;
+      options.acceptQuest?.(actor.id, questId);
+      break;
+    }
+    case 'quest_claim': {
+      const questId = sanitizeQuestId(data.questId);
+      if (!questId) break;
+      options.claimQuest?.(actor.id, questId);
+      break;
+    }
+    case 'quest_visit': {
+      // NOT gated on `actor.dead`. A visit is "this player was standing here",
+      // and a player who got killed by the walk to the smith still walked to the
+      // smith. Gating it would make the daily require surviving the approach.
+      const npcId = sanitizeQuestId(data.npcId);
+      if (!npcId) break;
+      options.visitNpc?.(actor.id, npcId);
+      break;
+    }
     default:
       break;
   }
+}
+
+/**
+ * A quest id off the wire.
+ *
+ * CLIENT-SUPPLIED AND USED AS A MAP KEY, so it gets the same treatment as a
+ * weapon id: trimmed, and length-bounded. `recordKill` and `getState` iterate
+ * `definitions`, not the wire string, so a long id cannot blow anything up on its
+ * own — but an unbounded string becomes a Map key, an object key in a broadcast
+ * payload, and a string in a log line, once per attempt. An empty result REFUSES
+ * rather than passing `''` on, because `''` is a real key and "the client sent
+ * nothing" and "the client named a quest the empty string" should not be the same
+ * code path.
+ *
+ * This does NOT validate that the id exists. `acceptQuest`/`claimQuest` own that,
+ * because they are the ones that can answer `unknown-quest` meaningfully — and a
+ * refusal here could not be told apart from a game that simply has no quests.
+ */
+function sanitizeQuestId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  // 64 is far above any authored id (`frontier_kill_canopy…` was 31) and far
+  // below anything a player would notice being truncated.
+  if (trimmed.length === 0 || trimmed.length > 64) return null;
+  return trimmed;
 }
 
 export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand, 'debug_set_status_movement'> | null {

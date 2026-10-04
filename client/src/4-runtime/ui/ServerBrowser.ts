@@ -12,7 +12,7 @@ import { HostedRoomConfig, LobbyPlayer, LobbyState, MultiplayerClient, ServerInf
 import { NetworkConnectionResolver } from '../../3-network/network/NetworkConnectionResolver';
 import { SCHEMA_PATHS } from '@engine/4-runtime/runtime/foundation/state/hydrateStateManager';
 import { gameBus, setContext } from '@engine/1-kernel/core/public-api';
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OGUI, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 
 export interface ServerBrowserConfig {
   httpUrl: string;
@@ -26,6 +26,16 @@ type BrowserScreen = 'list' | 'lobby';
 
 export class ServerBrowser {
   private static readonly STORAGE_KEY = 'ps1-engine.serverBrowser.visible';
+
+  /**
+   * The one column definition the server list's header and rows share.
+   *
+   * It was written out twice, as two string literals. The one place it could
+   * actually break is where a column is added to one and not the other, and
+   * with seven columns the misalignment is a header that stops lining up over
+   * its own data rather than anything the compiler would notice.
+   */
+  private static readonly LIST_GRID = '2fr 1fr 1fr 1fr 1fr 1fr 1fr';
   private root: HTMLDivElement;
   private headerEl: HTMLDivElement;
   private contentEl: HTMLDivElement;
@@ -46,9 +56,20 @@ export class ServerBrowser {
   private readyState = false;
   private isHost = false;
   private hostingDialogVisible = false;
+  private destroyed = false;
 
   private onCloseCallback: (() => void) | null = null;
   private onGameStartCallback: ((data: { map: string; mode: string; sessionId: string }) => void) | null = null;
+  // Held as fields so `destroy()` can `off()` them. The client outlives this
+  // component, and `disconnect()` emits 'disconnected' SYNCHRONOUSLY — which
+  // the handler below answers by calling `reopenToServerList`, and that arms the
+  // 5s refresh interval. An inline arrow cannot be removed, so the interval was
+  // re-armed by the very call meant to tear the component down.
+  private onConnected: ((data: { playerId: string; roomId: string; hosted?: boolean }) => void) | null = null;
+  private onLobbyUpdate: ((lobby: LobbyState) => void) | null = null;
+  private onGameStartEvent: ((data: { map: string; mode: string; sessionId: string; late?: boolean }) => void) | null = null;
+  private onDisconnected: (() => void) | null = null;
+  private onError: ((data: { message: string; code?: string }) => void) | null = null;
   private mapsProvider: (() => string[]) | null = null;
   private resolvedWsUrl: string;
   private resolvedHttpUrl: string;
@@ -124,7 +145,7 @@ export class ServerBrowser {
     this.keyHandler = (event: KeyboardEvent) => this._onKey(event);
     window.addEventListener('keydown', this.keyHandler);
 
-    this.client.on('connected', (data) => {
+    this.client.on('connected', this.onConnected = (data) => {
       this.isHost = !!data.hosted;
       this.lobbyState = this.client.getLastLobbyState() ?? this.lobbyState;
       this.statusEl.textContent = data.hosted
@@ -133,7 +154,7 @@ export class ServerBrowser {
       this.screen = 'lobby';
       this._renderLobby();
     });
-    this.client.on('lobby_update', (lobby) => {
+    this.client.on('lobby_update', this.onLobbyUpdate = (lobby) => {
       this.lobbyState = lobby;
       this.readyState = !!lobby.players.find((player) => player.id === this.client.playerId)?.ready;
       // Keep isHost in sync (may change if original host leaves)
@@ -144,15 +165,15 @@ export class ServerBrowser {
       }
       if (this.screen === 'lobby') this._renderLobby();
     });
-    this.client.on('game_start', (data) => {
+    this.client.on('game_start', this.onGameStartEvent = (data) => {
       this.statusEl.textContent = `Match live on ${data.map}`;
       this.hide();
       this.onGameStartCallback?.(data);
     });
-    this.client.on('disconnected', () => {
+    this.client.on('disconnected', this.onDisconnected = () => {
       void this.reopenToServerList('Disconnected');
     });
-    this.client.on('error', (data) => {
+    this.client.on('error', this.onError = (data) => {
       this.statusEl.textContent = data.message;
     });
 
@@ -192,6 +213,78 @@ export class ServerBrowser {
     this._startAutoRefresh();
   }
 
+  /**
+   * Opens the host dialog pre-filled from a URL, and stops there.
+   *
+   * The autostart path used to call `hostLobby` directly, which connects the
+   * socket and leaves the browser on the server list — the room exists on the
+   * server but nothing on screen ever shows it. Worse, when the player then
+   * pressed "HOST GAME" they hosted a SECOND room, because the first was
+   * already live under a name they never saw.
+   *
+   * So the query params choose the DEFAULTS and the player still presses the
+   * button. One click, one room, and the frontier map is visible and editable
+   * rather than buried in a URL.
+   *
+   * The map is applied through `selectMap` (the dialog's own path) rather than
+   * by writing the hidden input directly, so the visible map row and the
+   * preview update too. A preset that filled the input alone would look like
+   * the wrong map was selected.
+   */
+  async showHostDialogPreset(preset: {
+    roomName?: string;
+    map?: string;
+    mode?: 'ffa' | 'horde' | 'drift_bomb';
+    maxPlayers?: number;
+    botCount?: number;
+    killLimit?: number;
+    roundDurationSec?: number;
+  }): Promise<void> {
+    this._showHostDialog();
+
+    const read = (field: string): (HTMLInputElement | HTMLSelectElement | null) =>
+      this.dialogEl.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-host-field="${field}"]`);
+    const setValue = (field: string, value: string | number | undefined): void => {
+      if (value === undefined) return;
+      const el = read(field);
+      if (el) el.value = String(value);
+    };
+
+    setValue('name', preset.roomName);
+    setValue('mode', preset.mode);
+    setValue('maxPlayers', preset.maxPlayers);
+    setValue('botCount', preset.botCount);
+    setValue('killLimit', preset.killLimit);
+    setValue('roundDurationSec', preset.roundDurationSec);
+
+    if (preset.map) {
+      // The map list is rendered from `mapsProvider()`, so the row index is
+      // resolved against the same array the dialog used to build its rows.
+      const maps = (() => {
+        const provided = this.mapsProvider ? this.mapsProvider() : [];
+        const fallback = this.config.availableMaps ?? [];
+        const combined = [...new Set([...provided, ...fallback])];
+        return combined.length > 0 ? combined : ['map_default', 'forest_arena'];
+      })();
+      const index = maps.indexOf(preset.map);
+      if (index >= 0) {
+        const row = this.dialogEl.querySelector<HTMLElement>(`[data-map-index="${index}"]`);
+        if (row) {
+          // Reuse the dialog's own mousedown handler so exactly one code path
+          // owns "the selected map changed".
+          row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        }
+      } else {
+        console.warn(
+          `[ServerBrowser] Preset map "${preset.map}" is not in the host dialog's map list`,
+          maps,
+        );
+      }
+    }
+
+    this.statusEl.textContent = 'Review the room settings, then press START SERVER';
+  }
+
   hide(): void {
     this.visible = false;
     if (typeof window !== 'undefined' && window.localStorage != null) {
@@ -221,6 +314,7 @@ export class ServerBrowser {
   }
 
   async refreshServers(): Promise<void> {
+    if (this.destroyed) return;
     this.statusEl.textContent = 'Refreshing…';
     setContext('ui');
 
@@ -232,6 +326,7 @@ export class ServerBrowser {
     this.resolvedBackendFingerprint = this.buildBackendFingerprint(httpUrl, wsUrl);
 
     let servers = await this.client.fetchServers(httpUrl);
+    if (this.destroyed) return;
     servers = servers.filter((server) => server.id !== 'auto');
 
     this.servers = servers;
@@ -241,6 +336,24 @@ export class ServerBrowser {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    // Detach BEFORE `disconnect()`. The real client's `disconnect()` emits
+    // 'disconnected' synchronously, and that handler calls
+    // `reopenToServerList`, which calls `_startAutoRefresh` and arms a fresh
+    // 5s interval. Unsubscribing afterwards would leave that interval running
+    // forever on a destroyed component, because `_stopAutoRefresh` below has
+    // already run by the time the emit is processed.
+    if (this.onConnected) this.client.off('connected', this.onConnected);
+    if (this.onLobbyUpdate) this.client.off('lobby_update', this.onLobbyUpdate);
+    if (this.onGameStartEvent) this.client.off('game_start', this.onGameStartEvent);
+    if (this.onDisconnected) this.client.off('disconnected', this.onDisconnected);
+    if (this.onError) this.client.off('error', this.onError);
+    this.onConnected = null;
+    this.onLobbyUpdate = null;
+    this.onGameStartEvent = null;
+    this.onDisconnected = null;
+    this.onError = null;
     this.client.disconnect();
     if (this.keyHandler) window.removeEventListener('keydown', this.keyHandler);
     this._stopAutoRefresh();
@@ -248,12 +361,19 @@ export class ServerBrowser {
   }
 
   private _renderServerList(): void {
-    this.headerEl.textContent = 'SERVER BROWSER';
-    this.contentEl.innerHTML = '';
+    this.headerEl.textContent = 'Server browser';
+    this.contentEl.textContent = '';
 
     const tableHeader = document.createElement('div');
-    tableHeader.style.cssText = `display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr 1fr;gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:11px;letter-spacing:1px;`;
-    tableHeader.innerHTML = '<span>Server</span><span>Mode</span><span>Status</span><span>Map</span><span>Players</span><span>Limit</span><span>Time</span>';
+    tableHeader.style.cssText = `display:grid;grid-template-columns:${ServerBrowser.LIST_GRID};gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:9px;letter-spacing:1.5px;text-transform:uppercase;`;
+    // Built as nodes so the header and the rows cannot drift apart: the header
+    // is a string of `<span>`s, the rows are a string of `<span>`s, and nothing
+    // forces the two to agree on the column set.
+    for (const label of ['Server', 'Mode', 'Status', 'Map', 'Players', 'Limit', 'Time']) {
+      const cell = document.createElement('span');
+      cell.textContent = label;
+      tableHeader.appendChild(cell);
+    }
     this.contentEl.appendChild(tableHeader);
 
     if (this.servers.length === 0) {
@@ -268,24 +388,33 @@ export class ServerBrowser {
       const selected = index === this.selectedServerIndex;
       row.dataset.rowIndex = String(index);
       const statusLabel = server.status === 'in_game'
-        ? 'IN PROGRESS'
+        ? 'In progress'
         : server.status === 'countdown'
-          ? 'STARTING'
-          : 'WAITING';
-      row.style.cssText = `display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr 1fr;gap:12px;padding:10px 14px;cursor:pointer;border-left:3px solid ${selected ? OGUI.borderSel : 'transparent'};background:${selected ? OGUI.bgSelected : 'transparent'};color:${selected ? OGUI.textWhite : OGUI.textSec};`;
-      row.innerHTML = `
-        <span>${this._escape(server.name)}</span>
-        <span>${this._escape(server.mode.toUpperCase())}</span>
-        <span>${this._escape(statusLabel)}</span>
-        <span>${this._escape(server.map)}</span>
-        <span>${server.players}/${server.maxPlayers}</span>
-        <span>${server.killLimit}</span>
-        <span>${Math.round(server.roundDurationSec / 60)}m</span>
-      `;
+          ? 'Starting'
+          : 'Waiting';
+      row.style.cssText = `display:grid;grid-template-columns:${ServerBrowser.LIST_GRID};gap:12px;padding:10px 14px;cursor:pointer;border-left:3px solid ${selected ? OGUI.borderSel : 'transparent'};background:${selected ? OGUI.bgSelected : 'transparent'};color:${selected ? OGUI.textWhite : OGUI.textSec};font-size:11px;font-variant-numeric:tabular-nums;`;
+      const cells: Array<[string, 'left' | 'right']> = [
+        [server.name, 'left'],
+        [server.mode.toUpperCase(), 'left'],
+        [statusLabel, 'left'],
+        [server.map, 'left'],
+        [`${server.players}/${server.maxPlayers}`, 'right'],
+        [String(server.killLimit), 'right'],
+        [`${Math.round(server.roundDurationSec / 60)}m`, 'right'],
+      ];
+      for (const [value, align] of cells) {
+        const cell = document.createElement('span');
+        cell.textContent = value;
+        cell.style.textAlign = align;
+        cell.style.overflow = 'hidden';
+        cell.style.textOverflow = 'ellipsis';
+        cell.style.whiteSpace = 'nowrap';
+        row.appendChild(cell);
+      }
       this.contentEl.appendChild(row);
     });
 
-    this.footerEl.innerHTML = '';
+    this.footerEl.textContent = '';
     this._addButton('join', 'JOIN');
     this._addButton('join_in_progress', 'JOIN IN PROGRESS');
     this._addButton('host', 'HOST GAME');
@@ -438,8 +567,8 @@ export class ServerBrowser {
         <div style="flex:1;min-width:220px;color:${OGUI.textPri};font-size:12px;line-height:1.4;">
           <strong>Team Selection</strong><br />Choose Attacker or Defender before the round begins.
         </div>
-        <button data-team="attacker" style="padding:10px 16px;background:#8a3c3c;border:1px solid ${OGUI.border};color:${OGUI.textWhite};font-family:${OGUI.font};font-size:11px;cursor:pointer;">ATTACKER ${teamCounts.attacker}</button>
-        <button data-team="defender" style="padding:10px 16px;background:#3c6b4f;border:1px solid ${OGUI.border};color:${OGUI.textWhite};font-family:${OGUI.font};font-size:11px;cursor:pointer;">DEFENDER ${teamCounts.defender}</button>
+        <button data-team="attacker" style="padding:10px 16px;background:${OGUI.bgSunken};border:1px solid ${OGUI.warn};color:${OGUI.warn};font-family:${OGUI.font};font-size:11px;cursor:pointer;letter-spacing:1px;">ATTACKER ${teamCounts.attacker}</button>
+        <button data-team="defender" style="padding:10px 16px;background:${OGUI.bgSunken};border:1px solid ${OGUI.ok};color:${OGUI.ok};font-family:${OGUI.font};font-size:11px;cursor:pointer;letter-spacing:1px;">DEFENDER ${teamCounts.defender}</button>
         <div style="min-width:180px;color:${OGUI.textSec};font-size:11px;">Current team: <strong>${this._escape(playerTeam.toString())}</strong></div>
       `;
       teamPanel.addEventListener('click', (event: MouseEvent) => {
@@ -474,17 +603,17 @@ export class ServerBrowser {
       row.style.cssText = `display:grid;grid-template-columns:${showTeamColumn ? '1.6fr 1.2fr 0.8fr 0.8fr 1fr' : '2fr 1.2fr 0.8fr 1fr'};gap:12px;padding:10px 14px;color:${mine ? OGUI.textWhite : OGUI.textSec};border-left:3px solid ${mine ? playerArchetype.hudTheme.accent : 'transparent'};background:${mine ? 'rgba(255,255,255,0.02)' : 'transparent'};`;
       row.innerHTML = showTeamColumn
         ? `
-          <span>${this._escape(player.name)}${player.isHost ? ' [HOST]' : ''}</span>
+          <span>${this._escape(player.name)}${player.isBot ? ' [BOT]' : player.isHost ? ' [HOST]' : ''}</span>
           <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(playerArchetype.stats.classLabel.toUpperCase())}</span>
           <span>${player.ping}ms</span>
           <span>${this._escape(teamLabelFor(player))}</span>
-          <span style="color:${player.ready ? OGUI.ok : OGUI.warn}">${player.ready ? 'READY' : 'WAITING'}</span>
+          <span style="color:${player.isBot || player.ready ? OGUI.ok : OGUI.warn}">${player.isBot ? 'READY [BOT]' : player.ready ? 'READY' : 'WAITING'}</span>
         `
         : `
-          <span>${this._escape(player.name)}${player.isHost ? ' [HOST]' : ''}</span>
+          <span>${this._escape(player.name)}${player.isBot ? ' [BOT]' : player.isHost ? ' [HOST]' : ''}</span>
           <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(playerArchetype.stats.classLabel.toUpperCase())}</span>
           <span>${player.ping}ms</span>
-          <span style="color:${player.ready ? OGUI.ok : OGUI.warn}">${player.ready ? 'READY' : 'WAITING'}</span>
+          <span style="color:${player.isBot || player.ready ? OGUI.ok : OGUI.warn}">${player.isBot ? 'READY [BOT]' : player.ready ? 'READY' : 'WAITING'}</span>
         `;
       this.contentEl.appendChild(row);
     });
@@ -661,8 +790,6 @@ export class ServerBrowser {
 
     let selectedMapIndex = 0;
 
-    const toHex = (n: number) => '#' + n.toString(16).padStart(6, '0');
-
     const buildPreviewSVG = (mapName: string): string => {
       const info = MAP_INFO[mapName];
       if (!info) {
@@ -769,7 +896,7 @@ export class ServerBrowser {
           <label style="display:flex;flex-direction:column;gap:4px;color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">SERVER IP (optional - auto-detect if blank)
             <input data-host-field="serverIp" placeholder="192.168.x.x or leave blank" style="padding:7px 10px;background:${OGUI.bgBase};border:1px solid ${OGUI.border};color:${OGUI.textPri};font-family:${OGUI.font};font-size:11px;outline:none;" />
           </label>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px;">
+           <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr;gap:10px;">
             <label style="display:flex;flex-direction:column;gap:4px;color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">GAME TYPE
               <select data-host-field="mode" style="padding:7px 10px;background:${OGUI.bgBase};border:1px solid ${OGUI.border};color:${OGUI.textPri};font-family:${OGUI.font};font-size:11px;outline:none;">
                 <option value="ffa">Free For All</option>
@@ -786,6 +913,9 @@ export class ServerBrowser {
             </label>
             <label style="display:flex;flex-direction:column;gap:4px;color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">MAX PLAYERS
               <input data-host-field="maxPlayers" type="number" min="2" max="16" value="${defaultConfig.maxPlayers}" style="padding:7px 10px;background:${OGUI.bgBase};border:1px solid ${OGUI.border};color:${OGUI.textPri};font-family:${OGUI.font};font-size:11px;outline:none;" />
+            </label>
+            <label style="display:flex;flex-direction:column;gap:4px;color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">BOTS
+              <input data-host-field="botCount" type="number" min="0" max="15" value="0" style="padding:7px 10px;background:${OGUI.bgBase};border:1px solid ${OGUI.border};color:${OGUI.textPri};font-family:${OGUI.font};font-size:11px;outline:none;" />
             </label>
           </div>
         </div>
@@ -854,6 +984,7 @@ export class ServerBrowser {
         killLimit: Math.max(1, Math.min(100, Number(read('killLimit')) || defaultConfig.killLimit)),
         roundDurationSec: Math.max(30, Math.min(1800, Number(read('roundDurationSec')) || defaultConfig.roundDurationSec)),
         maxPlayers: Math.max(2, Math.min(16, Number(read('maxPlayers')) || defaultConfig.maxPlayers)),
+        botCount: Math.max(0, Math.min(15, Number(read('botCount')) || 0)),
       };
       const playerName = `Host_${Engine.random.next().toString(36).slice(2, 6)}`;
       this.statusEl.textContent = `Hosting ${hostConfig.name}…`;
@@ -973,6 +1104,11 @@ export class ServerBrowser {
   }
 
   private _startAutoRefresh(): void {
+    // Belt-and-braces with the `off()` calls in `destroy()`. `reopenToServerList`
+    // and `show` are public, so a caller holding a stale reference could still
+    // reach this after teardown; a repeating interval armed then would never be
+    // cleared, because `_stopAutoRefresh` only runs during `destroy()`/`hide()`.
+    if (this.destroyed) return;
     this._stopAutoRefresh();
     this.refreshTimer = setInterval(() => {
       if (this.screen === 'list' && !this.hostingDialogVisible) {
@@ -1033,11 +1169,15 @@ export class ServerBrowser {
 
   private _applyHeaderStyle(): void {
     const style = this.headerEl.style;
-    style.fontSize = '20px';
+    // 20px + 4px tracking is a display size. This is a form the player fills
+    // in, and the heading was competing with the server list underneath it
+    // rather than labelling it.
+    style.fontSize = '13px';
     style.fontWeight = 'bold';
     style.letterSpacing = '4px';
     style.color = OGUI.textHead;
-    style.marginBottom = '10px';
+    style.marginBottom = '12px';
+    style.textTransform = 'uppercase';
   }
 
   private _applyContentStyle(): void {
@@ -1047,6 +1187,10 @@ export class ServerBrowser {
     style.overflowY = 'auto';
     style.background = OGUI.bgPanel;
     style.border = `1px solid ${OGUI.border}`;
+    // A real scroll container needs a hint that there is more below. The
+    // server list is exactly the case where the last row used to sit flush
+    // against the bottom edge with no indication that rows 6+ existed.
+    style.boxShadow = OGUI_SHADOW.panel;
   }
 
   private _applyStatusStyle(): void {
@@ -1054,7 +1198,8 @@ export class ServerBrowser {
     style.minHeight = '18px';
     style.marginTop = '10px';
     style.color = OGUI.textSec;
-    style.fontSize = '11px';
+    style.fontSize = '10px';
+    style.letterSpacing = '0.5px';
   }
 
   private _applyFooterStyle(): void {

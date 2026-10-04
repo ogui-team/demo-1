@@ -49,6 +49,9 @@ export const INITIAL_STATE_SCHEMA = {
   lighting: {
     ambientIntensity: 0.4,
     directionalIntensity: 0.8,
+    sunAzimuth: 45,
+    sunElevation: 55,
+    sunColor: 0xfff1d6,
   },
 
   atmosphericEffects: {
@@ -61,6 +64,7 @@ export const INITIAL_STATE_SCHEMA = {
   debug: {
     enabled: false,
     visible: false,
+    showColliders: false,
   },
 
   lobby: {

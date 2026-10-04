@@ -51,4 +51,11 @@ Refactor the engine systems from the bottom up, starting with the foundation and
 
 ## Next step
 - Completed: low-risk refactor of `client/src/0-foundation/runtime/SystemRegistry.ts`.
-- Next: audit `client/src/1-kernel/core/public-api.ts` and identify the first cleanup target for `SystemContext`/`SystemCapabilities`.
+- Completed (2026-09-14, Phase C4): fixed 5 runtime blockers in the engine:
+  1. `WorldBuildService.ensureEnvironmentEntities` — removed unsafe `as unknown as` / `as any` casts; `EntityAdapter` now carries an optional `addComponent`, with null guards around `createEntity` results and `syncEntity` calls.
+  2. `EntityRenderer` checkerboard — default colors aligned to spec (`#d4d4d4`/`#999999`) and material switched from `MeshBasicMaterial` to `MeshLambertMaterial` so the ground reacts to lighting consistently with the runtime level builders.
+  3. `buildEditorPreviewLevel` closure in `createRuntimeUiCompositionCoordinator.ts` — wrapped in try/catch, returns `null` instead of throwing when `Engine.getEngineScene()` is unavailable, so `openEditor` no longer breaks mid-transition.
+  4. `GridSpawnLibrary` — `stopHoverAnimation` now also clears `hoverPreviewScenes`, and the hover `tick` loop self-cleans its rAF handle on early exit (no stale handle permanently blocking hover previews); WebGL renderer/canvas teardown verified via existing `destroy()` call chain.
+  5. `MapGeneratorCleanupService` — constructor now fail-fasts if `worldObjectAuthorityService` lacks `removeByCleanupLayer`/`countByCleanupLayer` instead of erroring at cleanup time.
+- Validation: `tsc --noEmit` clean; `createGameLaunchCoordinator.test.ts` (WorldBuildService coverage, 5 tests) passing.
+- Next: audit `client/src/1-kernel/core/public-api.ts` and identify the first cleanup target for `SystemContext`/`SystemCapabilities`; follow-up candidates from C4 analysis are `setActiveLevelGroup` duplicate-group risk in `ClientWorldRuntimeCoordinator` (line 468) and the `PrefabPlacementSystem` infinite ground-plane fallback (prefab mid-air placement when no terrain mesh is hit).

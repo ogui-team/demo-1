@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DebugManager, initDebugManager, getDebugManager, destroyDebugManager } from '../../../../client/src/engine/diagnostics/debug/DebugManager'
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine'
 import { gameBus, setContext } from '@engine/core/public-api'
 import type { SystemContext } from '@engine/core/public-api'
 
@@ -9,6 +10,10 @@ vi.mock('../../../../client/src/engine/diagnostics/debug/DebugUI', () => {
     hide = vi.fn()
     refresh = vi.fn()
     destroy = vi.fn()
+    // `DebugManager.setupUI()` pushes the toggle key into the panel header so the
+    // badge and the handler cannot disagree. It runs in the CONSTRUCTOR, so
+    // without this every case in this file died before its first assertion.
+    setToggleKeyLabel = vi.fn()
     constructor(registry: unknown) {
       // accept registry for compatibility
     }
@@ -16,12 +21,29 @@ vi.mock('../../../../client/src/engine/diagnostics/debug/DebugUI', () => {
   return { DebugUI: MockDebugUI }
 })
 
-vi.mock('@engine/core/public-api', () => ({
-  gameBus: {
-    emit: vi.fn(),
-  },
-  setContext: vi.fn(),
+// Partial: `disable()`/`destroy()` restore `Engine.getAuthoritativeInputContext()`
+// rather than a context derived from the injected `SystemContext` — the engine
+// knows the live mode, a snapshot handed in at `init()` does not. Left unmocked
+// both context cases below fall through the "no engine controller" branch and
+// assert 'editor' twice while claiming to cover a branch each.
+vi.mock('@engine/4-runtime/runtime/foundation/Engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@engine/4-runtime/runtime/foundation/Engine')>()),
+  getAuthoritativeInputContext: vi.fn((): 'game' | 'editor' => 'editor'),
 }))
+
+// Partial: the closed literal left `EventBus` undefined, and the bootstrap chain
+// `Engine → EngineBootstrapper → TexturePaintTool` constructs one at module scope,
+// so the suite died at load. `gameBus` keeps its real listeners — DebugManager
+// subscribes through it, and replacing it with a bare `{ emit }` would test
+// nothing.
+vi.mock('@engine/core/public-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/core/public-api')>()
+  return {
+    ...actual,
+    gameBus: { ...actual.gameBus, emit: vi.fn() },
+    setContext: vi.fn(),
+  }
+})
 
 describe('DebugManager', () => {
   const addListenerSpy = vi.spyOn(window, 'addEventListener')
@@ -41,7 +63,9 @@ describe('DebugManager', () => {
     expect(manager.getDebugState()).toEqual(expect.objectContaining({
       active: false,
       metrics: expect.objectContaining({
-        toggleKey: 'F1',
+        // F3, not F1: the panel header badge always read F3 while the handler
+        // listened for F1, so the advertised key did not open the panel.
+        toggleKey: 'F3',
         keyToggleEnabled: true,
         groupCount: 0,
         parameterCount: 0,
@@ -60,6 +84,8 @@ describe('DebugManager', () => {
   })
 
   it('respects play mode when disabling', () => {
+    // The engine — not the injected context — decides which context to restore.
+    vi.mocked(Engine.getAuthoritativeInputContext).mockReturnValue('game')
     const manager = new DebugManager({ enabled: true })
     const ctx = { systems: { modeManager: { isPlayMode: () => true } } } as unknown as SystemContext
     manager.init(ctx)
@@ -70,6 +96,7 @@ describe('DebugManager', () => {
   })
 
   it('uses editor context when mode manager is absent or not play mode', () => {
+    vi.mocked(Engine.getAuthoritativeInputContext).mockReturnValue('editor')
     const manager = new DebugManager({ enabled: true })
     const ctx = { systems: { modeManager: { isPlayMode: () => false } } } as unknown as SystemContext
     manager.init(ctx)

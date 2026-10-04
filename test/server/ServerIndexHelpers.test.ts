@@ -73,7 +73,14 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
 }))
 
 vi.mock('../../server/src/system/InventoryManager', () => ({
-  inventoryManager: { getOrCreate: vi.fn(() => ({})), evict: vi.fn() },
+  // giveItem/giveInstance are the handlers behind the two admin-gated routes, so
+  // they must exist for route registration to succeed.
+  inventoryManager: {
+    getOrCreate: vi.fn(() => ({})),
+    evict: vi.fn(),
+    giveItem: vi.fn(() => ({ ok: false, reason: 'unreachable in this test' })),
+    giveInstance: vi.fn(() => ({ ok: false, reason: 'unreachable in this test' })),
+  },
 }))
 
 vi.mock('../../server/src/snapshot/SnapshotContract', () => ({ SNAPSHOT_SCHEMA_VERSION: 1 }))
@@ -84,6 +91,8 @@ vi.mock('../../server/src/system/RuntimeMetricsStore', () => ({
 }))
 
 import { buildAllowedOrigins, isLoopbackOrigin, isAllowedOrigin, classifyRateLimitKey, consumeRateLimit, validateClientProtocol } from '../../server/src/index'
+import { requireAdminApi } from '../../server/src/auth/admin-guard'
+import express from 'express'
 
 describe('server index helpers', () => {
   it('detects loopback origins and allows origin values', () => {
@@ -125,5 +134,45 @@ describe('server index helpers', () => {
     expect(validateClientProtocol(ws as any, { collisionAuthority: { version: 1, checksum: 'abc' }, snapshotSchemaVersion: 1 }, expected)).toBe(true)
     expect(validateClientProtocol(ws as any, { collisionAuthority: { version: 2, checksum: 'bad' }, snapshotSchemaVersion: 1 }, expected)).toBe(false)
     expect(validateClientProtocol(ws as any, { collisionAuthority: { version: 1, checksum: 'abc' }, snapshotSchemaVersion: 2 }, expected)).toBe(false)
+  })
+})
+
+describe('inventory credit route gating', () => {
+  it('mounts the admin guard in front of both inventory credit routes', () => {
+    // These two routes credit an arbitrary playerId taken from the request body.
+    // They were reachable by anyone; the route comment claimed admin trust that
+    // no code enforced. Assert the gate is present AND is the admin guard.
+    const app = vi.mocked(express).mock.results[0]?.value as unknown as
+      { post: { mock: { calls: unknown[][] } } } | undefined
+    expect(app, 'express() was never called while loading server/src/index').toBeTruthy()
+
+    for (const path of ['/inventory/give', '/inventory/give-instance']) {
+      const call = app?.post.mock.calls.find((args) => String(args[0]) === path)
+      expect(call, `${path} is not registered`).toBeDefined()
+      expect(call?.[1], `${path} has no guard middleware in front of its handler`).toBe(requireAdminApi)
+      expect(call?.length, `${path} should be registered as (path, guard, handler)`).toBe(3)
+    }
+  })
+
+  it('leaves the player-scoped inventory routes ungated by the admin guard', () => {
+    // move/equip/drop are driven by the client for the signed-in player and are
+    // guarded by ownership, not by the admin token. If one of them ever grows the
+    // admin guard, this test is the reminder to re-check its ownership model.
+    //
+    // NOTE the honest caveat: those three routes are NOT actually ownership-
+    // checked today. `sessionMiddleware` resolves every caller to a guest
+    // identity and never rejects, and the playerId comes from the URL, so any
+    // caller can move, equip or drop in another player's inventory. That is a
+    // separate, still-open IDOR, listed in the security writeup — this
+    // assertion only records that the admin token is not what is (not) doing the
+    // protecting, so a future fix is not mistaken for a change of gate.
+    const app = vi.mocked(express).mock.results[0]?.value as unknown as
+      { post: { mock: { calls: unknown[][] } } } | undefined
+
+    for (const path of ['/inventory/:playerId/move', '/inventory/:playerId/equip', '/inventory/:playerId/drop']) {
+      const call = app?.post.mock.calls.find((args) => String(args[0]) === path)
+      expect(call, `${path} is not registered`).toBeDefined()
+      expect(call?.[1], `${path} must not require the admin token`).not.toBe(requireAdminApi)
+    }
   })
 })

@@ -53,6 +53,18 @@ export class InputManager {
     };
     this.mouseMoveHandler = (event) => {
       this.eventCounts.mouseMove += 1;
+      // `pointermove` rather than `mousemove`, for one concrete reason:
+      // `PointerEvent.getCoalescedEvents()` does not exist on a MouseEvent.
+      //
+      // The pointer reports at 125–1000 Hz, so several moves arrive between two
+      // rendered frames, and a game that reads one event has discarded the rest —
+      // a fast flick loses most of its travel and the camera looks like it
+      // skipped. The coalesced samples are now reachable on the event object that
+      // arrives here.
+      //
+      // NOT yet consumed by the look path: `PlayController` still reads
+      // `movementX` off the event, so behaviour today is identical to `mousemove`.
+      // See `SubFrameInput` for the extraction and `feel/INTEGRATION.md` §3.
       this.router.handlePointerMove(event);
     };
     this.mouseUpHandler = (event) => {
@@ -80,7 +92,10 @@ export class InputManager {
     this.listenerRegistry.addEventListener(window, 'keydown', this.keyDownHandler);
     this.listenerRegistry.addEventListener(window, 'keyup', this.keyUpHandler);
     this.listenerRegistry.addEventListener(window, 'mousedown', this.mouseDownHandler);
-    this.listenerRegistry.addEventListener(window, 'mousemove', this.mouseMoveHandler);
+    // `pointermove` is passive by default and must STAY passive: the handler is not
+    // calling preventDefault, and making it non-passive would let the compositor
+    // block the whole input pipeline on a listener that never cancels anything.
+    this.listenerRegistry.addEventListener(window, 'pointermove', this.mouseMoveHandler, { passive: true });
     this.listenerRegistry.addEventListener(window, 'mouseup', this.mouseUpHandler);
     this.listenerRegistry.addEventListener(window, 'dblclick', this.dblClickHandler);
     this.listenerRegistry.addEventListener(window, 'wheel', this.wheelHandler, { passive: false });

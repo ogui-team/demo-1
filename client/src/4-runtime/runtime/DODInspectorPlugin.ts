@@ -19,6 +19,9 @@ type InspectorSummary = {
   systemCount: number;
 };
 
+/** Window event used by the F6 Debug Menu to toggle the DOD Inspector. */
+export const DOD_INSPECTOR_TOGGLE_EVENT = 'debug:toggle-dod-inspector';
+
 export class DODInspectorPlugin implements GamePlugin {
   readonly id = 'dod-inspector-plugin';
   readonly name = 'DOD Inspector Plugin';
@@ -35,6 +38,7 @@ export class DODInspectorPlugin implements GamePlugin {
   private visible = false;
   private uiReadyUnsubscribe: (() => void) | null = null;
   private initialized = false;
+  private toggleEventHandler: ((event: Event) => void) | null = null;
 
   init(context: PluginInitContext): void {
     this.context = context;
@@ -71,6 +75,11 @@ export class DODInspectorPlugin implements GamePlugin {
       this.keyHandler = null;
     }
 
+    if (this.toggleEventHandler && typeof window !== 'undefined') {
+      window.removeEventListener(DOD_INSPECTOR_TOGGLE_EVENT, this.toggleEventHandler);
+      this.toggleEventHandler = null;
+    }
+
     if (this.root) {
       this.root.remove();
       this.root = null;
@@ -90,6 +99,10 @@ export class DODInspectorPlugin implements GamePlugin {
       return;
     }
 
+    // The inspector is a plain DOM overlay: it does not need the 2D UI system.
+    // Gating on 'ui2DSystem' used to keep it permanently uninitialized whenever
+    // that system was not exposed through the public registry, which made the
+    // module unreachable. The system presence is only recorded for diagnostics.
     const ui2DSystem = context.systemRegistry.getSystem('ui2DSystem');
     if (!ui2DSystem) {
       if (!this.uiReadyUnsubscribe) {
@@ -101,16 +114,20 @@ export class DODInspectorPlugin implements GamePlugin {
           this.tryInitialize();
         });
       }
-      return;
+      // Do NOT return: fall through and build the overlay anyway.
     }
 
     this.initialized = true;
     this.buildUi();
     this.startRefreshLoop();
     this.installHotkey();
+    this.installToggleEvent();
     this.refreshSystemList();
 
-    context.logger.log('[DODInspectorPlugin] Initialized (read-only mode)');
+    context.logger.log('[DODInspectorPlugin] Initialized (read-only mode)', {
+      hasUI2DSystem: !!ui2DSystem,
+      toggleEvent: DOD_INSPECTOR_TOGGLE_EVENT,
+    });
   }
 
   private buildUi(): void {
@@ -219,6 +236,20 @@ export class DODInspectorPlugin implements GamePlugin {
     };
 
     window.addEventListener('keydown', this.keyHandler);
+  }
+
+  /**
+   * Secondary toggle channel so the F6 Debug Menu can reach this module without
+   * stealing another function key from the browser.
+   */
+  private installToggleEvent(): void {
+    if (this.toggleEventHandler || typeof window === 'undefined') {
+      return;
+    }
+    this.toggleEventHandler = () => {
+      this.setVisible(!this.visible);
+    };
+    window.addEventListener(DOD_INSPECTOR_TOGGLE_EVENT, this.toggleEventHandler);
   }
 
   private startRefreshLoop(): void {

@@ -91,3 +91,63 @@ describe('HUDSystem', () => {
     hud.unmount()
   })
 })
+
+describe('HUDSystem crosshair', () => {
+  const crosshairDisplay = (): string => {
+    const el = document.getElementById('_hud_crosshair') as HTMLElement | null
+    return el?.style.display ?? ''
+  }
+
+  it('survives the boot mode sequence hidden -> play', () => {
+    // THE REGRESSION. `_applyMode` used to decide the crosshair's fate by
+    // reading `crosshairEl.style.display` back and treating `'none'` as "an
+    // external caller hid this, keep it hidden".
+    //
+    // `_applyMode` was then the ONLY writer, and the default `playerMode` is
+    // `'hidden'` whenever a state manager is present, so `_buildDOM` wrote
+    // `'none'` on every single boot. The latch closed before gameplay started and
+    // the crosshair could never come back — no menu, no cutscene, no error.
+    const hud = new HUDSystem({ stateManager: makeStateManager() })
+    hud.mount()
+    hud.show()
+
+    expect(hud.getPlayerMode()).toBe('hidden')
+    hud.setPlayerMode('play')
+
+    expect(crosshairDisplay()).not.toBe('none')
+    hud.unmount()
+  })
+
+  it('comes back after a round trip through another mode', () => {
+    const hud = new HUDSystem({ stateManager: makeStateManager(), playerMode: 'play' })
+    hud.mount()
+    hud.show()
+
+    hud.setPlayerMode('editor')
+    hud.setPlayerMode('play')
+
+    expect(crosshairDisplay()).not.toBe('none')
+    hud.unmount()
+  })
+
+  it('keeps an external hide across a mode switch until it is released', () => {
+    // The reason the external decision needs its own field: a menu hides the
+    // reticle, and entering play mode must NOT quietly undo that.
+    const hud = new HUDSystem({ stateManager: makeStateManager(), playerMode: 'play' })
+    hud.mount()
+    hud.show()
+
+    hud.setCrosshairVisible(false)
+    expect(hud.isCrosshairSuppressedExternally()).toBe(true)
+    expect(crosshairDisplay()).toBe('none')
+
+    hud.setPlayerMode('editor')
+    hud.setPlayerMode('play')
+    expect(crosshairDisplay()).toBe('none')
+
+    hud.setCrosshairVisible(true)
+    expect(hud.isCrosshairSuppressedExternally()).toBe(false)
+    expect(crosshairDisplay()).not.toBe('none')
+    hud.unmount()
+  })
+})

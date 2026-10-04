@@ -19,11 +19,38 @@ import type { RuntimeIssueSnapshot, RuntimeAppState } from '../RuntimeTypes';
 import type { ClientWorldRuntimeCoordinator } from './ClientWorldRuntimeCoordinator';
 import type { EngineController, SessionAuthorityIntent } from '../../../1-kernel/core/EngineController';
 import { normalizeAvatarAppearance } from '../../../2-systems/gameplay/game/AvatarBuilder';
+import { ReplicatedPlayerState } from '../../../2-systems/gameplay/game/ReplicatedPlayerState';
 import {
+  cloneTropicalHorrorArchetypeAppearance,
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   resolveTropicalHorrorArchetypeId,
   type TropicalHorrorArchetypeId,
 } from '../../../2-systems/ArchetypeDefinitions';
+import {
+  collectMultiplayerDiagnosis,
+  type MultiplayerDiagnosis,
+} from '../../diagnostics/debug/multiplayerDiagnosis';
+// `loadFrontierCharacterProfile` is exported from the allocator panel, NOT from
+// `2-systems/.../frontier/FrontierContracts` — the contract module owns the
+// storage KEY and the type guard, but the read/write helpers live beside the
+// UI that writes them.
+import { loadFrontierCharacterProfile } from '../../ui/AureliaAttributeAllocator';
+
+/**
+ * `readyState` as a word. The numeric constants (0/1/2/3) are meaningless in a
+ * pasted log line, and the diagnosis table is read by someone who is already
+ * guessing.
+ */
+function socketStateLabel(client: MultiplayerClient): string {
+  const raw = (client as unknown as { socketReadyState?: number }).socketReadyState;
+  switch (raw) {
+    case 0: return 'connecting';
+    case 1: return 'open';
+    case 2: return 'closing';
+    case 3: return 'closed';
+    default: return 'unknown';
+  }
+}
 
 interface SessionLifecycleAdapter {
   handleLocalPlayerActualized(payload: {
@@ -132,6 +159,18 @@ export class MultiplayerRuntimeCoordinator {
   private wired = false;
   private syncGateState: SyncGateState = 'locked';
   private pendingSyncStart: { map: string; mode: string; sessionId: string; late?: boolean } | null = null;
+  /**
+   * The host/join attempt currently in flight, or null when no lobby attempt
+   * is outstanding. Read by the `connection_lost` / `disconnected` handlers so
+   * a failure can name the URL that failed instead of only reporting a code.
+   */
+  private pendingLobbyAttempt: { kind: 'host' | 'join'; wsUrl: string } | null = null;
+  private lobbyFailureReported = false;
+  /**
+   * The local player's authoritative stat mirror, one per player id, held for
+   * the session. See the `setReplicatedStateFactory` install in `wire()`.
+   */
+  private readonly localReplicatedStates = new Map<string, ReplicatedPlayerState>();
 
   constructor(config: MultiplayerRuntimeCoordinatorConfig) {
     this.engineController = config.engineController;
@@ -167,6 +206,51 @@ export class MultiplayerRuntimeCoordinator {
 
   private resolveRuntimeWsUrl(): string {
     return this.runtimeQueryParams?.get('serverWsUrl') ?? this.networkResolver.resolveWebSocketUrl();
+  }
+
+  /**
+   * One line naming the URL and the map before the socket is opened.
+   *
+   * Phase 3: a `1006` from the server prints as "WebSocket closed", which
+   * reads like a network problem and not like "the backend is not running".
+   * The URL is the whole diagnosis — `ws://localhost:8080` means start the
+   * server, and it is the difference between a one-minute fix and an hour of
+   * reading client code.
+   */
+  private logLobbyAttempt(kind: 'host' | 'join', map: string, room: string | null, wsUrl: string): void {
+    this.pendingLobbyAttempt = { kind, wsUrl };
+    this.lobbyFailureReported = false;
+    console.log(`[MultiplayerRuntimeCoordinator] ${kind === 'host' ? 'Hosting' : 'Joining'} lobby`, {
+      wsUrl,
+      httpUrl: this.resolveRuntimeHttpUrl(),
+      map,
+      room,
+    });
+  }
+
+  /**
+   * The one place a connection failure becomes visible.
+   *
+   * `closeCode: 1006` with no reason string is the single most misread value
+   * in this whole subsystem: it looks like a flaky network, and the reader
+   * goes hunting for a networking bug. In practice it almost always means the
+   * backend is not listening on the port at all. So the message names the URL
+   * and says the server is not reachable, and it does so ONCE per attempt —
+   * a reconnect loop would otherwise reprint it several times a second.
+   */
+  private reportLobbyConnectionFailure(detail: string, terminal: boolean): void {
+    const attempt = this.pendingLobbyAttempt;
+    if (!attempt) return;
+    if (this.lobbyFailureReported) return;
+    this.lobbyFailureReported = true;
+
+    const action = attempt.kind === 'host' ? 'host' : 'join';
+    const message = terminal
+      ? `Could not ${action}: no server at ${attempt.wsUrl}. Start the backend, then retry.`
+      : `Lost the server at ${attempt.wsUrl} — reconnecting…`;
+
+    console.error(`[MultiplayerRuntimeCoordinator] ${message}`, detail);
+    this.gameHUD.showNotification(message, terminal ? 9 : 4);
   }
 
   private resolveRuntimeHttpUrl(): string {
@@ -420,6 +504,7 @@ export class MultiplayerRuntimeCoordinator {
     // Clear remote avatar entities before a new host/join attempt so stale
     // session ghosts cannot survive into the next lobby/game handshake.
     this.playerModelSystem.clearAll();
+    this.clearPerSessionReplicationState();
     this.worldRuntime.hardResetRuntimeState(`multiplayer_lobby:${reason}`, { allowInGame: true });
     this.resetSessionTimestamps();
   }
@@ -432,6 +517,7 @@ export class MultiplayerRuntimeCoordinator {
     killLimit: number;
     roundDurationSec: number;
     maxPlayers: number;
+    botCount?: number;
     wsUrl?: string;
     httpUrl?: string;
     backendFingerprint?: string;
@@ -439,7 +525,20 @@ export class MultiplayerRuntimeCoordinator {
     void this.runAfterAuthLock('host', () => {
       this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
       this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
+      this.mpClient.setPendingFrontierCharacter(
+        this.getLobbyFrontierArchetypeId(),
+        this.getLobbyFrontierAllocation(),
+      );
       this.prepareMultiplayerLobby('host_lobby');
+      // Armed AFTER prepareMultiplayerLobby: that call closes any previous
+      // socket, which emits `disconnected`. Arming first would let the failure
+      // handler fire on a teardown we asked for ourselves.
+      this.logLobbyAttempt('host', config.map, config.roomName, config.wsUrl ?? this.resolveRuntimeWsUrl());
+      // The transition happens BEFORE the socket is known to be up, because the
+      // lobby UI is where a connection failure is reported. What was missing is
+      // any way back: a failed host used to leave the client sitting in a lobby
+      // that would never receive a single message, with no notification and no
+      // console line naming the URL. `connection_lost` below is that way back.
       this.transitionEngineState('lobby', 'host_lobby');
       this.mpClient.hostRoom(config.wsUrl ?? this.resolveRuntimeWsUrl(), config.playerName, {
         name: config.roomName,
@@ -448,6 +547,7 @@ export class MultiplayerRuntimeCoordinator {
         killLimit: config.killLimit,
         roundDurationSec: config.roundDurationSec,
         maxPlayers: config.maxPlayers,
+        botCount: config.botCount,
       });
     });
   }
@@ -463,7 +563,12 @@ export class MultiplayerRuntimeCoordinator {
     void this.runAfterAuthLock('join', () => {
       this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
       this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
+      this.mpClient.setPendingFrontierCharacter(
+        this.getLobbyFrontierArchetypeId(),
+        this.getLobbyFrontierAllocation(),
+      );
       this.prepareMultiplayerLobby('join_lobby');
+      this.logLobbyAttempt('join', '', config.roomId, config.wsUrl ?? this.resolveRuntimeWsUrl());
       this.transitionEngineState('lobby', 'join_lobby');
       if (config.roomId) {
         this.mpClient.joinRoom(config.wsUrl ?? this.resolveRuntimeWsUrl(), config.playerName, config.roomId, !!config.allowLateJoin);
@@ -486,6 +591,34 @@ export class MultiplayerRuntimeCoordinator {
     while (this.gameModeDisposers.length > 0) { this.gameModeDisposers.pop()?.(); }
     this.wired = false;
     this.stopInputSending();
+    // Release anything still bound on the way out. `NetworkSyncSystem` has no
+    // `dispose()` of its own, so without this a torn-down coordinator leaves
+    // its remote bindings pointing at destroyed entities.
+    this.playerModelSystem.releaseRemotePlayerBindings((playerId) => {
+      this.networkSyncSystem.unbindRemotePlayer(playerId);
+    });
+    this.clearPerSessionReplicationState();
+  }
+
+  /**
+   * Drop the per-session replication bookkeeping.
+   *
+   * Both maps are session-scoped and neither had a clear site before Phase 1:
+   * `hardResetRuntimeState` lives in `ClientWorldRuntimeCoordinator` and has no
+   * reference to this coordinator, and `RUNTIME_RESET` is emitted at the very
+   * end of it without this class observing. Left alone they would pin one
+   * `ReplicatedPlayerState` and one signature string per player per session
+   * for the lifetime of the page.
+   *
+   * Called from `prepareMultiplayerLobby` (every host/join attempt) and from
+   * `dispose` (app teardown).
+   */
+  private clearPerSessionReplicationState(): void {
+    this.localReplicatedStates.clear();
+    // The equipment signatures are the other half: a stale signature
+    // suppresses the first real equipment change of the next session, so a
+    // player would keep rendering the previous session's gear.
+    this.lastForwardedEquipment.clear();
   }
 
   private onMpClient(event: string, handler: (...args: any[]) => void): void {
@@ -555,6 +688,25 @@ export class MultiplayerRuntimeCoordinator {
       return;
     }
     this.wired = true;
+
+    // The local player's stat mirror is minted HERE, not at the bind sites.
+    // `bindLocalPlayer` is the single choke point every local bind passes
+    // through and it calls this factory when a caller supplied no instance of
+    // its own — the same arrangement as the movement-speed resolution a few
+    // lines below it in `NetworkSyncSystemBindings`, and for the same reason: a
+    // future bind site cannot reintroduce the omission by forgetting.
+    //
+    // One mirror per player, cached for the session. Minting a fresh one per
+    // bind would silently discard whatever the previous instance had already
+    // received, so a rebind (respawn, handle re-confirmation) would blank the
+    // stats until the next snapshot.
+    this.networkSyncSystem.setReplicatedStateFactory((playerId: string) => {
+      const existing = this.localReplicatedStates.get(playerId);
+      if (existing) return existing;
+      const created = new ReplicatedPlayerState();
+      this.localReplicatedStates.set(playerId, created);
+      return created;
+    });
     this.busDisposers.push(gameBus.on('LOCAL_PLAYER_ACTUALIZED', ({ playerId, entityId, tick, forced, latencyMs, source }) => {
       // Local player actualization IS the manifest/spawn completion signal for
       // the sync gate: the authoritative spawn was found, bound, and the local
@@ -588,8 +740,28 @@ export class MultiplayerRuntimeCoordinator {
             .map((entity: any) => ({ id: entity.id, type: entity.type, hasPosition: !!entity.position })),
         });
       }
-      this.networkSyncSystem.applyAuthoritativeSnapshot(this.toReplicationSnapshot(payload));
+      // ORDER IS LOAD-BEARING.
+      //
+      // 1. `syncFromPayload` spawns the remote players' entities and creates
+      //    their `ReplicatedPlayerState` mirrors.
+      // 2. `syncRemotePlayerBindings` hands those mirrors to the network layer.
+      // 3. `applyAuthoritativeSnapshot` then applies this tick's snapshot.
+      //
+      // Applying the snapshot BEFORE the bindings exist would drop the very
+      // first tick's authoritative stat payload on the floor: `applySnapshot`
+      // returns early when `bindings.get(entityId)` is undefined, and a
+      // snapshot is not replayed. The player's stats would then be one tick
+      // stale until the next arrival — harmless-looking, but it means the
+      // mirror is wrong for exactly as long as the spawn takes, and a player
+      // who spawns and is killed inside one tick would never be correct at all.
       this.playerModelSystem.syncFromPayload(payload.entities, payload.timestamp ?? Engine.time.now());
+      this.playerModelSystem.syncRemotePlayerBindings((playerId, entity, replicatedInstance) => {
+        this.networkSyncSystem.bindRemotePlayer(playerId, entity, { replicatedInstance });
+      });
+      this.playerModelSystem.releaseRemotePlayerBindings((playerId) => {
+        this.networkSyncSystem.unbindRemotePlayer(playerId);
+      });
+      this.networkSyncSystem.applyAuthoritativeSnapshot(this.toReplicationSnapshot(payload));
       if (this.syncGateState === 'waiting_manifest' && this.playerModelSystem.isEntityRegistryEmpty()
         && !this.worldRuntime.getLocalPlayerBootstrapCoordinator().isAwaitingAuthoritativeSpawn()) {
         // Only re-request once per await cycle — re-requesting on every snapshot
@@ -630,6 +802,12 @@ export class MultiplayerRuntimeCoordinator {
 
     this.onMpClient('connected', (data) => {
       logEvent('network', `Connected as ${data.playerId} to ${data.roomId}`);
+      // The socket is up, so a later `disconnected` during play is an ordinary
+      // in-game drop rather than a failed lobby attempt. Clearing the attempt
+      // is what stops the "no server at <url>" notification from firing in the
+      // middle of a live round.
+      this.pendingLobbyAttempt = null;
+      this.lobbyFailureReported = false;
       // ── Inventory base URL: override the auto-detected origin so REST calls
       // always target the backend port (e.g. :8080) and not the dev-server
       // port (e.g. :3000) that window.location.origin would return.
@@ -672,10 +850,58 @@ export class MultiplayerRuntimeCoordinator {
       this.beginSyncGate(data);
     });
 
-    this.onMpClient('disconnected', () => {
+    this.onMpClient('connection_lost', (payload) => {
+      // Reconnects are still pending, so this is not a dead end — but the
+      // player must know the server went away, or they sit in an empty lobby
+      // assuming it is a rendering problem.
+      this.reportLobbyConnectionFailure(`closeCode=${payload?.code ?? '?'} reason=${payload?.reason ?? '?'}`, false);
+    });
+
+    this.onMpClient('disconnected', (payload) => {
       this.syncGateState = 'locked';
       this.pendingSyncStart = null;
       this.sessionLifecycleCoordinator?.handleDisconnected();
+      // `prepareMultiplayerLobby` deliberately disconnects any previous socket,
+      // and MultiplayerClient.disconnect() emits `disconnected` with
+      // `disconnected_by_client`. Treating that as a failure would announce a
+      // dead server during a perfectly healthy host/join, so it returns early.
+      if (payload?.reason === 'disconnected_by_client') return;
+      // `disconnected` is the terminal branch in MultiplayerClient.onclose: the
+      // reconnect budget is spent or suspended. Report it, but do NOT navigate.
+      //
+      // Navigation to 'menu' from here is what produced "the main menu fades in
+      // with the lobby browser still behind it": the ServerBrowser is a child
+      // of the runtime UI root and is NOT owned by the app state, so
+      // transitioning the state slides the main menu in on top of it without
+      // dismissing it. `ServerBrowser` already subscribes to this same event and
+      // calls `reopenToServerList('Disconnected')`, which closes the host dialog
+      // and returns to the list — one owner per transition, and it is the one
+      // that owns the overlay.
+      if (this.pendingLobbyAttempt) {
+        this.reportLobbyConnectionFailure(`reason=${payload?.reason ?? '?'}`, true);
+        this.pendingLobbyAttempt = null;
+      }
+    });
+
+    // `MultiplayerClient.onerror` emits `error` with a bare
+    // `{ message: 'WebSocket error' }` — no URL, no code, and (before this
+    // handler) NO LISTENER AT ALL. The console line therefore read as a
+    // networking bug with no way to tell "wrong port" from "server not
+    // running" from "the room id no longer exists".
+    //
+    // It reports, and it deliberately does NOT navigate. An earlier version
+    // transitioned to 'menu' here, which was wrong twice over: the main menu
+    // then rendered ON TOP of the still-visible ServerBrowser (the overlay is a
+    // child of the runtime UI root, not owned by the app state), and the
+    // player lost the host dialog they had just filled in. Whether to leave is
+    // the caller's decision, not a side effect of noticing a socket error.
+    this.onMpClient('error', (payload) => {
+      const attempt = this.pendingLobbyAttempt;
+      if (!attempt) return;
+      this.reportLobbyConnectionFailure(
+        `${payload?.message ?? 'WebSocket error'} (${attempt.wsUrl})`,
+        true,
+      );
     });
 
     this.onMpClient('player_died', (payload) => {
@@ -685,6 +911,19 @@ export class MultiplayerRuntimeCoordinator {
     this.onMpClient('player_leave', (payload) => {
       logEvent('network', `Player left: ${payload.playerId}`);
       this.playerModelSystem.removePlayer(payload.playerId);
+    });
+
+    // The server's authoritative "this replicated object is gone" channel.
+    //
+    // The server has always sent ENTITY_DESTROY (GameSession
+    // .purgeDisallowedReplicatedObjects) and the client had no receiver for it,
+    // so a dropped player entity stayed drawn until the next full sync.
+    // `removePlayer` is a no-op for ids this client never tracked, which is the
+    // right behaviour for a message that may name anything the server purged.
+    this.onMpClient('entity_destroyed', (payload) => {
+      if (!payload.entityId) return;
+      if (payload.entityId === this.mpClient.playerId) return;
+      this.playerModelSystem.removePlayer(payload.entityId);
     });
 
     // ── Appearance replication ──────────────────────────────────────────────
@@ -837,6 +1076,28 @@ export class MultiplayerRuntimeCoordinator {
     return resolveTropicalHorrorArchetypeId(rawArchetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
   }
 
+  /**
+   * The D2 class id from the persisted character sheet, read at join time
+   * rather than from state: the sheet is a localStorage commitment written on
+   * confirm, so there is no state path to mirror. Null when no valid sheet is
+   * stored, which is what lets the server fall back to its own default instead
+   * of being handed a class the player never chose.
+   */
+  private getLobbyFrontierArchetypeId(): string | null {
+    return loadFrontierCharacterProfile()?.archetypeId ?? null;
+  }
+
+  /**
+   * Point TOTALS only, straight off the validated profile — never a derived
+   * stat. The server re-derives everything from the shared table, so a client
+   * that could send a precomputed health number would be inventing its
+   * character.
+   */
+  private getLobbyFrontierAllocation(): unknown {
+    const profile = loadFrontierCharacterProfile();
+    return profile ? { ...profile.allocation } : null;
+  }
+
   private resolveDamageDirectionFromSource(sourceId: string | undefined): 'front' | 'back' | 'left' | 'right' | null {
     if (!sourceId) {
       return null;
@@ -909,14 +1170,27 @@ export class MultiplayerRuntimeCoordinator {
     this.lastGameStartSessionId = data.sessionId;
     if (this.mpClient.playerId) {
       this.playerModelSystem?.setLocalPlayerId(this.mpClient.playerId);
+      this.playerModelSystem?.setLocalAppearance(
+        cloneTropicalHorrorArchetypeAppearance(this.getLobbyJoinArchetypeId()),
+      );
     }
     this.mpClient.markGameplayReady();
     this.gameLaunchCoordinator?.startMultiplayerMatch(data);
 
     const cachedSnapshot = this.mpClient.getLastAuthoritativeSnapshot();
     if (cachedSnapshot && cachedSnapshot.entities.length > 0) {
-      this.networkSyncSystem.applyAuthoritativeSnapshot(this.toReplicationSnapshot(cachedSnapshot));
+      // Same ordering as the live `authoritative_snapshot` handler, for the same
+      // reason: models first so the records and their mirrors exist, then the
+      // bindings, then the snapshot — otherwise the first (and here, only)
+      // apply finds no binding and drops the entire authoritative payload.
       this.playerModelSystem.syncFromPayload(cachedSnapshot.entities, cachedSnapshot.timestamp ?? Engine.time.now());
+      this.playerModelSystem.syncRemotePlayerBindings((playerId, entity, replicatedInstance) => {
+        this.networkSyncSystem.bindRemotePlayer(playerId, entity, { replicatedInstance });
+      });
+      this.playerModelSystem.releaseRemotePlayerBindings((playerId) => {
+        this.networkSyncSystem.unbindRemotePlayer(playerId);
+      });
+      this.networkSyncSystem.applyAuthoritativeSnapshot(this.toReplicationSnapshot(cachedSnapshot));
       this.worldRuntime.injectAuthoritativeSnapshotBinding(
         this.mpClient.playerId,
         cachedSnapshot.entities.map((entity) => ({ id: entity.id, isPlayerControlled: entity.isPlayerControlled })),
@@ -968,6 +1242,100 @@ export class MultiplayerRuntimeCoordinator {
 
     logEvent('network', `Sync gate READY via ${source}`);
     this.handleGameStart(pending);
+  }
+
+  /**
+   * One flat answer to "why can't we see each other", with the owning file
+   * named for every failure.
+   *
+   * Exists because every symptom in this subsystem presented as "a screen looks
+   * wrong" and none of them left a trace. The values are all already reachable
+   * from here; the work is deciding what each one MEANS, which is pure and
+   * lives in `multiplayerDiagnosis` so it can be unit-tested without the
+   * runtime.
+   */
+  diagnoseMultiplayer(): MultiplayerDiagnosis {
+    const modelMetrics = (this.playerModelSystem.getDebugState().metrics ?? {}) as Record<string, unknown>;
+    const trackedPlayers = typeof modelMetrics.trackedPlayers === 'number' ? modelMetrics.trackedPlayers : 0;
+    const localPlayerId = this.mpClient.playerId;
+    const samplePlayerIds = modelMetrics.samplePlayerIds;
+    const remoteFromRegistry = Array.isArray(samplePlayerIds)
+      ? samplePlayerIds.filter((id): id is string => typeof id === 'string' && id !== localPlayerId)
+      : [];
+    const levelGroup = this.worldRuntime.getActiveLevelGroup();
+    const cachedLobby = this.mpClient.getLastLobbyState();
+    const localWorldPosition = this.playerModelSystem.getPlayerWorldPosition(localPlayerId);
+    const remotePositions = (modelMetrics.samplePlayerPositions ?? {}) as Record<string, { x: number; y: number; z: number }>;
+    const remoteDistances: Record<string, number> = {};
+    if (localWorldPosition) {
+      for (const [id, position] of Object.entries(remotePositions)) {
+        if (id === localPlayerId) continue;
+        remoteDistances[id] = Math.hypot(
+          position.x - localWorldPosition.x,
+          position.y - localWorldPosition.y,
+          position.z - localWorldPosition.z,
+        );
+      }
+    }
+    // Pack mob counts are reported through `buildRuntimeIssueSnapshot`, which
+    // owns the presenter reference. This method does not reach for it: the
+    // presenter is a local of `bootstrapClientRuntime`, and inventing a
+    // `worldRuntime.getFrontierPackPresenter()` to get at it would be a
+    // non-existent method that happens to typecheck as optional.
+    const pack = this.getFrontierPackDiagnostics();
+
+    return collectMultiplayerDiagnosis({
+      connected: this.mpClient.connected,
+      socketState: socketStateLabel(this.mpClient),
+      playerId: localPlayerId || null,
+      roomId: this.mpClient.roomId || cachedLobby?.roomId || null,
+      // The lobby roster is the authoritative "who else is here" answer; the
+      // model registry only knows about players it has built a group for, which
+      // is exactly the thing that can be broken.
+      remotePlayerIds: cachedLobby
+        ? cachedLobby.players.map((p) => p.id).filter((id) => id !== localPlayerId)
+        : remoteFromRegistry,
+      visibleRemoteAvatars: typeof modelMetrics.visibleModels === 'number'
+        ? modelMetrics.visibleModels
+        : typeof modelMetrics.activeModels === 'number'
+          ? modelMetrics.activeModels
+          : 0,
+      remoteDistances,
+      registrySize: typeof modelMetrics.entityRegistrySize === 'number' ? modelMetrics.entityRegistrySize : 0,
+      localAvatarVisible: modelMetrics.localAvatarVisible === true,
+      localEntityId: (modelMetrics.localPlayerEntityId as string | null) ?? null,
+      appState: this.engineController.state,
+      levelGroupChildren: levelGroup?.children.length ?? 0,
+      packMobCount: pack.mobs,
+      bufferedSnapshots: pack.bufferedSnapshots,
+    });
+  }
+
+  /**
+   * The pack numbers, read from the probe `bootstrapClientRuntime` installs.
+   *
+   * That function is the ONLY holder of the presenter reference — it is a local
+   * of the bootstrap module, deliberately, so the pack renderer cannot be
+   * reached from a coordinator that has no business driving it. Reading it back
+   * through the published probe is the supported path; adding a
+   * `getFrontierPackPresenter()` to `ClientWorldRuntimeCoordinator` would be a
+   * method that does not exist, and an optional call to it would typecheck
+   * while always returning undefined — the exact shape of bug this sprint has
+   * been fighting.
+   *
+   * An absent probe means the pack is not running on this client, which is a
+   * legitimate state on a non-Aurelia map and is reported as zero.
+   */
+  private getFrontierPackDiagnostics(): { mobs: number; bufferedSnapshots: number } {
+    const probe = typeof window !== 'undefined'
+      ? (window as unknown as { __getFrontierPackStats?: () => Record<string, unknown> }).__getFrontierPackStats
+      : undefined;
+    if (typeof probe !== 'function') return { mobs: 0, bufferedSnapshots: 0 };
+    const stats = probe();
+    return {
+      mobs: typeof stats.interpolatedLive === 'number' ? stats.interpolatedLive : 0,
+      bufferedSnapshots: typeof stats.bufferedSnapshots === 'number' ? stats.bufferedSnapshots : 0,
+    };
   }
 
   buildRuntimeIssueSnapshot(): RuntimeIssueSnapshot {
@@ -1101,6 +1469,23 @@ export class MultiplayerRuntimeCoordinator {
     };
   }
 
+  /**
+   * Last `equipment` array actually forwarded per entity, as a joined signature.
+   *
+   * Not a cache for correctness — a delta-suppression device. `equipment`
+   * arrives as a fresh array on every `forceFull` snapshot, and
+   * `ReplicationSystem.flattenSnapshot` / `hasDelta` compare replicated values
+   * with `Object.is`. An array reference is never `Object.is`-equal to the
+   * previous one, so forwarding it unconditionally would mark EVERY player as
+   * changed on EVERY tick and defeat delta suppression entirely — and the
+   * equipment mesh rebuild in `PlayerModelSystem` would run at snapshot rate.
+   *
+   * The server already solves this the same way: `computeDelta` compares
+   * arrays element-wise (SnapshotBroadcast.ts:463). We mirror that here because
+   * the field reaches us before any server-side delta logic runs.
+   */
+  private readonly lastForwardedEquipment = new Map<string, string>();
+
   private toReplicationSnapshot(payload: {
     tick: number;
     ack: number;
@@ -1117,24 +1502,98 @@ export class MultiplayerRuntimeCoordinator {
       isAirborne?: boolean;
       statusMovementModifier?: StatusMovementModifier;
       isPlayerControlled?: boolean;
+      // Authoritative combat scalars. The server writes all four in
+      // `GameSession._toEntityState` and every send path spreads that object
+      // unchanged, so they have been on the wire since the character sheet
+      // landed. They were dropped HERE, at the last client-side gate.
+      health?: number;
+      maxHealth?: number;
+      shield?: number;
+      maxShield?: number;
+      mana?: number;
+      maxMana?: number;
+      moveSpeed?: number;
+      damageReduction?: number;
+      damageMultiplier?: number;
+      attackSpeed?: number;
+      level?: number;
+      name?: string;
+      dead?: boolean;
+      equipment?: string[];
+      activeWeaponId?: string;
     }>;
   }) {
-    return {
-      tick: payload.tick,
-      timestamp: payload.timestamp ?? Engine.time.now(),
-      ackInputSeq: payload.ack,
-      lastProcessedInput: payload.lastProcessedInput ?? payload.lastProcessedInputTick,
-      lastProcessedInputTick: payload.lastProcessedInputTick,
-      entities: payload.entities
-        // World DELTAS are partial: computeDelta only includes CHANGED fields,
-        // so a moving player's delta carries position without rotation. The
-        // previous filter (position && rotation) dropped every position-only
-        // delta — the local player never received its own movement updates and
-        // appeared frozen while the server moved it. Position is the minimum
-        // required for a transform update; absent rotation must stay undefined
-        // so the receiver preserves the last-known rotation.
-        .filter((entity) => entity.position)
-        .map((entity) => ({
+    const entities = payload.entities
+      // World DELTAS are partial: computeDelta only includes CHANGED fields,
+      // so a moving player's delta carries position without rotation. The
+      // previous filter (position && rotation) dropped every position-only
+      // delta — the local player never received its own movement updates and
+      // appeared frozen while the server moved it. Position is the minimum
+      // required for a transform update; absent rotation must stay undefined
+      // so the receiver preserves the last-known rotation.
+      .filter((entity) => entity.position)
+      .map((entity) => {
+        const replicated: Record<string, unknown> = {};
+
+        // ── Movement state ──────────────────────────────────────────────
+        // Only include fields present in the delta — absent fields on a partial
+        // delta must not coerce to false and overwrite the receiver's current
+        // state for isGrounded / isAirborne.
+        if (entity.statusMovementModifier !== undefined) {
+          replicated.statusMovementModifier = entity.statusMovementModifier;
+        }
+        if (entity.isPlayerControlled !== undefined) {
+          replicated.isPlayerControlled = entity.isPlayerControlled;
+        }
+        if (
+          entity.isCrouching !== undefined
+          || entity.isGrounded !== undefined
+          || entity.isAirborne !== undefined
+        ) {
+          replicated.movementState = {
+            ...(entity.isCrouching !== undefined && { isCrouching: entity.isCrouching === true }),
+            ...(entity.isGrounded  !== undefined && { isGrounded:  entity.isGrounded  === true }),
+            ...(entity.isAirborne  !== undefined && { isAirborne:  entity.isAirborne  === true }),
+          };
+        }
+
+        // ── Authoritative scalars ───────────────────────────────────────
+        // Written only when the wire actually carried the field. On a partial
+        // delta an absent key means "unchanged", and `applyReplicatedState`
+        // keys off `hasOwnProperty` — so forwarding an explicit `undefined`
+        // would not corrupt state, but forwarding a DEFAULT would. Every
+        // branch below is therefore a presence test, never a default.
+        //
+        // `health`/`maxHealth`/`shield`/… are the vitals the `attribute_state_sync`
+        // channel already carries, but they travel here as well so a single
+        // snapshot apply leaves the mirror self-consistent instead of
+        // interleaving two channels onto one object.
+        if (entity.health !== undefined) replicated.health = entity.health;
+        if (entity.maxHealth !== undefined) replicated.maxHealth = entity.maxHealth;
+        if (entity.shield !== undefined) replicated.shield = entity.shield;
+        if (entity.maxShield !== undefined) replicated.maxShield = entity.maxShield;
+        if (entity.mana !== undefined) replicated.mana = entity.mana;
+        if (entity.maxMana !== undefined) replicated.maxMana = entity.maxMana;
+        if (entity.moveSpeed !== undefined) replicated.moveSpeed = entity.moveSpeed;
+        if (entity.damageReduction !== undefined) replicated.damageReduction = entity.damageReduction;
+        if (entity.damageMultiplier !== undefined) replicated.damageMultiplier = entity.damageMultiplier;
+        if (entity.attackSpeed !== undefined) replicated.attackSpeed = entity.attackSpeed;
+        if (entity.level !== undefined) replicated.level = entity.level;
+        if (entity.name !== undefined) replicated.name = entity.name;
+        if (entity.dead !== undefined) replicated.dead = entity.dead === true;
+        if (entity.activeWeaponId !== undefined) replicated.activeWeaponId = entity.activeWeaponId;
+
+        // `equipment` is delta-suppressed rather than merely presence-tested.
+        // See `lastForwardedEquipment` for why reference equality is useless.
+        if (Array.isArray(entity.equipment)) {
+          const signature = entity.equipment.join(' ');
+          if (this.lastForwardedEquipment.get(entity.id) !== signature) {
+            this.lastForwardedEquipment.set(entity.id, signature);
+            replicated.equipment = entity.equipment;
+          }
+        }
+
+        return {
           entityId: entity.id,
           tick: payload.tick,
           transform: {
@@ -1142,25 +1601,17 @@ export class MultiplayerRuntimeCoordinator {
             rotation: entity.rotation,
           },
           velocity: entity.velocity,
-          replicated: entity.statusMovementModifier
-            || entity.isCrouching !== undefined
-            || entity.isGrounded !== undefined
-            || entity.isAirborne !== undefined
-            || entity.isPlayerControlled !== undefined
-            ? {
-                statusMovementModifier: entity.statusMovementModifier,
-                isPlayerControlled: entity.isPlayerControlled,
-                movementState: {
-                  // Only include fields present in the delta — absent fields on
-                  // a partial delta must not coerce to false and overwrite the
-                  // receiver's current state for isGrounded / isAirborne.
-                  ...(entity.isCrouching !== undefined && { isCrouching: entity.isCrouching === true }),
-                  ...(entity.isGrounded  !== undefined && { isGrounded:  entity.isGrounded  === true }),
-                  ...(entity.isAirborne  !== undefined && { isAirborne:  entity.isAirborne  === true }),
-                },
-              }
-            : undefined,
-        })),
+          replicated: Object.keys(replicated).length > 0 ? replicated : undefined,
+        };
+      });
+
+    return {
+      tick: payload.tick,
+      timestamp: payload.timestamp ?? Engine.time.now(),
+      ackInputSeq: payload.ack,
+      lastProcessedInput: payload.lastProcessedInput ?? payload.lastProcessedInputTick,
+      lastProcessedInputTick: payload.lastProcessedInputTick,
+      entities,
     };
   }
 

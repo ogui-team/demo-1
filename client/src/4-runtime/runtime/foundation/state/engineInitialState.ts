@@ -29,6 +29,12 @@ export function createInitialEngineState(engineConfig: EngineInitialStateConfig)
     lighting: {
       ambientIntensity: engineConfig.ambientLightIntensity,
       directionalIntensity: engineConfig.directionalLightIntensity,
+      sunAzimuth: 45,
+      sunElevation: 55,
+      sunColor: 0xfff1d6,
+    },
+    physics: {
+      gravity: -9.81,
     },
     atmosphericEffects: {
       fogPulsing: true,
@@ -39,6 +45,7 @@ export function createInitialEngineState(engineConfig: EngineInitialStateConfig)
     debug: {
       enabled: false,
       visible: false,
+      showColliders: false,
     },
     lobby: {
       status: 'idle',

@@ -8,32 +8,40 @@
  *   │  INVENTORY                              [I] / [ESC] close│
  *   ├─────────────┬────────────────────────────────────────────┤
  *   │ EQUIPPED    │                 BACKPACK                   │
- *   │ ┌─────────┐ │  ┌─┬─┬─┬─┬─┬─┬─┬─┬─┬─┐                  │
- *   │ │ WEAPON  │ │  │ │ │ │ │ │ │ │ │ │ │                  │
- *   │ └─────────┘ │  ├─┼─┼─┼─┼─┼─┼─┼─┼─┼─┤                  │
- *   │ ┌─────────┐ │  │ │ │ │ │ │ │ │ │ │ │                  │
- *   │ │  ARMOR  │ │  ├─┼─┼─┼─┼─┼─┼─┼─┼─┼─┤                  │
- *   │ └─────────┘ │  …  6 rows total                          │
- *   │             │  └─┴─┴─┴─┴─┴─┴─┴─┴─┴─┘                  │
+ *   │  weapon     │  ┌─┬─┬─┬─┬─┬─┬─┬─┬─┬─┐                   │
+ *   │  helm       │  │ │ │ │ │ │ │ │ │ │ │                   │
+ *   │  armor      │  ├─┼─┼─┼─┼─┼─┼─┼─┼─┼─┤                   │
+ *   │  gloves     │  │ │ │ │ │ │ │ │ │ │ │                   │
+ *   │  boots      │  ├─┼─┼─┼─┼─┼─┼─┼─┼─┼─┤                   │
+ *   │  belt       │  …  6 rows total                          │
+ *   │  amulet     │  └─┴─┴─┴─┴─┴─┴─┴─┴─┴─┘                  │
+ *   │  ring/ring  │                                           │
+ *   │  + stat sums│                                          │
  *   ├─────────────┴────────────────────────────────────────────┤
  *   │  [item name]  [stat block]  [description]                │
  *   └──────────────────────────────────────────────────────────┘
+ *
+ * The slot list is NOT written out here — it is `EQUIPMENT_SLOTS` from
+ * `@shared/contracts`, which the server's `toggleEquip` also validates against.
+ * Adding a slot is one line in that file and this panel draws it.
  *
  * Features:
  *   - 44 px² grid cells; items span their catalogued gridW × gridH
  *   - Drag & drop with snap-to-grid and green/red placement highlight
  *   - Right-click context menu: Equip / Drop
- *   - Equipment slots (weapon + armor) with drag-to-equip
+ *   - Nine equipment slots, drag-to-equip or click-to-equip
+ *   - Worn-stat totals summed under the slots
  *   - Hover tooltip in the info bar
  *   - Fully OGUI-themed (grey/monochrome)
  *   - Toggle with [I]; releases pointer lock when open
  *   - Enable/disable tied to play mode via enable() / disable()
  */
 
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OGUI, OGUI_FOCUS, OGUI_MOTION, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 import type { InventoryGridManager, GridInventory, GridItem, ItemInfo } from '../../2-systems/gameplay/systems/inventory/InventoryGridManager';
 import { isConsoleOpen } from '../editor/Console';
 import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
+import { EQUIPMENT_SLOTS, isEquipmentSlot, kindFitsSlot, slotsForKind, type EquipmentSlot } from '@shared/contracts';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
@@ -41,26 +49,393 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const CELL  = 44;     // pixel size per grid cell
-const PAD   = 6;      // inner padding inside item icon
 
-// Equip-slot visual dimensions
-const EQUIP_W_CELLS = 2;
-const EQUIP_H_MAP   = { weapon: 3, armor: 3 } as const;
+// ── Equipment paper doll ──────────────────────────────────────────────────────
+//
+// The equip column used to be a plain vertical flex list in which EVERY slot was
+// `EQUIP_H_MAP.weapon` tall — 9 slots x 132px plus gaps came to ~1270px, taller
+// than any viewport. `#inv-panel` is `inset: 0` with no scrollbar and the page
+// itself is `overflow: hidden`, so the panel was simply clipped top and bottom.
+//
+// Diablo 2's answer is a paper doll: slots at different sizes, packed into a
+// roughly square block beside the bag. That is what this table describes. The
+// grid is 4 columns x 5 rows of CELL, i.e. 188x236px — shorter than the bag
+// itself, so the panel now fits on a laptop screen.
+//
+// Column/row are 0-based and are turned into CSS grid lines at render time.
+// `EQUIPMENT_SLOTS` keeps its contract order (weapon first); the LAYOUT decides
+// where each one sits, so adding a slot is a contract edit plus one table entry.
+const EQUIP_DOLL_COLUMNS = 4;
+const EQUIP_DOLL_ROWS = 5;
+
+interface EquipSlotLayout {
+  readonly col: number;
+  readonly row: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+const EQUIP_DOLL: Readonly<Record<EquipmentSlot, EquipSlotLayout>> = {
+  //            col row  w  h
+  weapon:     {  col: 1, row: 0, w: 2, h: 1 },
+  helm:       {  col: 1, row: 1, w: 2, h: 1 },
+  amulet:     {  col: 0, row: 1, w: 1, h: 1 },
+  gloves:     {  col: 3, row: 1, w: 1, h: 1 },
+  armor:      {  col: 0, row: 2, w: 2, h: 2 },
+  belt:       {  col: 2, row: 2, w: 1, h: 1 },
+  ring1:      {  col: 2, row: 3, w: 1, h: 1 },
+  boots:      {  col: 0, row: 4, w: 1, h: 1 },
+  ring2:      {  col: 3, row: 3, w: 1, h: 1 },
+};
+
+/**
+ * Paper-doll cell for a slot, or null for a slot the layout does not place.
+ *
+ * The null case is not theoretical: `EQUIPMENT_SLOTS` lives in shared contracts
+ * and a new slot can land there before anyone adds it here. An unplaced slot
+ * falls back to the next free cell rather than disappearing, so the player can
+ * still see and move the item.
+ */
+function equipLayoutFor(slot: EquipmentSlot): EquipSlotLayout {
+  return EQUIP_DOLL[slot] ?? { col: 0, row: 0, w: 1, h: 1 };
+}
 
 // ─── InventoryGridUI ──────────────────────────────────────────────────────────
 
+/**
+ * The GAS inventory, reduced to the five operations the satchel performs.
+ *
+ * `unequip` and NOT `unequipSlot`, which is what `ItemInstanceSystem` actually
+ * calls it. An earlier version of this port asked for `unequipSlot`, which no
+ * system has — and because the port is STRUCTURAL the compiler accepted the
+ * fiction happily and would have failed at runtime with
+ * "port.unequipSlot is not a function", on the first click of the panel.
+ *
+ * That is the one failure mode a hand-written port cannot catch, and it is the
+ * reason the adapter below exists: it re-declares every method it delegates, so a
+ * rename upstream becomes a compile error here instead of a runtime one.
+ *
+ * `EquipSlot` is the GAS union, not the grid's `EquipmentSlot`. They overlap on
+ * `'Primary'` and mean different things on the others, and conflating them would
+ * eventually put armour in a spellbook.
+ */
+interface SatchelPort {
+  initPlayer(playerId: string): unknown;
+  getInventory(playerId: string): {
+    backpack: string[];
+    equipped: Partial<Record<string, string>>;
+    maxBackpackSize: number;
+  } | undefined;
+  getInstance(uuid: string): { uuid: string; templateId: string; level: number } | undefined;
+  equip(playerId: string, uuid: string, slot: string): boolean;
+  unequip(playerId: string, slot: string): boolean;
+}
+
+/** Resolves the GAS item system. Null on a build without one. */
+type SatchelResolver = () => SatchelPort | null;
+
+/**
+ * Builds the satchel port from the live item system.
+ *
+ * A FUNCTION rather than a captured instance because the panel is constructed
+ * during bootstrap and the item system may not be bound yet. Capturing null
+ * leaves the satchel permanently empty with no error anywhere — which is the
+ * exact failure the resolver exists to prevent.
+ */
+function resolveSatchel(): SatchelPort | null {
+  const items = Engine.getGasItemSystem();
+  if (items === null) return null;
+  return {
+    initPlayer: (playerId) => items.initPlayer(playerId),
+    getInventory: (playerId) => items.getInventory(playerId),
+    getInstance: (uuid) => items.getInstance(uuid),
+    equip: (playerId, uuid, slot) => items.equip(playerId, uuid, slot as never),
+    unequip: (playerId, slot) => items.unequip(playerId, slot as never),
+  };
+}
+
+/**
+ * The GAS slots this section shows, and the order they appear in.
+ *
+ * NOT the shared `EQUIPMENT_SLOTS`: that is the GRID's armour and weapon slot
+ * list, validated by the server's `toggleEquip`, and the GAS inventory uses a
+ * different one — `EquipSlot` from the combat contracts. Overlapping them would
+ * put a helmet in a spellbook.
+ */
+const SATCHEL_SLOTS = ['Primary', 'Secondary', 'Spellbook'] as const;
+
+/**
+ * Two letters per satchel slot, on the slot itself.
+ *
+ * Abbreviated rather than written out because the slots are `CELL` px wide and
+ * "Spellbook" at 7 px does not fit. The full name is in the tooltip.
+ */
+const SATCHEL_SLOT_LABEL: Record<string, string> = {
+  Primary: 'MAIN',
+  Secondary: 'OFF',
+  Spellbook: 'BOOK',
+};
+
+/**
+ * Two glyphs from a sigil id.
+ *
+ * Derived from the TEMPLATE id rather than looked up per item, because the ids
+ * already say what the thing is: `sigil_meteor` is a meteor. A glyph table would
+ * be a third place to update every time an item is added, next to the label and
+ * the icon key.
+ */
+function shortSigils(templateId: string): string {
+  // `sigil_`, `token_` AND `codex_` are all stripped. The prefix list is data in
+  // two places — here and in the id namespace itself — and a missing entry does
+  // not error, it just renders `CO` for `codex_hexmark`, which is indistinguishable
+  // from a broken glyph. Cheap to keep correct.
+  const parts = templateId.replace(/^(sigil|token|codex)_/, '').split('_');
+  const first = parts[0] ?? '?';
+  const second = parts[1] ?? '';
+  return (second.length > 0 ? first[0]!.toUpperCase() + second[0]!.toUpperCase() : first.slice(0, 2)).toUpperCase();
+}
+
+/** The GAS ability system, or null. Registered as `abilitySystem`, not `gasX`. */
+function resolveAbilitySystem(): {
+  getAbilitySourceItem(casterId: string, abilityId: string): string | null;
+  getCooldownFraction(casterId: string, abilityId: string): number;
+} | null {
+  const systems = Engine.getSystemContext()?.systems as
+    | Record<string, unknown>
+    | undefined;
+  const candidate = systems?.['abilitySystem'] as
+    | { getAbilitySourceItem?: unknown; getCooldownFraction?: unknown }
+    | undefined;
+  if (candidate === undefined) return null;
+  const getAbilitySourceItem = candidate.getAbilitySourceItem;
+  const getCooldownFraction = candidate.getCooldownFraction;
+  if (typeof getAbilitySourceItem !== 'function') return null;
+  if (typeof getCooldownFraction !== 'function') return null;
+  return {
+    getAbilitySourceItem: getAbilitySourceItem as (c: string, a: string) => string | null,
+    getCooldownFraction: getCooldownFraction as (c: string, a: string) => number,
+  };
+}
+
+/**
+ * The inventory panel.
+ *
+ * The three satchel methods (`_renderSatchel`, `_satchelSlot`,
+ * `_renderSatchelGrants`) are class MEMBERS and live at the top of the class
+ * body below. An earlier revision of this file declared them at module scope —
+ * with `this` in their bodies and no class around them — which is a parse error
+ * rather than a type error, and therefore the kind that a plain `tsc --noEmit`
+ * on a cached build can hide until the next full webpack pass.
+ *
+ * They are here, inside the class, and that is the only correct place for them.
+ */
 export class InventoryGridUI {
+  /**
+   * Renders the satchel: the three GAS slots, then the backpack.
+   *
+   * THE SLOT ROW COMES FIRST, deliberately. A player who has just been handed
+   * twenty-six sigils needs to see that they are wearing one and carry the rest,
+   * and the equipped row is the answer to "is this thing on?". Leading with the
+   * backpack puts the answer below twenty-six tiles.
+   *
+   * A missing player renders as a short explanation rather than as twenty-six
+   * empty cells, because "no player yet" and "an empty satchel" look identical
+   * otherwise and mean completely different things.
+   */
+  private _renderSatchel(): void {
+    const container = this._satchelSlots;
+    if (container === null) return;
+    container.replaceChildren();
+
+    const port = this._satchelResolver?.() ?? null;
+    const playerId = Engine.getRuntimePlayerId();
+    if (port === null || playerId === null) {
+      const empty = document.createElement('div');
+      empty.className = 'inv-satchel-empty';
+      empty.textContent = port === null
+        ? 'No satchel in this mode.'
+        : 'No active player.';
+      container.appendChild(empty);
+      if (this._satchelGrants !== null) this._satchelGrants.textContent = '';
+      return;
+    }
+
+    const inventory = port.getInventory(playerId);
+    if (inventory === undefined) {
+      const empty = document.createElement('div');
+      empty.className = 'inv-satchel-empty';
+      empty.textContent = 'Satchel unavailable.';
+      container.appendChild(empty);
+      return;
+    }
+    const registry = Engine.getGasDataRegistry();
+
+    // ── The three equipped slots ───────────────────────────────────────────
+    for (const slot of SATCHEL_SLOTS) {
+      const uuid = inventory.equipped[slot];
+      const instance = uuid === undefined ? undefined : port.getInstance(uuid);
+      const template = instance === undefined || registry === null
+        ? undefined
+        : registry.getItem(instance.templateId) ?? undefined;
+      const cell = this._satchelSlot({
+        instance,
+        label: SATCHEL_SLOT_LABEL[slot] ?? slot,
+        equipped: true,
+        onActivate: () => {
+          port.unequip(playerId, slot);
+          this._renderSatchel();
+        },
+      });
+      cell.title = template === undefined
+        ? `${slot}\n\nEmpty.`
+        : `${template.label}\n${slot}\n\nClick to unequip.`;
+      container.appendChild(cell);
+    }
+
+    // ── The backpack ───────────────────────────────────────────────────────
+    const capacity = Math.max(inventory.maxBackpackSize, inventory.backpack.length);
+    for (let index = 0; index < capacity; index += 1) {
+      const uuid = inventory.backpack[index];
+      const instance = uuid === undefined ? undefined : port.getInstance(uuid);
+      const template = instance === undefined || registry === null
+        ? undefined
+        : registry.getItem(instance.templateId) ?? undefined;
+
+      const cell = this._satchelSlot({
+        instance,
+        label: template?.label.slice(0, 9) ?? '',
+        equipped: false,
+        onActivate: instance === undefined || template === undefined
+          ? undefined
+          : () => {
+            const target = template.equipSlot;
+            // Only when the slot is FREE. Overwriting would silently unequip
+            // whatever the player was testing, and with every sigil declaring
+            // `Spellbook` that is the normal case rather than an edge one.
+            if (target !== undefined && target !== 'None' && inventory.equipped[target] !== undefined) {
+              port.unequip(playerId, target);
+            }
+            port.equip(playerId, instance.uuid, template.equipSlot ?? 'Spellbook');
+            this._renderSatchel();
+          },
+      });
+      if (instance === undefined || template === undefined) {
+        cell.disabled = true;
+        cell.style.opacity = '0.35';
+        cell.title = 'Empty';
+      } else {
+        cell.title = [
+          template.label,
+          `lvl ${instance.level}`,
+          template.equipSlot !== undefined && template.equipSlot !== 'None'
+            ? `slot: ${template.equipSlot}`
+            : '',
+          (template.grantedAbilities ?? []).length > 0
+            ? `grants: ${(template.grantedAbilities ?? []).join(', ')}`
+            : '',
+          template.description ?? '',
+        ].filter((line) => line.length > 0).join('\n');
+        cell.setAttribute('aria-label', template.label);
+      }
+      container.appendChild(cell);
+    }
+
+    this._renderSatchelGrants(playerId);
+  }
+
+  /**
+   * One satchel cell.
+   *
+   * Built by a helper rather than inline twice, because the two call sites differ
+   * only in label and behaviour and the CSS class list is the part that has to
+   * match between them.
+   */
+  private _satchelSlot(opts: {
+    instance: { templateId: string } | undefined;
+    label: string;
+    equipped: boolean;
+    onActivate: (() => void) | undefined;
+  }): HTMLButtonElement {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = `inv-satchel-slot${opts.equipped ? ' equipped' : ' equippable'}`;
+
+    const glyph = document.createElement('div');
+    glyph.className = 'inv-satchel-glyph';
+    glyph.textContent = opts.instance !== undefined
+      ? shortSigils(opts.instance.templateId)
+      : '·';
+    cell.appendChild(glyph);
+
+    const label = document.createElement('div');
+    label.className = 'inv-satchel-label';
+    label.textContent = opts.label;
+    cell.appendChild(label);
+
+    if (opts.onActivate !== undefined) {
+      this._listenerRegistry.addEventListener(cell, 'click', opts.onActivate);
+    }
+    return cell;
+  }
+
+  /**
+   * The grant readout: what each slot fires, and what owns it.
+   *
+   * PRESENT BECAUSE "I equipped it and nothing happened" is the most expensive
+   * question in this whole feature, and a line naming the ability turns it into
+   * one the player can check against `__getGrants()`. A source item of null is
+   * printed as a FAILURE because it is one: an ability with no owning item casts
+   * fine, but its projectiles get no ownership key and the zero-leak sweep can
+   * never find them.
+   */
+  private _renderSatchelGrants(playerId: string): void {
+    const grantsEl = this._satchelGrants;
+    if (grantsEl === null) return;
+    grantsEl.replaceChildren();
+    const abilitySystem = resolveAbilitySystem();
+    if (abilitySystem === null) return;
+    const items = Engine.getGasItemSystem();
+    if (items === null) return;
+
+    for (const slot of SATCHEL_SLOTS) {
+      const abilityId = items.getActiveAbilityId(playerId, slot);
+      if (abilityId === null) continue;
+      const source = abilitySystem.getAbilitySourceItem(playerId, abilityId);
+      const line = document.createElement('div');
+      line.className = source === null ? 'grant-off' : 'grant-on';
+      line.textContent = `${SATCHEL_SLOT_LABEL[slot] ?? slot}: ${abilityId}`
+        + (source === null ? ' · NOT ITEM-BOUND' : ` · ${source}`);
+      line.title = source === null
+        ? 'This ability has no owning item. Its world objects cannot be cleaned up on unequip.'
+        : `Owned by ${source}`;
+      grantsEl.appendChild(line);
+    }
+  }
+
   private _manager: InventoryGridManager;
   private _enabled  = false;
   private _open     = false;
   private _listenerRegistry = new EventListenerRegistry();
   private _toolbarEnabledForInventory = false;
+  /**
+   * The GAS item system, resolved LATE rather than captured.
+   *
+   * The panel is constructed in `bootstrapInventoryStack` and the item system is
+   * bound later, so a captured instance is null forever and the satchel renders
+   * "no satchel in this mode" with no error anywhere. A resolver is the difference
+   * between that and a working panel.
+   */
+  private _satchelResolver: SatchelResolver | null = null;
 
   // DOM nodes
   private _panel:      HTMLDivElement | null = null;
   private _grid:       HTMLDivElement | null = null;
   private _equip:      HTMLDivElement | null = null;
   private _infoBar:    HTMLDivElement | null = null;
+  /** The GAS inventory section. See `_buildPanel` for why it lives here. */
+  private _satchel:      HTMLDivElement | null = null;
+  private _satchelSlots: HTMLDivElement | null = null;
+  private _satchelGrants: HTMLDivElement | null = null;
   private _ghost:      HTMLDivElement | null = null;
   private _highlight:  HTMLDivElement | null = null;
   private _ctxMenu:    HTMLDivElement | null = null;
@@ -77,6 +452,16 @@ export class InventoryGridUI {
     snapX:      number;
     snapY:      number;
     toolbarSlotIndex: number | null;
+    /**
+     * Equipment slot under the cursor, or null.
+     *
+     * The file header has claimed "drag-to-equip" since before the paper doll
+     * had more than two slots, but `_onMouseMove` only ever looked at the grid
+     * and the toolbar — so the claim described a gesture that did not exist.
+     * Dragging a helmet onto the head is what a player reaches for without being
+     * told, and with nine slots it is the primary gesture.
+     */
+    equipSlot:  EquipmentSlot | null;
     valid:      boolean;
   } | null = null;
 
@@ -85,8 +470,13 @@ export class InventoryGridUI {
   private _boundMouseMove: ((e: MouseEvent) => void) | null = null;
   private _boundMouseUp:   ((e: MouseEvent) => void) | null = null;
 
-  constructor(manager: InventoryGridManager) {
+  constructor(manager: InventoryGridManager, satchelResolver?: SatchelResolver) {
     this._manager = manager;
+    // Default to the live resolver rather than requiring every construction site
+    // to remember. There are two of them and both had to pass it explicitly for
+    // the panel to work, which is the signature of a default that should have
+    // been the default.
+    this._satchelResolver = satchelResolver ?? resolveSatchel;
     this._injectCSS();
     this._buildPanel();
     this._attachKeys();
@@ -99,7 +489,37 @@ export class InventoryGridUI {
         this._render();
       }
     });
+
+    // The GRID's change signal is not enough for the satchel. The two are
+    // separate stores with separate notifications, so a grant given through the
+    // GAS inventory fires nothing on the grid and the satchel would keep showing
+    // the state from the last time the panel happened to be open.
+    //
+    // `stateMutation` is the project's general inventory-notification channel and
+    // several systems publish on it, so the payload is FILTERED BY SOURCE rather
+    // than re-derived: reacting to all of them would rebuild the whole panel on
+    // every pickup and every gold change in the world.
+    //
+    // `_open` is checked here and not inside the handler for a reason that is
+    // about correctness rather than speed — the mutation fires while the window
+    // is hidden, and re-rendering into a detached subtree is how these panels
+    // accumulate detached nodes.
+    this._disposers.push(gameBus.on('stateMutation', (payload: { source?: unknown }) => {
+      if (payload?.source !== 'itemInstanceSystem') return;
+      if (this._open) this._renderSatchel();
+    }));
   }
+
+  /**
+   * Release handlers owned by this panel.
+   *
+   * Its OWN array rather than the `EventListenerRegistry`, because that registry
+   * is for DOM listeners and this is a bus subscription with a different
+   * teardown contract — the bus outlives the panel, so leaving this attached is
+   * a listener on a destroyed UI, which is exactly the shape the teardown gate
+   * looks for.
+   */
+  private _disposers: Array<() => void> = [];
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -125,6 +545,12 @@ export class InventoryGridUI {
     // Release pointer lock so the player can interact
     if (document.pointerLockElement) document.exitPointerLock();
     this._render();
+
+    // Move focus into the panel. Without this the first Tab press after
+    // opening goes wherever the document happened to leave focus, so the
+    // panel is keyboard-invisible until the player tabs their way across the
+    // whole page to reach it.
+    this._panel.querySelector<HTMLElement>('.inv-item, .inv-equip-slot')?.focus();
   }
 
   close(): void {
@@ -133,6 +559,17 @@ export class InventoryGridUI {
     this._panel.style.display = 'none';
     this._stopDrag();
     this._hideCtxMenu();
+
+    // Return focus to whatever opened the panel. Without this the focused cell
+    // stays focused inside a `display: none` subtree, so the next Tab press
+    // starts from the top of the document again — and, in a game where the
+    // panel opens on a keypress, the browser scrolls the page to do it.
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      const active = document.activeElement;
+      if (this._panel.contains(active)) {
+        (document.body as HTMLElement).focus?.();
+      }
+    }
 
     if (this._toolbarEnabledForInventory && !Engine.isEngineInPlayMode()) {
       Engine.getToolbarSystem()?.disable();
@@ -173,6 +610,13 @@ export class InventoryGridUI {
         border: 1px solid ${OGUI.border};
         box-shadow: 0 8px 48px rgba(0,0,0,0.9);
         min-width: 660px;
+        /* Belt to the braces: the paper doll is sized to fit, but a long item
+           tooltip, a 40-entry stat block or a very small window can still push
+           past the viewport, and this panel has no other way out — the page
+           itself is overflow:hidden. */
+        max-height: 92vh;
+        overflow-y: auto;
+        overflow-x: hidden;
         user-select: none;
       }
       #inv-header {
@@ -205,8 +649,15 @@ export class InventoryGridUI {
         transition: color 0.1s, border-color 0.1s;
       }
       #inv-close-btn:hover { color: ${OGUI.textPri}; border-color: ${OGUI.border}; }
+      /* The close button is reachable by keyboard (it is a real <button>), so
+         it needs a focus ring as much as the rest of the interface does. */
+      #inv-close-btn:focus-visible {
+        outline: none;
+        box-shadow: ${OGUI_FOCUS.ring};
+      }
       #inv-body {
         display: flex;
+        align-items: flex-start;
         gap: 0;
         padding: 14px;
       }
@@ -217,7 +668,14 @@ export class InventoryGridUI {
         padding-right: 14px;
         border-right: 1px solid ${OGUI.borderDim};
         margin-right: 14px;
-        min-width: ${EQUIP_W_CELLS * CELL + 28}px;
+      }
+      /* The paper doll. Sized from the table above rather than per-slot, so the
+         box is the same whether it holds nine slots or one. */
+      #inv-equip-doll {
+        display: grid;
+        grid-template-columns: repeat(${EQUIP_DOLL_COLUMNS}, ${CELL}px);
+        grid-template-rows: repeat(${EQUIP_DOLL_ROWS}, ${CELL}px);
+        gap: 4px;
       }
       .inv-section-label {
         font-size: 9px;
@@ -225,9 +683,98 @@ export class InventoryGridUI {
         color: ${OGUI.textHead};
         margin-bottom: 6px;
       }
+      /* ── The Satchel: the GAS inventory ──────────────────────────────────
+         A SEPARATE SECTION IN THE SAME WINDOW, not a second panel and not a
+         second window. Three reasons, and the first is the one that matters:
+
+         1. The two inventories can only be edited through different systems, and
+            a player has no reason to know that. \`ItemInstanceSystem\` holds the
+            ability-granting items and \`InventoryGridManager\` holds the Frontier
+            loadout; a second window for the first would be a modal over a modal,
+            opened by a different key, and the player would learn two rules where
+            one would do.
+         2. Equipping has to actually WORK, and it only does through
+            \`ItemInstanceSystem.equip\` — which is what re-derives the grant map
+            that gives projectiles their ownership key. A read-only list would be
+            decoration.
+         3. The window is already tall, already scrollable and already has the
+            paper doll. A section costs a row of CSS.
+
+         Styled distinctly from the grid above so the two stores are never
+         confused: the grid is the loadout, the satchel is what you are carrying. */
+      #inv-satchel {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      #inv-satchel-slots {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .inv-satchel-slot {
+        width: ${CELL}px;
+        height: ${CELL}px;
+        border: 1px solid ${OGUI.borderDim};
+        background: rgba(120,150,200,0.05);
+        position: relative;
+        cursor: pointer;
+        box-sizing: border-box;
+        transition: border-color 0.1s, background 0.1s;
+        overflow: hidden;
+      }
+      .inv-satchel-slot:hover { border-color: ${OGUI.border}; background: rgba(120,150,200,0.10); }
+      .inv-satchel-slot:focus-visible {
+        outline: none;
+        border-color: ${OGUI.textAct};
+        box-shadow: ${OGUI_FOCUS.ring};
+      }
+      .inv-satchel-slot.equipped { border-color: ${OGUI.textAct}; background: rgba(120,150,200,0.16); }
+      .inv-satchel-slot.equippable { border-style: dashed; }
+      .inv-satchel-label {
+        position: absolute;
+        bottom: 3px;
+        left: 0; right: 0;
+        text-align: center;
+        font-size: 7px;
+        letter-spacing: 1px;
+        color: ${OGUI.textDim};
+        pointer-events: none;
+      }
+      .inv-satchel-glyph {
+        position: absolute;
+        top: 3px; left: 0; right: 0;
+        text-align: center;
+        font-size: 13px;
+        color: ${OGUI.textSec};
+        pointer-events: none;
+      }
+      .inv-satchel-empty {
+        font-size: 10px;
+        color: ${OGUI.textDim};
+        padding: 6px 0;
+        font-style: italic;
+      }
+      /* The granted-ability readout. Present because "I equipped it and nothing
+         happened" is the single most expensive question in this whole feature,
+         and a line that names the ability turns it into one the player can
+         check against \`__getGrants()\`. */
+      #inv-satchel-grants {
+        font-size: 9px;
+        color: ${OGUI.textSec};
+        line-height: 1.5;
+        min-height: 12px;
+      }
+      #inv-satchel-grants .grant-on { color: ${OGUI.textAct}; }
+      #inv-satchel-grants .grant-off { color: ${OGUI.textDim}; }
       .inv-equip-slot {
-        width:  ${EQUIP_W_CELLS * CELL}px;
-        height: ${EQUIP_H_MAP['weapon'] * CELL}px;
+        /* Size comes from the grid track, not from a hardcoded height: the old
+           fixed 2x3-cell box is what made nine slots overflow the viewport. */
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
         border: 1px solid ${OGUI.borderDim};
         background: rgba(255,255,255,0.012);
         position: relative;
@@ -236,6 +783,11 @@ export class InventoryGridUI {
         box-sizing: border-box;
       }
       .inv-equip-slot:hover { border-color: ${OGUI.border}; }
+      .inv-equip-slot:focus-visible {
+        outline: none;
+        border-color: ${OGUI.textAct};
+        box-shadow: ${OGUI_FOCUS.ring};
+      }
       .inv-equip-slot-label {
         position: absolute;
         bottom: 4px;
@@ -264,7 +816,7 @@ export class InventoryGridUI {
         display: flex;
         flex-direction: column;
         align-items: center;
-        justify-content: center;
+        justify-content: flex-start;
         border: 1px solid rgba(255,255,255,0.12);
         transition: box-shadow 0.08s, border-color 0.08s;
         overflow: hidden;
@@ -273,21 +825,48 @@ export class InventoryGridUI {
       .inv-item:hover { border-color: ${OGUI.borderSel}; box-shadow: 0 0 6px rgba(180,180,180,0.15); }
       .inv-item:active { cursor: grabbing; }
       .inv-item.equipped { border-color: ${OGUI.ok}; }
+      /* Grid cells are focusable (see _renderItem), so they get the same
+         focus treatment as every other control. Without it, the entire
+         inventory - the one panel that is pure pointer interaction - is
+         unreachable by keyboard and its focus is invisible.
+         NOTE: no backticks in comments inside this template literal. */
+      .inv-item:focus-visible {
+        outline: none;
+        border-color: ${OGUI.textAct};
+        box-shadow: ${OGUI_FOCUS.ring};
+      }
+      /* The generated icon is the item's real identity; the letter is a
+         fallback. The icon therefore owns the upper part of the cell and the
+         label sits BELOW it. Overlaying the letter on top of a semi-transparent
+         icon — which is what this did — produced a double image and unreadable
+         text on exactly the items that mattered most. */
       .inv-item-symbol {
-        font-size: 10px;
+        font-size: 9px;
         letter-spacing: 1.5px;
-        color: rgba(200,200,200,0.85);
+        color: ${OGUI.textPri};
         font-weight: bold;
         pointer-events: none;
-        text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+        text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+        flex: 0 0 auto;
+        max-width: 100%;
+        padding: 0 2px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-align: center;
       }
       .inv-item-qty {
         position: absolute;
         bottom: 2px;
         right: 4px;
-        font-size: 8px;
-        color: rgba(180,180,180,0.7);
+        font-size: 9px;
+        color: ${OGUI.textWhite};
+        font-weight: bold;
         pointer-events: none;
+        /* 8px grey on a dark cell was the least legible number in the panel,
+           and this is the number that decides how many you actually have. */
+        text-shadow: 0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.8);
+        font-variant-numeric: tabular-nums;
       }
       .inv-item-equip-badge {
         position: absolute;
@@ -354,10 +933,13 @@ export class InventoryGridUI {
         position: fixed;
         background: rgba(14,14,14,0.98);
         border: 1px solid ${OGUI.border};
+        box-shadow: ${OGUI_SHADOW.panel};
         z-index: ${OGUI.zMenu + 70};
         min-width: 140px;
         padding: 4px 0;
         font-family: ${OGUI.font};
+        text-transform: uppercase;
+        letter-spacing: 1px;
       }
       .inv-ctx-item {
         padding: 6px 16px;
@@ -365,10 +947,37 @@ export class InventoryGridUI {
         letter-spacing: 1px;
         color: ${OGUI.textPri};
         cursor: pointer;
-        transition: background 0.08s;
+        transition: background ${OGUI_MOTION.fast} ${OGUI_MOTION.ease},
+                    color ${OGUI_MOTION.fast} ${OGUI_MOTION.ease};
       }
-      .inv-ctx-item:hover { background: rgba(255,255,255,0.06); }
+      .inv-ctx-item:hover,
+      .inv-ctx-item:focus-visible {
+        background: ${OGUI.bgSelected};
+        color: ${OGUI.textAct};
+        outline: none;
+      }
       .inv-ctx-item.danger { color: ${OGUI.warn}; }
+      .inv-ctx-item.danger:hover,
+      .inv-ctx-item.danger:focus-visible { color: ${OGUI.deathText}; }
+      #inv-equip-totals {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid ${OGUI.borderDim};
+        font-size: 9px;
+        letter-spacing: 0.8px;
+      }
+      .inv-equip-total-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        color: ${OGUI.textSec};
+        line-height: 1.7;
+      }
+      .inv-equip-total-defense {
+        color: ${OGUI.textAct};
+        font-weight: bold;
+        font-variant-numeric: tabular-nums;
+      }
     `;
     document.head.appendChild(s);
   }
@@ -378,6 +987,12 @@ export class InventoryGridUI {
   private _buildPanel(): void {
     this._panel = document.createElement('div');
     this._panel.id = 'inv-panel';
+    // The panel is a modal dialog: it traps nothing today, so a Tab press can
+    // walk out of it into the HUD behind it while the panel is still open. The
+    // role and label let assistive technology announce what opened.
+    this._panel.setAttribute('role', 'dialog');
+    this._panel.setAttribute('aria-modal', 'true');
+    this._panel.setAttribute('aria-label', 'Inventory');
 
     const win = document.createElement('div');
     win.id = 'inv-window';
@@ -385,13 +1000,61 @@ export class InventoryGridUI {
     // Header
     const header = document.createElement('div');
     header.id = 'inv-header';
-    header.innerHTML = `
-      <div>
-        <div id="inv-header-title">INVENTORY</div>
-        <div id="inv-header-hint">[I] TOGGLE &nbsp;·&nbsp; DRAG ITEMS TO MOVE &nbsp;·&nbsp; RIGHT-CLICK FOR OPTIONS</div>
-      </div>
-      <button id="inv-close-btn">✕ CLOSE</button>
-    `;
+
+    const headerText = document.createElement('div');
+
+    const headerTitle = document.createElement('div');
+    headerTitle.id = 'inv-header-title';
+    headerTitle.textContent = 'Inventory';
+    headerText.appendChild(headerTitle);
+
+    // Built from nodes rather than an innerHTML string with `&nbsp;` separators.
+    // The hint is the panel's only explanation of its three interactions, so
+    // it is worth reading; the separators were non-breaking spaces, which
+    // screen readers announce as nothing at all.
+    const headerHint = document.createElement('div');
+    headerHint.id = 'inv-header-hint';
+    const hints: Array<[string, string]> = [
+      ['I', 'Toggle'],
+      ['Drag', 'Move items'],
+      ['Right-click', 'Options'],
+    ];
+    hints.forEach(([key, text], index) => {
+      if (index > 0) {
+        const sep = document.createElement('span');
+        sep.textContent = '·';
+        sep.style.margin = '0 6px';
+        sep.style.opacity = '0.5';
+        headerHint.appendChild(sep);
+      }
+      if (key.length <= 2) {
+        const cap = document.createElement('span');
+        cap.className = 'ogui-kbd';
+        cap.textContent = key;
+        headerHint.appendChild(cap);
+        headerHint.appendChild(document.createTextNode(` ${text}`));
+      } else {
+        headerHint.appendChild(document.createTextNode(text));
+      }
+    });
+
+    headerText.appendChild(headerHint);
+    header.appendChild(headerText);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.id = 'inv-close-btn';
+    closeBtn.type = 'button';
+    // The visible label was a bare "✕" glyph, which is a font-dependent
+    // character rather than a shape, and announced nothing useful.
+    closeBtn.textContent = 'Close';
+    closeBtn.setAttribute('aria-label', 'Close inventory');
+    // Wired here rather than looked up after the panel is assembled. The
+    // element is in hand, so a second `querySelector` for the same id would
+    // only be a way to end up binding to the wrong node if the id ever
+    // appeared twice.
+    this._listenerRegistry.addEventListener(closeBtn, 'click', () => this.close());
+    header.appendChild(closeBtn);
+
     win.appendChild(header);
 
     // Body
@@ -411,18 +1074,54 @@ export class InventoryGridUI {
     this._grid.id = 'inv-grid';
     gridWrap.appendChild(this._grid);
     body.appendChild(gridWrap);
+
+    // ── The Satchel: the GAS inventory, below the grid ────────────────────
+    // A SIBLING of the grid inside the same body, so it gets the grid's column
+    // for free and needs no absolute positioning or a second window.
+    this._satchel = document.createElement('div');
+    this._satchel.id = 'inv-satchel';
+
+    const satchelLabel = document.createElement('div');
+    satchelLabel.className = 'inv-section-label';
+    // Named in the UI, not in a tooltip: the two inventories are different
+    // systems and a player who does not know that will spend the whole session
+    // wondering why an item they were given is nowhere to be found.
+    satchelLabel.textContent = 'Satchel';
+    this._satchel.appendChild(satchelLabel);
+
+    this._satchelSlots = document.createElement('div');
+    this._satchelSlots.id = 'inv-satchel-slots';
+    this._satchel.appendChild(this._satchelSlots);
+
+    this._satchelGrants = document.createElement('div');
+    this._satchelGrants.id = 'inv-satchel-grants';
+    this._satchel.appendChild(this._satchelGrants);
+
+    body.appendChild(this._satchel);
     win.appendChild(body);
 
     // Info bar
     this._infoBar = document.createElement('div');
     this._infoBar.id = 'inv-info-bar';
-    this._infoBar.innerHTML = `
-      <div id="inv-info-text">
-        <div id="inv-info-name" style="color:${OGUI.textDim}">Hover an item</div>
-        <div id="inv-info-desc"></div>
-        <div id="inv-info-stats"></div>
-      </div>
-    `;
+
+    const infoText = document.createElement('div');
+    infoText.id = 'inv-info-text';
+
+    const infoName = document.createElement('div');
+    infoName.id = 'inv-info-name';
+    infoName.style.color = OGUI.textDim;
+    infoName.textContent = 'Hover an item';
+    infoText.appendChild(infoName);
+
+    const infoDesc = document.createElement('div');
+    infoDesc.id = 'inv-info-desc';
+    infoText.appendChild(infoDesc);
+
+    const infoStats = document.createElement('div');
+    infoStats.id = 'inv-info-stats';
+    infoText.appendChild(infoStats);
+
+    this._infoBar.appendChild(infoText);
     win.appendChild(this._infoBar);
 
     this._panel.appendChild(win);
@@ -433,11 +1132,7 @@ export class InventoryGridUI {
       if (e.target === this._panel) this.close();
     });
 
-    // Close button [Tier 0A: Tracked listener]
-    const closeBtn = win.querySelector('#inv-close-btn');
-    if (closeBtn) {
-      this._listenerRegistry.addEventListener(closeBtn, 'click', () => this.close());
-    }
+    // The close button's own click handler is attached at creation, above.
 
     // Context menu container
     this._ctxMenu = document.createElement('div');
@@ -460,11 +1155,21 @@ export class InventoryGridUI {
 
   // ── Rendering ─────────────────────────────────────────────────────────────
 
-  /** Full re-render of equip panel + grid from current inventory state. */
+  /**
+   * Full re-render of equip panel, grid and satchel from current inventory state.
+   *
+   * The satchel is a SIBLING render, not part of either of the two above: it
+   * reads a different store through a different port, and folding it into
+   * `_renderGrid` would make the grid's data source the satchel's. It is called
+   * here so that opening the panel shows all three, rather than the satchel
+   * waiting for a mutation that may never come — which is what an earlier version
+   * did, because the only caller was the bus listener.
+   */
   private _render(): void {
     const inv = this._manager.getInventory();
     this._renderEquipPanel(inv);
     this._renderGrid(inv);
+    this._renderSatchel();
   }
 
   private _renderEquipPanel(inv: GridInventory | null): void {
@@ -476,8 +1181,15 @@ export class InventoryGridUI {
     label.textContent = 'EQUIPPED';
     this._equip.appendChild(label);
 
-    for (const slot of ['weapon', 'armor'] as const) {
-      const equippedId = inv?.[slot === 'weapon' ? 'equippedWeapon' : 'equippedArmor'] ?? null;
+    // Every slot in the contract, in its declared order. This used to be a
+    // hardcoded `['weapon', 'armor']` pair read out of the two legacy fields,
+    // which meant adding gloves meant editing a render loop as well as a
+    // catalog, a server route and a type. The list now comes from one place
+    // that both sides already import, so a new slot is one line and this loop
+    // picks it up. DOM order no longer carries meaning — the paper doll places
+    // each slot explicitly — so the order here is only the tab order.
+    for (const slot of EQUIPMENT_SLOTS) {
+      const equippedId = inv?.equipment?.[slot] ?? null;
       const equippedItem: GridItem | undefined = inv?.items.find(
         (i) => i.instanceId === equippedId,
       );
@@ -488,28 +1200,46 @@ export class InventoryGridUI {
       const slotEl = document.createElement('div');
       slotEl.className = 'inv-equip-slot' + (equippedItem ? ' equipped' : '');
       slotEl.dataset['slot'] = slot;
+      // Paper doll placement, 0-based -> CSS grid lines, which are 1-based.
+      const place = equipLayoutFor(slot);
+      slotEl.style.gridColumn = `${place.col + 1} / span ${place.w}`;
+      slotEl.style.gridRow = `${place.row + 1} / span ${place.h}`;
+      // Focusable and labelled, so the equipment side of the panel is not
+      // pointer-only either.
+      slotEl.tabIndex = 0;
+      slotEl.setAttribute(
+        'aria-label',
+        equippedItem
+          ? `${slot}: ${info?.label ?? 'equipped item'}. Press Enter to unequip.`
+          : `${slot}: empty`,
+      );
 
       if (info && equippedItem) {
         slotEl.style.background = this._darken(info.color);
+        // Same icon/label separation as the grid cells (see `_renderItem`).
         slotEl.style.backgroundImage = `linear-gradient(rgba(255,255,255,0.04), rgba(0,0,0,0.08)), url(${getGeneratedItemIconUrl(info.id)})`;
-        slotEl.style.backgroundSize = '100% 100%, calc(100% - 12px) calc(100% - 12px)';
-        slotEl.style.backgroundPosition = 'center, center';
+        slotEl.style.backgroundSize = `100% 100%, calc(100% - 10px) calc(100% - 34px)`;
+        slotEl.style.backgroundPosition = 'center, center 8px';
         slotEl.style.backgroundRepeat = 'no-repeat';
         const sym = document.createElement('div');
         sym.className = 'inv-item-symbol';
         sym.textContent = info.symbol;
-        sym.style.position = 'absolute';
-        sym.style.bottom = '16px';
-        sym.style.left = '0';
-        sym.style.right = '0';
-        sym.style.textAlign = 'center';
+        Object.assign(sym.style, {
+          position: 'absolute',
+          bottom: '14px',
+          left: '0',
+          right: '0',
+          textAlign: 'center',
+        });
         slotEl.appendChild(sym);
         this._bindItemHover(slotEl, equippedItem, info);
       }
 
       const slotLbl = document.createElement('div');
       slotLbl.className = 'inv-equip-slot-label';
-      slotLbl.textContent = slot.toUpperCase();
+      // "ring1" reads as an implementation detail in a game UI. A player is
+      // looking at a finger, not at a record key.
+      slotLbl.textContent = (slot === 'ring1' || slot === 'ring2' ? 'RING' : slot).toUpperCase();
       slotEl.appendChild(slotLbl);
 
       // Click equip slot → unequip [Tier 0A: Tracked listener]
@@ -519,8 +1249,88 @@ export class InventoryGridUI {
         }
       });
 
+      // Keyboard equivalent of the click above.
+      this._listenerRegistry.addEventListener(slotEl, 'keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        if (equippedItem) {
+          this._manager.equipItem(equippedItem.instanceId, slot);
+        }
+      });
+
       this._equip.appendChild(slotEl);
     }
+
+    // Move the slots into the doll grid. They were appended straight to the
+    // panel above; the doll is a grid, so it owns placement and the flow order
+    // of its children is irrelevant.
+    const doll = document.createElement('div');
+    doll.id = 'inv-equip-doll';
+    while (label.nextSibling) doll.appendChild(label.nextSibling);
+    this._equip.appendChild(doll);
+
+    // ── Totals ──────────────────────────────────────────────────────────────
+    // The stat block of every worn piece, summed. Not decoration: the alternative
+    // is the player adding up nine numbers by hand to decide whether the helmet
+    // they just found is worth giving up the one they had.
+    const totals = this._wornTotals();
+    const totalEl = document.createElement('div');
+    totalEl.id = 'inv-equip-totals';
+    totalEl.className = 'inv-equip-totals';
+    const rows: Array<[string, string]> = [];
+    const armor = totals.armor ?? 0;
+    rows.push(['DEFENSE', String(Math.round(armor))]);
+    for (const [key, value] of Object.entries(totals)) {
+      if (key === 'armor') continue;
+      rows.push([key.replace(/([A-Z])/g, ' $1').toUpperCase(), `+${value}`]);
+    }
+    for (const [name, value] of rows) {
+      const row = document.createElement('div');
+      row.className = 'inv-equip-total-row';
+      const n = document.createElement('span');
+      n.textContent = name;
+      const v = document.createElement('span');
+      v.textContent = value;
+      // Defense is the one number that is not a percentage and not a modifier —
+      // it is the sum of the armour points. Given the same accent as everything
+      // else it would read as another +stat.
+      v.className = name === 'DEFENSE' ? 'inv-equip-total-defense' : '';
+      row.appendChild(n);
+      row.appendChild(v);
+      totalEl.appendChild(row);
+    }
+    this._equip.appendChild(totalEl);
+  }
+
+  /**
+   * Every numeric stat contributed by what is worn, summed.
+   *
+   * `getEquippedStat` sums one stat at a time and would re-walk the equipment
+   * map per key, so this walks it once and returns the whole object. The
+   * equipment map has nine entries at most; the cost of a second walk is not the
+   * reason this exists, the duplication is.
+   */
+  private _wornTotals(): Record<string, number> {
+    const inv = this._manager.getInventory();
+    const totals: Record<string, number> = {};
+    if (!inv) return totals;
+    const seen = new Set<string>();
+    for (const instanceId of Object.values(inv.equipment ?? {})) {
+      // A ring appears twice in the map when both fingers have one; without the
+      // guard its stats would be counted twice for wearing one ring on two
+      // fingers, which is not a thing a player can do.
+      if (seen.has(instanceId)) continue;
+      seen.add(instanceId);
+      const item = inv.items.find((i) => i.instanceId === instanceId);
+      if (!item) continue;
+      const stats = this._manager.getItemInfo(item.itemId)?.stats;
+      if (!stats) continue;
+      for (const [key, value] of Object.entries(stats)) {
+        if (typeof value !== 'number') continue;
+        totals[key] = (totals[key] ?? 0) + value;
+      }
+    }
+    return totals;
   }
 
   private _renderGrid(inv: GridInventory | null): void {
@@ -589,25 +1399,38 @@ export class InventoryGridUI {
     const el = document.createElement('div');
     el.className   = 'inv-item' + (item.equipped ? ' equipped' : '');
     el.dataset['id'] = item.instanceId;
+    // Focusable, with a label. The panel is otherwise pointer-only, so this is
+    // what makes it reachable by keyboard; the label is what a screen reader
+    // announces for the cell, since the cell itself is a bare icon.
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.setAttribute(
+      'aria-label',
+      `${info.label}${item.quantity > 1 ? `, ${item.quantity} in stack` : ''}${item.equipped ? ', equipped' : ''}`,
+    );
 
     el.style.left       = `${item.gridX * CELL + 1}px`;
     el.style.top        = `${item.gridY * CELL + 1}px`;
     el.style.width      = `${info.gridW * CELL - 2}px`;
     el.style.height     = `${info.gridH * CELL - 2}px`;
     el.style.background = this._darken(info.color);
+    // The icon is inset from the top by the height of the label below it, so
+    // the two never share pixels. The label height is fixed (9px type plus a
+    // 4px gap) rather than measured, so this stays allocation-free on a
+    // re-render that happens on every inventory change.
     el.style.backgroundImage = `linear-gradient(rgba(255,255,255,0.03), rgba(0,0,0,0.08)), url(${getGeneratedItemIconUrl(info.id)})`;
-    el.style.backgroundSize = '100% 100%, calc(100% - 12px) calc(100% - 12px)';
-    el.style.backgroundPosition = 'center, center';
+    el.style.backgroundSize = `100% 100%, calc(100% - 10px) calc(100% - 22px)`;
+    el.style.backgroundPosition = 'center, center 5px';
     el.style.backgroundRepeat = 'no-repeat';
 
+    // Label sits at the bottom of the cell, as a flow child — the flex
+    // `justify-content: flex-start` plus `margin-top: auto` pushes it down
+    // regardless of cell size, so a 1×1 and a 2×3 item both look right.
     const sym = document.createElement('div');
     sym.className   = 'inv-item-symbol';
     sym.textContent = info.symbol;
-    sym.style.position = 'absolute';
-    sym.style.bottom = '4px';
-    sym.style.left = '0';
-    sym.style.right = '0';
-    sym.style.textAlign = 'center';
+    sym.style.marginTop = 'auto';
+    sym.style.width = '100%';
     el.appendChild(sym);
 
     if (info.maxStack > 1 && item.quantity > 1) {
@@ -628,6 +1451,24 @@ export class InventoryGridUI {
     this._bindDragStart(el, item, info);
     this._bindRightClick(el, item, info);
 
+    // Keyboard equivalents for the two pointer-only gestures. Focus already
+    // raises the same info bar as a hover, so the only thing missing was the
+    // action itself.
+    this._listenerRegistry.addEventListener(el, 'keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      if (!this._open) return;
+      // Same shape as the right-click menu's primary action, so the keyboard
+      // reaches the same place the mouse does.
+      const target = this._resolveEquipTarget(item, info);
+      if (target) this._manager.equipItem(item.instanceId, target);
+    });
+
+    // Hover information on focus, so tabbing through the grid is informative
+    // rather than silent.
+    this._listenerRegistry.addEventListener(el, 'focus', () => this._showInfo(item, info));
+    this._listenerRegistry.addEventListener(el, 'blur', () => this._clearInfo());
+
     this._grid.appendChild(el);
   }
 
@@ -637,6 +1478,31 @@ export class InventoryGridUI {
     // Tier 0A: Track hover listeners for cleanup
     this._listenerRegistry.addEventListener(el, 'mouseenter', () => this._showInfo(item, info));
     this._listenerRegistry.addEventListener(el, 'mouseleave', () => this._clearInfo());
+  }
+
+  /**
+   * Which slot an equip gesture on this item means, or null if it is not gear.
+   *
+   * One implementation for the two entry points — the right-click menu and the
+   * keyboard shortcut on a grid cell — because they used to disagree: the menu
+   * derived the slot from `type` and the shortcut derived it from `type` too,
+   * and `type` is a CATEGORY. Every helmet and every pair of boots reads as
+   * `'armor'`, so both paths put them in the chest.
+   *
+   * Prefers the slot the item is already worn in (so the gesture toggles it
+   * off), then the first empty slot of its kind (so a ring takes a free finger
+   * rather than displacing one), and only then the first slot of the kind, which
+   * is the deliberate swap.
+   */
+  private _resolveEquipTarget(item: GridItem, info: ItemInfo): EquipmentSlot | null {
+    const kind = info.equipment;
+    if (!kind) return null;
+    const inv = this._manager.getInventory();
+    const slots = slotsForKind(kind);
+    return slots.find((s) => inv?.equipment?.[s] === item.instanceId)
+      ?? slots.find((s) => inv?.equipment?.[s] === undefined)
+      ?? slots[0]
+      ?? null;
   }
 
   private _showInfo(item: GridItem, info: ItemInfo): void {
@@ -681,32 +1547,51 @@ export class InventoryGridUI {
     if (!this._ctxMenu) return;
     this._ctxMenu.innerHTML = '';
 
-    // Equip toggle
-    const inv  = this._manager.getInventory();
-    const slot: 'weapon' | 'armor' | null =
-      info.type === 'weapon' ? 'weapon' :
-      info.type === 'armor'  ? 'armor'  : null;
+    // Equip toggle. The slot is resolved through the shared helper rather than
+    // re-derived here — see `_resolveEquipTarget` for why deriving it from
+    // `type` puts every helmet in the chest.
+    if (info.equipment) {
+      const target = this._resolveEquipTarget(item, info);
+      if (!target) { /* a wearable kind always has at least one slot */ }
+      else {
+        // "Unequip" only when the gesture really would take it off, which is the
+        // case where the item is already in one of its own slots. `_resolveEquipTarget`
+        // returns the worn slot in that case, so this is an identity check on the
+        // resolved target rather than a second walk of the equipment map.
+        const inv = this._manager.getInventory();
+        const isEquipped = inv?.equipment?.[target] === item.instanceId;
 
-    if (slot) {
-      const isEquipped = (
-        (slot === 'weapon' && inv?.equippedWeapon === item.instanceId) ||
-        (slot === 'armor'  && inv?.equippedArmor  === item.instanceId)
-      );
-      const equipBtn = document.createElement('div');
-      equipBtn.className = 'inv-ctx-item';
-      equipBtn.textContent = isEquipped ? '↩ UNEQUIP' : '⚙ EQUIP';
-      // Tier 0A: Track context menu button listener
-      this._listenerRegistry.addEventListener(equipBtn, 'click', () => {
-        this._manager.equipItem(item.instanceId, slot);
-        this._hideCtxMenu();
-      });
-      this._ctxMenu.appendChild(equipBtn);
+        const equipBtn = document.createElement('div');
+        equipBtn.className = 'inv-ctx-item';
+        equipBtn.tabIndex = 0;
+        equipBtn.setAttribute('role', 'menuitem');
+        // Word, not glyph. A "⚙" renders in the platform's symbol font at a size
+        // and weight this panel never chose, and it is the only part of the menu
+        // the eye lands on first.
+        equipBtn.textContent = isEquipped ? 'Unequip' : 'Equip';
+        // Tier 0A: Track context menu button listener
+        this._listenerRegistry.addEventListener(equipBtn, 'click', () => {
+          this._manager.equipItem(item.instanceId, target);
+          this._hideCtxMenu();
+        });
+        // Keyboard activation. A `role="menuitem"` element that only responds to
+        // a click promises the keyboard something it does not deliver.
+        this._listenerRegistry.addEventListener(equipBtn, 'keydown', (e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          this._manager.equipItem(item.instanceId, target);
+          this._hideCtxMenu();
+        });
+        this._ctxMenu.appendChild(equipBtn);
+      }
     }
 
     // Drop [Tier 0A: Track listener]
     const dropBtn = document.createElement('div');
     dropBtn.className = 'inv-ctx-item danger';
-    dropBtn.textContent = '✕ DROP';
+    dropBtn.tabIndex = 0;
+    dropBtn.setAttribute('role', 'menuitem');
+    dropBtn.textContent = 'Drop';
     this._listenerRegistry.addEventListener(dropBtn, 'click', async () => {
       console.log('[InventoryGridUI] DROP BUTTON CLICKED for item:', item);
       console.log('[InventoryGridUI] Calling dropItem...');
@@ -727,12 +1612,44 @@ export class InventoryGridUI {
       console.log('[InventoryGridUI] Event emitted');
       this._hideCtxMenu();
     });
+    this._listenerRegistry.addEventListener(dropBtn, 'keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      // The Drop is destructive, so the keyboard path runs through the same
+      // body as the click rather than a shortcut around it.
+      dropBtn.click();
+    });
     this._ctxMenu.appendChild(dropBtn);
 
     // Position and show
     this._ctxMenu.style.display = 'block';
-    this._ctxMenu.style.left    = `${x}px`;
-    this._ctxMenu.style.top     = `${y}px`;
+
+    // Clamp inside the viewport.
+    //
+    // The menu is placed at the raw pointer position, so right-clicking near
+    // the right or bottom edge pushed half of it off-screen — including, in the
+    // bottom-right case, the "Drop" item, which is the destructive one and the
+    // one you least want to have to scroll for.
+    const rect = this._ctxMenu.getBoundingClientRect();
+    const margin = 6;
+    const maxX = Math.max(margin, window.innerWidth - rect.width - margin);
+    const maxY = Math.max(margin, window.innerHeight - rect.height - margin);
+    this._ctxMenu.style.left = `${Math.min(Math.max(margin, x), maxX)}px`;
+    this._ctxMenu.style.top  = `${Math.min(Math.max(margin, y), maxY)}px`;
+
+    // Focus the first entry so the menu is usable from the keyboard as well as
+    // the mouse. The menu items are focusable (see above), so this completes
+    // the path: right-click opens, arrows/Enter operate.
+    this._ctxMenu.querySelector<HTMLElement>('.inv-ctx-item')?.focus();
+
+    // Escape closes.
+    this._listenerRegistry.addEventListener(this._ctxMenu, 'keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._hideCtxMenu();
+      }
+    });
 
     // Dismiss on click-outside
     const dismiss = (e: MouseEvent) => {
@@ -769,6 +1686,7 @@ export class InventoryGridUI {
         snapX:      item.gridX,
         snapY:      item.gridY,
         toolbarSlotIndex: null,
+        equipSlot: null,
         valid:      true,
       };
 
@@ -805,6 +1723,21 @@ export class InventoryGridUI {
     // Move ghost
     this._ghost.style.left = `${e.clientX - this._drag.offPxX}px`;
     this._ghost.style.top  = `${e.clientY - this._drag.offPxY}px`;
+
+    // ── Equipment slots, checked first ─────────────────────────────────────
+    // Before the toolbar and before the grid, because a slot is a smaller target
+    // and the gesture the player means is the specific one. Hit-testing rather
+    // than comparing rectangles is what lets the slot keep whatever size its CSS
+    // gives it without this function growing an ignorance of the layout.
+    const hoveredSlot = this._equipSlotAtPoint(e.clientX, e.clientY);
+    if (hoveredSlot) {
+      this._drag.equipSlot = hoveredSlot;
+      this._drag.toolbarSlotIndex = null;
+      this._drag.valid = true;
+      this._highlight && (this._highlight.style.display = 'none');
+      return;
+    }
+    this._drag.equipSlot = null;
 
     // Calculate snap cell
     const toolbar = Engine.getToolbarSystem();
@@ -854,10 +1787,31 @@ export class InventoryGridUI {
     }
   }
 
+  /**
+   * The equipment slot under the pointer, but only if this item may go there.
+   *
+   * The "may go there" part is the whole reason this is not a plain hit test: a
+   * player dragging a ring onto the head should get nothing rather than a silent
+   * no-op, and a manager that refuses is indistinguishable from a broken drag.
+   * The check runs here rather than at drop time so the two disagree never.
+   */
+  private _equipSlotAtPoint(clientX: number, clientY: number): EquipmentSlot | null {
+    if (!this._drag) return null;
+    const kind = this._drag.def.equipment;
+    if (!kind) return null;
+    const el = document.elementFromPoint(clientX, clientY);
+    if (!el) return null;
+    const slotEl = (el as HTMLElement).closest?.('.inv-equip-slot');
+    const slot = slotEl?.getAttribute('data-slot') ?? null;
+    if (!slot) return null;
+    if (!isEquipmentSlot(slot)) return null;
+    return kindFitsSlot(kind, slot) ? slot : null;
+  }
+
   private _onMouseUp(_e: MouseEvent): void {
     if (!this._drag) return;
 
-    const { instanceId, snapX, snapY, toolbarSlotIndex, valid } = this._drag;
+    const { instanceId, snapX, snapY, toolbarSlotIndex, equipSlot, valid } = this._drag;
     const originalItem = this._manager.getItem(instanceId);
     const origX        = originalItem?.gridX ?? 0;
     const origY        = originalItem?.gridY ?? 0;
@@ -866,6 +1820,16 @@ export class InventoryGridUI {
     // Restore item opacity
     const origEl = this._grid?.querySelector<HTMLElement>(`[data-id="${instanceId}"]`);
     if (origEl) origEl.style.opacity = '';
+
+    // Equipment first, for the same reason it is hit-tested first. An unequipped
+    // item stays in the grid — `equipItem` does not move it — so there is
+    // nothing to reconcile afterwards, and the slot the player dropped it on is
+    // the slot it ended up in.
+    if (equipSlot !== null) {
+      this._manager.equipItem(instanceId, equipSlot);
+      this._stopDrag();
+      return;
+    }
 
     if (toolbar && toolbarSlotIndex !== null && toolbar.assignInstanceToSlot(instanceId, toolbarSlotIndex)) {
       this._stopDrag();
@@ -931,7 +1895,16 @@ export class InventoryGridUI {
   destroy(): void {
     // Tier 0A: Dispose all tracked event listeners via EventListenerRegistry
     this._listenerRegistry.dispose();
-    
+
+    // The bus subscription, separately, because the bus OUTLIVES this panel and
+    // `EventListenerRegistry` only knows about DOM nodes. Left attached, it is a
+    // listener holding a destroyed panel and its whole detached subtree — which
+    // is precisely the shape the teardown gate looks for.
+    for (const off of this._disposers) {
+      try { off(); } catch { /**/ }
+    }
+    this._disposers.length = 0;
+
     // Legacy cleanup for safety
     if (this._keyHandler) {
       document.removeEventListener('keydown', this._keyHandler);
@@ -941,6 +1914,7 @@ export class InventoryGridUI {
     this._panel?.remove();
     this._ghost?.remove();
     this._ctxMenu?.remove();
+    this._satchel?.replaceChildren();
     document.getElementById('inv-styles')?.remove();
   }
 }

@@ -3,7 +3,7 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { FeatureManager } from '@engine/1-kernel/core/public-api';
 import { type GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
 import { type GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
-import { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
+import { GameLaunchCoordinator, type PlayExitPolicy } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
 import { type PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import { type ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import { type SessionLifecycleCoordinator } from '../../../2-systems/gameplay/game/SessionLifecycleCoordinator';
@@ -18,6 +18,8 @@ import { type MultiplayerRuntimeCoordinator } from '../coordinators/MultiplayerR
 import { type StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import { type LifecycleOrchestrator } from '../../debug/LifecycleOrchestrator';
 import { type WorldBuildService } from '../WorldBuildService';
+import { AureliaCharacterSelect } from '../../ui/AureliaCharacterSelect';
+import { type MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 
 interface CreateGameLaunchCoordinatorOptions {
   engineController: NonNullable<ReturnType<typeof Engine.getEngineController>>;
@@ -32,11 +34,24 @@ interface CreateGameLaunchCoordinatorOptions {
   gameModeManager: GameModeManager;
   sessionLifecycleCoordinator: SessionLifecycleCoordinator;
   scriptedLevelSystem: ScriptedLevelSystem | null;
+  /**
+   * Used only for the offline-vs-server inventory decision. Optional because
+   * the grid manager is created during bootstrap and a minimal harness may not
+   * have one; the launch degrades to "no server source", which is the safe
+   * direction — it logs and does not seed.
+   */
+  inventoryGridManager?: {
+    hasServerInventorySource(): boolean;
+  } | null;
   multiplayerRuntime: MultiplayerRuntimeCoordinator;
   audioManager: GameAudioManager;
   setPendingMatchResetMode: (mode: 'soft' | 'full') => void;
   lifecycleOrchestrator: LifecycleOrchestrator;
   worldBuildService: WorldBuildService | null;
+  /** Live avatar preview reused by the Aurelia character gate. */
+  menuIdentitySystem: MenuIdentitySystem | null;
+  /** Defaults to strict PIE rollback; use 'keep' only for an explicit editor action. */
+  getPlayExitPolicy?: () => PlayExitPolicy;
 }
 
 export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinatorOptions): GameLaunchCoordinator {
@@ -82,6 +97,23 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
     buildHordeArena: (sessionId) => options.worldRuntime.buildHordeArena(sessionId),
     buildFlatTestMap: (mapId) => options.worldRuntime.buildFlatTestMap(mapId),
     buildMatchLevel: (sessionId, mapId) => options.worldRuntime.buildMatchLevel(sessionId, mapId),
+    buildAureliaFrontierAsync: (
+      sessionId: string,
+      reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
+    ) => options.worldRuntime.buildAureliaFrontierAsync(sessionId, reportBuildProgress),
+    openCharacterSelect: async () => {
+      // A fresh instance per open: the gate is a one-shot promise, so reusing a
+      // settled instance would resolve immediately with no screen shown.
+      const select = new AureliaCharacterSelect(
+        {
+          get: (path) => options.stateManager.get(path),
+          set: (path, value) => options.stateManager.set(path, value),
+        },
+        options.menuIdentitySystem,
+      );
+      const selection = await select.open();
+      return selection ? { archetypeId: selection.archetypeId } : null;
+    },
     setActiveLevelGroup: (group) => {
       options.worldRuntime.setActiveLevelGroup(group);
     },
@@ -89,9 +121,30 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       options.worldRuntime.registerStaticLevelGeometryForCulling(group);
     },
     registerScriptedSpawnPoints: (levelId) => options.worldRuntime.registerScriptedSpawnPoints(levelId),
-    registerArenaSpawnPoints: (kind) => options.worldRuntime.registerArenaSpawnPoints(kind),
+    registerArenaSpawnPoints: (kind, groundHeightAt) => options.worldRuntime.registerArenaSpawnPoints(kind, groundHeightAt),
+    // Lets the launch read back the ground height for the level that was JUST
+    // built, which is the only way the spawn ring can be placed on terrain
+    // rather than on a hard-coded Y. Returning null when no sampler is
+    // installed is the normal case for the flat arenas.
+    getTerrainHeightSampler: () => options.worldRuntime.getTerrainHeightSampler(),
     findFreeplaySpawnPosition: () => options.spawnSystem.findSpawnPosition({ tag: 'player', clearance: 2 }),
+    // Spawns must land on grid-walkable footing. The nav grid is the single
+    // authority on "may the player stand here", and it already encodes the
+    // ocean, thicket, and level-barrier exclusions. Without this the launch
+    // could hand back a point inside one of those, producing a soft-lock where
+    // horizontal movement is refused but jumping still works.
+    isSpawnPointWalkable: (position) => options.worldRuntime.isWorldPositionWalkable({
+      x: position.x,
+      y: position.y,
+      z: position.z,
+    }),
+    findNearestWalkablePosition: (origin) => options.worldRuntime.findNearestWalkablePosition({
+      x: origin.x,
+      y: origin.y,
+      z: origin.z,
+    }),
     getSpawnLoadoutWeapons: (playerId) => options.engineGameModes.getSpawnLoadout(playerId).weapons,
+    getCurrentGameMode: () => options.engineController.getGameMode(),
     initOfflineInventoryGrid: (playerId, weaponIds) => {
       const offlineItemIds = weaponIds.map((weaponId) =>
         weaponId.startsWith('weapon_') || weaponId.startsWith('debug_') || weaponId === 'physgun_tool'
@@ -142,8 +195,18 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       return { x: cam.rotation.x, y: cam.rotation.y, z: cam.rotation.z };
     },
     getPinnedPlayerSpawnPosition: () => options.worldRuntime.getPinnedPlayerSpawnPosition(),
+    registerPlacedSpawnMarkers: (activeMode) => options.worldRuntime.registerPlacedSpawnMarkers(activeMode),
     rehydrateEditorPlacedColliders: () => {
       options.worldRuntime.rehydrateEditorPlacedColliders();
+    },
+    reregisterStaticLevelHierarchyMarkers: () => {
+      options.worldRuntime.reregisterStaticLevelHierarchyMarkers();
+    },
+    restoreGeneratedWorldEnvironment: () => {
+      options.worldRuntime.restoreGeneratedWorldEnvironment();
+    },
+    rebuildNavMeshAfterWorldRestore: () => {
+      options.worldRuntime.rebuildNavMesh();
     },
     setRuntimeMetricsSession: (kind, identifier) => {
       options.sessionLifecycleCoordinator.setRuntimeMetricsSession(kind, identifier);
@@ -155,6 +218,11 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       setRuntimePlayerIdInState(options.stateManager, playerId);
     },
     getLocalFreeplayPlayerId: () => options.worldRuntime.getLocalFreeplayPlayerId(),
+    // Phase -1: the launch needs the *session* identity, not a constant. Read
+    // through `worldRuntime` on every call so a socket that connects or drops
+    // mid-launch is reflected without rebuilding this config object.
+    getActiveRuntimePlayerId: () => options.worldRuntime.getActiveRuntimePlayerId(),
+    hasServerInventorySource: () => options.inventoryGridManager?.hasServerInventorySource() ?? false,
     getCachedLobbyState: () => options.mpClient.getLastLobbyState(),
     getCachedRoundState: () => options.mpClient.getLastRoundState(),
     getNextRoundNumber: () => Math.max(1, options.gameModeManager.getRound().roundNumber + 1),
@@ -210,12 +278,23 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       options.engineController.suppressNextMenuShow();
     },
     getEngineMode: () => options.engineController.getRuntimeMode(),
+    getPlayExitPolicy: options.getPlayExitPolicy,
     buildActiveWorldBuffer: (reason) => options.worldBuildService?.buildActiveWorldBuffer(reason) ?? Promise.resolve({ success: false, reason: 'WorldBuildService unavailable.' }),
+    // Forwards into the same trace the frontier build writes to. Routed through
+    // here rather than read back off `worldRuntime` because this factory is the
+    // only place that holds both — and because a reader reaching into the
+    // coordinator would be the coupling the facade exists to prevent.
+    markLaunchStep: (step) => options.worldRuntime?.markLaunchStep?.(step),
     applyActiveWorldBuffer: () => options.worldBuildService?.applyActiveWorldBuffer() ?? Promise.resolve({ success: false, entitiesCreated: 0, settingsApplied: 0 }),
     mergeRuntimeWorldIntoActiveBuffer: (reason) => options.worldBuildService?.mergeRuntimeWorldIntoActiveBuffer(reason) ?? {
       success: false,
       mergedEntities: 0,
       newEntityIds: [],
+      rejectedEntityIds: [],
+    },
+    commitRuntimePhysics: (reason) => options.worldBuildService?.commitRuntimePhysics(reason) ?? {
+      success: false,
+      updatedEntities: 0,
     },
     onSceneLoadComplete: (reason) => {
       options.worldRuntime.onSceneLoadComplete(reason);

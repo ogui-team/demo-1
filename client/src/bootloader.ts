@@ -8,6 +8,7 @@
 
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
+import { OGUI, OGUI_SPACE, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 
 interface RuntimeBootstrapModule {
   bootstrapRuntime(): Promise<void>;
@@ -63,7 +64,13 @@ function setAnalyticsOptIn(value: boolean): void {
 
 function createAnalyticsConsentControl(): HTMLElement {
   const container = document.createElement('div');
-  container.style.cssText = 'margin-top: 1.5em; display: flex; align-items: center; gap: 0.75em; justify-content: center;';
+  Object.assign(container.style, {
+    marginTop: '18px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    justifyContent: 'center',
+  });
 
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
@@ -73,7 +80,12 @@ function createAnalyticsConsentControl(): HTMLElement {
   const label = document.createElement('label');
   label.htmlFor = checkbox.id;
   label.textContent = 'Enable telemetry and diagnostics';
-  label.style.cssText = 'font-size: 0.95em; color: #c0c0d0; cursor: pointer;';
+  Object.assign(label.style, {
+    fontSize: '10px',
+    color: OGUI.textSec,
+    cursor: 'pointer',
+    letterSpacing: '0.5px',
+  });
 
   checkbox.addEventListener('change', () => {
     setAnalyticsOptIn(checkbox.checked);
@@ -195,113 +207,159 @@ const bootloaderState: BootloaderState = {
 
 /**
  * Create minimal loading UI shown during kernel initialization
+ *
+ * Restyled onto the OGUI palette. It was a cyan-on-navy gradient with a
+ * system sans-serif and a wordmark in a cyan gradient fill — a completely
+ * different visual language from every screen the engine shows afterwards,
+ * which made the boot look like a different product rather than the first
+ * frame of this one. The name is kept; the treatment is not.
  */
 function createBootloaderUI(): HTMLElement {
   const container = document.createElement('div');
   container.id = 'bootloader-ui';
-  container.style.cssText = `
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    color: #ffffff;
-    z-index: 9999;
-  `;
+  Object.assign(container.style, {
+    position: 'fixed',
+    top: '0',
+    left: '0',
+    width: '100%',
+    height: '100%',
+    background: OGUI.bgMenu,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontFamily: OGUI.font,
+    color: OGUI.textPri,
+    zIndex: '9999',
+  });
 
   const content = document.createElement('div');
-  content.style.cssText = `
-    text-align: center;
-    animation: fadeIn 0.3s ease-in;
-  `;
+  Object.assign(content.style, {
+    textAlign: 'center',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '18px',
+    padding: '24px',
+    minWidth: 'min(420px, 86vw)',
+  });
 
   const title = document.createElement('h1');
   title.textContent = 'TITAN';
-  title.style.cssText = `
-    font-size: 3em;
-    font-weight: 700;
-    margin: 0 0 0.5em 0;
-    letter-spacing: 3px;
-    background: linear-gradient(90deg, #00d4ff, #0099ff);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-  `;
+  Object.assign(title.style, {
+    fontSize: '22px',
+    fontWeight: 'bold',
+    margin: '0',
+    letterSpacing: '10px',
+    // The trailing letter-space is added by `letter-spacing` itself, so the
+    // word sits off-centre in its box unless the padding is pulled back by the
+    // same amount. Centring the optical result, not the box.
+    paddingLeft: '10px',
+    color: OGUI.textWhite,
+  });
 
   const message = document.createElement('p');
   message.id = 'bootloader-message';
   message.textContent = 'Initializing kernel...';
-  message.style.cssText = `
-    font-size: 1.1em;
-    margin: 1em 0;
-    color: #a0a0a0;
-    min-height: 2em;
-  `;
+  Object.assign(message.style, {
+    fontSize: '11px',
+    margin: '0',
+    color: OGUI.textSec,
+    letterSpacing: '1px',
+    minHeight: '1.2em',
+  });
 
-  const spinner = document.createElement('div');
-  spinner.style.cssText = `
-    width: 40px;
-    height: 40px;
-    border: 3px solid rgba(0, 212, 255, 0.2);
-    border-top: 3px solid #00d4ff;
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-    margin: 1em 0;
-  `;
+  // Determinate progress track.
+  //
+  // Replaces a spinner. A spinner says "something is happening, duration
+  // unknown", which during a multi-second world build is the least useful
+  // thing on screen — the bar is driven by the real phase, so it also
+  // communicates that the boot is genuinely advancing.
+  const track = document.createElement('div');
+  track.id = 'bootloader-progress-track';
+  Object.assign(track.style, {
+    position: 'relative',
+    width: '100%',
+    height: '3px',
+    background: OGUI.bgSunken,
+    border: `1px solid ${OGUI.borderDim}`,
+    borderRadius: OGUI_RADIUS.pill,
+    overflow: 'hidden',
+  });
 
   const progress = document.createElement('div');
   progress.id = 'bootloader-progress';
-  progress.style.cssText = `
-    margin-top: 2em;
-    font-size: 0.9em;
-    color: #606080;
-  `;
-  progress.textContent = 'Phase 1/4: Kernel';
+  Object.assign(progress.style, {
+    position: 'absolute',
+    left: '0',
+    top: '0',
+    height: '100%',
+    width: '0%',
+    background: OGUI.textHead,
+    transition: `width ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
+  });
+  track.appendChild(progress);
+  content.appendChild(track);
+
+  const phaseRow = document.createElement('div');
+  Object.assign(phaseRow.style, {
+    display: 'flex',
+    justifyContent: 'space-between',
+    width: '100%',
+    fontSize: '10px',
+    color: OGUI.textDim,
+    letterSpacing: '1px',
+  });
+
+  const phaseLabel = document.createElement('div');
+  phaseLabel.id = 'bootloader-phase';
+  phaseLabel.textContent = 'Phase 1/4: Kernel';
+
+  const percentElement = document.createElement('div');
+  percentElement.id = 'bootloader-percent';
+  percentElement.textContent = '0%';
+
+  phaseRow.appendChild(phaseLabel);
+  phaseRow.appendChild(percentElement);
+  content.appendChild(phaseRow);
 
   content.appendChild(title);
-  content.appendChild(spinner);
   content.appendChild(message);
-  content.appendChild(progress);
   content.appendChild(createAnalyticsConsentControl());
   container.appendChild(content);
-
-  // Add animation keyframes
-  const style = document.createElement('style');
-  style.textContent = `
-    @keyframes spin {
-      0% { transform: rotate(0deg); }
-      100% { transform: rotate(360deg); }
-    }
-    @keyframes fadeIn {
-      from { opacity: 0; }
-      to { opacity: 1; }
-    }
-    @keyframes slideUp {
-      from { opacity: 0; transform: translateY(20px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-  `;
-  document.head.appendChild(style);
 
   return container;
 }
 
 /**
  * Update the bootloader message
+ *
+ * `phase` is expected in the `"Phase N/M: Name"` form the boot sequence already
+ * used. The N/M pair is parsed to drive the progress bar; anything unparseable
+ * leaves the bar where it is rather than jumping it backwards.
  */
 function updateBootloaderMessage(message: string, phase?: string) {
   const msgEl = document.getElementById('bootloader-message');
   const progressEl = document.getElementById('bootloader-progress');
-  
+  const phaseEl = document.getElementById('bootloader-phase');
+  const percentEl = document.getElementById('bootloader-percent');
+
   if (msgEl) msgEl.textContent = message;
-  if (progressEl && phase) progressEl.textContent = phase;
-  
+  if (phaseEl && phase) phaseEl.textContent = phase;
+
+  if (progressEl && phase) {
+    const match = /Phase\s+(\d+)\s*\/\s*(\d+)/i.exec(phase);
+    if (match) {
+      const step = Number(match[1]);
+      const total = Number(match[2]);
+      if (Number.isFinite(step) && Number.isFinite(total) && total > 0) {
+        const fraction = Math.max(0, Math.min(1, step / total));
+        progressEl.style.width = `${fraction * 100}%`;
+        if (percentEl) percentEl.textContent = `${Math.round(fraction * 100)}%`;
+      }
+    }
+  }
+
   console.log(`[Titan Boot] ${message}${phase ? ` (${phase})` : ''}`);
 }
 
@@ -318,85 +376,93 @@ function showErrorModal(
   const content = ui.querySelector('div');
   if (!content) return;
 
-  content.innerHTML = '';
-  content.style.cssText = `
-    text-align: center;
-    max-width: 500px;
-  `;
+  content.textContent = '';
+  Object.assign(content.style, {
+    textAlign: 'center',
+    maxWidth: '520px',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '14px',
+  });
 
-  const icon = document.createElement('div');
-  icon.style.cssText = `
-    font-size: 3em;
-    margin-bottom: 1em;
-    animation: pulse 1.5s ease-in-out infinite;
-  `;
-  icon.textContent = '⚠️';
-
+  // No emoji icon. A glyph is the one element on a boot-failure screen that
+  // cannot be styled, and it rendered as a full-colour system-font character
+  // next to a monospace message.
   const title = document.createElement('h1');
-  title.textContent = 'Failed to Load';
-  title.style.cssText = `
-    font-size: 1.8em;
-    margin: 0 0 0.5em 0;
-    color: #ff6b6b;
-  `;
+  title.textContent = 'Boot failed';
+  Object.assign(title.style, {
+    fontSize: '16px',
+    fontWeight: 'bold',
+    margin: '0',
+    letterSpacing: '3px',
+    color: OGUI.deathText,
+    textTransform: 'uppercase',
+  });
 
-  const message = document.createElement('p');
-  message.style.cssText = `
-    margin: 1em 0;
-    color: #a0a0a0;
-    line-height: 1.6;
-  `;
-  message.innerHTML = `
-    <strong>Client boot failed</strong><br>
-    <small style="color: #606080;">${error.message}</small>
-  `;
+  // The error message is assigned as TEXT.
+  //
+  // It used to go through `innerHTML`, so a boot failure carrying an angle
+  // bracket in its message — a missing import path, a malformed URL, a
+  // rejected WebSocket address — rendered as broken markup or, worse, parsed
+  // as a tag, right at the moment the user needs to read it.
+  const headline = document.createElement('p');
+  Object.assign(headline.style, {
+    margin: '0',
+    color: OGUI.textPri,
+    fontSize: '12px',
+    lineHeight: '1.6',
+  });
+  headline.textContent = 'The client could not finish starting.';
 
-  const buttonContainer = document.createElement('div');
-  buttonContainer.style.cssText = `
-    display: flex;
-    justify-content: center;
-    margin-top: 1.5em;
-  `;
+  const detail = document.createElement('p');
+  Object.assign(detail.style, {
+    margin: '0',
+    color: OGUI.textSec,
+    fontSize: '11px',
+    lineHeight: '1.6',
+    wordBreak: 'break-word',
+    maxWidth: '460px',
+  });
+  detail.textContent = error.message;
 
   const retryBtn = document.createElement('button');
-  retryBtn.textContent = 'Retry Boot';
-  retryBtn.style.cssText = `
-    padding: 1em 2em;
-    background: linear-gradient(135deg, rgba(0, 212, 255, 0.15), rgba(0, 153, 255, 0.15));
-    border: 2px solid #00d4ff;
-    color: #ffffff;
-    font-weight: 600;
-    cursor: pointer;
-    border-radius: 6px;
-    transition: all 0.3s ease;
-  `;
+  retryBtn.type = 'button';
+  retryBtn.textContent = 'Retry boot';
+  Object.assign(retryBtn.style, {
+    marginTop: '6px',
+    padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.lg}`,
+    background: OGUI.bgSunken,
+    border: `1px solid ${OGUI.borderSel}`,
+    borderRadius: OGUI_RADIUS.sm,
+    color: OGUI.textPri,
+    fontFamily: OGUI.font,
+    fontSize: '11px',
+    letterSpacing: '2px',
+    textTransform: 'uppercase',
+    cursor: 'pointer',
+    transition: `background ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
+  });
 
-  retryBtn.onclick = async () => {
+  retryBtn.addEventListener('click', async () => {
     console.log('[Titan Boot] Retrying...');
+    // Disabled for the duration so a double click cannot start two boots.
+    retryBtn.disabled = true;
+    retryBtn.textContent = 'Retrying';
     bootloaderState.error = null;
     try {
       await onRetry();
     } catch (retryError) {
       console.error('[Titan Boot] Retry failed:', retryError);
+      retryBtn.disabled = false;
+      retryBtn.textContent = 'Retry boot';
     }
-  };
+  });
 
-  buttonContainer.appendChild(retryBtn);
-
-  content.appendChild(icon);
   content.appendChild(title);
-  content.appendChild(message);
-  content.appendChild(buttonContainer);
-
-  // Add pulse animation
-  const style = document.createElement('style');
-  style.textContent = `
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.6; }
-    }
-  `;
-  document.head.appendChild(style);
+  content.appendChild(headline);
+  content.appendChild(detail);
+  content.appendChild(retryBtn);
 }
 
 async function loadRuntimeBootstrap(): Promise<RuntimeBootstrapModule> {

@@ -1,18 +1,61 @@
 import * as THREE from 'three';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { getGeneratedItemTexture } from '@engine/2-systems/render/ui/GeneratedItemTextures';
-const getToolbarSystem = () => (globalThis as any).Engine?.getToolbarSystem?.() ?? null;
+import { addToViewModelLayer, isViewModelLayerOccupied, viewModelScene } from '@engine/2-systems/render/ViewModelLayer';
+
+/**
+ * The slice of ToolbarSystem this system reads.
+ *
+ * Structural rather than an imported type: `ToolbarSystem` is owned by the
+ * 4-runtime inventory stack, and naming it here would reintroduce exactly the
+ * upward import this interface replaced (see the constructor note).
+ */
+interface ViewModelToolbarPort {
+  getActiveSlot(): { itemId?: string | null } | null | undefined;
+}
 
 interface ViewModelSystemConfig {
   getCamera: () => THREE.Camera | null;
   getScene: () => THREE.Scene | null;
   getLocalPlayerId: () => string | null;
+  /**
+   * Optional toolbar resolver, injected by the 4-runtime bootstrap.
+   *
+   * WHY THIS IS A PARAMETER AND NOT AN IMPORT
+   * ===========================================
+   * This file previously read `Engine.getToolbarSystem()` directly, importing
+   * `@engine/4-runtime/runtime/foundation/Engine` — a 2-systems file importing
+   * from 4-runtime, which `validate-layer-boundaries.mjs` rejects as an
+   * UPWARD_LAYER_VIOLATION.
+   *
+   * The import was introduced to fix a real bug: the previous
+   * `(globalThis as any).Engine?.getToolbarSystem?.()` returned `null` on every
+   * frame, because `mountEngineGlobalProxy()` publishes only
+   * `{time, random, timer, getEngineScene}` on `globalThis.Engine` — the full
+   * facade lives on `__Engine`. So `itemId` was permanently `null` and both
+   * viewmodel roots stayed hidden all session while the system kept ticking.
+   *
+   * Injection keeps that fix and drops the layer break: the same
+   * `Engine.getToolbarSystem` call now happens in the bootstrap, which is
+   * allowed to know both layers, and the resolved function is handed in. This
+   * mirrors `WeaponPresentationSystem`, which solves the identical problem in
+   * the same layer the same way.
+   *
+   * Optional, because a build without the inventory stack must still run: the
+   * system then sees no toolbar and draws no item preview.
+   */
+  getToolbarSystem?: () => ViewModelToolbarPort | null;
 }
 
 export class ViewModelSystem {
   private readonly getCamera: () => THREE.Camera | null;
   private readonly getScene: () => THREE.Scene | null;
   private readonly getLocalPlayerId: () => string | null;
+  /**
+   * A FIELD, not a bare call, so it can default to a null resolver: a build
+   * without the inventory stack must still run rather than throw on frame one.
+   */
+  private readonly getToolbarSystem: () => ViewModelToolbarPort | null;
   private readonly viewModelRoot = new THREE.Group();
   private readonly itemPreviewRoot = new THREE.Group();
   private readonly orbGroup = new THREE.Group();
@@ -25,11 +68,13 @@ export class ViewModelSystem {
   private readonly tempPosition = new THREE.Vector3();
   private readonly tempQuaternion = new THREE.Quaternion();
   private readonly tempLocalQuaternion = new THREE.Quaternion();
+  private readonly tempEuler = new THREE.Euler();
 
   constructor(config: ViewModelSystemConfig) {
     this.getCamera = config.getCamera;
     this.getScene = config.getScene;
     this.getLocalPlayerId = config.getLocalPlayerId;
+    this.getToolbarSystem = config.getToolbarSystem ?? (() => null);
 
     this.buildFireballViewModel();
     this.viewModelRoot.visible = false;
@@ -37,6 +82,13 @@ export class ViewModelSystem {
     this.itemPreviewRoot.visible = false;
     this.itemPreviewRoot.renderOrder = 999;
     this.itemPreviewRoot.scale.setScalar(this.itemPreviewScale);
+    // Both roots live in the first-person layer now, NOT in the world scene, so
+    // `snapshotAuthoredSceneRoot()` can no longer reach them. The flags stay
+    // anyway: they are the contract any future re-parenting has to honour, and a
+    // stale viewmodel inside a restored editor world is not a bug worth
+    // rediscovering.
+    this.viewModelRoot.userData.editorTransient = true;
+    this.itemPreviewRoot.userData.editorTransient = true;
 
     (gameBus as any).on('abilityCast', (payload: any) => {
       if (payload?.abilityId !== 'ability_fireball') {
@@ -59,10 +111,19 @@ export class ViewModelSystem {
     }
     camera.updateMatrixWorld(true);
 
-    const toolbarSlot = getToolbarSystem()?.getActiveSlot();
+    const toolbarSlot = this.getToolbarSystem()?.getActiveSlot();
     const itemId = toolbarSlot?.itemId ?? null;
     const showFireball = Boolean(this.getLocalPlayerId()) && itemId === 'debug_fireball';
-    const showItemPreview = Boolean(this.getLocalPlayerId()) && !!itemId && itemId !== 'debug_fireball';
+    // Weapons belong to WeaponPresentationSystem, which draws a real per-weapon
+    // model with recoil and a muzzle anchor; the physgun is a tool with its own
+    // builder class. This system owns held NON-weapon, NON-tool items only —
+    // without this guard, reviving the preview would stack an item cube on top
+    // of the model that is already in the player's hand.
+    const showItemPreview = Boolean(this.getLocalPlayerId())
+      && !!itemId
+      && itemId !== 'debug_fireball'
+      && itemId !== 'physgun_tool'
+      && !itemId.startsWith('weapon_');
     const swayX = Math.sin(this.time * 1.9) * 0.012;
     const swayY = Math.cos(this.time * 2.4) * 0.01;
 
@@ -112,7 +173,14 @@ export class ViewModelSystem {
   getDiagnostics(): Record<string, unknown> {
     return {
       visible: this.viewModelRoot.visible,
+      previewVisible: this.itemPreviewRoot.visible,
       castKick: this.castKick,
+      // Whether the WORLD scene exists yet. The preview is drawn in the
+      // first-person layer and does not need it, so this is reported rather
+      // than waited on — it is what separates "the world has not booted yet"
+      // from "nothing is in hand", which look identical on screen.
+      worldSceneReady: this.getScene() !== null,
+      layerOccupied: isViewModelLayerOccupied(),
     };
   }
 
@@ -339,8 +407,14 @@ export class ViewModelSystem {
       const mesh = node as THREE.Mesh;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
-        m.depthTest = false;
-        m.depthWrite = false;
+        // Depth ON. The preview is drawn in its own pass from an empty depth
+        // buffer, so the backdrop and the base cube sort themselves instead of
+        // painting each other over in construction order — which is what
+        // `depthTest: false` used to do here. `transparent` is left exactly as
+        // the material authored it: the backdrop and the ring are deliberately
+        // semi-transparent and must stay that way.
+        m.depthTest = true;
+        m.depthWrite = true;
         m.toneMapped = false;
       }
       mesh.renderOrder = 999;
@@ -363,16 +437,11 @@ export class ViewModelSystem {
   }
 
   private mountToScene(): void {
-    const scene = this.getScene();
-    if (!scene) {
-      return;
+    if (this.viewModelRoot.parent !== viewModelScene) {
+      addToViewModelLayer(this.viewModelRoot);
     }
-
-    if (this.viewModelRoot.parent !== scene) {
-      scene.add(this.viewModelRoot);
-    }
-    if (this.itemPreviewRoot.parent !== scene) {
-      scene.add(this.itemPreviewRoot);
+    if (this.itemPreviewRoot.parent !== viewModelScene) {
+      addToViewModelLayer(this.itemPreviewRoot);
     }
   }
 
@@ -395,7 +464,8 @@ export class ViewModelSystem {
     camera.localToWorld(this.tempPosition);
     root.position.copy(this.tempPosition);
 
-    this.tempLocalQuaternion.setFromEuler(new THREE.Euler(rotX, rotY, rotZ));
+    this.tempEuler.set(rotX, rotY, rotZ);
+    this.tempLocalQuaternion.setFromEuler(this.tempEuler);
     this.tempQuaternion.copy(camera.quaternion).multiply(this.tempLocalQuaternion);
     root.quaternion.copy(this.tempQuaternion);
     root.scale.setScalar(scale);

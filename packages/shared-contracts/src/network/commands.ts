@@ -25,6 +25,22 @@ export interface HostGameCommand {
   settings?: unknown;
   appearance?: unknown;
   archetypeId?: string | null;
+  /**
+   * The character class from `frontier-archetypes.ts`, and the attribute points
+   * spent on it.
+   *
+   * NOT named `archetypeId`, which is already taken two lines above by the
+   * TropicalHorror id — a second, unrelated class system that the lobby still
+   * uses. Two live fields with one name is exactly how they drifted apart.
+   *
+   * The server accepts POINT TOTALS, never derived stats. Every
+   * point-to-stat conversion happens server-side from the shared table, so a
+   * client can spend its points differently but cannot inflate a single number.
+   * That is why falling back to a default sheet on invalid input is safe here
+   * and would not be safe if the payload carried health or damage.
+   */
+  frontierArchetypeId?: string | null;
+  allocation?: unknown;
   protocol?: Record<string, unknown>;
 }
 
@@ -36,6 +52,9 @@ export interface PlayerJoinCommand {
   allowLateJoin?: boolean;
   appearance?: unknown;
   archetypeId?: string | null;
+  /** See {@link HostGameCommand.frontierArchetypeId} — same rationale. */
+  frontierArchetypeId?: string | null;
+  allocation?: unknown;
   protocol?: Record<string, unknown>;
 }
 

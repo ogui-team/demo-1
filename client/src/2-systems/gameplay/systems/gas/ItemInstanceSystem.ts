@@ -28,6 +28,16 @@ import type {
 } from './CombatTypes';
 import type { DataRegistry } from './DataRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+
+/**
+ * The slots an item can actually be equipped into.
+ *
+ * `'None'` is deliberately absent. It is a valid `EquipSlot` VALUE and three
+ * existing accessories carry it, but `equip()` refuses it outright — so an item
+ * in a `None` slot is one that can never be equipped, and a grant sweep that
+ * included it would report abilities for a loadout that does not exist.
+ */
+const EQUIPPABLE_SLOTS: EquipSlot[] = ['Primary', 'Secondary', 'Spellbook'];
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
 interface ItemEffectsAdapter {
@@ -298,6 +308,18 @@ export class ItemInstanceSystem {
       this._unapplyPassives(playerId, currentUuid);
       // Return to backpack
       this.addToBackpack(playerId, currentUuid);
+      // The displaced item is GONE from the hand, and this used to be silent.
+      //
+      // A grant observer that only heard about the item going IN would never
+      // learn that the previous occupant left, so the outgoing item's abilities
+      // would stay granted AND its live world objects would survive — swapping a
+      // ring for another ring would leave the first ring's orbiting wards
+      // circling the player for the rest of the session. Fired BEFORE the new
+      // item's callback, so a grant sweep that runs on each event sees the
+      // un-grant land first and cannot be reordered into the wrong state.
+      for (const cb of this.equipCallbacks) {
+        try { cb({ playerId, slot: targetSlot, itemUuid: null }); } catch { /**/ }
+      }
     }
 
     // 2. Remove from backpack + put in slot
@@ -418,6 +440,116 @@ export class ItemInstanceSystem {
     const template = this.registry.getItem(instance.templateId);
     return template?.activeAbilityId ?? null;
   }
+
+  /**
+   * Everything worn that should answer to a button, granted OR fired.
+   *
+   * `getAllGrantedAbilities` walks the `grantedAbilities` lists, which is the
+   * right question for the GRANT layer — it asks "which abilities does this item
+   * own" — and the wrong question for the INPUT layer. A weapon has an
+   * `activeAbilityId` and no grant list, so a weapon never appeared in the armed
+   * map, and the priority comparison the input path exists to perform had only
+   * one participant.
+   *
+   * This returns the union, per equipped slot: the grants PLUS the item's own
+   * active ability, which is the thing the slot's button fires. A weapon appears
+   * once, from its active ability; a sigil appears once per grant. An item that
+   * both grants an ability and has an active ability of its own contributes both,
+   * which is correct — they are two different things the item does.
+   *
+   * The dedup is by ability id, and it is needed rather than defensive: an item
+   * whose `activeAbilityId` is also in its own `grantedAbilities` would otherwise
+   * be armed twice, and the press path would scan past the duplicate to find
+   * nothing new.
+   */
+  getAllArmedAbilities(playerId: string): Array<{ itemUuid: UUID; templateId: string; abilityIds: string[] }> {
+    const out: Array<{ itemUuid: UUID; templateId: string; abilityIds: string[] }> = [];
+    const seen = new Set<string>();
+    for (const slot of EQUIPPABLE_SLOTS) {
+      const instance = this.getEquipped(playerId, slot);
+      if (instance === undefined) continue;
+      const template = this.registry.getItem(instance.templateId);
+      // `getItem` returns `ItemTemplate | undefined`. The explicit pair rather
+      // than `== null` is for the same reason as everywhere else here: it says
+      // what the registry promises, and a null-only comparison would narrow
+      // nothing and leave every field read below flagged.
+      if (template === undefined || template === null) continue;
+
+      const ids: string[] = [];
+      for (const granted of template.grantedAbilities ?? []) {
+        if (seen.has(granted)) continue;
+        seen.add(granted);
+        ids.push(granted);
+      }
+      // `abilityIdOverride` first: a rolled unique that swapped its shot must
+      // arm the shot it will actually fire, which is the same precedence
+      // `getActiveAbilityId` uses and for the same reason.
+      const active = instance.abilityIdOverride ?? template.activeAbilityId;
+      if (active !== null && active !== undefined && !seen.has(active)) {
+        seen.add(active);
+        ids.push(active);
+      }
+      if (ids.length > 0) {
+        out.push({ itemUuid: instance.uuid, templateId: instance.templateId, abilityIds: ids });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The abilities the item in `slot` GRANTS, for a grant sweep on equip.
+   *
+   * Returns the TEMPLATE's list, not an override-merged one: a granted ability
+   * is a property of the item, and an instance that swapped its ACTIVE ability
+   * (a unique with a custom shot) has not thereby changed what it grants. Mixing
+   * the two would mean a rolled unique silently also swapped its orbiting wards
+   * for something the loot roller never intended.
+   *
+   * Also resolves the item UUID alongside the ids, because the caller needs it:
+   * `sourceItemId` is stamped per INSTANCE, so releasing on unequip has to know
+   * which instance to release — two copies of the same template in two slots are
+   * two grants, and only one of them is in the hand.
+   */
+  getGrantedAbilities(
+    playerId: string,
+    slot: EquipSlot,
+  ): { itemUuid: UUID; templateId: string; abilityIds: string[] } | null {
+    const instance = this.getEquipped(playerId, slot);
+    if (!instance) return null;
+    const template = this.registry.getItem(instance.templateId);
+    const abilityIds = template?.grantedAbilities;
+    if (!abilityIds || abilityIds.length === 0) return null;
+    return { itemUuid: instance.uuid, templateId: instance.templateId, abilityIds: [...abilityIds] };
+  }
+
+  /**
+   * Every equipped item's grant set, flattened.
+   *
+   * For the mode-start sweep, where there is no "which slot changed" and the
+   * whole point is to be idempotent: running it on every mode start re-grants
+   * whatever the player is holding without needing to know what they were
+   * holding last time.
+   */
+  getAllGrantedAbilities(playerId: string): Array<{ itemUuid: UUID; templateId: string; abilityIds: string[] }> {
+    const out: Array<{ itemUuid: UUID; templateId: string; abilityIds: string[] }> = [];
+    for (const slot of EQUIPPABLE_SLOTS) {
+      const grant = this.getGrantedAbilities(playerId, slot);
+      if (grant !== null) out.push(grant);
+    }
+    return out;
+  }
+
+  // NOTE: `onEquipChange` already existed further down, under "Observers", with
+  // the correct `EquipChangeCallback` type and a working unsubscribe. A second
+  // copy was written here on the assumption that the channel did not exist, and
+  // it would have shadowed the real one for every caller that landed on this
+  // overload — with a `itemUuid: string | null` payload that the callback list
+  // does not actually carry for unequips.
+  //
+  // It also fires on UNEQUIP as well as equip, through the same `equipCallbacks`
+  // list, which is exactly what the grant layer needs: `syncItemGrants` is a full
+  // rebuild keyed on what is currently worn, and a subscription to equip alone
+  // would leave a map that revokes nothing.
 
   // ── Ammo management ───────────────────────────────────────────────────────
 

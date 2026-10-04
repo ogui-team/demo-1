@@ -25,21 +25,71 @@ import { ObjectCreatorSystem } from '../../../2-systems/gameplay/game/ObjectCrea
 import { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
 import { FoliageSystem } from '../../../2-systems/gameplay/systems/2d/FoliageSystem';
 import { FoliageEntityBridgeSystem } from '../../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
+import { BlockoutTriggerRuntimeSystem } from '../../../2-systems/gameplay/systems/world/BlockoutTriggerRuntimeSystem';
+import { FrontierJobSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierJobSystem';
+import { FrontierVisibilitySystem } from '../../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
+import { FrontierCombatLockSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
+import { FrontierEliteModifierSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierEliteModifierSystem';
+import { FrontierAlchemySystem } from '../../../2-systems/gameplay/systems/frontier/FrontierAlchemySystem';
+import { FrontierCrowdSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierCrowdSystem';
+import { FrontierPackSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierPackSystem';
+import { isInsideFrontierSafeZone } from '../../../2-systems/gameplay/systems/frontier/FrontierContracts';
+import { FeelCoordinator } from '../../../2-systems/gameplay/systems/feel/FeelCoordinator';
+import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 
 export interface PhaseResult {
   systems: Record<string, any>
   dispose(): void
 }
 
+/**
+ * The gameplay phase's `ObjectCreatorSystem`, once that phase has run.
+ *
+ * Null before Phase 3 and null again after teardown, which is the honest answer:
+ * anything that asks during a mode switch gets "no object creator" and must cope
+ * rather than receive a dead instance whose maps still hold every object the
+ * previous world created.
+ */
+let boundObjectCreator: ObjectCreatorSystem | null = null;
+
+export function getBoundObjectCreator(): ObjectCreatorSystem | null {
+  return boundObjectCreator;
+}
+
+/**
+ * The combat-feel coordinator, once this phase has run.
+ *
+ * Exposed through an accessor rather than as an entry in the `systems` map for
+ * the same reason `getBoundObjectCreator` exists above: the systems map is
+ * handed to the generic registry, which drives every entry it finds. The
+ * coordinator must be pumped by exactly one caller per frame, and being driven
+ * twice — or driven with the registry's frame delta instead of the caller's —
+ * is exactly the kind of invisible double-drive that makes a camera effect feel
+ * wrong in a way nobody can reproduce.
+ *
+ * Null before Phase 3 and null again after teardown, so anything that asks
+ * during a mode switch gets a null to cope with rather than a dead instance
+ * still holding every trauma value and camera channel from the last world.
+ */
+let boundFeelCoordinator: FeelCoordinator | null = null;
+
+export function getBoundFeelCoordinator(): FeelCoordinator | null {
+  return boundFeelCoordinator;
+}
+
 export function Phase3_GameplayRuntime(
   ctx: BootstrapPhaseContext,
   mpClient?: any
-): PhaseResult {
-  const stateManager = ctx.stateManager;
+): PhaseResult {  const stateManager = ctx.stateManager;
   
   // Physics and damage systems (dependencies for many others)
   const physicsSystem = new PhysicsSystem();
   const healthSystem = new HealthSystem(stateManager);
+  const blockoutTriggerRuntimeSystem = new BlockoutTriggerRuntimeSystem(
+    physicsSystem,
+    healthSystem,
+    stateManager,
+  );
 
   // Object creation and prefab systems
   const objectCreator = new ObjectCreatorSystem(
@@ -48,6 +98,19 @@ export function Phase3_GameplayRuntime(
     Engine.getEntityRenderer()! as any,
     stateManager,
   );
+  // Published so the frontier loot system can spawn ground drops through the
+  // object that OWNS them.
+  //
+  // A second `ObjectCreatorSystem` would be the tempting shortcut and it is
+  // wrong: each instance keeps its own `objects` and `groups` maps, so meshes it
+  // builds are added to the scene but never ticked, never rendered by whatever
+  // drives the real instance, and never removed on a mode change. Ground drops
+  // would be invisible and immortal — which is a far worse failure than having
+  // no ground drops at all, because it looks like a rendering bug.
+  //
+  // Exposed from the phase rather than bound on `Engine` because this is the
+  // phase that OWNS the lifetime, and the accessor follows the owner.
+  boundObjectCreator = objectCreator;
   
   const prefabSystem = new PrefabSystem({
     scene: Engine.getEngineScene()!,
@@ -112,9 +175,191 @@ export function Phase3_GameplayRuntime(
   const foliageSystem = new FoliageSystem();
   const foliageEntityBridgeSystem = new FoliageEntityBridgeSystem(foliageSystem);
 
+  // ── Aurelia Frontier: job, vision, combat lock ───────────────────────────
+  // These are registered here (phase 3) but constructed INERT: the collision
+  // authority, the world geometry and the local player do not exist yet at
+  // bootstrap time. `AureliaFrontierRuntimeDirector` binds their runtime ports
+  // when the frontier world is actually built, and `dispose()` here tears them
+  // down. The tag store is the real AbilitySystem, so `Job.*` and
+  // `State.InCombat` land in the same store ability `requiredTags` reads.
+  const frontierJobSystem = new FrontierJobSystem({
+    tags: abilitySystem,
+    isInSafeZone: isInsideFrontierSafeZone,
+  });
+  const frontierVisibilitySystem = new FrontierVisibilitySystem({
+    getObserver: () => null,
+    occlusion: null,
+    tags: abilitySystem,
+    setMasked: null,
+  });
+  const frontierCombatLockSystem = new FrontierCombatLockSystem({
+    tags: abilitySystem,
+    gates: null,
+    movement: null,
+    getPosition: null,
+  });
+
+  // ── Aurelia Frontier: elite champions and Silkroad alchemy ──────────────
+  // Both constructed inert for the same reason as above: the enemy pool, the
+  // inventory grid and the view model do not exist at bootstrap time. The
+  // director binds their ports on mode start and `resetSession()` on exit.
+  const frontierEliteSystem = new FrontierEliteModifierSystem({
+    enemies: null,
+    combat: null,
+    applyAura: null,
+    clearAura: null,
+    resolveHandleForEntityId: null,
+    applySpeedMultiplier: null,
+    applyRecoveryMultiplier: null,
+  });
+  const frontierAlchemySystem = new FrontierAlchemySystem({
+    spendGold: () => false,
+    getGold: () => 0,
+    consumeElixiers: () => false,
+    getElixirCount: () => 0,
+    isAtSmith: () => false,
+    getWeaponAnchor: () => null,
+    getMaxDurability: () => null,
+    setMaxDurability: () => { /* no inventory wired yet */ },
+  });
+
+  // ── Aurelia Frontier: crowd separation ─────────────────────────────────
+  // Constructed INERT, like its milestone-2/3 siblings above: no local player
+  // and no live enemies exist yet at bootstrap time.
+  //
+  // NO position writer is installed, and that is deliberate rather than
+  // unfinished. Dummies are moved by AIControllerComponent → movement →
+  // CollisionAuthoritySystem; writing an absolute position from here would skip
+  // the collision step and shove mobs through walls. The director instead
+  // installs the resolution observer and folds the delta into the steering
+  // pipeline. See `AureliaFrontierRuntimeDirector.updateCrowd`.
+  const frontierCrowdSystem = new FrontierCrowdSystem({
+    getOrigin: () => null,
+    setPositionWriter: null,
+  });
+
+  // ── Aurelia Frontier: pack AI ──────────────────────────────────────────
+  // Also INERT. The origin resolver returns null until the director binds the
+  // live player, and until the bridge attaches, the dummy movement step has no
+  // pack port at all and keeps its original all-pairs separation — so a boot
+  // that never reaches the frontier behaves exactly as it did before.
+  const frontierPackSystem = new FrontierPackSystem({
+    getPlayer: () => null,
+  });
+
+  // ── Combat feel: hitstop, trauma shake, FOV impulse, audio ducking ───────
+  //
+  // Constructed here, wired to the ability system in ONE line, because
+  // `AbilitySystem.setShakeSink` is an existing port that `_spawnImpactVFX`
+  // already calls with a damage-scaled magnitude. The trauma model replaces the
+  // old white-noise shake behind that port without touching the 4924-line
+  // ability system.
+  //
+  // NOT registered in the systems map below, on purpose. That map is consumed by
+  // the generic system registry, which calls `update(dt, entity)` on every entry
+  // — the coordinator's `update` takes elapsed time and is deliberately shaped
+  // for one caller, one place, rather than being double-driven by a generic
+  // sweep. It is disposed explicitly below instead.
+  const feelCoordinator = new FeelCoordinator({
+    hitFlashPort: {
+      resolve: (entityId: string) => Engine.getEntityRenderer()?.getMeshForEntity(entityId) ?? null,
+    },
+  });
+
+  /**
+   * The general damage mount point.
+   *
+   * This, and not `AbilitySystem.setShakeSink`, is what makes a weapon hit feel
+   * like anything. `_spawnImpactVFX` only runs on the GAS ability path, so with
+   * that as the sole sink a plain pistol shot produced no impact feedback at
+   * all — the shake, the FOV impulse, the ducking and the hitstop were all
+   * wired to a path that most damage never touches.
+   *
+   * `HealthSystem.applyDamage` is where all three damage paths meet, so one hook
+   * covers GAS, weapons and the server-authoritative hitscan alike. The GAS sink
+   * is deliberately NOT also wired: two sinks would double-count every ability
+   * hit. What that costs is the per-damage-type shake weighting that
+   * `_spawnImpactVFX` had (`Physical .35` … `Explosion .85`), so the curve below
+   * is damage-magnitude based only.
+   *
+   * ⚠ AND IT COSTS MORE THAN THAT — `isCrit` is a literal `false` below, and
+   * that is STRUCTURAL, not a placeholder. `HealthImpactSink` has no crit field
+   * and neither does anything upstream of it: `WeaponDefinition` carries no
+   * `critChance` on any of its presets. So `classify` can only ever return
+   * Light, Heavy or Finisher, and every Crit-gated branch in `FeelCoordinator` —
+   * the killing-crit bullet time, the non-killing hit splat, the 5-tick hitstop
+   * and the 34-point poise cost — is dead in the live game. Supplying a real crit
+   * means deciding the chance, the multiplier and whether the SERVER rolls it
+   * (`getAuthoritativeWeaponRule` carries a flat `damage`, so a client-side roll
+   * would desync every authoritative hit). That is a gameplay and netcode
+   * decision, not a bootstrap edit. Full analysis in the feel layer's
+   * INTEGRATION.md.
+   *
+   * Magnitude is `sqrt(damage / 60)` clamped to 1, not linear. A linear scale
+   * makes a shotgun blast slam the trauma to its ceiling while a pistol tap
+   * barely registers, and the square root is what puts a rifle shot in the
+   * middle where it belongs.
+   */
+  const feelZero = { x: 0, y: 0, z: 0 };
+  healthSystem.setImpactSink((targetId, sourceId, effective, isKill) => {
+    const entityManager = Engine.getEntityManager();
+
+    // Read through the PUBLIC `getPosition()`, not `transform`.
+    //
+    // `Entity.transform` is private to `Entity`, so reaching for it does not
+    // type-check — and it should not: an impact's position is a read-only
+    // observation, not a reason for the bootstrap to know how a transform is
+    // stored internally. The structural cast keeps this working for any entity
+    // that exposes `getPosition` (the shape `InteractionManager` already
+    // requires of the same entities) and degrades to the origin instead of
+    // throwing when the entity is gone or mid-teardown.
+    //
+    // The fallback is harmless rather than merely defensive: positions only feed
+    // the finisher's framing vector and the transient's panner, and neither of
+    // those is allowed to interrupt the shake, which is computed from damage
+    // alone.
+    const toVec = (id: string | undefined) => {
+      if (!id) return feelZero;
+      const entity = entityManager?.getEntity(id) as unknown as {
+        getPosition?: () => { x: number; y: number; z: number };
+      } | null | undefined;
+      if (!entity || typeof entity.getPosition !== 'function') return feelZero;
+      return entity.getPosition() ?? feelZero;
+    };
+    const from = toVec(sourceId);
+    const to = toVec(targetId);
+
+    feelCoordinator.publishImpact(
+      FeelCoordinator.classify(effective, false, isKill),
+      sourceId ?? '',
+      targetId,
+      '',
+      from.x, from.y, from.z,
+      to.x, to.y, to.z,
+      effective,
+      false,
+      isKill,
+    );
+  });
+
+  boundFeelCoordinator = feelCoordinator;
+
+  // Pumped from the engine loop's update phase, which hands out
+  // `deltaTime * timeScale`. Two consequences that are correct rather than
+  // incidental: pausing the engine (timeScale 0) also freezes the shake, and
+  // frame-stepping feeds this a deterministic 1/60 instead of wall clock.
+  //
+  // The closure captures THIS coordinator, not the module variable, so a second
+  // Phase 3 run cannot make the live one drive a dead one — and the unsubscribe
+  // returned below is what stops a disposed coordinator from being pumped.
+  const unsubscribeFeel = onUpdate((updateDelta: number) => {
+    feelCoordinator.update(updateDelta);
+  });
+
   const createdSystems = {
     physics: physicsSystem,
     health: healthSystem,
+    blockoutTriggerRuntime: blockoutTriggerRuntimeSystem,
     objectCreator: objectCreator,
     prefab: prefabSystem,
     spawn: spawnSystem,
@@ -125,6 +370,15 @@ export function Phase3_GameplayRuntime(
     menuIdentity: menuIdentitySystem,
     foliageEntityBridge: foliageEntityBridgeSystem,
     foliage: foliageSystem,
+    // Aurelia Frontier milestone-2 systems. Keyed so the runtime director and
+    // the admin panel can resolve them by name off the context.
+    frontierJob: frontierJobSystem,
+    frontierVisibility: frontierVisibilitySystem,
+    frontierCombatLock: frontierCombatLockSystem,
+    frontierElite: frontierEliteSystem,
+    frontierAlchemy: frontierAlchemySystem,
+    frontierCrowd: frontierCrowdSystem,
+    frontierPack: frontierPackSystem,
   };
 
   // Collect all systems with stable IDs
@@ -132,12 +386,39 @@ export function Phase3_GameplayRuntime(
     ...createdSystems,
   };
 
-  console.log('[Phase 3] ✓ Gameplay runtime created (11 systems)');
+  // Derived, so the line cannot drift out of step with the map above again —
+  // it read 19 while the phase built 20.
+  console.log(`[Phase 3] ✓ Gameplay runtime created (${Object.keys(systems).length} systems)`);
 
   return {
     systems,
     dispose: () => {
       console.log('[Phase 3] Disposing gameplay runtime systems');
+      // Released FIRST, before the systems below are torn down. Every consumer of
+      // `getBoundObjectCreator` reaches through it to place world objects — the
+      // frontier ground drops most of all — and the promise this accessor makes
+      // is that it answers null once the phase is gone. It used to keep
+      // answering with the dead instance, whose `objects` and `groups` maps still
+      // held every object the finished world created, and that is the exact
+      // failure the comment above this binding rules out: drops spawned into it
+      // would be in a map nothing ticks and a scene nothing renders.
+      //
+      // Identity-checked rather than assigned unconditionally, because a second
+      // Phase 3 run may already have rebound the module variable. Clearing it
+      // then would disarm the LIVE phase and send its drops down the direct-grant
+      // path instead.
+      if (boundObjectCreator === objectCreator) boundObjectCreator = null;
+      // Same identity check, same reason: a second Phase 3 run may already have
+      // rebound the module variable, and clearing it then would disarm the LIVE
+      // coordinator while the finished one released its camera channels.
+      if (boundFeelCoordinator === feelCoordinator) boundFeelCoordinator = null;
+      // Released explicitly, because it is deliberately absent from
+      // `createdSystems` — and it has to be released BEFORE the ability system,
+      // which still holds its `shakeSink` reference at this point.
+      // Unsubscribed first, so the loop cannot tick a destroyed coordinator
+      // between this line and the end of the function.
+      unsubscribeFeel();
+      feelCoordinator.destroy();
       Object.values(createdSystems).forEach((sys) => {
         const candidate = sys as {
           dispose?: () => void;

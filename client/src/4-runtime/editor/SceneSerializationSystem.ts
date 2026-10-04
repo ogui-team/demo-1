@@ -10,7 +10,7 @@ import {
 } from '@engine/1-kernel/core/public-api';
 import { stripTransientAIControllerState, type AIControllerComponent } from '../../2-systems/gameplay/game/components/AIControllerComponent';
 
-type SceneEntityKind = 'prefab' | 'triggerVolume' | 'light' | 'entity';
+type SceneEntityKind = 'prefab' | 'whitebox' | 'triggerVolume' | 'light' | 'entity';
 
 interface EntityManagerAdapter {
   getEntities(): Entity[];
@@ -161,16 +161,39 @@ export class SceneSerializationSystem {
     mapData: SerializedSceneMap | string,
     options: DeserializeSceneOptions = {},
   ): { cleared: number; recreated: number } {
+    // Parsed before anything is destroyed, and malformed input throws here —
+    // with the current scene still intact.
+    //
+    // `JSON.parse` sat behind `clearScene()`: a truncated save file threw a raw
+    // SyntaxError to the caller, and because `editorWarn` is gated behind the
+    // editor's debug flag, nothing was reported on screen. The user was left
+    // with whatever half-state existed and no message.
     const scene = typeof mapData === 'string'
       ? JSON.parse(mapData) as SerializedSceneMap
       : mapData;
+
+    // The payload is validated before the clear.
+    //
+    // Clearing first and validating second meant that a payload without an
+    // `entities` array destroyed the current scene and recreated nothing from
+    // it. A map file saved by a different version, or truncated at the wrong
+    // offset, is enough to trigger that — and the loss is unrecoverable, because
+    // the entities are gone before the check runs.
+    const entries = Array.isArray(scene.entities) ? scene.entities : null;
+    if (!entries) {
+      gameBus.emit('persistenceLifecycle', {
+        action: 'deserialize',
+        success: false,
+        entitiesCreated: 0,
+        reason: 'payload has no entities array',
+      });
+      throw new Error(
+        'Scene payload has no "entities" array. The current scene was left untouched.',
+      );
+    }
+
     const cleared = this.clearScene();
     let recreated = 0;
-
-    const entries = Array.isArray(scene.entities) ? scene.entities : [];
-    if (!Array.isArray(scene.entities)) {
-      editorWarn('[SceneSerialization] Scene payload has no entities array; nothing will be recreated', { version: scene.version });
-    }
 
     for (const entry of entries) {
       const recreatedEntity = this.recreateSerializedEntity(entry, options);
@@ -249,11 +272,21 @@ export class SceneSerializationSystem {
   private collectSerializableEntities(): Entity[] {
     return this.entityManager.getEntities().filter((entity) => {
       if (!entity.active) return false;
+      // Player-attached lights are runtime presentation, not authored lights.
+      // Check ownership before generic light/placement opt-in to avoid saving
+      // a pawn into the editor buffer on every play exit.
+      if (this.isRuntimePlayer(entity.type, (name) => entity.hasComponent(name))) return false;
 
       const placement = entity.getComponent('editorPlacement')?.data as { serialize?: unknown } | undefined;
+      if (placement?.serialize === false) return false;
       if (placement?.serialize === true) return true;
       if (entity.hasComponent('triggerVolume')) return true;
       if (entity.hasComponent('light')) return true;
+      // Authored world-object settings (team assignment, effects) must survive
+      // a map save, otherwise every spawn marker loses its team on reload.
+      if (entity.hasComponent('spawnPoint')) return true;
+      if (entity.hasComponent('objectBehavior')) return true;
+      if (entity.hasComponent('health')) return true;
       return false;
     });
   }
@@ -283,7 +316,7 @@ export class SceneSerializationSystem {
     const components: Record<string, Record<string, unknown>> = {};
 
     for (const component of entity.getComponents()) {
-      if (component.name === 'editorPlacement' || component.name === 'prefab') {
+      if (component.name === 'prefab') {
         continue;
       }
       if (component.name === 'aiController') {
@@ -302,7 +335,14 @@ export class SceneSerializationSystem {
     return components;
   }
 
+  private isRuntimePlayer(type: string, hasComponent: (name: string) => boolean): boolean {
+    return ['player', 'localplayer', 'remoteplayer', 'editorplayermarker'].includes(type.toLowerCase())
+      || ['localPlayer', 'remotePlayer', 'dodPlayerAvatar', 'editorPlayerMarker'].some(hasComponent);
+  }
+
   private recreateSerializedEntity(entry: SerializedSceneEntity, options: DeserializeSceneOptions): Entity | null {
+    // Also reject entries from buffers saved before runtime light filtering.
+    if (this.isRuntimePlayer(entry.entityType, (name) => Boolean(entry.components?.[name]))) return null;
     const resolvedAuthority = options.authority ?? entry.authority;
     const skipAuthoritySync = options.skipAuthoritySync ?? false;
     const position = cloneVector3(entry.transform?.position);
@@ -335,6 +375,7 @@ export class SceneSerializationSystem {
         authority: resolvedAuthority,
         skipAuthoritySync,
       });
+      this.restoreEditorPlacementMetadata(entity, entry.components.editorPlacement);
       return entity;
     }
 
@@ -354,13 +395,19 @@ export class SceneSerializationSystem {
       authority: resolvedAuthority,
       skipAuthoritySync,
     });
+    this.restoreEditorPlacementMetadata(entity, entry.components.editorPlacement);
     return entity;
+  }
+
+  private restoreEditorPlacementMetadata(entity: Entity, metadata: Record<string, unknown> | undefined): void {
+    if (!metadata || typeof metadata !== 'object') return;
+    entity.addComponent({ name: 'editorPlacement', data: cloneData(metadata) as Record<string, unknown> });
   }
 
   private warnIfMissingRequiredComponents(entry: SerializedSceneEntity): void {
     if (entry.kind === 'triggerVolume' || entry.kind === 'light') return;
     const hasCollider = Boolean(entry.components?.collider);
-    const hasRenderMesh = Boolean(entry.components?.renderMesh);
+    const hasRenderMesh = Boolean(entry.components?.render || entry.components?.renderMesh);
     if (!hasCollider && !hasRenderMesh) {
       editorWarn(`[SceneSerialization] Entity "${entry.sourceEntityId}" (${entry.entityType}) has no collider or renderMesh component`);
     }
@@ -387,9 +434,10 @@ export class SceneSerializationSystem {
 }
 
 function normalizeSceneEntityKind(kind: unknown, entity: Entity, prefabId: string | undefined): SceneEntityKind {
-  if (kind === 'prefab' || kind === 'triggerVolume' || kind === 'light' || kind === 'entity') {
+  if (kind === 'prefab' || kind === 'whitebox' || kind === 'triggerVolume' || kind === 'light' || kind === 'entity') {
     return kind;
   }
+  if (entity.type === 'Whitebox') return 'whitebox';
   if (entity.hasComponent('triggerVolume')) return 'triggerVolume';
   if (entity.hasComponent('light')) return 'light';
   if (prefabId) return 'prefab';

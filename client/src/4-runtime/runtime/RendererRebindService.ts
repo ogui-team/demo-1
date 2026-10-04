@@ -13,6 +13,8 @@ export class RendererRebindService {
   private readonly getSceneRef: () => THREE.Scene | null;
   private readonly getRendererRef: () => THREE.WebGLRenderer | null;
   private activeBinding: { sceneRootId: string; viewportId: string; boundAt: number } | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private observedHost: HTMLElement | null = null;
 
   constructor(config: RendererRebindServiceConfig) {
     this.getSceneRef = config.getScene;
@@ -45,6 +47,28 @@ export class RendererRebindService {
       return false;
     }
 
+    // `pointer-events` is an INHERITED property, and in editor mode the canvas
+    // is re-parented into `#editor-center-viewport` — the dock's center slot,
+    // which is deliberately `pointer-events: none` so it never swallows a
+    // viewport click (EditorDockLayout.ts). Inheritance therefore reaches the
+    // canvas itself, and nothing else in the chain (initRenderer, index.html,
+    // this method) declares a value for it.
+    //
+    // The consequence is invisible to the pointer path and fatal to drag and
+    // drop. Left click survives it: InputManager listens on `window` and never
+    // consults `event.target`, so a click over a non-hit-testable canvas is
+    // still delivered and routed. HTML5 drag events are the opposite — the
+    // browser runs its own hit test and dispatches to whatever it finds, so a
+    // canvas the cursor cannot hit is a canvas that can never receive `dragover`
+    // or `drop`. That is the whole reason the viewport placement preview never
+    // appeared and the drop went nowhere.
+    //
+    // Declaring `auto` here re-admits the canvas to the hit test WITHOUT
+    // re-enabling the slot: the slot stays transparent, so the layout wrappers
+    // remain non-interactive exactly as the center-slot fix intended, and only
+    // the actual viewport surface becomes clickable.
+    canvas.style.pointerEvents = 'auto';
+
     if (viewportId === PLAY_VIEWPORT_ID) {
       if (canvas.parentElement !== document.body) {
         document.body.appendChild(canvas);
@@ -70,13 +94,83 @@ export class RendererRebindService {
     await this.waitForLayoutFlush();
 
     const bounds = this.getViewportBounds(viewportId, host);
-    renderer.setSize(bounds.width, bounds.height, false);
+    this.setSafeRendererSize(renderer, bounds.width, bounds.height);
+    this.observeViewportHost(viewportId, host);
     this.activeBinding = {
       sceneRootId,
       viewportId,
       boundAt: Date.now(),
     };
     return true;
+  }
+
+  /**
+   * Keep the WebGL backbuffer in sync with the bound viewport host.
+   *
+   * The editor dock uses CSS grid with resizable side panels, so the center
+   * slot can change size after binding (dock resize, window resize, panel
+   * collapse). Without this observer the canvas keeps its bind-time buffer
+   * size and renders stretched or 1px-wide output.
+   */
+  private observeViewportHost(viewportId: string, host: HTMLElement): void {
+    if (viewportId === PLAY_VIEWPORT_ID) {
+      // Play mode binds to body with fixed 100% styling; window resize is
+      // already handled by the engine's own resize path.
+      this.disconnectResizeObserver();
+      return;
+    }
+
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    if (!this.resizeObserver) {
+      this.resizeObserver = new ResizeObserver(() => this.syncRendererToViewport());
+    }
+
+    if (this.observedHost !== host) {
+      this.disconnectResizeObserver();
+      this.observedHost = host;
+      this.resizeObserver.observe(host);
+    }
+  }
+
+  private disconnectResizeObserver(): void {
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+    }
+    this.observedHost = null;
+  }
+
+  private syncRendererToViewport(): void {
+    const binding = this.activeBinding;
+    const renderer = this.getRendererRef();
+    if (!binding || !renderer) {
+      return;
+    }
+
+    const host = this.resolveViewportHost(binding.viewportId);
+    if (!host) {
+      return;
+    }
+
+    const bounds = this.getViewportBounds(binding.viewportId, host);
+    this.setSafeRendererSize(renderer, bounds.width, bounds.height);
+  }
+
+  private setSafeRendererSize(renderer: THREE.WebGLRenderer, width: number, height: number): void {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      return;
+    }
+    renderer.setSize(Math.max(1, Math.floor(width)), Math.max(1, Math.floor(height)), false);
+  }
+
+  dispose(): void {
+    this.disconnectResizeObserver();
+    if (this.resizeObserver) {
+      this.resizeObserver = null;
+    }
+    this.activeBinding = null;
   }
 
   getActiveBinding(): { sceneRootId: string; viewportId: string; boundAt: number } | null {

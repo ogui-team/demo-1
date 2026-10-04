@@ -13,6 +13,7 @@ vi.mock('../../../../client/src/engine/ui/MainMenuRenderer', () => {
     MainMenuRenderer: class {
       onHover: ((index: number) => void) | null = null
       onClick: ((index: number) => void) | null = null
+      setUpdatesPanelVisible = vi.fn()
       constructor() {
         this.render = render
         this.show = show
@@ -41,11 +42,17 @@ vi.mock('../../../../client/src/engine/gameplay/modes/ModeManager', () => ({
   })),
 }))
 
-vi.mock('@engine/core/public-api', () => ({
+// Partial: the closed literal listed only `setContext` — not even `gameBus`. The
+// bootstrap chain `Engine → EngineBootstrapper → TexturePaintTool` constructs an
+// `EventBus` at module scope, so the suite failed at load rather than reaching
+// the cases. Only `setContext` is under test here.
+vi.mock('@engine/core/public-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@engine/core/public-api')>()),
   setContext: vi.fn(),
 }))
 
 import { MainMenu } from '../../../../client/src/engine/ui/MainMenu'
+import { setContext } from '@engine/core/public-api'
 
 describe('MainMenu', () => {
   let menu: MainMenu
@@ -67,11 +74,26 @@ describe('MainMenu', () => {
     expect(menu.isVisible()).toBe(false)
   })
 
-  it('executes the freeplay callback when the root freeplay item is activated', () => {
+  it('does not reset gameplay context when hiding an already-hidden menu', () => {
+    menu.show()
+    menu.hide({ preserveInputContext: true })
+    vi.mocked(setContext).mockClear()
+    menu.hide()
+    expect(setContext).not.toHaveBeenCalled()
+  })
+
+  it('executes the freeplay callback after selecting solo sandbox and starting', () => {
     const onFreeplay = vi.fn()
     menu.onFreeplay(onFreeplay)
     menu.show()
-    menu.clickIndex(6)
+    const activate = (id: string) => {
+      const index = menu['items'].findIndex(item => item.id === id)
+      expect(index).toBeGreaterThanOrEqual(0)
+      menu.clickIndex(index)
+    }
+    activate('play')
+    activate('freeplay')
+    activate('launch_start')
     expect(onFreeplay).toHaveBeenCalledTimes(1)
     expect(menu.isVisible()).toBe(false)
   })
@@ -89,7 +111,10 @@ describe('MainMenu', () => {
 
   it('toggles selection with hover and updates renderer selection state', () => {
     menu.show()
-    menu.hoverIndex(7)
-    expect((menu as any).selectedIndex).toBe(7)
+    const index = menu['items'].findIndex(item => item.id === 'settings')
+    expect(index).toBeGreaterThanOrEqual(0)
+    menu.hoverIndex(index)
+    expect(menu['selectedIndex']).toBe(index)
+    expect(menu['renderer'].updateSelection).toHaveBeenCalledWith(index)
   })
 })

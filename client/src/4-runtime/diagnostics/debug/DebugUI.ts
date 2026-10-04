@@ -42,10 +42,27 @@ export class DebugUI {
   private searchQuery = '';
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private lastValueSignatures = new Map<string, string>();
+  /**
+   * The key that toggles this panel, or null for "no badge".
+   *
+   * Set by the manager from the same value its keyboard handler compares
+   * against. The badge used to be a hardcoded "F3" while the handler listened
+   * for F1, so the panel advertised a key that did not open it — and F1 is the
+   * browser's own help key, which the browser usually takes before the page
+   * ever sees it.
+   */
+  private toggleKeyLabel: string | null = null;
 
   constructor(registry: ParameterRegistry) {
     this.registry = registry;
     this.create();
+  }
+
+  /** Tells the panel which key opens it, so the badge cannot drift from the handler. */
+  setToggleKeyLabel(key: string | null): void {
+    this.toggleKeyLabel = key;
+    const badge = this.overlay?.querySelector('[data-debug-toggle-key]');
+    if (badge) badge.textContent = key ?? '';
   }
 
   private create(): void {
@@ -118,7 +135,10 @@ export class DebugUI {
     header.appendChild(this.searchInput);
 
     const badge = document.createElement('div');
-    badge.textContent = 'F3';
+    // Tagged so `setToggleKeyLabel` can find it after any re-render, and
+    // populated from the manager's actual key rather than a literal.
+    badge.dataset.debugToggleKey = 'true';
+    badge.textContent = this.toggleKeyLabel ?? '';
     badge.style.cssText = `
       flex: 0 0 auto;
       padding: 4px 8px;
@@ -202,13 +222,43 @@ export class DebugUI {
   private render(): void {
     if (!this.listPane || !this.inspectorPane) return;
 
-    const systems = this.getFilteredSystems();
-    if (!this.selectedSystemName || !systems.some((entry) => entry.name === this.selectedSystemName)) {
-      this.selectedSystemName = systems[0]?.name ?? null;
-    }
+    // Isolated from the 250 ms refresh.
+    //
+    // `render()` reads live state from every registered system and from every
+    // parameter binding, any of which can throw — a system that is mid-teardown
+    // is the common case. Nothing caught it, so one bad `get()` left the timer
+    // running and re-throwing four times a second for the rest of the session,
+    // and the panel froze on whatever it last managed to draw.
+    //
+    // The failure is reported inside the panel rather than only to the console,
+    // because a frozen dashboard is precisely the situation where the user is
+    // looking at it and cannot tell that it is lying.
+    try {
+      const systems = this.getFilteredSystems();
+      if (!this.selectedSystemName || !systems.some((entry) => entry.name === this.selectedSystemName)) {
+        this.selectedSystemName = systems[0]?.name ?? null;
+      }
 
-    this.renderSystemList(systems);
-    this.renderInspector(systems.find((entry) => entry.name === this.selectedSystemName) ?? null);
+      this.renderSystemList(systems);
+      this.renderInspector(systems.find((entry) => entry.name === this.selectedSystemName) ?? null);
+    } catch (error) {
+      console.error('[DebugUI] render failed', error);
+      this.renderRenderFailure(error);
+    }
+  }
+
+  /** Replaces both panes with a single explanation. */
+  private renderRenderFailure(error: unknown): void {
+    if (this.listPane) {
+      this.listPane.textContent = '';
+      const failed = document.createElement('div');
+      failed.style.cssText = `padding:16px;color:${OGUI.warn};font-size:11px;line-height:1.5;`;
+      failed.textContent = `Could not read live state: ${error instanceof Error ? error.message : String(error)}`;
+      this.listPane.appendChild(failed);
+    }
+    if (this.inspectorPane) {
+      this.inspectorPane.textContent = '';
+    }
   }
 
   private renderSystemList(systems: RegisteredSystem[]): void {
@@ -237,7 +287,13 @@ export class DebugUI {
 
       const header = document.createElement('button');
       header.type = 'button';
-      header.textContent = `${collapsed ? 'â–¸' : 'â–¾'} ${category}`;
+      // Was `'â–¸'` and `'â–¾'`: the chevron characters had been written as
+      // UTF-8 bytes and re-read as Latin-1, so the panel literally printed
+      // "â–¸" instead of showing a collapsed triangle. Replaced with the ASCII
+      // forms so the indicator cannot be broken by an encoding round-trip, and
+      // so it renders in the panel's monospace font instead of whichever font
+      // the platform substitutes for a symbol.
+      header.textContent = `${collapsed ? '[+]' : '[-]'} ${category}`;
       header.style.cssText = `
         width: 100%;
         padding: 10px 14px;
@@ -283,7 +339,21 @@ export class DebugUI {
           });
 
           const label = document.createElement('div');
-          label.innerHTML = `<div style="font-size:11px;">${this.escapeHtml(entry.metadata.displayName ?? entry.name)}</div><div style="font-size:10px;color:${OGUI.textDim};">${this.escapeHtml(entry.name)}</div>`;
+          // Built from nodes rather than one `innerHTML` string.
+          //
+          // The values in it were escaped, so this was not an injection — but
+          // `displayName` and `name` were being concatenated into a single HTML
+          // literal to produce two lines, which means the escaping had to be
+          // right in two different places at once. Setting `textContent` makes
+          // that impossible to get wrong, at no cost.
+          const displayName = document.createElement('div');
+          displayName.style.cssText = 'font-size:11px;';
+          displayName.textContent = entry.metadata.displayName ?? entry.name;
+          const rawName = document.createElement('div');
+          rawName.style.cssText = `font-size:10px;color:${OGUI.textDim};`;
+          rawName.textContent = entry.name;
+          label.appendChild(displayName);
+          label.appendChild(rawName);
           row.appendChild(label);
 
           const status = document.createElement('div');
@@ -319,7 +389,7 @@ export class DebugUI {
     const title = document.createElement('div');
     title.innerHTML = `
       <div style="font-size:16px;color:${OGUI.textHead};letter-spacing:1px;">${this.escapeHtml(entry.metadata.displayName ?? entry.name)}</div>
-      <div style="margin-top:4px;font-size:11px;color:${OGUI.textDim};">${this.escapeHtml(entry.name)} Â· ${(entry.metadata.category ?? 'Other').toUpperCase()} Â· ${entry.status.toUpperCase()}</div>
+      <div style="margin-top:4px;font-size:11px;color:${OGUI.textDim};">${this.escapeHtml(entry.name)} · ${(entry.metadata.category ?? 'Other').toUpperCase()} · ${entry.status.toUpperCase()}</div>
     `;
     this.inspectorPane.appendChild(title);
 
@@ -537,7 +607,9 @@ export class DebugUI {
 
     const header = document.createElement('button');
     header.type = 'button';
-    header.textContent = `${collapsed ? 'â–¸' : 'â–¾'} ${name}`;
+    // Same encoding damage as the category header above: "â–¸"/"â–¾" instead of
+    // a chevron. ASCII indicators, for the same reasons.
+    header.textContent = `${collapsed ? '[+]' : '[-]'} ${name}`;
     header.style.cssText = `
       width: 100%;
       padding: 10px 12px;
@@ -572,6 +644,44 @@ export class DebugUI {
   private buildLegacyControl(binding: ParameterBinding): HTMLElement {
     const wrapper = document.createElement('div');
     wrapper.style.cssText = 'margin-bottom: 8px;';
+
+    // Read-only bindings render as a value, not as a control.
+    //
+    // A binding without a `set` cannot be changed, but it was still drawn as a
+    // slider, a text field or a colour picker. The user moved the thumb or
+    // typed something, and then the 250 ms refresh overwrote it — or, for the
+    // text and colour cases, the typed value was discarded with no message at
+    // all. For a colour swatch that is the worst case: the swatch kept showing
+    // the original colour while the underlying value had changed to something
+    // else, so there was no way to tell what had been applied.
+    //
+    // Showing the value as text, with the reason it cannot be set, makes the
+    // difference between "this reports state" and "this accepts input" visible
+    // before the user tries.
+    if (binding.readOnly || !binding.set) {
+      const row = document.createElement('div');
+      row.style.cssText = `display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:3px 0;`;
+
+      const name = document.createElement('div');
+      name.textContent = binding.name;
+      name.style.cssText = `color:${OGUI.textDim};font-size:10px;`;
+      row.appendChild(name);
+
+      const value = document.createElement('div');
+      value.textContent = String(binding.get());
+      value.style.cssText = `color:${OGUI.textSec};font-size:11px;font-variant-numeric:tabular-nums;`;
+      row.appendChild(value);
+
+      wrapper.appendChild(row);
+
+      if (binding.readOnlyReason) {
+        const reason = document.createElement('div');
+        reason.textContent = binding.readOnlyReason;
+        reason.style.cssText = `color:${OGUI.textVer};font-size:9px;margin-top:1px;`;
+        wrapper.appendChild(reason);
+      }
+      return wrapper;
+    }
 
     if (binding.type === 'checkbox') {
       const row = document.createElement('label');
@@ -672,10 +782,34 @@ export class DebugUI {
     }
   }
 
+  /**
+   * Escapes a value for interpolation into an `innerHTML` template literal.
+   *
+   * These call sites cannot use `textContent` because the value sits in the MIDDLE
+   * of a styled fragment, and dropping to `textContent` per node would mean
+   * rebuilding the whole row for one variable. So the escaping is explicit, and it
+   * is here because the call sites were written expecting it: `renderInspector`
+   * and `buildReadonlyGrid` both interpolate through this and both were calling a
+   * method that did not exist, which is what the type checker was reporting.
+   *
+   * WHAT IS ACTUALLY AT RISK. Not the system names — those are developer-registered
+   * identifiers and the attack surface is nil today. The value that matters is
+   * `formatValue(stateValue)`, which `JSON.stringify`s whatever a system chose to
+   * expose through `getSystemStateSnapshot`. The moment one of those systems
+   * reports something player-authored — a character name, a chat line, a guild tag
+   * — this becomes live XSS with no other guard in the way, and the debug overlay
+   * is reachable from a hotkey in a normal play session.
+   *
+   * `&` first, because every other replacement introduces the `&` that would then
+   * be escaped a second time.
+   */
   private escapeHtml(value: string): string {
-    const div = document.createElement('div');
-    div.textContent = value;
-    return div.innerHTML;
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   private startRefreshTimer(): void {
@@ -723,6 +857,13 @@ export class DebugUI {
 
   destroy(): void {
     this.stopRefreshTimer();
+    // Retains one string per parameter, holding the values of systems that may
+    // no longer exist. Not a leak of consequence, but it is state that outlived
+    // the thing it described.
+    this.lastValueSignatures.clear();
+    this.collapsedGroups.clear();
+    this.collapsedCategories.clear();
+    this.visible = false;
     this.overlay?.remove();
   }
 }

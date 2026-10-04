@@ -1,5 +1,9 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { AvatarAppearance } from './AvatarBuilder';
+import {
+  DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
+  cloneTropicalHorrorArchetypeAppearance,
+} from '@engine/2-systems/ArchetypeDefinitions';
 import type { TropicalHorrorArchetypeId } from '@engine/2-systems/ArchetypeDefinitions';
 
 /**
@@ -94,7 +98,23 @@ export interface SpawnLoadout {
   maxMana?:     number;
   /** Optional shield capacity to initialise on spawn. */
   maxShield?:  number;
-  /** Optional spawn armor value passed into HealthSystem. */
+  /**
+   * Damage reduction FRACTION in [0, 1] — 0.15 means incoming damage is
+   * multiplied by 0.85.
+   *
+   * DO NOT pass a flat hit-point pool here. A pool is an ABSORPTION amount and
+   * belongs in `maxShield`. `HealthSystem` clamps this field to [0, 1], so a
+   * pool written here does not become 15 — it becomes 1.0, i.e. a player who
+   * takes ZERO damage. That bug shipped once (`armor: 15`) and read as a very
+   * good armour drop rather than as an invulnerable player, because it only
+   * affected players whose mode loadout declared a value.
+   *
+   * The server clamps its equivalent (`damageReduction`) to [0, 0.95], leaving
+   * a floor of 5% damage so nothing is ever truly immortal. The client's 1.0
+   * ceiling is deliberate and separate: it is the authoring value, and 1.0 is
+   * how a mode expresses "take nothing". Clamping to 0.95 here would make that
+   * unrepresentable.
+   */
   armor?: number;
   /** Optional movement speed profile for runtime metadata. */
   moveSpeed?: number;
@@ -405,6 +425,17 @@ export class FFAMode implements GameMode {
   onEnd(_ctx: GameModeContext): void {
     this.endCalled = true;
   }
+
+  getSpawnLoadout(_playerId: string): SpawnLoadout {
+    return {
+      weapons: ['smg'],
+      startAmmo: { smg: { current: 30, reserve: 150 } },
+      maxHealth: 100,
+      maxMana: 50,
+      maxShield: 0,
+      conditionTags: [],
+    };
+  }
 }
 
 // ── Survival (last-alive wins) ────────────────────────────────────────────────
@@ -466,6 +497,19 @@ export class FreeplayMode implements GameMode {
   onPlayerJoin(ctx: GameModeContext, playerId: string): void { ctx.spawnPlayer(playerId); }
   onPlayerDeath(ctx: GameModeContext, playerId: string): void { ctx.spawnPlayer(playerId); }
   onEnd(_ctx: GameModeContext): void {}
+
+  getSpawnLoadout(_playerId: string): SpawnLoadout {
+    return {
+      weapons: ['physgun_tool'],
+      maxHealth: 100,
+      maxMana: 50,
+      maxShield: 0,
+      playerClass: 'Creator',
+      archetypeId: DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
+      appearance: cloneTropicalHorrorArchetypeAppearance(DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID),
+      conditionTags: [],
+    };
+  }
 }
 
 export class HordeMode extends FreeplayMode {
@@ -503,6 +547,16 @@ export class SandboxMode implements GameMode {
   onPlayerJoin(ctx: GameModeContext, playerId: string): void { ctx.spawnPlayer(playerId); }
   onPlayerDeath(_ctx: GameModeContext, _playerId: string): void {}
   onEnd(_ctx: GameModeContext): void {}
+
+  getSpawnLoadout(_playerId: string): SpawnLoadout {
+    return {
+      weapons: ['spiritSwarmStaff'],
+      maxHealth: 100,
+      maxMana: 100,
+      maxShield: 0,
+      conditionTags: [],
+    };
+  }
 }
 
 // ── Custom (extensible base) ──────────────────────────────────────────────────

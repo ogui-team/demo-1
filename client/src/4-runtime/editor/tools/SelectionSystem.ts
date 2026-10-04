@@ -22,6 +22,7 @@
 
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 import { Entity } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { SceneGraph } from '@engine/1-kernel/core/public-api';
@@ -79,7 +80,11 @@ export class SelectionSystem {
   private selectedEntityIds: Set<string> = new Set();
   private selectableEntities: Map<string, Entity> = new Map();
   private readonly outlineGroup: THREE.Group = new THREE.Group();
-  private readonly outlineHelpers: Map<string, THREE.BoxHelper> = new Map();
+  private readonly outlineHelpers: Map<string, THREE.BoxHelper> = new Map();  private readonly objectBounds = new THREE.Box3();
+  private readonly geometryBounds = new THREE.Box3();
+  private readonly transformedBounds = new THREE.Box3();
+  // Gizmo/TransformSystem event integrations
+  private gizmoTransformChangeDisposer: (() => void) | null = null;
 
   // Subscriptions
   private subscribers: Subscription[] = [];
@@ -121,11 +126,16 @@ export class SelectionSystem {
 
     this.outlineGroup.name = 'selectionOutlineGroup';
     this.outlineGroup.userData.isGizmo = true;
-    this.outlineGroup.traverse((child) => { child.userData.isGizmo = true; });
+    this.outlineGroup.userData.isEditorHelper = true;
+    this.outlineGroup.traverse((child) => {
+      child.userData.isGizmo = true;
+      child.userData.isEditorHelper = true;
+    });
     this.scene.add(this.outlineGroup);
 
     this.lifecycleDisposers.push(
       gameBus.on('ENGINE_RESET', () => this.clearSelection()),
+      onUpdate(() => this.update(0)),
     );
 
     if (this.config.enableLogging) {
@@ -205,6 +215,18 @@ export class SelectionSystem {
 
   setToolCoordinator(coordinator: { canSelect(): boolean } | null): void {
     this.toolCoordinator = coordinator;
+  }
+
+  bindGizmoTransformChangeSource(source: {
+    onTransformChange(handler: () => void): () => void;
+  } | null): void {
+    this.gizmoTransformChangeDisposer?.();
+    this.gizmoTransformChangeDisposer = source?.onTransformChange(() => this.refreshSelectionOutlines()) ?? null;
+  }
+
+  refreshSelectionOutlines(): void {
+    if (!this.enabled) return;
+    this.updateSelectionOutlines();
   }
 
   getCapabilities(): SystemCapabilities {
@@ -295,9 +317,23 @@ export class SelectionSystem {
 
   /**
    * Check if click target is a UI element (should be ignored)
+   *
+   * The dock panels, the topbar and the editor menu all carry
+   * `data-ui-interactive="true"` / `data-pointer-barrier="true"`. The router
+   * already diverts those clicks, but SelectionSystem is also reached directly
+   * (and via the editor chain before the router's UI short-circuit in older
+   * builds), so it needs the same notion of "this is chrome, not the
+   * viewport". Missing that made dock clicks fall through into the 3D pick.
    */
-  private isClickOnUI(target: HTMLElement): boolean {
-    // Ignore clicks on menu, input fields, buttons, etc.
+  private isClickOnUI(target: HTMLElement | null): boolean {
+    if (!target) return false;
+    if (
+      target.closest?.('[data-ui-interactive="true"]') ||
+      target.closest?.('[data-pointer-barrier="true"]') ||
+      target.closest?.('.editor-dock-layout__panel, .editor-dock-layout__slot--topbar')
+    ) {
+      return true;
+    }
     if (
       target.closest?.('#editor-menu') ||
       target.closest?.('#gizmo-mode-indicator') ||
@@ -350,6 +386,12 @@ export class SelectionSystem {
       // Get the closest intersected object
       const hitObject = intersects[0].object;
       const entityId = this.getEntityIdFromMesh(hitObject);
+      // Was an unconditional console.log on every viewport click. Clicking
+      // through a scene filled the developer console, which directly
+      // contradicts the invariant stated in EditorLogger.ts: editor systems
+      // route diagnostics through that module precisely so production editor
+      // sessions run without console spam. A miss stays silent; a hit is not
+      // interesting enough to be worth a log line.
 
       if (entityId) {
         if (additive) {
@@ -384,6 +426,8 @@ export class SelectionSystem {
       const entity = this.selectableEntities.get(entityId);
       if (!entity) return;
       if (entity.type === 'LocalPlayer' || entity.type === 'RemotePlayer') return;
+      const editorProperties = entity.getComponent('editorProperties')?.data as { visible?: unknown } | undefined;
+      if (editorProperties?.visible === false) return;
       if (!matchesRaycastLayers(object, ['editor'])) return;
       seen.add(entityId);
       objects.push(object);
@@ -398,23 +442,23 @@ export class SelectionSystem {
    */
   private getEntityIdFromMesh(object: THREE.Object3D): string | null {
     let current: THREE.Object3D | null = object;
+    let fallbackEntityId: string | null = null;
 
-    // Walk up the hierarchy looking for entity reference
+    // Prefer the nearest ancestor that maps to a real ECS entity. A render
+    // child may carry a visual-only id, while the enclosing entity_* object is
+    // the root that hierarchy, gizmo, and inspector must select.
     while (current) {
-      // Check if object has entity reference
-      if ((current.userData as any)?.entityId) {
-        return (current.userData as any).entityId;
+      const entityId = typeof (current.userData as any)?.entityId === 'string'
+        ? (current.userData as any).entityId
+        : (current.name?.startsWith('entity_') ? current.name.substring(7) : null);
+      if (entityId) {
+        fallbackEntityId ??= entityId;
+        if (this.selectableEntities.has(entityId)) return entityId;
       }
-
-      // Check object name pattern
-      if (current.name?.startsWith('entity_')) {
-        return current.name.substring(7); // Remove 'entity_' prefix
-      }
-
       current = current.parent;
     }
 
-    return null;
+    return fallbackEntityId;
   }
 
   /**
@@ -549,28 +593,107 @@ export class SelectionSystem {
     }
   }
 
-  private updateOutlineForEntity(entityId: string): void {
-    const entityMesh = this.scene.getObjectByName(`entity_${entityId}`);
-    const existing = this.outlineHelpers.get(entityId) ?? null;
+/**
+ * Rewrite a box helper's line geometry to enclose `box`.
+ *
+ * WHY NOT `BoxHelper.update()`
+ * ---------------------------
+ * `THREE.BoxHelper` keeps its working box on a property the bundled build does
+ * not expose (`helper.box` reads `undefined` at runtime), and its `update()`
+ * silently does nothing when that field is missing. The visible symptom is
+ * catastrophic and looks like a different bug entirely: the selection rectangle
+ * freezes at the object's position at SELECTION time and then never moves again,
+ * so dragging an object with the gizmo leaves the box behind at the origin. It
+ * does not throw, does not warn, and `update()` reports success.
+ *
+ * That is why this writes the eight corner vertices directly. It is ~20 lines of
+ * unremarkable code that depends only on public, stable three.js API
+ * (`BufferGeometry.setFromPoints`) and therefore cannot rot the way an
+ * undocumented field did.
+ *
+ * `box` is in WORLD space and the helper is parented to `outlineGroup`, which is
+ * an untransformed child of the scene — so the points are used as-is. If that
+ * group ever gains a transform, this must apply the inverse.
+ */
+private writeBoxHelperGeometry(helper: THREE.BoxHelper, box: THREE.Box3): void {
+  const { min, max } = box;
+  const positions = new Float32Array([
+    min.x, min.y, min.z,
+    max.x, min.y, min.z,
+    max.x, min.y, max.z,
+    min.x, max.y, max.z,
+  ]);
+  const attribute = helper.geometry.getAttribute('position');
+  // `BoxHelper`'s geometry is a fixed 8-vertex LineSegments; reuse the buffer
+  // rather than reallocating every frame for every selected object.
+  if (attribute && attribute.array.length === positions.length) {
+    (attribute.array as Float32Array).set(positions);
+    attribute.needsUpdate = true;
+  } else {
+    helper.geometry.setFromPoints([
+      new THREE.Vector3(min.x, min.y, min.z), new THREE.Vector3(max.x, max.y, max.z),
+      new THREE.Vector3(max.x, min.y, min.z), new THREE.Vector3(min.x, max.y, max.z),
+      new THREE.Vector3(max.x, min.y, min.z), new THREE.Vector3(min.x, min.y, min.z),
+      new THREE.Vector3(min.x, min.y, min.z), new THREE.Vector3(max.x, max.y, max.z),
+    ]);
+  }
+  helper.geometry.computeBoundingBox();
+  helper.geometry.computeBoundingSphere();
+}
 
-    if (!entityMesh) {
-      existing?.removeFromParent();
-      this.outlineHelpers.delete(entityId);
-      return;
-    }
+private updateOutlineForEntity(entityId: string): void {
+  const entityMesh = this.scene.getObjectByName(`entity_${entityId}`);
+  const existing = this.outlineHelpers.get(entityId) ?? null;
 
-    entityMesh.updateWorldMatrix(true, false);
+  if (!entityMesh) {
+    existing?.removeFromParent();
+    this.outlineHelpers.delete(entityId);
+    return;
+  }
 
-    const helper = existing ?? new THREE.BoxHelper(entityMesh, 0xffd44d);
-    helper.userData.isGizmo = true;
-    helper.raycast = () => {};
-    helper.setFromObject(entityMesh);
-    helper.updateWorldMatrix(true, false);
+  entityMesh.updateWorldMatrix(true, true);
+  this.updateObjectBounds(entityMesh, this.objectBounds);
+
+  const helper = existing ?? new THREE.BoxHelper(entityMesh, 0xffd44d);
+  helper.userData.isGizmo = true;
+  helper.userData.isEditorHelper = true;
+  helper.raycast = () => {};
+
+  // Drive the geometry ourselves — see writeBoxHelperGeometry for why
+  // `helper.update()` cannot be trusted here.
+  this.writeBoxHelperGeometry(helper as THREE.BoxHelper, this.objectBounds);
 
     if (!existing) {
       this.outlineHelpers.set(entityId, helper);
       this.outlineGroup.add(helper);
     }
+  }
+
+  update(_dt: number): void {
+    // Frame fallback for animated, physics, tween, and script-driven transforms.
+    this.refreshSelectionOutlines();
+  }
+
+  private updateObjectBounds(object: THREE.Object3D, target: THREE.Box3): void {
+    target.makeEmpty();
+    const visit = (current: THREE.Object3D): void => {
+      if (current.userData?.isEditorHelper || current.userData?.isGizmo) return;
+      // Bind the cast to a local instead of asserting it inline in the
+      // condition. A cast appearing in a boolean position does not narrow its
+      // operand, so `current` stayed `Object3D` and all five `current.geometry`
+      // reads below were errors. `isMesh` cannot narrow either — it is typed
+      // `boolean`, not the literal `true`, so it is not a type guard.
+      const mesh = current as THREE.Mesh;
+      if (current.visible && mesh.isMesh && mesh.geometry) {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        if (mesh.geometry.boundingBox) {
+          this.transformedBounds.copy(mesh.geometry.boundingBox).applyMatrix4(current.matrixWorld);
+          target.union(this.transformedBounds);
+        }
+      }
+      for (const child of current.children) visit(child);
+    };
+    visit(object);
   }
 
   validateSelection(): boolean {
@@ -695,6 +818,8 @@ export class SelectionSystem {
    */
   destroy(): void {
     this.disable();
+    this.gizmoTransformChangeDisposer?.();
+    this.gizmoTransformChangeDisposer = null;
     while (this.lifecycleDisposers.length > 0) {
       this.lifecycleDisposers.pop()?.();
     }

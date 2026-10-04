@@ -1,0 +1,556 @@
+/**
+ * AureliaAttributeAllocator — the Diablo-2 attribute point spender.
+ *
+ * WHY THIS IS A PANEL AND NOT A SCREEN
+ * ------------------------------------
+ * The engine ALREADY has a Diablo-style character gate:
+ * `AureliaCharacterSelect` (`aurelia-character-select`), invoked by
+ * `GameLaunchCoordinator.runAureliaFrontierLaunch` via the existing
+ * `openCharacterSelect` seam, and carrying a live 3D avatar preview from the
+ * identity panel. Standing up a second full-screen creation overlay would be
+ * exactly the "greenfield duplication" the milestone directive forbids: two
+ * gates, two persistence keys, two cancel paths, and a player who could be
+ * shown one while the other decided the loadout.
+ *
+ * So this module is deliberately NOT a screen. It is a self-contained panel
+ * that `AureliaCharacterSelect` embeds in its right-hand column. It owns
+ * exactly one thing — the 15 free D2 points — and reports changes through a
+ * plain callback.
+ *
+ * PERSISTENCE
+ * -----------
+ * localStorage, not IndexedDB. The brief allows either. The payload is a single
+ * ~200-byte JSON object written once on confirm, so IndexedDB's async
+ * transaction machinery buys nothing and costs a second teardown path. The key
+ * is versioned (`.v1`) so a future schema change migrates rather than misparses.
+ *
+ * Every read is UNTRUSTED: localStorage is user-editable, so the payload goes
+ * through `isCharacterProfile()` before any field is read. A corrupt or
+ * hand-edited save falls back to a fresh default sheet rather than crashing
+ * the launch.
+ *
+ * `window` is used here, and that is correct. The engine's "no globals" axiom
+ * governs *systems*; seven existing UI modules (`DockManager`,
+ * `SettingsPanel`, `MenuIdentitySystem`, `DebugOverlay`, `NetGraph`,
+ * `ServerBrowser`, `UICompositionCoordinator`) already read `localStorage` the
+ * same way, each guarded by `typeof window` so the module stays importable
+ * under the test runner's happy-dom environment.
+ *
+ * DISPOSAL
+ * --------
+ * Every listener goes through `track()`. `dispose()` drains the list and
+ * removes the subtree. No path leaves a node or a handler behind.
+ */
+
+import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
+import {
+  FRONTIER_ARCHETYPE_IDS,
+  FRONTIER_ARCHETYPES,
+  FRONTIER_ATTRIBUTE_POINTS,
+  FRONTIER_PROFILE_STORAGE_KEY,
+  deriveFrontierStats,
+  getRemainingAttributePoints,
+  isCharacterProfile,
+  type FrontierArchetypeId,
+  type FrontierAttributeAllocation,
+  type ICharacterProfile,
+} from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Styling — matches AureliaCharacterSelect (Georgia, #8a6a32 / #7a5c2e)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const STYLE = {
+  root: 'display:flex;flex-direction:column;gap:10px;',
+  heading: 'font-size:12px;letter-spacing:2px;color:#9c8f74;',
+  archetypeRow: 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;',
+  archetype: [
+    'padding:7px 6px', 'text-align:center', 'cursor:pointer',
+    'background:rgba(255,255,255,0.03)', 'border:1px solid #4a3a20',
+    'border-radius:4px', 'color:#b3a68c', 'font-family:Georgia,serif', 'font-size:12px',
+  ].join(';'),
+  archetypeActive: 'border-color:#f2d06b;background:rgba(242,208,107,0.12);color:#f2d06b;',
+  attrRow: 'display:grid;grid-template-columns:74px 1fr 30px 22px 22px;gap:6px;align-items:center;',
+  attrLabel: 'font-size:11px;color:#a89b80;',
+  attrValue: 'font-size:12px;color:#f2d06b;text-align:right;font-variant-numeric:tabular-nums;',
+  stepButton: [
+    'width:22px', 'height:22px', 'line-height:1', 'padding:0',
+    'background:#5c4322', 'color:#f4e8cc', 'border:1px solid #8a6a32',
+    'border-radius:3px', 'cursor:pointer', 'font-family:Georgia,serif', 'font-size:13px',
+  ].join(';'),
+  statGrid: 'display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;',
+  statBox: 'padding:6px;background:rgba(255,255,255,0.04);border-radius:4px;',
+  statKey: 'font-size:9px;color:#8d8570;letter-spacing:1px;',
+  statValue: 'font-size:15px;color:#f7d15c;font-variant-numeric:tabular-nums;',
+  points: 'font-size:11px;color:#9c8f74;text-align:right;',
+  note: 'font-size:11px;color:#b9a877;min-height:14px;',
+  hardcore: 'display:flex;align-items:center;gap:7px;font-size:12px;color:#e0d4b6;cursor:pointer;',
+  nameInput: [
+    'padding:5px 8px', 'background:rgba(255,255,255,0.05)', 'color:#e8dcc2',
+    'border:1px solid #4a3a20', 'border-radius:3px', 'font-family:Georgia,serif',
+    'font-size:12px', 'width:150px',
+  ].join(';'),
+} as const;
+
+const ATTRIBUTE_ROWS: ReadonlyArray<{ key: keyof FrontierAttributeAllocation; label: string }> = [
+  { key: 'strength', label: 'Strength' },
+  { key: 'dexterity', label: 'Dexterity' },
+  { key: 'vitality', label: 'Vitality' },
+  { key: 'energy', label: 'Energy' },
+];
+
+const STAT_KEYS = ['Health', 'Mana', 'Speed', 'Damage'] as const;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Profile persistence (module-level so the screen and the bootstrap agree)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Reads and validates the stored sheet. Returns null when absent, corrupt, or
+ * from a future version — in every case the allocator falls back to defaults.
+ */
+export function loadFrontierCharacterProfile(): ICharacterProfile | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(FRONTIER_PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return isCharacterProfile(parsed) ? parsed : null;
+  } catch (error) {
+    // A malformed blob must not take down the launch. Drop it so the next
+    // write starts clean rather than failing forever.
+    console.warn('[Aurelia] Stored character profile was unreadable; recreating.', error);
+    try {
+      window.localStorage.removeItem(FRONTIER_PROFILE_STORAGE_KEY);
+    } catch {
+      /* storage may be disabled entirely; the in-memory sheet still works */
+    }
+    return null;
+  }
+}
+
+/** Persists the sheet. A storage failure warns but never blocks the launch. */
+export function saveFrontierCharacterProfile(profile: ICharacterProfile): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(FRONTIER_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch (error) {
+    // Quota exceeded or storage disabled (private mode). The session still
+    // plays; only the save is lost, so warn rather than block.
+    console.warn('[Aurelia] Could not persist character profile.', error);
+  }
+}
+
+/** Removes the stored sheet. Used by the admin panel's "new character". */
+export function clearFrontierCharacterProfile(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(FRONTIER_PROFILE_STORAGE_KEY);
+  } catch {
+    /* nothing to do; the profile is already unreachable */
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+export class AureliaAttributeAllocator {
+  private readonly root: HTMLDivElement | null;
+  private readonly listeners: Array<() => void> = [];
+  private disposed = false;
+
+  private archetypeId: FrontierArchetypeId = 'ranger';
+  private allocation: FrontierAttributeAllocation = { strength: 0, dexterity: 0, vitality: 0, energy: 0 };
+  private hardcore = false;
+  private name = 'Wayfarer';
+
+  // Cached nodes written during render, so a click never re-walks the subtree.
+  private readonly archetypeButtons = new Map<FrontierArchetypeId, HTMLButtonElement>();
+  private readonly attrValues = new Map<keyof FrontierAttributeAllocation, HTMLDivElement>();
+  private readonly statValues = new Map<string, HTMLDivElement>();
+  private pointsLabel: HTMLDivElement | null = null;
+  private noteElement: HTMLDivElement | null = null;
+  private hardcoreInput: HTMLInputElement | null = null;
+  private nameInput: HTMLInputElement | null = null;
+
+  /**
+   * @param sessionId recorded on the sheet for diagnostics.
+   * @param onChange fires whenever the sheet changes, so the embedding screen
+   *   can keep its own confirm button in sync. Allocates one object per change
+   *   (a click), never per frame.
+   */
+  constructor(
+    private readonly sessionId: string,
+    private readonly onChange: ((profile: ICharacterProfile) => void) | null = null,
+  ) {
+    this.root = typeof document === 'undefined' ? null : this.buildDom();
+    this.load();
+  }
+
+  /** The element to insert into the character-select panel. */
+  getElement(): HTMLElement | null {
+    return this.root;
+  }
+
+  /** The current sheet. Safe to call at any time; never null. */
+  getProfile(): ICharacterProfile {
+    const trimmed = this.name.trim();
+    return {
+      version: 1,
+      name: trimmed.length > 0 ? trimmed.slice(0, 24) : FRONTIER_ARCHETYPES[this.archetypeId].label,
+      archetypeId: this.archetypeId,
+      allocation: { ...this.allocation },
+      hardcore: this.hardcore,
+      // The job is sworn at a settlement, never at character creation.
+      jobId: 'neutral',
+      createdAtMs: engineTime.now(),
+      sessionId: this.sessionId,
+    };
+  }
+
+  /** Persists the sheet immediately. Called by the embedding screen on confirm. */
+  commit(): ICharacterProfile {
+    const profile = this.getProfile();
+    saveFrontierCharacterProfile(profile);
+    return profile;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const remove of this.listeners) remove();
+    this.listeners.length = 0;
+    this.archetypeButtons.clear();
+    this.attrValues.clear();
+    this.statValues.clear();
+    this.root?.remove();
+  }
+
+  // ── State ──────────────────────────────────────────────────────────────
+
+  /** Restores the stored sheet, or seeds a default one. */
+  private load(): void {
+    const stored = loadFrontierCharacterProfile();
+    const archetypeId: FrontierArchetypeId =
+      stored && (FRONTIER_ARCHETYPE_IDS as readonly string[]).includes(stored.archetypeId)
+        ? stored.archetypeId
+        : 'ranger';
+    this.archetypeId = archetypeId;
+    this.allocation = stored
+      ? { ...stored.allocation }
+      : { ...FRONTIER_ARCHETYPES[archetypeId].baseAllocation };
+    this.hardcore = stored?.hardcore ?? false;
+    this.name = stored?.name ?? FRONTIER_ARCHETYPES[archetypeId].label;
+    if (this.hardcoreInput) this.hardcoreInput.checked = this.hardcore;
+    if (this.nameInput) this.nameInput.value = this.name;
+    this.render();
+  }
+
+  private setArchetype(archetypeId: FrontierArchetypeId): void {
+    if (this.archetypeId === archetypeId) return;
+    this.archetypeId = archetypeId;
+    // Re-base on archetype switch. The free points are spent ON TOP of the
+    // base, so a player who invested points into a Ranger does not silently
+    // carry a Vanguard's allocation forward.
+    this.allocation = { ...FRONTIER_ARCHETYPES[archetypeId].baseAllocation };
+    this.setNote('');
+    this.render();
+    this.emit();
+  }
+
+  /**
+   * Moves one point into `key`, taken from the largest other pool.
+   *
+   * Spending is not "decrement a free counter": with four attributes sharing a
+   * pool, taking from the largest keeps the sheet balanced and matches the D2
+   * UI. A player who wants a specific distribution uses the minus buttons.
+   */
+  private spendPoint(key: keyof FrontierAttributeAllocation): void {
+    if (getRemainingAttributePoints(this.allocation) <= 0) {
+      this.setNote('No attribute points remain.');
+      return;
+    }
+    const source = this.findLargestOtherKey(key);
+    if (!source) {
+      this.setNote('Every other attribute is already at zero.');
+      return;
+    }
+    this.allocation[source] = Math.max(0, this.allocation[source] - 1);
+    this.allocation[key] += 1;
+    this.setNote('');
+    this.render();
+    this.emit();
+  }
+
+  /** Refunds a point, floored at the archetype's base allocation. */
+  private refundPoint(key: keyof FrontierAttributeAllocation): void {
+    const base = FRONTIER_ARCHETYPES[this.archetypeId].baseAllocation;
+    if (this.allocation[key] <= base[key]) {
+      const label = ATTRIBUTE_ROWS.find((row) => row.key === key)?.label ?? key;
+      this.setNote(`${label} is at its base value.`);
+      return;
+    }
+    this.allocation[key] -= 1;
+    this.setNote('');
+    this.render();
+    this.emit();
+  }
+
+  private findLargestOtherKey(exclude: keyof FrontierAttributeAllocation): keyof FrontierAttributeAllocation | null {
+    let best: keyof FrontierAttributeAllocation | null = null;
+    let bestValue = -1;
+    for (const row of ATTRIBUTE_ROWS) {
+      if (row.key === exclude) continue;
+      const value = this.allocation[row.key];
+      if (value > bestValue) {
+        bestValue = value;
+        best = row.key;
+      }
+    }
+    return bestValue > 0 ? best : null;
+  }
+
+  /** Spends the free points round-robin. Deterministic, so it can be re-rolled. */
+  private autoFill(): void {
+    const base = FRONTIER_ARCHETYPES[this.archetypeId].baseAllocation;
+    this.allocation = { ...base };
+    let remaining = FRONTIER_ATTRIBUTE_POINTS;
+    let index = 0;
+    while (remaining > 0) {
+      const row = ATTRIBUTE_ROWS[index % ATTRIBUTE_ROWS.length];
+      this.allocation[row.key] += 1;
+      remaining -= 1;
+      index += 1;
+    }
+    this.setNote('');
+    this.render();
+    this.emit();
+  }
+
+  private emit(): void {
+    this.onChange?.(this.getProfile());
+  }
+
+  private setNote(message: string): void {
+    if (this.noteElement) this.noteElement.textContent = message;
+  }
+
+  // ── DOM ────────────────────────────────────────────────────────────────
+
+  private buildDom(): HTMLDivElement {
+    const root = document.createElement('div');
+    root.id = 'aurelia-attribute-allocator';
+    root.style.cssText = STYLE.root;
+
+    const archetypeHeading = document.createElement('div');
+    archetypeHeading.textContent = 'ARCHETYPE';
+    archetypeHeading.style.cssText = STYLE.heading;
+    root.appendChild(archetypeHeading);
+
+    const archetypeRow = document.createElement('div');
+    archetypeRow.style.cssText = STYLE.archetypeRow;
+    for (const id of FRONTIER_ARCHETYPE_IDS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = FRONTIER_ARCHETYPES[id].label;
+      button.style.cssText = STYLE.archetype;
+      button.title = FRONTIER_ARCHETYPES[id].blurb;
+      this.track(button, 'click', () => this.setArchetype(id));
+      archetypeRow.appendChild(button);
+      this.archetypeButtons.set(id, button);
+    }
+    root.appendChild(archetypeRow);
+
+    const attrHeading = document.createElement('div');
+    attrHeading.textContent = `ATTRIBUTES — ${FRONTIER_ATTRIBUTE_POINTS} POINTS`;
+    attrHeading.style.cssText = STYLE.heading;
+    root.appendChild(attrHeading);
+
+    for (const row of ATTRIBUTE_ROWS) {
+      const wrapper = document.createElement('div');
+      wrapper.style.cssText = STYLE.attrRow;
+
+      const label = document.createElement('div');
+      label.textContent = row.label;
+      label.style.cssText = STYLE.attrLabel;
+      wrapper.appendChild(label);
+
+      const track = document.createElement('div');
+      track.style.cssText = [
+        'position:relative', 'height:6px', 'border-radius:3px',
+        'background:rgba(255,255,255,0.08)', 'overflow:hidden',
+      ].join(';');
+      const fill = document.createElement('div');
+      // Tagged so render() can resize it without a per-render querySelector.
+      fill.dataset.attrBar = row.key;
+      fill.style.cssText = [
+        'position:absolute', 'left:0', 'top:0', 'height:100%', 'width:0%',
+        'background:linear-gradient(90deg,#8a6a32,#f2d06b)', 'transition:width 140ms ease',
+      ].join(';');
+      track.appendChild(fill);
+      wrapper.appendChild(track);
+
+      const value = document.createElement('div');
+      value.style.cssText = STYLE.attrValue;
+      wrapper.appendChild(value);
+      this.attrValues.set(row.key, value);
+
+      const minus = document.createElement('button');
+      minus.type = 'button';
+      minus.textContent = '−';
+      minus.style.cssText = STYLE.stepButton;
+      this.track(minus, 'click', () => this.refundPoint(row.key));
+      wrapper.appendChild(minus);
+
+      const plus = document.createElement('button');
+      plus.type = 'button';
+      plus.textContent = '+';
+      plus.style.cssText = STYLE.stepButton;
+      this.track(plus, 'click', () => this.spendPoint(row.key));
+      wrapper.appendChild(plus);
+
+      root.appendChild(wrapper);
+    }
+
+    const points = document.createElement('div');
+    points.style.cssText = STYLE.points;
+    root.appendChild(points);
+    this.pointsLabel = points;
+
+    const statHeading = document.createElement('div');
+    statHeading.textContent = 'RESULTING PROFILE';
+    statHeading.style.cssText = STYLE.heading;
+    root.appendChild(statHeading);
+
+    const statGrid = document.createElement('div');
+    statGrid.style.cssText = STYLE.statGrid;
+    for (const key of STAT_KEYS) {
+      const box = document.createElement('div');
+      box.style.cssText = STYLE.statBox;
+      const label = document.createElement('div');
+      label.textContent = key.toUpperCase();
+      label.style.cssText = STYLE.statKey;
+      box.appendChild(label);
+      const value = document.createElement('div');
+      value.style.cssText = STYLE.statValue;
+      box.appendChild(value);
+      statGrid.appendChild(box);
+      this.statValues.set(key, value);
+    }
+    root.appendChild(statGrid);
+
+    const loadout = document.createElement('div');
+    loadout.style.cssText = 'font-size:11px;color:#9d9683;line-height:1.5;';
+    root.appendChild(loadout);
+    this.statValues.set('loadout', loadout);
+
+    const options = document.createElement('div');
+    options.style.cssText = 'display:flex;gap:14px;align-items:center;flex-wrap:wrap;';
+
+    const nameLabel = document.createElement('label');
+    nameLabel.style.cssText = 'display:flex;gap:6px;align-items:center;font-size:12px;color:#e0d4b6;';
+    const nameCaption = document.createElement('span');
+    nameCaption.textContent = 'Name';
+    nameLabel.appendChild(nameCaption);
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.maxLength = 24;
+    nameInput.style.cssText = STYLE.nameInput;
+    this.track(nameInput, 'input', () => {
+      this.name = nameInput.value;
+    });
+    nameLabel.appendChild(nameInput);
+    options.appendChild(nameLabel);
+    this.nameInput = nameInput;
+
+    const hardcoreLabel = document.createElement('label');
+    hardcoreLabel.style.cssText = STYLE.hardcore;
+    const hardcoreInput = document.createElement('input');
+    hardcoreInput.type = 'checkbox';
+    this.track(hardcoreInput, 'change', () => {
+      this.hardcore = hardcoreInput.checked;
+      this.setNote(
+        this.hardcore ? 'Hardcore: this character sheet is permanent.' : '',
+      );
+    });
+    hardcoreLabel.appendChild(hardcoreInput);
+    const hardcoreText = document.createElement('span');
+    hardcoreText.textContent = 'Hardcore (permadeath)';
+    hardcoreLabel.appendChild(hardcoreText);
+    options.appendChild(hardcoreLabel);
+    this.hardcoreInput = hardcoreInput;
+
+    const autoFillButton = document.createElement('button');
+    autoFillButton.type = 'button';
+    autoFillButton.textContent = 'Auto-fill';
+    autoFillButton.style.cssText = [
+      'padding:4px 9px', 'background:#5c4322', 'color:#f4e8cc',
+      'border:1px solid #8a6a32', 'border-radius:3px', 'cursor:pointer',
+      'font-family:Georgia,serif', 'font-size:11px',
+    ].join(';');
+    this.track(autoFillButton, 'click', () => this.autoFill());
+    options.appendChild(autoFillButton);
+
+    root.appendChild(options);
+
+    const note = document.createElement('div');
+    note.style.cssText = STYLE.note;
+    root.appendChild(note);
+    this.noteElement = note;
+
+    return root;
+  }
+
+  /** Re-renders the data-bound nodes. Runs on clicks only, never per frame. */
+  private render(): void {
+    const archetype = FRONTIER_ARCHETYPES[this.archetypeId];
+
+    for (const [id, button] of this.archetypeButtons) {
+      button.style.cssText = id === this.archetypeId
+        ? `${STYLE.archetype};${STYLE.archetypeActive}`
+        : STYLE.archetype;
+    }
+
+    for (const row of ATTRIBUTE_ROWS) {
+      const value = this.attrValues.get(row.key);
+      if (value) value.textContent = String(this.allocation[row.key]);
+      const bar = this.root?.querySelector<HTMLElement>(`[data-attr-bar="${row.key}"]`);
+      if (bar) {
+        // Normalised against a generous ceiling so the bar is a readable
+        // relative signal rather than a misleading "percent of maximum".
+        bar.style.width = `${Math.min(100, (this.allocation[row.key] / 60) * 100).toFixed(1)}%`;
+      }
+    }
+
+    const remaining = getRemainingAttributePoints(this.allocation);
+    if (this.pointsLabel) {
+      this.pointsLabel.textContent = remaining > 0
+        ? `${remaining} point${remaining === 1 ? '' : 's'} remaining`
+        : 'All points allocated';
+    }
+
+    // The preview comes from the SAME derivation the runtime applies, so these
+    // numbers cannot disagree with the numbers the player actually gets.
+    const derived = deriveFrontierStats(archetype, this.allocation);
+    this.setStat('Health', String(derived.maxHealth));
+    this.setStat('Mana', String(derived.maxMana));
+    this.setStat('Speed', derived.moveSpeed.toFixed(2));
+    this.setStat('Damage', `${Math.round(derived.damageMultiplier * 100)}%`);
+
+    const loadout = this.statValues.get('loadout');
+    if (loadout) {
+      const items = archetype.startItems.map((item) => item.label).join(' · ');
+      loadout.textContent = `${items}. Skill: ${archetype.signatureAbilityLabel}.`;
+    }
+  }
+
+  private setStat(key: string, value: string): void {
+    const node = this.statValues.get(key);
+    if (node) node.textContent = value;
+  }
+
+  /** Registers a listener and its inverse for `dispose()`. */
+  private track(target: EventTarget, type: string, handler: EventListener): void {
+    target.addEventListener(type, handler);
+    this.listeners.push(() => target.removeEventListener(type, handler));
+  }
+}

@@ -12,6 +12,13 @@ import * as path from 'path';
 import { EventEmitter } from 'events';
 import { CATALOG_MAP, CatalogItem } from '../data/itemCatalog';
 import { generateDeterministicItemId } from '../utils/DeterministicIdHash';  // ─ TIER 0D: Deterministic IDs ─
+import {
+  kindFitsSlot,
+  normalizeEquipment,
+  slotsForKind,
+  type EquipmentMap,
+  type EquipmentSlot,
+} from '@shared/contracts';
 
 // ─── Shared types (must match client) ────────────────────────────────────────
 
@@ -30,6 +37,17 @@ export interface GridInventory {
   cols:           number;
   rows:           number;
   items:          GridItem[];
+  /**
+   * Slot -> instanceId. The whole equipment system lives here.
+   *
+   * `equippedWeapon` / `equippedArmor` are KEPT, deliberately, as derived
+   * mirrors of `equipment.weapon` / `equipment.armor`. Two consumers outside this
+   * file read them — `dropItem`'s client-side counterpart and anything reading a
+   * saved inventory — and a field that vanishes is a silent data loss, whereas a
+   * field that is written in the same three lines as its source cannot drift.
+   * They are projections, not inputs: nothing may write them directly.
+   */
+  equipment:      EquipmentMap;
   equippedWeapon: string | null;
   equippedArmor:  string | null;
   version:        number;
@@ -119,6 +137,7 @@ function makeDefaultInventory(playerId: string): GridInventory {
     cols: GRID_COLS,
     rows: GRID_ROWS,
     items,
+    equipment: { weapon: items[1].instanceId },
     equippedWeapon: items[1].instanceId,
     equippedArmor:  null,
     version: 1,
@@ -166,6 +185,48 @@ function canPlace(
   return true;
 }
 
+/**
+ * Rewrites the legacy single-slot fields from `equipment`.
+ *
+ * Called after every mutation rather than at read time, so the two can never be
+ * out of step on disk. The alternative — deriving them in a getter — does not
+ * exist for a plain interface, which is exactly why the projection has to be
+ * written out somewhere and the somewhere has to be one function.
+ */
+function projectLegacyFields(inv: GridInventory): void {
+  inv.equippedWeapon = inv.equipment.weapon ?? null;
+  inv.equippedArmor  = inv.equipment.armor  ?? null;
+}
+
+/**
+ * Drops equipment entries pointing at instances the inventory no longer holds.
+ *
+ * Reachable by migration and by drop. The invariant is that every value in
+ * `equipment` is an `instanceId` present in `items`; without it, a slot can
+ * name something the player does not own, and the UI's first job on render is
+ * to decide what to draw for a hole.
+ */
+function pruneEquipmentToOwnedItems(inv: GridInventory): void {
+  const owned = new Set(inv.items.map((i) => i.instanceId));
+  for (const [slot, instanceId] of Object.entries(inv.equipment)) {
+    if (!owned.has(instanceId)) delete inv.equipment[slot as EquipmentSlot];
+  }
+}
+
+/**
+ * Sets every `equipped` flag in `items` from `equipment`, in one pass.
+ *
+ * `equipped` predates the slot system and is a plain boolean, so an item in any
+ * slot is `true`. Recomputing it wholesale — rather than flipping the one item
+ * being touched — is what stops the flag from going stale after a drop or a
+ * migration, where the item that lost its slot is not the item that was passed
+ * in.
+ */
+function syncEquippedFlags(inv: GridInventory): void {
+  const worn = new Set(Object.values(inv.equipment));
+  for (const it of inv.items) it.equipped = worn.has(it.instanceId);
+}
+
 // ─── InventoryManager ────────────────────────────────────────────────────────
 
 export class InventoryManager {
@@ -179,12 +240,43 @@ export class InventoryManager {
 
   /** Load from disk or create a default inventory. */
   getOrCreate(playerId: string): GridInventory {
-    if (this.cache.has(playerId)) return this.cache.get(playerId)!;
+    const cached = this.cache.get(playerId);
+    if (cached) return cached;
 
     const loaded = loadFromDisk(playerId);
-    const inv    = loaded ?? makeDefaultInventory(playerId);
-    this.cache.set(playerId, inv);
-    return inv;
+    if (!loaded) {
+      const fresh = makeDefaultInventory(playerId);
+      this.cache.set(playerId, fresh);
+      return fresh;
+    }
+
+    // MIGRATION. Every inventory written before the equipment system existed
+    // comes back from `loadFromDisk` without an `equipment` field — it is a
+    // plain `JSON.parse`, so there is no schema to reject it against. Left
+    // alone, `loaded.equipment` is `undefined`, and the first `equipment.helm`
+    // read throws for exactly the players who have played longest.
+    //
+    // Seeded from the legacy pair rather than from `{}` so an old save does not
+    // come back naked: it had an equipped weapon, and that fact is still in the
+    // file, in the only place it could be.
+    const legacy: EquipmentMap = {};
+    if (typeof loaded.equippedWeapon === 'string') legacy.weapon = loaded.equippedWeapon;
+    if (typeof loaded.equippedArmor === 'string') legacy.armor = loaded.equippedArmor;
+
+    loaded.equipment = { ...normalizeEquipment(loaded), ...legacy };
+    // A stale legacy pointer to something the player no longer carries would
+    // otherwise render a paper doll slot pointing at a dropped item.
+    pruneEquipmentToOwnedItems(loaded);
+    projectLegacyFields(loaded);
+
+    // Written back immediately so the migration is a one-time event rather than
+    // a per-boot one, and so a player who never equips anything still ends up
+    // with a file that matches the current shape.
+    saveToDisk(loaded);
+    this.diskWriteCount += 1;
+
+    this.cache.set(playerId, loaded);
+    return loaded;
   }
 
   /** Return cached inventory (null if player has not yet connected). */
@@ -255,6 +347,66 @@ export class InventoryManager {
   }
 
   /**
+   * Give a DISTINCT item instance, carrying metadata, never stacked.
+   *
+   * Added in Phase 4 because `giveItem` stacks, and stacking destroys
+   * per-instance state: the pushed record has no `metadata`, so crediting a +12
+   * sword into an inventory already holding three +0 swords produces one
+   * quantity-4 sword with no enhancement level. The roll happened, the drop was
+   * consumed, and the smith's result was gone — with no error anywhere.
+   *
+   * The cost of not stacking is one grid cell per dropped weapon, which is the
+   * correct trade. A cell is recoverable; a vanished +12 is not.
+   */
+  giveInstance(
+    playerId: string,
+    itemId: string,
+    quantity = 1,
+    metadata: Record<string, unknown> = {},
+  ): OpResult {
+    const inv = this.getOrCreate(playerId);
+    const def = CATALOG_MAP.get(itemId);
+    if (!def) return { ok: false, reason: `Unknown item id: ${itemId}`, inventory: inv };
+
+    const qty = Math.max(1, Math.min(quantity, def.maxStack));
+
+    // Copied, never aliased. `metadata` is the caller's object — the smith roll
+    // result — and storing it by reference would let a later mutation of that
+    // object rewrite an item's enhancement level after the fact. The +12 was
+    // rolled once; it does not get to change its mind.
+    const bag: Record<string, unknown> = { ...metadata };
+
+    for (let y = 0; y <= inv.rows - def.gridH; y++) {
+      for (let x = 0; x <= inv.cols - def.gridW; x++) {
+        if (canPlace(inv, null, itemId, x, y)) {
+          inv.items.push({
+            instanceId: makeInstanceId(),
+            itemId,
+            gridX: x,
+            gridY: y,
+            quantity: qty,
+            equipped: false,
+            metadata: bag,
+          });
+          inv.version++;
+          saveToDisk(inv);
+          this.diskWriteCount += 1;
+          this.mutationCount += 1;
+          this.events.emit('changed', {
+            action: 'give-instance',
+            playerId,
+            itemId,
+            instanceId: inv.items[inv.items.length - 1].instanceId,
+          });
+          return { ok: true, inventory: inv };
+        }
+      }
+    }
+
+    return { ok: false, reason: 'Inventory full — no space for item', inventory: inv };
+  }
+
+  /**
    * Move an item to a new grid position.
    * Validates bounds and overlap before applying.
    */
@@ -278,31 +430,60 @@ export class InventoryManager {
   }
 
   /**
-   * Toggle equip state for a given item in the specified slot.
-   * Un-equips any previously equipped item in the same slot.
+   * Equip an item into a slot, or take it back out if it is already there.
+   *
+   * Generalised from the old `'weapon' | 'armor'` pair. Three things the old
+   * version did not have to do, because with two slots there was nothing to get
+   * wrong:
+   *
+   *   1. Check the item is wearable at all. `def.equipment` is undefined for
+   *      every potion and bullet in the catalog, and an equip request for one of
+   *      those used to be impossible only because the client had no way to send
+   *      it.
+   *   2. Check the KIND fits the slot. A helmet must not go on a finger. This is
+   *      the check that keeps `equipment` from becoming a bag of nonsense: it is
+   *      a plain record, so nothing downstream would ever notice.
+   *   3. Clear the OLD occupant. A single-slot toggle could get away with
+   *      clearing one id; with rings there are two, and the displaced item has to
+   *      come off cleanly or two things end up claiming to be worn.
    */
-  toggleEquip(playerId: string, instanceId: string, slot: 'weapon' | 'armor'): OpResult {
+  toggleEquip(playerId: string, instanceId: string, slot: EquipmentSlot): OpResult {
     const inv  = this.getOrCreate(playerId);
     const item = inv.items.find((i) => i.instanceId === instanceId);
     if (!item) return { ok: false, reason: 'Item instance not found', inventory: inv };
 
-    const slotKey: keyof GridInventory = slot === 'weapon' ? 'equippedWeapon' : 'equippedArmor';
-    const currentId = inv[slotKey] as string | null;
-
-    if (currentId === instanceId) {
-      // Un-equip
-      (inv as any)[slotKey] = null;
-      item.equipped = false;
-    } else {
-      // Un-equip old item
-      if (currentId) {
-        const old = inv.items.find((i) => i.instanceId === currentId);
-        if (old) old.equipped = false;
-      }
-      (inv as any)[slotKey] = instanceId;
-      item.equipped = true;
+    const def = CATALOG_MAP.get(item.itemId);
+    const kind = def?.equipment;
+    if (!kind) return { ok: false, reason: `${item.itemId} is not equipment`, inventory: inv };
+    if (!kindFitsSlot(kind, slot)) {
+      return { ok: false, reason: `A ${kind} cannot go in the ${slot} slot`, inventory: inv };
     }
 
+    if (inv.equipment[slot] === instanceId) {
+      // Unequip. Deletes rather than nulls — `Partial` means absent IS empty.
+      delete inv.equipment[slot];
+    } else {
+      const displacedId = inv.equipment[slot];
+      if (displacedId) delete inv.equipment[slot];
+      // A ring moved between fingers must not leave a ghost on the old one.
+      // Only relevant for multi-slot kinds, hence the guard rather than a loop
+      // over all slots: for a single-slot kind `slot` IS its only slot, and the
+      // delete above already handled it.
+      if (slotsForKind(kind).length > 1) {
+        for (const other of slotsForKind(kind)) {
+          if (other !== slot && inv.equipment[other] === instanceId) delete inv.equipment[other];
+        }
+      }
+      inv.equipment[slot] = instanceId;
+      // The displaced item is deliberately not announced separately. The
+      // `toggle_equip` event below already describes the whole operation, and an
+      // event fired here — before `version++` and before the save — would reach
+      // listeners with a state that is not on disk yet.
+    }
+
+    pruneEquipmentToOwnedItems(inv);
+    syncEquippedFlags(inv);
+    projectLegacyFields(inv);
     inv.version++;
     saveToDisk(inv);
     this.diskWriteCount += 1;
@@ -320,8 +501,17 @@ export class InventoryManager {
     if (idx === -1) return { ok: false, reason: 'Item instance not found', inventory: inv };
 
     const item = inv.items[idx];
-    if (inv.equippedWeapon === instanceId) inv.equippedWeapon = null;
-    if (inv.equippedArmor  === instanceId) inv.equippedArmor  = null;
+
+    // Every slot, not just the two legacy ones. A dropped helmet that left
+    // `equipment.helm` pointing at itself would be the worst shape of this bug:
+    // the paper doll renders a helmet the player no longer owns, and nothing
+    // anywhere reports an error.
+    for (const [slot, wornId] of Object.entries(inv.equipment)) {
+      if (wornId === instanceId) delete inv.equipment[slot as EquipmentSlot];
+    }
+    pruneEquipmentToOwnedItems(inv);
+    syncEquippedFlags(inv);
+    projectLegacyFields(inv);
 
     inv.items.splice(idx, 1);
     inv.version++;
@@ -329,6 +519,121 @@ export class InventoryManager {
     this.diskWriteCount += 1;
     this.mutationCount += 1;
     this.events.emit('changed', { action: 'drop', playerId, instanceId });
+    return { ok: true, inventory: inv };
+  }
+
+  /**
+   * Remove a PARTIAL quantity of an item, by item id rather than by instance.
+   *
+   * Added 2026-10-02 for the server-side gold balance check, which debits a
+   * price rather than dropping a stack. `dropItem` could not express that: it
+   * takes an `instanceId` and removes the WHOLE stack, so "take 1,500 gold" from
+   * a stack of 400 was inexpressible, and the nearest reachable behaviour —
+   * deleting the stack — would have destroyed the remainder.
+   *
+   * Drains ACROSS stacks, because a stackable is not guaranteed to be one stack.
+   * `giveItem` pushes a second `GridItem` of the same id once the first hits
+   * `maxStack`, and `gold_coin` caps at 99 while the tiered denominations cap at
+   * 999 — so a player holding 400 gold genuinely does have more than one gold
+   * `GridItem`, and a checker that summed only the first would under-report.
+   *
+   * ORDER IS LARGEST-STACK-FIRST, and deliberately so: draining the biggest
+   * stack empties the most slots in the fewest removals, and it makes the
+   * resulting grid layout stable for a given balance rather than dependent on
+   * the order the player happened to loot in.
+   *
+   * ALL-OR-NOTHING. The balance is checked before anything is removed and the
+   * method returns `false` having changed nothing if it is short. A partial debit
+   * that quietly charged 900 of a 1,500 price would leave the player short with
+   * no indication that anything went wrong.
+   */
+  removeItem(playerId: string, itemId: string, quantity = 1): OpResult {
+    const inv = this.getOrCreate(playerId);
+    const def = CATALOG_MAP.get(itemId);
+    if (!def) return { ok: false, reason: `Unknown item id: ${itemId}`, inventory: inv };
+
+    const wanted = Math.floor(quantity);
+    if (!Number.isFinite(wanted) || wanted <= 0) {
+      return { ok: false, reason: 'Quantity must be a positive integer', inventory: inv };
+    }
+
+    const matching = inv.items.filter((i) => i.itemId === itemId);
+    const available = matching.reduce((sum, i) => sum + i.quantity, 0);
+    if (available < wanted) {
+      return { ok: false, reason: 'Not enough items', inventory: inv };
+    }
+
+    // Largest stack first — see the method comment.
+    const ordered = [...matching].sort((a, b) => b.quantity - a.quantity);
+    let remaining = wanted;
+    const emptied: GridItem[] = [];
+
+    for (const stack of ordered) {
+      if (remaining <= 0) break;
+      const taken = Math.min(stack.quantity, remaining);
+      stack.quantity -= taken;
+      remaining -= taken;
+      if (stack.quantity === 0) emptied.push(stack);
+    }
+
+    for (const stack of emptied) {
+      // An emptied stack leaves no entity behind, exactly as `dropItem` argues:
+      // a zero-quantity row would be a free grid cell the player can neither see
+      // nor use, and `giveItem` would stack onto it.
+      const idx = inv.items.indexOf(stack);
+      if (idx !== -1) inv.items.splice(idx, 1);
+      for (const [slot, wornId] of Object.entries(inv.equipment)) {
+        if (wornId === stack.instanceId) delete inv.equipment[slot as EquipmentSlot];
+      }
+    }
+    if (emptied.length > 0) pruneEquipmentToOwnedItems(inv);
+
+    syncEquippedFlags(inv);
+    projectLegacyFields(inv);
+    inv.version++;
+    saveToDisk(inv);
+    this.diskWriteCount += 1;
+    this.mutationCount += 1;
+    this.events.emit('changed', { action: 'remove', playerId, itemId });
+    return { ok: true, inventory: inv };
+  }
+
+  /**
+   * Edit the metadata of an item that is ALREADY in the grid, in place.
+   *
+   * Added 2026-10-02 for the plus-tier step reward, and it exists because the
+   * obvious implementation is wrong. Reaching for `giveInstance` with new
+   * metadata creates a SECOND instance rather than editing the first, so the
+   * caller is left wanting to delete the original — and a `removeItem` by itemId
+   * cannot safely do that, because it removes the first matching stack, which by
+   * then may be the new copy. The player ends up with two weapons at two
+   * different enhancement levels, or with the wrong one deleted.
+   *
+   * Editing in place has no such failure: the instance id is stable, the grid
+   * coordinates do not move, and the player's equipped weapon stays equipped
+   * because nothing about `equipment` is touched.
+   *
+   * `metadata` REPLACES the bag rather than merging into it. Merge semantics are
+   * the trap here: a caller that wrote `{ enhancementLevel }` over a bag that
+   * also carried affixes would silently strip them, and the item would look
+   * upgraded and less valuable at the same time. Callers that want to add a key
+   * read the existing bag, spread it, and pass the result.
+   */
+  setInstanceMetadata(
+    playerId: string,
+    instanceId: string,
+    metadata: Record<string, unknown>,
+  ): OpResult {
+    const inv = this.getOrCreate(playerId);
+    const item = inv.items.find((i) => i.instanceId === instanceId);
+    if (!item) return { ok: false, reason: 'Item instance not found', inventory: inv };
+
+    item.metadata = { ...metadata };
+    inv.version++;
+    saveToDisk(inv);
+    this.diskWriteCount += 1;
+    this.mutationCount += 1;
+    this.events.emit('changed', { action: 'set_metadata', playerId, instanceId, itemId: item.itemId });
     return { ok: true, inventory: inv };
   }
 

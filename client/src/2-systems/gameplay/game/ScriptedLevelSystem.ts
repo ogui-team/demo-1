@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { gameBus } from '@engine/1-kernel/core/public-api';
+import { gameBus, setRaycastLayers } from '@engine/1-kernel/core/public-api';
 import { VFXMaker, VFX_PRESETS } from '../systems/rendering/VFXMaker';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
@@ -318,6 +318,7 @@ export class ScriptedLevelSystem {
     mesh.receiveShadow = true;
     mesh.castShadow = primitive.kind !== 'plane';
     mesh.userData.isLevelGeometry = true;
+    setRaycastLayers(mesh, ['world', 'noninteractive']);
     return mesh;
   }
 

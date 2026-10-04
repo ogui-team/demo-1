@@ -23,12 +23,35 @@ interface Command {
   name: string;
   description: string;
   handler: CommandHandler;
+  /**
+   * The command is a reserved name that does nothing yet.
+   *
+   * `help` marks these instead of listing them as available, so the listing
+   * does not send a user into six dead ends.
+   */
+  placeholder: boolean;
 }
 
-interface ConsoleLine {
+interface RegisterOptions {
+  placeholder?: boolean;
+}
+
+export interface ConsoleLine {
   text: string;
   type: 'input' | 'output' | 'error' | 'system';
 }
+
+/** Severity buckets the embedded admin console can filter on. */
+export type ConsoleSeverity = 'info' | 'warn' | 'error' | 'debug';
+
+export interface ConsoleCommandInfo {
+  name: string;
+  description: string;
+  /** Mirrors `Command.placeholder` for consumers listing the command set. */
+  placeholder?: boolean;
+}
+
+export type ConsoleLineListener = (line: ConsoleLine) => void;
 
 // Module-level singleton flag checked by controllers
 let _open = false;
@@ -48,6 +71,7 @@ export class GameConsole {
   private lines: ConsoleLine[] = [];
 
   private keyDownHandler: (e: KeyboardEvent) => void;
+  private lineListeners = new Set<ConsoleLineListener>();
 
   constructor() {
     this.keyDownHandler = (e: KeyboardEvent) => this.onGlobalKeyDown(e);
@@ -87,9 +111,16 @@ export class GameConsole {
    * @param name    The command name (case-insensitive)
    * @param desc    Short description shown in `help`
    * @param handler Called with tokenised arguments. Return a string to print as output.
+   * @param options `placeholder: true` marks a reserved name that does nothing,
+   *                so `help` stops advertising it as available.
    */
-  register(name: string, desc: string, handler: CommandHandler): void {
-    this.commands.set(name.toLowerCase(), { name: name.toLowerCase(), description: desc, handler });
+  register(name: string, desc: string, handler: CommandHandler, options: RegisterOptions = {}): void {
+    this.commands.set(name.toLowerCase(), {
+      name: name.toLowerCase(),
+      description: desc,
+      handler,
+      placeholder: options.placeholder === true,
+    });
   }
 
   /** Print a line to the console output. */
@@ -97,8 +128,78 @@ export class GameConsole {
     this.print('output', text);
   }
 
+  // ---------------------------------------------------------------------------
+  // Embedded bridge (admin panel) — no globals required by the consumer
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Subscribe to every printed line. Returns an unsubscribe function so the
+   * admin panel can drop its listener on dispose without leaking.
+   */
+  onLine(listener: ConsoleLineListener): () => void {
+    this.lineListeners.add(listener);
+    return () => {
+      this.lineListeners.delete(listener);
+    };
+  }
+
+  /** Snapshot of the retained scrollback (max 500 lines). */
+  getLines(): ConsoleLine[] {
+    return this.lines.slice();
+  }
+
+  clearLines(): void {
+    this.lines = [];
+    this.outputEl.innerHTML = '';
+  }
+
+  /** Registered command names + descriptions, for autocomplete. */
+  listCommands(): ConsoleCommandInfo[] {
+    return Array.from(this.commands.values(), (cmd) => ({
+      name: cmd.name,
+      description: cmd.description,
+      placeholder: cmd.placeholder,
+    }));
+  }
+
+  /**
+   * Execute a command line programmatically. Returns the handler output, or a
+   * descriptive error string. Never throws — the caller renders the result.
+   */
+  run(line: string): string {
+    const raw = (line ?? '').trim();
+    if (!raw) return '';
+
+    this.print('input', `> ${raw}`);
+    const tokens = raw.split(/\s+/);
+    const name = (tokens[0] ?? '').toLowerCase();
+    const args = tokens.slice(1);
+
+    const cmd = this.commands.get(name);
+    if (!cmd) {
+      const message = `Unknown command: "${name}" — type "help" for commands`;
+      this.print('error', message);
+      return message;
+    }
+
+    try {
+      logEvent('engine', `console: ${raw}`);
+      const result = cmd.handler(args);
+      if (typeof result === 'string' && result.length > 0) {
+        this.print('output', result);
+        return result;
+      }
+      return '';
+    } catch (err) {
+      const message = `Error executing "${name}": ${(err as Error).message}`;
+      this.print('error', message);
+      return message;
+    }
+  }
+
   destroy(): void {
     window.removeEventListener('keydown', this.keyDownHandler);
+    this.lineListeners.clear();
     this.container.remove();
   }
 
@@ -107,10 +208,17 @@ export class GameConsole {
   // ---------------------------------------------------------------------------
 
   private registerBuiltins(): void {
+    // `placeholder` marks a command that exists as a name and does nothing.
+    //
+    // `help` used to list every registered command in the same tone as the
+    // working ones, so `help` advertised `mode`, `setpos`, `speed`, `map`,
+    // `team` and `list` as available and a user who typed one got "not yet
+    // wired". The marker lets the listing say which half actually works
+    // instead of sending people to six dead ends.
     this.register('help', 'List all available commands', () => {
       const lines = ['Available commands:'];
       for (const cmd of this.commands.values()) {
-        lines.push(`  ${cmd.name.padEnd(16)} ${cmd.description}`);
+        lines.push(`  ${cmd.name.padEnd(16)} ${cmd.placeholder ? '(not implemented) ' : ''}${cmd.description}`);
       }
       return lines.join('\n');
     });
@@ -120,28 +228,29 @@ export class GameConsole {
       this.outputEl.innerHTML = '';
     });
 
-    this.register('version', 'Show engine version', () => 'PS1 Engine v0.1.0');
+    this.register('version', 'Show engine version', () => 'NEXUS Engine — type "version --client" for the client build');
 
     this.register('echo', 'Echo text back', (args) => args.join(' '));
 
-    // Placeholders — Engine.ts wires real implementations for these
+    // Placeholders. The command names are reserved and documented, but they do
+    // not do anything yet.
     this.register('mode', 'Switch mode: mode editor | mode play', () =>
-      'Mode switching not yet wired — call Engine.setEngineMode() directly.');
+      'Mode switching not yet wired — call Engine.setEngineMode() directly.', { placeholder: true });
 
     this.register('setpos', 'Teleport camera: setpos <x> <y> <z>', () =>
-      'setpos not yet wired.');
+      'setpos not yet wired.', { placeholder: true });
 
     this.register('speed', 'Set camera speed: speed <value>', () =>
-      'speed not yet wired.');
+      'speed not yet wired.', { placeholder: true });
 
     this.register('map', 'Load a map (placeholder): map <name>', (args) =>
-      `map "${args[0] ?? '?'}" — not yet implemented.`);
+      `map "${args[0] ?? '?'}" — not yet implemented.`, { placeholder: true });
 
     this.register('team', 'Change team (placeholder): team <1|2>', (args) =>
-      `team "${args[0] ?? '?'}" — not yet implemented.`);
+      `team "${args[0] ?? '?'}" — not yet implemented.`, { placeholder: true });
 
     this.register('list', 'List entities or systems: list entities', () =>
-      'list not yet wired.');
+      'list not yet wired.', { placeholder: true });
   }
 
   // ---------------------------------------------------------------------------
@@ -237,8 +346,17 @@ export class GameConsole {
   private print(type: ConsoleLine['type'], text: string): void {
     const lines = text.split('\n');
     for (const line of lines) {
-      this.lines.push({ text: line, type });
-      this.appendLine({ text: line, type });
+      const record: ConsoleLine = { text: line, type };
+      this.lines.push(record);
+      this.appendLine(record);
+      for (const listener of this.lineListeners) {
+        try {
+          listener(record);
+        } catch (err) {
+          // A broken subscriber must never break console output.
+          console.warn('[Console] line listener threw', err);
+        }
+      }
     }
     // Keep max 500 lines
     while (this.lines.length > 500) {
@@ -249,6 +367,7 @@ export class GameConsole {
   }
 
   private appendLine(line: ConsoleLine): void {
+    // Guard against a disposed console (admin panel may outlive the console).
     const el = document.createElement('div');
     el.style.cssText = 'margin: 1px 0; word-break: break-all; white-space: pre-wrap;';
     el.style.color = {

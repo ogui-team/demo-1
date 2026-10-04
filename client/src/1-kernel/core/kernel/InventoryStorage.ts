@@ -170,4 +170,26 @@ export class InventoryStorage {
     this.gridBuffer.fill(0, 0, activeCount * this.SLOTS_PER_PLAYER);
     this.gridMetadata.fill(0, 0, activeCount);
   }
+
+  /**
+   * Moves one dense index's data onto another, after a registry swap-remove.
+   *
+   * The grid is `SLOTS_PER_PLAYER` wide, so this is a subarray copy rather than
+   * a single element write — an off-by-one here hands a player the next entity's
+   * entire inventory, which is a far worse failure than the wrong ammo count.
+   */
+  swapDense(from: number, to: number): void {
+    if (from === to) return;
+    if (!Number.isInteger(from) || !Number.isInteger(to)) return;
+    if (from < 0 || to < 0 || from >= this.capacity || to >= this.capacity) return;
+
+    this.ammoValues[to] = this.ammoValues[from];
+    this.itemIdValues[to] = this.itemIdValues[from];
+    this.gridMetadata[to] = this.gridMetadata[from];
+    this.gridBuffer.copyWithin(
+      to * this.SLOTS_PER_PLAYER,
+      from * this.SLOTS_PER_PLAYER,
+      from * this.SLOTS_PER_PLAYER + this.SLOTS_PER_PLAYER,
+    );
+  }
 }

@@ -41,4 +41,25 @@ export class VelocityStorage {
     this.authoritativeValues[base + 1] = y;
     this.authoritativeValues[base + 2] = z;
   }
+
+  /**
+   * Moves one dense index's data onto another, after a registry swap-remove.
+   * Both pages, for the same reason as `PositionStorage.swapDense`.
+   */
+  swapDense(from: number, to: number): void {
+    if (from === to) return;
+    if (!Number.isInteger(from) || !Number.isInteger(to)) return;
+    if (from < 0 || to < 0 || from >= this.capacity || to >= this.capacity) return;
+
+    const fromBase = from * 3;
+    const toBase = to * 3;
+    for (const page of [this.values, this.authoritativeValues]) {
+      const x = page[fromBase];
+      const y = page[fromBase + 1];
+      const z = page[fromBase + 2];
+      page[toBase] = x;
+      page[toBase + 1] = y;
+      page[toBase + 2] = z;
+    }
+  }
 }

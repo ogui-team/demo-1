@@ -25,7 +25,18 @@ export class UI2DSystem {
   private readonly scene = new THREE.Scene();
   private readonly canvas = document.createElement('canvas');
   private readonly context: CanvasRenderingContext2D | null;
-  private readonly texture: THREE.CanvasTexture;
+  /**
+   * Not readonly: `syncSize()` rebuilds it whenever the viewport changes.
+   *
+   * The canvas IS this texture's backing store, and the GPU allocation is sized
+   * from it at upload time. Reassigning `canvas.width`/`canvas.height`
+   * reallocates the canvas, so the next `needsUpdate` re-uploads through
+   * `texSubImage2D` into storage that is still the OLD size — which WebGL
+   * rejects with `texSubImage: Offset+size must be <= size`. The texture is
+   * therefore recreated alongside the geometry in `syncSize()`, for the same
+   * reason the geometry already is.
+   */
+  private texture: THREE.CanvasTexture;
   private readonly mesh: THREE.Mesh;
   private readonly sizeScratch = new THREE.Vector2();
   private readonly renderPasses: TwoDRenderPass[];
@@ -45,10 +56,7 @@ export class UI2DSystem {
     this.canvas.width = 512;
     this.canvas.height = 256;
     this.context = this.canvas.getContext('2d');
-    this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.texture.magFilter = THREE.NearestFilter;
-    this.texture.minFilter = THREE.NearestFilter;
+    this.texture = this.createTexture();
     const material = new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, depthWrite: false });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(512, 256), material);
     this.mesh.position.set(256, 128, 0);
@@ -203,6 +211,20 @@ export class UI2DSystem {
     }
   }
 
+  /**
+   * Build a texture over the CURRENT canvas size.
+   *
+   * Always read the canvas dimensions at construction time rather than baking
+   * them in, so this stays correct after `syncSize()` has reallocated it.
+   */
+  private createTexture(): THREE.CanvasTexture {
+    const texture = new THREE.CanvasTexture(this.canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    return texture;
+  }
+
   private syncSize(): void {
     this.renderer.getSize(this.sizeScratch);
     const width = Math.max(256, Math.floor(this.sizeScratch.x));
@@ -211,6 +233,15 @@ export class UI2DSystem {
     this.lastSize = { width, height };
     this.canvas.width = width;
     this.canvas.height = height;
+    // The old texture's storage matches the PREVIOUS canvas size. Handing the
+    // next `needsUpdate` a canvas that grew underneath it is the texSubImage
+    // overflow, so the texture is rebuilt rather than merely flagged dirty.
+    this.texture.dispose();
+    this.texture = this.createTexture();
+    const material = this.mesh.material as THREE.MeshBasicMaterial;
+    material.map = this.texture;
+    // The map identity changed, so the material's program/uniform state is stale.
+    material.needsUpdate = true;
     this.mesh.geometry.dispose();
     this.mesh.geometry = new THREE.PlaneGeometry(width, height);
     this.mesh.position.set(width / 2, height / 2, 0);

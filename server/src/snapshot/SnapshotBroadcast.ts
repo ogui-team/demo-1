@@ -155,18 +155,46 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
 
     const relevantEntityIds = new Set<string>();
     const payloadEntities: Array<Record<string, unknown>> = [];
+    // ─ DELTA-SNAPSHOTS: STILL DELIBERATELY OFF ────────────────────────────
+    //
+    // DO NOT flip this to `false` as part of an unrelated change, and do not
+    // flip it to test the delta path. The order is: establish a green baseline
+    // HERE, on `true`, and only then switch. A break observed after switching
+    // has two candidate causes — the spawn handshake or the delta bitmask — and
+    // nothing in a failing delta run distinguishes them. A break on `true` has
+    // exactly one.
+    //
+    // This is the entity-delta path. It is unrelated to the mob-pack
+    // `forceFull` in `GameSession._gameTick` (`:1333`), which is a per-zone
+    // resend flag and is already on for its own reasons.
     const forceFull = true;
     if (forceFull) {
       forcedRefreshes += 1;
     }
 
     for (const entity of snapshotEntities) {
-      // ─ SERVER AUTHORITY HARDENING: Force-include local player ALWAYS ─
-      // CRITICAL: localPlayerId entity MUST be included regardless of distance
-      const isLocalPlayer = (entity as any).type === 'player' && isEntityControlledByPlayer(entity, player.id);
-      
-      // Include if: (1) is local player, OR (2) is within relevance radius
-      const shouldInclude = isLocalPlayer || isEntityRelevantToPlayer(player, entity, options.relevanceRadius);
+      // ─ SERVER AUTHORITY HARDENING: Force-include every PLAYER entity ─
+      //
+      // The local player and bots were force-included; a remote HUMAN was not,
+      // and fell through to the 3-D distance test alone. On a 1024 m map whose
+      // authored zone centres span ~240 m, that meant two players in different
+      // zones were never replicated to each other at all — while the lobby
+      // roster listed both, so every other signal said "they are here" and the
+      // world was silent. Nothing logged it either.
+      //
+      // A lobby holds at most `maxPlayers` humans, so this costs a handful of
+      // small entities per snapshot and removes a whole class of "same room,
+      // cannot see him" reports. World objects keep the distance filter; only
+      // players bypass it.
+      //
+      // This is the whole of the "force include" rule now: a player entity is
+      // a session participant, not a proximity-cullable world object, whether
+      // it is yours, a bot's, or another human's.
+      const isPlayerEntity = (entity as any).type === 'player';
+      const isLocalPlayer = isPlayerEntity && isEntityControlledByPlayer(entity, player.id);
+
+      const shouldInclude = isPlayerEntity
+        || isEntityRelevantToPlayer(player, entity, options.relevanceRadius);
       if (!shouldInclude) continue;
       
       relevantEntityIds.add(entity.id);
@@ -426,6 +454,10 @@ export function computeDelta<TEntity extends SnapshotEntity>(
     'name',
     'kills',
     'deaths',
+    'damageReduction',
+    'damageMultiplier',
+    'attackSpeed',
+    'moveSpeed',
     'level',
     'exp',
     'ping',

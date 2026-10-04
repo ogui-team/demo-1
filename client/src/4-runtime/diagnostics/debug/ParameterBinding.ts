@@ -14,6 +14,18 @@ export interface ParameterBinding {
   set?: (value: number | string | boolean) => void;
   options?: string[];
   getOptions?: () => string[];
+  /**
+   * Renders the value as text instead of an editable control.
+   *
+   * A binding with no `set` cannot be changed, and rendering it as a slider or a
+   * text field invited the user to try — the value then snapped back on the
+   * next refresh, or the typed text was discarded with no message. Anything
+   * that reports state rather than commanding it should set this, so the panel
+   * says up front that it is showing a value and not accepting one.
+   */
+  readOnly?: boolean;
+  /** Short explanation shown next to a read-only value. */
+  readOnlyReason?: string;
 }
 
 export interface ParameterGroup {

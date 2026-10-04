@@ -78,9 +78,12 @@ Primary files:
 - gameAudioManager
 - audioSystem
 - weaponPresentationSystem
+- cinematicCameraFlythrough (GPU tech-demo camera rig; F9 or the main-menu entry)
 
 Primary files:
 - client/src/4-runtime/runtime/bootstrap/systemRegistration.ts
+- client/src/2-systems/render/cinematic/FlythroughCameraSystem.ts
+- docs/CINEMATIC_FLYTHROUGH.md
 
 ### UI and Inventory
 

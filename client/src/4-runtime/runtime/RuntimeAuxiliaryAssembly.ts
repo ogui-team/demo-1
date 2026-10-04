@@ -23,10 +23,12 @@ import type { GameAudioManager } from '../../2-systems/gameplay/systems/audio/Ga
 import type { AudioSystem } from '../../2-systems/gameplay/systems/audio/AudioSystem';
 import type { HordeSystem } from '../../2-systems/gameplay/systems/spawning/HordeSystem';
 import type { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/PathfindingSystem';
+import type { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
 import type { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
 import type { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import type { AbilityMovementIntent, AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
 import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
+import { resolveCombatWeaponKey } from '../../2-systems/gameplay/systems/combat/WeaponContracts';
 import type { ReplaySystem } from '../../1-kernel/core/ReplaySystem';
 import type { SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 import type { VisibilitySystem } from '../../2-systems/gameplay/systems/rendering/VisibilitySystem';
@@ -84,6 +86,7 @@ export class RuntimeAuxiliaryAssembly {
   private readonly abilitySystem: AbilitySystem;
   private readonly hordeSystem: HordeSystem;
   private readonly pathfindingSystem: PathfindingSystem;
+  private readonly objectBehaviorSystem: ObjectBehaviorRuntimeSystem;
   private readonly runtimeEventQueue: RuntimeEventQueue;
   private readonly runtimeSimulationDirector: RuntimeSimulationDirector;
   private readonly runtimeDeterminismTrace: RuntimeDeterminismTrace;
@@ -157,6 +160,7 @@ export class RuntimeAuxiliaryAssembly {
     this.abilitySystem = config.abilitySystem;
     this.hordeSystem = config.hordeSystem;
     this.pathfindingSystem = config.pathfindingSystem;
+    this.objectBehaviorSystem = config.objectBehaviorSystem;
     this.runtimeEventQueue = new RuntimeEventQueue();
     this.runtimeDeterminismTrace = new RuntimeDeterminismTrace(config.replaySystem);
     const spatialRuntimeView: ISpatialRuntimeView = {
@@ -338,7 +342,29 @@ export class RuntimeAuxiliaryAssembly {
         // in all app states — snapshots/input are internally gated by authorityMode.
         networkSyncTick: { update: (dt: number) => this.networkSyncSystem.update(dt) },
         pathfindingSystem: { update: (dt: number) => this.pathfindingSystem.update(dt) },
-        dummyEnemySystem: { update: (dt: number) => kernelMovementIntegration.getDummyEnemySystem().update(dt) },
+        // Exposes `getTrackedObjectCount` as well as `update`, so the registry entry
+        // is diagnosable. Registering only `update` produced an opaque adapter
+        // whose derived capabilities looked like a completely different class
+        // had been registered — which sent debugging down the wrong path for
+        // several rounds. The extra method costs nothing and answers the only
+        // question that matters when a behaviour "does nothing":
+        // "is this system tracking my object at all?"
+        objectBehaviorSystem: {
+          update: (dt: number) => this.objectBehaviorSystem.update(dt),
+          getTrackedObjectCount: () => this.objectBehaviorSystem.getTrackedObjectCount(),
+        },
+        // Enemy spawners and dummy simulation are PLAY-mode only.
+        // EngineController ticks every auxiliary system in EVERY app state
+        // (including `play_in_editor` and `menu`), so without this gate the
+        // `enemySpawner`/`enemySpawnPoint` entities left behind in the editor
+        // scene keep spawning enemies and the count ratchets up on every P
+        // cycle. Gating on runtime mode is what makes the editor editor-only.
+        dummyEnemySystem: {
+          update: (dt: number) => {
+            if (!Engine.isEngineInPlayMode()) return;
+            kernelMovementIntegration.getDummyEnemySystem().update(dt);
+          },
+        },
         weaponOversight: { update: () => this.updateWeaponOversight() },
         playerModelSystem: { update: (dt: number) => this.updatePlayerModelSystem(dt) },
         serverStatusMonitor: { update: (dt: number) => this.updateServerStatusMonitor(dt) },
@@ -348,15 +374,24 @@ export class RuntimeAuxiliaryAssembly {
         netGraph: { update: () => { if (this.netGraphBridge.isVisible()) this.netGraphBridge.update(0); } },
         multiplayerInput: { update: (dt: number) => this.multiplayerRuntime.updateInput(dt) },
         runtimeIssueInspector: { update: () => { if (getRuntimePerformanceMode() === RuntimePerformanceMode.DEV) this.runtimeIssueInspectorBridge.update(); } },
-        fireballViewModel: { update: (dt: number) => this.viewModelSystem.update(dt) },
-        weaponPresentation: { update: (dt: number) => this.weaponPresentationSystem.update(dt) },
         vfxMaker: this.vfxMaker,
         vfxSystem: { update: (dt: number) => this.updateVfx(dt) },
         audioSystem: { update: (dt: number) => this.audioSystem.update(dt) },
         gameAudio: { update: (dt: number) => this.updateAudio(dt) },
-        // MILESTONE 3: Camera sync as Order 99 (last), after kernel physics update completes
-        // This ensures camera reads the latest position from the kernel WriteBuffer
+        // MILESTONE 3: Camera sync, after kernel physics update completes, so the
+        // camera reads the latest position from the kernel WriteBuffer.
         localCamera: { update: () => this.updateLocalCamera() },
+        // Viewmodels LAST, immediately after the camera write.
+        //
+        // Both viewmodel systems derive their world transform from the camera
+        // every frame. Registered any earlier, they consumed the camera transform
+        // written at the end of the PREVIOUS tick while this tick's render used
+        // the new one — a one-frame (≈16 ms) lag that reads as weapon swim during
+        // fast turns. The camera must therefore be committed before they read it.
+        // Object literal order is the tick order (EngineController caches
+        // `Object.entries` of this map and iterates it verbatim).
+        fireballViewModel: { update: (dt: number) => this.viewModelSystem.update(dt) },
+        weaponPresentation: { update: (dt: number) => this.weaponPresentationSystem.update(dt) },
         ...this.spriteSystems,
       },
       combatSystem,
@@ -364,6 +399,10 @@ export class RuntimeAuxiliaryAssembly {
   }
 
   private configureOfflineDeathFlow(): void {
+    // "RESPAWN WAVE 1" is horde-mode vocabulary. Aurelia Frontier is a
+    // persistent open world with no waves, so the death overlay must not offer
+    // wave respawn there; it should auto-respawn instead. Evaluated per death,
+    // not once at init, because the active game mode is not known yet here.
     this.hitFeedbackBridge.setDeathActions({
       onRespawnWaveOne: () => this.handleOfflineRespawnWaveOneRequest(),
       onMainMenu: () => this.handleOfflineReturnToMainMenuRequest(),
@@ -409,9 +448,19 @@ export class RuntimeAuxiliaryAssembly {
     Engine.getPlayController()?.reset();
     Engine.getPlayController()?.bind(null);
 
-    this.hitFeedbackBridge.showDeathScreen(event.killedBy ?? 'THE HORDE');
+    // "RESPAWN WAVE 1" is horde-mode vocabulary. Aurelia Frontier is a
+    // persistent open world with no waves, so the overlay must not offer it
+    // there; those modes auto-respawn instead. Resolved per death, because the
+    // active game mode is only known once a session is running.
+    const activeMode = Engine.getEngineController()?.getGameMode?.() ?? null;
+    const isWaveMode = activeMode === 'horde' || activeMode === null;
+    this.hitFeedbackBridge.setDeathActionsSuppressed(!isWaveMode);
+    // Likewise, "THE HORDE" is the horde killer label. In Aurelia the player is
+    // killed by a named zone enemy, so the fallback text should name the world
+    // rather than credit a mode the player is not in.
+    const fallbackKiller = activeMode === 'aurelia_frontier' ? 'THE FRONTIER' : 'THE HORDE';
+    this.hitFeedbackBridge.showDeathScreen(event.killedBy ?? fallbackKiller);
   }
-
   private handleOfflineRespawnWaveOneRequest(): void {
     if (this.mpClient.connected) {
       return;
@@ -456,6 +505,20 @@ export class RuntimeAuxiliaryAssembly {
   private configureWeaponPresentation(): void {
     this.weaponSystem.onFire((event) => {
       this.weaponPresentationSystem.handleFire(event);
+    });
+
+    // The animation sink.
+    //
+    // `WeaponSystem.emitAnimation` has been firing `equipClip` / `fireClip` /
+    // `reloadClip` for every shot, reload and swap since those fields were
+    // added to `WEAPON_PRESETS` — and every one of them was dropped, because
+    // `emitAnimation` short-circuits when `animationSink` is null and nothing
+    // ever set it. So the viewmodel held one static pose through a full reload.
+    //
+    // Bound here, next to the fire/hit subscriptions that already make this the
+    // place where the presentation system is attached to the combat system.
+    this.weaponSystem.setAnimationSink((playerId, weaponId, clip) => {
+      this.weaponPresentationSystem.handleAnimationClip(playerId, weaponId, clip);
     });
 
     this.healthSystem.onDamage((event) => {
@@ -518,14 +581,77 @@ export class RuntimeAuxiliaryAssembly {
       if (!runtimeId) return;
       const combatKey = this.resolveToolbarCombatKey(slot.itemId);
       if (!combatKey) return;
+      // Prefer the EXACT grid instance. The slot carries one, and with two
+      // rifles in the bag only the instance-precise path equips the copy that
+      // was actually smithed to +12. The definition-keyed fallback covers a
+      // slot that has no instance yet (a freshly minted spawn weapon).
+      if (slot.instanceId && this.weaponSystem.equipInstance(runtimeId, slot.instanceId, true, true)) {
+        return;
+      }
       this.weaponSystem.equip(runtimeId, combatKey);
     });
 
-    toolbarSystem.setCooldownProvider((slot) => {
-      if (slot.itemId !== 'debug_fireball') return 0;
+    /**
+     * Toolbar cooldown overlay.
+     *
+     * WAS `slot.itemId === 'debug_fireball'` and nothing else, which meant the
+     * developer tool was the only thing in the game that ever showed a cooldown.
+     *
+     * It now asks the ability system what is ARMED on the primary slot, which is
+     * a deliberately different question from the one the fire path asks. The fire
+     * path calls `resolveInput`, which SKIPS anything that cannot activate right
+     * now — so an ability on cooldown returns "nothing is armed", and a provider
+     * built on it could never draw the meter it exists to draw. The two questions
+     * are separate on purpose and conflating them is what produced the original
+     * bug.
+     *
+     * And it no longer names an equipment slot. It asked the item system for the
+     * Spellbook's ability directly, which is the one lookup the data-driven
+     * input path exists to remove — and it would have been wrong twice over,
+     * because the armed map is the only place that knows what a PRESS would
+     * actually do.
+     *
+     * Reported against EVERY toolbar slot while something is armed, because the
+     * GAS slot is not in the toolbar at all — `ToolbarSystem` is fed exclusively
+     * by the grid and cannot show a GAS item, so the toolbar is the only place
+     * on screen where "something is on cooldown right now" could appear.
+     */
+    toolbarSystem.setCooldownProvider(() => {
       const runtimeId = this.worldRuntime.getActiveRuntimePlayerId();
       if (!runtimeId) return 0;
-      return this.abilitySystem.getCooldownFraction(runtimeId, 'ability_fireball');
+      const armed = this.abilitySystem.getArmedAbilityId(runtimeId, 'primary');
+      if (armed === null) return 0;
+      return this.abilitySystem.getCooldownFraction(runtimeId, armed);
+    });
+
+    this.bindGrantRefresh();
+  }
+
+  /**
+   * Re-derives the item→ability grant map whenever the GAS inventory changes what
+   * is worn.
+   *
+   * WITHOUT THIS, EQUIPPING A SIGIL APPEARS TO WORK AND SILENTLY DOES NOT LAST.
+   * The grant map is what stamps `sourceItemId` onto every projectile a cast
+   * creates; a map that is stale simply stamps nothing, the ability still fires,
+   * and the only thing the player discovers is that unequipping leaves the
+   * orbiting wards behind. The zero-leak guarantee is not "sometimes".
+   *
+   * BOTH THE GRANT AND THE ORPHAN SWEEP LIVE INSIDE `syncItemGrants`, because
+   * only the ability system can answer "which of these world objects were owned by
+   * an item that is no longer worn" — it is the only thing that holds the
+   * ownership keys. Doing the sweep here would mean re-deriving that map in a
+   * second place, which is the duplication this whole layer exists to remove.
+   *
+   * Bound to `equipCallbacks` because that is the channel the item system already
+   * publishes on, in BOTH directions — `equip` and `unequip` both fire it. A
+   * subscription to equip alone would leave a map that revokes nothing.
+   */
+  private bindGrantRefresh(): void {
+    const gasItems = Engine.getGasItemSystem();
+    if (gasItems === null) return;
+    gasItems.onEquipChange(({ playerId }) => {
+      this.abilitySystem.syncItemGrants(playerId);
     });
   }
 
@@ -538,7 +664,24 @@ export class RuntimeAuxiliaryAssembly {
       return {
         origin: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
         direction: { x: forward.x, y: forward.y, z: forward.z },
-        layerMask: ['player', 'world', 'environment'],
+        // `'enemy'` was missing, and it is not an optional extra.
+        //
+        // This mask is threaded into `WeaponSystem.fire` and handed to BOTH
+        // damage paths. The mesh raycast ignores it, so today the omission is
+        // invisible — but the physics fallback in `fireHitscan` uses exactly
+        // this list when no mesh resolver is installed, and with no `'enemy'` it
+        // would sweep past every mob in the world and report a clean miss. The
+        // list the fallback would have substituted on its own
+        // (`?? ['enemy', 'player', 'environment']`) is dead code, because this
+        // mask is always non-null.
+        //
+        // Every dummy registers a physics body with `layer: 'enemy'` and radius
+        // 0.42 precisely so that a bullet can find it
+        // (`DummyEnemySystem.createVisualEntity`). So `'enemy'` is not a
+        // guess: it is the layer the codebase already gives every mob, and the
+        // one that would let a shot hit a mob whose mesh is not in the scene
+        // graph.
+        layerMask: ['enemy', 'player', 'world', 'environment'],
       };
     });
 
@@ -601,10 +744,50 @@ export class RuntimeAuxiliaryAssembly {
           console.log('[CombatSystem] Early return from handlePointerDown');
           return false;
         }
+        const camera = Engine.getEngineCamera();
+
+        // ── What this press does ───────────────────────────────────────────
+        //
+        // NO BRANCHES. The handler asks the ability system which slot the press
+        // belongs to and what the highest-priority armable thing on it is, and
+        // acts on the answer. It does not know that spells exist, that a
+        // "spellbook" exists, or what priority either of them has.
+        //
+        // It used to, and the shape of the old code is why the next item was
+        // expensive to add: `const gasAbilityId = ...getActiveAbilityId(id,
+        // 'Spellbook')`, then a hardcoded cast, then the weapon. Four more
+        // categories — passive trinket, sprint, bound consumable, secondary on the
+        // same button — meant four more branches in the file that routes every
+        // click in the game.
+        //
+        // `resolveInput` also decides the FALLTHROUGH, and that is the part worth
+        // having here rather than at the call site: when the best thing on the
+        // slot cannot activate right now, it answers "weapon". So an ability on
+        // a twelve-second cooldown does not eat the gunshot, and that is a
+        // property of one function instead of a rule the caller has to remember.
+        const resolution = this.abilitySystem.resolveInput(runtimePlayerId, 'primary');
+
+        if (resolution.kind === 'ability') {
+          if (camera === null) return false;
+          const direction = new THREE.Vector3();
+          camera.getWorldDirection(direction);
+          const cast = this.abilitySystem.activateAbility(
+            runtimePlayerId,
+            resolution.abilityId,
+            { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+            { x: direction.x, y: direction.y, z: direction.z },
+            ['player', 'world', 'environment'],
+          );
+          if (cast) return true;
+          // A REFUSED cast falls through rather than swallowing the click. It
+          // should be unreachable — `resolveInput` just checked the same gates —
+          // and it is handled anyway because the alternative is a click that does
+          // nothing at all, which reads as a dropped input rather than as a rule.
+        }
+
         const toolbarSystem = Engine.getToolbarSystem();
         const activeSlot = toolbarSystem?.getActiveSlot();
         if (activeSlot?.itemId === 'debug_fireball') {
-          const camera = Engine.getEngineCamera();
           if (!camera) return false;
           const direction = new THREE.Vector3();
           camera.getWorldDirection(direction);
@@ -1369,20 +1552,9 @@ export class RuntimeAuxiliaryAssembly {
   }
 
   private resolveToolbarCombatKey(itemId: string | null | undefined): string | null {
-    if (!itemId) return null;
-    if (itemId === 'debug_fireball') return itemId;
-
-    const candidates = itemId.startsWith('weapon_')
-      ? [itemId.replace(/^weapon_/, ''), itemId]
-      : [itemId, `weapon_${itemId}`];
-
-    for (const candidate of candidates) {
-      if (this.weaponSystem.getDefinition(candidate)) {
-        return candidate;
-      }
-    }
-
-    return null;
+    // Shared with the INVENTORY_READY bridge so the toolbar and the combat
+    // layer can never disagree about which bag item is which weapon.
+    return resolveCombatWeaponKey(itemId);
   }
 
   private syncToolbarWeaponSelection(playerId: string): string | null {

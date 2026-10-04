@@ -7,14 +7,16 @@ import type { DebugOverlay } from '../../ui/DebugOverlay';
 import type { InventoryGridUI } from '../../ui/InventoryGridUI';
 import type { LightingSystem } from '@engine/2-systems/gameplay/systems/rendering/LightingSystem';
 import type { TerrainPenTool } from '../../editor/tools/TerrainPenTool';
+import type { TexturePaintTool } from '../../editor/tools/TexturePaintTool';
 import type { WallDraftingTool } from '../../editor/tools/WallDraftingTool';
 import type { SplineDraftingTool } from '../../editor/tools/SplineDraftingTool';
 import type { BiomeSystem } from '../../editor/tools/BiomeSystem';
 import type { RoomGroupingSystem } from '../../editor/tools/RoomGroupingSystem';
-type SystemRegistry = any;
 import type { GameConsole } from '../../editor/Console';
 import type { PS1RenderingPipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
+import type { RenderOriginShift } from '@engine/2-systems/render/world/RenderOriginShift';
 import type { CrunchyModernPipeline } from '@engine/2-systems/render/CrunchyModernPipeline';
+import type { DisplayController } from '@engine/2-systems/render/DisplayController';
 import type { ResourceScope } from '../../lifecycle/ResourceScope';
 
 export interface EngineConfig {
@@ -25,15 +27,15 @@ export interface EngineConfig {
 }
 
 export interface CoreOptions extends EngineConfig {}
-
 export type ExtendedConfig = Record<string, unknown>;
-
 export interface CoreEngineState extends EngineInstance {}
 
 export interface EngineInstance {
   scene: THREE.Scene;
   camera: THREE.Camera;
   renderer: THREE.WebGLRenderer;
+  /** Available only when a display service has been installed. */
+  displayController?: DisplayController;
 }
 
 export interface ContentPipelineAdapter {
@@ -62,6 +64,7 @@ export interface EngineInternalContext {
   editorPainterSystem: EditorPainterSystem | null;
   triggerVolumeTool: TriggerVolumeTool | null;
   terrainPenTool: TerrainPenTool | null;
+  texturePaintTool: TexturePaintTool | null;
   wallDraftingTool: WallDraftingTool | null;
   splineDraftingTool: SplineDraftingTool | null;
   biomeSystem: BiomeSystem | null;
@@ -95,13 +98,10 @@ export interface EngineInternalContext {
   inventoryGridUI: InventoryGridUI | null;
   toolbarSystem: ToolbarSystem | null;
   preferredRuntimePlayerId: string | null;
-  /** Central root scope living as long as the Engine instance lives. */
+  /** Root scope, disposed with the engine. */
   engineScope?: ResourceScope;
-  /** Dynamic session scope living only while in Play mode; disposed on
-   * disablePlayRuntimeLifecycle and re-created per play session. */
+  /** Session scope, disposed when leaving Play mode. */
   playScope?: ResourceScope;
-  /** Legacy cleanup array preserved for zero-breakage (old readers still
-   * work; addLifecycleCleanup writes to both this and engineScope). */
   cleanupCallbacks: Array<() => void>;
   gasDataRegistry: DataRegistry | null;
   gasAttributes: EntityAttributeStore | null;
@@ -120,4 +120,14 @@ export interface EngineInternalContext {
   baseSceneRenderTarget: THREE.WebGLRenderTarget | null;
   renderingPipeline: PS1RenderingPipeline | null;
   crunchyModernPipeline: CrunchyModernPipeline | null;
+  /**
+   * Mutable holder for the floating-origin shifter, read by the render loop on
+   * every frame.
+   *
+   * A holder rather than a plain reference because the loop is registered
+   * before the phased bootstrap constructs the shifter, and the later layer
+   * assigns it. Exposing the holder here is what lets that later layer bind the
+   * origin without `EngineBootstrapCore` owning module-level mutable state.
+   */
+  renderOrigin: { current: RenderOriginShift | null };
 }

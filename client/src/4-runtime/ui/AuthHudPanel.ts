@@ -92,6 +92,35 @@ export class AuthHudPanel {
     return this.root;
   }
 
+  /**
+   * Switch between the panel-column layout and a single horizontal row.
+   *
+   * The 2x2 button grid was correct while this was an ACCOUNT panel in the menu's
+   * right-hand accessory column — that column is a narrow vertical stack and a grid
+   * fills it. Mounted under the login art it reads as a debug panel: four chunky
+   * buttons stacked in a box, where every game that has account controls puts them in
+   * one row along the bottom, because that is the shape the eye expects there.
+   *
+   * Reversible rather than a second code path: one flag, two column counts. Two
+   * layouts would be two things to keep in step, and this panel is also mounted
+   * outside the login screen.
+   */
+  setWideLayout(enabled: boolean): void {
+    this.buttonBar.style.gridTemplateColumns = enabled
+      ? 'repeat(4, minmax(0, 1fr))'
+      : 'repeat(2, minmax(0, 1fr))';
+    // A row of four at the bottom of the screen needs a different footprint: the
+    // panel is as wide as its content instead of filling its column, and the status
+    // text is centred over the buttons rather than left-aligned above them.
+    this.root.style.width = enabled ? 'min(760px, 88vw)' : '';
+    this.root.style.flexDirection = enabled ? 'row' : 'column';
+    this.root.style.flexWrap = enabled ? 'wrap' : '';
+    this.root.style.alignItems = enabled ? 'center' : '';
+    this.buttonBar.style.flex = enabled ? '1 1 420px' : '';
+    this.messageLine.style.textAlign = enabled ? 'center' : '';
+    this.title.style.display = enabled ? 'none' : '';
+  }
+
   destroy(): void {
     this.unsubscribeAuth?.();
     this.unsubscribeAuth = null;

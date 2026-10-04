@@ -109,10 +109,21 @@ export class FeatureMenuUI {
 
   private _buildCornerHint(): void {
     this.cornerHint = document.createElement('div');
+    // Bottom-left, above the health panel, NOT top-left.
+    //
+    // The hint is permanent: it is only ever removed in `destroy()`, so it was
+    // on screen for the entire session. At `top:12px; left:12px` it sat exactly
+    // on the debug overlay's `top:12px; left:12px` — the two were written
+    // independently, landed on the same pixel, and whichever mounted last won.
+    // Turning on the debug overlay therefore pushed the features hint away, and
+    // the hint covered the overlay when the debug overlay was closed.
+    //
+    // Bottom-left is free: the HUD's health panel is anchored there, and this
+    // sits above it rather than on it.
     Object.assign(this.cornerHint.style, {
       position:      'fixed',
-      top:           '12px',
-      left:          '12px',
+      bottom:        '108px',
+      left:          '14px',
       color:         '#888',
       fontSize:      '10px',
       fontFamily:    '"Courier New", monospace',

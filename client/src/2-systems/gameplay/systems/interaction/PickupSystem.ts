@@ -58,6 +58,9 @@ export interface PickupResult {
 
 // ─── PickupSystem ─────────────────────────────────────────────────────────────
 
+/** Interaction sources that may claim the `E` press. */
+const INTERACTABLE_SOURCES = new Set(['raycast', 'proximity']);
+
 export class PickupSystem implements RoutedInputHandler {
   private em: EntityManagerAdapter;
   private im: InteractionManagerAdapter;
@@ -74,6 +77,21 @@ export class PickupSystem implements RoutedInputHandler {
    * Called synchronously on successful pickup AFTER the entity is removed.
    */
   onPickup: ((result: PickupResult) => void) | null = null;
+
+  /**
+   * Asked BEFORE the world is mutated. Return true to consume the press and do
+   * nothing else — the entity stays, no item is granted, no event is emitted.
+   *
+   * Exists because "the entity disappears and the item is in the bag" is not
+   * the only possible meaning for E. A loot container wants to show its contents
+   * and wait, and by the time `onPickup` fires the grant has already happened,
+   * so there is nothing left to intercept. Anything that needs a decision first
+   * claims the press here instead.
+   *
+   * Opt-in and last-in-the-chain: null (the default, and the state of every
+   * existing caller) reproduces the original behaviour exactly.
+   */
+  onPickupBlocked: ((result: PickupResult) => boolean) | null = null;
 
   constructor(deps: {
     entityManager:     EntityManagerAdapter;
@@ -154,6 +172,14 @@ export class PickupSystem implements RoutedInputHandler {
 
     // ── Perform pickup ──────────────────────────────────────────────────────
     const result: PickupResult = { entityId: target.entityId, interactable: ic };
+
+    // Before the destroy, and before the grant. A handler that answers true owns
+    // the press outright, so it must be able to leave the entity standing — a
+    // container that has not been emptied yet is still there when the player
+    // walks away from it.
+    if (this.onPickupBlocked?.(result) === true) {
+      return true;
+    }
 
     // Remove entity from world first (so proximity scan no longer finds it).
     this.em.destroyEntity(target.entityId);

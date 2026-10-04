@@ -44,6 +44,33 @@ interface PlayerStateSnapshot {
 }
 
 /**
+ * A REAL copy of a state snapshot.
+ *
+ * WHY THIS IS NOT `{ ...state }`
+ * -----------------------------
+ * The spread copies the top-level fields only, so `position`, `velocity` and
+ * `equipment` stay SHARED with whatever was spread. Both simulators were
+ * constructed from the same `initialState`, which means the client predictor
+ * and the server authority were writing to ONE position object. That produced
+ * failures that looked exactly like determinism breakage and were not: the
+ * client jumped, the server then read `z === 3.8` off the object it shared and
+ * refused its own jump, and the two snapshots legitimately disagreed. Four of
+ * the four failures in this file came from that aliasing, not from the engine.
+ *
+ * Nothing in this file imports engine code — it is entirely mocks — so it can
+ * say nothing at all about the real network determinism. What it CAN say is
+ * that two identical step functions fed identical inputs stay identical.
+ */
+function cloneState(state: PlayerStateSnapshot): PlayerStateSnapshot {
+  return {
+    ...state,
+    position: { ...state.position },
+    velocity: { ...state.velocity },
+    equipment: [...state.equipment],
+  };
+}
+
+/**
  * Mock Deterministic State Hash
  * In production: CRC32 of serialized entity state
  */
@@ -60,116 +87,82 @@ function computeStateHash(state: PlayerStateSnapshot): string {
 
 /**
  * Mock Client-Side Physics Predictor
+ *
+ * Also the base for the "bad server" below. Gravity is a METHOD rather than a
+ * local `const` so that a diverging server can be expressed as "this class with
+ * one number changed" — a copy-pasted body that silently drops the jump and
+ * crouch handling (which is what this file used to do) makes the test prove
+ * something other than what its name says.
  */
 class MockClientPhysicsPredictor {
   private state: PlayerStateSnapshot;
-  
+
   constructor(initialState: PlayerStateSnapshot) {
-    this.state = { ...initialState };
+    this.state = cloneState(initialState);
+  }
+
+  /** Downward acceleration. The ONE constant the divergence test changes. */
+  protected gravity(): number {
+    return 9.8;
   }
 
   processInput(input: InputFrame, deltaMs: number): PlayerStateSnapshot {
     const delta = deltaMs / 1000; // seconds
     const speed = 6; // units/sec
-    const gravity = 9.8;
-    
+    const gravity = this.gravity();
+
     // Simple movement prediction
     let dx = 0;
     let dy = 0;
-    
+
     if (input.forward) dx += speed * delta;
     if (input.backward) dx -= speed * delta;
     if (input.left) dy -= speed * delta;
     if (input.right) dy += speed * delta;
-    
+
     // Apply movement
     this.state.position.x += dx;
     this.state.position.y += dy;
-    
-    // Apply gravity
+
+    // Apply gravity. `z` is HEIGHT: a jump raises it and gravity pulls it back
+    // to the ground plane at 0, so gravity alone can never move a grounded
+    // player. Any test about a wrong gravity constant has to get someone
+    // airborne first.
     this.state.position.z -= gravity * delta * delta;
     if (this.state.position.z < 0) this.state.position.z = 0;
-    
+
     // Update state
     if (input.crouch && this.state.state !== 'crouching') {
       this.state.state = 'crouching';
     } else if (!input.crouch && this.state.state === 'crouching') {
       this.state.state = 'standing';
     }
-    
+
     if (input.jump && this.state.position.z === 0 && this.state.state === 'standing') {
       this.state.position.z = 3.8; // jump impulse
       this.state.state = 'jumping';
     }
-    
+
     this.state.lastUpdateTick++;
-    
-    return { ...this.state };
+
+    return cloneState(this.state);
   }
 
   getState(): PlayerStateSnapshot {
-    return { ...this.state };
+    return cloneState(this.state);
   }
 
   setState(newState: PlayerStateSnapshot): void {
-    this.state = { ...newState };
+    this.state = cloneState(newState);
   }
 }
 
 /**
  * Mock Server-Side Physics Authority
- * Uses identical physics logic to client predictor
+ * Uses identical physics logic to client predictor — it inherits it rather than
+ * restating it, so the two cannot drift apart by a copy-paste edit.
  */
-class MockServerPhysicsAuthority {
-  private state: PlayerStateSnapshot;
-  
-  constructor(initialState: PlayerStateSnapshot) {
-    this.state = { ...initialState };
-  }
-
-  processInput(input: InputFrame, deltaMs: number): PlayerStateSnapshot {
-    const delta = deltaMs / 1000; // seconds
-    const speed = 6; // units/sec - MUST MATCH CLIENT
-    const gravity = 9.8; // MUST MATCH CLIENT
-    
-    // Identical movement logic
-    let dx = 0;
-    let dy = 0;
-    
-    if (input.forward) dx += speed * delta;
-    if (input.backward) dx -= speed * delta;
-    if (input.left) dy -= speed * delta;
-    if (input.right) dy += speed * delta;
-    
-    // Apply movement
-    this.state.position.x += dx;
-    this.state.position.y += dy;
-    
-    // Apply gravity
-    this.state.position.z -= gravity * delta * delta;
-    if (this.state.position.z < 0) this.state.position.z = 0;
-    
-    // Update state
-    if (input.crouch && this.state.state !== 'crouching') {
-      this.state.state = 'crouching';
-    } else if (!input.crouch && this.state.state === 'crouching') {
-      this.state.state = 'standing';
-    }
-    
-    if (input.jump && this.state.position.z === 0 && this.state.state === 'standing') {
-      this.state.position.z = 3.8; // MUST MATCH CLIENT
-      this.state.state = 'jumping';
-    }
-    
-    this.state.lastUpdateTick++;
-    
-    return { ...this.state };
-  }
-
-  getState(): PlayerStateSnapshot {
-    return { ...this.state };
-  }
-}
+class MockServerPhysicsAuthority extends MockClientPhysicsPredictor {}
 
 /**
  * Random input generator
@@ -274,43 +267,43 @@ describe('Sprint 5: Determinism Chaos Gate', () => {
 
   it('Detects position desynchronization when physics constants differ', () => {
     // This test demonstrates that DIFFERENT physics constants WILL cause failures
+    //
+    // One number differs from the client and nothing else does. The previous
+    // version re-implemented the whole step function in the "bad" subclass and
+    // dropped the jump and crouch handling on the floor, so it could not tell a
+    // wrong gravity constant from a missing feature.
     class BadServerPhysics extends MockServerPhysicsAuthority {
-      processInput(input: InputFrame, deltaMs: number): PlayerStateSnapshot {
-        // Intentionally use WRONG gravity constant
-        const delta = deltaMs / 1000;
-        const speed = 6;
-        const WRONG_GRAVITY = 9.0; // Should be 9.8
-        
-        let dx = 0;
-        let dy = 0;
-        
-        if (input.forward) dx += speed * delta;
-        if (input.backward) dx -= speed * delta;
-        if (input.left) dy -= speed * delta;
-        if (input.right) dy += speed * delta;
-        
-        const state = this.getState();
-        state.position.x += dx;
-        state.position.y += dy;
-        state.position.z -= WRONG_GRAVITY * delta * delta; // WRONG!
-        if (state.position.z < 0) state.position.z = 0;
-        
-        state.lastUpdateTick++;
-        return state;
+      protected gravity(): number {
+        return 9.0; // Should be 9.8
       }
     }
 
     const badServer = new BadServerPhysics(initialState);
-    const input = generateRandomInput(0, 0);
 
-    // First frame - might match
-    const clientState1 = client.processInput(input, 100);
-    const serverState1 = badServer.processInput(input, 100);
+    // ONE deterministic input per frame, fed to BOTH sides. Two independent
+    // `generateRandomInput` draws meant a divergence could be caused by the two
+    // sides receiving different input, which is a different (and much less
+    // interesting) failure than the one named above.
+    //
+    // Frame 0 jumps. Gravity only acts on height, and a grounded player's height
+    // is pinned at 0 — so without the jump both sides sit on the ground and the
+    // wrong constant is unobservable, which is how this test used to be a coin
+    // flip on whether the jump happened to come up in the 10 frames.
+    const frames: InputFrame[] = Array.from({ length: 10 }, (_unused, index) => ({
+      seq: index,
+      ts: index * 100,
+      forward: true,
+      backward: false,
+      left: false,
+      right: true,
+      jump: index === 0,
+      crouch: false,
+      sprint: false,
+    }));
 
-    // After many frames with gravity affecting Z position, they will diverge
-    for (let i = 1; i < 10; i++) {
-      client.processInput(generateRandomInput(i, i * 100), 100);
-      badServer.processInput(generateRandomInput(i, i * 100), 100);
+    for (const input of frames) {
+      client.processInput(input, 100);
+      badServer.processInput(input, 100);
     }
 
     const clientFinal = client.getState();
@@ -359,7 +352,14 @@ describe('Sprint 5: Determinism Chaos Gate', () => {
       server.processInput(input, 100);
       
       const state = client.getState();
-      stateStrings.push(JSON.stringify(state));
+      // Numbers are measured at a fixed width. `JSON.stringify` prints 0 as
+      // "0" and 6*0.1 as "0.6000000000000001", so the raw length of a snapshot
+      // moves with the MAGNITUDE of its coordinates rather than with its shape
+      // — which is what made this gate trip on float formatting and report it
+      // as "unbounded growth". What can actually grow is the structure: a new
+      // field, a longer state name, another entry in `equipment`. All of those
+      // still move this measurement; only the digit count stops mattering.
+      stateStrings.push(JSON.stringify(state, (_key, value) => (typeof value === 'number' ? 0 : value)));
     }
 
     // All serialized state objects should be similar size (no unbounded growth)

@@ -9,6 +9,14 @@ export * from './ComponentMapper';
 export * from './MovementIntegrateSystem';
 export { InventorySystem as KernelInventorySystem } from './InventorySystem';
 export * from './EntityMigrationSystem';
+export { HitstopStorage, MAX_HITSTOP_TICKS } from './HitstopStorage';
+export {
+  ActionStateStorage,
+  FrameFlag,
+  EntityActionFlag,
+  FRAMES_PER_ACTION,
+  PERSISTENT_FLAGS_MASK,
+} from './ActionStateStorage';
 export * from './KernelCommandQueue';
 export * from './SimulationKernel';
 export * from './SnapshotReader';

@@ -2,6 +2,22 @@ export type WeaponDamageType = 'bullet' | 'explosion' | 'melee' | 'fire' | 'pois
 
 export type FireMode = 'hitscan' | 'projectile' | 'burst';
 
+/**
+ * How the trigger behaves, ORTHOGONAL to {@link FireMode}.
+ *
+ * A SEPARATE AXIS, and it has to be. `FireMode` already answers two questions
+ * at once — how the shot is DELIVERED (`hitscan` / `projectile`, which the
+ * `type` field duplicates) and how the weapon CADENCES itself (`burst`) — and
+ * `executeShot` branches on both of those meanings. Folding full-auto into that
+ * union would make `fireMode: 'auto'` mean "delivered as an auto weapon", and
+ * every existing `fireMode === 'projectile'` test would stop matching the
+ * weapons it was written for.
+ *
+ * So: `fireMode` stays delivery + cadence, `triggerMode` is the only field that
+ * says whether holding the button keeps shooting.
+ */
+export type WeaponTriggerMode = 'semi' | 'auto';
+
 export interface WeaponAnimationState {
   equipClip?: string;
   fireClip?: string;
@@ -36,6 +52,22 @@ export interface WeaponDefinition {
   reloadTime?: number;
   burstCount?: number;
   burstInterval?: number;
+  /**
+   * Base durability for the Silkroad-style +roll loop. Optional so a preset
+   * that omits it falls back to `DEFAULT_WEAPON_DURABILITY`; the per-instance
+   * worn value lives in the weapon state, not here, because two copies of the
+   * same weapon corrupt independently.
+   */
+  /**
+   * Whether holding the trigger keeps the weapon firing. Omitted means `semi`.
+   *
+   * READ by `WeaponSystem`: `semi` refuses a second shot until the trigger has
+   * been released, `auto` lets the frame tick re-fire on cooldown alone. A
+   * weapon with no `triggerMode` is single-shot per press, which is the correct
+   * default for everything that is not explicitly an automatic.
+   */
+  triggerMode?: WeaponTriggerMode;
+  maxDurability?: number;
   pickupPrefab?: string;
   projectileAssetKey?: string;
   projectilePrefab?: string;
@@ -93,10 +125,56 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     pickupPrefab: 'pickup_shotgun',
     animation: { equipClip: 'shotgun_equip', fireClip: 'shotgun_fire', reloadClip: 'shotgun_reload' },
   },
+  smg: {
+    name: 'SMG',
+    type: 'hitscan',
+    // Was `'auto'`, which is not a `FireMode` and never was: the compiler has
+    // been rejecting this preset since before the plus system. It compiled
+    // silently into `'auto'` only because nothing type-checked the package, and
+    // it behaved exactly like `'hitscan'` — `executeShot` treats every
+    // non-`'projectile'` mode as hitscan.
+    //
+    // So `'hitscan'` is not a downgrade, it is what the engine has always done
+    // here. `'auto'` was reaching for a dimension this type does not model: a
+    // TRIGGER. Note that `fireMode` is already doing two jobs — delivery
+    // (`hitscan`/`projectile`, which `type` duplicates) and cadence (`burst`) —
+    // and full-auto is a third thing again, namely "keeps firing while the
+    // trigger is held".
+    //
+    // THAT THIRD AXIS NOW EXISTS as `triggerMode`, set to `auto` below. The
+    // objection recorded here — that an authored-but-never-read field is a trap —
+    // is what kept it out for as long as it was, and it is a real objection: the
+    // weapon animation clips are the counterexample, declared and dispatched for
+    // the whole project with no sink ever registered. The field is here now
+    // because `WeaponSystem` reads it on every auto-fire tick and
+    // `WeaponSystem.fire()` refuses a second semi shot without a release. If
+    // that reader ever goes away, this field must go with it.
+    fireMode: 'hitscan',
+    triggerMode: 'auto',
+    damage: 17,
+    damageType: 'bullet',
+    fireRate: 11,
+    recoil: 0.1,
+    range: 70,
+    spread: 0.018,
+    pellets: 1,
+    magazineSize: 30,
+    reserveAmmoCap: 180,
+    initialReserveAmmo: 150,
+    autoReload: true,
+    reloadTime: 1.55,
+    pickupPrefab: 'pickup_smg',
+    animation: { equipClip: 'smg_equip', fireClip: 'smg_fire', reloadClip: 'smg_reload' },
+  },
   rifle: {
     name: 'Rifle',
     type: 'hitscan',
     fireMode: 'hitscan',
+    // Automatic, same as the SMG and for the same reason. `burstRifle` below is
+    // deliberately NOT: a burst weapon has its own cadence machinery, and giving
+    // it a held trigger on top would make the two schedulers race for the same
+    // weapon state.
+    triggerMode: 'auto',
     damage: 18,
     damageType: 'bullet',
     fireRate: 7,
@@ -200,6 +278,42 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     inventorySlot: 0,
     animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
   },
+  shortsword: {
+    name: 'Frontier Shortsword',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 34,
+    damageType: 'melee',
+    fireRate: 1.8,
+    recoil: 0.14,
+    range: 3.0,
+    spread: 0.02,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
+  },
+  longsword: {
+    name: 'Crown Longsword',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 58,
+    damageType: 'melee',
+    fireRate: 1.1,
+    recoil: 0.26,
+    range: 3.6,
+    spread: 0.03,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'longsword_equip', fireClip: 'longsword_slash' },
+  },
   spiritSwarmStaff: {
     name: 'Spirit-Swarm Staff',
     type: 'projectile',
@@ -235,9 +349,432 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     inventorySlot: 1,
     animation: { equipClip: 'blowgun_equip', fireClip: 'blowgun_fire', reloadClip: 'blowgun_reload' },
   },
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // LOOT EXPANSION — the second weapon generation.
+  //
+  // Added so an elite kill has something to say. The original thirteen are the
+  // tutorial's worth of the frontier: one gun per damage shape, one blade per
+  // hand, one caster per school. That is a fine starting set and a terrible drop
+  // table, because every kill of a given tier handed out the same thing and the
+  // player learned the id rather than the choice.
+  //
+  // These seventeen spread the same thirteen shapes across the missing axes:
+  // weight (revolver vs machine pistol), reach (karambit vs war scythe), cadence
+  // (auto shotgun vs scatter gun), and damage type (electric, poison, fire).
+  // A pool is only interesting if the entries disagree.
+  //
+  // DELIBERATELY NOT ALL STRICTLY STRONGER. A revolver hits harder than the
+  // pistol and fires a third as often; an auto shotgun deletes a room and is
+  // useless past ten metres. Flat power curves make a drop table a strict
+  // upgrade ladder, and a strict ladder has one correct answer.
+  //
+  // Every one of these needs a `weapon_<key>` twin in
+  // `FALLBACK_ITEM_CATALOG` (InventoryGridManager.ts) and a slot in
+  // `FRONTIER_ELITE_DROP_TABLE`, or it is unreachable. A preset with no catalog
+  // entry is a weapon nobody can ever hold.
+
+  // ── Sidearms ──────────────────────────────────────────────────────────────
+  revolver: {
+    name: 'Ironback Revolver',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // Hits nearly three times as hard as the pistol and fires a third as often.
+    // The trade is the whole point: it is the worst automatic-fight weapon in
+    // the pool and the best answer to something that is already on top of you.
+    damage: 46,
+    damageType: 'bullet',
+    fireRate: 1.6,
+    recoil: 0.3,
+    range: 34,
+    spread: 0.008,
+    pellets: 1,
+    magazineSize: 6,
+    reserveAmmoCap: 48,
+    initialReserveAmmo: 30,
+    autoReload: false,
+    reloadTime: 2.6,
+    inventorySlot: 1,
+    animation: { equipClip: 'pistol_equip', fireClip: 'pistol_fire', reloadClip: 'pistol_reload' },
+  },
+  machinePistol: {
+    name: 'Bolt Machine Pistol',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // Fast enough that the trigger gate is the limit, not the fire rate — which
+    // makes it the most instructive semi-auto in the pool: holding the button
+    // down does nothing, and the player learns that from the weapon rather than
+    // from a tooltip.
+    damage: 12,
+    damageType: 'bullet',
+    fireRate: 9,
+    recoil: 0.06,
+    range: 26,
+    spread: 0.022,
+    pellets: 1,
+    magazineSize: 20,
+    reserveAmmoCap: 160,
+    initialReserveAmmo: 80,
+    autoReload: true,
+    reloadTime: 1.35,
+    inventorySlot: 1,
+    animation: { equipClip: 'pistol_equip', fireClip: 'pistol_fire', reloadClip: 'pistol_reload' },
+  },
+
+  // ── Long guns ─────────────────────────────────────────────────────────────
+  repeater: {
+    name: 'Longbranch Repeater',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // The fantasy lever-action, and it plays like one: slow, heavy, and the best
+    // single-shot damage available before the marksman rifle costs a reload.
+    damage: 40,
+    damageType: 'bullet',
+    fireRate: 2.2,
+    recoil: 0.24,
+    range: 90,
+    spread: 0.009,
+    pellets: 1,
+    magazineSize: 8,
+    reserveAmmoCap: 64,
+    initialReserveAmmo: 40,
+    autoReload: false,
+    reloadTime: 2.2,
+    inventorySlot: 0,
+    animation: { equipClip: 'rifle_equip', fireClip: 'rifle_fire', reloadClip: 'rifle_reload' },
+  },
+  marksmanRifle: {
+    name: 'Longsight Marksman',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // The furthest-reaching weapon in the pool, and the slowest. Its accuracy
+    // budget is half the SMG's, which is what makes the range real rather than
+    // decorative.
+    damage: 72,
+    damageType: 'bullet',
+    fireRate: 0.8,
+    recoil: 0.4,
+    range: 140,
+    spread: 0.003,
+    pellets: 1,
+    magazineSize: 5,
+    reserveAmmoCap: 40,
+    initialReserveAmmo: 20,
+    autoReload: false,
+    reloadTime: 3.0,
+    inventorySlot: 0,
+    animation: { equipClip: 'rifle_equip', fireClip: 'rifle_fire', reloadClip: 'rifle_reload' },
+  },
+  scatterGun: {
+    name: 'Scatter Gun',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // Per-pellet damage is deliberately below the existing shotgun's: nine
+    // pellets at close range still out-damage it, but the spread means the
+    // ninth pellet contributes almost nothing past fifteen metres. A wider
+    // pattern is a different weapon, not a bigger number.
+    damage: 12,
+    damageType: 'bullet',
+    fireRate: 0.85,
+    recoil: 0.38,
+    range: 22,
+    spread: 0.1,
+    pellets: 9,
+    magazineSize: 6,
+    reserveAmmoCap: 48,
+    initialReserveAmmo: 24,
+    autoReload: false,
+    reloadTime: 2.4,
+    inventorySlot: 0,
+    animation: { equipClip: 'shotgun_equip', fireClip: 'shotgun_fire', reloadClip: 'shotgun_reload' },
+  },
+  autoShotgun: {
+    name: 'Sundown Auto Shotgun',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // The only automatic shotgun, and the strongest close-range answer in the
+    // game. It exists to be wrong at range: the spread is the same family as
+    // the scatter gun's, so holding it down across a clearing is a way to lose.
+    triggerMode: 'auto',
+    damage: 9,
+    damageType: 'bullet',
+    fireRate: 2.4,
+    recoil: 0.2,
+    range: 20,
+    spread: 0.085,
+    pellets: 7,
+    magazineSize: 8,
+    reserveAmmoCap: 64,
+    initialReserveAmmo: 32,
+    autoReload: true,
+    reloadTime: 2.5,
+    inventorySlot: 0,
+    animation: { equipClip: 'shotgun_equip', fireClip: 'shotgun_fire', reloadClip: 'shotgun_reload' },
+  },
+  nailgun: {
+    name: 'Bonewright Nailgun',
+    type: 'projectile',
+    fireMode: 'projectile',
+    // Projectile on purpose: nails are physical, and a projectile weapon at this
+    // cadence gives the pool its one mid-range answer that travels. Lead your
+    // target, which nothing else in the pool asks for.
+    damage: 14,
+    damageType: 'bullet',
+    fireRate: 4,
+    recoil: 0.05,
+    magazineSize: 40,
+    reserveAmmoCap: 320,
+    initialReserveAmmo: 160,
+    autoReload: true,
+    reloadTime: 2.4,
+    inventorySlot: 0,
+    projectile: { speed: 48, lifetime: 1.6, radius: 0.07, splashRadius: 0, gravityScale: 0.22 },
+    animation: { equipClip: 'smg_equip', fireClip: 'smg_fire', reloadClip: 'smg_reload' },
+  },
+
+  // ── Exotic ────────────────────────────────────────────────────────────────
+  arcProjector: {
+    name: 'Arc Projector',
+    type: 'projectile',
+    fireMode: 'projectile',
+    // The pool's only electric weapon, which means a damage type nothing else
+    // shares. A small splash is the whole identity: it is the anti-swarm answer
+    // and worthless one-on-one.
+    damage: 32,
+    damageType: 'explosion',
+    fireRate: 2.2,
+    recoil: 0.08,
+    magazineSize: 10,
+    reserveAmmoCap: 60,
+    initialReserveAmmo: 30,
+    autoReload: true,
+    reloadTime: 2.1,
+    inventorySlot: 0,
+    projectile: { speed: 55, lifetime: 0.9, radius: 0.1, splashRadius: 2.2, splashDamage: 18, gravityScale: 0.02 },
+    animation: { equipClip: 'smg_equip', fireClip: 'smg_fire', reloadClip: 'smg_reload' },
+  },
+  flamethrower: {
+    name: 'Ember Jet',
+    type: 'projectile',
+    fireMode: 'projectile',
+    // The fastest fire rate in the pool by an order of magnitude, and almost
+    // useless at range. Its projectiles have the longest lifetime here (1.9 s)
+    // and the shortest reach, so it rewards standing still and pouring into a
+    // doorway rather than chasing anything.
+    damage: 8,
+    damageType: 'fire',
+    fireRate: 14,
+    recoil: 0.02,
+    magazineSize: 100,
+    reserveAmmoCap: 600,
+    initialReserveAmmo: 300,
+    autoReload: true,
+    reloadTime: 3.2,
+    inventorySlot: 0,
+    projectile: { speed: 14, lifetime: 1.9, radius: 0.22, splashRadius: 1.2, splashDamage: 6, gravityScale: 0.02 },
+    animation: { equipClip: 'flare_equip', fireClip: 'flare_fire', reloadClip: 'flare_reload' },
+  },
+  plasmaCarbine: {
+    name: 'Plasma Carbine',
+    type: 'projectile',
+    fireMode: 'projectile',
+    // The pool's best all-rounder and the only automatic energy weapon. It is
+    // strictly better than the SMG at most ranges, and it is in the drop table
+    // rather than behind a quest precisely so a player can meet it early and
+    // have to decide whether the slot is worth giving up.
+    triggerMode: 'auto',
+    damage: 38,
+    damageType: 'explosion',
+    fireRate: 3.1,
+    recoil: 0.12,
+    magazineSize: 24,
+    reserveAmmoCap: 240,
+    initialReserveAmmo: 120,
+    autoReload: true,
+    reloadTime: 2.2,
+    inventorySlot: 0,
+    projectile: { speed: 42, lifetime: 1.4, radius: 0.12, splashRadius: 1.6, splashDamage: 22, gravityScale: 0.02 },
+    animation: { equipClip: 'rifle_equip', fireClip: 'rifle_fire', reloadClip: 'rifle_reload' },
+  },
+
+  // ── Blades ────────────────────────────────────────────────────────────────
+  warScythe: {
+    name: 'War Scythe',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // Reach beats the longsword's 3.6 m from below — it is the pool's longest
+    // melee reach — and pays for it in damage. The reach is the weapon: it
+    // decides which fights it can take part in.
+    damage: 54,
+    damageType: 'melee',
+    fireRate: 1.35,
+    recoil: 0.22,
+    range: 4.0,
+    spread: 0.035,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'longsword_equip', fireClip: 'longsword_slash' },
+  },
+  glaive: {
+    name: 'Ritual Glaive',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // Sits between the shortsword and the longsword on both axes, and reaches
+    // further than either. The compromise weapon.
+    damage: 44,
+    damageType: 'melee',
+    fireRate: 1.6,
+    recoil: 0.2,
+    range: 3.8,
+    spread: 0.03,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
+  },
+  stoneHammer: {
+    name: 'Basalt Maul',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // The heaviest single hit in the entire pool — above the crown longsword —
+    // at under one swing a second. The recoil is 0.5 because the fiction is
+    // mass, and the trade is that anything that can close the distance is a
+    // problem this does not solve.
+    damage: 82,
+    damageType: 'melee',
+    fireRate: 0.72,
+    recoil: 0.5,
+    range: 3.0,
+    spread: 0.05,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'longsword_equip', fireClip: 'longsword_slash' },
+  },
+  karambit: {
+    name: 'Serrated Karambit',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // Fastest melee in the pool by a wide margin, and the weakest per swing. It
+    // is the melee answer to the machine pistol, and it works the same way: you
+    // have to actually press the button.
+    damage: 26,
+    damageType: 'melee',
+    fireRate: 3.4,
+    recoil: 0.08,
+    range: 2.6,
+    spread: 0.02,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
+  },
+  boneCudgel: {
+    name: 'Bone Cudgel',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // The cheapest blade in the pool by design: an early drop that teaches the
+    // melee slot is worth filling without being a decision anyone agonises over.
+    damage: 36,
+    damageType: 'melee',
+    fireRate: 2.0,
+    recoil: 0.12,
+    range: 2.9,
+    spread: 0.025,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
+  },
+
+  // ── Casters ───────────────────────────────────────────────────────────────
+  spiritLantern: {
+    name: 'Spirit Lantern',
+    type: 'projectile',
+    fireMode: 'projectile',
+    damage: 34,
+    damageType: 'fire',
+    fireRate: 1.9,
+    recoil: 0.05,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 1,
+    projectile: { speed: 16, lifetime: 3.2, radius: 0.2, splashRadius: 2.4, splashDamage: 24, gravityScale: 0.02 },
+    animation: { equipClip: 'staff_equip', fireClip: 'staff_cast' },
+  },
+  boneCaster: {
+    name: 'Bone Caster',
+    type: 'projectile',
+    fireMode: 'projectile',
+    // A second poison option, and the answer to the blowgun's problem: same
+    // damage type, three times the rate and real splash, so it works against a
+    // pack where the blowgun only worked against a line.
+    damage: 26,
+    damageType: 'poison',
+    fireRate: 2.4,
+    recoil: 0.04,
+    magazineSize: 8,
+    reserveAmmoCap: 48,
+    initialReserveAmmo: 24,
+    autoReload: true,
+    reloadTime: 1.8,
+    inventorySlot: 1,
+    projectile: { speed: 18, lifetime: 2.6, radius: 0.16, splashRadius: 2.0, splashDamage: 14, gravityScale: 0.04 },
+    animation: { equipClip: 'blowgun_equip', fireClip: 'blowgun_fire', reloadClip: 'blowgun_reload' },
+  },
 };
 
 const DEFAULT_WEAPON_ID = 'pistol';
+
+/**
+ * Inventory item ids that do not match their preset key.
+ *
+ * The grid inventory names every weapon `weapon_<id>`, and two legacy catalog
+ * entries carry an id that is not a preset key. Without a mapping the item
+ * reaches the toolbar but never registers as a weapon, so it cannot be fired
+ * and cannot be smithed — and the failure is silent, because "unknown item" is
+ * a normal return value everywhere on this path.
+ */
+const COMBAT_ITEM_ID_ALIASES: Readonly<Record<string, string>> = {
+  // The catalog calls the assault rifle 'rifle_ar'; the preset is 'rifle'.
+  rifle_ar: 'rifle',
+  // Legacy melee id with no preset. Both resolve to the same ritual blade the
+  // view model already renders.
+  knife: 'macuahuitl',
+};
+
+/**
+ * Resolves an inventory item id to a `WEAPON_PRESETS` key, or null.
+ *
+ * Accepts both the grid form (`weapon_rifle_ar`) and a bare key, because the
+ * toolbar carries the former and several call sites carry the latter.
+ */
+export function resolveCombatWeaponKey(itemId: string | null | undefined): string | null {
+  if (!itemId) return null;
+  if (itemId === 'debug_fireball') return itemId;
+  if (WEAPON_PRESETS[itemId]) return itemId;
+  if (!itemId.startsWith('weapon_')) return null;
+  const bare = itemId.replace(/^weapon_/, '');
+  return WEAPON_PRESETS[bare] ? bare : (COMBAT_ITEM_ID_ALIASES[bare] ?? null);
+}
 
 export function getWeaponDefinition(weaponId: string): WeaponDefinition {
   return WEAPON_PRESETS[weaponId] ?? WEAPON_PRESETS[DEFAULT_WEAPON_ID];
@@ -246,6 +783,54 @@ export function getWeaponDefinition(weaponId: string): WeaponDefinition {
 export function sanitizeWeaponId(value: unknown, fallback: string): string {
   const weaponId = typeof value === 'string' && value.trim() ? value.trim() : fallback;
   return WEAPON_PRESETS[weaponId] ? weaponId : fallback;
+}
+
+/**
+ * How far a weapon can actually reach, in metres.
+ *
+ * ONE definition of reach, because two places need it and they disagreed: the
+ * loadout builder (to decide what a player spawns holding) and
+ * `getAuthoritativeWeaponRule` (to tell the server how far a shot counts).
+ *
+ * A PROJECTILE weapon has no `range` field — its reach is however far the
+ * projectile travels before it expires, which is `speed * lifetime`. The staff
+ * is 13 m/s for 3.4 s, so 44.2 m. It used to report `0`, which made a
+ * spellcaster's authoritative weapon range ZERO: any server-side range test
+ * treated the Spirit-Swarm Staff as a melee weapon.
+ *
+ * `lifetime` is the right term and not some invented `maxTravel`, because a
+ * projectile running out of life is the only thing that stops it — gravity and
+ * wall hits only stop it sooner. So this is an UPPER BOUND on reach, which is
+ * the conservative direction for a range test.
+ */
+export function resolveWeaponReach(definition: WeaponDefinition): number {
+  if (typeof definition.range === 'number' && definition.range > 0) return definition.range;
+  const projectile = definition.projectile;
+  if (projectile) return projectile.speed * projectile.lifetime;
+  return 0;
+}
+
+/**
+ * Reach beyond which a weapon cannot engage a target standing on open ground.
+ *
+ * Named, because it is the exact number that made a frontier player spawn
+ * holding a 3.0 m blade and be unable to answer a zombie at 10 m. Hard-coding
+ * "3" at the call sites is how that got out of hand in the first place.
+ */
+export const MELEE_REACH_METERS = 3.0;
+
+/**
+ * Can this weapon engage something further than melee range?
+ *
+ * A question about REACH and not about `damageType` or `fireMode`, because
+ * those describe the damage, not the geometry. Both a rifle and a thrown
+ * explosive are `damageType: 'bullet'`-adjacent nonsense, and a
+ * `fireMode` check would have called the Arc Projector melee.
+ */
+export function isRangedWeapon(weaponId: string): boolean {
+  const definition = WEAPON_PRESETS[weaponId];
+  if (!definition) return false;
+  return resolveWeaponReach(definition) > MELEE_REACH_METERS;
 }
 
 export function getAuthoritativeWeaponRule(weaponId: string): AuthoritativeWeaponRule {
@@ -257,7 +842,7 @@ export function getAuthoritativeWeaponRule(weaponId: string): AuthoritativeWeapo
     magazineSize: definition.magazineSize ?? -1,
     reserveAmmo: definition.initialReserveAmmo ?? definition.reserveAmmoCap ?? -1,
     damage: definition.damage * pellets,
-    range: definition.range ?? 0,
+    range: resolveWeaponReach(definition),
     projectileSpeed: definition.projectile?.speed ?? null,
     projectileLifetime: definition.projectile?.lifetime ?? null,
   };

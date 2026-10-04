@@ -4,6 +4,17 @@ import { getContextRaycastLayers, type RaycastLayer } from './RaycastLayers';
 
 type InputResult = boolean | void;
 
+/** Log every Nth editor pointer event to keep the trace readable. */
+const POINTER_TRACE_INTERVAL = 25;
+
+/** Compact, human-readable label for a pointer event target in traces. */
+function describeEventTarget(target: EventTarget | null): string {
+  if (!(target instanceof HTMLElement)) return String(target);
+  const id = target.id ? `#${target.id}` : '';
+  const classes = target.classList.length > 0 ? `.${Array.from(target.classList).join('.')}` : '';
+  return `${target.tagName.toLowerCase()}${id}${classes}`;
+}
+
 export interface RoutedInputHandler {
   handleKeyDown?(event: KeyboardEvent): InputResult;
   handleKeyUp?(event: KeyboardEvent): InputResult;
@@ -19,6 +30,29 @@ export interface PointerLockHandler {
   releasePointerLock?(): void;
   syncPointerLockState?(): void;
   isMouseLocked?(): boolean;
+}
+
+/**
+ * The primary attack trigger, reported as a LEVEL rather than as edges.
+ *
+ * A dedicated port rather than one more `RoutedInputHandler` slot, and the
+ * reason is asymmetry of risk. A press is a `pointerdown` that some handler may
+ * legitimately consume — the physgun is grabbing, the play controller is taking
+ * pointer lock, the click landed on UI chrome — and those are all cases where
+ * the weapon must NOT start firing. A RELEASE has no such consumer. It arrives
+ * from outside the canvas when the player drags off the window, from `blur` when
+ * the player alt-tabs, from `visibilitychange` when the tab is hidden, and from
+ * a context switch that drops pointer lock — and in every one of those the
+ * weapon has to stop, immediately, whether or not anything is listening.
+ *
+ * A `||`-chained routed chain expresses the first rule and actively fights the
+ * second: the release would be swallowed by any handler that returned true, and
+ * a trigger latched across an alt-tab is a gun that keeps firing into an empty
+ * window. So both edges go straight to this sink, and the press is gated
+ * separately.
+ */
+export interface TriggerSink {
+  setTriggerHeld(held: boolean): void;
 }
 
 export interface InputRouterConfig {
@@ -37,6 +71,22 @@ export interface InputRouterConfig {
   toolbarSystem?: RoutedInputHandler;
   uiManager?: RoutedInputHandler;
   gameModeHandler?: RoutedInputHandler;
+  /**
+   * Receives the primary trigger level. Separate from `combatSystem` because
+   * the release has to be deliverable from window-level events the router never
+   * routes; see {@link TriggerSink}.
+   */
+  triggerSink?: TriggerSink;
+  /**
+   * The frontier world map (M). Separate from `gameModeHandler` because that
+   * slot is OWNED BY RTS — `RTSGamemodeOrchestrator` sets and clears it on mode
+   * entry, so claiming it for the map would take the RTS hotkeys away whenever
+   * both modes were reachable, and the map would silently stop responding the
+   * next time RTS started.
+   *
+   * A second slot is cheaper than that coupling.
+   */
+  globalMapHandler?: RoutedInputHandler;
   enableDebugOverlay?: boolean;
 }
 
@@ -53,6 +103,8 @@ export class InputRouter {
   private toolbarSystem?: RoutedInputHandler;
   private uiManager?: RoutedInputHandler;
   private gameModeHandler?: RoutedInputHandler;
+  private globalMapHandler?: RoutedInputHandler;
+  private triggerSink?: TriggerSink;
   private currentContext: InputContext;
   private activeRaycastLayers: RaycastLayer[];
   private overlayEl: HTMLDivElement | null = null;
@@ -61,9 +113,14 @@ export class InputRouter {
   private inputGateUntil = 0;
   private inputGateTimer: number | null = null;
   private _keyCount: number | undefined;
+  private pointerTraceCount = 0;
   private transitionGuardHandler!: (event: Event) => void;
   private hardResetHandler!: () => void;
   private globalPToggleHandler!: (event: KeyboardEvent) => void;
+  private globalMapToggleHandler!: (event: KeyboardEvent) => void;
+  private globalPointerUpHandler!: (event: MouseEvent) => void;
+  private globalBlurHandler!: () => void;
+  private globalVisibilityHandler!: () => void;
 
   constructor(config: InputRouterConfig) {
     this.canvas = config.canvas;
@@ -78,6 +135,8 @@ export class InputRouter {
     this.toolbarSystem      = config.toolbarSystem;
     this.uiManager          = config.uiManager;
     this.gameModeHandler     = config.gameModeHandler;
+    this.globalMapHandler    = config.globalMapHandler;
+    this.triggerSink         = config.triggerSink;
     this.currentContext = getContext();
     this.activeRaycastLayers = getContextRaycastLayers(this.currentContext);
 
@@ -97,6 +156,23 @@ export class InputRouter {
    */
   setPlayController(playController: RoutedInputHandler & PointerLockHandler | undefined): void {
     this.playController = playController;
+  }
+
+  /**
+   * Rebind the routed editor input chain. The live boot path constructs the
+   * router before the editor stack exists; without this setter the editor
+   * slots stay undefined and editor-context events are dropped on the floor.
+   */
+  setEditorHandlers(handlers: {
+    editorTool?: RoutedInputHandler;
+    editorSelection?: RoutedInputHandler;
+    editorGizmo?: RoutedInputHandler;
+    editorController?: RoutedInputHandler;
+  }): void {
+    if (handlers.editorTool !== undefined) this.editorTool = handlers.editorTool;
+    if (handlers.editorSelection !== undefined) this.editorSelection = handlers.editorSelection;
+    if (handlers.editorGizmo !== undefined) this.editorGizmo = handlers.editorGizmo;
+    if (handlers.editorController !== undefined) this.editorController = handlers.editorController;
   }
 
   /** Mount window/document-level global handlers (constructor tail). */
@@ -125,9 +201,58 @@ export class InputRouter {
       window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
     };
 
+    this.globalMapToggleHandler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      if (event.key !== 'm' && event.key !== 'M') {
+        return;
+      }
+      // Typing guard, same as the p-toggle: a character named "M" must not open
+      // a map over the character sheet.
+      if (this.isTypingTarget()) {
+        return;
+      }
+      // The handler itself decides whether the map exists in this mode. A map
+      // that consumed the key in the editor and did nothing would make M look
+      // broken.
+      if (!this.invoke(this.globalMapHandler?.handleKeyDown, this.globalMapHandler, event)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
+    // ── Trigger release, from OUTSIDE the routed chain ──────────────────────
+    // Three cases the routed handlers can never see, and all three end with the
+    // player expecting the weapon to have stopped.
+    this.globalPointerUpHandler = (event: MouseEvent) => {
+      // Primary button only: releasing the right mouse button must not drop a
+      // trigger that is still physically down.
+      if (event.button !== 0) return;
+      this.releaseTrigger();
+    };
+    this.globalBlurHandler = () => {
+      this.releaseTrigger();
+    };
+    this.globalVisibilityHandler = () => {
+      // `document.hidden` is the only reliable signal that the player cannot see
+      // the canvas. A `blur` alone fires for devtools, for a permission prompt
+      // and for alt-tab, none of which stop the render loop, so a hidden tab is
+      // the case that would otherwise keep ticking shots at 60 fps into a
+      // background window.
+      if (document.hidden) this.releaseTrigger();
+    };
+
     window.addEventListener('ui:transition-guard', this.transitionGuardHandler, true);
     window.addEventListener('ui:hard-reset-input-stack', this.hardResetHandler, true);
     document.addEventListener('keydown', this.globalPToggleHandler, true);
+    document.addEventListener('keydown', this.globalMapToggleHandler, true);
+    // Capture phase, and on the WINDOW rather than the canvas: the whole point
+    // is to catch a release that happens somewhere this router is not listening.
+    window.addEventListener('pointerup', this.globalPointerUpHandler, true);
+    window.addEventListener('blur', this.globalBlurHandler, true);
+    document.addEventListener('visibilitychange', this.globalVisibilityHandler, true);
 
     this.contextUnsub = onContextChange((next) => {
       const previous = this.currentContext;
@@ -164,6 +289,47 @@ export class InputRouter {
     this.gameModeHandler = handler;
   }
 
+  /**
+   * Install or clear the world-map key handler.
+   *
+   * Separate from `setGameModeHandler` because that slot belongs to RTS. See
+   * `InputRouterConfig.globalMapHandler` for why sharing it is not safe.
+   */
+  setGlobalMapHandler(handler: RoutedInputHandler | undefined): void {
+    this.globalMapHandler = handler;
+  }
+
+  setTriggerSink(sink: TriggerSink | undefined): void {
+    // Releasing on rebind is not optional. The outgoing sink may own a latched
+    // trigger, and swapping sinks without a release leaves that latch alive in
+    // an object nobody will ever clear — which is a weapon that fires on its own
+    // for the rest of the session, from a system that is no longer wired up.
+    this.releaseTrigger();
+    this.triggerSink = sink;
+  }
+
+  /**
+   * Arms the trigger. Gated by the SAME precedence the shot itself uses.
+   *
+   * Placed exactly where `combatSystem.handlePointerDown` is reached, which is
+   * the point in the chain where the click has survived the physgun, the game
+   * mode handler and the play controller. Above that point the click belongs to
+   * someone else — a grab, a pointer-lock acquisition, a UI button — and firing
+   * on any of them means the player opens a menu with a live weapon.
+   *
+   * Deliberately NOT `||`-chained on the handler's return value: this is a
+   * level, and the click's consumption says nothing about whether the button is
+   * down. See {@link TriggerSink}.
+   */
+  private pressTrigger(): void {
+    this.triggerSink?.setTriggerHeld(true);
+  }
+
+  /** Drops the trigger. Idempotent, and safe with no sink bound. */
+  private releaseTrigger(): void {
+    this.triggerSink?.setTriggerHeld(false);
+  }
+
   getActiveRaycastLayers(): RaycastLayer[] {
     return [...this.activeRaycastLayers];
   }
@@ -196,7 +362,8 @@ export class InputRouter {
       window.clearTimeout(this.inputGateTimer);
       this.inputGateTimer = null;
     }
-    this.drainPendingPointerState();
+    // Gameplay activation must retain capture acquired in the launch gesture.
+    this.drainPendingPointerState(nextContext === 'game');
     this.syncPointerLockForContext();
     this.renderDebugOverlay();
   }
@@ -279,7 +446,7 @@ export class InputRouter {
 
     let handled = false;
 
-    if (this.currentContext === 'ui' || this.isUiTarget(event.target) || this.isPointerBarrierHit(event)) {
+    if (this.shouldRouteToUiManager(event)) {
       handled = this.invoke(this.uiManager?.handlePointerDown, this.uiManager, event);
       this.renderDebugOverlay();
       return handled || true;
@@ -290,6 +457,7 @@ export class InputRouter {
         || this.invoke(this.editorGizmo?.handlePointerDown, this.editorGizmo, event)
         || this.invoke(this.editorSelection?.handlePointerDown, this.editorSelection, event)
         || this.invoke(this.editorController?.handlePointerDown, this.editorController, event);
+      this.traceEditorPointer('pointerdown', event, handled);
     } else if (this.currentContext === 'game') {
       if (this.invoke(this.physGun?.handlePointerDown, this.physGun, event)) {
         handled = true;
@@ -305,6 +473,10 @@ export class InputRouter {
 
         if (!playHandled) {
           handled = this.invoke(this.combatSystem?.handlePointerDown, this.combatSystem, event);
+          // Past the grab and the lock, so this click is a shot. The level goes
+          // out regardless of whether `combatSystem` consumed the click, because
+          // "handled" is a statement about the EVENT, not about the button.
+          if (event.button === 0) this.pressTrigger();
         }
       }
     }
@@ -320,7 +492,7 @@ export class InputRouter {
 
     let handled = false;
 
-    if (this.currentContext === 'ui' || this.isUiTarget(event.target) || this.isPointerBarrierHit(event)) {
+    if (this.shouldRouteToUiManager(event)) {
       return this.invoke(this.uiManager?.handlePointerMove, this.uiManager, event) || true;
     }
 
@@ -346,7 +518,7 @@ export class InputRouter {
 
     let handled = false;
 
-    if (this.currentContext === 'ui' || this.isUiTarget(event.target) || this.isPointerBarrierHit(event)) {
+    if (this.shouldRouteToUiManager(event)) {
       return this.invoke(this.uiManager?.handlePointerUp, this.uiManager, event) || true;
     }
 
@@ -354,6 +526,7 @@ export class InputRouter {
       handled = this.invoke(this.editorTool?.handlePointerUp, this.editorTool, event)
         || this.invoke(this.editorGizmo?.handlePointerUp, this.editorGizmo, event)
         || this.invoke(this.editorController?.handlePointerUp, this.editorController, event);
+      this.traceEditorPointer('pointerup', event, handled);
     } else if (this.currentContext === 'game') {
       handled = this.invoke(this.gameModeHandler?.handlePointerUp, this.gameModeHandler, event)
         || this.invoke(this.playController?.handlePointerUp, this.playController, event);
@@ -372,12 +545,10 @@ export class InputRouter {
 
     let handled = false;
 
-    if (this.currentContext === 'editor' && !this.isUiTarget(event.target) && !this.isPointerBarrierHit(event)) {
+    if (this.currentContext === 'editor' && !this.shouldRouteToUiManager(event)) {
       handled = this.invoke(this.editorTool?.handleDoubleClick, this.editorTool, event)
         || this.invoke(this.editorGizmo?.handleDoubleClick, this.editorGizmo, event);
-    } else if (this.currentContext === 'ui') {
-      handled = this.invoke(this.uiManager?.handleDoubleClick, this.uiManager, event);
-    } else if (this.isPointerBarrierHit(event)) {
+    } else if (this.currentContext === 'ui' || this.shouldRouteToUiManager(event)) {
       handled = this.invoke(this.uiManager?.handleDoubleClick, this.uiManager, event) || true;
     }
 
@@ -392,7 +563,7 @@ export class InputRouter {
 
     let handled = false;
 
-    if (this.currentContext === 'ui' || this.isUiTarget(event.target) || this.isPointerBarrierHit(event)) {
+    if (this.shouldRouteToUiManager(event)) {
       return this.invoke(this.uiManager?.handleWheel, this.uiManager, event) || true;
     }
 
@@ -402,6 +573,11 @@ export class InputRouter {
     } else if (this.currentContext === 'game') {
       handled = this.invoke(this.gameModeHandler?.handleWheel, this.gameModeHandler, event)
         || this.invoke(this.physGun?.handleWheel, this.physGun, event)
+        // The toolbar owns the active slot for every input device. It has to
+        // precede combatSystem here, because combatSystem.handleWheel drives
+        // the ECS inventory store instead of the toolbar slots and therefore
+        // never reaches onActiveSlotChange → WeaponSystem.equip → viewmodel.
+        || this.invoke(this.toolbarSystem?.handleWheel, this.toolbarSystem, event)
         || this.invoke(this.combatSystem?.handleWheel, this.combatSystem, event);
     } else if (this.currentContext === 'ui') {
       handled = this.invoke(this.uiManager?.handleWheel, this.uiManager, event);
@@ -414,9 +590,22 @@ export class InputRouter {
     this.contextUnsub?.();
     this.contextUnsub = null;
     this.gameModeHandler = undefined;
+    // Before dropping the reference, not after: the sink is the only thing that
+    // can clear a latched trigger, and a router destroyed mid-burst that just
+    // forgets its sink leaves the weapon firing for the rest of the page's life.
+    this.releaseTrigger();
+    this.triggerSink = undefined;
     window.removeEventListener('ui:transition-guard', this.transitionGuardHandler, true);
     window.removeEventListener('ui:hard-reset-input-stack', this.hardResetHandler, true);
     document.removeEventListener('keydown', this.globalPToggleHandler, true);
+    // Without this the M handler outlives the router and keeps answering key
+    // events for a world that has been torn down — a disposed router that still
+    // opens a map over the menu.
+    document.removeEventListener('keydown', this.globalMapToggleHandler, true);
+    this.globalMapHandler = undefined;
+    window.removeEventListener('pointerup', this.globalPointerUpHandler, true);
+    window.removeEventListener('blur', this.globalBlurHandler, true);
+    document.removeEventListener('visibilitychange', this.globalVisibilityHandler, true);
     if (this.inputGateTimer !== null) {
       window.clearTimeout(this.inputGateTimer);
       this.inputGateTimer = null;
@@ -462,13 +651,20 @@ export class InputRouter {
     this.playController?.syncPointerLockState?.();
   }
 
-  private drainPendingPointerState(): void {
-    // Release pointer lock if not in game context
-    this.playController?.releasePointerLock?.();
-    this.playController?.syncPointerLockState?.();
-    if (typeof document !== 'undefined' && typeof document.exitPointerLock === 'function' && document.pointerLockElement) {
-      document.exitPointerLock();
+  private drainPendingPointerState(preservePointerLock = false): void {
+    // A context switch is a hard stop for held input. `preservePointerLock`
+    // deliberately does NOT exempt the trigger: that flag is about keeping
+    // pointer CAPTURE across the editor→play switch so the launch gesture is not
+    // lost, and a weapon that resumes firing on the far side of it is not what
+    // "preserve capture" was ever for.
+    this.releaseTrigger();
+    if (!preservePointerLock) {
+      this.playController?.releasePointerLock?.();
+      if (typeof document !== 'undefined' && typeof document.exitPointerLock === 'function' && document.pointerLockElement) {
+        document.exitPointerLock();
+      }
     }
+    this.playController?.syncPointerLockState?.();
 
     // CRITICAL: Clear keyboard state from previous context to prevent stale key presses
     // This prevents rapid Ctrl+Shift+WASD from creating inconsistent key state
@@ -518,6 +714,61 @@ export class InputRouter {
     return interactive instanceof HTMLElement;
   }
 
+  /**
+   * True when the event did not land on the WebGL canvas (or its host overlay).
+   *
+   * Pure layout wrappers (dock grid, center slot, viewport layer) legitimately
+   * become event.target when they are not pointer-events:none. Those must not
+   * divert a viewport click into the UI branch, otherwise the active editor
+   * tool never sees the click. Only genuine UI chrome is excluded here.
+   */
+  private isViewportSurfaceTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target === this.canvas || this.canvas.contains(target)) return true;
+    return target.closest('.editor-dock-layout__grid, .editor-dock-layout__viewport, .editor-dock-layout__slot, .editor-dock-layout__center-workspace, .editor-dock-layout__center-title, #editor-ui-container') !== null;
+  }
+
+  /**
+   * Forwarding trace for the editor pointer chain.
+   *
+   * The whitebox/terrain/texture authoring tools are invoked through a
+   * composite chain that silently returns false when no tool is active. Without
+   * a record of the routing decision, a left click that "does nothing" is
+   * indistinguishable from a click that never reached the tool at all. This
+   * throttled trace makes the break point observable in the browser console.
+   */
+  private traceEditorPointer(phase: 'pointerdown' | 'pointerup', event: MouseEvent, handled: boolean): void {
+    if (this.pointerTraceCount % POINTER_TRACE_INTERVAL !== 0) {
+      this.pointerTraceCount += 1;
+      return;
+    }
+    this.pointerTraceCount += 1;
+    console.log(`[InputRouter.editor] ${phase} button=${event.button}`, {
+      context: this.currentContext,
+      handled,
+      onCanvas: event.target === this.canvas,
+      target: describeEventTarget(event.target),
+      editorToolBound: this.editorTool !== undefined,
+    });
+  }
+
+  /**
+   * Central gate for the UI short-circuit.
+   *
+   * In the 'ui' context everything goes to the UI manager. In the editor/game
+   * contexts a click only goes to the UI manager when it landed on real UI
+   * chrome. The pointer-barrier geometry test keeps priority so a canvas-targeted
+   * event inside a panel's bounds still belongs to the UI; only the DOM-ancestor
+   * test is relaxed for pure layout wrappers, which must not swallow viewport
+   * clicks.
+   */
+  private shouldRouteToUiManager(event: MouseEvent | WheelEvent): boolean {
+    if (this.currentContext === 'ui') return true;
+    if (this.isPointerBarrierHit(event)) return true;
+    if (this.isViewportSurfaceTarget(event.target)) return false;
+    return this.isUiTarget(event.target);
+  }
+
   private isPointerBarrierHit(event: MouseEvent | WheelEvent): boolean {
     if (typeof document === 'undefined') return false;
 
@@ -529,6 +780,13 @@ export class InputRouter {
     const barrierElements = document.querySelectorAll<HTMLElement>('[data-pointer-barrier="true"]');
     for (const barrier of barrierElements) {
       if (barrier.offsetParent === null && barrier !== document.body) {
+        continue;
+      }
+
+      // Hidden dock panels retain their layout bounds in play mode, but must
+      // not consume mouse movement based on those invisible rectangles.
+      const visibility = window.getComputedStyle(barrier).visibility;
+      if (visibility === 'hidden' || visibility === 'collapse') {
         continue;
       }
 

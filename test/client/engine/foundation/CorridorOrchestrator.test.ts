@@ -1,16 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@engine/core/public-api', () => ({
-  getSystem: vi.fn(() => null),
-  getSystemStateSnapshot: vi.fn((id: string) => ({ snapshotId: id })),
-  listSystems: vi.fn(() => []),
-  markSystemError: vi.fn(),
-  registerSystem: vi.fn(),
-  bindSystemContext: vi.fn(),
-  createNetworkFacade: vi.fn(() => ({})),
-  createReplicationFacade: vi.fn(() => ({})),
-  createSystemAccessProxy: vi.fn(() => ({})),
-}))
+// PARTIAL mock, via `importOriginal` — not a closed factory.
+//
+// This used to enumerate ten exports by hand. That is a maintenance trap with a
+// live failure mode: anything the module under test pulls in that the list
+// forgot is simply ABSENT from the module namespace, and Vite fails the whole
+// suite with `No "EventBus" export is defined on the "@engine/core/public-api"
+// mock` — pointing at a mock, not at the code that broke. It failed here four
+// times over for the same reason, in four different suites.
+//
+// `importOriginal` spreads the real module first, so the overrides below remain
+// explicit and anything unlisted stays real. Which is the point of mocking:
+// control the collaborators you mean to control, not reconstruct the module.
+vi.mock('@engine/core/public-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/core/public-api')>()
+  return {
+    ...actual,
+    getSystem: vi.fn(() => null),
+    getSystemStateSnapshot: vi.fn((id: string) => ({ snapshotId: id })),
+    listSystems: vi.fn(() => []),
+    markSystemError: vi.fn(),
+    registerSystem: vi.fn(),
+    bindSystemContext: vi.fn(),
+    createNetworkFacade: vi.fn(() => ({})),
+    createReplicationFacade: vi.fn(() => ({})),
+    createSystemAccessProxy: vi.fn(() => ({})),
+  }
+})
 
 vi.mock('../../../../client/src/engine/diagnostics/debug/SystemValidator', () => ({
   validateEngineRuntime: vi.fn((deps: any) => ({ status: 'ok', checked: Object.keys(deps) })),

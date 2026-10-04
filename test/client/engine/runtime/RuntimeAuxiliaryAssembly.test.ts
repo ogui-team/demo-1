@@ -1,26 +1,41 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@engine/core/public-api', () => ({
-  getRuntimePerformanceMode: () => 'dev',
-  RuntimePerformanceMode: {
-    DEV: 'dev',
-    RELEASE: 'release',
-    CAPTURE: 'capture',
-  },
-}))
+// Partial mocks via `importOriginal`.
+//
+// Both of these were closed object literals, and `@engine/core/public-api`
+// exports roughly two hundred symbols. Anything `RuntimeEventQueue` reached for
+// that the list omitted — `ObjectPool`, `EventBus` — was `undefined`, and the
+// suite died in the constructor with `No "ObjectPool" export is defined on the
+// "@engine/core/public-api" mock`. Four tests, one shared cause.
+vi.mock('@engine/core/public-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/core/public-api')>()
+  return {
+    ...actual,
+    getRuntimePerformanceMode: () => 'dev',
+    RuntimePerformanceMode: {
+      DEV: 'dev',
+      RELEASE: 'release',
+      CAPTURE: 'capture',
+    },
+  }
+})
 
-vi.mock('../../../../client/src/engine/foundation/Engine', () => ({
-  getToolbarSystem: vi.fn(() => ({
-    getActiveSlot: vi.fn(() => ({ index: 1, itemId: 'weapon_rifle' })),
-  })),
-  getInputRouter: vi.fn(() => ({ setCombatSystem: vi.fn() })),
-  getEngineCamera: vi.fn(() => ({
-    position: { x: 0, y: 0, z: 0 },
-    getWorldDirection: vi.fn(() => ({ x: 1, y: 0, z: 0, normalize: vi.fn(() => ({ x: 1, y: 0, z: 0 })) })),
-  })),
-  getEntityManager: vi.fn(() => ({ getEntities: vi.fn(() => []) })),
-  getGasEffectSystem: vi.fn(() => ({ getActiveEffects: vi.fn(() => []) })),
-}))
+vi.mock('../../../../client/src/engine/foundation/Engine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../client/src/engine/foundation/Engine')>()
+  return {
+    ...actual,
+    getToolbarSystem: vi.fn(() => ({
+      getActiveSlot: vi.fn(() => ({ index: 1, itemId: 'weapon_rifle' })),
+    })),
+    getInputRouter: vi.fn(() => ({ setCombatSystem: vi.fn() })),
+    getEngineCamera: vi.fn(() => ({
+      position: { x: 0, y: 0, z: 0 },
+      getWorldDirection: vi.fn(() => ({ x: 1, y: 0, z: 0, normalize: vi.fn(() => ({ x: 1, y: 0, z: 0 })) })),
+    })),
+    getEntityManager: vi.fn(() => ({ getEntities: vi.fn(() => []) })),
+    getGasEffectSystem: vi.fn(() => ({ getActiveEffects: vi.fn(() => []) })),
+  }
+})
 
 import { RuntimeAuxiliaryAssembly } from '../../../../client/src/engine/runtime/RuntimeAuxiliaryAssembly'
 
@@ -78,7 +93,15 @@ describe('RuntimeAuxiliaryAssembly', () => {
         isGameplaySessionActive: vi.fn(() => false),
         updateInput: vi.fn(),
       },
-      healthSystem: { update: vi.fn() },
+      // `configureOfflineDeathFlow()` subscribes to this from the CONSTRUCTOR
+      // (`RuntimeAuxiliaryAssembly.ts:401`), so a stub without it kills all four
+      // cases before their first assertion. The real thing hands back an
+      // unsubscribe; the production call site drops it, but returning one keeps
+      // the double's contract honest.
+      healthSystem: {
+        update: vi.fn(),
+        onDeath: vi.fn(() => () => {}),
+      },
       weaponSystem: {
         update: vi.fn(),
         onFire: vi.fn(),
@@ -104,9 +127,26 @@ describe('RuntimeAuxiliaryAssembly', () => {
       abilitySystem: {
         setMovementIntentSink: vi.fn(),
         update: vi.fn(),
+        // `handlePointerDown` asks the ability system what the press means before
+        // it will fire anything. 'weapon' is its FALLTHROUGH answer, and it is
+        // what routes this case onto the toolbar/weapon path asserted below.
+        resolveInput: vi.fn(() => ({ kind: 'weapon' as const })),
       },
       netGraphBridge: { isVisible: vi.fn(() => true), update: vi.fn() },
-      hitFeedbackBridge: { update: vi.fn(), showHitMarker: vi.fn(), showDamageTaken: vi.fn(), showKillConfirm: vi.fn(), destroy: vi.fn() },
+      // `setDeathActions` and `setDeathActionsSuppressed` are called from the
+      // constructor (`RuntimeAuxiliaryAssembly.ts:396`), so a bridge stub without
+      // them kills all four cases in `new RuntimeAuxiliaryAssembly(config)` —
+      // which is why the earlier `ObjectPool` mock error was only the first of
+      // several in this one suite.
+      hitFeedbackBridge: {
+        update: vi.fn(),
+        showHitMarker: vi.fn(),
+        showDamageTaken: vi.fn(),
+        showKillConfirm: vi.fn(),
+        setDeathActions: vi.fn(),
+        setDeathActionsSuppressed: vi.fn(),
+        destroy: vi.fn(),
+      },
       runtimeIssueInspectorBridge: { update: vi.fn() },
       runtimeMetricsReporterRef: vi.fn(() => ({ update: vi.fn(), getLastSample: vi.fn(() => null) })),
       worldObjectAuthorityDiagnostics: vi.fn(() => ({})),

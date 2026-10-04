@@ -24,8 +24,12 @@ describe('wireRuntimeAssemblies', () => {
       sendWorldObjectUpdate: vi.fn(),
       sendWorldObjectRemove: vi.fn(),
     }
+    // `wireRuntimeAssemblies.ts:46` also calls `setLocalPlayerIdResolver`. Without
+    // it the whole suite died in the call itself, with the error naming the stub
+    // rather than the missing method.
     const worldObjectAuthorityService = {
       bindTransport: vi.fn(),
+      setLocalPlayerIdResolver: vi.fn(),
     }
     const kernelMovementIntegration = {}
 

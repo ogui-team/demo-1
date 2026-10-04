@@ -28,6 +28,12 @@ interface ReplicationBindingAdapter {
   entity: Entity;
   instance?: object;
   velocityProvider?: () => Vector3;
+  /**
+   * `'authoritative'` (default) or `'mirror'`. See
+   * `ReplicationSystem.ReplicationBinding.mode` for why this is one value and
+   * not two independent booleans.
+   */
+  mode?: 'authoritative' | 'mirror';
 }
 
 export interface ReplicationSystemAdapter {
@@ -63,6 +69,32 @@ export interface NetworkSyncBinding {
   collisionRadius?: number;
   replicatedInstance?: object;
   networkEntityId?: string;
+}
+
+/**
+ * Options accepted by `bindRemotePlayer`.
+ *
+ * Deliberately narrower than the local path. A remote player is never
+ * predicted, never owns a movement runtime state, and never claims a kernel
+ * network handle — `bindLocalPlayer` does all three because the local player
+ * has to survive a round trip to the server. Handing remotes the local options
+ * shape would invite exactly that.
+ */
+export interface NetworkSyncRemoteBindOptions {
+  /**
+   * The `replicatedInstance` for this player: any object whose class carries
+   * `@Replicated()` metadata, so `applyReplicatedState` can write the server's
+   * authoritative values into it. `ReplicatedPlayerState` is the intended
+   * implementation.
+   *
+   * Before this existed, `instance` was `undefined` on every single binding —
+   * the field existed on `NetworkSyncBinding` and `registerPlayer` forwarded
+   * it, but no caller ever supplied one, so `applyReplicatedState` could not
+   * fire for any player, local or remote.
+   */
+  replicatedInstance?: object;
+  networkEntityId?: string;
+  collisionRadius?: number;
 }
 
 export interface NetworkMovementIntent {
@@ -107,10 +139,25 @@ export interface NetworkSyncConfig {
   entityManager: NetworkSyncEntityManagerAdapter;
   replicationSystem: ReplicationSystemAdapter;
   spatialPartition: SpatialPartitionAdapter;
+  /**
+   * The active game mode's loadout port, used ONLY to seed the local
+   * prediction's movement speed at bind time.
+   *
+   * Optional and deliberately narrow — `getSpawnLoadout` and nothing else.
+   * Without it the system behaves exactly as before, which is what keeps
+   * non-sheet modes (Horde, RTS, sandbox) free of a new dependency. The
+   * alternative, reading the mode system from a global, is precisely what the
+   * project's own architecture rules forbid.
+   */
+  gameModes?: NetworkSyncGameModePort;
   tickRate?: number;
   historySeconds?: number;
   relevanceRadius?: number;
   simulateAuthority?: boolean;
+}
+
+export interface NetworkSyncGameModePort {
+  getSpawnLoadout(playerId: string): { moveSpeed?: number } | undefined;
 }
 
 export type NetworkAuthorityMode = 'local' | 'remote';

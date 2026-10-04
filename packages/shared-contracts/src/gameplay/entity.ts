@@ -8,6 +8,7 @@
  */
 
 import type { TropicalHorrorArchetypeId } from './archetypes';
+import type { FrontierArchetypeId } from './frontier-archetypes';
 
 /**
  * Vector3 type for position, rotation, velocity
@@ -33,6 +34,26 @@ export interface PlayerState {
   name: string;
   appearance?: Record<string, unknown> | null;
   archetypeId: TropicalHorrorArchetypeId;
+  /**
+   * The D2 sheet class (`vanguard` / `ranger` / `arcanist`) from
+   * `@shared/contracts`. Decides the player's STATS.
+   *
+   * `archetypeId` above is the TropicalHorror id and decides the player's
+   * APPEARANCE. They used to be the same decision and were the same string,
+   * which is how two unrelated class systems drifted apart unnoticed. Both
+   * survive until the UI consolidation removes one deliberately — collapsing
+   * them now would silently reset everyone's chosen avatar.
+   */
+  frontierArchetypeId: FrontierArchetypeId | string | null;
+  /**
+   * The spent attribute points, verbatim from the join payload.
+   *
+   * Stored UNVALIDATED and never read for numbers: `playerSessionRuntime`
+   * sanitises and derives from it. Stored so a respawn
+   * (`resetPlayerRuntimeState`) can re-derive the same character rather than
+   * falling back to a default sheet mid-session.
+   */
+  allocation: unknown;
   archetypeName: string;
   position: Vec3;
   rotation: Vec3;
@@ -52,11 +73,39 @@ export interface PlayerState {
   maxHealth: number;
   armor: number;
   maxArmor: number;
+  /**
+   * Server-clock timestamp of the last damage this player took.
+   *
+   * Distinct from `lastUpdate`, which movement rewrites every tick. A shield
+   * regeneration delay keyed off `lastUpdate` would therefore never expire,
+   * because the field is refreshed continuously and is never more than one tick
+   * old — the pool would refill constantly and the "wait before it comes back"
+   * rule would be silent fiction. Only the damage path writes this field.
+   *
+   * Not on the wire: it is server-local state and carries no meaning for a
+   * remote client.
+   */
+  lastDamageAt?: number;
   mana: number;
   maxMana: number;
   damageReduction: number;
   damageMultiplier: number;
   attackSpeed: number;
+  /**
+   * Movement speed in units/second, derived from the Frontier sheet's
+   * `vitals.moveSpeed + dexterity * moveSpeedPerDexterity`.
+   *
+   * Added because this value was previously write-only on the client: the spawn
+   * loadout carried it (via `deriveFrontierStats`) but the server had no
+   * field for it, so the authoritative state and the replication payload both
+   * omitted it. A joining client therefore kept its own locally seeded speed
+   * until something else happened to correct it, which is exactly the class of
+   * Frame-0 divergence the server-authority work set out to remove.
+   *
+   * It is a SHEET stat, not a movement input: `statusMovementModifier` is the
+   * per-tick scalar applied on top of this.
+   */
+  moveSpeed: number;
   dead: boolean;
   lastUpdate: number;
   lastInputSeq: number;
@@ -71,6 +120,7 @@ export interface PlayerState {
   equipment: string[];
   respawnAt: number | null;
   ws?: any; // WebSocket reference (server-only)
+  isBot?: boolean;
 }
 
 /**
@@ -94,6 +144,28 @@ export interface EntityState {
   maxShield?: number;
   mana?: number;
   maxMana?: number;
+  /**
+   * Sheet movement speed, forwarded from `PlayerState.moveSpeed`.
+   *
+   * This is the field that actually crosses the wire. `computeDelta`'s
+   * `comparableFields` only decides WHETHER a changed value is included; the
+   * value has to be present on the entity first, or the comparator reads
+   * `undefined` on both sides, sees no change, and the delta is dropped.
+   */
+  moveSpeed?: number;
+  /**
+   * Fraction of incoming damage reduced (0..1), NOT an armour pool.
+   *
+   * `shield`/`maxShield` carry the absorb POOL; this carries the multiplier.
+   * The two were the same concept on the client and are separate on the
+   * server, which is why the server's own comment warns against reading one as
+   * the other. Replicated so the client stops deriving it independently.
+   */
+  damageReduction?: number;
+  /** Global damage output multiplier (1.0 = base). */
+  damageMultiplier?: number;
+  /** Attack speed multiplier. The Frontier sheet defines none, so this is 1. */
+  attackSpeed?: number;
   state?: string;
   dead?: boolean;
   name?: string;

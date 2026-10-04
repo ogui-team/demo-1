@@ -60,6 +60,13 @@ export interface SavedWorldState {
     lighting: {
       ambientIntensity: number;
       directionalIntensity: number;
+      sunAzimuth: number;
+      sunElevation: number;
+      sunColor: number;
+    };
+    world: {
+      gravity: number;
+      showColliders: boolean;
     };
     camera: {
       position: { x: number; y: number; z: number };
@@ -181,6 +188,13 @@ export class SaveLoadManager {
         lighting: {
           ambientIntensity: state.lighting?.ambientIntensity ?? 0.4,
           directionalIntensity: state.lighting?.directionalIntensity ?? 0.8,
+          sunAzimuth: state.lighting?.sunAzimuth ?? 45,
+          sunElevation: state.lighting?.sunElevation ?? 55,
+          sunColor: state.lighting?.sunColor ?? 0xfff1d6,
+        },
+        world: {
+          gravity: state.physics?.gravity ?? -9.81,
+          showColliders: state.debug?.showColliders ?? false,
         },
         camera: {
           position: state.camera?.position ?? { x: 0, y: 5, z: 10 },
@@ -362,6 +376,11 @@ export class SaveLoadManager {
         'fog.enabled': saved.settings.fog.enabled,
         'lighting.ambientIntensity': saved.settings.lighting.ambientIntensity,
         'lighting.directionalIntensity': saved.settings.lighting.directionalIntensity,
+        'lighting.sunAzimuth': saved.settings.lighting.sunAzimuth,
+        'lighting.sunElevation': saved.settings.lighting.sunElevation,
+        'lighting.sunColor': saved.settings.lighting.sunColor,
+        'physics.gravity': saved.settings.world.gravity,
+        'debug.showColliders': saved.settings.world.showColliders,
         'camera.position': saved.settings.camera.position,
         'camera.rotation': saved.settings.camera.rotation,
         'camera.fov': saved.settings.camera.fov,

@@ -2,11 +2,18 @@
 const mocks = vi.hoisted(() => ({
   gameBusEmit: vi.fn(),
 }))
-vi.mock('@engine/core/public-api', () => ({
-  gameBus: {
-    emit: mocks.gameBusEmit,
-  },
-}))
+// Partial: `public-api` re-exports ~200 symbols and the bootstrap chain
+// `Engine → EngineBootstrapper → TexturePaintTool` builds an `EventBus` at
+// module scope. A factory listing only `gameBus.emit` left `EventBus`
+// undefined, so the suite failed at load. `gameBus` keeps its real `on`/`off`,
+// because the StateManager under test uses them.
+vi.mock('@engine/core/public-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/core/public-api')>()
+  return {
+    ...actual,
+    gameBus: { ...actual.gameBus, emit: mocks.gameBusEmit },
+  }
+})
 
 import { StateManager } from '../../../client/src/engine/foundation/state/StateManager'
 

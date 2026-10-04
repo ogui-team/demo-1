@@ -1,5 +1,6 @@
 import { PHYSICS_CONSTANTS } from '../../PhysicsConstants';
 import { Entity, Vector3 } from '../../1-kernel/core/Entity';
+import { TerrainHeightProvider } from '../../0-foundation/foundation/TerrainHeightProvider';
 import type { MovementFeelDebugConfig, MovementTuningConfig, ResolvedMovementTuningConfig } from './MovementTuningConfig';
 import {
   applyMovementFeelDebugConfig,
@@ -7,6 +8,20 @@ import {
   DEFAULT_MOVEMENT_TUNING_CONFIG,
 } from './MovementTuningConfig';
 import type { StatusMovementModifier } from './MovementModifierContracts';
+import { assertFiniteVec3Dev } from './SimulationGuards';
+
+/**
+ * The player capsule's half-height on the client, i.e. how far the capsule
+ * centre sits above the feet.
+ *
+ * The client collision authority derives the feet the same way
+ * (`feetY = position.y - CLIENT_CAPSULE_HALF_HEIGHT`), so a recovery that
+ * re-seats the capsule centre on the ground must add exactly this back. It is
+ * the collision radius because the client capsule is a sphere-plus-capsule
+ * hybrid sized off the player radius; the server carries its own copy in
+ * `MovementRuntimeConfig`, which is a separate number on purpose.
+ */
+const CLIENT_CAPSULE_HALF_HEIGHT = PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS;
 
 export interface MovementRuntimeState {
   velocity: Vector3;
@@ -25,6 +40,14 @@ export interface MovementRuntimeState {
   positionError: Vector3;
   positionErrorDecayRemaining: number;
   lastReconciliationTime: number;
+  /**
+   * The last position that was a real, finite place the player was standing.
+   *
+   * Kept so a position that goes non-finite can be recovered to where the
+   * player actually was, instead of to a hard-coded origin. See the recovery
+   * branch in `applyInput`.
+   */
+  lastValidPosition: Vector3 | null;
 }
 
 export interface MovementCollisionContext {
@@ -110,6 +133,7 @@ export function createMovementRuntimeState(tick: number): MovementRuntimeState {
     lastJumpImpulse: 0,
     positionError: { x: 0, y: 0, z: 0 },
     positionErrorDecayRemaining: 0,
+    lastValidPosition: null,
     lastReconciliationTime: Engine.time.now(),
   };
 }
@@ -265,8 +289,150 @@ export function applyInput(params: ApplyInputParams): void {
 
   const runtime = movementState.get(binding.playerId) ?? createMovementRuntimeState(currentTick);
   const currentPosition = binding.entity.getPosition();
-  const yaw = typeof input.yaw === 'number' ? input.yaw : binding.entity.getRotation().y;
-  const pitch = typeof input.pitch === 'number' ? input.pitch : binding.entity.getRotation().x;
+  /**
+   * The raw coordinates, read BEFORE the validity guard.
+   *
+   * `isFiniteVector` is a type predicate, so inside `if (!isFiniteVector(...))`
+   * the compiler has concluded this is `never` — the branch exists precisely
+   * because the position is NOT a valid vector. Reading `.x` there is a type
+   * error, and it is correct to be one: `Vector3` promises three finite
+   * numbers, and the whole reason this branch runs is that the promise was
+   * broken at runtime.
+   *
+   * So the numbers are lifted out first, where the type is still honest about
+   * what it has. The alternative — dropping the predicate, or widening its
+   * parameter — would buy the compiler's silence by making the type stop
+   * describing the thing, and a recovery path that assumes its input was valid
+   * is the exact bug this branch exists to handle.
+   *
+   * NOT `currentPosition?.x`. `Entity.getPosition()` returns a non-optional
+   * `Vector3` (`Entity.ts:134`), so the optional chain adds nothing: these are
+   * plain `number`s. What makes them unsafe is NaN and Infinity, not null —
+   * `?.` guards the wrong failure and reads as if it guarded the real one.
+   */
+  const rawX = currentPosition.x;
+  const rawZ = currentPosition.z;
+
+  // THE WRITE BOUNDARY.
+  //
+  // `applyInput` is where a coordinate ENTERS the simulation from outside it — the
+  // entity's transform, which a network snapshot, a teleport or a deserialised
+  // state has already written. That makes this the one place where the guard
+  // knows whose fault a NaN is, and therefore the only place where reporting it
+  // is worth anything.
+  //
+  // It is a LOG and not a throw, and that is the whole argument for the pattern:
+  // the branch below already recovers from exactly this condition, so an
+  // exception here would replace a working recovery with a dead main loop and do
+  // it at 60 Hz. The stack in the log is the part worth paying for — "a NaN
+  // reached the solver" describes forty mistakes, and the stack names one.
+  //
+  // Compiles away entirely in production: the branch is on a module-level
+  // constant, so the three `Number.isFinite` calls do not exist in a release
+  // build either.
+  assertFiniteVec3Dev(
+    currentPosition.x, currentPosition.y, currentPosition.z,
+    'NetworkMovementPrediction.applyInput(entity.getPosition())',
+  );
+
+  // The terrain sampler is NOT guarded here, and its absence is worth stating
+  // rather than papering over: `ApplyInputParams` has no terrain sampler, because
+  // the collision resolver owns the ground and this file only sees the movement
+  // it produced. So the second boundary — a sampler answering NaN or a height
+  // from a world that was just torn down — is NOT covered by this guard and
+  // cannot be, without threading the sampler through the movement interface.
+  //
+  // That is a real gap rather than an oversight, and the honest place to close it
+  // is where the sampler is REGISTERED (`NetworkSyncSystem.setTerrainHeightSampler`):
+  // a sampler that has no heightfield yet can be refused there, once, instead of
+  // being checked on every frame from inside the solver. It is noted here so the
+  // next person looking for the missing guard finds that it was a decision.
+  const safeDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 1 / 240), 0.1) : 1 / 60;
+  const entityRotation = binding.entity.getRotation();
+  const yawCandidate = typeof input.yaw === 'number' ? input.yaw : entityRotation.y;
+  const pitchCandidate = typeof input.pitch === 'number' ? input.pitch : entityRotation.x;
+  const yaw = Number.isFinite(yawCandidate) ? yawCandidate : 0;
+  const pitch = Number.isFinite(pitchCandidate) ? pitchCandidate : 0;
+  if (!isFiniteVector(currentPosition)) {
+    // Recover to the last position that was real ground, re-seated on the
+    // terrain — NOT to a hard-coded origin.
+    //
+    // The old recovery was `setPosition({ x: 0, y: 0, z: 0 })`, which is a
+    // single sentence describing three separate bugs: it put the player at the
+    // geometric centre of the map, which on Aurelia is the middle of the
+    // Crownspire keep; it wrote a constant Y of 0, ignoring the terrain
+    // entirely, so the feet ended up below the courtyard floor; and it threw
+    // away up to a full second of movement to do it. A player walking away
+    // from spawn would suddenly be inside the castle, underground, and unable
+    // to move — with the cause several files away from the symptom.
+    //
+    // Entity Y is the capsule centre, so the recovered Y needs the capsule's
+    // half-height added back on top of the ground.
+    console.error('[MovementDebug] Resetting invalid player position', {
+      playerId: binding.playerId,
+      currentPosition,
+      lastValidPosition: runtime.lastValidPosition,
+      input,
+    });
+    const fallback = runtime.lastValidPosition;
+    const groundY = TerrainHeightProvider.getHeightAt(
+      fallback ? fallback.x : rawX,
+      fallback ? fallback.z : rawZ,
+    );
+    const recovered: Vector3 = {
+      x: fallback ? fallback.x : rawX,
+      y: Number.isFinite(groundY)
+        ? groundY + CLIENT_CAPSULE_HALF_HEIGHT
+        : PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT,
+      z: fallback ? fallback.z : rawZ,
+    };
+    runtime.velocity = { x: 0, y: 0, z: 0 };
+    runtime.groundHeight = recovered.y - CLIENT_CAPSULE_HALF_HEIGHT;
+    runtime.isAirborne = false;
+
+    // THE RECOVERY MAY NOT POISON ITS OWN FALLBACK, and that was the bug in
+    // this branch before it was guarded here.
+    //
+    // `rawX`/`rawZ` are NaN whenever the position is not finite — which is the
+    // ONLY condition this branch runs under. And on the very first tick after a
+    // rebind `lastValidPosition` is null, so `fallback` is null and `recovered`
+    // is `{NaN, something, NaN}`. Writing THAT back made the fallback truthy and
+    // NaN simultaneously, and from then on every later recovery took the
+    // `fallback` branch and produced NaN again — a permanent loop that logs once
+    // per frame and never converges, with a player who cannot move and a console
+    // full of the same error.
+    //
+    // So the write is CONDITIONAL on the value being worth remembering. A
+    // recovery that failed to produce a real position leaves the previous one
+    // alone, which is strictly better: the next tick has a real fallback to try.
+    if (isFiniteVector(recovered)) {
+      runtime.lastValidPosition = { ...recovered };
+      binding.entity.setPosition(recovered);
+    } else {
+      console.error(
+        '[MovementDebug] Recovery produced a non-finite position; '
+        + 'leaving the previous fallback in place rather than replacing it with NaN',
+        { playerId: binding.playerId, recovered },
+      );
+    }
+    movementState.set(binding.playerId, runtime);
+    return;
+  }
+  // Recorded once the position is known good, so the recovery above has a real
+  // place to return to. Only the local player is tracked: the recovery is
+  // applied to this player's own entity, and tracking every remote player's
+  // history would cost a vector per player for no consumer.
+  if (binding.playerId === localPlayerId) {
+    runtime.lastValidPosition = { ...currentPosition };
+  }
+  if (!isFiniteVector(runtime.velocity)) {
+    console.error('[MovementDebug] Resetting invalid player velocity', {
+      playerId: binding.playerId,
+      velocity: runtime.velocity,
+      input,
+    });
+    runtime.velocity = { x: 0, y: 0, z: 0 };
+  }
   const tuning = resolveMovementTuning(binding, movementFeelDebugConfigs, resolvedMovementTuningScratch);
   const sprintRequested = input.sprint === true;
   const inlineMovementIntent = readInlineMovementIntent(input);
@@ -277,32 +443,65 @@ export function applyInput(params: ApplyInputParams): void {
   const sprintSpeedMultiplier = resolveSprintSpeedMultiplier(sprintRequested);
   const sprintAccelerationMultiplier = resolveSprintAccelerationMultiplier(sprintRequested);
   const crouchSpeedMultiplier = crouchRequested ? 0.5 : 1;
-  const speed = tuning.maxSpeed * sprintSpeedMultiplier * crouchSpeedMultiplier;
-  const acceleration = tuning.acceleration * sprintAccelerationMultiplier * crouchSpeedMultiplier;
+  const speed = Number.isFinite(tuning.maxSpeed)
+    ? Math.max(0, tuning.maxSpeed * sprintSpeedMultiplier * crouchSpeedMultiplier)
+    : 0;
+  const acceleration = Number.isFinite(tuning.acceleration)
+    ? Math.max(0, tuning.acceleration * sprintAccelerationMultiplier * crouchSpeedMultiplier)
+    : 0;
   const jumpPressed = jumpRequested && !runtime.jumpRequested;
   runtime.sprintRequested = sprintRequested;
   runtime.jumpRequested = jumpRequested;
   runtime.airControlEnabled = airControlEnabled;
   runtime.isCrouching = crouchRequested;
 
+  const resolveCollision = (context: MovementCollisionContext): Vector3 => {
+    if (!collisionResolver) return context.desiredMovement;
+    try {
+      const resolved = collisionResolver({ ...context, dt: safeDt });
+      return isFiniteVector(resolved) ? resolved : context.desiredMovement;
+    } catch (error) {
+      console.error('[MovementDebug] Collision resolver failed; using uncoupled movement', {
+        playerId: binding.playerId,
+        error,
+      });
+      return context.desiredMovement;
+    }
+  };
+
   if (runtime.groundHeight < -100) {
     runtime.groundHeight = currentPosition.y;
   }
 
-  if (currentPosition.y <= runtime.groundHeight + PHYSICS_CONSTANTS.GROUND_DETECTION_THRESHOLD && runtime.velocity.y <= 0) {
+  // Cached height is only a fallback without geometry. Probe support every
+  // step so elevated spawns and walking off ledges can actually fall.
+  const supportProbe = 0.02;
+  const supported = collisionResolver
+    ? resolveCollision({
+        entity: binding.entity,
+        currentPosition,
+        desiredMovement: { x: 0, y: -supportProbe, z: 0 },
+        input,
+        dt: safeDt,
+        radius: binding.collisionRadius ?? 0.8,
+        height: crouchRequested ? 0.9 : 1.6,
+      }).y > -supportProbe + 0.000001
+    : currentPosition.y <= runtime.groundHeight + PHYSICS_CONSTANTS.GROUND_DETECTION_THRESHOLD
+      && runtime.velocity.y <= 0;
+  if (supported) {
     runtime.groundHeight = currentPosition.y;
     runtime.velocity.y = 0;
     runtime.isAirborne = false;
     runtime.coyoteTimeRemaining = MOVEMENT_COYOTE_TIME_SECONDS;
   } else {
     runtime.isAirborne = true;
-    runtime.coyoteTimeRemaining = Math.max(0, runtime.coyoteTimeRemaining - dt);
+    runtime.coyoteTimeRemaining = Math.max(0, runtime.coyoteTimeRemaining - safeDt);
   }
 
   if (jumpPressed) {
     runtime.jumpBufferRemaining = MOVEMENT_JUMP_BUFFER_SECONDS;
   } else {
-    runtime.jumpBufferRemaining = Math.max(0, runtime.jumpBufferRemaining - dt);
+    runtime.jumpBufferRemaining = Math.max(0, runtime.jumpBufferRemaining - safeDt);
   }
 
   let wishVelocity: Vector3 = { x: 0, y: 0, z: 0 };
@@ -321,7 +520,7 @@ export function applyInput(params: ApplyInputParams): void {
       y: 0,
       z: wishVelocity.z - runtime.velocity.z,
     };
-    const maxVelocityDelta = acceleration * Math.max(0, controlFactor) * dt;
+    const maxVelocityDelta = acceleration * Math.max(0, controlFactor) * safeDt;
     const appliedVelocityDelta = clampMagnitude(velocityDelta, maxVelocityDelta);
     const planarVelocity = clampMagnitude({
       x: runtime.velocity.x + appliedVelocityDelta.x,
@@ -338,7 +537,7 @@ export function applyInput(params: ApplyInputParams): void {
       runtime.velocity,
       PHYSICS_CONSTANTS.PLAYER_DECELERATION,
       PHYSICS_CONSTANTS.PLAYER_FRICTION,
-      dt,
+      safeDt,
     );
 
     if (Math.abs(planarVelocity.x) < 0.01 && Math.abs(planarVelocity.z) < 0.01) {
@@ -401,8 +600,8 @@ export function applyInput(params: ApplyInputParams): void {
     });
   }
 
-  if (runtime.isAirborne) {
-    runtime.velocity.y -= tuning.gravityScale * PHYSICS_CONSTANTS.PLAYER_GRAVITY * dt;
+  if (runtime.isAirborne || collisionResolver) {
+    runtime.velocity.y -= tuning.gravityScale * PHYSICS_CONSTANTS.PLAYER_GRAVITY * safeDt;
   }
 
   const statusMovementModifier = resolveStatusMovementModifier(binding.playerId);
@@ -419,34 +618,33 @@ export function applyInput(params: ApplyInputParams): void {
   }
 
   let movement: Vector3 = {
-    x: runtime.velocity.x * dt,
-    y: runtime.velocity.y * dt,
-    z: runtime.velocity.z * dt,
+    x: runtime.velocity.x * safeDt,
+    y: runtime.velocity.y * safeDt,
+    z: runtime.velocity.z * safeDt,
   };
   if (collisionResolver) {
     const desiredYBeforeResolver = movement.y;
-    movement = collisionResolver({
+    movement = resolveCollision({
       entity: binding.entity,
       currentPosition,
       desiredMovement: movement,
       input,
-      dt,
+      dt: safeDt,
       radius: binding.collisionRadius ?? 0.8,
       height: crouchRequested ? 0.9 : 1.6,
     });
-    runtime.velocity = dt > 0
-      ? { x: movement.x / dt, y: movement.y / dt, z: movement.z / dt }
+    runtime.velocity = safeDt > 0
+      ? { x: movement.x / safeDt, y: movement.y / safeDt, z: movement.z / safeDt }
       : runtime.velocity;
 
     // Floor detection via collision resolver: if the resolver clamped Y upward
     // (i.e., returned a less-negative delta than requested), the player's feet
     // hit a box surface.  Update groundHeight so the movement system knows where
     // the floor is — critical for elevated spawns and multi-level geometry.
-    if (desiredYBeforeResolver < -0.001 && movement.y > desiredYBeforeResolver + 0.001) {
+    if (desiredYBeforeResolver < 0 && movement.y > desiredYBeforeResolver + 0.000001) {
       const detectedGroundY = currentPosition.y + movement.y;
       runtime.groundHeight = detectedGroundY;
       runtime.velocity.y = 0;
-      movement.y = 0;
       runtime.isAirborne = false;
       runtime.coyoteTimeRemaining = MOVEMENT_COYOTE_TIME_SECONDS;
     }
@@ -472,7 +670,7 @@ export function applyInput(params: ApplyInputParams): void {
     runtime.velocity = { x: 0, y: 0, z: 0 };
   }
 
-  if (nextPosition.y <= runtime.groundHeight + PHYSICS_CONSTANTS.GROUND_DETECTION_THRESHOLD) {
+  if (!collisionResolver && nextPosition.y <= runtime.groundHeight + PHYSICS_CONSTANTS.GROUND_DETECTION_THRESHOLD) {
     nextPosition.y = runtime.groundHeight;
     if (runtime.velocity.y <= 0) {
       runtime.velocity.y = 0;
@@ -501,8 +699,11 @@ export function applyInput(params: ApplyInputParams): void {
 
 export function applyRotation(params: ApplyRotationParams): void {
   const runtime = params.movementState.get(params.binding.playerId) ?? createMovementRuntimeState(params.currentTick);
-  const yaw = typeof params.input.yaw === 'number' ? params.input.yaw : params.binding.entity.getRotation().y;
-  const pitch = typeof params.input.pitch === 'number' ? params.input.pitch : params.binding.entity.getRotation().x;
+  const entityRotation = params.binding.entity.getRotation();
+  const yawCandidate = typeof params.input.yaw === 'number' ? params.input.yaw : entityRotation.y;
+  const pitchCandidate = typeof params.input.pitch === 'number' ? params.input.pitch : entityRotation.x;
+  const yaw = Number.isFinite(yawCandidate) ? yawCandidate : 0;
+  const pitch = Number.isFinite(pitchCandidate) ? pitchCandidate : 0;
   const inlineMovementIntent = readInlineMovementIntent(params.input);
   runtime.velocity = { x: 0, y: 0, z: 0 };
   runtime.isCrouching = inlineMovementIntent.crouch;
@@ -591,6 +792,9 @@ export function angleDelta(a: number, b: number): number {
 
 function clampMagnitude(vector: Vector3, maxValue: number): Vector3 {
   const current = magnitude(vector);
+  if (!Number.isFinite(current) || !Number.isFinite(maxValue) || maxValue <= 0) {
+    return { x: 0, y: 0, z: 0 };
+  }
   if (current <= maxValue || current <= 0.00001) {
     return { ...vector };
   }

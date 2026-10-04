@@ -44,6 +44,84 @@ interface RespawnPlayerOptions {
   broadcastScoreUpdate: () => void;
 }
 
+/**
+ * Shield regeneration, per second, and the quiet window before it starts.
+ *
+ * WHY THIS FILE, AND WHY IT IS ARMOUR-NAMED-DESPITE-ABSORBING
+ * -----------------------------------------------------------
+ * The pool on the wire is called `shield`/`maxShield`. The player state field it
+ * comes from is `armor`, because it is the same absolute hit-point pool that
+ * used to be armour and only the wire name was renamed. It is an ABSOLUTE pool,
+ * not a fraction: `damageReduction` is the fraction, and the two are multiplied
+ * in a fixed order (see `applyPlayerDamage`).
+ *
+ * The values match the client's `HealthSystem` registration exactly —
+ * `shieldRegenRate: 4, shieldRegenDelay: 4` in
+ * `ClientWorldRuntimeCoordinatorPlayerRuntime`. They are duplicated rather than
+ * shared for the same reason `FrontierSmithRoll`'s plus bands are duplicated: a
+ * shared module is a file the client can edit, and this number is authoritative
+ * for damage absorption. Drift would mean the client drawing a pool the server
+ * never refills, which is precisely the bug this closes.
+ *
+ * Health regenerates NOT here. It never did on this server, in any mode, and
+ * inventing a rate for it would be a design decision rather than a bug fix.
+ * Only the shield pool gets a tick, and only because the client already
+ * advertised one and the server silently overwriting it every snapshot made the
+ * advertised regeneration a lie.
+ */
+export const SHIELD_REGEN_RATE_PER_SECOND = 4;
+export const SHIELD_REGEN_DELAY_SECONDS = 4;
+
+interface RegenPlayerState {
+  id: string;
+  dead: boolean;
+  armor: number;
+  maxArmor: number;
+  /**
+   * `lastUpdate` is the server's own write timestamp, NOT "when this player
+   * last took damage" — movement updates it every Tick. Using it here would
+   * zero the delay forever and turn the pool into an always-on refill.
+   * `lastDamageAt` is therefore a dedicated field, written only by
+   * `applyPlayerDamage`.
+   */
+  lastDamageAt?: number;
+}
+
+interface RegenShieldOptions {
+  players: Iterable<RegenPlayerState>;
+  now: number;
+  /** Tick length in seconds, so the refill is framerate-independent. */
+  step: number;
+  syncPlayerEntity: (playerId: string) => void;
+}
+
+export function regenPlayerShields(options: RegenShieldOptions): void {
+  const rate = SHIELD_REGEN_RATE_PER_SECOND * options.step;
+  if (rate <= 0) return;
+
+  for (const player of options.players) {
+    if (player.dead) continue;
+
+    const maxArmor = Number.isFinite(player.maxArmor) ? player.maxArmor : 0;
+    if (maxArmor <= 0) continue;
+
+    // Defensive, matching `applyPlayerDamage`'s treatment of `damageReduction`:
+    // a legacy or hand-built player state can carry `undefined` here, and
+    // `undefined + rate` is NaN — which would then be clamped into `maxArmor`
+    // by the `Math.min` below and read as a FULL pool on a player who never had
+    // one. Silently, and forever.
+    const armor = Number.isFinite(player.armor) ? player.armor : 0;
+    if (armor >= maxArmor) continue;
+
+    if (player.lastDamageAt !== undefined && options.now - player.lastDamageAt < SHIELD_REGEN_DELAY_SECONDS * 1000) {
+      continue;
+    }
+
+    player.armor = Math.min(maxArmor, armor + rate);
+    options.syncPlayerEntity(player.id);
+  }
+}
+
 export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
   const player = options.players.get(options.targetId);
   if (!player || player.dead) return;
@@ -58,6 +136,10 @@ export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
   player.armor -= absorbed;
   player.health -= mitigatedAmount - absorbed;
   player.lastUpdate = options.now;
+  // The ONLY writer of `lastDamageAt`. `lastUpdate` cannot serve this role —
+  // movement rewrites it every tick, so a regen delay keyed off it would never
+  // expire. See the note on `RegenPlayerState`.
+  player.lastDamageAt = options.now;
 
   if (player.health <= 0) {
     player.health = 0;

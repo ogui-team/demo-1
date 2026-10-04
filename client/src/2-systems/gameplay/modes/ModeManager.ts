@@ -181,12 +181,11 @@ export class ModeManager {
    *   under 'editor' authority.
    * - Active editor selection (owned by the SelectionSystem; survives via
    *   its own lifecycle, not through this manager).
-   * - Entity/level state (owned by the EntityManager/scene graph; editor
-   *   entities are NOT disposed by mode switching — play-mode runtime state
-   *   is layered on top and discarded, the editor world persists).
-   *
-   * What is NOT persisted here: play-mode runtime state (scores, health,
-   * projectiles) — that is intentionally ephemeral per play session.
+   * - The active-world baseline captured before entering play. Normal PIE
+   *   exit discards runtime mutations and restores that baseline. Runtime-only
+   *   actors, projectiles, scores, health, and physics velocity never persist.
+   * - Play-session object commits are only allowed through the explicit
+   *   'Keep Simulation Changes' policy.
    */
   private saveEditorCameraState(): void {
     const camera = getCamera();

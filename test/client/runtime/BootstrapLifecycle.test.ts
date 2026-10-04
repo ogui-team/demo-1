@@ -37,6 +37,7 @@ describe('Bootstrap lifecycle guardrails', () => {
     bootstrapPhase3();
     bootstrapPhase4();
     bootstrapPhase5();
+    expect(registry.size).toBe(3);
 
     registry.dispose();
 

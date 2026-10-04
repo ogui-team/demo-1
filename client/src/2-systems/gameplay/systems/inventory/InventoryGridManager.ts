@@ -19,8 +19,26 @@
 
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import {
+  kindFitsSlot,
+  normalizeEquipment,
+  slotsForKind,
+  type EquipmentKind,
+  type EquipmentMap,
+  type EquipmentSlot,
+  type ItemCategory,
+} from '@shared/contracts';
 
-const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
+
+/**
+ * The offline item catalog.
+ *
+ * Exported for `FrontierLootCatalogSuite`, which resolves every drop-table id
+ * against it. That check has to reach the raw list rather than a manager's
+ * merged catalog: a server-backed session can legitimately contain items this
+ * table never declared, so testing against it would pass for the wrong reason.
+ */
+export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
   {
     id: 'weapon_pistol',
     label: 'Pistol',
@@ -32,6 +50,18 @@ const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     color: '#101828',
     symbol: 'PST',
     stats: { damage: 20, range: 30, rateOfFire: 3 },
+  },
+  {
+    id: 'weapon_smg',
+    label: 'SMG',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Fast-firing close-range combat weapon.',
+    color: '#101820',
+    symbol: 'SMG',
+    stats: { damage: 17, range: 70, rateOfFire: 11 },
   },
   {
     id: 'weapon_rifle_ar',
@@ -104,6 +134,102 @@ const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     color: '#101a1a',
     symbol: 'KNF',
     stats: { damage: 45, range: 1, rateOfFire: 2 },
+  },
+  {
+    id: 'weapon_shortsword',
+    label: 'Frontier Shortsword',
+    type: 'weapon',
+    gridW: 1,
+    gridH: 3,
+    maxStack: 1,
+    description: 'Balanced one-handed blade. Reliable in close quarters.',
+    color: '#2a3038',
+    symbol: 'SWD',
+    stats: { damage: 34, range: 3, rateOfFire: 1.8 },
+  },
+  {
+    id: 'weapon_longsword',
+    label: 'Crown Longsword',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 3,
+    maxStack: 1,
+    description: 'Heavy two-handed blade with reach and weight behind it.',
+    color: '#32333a',
+    symbol: 'LNG',
+    stats: { damage: 58, range: 3.6, rateOfFire: 1.1 },
+  },
+  {
+    id: 'weapon_shotgun',
+    label: 'Shotgun',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Close-range breaching gun. Eight pellets, one trigger pull.',
+    color: '#1c1408',
+    symbol: 'SHT',
+    stats: { damage: 14, range: 34, rateOfFire: 0.95 },
+  },
+  {
+    id: 'weapon_burstRifle',
+    label: 'Burst Rifle',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 3,
+    maxStack: 1,
+    description: 'Three-round burst repeater.',
+    color: '#161610',
+    symbol: 'BST',
+    stats: { damage: 16, range: 130, rateOfFire: 3 },
+  },
+  {
+    id: 'weapon_grenadeLauncher',
+    label: 'Grenade Launcher',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Lobs an arcing explosive. Heavy, slow, and decisive.',
+    color: '#201208',
+    symbol: 'GRL',
+    stats: { damage: 85, range: 24, rateOfFire: 0.75 },
+  },
+  {
+    id: 'gold_coin',
+    label: 'Gold Coin',
+    // `'misc'`, which is what the SERVER catalog already says for this id
+    // (`server/src/data/itemCatalog.ts`). It was `'currency'` here, which is not
+    // a member of `ItemCategory` at all — so the offline fallback catalog and the
+    // server-served catalog disagreed about the same item, and the value the
+    // client shipped offline was one the type system had never accepted.
+    //
+    // Nothing branched on the literal `'currency'`, so the only place it was ever
+    // excluded was `ToolbarSystem`'s allowlist, which admits only `weapon | misc`.
+    // That made "gold never sits in the hotbar" true by accident, off an invalid
+    // value, rather than by a decision anywhere. The exclusion is now stated
+    // explicitly there instead, so it survives this correction.
+    type: 'misc',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 999,
+    description: 'Crown currency. Enemies drop it; vendors take it.',
+    color: '#3a2c05',
+    symbol: 'GLD',
+  },
+  {
+    // Aurelia Frontier (Milestone 3). Consumed by FrontierAlchemySystem on
+    // every +roll, and dropped by Elite Champions, so it must exist in the
+    // catalog or the drop silently fails and the smith becomes unusable.
+    id: 'frontier_elixir',
+    label: 'Refinement Elixir',
+    type: 'consumable',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 20,
+    description: 'Consumed by the smith when attempting a +roll. Elite champions carry them.',
+    color: '#1d2b3a',
+    symbol: 'ELX',
   },
   {
     id: 'physgun_tool',
@@ -187,6 +313,405 @@ const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     symbol: 'FBL',
     stats: { damage: 56, range: 30 },
   },
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // LOOT EXPANSION — grid twins for the second weapon generation in
+  // `WEAPON_PRESETS` (packages/shared-contracts/src/gameplay/weapons.ts).
+  //
+  // A PRESET WITHOUT A TWIN HERE IS UNREACHABLE. The two catalogs are separate
+  // and disagree about naming: this one prefixes every weapon `weapon_`, the
+  // preset keys are bare. `resolveCombatWeaponKey` reconciles the two by
+  // stripping the prefix — which is why the ids below are the preset key
+  // verbatim after `weapon_`, with no spelling fixes and no exceptions. The
+  // legacy entries above (`weapon_rifle_ar`, `weapon_flareGun`,
+  // `weapon_spiritSwarmStaff`, `weapon_poisonBlowgun`) are the ones that DO
+  // disagree, and two of them are already aliased to keep the toolbar working.
+  // Do not add a third.
+  //
+  // `stats` here is display only — the damage the inventory panel shows, and
+  // nothing the firing code reads. `WeaponSystem` resolves the real numbers from
+  // the preset, so the two blocks are expected to agree and are not linked.
+  // `rateOfFire` is in shots per second, matching the preset's `fireRate`.
+
+  // ── Sidearms ──────────────────────────────────────────────────────────────
+  {
+    id: 'weapon_revolver',
+    label: 'Ironback Revolver',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Six heavy rounds. Hits like a longsword, reloads like a siege.',
+    color: '#2a2118',
+    symbol: 'RVL',
+    stats: { damage: 46, range: 34, rateOfFire: 1.6 },
+  },
+  {
+    id: 'weapon_machinePistol',
+    label: 'Bolt Machine Pistol',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Nine rounds a second, one press at a time.',
+    color: '#1a1c22',
+    symbol: 'MP',
+    stats: { damage: 12, range: 26, rateOfFire: 9 },
+  },
+
+  // ── Long guns ─────────────────────────────────────────────────────────────
+  {
+    id: 'weapon_repeater',
+    label: 'Longbranch Repeater',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 3,
+    maxStack: 1,
+    description: 'Slow lever action with a hard single-shot punch.',
+    color: '#1c1810',
+    symbol: 'RPT',
+    stats: { damage: 40, range: 90, rateOfFire: 2.2 },
+  },
+  {
+    id: 'weapon_marksmanRifle',
+    label: 'Longsight Marksman',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 3,
+    maxStack: 1,
+    description: 'Reaches the far ridge. Takes a second to think about it.',
+    color: '#141c1c',
+    symbol: 'MSR',
+    stats: { damage: 72, range: 140, rateOfFire: 0.8 },
+  },
+  {
+    id: 'weapon_scatterGun',
+    label: 'Scatter Gun',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Nine pellets, useless past a corridor.',
+    color: '#1e1408',
+    symbol: 'SCG',
+    stats: { damage: 12, range: 22, rateOfFire: 0.85 },
+  },
+  {
+    id: 'weapon_autoShotgun',
+    label: 'Sundown Auto Shotgun',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Full auto at contact range. Bring it to a doorway, not a field.',
+    color: '#221407',
+    symbol: 'ASG',
+    stats: { damage: 9, range: 20, rateOfFire: 2.4 },
+  },
+  {
+    id: 'weapon_nailgun',
+    label: 'Bonewright Nailgun',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Physical nails. They travel, so you have to lead.',
+    color: '#221a10',
+    symbol: 'NLG',
+    stats: { damage: 14, range: 60, rateOfFire: 4 },
+  },
+
+  // ── Exotic ────────────────────────────────────────────────────────────────
+  {
+    id: 'weapon_arcProjector',
+    label: 'Arc Projector',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Cracks between targets. Answer to a pack, not to a champion.',
+    color: '#0e1a2a',
+    symbol: 'ARC',
+    stats: { damage: 32, range: 55, rateOfFire: 2.2 },
+  },
+  {
+    id: 'weapon_flamethrower',
+    label: 'Ember Jet',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Fourteen bursts a second that all go the same way. Stand still.',
+    color: '#2a1206',
+    symbol: 'EMB',
+    stats: { damage: 8, range: 16, rateOfFire: 14 },
+  },
+  {
+    id: 'weapon_plasmaCarbine',
+    label: 'Plasma Carbine',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Automatic energy fire that detonates on contact.',
+    color: '#101a2a',
+    symbol: 'PLA',
+    stats: { damage: 38, range: 50, rateOfFire: 3.1 },
+  },
+
+  // ── Blades ────────────────────────────────────────────────────────────────
+  {
+    id: 'weapon_warScythe',
+    label: 'War Scythe',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 3,
+    maxStack: 1,
+    description: 'Longest reach in the pool. Decides which fights you can join.',
+    color: '#1a2018',
+    symbol: 'SCY',
+    stats: { damage: 54, range: 4.0, rateOfFire: 1.35 },
+  },
+  {
+    id: 'weapon_glaive',
+    label: 'Ritual Glaive',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Reach and speed traded evenly against the longer blades.',
+    color: '#201a1c',
+    symbol: 'GLV',
+    stats: { damage: 44, range: 3.8, rateOfFire: 1.6 },
+  },
+  {
+    id: 'weapon_stoneHammer',
+    label: 'Basalt Maul',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 3,
+    maxStack: 1,
+    description: 'Heaviest single strike in the frontier. Almost one a second.',
+    color: '#1a1a1c',
+    symbol: 'MAU',
+    stats: { damage: 82, range: 3.0, rateOfFire: 0.72 },
+  },
+  {
+    id: 'weapon_karambit',
+    label: 'Serrated Karambit',
+    type: 'weapon',
+    gridW: 1,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Fastest thing in melee range, if you can keep pressing it.',
+    color: '#201418',
+    symbol: 'KRB',
+    stats: { damage: 26, range: 2.6, rateOfFire: 3.4 },
+  },
+  {
+    id: 'weapon_boneCudgel',
+    label: 'Bone Cudgel',
+    type: 'weapon',
+    gridW: 1,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Heavy, blunt and cheap. The blade you stop hesitating over.',
+    color: '#1e1c16',
+    symbol: 'BNC',
+    stats: { damage: 36, range: 2.9, rateOfFire: 2.0 },
+  },
+
+  // ── Casters ───────────────────────────────────────────────────────────────
+  {
+    id: 'weapon_spiritLantern',
+    label: 'Spirit Lantern',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Throws a will-o-the-wisp that bursts in a bloom.',
+    color: '#16221a',
+    symbol: 'LNT',
+    stats: { damage: 34, range: 30, rateOfFire: 1.9 },
+  },
+  {
+    id: 'weapon_boneCaster',
+    label: 'Bone Caster',
+    type: 'weapon',
+    gridW: 2,
+    gridH: 2,
+    maxStack: 1,
+    description: 'Poison that spreads. The blowgun, made to work on a pack.',
+    color: '#1a1c14',
+    symbol: 'BNC',
+    stats: { damage: 26, range: 34, rateOfFire: 2.4 },
+  },
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CONSUMABLES AND AMMUNITION
+  //
+  // These are the reason a husk drop matters. A husk cannot hand out a weapon —
+  // that would flatten the archetype economy — so the ordinary kill's contribution
+  // is supplies: a bandage, a bigger bottle, or a box of the exact caliber the
+  // thing in your hand is chambered for. Every id here is in
+  // `FRONTIER_CONSUMABLE_DROP_TABLE`.
+  //
+  // `type: 'ammo'` is a real fourth value here and the toolbar deliberately
+  // excludes it: a stack of shells in a slot you are holding is a slot that
+  // "holds" something with no held state. Ammunition is consumed by reloading,
+  // not by pressing the button.
+
+  {
+    id: 'bandage',
+    label: 'Field Bandage',
+    type: 'consumable',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 10,
+    description: 'Restores 12 HP. The most reliable thing a husk can give you.',
+    color: '#2e2a20',
+    symbol: 'BND',
+    stats: { heal: 12 },
+  },
+  {
+    id: 'health_potion_lg',
+    label: 'Field Poultice',
+    type: 'consumable',
+    gridW: 1,
+    gridH: 2,
+    maxStack: 3,
+    description: 'Restores 60 HP. Heavy, slow to use, worth carrying.',
+    color: '#2e0808',
+    symbol: 'POU',
+    stats: { heal: 60 },
+  },
+  {
+    id: 'antivenin',
+    label: 'Antivenin',
+    type: 'consumable',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 5,
+    description: 'Cures poison. The blowgun and the bone caster both make this a priority.',
+    color: '#101c10',
+    symbol: 'AVN',
+    stats: { cure: 1 },
+  },
+  {
+    id: 'stamina_tonic',
+    label: 'Stamina Tonic',
+    type: 'consumable',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 5,
+    description: 'Movement speed for a while. Drink it before you commit.',
+    color: '#0c1c26',
+    symbol: 'STN',
+    stats: { moveSpeed: 0.2 },
+  },
+  {
+    id: 'ammo_12ga',
+    label: '12-gauge Shells',
+    type: 'ammo',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 6,
+    description: 'Box of buckshot. Feeds the shotgun, the scatter gun and the auto shotgun.',
+    color: '#241206',
+    symbol: '12G',
+    stats: { rounds: 12 },
+  },
+  {
+    id: 'ammo_556',
+    label: 'Rifle Cartridges',
+    type: 'ammo',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 6,
+    description: 'Bolt-action cartridges for the long guns.',
+    color: '#161a10',
+    symbol: '556',
+    stats: { rounds: 20 },
+  },
+  {
+    id: 'ammo_arrow',
+    label: 'Bundle of Bolts',
+    type: 'ammo',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 6,
+    description: 'Nailgun feed.',
+    color: '#1a1610',
+    symbol: 'BLT',
+    stats: { rounds: 40 },
+  },
+  {
+    id: 'ammo_battery',
+    label: 'Charge Cell',
+    type: 'ammo',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 6,
+    description: 'Projectile cell for the arc projector, the jet and the carbine.',
+    color: '#101c2a',
+    symbol: 'CEL',
+    stats: { rounds: 30 },
+  },
+
+  // ── Armor ──────────────────────────────────────────────────────────────────
+  // Mirrors `server/src/data/itemCatalog.ts` exactly, `equipment` field
+  // included. `FrontierLootCatalogSuite` checks that the ids agree; it cannot
+  // check that the FIELDS agree, because two catalogs that differ in a stat is
+  // a balance drift nobody notices until someone plays both.
+  {
+    id: 'armor_vest', label: 'Kevlar Vest', type: 'armor', equipment: 'armor',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'Ballistic vest. +50 armor points.',
+    color: '#0c0c1e', symbol: 'VES',
+    stats: { armor: 50 },
+  },
+  {
+    id: 'armor_helmet', label: 'Helmet', type: 'armor', equipment: 'helm',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Ballistic helmet. +20 armor points.',
+    color: '#0c0c1e', symbol: 'HLM',
+    stats: { armor: 20 },
+  },
+  {
+    id: 'armor_boots', label: 'Iron Greaves', type: 'armor', equipment: 'boots',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Plated boots. +14 armor, +8% move speed.',
+    color: '#14101c', symbol: 'BOT',
+    stats: { armor: 14, moveSpeed: 8 },
+  },
+  {
+    id: 'armor_gloves', label: 'Smithing Gauntlets', type: 'armor', equipment: 'gloves',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Heavy leather. +12 armor, +6 strength.',
+    color: '#1c1408', symbol: 'GLV',
+    stats: { armor: 12, strength: 6 },
+  },
+  {
+    id: 'armor_belt', label: 'Girdle of the Watch', type: 'armor', equipment: 'belt',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'A reinforced girdle. +10 armor, +10 vitality.',
+    color: '#181008', symbol: 'BLT',
+    stats: { armor: 10, vitality: 10 },
+  },
+  {
+    id: 'amulet_wolf', label: 'Wolf-Amulet', type: 'armor', equipment: 'amulet',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'A cold wolf carved in bone. +9 strength, +9 dexterity.',
+    color: '#1a1a10', symbol: 'WLF',
+    stats: { strength: 9, dexterity: 9 },
+  },
+  {
+    id: 'ring_maw', label: 'Ring of the Maw', type: 'armor', equipment: 'ring',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: 'A plain iron band. +7 strength, +7 dexterity.',
+    color: '#20180c', symbol: 'RNG',
+    stats: { strength: 7, dexterity: 7 },
+  },
 ];
 
 // ─── Shared types (must match server) ────────────────────────────────────────
@@ -194,7 +719,13 @@ const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
 export interface ItemInfo {
   id:          string;
   label:       string;
-  type:        string;
+  /**
+   * Coarse category. UNIONS, unlike `ItemInfo.type` a year ago, because this is
+   * the only place the compiler can catch a category that no consumer handles —
+   * and it is also why the slot cannot be derived from it: `armor_vest` and
+   * `armor_helmet` are both `'armor'` and go in different slots.
+   */
+  type:        ItemCategory;
   gridW:       number;
   gridH:       number;
   maxStack:    number;
@@ -202,6 +733,11 @@ export interface ItemInfo {
   color:       string;
   symbol:      string;
   stats?:      Record<string, number>;
+  /**
+   * Present iff wearable. Mirrors the server catalog's field of the same name;
+   * the two are kept in step by hand and checked by `FrontierLootCatalogSuite`.
+   */
+  equipment?:  EquipmentKind;
 }
 
 /**
@@ -227,12 +763,94 @@ export interface GridInventory {
   cols:           number;
   rows:           number;
   items:          GridItem[];
+  /**
+   * Slot -> instanceId. Mirrors the server field of the same name.
+   *
+   * `equippedWeapon` / `equippedArmor` are kept as derived mirrors for the
+   * readers that predate the slot system. They are projections, not inputs —
+   * every write to `equipment` re-projects them in the same pass.
+   */
+  equipment:      EquipmentMap;
   equippedWeapon: string | null;
   equippedArmor:  string | null;
   version:        number;
 }
 
 // ─── InventoryGridManager ────────────────────────────────────────────────────
+
+/**
+ * Rewrites the legacy single-slot fields from `equipment`.
+ *
+ * The server does the same thing to the same two fields, which is why this is a
+ * mirror and not an independent derivation: both sides project from the one map
+ * so there is nothing to reconcile later.
+ */
+function projectLegacyFields(inv: GridInventory): void {
+  inv.equippedWeapon = inv.equipment.weapon ?? null;
+  inv.equippedArmor  = inv.equipment.armor  ?? null;
+}
+
+/**
+ * Drops equipment entries naming instances the inventory does not hold.
+ *
+ * Reachable whenever an `equipment` map has survived a round trip through a
+ * file or a socket that was written before this field existed. The UI's first
+ * job on render is to decide what to draw for a slot, and "the helmet you are
+ * wearing" pointing at an item the player dropped three sessions ago is not a
+ * state that slot should ever be able to hold.
+ */
+function pruneEquipmentToOwnedItems(inv: GridInventory): void {
+  const owned = new Set(inv.items.map((i) => i.instanceId));
+  for (const [slot, instanceId] of Object.entries(inv.equipment)) {
+    if (!owned.has(instanceId)) delete inv.equipment[slot as EquipmentSlot];
+  }
+}
+
+/**
+ * Recomputes every `equipped` flag from `equipment`.
+ *
+ * Wholesale rather than per-item, because the flag is a projection of the whole
+ * map and a drop or a migration changes it for an item that was never passed to
+ * the call that triggered it.
+ */
+function syncEquippedFlags(inv: GridInventory): void {
+  const worn = new Set(Object.values(inv.equipment));
+  for (const it of inv.items) it.equipped = worn.has(it.instanceId);
+}
+
+/**
+ * Brings any inventory of unknown provenance into the current shape.
+ *
+ * Every inbound path goes through this — the initial fetch, the optimistic
+ * server responses, `INVENTORY_SYNC` over the socket, the local offline seed.
+ * They arrive from four different places that were each written at a different
+ * time, and only the last one to be written remembers that `equipment` exists.
+ */
+export function migrateInventory(raw: unknown): GridInventory {
+  const source = (raw ?? {}) as Partial<GridInventory>;
+  const items = Array.isArray(source.items) ? source.items : [];
+  const inv: GridInventory = {
+    playerId: typeof source.playerId === 'string' ? source.playerId : 'local',
+    cols: typeof source.cols === 'number' ? source.cols : 10,
+    rows: typeof source.rows === 'number' ? source.rows : 6,
+    items,
+    equipment: {},
+    equippedWeapon: null,
+    equippedArmor: null,
+    version: typeof source.version === 'number' ? source.version : 1,
+  };
+  // Seeded from the legacy pair as well as from `equipment`, for the same reason
+  // the server does it: an old file has the weapon in the old field only.
+  const legacy: EquipmentMap = {};
+  if (typeof source.equippedWeapon === 'string') legacy.weapon = source.equippedWeapon;
+  if (typeof source.equippedArmor === 'string') legacy.armor = source.equippedArmor;
+  inv.equipment = { ...normalizeEquipment(source), ...legacy };
+  pruneEquipmentToOwnedItems(inv);
+  syncEquippedFlags(inv);
+  projectLegacyFields(inv);
+  return inv;
+}
+
 
 export class InventoryGridManager {
   private playerId:   string = '';
@@ -248,6 +866,108 @@ export class InventoryGridManager {
   private changeCallbacks: Array<(inv: GridInventory) => void> = [];
   private catalogReadyCallbacks: Array<() => void> = [];
   private catalogLoaded = false;
+  /**
+   * Where the current catalog entries came from.
+   *
+   * 'server' means the entries are authoritative and must never be replaced by
+   * the client's fallback table. 'fallback' means they are the OFFLINE subset —
+   * which may legitimately be partial, because `ensureFallbackCatalog` only
+   * inserts the ids it was asked for.
+   *
+   * This exists because `catalog.size > 0` cannot tell those two apart, and
+   * conflating them truncated the catalog to a single item at launch. See
+   * `_seedFallbackCatalog`.
+   */
+  private catalogSource: 'server' | 'fallback' | 'none' = 'none';
+
+  /**
+   * Spawns a dropped item in the world when no server can.
+   *
+   * Set at bootstrap, where both this manager and the world-object authority
+   * exist. Kept as an injected hook rather than imported directly because
+   * `2-systems` must not reach up into `4-runtime` for the spawning services,
+   * and because `InventoryDropManager` (which declares an equivalent
+   * `localSpawnFallback`) is never instantiated anywhere — wiring that class
+   * in would have meant reviving dead code to fix a live path.
+   *
+   * Optional: with no hook the item still leaves the bag, so this degrades to
+   * the old behaviour rather than to a thrown error.
+   */
+  localDropSpawner: ((itemId: string, position: { x: number; y: number; z: number }) => void) | null = null;
+
+  /**
+   * Supplies the local player's eye position and forward vector for drop aiming.
+   *
+   * Injected rather than read off a `globalThis.__EngineCamera`: this module is
+   * `2-systems` and must not depend on a `4-runtime` global that only exists
+   * after boot, and a camera is genuinely absent in the editor and during
+   * teardown. With no source the item lands at the origin, which is wrong but
+   * visible and recoverable — strictly better than an undefined position.
+   *
+   * The CALLBACK returns nullable, not just the property. `resolveDropPosition`
+   * already handles a null return by falling back to the origin, and every
+   * real implementation has to be able to say "no camera right now" — so the
+   * null belongs in the return type. It used not to, which forced the bootstrap
+   * assignment to fail type-check against its own doc comment.
+   */
+  localDropAimSource: (() => { position: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number } } | null) | null = null;
+
+  /**
+   * Where a dropped item should land.
+   *
+   * In front of the player on the ground plane, from the active camera. The
+   * camera may be absent (editor, teardown, a mode with no camera), which is
+   * why this falls back to the item's own recorded position and finally to the
+   * origin rather than throwing mid-drop.
+   */
+  private resolveDropPosition(instanceId: string): { x: number; y: number; z: number } {
+    const aim = this.localDropAimSource?.();
+    if (!aim) return { x: 0, y: 0, z: 0 };
+
+    const { position, direction } = aim;
+    const length = Math.hypot(direction.x, direction.z) || 1;
+    return {
+      x: position.x + (direction.x / length) * 1.6,
+      y: position.y - 1.2,
+      z: position.z + (direction.z / length) * 1.6,
+    };
+  }
+
+  /**
+   * Puts a dropped item into the world, and reports loudly if it cannot.
+   *
+   * Takes the ITEM ID, not the instance id, and it must keep doing so.
+   *
+   * Both call sites run AFTER `inventory.items.splice(idx, 1)` has already
+   * removed the item, so a lookup by instance id here finds nothing, `itemId`
+   * comes out undefined, and the method returns without spawning anything. That
+   * is the exact failure the comments on those call sites describe as fixed —
+   * offline mode accepted the removal and spawned nothing, which made "drop"
+   * read as "destroy" and left the player with no way to get the item back. The
+   * item id is hoisted above the removal in `dropItem` precisely so it survives
+   * to here, and taking it as a parameter is what makes that hoist meaningful.
+   *
+   * The warning matters: `localDropSpawner` is injected, so a bootstrap path
+   * that forgets to wire it degrades silently to "drop destroys the item".
+   * That is precisely the bug this exists to fix, so it must not also be
+   * invisible.
+   */
+  private spawnLocalDropEntity(itemId: string, position: { x: number; y: number; z: number }): void {
+    if (!itemId) {
+      console.warn('[InventoryGridManager.dropItem] Refusing to spawn a local drop with no item id.', { position });
+      return;
+    }
+
+    if (!this.localDropSpawner) {
+      console.warn('[InventoryGridManager.dropItem] No local drop spawner wired — the item left the bag and nothing was spawned in its place.', { itemId, position });
+      return;
+    }
+    try {
+      this.localDropSpawner(itemId, position);
+    } catch (error) {
+      console.warn('[InventoryGridManager.dropItem] Local drop spawn failed:', error);
+    }
+  }
 
   constructor() {
     this.serverBase = this._detectBase();
@@ -304,6 +1024,7 @@ export class InventoryGridManager {
     if (normalizedUrl === this.serverBase) return;
     this.serverBase = normalizedUrl;
     this.catalog.clear();
+    this.catalogSource = 'none';
     this.catalogLoaded = false;
     void this._fetchCatalog();
   }
@@ -402,12 +1123,43 @@ export class InventoryGridManager {
   getCatalog():   Map<string, ItemInfo> { return this.catalog; }
   getPlayerId():  string { return this.playerId; }
 
+  /**
+   * True when the server, not a local seed, is the source of this inventory.
+   *
+   * Read by the launch coordinator before it calls `initOffline`. The check has
+   * to be "not offline", not "has an inventory": a grid exists in both modes,
+   * so `getInventory() !== null` cannot tell a locally-seeded grid from a
+   * server-synced one, and using it is how a launch overwrites a live server
+   * inventory with a freeplay loadout.
+   */
+  hasServerInventorySource(): boolean {
+    return this.inventory !== null && !this.offlineMode;
+  }
+
   getItemInfo(itemId: string): ItemInfo | undefined {
     return this.catalog.get(itemId);
   }
 
   getItem(instanceId: string): GridItem | undefined {
     return this.inventory?.items.find((i) => i.instanceId === instanceId);
+  }
+
+  /**
+   * Writes (or replaces) one item's open metadata bag.
+   *
+   * The smith stores `enhancementLevel` / `isCorrupted` / `affixes` here, and
+   * this is the only way back in: `metadata` is an open field on the kernel
+   * `InventoryGridItem`, and nothing else in the client mutates it after a
+   * loot drop. Offline-local, because the mutation endpoints on the server
+   * (move/equip/drop) carry no metadata — persisting this across a session in
+   * multiplayer needs a dedicated server round trip.
+   */
+  setItemMetadata(instanceId: string, metadata: Record<string, unknown>): boolean {
+    const item = this.getItem(instanceId);
+    if (!item || !this.inventory) return false;
+    item.metadata = { ...metadata };
+    this._notify();
+    return true;
   }
 
   // ── Change listeners ──────────────────────────────────────────────────────
@@ -430,7 +1182,7 @@ export class InventoryGridManager {
   /** Call this from whatever handles raw WS messages (Engine game loop, etc.). */
   handleMessage(msg: Record<string, unknown>): void {
     if (msg['type'] === 'INVENTORY_SYNC') {
-      this.inventory = msg['inventory'] as GridInventory;
+      this.inventory = migrateInventory(msg['inventory']);
       this._notify();
     }
   }
@@ -507,7 +1259,7 @@ export class InventoryGridManager {
       );
       if (!res.ok) throw new Error('server rejected');
       const data = (await res.json()) as { inventory: GridInventory };
-      this.inventory = data.inventory;
+      this.inventory = migrateInventory(data.inventory);
       this._notify();
       return true;
     } catch {
@@ -520,38 +1272,154 @@ export class InventoryGridManager {
   }
 
   /**
-   * Toggle equip state for the item in the given slot.
+   * Equip an item into a slot, or take it back out if it is already there.
+   *
+   * Optimistic, like `moveItem`, and locally complete when there is no server.
+   * That second half matters more than it looks: the frontier runs offline, and
+   * an `equipItem` that only worked against the REST API would make the entire
+   * paper doll a multiplayer-only feature in a single-player zone.
+   *
+   * Validation happens BEFORE the optimistic write so a rejected equip leaves no
+   * trace — no notify, no version bump, nothing to roll back.
    */
-  async equipItem(instanceId: string, slot: 'weapon' | 'armor'): Promise<boolean> {
-    if (!this.playerId) return false;
+  async equipItem(instanceId: string, slot: EquipmentSlot): Promise<boolean> {
+    const inv = this.inventory;
+    if (!inv) return false;
+
+    const item = inv.items.find((i) => i.instanceId === instanceId);
+    if (!item) return false;
+    const kind = this.catalog.get(item.itemId)?.equipment;
+    if (!kind) return false;
+    if (!kindFitsSlot(kind, slot)) return false;
+
+    const previous: EquipmentMap = { ...inv.equipment };
+    this.applyEquipTo(inv, instanceId, kind, slot);
+    this._notify();
+
+    // Offline, or no identity to sync to. The local state IS the truth here and
+    // re-broadcasting to a server that has no record of this player would only
+    // produce a rejection.
+    if (!this.playerId || this.offlineMode) return true;
+
     try {
       const res = await fetch(
         `${this.serverBase}/inventory/${encodeURIComponent(this.playerId)}/equip`,
         {
-          method:  'POST',
+          method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body:    JSON.stringify({ instanceId, slot }),
+          body: JSON.stringify({ instanceId, slot }),
         },
       );
-      if (!res.ok) return false;
-      const data = (await res.json()) as { inventory: GridInventory };
-      this.inventory = data.inventory;
+      if (!res.ok) throw new Error(`server rejected (${res.status})`);
+      this.inventory = migrateInventory(await res.json().then((d) => (d as { inventory: unknown }).inventory));
       this._notify();
       return true;
-    } catch {
+    } catch (err) {
+      console.log('[InventoryGridManager.equipItem] Sync failed:', (err as Error).message);
+      if (this.offlineMode) return true;
+      // Roll back to exactly what was there, rather than to "no equipment" — the
+      // player had a helmet on before they clicked, and they should still have it.
+      inv.equipment = previous;
+      syncEquippedFlags(inv);
+      projectLegacyFields(inv);
+      this._notify();
       return false;
     }
+  }
+
+  /**
+   * The slot logic, shared by the sync path and by offline callers.
+   *
+   * Separated from `equipItem` so the local-only frontier path can equip without
+   * an HTTP round trip it would not receive an answer to.
+   */
+  private applyEquipTo(inv: GridInventory, instanceId: string, kind: EquipmentKind, slot: EquipmentSlot): void {
+    if (inv.equipment[slot] === instanceId) {
+      delete inv.equipment[slot];
+    } else {
+      delete inv.equipment[slot];
+      // A ring dragged from one finger to the other must not end up on both.
+      for (const other of slotsForKind(kind)) {
+        if (other !== slot && inv.equipment[other] === instanceId) delete inv.equipment[other];
+      }
+      inv.equipment[slot] = instanceId;
+    }
+    pruneEquipmentToOwnedItems(inv);
+    syncEquippedFlags(inv);
+    projectLegacyFields(inv);
+  }
+
+  /**
+   * Equip with no server round trip at all.
+   *
+   * Returns false for the same reasons `equipItem` does — unknown instance, not
+   * equipment, wrong slot — so a caller can treat the two identically.
+   */
+  equipItemLocal(instanceId: string, slot: EquipmentSlot): boolean {
+    const inv = this.inventory;
+    if (!inv) return false;
+    const item = inv.items.find((i) => i.instanceId === instanceId);
+    if (!item) return false;
+    const kind = this.catalog.get(item.itemId)?.equipment;
+    if (!kind) return false;
+    if (!kindFitsSlot(kind, slot)) return false;
+    this.applyEquipTo(inv, instanceId, kind, slot);
+    this._notify();
+    return true;
+  }
+
+  /**
+   * The first empty slot this item could go in, or null if it is worn or there
+   * is nowhere to put it.
+   *
+   * What "double-click to equip" and the vendor both need, and the reason the
+   * ring needs two slots at all: a player clicking a ring expects it to take a
+   * free finger, not to land on `ring1` and swap whatever was there.
+   */
+  findFreeSlotFor(instanceId: string): EquipmentSlot | null {
+    const inv = this.inventory;
+    if (!inv) return null;
+    const item = inv.items.find((i) => i.instanceId === instanceId);
+    if (!item) return null;
+    const kind = this.catalog.get(item.itemId)?.equipment;
+    if (!kind) return null;
+    return slotsForKind(kind).find((slot) => inv.equipment[slot] === undefined)
+      ?? slotsForKind(kind).find((slot) => inv.equipment[slot] !== instanceId)
+      ?? null;
+  }
+
+  /** Sum of a numeric stat over every worn item. The one read the combat path wants. */
+  getEquippedStat(stat: string): number {
+    const inv = this.inventory;
+    if (!inv) return 0;
+    let total = 0;
+    const seen = new Set<string>();
+    for (const instanceId of Object.values(inv.equipment)) {
+      if (seen.has(instanceId)) continue;
+      seen.add(instanceId);
+      const item = inv.items.find((i) => i.instanceId === instanceId);
+      if (!item) continue;
+      const value = this.catalog.get(item.itemId)?.stats?.[stat];
+      if (typeof value === 'number') total += value;
+    }
+    return total;
   }
 
   /**
    * Remove (drop) an item entirely.
    * Applies optimistically with a server revert fallback.
    */
+
   async dropItem(instanceId: string): Promise<boolean> {
     if (!this.playerId || !this.inventory) {
       console.warn('[InventoryGridManager.dropItem] Cannot drop - no playerId or inventory');
       return false;
     }
+
+    // Resolved BEFORE the optimistic removal below, while the item is still in
+    // `inventory` — afterwards there is nothing left to read its id from.
+    const dropPosition = this.resolveDropPosition(instanceId);
+    const droppedItemId = this.inventory.items.find((i) => i.instanceId === instanceId)?.itemId ?? instanceId;
 
     console.log(`[InventoryGridManager.dropItem] Attempting to drop item: ${instanceId}`);
 
@@ -564,17 +1432,18 @@ export class InventoryGridManager {
     }
 
     const droppedItem = this.inventory.items[idx];
-    const prevEquippedWeapon = this.inventory.equippedWeapon;
-    const prevEquippedArmor = this.inventory.equippedArmor;
+    // The whole equipment map, not the two legacy fields. A dropped helmet that
+    // left `equipment.helm` pointing at itself would render a helmet the player
+    // no longer owns, and nothing anywhere would report it.
+    const prevEquipment: EquipmentMap = { ...this.inventory.equipment };
 
-    if (this.inventory.equippedWeapon === droppedItem.instanceId) {
-      this.inventory.equippedWeapon = null;
+    for (const [slot, wornId] of Object.entries(this.inventory.equipment)) {
+      if (wornId === instanceId) delete this.inventory.equipment[slot as EquipmentSlot];
     }
-    if (this.inventory.equippedArmor === droppedItem.instanceId) {
-      this.inventory.equippedArmor = null;
-    }
-
     this.inventory.items.splice(idx, 1);
+    pruneEquipmentToOwnedItems(this.inventory);
+    syncEquippedFlags(this.inventory);
+    projectLegacyFields(this.inventory);
     this._notify();
 
     try {
@@ -590,33 +1459,47 @@ export class InventoryGridManager {
         console.warn(`[InventoryGridManager.dropItem] Server rejected drop with status ${res.status}`);
         if (this.offlineMode) {
           console.log(`[InventoryGridManager.dropItem] Server rejected drop with status ${res.status} in offline mode - accepting local removal`);
+          // The item leaves the bag, so SOMETHING has to put it back in the
+          // world. Offline mode accepts the removal but used to spawn nothing,
+          // which made "drop" read as "destroy": the item vanished and the
+          // player had no way to get it back.
+          // `droppedItemId`, not `instanceId`: the item was spliced out of the
+          // inventory above, so the spawner cannot look it up any more.
+          this.spawnLocalDropEntity(droppedItemId, dropPosition);
           return true;
         }
         this.inventory.items = prevItems;
-        this.inventory.equippedWeapon = prevEquippedWeapon;
-        this.inventory.equippedArmor = prevEquippedArmor;
+        this.inventory.equipment = prevEquipment;
+        syncEquippedFlags(this.inventory);
+        projectLegacyFields(this.inventory);
         this._notify();
         return false;
       }
       const data = (await res.json()) as { inventory: GridInventory };
-      this.inventory = data.inventory;
+      this.inventory = migrateInventory(data.inventory);
       this.offlineMode = false;
+      // A CONFIRMED server drop already put the object in the world via
+      // WORLD_OBJECT_PLACE. Spawning another one here would duplicate it.
       this._notify();
-      console.log(`[InventoryGridManager.dropItem] Drop confirmed by server`);
       return true;
     } catch (err) {
       const errMsg = (err as Error).message;
       if (this.offlineMode) {
         console.log(`[InventoryGridManager.dropItem] Server unreachable (${errMsg}) - accepting offline drop`);
+        // Same reason as the 404 branch above: the removal is accepted, so the
+        // ground entity is this module's responsibility, not the server's.
+        this.spawnLocalDropEntity(droppedItemId, dropPosition);
         return true;
       }
       console.warn(`[InventoryGridManager.dropItem] Server unreachable (${errMsg}) - reverting drop`);
       this.inventory.items = prevItems;
-      this.inventory.equippedWeapon = prevEquippedWeapon;
-      this.inventory.equippedArmor = prevEquippedArmor;
+      this.inventory.equipment = prevEquipment;
+      syncEquippedFlags(this.inventory);
+      projectLegacyFields(this.inventory);
       this._notify();
       return false;
     }
+
   }
 
   /**
@@ -712,6 +1595,106 @@ export class InventoryGridManager {
     }
   }
 
+  // ── Local-only stack helpers ──────────────────────────────────────────────
+  // These mutate the local grid synchronously and never touch the server. They
+  // exist for deterministic local systems (the Aurelia gold economy, vendor
+  // trades) that need a read-modify-write inside a single frame and cannot
+  // await a network round-trip. Server-backed paths should still use giveItem.
+
+  /** Total quantity of an item across every stack. */
+  countItem(itemId: string): number {
+    if (!this.inventory) return 0;
+    return this.inventory.items
+      .filter((item) => item.itemId === itemId)
+      .reduce((total, item) => total + item.quantity, 0);
+  }
+
+  /**
+   * One catalog entry, or null.
+   *
+   * Read-only on purpose. A UI that needs an item's display name does not need
+   * the catalog's mutation surface, and handing out the live `Map` would let a
+   * tooltip quietly add a synthetic item and change what `addItemLocal` can
+   * grant — which is precisely the class of drift the fallback catalog keeps
+   * getting bitten by.
+   */
+  getCatalogItem(itemId: string): ItemInfo | null {
+    return this.catalog.get(itemId) ?? null;
+  }
+
+  /**
+   * Adds a quantity locally, stacking first and then placing into free slots.
+   * Returns the quantity that did not fit, so callers can detect a full bag.
+   *
+   * An inventory is materialised on demand. Previously a null inventory
+   * returned early, which meant the Aurelia gold economy silently failed
+   * whenever the grid had not been initialised yet — the caller could not
+   * distinguish "not initialised" from "bag full".
+   */
+  addItemLocal(itemId: string, quantity = 1): number {
+    if (quantity <= 0) return quantity;
+    if (!this.inventory) {
+      this.inventory = this.buildOfflineInventory(this.playerId || 'local_offline', []);
+      this.offlineMode = true;
+      this._notify();
+    }
+    this.ensureFallbackCatalog([itemId]);
+    const def = this.catalog.get(itemId);
+    if (!def) return quantity;
+
+    let remaining = quantity;
+    // Top up partial stacks first so gold does not sprawl across the grid.
+    for (const item of this.inventory.items) {
+      if (item.itemId !== itemId || item.quantity >= def.maxStack) continue;
+      const room = def.maxStack - item.quantity;
+      const added = Math.min(room, remaining);
+      item.quantity += added;
+      remaining -= added;
+      if (remaining <= 0) break;
+    }
+
+    while (remaining > 0) {
+      const pos = this._findFreeSlot(def.gridW, def.gridH);
+      if (!pos) break;
+      const placed = Math.min(remaining, def.maxStack);
+      this.inventory.items.push({
+        instanceId: `local_${this.playerId}_${itemId}_${this.inventory.items.length}_${Math.floor(Engine.time.now() * 1000) % 100000}`,
+        itemId,
+        gridX: pos.x,
+        gridY: pos.y,
+        quantity: placed,
+        equipped: false,
+      });
+      remaining -= placed;
+    }
+
+    if (remaining !== quantity) this._notify();
+    return remaining;
+  }
+
+  /**
+   * Removes a quantity locally, consuming stacks (and optionally the equipped
+   * instance) from the end of the list. Returns false when there is not enough.
+   */
+  removeItemLocal(itemId: string, quantity = 1): boolean {
+    if (!this.inventory || quantity <= 0) return true;
+    if (this.countItem(itemId) < quantity) return false;
+
+    let remaining = quantity;
+    // Drain non-equipped stacks first so the held weapon is never silently lost.
+    const ordered = [...this.inventory.items].sort((a, b) => Number(a.equipped) - Number(b.equipped));
+    for (const item of ordered) {
+      if (remaining <= 0) break;
+      if (item.itemId !== itemId) continue;
+      const taken = Math.min(item.quantity, remaining);
+      item.quantity -= taken;
+      remaining -= taken;
+    }
+    this.inventory.items = this.inventory.items.filter((item) => item.quantity > 0);
+    this._notify();
+    return true;
+  }
+
   // ── Private ───────────────────────────────────────────────────────────────
 
   private _detectBase(): string {
@@ -731,19 +1714,79 @@ export class InventoryGridManager {
   private async _fetchCatalog(): Promise<void> {
     try {
       const res = await fetch(`${this.serverBase}/inventory/catalog`);
-      if (!res.ok) return;
-      const data = (await res.json()) as { catalog: ItemInfo[] };
+      if (!res.ok) { this._seedFallbackCatalog(); return; }
+
+      // The dev server has `historyApiFallback: true`, so an unknown path
+      // returns index.html with HTTP 200 and a text/html content-type. Calling
+      // res.json() on that throws, the old catch swallowed it, and the catalog
+      // silently stayed EMPTY — which broke every offline item add (including
+      // Aurelia gold) rather than just the catalog. Gate on the content type
+      // and treat anything non-JSON as "no server", not as a parse failure.
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        console.info('[InventoryGridManager] Catalog endpoint is not JSON (offline demo mode) — using fallback catalog');
+        this._seedFallbackCatalog();
+        return;
+      }
+
+      const data = (await res.json()) as { catalog?: ItemInfo[] };
+      if (!Array.isArray(data?.catalog) || data.catalog.length === 0) {
+        console.warn('[InventoryGridManager] Server returned an empty catalog — using fallback catalog');
+        this._seedFallbackCatalog();
+        return;
+      }
       this.catalog.clear();
       for (const item of data.catalog) this.catalog.set(item.id, item);
+      // Marked BEFORE the ready callbacks fire, so anything they trigger sees
+      // an authoritative catalog rather than an empty one.
+      this.catalogSource = 'server';
       this.catalogLoaded = true;
       for (const cb of this.catalogReadyCallbacks) cb();
       this.catalogReadyCallbacks = [];
       if (this.inventory) {
         this._notify();
       }
-    } catch {
-      // Server may not be reachable in offline/demo mode — fail silently
+    } catch (err) {
+      console.warn('[InventoryGridManager] Catalog fetch failed, using fallback catalog:', (err as Error).message);
+      this._seedFallbackCatalog();
     }
+  }
+
+  /**
+   * Populate the whole catalog from FALLBACK_ITEM_CATALOG.
+   *
+   * Previously only individually-requested ids were seeded, and only when an
+   * inventory already existed. With no reachable server there is no inventory,
+   * so nothing was ever seeded and the catalog stayed empty forever. Seeding
+   * the full set up front makes every known item addable regardless of what the
+   * server does, and `ensureFallbackCatalog` still back-fills unknown ids later.
+   */
+  private _seedFallbackCatalog(): void {
+    // A catalog that came from the server wins. Re-seeding here would replace
+    // server-declared items with the client's offline guesses.
+    if (this.catalogSource === 'server') return;
+
+    let changed = false;
+    for (const entry of FALLBACK_ITEM_CATALOG) {
+      // MERGE, not overwrite. The old body was `if (this.catalog.size > 0)
+      // return`, and that guard was a quiet bug: `initOffline` runs
+      // `ensureFallbackCatalog(loadoutIds)` first, which inserts only those ids
+      // — usually one. The guard then saw a non-empty catalog, decided the full
+      // seed was redundant, and returned. The session settled on a catalog of
+      // exactly the loadout ids, and because `ToolbarSystem.catalogTypeOf`
+      // returns '' for anything unknown, every weapon outside the starting kit
+      // silently failed `type === 'weapon'` and could not be dragged onto the
+      // hotbar. Nothing errored; the drag simply did nothing.
+      if (this.catalog.has(entry.id)) continue;
+      this.catalog.set(entry.id, { ...entry });
+      changed = true;
+    }
+
+    this.catalogSource = 'fallback';
+    this.catalogLoaded = true;
+    if (!changed) return;
+    for (const cb of this.catalogReadyCallbacks) cb();
+    this.catalogReadyCallbacks = [];
   }
 
   private ensureFallbackCatalog(itemIds: string[]): void {
@@ -752,6 +1795,10 @@ export class InventoryGridManager {
       const fallback = FALLBACK_ITEM_CATALOG.find((entry) => entry.id === itemId);
       if (!fallback || this.catalog.has(itemId)) continue;
       this.catalog.set(itemId, { ...fallback });
+      // Only downgrade to 'fallback' if nothing better is present. A partial
+      // fallback insert must not make a later `_seedFallbackCatalog` believe
+      // the catalog is already complete — that was the truncation bug.
+      if (this.catalogSource !== 'server') this.catalogSource = 'fallback';
       changed = true;
     }
 
@@ -804,6 +1851,7 @@ export class InventoryGridManager {
       cols: 10,
       rows: 6,
       items,
+      equipment: equippedWeapon ? { weapon: equippedWeapon } : {},
       equippedWeapon,
       equippedArmor: null,
       version: 1,
@@ -818,7 +1866,7 @@ export class InventoryGridManager {
       );
       if (!res.ok) return;
       const data = (await res.json()) as { inventory: GridInventory };
-      this.inventory = data.inventory;
+      this.inventory = migrateInventory(data.inventory);
       this._notify();
     } catch {
       // Same — fail silently when server is unavailable

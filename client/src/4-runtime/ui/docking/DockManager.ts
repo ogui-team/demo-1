@@ -97,6 +97,51 @@ export class DockManager {
     document.body.style.userSelect = 'none';
   }
 
+  /**
+   * Moves one dock edge by `deltaPx`, for the keyboard resize path.
+   *
+   * This exists instead of the handle faking a `PointerEvent` because
+   * `beginResize` opens a *session* that waits for `pointermove`/`pointerup`
+   * carrying a matching `pointerId`. A synthetic event would start a drag that
+   * nothing ever ends, leaving the `--is-dragging` class and the body cursor
+   * latched on, and the dock unresponsive to the next real drag.
+   *
+   * `delta` is signed in SCREEN coordinates, matching what a drag would
+   * produce: positive x means "towards the right". The sign flip per side is
+   * the same one `flushResizeFrame` applies, so the keyboard and the mouse
+   * cannot disagree about which direction grows which panel.
+   */
+  nudge(target: DockResizeTarget, deltaPx: number): number {
+    if (target === 'left') {
+      this.leftWidth = clamp(
+        this.leftWidth + deltaPx,
+        this.options.minSidebarWidth,
+        this.options.maxSidebarWidth,
+      );
+    } else if (target === 'right') {
+      this.rightWidth = clamp(
+        this.rightWidth - deltaPx,
+        this.options.minSidebarWidth,
+        this.options.maxSidebarWidth,
+      );
+    } else {
+      this.bottomHeight = clamp(
+        this.bottomHeight - deltaPx,
+        this.options.minBottomHeight,
+        this.options.maxBottomHeight,
+      );
+    }
+    this.applyVariables();
+    return this.getWidth(target);
+  }
+
+  /** Current size of one dock edge, in pixels. */
+  getWidth(target: DockResizeTarget): number {
+    if (target === 'left') return this.leftWidth;
+    if (target === 'right') return this.rightWidth;
+    return this.bottomHeight;
+  }
+
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (!this.resizeSession || event.pointerId !== this.resizeSession.pointerId) {
       return;

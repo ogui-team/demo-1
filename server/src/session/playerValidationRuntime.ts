@@ -5,7 +5,8 @@ import { validatePlayerRayTarget, type EntityHistoryFrame } from './combatValida
 import { type CollisionHistoryFrame, CollisionAuthoritySystem } from '../collision/CollisionAuthoritySystem';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
 import { type EntityState } from '../core/GameSession';
-import { ABILITY_VALIDATION_PROFILES } from '../rules/AbilityRules';
+import { ABILITY_REQUIRED_TAGS, ABILITY_VALIDATION_PROFILES } from '../rules/AbilityRules';
+import { derivePlayerConditionTags } from './playerSessionRuntime';
 
 const PLAYER_COLLISION_RADIUS = PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS;
 const PLAYER_EYE_HEIGHT = PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT;
@@ -184,7 +185,7 @@ export function validatePlayerRayTargetFn(
 }
 
 /**
- * Validate ability usage (cooldown, mana, range, delivery method)
+ * Validate ability usage (cooldown, mana, range, delivery method, class tags)
  */
 export function validateAbilityUse(
   player: PlayerState,
@@ -195,6 +196,26 @@ export function validateAbilityUse(
 ): { accepted: boolean; cooldownSec: number; manaCost: number } {
   const profile = ABILITY_VALIDATION_PROFILES[abilityId];
   if (!profile) return { accepted: false, cooldownSec: 0, manaCost: 0 };
+
+  // Class gate, FIRST — before mana, before cooldown, before geometry.
+  //
+  // ORDER MATTERS AND IS NOT COSMETIC. Every check below this line MUTATES or
+  // CONSUMES something: mana is deducted in the caller, cooldowns are stamped.
+  // A gate placed after them would let a rejected cast still cost the player
+  // mana and burn the cooldown, which reads as "the ability fired but did
+  // nothing" — a strictly worse bug than a clean refusal.
+  //
+  // The tags are derived from the ARCHETYPE'S OWN START ITEMS in
+  // `@shared/contracts`, never from a field on the wire. See
+  // `derivePlayerConditionTags`.
+  const requiredTags = ABILITY_REQUIRED_TAGS[abilityId];
+  if (requiredTags) {
+    const granted = derivePlayerConditionTags(player.frontierArchetypeId, player.equipment);
+    for (const tag of requiredTags) {
+      if (!granted.has(tag)) return { accepted: false, cooldownSec: 0, manaCost: 0 };
+    }
+  }
+
   if (player.mana < profile.manaCost) return { accepted: false, cooldownSec: 0, manaCost: 0 };
 
   const cooldowns = options.gameSession.abilityCooldowns.get(player.id) ?? new Map<string, number>();

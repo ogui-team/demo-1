@@ -1,4 +1,26 @@
 {
+  // Phase 0 / B5 — this is the MAIN, deliberately non-strict project.
+  //
+  // Two satellite projects layer stricter settings on top of it, and both are
+  // separate because their flags are project-wide and cannot be scoped per file
+  // within a single tsconfig:
+  //
+  //   tsconfig.world.json   -> exactOptionalPropertyTypes, noUnusedLocals,
+  //                            noImplicitReturns, ... for the world/streaming
+  //                            modules. See the comment block there for why the
+  //                            strict flags are NOT flipped globally yet.
+  //   tsconfig.worker.json  -> lib: WebWorker WITHOUT DOM, so `self` is a
+  //                            DedicatedWorkerGlobalScope. Required, not
+  //                            cosmetic: under this config's DOM lib `self` is
+  //                            `Window`, which has no `close()` and whose
+  //                            `postMessage` takes a second `targetOrigin`
+  //                            argument — a worker would type-check here and
+  //                            then mis-post at runtime.
+  //
+  // Because of that last point, `src/workers/` is EXCLUDED below; workers are
+  // checked exclusively by tsconfig.worker.json. Nothing else is excluded: the
+  // world modules under `src/1-kernel/core/world/` compile cleanly against this
+  // config and stay in the main type-check as an extra safety net.
   "compilerOptions": {
     "target": "ES2020",
     "module": "ES2020",
@@ -28,5 +50,5 @@
     }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts"],
-  "exclude": ["node_modules", "dist"]
+  "exclude": ["node_modules", "dist", "src/workers/**"]
 }

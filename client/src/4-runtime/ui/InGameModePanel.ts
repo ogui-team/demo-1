@@ -13,7 +13,7 @@
 import { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { setContext } from '@engine/1-kernel/core/public-api';
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OGUI, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 
 export type InGamePlayerMode = 'play' | 'spectator' | 'editor';
@@ -31,7 +31,7 @@ const BASE_STYLE = `
   position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
   background:${OGUI.bgPanel};
   border:1px solid ${OGUI.border};
-  box-shadow:0 24px 60px rgba(0,0,0,0.7);
+  box-shadow:${OGUI_SHADOW.panel};
   width:min(480px,92vw);
   font-family:${OGUI.font};
   color:${OGUI.textPri};

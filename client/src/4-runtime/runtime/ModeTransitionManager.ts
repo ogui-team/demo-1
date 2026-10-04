@@ -298,8 +298,9 @@ export class ModeTransitionManager {
   private async forceGarbageCollectionHint(): Promise<void> {
     try {
       // Request garbage collection if available
-      if ((global as any).gc && typeof (global as any).gc === 'function') {
-        (global as any).gc();
+      const runtimeGlobal = globalThis as typeof globalThis & { gc?: () => void };
+      if (typeof runtimeGlobal.gc === 'function') {
+        runtimeGlobal.gc();
       }
       // Chrome DevTools GC hint
       if ((performance as any).memory) {

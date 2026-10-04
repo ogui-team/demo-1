@@ -58,12 +58,22 @@ Fast reference for common dev tasks (bookmarks this!)
 
 ---
 
+## 🌍 AURELIA FRONTIER (Multiplayer)
+
+- **[AURELIA_MP_SPRINT_MARATHON.md](AURELIA_MP_SPRINT_MARATHON.md)** — **Sprint-Plan: zwei Spieler in Aurelia.** Phasen −1 bis 4, Abnahme-Kriterien, offene Fragen. Phase 1 (WorldObjectStore + Halter-Lock) ✅
+- **[AURELIA_MULTIPLAYER_ARCHITECTURE.md](AURELIA_MULTIPLAYER_ARCHITECTURE.md)** — Architektur-Recherche (v0.3.1): Ausgangslage, Korrekturen am Plan, Säulen A–D
+- **[AURELIA_FRONTIER_TECH_DEMO.md](AURELIA_FRONTIER_TECH_DEMO.md)** — Technische Beschreibung der Frontier
+- **[04_MULTIPLAYER/](04_MULTIPLAYER/)** — Netzwerk-Audit, Replikation-Overhaul, Spawn-Fixes
+
+---
+
 ## 📖 GUIDES & HOW-TOs
 
 **[01_GUIDES/](01_GUIDES/)** — Practical tutorials and setup guides
 
 - **[DEVELOPER_GUIDE.md](01_GUIDES/DEVELOPER_GUIDE.md)** — Development setup & workflow
 - **[DEBUGGING.md](01_GUIDES/DEBUGGING.md)** — Debugging strategies (includes F6 debug menu)
+- **[ADMIN_PANEL.md](01_GUIDES/ADMIN_PANEL.md)** — Unified admin & debug panel (Ctrl+Shift+D): cheats, spawner, time control, console
 - **[EDITOR_QUICK_START.md](01_GUIDES/EDITOR_QUICK_START.md)** — In-game editor tutorial
 - **[GIZMO_SYSTEM_GUIDE.md](01_GUIDES/GIZMO_SYSTEM_GUIDE.md)** — Transform gizmo usage
 - **[SELECTION_SYSTEM_GUIDE.md](01_GUIDES/SELECTION_SYSTEM_GUIDE.md)** — Entity selection in editor

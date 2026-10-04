@@ -23,6 +23,20 @@ interface EntityManagerAdapter {
 
 interface EntityRendererAdapter {
   syncEntity?(entity: Entity): void;
+  applyEntityMaterialSettings?(entityId: string, settings: Record<string, unknown>): void;
+}
+
+interface PhysicsSystemAdapter {
+  addBody?(entityId: string, config: {
+    shape: 'aabb' | 'sphere';
+    halfExtents?: { x: number; y: number; z: number };
+    radius?: number;
+    layer?: string;
+    isStatic?: boolean;
+    isTrigger?: boolean;
+    isSensor?: boolean;
+  }): void;
+  removeBody?(entityId: string): void;
 }
 
 export interface ComponentInspectorConfig {
@@ -191,13 +205,47 @@ export class ComponentInspector {
       return this.tryApplyTransformUpdate(entity, normalizedPath, nextValue, source);
     }
 
+    if (componentName === 'blockout') {
+      return this.tryApplyBlockoutUpdate(entity, normalizedPath, nextValue, source);
+    }
+
     const component = entity.getComponent(componentName);
     if (!component) {
+      // The inspector may need to CREATE a component (e.g. adding behaviour
+      // data to a plain prefab that has none). Only the components the editor
+      // explicitly author may be created this way; everything else still
+      // fails loudly instead of silently materializing an empty component.
+      if (source === 'editor_inspector' && this.isCreatableComponent(componentName)) {
+        if (!this.tryCreateComponent(entity, componentName, normalizedPath, nextValue, source)) {
+          this.emitUpdateFailed(entityId, componentName, normalizedPath, 'Component not found', source);
+          return false;
+        }
+        return true;
+      }
       this.emitUpdateFailed(entityId, componentName, normalizedPath, 'Component not found', source);
       return false;
     }
 
     if (this.tryApplySpecialCase(entity, componentName, normalizedPath, nextValue, source)) {
+      return true;
+    }
+
+    if (componentName === 'render' && source === 'editor_inspector') {
+      const result = applyComponentValue(component, normalizedPath, nextValue);
+      if (!result.ok) {
+        this.emitUpdateFailed(entityId, componentName, normalizedPath, result.reason, source);
+        return false;
+      }
+      const entityRenderer = this.systemContext?.systems.entityRenderer as EntityRendererAdapter | undefined;
+      if (entityRenderer?.applyEntityMaterialSettings) {
+        // Material-only edits mutate the loaded GLTF PBR material in place.
+        // Re-synchronizing the entity would dispose and rebuild the imported
+        // scene, dropping its texture maps until the asynchronous asset reload.
+        entityRenderer.applyEntityMaterialSettings(entity.id, component.data as Record<string, unknown>);
+      } else {
+        this.syncEntity(entity);
+      }
+      this.emitUpdateSucceeded(entity, componentName, normalizedPath, result.previousValue, result.nextValue, source);
       return true;
     }
 
@@ -210,6 +258,270 @@ export class ComponentInspector {
     entity.touch();
     this.syncEntity(entity);
     this.emitUpdateSucceeded(entity, componentName, normalizedPath, result.previousValue, result.nextValue, source);
+    return true;
+  }
+
+  private tryApplyBlockoutUpdate(
+    entity: Entity,
+    path: EditorComponentPathSegment[],
+    rawValue: unknown,
+    source: EditableSource,
+  ): boolean {
+    if (!isPlainObject(rawValue)) {
+      this.emitUpdateFailed(entity.id, 'blockout', path, 'Blockout updates require an object payload', source);
+      return false;
+    }
+
+    const form = rawValue.form;
+    const collisionMode = rawValue.collisionMode;
+    const triggerType = rawValue.triggerType;
+    if (form !== 'box' && form !== 'cylinder' && form !== 'wedge') {
+      this.emitUpdateFailed(entity.id, 'blockout', path, 'Unsupported blockout form', source);
+      return false;
+    }
+    if (collisionMode !== 'solid' && collisionMode !== 'trigger' && collisionMode !== 'none') {
+      this.emitUpdateFailed(entity.id, 'blockout', path, 'Unsupported collision mode', source);
+      return false;
+    }
+    if (triggerType !== 'Checkpoint' && triggerType !== 'KillZone' && triggerType !== 'JumpPad' && triggerType !== 'CustomEvent') {
+      this.emitUpdateFailed(entity.id, 'blockout', path, 'Unsupported trigger type', source);
+      return false;
+    }
+
+    const width = readPositiveDimension(rawValue.width, 0.01);
+    const height = readPositiveDimension(rawValue.height, 0.01);
+    const depth = readPositiveDimension(rawValue.depth, 0.01);
+    if (width === null || height === null || depth === null) {
+      this.emitUpdateFailed(entity.id, 'blockout', path, 'Dimensions must be finite positive numbers', source);
+      return false;
+    }
+
+    const previousValue = this.readBlockoutState(entity);
+    const renderComponent = entity.getComponent('render');
+    if (!renderComponent) {
+      this.emitUpdateFailed(entity.id, 'blockout', path, 'Blockout requires a render component', source);
+      return false;
+    }
+    const renderData = renderComponent.data as {
+      meshType?: string;
+      geometry?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+    renderData.meshType = form;
+    renderData.geometry = {
+      ...(renderData.geometry ?? {}),
+      width,
+      height,
+      depth,
+      radiusTop: form === 'cylinder' ? Math.min(width, depth) * 0.5 : undefined,
+      radiusBottom: form === 'cylinder' ? Math.min(width, depth) * 0.5 : undefined,
+    };
+
+    if (collisionMode === 'none') {
+      entity.removeComponent('collider');
+      entity.removeComponent('triggerVolume');
+      this.removePhysicsBody(entity);
+    } else {
+      const colliderComponent = entity.getComponent('collider');
+      const colliderData = colliderComponent?.data as Record<string, any> | undefined;
+      if (colliderData) {
+        colliderData.shape = 'box';
+        colliderData.size = { width, height, depth };
+        colliderData.isTrigger = collisionMode === 'trigger';
+        colliderData.isStatic = true;
+        colliderData.layer = collisionMode === 'trigger' ? 'trigger' : 'environment';
+      } else {
+        entity.addComponent({
+          name: 'collider',
+          data: {
+            type: 'collider',
+            shape: 'box',
+            size: { width, height, depth },
+            offset: { x: 0, y: 0, z: 0 },
+            isTrigger: collisionMode === 'trigger',
+            isStatic: true,
+            layer: collisionMode === 'trigger' ? 'trigger' : 'environment',
+          },
+        });
+      }
+
+      if (collisionMode === 'trigger') {
+        const triggerComponent = entity.getComponent('triggerVolume');
+        const triggerData = triggerComponent?.data as Record<string, any> | undefined;
+        if (triggerData) {
+          triggerData.size = { x: width, y: height, z: depth };
+          triggerData.enabled = rawValue.enabled !== false;
+          triggerData.triggerType = triggerType;
+          triggerData.customEvent = typeof rawValue.customEvent === 'string' ? rawValue.customEvent : 'trigger.custom';
+          triggerData.impulse = readPositiveNumber(rawValue.impulse, 12);
+        } else {
+          entity.addComponent({
+            name: 'triggerVolume',
+            data: {
+              type: 'triggerVolume',
+              size: { x: width, y: height, z: depth },
+              enabled: rawValue.enabled !== false,
+              tags: [],
+              triggerType,
+              customEvent: typeof rawValue.customEvent === 'string' ? rawValue.customEvent : 'trigger.custom',
+              impulse: readPositiveNumber(rawValue.impulse, 12),
+            },
+          });
+        }
+      } else {
+        entity.removeComponent('triggerVolume');
+      }
+      this.syncPhysicsBody(entity);
+    }
+
+    entity.touch();
+    this.syncEntity(entity);
+    const nextValue = this.readBlockoutState(entity);
+    this.emitUpdateSucceeded(entity, 'blockout', path, previousValue, nextValue, source);
+    return true;
+  }
+
+  private readBlockoutState(entity: Entity): Record<string, unknown> {
+    const renderData = entity.getComponent('render')?.data as {
+      meshType?: string;
+      geometry?: { width?: number; height?: number; depth?: number };
+    } | undefined;
+    const colliderData = entity.getComponent('collider')?.data as { isTrigger?: boolean } | undefined;
+    const triggerData = entity.getComponent('triggerVolume')?.data as {
+      triggerType?: 'Checkpoint' | 'KillZone' | 'JumpPad' | 'CustomEvent';
+      customEvent?: string;
+      impulse?: number;
+      enabled?: boolean;
+    } | undefined;
+    const width = Number(renderData?.geometry?.width ?? 1);
+    const height = Number(renderData?.geometry?.height ?? 1);
+    const depth = Number(renderData?.geometry?.depth ?? 1);
+    const form = renderData?.meshType === 'cylinder' || renderData?.meshType === 'wedge' ? renderData.meshType : 'box';
+    return {
+      form,
+      width,
+      height,
+      depth,
+      collisionMode: !colliderData ? 'none' : colliderData.isTrigger ? 'trigger' : 'solid',
+      triggerType: triggerData?.triggerType ?? 'CustomEvent',
+      customEvent: triggerData?.customEvent ?? 'trigger.custom',
+      impulse: triggerData?.impulse ?? 12,
+      enabled: triggerData?.enabled !== false,
+    };
+  }
+
+  private syncPhysicsBody(entity: Entity): void {
+    const physics = this.getPhysicsSystem();
+    if (!physics) return;
+    const collider = entity.getComponent('collider')?.data as {
+      shape?: string;
+      size?: { width?: number; height?: number; depth?: number; radius?: number };
+      isTrigger?: boolean;
+    } | undefined;
+    if (!collider) {
+      this.removePhysicsBody(entity);
+      return;
+    }
+    const size = collider.size ?? {};
+    const radius = Math.max(0.01, Number(size.radius ?? 0.5));
+    const isSphere = collider.shape === 'sphere';
+    physics.addBody?.(entity.id, {
+      shape: isSphere ? 'sphere' : 'aabb',
+      halfExtents: isSphere ? undefined : {
+        x: Math.max(0.005, Number(size.width ?? 1) * 0.5),
+        y: Math.max(0.005, Number(size.height ?? 1) * 0.5),
+        z: Math.max(0.005, Number(size.depth ?? 1) * 0.5),
+      },
+      radius: isSphere ? radius : undefined,
+      layer: collider.isTrigger ? 'trigger' : 'environment',
+      isStatic: true,
+      isTrigger: collider.isTrigger === true,
+      isSensor: collider.isTrigger === true,
+    });
+  }
+
+  private removePhysicsBody(entity: Entity): void {
+    this.getPhysicsSystem()?.removeBody?.(entity.id);
+  }
+
+  private getPhysicsSystem(): PhysicsSystemAdapter | null {
+    const context = this.systemContext;
+    if (!context) return null;
+    return (
+      context.resolveSystem?.('physicsSystem') as PhysicsSystemAdapter | null
+      ?? context.systems.physicsSystem as PhysicsSystemAdapter | null
+      ?? context.resolveSystem?.('physics') as PhysicsSystemAdapter | null
+      ?? context.systems.physics as PhysicsSystemAdapter | null
+      ?? null
+    );
+  }
+
+  /**
+   * Components the inspector is allowed to create on demand. Kept explicit so a
+   * typo in a component name can never spawn a junk component on an entity.
+   */
+  private isCreatableComponent(componentName: string): boolean {
+    return componentName === 'objectBehavior'
+      || componentName === 'health'
+      || componentName === 'spawnPoint';
+  }
+
+  /**
+   * Default shape for components the editor may create. Creating a component
+   * from a single edited field (e.g. setting `team`) would otherwise leave the
+   * rest of the data undefined and break every other reader of it.
+   */
+  private getComponentCreationDefaults(componentName: string): Record<string, unknown> | null {
+    switch (componentName) {
+      case 'objectBehavior':
+        return { type: 'objectBehavior', effects: [] };
+      case 'spawnPoint':
+        return {
+          type: 'spawnPoint',
+          team: 'neutral',
+          weight: 1,
+          radius: 1.5,
+          modeFilter: [],
+          enabled: true,
+        };
+      case 'health':
+        return { maxHp: 100, armor: 0 };
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Creates `componentName` on the entity and seeds it from the update payload.
+   * The payload must be a plain object; it is merged onto the component's
+   * default shape so a single edited field never produces a partial component.
+   */
+  private tryCreateComponent(
+    entity: Entity,
+    componentName: string,
+    path: EditorComponentPathSegment[],
+    nextValue: unknown,
+    source: EditableSource,
+  ): boolean {
+    if (!isPlainObject(nextValue)) {
+      this.emitUpdateFailed(entity.id, componentName, path, 'Component creation requires an object payload', source);
+      return false;
+    }
+
+    const defaults = this.getComponentCreationDefaults(componentName) ?? {};
+    // path may point at a nested field (e.g. ['spawnPoint','team']); in that
+    // case seed just that field on top of the defaults.
+    const patch = path.length > 0
+      ? { [String(path[0])]: nextValue }
+      : nextValue;
+
+    entity.addComponent({
+      name: componentName,
+      data: { ...defaults, ...patch } as Record<string, unknown>,
+    });
+    entity.touch();
+    this.syncEntity(entity);
+    this.emitUpdateSucceeded(entity, componentName, path, undefined, nextValue, source);
     return true;
   }
 
@@ -318,6 +630,9 @@ export class ComponentInspector {
   private syncEntity(entity: Entity): void {
     const entityRenderer = this.systemContext?.systems.entityRenderer as EntityRendererAdapter | undefined;
     entityRenderer?.syncEntity?.(entity);
+    if (entity.hasComponent('collider') || entity.hasComponent('triggerVolume')) {
+      this.syncPhysicsBody(entity);
+    }
   }
 
   private emitUpdateSucceeded(
@@ -384,6 +699,16 @@ function formatMutationPath(entityId: string, componentName: string, path: Edito
     .map((segment) => (typeof segment === 'number' ? `[${segment}]` : `.${segment}`))
     .join('');
   return `entities.${entityId}.components.${componentName}${suffix}`;
+}
+
+function readPositiveNumber(value: unknown, fallback: number): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : fallback;
+}
+
+function readPositiveDimension(value: unknown, fallback: number): number | null {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
 }
 
 function normalizeEditorPath(path: EditorComponentPathSegment[] | string): EditorComponentPathSegment[] {

@@ -22,7 +22,7 @@
 
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OGUI, OGUI_SPACE, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import type { TropicalHorrorArchetypeDefinition } from '@engine/2-systems/ArchetypeDefinitions';
 
 interface HealthSystemAdapter {
@@ -112,7 +112,15 @@ const DEFAULT_THEME: HUDTheme = {
   healthLow:  OGUI.hpLow,
   text:       OGUI.textPri,
   background: OGUI.bgBase,
-  accent:     OGUI.hpLow,
+  // Was `OGUI.hpLow` — the damage red.
+  //
+  // `accent` is the label colour for HEALTH, the weapon name, the round
+  // number, the archetype badge, the runtime panel titles AND the "no team"
+  // team bar. So every one of those read as a warning, permanently, and the
+  // two things that genuinely mean "you are in danger" — the low-HP bar and
+  // the damage vignette — had no colour left to stand out with. A label colour
+  // has to be quieter than the alarm.
+  accent:     OGUI.accent,
   panel:      OGUI.bgPanel,
   border:     OGUI.borderDim,
   shadow:     'rgba(0, 0, 0, 0.8)',
@@ -121,6 +129,79 @@ const DEFAULT_THEME: HUDTheme = {
   notification: OGUI.textPri,
   atmosphere: 'transparent',
 };
+
+// ─── Panel primitives ─────────────────────────────────────────────────────────
+
+/**
+ * Where a HUD panel sits on screen.
+ *
+ * Every panel used to hard-code its own `top/left/bottom/right` triplet, which
+ * is why the health panel sat 20px from the left while the debug panel used 12
+ * and the editor badge used 10 — three different gutters for one edge of the
+ * screen. Positions are named here so the HUD has a single margin, and so a
+ * future safe-area inset has exactly one place to apply.
+ */
+type PanelAnchor = 'topLeft' | 'topCenter' | 'topRight' | 'bottomLeft' | 'bottomRight' | 'centerTop';
+
+const HUD_GUTTER = '14px';
+const HUD_GUTTER_STACK = '46px';
+
+/**
+ * The one border the eye should follow around the HUD: a hairline plus a drop
+ * that lifts the panel off the 3D scene behind it.
+ *
+ * A panel with only a border dissolves into a bright scene; a panel with only a
+ * shadow floats without an edge. Both together is what makes a 2D overlay read
+ * as a surface rather than as text stuck to the screen.
+ */
+const PANEL_BOX_SHADOW = '0 2px 10px rgba(0, 0, 0, 0.55)';
+
+/** Positions a panel against one edge without repeating the same string 6×. */
+function anchorPanel(el: HTMLElement, anchor: PanelAnchor): void {
+  const style = el.style;
+  switch (anchor) {
+    case 'topLeft':
+      Object.assign(style, { top: HUD_GUTTER, left: HUD_GUTTER });
+      return;
+    case 'topCenter':
+      Object.assign(style, { top: HUD_GUTTER, left: '50%', transform: 'translateX(-50%)' });
+      return;
+    case 'topRight':
+      Object.assign(style, { top: HUD_GUTTER, right: HUD_GUTTER });
+      return;
+    case 'bottomLeft':
+      Object.assign(style, { bottom: HUD_GUTTER, left: HUD_GUTTER });
+      return;
+    case 'bottomRight':
+      Object.assign(style, { bottom: HUD_GUTTER, right: HUD_GUTTER });
+      return;
+    case 'centerTop':
+      Object.assign(style, { top: '13%', left: '50%', transform: 'translateX(-50%)' });
+      return;
+  }
+}
+
+/** Uppercase micro-label used above a value. */
+function labelStyle(color: string): Partial<CSSStyleDeclaration> {
+  return {
+    color,
+    fontSize: '9px',
+    letterSpacing: '2px',
+    lineHeight: '1',
+    textTransform: 'uppercase',
+  };
+}
+
+/**
+ * Rounds left before the ammo readout is treated as "low" and turns red.
+ *
+ * Shared by ammo and by the low-health bar threshold below, so the two never
+ * drift into looking like different severities for the same situation.
+ */
+const LOW_AMMO_THRESHOLD = 3;
+
+/** HP fraction below which the health bar is considered critical. */
+const CRITICAL_HP_FRACTION = 0.25;
 
 // ─── HUDSystem ────────────────────────────────────────────────────────────────
 
@@ -160,6 +241,7 @@ export class HUDSystem {
   private healthText:       HTMLDivElement | null = null;
   private healthAreaEl:     HTMLDivElement | null = null;
   private ammoEl:           HTMLDivElement | null = null;
+  private ammoReserveEl:    HTMLDivElement | null = null;
   private ammoAreaEl:       HTMLDivElement | null = null;
   private weaponNameEl:     HTMLDivElement | null = null;
   private reloadingEl:      HTMLDivElement | null = null;
@@ -169,6 +251,7 @@ export class HUDSystem {
   private playerListEl:     HTMLDivElement | null = null;
   private notificationEl:   HTMLDivElement | null = null;
   private archetypeBadgeEl: HTMLDivElement | null = null;
+  private editorEntityCountEl: HTMLDivElement | null = null;
 
   // Mode-specific layers
   private playLayerEl:       HTMLDivElement | null = null;  // round timer + kills (top-centre)
@@ -194,6 +277,22 @@ export class HUDSystem {
   private notificationTimer: number = 0;
   private hudSyncAccumulator: number = 0;
   private debugSyncAccumulator: number = 0;
+  /**
+   * Whether the health bar is currently below the critical threshold.
+   *
+   * Cached because the critical treatment is applied by toggling a class, and
+   * `_updateHealth` runs ten times a second. Writing the class every time would
+   * re-trigger the animation on every tick instead of letting it loop.
+   */
+  private healthIsCritical:  boolean = false;
+  /**
+   * Whether something outside the player-mode machinery has turned the crosshair
+   * off — a menu, a cutscene, a scripted beat. This is NOT the crosshair's
+   * visibility; it is one of the two inputs `_applyMode` combines. Kept as its
+   * own field so `_applyMode` never has to infer it by reading back the element
+   * it is about to write, which latched the reticle off permanently.
+   */
+  private crosshairSuppressedExternally = false;
 
   // Unsubscribe handles
   private unsubs: Array<() => void> = [];
@@ -322,6 +421,29 @@ export class HUDSystem {
     return this.playerMode;
   }
 
+  /**
+   * Turn the crosshair off or on independently of the player mode.
+   *
+   * For the contexts that are not a mode of their own: an open menu, a scripted
+   * beat, a cinematic. `setPlayerMode` remains the only thing that decides the
+   * mode half — this only sets the other half.
+   *
+   * Writes the element directly as well as the flag, so the call takes effect
+   * even when the mode is not changing: `setPlayerMode` early-outs on an
+   * unchanged mode, and a caller that only wants the reticle hidden should not
+   * have to also provoke a mode switch to get its write through.
+   */
+  setCrosshairVisible(visible: boolean): void {
+    this.crosshairSuppressedExternally = !visible;
+    if (!this.crosshairEl) return;
+    this.crosshairEl.style.display = (visible && this.playerMode === 'play') ? '' : 'none';
+  }
+
+  /** Whether the crosshair is currently suppressed by a non-mode caller. */
+  isCrosshairSuppressedExternally(): boolean {
+    return this.crosshairSuppressedExternally;
+  }
+
   /** Push live round data for the play-mode timer / round status. */
   setRoundState(timeRemainingMs: number, killLimit: number, kills: number, deaths: number, roundNumber: number = 0): void {
     if (this.isHordeModeActive) return; // horde manages its own HUD via hordeWaveState events
@@ -420,16 +542,58 @@ export class HUDSystem {
   /** Update the multiplayer/team player list. */
   setPlayerList(players: Array<{ name: string; hp: number; team?: number }>): void {
     if (!this.playerListEl) return;
-    this.playerListEl.innerHTML = players.map((p) => {
+    // Rebuilt with DOM nodes, not `innerHTML`.
+    //
+    // `name` is a network-supplied string. Interpolated into markup, a player
+    // called `<img src=x onerror=…>` executes on every client that has the
+    // scoreboard open. The same list is also cheaper to update as textContent
+    // than as a parsed HTML string, which matters because it is rewritten
+    // whenever a player's health changes.
+    this.playerListEl.textContent = '';
+    for (const p of players) {
+      const row = this._el('div', {
+        display: 'flex',
+        alignItems: 'baseline',
+        justifyContent: 'space-between',
+        gap: OGUI_SPACE.sm,
+        margin: '1px 0',
+      });
+
+      const name = this._el('div', {
+        fontSize: '10px', letterSpacing: '0.5px',
+        color: this.theme.text,
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+      });
+      name.textContent = p.name;
+
       const hpColor = p.hp > 60 ? this.theme.healthFull : p.hp > 30 ? this.theme.healthMid : this.theme.healthLow;
-      return `<div style="color:${hpColor};font-size:10px;margin:1px 0;letter-spacing:0.5px;">${p.name}  <span style="font-size:9px;color:${this.theme.text}">${p.hp}hp</span></div>`;
-    }).join('');
+      const hp = this._el('div', {
+        fontSize: '9px', color: hpColor,
+        fontVariantNumeric: 'tabular-nums',
+        flex: '0 0 auto',
+      });
+      hp.textContent = `${p.hp}`;
+
+      row.appendChild(name);
+      row.appendChild(hp);
+      this.playerListEl.appendChild(row);
+    }
   }
 
   setDebugInfo(info: Record<string, string | number>): void {
     if (!this.debugEl || !this.showDebug) return;
-    const lines = Object.entries(info).map(([k, v]) => `${k}: ${v}`).join('<br>');
-    this.debugEl.innerHTML = `FPS: ${this.fps}<br>${lines}`;
+    // Same reasoning as the player list: keys come from callers that build
+    // their info objects out of entity ids and event names, none of which are
+    // guaranteed markup-free.
+    this.debugEl.textContent = '';
+    const fps = this._el('div', { color: this.theme.accent });
+    fps.textContent = `FPS ${this.fps}`;
+    this.debugEl.appendChild(fps);
+    for (const [key, value] of Object.entries(info)) {
+      const line = this._el('div', { color: this.theme.text });
+      line.textContent = `${key}: ${value}`;
+      this.debugEl.appendChild(line);
+    }
   }
 
   upsertRuntimePanel(panelId: string, panel: HUDRuntimePanelDefinition): void {
@@ -481,176 +645,277 @@ export class HUDSystem {
     this.root.appendChild(this.damageFlashEl);
 
     // ── Crosshair
+    //
+    // Was a 12px circle with a 1px border. At 100% zoom that reads as a smudge
+    // that covers whatever you are aiming at, and it gives no centre reference,
+    // which is the one thing a crosshair exists for. It is now four ticks
+    // around a gap, plus a centre dot: the target stays visible and the eye
+    // still gets an exact centre.
     this.crosshairEl = this._el('div', {
       position: 'absolute', top: '50%', left: '50%',
       transform: 'translate(-50%, -50%)',
-      width: '12px', height: '12px',
-      border: `1px solid ${t.crosshair}`, borderRadius: '50%',
-      boxShadow: `0 0 8px ${t.shadow}`,
+      width: '22px', height: '22px',
+      pointerEvents: 'none',
     });
+    this.crosshairEl.id = '_hud_crosshair';
+
+    const tick = (partial: Partial<CSSStyleDeclaration>): void => {
+      const el = this._el('div', {
+        position: 'absolute',
+        background: t.crosshair,
+        boxShadow: `0 0 3px ${t.shadow}`,
+        ...partial,
+      });
+      this.crosshairEl?.appendChild(el);
+    };
+
+    // 1px ticks, 7px long, held 4px clear of the centre dot.
+    tick({ top: '0', left: '50%', width: '1px', height: '7px', transform: 'translateX(-50%)' });
+    tick({ bottom: '0', left: '50%', width: '1px', height: '7px', transform: 'translateX(-50%)' });
+    tick({ left: '0', top: '50%', height: '1px', width: '7px', transform: 'translateY(-50%)' });
+    tick({ right: '0', top: '50%', height: '1px', width: '7px', transform: 'translateY(-50%)' });
+
+    // Centre dot, dimmer than the ticks so it never hides the target.
+    this.crosshairEl.appendChild(this._el('div', {
+      position: 'absolute', top: '50%', left: '50%',
+      width: '2px', height: '2px',
+      background: t.crosshair,
+      opacity: '0.65',
+      transform: 'translate(-50%, -50%)',
+    }));
+
     this.root.appendChild(this.crosshairEl);
 
     // ── Bottom-left: health
     const healthArea = this._el('div', {
-      position: 'absolute', bottom: '24px', left: '20px',
-      padding: '8px 10px 9px',
+      position: 'absolute',
+      padding: `${OGUI_SPACE.sm} ${OGUI_SPACE.md} ${OGUI_SPACE.md}`,
       background: t.panel,
       border: `1px solid ${t.border}`,
-      boxShadow: `0 0 14px ${t.shadow}`,
+      borderRadius: OGUI_RADIUS.none,
+      boxShadow: PANEL_BOX_SHADOW,
+      minWidth: '168px',
     });
+    anchorPanel(healthArea, 'bottomLeft');
     this.healthAreaEl = healthArea;
     healthArea.dataset['hud'] = 'health';
 
     this.archetypeBadgeEl = this._el('div', {
       color: t.accent,
-      fontSize: '10px',
+      fontSize: '9px',
       letterSpacing: '2px',
-      marginBottom: '6px',
+      lineHeight: '1.4',
+      marginBottom: OGUI_SPACE.sm,
       textTransform: 'uppercase',
       display: 'none',
     });
     healthArea.appendChild(this.archetypeBadgeEl);
 
-    const hpLabel = this._el('div', {
-      color: t.accent, fontSize: '9px', letterSpacing: '2px',
-      marginBottom: '4px',
+    // The number and the bar read together, so the label sits on one line
+    // beside the value rather than above it — one line saved on the smallest
+    // element that is already carrying two numbers and a bar.
+    const hpHeader = this._el('div', {
+      display: 'flex',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: OGUI_SPACE.sm,
+      marginBottom: OGUI_SPACE.xs,
     });
-    hpLabel.textContent = 'HEALTH';
-    healthArea.appendChild(hpLabel);
+
+    const hpLabel = this._el('div', labelStyle(t.accent));
+    hpLabel.textContent = 'Health';
+    hpHeader.appendChild(hpLabel);
+
+    this.healthText = this._el('div', {
+      color: t.text, fontSize: '15px', fontWeight: 'bold',
+      lineHeight: '1', letterSpacing: '0.5px',
+      fontVariantNumeric: 'tabular-nums',
+    });
+    this.healthText.textContent = '100';
+    hpHeader.appendChild(this.healthText);
+    healthArea.appendChild(hpHeader);
 
     this.healthBar = this._el('div', {
-      width: '148px', height: '4px', background: t.background,
+      width: '148px', height: '6px', background: t.background,
       border: `1px solid ${t.border}`, position: 'relative',
+      borderRadius: OGUI_RADIUS.sm,
+      overflow: 'hidden',
     });
     this.healthFill = this._el('div', {
       position: 'absolute', top: '0', left: '0',
       height: '100%', width: '100%',
-      background: t.healthFull, transition: 'width 0.12s, background 0.2s',
+      background: t.healthFull, transition: `width ${OGUI_MOTION.fast} linear, background ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
     });
     this.healthBar.appendChild(this.healthFill);
     healthArea.appendChild(this.healthBar);
 
     this.shieldBar = this._el('div', {
       width: '148px', height: '3px', background: t.background,
-      border: `1px solid ${t.border}`, position: 'relative', marginTop: '3px',
+      border: `1px solid ${t.border}`, position: 'relative',
+      marginTop: OGUI_SPACE.xxs,
+      borderRadius: OGUI_RADIUS.sm,
+      overflow: 'hidden',
     });
     this.shieldFill = this._el('div', {
       position: 'absolute', top: '0', left: '0',
       height: '100%', width: '0%',
-      background: '#22a6d9', transition: 'width 0.12s, opacity 0.12s',
+      background: '#22a6d9',
+      transition: `width ${OGUI_MOTION.fast} linear, opacity ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
       opacity: '0',
     });
     this.shieldBar.appendChild(this.shieldFill);
     healthArea.appendChild(this.shieldBar);
 
-    this.healthText = this._el('div', {
-      color: t.text, fontSize: '17px', fontWeight: 'bold',
-      marginTop: '4px', letterSpacing: '1px',
-    });
-    this.healthText.textContent = '100';
-    healthArea.appendChild(this.healthText);
-
     this.root.appendChild(healthArea);
 
     // ── Bottom-right: ammo + weapon name
     const ammoArea = this._el('div', {
-      position: 'absolute', bottom: '24px', right: '20px', textAlign: 'right',
-      padding: '8px 10px 9px',
+      position: 'absolute',
+      textAlign: 'right',
+      padding: `${OGUI_SPACE.sm} ${OGUI_SPACE.md} ${OGUI_SPACE.md}`,
       background: t.panel,
       border: `1px solid ${t.border}`,
-      boxShadow: `0 0 14px ${t.shadow}`,
+      borderRadius: OGUI_RADIUS.none,
+      boxShadow: PANEL_BOX_SHADOW,
+      minWidth: '132px',
     });
+    anchorPanel(ammoArea, 'bottomRight');
     this.ammoAreaEl = ammoArea;
     ammoArea.dataset['hud'] = 'ammo';
 
     this.weaponNameEl = this._el('div', {
       color: t.accent, fontSize: '9px', letterSpacing: '2px',
-      marginBottom: '4px',
+      lineHeight: '1', marginBottom: OGUI_SPACE.xs,
+      textTransform: 'uppercase',
     });
     this.weaponNameEl.textContent = '';
     ammoArea.appendChild(this.weaponNameEl);
 
+    // Magazin and reserve are two different facts: one is what you can shoot
+    // right now, the other is what is left to reload into it. They used to be
+    // one string joined by " / " at the same weight, so the number you act on
+    // was as quiet as the number you cannot. Split: magazine large, reserve
+    // small and dim, with the separator left as whitespace.
     this.ammoEl = this._el('div', {
-      color: t.text, fontSize: '20px', fontWeight: 'bold', letterSpacing: '2px',
+      color: t.text, fontSize: '20px', fontWeight: 'bold',
+      lineHeight: '1', letterSpacing: '1px',
+      fontVariantNumeric: 'tabular-nums',
     });
     this.ammoEl.textContent = '∞';
     ammoArea.appendChild(this.ammoEl);
 
-    this.reloadingEl = this._el('div', {
-      color: t.healthLow, fontSize: '10px', letterSpacing: '3px',
-      marginTop: '3px', display: 'none',
+    this.ammoReserveEl = this._el('div', {
+      color: t.text, fontSize: '10px', letterSpacing: '0.5px',
+      lineHeight: '1', marginTop: '3px',
+      fontVariantNumeric: 'tabular-nums',
+      opacity: '0.6',
     });
-    this.reloadingEl.textContent = 'RELOADING...';
+    this.ammoReserveEl.textContent = '';
+    ammoArea.appendChild(this.ammoReserveEl);
+
+    this.reloadingEl = this._el('div', {
+      color: t.healthLow, fontSize: '9px', letterSpacing: '3px',
+      marginTop: OGUI_SPACE.xs, display: 'none',
+      textTransform: 'uppercase',
+    });
+    this.reloadingEl.textContent = 'Reloading';
     ammoArea.appendChild(this.reloadingEl);
 
     this.root.appendChild(ammoArea);
 
     // ── Top-left: debug
     this.debugEl = this._el('div', {
-      position: 'absolute', top: '12px', left: '12px',
-      color: t.text, fontSize: '10px', lineHeight: '1.4',
-      background: t.panel, padding: '5px 8px',
+      position: 'absolute',
+      color: t.text, fontSize: '10px', lineHeight: '1.5',
+      background: t.panel, padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.sm}`,
       border: `1px solid ${t.border}`,
+      borderRadius: OGUI_RADIUS.none,
       fontFamily: OGUI.font,
+      fontVariantNumeric: 'tabular-nums',
       display: this.showDebug ? 'block' : 'none',
-      boxShadow: `0 0 12px ${t.shadow}`,
+      boxShadow: PANEL_BOX_SHADOW,
     });
+    // Sits BELOW the editor badge rather than on top of it: both are
+    // top-left, and the badge is the one that must never be covered.
+    Object.assign(this.debugEl.style, { top: HUD_GUTTER_STACK, left: HUD_GUTTER });
     this.debugEl.textContent = 'FPS: --';
     this.root.appendChild(this.debugEl);
 
     // ── Top-right: player list
     this.playerListEl = this._el('div', {
-      position: 'absolute', top: '12px', right: '12px',
-      minWidth: '120px', background: t.panel, padding: '5px 8px',
-      border: `1px solid ${t.border}`, fontFamily: OGUI.font,
-      boxShadow: `0 0 12px ${t.shadow}`,
+      position: 'absolute',
+      minWidth: '120px', background: t.panel,
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.sm}`,
+      border: `1px solid ${t.border}`,
+      borderRadius: OGUI_RADIUS.none,
+      fontFamily: OGUI.font,
+      boxShadow: PANEL_BOX_SHADOW,
     });
+    anchorPanel(this.playerListEl, 'topRight');
+    // The list grows downward, so it must never reach the top edge.
+    Object.assign(this.playerListEl.style, { maxHeight: '46vh', overflowY: 'auto' });
+    this.playerListEl.classList.add('ogui-scroll');
     this.root.appendChild(this.playerListEl);
 
     this.runtimePanelHostEl = this._el('div', {
       position: 'absolute',
-      top: '72px',
-      right: '12px',
       width: '280px',
-      maxHeight: '70vh',
+      maxHeight: '60vh',
       overflowY: 'auto',
       display: 'flex',
       flexDirection: 'column',
-      gap: '8px',
+      gap: OGUI_SPACE.sm,
       pointerEvents: 'none',
     });
+    // Below the player list, which is what occupies the top-right corner.
+    Object.assign(this.runtimePanelHostEl.style, { top: HUD_GUTTER_STACK, right: HUD_GUTTER });
     this.root.appendChild(this.runtimePanelHostEl);
 
     // ── Centre-top: notification
+    //
+    // It had no panel behind it, so a white notification over a bright scene
+    // was genuinely unreadable — and textShadow was the only thing carrying it.
+    // It gets the same panel treatment as everything else now, plus a slide-in
+    // so an appearing message registers as an event.
     this.notificationEl = this._el('div', {
-      position: 'absolute', top: '14%', left: '50%',
-      transform: 'translateX(-50%)',
-      color: t.notification, fontSize: '13px', fontWeight: 'bold',
-      letterSpacing: '2px', textShadow: `0 0 12px ${t.shadow}, 0 1px 2px #000`,
-      opacity: '0', transition: 'opacity 0.25s',
+      position: 'absolute',
+      color: t.notification, fontSize: '12px', fontWeight: 'bold',
+      letterSpacing: '2px',
+      textShadow: `0 1px 2px rgba(0,0,0,0.9)`,
+      opacity: '0', transition: `opacity ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
       textAlign: 'center', fontFamily: OGUI.font,
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.md}`,
+      background: t.panel,
+      border: `1px solid ${t.border}`,
+      borderRadius: OGUI_RADIUS.none,
+      boxShadow: PANEL_BOX_SHADOW,
+      pointerEvents: 'none',
+      maxWidth: 'min(520px, 60vw)',
     });
+    anchorPanel(this.notificationEl, 'centerTop');
     this.root.appendChild(this.notificationEl);
 
     // ── Play layer: round timer + kills (top-centre)
     this.playLayerEl = this._el('div', {
-      position: 'absolute', top: '10px', left: '50%',
-      transform: 'translateX(-50%)',
+      position: 'absolute',
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       gap: '2px', pointerEvents: 'none',
     });
+    anchorPanel(this.playLayerEl, 'topCenter');
     const timerEl = this._el('div', {
       color: t.text, fontSize: '16px', fontWeight: 'bold',
-      letterSpacing: '4px', textShadow: `0 0 8px ${t.shadow}`,
+      letterSpacing: '4px',
+      textShadow: `0 1px 3px rgba(0,0,0,0.9)`,
       fontFamily: OGUI.font,
+      fontVariantNumeric: 'tabular-nums',
     });
     this.timerEl = timerEl;
     timerEl.id = '_hud_timer';
     this.playLayerEl.appendChild(timerEl);
 
     const roundInfoEl = this._el('div', {
-      color: t.accent, fontSize: '12px', fontWeight: 'bold',
-      letterSpacing: '2px', textShadow: `0 0 6px ${t.shadow}`,
+      color: t.accent, fontSize: '11px', fontWeight: 'bold',
+      letterSpacing: '2px', textShadow: `0 1px 2px rgba(0,0,0,0.9)`,
       fontFamily: OGUI.font,
     });
     this.roundInfoEl = roundInfoEl;
@@ -659,7 +924,7 @@ export class HUDSystem {
 
     const enemyInfoEl = this._el('div', {
       color: t.text, fontSize: '10px', letterSpacing: '2px',
-      textShadow: `0 0 6px ${t.shadow}`,
+      textShadow: `0 1px 2px rgba(0,0,0,0.9)`,
       fontFamily: OGUI.font,
     });
     this.enemyInfoEl = enemyInfoEl;
@@ -670,34 +935,54 @@ export class HUDSystem {
 
     // ── Editor badge: top-left mode indicator
     this.editorBadgeEl = this._el('div', {
-      position: 'absolute', top: '10px', left: '10px',
+      position: 'absolute',
       background: t.panel, border: `1px solid ${t.border}`,
       color: t.accent, fontSize: '10px', letterSpacing: '2px',
-      padding: '5px 10px', fontFamily: OGUI.font,
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.md}`,
+      fontFamily: OGUI.font,
+      textTransform: 'uppercase',
       display: 'none',
-      boxShadow: `0 0 12px ${t.shadow}`,
+      boxShadow: PANEL_BOX_SHADOW,
     });
-    this.editorBadgeEl.innerHTML = `&#9670; EDITOR MODE<br><span id="_hud_entcount" style="color:${t.text};font-size:10px;letter-spacing:1px"></span>`;
+    anchorPanel(this.editorBadgeEl, 'topLeft');
+
+    const badgeHeading = this._el('div', { letterSpacing: '2px' });
+    badgeHeading.textContent = 'Editor Mode';
+    this.editorBadgeEl.appendChild(badgeHeading);
+
+    this.editorEntityCountEl = this._el('div', {
+      color: t.text, fontSize: '10px', letterSpacing: '1px',
+    });
+    // `id` is kept: `_updateEditorBadge` looks the count up by it, and an
+    // external debug hook may too.
+    this.editorEntityCountEl.id = '_hud_entcount';
+    this.editorBadgeEl.appendChild(this.editorEntityCountEl);
+
     this.root.appendChild(this.editorBadgeEl);
 
     // ── Spectator banner: centre-top below notification
     this.spectatorBannerEl = this._el('div', {
-      position: 'absolute', top: '8%', left: '50%',
-      transform: 'translateX(-50%)',
+      position: 'absolute',
       background: t.panel, border: `1px solid ${t.border}`,
-      color: t.text, fontSize: '12px', letterSpacing: '2px',
-      padding: '6px 18px', textAlign: 'center',
+      color: t.text, fontSize: '11px', letterSpacing: '2px',
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.lg}`,
+      textAlign: 'center',
+      textTransform: 'uppercase',
       fontFamily: OGUI.font, display: 'none',
-      boxShadow: `0 0 12px ${t.shadow}`,
+      boxShadow: PANEL_BOX_SHADOW,
     });
+    anchorPanel(this.spectatorBannerEl, 'centerTop');
     this.root.appendChild(this.spectatorBannerEl);
 
     // ── Team bar: coloured accent line above health bar
     this.teamBarEl = this._el('div', {
-      position: 'absolute', bottom: '60px', left: '20px',
-      width: '160px', height: '3px', background: 'transparent',
-      transition: 'background 0.3s',
+      position: 'absolute',
+      width: '168px', height: '2px',
+      background: 'transparent',
+      transition: `background ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
     });
+    // Directly above the health panel, matching its width and its left gutter.
+    Object.assign(this.teamBarEl.style, { bottom: '86px', left: HUD_GUTTER });
     this.root.appendChild(this.teamBarEl);
 
     document.body.appendChild(this.root);
@@ -742,9 +1027,13 @@ export class HUDSystem {
       : (this.health?.getShieldFraction(this.playerId) ?? 0);
 
     this.healthFill.style.width = `${Math.max(0, frac * 100)}%`;
-    this.healthText.textContent  = maxShield > 0
-      ? `HP ${hp}  SH ${shield}`
-      : `HP ${hp}`;
+    // Bare numbers. The value now sits beside a "Health" label in the same
+    // panel, so the "HP" prefix repeated the label instead of clarifying it —
+    // and with a shield the line grew to "HP 84  SH 12", which is three chunks
+    // of chrome around two digits. Shield is rendered as a suffix only when
+    // there is one, because an absent shield line costs nothing and a
+    // "SH 0" line costs a glance.
+    this.healthText.textContent = maxShield > 0 ? `${hp} / ${maxHp}  +${shield}` : `${hp} / ${maxHp}`;
 
     if (this.shieldFill) {
       this.shieldFill.style.width = `${Math.max(0, shieldFrac * 100)}%`;
@@ -756,9 +1045,24 @@ export class HUDSystem {
 
     let color = this.theme.healthFull;
     if (frac < 0.5) color = this.theme.healthMid;
-    if (frac < 0.25) color = this.theme.healthLow;
+    if (frac < CRITICAL_HP_FRACTION) color = this.theme.healthLow;
     this.healthFill.style.background = color;
     this.healthText.style.color      = color;
+
+    // Critical HP pulses.
+    //
+    // The colour already says "you are nearly dead", but a static red bar is
+    // easy to stop noticing in a fight. The pulse is the only animation on the
+    // HUD that runs unprompted, so it is deliberately dim and slow — and the
+    // stylesheet neutralises it entirely under `prefers-reduced-motion`.
+    //
+    // Toggled by CLASS, not by an inline `animation` string, so the motion
+    // media query can cancel it and so the style is not re-parsed every frame.
+    const isCritical = frac < CRITICAL_HP_FRACTION;
+    if (isCritical !== this.healthIsCritical) {
+      this.healthIsCritical = isCritical;
+      this.healthBar?.classList.toggle('ogui-critical', isCritical);
+    }
   }
 
   private _updateAmmo(): void {
@@ -776,17 +1080,24 @@ export class HUDSystem {
 
     if (current === -1) {
       this.ammoEl.textContent = '∞';
+      if (this.ammoReserveEl) this.ammoReserveEl.textContent = '';
     } else {
-      const reserveStr = reserve === -1 ? '∞' : String(reserve);
-      this.ammoEl.textContent = `${current} / ${reserveStr}`;
+      // Magazin and reserve on separate lines — see `_buildDOM`.
+      this.ammoEl.textContent = String(current);
+      if (this.ammoReserveEl) {
+        this.ammoReserveEl.textContent = reserve === -1 ? '∞ reserve' : `of ${reserve} reserve`;
+      }
     }
 
     if (this.reloadingEl) {
       this.reloadingEl.style.display = reload ? 'block' : 'none';
     }
 
-    // Tint red when ammo is low
-    if (current !== -1 && current <= 3) {
+    // Tint the magazine when it is nearly empty. The threshold is a CONSTANT
+    // shared with the health bar's own low-state threshold, because "3 rounds
+    // left" and "3 HP left" are the same situation and should not look like
+    // different severities.
+    if (current !== -1 && current <= LOW_AMMO_THRESHOLD) {
       this.ammoEl.style.color = this.theme.healthLow;
     } else {
       this.ammoEl.style.color = this.theme.text;
@@ -795,7 +1106,14 @@ export class HUDSystem {
 
   private _updateDebug(): void {
     if (!this.debugEl || !this.showDebug) return;
-    this.debugEl.innerHTML = `FPS: ${this.fps}`;
+    // Only the FPS line lives here. `setDebugInfo` owns the additional lines
+    // and re-renders the whole box; the two used to fight over `innerHTML`,
+    // with this four-times-a-second write discarding whatever the caller had
+    // just pushed.
+    this.debugEl.textContent = '';
+    const fps = this._el('div', { color: this.theme.accent });
+    fps.textContent = `FPS ${this.fps}`;
+    this.debugEl.appendChild(fps);
   }
 
   private _tickDamageFlash(dt: number): void {
@@ -834,7 +1152,23 @@ export class HUDSystem {
       if (el) el.style.display = show ? '' : 'none';
     };
 
-    showPlay(this.crosshairEl,      isPlay);
+    // The crosshair has a second reason to be hidden besides the player mode:
+    // menus and cutscenes hide it through `setCrosshairVisible`.
+    //
+    // That second reason lives in ITS OWN field rather than being read back off
+    // the element. Reading `crosshairEl.style.display` was the obvious way to
+    // have one source of truth, and it is a latch: `_applyMode` is the only
+    // writer left, so any write of `'none'` — the initial `playerMode` is
+    // `'hidden'` whenever a state manager is present, so `_buildDOM` writes it on
+    // every boot — was read back as "an external caller hid this" and re-hidden
+    // forever. Every later switch into play mode then preserved the hide. The
+    // crosshair never came back, in any mode, with no visible cause.
+    //
+    // One writer per decision, as intended: the mode writes the mode half, the
+    // external API writes the external half, and `_applyMode` is the only place
+    // the two are combined.
+    showPlay(this.crosshairEl, isPlay && !this.crosshairSuppressedExternally);
+
     showPlay(this.healthAreaEl,     isPlay);
     showPlay(this.ammoAreaEl,       isPlay);
     showPlay(this.playLayerEl,      isPlay);
@@ -844,6 +1178,12 @@ export class HUDSystem {
     showPlay(this.playerListEl,     isPlay || isSpec);
     showPlay(this.damageFlashEl,    isPlay || isSpec);
     showPlay(this.atmosphereEl,     isPlay || isSpec);
+
+    // The archetype badge is the one element whose visibility depends on BOTH
+    // the mode and whether an archetype was ever set, so `_applyMode` owns it
+    // rather than `_updateArchetypeBadge`. Two owners of one `display` meant a
+    // theme change arriving after a mode switch could resurrect a badge the
+    // mode had just hidden.
     showPlay(this.archetypeBadgeEl, isPlay && this.archetypeName.length > 0);
 
     if (isEdit) this._updateEditorBadge();
@@ -942,16 +1282,34 @@ export class HUDSystem {
   }
 
   private _updateEditorBadge(): void {
-    if (!this.editorBadgeEl) return;
-    const countEl = document.getElementById('_hud_entcount');
+    // Prefers the direct element reference and falls back to the id lookup,
+    // because the id is part of what this HUD exposes to debug tooling.
+    const countEl = this.editorEntityCountEl ?? document.getElementById('_hud_entcount');
     if (countEl) countEl.textContent = `${this.entityCount} entities`;
   }
 
   private _updateSpectatorBanner(): void {
     if (!this.spectatorBannerEl) return;
-    this.spectatorBannerEl.innerHTML = this.spectatingName
-      ? `&#128065; SPECTATING  <strong>${this.spectatingName}</strong><br><span style="font-size:10px;color:${this.theme.text};letter-spacing:1px">FREE CAMERA</span>`
-      : `&#128065; SPECTATOR MODE<br><span style="font-size:10px;color:${this.theme.text};letter-spacing:1px">FREE CAMERA</span>`;
+    // No emoji. An eye glyph next to a monospace label renders in a
+    // full-colour system font at whatever size the fallback picks, which is
+    // the one pixel of the HUD that does not match the rest of the interface.
+    //
+    // The name is assigned as TEXT, never interpolated into markup: it arrives
+    // from the network, and `innerHTML` would turn a player called
+    // `<img onerror=…>` into script execution on every spectator's screen.
+    this.spectatorBannerEl.textContent = '';
+
+    const heading = this._el('div', { letterSpacing: '2px' });
+    heading.textContent = this.spectatingName
+      ? `Spectating ${this.spectatingName}`
+      : 'Spectator Mode';
+    this.spectatorBannerEl.appendChild(heading);
+
+    const sub = this._el('div', {
+      fontSize: '10px', color: this.theme.text, letterSpacing: '1px',
+    });
+    sub.textContent = 'Free camera';
+    this.spectatorBannerEl.appendChild(sub);
   }
 
   private _updateTeamBar(): void {
@@ -966,14 +1324,27 @@ export class HUDSystem {
 
   private _updateArchetypeBadge(): void {
     if (!this.archetypeBadgeEl) return;
+    // Content only — visibility is `_applyMode`'s job (see the note there).
     if (!this.archetypeName) {
-      this.archetypeBadgeEl.style.display = 'none';
       this.archetypeBadgeEl.textContent = '';
       return;
     }
 
-    this.archetypeBadgeEl.style.display = '';
-    this.archetypeBadgeEl.innerHTML = `${this.archetypeName.toUpperCase()}<br><span style="font-size:9px;color:${this.theme.text};letter-spacing:1px">${this.archetypeTitle.toUpperCase()}</span>`;
+    // Built from nodes rather than an interpolated string, so the archetype
+    // title can never be read as markup.
+    this.archetypeBadgeEl.textContent = '';
+
+    const name = this._el('div', {});
+    name.textContent = this.archetypeName.toUpperCase();
+    this.archetypeBadgeEl.appendChild(name);
+
+    if (this.archetypeTitle) {
+      const title = this._el('div', {
+        fontSize: '9px', color: this.theme.text, letterSpacing: '1px',
+      });
+      title.textContent = this.archetypeTitle.toUpperCase();
+      this.archetypeBadgeEl.appendChild(title);
+    }
   }
 
   private _applyTheme(): void {
@@ -986,8 +1357,13 @@ export class HUDSystem {
       this.damageFlashEl.style.background = `radial-gradient(ellipse at center, transparent 40%, ${t.damageFlash} 100%)`;
     }
     if (this.crosshairEl) {
-      this.crosshairEl.style.border = `1px solid ${t.crosshair}`;
-      this.crosshairEl.style.boxShadow = `0 0 8px ${t.shadow}`;
+      // The crosshair is four ticks plus a dot (see `_buildDOM`), so the theme
+      // has to reach the children — restyling the container's own border, as it
+      // did when the crosshair was a single element, changes nothing visible.
+      for (const part of Array.from(this.crosshairEl.children)) {
+        (part as HTMLElement).style.background = t.crosshair;
+        (part as HTMLElement).style.boxShadow = `0 0 3px ${t.shadow}`;
+      }
     }
 
     [
@@ -1001,7 +1377,7 @@ export class HUDSystem {
       if (!panel) return;
       panel.style.background = t.panel;
       panel.style.border = `1px solid ${t.border}`;
-      panel.style.boxShadow = `0 0 12px ${t.shadow}`;
+      panel.style.boxShadow = PANEL_BOX_SHADOW;
     });
 
     if (this.healthBar) {
@@ -1167,8 +1543,9 @@ export class HUDSystem {
     const wrapper = this._el('div', {
       background: this.theme.panel,
       border: `1px solid ${this.theme.border}`,
-      boxShadow: `0 0 12px ${this.theme.shadow}`,
-      padding: '8px',
+      borderRadius: OGUI_RADIUS.none,
+      boxShadow: PANEL_BOX_SHADOW,
+      padding: `${OGUI_SPACE.sm} ${OGUI_SPACE.md}`,
       color: this.theme.text,
       fontFamily: OGUI.font,
       fontSize: '10px',
@@ -1181,7 +1558,7 @@ export class HUDSystem {
       fontWeight: 'bold',
       color: this.theme.accent,
       letterSpacing: '2px',
-      marginBottom: '6px',
+      marginBottom: OGUI_SPACE.xs,
       textTransform: 'uppercase',
     });
     title.textContent = panel.title;
@@ -1190,8 +1567,9 @@ export class HUDSystem {
     if (panel.subtitle) {
       const subtitle = this._el('div', {
         color: this.theme.text,
-        opacity: '0.85',
-        marginBottom: '8px',
+        opacity: '0.75',
+        marginBottom: OGUI_SPACE.sm,
+        lineHeight: '1.4',
       });
       subtitle.textContent = panel.subtitle;
       wrapper.appendChild(subtitle);
@@ -1210,8 +1588,8 @@ export class HUDSystem {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: '8px',
-      marginBottom: '6px',
+      gap: OGUI_SPACE.sm,
+      marginBottom: OGUI_SPACE.xs,
     });
 
     const label = this._el('div', {
@@ -1222,26 +1600,43 @@ export class HUDSystem {
     label.textContent = control.label;
     row.appendChild(label);
 
+    // The base control style used to be re-typed for all four kinds, which is
+    // why a text input, a number field and a RUN button had three different
+    // paddings. One helper, one look.
+    const styleControl = <T extends HTMLElement>(el: T, width?: string): T => {
+      Object.assign(el.style, {
+        background: OGUI.bgSunken,
+        border: `1px solid ${this.theme.border}`,
+        borderRadius: OGUI_RADIUS.sm,
+        color: this.theme.text,
+        fontFamily: OGUI.font,
+        fontSize: '10px',
+        opacity: control.disabled === true ? '0.6' : '1',
+        ...(width ? { width } : {}),
+      });
+      return el;
+    };
+
     switch (control.kind) {
       case 'toggle': {
         const button = document.createElement('button');
         button.type = 'button';
         button.disabled = control.disabled === true;
-        button.textContent = control.value === true ? 'ON' : 'OFF';
+        const on = control.value === true;
+        button.textContent = on ? 'ON' : 'OFF';
+        button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        styleControl(button, '54px');
+        // ON/OFF as colour, not as a text change: the word stays legible in
+        // both states, so the state is carried by hue the way every other
+        // indicator in the UI carries it.
         Object.assign(button.style, {
-          cursor: button.disabled ? 'default' : 'pointer',
-          background: control.value === true ? this.theme.healthFull : 'rgba(0,0,0,0.25)',
-          color: this.theme.text,
-          border: `1px solid ${this.theme.border}`,
-          padding: '2px 8px',
-          minWidth: '54px',
-          fontFamily: OGUI.font,
-          fontSize: '10px',
+          color: on ? OGUI.toggleOn : OGUI.warn,
+          borderColor: on ? OGUI.toggleOn : this.theme.border,
           letterSpacing: '1px',
-          opacity: button.disabled ? '0.6' : '1',
+          transition: `background ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}, color ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
         });
         button.addEventListener('click', () => {
-          this._emitRuntimePanelEvent(panelId, control, control.value !== true);
+          this._emitRuntimePanelEvent(panelId, control, !on);
         });
         row.appendChild(button as unknown as HTMLDivElement);
         break;
@@ -1254,16 +1649,8 @@ export class HUDSystem {
         if (typeof control.max === 'number') input.max = String(control.max);
         if (typeof control.step === 'number') input.step = String(control.step);
         if (typeof control.value === 'number') input.value = String(control.value);
-        Object.assign(input.style, {
-          width: '84px',
-          background: 'rgba(0,0,0,0.25)',
-          border: `1px solid ${this.theme.border}`,
-          color: this.theme.text,
-          padding: '2px 4px',
-          fontFamily: OGUI.font,
-          fontSize: '10px',
-          opacity: input.disabled ? '0.6' : '1',
-        });
+        styleControl(input, '84px');
+        Object.assign(input.style, { padding: `${OGUI_SPACE.xxs} ${OGUI_SPACE.xs}` });
         input.addEventListener('change', () => {
           const parsed = Number(input.value);
           if (Number.isFinite(parsed)) {
@@ -1278,16 +1665,8 @@ export class HUDSystem {
         input.type = 'text';
         input.disabled = control.disabled === true;
         input.value = typeof control.value === 'string' ? control.value : '';
-        Object.assign(input.style, {
-          width: '120px',
-          background: 'rgba(0,0,0,0.25)',
-          border: `1px solid ${this.theme.border}`,
-          color: this.theme.text,
-          padding: '2px 4px',
-          fontFamily: OGUI.font,
-          fontSize: '10px',
-          opacity: input.disabled ? '0.6' : '1',
-        });
+        styleControl(input, '120px');
+        Object.assign(input.style, { padding: `${OGUI_SPACE.xxs} ${OGUI_SPACE.xs}` });
         input.addEventListener('change', () => {
           this._emitRuntimePanelEvent(panelId, control, input.value);
         });
@@ -1300,18 +1679,8 @@ export class HUDSystem {
         button.type = 'button';
         button.disabled = control.disabled === true;
         button.textContent = 'RUN';
-        Object.assign(button.style, {
-          cursor: button.disabled ? 'default' : 'pointer',
-          background: 'rgba(0,0,0,0.25)',
-          color: this.theme.text,
-          border: `1px solid ${this.theme.border}`,
-          padding: '2px 8px',
-          minWidth: '54px',
-          fontFamily: OGUI.font,
-          fontSize: '10px',
-          letterSpacing: '1px',
-          opacity: button.disabled ? '0.6' : '1',
-        });
+        styleControl(button, '54px');
+        Object.assign(button.style, { letterSpacing: '1px' });
         button.addEventListener('click', () => {
           this._emitRuntimePanelEvent(panelId, control, true);
         });

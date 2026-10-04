@@ -19,8 +19,34 @@ function parseString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+/**
+ * Identity fields a caller must never be able to assert on a sign-in.
+ *
+ * The POST callbacks below used to read exactly these and hand them straight to
+ * `completeOAuthSignIn`, which meant a session and a signed `gameApiJwt` could
+ * be minted for any account on earth by posting someone else's id. The real
+ * defence is that `completeOAuthSignIn` is now only ever called with an
+ * identity the provider returned; this list exists so an attempt is rejected
+ * with a readable error instead of being silently ignored.
+ */
+const CALLER_SUPPLIED_IDENTITY_FIELDS = [
+  'providerUserId',
+  'id',
+  'sub',
+  'email',
+  'displayName',
+  'name',
+] as const;
+
+function findCallerSuppliedIdentity(req: Request): string | null {
+  const query = (req.query ?? {}) as Record<string, unknown>;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  for (const field of CALLER_SUPPLIED_IDENTITY_FIELDS) {
+    if (body[field] !== undefined || query[field] !== undefined) {
+      return field;
+    }
+  }
+  return null;
 }
 
 function serverHttpBase(): string {
@@ -386,44 +412,96 @@ router.get('/discord/callback', async (req: Request, res: Response): Promise<voi
   }
 });
 
-// ── Manual / test POST callbacks (keep for sandbox/test usage) ────────────
+// ── Machine POST callbacks ─────────────────────────────────────────────────
+//
+// Same Authorization Code flow as the GET callbacks, but answering JSON
+// instead of a redirect, for sandbox and integration use.
+//
+// These used to accept `providerUserId` / `email` straight from the body and
+// mint a session from them without ever talking to the provider — an open
+// account-impersonation route, mounted unconditionally in production. They now
+// require the same `code` + `state` as the browser flow, so the identity is
+// always one the provider verified. To drive them, first `GET /auth/google`
+// and lift the `state` out of the redirect URL, then exchange the provider's
+// `code` against it.
 
-router.post('/google/callback', (req: Request, res: Response): void => {
+const CALLER_IDENTITY_REJECTION =
+  'caller-supplied identity is not accepted; send { code, state } so the identity can be verified with the provider';
+
+router.post('/google/callback', async (req: Request, res: Response): Promise<void> => {
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
     res.status(503).json({ ok: false, error: 'Missing GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET' });
     return;
   }
-  const query = req.query as Record<string, unknown>;
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const providerUserId = parseString(body.providerUserId) ?? parseString(body.id) ?? parseString(query.sub);
-  const email = parseString(body.email) ?? parseString(query.email);
-  const displayName = parseString(body.displayName) ?? parseString(body.name);
-  if (!providerUserId || !email || !isValidEmail(email)) {
-    res.status(400).json({ ok: false, error: 'Missing or invalid providerUserId/email' });
+
+  const assertedField = findCallerSuppliedIdentity(req);
+  if (assertedField) {
+    res.status(400).json({ ok: false, error: CALLER_IDENTITY_REJECTION, field: assertedField });
     return;
   }
-  const { identitySnapshot, gameApiJwt, sessionId, created } = completeOAuthSignIn({ provider: 'google', providerUserId, email, displayName: displayName ?? undefined });
-  setSessionCookie(res, sessionId);
-  res.json({ ok: true, provider: 'google', created, identitySnapshot, gameApiJwt, sessionId });
+
+  const query = req.query as Record<string, unknown>;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const code = parseString(body.code) ?? parseString(query.code);
+  const state = parseString(body.state) ?? parseString(query.state);
+
+  if (!code) {
+    res.status(400).json({ ok: false, error: 'Missing authorization code' });
+    return;
+  }
+  if (!state || consumeState(state) !== 'google') {
+    res.status(400).json({ ok: false, error: 'Invalid or expired OAuth state' });
+    return;
+  }
+
+  try {
+    const userInfo = await exchangeGoogleCode(code);
+    const { identitySnapshot, gameApiJwt, sessionId, created } = completeOAuthSignIn({ provider: 'google', ...userInfo });
+    setSessionCookie(res, sessionId);
+    res.json({ ok: true, provider: 'google', created, identitySnapshot, gameApiJwt, sessionId });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    console.error('[auth/google/callback]', message);
+    res.status(502).json({ ok: false, error: message });
+  }
 });
 
-router.post('/discord/callback', (req: Request, res: Response): void => {
+router.post('/discord/callback', async (req: Request, res: Response): Promise<void> => {
   if (!process.env.DISCORD_CLIENT_ID || !process.env.DISCORD_CLIENT_SECRET) {
     res.status(503).json({ ok: false, error: 'Missing DISCORD_CLIENT_ID/DISCORD_CLIENT_SECRET' });
     return;
   }
-  const query = req.query as Record<string, unknown>;
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const providerUserId = parseString(body.providerUserId) ?? parseString(body.id) ?? parseString(query.sub);
-  const email = parseString(body.email) ?? parseString(query.email);
-  const displayName = parseString(body.displayName) ?? parseString(body.name);
-  if (!providerUserId || !email || !isValidEmail(email)) {
-    res.status(400).json({ ok: false, error: 'Missing or invalid providerUserId/email' });
+
+  const assertedField = findCallerSuppliedIdentity(req);
+  if (assertedField) {
+    res.status(400).json({ ok: false, error: CALLER_IDENTITY_REJECTION, field: assertedField });
     return;
   }
-  const { identitySnapshot, gameApiJwt, sessionId, created } = completeOAuthSignIn({ provider: 'discord', providerUserId, email, displayName: displayName ?? undefined });
-  setSessionCookie(res, sessionId);
-  res.json({ ok: true, provider: 'discord', created, identitySnapshot, gameApiJwt, sessionId });
+
+  const query = req.query as Record<string, unknown>;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const code = parseString(body.code) ?? parseString(query.code);
+  const state = parseString(body.state) ?? parseString(query.state);
+
+  if (!code) {
+    res.status(400).json({ ok: false, error: 'Missing authorization code' });
+    return;
+  }
+  if (!state || consumeState(state) !== 'discord') {
+    res.status(400).json({ ok: false, error: 'Invalid or expired OAuth state' });
+    return;
+  }
+
+  try {
+    const userInfo = await exchangeDiscordCode(code);
+    const { identitySnapshot, gameApiJwt, sessionId, created } = completeOAuthSignIn({ provider: 'discord', ...userInfo });
+    setSessionCookie(res, sessionId);
+    res.json({ ok: true, provider: 'discord', created, identitySnapshot, gameApiJwt, sessionId });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    console.error('[auth/discord/callback]', message);
+    res.status(502).json({ ok: false, error: message });
+  }
 });
 
 // ── Logout ────────────────────────────────────────────────────────────────

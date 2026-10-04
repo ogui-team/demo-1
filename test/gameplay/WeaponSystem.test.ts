@@ -92,6 +92,19 @@ describe('WeaponSystem', () => {
     weaponSystem.giveWeapon('player1', 'test_pistol', 5)
     const snapshot = weaponSystem.exportState()
     const newSystem = new WeaponSystem(physicsMock, healthMock, { set: vi.fn() }, { enableLogging: false })
+    // The definition must be registered on the IMPORTING system too.
+    //
+    // `importState` resolves every saved weapon against `this.definitions` and
+    // skips anything it cannot find (`WeaponSystem.ts:1533`), deliberately: a
+    // save entry with no matching definition would otherwise produce a state
+    // object whose `itemDefId` matches nothing and whose every later comparison
+    // fails silently. Weapon definitions are ENGINE data, not save data, so
+    // loading a save into a session that has not registered them is not a state
+    // this system promises to support.
+    //
+    // This test asserted `getEquipped()` without doing that, so it failed for a
+    // reason that had nothing to do with export or import.
+    newSystem.registerWeapon('test_pistol', pistolDefinition)
     newSystem.importState(snapshot)
     expect(newSystem.getEquipped('player1')).toBe('test_pistol')
     expect(newSystem.getCurrentAmmo('player1')).toBe(6)

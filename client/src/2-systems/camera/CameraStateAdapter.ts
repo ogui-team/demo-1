@@ -69,6 +69,16 @@ export class CameraStateAdapter {
   private baseFov: number = 75;
   private positionOffsets: Map<string, THREE.Vector3> = new Map();
   private fovOffsets: Map<string, number> = new Map();
+  /**
+   * Additive LOCAL-SPACE rotation offsets, in radians. Kept separate from
+   * position because screen shake that only translates reads as the camera being
+   * shaky; shake that rolls reads as the impact having weight. Consumers should
+   * put the majority of the energy into Z (roll).
+   */
+  private rotationOffsets: Map<string, THREE.Vector3> = new Map();
+  // Scratch for the per-frame roll composition. Reused so the render path does
+  // not allocate two objects per frame per camera.
+  private readonly scratchEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   constructor() {
     this.camera = getCamera();
@@ -83,12 +93,42 @@ export class CameraStateAdapter {
     this.setupStateSubscriptions();
   }
 
+  /**
+   * Re-read the camera as the new BASE, which is what `syncCameraToState` needs
+   * after a controller has moved the look.
+   *
+   * The offsets are subtracted first, and that is not optional. The live camera
+   * already has every channel summed into it, so copying it verbatim would bake
+   * the current shake into the base — and since the base is then re-summed with
+   * the offsets on the next `applyCamera`, the shake would accumulate frame over
+   * frame instead of being re-applied. A position offset drifts quietly; a roll
+   * offset accumulating without bound spins the world.
+   */
   private captureCameraBase(): void {
     if (!this.camera) return;
+
     this.basePosition.copy(this.camera.position);
+    for (const offset of this.positionOffsets.values()) {
+      this.basePosition.sub(offset);
+    }
+
     this.baseQuaternion.copy(this.camera.quaternion);
-    if (this.camera instanceof THREE.PerspectiveCamera) {
-      this.baseFov = this.camera.fov;
+    if (this.rotationOffsets.size > 0) {
+      this.scratchEuler.setFromQuaternion(this.baseQuaternion, 'YXZ');
+      for (const offset of this.rotationOffsets.values()) {
+        this.scratchEuler.x -= offset.x;
+        this.scratchEuler.y -= offset.y;
+        this.scratchEuler.z -= offset.z;
+      }
+      this.baseQuaternion.setFromEuler(this.scratchEuler);
+    }
+
+    const anyCamera = this.camera as unknown as { fov?: unknown };
+    if (typeof anyCamera.fov === 'number') {
+      this.baseFov = anyCamera.fov;
+    }
+    for (const offset of this.fovOffsets.values()) {
+      this.baseFov -= offset;
     }
   }
 
@@ -140,7 +180,16 @@ export class CameraStateAdapter {
     this.camera.position.copy(resolvedPosition);
     this.camera.rotation.order = 'YXZ';
     this.camera.quaternion.copy(this.baseQuaternion);
-    this.camera.rotation.setFromQuaternion(this.baseQuaternion, 'YXZ');
+    if (this.rotationOffsets.size > 0) {
+      this.scratchEuler.setFromQuaternion(this.baseQuaternion, 'YXZ');
+      for (const offset of this.rotationOffsets.values()) {
+        this.scratchEuler.x += offset.x;
+        this.scratchEuler.y += offset.y;
+        this.scratchEuler.z += offset.z;
+      }
+      this.camera.quaternion.setFromEuler(this.scratchEuler);
+    }
+    this.camera.rotation.setFromQuaternion(this.camera.quaternion, 'YXZ');
     // Structural camera capability checks (NOT instanceof): the client bundle
     // and test harness can resolve two distinct physical `three` copies, which
     // breaks cross-copy instanceof even for identical versions.
@@ -252,6 +301,21 @@ export class CameraStateAdapter {
     this.applyCamera(false);
   }
 
+  /** Additive local-space rotation offset in RADIANS (x=pitch, y=yaw, z=roll). */
+  setRotationOffset(channel: string, offset: { x: number; y: number; z: number }): void {
+    this.rotationOffsets.set(channel, new THREE.Vector3(offset.x, offset.y, offset.z));
+    this.applyCamera(false);
+  }
+
+  clearRotationOffset(channel: string): void {
+    if (!this.rotationOffsets.delete(channel)) return;
+    this.applyCamera(false);
+  }
+
+  hasRotationOffset(channel: string): boolean {
+    return this.rotationOffsets.has(channel);
+  }
+
   /**
    * Sync camera position to state
    * Called by controllers after they update the camera
@@ -283,6 +347,7 @@ export class CameraStateAdapter {
   destroy(): void {
     this.positionOffsets.clear();
     this.fovOffsets.clear();
+    this.rotationOffsets.clear();
     this.unsubscribers.forEach((unsub) => {
       try {
         unsub();

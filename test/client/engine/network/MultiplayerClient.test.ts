@@ -127,7 +127,14 @@ describe('MultiplayerClient', () => {
   })
 
   it('fetchServers returns server list on successful HTTP response', async () => {
-    const fakeResponse = { ok: true, json: vi.fn().mockResolvedValue({ servers: [{ id: 'server-1', name: 'Test' }] }) }
+    const fakeResponse = {
+      ok: true,
+      // `fetchServers` refuses anything that is not JSON before it reads the body
+      // (a dev server answers every path with index.html and HTTP 200), so the
+      // double has to carry the header the client gates on.
+      headers: { get: () => 'application/json' },
+      json: vi.fn().mockResolvedValue({ servers: [{ id: 'server-1', name: 'Test' }] }),
+    }
     globalThis.fetch = vi.fn().mockResolvedValue(fakeResponse) as any
 
     const servers = await client.fetchServers('https://example.com')

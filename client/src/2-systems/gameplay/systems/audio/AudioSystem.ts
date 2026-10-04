@@ -47,6 +47,24 @@ interface AudioBackend {
   setListenerPosition(position: { x: number; y: number; z: number }, rotation?: THREE.Euler): void;
   update(entityPositions?: Map<string, { x: number; y: number; z: number }>): void;
   stopEntity(entityId: string): void;
+  stopAll?(): void;
+  /**
+   * Sidechain duck and synthetic transients, added for the combat-feel layer
+   * (`2-systems/gameplay/systems/feel/AudioDucking`).
+   *
+   * Optional rather than required because this interface also describes test
+   * doubles and any alternative backend. `FeelAudioPort` demands both methods,
+   * so a backend that lacks them simply does not satisfy that port — which is
+   * the honest signal, rather than a duck call that silently does nothing.
+   */
+  duck?(categories: SoundCategory[], depthDb: number, holdMs: number): void;
+  injectTransient?(options: {
+    frequency?: number;
+    durationMs?: number;
+    gain?: number;
+    category?: SoundCategory;
+    position?: { x: number; y: number; z: number };
+  }): void;
   destroy(): void;
 }
 
@@ -65,6 +83,20 @@ export class AudioSystem {
 
   setSystemContext(ctx: SystemContext): void {
     this.init(ctx);
+  }
+
+  /**
+   * The backend, for consumers that need something this system's own surface
+   * does not expose. Used by the combat-feel layer to reach ducking and
+   * transient injection, which are mix operations rather than gameplay events
+   * and so have no business being routed through the component API.
+   *
+   * Returns the INTERFACE, not the concrete class, so a test double passed to
+   * the constructor stays usable. Callers that need ducking must check for it:
+   * see the optional members on `AudioBackend`.
+   */
+  getAudioBackend(): AudioBackend {
+    return this.audioEngine;
   }
 
   getCapabilities(): SystemCapabilities {
@@ -181,6 +213,12 @@ export class AudioSystem {
     }
 
     return null;
+  }
+
+  /** Stop transient gameplay sounds without closing the reusable AudioContext. */
+  stopAll(): void {
+    this.audioEngine.stopAll?.();
+    this.activeEmitterIds.clear();
   }
 
   dispose(): void {

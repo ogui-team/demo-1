@@ -26,6 +26,14 @@ export class MapGeneratorCleanupService {
   constructor(config: MapGeneratorCleanupServiceConfig) {
     this.getEntityManager = config.getEntityManager;
     this.worldObjectAuthorityService = config.worldObjectAuthorityService;
+
+    if (typeof config.worldObjectAuthorityService.removeByCleanupLayer !== 'function'
+      || typeof config.worldObjectAuthorityService.countByCleanupLayer !== 'function') {
+      throw new Error(
+        '[MapGeneratorCleanupService] worldObjectAuthorityService does not implement '
+        + 'removeByCleanupLayer/countByCleanupLayer; cannot manage map generator artifacts.',
+      );
+    }
   }
 
   tagEntity(entity: Entity, layer: MapGeneratorCleanupLayer): void {

@@ -11,7 +11,7 @@ export class TransitionGuardSystem {
 
     const target = event.target;
     if (target instanceof HTMLElement) {
-      const isUiTarget = target.closest('[data-ui-interactive="true"], .editor-dock-layout, #editor-menu, #gizmo-mode-indicator');
+      const isUiTarget = target.closest('[data-ui-interactive="true"], .editor-dock-layout, #editor-menu, #gizmo-mode-indicator, #editor-shell-overlay');
       if (!isUiTarget) {
         return;
       }
@@ -103,6 +103,9 @@ export class TransitionGuardSystem {
     if (this.safetyReleaseTimer !== null) {
       window.clearTimeout(this.safetyReleaseTimer);
       this.safetyReleaseTimer = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ui:transition-guard-released'));
     }
   }
 

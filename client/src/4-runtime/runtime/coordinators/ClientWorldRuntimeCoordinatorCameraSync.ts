@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCameraStateAdapter } from '../../../2-systems/camera/CameraStateAdapter';
+import { LeanBank } from '../../../2-systems/gameplay/systems/feel/LeanBank';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 
 export interface CameraSyncContext {
@@ -10,6 +11,73 @@ export interface CameraSyncContext {
   localStandCameraOffset: number;
   localCrouchCameraOffset: number;
   cameraMode: 'firstperson' | 'thirdperson';
+}
+
+/** Boom distance behind the player for the third-person camera. */
+const THIRD_PERSON_BOOM_DISTANCE = 4.0;
+/** Boom height above the player's feet for the third-person camera. */
+const THIRD_PERSON_BOOM_HEIGHT = 1.8;
+
+/**
+ * THE LEAN BANK, AND WHY IT IS ON THE CAMERA AT ALL
+ * ------------------------------------------------
+ * The spec for this effect says the CHARACTER leans into a turn. There is no
+ * character: `PlayerModelSystem` builds a six-box avatar for the local player and
+ * then hides it, because the frontier camera rides inside the capsule's head and
+ * the mode is first-person for everything except RTS (`cameraMode` below). A bank
+ * written to a body nobody can see is a bank that does not exist.
+ *
+ * So it goes on the camera, which is the substitution every first-person game
+ * makes, and it is the correct one here for a reason worth stating plainly:
+ *
+ *   A ROLL DOES NOT MOVE THE FORWARD AXIS.
+ *
+ * The camera still points exactly where it did. The aim raycast is built from the
+ * camera through the centre of the screen, so the crosshair still resolves to the
+ * same world point it did before — the horizon tilts around the aim, instead of
+ * the aim tilting inside the horizon. That is precisely why this can be a
+ * cosmetic spring here and could not be a spring on yaw or pitch: a lagged YAW
+ * would put the reticle somewhere other than where the player is pointing.
+ *
+ * THE RULE THIS SITS UNDER
+ * ------------------------
+ * `feel/INTEGRATION.md` §3: no spring on anything that feeds the input payload,
+ * because a lagged yaw diverged multiplayer prediction and reconciliation yanked
+ * the player backwards. A camera-ONLY spring is explicitly allowed by that same
+ * note, and this is one: the roll is added on the way OUT to
+ * `cameraAdapter.applySnapshot` and never read back by anything that produces
+ * input. The `playViewRotation` above is untouched.
+ *
+ * Module-scoped because there is exactly one local camera. Handing it an instance
+ * would mean threading a constructor parameter through the coordinator for a value
+ * with one owner.
+ */
+const cameraLeanBank = new LeanBank();
+
+/** The one key this bank has; a bank is per-body and there is one body. */
+const CAMERA_LEAN_KEY = 'local';
+
+/** Real seconds, for the yaw rate. See the note in `advanceCameraLean`. */
+let lastCameraLeanAt = 0;
+
+/**
+ * Bank the camera for one frame.
+ *
+ * Fed the BODY yaw rather than the view yaw. The spec is about changing running
+ * direction, and the view yaw leads the body in every first-person game — feeding
+ * it would make a mouse flick lean the player into a turn they never made.
+ * `localTransform.rotation` is the body's own facing, and it is the honest feed
+ * even where the engine also folds the view into it.
+ *
+ * Returns 0 outside play mode and in fly mode. Fly is not a stylistic choice:
+ * `PlayController.updateFlyMode` derives its strafe basis from
+ * `camera.getWorldDirection()` crossed with world up, so a rolled camera would
+ * tilt the flight plane and make strafing depend on how the horizon happened to
+ * be leaning.
+ */
+function advanceCameraLean(yaw: number, leanDt: number): number {
+  if (!Number.isFinite(yaw) || !(leanDt > 0)) return 0;
+  return cameraLeanBank.update(CAMERA_LEAN_KEY, yaw, leanDt);
 }
 
 export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void {
@@ -24,105 +92,92 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
 
   const playViewRotation = Engine.getPlayController()?.getViewRotation();
   const isCrouching = context.networkSyncSystem.getLocalResolvedMovementState()?.isCrouching ?? false;
+  // Eye height ABOVE THE PLAYER'S FEET. The player entity's origin is at the
+  // feet, so this is always relative to the capsule — never an absolute world
+  // Y. See the first-person branch below for why that distinction matters.
   const cameraHeightOffset = isCrouching
     ? context.localCrouchCameraOffset
     : context.localStandCameraOffset;
 
-  const cameraMode = context.cameraMode ?? 'thirdperson';
+  const cameraMode = context.cameraMode ?? 'firstperson';
 
-  // --- Third-Person Camera: offset behind/above player, look at forward ---
-  if (cameraMode === 'thirdperson') {
-    // Get player position (prefer transform, fallback to entity)
-    let playerPosition = localTransform?.position ?? localEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
+  const playerPosition = localTransform?.position ?? localEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
+  const viewRotation = playViewRotation
+    ?? localTransform?.rotation
+    ?? localEntity?.getRotation()
+    ?? { x: 0, y: 0, z: 0 };
 
-    // Ensure minimum ground clearance (player should not spawn/be at Y=0)
-    if (playerPosition.y < 1.0) {
-      playerPosition = { ...playerPosition, y: 1.0 };
-    }
+  // The bank, computed BEFORE either camera branch below and applied to the
+  // rotation that both of them hand to the adapter. Rolling in one place means
+  // first-person and third-person bank identically; rolling inside each branch
+  // would guarantee they drift apart the first time one of them changes.
+  const nowSeconds = typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now() / 1000
+    : 0;
+  // REAL seconds, not a frame delta handed in: this function has none, and the
+  // loop's own delta is scaled by the engine time scale and by the bullet-time
+  // ramp, so a lean would change strength every time the game slowed down.
+  const leanDt = nowSeconds > 0 && lastCameraLeanAt > 0
+    ? Math.min(Math.max(nowSeconds - lastCameraLeanAt, 0), 0.1)
+    : 0;
+  if (nowSeconds > 0) lastCameraLeanAt = nowSeconds;
 
-    // Get player yaw rotation from transform or view rotation
-    let playerYaw = 0;
-    if (localTransform?.rotation) {
-      playerYaw = localTransform.rotation.y;
-    } else if (localEntity?.getRotation) {
-      const rot = localEntity.getRotation();
-      playerYaw = rot?.y ?? 0;
-    } else if (playViewRotation) {
-      playerYaw = playViewRotation.y ?? 0;
-    }
+  const inFlyMode = Engine.getPlayController()?.isFlyModeEnabled() === true;
+  const leanRoll = inFlyMode ? 0 : advanceCameraLean(localTransform?.rotation?.y ?? viewRotation.y, leanDt);
+  const leanedRotation = leanRoll === 0
+    ? viewRotation
+    : { x: viewRotation.x, y: viewRotation.y, z: viewRotation.z + leanRoll };
 
-    // Third-person offset: behind and above player relative to yaw
-    // Z -4.0 (behind), Y +1.8 (above)
-    const offsetX = Math.sin(playerYaw) * 0;
-    const offsetZ = -Math.cos(playerYaw) * 4.0;
-    const offsetY = 1.8;
-
-    const cameraPosition = {
-      x: playerPosition.x + offsetX,
-      y: playerPosition.y + offsetY,
-      z: playerPosition.z + offsetZ,
-    };
-
-    // Camera looks at player position + eye-level forward vector
-    const lookAtTarget = {
-      x: playerPosition.x,
-      y: playerPosition.y + 1.4,
-      z: playerPosition.z,
-    };
-
-    cameraAdapter.applySnapshot({
-      position: cameraPosition,
-      rotation: playViewRotation ?? localTransform?.rotation ?? localEntity?.getRotation() ?? { x: 0, y: 0, z: 0 },
-    }, 'game');
-
-    // Set camera to look at the player (this is typically handled by the camera adapter,
-    // but we ensure the target is set for third-person boom behavior)
-    // The camera adapter's applySnapshot handles the position/rotation; the look-at
-    // is typically managed by the camera component itself. We just set the position
-    // and let the camera component handle the orientation.
-
-    return;
-  }
-
-  // --- First-Person Camera: position at player eye level, clamped Y >= 1.6 ---
+  // --- First-Person Camera: the camera rides inside the capsule's head ---
   if (cameraMode === 'firstperson') {
-    // Get player position (prefer transform, fallback to entity)
-    let playerPosition = localTransform?.position ?? localEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
-
-    // Ensure minimum eye-level height (clamped to at least Y = 1.6 to prevent floor clipping)
-    const eyeLevelY = Math.max(playerPosition.y, 1.6);
-
+    // WAS `Math.max(playerPosition.y, 1.6)`: an ABSOLUTE world-space floor. Any
+    // spawn below y=1.6 (Aurelia's coastline and lowlands sit around y=0, and
+    // the meadow outpost is flattened to 2.9 but the terrain around it is not)
+    // put the camera ABOVE the player's head instead of in it, and the crouch
+    // offset was ignored entirely. A relative eye height is both the correct
+    // quantity and the one that tracks the capsule on hills.
     const cameraPosition = {
       x: playerPosition.x,
-      y: eyeLevelY,
+      y: playerPosition.y + cameraHeightOffset,
       z: playerPosition.z,
     };
 
     cameraAdapter.applySnapshot({
       position: cameraPosition,
-      rotation: playViewRotation ?? localTransform?.rotation ?? localEntity?.getRotation() ?? { x: 0, y: 0, z: 0 },
+      rotation: leanedRotation,
     }, 'game');
     return;
   }
 
-  // Fallback: original behavior
-  const fallbackPosition = localEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
-  const fallbackRotation = localEntity?.getRotation() ?? { x: 0, y: 0, z: 0 };
-  const networkPositionIsDefault = localTransform
-    && localTransform.position.x === 0
-    && localTransform.position.y === 0
-    && localTransform.position.z === 0
-    && (fallbackPosition.x !== 0 || fallbackPosition.y !== 0 || fallbackPosition.z !== 0);
-  const cameraPosition = networkPositionIsDefault ? fallbackPosition : (localTransform?.position ?? fallbackPosition);
-  const viewRotation = playViewRotation ?? localTransform?.rotation ?? fallbackRotation;
+  // --- Third-Person Camera: boom behind the player along the aim direction ---
+  //
+  // The old branch offset by the TRANSFORM's body yaw, discarded the
+  // `lookAtTarget` it had just computed, and hard-clamped the player's Y to
+  // `>= 1.0`. The result was a camera parked on a ring around the capsule
+  // pointing wherever the body happened to face. Deriving the boom from the
+  // VIEW rotation instead keeps the aim intact, so the player stays framed in
+  // front of the camera, and the vertical component is taken from the fixed
+  // boom height so looking down cannot drive the camera through the floor.
+  // A roll about the forward axis does not move that axis, so the boom is derived
+  // from the UNROLLED view rotation and the bank is applied to the orientation the
+  // camera ends up in. Deriving the boom from the rolled rotation would work — the
+  // forward vector is unchanged — but it would make the boom depend on a cosmetic
+  // value, and the next person to change the lean would then be editing camera
+  // placement without being told.
+  const viewEuler = new THREE.Euler(viewRotation.x, viewRotation.y, viewRotation.z, 'YXZ');
+  const forward = new THREE.Vector3(0, 0, -1).applyEuler(viewEuler);
+  const horizontalLength = Math.hypot(forward.x, forward.z);
+  const boomScale = horizontalLength > 1e-4 ? THIRD_PERSON_BOOM_DISTANCE / horizontalLength : 0;
+
+  const cameraPosition = {
+    x: playerPosition.x - forward.x * boomScale,
+    y: playerPosition.y + THIRD_PERSON_BOOM_HEIGHT,
+    z: playerPosition.z - forward.z * boomScale,
+  };
 
   cameraAdapter.applySnapshot({
-    position: {
-      x: cameraPosition.x,
-      y: cameraPosition.y + cameraHeightOffset,
-      z: cameraPosition.z,
-    },
-    rotation: viewRotation,
+    position: cameraPosition,
+    rotation: leanedRotation,
   }, 'game');
 }
 

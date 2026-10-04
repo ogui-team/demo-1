@@ -23,6 +23,7 @@ export class TerrainPenTool implements RoutedInputHandler {
   private brushIndicator: THREE.Line | null = null;
   private isDragging = false;
   private targetMesh: THREE.Mesh | null = null;
+  private activeBrushRaises = true;
   private enabled = true;
 
   constructor(config: TerrainPenToolConfig) {
@@ -127,9 +128,10 @@ export class TerrainPenTool implements RoutedInputHandler {
   }
 
   handlePointerDown(event: MouseEvent): boolean {
-    if (!this.enabled || (this.canPaint !== null && !this.canPaint()) || event.button !== 0 || !this.camera) {
+    if (!this.enabled || (this.canPaint !== null && !this.canPaint()) || (event.button !== 0 && event.button !== 2) || !this.camera) {
       return false;
     }
+    event.preventDefault();
 
     const hit = this.getTerrainHit(event);
     if (!hit) {
@@ -147,7 +149,8 @@ export class TerrainPenTool implements RoutedInputHandler {
     this.isDragging = true;
 
     const normal = this.getWorldNormal(hit);
-    const isRaising = !event.shiftKey;
+    const isRaising = event.button === 0 && !event.shiftKey;
+    this.activeBrushRaises = isRaising;
     this.updateIndicator(hit.point, normal, isRaising);
     this.applyBrushAt(hit.point, normal, isRaising);
     return true;
@@ -178,24 +181,25 @@ export class TerrainPenTool implements RoutedInputHandler {
     }
 
     const normal = this.getWorldNormal(hit);
-    const isRaising = !event.shiftKey;
+    const isRaising = this.isDragging ? this.activeBrushRaises : event.button === 0 && !event.shiftKey;
     this.updateIndicator(hit.point, normal, isRaising);
 
     if (this.isDragging) {
       this.targetMesh = hitMesh;
-      this.applyBrushAt(hit.point, normal, isRaising);
+      this.applyBrushAt(hit.point, normal, this.activeBrushRaises);
     }
 
     return true;
   }
 
   handlePointerUp(event: MouseEvent): boolean {
-    if (!this.enabled || (this.canPaint !== null && !this.canPaint()) || event.button !== 0 || !this.isDragging) {
+    if (!this.enabled || (this.canPaint !== null && !this.canPaint()) || (event.button !== 0 && event.button !== 2) || !this.isDragging) {
       return false;
     }
 
     this.isDragging = false;
     this.targetMesh = null;
+    this.activeBrushRaises = true;
     return true;
   }
 

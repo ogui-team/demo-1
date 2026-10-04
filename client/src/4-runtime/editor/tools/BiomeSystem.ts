@@ -115,7 +115,20 @@ const BIOME_DEFINITIONS: Record<BiomeType, BiomeDefinition> = {
 
 export class BiomeSystem {
   private roomBiomeMap: Map<string, RoomBiomeAssignment> = new Map();
-  private biomeDefs: Record<BiomeType, BiomeDefinition> = BIOME_DEFINITIONS;
+  /**
+   * A shallow copy of the module table, made per instance.
+   *
+   * This was assigned `BIOME_DEFINITIONS` directly — a reference, not a copy.
+   * `updateBiomeDefinition` then replaced an entry on that object, which is the
+   * module-level constant: so editing a biome in one `BiomeSystem` instance
+   * changed it for every other instance, and for anything that imported the
+   * table later. Nothing resets it either, so the mutation outlived the session
+   * that caused it.
+   *
+   * Spread-copying the table is enough, because every entry is replaced whole
+   * below rather than mutated field by field.
+   */
+  private biomeDefs: Record<BiomeType, BiomeDefinition> = { ...BIOME_DEFINITIONS };
 
   /**
    * Get all available biomes

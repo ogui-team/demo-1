@@ -17,6 +17,9 @@ export function initializeNetworkSyncSystem(context: any, config: NetworkSyncCon
   context.entityManager = config.entityManager;
   context.replicationSystem = config.replicationSystem;
   context.spatialPartition = config.spatialPartition;
+  // Optional loadout port. `undefined` is a supported state, not a failure:
+  // the movement-speed resolver falls back to the tuning constant.
+  context.gameModes = config.gameModes;
   context.tickRate = config.tickRate ?? 60;
   context.fixedStep = 1 / context.tickRate;
   context.localInputFixedStep = Math.min(context.fixedStep, 1 / 60);

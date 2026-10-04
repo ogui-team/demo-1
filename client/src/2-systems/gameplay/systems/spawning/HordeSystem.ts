@@ -2,6 +2,12 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle } from '@engine/1-kernel/core/public-api';
 import { time, random } from '@engine/0-foundation/foundation/EngineGlobals';
 import type { SpawnSystem } from '@engine/2-systems/gameplay/systems/spawning/SpawnSystem';
+// A VALUE import, not a type: `isSpawnFallbackPosition` is a function the wave
+// loop calls, so it has to exist at runtime. The constants it uses are
+// primitives, so this adds no dependency weight — but it does mean the horde
+// now depends on the spawn system's failure signal rather than re-guessing it,
+// which is how the guard came to be unreachable in the first place.
+import { isSpawnFallbackPosition } from '@engine/2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { DummyEnemyVariantId } from '@engine/2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import type { GameModeSystem } from '../../game/GameModeSystem';
 
@@ -254,6 +260,7 @@ export class HordeSystem {
     const count = 3 + this.waveIndex * 2;
     const origin = this.getWaveOrigin();
     const radius = 3.5 + this.waveIndex * 0.75;
+    let skipped = 0;
 
     for (let i = 0; i < count; i += 1) {
       const angle = (Math.PI * 2 * i) / count;
@@ -267,21 +274,45 @@ export class HordeSystem {
         clearance: profile.enemyType === 'flyingMask' ? 1.5 : 1.2,
         preferredPosition,
         maxAttempts: 32,
+        // The ring slot above is the answer this enemy should get. A search that
+        // can substitute a registered arena point instead would make the ring
+        // decorative — see `getWaveOrigin`, where the same override at one level
+        // up was anchoring the entire wave to a fixed world coordinate.
+        useRegisteredPoints: false,
       });
-      // Skip spawning if the fallback position is elevated (y > 4), which means
-      // all valid positions were occupied and the result would be invalid.
-      if (spawnPosition.y > origin.y + 3.5) {
-        console.warn('[HordeSystem] Spawn skipped — no valid position found for enemy', i);
+      // Skip the enemy rather than place it somewhere wrong.
+      //
+      // This guard tested `y > origin.y + 3.5` while the search's failure signal
+      // is `+ 2` (see `SPAWN_FALLBACK_Y_LIFT`), so it could never be true and the
+      // `continue` was dead code. A wave that ran out of room did not skip — it
+      // placed every remaining enemy at the ring slot's exact XZ, because the
+      // returned Y was discarded on the next line. That is the "replacement
+      // materialises on the corpse" report, in the most literal form available.
+      if (isSpawnFallbackPosition(spawnPosition, preferredPosition)) {
+        skipped += 1;
         continue;
       }
+      // The Y is honoured, not overwritten. Overwriting it is what turned the
+      // failure signal into a real spawn position.
       const handle = this.spawnSystem.spawnEnemy({
         enemyType: profile.enemyType,
         variantId: profile.variantId,
-        position: { x: spawnPosition.x, y: origin.y, z: spawnPosition.z },
+        position: spawnPosition,
       });
       if (handle !== null) {
         this.activeEnemies.add(handle);
+      } else {
+        skipped += 1;
       }
+    }
+
+    if (skipped > 0) {
+      // Surfaced rather than swallowed: a wave that keeps losing enemies to
+      // crowding is an arena too small for the wave size, and that is worth
+      // seeing rather than inferring from a short fight.
+      console.warn(
+        `[HordeSystem] Wave ${this.waveIndex}: ${skipped}/${count} enemies skipped — no free position.`,
+      );
     }
 
     this.nextWaveTimer = 0;
@@ -431,7 +462,23 @@ export class HordeSystem {
   private getWaveOrigin(): { x: number; y: number; z: number } {
     const localPlayer = this.runtime.getEntityManager?.()?.getEntities().find((entity: any) => entity.hasComponent('localPlayer'));
     const preferredPosition = localPlayer ? localPlayer.getPosition() : { x: 0, y: 1, z: 0 };
-    return this.spawnSystem.findSpawnPosition({ tag: 'player', clearance: 2, preferredPosition });
+    // `useRegisteredPoints: false` is what makes this the PLAYER.
+    //
+    // Without it the search answers with a registered `'player'`-tagged point —
+    // and horde mode has seven, registered once at fixed world coordinates — so
+    // `preferredPosition` was computed and thrown away, and the whole wave ring
+    // was laid around a static arena point instead of around whoever was
+    // playing. Every wave of every run used the same ring, which is why corpses
+    // and replacements kept landing on each other.
+    //
+    // Fixing this only inside `beginNextWave` was not enough: that is where the
+    // ring is drawn, but the ring is drawn around whatever this returns.
+    return this.spawnSystem.findSpawnPosition({
+      tag: 'player',
+      clearance: 2,
+      preferredPosition,
+      useRegisteredPoints: false,
+    });
   }
 
   private syncControllerState(): void {

@@ -28,7 +28,7 @@ export class LocalNetworkTransport implements INetworkTransport {
   private abilityRequestCallbacks: Array<(request: NetworkAbilityRequest) => void> = [];
   private abilityValidationCallbacks: Array<(validation: NetworkAbilityValidation) => void> = [];
   private allPlayers: Map<string, PlayerNetworkState> = new Map();
-  private broadcastInterval: NodeJS.Timeout | null = null;
+  private broadcastInterval: ReturnType<typeof globalThis.setInterval> | null = null;
   private simulatedLatency: number = 0; // ms
   private enableLogging: boolean = false;
 

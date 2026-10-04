@@ -19,8 +19,12 @@ describe('MultiplayerRuntimeCoordinator', () => {
   const makeCoordinator = (overrides: Record<string, unknown> = {}) => {
     const baseConfig = {
       engineController: { is: vi.fn(() => false), transition: vi.fn(() => true), state: 'boot' },
-      mpClient: { connected: false, inGame: false, playerId: null },
-      networkSyncSystem: { clearLiveLocalInput: vi.fn() },
+      mpClient: { connected: false, inGame: false, playerId: null, on: vi.fn(), off: vi.fn() },
+      // `wire()` calls `setReplicatedStateFactory` (MultiplayerRuntimeCoordinator.ts:703)
+      // on its way through, and the stub offered only `clearLiveLocalInput`, so the
+      // case failed with `setReplicatedStateFactory is not a function` before ever
+      // reaching an assertion.
+      networkSyncSystem: { clearLiveLocalInput: vi.fn(), setReplicatedStateFactory: vi.fn() },
       playerModelSystem: { syncFromPayload: vi.fn(), getLocalAppearance: vi.fn(() => ({ modelVariant: 'default', bodyColor: 0 })) },
       weaponSystem: {},
       healthSystem: {},

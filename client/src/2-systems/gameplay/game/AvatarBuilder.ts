@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { normalizeSilhouetteKey, WeaponViewModelFactory } from './WeaponViewModelFactory';
+import type { WeaponViewModelMaterials } from './WeaponViewModelFactory';
+import { resolveCombatWeaponKey } from '../systems/combat/WeaponContracts';
 
 export const AVATAR_MODEL_VARIANTS = ['operator', 'scout', 'heavy'] as const;
 export type AvatarModelVariant = typeof AVATAR_MODEL_VARIANTS[number];
@@ -34,6 +37,297 @@ export interface AvatarRig {
   rightArm: THREE.Mesh;
   leftLeg: THREE.Mesh;
   rightLeg: THREE.Mesh;
+}
+
+// ─── Remote equipment meshes ──────────────────────────────────────────────────
+//
+// A remote player's weapon used to have no representation at all:
+// `createAvatarGroup` built six body parts and a hitbox, and the only weapon
+// rendering in the codebase was `WeaponPresentationSystem`'s local
+// first-person view model. So a partner who swapped weapons looked identical
+// before and after, and nothing on the client consumed the `equipment` array
+// the server has been sending.
+//
+// The shapes below are deliberately schematic. They are not the weapon asset
+// pipeline and must not grow into one: a remote avatar needs a readable
+// silhouette per weapon CLASS, at avatar scale, that costs one BoxGeometry.
+
+/**
+ * Equipment class, derived from an item id by substring.
+ *
+ * Substring matching rather than an id table on purpose. The wire carries
+ * whatever `player.equipment` holds, which is assembled from prefab ids across
+ * several systems; a lookup table would go stale the first time one of them
+ * invented a new id, and the failure would be a remote player silently holding
+ * nothing. Unknown ids fall through to `generic`, which always draws.
+ */
+export type EquipmentClass = 'blade' | 'ranged' | 'tome' | 'consumable' | 'generic';
+
+const EQUIPMENT_CLASS_MARKERS: ReadonlyArray<readonly [EquipmentClass, readonly string[]]> = [
+  ['blade', ['sword', 'blade', 'longsword', 'shortsword', 'saber', 'katana', 'dagger']],
+  ['ranged', ['rifle', 'pistol', 'shotgun', 'smg', 'bow', 'crossbow', 'launcher', 'sniper', 'gun']],
+  ['tome', ['tome', 'spellbook', 'book', 'scroll', 'arcane', 'necromancy', 'fire', 'ice', 'poison', 'holy', 'storm']],
+  ['consumable', ['potion', 'flask', 'food', 'ration', 'medkit', 'heal', 'ammo']],
+];
+
+/** Stable classification of an equipment id. Never throws; always returns a class. */
+export function classifyEquipmentItem(itemId: string | null | undefined): EquipmentClass {
+  if (!itemId) return 'generic';
+  const id = itemId.toLowerCase();
+  for (const [equipmentClass, markers] of EQUIPMENT_CLASS_MARKERS) {
+    for (const marker of markers) {
+      if (id.includes(marker)) return equipmentClass;
+    }
+  }
+  return 'generic';
+}
+
+type EquipmentGeometryProfile = {
+  /** Body box: width, height, depth. */
+  body: [number, number, number];
+  /** Offset of the body from the hand anchor. */
+  offset: [number, number, number];
+  /** Grip rotation, radians. */
+  tilt: [number, number, number];
+  color: number;
+};
+
+const EQUIPMENT_PROFILES: Record<EquipmentClass, EquipmentGeometryProfile> = {
+  blade:    { body: [0.07, 0.95, 0.14], offset: [0, 0.16, 0],     tilt: [0, 0, 0],              color: 0xd8dde6 },
+  ranged:   { body: [0.09, 0.16, 0.62], offset: [0, 0.02, 0.22], tilt: [0, 0, 0],              color: 0x3b3f47 },
+  tome:     { body: [0.26, 0.34, 0.09], offset: [0, 0.02, 0.14],  tilt: [0.35, 0, 0],          color: 0x6b4f9e },
+  consumable:{ body: [0.12, 0.2, 0.12],  offset: [0, 0.04, 0.1],   tilt: [0, 0, 0],              color: 0x4f9e6b },
+  generic:  { body: [0.1, 0.34, 0.1],   offset: [0, 0.04, 0.12],  tilt: [0, 0, 0],              color: 0x8a8f99 },
+};
+
+const equipmentMaterialCache = new Map<EquipmentClass, THREE.MeshLambertMaterial>();
+const equipmentGeometryCache = new Map<EquipmentClass, THREE.BufferGeometry>();
+
+function getEquipmentMaterial(equipmentClass: EquipmentClass): THREE.MeshLambertMaterial {
+  const cached = equipmentMaterialCache.get(equipmentClass);
+  if (cached) return cached;
+  const material = new THREE.MeshLambertMaterial({
+    color: EQUIPMENT_PROFILES[equipmentClass].color,
+    flatShading: true,
+  });
+  equipmentMaterialCache.set(equipmentClass, material);
+  return material;
+}
+
+function getEquipmentGeometry(equipmentClass: EquipmentClass): THREE.BufferGeometry {
+  const cached = equipmentGeometryCache.get(equipmentClass);
+  if (cached) return cached;
+  const geometry = new THREE.BoxGeometry(...EQUIPMENT_PROFILES[equipmentClass].body);
+  equipmentGeometryCache.set(equipmentClass, geometry);
+  return geometry;
+}
+
+/**
+ * Builds the silhouettes for remote players' held weapons.
+ *
+ * THE SCHEMATIC PROFILES REMAIN, and are still the right default. They cost one
+ * `BoxGeometry` per equipment class and are shared across every avatar in the
+ * scene. `WeaponViewModelFactory` would give a far better-looking weapon — and
+ * its builders are already zero-allocation, sizing ~30 parts off three shared
+ * unit primitives — but its output is FIRST-PERSON: real-world dimensions with
+ * the muzzle forward and the grip at the camera, meant to be read from inside
+ * the head. Reusing a build directly produces a rifle roughly as long as the
+ * avatar is tall, which reads as the player carrying a pipe, not a gun.
+ *
+ * So the factory is reused for its SILHOUETTE and then scaled down to avatar
+ * proportions. That gets the shape right and the size right, and it keeps the
+ * two views of one weapon consistent: swap to a rifle in first person and your
+ * partner's copy of that rifle has the same silhouette, which is the point of a
+ * shared factory. A schematic box per class cannot do that, which is why the
+ * class table still exists only as the fallback.
+ *
+ * The factory's render order is irrelevant here: remote weapons are ordinary
+ * world geometry drawn in the normal pass, and the view model's 999 exists only
+ * to sequence parts within its own isolated depth pass.
+ */
+
+/** Avatar-scale factor applied to a first-person weapon build. */
+const REMOTE_WEAPON_SCALE = 0.46;
+
+/** Shared materials for remote weapon builds, one set for the whole system. */
+const remoteWeaponMaterials: WeaponViewModelMaterials = {
+  body: new THREE.MeshLambertMaterial({ color: 0x3b3f47, flatShading: true }),
+  grip: new THREE.MeshLambertMaterial({ color: 0x24262b, flatShading: true }),
+  accent: new THREE.MeshLambertMaterial({ color: 0x8a8f99, flatShading: true }),
+};
+
+/**
+ * One factory for every remote weapon in the session.
+ *
+ * Created lazily and never disposed: it owns three shared `BufferGeometry` and
+ * a material per build, all cached across avatars, and its `dispose()` would
+ * pull the buffers out from under every avatar still holding a weapon. Teardown
+ * happens with the module, which is the same lifetime as the avatars.
+ */
+let remoteWeaponFactory: WeaponViewModelFactory | null = null;
+
+function getRemoteWeaponFactory(): WeaponViewModelFactory {
+  if (!remoteWeaponFactory) {
+    remoteWeaponFactory = new WeaponViewModelFactory(remoteWeaponMaterials, 0);
+  }
+  return remoteWeaponFactory;
+}
+
+/**
+ * The weapon key a remote player's item maps to, or null if it is not a weapon.
+ *
+ * `normalizeSilhouetteKey` is the same normaliser the first-person path uses,
+ * so `weapon_rifle_ar` resolves to `rifle` here too — otherwise the local and
+ * remote views of one item would disagree about which weapon it is.
+ *
+ * Null (rather than a default) when the item is not a combat weapon at all: a
+ * potion must draw the consumable schematic, not a rifle.
+ */
+function resolveRemoteWeaponKey(itemId: string): string | null {
+  if (!itemId) return null;
+  // `resolveCombatWeaponKey` is the contracts-table lookup the first-person
+  // normaliser already depends on; reusing the normaliser rather than calling it
+  // directly keeps a future change to `weapon_` aliasing in one place.
+  const normalized = normalizeSilhouetteKey(itemId.toLowerCase());
+  // A class marker with no combat key behind it (a tome, a potion) must not be
+  // handed to the factory: an unknown key falls back to the sidearm builder and
+  // every remote mage would be holding a pistol.
+  return resolveCombatWeaponKey(itemId) ? normalized : null;
+}
+
+/**
+ * Hand anchor for a held item.
+ *
+ * Parenting to `rightArm` rather than to the avatar root is the point: the
+ * procedural walk/crouch/airborne poses rotate the arm meshes in place
+ * (`applyProceduralAnimation`), so an item parented to the arm swings, dips
+ * and raises with the animation instead of floating rigid beside it.
+ *
+ * `itemId` is passed so a real weapon can be built; an unknown or non-weapon id
+ * falls back to the schematic for its equipment class, which always draws.
+ */
+function createEquipmentAnchor(equipmentClass: EquipmentClass, itemId: string): THREE.Group {
+  const profile = EQUIPMENT_PROFILES[equipmentClass];
+  const anchor = new THREE.Group();
+
+  const weaponKey = resolveRemoteWeaponKey(itemId);
+  if (weaponKey) {
+    const build = getRemoteWeaponFactory().build(weaponKey);
+    // `build.root` is CACHED and shared by every avatar holding this weapon, so
+    // it is CLONED per avatar rather than parented directly. Parenting the cache
+    // entry itself would move every other player's copy into this hand the
+    // moment they spawned — and removing it would take all of them with it.
+    const model = build.root.clone(true);
+    model.scale.setScalar(REMOTE_WEAPON_SCALE);
+
+    // A first-person build points its muzzle along +Z from the grip, already
+    // positioned for a camera at the origin. Rotating a quarter turn puts it in
+    // the hand's axis, where it reads as carried rather than aimed at the
+    // player's own face.
+    model.rotation.y = Math.PI * 0.5;
+
+    // `sharedEquipment` is what `disposeAvatarGroup` checks before touching a
+    // material. Everything the clone draws with is cached and shared by EVERY
+    // avatar in the scene; letting the generic teardown dispose them would leave
+    // every other player's weapon rendering with a dead material after one
+    // player left the relevance radius. The mesh objects themselves are
+    // per-avatar and go away with their parent, so nothing leaks.
+    model.traverse((object) => {
+      object.userData.isEquipmentMesh = true;
+      object.userData.sharedEquipment = true;
+      // The clone's `userData` is a shallow structural copy, so the arm pivots
+      // and muzzle marker still point at the ORIGINAL build's nodes. Nothing
+      // animates them here, but clearing the markers keeps a future consumer
+      // from writing a rotation to a detached node and wondering why the visible
+      // weapon does not move.
+      delete object.userData.leftArmPivot;
+      delete object.userData.rightArmPivot;
+      delete object.userData.muzzleAnchor;
+    });
+    anchor.add(model);
+    anchor.userData.equipmentAnchor = true;
+    return anchor;
+  }
+
+  const mesh = new THREE.Mesh(getEquipmentGeometry(equipmentClass), getEquipmentMaterial(equipmentClass));
+  mesh.position.set(profile.offset[0], profile.offset[1], profile.offset[2]);
+  mesh.rotation.set(profile.tilt[0], profile.tilt[1], profile.tilt[2]);
+  // `sharedEquipment` is what `disposeAvatarGroup` checks before touching a
+  // material. The geometry and material are cached and shared by EVERY avatar
+  // in the scene; letting the generic teardown dispose them would leave every
+  // other player's weapon rendering with a dead material after one player left
+  // the relevance radius. The mesh object itself is per-avatar and goes away
+  // with its parent, so nothing leaks.
+  mesh.userData.isEquipmentMesh = true;
+  mesh.userData.sharedEquipment = true;
+  mesh.userData._baseColor = profile.color;
+  anchor.add(mesh);
+  anchor.userData.equipmentAnchor = true;
+  return anchor;
+}
+
+/**
+ * Swap the item held by an avatar group.
+ *
+ * Deterministic and idempotent: the same `itemId` always produces the same
+ * class and therefore the same geometry, and passing `''` or `null` removes the
+ * item. The mesh is created once per swap and the previous one is detached.
+ *
+ * Called from the snapshot path, not per frame. The caller is responsible for
+ * only calling it when the item actually changed: the server re-sends
+ * `equipment` on every full snapshot and rebuilding a mesh at snapshot rate for
+ * an unchanged item is exactly the kind of garbage the hot path forbids.
+ */
+export function setAvatarEquippedItem(group: THREE.Group, itemId: string | null | undefined): void {
+  const rig = group.userData.avatarRig as AvatarRig | undefined;
+  if (!rig) return;
+
+  const rightArm = rig.rightArm;
+  if (!rightArm) return;
+
+  const nextId = typeof itemId === 'string' ? itemId : '';
+  const nextClass = classifyEquipmentItem(nextId);
+
+  // Already correct — either both empty, or the same item. An id change WITHIN
+  // one equipment class is deliberately a no-op for the SCHEMATIC path, whose
+  // shape is class-level: pistol → shotgun must not rebuild an identical box.
+  //
+  // That reasoning no longer holds now that a real weapon is built from the
+  // item id, because two ids in the same class can resolve to different weapon
+  // keys (`weapon_rifle_ar` → `rifle`, `weapon_shotgun` → `shotgun`) and the
+  // whole reason the factory is here is that those two must look different. So
+  // the guard compares the RESOLVED weapon key too, and a swap between them does
+  // rebuild — while a swap within one schematic class still does not.
+  const currentClass = rightArm.userData.equipmentClass as EquipmentClass | undefined;
+  const currentWeaponKey = rightArm.userData.equipmentWeaponKey as string | undefined;
+  if (nextId === '' && currentClass === undefined) return;
+  if (nextId !== '' && currentClass === nextClass && currentWeaponKey === resolveRemoteWeaponKey(nextId)) return;
+
+  // Detach the previous anchor. Its mesh and its shared geometry/material are
+  // released by the garbage collector along with the anchor; nothing here owns
+  // a disposable resource, so there is deliberately no `dispose()` call.
+  const previousAnchor = rightArm.userData.equipmentAnchor as THREE.Object3D | undefined;
+  if (previousAnchor) {
+    rightArm.remove(previousAnchor);
+    rightArm.userData.equipmentAnchor = undefined;
+    rightArm.userData.equipmentClass = undefined;
+    rightArm.userData.equipmentWeaponKey = undefined;
+  }
+
+  if (nextId === '') {
+    group.userData.equippedItemId = '';
+    return;
+  }
+
+  const anchor = createEquipmentAnchor(nextClass, nextId);
+  // Seat the hand at the lower end of the arm mesh so the item reads as held
+  // rather than floating at the shoulder.
+  anchor.position.set(0, -0.24, 0.08);
+  rightArm.add(anchor);
+  rightArm.userData.equipmentAnchor = anchor;
+  rightArm.userData.equipmentClass = nextClass;
+  rightArm.userData.equipmentWeaponKey = resolveRemoteWeaponKey(nextId) ?? '';
+  group.userData.equippedItemId = nextId;
 }
 
 type AvatarGeometryProfile = {
@@ -285,6 +579,12 @@ export function disposeAvatarGroup(group: THREE.Group): void {
     if (obj.userData.disposeGeometry) {
       obj.geometry?.dispose();
     }
+    // Equipment meshes carry SHARED, CACHED geometry and material across every
+    // avatar in the scene. Disposing them here would break the weapon of every
+    // other player the moment this one left the relevance radius — and because
+    // the material is cached, it would never be recreated, so the damage is
+    // permanent for the rest of the session.
+    if (obj.userData.sharedEquipment) return;
     const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const material of materials) {
       if (material instanceof THREE.Material) {

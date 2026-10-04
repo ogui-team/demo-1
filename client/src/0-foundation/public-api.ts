@@ -35,3 +35,4 @@ export { EventBus } from './foundation/EventBus';
 export type { Listener } from './foundation/EventBus';
 export { TeardownRegistry } from './foundation/TeardownRegistry';
 export type { DisposableLike, TeardownLike, DestroyLike, TeardownTarget } from './foundation/TeardownRegistry';
+export { TerrainHeightProvider } from './foundation/TerrainHeightProvider';

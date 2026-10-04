@@ -1,5 +1,6 @@
 import { gameBus } from '../../1-kernel/core/EventBus';
 import { DEFAULT_MOVEMENT_TUNING_CONFIG } from './MovementTuningConfig';
+import { readSnapshotMovementSpeed } from './NetworkSyncReconciliation';
 import type {
   NetworkSnapshot,
   NetworkReplicatedEntityState,
@@ -65,7 +66,15 @@ export function processPendingAuthorityBindings(context: any, snapshot: NetworkS
     const localEntity = context.entityManager.getEntities().find((candidate: any) => candidate.hasComponent('localPlayer'));
     if (localEntity) {
       context.bindLocalPlayer(playerId, localEntity, {
-        movementSpeed: DEFAULT_MOVEMENT_TUNING_CONFIG.maxSpeed,
+        // From the snapshot, not the constant — third and last site with this
+        // bug. `matchingEntity` is a snapshot entity that has just passed
+        // `isSnapshotDataComplete`, so it carries the server's authoritative
+        // `replicated.moveSpeed`. The constant (a flat 6 in FFA, against 5.7 on
+        // the wire) silently overrode it, so a player who respawned before
+        // their first snapshot landed predicted at the wrong rate. See
+        // `readSnapshotMovementSpeed` in NetworkSyncReconciliation for why this
+        // reads the snapshot rather than the sheet.
+        movementSpeed: readSnapshotMovementSpeed(matchingEntity),
         acceleration: DEFAULT_MOVEMENT_TUNING_CONFIG.acceleration,
         collisionRadius: 0.8,
         networkEntityId: pending.networkEntityId,

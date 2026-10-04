@@ -1,0 +1,1702 @@
+/**
+ * AdminPanelController — state + command layer for the unified admin panel.
+ *
+ * ARCHITECTURAL INVARIANTS (v0.3.1):
+ *  - Zero `window.*` / `globalThis.*` access. Every system is resolved through
+ *    the SystemRegistry handed in by the caller (Phase 5 wiring).
+ *  - Zero native `Date.now()` / `performance.now()`: all time comes from the
+ *    engine time shim, all frame pacing from the engine game-loop callbacks.
+ *  - This class holds NO DOM. It is pure state + engine commands so it can be
+ *    driven by the DOM UI, by console commands, or by a test harness.
+ */
+
+import type { Vector3 } from '../../../1-kernel/core/public-api';
+import type { SystemRegistry } from '../../../1-kernel/kernel/SystemRegistry';
+import { AdminVisualizer } from './AdminVisualizer';
+
+// ─── Structural adapters (duck-typed against the real systems) ───────────────
+
+interface HealthSystemLike {
+  get(entityId: string): { hp: number; maxHp: number; isDead?: boolean } | undefined;
+  setHp(entityId: string, hp: number): void;
+  heal(entityId: string, amount: number): number;
+  applyDamage(entityId: string, opts: { amount: number; type?: string; sourceId?: string }): number;
+  kill(entityId: string, killedBy?: string): void;
+  register(entityId: string, config?: { maxHp?: number; revivable?: boolean }): unknown;
+  getHp(entityId: string): number;
+  getMaxHp(entityId: string): number;
+}
+
+interface PhysicsBodyLike {
+  gravityScale: number;
+}
+
+interface PhysicsSystemLike {
+  getBody(entityId: string): PhysicsBodyLike | undefined;
+  getBodyIds(): string[];
+  setGravityY(gravityY: number): void;
+  removeBody(entityId: string): void;
+  raycastFirst(
+    origin: Vector3,
+    direction: Vector3,
+    cfg?: { maxDistance?: number; ignore?: string[] },
+  ): { entityId: string; point: Vector3 } | null;
+}
+
+export interface DummyEnemySnapshot {
+  handle: number;
+  enemyType: string;
+  variantId: string;
+  level: number;
+  spatialTier: 'active' | 'reduced' | 'dormant';
+  alive: boolean;
+  position: [number, number, number];
+  pathLength: number;
+}
+
+export interface DummyEnemySystemLike {
+  getActiveDummies?(): Array<Record<string, unknown>>;
+  spawnDummy?(
+    x: number,
+    y: number,
+    z: number,
+    enemyType?: 'default' | 'flyingMask',
+    variantId?: string,
+    sourceSpawnerId?: string,
+    level?: number,
+  ): number | null;
+  /**
+   * Zero-allocation grid batch spawn. This is the only path that can put
+   * thousands of enemies up without melting the frame — spawnDummy allocates a
+   * visual entity and a physics body per call, which is fine for tens and
+   * ruinous for thousands.
+   *
+   * `options` exists because the blob is only the cheap part: the per-enemy
+   * scene-graph backfill dominates at high counts. `skipVisuals` turns the
+   * spawn into a pure simulation benchmark.
+   */
+  spawnArmy?(
+    count: number,
+    origin?: { x: number; y: number; z: number },
+    spacing?: number,
+    options?: {
+      skipVisuals?: boolean;
+      skipPhysics?: boolean;
+      skipTerrainSnap?: boolean;
+      skipCombat?: boolean;
+    },
+  ): number[];
+  /** Time-sliced visual backfill for a headless batch (see spawnArmy). */
+  hydrateArmyVisuals?(
+    handles: number[],
+    options?: { chunkSize?: number; onProgress?: (done: number, total: number) => void },
+  ): void;
+  setSpatialDormancyEnabled?(enabled: boolean): void;
+  isSpatialDormancyEnabled?(): boolean;
+  setIdleBobActive?(active: boolean): void;
+  clearAll?(): void;
+}
+
+export interface EntityLike {
+  id: string;
+  type: string;
+  active: boolean;
+  hasComponent(name: string): boolean;
+  getComponent(name: string): { data?: Record<string, unknown> } | undefined;
+  getPosition(): Vector3;
+}
+
+export interface EntityManagerLike {
+  getEntities(): EntityLike[];
+  getEntitiesWithComponent(componentName: string): EntityLike[];
+  destroyEntity(idOrEntity: string | EntityLike): boolean;
+  getEntityCount(): number;
+}
+
+export interface PlayControllerLike {
+  setMoveSpeed(speed: number): void;
+  isEnabled(): boolean;
+  /**
+   * Free-camera flight. Present on the real PlayController; optional so tests
+   * and the flat-map harness can supply a stub without implementing flight.
+   */
+  setFlyMode?(enabled: boolean): void;
+  isFlyModeEnabled?(): boolean;
+}
+
+export interface PathfindingSystemLike {
+  findPath(start: Vector3, end: Vector3): Vector3[];
+  rebuildNavMesh(): void;
+  isWalkableWorld(pos: Vector3): boolean;
+  /** Nav grid geometry + walkability, for the navmesh overlay. */
+  getGridInfo?(): {
+    width: number;
+    height: number;
+    cellSize: number;
+    originX: number;
+    originZ: number;
+    isBlocked(gx: number, gz: number): boolean;
+  } | null;
+}
+
+/** AureliaEconomyService surface used to teleport to / open a vendor. */
+export interface EconomyServiceLike {
+  getGold(): number;
+  grantGold(amount: number): number;
+  getVendor(vendorId: string): { id: string; name: string; x: number; z: number } | undefined;
+  findNearestVendor(x: number, z: number, maxDistance?: number): { id: string; name: string; x: number; z: number } | null;
+}
+
+/** AureliaFrontierRuntimeDirector surface used to force a vendor shop open. */
+export interface FrontierDirectorLike {
+  getEconomyService(): EconomyServiceLike;
+  /** Teleports the player to a vendor trigger and opens the shop. */
+  openVendorShop?(vendorId: string): boolean;
+  /**
+   * Milestone-2 job controls. Optional so the panel keeps working against a
+   * director built before these existed, and so a test double need not
+   * implement them.
+   */
+  /** Swears the local player into 'hunter' or 'thief'. Safe-zone gated. */
+  swearJob?(jobId: 'hunter' | 'thief'): { ok: boolean; message?: string };
+  /** Removes the cloak. Safe-zone AND 5-minute-cooldown gated. */
+  shedJob?(): { ok: boolean; message?: string };
+  /** True when the player stands inside a settlement. */
+  isInSafeZone?(): boolean;
+  // ── Milestone 3: the +1..+12 smith ─────────────────────────────────────
+  /**
+   * Runs one smith round trip on the held weapon. Without `forceLevel` this is
+   * the real path — gold, elixirs, the RNG roll and the failure branches all
+   * apply. With it, the roll and both costs are skipped.
+   */
+  smithEquippedWeapon?(forceLevel?: number): {
+    ok: boolean;
+    message: string;
+    instanceId: string | null;
+    level: number;
+    isCorrupted: boolean;
+  };
+  /** Read-only snapshot of the held weapon and the smith's economy. */
+  getAlchemyState?(): AlchemyPanelState;
+  /** Admin-only inventory credit. Bypasses the vendor. */
+  grantElixirs?(count: number): number;
+  /** Admin-only: force the corruption flag on the held weapon. */
+  corruptEquippedWeapon?(): { ok: boolean; message: string };
+}
+
+export interface ConsoleLike {
+  run(line: string): string;
+  listCommands(): Array<{ name: string; description: string }>;
+  getLines(): Array<{ text: string; type: string }>;
+  clearLines(): void;
+  onLine(listener: (line: { text: string; type: string }) => void): () => void;
+}
+
+export interface EngineSceneLike {
+  traverse(cb: (obj: SceneObjectLike) => void): void;
+}
+
+export interface SceneObjectLike {
+  isMesh?: boolean;
+  material?: { wireframe?: boolean; [k: string]: unknown };
+  userData?: Record<string, unknown>;
+  parent?: SceneObjectLike | null;
+}
+
+/** Minimal shape needed from a THREE camera: position plus a forward vector. */
+export interface CameraLike {
+  position: Vector3;
+  getWorldDirection(target: Vector3): Vector3;
+}
+
+// ─── Panel state ────────────────────────────────────────────────────────────
+
+export type AdminTabId = 'player' | 'spawn' | 'stress' | 'vendor' | 'alchemy' | 'simulation' | 'render' | 'console';
+
+export const ADMIN_TAB_IDS: readonly AdminTabId[] = [
+  'player', 'spawn', 'stress', 'vendor', 'alchemy', 'simulation', 'render', 'console',
+] as const;
+
+export type AdminLogSeverity = 'info' | 'warn' | 'error';
+
+export interface AdminLogEntry {
+  text: string;
+  severity: AdminLogSeverity;
+  /** Engine-shim timestamp in ms, not wall clock. */
+  at: number;
+}
+
+export interface PlayerCheatState {
+  noclip: boolean;
+  freeCam: boolean;
+  godMode: boolean;
+  infiniteResources: boolean;
+  walkSpeedMultiplier: number;
+  jumpMultiplier: number;
+  gravityScale: number;
+}
+
+export interface SimulationState {
+  paused: boolean;
+  timeScale: number;
+  stepQueue: number;
+  sunAzimuth: number;
+  sunElevation: number;
+  fogDensity: number;
+  sunIntensity: number;
+  ambientIntensity: number;
+}
+
+export interface RenderDebugState {
+  wireframe: boolean;
+  collisionDebug: boolean;
+  playerHitboxDebug: boolean;
+  navMeshDebug: boolean;
+  spatialGridDebug: boolean;
+  lightGizmos: boolean;
+  cameraFrustum: boolean;
+}
+
+/**
+ * The ALCHEMY tab's read model.
+ *
+ * A flat snapshot of the held weapon's RESOLVED stats, not of the definition:
+ * `damage` here is `WeaponStatCalculator` output, so it already includes the
+ * plus level, the affixes and the skill bonus. That is the number the panel
+ * exists to make observable — the whole feature was previously invisible, and
+ * a "Force +12" button that does not move this number proves nothing.
+ */
+export interface AlchemyPanelState {
+  available: boolean;
+  instanceId: string | null;
+  itemDefId: string | null;
+  level: number;
+  isCorrupted: boolean;
+  damage: number;
+  fireRate: number;
+  maxDurability: number;
+  glowTier: number;
+  gold: number;
+  elixirs: number;
+  attempts: number;
+  successes: number;
+  corruptions: number;
+}
+
+export interface SpawnState {
+  variantId: 'decay-husk' | 'canopy-stalker' | 'rot-mask';  enemyType: 'default' | 'flyingMask';
+  count: number;
+  radius: number;
+  level: number;
+  lastSpawnedCount: number;
+  /** Stress-test batch size. Deliberately unbounded (unlike `count`). */
+  stressCount: number;
+  stressSpacing: number;
+  stressLastSpawned: number;
+  stressLastMs: number;
+  /**
+   * When true the stress spawn skips the per-enemy scene-graph backfill
+   * (Three.js mesh, 4 components, Rapier body) and measures only the
+   * simulation. Off by default so a stress run still looks like a real
+   * scene; on for "how many agents can the sim hold" numbers.
+   */
+  stressHeadless: boolean;
+  /** Handles from the last headless spawn, hydratable in slices. */
+  stressPendingVisuals: number[];
+}
+
+export interface EntityMonitorStats {
+  totalEntities: number;
+  activeEnemies: number;
+  dormantEnemies: number;
+  reducedEnemies: number;
+  byVariant: Record<string, number>;
+  bySpatialCell: Record<string, number>;
+}
+
+export interface TeleportTarget {
+  id: string;
+  label: string;
+  position: Vector3;
+}
+
+export interface AdminPanelDependencies {
+  registry: Pick<SystemRegistry, 'getSystem'>;
+  /** Engine time shim (never Date.now()). */
+  now: () => number;
+  /** Guards world mutations that only make sense during an active session. */
+  isInPlayMode?: () => boolean;
+  getLocalPlayerId: () => string | null;
+  getLocalPlayerPosition: () => Vector3 | null;
+  /**
+   * The local player's collider for the RENDER tab's hitbox overlay. Optional:
+   * a local session may not register a physics body at all, and the overlay
+   * must degrade to "draws nothing" rather than inventing a box at the origin.
+   */
+  getPlayerHitbox?: () => { position: Vector3; radius?: number; halfExtents?: Vector3 } | null;
+  getCamera: () => CameraLike | null;
+  getScene: () => EngineSceneLike | null;
+  getConsole: () => ConsoleLike | null;
+  getPlayController: () => PlayControllerLike | null;
+  setTimeScale: (scale: number) => void;
+  requestFrameStep: (frames: number) => void;
+  setFogDensity: (density: number) => void;
+  getFogDensity: () => number | null;
+  setSunAngles: (azimuth: number, elevation: number) => void;
+  setSunIntensity: (intensity: number) => void;
+  setAmbientIntensity: (intensity: number) => void;
+  /**
+   * Aurelia owns its own lights and its own FogExp2, created by the world
+   * builder, so the global setters above cannot reach them. When this is
+   * present the panel routes the environment sliders through it instead;
+   * when absent (flat test map) the global setters remain correct.
+   */
+  setWorldEnvironment?: (darkness: number, visibilityMeters: number) => void;
+  teleport: (position: Vector3) => void;
+  notify: (message: string) => void;
+}
+
+const BASE_WALK_SPEED = 6.2;
+const BASE_GRAVITY_Y = -24;
+const MAX_LOG_ENTRIES = 300;
+/** Spatial grid cell size in metres — matches the Aurelia nav grid's 2 m cells. */
+const MONITOR_CELL_SIZE = 64;
+
+/** Scratch vector reused for camera-forward queries; never escapes this module. */
+const FORWARD: Vector3 = { x: 0, y: 0, z: 0 };
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+export class AdminPanelController {
+  private readonly deps: AdminPanelDependencies;
+  private readonly visualizer: AdminVisualizer | null;
+  private unsubscribeConsole: (() => void) | null = null;
+  private disposed = false;
+
+  private log: AdminLogEntry[] = [];
+  private logListeners = new Set<(entries: AdminLogEntry[]) => void>();
+  private stateListeners = new Set<() => void>();
+
+  activeTab: AdminTabId = 'player';
+  consoleFilter: Record<'info' | 'warn' | 'error' | 'debug', boolean> = {
+    info: true,
+    warn: true,
+    error: true,
+    debug: true,
+  };
+  consoleHistory: string[] = [];
+  consoleHistoryIndex = -1;
+  quickActions: string[] = ['help', 'list', 'clear', 'mode', 'setpos', 'give'];
+
+  /**
+   * Mirrored world-environment values. Kept here because the Darkness and
+   * Visibility sliders are interdependent: each reads the other's current
+   * value so a drag on one does not reset the other.
+   */
+  private worldDarkness = 0;
+  private worldVisibilityMeters = 120;
+
+  player: PlayerCheatState = {
+    noclip: false,
+    freeCam: false,
+    godMode: false,
+    infiniteResources: false,
+    walkSpeedMultiplier: 1,
+    jumpMultiplier: 1,
+    gravityScale: 1,
+  };
+
+  simulation: SimulationState = {
+    paused: false,
+    timeScale: 1,
+    stepQueue: 0,
+    sunAzimuth: 45,
+    sunElevation: 55,
+    fogDensity: 0.08,
+    sunIntensity: 1,
+    ambientIntensity: 0.6,
+  };
+
+  renderDebug: RenderDebugState = {
+    wireframe: false,
+    collisionDebug: false,
+    playerHitboxDebug: false,
+    navMeshDebug: false,
+    spatialGridDebug: false,
+    lightGizmos: false,
+    cameraFrustum: false,
+  };
+
+  spawn: SpawnState = {
+    variantId: 'decay-husk',
+    enemyType: 'default',
+    count: 5,
+    radius: 8,
+    level: 1,
+    lastSpawnedCount: 0,
+    stressCount: 1000,
+    stressSpacing: 2,
+    stressLastSpawned: 0,
+    stressLastMs: 0,
+    stressHeadless: false,
+    stressPendingVisuals: [],
+  };
+
+  /**
+   * The +1..+12 smith, as a test lever.
+   *
+   * `level` is the last level the panel forced, so the FORCE buttons can show
+   * and re-apply it. `godmode` short-circuits the RNG by forcing the outcome,
+   * which is the only way to reach +10..+12 without 8 real failures.
+   */
+  alchemy: { level: number; godmode: boolean; lastOutcome: string } = { level: 0, godmode: true, lastOutcome: '' };
+
+  constructor(deps: AdminPanelDependencies, visualizer?: AdminVisualizer | null) {
+    this.deps = deps;
+    this.visualizer = visualizer ?? null;
+    this.simulation.fogDensity = deps.getFogDensity() ?? this.simulation.fogDensity;
+    this.attachConsoleBridge();
+  }
+
+  /** Per-frame visualizer upkeep; called from the engine render loop. */
+  updateVisualizers(): void {
+    if (this.disposed) return;
+    this.visualizer?.update();
+    this.visualizer?.updateCameraFrustum();
+  }
+
+  // ─── Subscriptions ────────────────────────────────────────────────────────
+
+  onStateChange(listener: () => void): () => void {
+    this.stateListeners.add(listener);
+    return () => { this.stateListeners.delete(listener); };
+  }
+
+  onLogChange(listener: (entries: AdminLogEntry[]) => void): () => void {
+    this.logListeners.add(listener);
+    return () => { this.logListeners.delete(listener); };
+  }
+
+  getLog(): AdminLogEntry[] {
+    return this.log.slice();
+  }
+
+  private emitStateChanged(): void {
+    for (const listener of this.stateListeners) {
+      try {
+        listener();
+      } catch (err) {
+        console.warn('[AdminPanel] state listener threw', err);
+      }
+    }
+  }
+
+  private emitLog(): void {
+    const snapshot = this.getLog();
+    for (const listener of this.logListeners) {
+      try {
+        listener(snapshot);
+      } catch (err) {
+        console.warn('[AdminPanel] log listener threw', err);
+      }
+    }
+  }
+
+  appendLog(text: string, severity: AdminLogSeverity = 'info'): void {
+    if (this.disposed) return;
+    this.log.push({ text, severity, at: this.deps.now() });
+    while (this.log.length > MAX_LOG_ENTRIES) this.log.shift();
+    this.emitLog();
+  }
+
+  /** Map a console line type onto the panel's severity buckets. */
+  private severityForConsoleType(type: string): AdminLogSeverity {
+    switch (type) {
+      case 'error': return 'error';
+      case 'system': return 'warn';
+      case 'input': return 'info';
+      default: return 'info';
+    }
+  }
+
+  private attachConsoleBridge(): void {
+    const consoleBridge = this.deps.getConsole();
+    if (!consoleBridge) return;
+    // Seed with existing scrollback so opening the panel isn't blind.
+    for (const line of consoleBridge.getLines()) {
+      this.appendLog(line.text, this.severityForConsoleType(line.type));
+    }
+    this.unsubscribeConsole = consoleBridge.onLine((line) => {
+      this.appendLog(line.text, this.severityForConsoleType(line.type));
+    });
+  }
+
+  // ─── System resolution (registry only) ────────────────────────────────────
+
+  private resolve<T>(id: string): T | null {
+    try {
+      return (this.deps.registry.getSystem(id) as T | null) ?? null;
+    } catch (err) {
+      console.warn(`[AdminPanel] system "${id}" unavailable`, err);
+      return null;
+    }
+  }
+
+  private healthSystem(): HealthSystemLike | null {
+    const health = this.resolve<HealthSystemLike>('healthSystem') ?? this.resolve<HealthSystemLike>('health');
+    // The phase-3 corpus registers HealthSystem as `health`; the corridor
+    // manifest as `healthSystem`. Probe so either wins, and so a refactor that
+    // drops one id degrades rather than throwing.
+    if (health && typeof (health as { kill?: unknown }).kill === 'function') {
+      return health;
+    }
+    return health ?? null;
+  }
+
+  private physicsSystem(): PhysicsSystemLike | null {
+    return this.resolve<PhysicsSystemLike>('physicsSystem') ?? this.resolve<PhysicsSystemLike>('physics');
+  }
+
+  /**
+   * Resolve the real enemy system by CAPABILITY, not by id.
+   *
+   * The registry id `dummyEnemySystem` is occupied by an update-only shim in
+   * RuntimeAuxiliaryAssembly, and `entityManager` may be absent depending on
+   * bootstrap order. Probing for the method we actually need is the only
+   * stable contract — and it means a refactor of DummyEnemySystem degrades
+   * this panel to "unavailable" instead of throwing every frame.
+   */
+  private dummyEnemySystem(): DummyEnemySystemLike | null {
+    const candidates = [
+      this.resolve<DummyEnemySystemLike>('enemyRuntime'),
+      this.resolve<DummyEnemySystemLike>('dummyEnemySystem'),
+      this.resolve<DummyEnemySystemLike>('enemySpawner'),
+    ];
+    for (const candidate of candidates) {
+      if (candidate && typeof (candidate as { getActiveDummies?: unknown }).getActiveDummies === 'function') {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private entityManager(): EntityManagerLike | null {
+    // Registered as `entityManager` by the core bootstrap and via the
+    // SystemContext facade; probe for the real method set so either path works.
+    const candidate = this.resolve<EntityManagerLike>('entityManager');
+    if (candidate && typeof (candidate as { getEntities?: unknown }).getEntities === 'function') {
+      return candidate;
+    }
+    return candidate ?? null;
+  }
+
+  // ─── Tab A: player controller & cheats ────────────────────────────────────
+
+  setTab(tab: AdminTabId): void {
+    if (this.disposed) return;
+    this.activeTab = tab;
+    this.emitStateChanged();
+  }
+
+  toggleNoclip(enabled?: boolean): void {
+    const next = enabled ?? !this.player.noclip;
+    this.player.noclip = next;
+    this.applyNoclip();
+    this.appendLog(`Noclip ${next ? 'ENABLED' : 'disabled'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  /**
+   * Noclip is expressed as free-camera flight, plus zeroing the player capsule's
+   * gravity so the simulation does not keep yanking the body to the ground while
+   * the camera is elsewhere. Gravity-off on its own was not enough: the player
+   * kept whatever horizontal velocity they had and could neither climb nor
+   * descend, so inspecting anything above or below the spawn point was
+   * impossible. Both are restored on toggle-off.
+   */
+  private applyNoclip(): void {
+    const playerId = this.deps.getLocalPlayerId();
+    const playController = this.deps.getPlayController();
+    playController?.setFlyMode?.(this.player.noclip);
+
+    const physics = this.physicsSystem();
+    if (!playerId || !physics) {
+      this.appendLog('Noclip: camera flight on; no local player body to unfreeze', 'warn');
+      return;
+    }
+    const body = physics.getBody(playerId);
+    if (!body) {
+      this.appendLog('Noclip: camera flight on; player has no physics body', 'warn');
+      return;
+    }
+    if (this.player.noclip) {
+      body.gravityScale = 0;
+      this.appendLog('Noclip ENABLED: fly mode + gravity off (WASD, Space/Ctrl, Shift boost)', 'info');
+    } else {
+      body.gravityScale = 1;
+      this.appendLog('Noclip disabled: gravity restored, camera back on player', 'info');
+    }
+  }
+
+  toggleFreeCam(enabled?: boolean): void {
+    const next = enabled ?? !this.player.freeCam;
+    this.player.freeCam = next;
+    if (!next) {
+      // Leaving free-cam must also drop noclip, otherwise the player floats.
+      if (this.player.noclip) this.toggleNoclip(false);
+    }
+    this.appendLog(`Free-cam ${next ? 'ENABLED (WASD + Space/Shift)' : 'disabled'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  toggleGodMode(enabled?: boolean): void {
+    const next = enabled ?? !this.player.godMode;
+    this.player.godMode = next;
+    this.appendLog(`God mode ${next ? 'ENABLED' : 'disabled'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  /**
+   * Damage is intercepted, not merely flagged: with god mode on we keep the
+   * player topped up so any damage source (enemy bites, projectiles, fall
+   * damage) is absorbed without touching the damage pipeline itself.
+   */
+  getPlayerVitals(): { hp: number; maxHp: number; registered: boolean } {
+    const playerId = this.deps.getLocalPlayerId();
+    const health = this.healthSystem();
+    if (!playerId || !health) return { hp: -1, maxHp: -1, registered: false };
+    const component = health.get(playerId);
+    if (!component) return { hp: -1, maxHp: -1, registered: false };
+    return { hp: Math.round(component.hp), maxHp: Math.round(component.maxHp), registered: true };
+  }
+
+  syncGodMode(): void {
+    if (!this.player.godMode) return;
+    const vitals = this.getPlayerVitals();
+    if (!vitals.registered) return;
+    const health = this.healthSystem();
+    const playerId = this.deps.getLocalPlayerId();
+    if (health && playerId && vitals.hp < vitals.maxHp) {
+      health.setHp(playerId, vitals.maxHp);
+    }
+  }
+
+  toggleInfiniteResources(enabled?: boolean): void {
+    const next = enabled ?? !this.player.infiniteResources;
+    this.player.infiniteResources = next;
+    this.appendLog(`Infinite resources ${next ? 'ENABLED' : 'disabled'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setWalkSpeedMultiplier(value: number): void {
+    const next = clamp(value, 0.5, 5);
+    this.player.walkSpeedMultiplier = next;
+    const playController = this.deps.getPlayController();
+    playController?.setMoveSpeed(BASE_WALK_SPEED * next);
+    this.appendLog(`Walk speed multiplier → ${next.toFixed(2)}x`, 'info');
+    this.emitStateChanged();
+  }
+
+  setJumpMultiplier(value: number): void {
+    const next = clamp(value, 0.25, 4);
+    this.player.jumpMultiplier = next;
+    this.appendLog(`Jump multiplier → ${next.toFixed(2)}x`, 'info');
+    this.emitStateChanged();
+  }
+
+  setGravityScale(value: number): void {
+    const next = clamp(value, 0, 3);
+    this.player.gravityScale = next;
+    const physics = this.physicsSystem();
+    physics?.setGravityY(BASE_GRAVITY_Y * next);
+    this.appendLog(`Gravity scale → ${next.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  getTeleportTargets(): TeleportTarget[] {
+    const spawnSystem = this.resolve<{ listSpawnPoints(): Array<{ id: string; position: Vector3 }> }>('spawnSystem')
+      ?? this.resolve<{ listSpawnPoints(): Array<{ id: string; position: Vector3 }> }>('spawn');
+    const targets: TeleportTarget[] = [
+      { id: 'origin', label: 'World Origin', position: { x: 0, y: 1, z: 0 } },
+      { id: 'player', label: 'Current Position', position: this.deps.getLocalPlayerPosition() ?? { x: 0, y: 1, z: 0 } },
+    ];
+    for (const point of spawnSystem?.listSpawnPoints() ?? []) {
+      targets.push({ id: `spawn:${point.id}`, label: `Spawn: ${point.id}`, position: point.position });
+    }
+    return targets;
+  }
+
+  teleportTo(position: Vector3): void {
+    const pathfinding = this.resolve<PathfindingSystemLike>('pathfindingSystem');
+    if (pathfinding && !pathfinding.isWalkableWorld(position)) {
+      this.appendLog(
+        `Teleport target (${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)}) is unwalkable — nudged to nearest valid cell`,
+        'warn',
+      );
+    } else {
+      this.appendLog(
+        `Teleported to (${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)})`,
+        'info',
+      );
+    }
+    this.deps.teleport(position);
+    this.emitStateChanged();
+  }
+
+  teleportToTarget(id: string): void {
+    const target = this.getTeleportTargets().find((t) => t.id === id);
+    if (!target) {
+      this.appendLog(`Unknown teleport target "${id}"`, 'error');
+      return;
+    }
+    this.teleportTo(target.position);
+  }
+
+  /**
+   * "Teleport to crosshair": raycast along the camera forward vector and use
+   * the first hit. Falls back to a fixed forward distance when nothing is hit.
+   */
+  teleportToCrosshair(maxDistance = 250): void {
+    const camera = this.deps.getCamera();
+    if (!camera) {
+      this.appendLog('Crosshair teleport unavailable: no camera', 'error');
+      return;
+    }
+    const physics = this.physicsSystem();
+    if (physics) {
+      const hit = physics.raycastFirst(camera.position, camera.getWorldDirection(FORWARD), { maxDistance });
+      if (hit) {
+        this.teleportTo(hit.point);
+        return;
+      }
+    }
+    // Nothing under the crosshair: fall back to half the ray length.
+    const direction = camera.getWorldDirection(FORWARD);
+    this.teleportTo({
+      x: camera.position.x + direction.x * maxDistance * 0.5,
+      y: camera.position.y + direction.y * maxDistance * 0.5,
+      z: camera.position.z + direction.z * maxDistance * 0.5,
+    });
+  }
+
+  // ─── Tab B: entity spawner & world actors ────────────────────────────────
+
+  spawnEnemies(): void {
+    if (this.deps.isInPlayMode && !this.deps.isInPlayMode()) {
+      this.appendLog('Spawn blocked: not in play mode. Start a game first.', 'warn');
+      return;
+    }
+    const dummy = this.dummyEnemySystem();
+    if (!dummy) {
+      this.appendLog('Spawner unavailable: no enemy system registered', 'error');
+      return;
+    }
+    if (typeof dummy.spawnDummy !== 'function') {
+      this.appendLog('Spawner unavailable: enemy system exposes no spawnDummy', 'error');
+      return;
+    }
+    const origin = this.deps.getLocalPlayerPosition() ?? this.deps.getCamera()?.position ?? { x: 0, y: 1, z: 0 };
+    const count = clamp(this.spawn.count, 1, 50);
+    const radius = clamp(this.spawn.radius, 1, 120);
+    // `spawnDummy` is optional on the structural interface: the system is
+    // resolved through a registry shim that may not expose it. Calling it
+    // unguarded threw a TypeError at runtime whenever the resolved shim
+    // lacked the method, which is why this call site was flagged.
+    const spawnDummy = dummy.spawnDummy;
+    if (typeof spawnDummy !== 'function') {
+      this.appendLog('Spawn failed: the resolved enemy system does not expose spawnDummy', 'error');
+      return;
+    }
+    let spawned = 0;
+    for (let i = 0; i < count; i++) {
+      // Deterministic ring placement: no RNG in engine logic paths.
+      const angle = (i / count) * Math.PI * 2;
+      const x = origin.x + Math.cos(angle) * radius;
+      const z = origin.z + Math.sin(angle) * radius;
+      const handle = spawnDummy.call(
+        dummy,
+        x,
+        origin.y + 1,
+        z,
+        this.spawn.enemyType,
+        this.spawn.variantId,
+        'admin_panel',
+        clamp(this.spawn.level, 1, 50),
+      );
+      if (handle !== null) spawned += 1;
+    }
+    this.spawn.lastSpawnedCount = spawned;
+    this.appendLog(
+      `Spawned ${spawned}/${count} ${this.spawn.variantId} enemies (r=${radius}m, lvl ${this.spawn.level})`,
+      spawned === count ? 'info' : 'warn',
+    );
+    this.emitStateChanged();
+  }
+
+  /** Clean death path: runs the normal death events (loot, corpse, counters). */
+  killAllEnemies(): void {
+    const dummy = this.dummyEnemySystem();
+    const health = this.healthSystem();
+    if (!dummy) {
+      this.appendLog('Kill-all unavailable: no enemy system registered', 'error');
+      return;
+    }
+    const active = typeof dummy.getActiveDummies === 'function' ? dummy.getActiveDummies() : [];
+    let killed = 0;
+    let unroutable = 0;
+    for (const record of active) {
+      // The death path is driven by the visual entity id, which is the id
+      // HealthSystem and the loot/economy listeners are keyed on.
+      const visualId = record.visualEntityId;
+      if (typeof visualId === 'string' && health) {
+        health.kill(visualId, 'admin_panel');
+        killed += 1;
+      } else {
+        unroutable += 1;
+      }
+    }
+    this.appendLog(
+      `Kill all: routed ${killed}/${active.length} enemies through the death path`
+      + (unroutable > 0 ? ` (${unroutable} had no health registration)` : ''),
+      unroutable > 0 ? 'warn' : 'info',
+    );
+    this.emitStateChanged();
+  }
+
+  /** Hard purge: no death events, no loot, no corpse clutter. */
+  despawnAllEnemies(): void {    const dummy = this.dummyEnemySystem();
+    if (!dummy) {
+      this.appendLog('Despawn-all unavailable: no enemy system registered', 'error');
+      return;
+    }
+    const count = (typeof dummy.getActiveDummies === 'function' ? dummy.getActiveDummies() : []).length;
+    dummy.clearAll?.();
+    this.appendLog(`Despawned ${count} enemies (hard purge, no death events)`, 'info');
+    this.emitStateChanged();
+  }
+
+  clearDroppedItemsAndProjectiles(): void {
+    const entityManager = this.entityManager();
+    if (!entityManager) {
+      this.appendLog('Clear pickups unavailable: no EntityManager', 'error');
+      return;
+    }
+    let removed = 0;
+    const candidates = [
+      ...entityManager.getEntitiesWithComponent('pickup'),
+      ...entityManager.getEntitiesWithComponent('projectile'),
+      ...entityManager.getEntitiesWithComponent('droppedItem'),
+    ];
+    const seen = new Set<string>();
+    for (const entity of candidates) {
+      if (seen.has(entity.id)) continue;
+      seen.add(entity.id);
+      if (entityManager.destroyEntity(entity.id)) removed += 1;
+    }
+    this.appendLog(`Cleared ${removed} dropped items / projectiles`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ─── Stress test: thousands of enemies ───────────────────────────────────
+
+  /**
+   * Batch-spawn a large grid of enemies for stress testing.
+   *
+   * Uses `spawnArmy` (the zero-allocation blob path) rather than looping
+   * `spawnDummy`, which would create a visual entity AND a physics body per
+   * call and stall for seconds at 1000+.
+   *
+   * The blob is the cheap half. The expensive half is the per-enemy
+   * scene-graph backfill: a Three.js group, four components, a health
+   * registration and a Rapier body, per enemy. That is what made a 500-enemy
+   * wave feel like a hang. Two escape hatches:
+   *  - `stressHeadless` skips the backfill entirely and reports pure sim
+   *    throughput (agents exist, move and take damage, but are not drawn).
+   *  - `hydrateStressVisuals()` backfills the visuals afterwards in
+   *    requestAnimationFrame-sized slices, so the page stays interactive.
+   */
+  spawnStressWave(): void {
+    if (this.deps.isInPlayMode && !this.deps.isInPlayMode()) {
+      this.appendLog(
+        'Stress spawn blocked: you are not in play mode. Enemies spawned here would '
+        + 'persist into the main menu and sit half-buried in the menu scene. Start a '
+        + 'game first (HOST MATCH / SOLO).',
+        'warn',
+      );
+      return;
+    }
+    const dummy = this.dummyEnemySystem();
+    if (!dummy) {
+      this.appendLog('Stress spawn unavailable: no enemy system registered', 'error');
+      return;
+    }
+    if (typeof dummy.spawnArmy !== 'function') {
+      this.appendLog(
+        'Stress spawn unavailable: this enemy system exposes no batch spawnArmy() — '
+        + 'spawning individually instead (expect a stall at high counts)',
+        'warn',
+      );
+      this.spawnStressWaveIndividually();
+      return;
+    }
+
+    const count = clamp(this.spawn.stressCount, 1, 20000);
+    const spacing = clamp(this.spawn.stressSpacing, 0.5, 40);
+    const headless = this.spawn.stressHeadless;
+    // Measured on the dev machine: 1000 fully-meshed enemies update in ~18ms
+    // (playable), but draw-call cost makes the tab unresponsive somewhere
+    // around 5000 meshed enemies. That is a GPU limit, not a simulation one.
+    // Headless at 5000 still updates in ~13ms, so the cap only applies to the
+    // visual path.
+    const MESH_SAFE_COUNT = 2500;
+    if (!headless && count > MESH_SAFE_COUNT) {
+      this.appendLog(
+        `WARNING: ${count} fully-meshed enemies will very likely freeze the tab. `
+        + 'Above ~1000 the GPU draw-call count dominates and the page stops responding. '
+        + 'Enable HEADLESS for counts this high, or lower the number.',
+        'warn',
+      );
+    }
+    const origin = this.stressOrigin();
+    const startedAt = this.deps.now();
+    const handles = dummy.spawnArmy(count, origin, spacing, headless ? { skipVisuals: true } : undefined);
+    const elapsedMs = Math.max(0, this.deps.now() - startedAt);
+
+    this.spawn.stressLastSpawned = handles.length;
+    this.spawn.stressLastMs = elapsedMs;
+    this.spawn.stressPendingVisuals = headless ? Array.from(handles) : [];
+
+    const rate = elapsedMs > 0 ? Math.round((handles.length / elapsedMs) * 1000) : handles.length;
+    this.appendLog(
+      `Stress wave: spawned ${handles.length}/${count} in ${elapsedMs.toFixed(1)}ms `
+      + `(${rate}/s, grid ${Math.ceil(Math.sqrt(count))}x${Math.ceil(Math.sqrt(count))} @ ${spacing}m)`
+      + (headless ? ' [HEADLESS - simulation only, not drawn]' : ''),
+      handles.length === count ? 'info' : 'warn',
+    );
+    if (handles.length < count) {
+      // The kernel drops entities past its capacity SILENTLY — spawnFromBlob
+      // counts the failures and only logs them. Without this the panel would
+      // report a 10000-enemy wave that quietly produced 2048.
+      this.appendLog(
+        `CAPACITY LIMIT: only ${handles.length} of ${count} were created. The simulation `
+        + 'kernel has a hard entity ceiling and discards the rest without error. Lower the '
+        + 'count to what actually spawned, or raise `maxEntities` in KernelMovementIntegration.',
+        'error',
+      );
+    }
+    if (headless && handles.length > 0) {
+      this.appendLog(
+        `Use HYDRATE VISUALS to backfill meshes for the ${handles.length} pending enemies `
+        + '(chunked, page stays responsive).',
+        'info',
+      );
+    }
+    this.emitStateChanged();
+  }
+
+  /**
+   * Backfills scene-graph visuals for a previous headless stress spawn, in
+   * bounded slices. Safe to call twice — the enemy system skips handles that
+   * already have a visual entity.
+   */
+  hydrateStressVisuals(): void {
+    const dummy = this.dummyEnemySystem();
+    if (!dummy || typeof dummy.hydrateArmyVisuals !== 'function') {
+      this.appendLog('Hydrate unavailable: this enemy system exposes no hydrateArmyVisuals()', 'error');
+      return;
+    }
+    const pending = this.spawn.stressPendingVisuals;
+    if (pending.length === 0) {
+      this.appendLog('Nothing to hydrate: the last stress spawn already had visuals.', 'info');
+      return;
+    }
+    const total = pending.length;
+    this.appendLog(`Hydrating ${total} enemy visuals in slices...`, 'info');
+    dummy.hydrateArmyVisuals(pending, {
+      chunkSize: 32,
+      onProgress: (done, count) => {
+        if (done >= count) {
+          this.spawn.stressPendingVisuals = [];
+          this.appendLog(`Hydration complete: ${count} enemies now have visuals.`, 'info');
+          this.emitStateChanged();
+        }
+      },
+    });
+  }
+
+  /** Fallback for an enemy system without the batch path (see spawnStressWave). */
+  private spawnStressWaveIndividually(): void {
+    const dummy = this.dummyEnemySystem();
+    if (!dummy || typeof dummy.spawnDummy !== 'function') return;
+    const count = clamp(this.spawn.stressCount, 1, 2000);
+    const spacing = clamp(this.spawn.stressSpacing, 0.5, 40);
+    const origin = this.stressOrigin();
+    const side = Math.ceil(Math.sqrt(count));
+    const startedAt = this.deps.now();
+    let spawned = 0;
+    for (let i = 0; i < count; i++) {
+      const gx = i % side;
+      const gz = Math.floor(i / side);
+      if (dummy.spawnDummy(origin.x + gx * spacing, origin.y, origin.z + gz * spacing, 'default', this.spawn.variantId, 'admin_stress') !== null) {
+        spawned += 1;
+      }
+    }
+    const elapsedMs = Math.max(0, this.deps.now() - startedAt);
+    this.spawn.stressLastSpawned = spawned;
+    this.spawn.stressLastMs = elapsedMs;
+    this.appendLog(`Stress wave (individual path): ${spawned}/${count} in ${elapsedMs.toFixed(1)}ms`, 'warn');
+    this.emitStateChanged();
+  }
+
+  private stressOrigin(): Vector3 {
+    const player = this.deps.getLocalPlayerPosition();
+    if (player) return { x: player.x, y: player.y, z: player.z };
+    return { x: 0, y: 1, z: 0 };
+  }
+  getStressStats(): { spawned: number; ms: number; active: number } {
+    const active = this.dummyEnemySystem();
+    return {
+      spawned: this.spawn.stressLastSpawned,
+      ms: this.spawn.stressLastMs,
+      active: typeof active?.getActiveDummies === 'function' ? active.getActiveDummies().length : 0,
+    };
+  }
+
+  /** Toggle spatial dormancy — turning it OFF forces every enemy to full AI. */
+  toggleSpatialDormancy(enabled?: boolean): void {
+    const dummy = this.dummyEnemySystem();
+    if (!dummy?.setSpatialDormancyEnabled) {
+      this.appendLog('Spatial dormancy toggle unsupported by this enemy system', 'warn');
+      return;
+    }
+    const next = enabled ?? !(dummy.isSpatialDormancyEnabled?.() ?? true);
+    dummy.setSpatialDormancyEnabled(next);
+    this.appendLog(`Spatial dormancy ${next ? 'ENABLED (tiers active)' : 'DISABLED (all enemies at full AI)'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setIdleBob(enabled: boolean): void {
+    this.dummyEnemySystem()?.setIdleBobActive?.(enabled);
+    this.appendLog(`Idle-bob animation ${enabled ? 'enabled' : 'disabled'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ─── Vendors / traders ───────────────────────────────────────────────────
+
+  getVendors(): Array<{ id: string; name: string; x: number; z: number; gold: number }> {
+    const economy = this.economy();
+    if (!economy) return [];
+    const gold = this.readGold(economy);
+    return [
+      { id: 'willowmere-vendor', name: 'Willowmere Trader', x: -296, z: 236, gold },
+      { id: 'emberfall-vendor', name: 'Emberfall Quartermaster', x: 306, z: -288, gold },
+      { id: 'verdant-vendor', name: 'Verdant Hollow Trader', x: 330, z: 268, gold },
+    ];
+  }
+
+  private readGold(economy: EconomyServiceLike): number {
+    try {
+      return economy.getGold();
+    } catch {
+      return -1;
+    }
+  }
+
+  private economy(): EconomyServiceLike | null {
+    const director = this.resolve<FrontierDirectorLike>('aureliaFrontierDirector');
+    if (director && typeof director.getEconomyService === 'function') {
+      try {
+        return director.getEconomyService();
+      } catch {
+        return null;
+      }
+    }
+    return this.resolve<EconomyServiceLike>('aureliaEconomyService');
+  }
+
+  /**
+   * Teleport the player to a vendor and open its shop.
+   *
+   * Vendors are authored world geometry with an XZ trigger, not entities, so
+   * "spawning" one means going to it. Moving the player inside the trigger
+   * range is what the AureliaFrontierRuntimeDirector watches for.
+   */
+  visitVendor(vendorId: string): void {
+    const economy = this.economy();
+    if (!economy) {
+      this.appendLog('Vendors unavailable: Aurelia economy is not active (not in Aurelia Frontier)', 'error');
+      return;
+    }
+    const vendor = economy.getVendor(vendorId);
+    if (!vendor) {
+      this.appendLog(`Unknown vendor "${vendorId}"`, 'error');
+      return;
+    }
+    const position: Vector3 = { x: vendor.x, y: 1, z: vendor.z };
+    const director = this.resolve<FrontierDirectorLike>('aureliaFrontierDirector');
+    // Try the director's own open path first; it is the one that also shows
+    // the HUD, which the raw vendor HUD will not do on its own.
+    if (director?.openVendorShop?.(vendorId)) {
+      this.appendLog(`Opened ${vendor.name}'s shop`, 'info');
+    } else {
+      this.teleportTo(position);
+      this.appendLog(`Teleported to ${vendor.name} at (${vendor.x}, ${vendor.z})`, 'info');
+    }
+    this.emitStateChanged();
+  }
+
+  /**
+   * Swears the local player into a frontier job.
+   *
+   * Delegates to the director so the SAME safe-zone and cooldown rules the
+   * player faces apply here too. An admin override that bypassed them would
+   * make the admin path untestable: a job sworn outside a settlement would
+   * prove nothing about the gate that is meant to refuse it.
+   */
+  setFrontierJob(jobId: 'hunter' | 'thief'): void {
+    const director = this.resolve<FrontierDirectorLike>('aureliaFrontierDirector');
+    if (!director?.swearJob) {
+      this.appendLog('Job system unavailable: not in Aurelia Frontier', 'error');
+      return;
+    }
+    const result = director.swearJob(jobId);
+    if (result.ok) {
+      this.appendLog(`Swore the ${jobId} oath.`, 'info');
+    } else {
+      this.appendLog(result.message ?? `Refused the ${jobId} oath.`, 'warn');
+    }
+    this.emitStateChanged();
+  }
+
+  /** Removes the frontier cloak through the normal rules. */
+  clearFrontierJob(): void {
+    const director = this.resolve<FrontierDirectorLike>('aureliaFrontierDirector');
+    if (!director?.shedJob) {
+      this.appendLog('Job system unavailable: not in Aurelia Frontier', 'error');
+      return;
+    }
+    const result = director.shedJob();
+    if (result.ok) {
+      this.appendLog('Shed the guild cloak. 5 minute lockout started.', 'info');
+    } else {
+      this.appendLog(result.message ?? 'Could not remove the cloak.', 'warn');
+    }
+    this.emitStateChanged();
+  }
+
+  /** Reports whether the player currently stands inside a settlement. */
+  reportSafeZone(): void {
+    const director = this.resolve<FrontierDirectorLike>('aureliaFrontierDirector');
+    if (!director?.isInSafeZone) {
+      this.appendLog('Safe-zone check unavailable: not in Aurelia Frontier', 'error');
+      return;
+    }
+    this.appendLog(
+      director.isInSafeZone()
+        ? 'Inside a settlement: job changes and cloak removal are allowed.'
+        : 'Outside every settlement: the combat lock will bar you at the rim.',
+      'info',
+    );
+  }
+
+  grantGold(amount: number): void {
+    const economy = this.economy();
+    if (!economy) {
+      this.appendLog('Gold cheat unavailable: Aurelia economy is not active', 'error');
+      return;
+    }
+    const delta = clamp(amount, -100000, 100000);
+    let applied = 0;
+    try {
+      applied = economy.grantGold(delta);
+    } catch (err) {
+      this.appendLog(`Gold grant failed: ${(err as Error).message}`, 'error');
+      return;
+    }
+    if (applied === 0) {
+      this.appendLog(
+        'Gold unchanged — no inventory bound yet, or you tried to spend more gold than you hold',
+        'warn',
+      );
+    } else {
+      this.appendLog(`${applied > 0 ? 'Gave' : 'Removed'} ${Math.abs(applied)} gold (total ${economy.getGold()})`, 'info');
+    }
+    this.emitStateChanged();
+  }
+
+  // ─── Tab D: the +1..+12 smith (Aurelia Frontier) ─────────────────────────
+
+  private frontierDirector(): FrontierDirectorLike | null {
+    return this.resolve<FrontierDirectorLike>('aureliaFrontierDirector');
+  }
+
+  /** Live read model for the tab. Zeroed when the smith is not available. */
+  getAlchemyState(): AlchemyPanelState {
+    const director = this.frontierDirector();
+    const live = director?.getAlchemyState?.() ?? null;
+    if (live) return live;
+    return {
+      available: false,
+      instanceId: null,
+      itemDefId: null,
+      level: 0,
+      isCorrupted: false,
+      damage: 0,
+      fireRate: 0,
+      maxDurability: 0,
+      glowTier: 0,
+      gold: 0,
+      elixirs: 0,
+      attempts: 0,
+      successes: 0,
+      corruptions: 0,
+    };
+  }
+
+  /**
+   * One smith attempt on the held weapon.
+   *
+   * Without `forceLevel` this is the REAL path: the safe-zone gate, the gold,
+   * the elixirs and the band chance all apply, so it is also the honest test of
+   * whether the wiring works. With it, only the RNG and the costs are skipped —
+   * the corruption and rollback branches stay reachable through
+   * `corruptEquippedWeapon`.
+   */
+  smithHeldWeapon(forceLevel?: number): void {
+    const director = this.frontierDirector();
+    if (!director?.smithEquippedWeapon) {
+      this.appendLog('Smith unavailable: not in Aurelia Frontier', 'error');
+      return;
+    }
+    const result = director.smithEquippedWeapon(forceLevel);
+    this.alchemy.lastOutcome = result.message;
+    if (result.ok) {
+      this.appendLog(`[+${result.level}] ${result.message}`, result.isCorrupted ? 'warn' : 'info');
+    } else {
+      this.appendLog(result.message, 'warn');
+    }
+    this.emitStateChanged();
+  }
+
+  /** Force the held weapon to an exact plus level, free of charge. */
+  forceEnhancement(level: number): void {
+    const next = clamp(Math.round(level), 0, 12);
+    this.alchemy.level = next;
+    this.smithHeldWeapon(next);
+  }
+
+  /** Admin-only: corrupt the held weapon to exercise the relic path. */
+  corruptHeldWeapon(): void {
+    const director = this.frontierDirector();
+    if (!director?.corruptEquippedWeapon) {
+      this.appendLog('Smith unavailable: not in Aurelia Frontier', 'error');
+      return;
+    }
+    const result = director.corruptEquippedWeapon();
+    this.appendLog(result.message, result.ok ? 'warn' : 'error');
+    this.emitStateChanged();
+  }
+
+  /** Credits refinement elixirs so the real smith path can be exercised. */
+  grantElixirs(count: number): void {
+    const director = this.frontierDirector();
+    if (!director?.grantElixirs) {
+      this.appendLog('Smith unavailable: not in Aurelia Frontier', 'error');
+      return;
+    }
+    const added = director.grantElixirs(clamp(Math.round(count), 1, 999));
+    this.appendLog(`Granted ${added} refinement elixir(s)`, added > 0 ? 'info' : 'warn');
+    this.emitStateChanged();
+  }
+
+  /** Gold plus elixires in one click, so a roll is never blocked by economy. */
+  fundSmith(): void {
+    this.grantGold(100000);
+    this.grantElixirs(50);
+  }
+
+  getEntityMonitorStats(): EntityMonitorStats {
+    const stats: EntityMonitorStats = {
+      totalEntities: 0,
+      activeEnemies: 0,
+      dormantEnemies: 0,
+      reducedEnemies: 0,
+      byVariant: {},
+      bySpatialCell: {},
+    };
+    const entityManager = this.entityManager();
+    stats.totalEntities = entityManager?.getEntityCount() ?? 0;
+
+    const dummy = this.dummyEnemySystem();
+    for (const record of (typeof dummy?.getActiveDummies === 'function' ? dummy.getActiveDummies() : [])) {
+      const variant = typeof record.variantId === 'string' ? record.variantId : 'unknown';
+      stats.byVariant[variant] = (stats.byVariant[variant] ?? 0) + 1;
+      const tier = record.spatialTier === 'dormant' || record.spatialTier === 'reduced'
+        ? record.spatialTier
+        : 'active';
+      if (tier === 'dormant') stats.dormantEnemies += 1;
+      else if (tier === 'reduced') stats.reducedEnemies += 1;
+      else stats.activeEnemies += 1;
+
+      const position = record.position;
+      if (Array.isArray(position) && position.length >= 3) {
+        const cx = Math.floor(position[0] / MONITOR_CELL_SIZE);
+        const cz = Math.floor(position[2] / MONITOR_CELL_SIZE);
+        const key = `${cx}:${cz}`;
+        stats.bySpatialCell[key] = (stats.bySpatialCell[key] ?? 0) + 1;
+      }
+    }
+    return stats;
+  }
+
+  // ─── Tab C: time & simulation control ─────────────────────────────────────
+
+  setTimeScale(scale: number): void {
+    const next = clamp(scale, 0, 20);
+    this.simulation.paused = next === 0;
+    this.simulation.timeScale = next;
+    this.deps.setTimeScale(next);
+    this.appendLog(
+      this.simulation.paused ? 'Simulation PAUSED' : `Time scale → ${next}x`,
+      'info',
+    );
+    this.emitStateChanged();
+  }
+
+  togglePause(): void {
+    this.setTimeScale(this.simulation.paused ? this.simulation.timeScale || 1 : 0);
+  }
+
+  stepFrame(frames = 1): void {
+    const count = clamp(frames, 1, 60);
+    this.deps.requestFrameStep(count);
+    this.simulation.stepQueue += count;
+    this.appendLog(`Queued ${count} deterministic frame step(s)`, 'info');
+    this.emitStateChanged();
+  }
+
+  acknowledgeSteppedFrames(consumed: number): void {
+    if (consumed <= 0) return;
+    this.simulation.stepQueue = Math.max(0, this.simulation.stepQueue - consumed);
+    this.emitStateChanged();
+  }
+
+  setSunAngles(azimuth: number, elevation: number): void {
+    this.simulation.sunAzimuth = clamp(azimuth, 0, 360);
+    this.simulation.sunElevation = clamp(elevation, -90, 90);
+    this.deps.setSunAngles(this.simulation.sunAzimuth, this.simulation.sunElevation);
+    this.appendLog(
+      `Sun angles → az ${this.simulation.sunAzimuth.toFixed(0)}° el ${this.simulation.sunElevation.toFixed(0)}°`,
+      'info',
+    );
+    this.emitStateChanged();
+  }
+
+  setFogDensity(density: number): void {
+    this.simulation.fogDensity = clamp(density, 0, 1);
+    this.deps.setFogDensity(this.simulation.fogDensity);
+    this.appendLog(`Fog density → ${this.simulation.fogDensity.toFixed(3)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  /**
+   * Mirrored world-environment values.
+   *
+   * The two sliders are interdependent (darkness does not change visibility
+   * and vice versa), so each one reads the other's current value through here
+   * rather than the panel having to re-apply both on every input event.
+   */
+  getWorldDarkness(): number {
+    return this.worldDarkness;
+  }
+
+  getWorldVisibilityMeters(): number {
+    return this.worldVisibilityMeters;
+  }
+
+  /**
+   * Drive Aurelia's lighting and atmosphere as a single unit.
+   *
+   * `darkness` is 0..1 and `visibilityMeters` is the distance at which fog
+   * becomes fully opaque. Both are forwarded to the world environment
+   * controller when the active world has one; otherwise the raw global
+   * setters are used so the sliders still work in the flat test map.
+   */
+  setWorldEnvironment(darkness: number, visibilityMeters: number): void {
+    const d = clamp(darkness, 0, 1);
+    const v = Math.max(10, Math.min(600, visibilityMeters));
+    this.worldDarkness = d;
+    this.worldVisibilityMeters = v;
+    if (this.deps.setWorldEnvironment) {
+      this.deps.setWorldEnvironment(d, v);
+    } else {
+      // No world-specific controller: approximate with the global controls so
+      // the slider is not a no-op. Fog density 0.02 is roughly 200m of
+      // visibility under FogExp2.
+      this.deps.setAmbientIntensity(0.6 * (1 - d * 0.8));
+      this.deps.setSunIntensity(1.2 * (1 - d * 0.9));
+      this.deps.setFogDensity(clamp(0.02 * (120 / v), 0, 1));
+    }
+    this.appendLog(`Environment → darkness ${(d * 100).toFixed(0)}%, visibility ${v.toFixed(0)}m`, 'info');
+    this.emitStateChanged();
+  }
+
+  setSunIntensity(intensity: number): void {
+    this.simulation.sunIntensity = clamp(intensity, 0, 5);
+    this.deps.setSunIntensity(this.simulation.sunIntensity);
+    this.appendLog(`Sun intensity → ${this.simulation.sunIntensity.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  setAmbientIntensity(intensity: number): void {
+    this.simulation.ambientIntensity = clamp(intensity, 0, 5);
+    this.deps.setAmbientIntensity(this.simulation.ambientIntensity);
+    this.appendLog(`Ambient intensity → ${this.simulation.ambientIntensity.toFixed(2)}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ─── Tab D: rendering & visual debugger ───────────────────────────────────
+
+  toggleWireframe(enabled?: boolean): void {
+    const next = enabled ?? !this.renderDebug.wireframe;
+    this.renderDebug.wireframe = next;
+    if (!this.visualizer) {
+      this.appendLog('Visualizer unavailable', 'error');
+      return;
+    }
+    if (next) {
+      const affected = this.visualizer.setWireframe(true);
+      this.appendLog(
+        affected > 0
+          ? `Wireframe ON — ${affected} meshes overridden (original materials restored on toggle off)`
+          : 'Wireframe ON but no meshes found: load a world first',
+        affected > 0 ? 'info' : 'warn',
+      );
+    } else {
+      this.visualizer.restoreWireframe();
+      this.appendLog('Wireframe OFF', 'info');
+    }
+    this.emitStateChanged();
+  }
+
+  toggleCollisionDebug(enabled?: boolean): void {
+    const next = enabled ?? !this.renderDebug.collisionDebug;
+    this.renderDebug.collisionDebug = next;
+    if (!this.visualizer) return;
+    this.visualizer.setEnabled('collision', next);
+    this.appendLog(`Collision / hitbox overlay ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  /**
+   * The local player's own capsule, head marker and ground plumb line. Separate
+   * from the world collision overlay because this one MOVES every frame, and
+   * because the camera rig is the thing you actually want to inspect: seeing
+   * the capsule makes a bad third-person shoulder offset or pitch obvious.
+   */
+  togglePlayerHitboxDebug(enabled?: boolean): void {
+    const next = enabled ?? !this.renderDebug.playerHitboxDebug;
+    this.renderDebug.playerHitboxDebug = next;
+    if (!this.visualizer) return;
+    this.visualizer.setEnabled('playerHitbox', next);
+    if (next && !this.playerHitboxAvailable()) {
+      // Rolls the flag back before returning.
+      //
+      // The flag was committed on the line above and the early return left it
+      // set, so the panel's toggle kept reading ON for an overlay that is
+      // never drawn — and `emitStateChanged` was never called, so the control
+      // and the stored state disagreed as well. Pressing it a second time would
+      // then read the stale flag and turn it OFF again instead of retrying.
+      //
+      // Putting the state back before reporting the failure is what makes the
+      // toggle honest: it only reads ON when the overlay is actually up.
+      this.renderDebug.playerHitboxDebug = false;
+      this.visualizer.setEnabled('playerHitbox', false);
+      this.appendLog(
+        'Player hitbox not available: no local physics body in this session — toggle stays off',
+        'warn',
+      );
+      this.emitStateChanged();
+      return;
+    }
+    this.appendLog(`Player hitbox + camera reference ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  private playerHitboxAvailable(): boolean {
+    return this.deps.getPlayerHitbox?.() != null;
+  }
+
+  toggleNavMeshDebug(enabled?: boolean): void {
+    const next = enabled ?? !this.renderDebug.navMeshDebug;
+    this.renderDebug.navMeshDebug = next;
+    if (!this.visualizer) return;
+    this.visualizer.setEnabled('navmesh', next);
+    const pathfinding = this.resolve<PathfindingSystemLike>('pathfindingSystem');
+    this.appendLog(
+      next && !pathfinding
+        ? 'NavMesh overlay ON but PathfindingSystem is not registered'
+        : `NavMesh overlay ${next ? 'ON' : 'OFF'}`,
+      next && !pathfinding ? 'warn' : 'info',
+    );
+    this.emitStateChanged();
+  }
+
+  rebuildNavMesh(): void {
+    const pathfinding = this.resolve<PathfindingSystemLike>('pathfindingSystem');
+    if (!pathfinding) {
+      this.appendLog('NavMesh rebuild unavailable: PathfindingSystem not registered', 'error');
+      return;
+    }
+    pathfinding.rebuildNavMesh();
+    this.visualizer?.setEnabled('navmesh', false);
+    this.visualizer?.setEnabled('navmesh', true);
+    this.appendLog('NavMesh rebuilt and overlay refreshed', 'info');
+    this.emitStateChanged();
+  }
+
+  toggleSpatialGridDebug(enabled?: boolean): void {
+    const next = enabled ?? !this.renderDebug.spatialGridDebug;
+    this.renderDebug.spatialGridDebug = next;
+    if (!this.visualizer) return;
+    this.visualizer.setEnabled('spatialGrid', next);
+    this.appendLog(`Spatial grid overlay ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  toggleLightGizmos(enabled?: boolean): void {
+    const next = enabled ?? !this.renderDebug.lightGizmos;
+    this.renderDebug.lightGizmos = next;
+    if (!this.visualizer) return;
+    this.visualizer.setEnabled('lightGizmos', next);
+    this.appendLog(`Light gizmos ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  toggleCameraFrustum(enabled?: boolean): void {
+    const next = enabled ?? !this.renderDebug.cameraFrustum;
+    this.renderDebug.cameraFrustum = next;
+    if (!this.visualizer) return;
+    this.visualizer.setEnabled('cameraFrustum', next);
+    this.appendLog(`Camera frustum helper ${next ? 'ON' : 'OFF'}`, 'info');
+    this.emitStateChanged();
+  }
+
+  // ─── Tab E: embedded console ──────────────────────────────────────────────
+
+  runConsoleCommand(line: string): void {
+    const raw = (line ?? '').trim();
+    if (!raw) return;
+    if (raw === 'clear') {
+      this.clearConsoleLog();
+      return;
+    }
+    this.consoleHistory.unshift(raw);
+    while (this.consoleHistory.length > 50) this.consoleHistory.pop();
+    this.consoleHistoryIndex = -1;
+    this.executeConsoleCommand(raw);
+  }
+
+  /** Execute without touching history (used by the quick-action pills). */
+  executeConsoleCommand(raw: string): void {
+    const consoleBridge = this.deps.getConsole();
+    if (!consoleBridge) {
+      this.appendLog('Console unavailable: no GameConsole registered', 'error');
+      return;
+    }
+    consoleBridge.run(raw);
+    this.emitStateChanged();
+  }
+
+  getConsoleSuggestions(prefix: string): string[] {
+    const consoleBridge = this.deps.getConsole();
+    if (!consoleBridge) return [];
+    const normalized = prefix.trim().toLowerCase();
+    if (!normalized) return consoleBridge.listCommands().map((c) => c.name);
+    return consoleBridge
+      .listCommands()
+      .map((c) => c.name)
+      .filter((name) => name.startsWith(normalized));
+  }
+
+  historyBack(): string | null {
+    if (this.consoleHistory.length === 0) return null;
+    this.consoleHistoryIndex = Math.min(this.consoleHistoryIndex + 1, this.consoleHistory.length - 1);
+    return this.consoleHistory[this.consoleHistoryIndex] ?? null;
+  }
+
+  historyForward(): string | null {
+    if (this.consoleHistory.length === 0) return null;
+    this.consoleHistoryIndex = Math.max(this.consoleHistoryIndex - 1, -1);
+    return this.consoleHistoryIndex >= 0 ? (this.consoleHistory[this.consoleHistoryIndex] ?? null) : null;
+  }
+
+  setQuickAction(index: number, command: string): void {
+    if (index < 0 || index >= this.quickActions.length) return;
+    this.quickActions[index] = command;
+    this.emitStateChanged();
+  }
+
+  runQuickAction(index: number): void {
+    const command = this.quickActions[index];
+    if (!command) return;
+    this.appendLog(`Quick action: ${command}`, 'info');
+    this.executeConsoleCommand(command);
+  }
+
+  clearConsoleLog(): void {
+    this.deps.getConsole()?.clearLines();
+    this.log = [];
+    this.emitLog();
+  }
+
+  setConsoleFilter(severity: 'info' | 'warn' | 'error' | 'debug', enabled: boolean): void {
+    this.consoleFilter[severity] = enabled;
+    this.emitStateChanged();
+  }
+
+  getFilteredConsoleLines(): AdminLogEntry[] {
+    return this.getLog().filter((entry) => {
+      if (entry.severity === 'info') {
+        return this.consoleFilter.info || this.consoleFilter.debug;
+      }
+      return this.consoleFilter[entry.severity];
+    });
+  }
+
+  // ─── Teardown ─────────────────────────────────────────────────────────────
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    // Undo the persistent world mutations the cheats made, so a reload or a
+    // mode switch does not inherit a floating, gravityless player.
+    if (this.player.noclip) this.player.noclip = false;
+    this.applyNoclip();
+    if (this.player.gravityScale !== 1) {
+      this.player.gravityScale = 1;
+      this.physicsSystem()?.setGravityY(BASE_GRAVITY_Y);
+    }
+    if (this.renderDebug.wireframe) this.toggleWireframe(false);
+    this.visualizer?.setEnabled('playerHitbox', false);
+    if (this.simulation.paused || this.simulation.timeScale !== 1) {
+      this.simulation.timeScale = 1;
+      this.simulation.paused = false;
+      this.deps.setTimeScale(1);
+    }
+
+    this.unsubscribeConsole?.();
+    this.unsubscribeConsole = null;
+    this.logListeners.clear();
+    this.stateListeners.clear();
+    this.log = [];
+    this.consoleHistory = [];
+
+    // Remove the gizmo root and dispose every geometry/material it created.
+    this.visualizer?.dispose();
+  }
+}

@@ -45,6 +45,35 @@ vi.mock('../../../../client/src/1-kernel/core/InputContextManager', () => {
   return { InputContextManager: MockInputContextManager }
 })
 
+/**
+ * The controller's own context manager, with `tryLock` replaced by a spy.
+ *
+ * REPLACES THE WHOLE OBJECT — do not do that. An earlier version of these tests
+ * assigned `{ tryLock }` over `inputContextManager`, and `attemptPointerLock`
+ * also calls `getActiveContext` on the same object, so the swap turned into
+ * `TypeError: this.inputContextManager.getActiveContext is not a function`. The
+ * error was caught and logged by the method's own `try/catch`, so the test saw
+ * zero calls and no throw — a silently useless test.
+ *
+ * Overriding ONE method on the real instance keeps every other method intact,
+ * which is what a partial mock is for. `tryLock` returning `true` also models
+ * the SUCCESS path, so the method runs past the lock attempt instead of parking
+ * in its `PENDING_LOCK` branch.
+ */
+function withSpyOnTryLock(): { controller: PlayController; tryLock: ReturnType<typeof vi.fn> } {
+  const controller = new PlayController();
+  // `attemptPointerLock` resolves its canvas from `this.canvas` and falls back to
+  // `document.querySelector('canvas[data-engine-canvas="true"]')`. Neither
+  // matches in this suite, so it would pass `null` to `tryLock` — which happens
+  // to be harmless today but is an accident, not a contract. Setting a real
+  // canvas makes the test independent of that coincidence.
+  controller.setCanvas(document.querySelector('canvas') as HTMLCanvasElement | null);
+  const manager = (controller as unknown as { inputContextManager: { tryLock: unknown } }).inputContextManager;
+  const tryLock = vi.fn(() => true);
+  manager.tryLock = tryLock;
+  return { controller, tryLock };
+}
+
 describe('PlayController', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -102,6 +131,74 @@ describe('PlayController', () => {
     const controller = new PlayController()
     const keyEvent = new KeyboardEvent('keydown', { key: 'w', code: 'KeyW' })
     expect(controller.handleKeyDown(keyEvent)).toBe(false)
+  })
+
+  /**
+   * THE POINTER-LOCK DEADLOCK
+   * ------------------------
+   * `attemptPointerLock` used to gate its retry interval on `Engine.time.now()`.
+   * That is the SIMULATION clock: it starts at 0 and advances with rendered
+   * frames, not with real time. `lastLockAttemptTime` also started at 0, so the
+   * very first attempt computed `0 - 0 = 0`, which is below
+   * `MIN_RETRY_INTERVAL_MS`, and was DEFERRED — and so was every attempt after
+   * it, because the counter never moved.
+   *
+   * `mouseLocked` therefore stayed false for the whole session, and
+   * `handlePointerMove` fell through to its drag-look branch. The player
+   * reported exactly that: shooting worked, the camera only turned while a
+   * mouse button was held.
+   *
+   * The test forces `Engine.time.now()` to the frozen value it has in a
+   * backgrounded tab, because that is the condition that made the bug
+   * unreachable for a gate written against wall-clock time.
+   */
+  it('acquires pointer lock on the FIRST attempt even when the engine clock is frozen', () => {
+    // A background tab: frames are not produced, so the simulation clock is
+    // permanently 0. This is not a contrived setup — it is measured.
+    ;(globalThis.Engine.time.now as ReturnType<typeof vi.fn>).mockReturnValue(0)
+
+    // NOT `canvas.requestPointerLock`. `attemptPointerLock` deliberately routes
+    // through `inputContextManager.tryLock(canvas)`, which is the only path that
+    // respects the input context stack; calling the canvas method directly would
+    // assert the wrong thing.
+    const { controller, tryLock } = withSpyOnTryLock();
+    controller.enable();
+    controller.handlePointerDown(new MouseEvent('pointerdown', { button: 0, clientX: 10, clientY: 20 }));
+
+    // The old code deferred here and never reached tryLock at all.
+    expect(tryLock).toHaveBeenCalled();
+  })
+
+  it('throttles a SECOND immediate click, proving the gate still works', () => {
+    // The counterpart to the frozen-clock test. A fix that simply deleted the
+    // retry gate would make that one pass, so the gate itself needs a guard of
+    // its own: two clicks inside the window must produce ONE tryLock call.
+    // Before the fix both clicks were deferred and the count was zero; a naive
+    // removal makes it two. Exactly one is the only correct answer.
+    ;(globalThis.Engine.time.now as ReturnType<typeof vi.fn>).mockReturnValue(0)
+
+    const { controller, tryLock } = withSpyOnTryLock();
+    controller.enable();
+
+    controller.handlePointerDown(new MouseEvent('pointerdown', { button: 0, clientX: 10, clientY: 20 }));
+    controller.handlePointerDown(new MouseEvent('pointerdown', { button: 0, clientX: 10, clientY: 20 }));
+
+    expect(tryLock).toHaveBeenCalledTimes(1)
+  })
+
+  it('permits a later attempt once real time has passed the window', async () => {
+    // The gate must OPEN again. Uses a real delay rather than a mocked clock,
+    // because the production code deliberately reads `performance.now()` — the
+    // whole point of the fix. Mocking the clock here would test the mock.
+    const { controller, tryLock } = withSpyOnTryLock();
+    controller.enable();
+
+    controller.handlePointerDown(new MouseEvent('pointerdown', { button: 0, clientX: 10, clientY: 20 }));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    controller.handlePointerDown(new MouseEvent('pointerdown', { button: 0, clientX: 10, clientY: 20 }));
+
+    // 150 ms is past MIN_RETRY_INTERVAL_MS (100 ms).
+    expect(tryLock).toHaveBeenCalledTimes(2)
   })
 
   it('handles pointer down and activates drag look when left button pressed', () => {

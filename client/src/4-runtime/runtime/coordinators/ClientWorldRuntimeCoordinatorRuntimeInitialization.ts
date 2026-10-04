@@ -82,6 +82,23 @@ interface RuntimeDisposersContext {
 export function createLocalPlayerAuthorityCoordinator(
   context: LocalPlayerAuthorityCoordinatorContext,
 ): LocalPlayerAuthorityCoordinator {
+  // TELL THE SPAWN SYSTEM WHERE A PLAYER BELONGS, ONCE, AT CONSTRUCTION.
+  //
+  // The local player is spawned below with no position at all, and `SpawnSystem`
+  // responded to that by falling back to the world origin — which on Aurelia is
+  // the geometric centre of the map, inside the Crownspire keep, at a constant
+  // `y: 1` that knows nothing about the courtyard floor. Both symptoms arrived
+  // together and read as one bug: "spawned in the castle, underground".
+  //
+  // Passing a position directly was not available — this coordinator does not
+  // know the spawn zone, and importing the shared-contracts zone table here would
+  // make the world builder a dependency of the runtime coordinator. The resolver
+  // is the seam: the spawn system asks, and whoever knows the world answers.
+  context.spawnSystem.setPlayerSpawnResolver(() => {
+    const spawn = Engine.getAureliaSpawnResolver?.();
+    return spawn === null || spawn === undefined ? null : { ...spawn };
+  });
+
   return new LocalPlayerAuthorityCoordinator({
     getLocalPlayerEntity: context.getExistingLocalPlayerEntity,
     createLocalPlayerEntity: (playerId, color) => {

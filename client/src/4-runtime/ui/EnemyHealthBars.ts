@@ -1,0 +1,488 @@
+/**
+ * EnemyHealthBars — a small billboarded health bar above every frontier mob.
+ *
+ * WHY WORLD-SPACE PLANES AND NOT DOM ELEMENTS
+ * -------------------------------------------
+ * A DOM bar per enemy means one absolutely-positioned `<div>` per mob, re-styled
+ * every frame from a projected screen position. Fifty mobs is fifty elements
+ * thrashing layout and fifty hit tests on the overlay layer, on the same frame
+ * the renderer is already doing the real work. World-space sprites are drawn by
+ * the renderer the frame we already have, and a sprite needs no projection at all
+ * because it always faces the camera.
+ *
+ * WHY POOLED
+ * ----------
+ * One background sprite plus one fill sprite per live mob, taken from a pool
+ * that only ever grows to the largest mob count seen and is then reused for the
+ * rest of the session. A pack of fifty allocates 100 sprites once; despawning and
+ * respawning allocates nothing.
+ *
+ * WHY IT IS ALWAYS-ON
+ * -------------------
+ * The bar's job is to answer "is that tank nearly dead, and should I keep hitting
+ * it or switch to the shaman". A fade-in-after-first-hit bar cannot answer that
+ * for a mob you have not hit yet, which is exactly the moment the question
+ * matters for a role whose whole point is absorbing damage. So the bar is
+ * unconditional, and the `distance`-based cull is what keeps the cost bounded.
+ *
+ * ZERO ALLOCATION ON THE FRAME PATH
+ * ---------------------------------
+ * One `Vector3` scratch for the camera and one for the anchor, both reused. The
+ * pool entries are objects allocated up front, not per frame.
+ */
+
+import * as THREE from 'three';
+
+/** Minimal slice of `DummyEnemy` this overlay reads. */
+export interface EnemyHealthBarTarget {
+  /**
+   * Optional, and that is a mismatch with the real record: `DummyEnemy` declares
+   * `visualEntityId?: string | null`, so it can be `undefined` before
+   * `createVisualEntity` has run. Narrowing the overlay to `string | null` made
+   * the real type unassignable and pushed the error to the call site, which is
+   * exactly where it is hardest to read.
+   */
+  visualEntityId?: string | null;
+  position: readonly [number, number, number];
+  enemyType: 'default' | 'flyingMask';
+  /** Silhouette multiplier, so the bar scales with the body it belongs to. */
+  visualScale?: number;
+  /**
+   * Which variant body this is, so the bar can anchor to the height the player
+   * can actually see rather than to a nominal 2.04 m.
+   *
+   * Optional and structurally satisfied: the director hands the live
+   * `DummyEnemy` record through `forEachTarget`, which always carries a
+   * `variantId`, so this widening needs no change at that call site.
+   */
+  variantId?: 'decay-husk' | 'canopy-stalker' | 'rot-mask';
+  /** Spatial tier: a dormant mob is 100 m away and does not need a bar. */
+  spatialTier?: 'active' | 'reduced' | 'dormant';
+}
+
+export interface EnemyHealthBarsConfig {
+  getScene: () => THREE.Scene | null;
+  getCamera: () => THREE.Camera | null;
+  /** Live mobs, walked allocation-free. */
+  forEachTarget: (visit: (target: EnemyHealthBarTarget, ratio: number) => void) => void;
+  /**
+   * Phase 3: an optional SECOND source, walked in the same frame.
+   *
+   * There are now two mob populations and they do not know about each other:
+   * the client's local `DummyEnemySystem` dummies (single-player, and what the
+   * director supplies) and the server-authoritative pack from
+   * `FrontierPackPresenter`. They are the same thing to a player — an enemy
+   * with a health bar — so they share one overlay and one pool.
+   *
+   * Additive rather than replacing `forEachTarget`, so the director's existing
+   * call site is untouched and a world with only local dummies behaves exactly
+   * as it did. The slot pool is shared, which is what keeps that affordable:
+   * the cost of a bar is the sprite pair, and fifty of those exist either way.
+   */
+  forEachAdditionalTarget?: (visit: (target: EnemyHealthBarTarget, ratio: number) => void) => void;
+  /**
+   * Height resolver for the additional source. Optional because the pack
+   * presenter knows its own archetype heights and the local dummies do not
+   * share them — a stalker and a `pack_common_mid` are not the same silhouette.
+   */
+  additionalMobHeight?: (target: EnemyHealthBarTarget) => number;
+  /** Height of a 1x mob's body; bars sit this far above it. */
+  mobHeight: (target: EnemyHealthBarTarget) => number;
+  /** Beyond this distance no bar is drawn. */
+  maxDistance?: number;
+  /** Below this, the bar hides itself: a corpse should not advertise a bar. */
+  showBelowRatio?: number;
+  enableLogging?: boolean;
+}
+
+/** One mob's worth of pooled geometry. */
+interface BarSlot {
+  background: THREE.Sprite;
+  fill: THREE.Sprite;
+  /** The entity this slot is currently drawn for, for reuse matching. */
+  ownerId: string | null;
+  /**
+   * The frame generation that last claimed this slot.
+   *
+   * A frame counter rather than a boolean, so a mob that is culled this frame
+   * keeps its slot instead of being reassigned on the next one.
+   */
+  seenGeneration: number;
+}
+
+const BAR_WORLD_WIDTH = 1.05;
+const BAR_WORLD_HEIGHT = 0.11;
+/** Gap between the top of the body and the bottom of the bar, in world units. */
+const BAR_LIFT = 0.22;
+/** Backdrop width as a multiple of the fill width, so there is a visible margin. */
+const BAR_PADDING = 1.18;
+const DEFAULT_MAX_DISTANCE = 60;
+const DEFAULT_SHOW_BELOW = 1.01;
+/**
+ * Ceiling on pooled bars, Phase 3.
+ *
+ * Sized for both populations at once — roughly the authored `populationCap`
+ * ceiling of 14 per zone plus the local dummy count, with headroom. Well under
+ * the 256-mob simulation cap, because a bar is only ever wanted for a mob the
+ * player can see and `maxDistance` is what actually bounds that.
+ */
+const MAX_BAR_SLOTS = 64;
+
+export class EnemyHealthBars {
+  private readonly getScene: () => THREE.Scene | null;
+  private readonly getCamera: () => THREE.Camera | null;
+  private readonly forEachTarget: EnemyHealthBarsConfig['forEachTarget'];
+  // Phase 3. Mutable, NOT readonly, because the second source is attached after
+  // construction: the presenter is built in `bootstrapClientRuntime` while this
+  // overlay is built inside the director, and the director is constructed
+  // first. Readonly would have forced the wiring order to change for a
+  // dependency that is genuinely optional.
+  private forEachAdditionalTarget: EnemyHealthBarsConfig['forEachAdditionalTarget'];
+  /**
+   * Non-optional even though the CONFIG key is, because both the constructor
+   * and `setAdditionalMobSource` assign a real function unconditionally. The
+   * field is never observed while undefined — `walkSource` is only reached
+   * behind a `forEachAdditionalTarget` check — so making it optional here would
+   * force a redundant guard at a place that cannot be reached in that state.
+   */
+  private additionalMobHeight: NonNullable<EnemyHealthBarsConfig['additionalMobHeight']>;
+  private readonly mobHeight: EnemyHealthBarsConfig['mobHeight'];
+  private readonly maxDistanceSq: number;
+  private readonly showBelowRatio: number;
+  private readonly log: boolean;
+
+  private group: THREE.Group | null = null;
+  private readonly slots: BarSlot[] = [];
+  /** Reused per frame. Both are mutated, never reallocated. */
+  private readonly cameraScratch = new THREE.Vector3();
+  private readonly anchorScratch = new THREE.Vector3();
+  private renderedCount = 0;
+  /**
+   * Monotonic frame counter. Incremented once per `update()` and stamped onto
+   * each slot the walk claims; anything not stamped this round is stale.
+   *
+   * A number and not a boolean deliberately: a mob that is culled in one frame
+   * and visible in the next must keep the SAME slot, or fifty bars reassign
+   * themselves every time the player turns around.
+   */
+  private generation = 0;
+
+  constructor(config: EnemyHealthBarsConfig) {
+    this.getScene = config.getScene;
+    this.getCamera = config.getCamera;
+    this.forEachTarget = config.forEachTarget;
+    // Phase 3. Both optional, and the height resolver defaults to the primary
+    // one rather than to a literal — a pack mob with no resolver of its own
+    // should get the same anchor a local dummy would, not a bar at its feet.
+    this.forEachAdditionalTarget = config.forEachAdditionalTarget;
+    this.additionalMobHeight = config.additionalMobHeight ?? config.mobHeight;
+    // `mobHeight` is required, so the old `?? (() => 2)` fallback here was dead
+    // code. It read as "a caller may omit this and get 2 m" while the type said
+    // the opposite, and 2 m is not even a mob's height any more — the director
+    // resolves it per variant now, so a stalker is 1.77 m and a brute is 4.4.
+    this.mobHeight = config.mobHeight;
+    const maxDistance = config.maxDistance ?? DEFAULT_MAX_DISTANCE;
+    this.maxDistanceSq = maxDistance * maxDistance;
+    this.showBelowRatio = config.showBelowRatio ?? DEFAULT_SHOW_BELOW;
+    this.log = config.enableLogging ?? false;
+  }
+
+  /**
+   * Attach the server-authoritative pack as a second mob source (Phase 3).
+   *
+   * Exists because the two objects are built in the wrong order to pass the
+   * source through the constructor: the director owns the overlay and is
+   * constructed before the presenter exists. Restructuring the director's
+   * construction order to fix a cosmetic wiring problem would be a far larger
+   * change than an explicit, idempotent setter.
+   *
+   * Passing `null` detaches. That is not only a teardown nicety — on a P-toggle
+   * the world is rebuilt and a stale source would keep walking visual slots
+   * that no longer have meshes, which is exactly the kind of failure that only
+   * shows up after a restart nobody was watching.
+   */
+  setAdditionalMobSource(
+    forEachTarget: EnemyHealthBarsConfig['forEachAdditionalTarget'],
+    mobHeight?: EnemyHealthBarsConfig['additionalMobHeight'],
+  ): void {
+    // Detaching still has to leave a valid height behind: `update()` checks the
+    // source before walking it, so the stale resolver is never called, but a
+    // field that is sometimes `undefined` is a field that will be read
+    // undefined someday.
+    this.additionalMobHeight = mobHeight ?? this.mobHeight;
+    this.forEachAdditionalTarget = forEachTarget ?? undefined;
+  }
+
+  /**
+   * Parented lazily and exactly once.
+   *
+   * The scene does not exist at construction time — the world is built later and
+   * rebuilt on every P-toggle — so the group is created on the first update that
+   * actually finds a scene, and then re-parented if the scene changed.
+   */
+  private ensureGroup(): THREE.Group | null {
+    const scene = this.getScene();
+    if (!scene) return null;
+    if (this.group !== null && this.group.parent === scene) return this.group;
+    if (this.group !== null) this.group.removeFromParent();
+    this.group = new THREE.Group();
+    this.group.name = 'EnemyHealthBars';
+    // `renderOrder` and `depthTest: false` put the bars in front of geometry
+    // that should occlude them. A bar that vanishes behind its own mob is a bug
+    // report waiting to happen, and the bar is thin enough that drawing it over
+    // terrain reads as a HUD element rather than as a wallhack.
+    this.group.renderOrder = 900;
+    scene.add(this.group);
+    // One line, once. The useful failure here is silent — a group that never
+    // attaches because the scene accessor returns null, which looks exactly like
+    // "the health bars are not implemented".
+    if (this.log) {
+      console.log('[EnemyHealthBars] overlay group attached to scene');
+    }
+    return this.group;
+  }
+
+  /** One bar for `ownerId`, taken from the pool or newly built. */
+  private acquireSlot(ownerId: string): BarSlot | null {
+    for (let i = 0; i < this.slots.length; i += 1) {
+      if (this.slots[i].ownerId === ownerId) {
+        this.slots[i].seenGeneration = this.generation;
+        return this.slots[i];
+      }
+    }
+    for (let i = 0; i < this.slots.length; i += 1) {
+      if (this.slots[i].ownerId === null) {
+        this.slots[i].ownerId = ownerId;
+        this.slots[i].seenGeneration = this.generation;
+        return this.slots[i];
+      }
+    }
+    // Hard cap. `maxDistance` already bounds how many bars are VISIBLE, so this
+    // is not a rendering budget — it is a guard against the pool growing
+    // without bound when the mob id churns. Phase 3 added a second source, and
+    // two sources that both churn ids (local dummies respawning, pack mobs dying
+    // and the next snapshot reusing a slot) will grow this list by two per
+    // event where one source grew it by one. Above the cap the bar is dropped
+    // rather than the nearest existing one reassigned, because reassigning
+    // would make a visible bar flicker to a different mob.
+    if (this.slots.length >= MAX_BAR_SLOTS) return null;
+    const slot = this.createSlot(ownerId);
+    slot.seenGeneration = this.generation;
+    this.slots.push(slot);
+    return slot;
+  }
+
+  private createSlot(ownerId: string): BarSlot {
+    // Read once, after the lazy group build above guarantees a non-null group.
+    const group = this.group as THREE.Group;
+    const background = new THREE.Sprite(new THREE.SpriteMaterial({
+      color: 0x14090a,
+      transparent: true,
+      opacity: 0.82,
+      depthTest: false,
+      depthWrite: false,
+      // Anchor the bar's left edge so the FILL can grow from the left by
+      // scaling x alone. Centred sprites shrink toward the middle, which reads
+      // as a bar that empties from both ends.
+      sizeAttenuation: true,
+    }));
+    background.renderOrder = 901;
+    background.visible = false;
+
+    const fill = new THREE.Sprite(new THREE.SpriteMaterial({
+      // Matches the OGUI `hpFull` the bar is recoloured to on its first frame.
+      // The initial value is only visible if a slot is created and never
+      // updated, but a wrong default there shows up as a green flash.
+      color: 0x6aaa6c,
+      transparent: true,
+      opacity: 0.95,
+      depthTest: false,
+      depthWrite: false,
+      sizeAttenuation: true,
+    }));
+    fill.renderOrder = 902;
+    fill.visible = false;
+    fill.center.set(0, 0.5);
+
+    group.add(background);
+    group.add(fill);
+    return { background, fill, ownerId, seenGeneration: this.generation };
+  }
+
+  /**
+   * Positions and fills every bar for this frame.
+   *
+   * Walks the live mob set, so a mob that despawned loses its bar on the very
+   * next frame — the pool slot is released rather than left pointing at a dead
+   * entity, which is what would otherwise accumulate a permanent row of
+   * full-health bars frozen at their last position.
+   */
+  update(): void {
+    const group = this.ensureGroup();
+    if (group === null) return;
+    const camera = this.getCamera();
+    if (camera === null) {
+      this.hideAll();
+      return;
+    }
+
+    camera.getWorldPosition(this.cameraScratch);
+    this.generation += 1;
+    this.renderedCount = 0;
+
+    this.walkSource(this.forEachTarget, this.mobHeight);
+    // Phase 3. Same frame, same pool, same generation counter — so a local
+    // dummy and a pack mob cannot both claim one slot in one frame, and a slot
+    // freed by one source is reusable by the other.
+    // Bound to a local, not tested inline. TypeScript does not carry the
+    // narrowing of `this.forEachAdditionalTarget` through the `walkSource` call,
+    // so `if (this.forEachAdditionalTarget)` narrowed nothing and the error
+    // pointed at the argument rather than at the missing guard — which is the
+    // shape of error that invites "fix" by widening the parameter, i.e. by
+    // making the source silently optional inside the one method that must not
+    // be. A const keeps the check where it belongs.
+    const forEachAdditional = this.forEachAdditionalTarget;
+    if (forEachAdditional) {
+      this.walkSource(forEachAdditional, this.additionalMobHeight);
+    }
+
+    // ONCE per frame, after BOTH sources. This is the part that would be easy
+    // to get wrong: releasing stale slots inside the per-source walk would let
+    // the second source free every slot the first one just claimed, and with
+    // local dummies still populating the overlay the second half of the frame
+    // would cancel the first half's bars. A single release at the end is what
+    // makes "one generation, many sources" mean anything.
+    this.releaseStaleSlots();
+  }
+
+  /**
+   * One source, one pass of the shared slot pool.
+   *
+   * Split out of `update()` so adding a second population cannot fork the
+   * placement maths. The two mob sets are unrelated to each other; the bar
+   * geometry they share is not.
+   */
+  private walkSource(
+    forEachTarget: EnemyHealthBarsConfig['forEachTarget'],
+    mobHeight: EnemyHealthBarsConfig['mobHeight'],
+  ): void {
+    forEachTarget((target, ratio) => {
+      const visualId = target.visualEntityId;
+      if (!visualId) return;
+      // A dormant mob is parked and hidden; a bar floating over an invisible
+      // enemy is the exact artefact this whole system exists to avoid.
+      if ((target.spatialTier ?? 'active') === 'dormant') return;
+      if (ratio <= 0) return;
+
+      const anchorX = target.position[0];
+      const anchorY = target.position[1] + mobHeight(target) + BAR_LIFT;
+      const anchorZ = target.position[2];
+
+      const dx = anchorX - this.cameraScratch.x;
+      const dy = anchorY - this.cameraScratch.y;
+      const dz = anchorZ - this.cameraScratch.z;
+      const distanceSq = dx * dx + dy * dy + dz * dz;
+      if (distanceSq > this.maxDistanceSq) return;
+
+      const slot = this.acquireSlot(visualId);
+      if (slot === null) return;
+
+      // The bar scales with the body AND shrinks a little with distance, so a
+      // pack of brutes does not turn the screen into a grid of billboards. The
+      // floor keeps a far-off bar legible instead of collapsing to a pixel.
+      const distance = Math.sqrt(distanceSq);
+      const distanceScale = Math.max(0.55, Math.min(1, 26 / Math.max(4, distance)));
+      const width = BAR_WORLD_WIDTH * (target.visualScale ?? 1) * distanceScale;
+      const height = BAR_WORLD_HEIGHT * (target.visualScale ?? 1) * distanceScale;
+
+      this.anchorScratch.set(anchorX, anchorY, anchorZ);
+      slot.background.position.copy(this.anchorScratch);
+      slot.background.scale.set(width * BAR_PADDING, height, 1);
+      slot.background.visible = true;
+
+      slot.fill.position.copy(this.anchorScratch);
+      // The background is CENTRED (0.5, 0.5) and the fill is LEFT-ANCHORED
+      // (0, 0.5), so the fill has to be walked back by half the background's
+      // WIDTH for their left edges to line up. Shifting by the padding rather
+      // than by the full width would leave the bar hanging off to the right of
+      // its own backdrop.
+      slot.fill.position.x -= (width * BAR_PADDING) * 0.5;
+      slot.fill.scale.set(width * ratio, height * 0.78, 1);
+      // Green while healthy, amber at half, red near death. A single red bar
+      // cannot distinguish "one shot from killing it" from "a fresh spawn", and
+      // that is the whole decision the player is making.
+      //
+      // These are the OGUI state colours, not the saturated web defaults they
+      // started as. A mob bar is the one enemy health read on screen at all
+      // times, and at #d8452f it shouted over a scene it is supposed to sit
+      // quietly on top of. Desaturated, it matches the player's own health bar
+      // in the corner — so "red" means the same thing in both places.
+      const material = slot.fill.material as THREE.SpriteMaterial;
+      material.color.setHex(ratio > 0.5 ? 0x6aaa6c : ratio > 0.22 ? 0xb89040 : 0xa84848);
+      slot.fill.visible = ratio < this.showBelowRatio;
+
+      this.renderedCount += 1;
+    });
+  }
+
+  /**
+   * Returns every slot not claimed this frame to the pool.
+   *
+   * Uses a per-frame GENERATION rather than visibility, and that distinction
+   * matters. A live mob can legitimately have both sprites hidden this frame —
+   * it is at full health, or it is 60 m away — and a visibility test would
+   * release its slot, so the next frame would hand it a different one. With
+   * fifty mobs churning slots every frame the bars would flicker and the pool
+   * would never converge on a stable assignment.
+   */
+  private releaseStaleSlots(): void {
+    for (let i = 0; i < this.slots.length; i += 1) {
+      const slot = this.slots[i];
+      if (slot.ownerId === null) continue;
+      if (slot.seenGeneration === this.generation) continue;
+      slot.background.visible = false;
+      slot.fill.visible = false;
+      slot.ownerId = null;
+    }
+  }
+
+  private hideAll(): void {
+    for (let i = 0; i < this.slots.length; i += 1) {
+      const slot = this.slots[i];
+      slot.background.visible = false;
+      slot.fill.visible = false;
+      slot.ownerId = null;
+    }
+  }
+
+  /**
+   * Detaches the group and disposes its materials.
+   *
+   * Called on mode teardown. The sprites are shared per slot, so disposing is
+   * one material per sprite — and NOT skipping it leaks a material per mob per
+   * mode change, which is the same class of leak the pack anchor table had.
+   */
+  dispose(): void {
+    for (let i = 0; i < this.slots.length; i += 1) {
+      const slot = this.slots[i];
+      slot.background.removeFromParent();
+      slot.fill.removeFromParent();
+      (slot.background.material as THREE.Material).dispose();
+      (slot.fill.material as THREE.Material).dispose();
+    }
+    this.slots.length = 0;
+    this.group?.removeFromParent();
+    this.group = null;
+    this.renderedCount = 0;
+  }
+
+  getDebugState(): { pooled: number; rendered: number; groupAttached: boolean } {
+    return {
+      pooled: this.slots.length,
+      rendered: this.renderedCount,
+      // `!= null` covers both null and undefined, so a group that was never
+      // created reports as detached instead of as attached.
+      groupAttached: this.group?.parent != null,
+    };
+  }
+}

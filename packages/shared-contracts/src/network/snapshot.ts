@@ -7,6 +7,44 @@
 export const SNAPSHOT_SCHEMA_VERSION = 2;
 export const SNAPSHOT_DELTA_MODE = 'sparse-entity-delta-v1' as const;
 
+/**
+ * How far, in metres, a non-forced entity must be before the server stops
+ * replicating it.
+ *
+ * ONE constant, here, because this value used to exist twice with the same
+ * name and the same number: once in `GameSession`, where it actually gated
+ * the wire, and once in `SnapshotFilter`, where nothing read it but the
+ * diagnostics output advertised it. Tuning the radius from that diagnostics
+ * output therefore changed nothing at all, and the single number a reader
+ * would most want to see was the one guaranteed to be fiction.
+ *
+ * It is a 3-D radius: `isEntityRelevantToPlayer` compares x, y AND z, so
+ * elevation counts against it. That matters on Aurelia, where the authored
+ * zone centres span roughly 240 m — far more than this — so a peer standing
+ * in a different zone is not replicated at all, and the client cannot draw an
+ * avatar it was never sent. See PLAYER_REPLICATION_RADIUS below.
+ */
+export const SNAPSHOT_RELEVANCE_RADIUS = 72;
+
+/**
+ * The radius, in metres, within which a remote HUMAN player is always
+ * replicated regardless of the general relevance filter.
+ *
+ * Why this exists, and why the general radius is not enough: the local player
+ * and bots are force-included by `SnapshotBroadcast` so a client can always
+ * see itself and the AI, but a remote human had no equivalent. For them the
+ * only inclusion path was the distance test, which means two players who
+ * spawn in different authored zones — on a 1024 m map, that is the normal
+ * case, not the exception — never see each other and are never told why.
+ * The lobby roster lists both of them, so every other signal says "they are
+ * here" while the world is silent.
+ *
+ * A lobby has at most `maxPlayers` human players, so force-including all of
+ * them costs a handful of small entities per snapshot and removes an entire
+ * class of "we are in the same room but I cannot see him" report.
+ */
+export const PLAYER_REPLICATION_RADIUS = 1024;
+
 export interface SnapshotProtocolHandshake {
   snapshotSchemaVersion: number;
 }

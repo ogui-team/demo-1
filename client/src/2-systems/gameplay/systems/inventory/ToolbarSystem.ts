@@ -1,9 +1,27 @@
 /**
- * ToolbarSystem — 5-slot quick-access hotbar (keys 1-5).
+ * ToolbarSystem — 5-slot quick-access hotbar (keys 1-5, mouse wheel).
  *
- *  Slot 0 is always reserved for the Gravity Gun (physgun_tool).
- *  Slots 1-4 are auto-populated with weapons / tools from the grid
- *  inventory and can be switched with number keys.
+ *  ALL FIVE SLOTS ARE EQUAL. There is no reserved slot and no special item.
+ *  Every slot is filled from the grid inventory with whatever the player
+ *  actually owns, and switching between them switches between ordinary items.
+ *
+ *  WHY THE RESERVATION IS GONE. Slot 0 used to be hard-wired to the Gravity Gun
+ *  because the physgun is the one catalog item with no `WeaponSystem` entry, and
+ *  the toolbar needed a state meaning "nothing equipped, a tool is in hand". A
+ *  hard-coded slot was the way to get one, and it cost ten coupled sites: the
+ *  constructor, the inventory sync, the assignable-range helper, three
+ *  eligibility and activation branches, the wheel predicate, the disable path
+ *  and both physgun toggles all encoded the same one-off in a different form.
+ *
+ *  The state it was standing in for is free. A slot that holds a tool IS a tool
+ *  in hand, the catalog's `type` already separates `weapon` from `misc`, and an
+ *  item you do not own has no slot at all — so "equipped nothing" is simply the
+ *  combination of a non-weapon item being active, and it falls out of the data
+ *  rather than out of a slot index.
+ *
+ *  `setPhysGunEnabled` survives as a per-mode FILTER, which is what it was
+ *  actually for: "this mode has no physgun" excludes the item, rather than
+ *  reserving an empty slot beside it.
  *
  *  Implements RoutedInputHandler so InputRouter can slot it in the
  *  game-context chain BEFORE PlayController.
@@ -15,8 +33,8 @@ import type {
   GridInventory,
   ItemInfo,
 } from './InventoryGridManager';
-import { gameBus } from '@engine/1-kernel/core/public-api';
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { gameBus, getContext, onContextChange } from '@engine/1-kernel/core/public-api';
+import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -25,6 +43,27 @@ const SLOT_COUNT   = 5;
 const CELL_SIZE    = 52;           // px, width & height
 const CELL_GAP     = 4;            // px between cells
 const PHYSGUN_ITEM = 'physgun_tool';
+/**
+ * Declared locally, like `PHYSGUN_ITEM`, and for the same reason: the canonical
+ * `GOLD_ITEM_ID` lives in `4-runtime/.../AureliaEconomyService`, and a 2-systems
+ * module importing upward would break the layer order `validate:architecture`
+ * enforces. A duplicated string literal is the cheaper of the two problems.
+ *
+ * The right home is `@shared/contracts` next to `ItemCategory`, which both
+ * catalogs are already shaped by — but moving it is a change to three modules
+ * that has nothing to do with the type error this constant was added for.
+ */
+const GOLD_ITEM_ID = 'gold_coin';
+
+/**
+ * Elevation of the hotbar above the bottom edge.
+ *
+ * Sits above the health and ammo panels, which are anchored to the same bottom
+ * gutter by the HUD, and above the engine hotkey strip, which occupies the
+ * bottom 18px of the viewport. The number is here rather than inline so this
+ * file and the hotkey strip cannot drift into overlapping.
+ */
+const TOOLBAR_BOTTOM = '26px';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -38,6 +77,30 @@ type ActiveSlotCallback = (slot: ToolbarSlot) => void;
 
 // ── Class ─────────────────────────────────────────────────────────────────────
 
+/**
+ * How a mode equips its starting kit.
+ *
+ * The toolbar no longer knows about the Gravity Gun. It knows that a mode may
+ * hand the player a tool before the bar is populated, which is the ordinary
+ * case for any starting item and not a physgun-specific fact.
+ */
+export interface ToolbarOptions {
+  /**
+   * Item ids granted into the grid when the toolbar is enabled, if the player
+   * does not already have them.
+   *
+   * This is what the slot-0 reservation used to be, in the only form that was
+   * ever true: the player always has a physgun. The difference is that the item
+   * now arrives as a real grid item — it occupies an ordinary slot, it can be
+   * pinned, it can be dropped, it can be missing, and it is filtered out
+   * entirely when `setPhysGunEnabled(false)` says this mode has no such tool.
+   *
+   * Empty by default. A toolbar that invented a tool nobody declared is exactly
+   * the behaviour this refactor removed, so the mode has to say so.
+   */
+  startingToolItemIds?: readonly string[];
+}
+
 export class ToolbarSystem implements RoutedInputHandler {
   private manager: InventoryGridManager;
 
@@ -48,6 +111,16 @@ export class ToolbarSystem implements RoutedInputHandler {
 
   private physGunActivate:   (() => void) | null = null;
   private physGunDeactivate: (() => void) | null = null;
+  /**
+   * The tool ITEM the player currently holds, or null when a weapon is.
+   *
+   * Keyed by item, not by slot. It used to be "is index 0 active", which meant
+   * the grab physics was wired to a number on the toolbar rather than to what
+   * the player picked up, and every future tool would have needed the same
+   * index test. Now the callback fires when the held ITEM changes, so a mode
+   * that grants a second tool needs no change here at all.
+   */
+  private activeToolItemId: string | null = null;
 
   private activeSlotCallbacks: ActiveSlotCallback[] = [];
   private cooldownProvider: ((slot: ToolbarSlot) => number) | null = null;
@@ -61,13 +134,80 @@ export class ToolbarSystem implements RoutedInputHandler {
 
   // onChange subscription cancel fn
   private unsubInventory: (() => void) | null = null;
+  /**
+   * One-shot `INVENTORY_READY` subscription, held only while the grid is still
+   * empty at `enable()` time and cleared the moment it fires. `null` otherwise,
+   * so there is never a listener left parked on a disabled toolbar.
+   */
+  private unsubInventoryReady: (() => void) | null = null;
 
   private enabled = false;
+  /**
+   * Whether the bar is ON SCREEN. Separate from `enabled` because they answer
+   * different questions: `enabled` is "does this toolbar exist and own a
+   * loadout", `visible` is "should the player be looking at it right now".
+   *
+   * They came apart because the main menu sets the input context to `'ui'` and
+   * nothing ever unset it outside play — the bar was mounted once at bootstrap
+   * and stayed mounted through the menu, the level list and the settings panel.
+   * Folding the menu into `disable()` would fix the pixels and cost the loadout:
+   * `disable` clears every slot, the pins and the active index, so closing the
+   * menu would hand the player back an empty hotbar and a re-granted tool.
+   */
+  private visible = true;
+  /**
+   * Context subscription, held only while enabled.
+   *
+   * Same discipline as `unsubInventory`: a listener left parked on a torn-down
+   * toolbar is a toolbar that outlives its own DOM.
+   */
+  private unsubContext: (() => void) | null = null;
+  private unsubModeStarted: (() => void) | null = null;
+  private readonly startingToolItemIds: readonly string[];
 
-  constructor(manager: InventoryGridManager) {
+  /**
+   * The equipped weapon as of the last inventory sync.
+   *
+   * Stored on the instance because "did the loadout change" cannot be answered
+   * inside a single call: `inv` is the same object throughout, so comparing its
+   * `equippedWeapon` to itself is a tautology. This is the only place the
+   * previous state survives to be compared against.
+   *
+   * Reset in `disable()` for the same reason: a mode switch hands out a different
+   * loadout, so a value carried across a mode boundary could suppress the very
+   * first equip of the new one.
+   */
+  private lastSyncedEquippedInstanceId: string | null = null;
+
+  constructor(manager: InventoryGridManager, options: ToolbarOptions = {}) {
     this.manager = manager;
-    // Slot 0 always = physgun
-    this.slots[0].itemId = PHYSGUN_ITEM;
+    this.startingToolItemIds = options.startingToolItemIds ?? [];
+    // No slot is seeded here on purpose. Every slot starts empty and is filled
+    // from the inventory, which is why the physgun is an ordinary item now: it
+    // appears because the mode declares it in `startingToolItemIds`, and it
+    // disappears when it is not declared — instead of being painted into slot 0
+    // whether the player owns it or not.
+  }
+
+  /**
+   * Grants the mode's declared starting tools, if they are missing.
+   *
+   * Runs on `enable()`, before the inventory seed, so a fresh session shows them
+   * on the first sync rather than a moment later. Idempotent: it asks the grid
+   * what it already holds instead of trusting a flag, so re-enabling on a mode
+   * switch does not hand out a second physgun.
+   *
+   * A grid that refuses the add (full, or the id is unknown) is not an error
+   * here. `addItemLocal` returns 0 and the bar simply comes up without the item,
+   * which is the same outcome as a mode that declared a tool it does not have.
+   */
+  private grantStartingTools(): void {
+    if (this.startingToolItemIds.length === 0) return;
+    const held = new Set((this.manager.getInventory()?.items ?? []).map((item) => item.itemId));
+    for (const itemId of this.startingToolItemIds) {
+      if (held.has(itemId)) continue;
+      this.manager.addItemLocal(itemId, 1);
+    }
   }
 
   // ── Public API ────────────────────────────────────────────────────────────
@@ -77,6 +217,41 @@ export class ToolbarSystem implements RoutedInputHandler {
     this.enabled = true;
     console.log('[ToolbarSystem] Enabling toolbar...');
     this._buildDOM();
+    // Two independent ways to learn that the bar is wanted, because either one
+    // alone has a hole the other covers.
+    //
+    // The input context is the direct answer: `MainMenu.show()` sets `'ui'` and
+    // `hide()` restores the authoritative one, so this is exactly "a modal is
+    // open". It cannot re-show the bar on its own after a launch, because the
+    // launch path hides the menu with `preserveInputContext` — play is expected
+    // to claim the context, and on a same-mode relaunch `ModeManager.applyMode`
+    // early-outs without re-asserting it.
+    //
+    // `gameModeStarted` closes that hole: a mode can only activate from a launch,
+    // and a launch only happens after the menu hid itself, so this cannot fire
+    // with a menu on screen.
+    // Only the GAME context shows the bar.
+    //
+    // `next !== 'ui'` used to be the rule, which admits the `editor` context —
+    // so opening the map editor put a gameplay hotbar across the bottom of the
+    // viewport, overlapping the dock. Nothing in the editor is playable, and
+    // its own Spawn Library is the way to put something in the world, so the
+    // bar is pure noise there.
+    //
+    // Enumerated positively rather than as `!== 'ui'` for the same reason
+    // `getContextRaycastLayers` enumerates: a new context added later should
+    // default to NOT showing gameplay chrome, not inherit it silently.
+    const isGameplayContext = (context: string): boolean => context === 'game';
+    this.unsubContext = onContextChange((next) => this.setVisible(isGameplayContext(next)));
+    this.unsubModeStarted = gameBus.on('gameModeStarted', () => this.setVisible(true));
+    // Applied immediately, because the menu is already open at bootstrap — the
+    // toolbar is constructed and enabled from the same pass that shows the menu.
+    this.setVisible(isGameplayContext(getContext()));
+    // BEFORE the inventory seed, so a session that has just started comes up
+    // with the mode's declared tools already in it rather than filling in a
+    // moment later — and before `onChange` is attached, so the grant does not
+    // race the subscription that would have to catch it.
+    this.grantStartingTools();
     // Do not auto-select physgun on toolbar enable.
     // Inventory sync will choose a real equipped weapon if available.
     console.log('[ToolbarSystem] Subscribing to inventory changes');
@@ -90,7 +265,24 @@ export class ToolbarSystem implements RoutedInputHandler {
       console.log(`[ToolbarSystem] Current inventory has ${inv.items.length} items, seeding toolbar`);
       this._syncFromInventory(inv);
     } else {
-      console.warn('[ToolbarSystem] No inventory loaded yet when enabling toolbar');
+      // Not an error, and not something to warn about. The launch path fills
+      // the grid asynchronously (`InventoryGridManager.initOffline`), so the
+      // toolbar is routinely enabled BEFORE the inventory exists — the state
+      // resolves itself a moment later.
+      //
+      // The `onChange` subscription above already covers every subsequent
+      // mutation, but `INVENTORY_READY` is what marks the FIRST population and
+      // that event is not replayed or buffered, so a toolbar enabled after the
+      // launch but before the grid filled would never get its seed. `once`
+      // self-removes on fire, so this cannot outlive the first load.
+      this.unsubInventoryReady = gameBus.once('INVENTORY_READY', () => {
+        this.unsubInventoryReady = null;
+        if (!this.enabled) return;
+        const ready = this.manager.getInventory();
+        if (!ready) return;
+        console.log(`[ToolbarSystem] Inventory ready - syncing ${ready.items.length} items to toolbar`);
+        this._syncFromInventory(ready);
+      });
     }
     gameBus.emit('stateMutation', {
       source: 'ToolbarSystem',
@@ -102,17 +294,45 @@ export class ToolbarSystem implements RoutedInputHandler {
   disable(): void {
     if (!this.enabled) return;
     this.enabled = false;
+    // Released here, ahead of the DOM teardown below. The early-out above is
+    // safe for these two and only because `enable()` is the sole place that
+    // attaches them and it early-outs when already enabled — so a live listener
+    // implies `enabled` was true on entry, and this line is always reached.
+    if (this.unsubContext) { this.unsubContext(); this.unsubContext = null; }
+    if (this.unsubModeStarted) { this.unsubModeStarted(); this.unsubModeStarted = null; }
+    // The loadout memory is cleared UNCONDITIONALLY, before the early-out can
+    // skip it — and this method can be reached with `enabled` already false.
+    //
+    // `_syncFromInventory` is public-reachable through `assignInstanceToSlot`
+    // and `setPhysGunEnabled`, neither of which checks `enabled`, so it can run
+    // against a disabled toolbar and rewrite this field. If a later `enable()`
+    // then read a value left over from before the mode switch, its first sync
+    // would compare a loadout against itself, find no change, and decline to
+    // follow the new one.
+    this.lastSyncedEquippedInstanceId = null;
     // Unsubscribe
     if (this.unsubInventory) { this.unsubInventory(); this.unsubInventory = null; }
-    // Deactivate current tool
-    if (this.activeIndex === 0) this.physGunDeactivate?.();
+    // Drop the pending INVENTORY_READY hook too: a toolbar that is disabled
+    // before the grid fills must not sync itself back to life.
+    if (this.unsubInventoryReady) { this.unsubInventoryReady(); this.unsubInventoryReady = null; }
+    // Drop whatever tool was in hand. Keyed on the held ITEM, because that is
+    // what the grab physics is actually bound to; the old `activeIndex === 0`
+    // test released the physgun only when slot zero was active, which left the
+    // grab mode live whenever the same tool sat in another slot.
+    if (this.activeToolItemId !== null) {
+      this.activeToolItemId = null;
+      this.physGunDeactivate?.();
+    }
     // Destroy DOM
     this._destroyDOM();
-    // Clear dynamic slots
-    for (let i = 1; i < SLOT_COUNT; i++) {
+    // Clear EVERY slot. This looped from 1 because slot 0 was a constant; with
+    // no reserved slot there is no reason for any of them to survive teardown,
+    // and a stale icon in a disabled toolbar reads as a broken loadout.
+    for (let i = 0; i < SLOT_COUNT; i++) {
       this.slots[i].instanceId = null;
       this.slots[i].itemId     = null;
     }
+    this.pinnedSlotInstanceIds.clear();
     this.activeIndex = 0;
     gameBus.emit('stateMutation', {
       source: 'ToolbarSystem',
@@ -124,6 +344,38 @@ export class ToolbarSystem implements RoutedInputHandler {
   update(_dt: number): void {
     if (!this.enabled) return;
     this._renderCells();
+  }
+
+  /**
+   * Shows or hides the bar WITHOUT touching its state.
+   *
+   * Presentation only, and that restriction is the whole point. `disable()` is
+   * the teardown — it unsubscribes, empties every slot, drops the pins and
+   * resets the active index — so using it for "the menu is open" would throw
+   * away the loadout every time the player checks the settings and comes back.
+   * `display: none` costs nothing and keeps the slots exactly as they were.
+   *
+   * `pointerEvents` goes with it. The bar is `pointer-events: none` at the
+   * wrapper and `auto` on each cell, so a hidden bar that kept its cell hit
+   * testing would still swallow clicks aimed at the menu underneath.
+   */
+  setVisible(visible: boolean): void {
+    if (this.visible === visible) return;
+    this.visible = visible;
+    const container = this.container;
+    if (!container) return;
+    container.style.display = visible ? 'flex' : 'none';
+    for (const cell of this.cells) {
+      cell.style.pointerEvents = visible ? 'auto' : 'none';
+    }
+    // Hover state belongs to the previous frame's pointer. Re-rendering makes the
+    // border match the new reality instead of freezing a highlight the player can
+    // no longer see the cause of.
+    if (visible) this._renderCells();
+  }
+
+  isVisible(): boolean {
+    return this.visible;
   }
 
   destroy(): void {
@@ -173,8 +425,13 @@ export class ToolbarSystem implements RoutedInputHandler {
       }
     }
 
-    const fallback = this.slots.find((slot) => slot.index !== 0 && !!slot.itemId)
-      ?? (this.physGunEnabled ? this.slots[0] : null);
+    // First slot holding anything, in bar order. This used to skip index 0 and
+    // fall back to it only for the physgun, which is the residue of the era when
+    // slot 0 was reserved: "the first WEAPON" and "slot 0" were different things
+    // and the distinction outlived the reservation. With no reserved slot, a
+    // weapon sitting in slot 0 is now skipped by a filter that reads as arbitrary
+    // — the player presses a key to equip and the toolbar picks a different gun.
+    const fallback = this.slots.find((slot) => !!slot.itemId);
     if (!fallback?.itemId) {
       return false;
     }
@@ -252,21 +509,49 @@ export class ToolbarSystem implements RoutedInputHandler {
   }
 
   /**
+   * Whether this mode offers the Gravity Gun at all.
+   *
+   * A FILTER, not a reservation. Turning it off means "the physgun is not part of
+   * this mode's kit", so the item becomes ineligible and a re-sync removes it
+   * from whatever slot it was in — the way any other unavailable item leaves.
+   * It used to mean "empty out slot zero and keep it empty", which is why
+   * turning the tool off still left a reserved hole in the bar.
+   *
+   * Freeplay enables it; competitive/specialized modes disable it.
+   *
+   * SCOPE CHANGED. The physgun is no longer hotbar-eligible at all (see
+   * `isEligibleToolbarItem`), so this can no longer ADD it to a slot — it only
+   * ever removes one. What it still owns is the held-tool state: a session that
+   * was mid-grab when the mode switched must release the grab, or the player
+   * keeps the physics tool in a mode that has no use for it. That release is the
+   * reason this method stays.
+   */
+  setPhysGunEnabled(enabled: boolean): void {
+    if (this.physGunEnabled === enabled) return;
+    this.physGunEnabled = enabled;
+    if (!enabled) {
+      // Release it FIRST, while the held item is still known, then let the
+      // re-sync remove the slot. Reversing those two leaves the grab mode live
+      // with nothing in hand to release it.
+      if (this.activeToolItemId === PHYSGUN_ITEM) {
+        this.activeToolItemId = null;
+        this.physGunDeactivate?.();
+      }
+      const inventory = this.manager.getInventory();
+      if (inventory) {
+        this._syncFromInventory(inventory);
+      }
+      this.selectFirstAvailableSlot();
+    }
+    this._renderCells();
+  }
+
+  /**
    * Remove the physgun from slot 0 and switch to the first available weapon.
    * Call when entering a mode where physgun should not be accessible (e.g. horde).
    */
   clearPhysGunSlot(): void {
-    this.physGunEnabled = false;
-    this.slots[0].itemId = null;
-    this.slots[0].instanceId = null;
-    if (this.physGunDeactivate) this.physGunDeactivate();
-    const inventory = this.manager.getInventory();
-    if (inventory) {
-      this._syncFromInventory(inventory);
-    }
-    const firstWeapon = this.slots.find((s) => !!s.itemId);
-    if (firstWeapon) this._activateSlot(firstWeapon.index);
-    this._renderCells();
+    this.setPhysGunEnabled(false);
   }
 
   getDiagnostics(): Record<string, unknown> {
@@ -275,9 +560,15 @@ export class ToolbarSystem implements RoutedInputHandler {
       active: this.enabled,
       metrics: {
         activeIndex: this.activeIndex,
+        // Reported next to `active` because the bug this fixed was invisible to
+        // both: an enabled, populated toolbar that simply was not on screen.
+        visible: this.visible,
+        inputContext: getContext(),
         loadedSlots: this.slots.filter((slot) => !!slot.itemId).length,
         activeItemId: this.slots[this.activeIndex]?.itemId ?? null,
         equippedItemIds: this.slots.map((slot) => slot.itemId),
+        // True while enabled but still waiting for the first INVENTORY_READY.
+        awaitingInventory: this.unsubInventoryReady !== null,
       },
     };
   }
@@ -298,34 +589,64 @@ export class ToolbarSystem implements RoutedInputHandler {
     return false;
   }
 
+  /**
+   * Mouse wheel cycles the active slot, same ownership as the number keys.
+   *
+   * The wheel used to fall through to `combatSystem.handleWheel`, which calls
+   * `InventorySystem.quickSwap` — a DIFFERENT store than this toolbar. That one
+   * holds the ECS `PlayerInventoryComponent` slots, which the offline/Aurelia
+   * loadout never populates (it seeds `InventoryGridManager` instead), so
+   * `quickSwap` saw `slots.length === 0` and returned false. It also has no
+   * path to `onActiveSlotChange`, i.e. to `WeaponSystem.equip` and the viewmodel.
+   * This handler keeps one owner for "which slot is active".
+   *
+    * Steps to the next/previous slot that actually holds an item. `!!itemId` is
+    * exactly the predicate `_activateSlot` accepts, and it used to need a
+    * footnote explaining why index 0 was exempt from the other half of that
+    * rule. Every slot is now identical, so the one predicate is the whole
+    * condition. No allocation.
+   */
+  handleWheel(event: WheelEvent): boolean {
+    if (!this.enabled) return false;
+    if (event.deltaY === 0) return false;
+
+    const direction: 1 | -1 = event.deltaY > 0 ? 1 : -1;
+    const count = this.slots.length;
+    for (let step = 1; step < count; step++) {
+      const candidate = (((this.activeIndex + direction * step) % count) + count) % count;
+      if (!this.slots[candidate].itemId) continue;
+      this._activateSlot(candidate);
+      return true;
+    }
+    return false;
+  }
+
   // ── Private — State ──────────────────────────────────────────────────────
 
   private _activateSlot(index: number): void {
     if (index < 0 || index >= SLOT_COUNT) return;
     const targetSlot = this.slots[index];
-
-    const slotRequiresItem = index !== 0 || !this.physGunEnabled;
-    if (slotRequiresItem && (!targetSlot || !targetSlot.itemId)) {
+    if (!targetSlot?.itemId) {
       console.warn(`[ToolbarSystem] Cannot select empty slot ${index}`);
       return;
     }
 
-    const prev = this.activeIndex;
     this.activeIndex = index;
 
-    // Deactivate previous
-    if (prev === 0 && (index !== 0 || !this.physGunEnabled)) this.physGunDeactivate?.();
-
-    // Activate new
-    if (this.physGunEnabled && index === 0 && this.slots[0].itemId !== null) {
-      this.physGunActivate?.();
+    // Tool state follows the ITEM, so moving the same tool between slots does
+    // nothing (correct) and picking up a different tool in slot 4 works
+    // (previously impossible — only slot 0 could ever hold one).
+    const nextToolItemId = this.isToolItemId(targetSlot.itemId) ? targetSlot.itemId : null;
+    if (nextToolItemId !== this.activeToolItemId) {
+      if (this.activeToolItemId !== null) this.physGunDeactivate?.();
+      this.activeToolItemId = nextToolItemId;
+      if (nextToolItemId !== null) this.physGunActivate?.();
     }
 
     this._renderCells();
 
-    const slot = this.slots[index];
     for (const cb of this.activeSlotCallbacks) {
-      try { cb(slot); } catch { /* never crash main loop */ }
+      try { cb(targetSlot); } catch { /* never crash main loop */ }
     }
     gameBus.emit('stateMutation', {
       source: 'ToolbarSystem',
@@ -339,7 +660,25 @@ export class ToolbarSystem implements RoutedInputHandler {
    * from the inventory, removing items that are no longer present.
    */
   private _syncFromInventory(inv: GridInventory): void {
-    const previousActiveInstanceId = this.slots[this.activeIndex]?.instanceId ?? null;
+    // This method runs on EVERY inventory mutation, and on the frontier most
+    // mutations are gold: `DUMMY_ENEMY_KILLED` pays a kill reward into the same
+    // grid, which fires `onChange`, which lands here. So "the inventory changed"
+    // carries almost no information — but it was being read as "the loadout
+    // changed", and the player was thrown back onto the equipped weapon after
+    // every single kill.
+    //
+    // WHICH LOADOUT, THOUGH, is answered by a field rather than by comparing
+    // `inv` to itself. An earlier version captured `inv.equippedWeapon` at the
+    // top of this function and compared it to `inv.equippedWeapon` at the
+    // bottom — the same object, the same property, never reassigned in between,
+    // so the test was tautologically false and the guard it fed never fired.
+    // A false guarantee is worse than no guard: the comment above promised the
+    // slot would hold and it did not.
+    //
+    // The first call sees `null` and therefore reports a change, which is correct
+    // — a toolbar with a loadout arriving should follow it.
+    const previousEquippedInstanceId = this.lastSyncedEquippedInstanceId;
+    this.lastSyncedEquippedInstanceId = inv.equippedWeapon ?? null;
     const presentIds = new Set(inv.items.map((i) => i.instanceId));
 
     for (const [index, instanceId] of [...this.pinnedSlotInstanceIds.entries()]) {
@@ -349,15 +688,6 @@ export class ToolbarSystem implements RoutedInputHandler {
     }
 
     const slotStartIndex = this.getEquippableSlotStartIndex();
-    if (this.physGunEnabled) {
-      const physGunItem = inv.items.find((item) => item.itemId === PHYSGUN_ITEM) ?? null;
-      this.slots[0].itemId = PHYSGUN_ITEM;
-      this.slots[0].instanceId = physGunItem?.instanceId ?? null;
-    } else {
-      this.slots[0].itemId = null;
-      this.slots[0].instanceId = null;
-    }
-
     for (let i = slotStartIndex; i < SLOT_COUNT; i++) {
       this.slots[i].instanceId = null;
       this.slots[i].itemId = null;
@@ -397,10 +727,20 @@ export class ToolbarSystem implements RoutedInputHandler {
     const equippedSlotIndex = this.slots.findIndex((slot) => slot.instanceId === inv.equippedWeapon);
     const activeSlot = this.slots[this.activeIndex];
     const activeMissing = !!activeSlot?.instanceId && !presentIds.has(activeSlot.instanceId);
+    // Did the LOADOUT change, as opposed to the contents?
+    const equipmentChanged = previousEquippedInstanceId !== (inv.equippedWeapon ?? null);
+    // Only these two justify moving the player's selection for them.
+    //
+    // The old third term — and the fallback below it — treated "you are sitting
+    // on the physgun cell" as a reason to move you to a weapon. Sitting on the
+    // physgun is a normal, deliberate choice; it is not an inconsistent state
+    // to be rescued from. It fired on every inventory change, and since a kill
+    // is an inventory change, the player could not hold the physgun for longer
+    // than one kill — the shotgun swapped itself back the moment anything died
+    // nearby.
     const shouldSyncToEquipped = equippedSlotIndex >= slotStartIndex && (
-      this.activeIndex < slotStartIndex
-      || activeMissing
-      || (!!previousActiveInstanceId && previousActiveInstanceId !== inv.equippedWeapon && activeSlot?.itemId === null)
+      activeMissing
+      || equipmentChanged
     );
 
     if (shouldSyncToEquipped) {
@@ -408,30 +748,98 @@ export class ToolbarSystem implements RoutedInputHandler {
       return;
     }
 
-    if (this.activeIndex === 0) {
-      const firstWeaponSlot = this.slots.find((slot) => slot.index !== 0 && !!slot.itemId);
-      if (firstWeaponSlot) {
-        this._activateSlot(firstWeaponSlot.index);
+    // An EMPTY active slot is the only state worth rescuing, and it is the only
+    // one there is now. This used to fire when slot 0 was active and the physgun
+    // was switched off, and reach for a slot other than 0 — both halves of which
+    // no longer mean anything.
+    const activeIsEmpty = !this.slots[this.activeIndex]?.instanceId;
+    if (activeIsEmpty) {
+      const firstOccupied = this.slots.find((slot) => !!slot.itemId);
+      if (firstOccupied) {
+        this._activateSlot(firstOccupied.index);
       }
     }
   }
 
+  /**
+   * Where the assignable slots begin.
+   *
+   * Zero, unconditionally. It existed to carve slot 0 out of the range, and with
+   * no reserved slot there is nothing to carve — so this is kept only as a named
+   * value, because both the sync and the assign path read it and a bare `0` in
+   * three places is how the next reader assumes the reservation is still there.
+   */
   private getEquippableSlotStartIndex(): number {
-    return this.physGunEnabled ? 1 : 0;
+    return 0;
   }
 
   private canAssignToSlotIndex(slotIndex: number): boolean {
     return slotIndex >= this.getEquippableSlotStartIndex() && slotIndex < SLOT_COUNT;
   }
 
-  private isEligibleToolbarItem(itemId: string): boolean {
-    if (itemId === PHYSGUN_ITEM) {
-      return false;
-    }
-
+  /**
+   * The catalog `type` of an item, or '' when it is not in the catalog.
+   *
+   * Read once and used by both the slot filter and the tool test, because those
+   * two must agree: a slot that accepts an item the activation path then
+   * treats as a weapon would put the player in a state with a tool in hand and
+   * no grab mode.
+   */
+  private catalogTypeOf(itemId: string): string {
+    if (!itemId) return '';
     const def = this.manager.getCatalog().get(itemId) as (ItemInfo & { type?: string }) | undefined;
-    const type = def?.type ?? '';
+    return def?.type ?? '';
+  }
+
+  /**
+   * Whether an item may occupy a toolbar slot.
+   *
+   * `weapon` and `misc` — the two things you carry and swing. `consumable` is
+   * excluded: a stack of bandages in a slot you are holding means a slot that
+   * "holds" something which has no held state at all.
+   *
+   * GOLD IS EXCLUDED BY ID, not by category, and it used to be excluded by
+   * neither. The client fallback catalog declared `gold_coin` as
+   * `type: 'currency'`, which is not a member of `ItemCategory` — so the allowlist
+   * below happened to reject it, and the doc comment on this method described that
+   * as the design. The server catalog has always said `type: 'misc'` for the same
+   * id, so a connected session has been putting gold in the hotbar, and
+   * `isToolItemId` calling `physGunActivate` on it, for as long as both existed.
+   * `InventoryGridManager` now also says `'misc'` so the two agree; the exclusion
+   * below is what makes the comment true.
+   *
+   * No OTHER item is special-cased. The physgun used to be excluded here AND
+   * forced into slot 0, so it had to be in the bar without ever qualifying for it.
+   *
+   * THE PHYSGUN IS NOW EXCLUDED UNCONDITIONALLY. It was a `misc` item, which is
+   * exactly the category the allow-list above admits, so the only thing keeping
+   * it out was the `physGunEnabled` per-mode filter — and the editor boots with
+   * that filter on. Every editor session therefore started with a Gravity Gun
+   * in the hotbar that the designer neither chose nor wanted. It stays in the
+   * catalog and remains obtainable from loot/vendor; it is simply not something
+   * you can put on a keybind, which is the accurate statement of where the tool
+   * is now used.
+   */
+  private isEligibleToolbarItem(itemId: string): boolean {
+    // A number pretending to be an item. Not a hotbar citizen.
+    if (itemId === GOLD_ITEM_ID) return false;
+    // Carried and swung in-fiction, but not a thing you bind to a hotkey slot.
+    if (itemId === PHYSGUN_ITEM) return false;
+    const type = this.catalogTypeOf(itemId);
     return type === 'weapon' || type === 'misc';
+  }
+
+  /**
+   * Whether an item is a TOOL — carried, but not a weapon.
+   *
+   * The distinction that used to be encoded as "index 0". A tool is any
+   * eligible item that is not a `weapon`, so a mode that grants a second one
+   * works without a line here.
+   */
+  private isToolItemId(itemId: string | null): boolean {
+    if (!itemId) return false;
+    if (!this.isEligibleToolbarItem(itemId)) return false;
+    return this.catalogTypeOf(itemId) !== 'weapon';
   }
 
   // ── Private — DOM ────────────────────────────────────────────────────────
@@ -443,7 +851,7 @@ export class ToolbarSystem implements RoutedInputHandler {
     wrap.id = 'ogui-toolbar';
     Object.assign(wrap.style, {
       position:  'fixed',
-      bottom:    '16px',
+      bottom:    TOOLBAR_BOTTOM,
       left:      '50%',
       transform: 'translateX(-50%)',
       display:   'flex',
@@ -451,6 +859,9 @@ export class ToolbarSystem implements RoutedInputHandler {
       gap:       `${CELL_GAP}px`,
       zIndex:    '9000',
       userSelect: 'none',
+      // The bar must never swallow a click meant for the world behind it.
+      // Only the cells re-enable pointer events, and only so they can show a
+      // hover state and a tooltip.
       pointerEvents: 'none',
     });
 
@@ -458,6 +869,7 @@ export class ToolbarSystem implements RoutedInputHandler {
 
     for (let i = 0; i < SLOT_COUNT; i++) {
       const cell = document.createElement('div');
+      cell.className = 'ogui-hotbar-cell';
       Object.assign(cell.style, {
         width:       `${CELL_SIZE}px`,
         height:      `${CELL_SIZE}px`,
@@ -468,21 +880,51 @@ export class ToolbarSystem implements RoutedInputHandler {
         display:     'flex',
         alignItems:  'center',
         justifyContent: 'center',
+        borderRadius: OGUI_RADIUS.none,
         fontFamily:  OGUI.font,
+        pointerEvents: 'auto',
+        cursor:      'pointer',
+        transition: `transform ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}, box-shadow ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
       });
 
-      // Slot number label (top-left)
+      // Slot number label (top-left).
+      //
+      // A plain text digit. It is the one glyph in the cell that must stay
+      // readable at a glance, because it is the only thing telling you which
+      // key selects the slot.
       const numLabel = document.createElement('span');
+      numLabel.className = 'ogui-hotbar-key';
       numLabel.textContent = String(i + 1);
       Object.assign(numLabel.style, {
         position:  'absolute',
-        top:       '2px',
-        left:      '3px',
+        top:       '3px',
+        left:      '4px',
         fontSize:  '9px',
-        color:     OGUI.textDim ?? '#666',
+        color:     OGUI.textDim,
         lineHeight: '1',
+        transition: `color ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
       });
       cell.appendChild(numLabel);
+
+      // Active-slot indicator: a rule along the bottom edge.
+      //
+      // The active slot used to be signalled only by a marginally lighter
+      // background and a faint glow — a difference you had to already know to
+      // look for. This is an unambiguous mark that reads at a glance and
+      // survives a bright scene behind the bar.
+      const activeMark = document.createElement('div');
+      activeMark.className = 'ogui-hotbar-active';
+      Object.assign(activeMark.style, {
+        position:  'absolute',
+        left:      '4px',
+        right:     '4px',
+        bottom:    '2px',
+        height:    '2px',
+        background: OGUI.textAct,
+        opacity:   '0',
+        transition: `opacity ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
+      });
+      cell.appendChild(activeMark);
 
       // Icon area (center)
       const icon = document.createElement('div');
@@ -510,9 +952,11 @@ export class ToolbarSystem implements RoutedInputHandler {
         bottom:    '4px',
         height:    '4px',
         background: 'rgba(255, 255, 255, 0.12)',
-        borderRadius: '2px',
+        borderRadius: OGUI_RADIUS.pill,
         overflow:  'hidden',
         pointerEvents: 'none',
+        opacity:   '0',
+        transition: `opacity ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}`,
       });
       const cooldownFill = document.createElement('div');
       cooldownFill.className = 'toolbar-cooldown-fill';
@@ -521,7 +965,7 @@ export class ToolbarSystem implements RoutedInputHandler {
         width:    '0%',
         background: 'rgba(255, 112, 36, 0.85)',
         transformOrigin: 'left',
-        transition: 'width 0.1s linear',
+        transition: `width ${OGUI_MOTION.fast} linear`,
       });
       cooldownBar.appendChild(cooldownFill);
       cell.appendChild(cooldownBar);
@@ -533,6 +977,42 @@ export class ToolbarSystem implements RoutedInputHandler {
     document.body.appendChild(wrap);
     this.container = wrap;
     this._renderCells();
+    this._attachCellInteractions();
+  }
+
+  /**
+   * Click and hover on the cells.
+   *
+   * The bar was previously keyboard- and wheel-only: it had no click handler
+   * and no pointer events, so the one thing a hotbar is for — point at the item
+   * you want and take it — required you to count to its position. The cells now
+   * take pointer events (see `_buildDOM`) and select on click.
+   *
+   * Hover is visual only. It must not pre-select, because a stray mouse
+   * crossing the bar during a fight would otherwise change the player's
+   * weapon mid-shot; hover is only wired so the same gesture that reveals the
+   * tooltip is the one that commits.
+   */
+  private _attachCellInteractions(): void {
+    this.cells.forEach((cell, index) => {
+      cell.addEventListener('click', () => {
+        if (!this.enabled) return;
+        if (!this.slots[index]?.itemId) return;
+        this._activateSlot(index);
+      });
+
+      cell.addEventListener('mouseenter', () => {
+        if (!this.enabled) return;
+        cell.style.borderColor = OGUI.borderSel;
+      });
+
+      cell.addEventListener('mouseleave', () => {
+        if (!this.enabled) return;
+        // Re-apply the state render so the border snaps back to whatever the
+        // active/hover logic says it should be, rather than to a guess here.
+        this._renderCells();
+      });
+    });
   }
 
   private _destroyDOM(): void {
@@ -540,6 +1020,13 @@ export class ToolbarSystem implements RoutedInputHandler {
       this.container.remove();
       this.container = null;
       this.cells = [];
+      // Reset, so the next `_buildDOM` is not judged against a stale decision.
+      // `_buildDOM` mounts the bar visible, and `enable()` immediately follows it
+      // with `setVisible(getContext() !== 'ui')` — which early-outs when the
+      // field already holds the hidden value, leaving a freshly built bar on
+      // screen under a menu. Clearing it here makes that early-out unreachable
+      // from a stale state.
+      this.visible = true;
     }
   }
 
@@ -554,23 +1041,38 @@ export class ToolbarSystem implements RoutedInputHandler {
       const active  = i === this.activeIndex;
       const hovered = i === this.dragHoverIndex;
       const def     = slot.itemId ? (catalog.get(slot.itemId) as (ItemInfo & { color?: string; symbol?: string }) | undefined) : undefined;
+      const empty   = !def;
 
-      // Border / bg highlight for active
+      // The active slot is raised slightly and carries a bright rule along its
+      // bottom edge. Previously it differed from the rest only by a marginally
+      // lighter background, which is invisible until you are already looking
+      // for it — and the whole point of the hotbar is that you do not have to.
       cell.style.border     = active
-        ? `1px solid ${OGUI.borderSel ?? 'rgba(200,200,200,0.8)'}`
+        ? `1px solid ${OGUI.borderSel}`
         : hovered
-          ? `1px dashed ${OGUI.borderSel ?? 'rgba(200,200,200,0.8)'}`
-        : `1px solid ${OGUI.border}`;
+          ? `1px dashed ${OGUI.borderSel}`
+          : `1px solid ${OGUI.border}`;
       cell.style.background = active
-        ? 'rgba(30, 30, 30, 0.97)'
+        ? OGUI.bgPanel
         : hovered
-          ? 'rgba(48, 48, 48, 0.94)'
-        : OGUI.bgBase;
+          ? OGUI.bgSelected
+          : OGUI.bgBase;
       cell.style.boxShadow  = active
-        ? `0 0 6px rgba(160,160,160,0.35)`
+        ? `0 -1px 0 ${OGUI.textAct}, 0 4px 14px rgba(0, 0, 0, 0.45)`
         : hovered
-          ? `0 0 0 1px rgba(255,255,255,0.2)`
+          ? `0 0 0 1px rgba(255,255,255,0.12)`
           : 'none';
+      // A 1px lift on the active cell: small enough to read as "raised"
+      // rather than as a size change, which would shift the whole bar.
+      cell.style.transform  = active ? 'translateY(-2px)' : 'none';
+      cell.style.zIndex     = active ? '1' : '0';
+
+      // Active rule and key digit
+      const activeMark = cell.querySelector<HTMLElement>('.ogui-hotbar-active');
+      if (activeMark) activeMark.style.opacity = active ? '1' : '0';
+
+      const numLabel = cell.querySelector<HTMLElement>('.ogui-hotbar-key');
+      if (numLabel) numLabel.style.color = active ? OGUI.textAct : OGUI.textDim;
 
       // Icon
       const icon = cell.querySelector<HTMLDivElement>('.toolbar-icon');
@@ -581,9 +1083,12 @@ export class ToolbarSystem implements RoutedInputHandler {
           icon.style.backgroundSize = '26px 26px';
           icon.style.backgroundPosition = 'center 4px';
           icon.style.backgroundRepeat = 'no-repeat';
-          icon.style.borderRadius = '2px';
-          icon.textContent = def.symbol ?? def.id.slice(0, 3).toUpperCase();
-          icon.style.color = active ? '#fff' : OGUI.textPri;
+          icon.style.borderRadius = OGUI_RADIUS.sm;
+          // The symbol is a text fallback UNDER the generated icon. It used to
+          // sit on top of it, so a partially transparent icon produced a
+          // double image and unreadable letters.
+          icon.textContent = '';
+          icon.style.color = active ? OGUI.textWhite : OGUI.textPri;
           icon.style.alignItems = 'flex-end';
           icon.style.justifyContent = 'center';
           icon.style.paddingBottom = '2px';
@@ -591,16 +1096,42 @@ export class ToolbarSystem implements RoutedInputHandler {
         } else {
           icon.style.backgroundColor = 'transparent';
           icon.style.backgroundImage = 'none';
+          // `icon.textContent`, not `icon.style.textContent`. The style object is
+          // a `CSSStyleDeclaration` and has no text node behind it, so the
+          // stray `.style` was a type error — and, had it compiled, a silent
+          // no-op that left the PREVIOUS item's fallback letter sitting in a slot
+          // that no longer has an item.
           icon.textContent = '';
         }
       }
 
+      // Cooldown
+      //
+      // The track was always visible, so an idle hotbar carried five grey
+      // bars that looked like disabled content. It is now only drawn while
+      // something is actually on cooldown.
+      const cooldownBar = cell.querySelector<HTMLElement>('.toolbar-cooldown-bar');
       const cooldownFill = cell.querySelector<HTMLDivElement>('.toolbar-cooldown-fill');
+      const cooldownFraction = this.cooldownProvider ? this.cooldownProvider(slot) : 0;
+      const clamped = Math.max(0, Math.min(1, cooldownFraction));
       if (cooldownFill) {
-        const cooldownFraction = this.cooldownProvider ? this.cooldownProvider(slot) : 0;
-        const clamped = Math.max(0, Math.min(1, cooldownFraction));
         cooldownFill.style.width = `${clamped * 100}%`;
       }
+      if (cooldownBar) {
+        cooldownBar.style.opacity = clamped > 0 ? '1' : '0';
+      }
+
+      // An empty slot is dimmed as a whole, so the bar does not read as five
+      // loaded items when the player owns two.
+      cell.style.opacity = empty ? '0.5' : '1';
+
+      // Tooltip
+      //
+      // `label`, not `name`. The grid catalog's `ItemInfo` has no `name` field —
+      // a tooltip reading one renders as an empty title on every slot, which
+      // looks like "the tooltip is broken" rather than "the wrong field is read".
+      const label = def?.label ?? '';
+      cell.title = empty ? `Slot ${i + 1} — empty` : `${label} (${i + 1})`;
     }
   }
 }

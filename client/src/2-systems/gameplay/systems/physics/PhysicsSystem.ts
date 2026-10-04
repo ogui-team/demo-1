@@ -18,6 +18,7 @@
 import { Vector3 } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { RapierPhysicsKernel } from '@engine/2-systems/gameplay/systems/physics/RapierPhysicsKernel';
+import { slideVelocity, wallSplatVelocity } from '@engine/2-systems/gameplay/systems/feel/WallSlide';
 
 // ─── Collision layers ─────────────────────────────────────────────────────────
 
@@ -228,6 +229,26 @@ function sphereVsAabb(
   return { normal, depth };
 }
 
+/**
+ * A high-speed impact against static geometry. A REPORT — the physics layer does
+ * not apply damage or stun, because it does not own either.
+ */
+export interface WallSplatEvent {
+  entityId: string;
+  /** Speed along the contact normal, in m/s, always positive. */
+  impactSpeed: number;
+  mass: number;
+  /** `mass * impactSpeed * PhysicsSystem.wallSplatDamageFactor`. */
+  damage: number;
+  /** `wallSplatStunBase + impactSpeed * wallSplatStunFactor`. */
+  stunSeconds: number;
+  normalX: number;
+  normalY: number;
+  normalZ: number;
+}
+
+export type WallSplatCallback = (event: WallSplatEvent) => void;
+
 // ─── PhysicsSystem ────────────────────────────────────────────────────────────
 
 export class PhysicsSystem {
@@ -251,6 +272,99 @@ export class PhysicsSystem {
 
   /** Maximum slope angle (degrees) treated as ground. */
   maxSlopeAngle: number = 46;
+
+  /**
+   * Re-integrate the motion that survives a wall contact, instead of only
+   * projecting the velocity for the next frame.
+   *
+   * WHY THIS IS NEEDED
+   * -----------------
+   * `update()` integrates position from velocity at line 432 and only THEN runs
+   * collision resolution, which depenetrates and cancels the normal velocity
+   * component. The tangential motion of the current frame has therefore already
+   * been computed and is thrown away — the body stops dead at a wall even when it
+   * is travelling mostly ALONG it. That is the classic browser-ARPG sticky wall,
+   * and it is invisible in the velocity maths, which is why the resolver looks
+   * correct on its own.
+   *
+   * WHY THE FLAG EXISTS
+   * -------------------
+   * Because this is a feel change, not a bug fix, and the only honest way to ship
+   * a feel change to someone else's game is to let them turn it off. It defaults
+   * on because sliding is the correct behaviour; set it false to A/B.
+   *
+   * Also note it is INERT when Rapier is authoritative: `_resolve` is not called
+   * in that mode (`update` passes `!rapierIsAuthoritative`), so the map below is
+   * never written. Nothing about the Rapier path changes.
+   */
+  enableWallSlide: boolean = true;
+
+  // ─── Wall splat ─────────────────────────────────────────────────────────────
+
+  /**
+   * Report a high-speed impact against static geometry instead of applying it.
+   *
+   * ON by default with a deliberately high threshold. At 18 m/s this is a body
+   * being THROWN into a wall — a sprint is around 7 m/s, so ordinary running,
+   * jumping and every bit of player locomotion stays far below it. That gap is
+   * the whole safety margin: an automatic damage-on-wall-hit that also fires for
+   * the player walking into a rock is a mechanic nobody asked for.
+   */
+  enableWallSplat: boolean = true;
+
+  /** Impact speed, in m/s, at which a static contact becomes a splat. */
+  wallSplatSpeedThreshold: number = 18;
+
+  /**
+   * Restitution applied to the blocked component on a splat. Low on purpose: the
+   * combat-feel rule is that the kinetic energy is NOT discarded and the body
+   * does not bounce off like rubber. A small return plus tangential friction reads
+   * as hitting something solid.
+   */
+  wallSplatRestitution: number = 0.25;
+
+  /** Tangential friction applied on a splat, matching a scrape rather than a skid. */
+  wallSplatFriction: number = 0.7;
+
+  /** Damage scalar: `damage = mass * impactSpeed * this`. */
+  wallSplatDamageFactor: number = 0.05;
+
+  /** Stun scalar: `stunSeconds = wallSplatStunBase + impactSpeed * this`. */
+  wallSplatStunFactor: number = 0.05;
+  wallSplatStunBase: number = 0.25;
+
+  private wallSplatCallbacks: WallSplatCallback[] = [];
+
+  /**
+   * Fired when a body hits static geometry above the splat threshold.
+   *
+   * A REPORT, not an effect. Physics does not own health, damage or stun, and a
+   * system that quietly decides how much damage running into a rock costs is a
+   * system nobody can retune without editing the solver. The payload carries
+   * everything a gameplay layer needs to decide.
+   */
+  onWallSplat(cb: WallSplatCallback): () => void {
+    this.wallSplatCallbacks.push(cb);
+    return () => { this.wallSplatCallbacks = this.wallSplatCallbacks.filter((c) => c !== cb); };
+  }
+
+  /**
+   * Best slide candidate per body for the current step, keyed by entity id, with
+   * the contact DEPTH that won the slot.
+   *
+   * Only the deepest contact is kept rather than summing every contact. Summing
+   * over-estimates badly in a corner — a body wedged into two walls would be
+   * displaced twice, once per plane, which reads as being ejected sideways. The
+   * deepest contact is the wall the body is actually leaning on, and sliding along
+   * THAT plane is what the player is asking for.
+   */
+  private slideCandidates: Map<string, { depth: number; slide: Vector3 }> = new Map();
+
+  /** Reused so `slideVelocity` itself never allocates; the candidate record does. */
+  private readonly slideScratch: Vector3 = { x: 0, y: 0, z: 0 };
+
+  /** Reused by the splat path so a fast body does not allocate per contact. */
+  private readonly splatScratch: Vector3 = { x: 0, y: 0, z: 0 };
 
   constructor() {
     this.backendMode = 'legacy';
@@ -328,6 +442,12 @@ export class PhysicsSystem {
     return this.bodies.get(entityId);
   }
 
+  setGravityY(gravityY: number): void {
+    this.gravity = { ...this.gravity, y: Number.isFinite(gravityY) ? gravityY : -9.81 };
+    this.rapierKernel?.onGravityChanged(this.gravity);
+    this.lastMirroredGravity = { ...this.gravity };
+  }
+
   hasBody(entityId: string): boolean {
     return this.bodies.has(entityId);
   }
@@ -394,10 +514,22 @@ export class PhysicsSystem {
       this.rapierKernel?.syncBodyPose(id, pos);
     });
 
+    const rapierIsAuthoritative = this.backendMode === 'rapier' && this.rapierKernel?.isReady() === true;
     this.rapierKernel?.step();
 
-    // 2. Integrate dynamic bodies
-    this.bodies.forEach((body) => {
+    if (rapierIsAuthoritative) {
+      this.bodies.forEach((body) => {
+        if (body.isStatic) return;
+        const simulatedPosition = this.rapierKernel?.getBodyPosition(body.entityId);
+        const simulatedVelocity = this.rapierKernel?.getBodyVelocity(body.entityId);
+        if (simulatedPosition) body.position = simulatedPosition;
+        if (simulatedVelocity) body.velocity = simulatedVelocity;
+      });
+    }
+
+    // 2. Integrate legacy dynamic bodies only when Rapier is unavailable.
+    // The legacy backend owns this step; Rapier already advanced the bodies.
+    if (!rapierIsAuthoritative) this.bodies.forEach((body) => {
       if (body.isStatic) return;
 
       // Apply gravity
@@ -406,9 +538,15 @@ export class PhysicsSystem {
       body.velocity.z += this.gravity.z * body.gravityScale * dt;
 
       // Apply accumulated forces  (F = ma => a = F/m)
-      body.velocity.x += (body.force.x / body.mass) * dt;
-      body.velocity.y += (body.force.y / body.mass) * dt;
-      body.velocity.z += (body.force.z / body.mass) * dt;
+      //
+      // Guarded against a zero mass. `0/0` is NaN, and a NaN velocity is terminal
+      // for the body: every later integration step propagates it, the body leaves
+      // the world, and nothing anywhere reports why. A body with no mass simply
+      // cannot be accelerated by force, which is the honest answer.
+      const inverseMass = body.mass > 1e-6 ? 1 / body.mass : 0;
+      body.velocity.x += body.force.x * inverseMass * dt;
+      body.velocity.y += body.force.y * inverseMass * dt;
+      body.velocity.z += body.force.z * inverseMass * dt;
       body.force = { x: 0, y: 0, z: 0 };
 
       // Integrate
@@ -425,8 +563,16 @@ export class PhysicsSystem {
       body.grounded = false; // reset each frame; collision resolution sets it back
     });
 
-    // 3. Collision detection & resolution
-    this._detectAndResolve();
+    // 3. Collision callbacks remain in the facade. Rapier owns solid
+    // resolution; the legacy narrow phase still reports trigger/contact pairs.
+    this._detectAndResolve(!rapierIsAuthoritative);
+
+    // 3b. Re-integrate the motion that survived a wall contact.
+    //
+    // Placed after resolution and before the output map is built, so the slide is
+    // part of the position the caller receives. Cleared every frame, and it is
+    // empty by construction when Rapier is authoritative.
+    this.applyWallSlide(dt);
 
     // 4. Build output position map for dynamic bodies
     const result = new Map<string, Vector3>();
@@ -436,6 +582,31 @@ export class PhysicsSystem {
     this.lastDynamicBodyCount = result.size;
 
     return result;
+  }
+
+  /**
+   * Apply the recorded wall-slide displacements, then clear them.
+   *
+   * Cleared every step. A candidate left over from a step where the body was not
+   * in contact would be applied again, and a body would drift away from a wall it
+   * is still pressed against.
+   */
+  private applyWallSlide(dt: number): void {
+    if (this.slideCandidates.size === 0) return;
+
+    this.slideCandidates.forEach((candidate, entityId) => {
+      const body = this.bodies.get(entityId);
+      if (!body || body.isStatic) return;
+      body.position.x += candidate.slide.x * dt;
+      body.position.y += candidate.slide.y * dt;
+      body.position.z += candidate.slide.z * dt;
+      // Rapier, when it owns the step, reads its pose from `syncBodyPose` on the
+      // next update; keeping the two in step here avoids a one-frame pop if the
+      // backend is switched at runtime.
+      this.rapierKernel?.syncBodyPose(entityId, body.position);
+    });
+
+    this.slideCandidates.clear();
   }
 
   getDiagnostics(): Record<string, unknown> {
@@ -452,6 +623,12 @@ export class PhysicsSystem {
         lastTriggerExitCount: this.lastTriggerExitCount,
         gravity: this.gravity,
         maxSlopeAngle: this.maxSlopeAngle,
+        // Surfaced so a "walls feel sticky" report can be answered with the flag
+        // instead of a guess.
+        wallSlideEnabled: this.enableWallSlide,
+        pendingWallSlides: this.slideCandidates.size,
+        wallSplatEnabled: this.enableWallSplat,
+        wallSplatThreshold: this.wallSplatSpeedThreshold,
         rapier: this.rapierKernel?.getDiagnostics() ?? null,
       },
     };
@@ -542,7 +719,7 @@ export class PhysicsSystem {
     return null;
   }
 
-  private _detectAndResolve(): void {
+  private _detectAndResolve(resolveSolidCollisions = true): void {
     const bodies = Array.from(this.bodies.values());
     const newActivePairs = new Set<string>();
     let collisionCount = 0;
@@ -570,8 +747,9 @@ export class PhysicsSystem {
           }
           newActivePairs.add(key);
         } else {
-          // Solid collision — resolve penetration
-          this._resolve(a, b, info);
+          // Rapier already resolved solid contacts; keep the facade callbacks
+          // without applying a second legacy impulse.
+          if (resolveSolidCollisions) this._resolve(a, b, info);
           collisionCount += 1;
           this.collisionCallbacks.forEach((cb) => cb({ entityA: a.entityId, entityB: b.entityId, info }));
         }
@@ -600,6 +778,14 @@ export class PhysicsSystem {
   private _resolve(a: PhysicsBody, b: PhysicsBody, info: CollisionInfo): void {
     const { normal, depth } = info;
 
+    // ── Wall splat, BEFORE the ordinary impulse ──
+    //
+    // Ordering is load-bearing. The block below cancels the velocity component
+    // along the normal, which leaves nothing for a reflection to work with — the
+    // splat has to read the PRE-IMPULSE relative velocity, or every impact would
+    // be below the threshold by the time it was measured.
+    const splat = this.enableWallSplat ? this.tryWallSplat(a, b, normal) : null;
+
     // Push apart — distribute based on mass (static = infinite mass)
     const totalMass = (a.isStatic ? 0 : 1) + (b.isStatic ? 0 : 1);
     if (totalMass === 0) return;
@@ -619,17 +805,18 @@ export class PhysicsSystem {
       b.position.z -= normal.z * push * ratioB;
     }
 
-    // Stop velocity component along normal (inelastic collision)
+    // Stop velocity component along normal (inelastic collision), UNLESS a splat
+    // already produced the correct post-impact velocity for this body.
     const relVel = v3sub(a.velocity, b.velocity);
     const relVelAlongNormal = v3dot(relVel, normal);
     if (relVelAlongNormal < 0) {
       const impulse = relVelAlongNormal;
-      if (!a.isStatic) {
+      if (!a.isStatic && splat?.body !== a) {
         a.velocity.x -= normal.x * impulse * ratioA;
         a.velocity.y -= normal.y * impulse * ratioA;
         a.velocity.z -= normal.z * impulse * ratioA;
       }
-      if (!b.isStatic) {
+      if (!b.isStatic && splat?.body !== b) {
         b.velocity.x += normal.x * impulse * ratioB;
         b.velocity.y += normal.y * impulse * ratioB;
         b.velocity.z += normal.z * impulse * ratioB;
@@ -641,6 +828,119 @@ export class PhysicsSystem {
     const slopeThreshold = Math.cos((this.maxSlopeAngle * Math.PI) / 180);
     if (!a.isStatic && upDot > slopeThreshold)  a.grounded = true;
     if (!b.isStatic && upDot < -slopeThreshold) b.grounded = true;
+
+    if (!this.enableWallSlide) return;
+
+    // The impulse above already preserved the tangential VELOCITY. What is still
+    // missing is the tangential POSITION for this frame, and that needs the dt
+    // this method does not have — so the slide is recorded here and applied in
+    // `update()`, which does.
+    //
+    // Skipped for a body that just splatted: its velocity was set to a reflected
+    // value, and projecting that onto the plane again would strip the small
+    // rebound the splat deliberately left.
+    if (!a.isStatic && splat?.body !== a) this.recordSlideCandidate(a, normal, depth);
+    if (!b.isStatic && splat?.body !== b) this.recordSlideCandidate(b, normal, depth);
+  }
+
+  /**
+   * A static contact above the splat speed, resolved and reported.
+   *
+   * Returns null for everything else: no threshold, a body hitting another body
+   * (two mobs colliding is not a wall), a body already separating, or the feature
+   * being off. The caller uses the returned `body` to suppress the ordinary
+   * impulse for exactly that body, so a dynamic-vs-dynamic pair where one of them
+   * happens to be fast keeps the normal behaviour.
+   */
+  private tryWallSplat(
+    a: PhysicsBody,
+    b: PhysicsBody,
+    normal: Vector3,
+  ): { body: PhysicsBody } | null {
+    if (a.isStatic === b.isStatic) return null; // body-vs-body is not a wall
+    const body = a.isStatic ? b : a;
+    if (body.isStatic) return null;
+
+    const other = a.isStatic ? a : b;
+    const relVelX = body.velocity.x - other.velocity.x;
+    const relVelY = body.velocity.y - other.velocity.y;
+    const relVelZ = body.velocity.z - other.velocity.z;
+
+    // `normal` points from the surface toward the body, so moving into it is a
+    // NEGATIVE dot product. Same convention as the slide path.
+    const into = relVelX * normal.x + relVelY * normal.y + relVelZ * normal.z;
+    if (into >= 0) return null;
+
+    const speed = -into;
+    if (speed < this.wallSplatSpeedThreshold) return null;
+
+    // The reflection, replacing the plain normal-cancel: a small restitution on
+    // the blocked axis, then tangential friction. The combat-feel rule is
+    // explicitly that this energy is not discarded and the body is not set to
+    // zero.
+    wallSplatVelocity(
+      { x: relVelX, y: relVelY, z: relVelZ },
+      normal,
+      this.wallSplatRestitution,
+      this.splatScratch,
+      // The cap exists so an unclamped projection cannot make a body faster than
+      // it could move in open space. Raised to the impact speed here because the
+      // DEFAULT 40 m/s cap would flatten every splat into the same velocity,
+      // which is the opposite of what a 200 m/s impact should feel like.
+      { maxSlideSpeed: speed * 2 },
+    );
+
+    // Tangential friction, applied to whatever survived ALONG the wall. Applied
+    // here rather than inside `wallSplatVelocity` because that function is a pure
+    // reflection and the friction here is this system's tuning, not the
+    // feel-layer's default.
+    const intoAfter = this.splatScratch.x * normal.x
+      + this.splatScratch.y * normal.y
+      + this.splatScratch.z * normal.z;
+    const tangX = this.splatScratch.x - normal.x * intoAfter;
+    const tangY = this.splatScratch.y - normal.y * intoAfter;
+    const tangZ = this.splatScratch.z - normal.z * intoAfter;
+    const friction = this.wallSplatFriction;
+
+    body.velocity.x = normal.x * intoAfter + tangX * friction;
+    body.velocity.y = normal.y * intoAfter + tangY * friction;
+    body.velocity.z = normal.z * intoAfter + tangZ * friction;
+
+    const mass = body.mass;
+    const damage = mass * speed * this.wallSplatDamageFactor;
+    const stunSeconds = this.wallSplatStunBase + speed * this.wallSplatStunFactor;
+
+    if (this.wallSplatCallbacks.length > 0) {
+      const event = {
+        entityId: body.entityId,
+        impactSpeed: speed,
+        mass,
+        damage,
+        stunSeconds,
+        normalX: normal.x,
+        normalY: normal.y,
+        normalZ: normal.z,
+      };
+      for (const cb of this.wallSplatCallbacks) {
+        try {
+          cb(event);
+        } catch {
+          // A listener must not be able to break the solver for every other body.
+        }
+      }
+    }
+
+    return { body };
+  }
+
+  private recordSlideCandidate(body: PhysicsBody, normal: Vector3, depth: number): void {
+    slideVelocity(body.velocity, normal, this.slideScratch);
+    const existing = this.slideCandidates.get(body.entityId);
+    if (existing && existing.depth >= depth) return;
+    this.slideCandidates.set(body.entityId, {
+      depth,
+      slide: { x: this.slideScratch.x, y: this.slideScratch.y, z: this.slideScratch.z },
+    });
   }
 
   private _rayVsBody(

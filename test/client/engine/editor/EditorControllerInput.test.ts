@@ -1,0 +1,68 @@
+import * as THREE from 'three'
+import { EditorController } from '../../../../client/src/4-runtime/editor/EditorController'
+
+const state = vi.hoisted(() => ({ camera: null as any, applySnapshot: vi.fn() }))
+vi.mock('../../../../client/src/2-systems/render/Camera', () => ({ getCamera: () => state.camera }))
+vi.mock('../../../../client/src/2-systems/camera/CameraStateAdapter', () => ({
+  canWriteCamera: () => true,
+  getCameraStateAdapter: () => ({ applySnapshot: state.applySnapshot }),
+}))
+vi.mock('../../../../client/src/4-runtime/editor/Console', () => ({ isConsoleOpen: () => false }))
+vi.mock('@engine/1-kernel/core/public-api', () => ({ gameBus: { emit: vi.fn() } }))
+
+describe('Editor camera input', () => {
+  let controller: EditorController
+  beforeEach(() => {
+    state.camera = new THREE.PerspectiveCamera()
+    state.applySnapshot.mockClear()
+    controller = new EditorController()
+    controller.enable()
+  })
+  afterEach(() => controller.destroy())
+
+  it('rotates on right drag and stops on release', () => {
+    controller.handlePointerDown(new MouseEvent('mousedown', { button: 2, clientX: 10, clientY: 10 }))
+    expect(controller.isRotating()).toBe(true)
+    controller.handlePointerMove(new MouseEvent('mousemove', { buttons: 2, clientX: 30, clientY: 20 }))
+    expect(state.applySnapshot).toHaveBeenCalledWith({ rotation: { x: -0.05, y: -0.1, z: 0 } }, 'editor')
+    controller.handlePointerUp(new MouseEvent('mouseup', { button: 2 }))
+    expect(controller.isRotating()).toBe(false)
+  })
+
+  it('flies along the view direction rather than flattening movement', () => {
+    // Flycam keys are gated on RMB: `update()` returns early without it, because
+    // with a free cursor W/E/R/Q are gizmo shortcuts instead of movement.
+    controller.handlePointerDown(new MouseEvent('mousedown', { button: 2 }))
+    state.camera.rotation.x = Math.PI / 4
+    controller.handleKeyDown(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW' }))
+    controller.update(0.1)
+    expect(state.applySnapshot.mock.calls[0][0].position.y).toBeGreaterThan(0.5)
+  })
+
+  it('uses E for world-up movement while Q moves down', () => {
+    controller.handlePointerDown(new MouseEvent('mousedown', { button: 2 }))
+    controller.handleKeyDown(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE' }))
+    controller.update(0.1)
+    expect(state.applySnapshot.mock.calls[0][0].position.y).toBeGreaterThan(0.5)
+    state.applySnapshot.mockClear()
+
+    controller.handleKeyUp(new KeyboardEvent('keyup', { key: 'e', code: 'KeyE' }))
+    controller.handleKeyDown(new KeyboardEvent('keydown', { key: 'q', code: 'KeyQ' }))
+    controller.update(0.1)
+    expect(state.applySnapshot.mock.calls[0][0].position.y).toBeLessThan(-0.5)
+  })
+
+  it('clears held input when disabled between sessions', () => {
+    controller.handleKeyDown(new KeyboardEvent('keydown', { key: 'w' }))
+    controller.handlePointerDown(new MouseEvent('mousedown', { button: 0 }))
+    controller.disable()
+    controller.enable()
+    expect(controller.isRotating()).toBe(false)
+    // Re-hold RMB so `update()` actually runs. The point of the test is that the
+    // 'w' held across the disable is gone: with no keys left the camera must
+    // still be reported at the origin instead of drifting.
+    controller.handlePointerDown(new MouseEvent('mousedown', { button: 2 }))
+    controller.update(0.1)
+    expect(state.applySnapshot).toHaveBeenLastCalledWith({ position: { x: 0, y: 0, z: 0 } }, 'editor')
+  })
+})

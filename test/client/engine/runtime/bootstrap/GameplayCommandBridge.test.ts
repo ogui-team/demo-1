@@ -32,6 +32,14 @@ describe('GameplayCommandBridge', () => {
       healths: {
         getHealth: vi.fn(() => 60),
       },
+      // The damage event carries the victim's world position, read out of the
+      // kernel's position buffer. Without it the handler throws
+      // `this.kernel.positions.getReadBuffer is not a function` before it can
+      // enqueue anything, so the first case failed with no assertion output at
+      // all. Three components per entity, and entity 1 sits at (4, 5, 6).
+      positions: {
+        getReadBuffer: vi.fn(() => [0, 0, 0, 4, 5, 6]),
+      },
     }
     bridge = new GameplayCommandBridge(kernel, {})
   })

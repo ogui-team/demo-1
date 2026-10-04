@@ -16,7 +16,9 @@ import {
   createAvatarGroup,
   disposeAvatarGroup,
   normalizeAvatarAppearance,
+  setAvatarEquippedItem,
 } from './AvatarBuilder';
+import { ReplicatedPlayerState } from './ReplicatedPlayerState';
 
 type CharacterDashboardPanel = { sync(): void; getElement(): HTMLElement; destroy(): void };
 type CharacterDashboardSource = any;
@@ -55,6 +57,15 @@ export interface NetworkPlayerPayload {
   dead?: boolean;
   name?: string;
   statusMovementModifier?: StatusMovementModifier;
+  /**
+   * Authoritative equipment. Previously absent from this interface entirely,
+   * which is why no remote avatar ever showed a weapon: the field was on the
+   * wire, `MultiplayerClient` read it for `inventory_state_sync`, and the array
+   * stopped there.
+   */
+  equipment?: string[];
+  /** The server's notion of which slot is active. Wins over `equipment[0]`. */
+  activeWeaponId?: string;
 }
 
 function vectorDistance(left: Vector3, right: Vector3): number {
@@ -102,6 +113,20 @@ interface PlayerRecord {
   pendingSnapshots: BufferedRemoteSnapshot[];
   lastQueuedSnapshotTimestamp: number;
   lastSeenSnapshotTimestamp: number;
+  /**
+   * The `replicatedInstance` handed to `NetworkSyncSystem.bindRemotePlayer`.
+   *
+   * Owned by this record, created once at spawn, and handed over rather than
+   * registered from here: `PlayerModelSystem` is in 2-systems and the binding
+   * lives in 3-network, so the call goes out through `syncRemotePlayerBindings`
+   * with a narrow callback rather than this system importing the network layer.
+   *
+   * `applyReplicatedState` writes into it; `PlayerModelSystem` reads it to
+   * decide when the held-item mesh needs rebuilding.
+   */
+  replicatedState: ReplicatedPlayerState;
+  /** Equipment signature the mesh was last built for, so we rebuild on change only. */
+  renderedEquipmentId: string;
 }
 
 const DEAD_COLOR           = 0x555555;
@@ -152,6 +177,15 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private localAvatarLastZ = 0;
   private localAvatarMotionInitialized = false;
   private localPresentationMovementState = { isCrouching: false, isAirborne: false };
+  /**
+   * Players pruned since the last `releaseRemotePlayerBindings` call.
+   *
+   * The network layer's binding map is keyed by player id and outlives this
+   * system's records, so a prune has to be reported upward or the sync system
+   * keeps a destroyed entity alive as a replication target. Collected during
+   * the prune loop and drained by the coordinator.
+   */
+  private readonly staleBindingPlayerIds: Set<string> = new Set();
   private lastUpdateDt = 1 / 60;
   private snapshotInterpolationDelayMs = 50;
   private expectedSnapshotIntervalMs = 1000 / 60;
@@ -198,16 +232,49 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       metrics: {
         trackedPlayers: this.players.size,
         activeModels: this.playerGroups.size,
+        // Groups that are actually in the scene graph AND not flagged hidden.
+        // `activeModels` counts the same groups and is therefore NOT a
+        // visibility number — reading it as one is what made the multiplayer
+        // diagnosis subtract a phantom local avatar from it.
+        visibleModels: this.countVisibleGroups(),
         localPlayerId: this.localPlayerId || null,
         localPlayerEntityId: this.localPlayerEntity?.id ?? null,
         localAvatarVisible: this.localAvatarVisible,
         hasSystemContext: this.systemContext !== null,
         entityRegistrySize: this.entityRegistry.size,
         samplePlayerIds: [...this.players.keys()].slice(0, 12),
+        // World position per tracked player, so the diagnosis can say HOW FAR
+        // the partner is instead of only that nothing is drawn.
+        samplePlayerPositions: this.collectPlayerPositions(),
       },
       localAppearance: this.localAppearance,
       localPresentationMovementState: { ...this.localPresentationMovementState },
     };
+  }
+
+  /**
+   * Remote avatar groups that are in the scene AND not hidden.
+   *
+   * Deliberately counts `playerGroups` and nothing else. The local avatar lives
+   * in its own group outside this map, so a caller that wants to know "how many
+   * partners are on screen" must not subtract one: doing so turned a healthy
+   * two-player session into a permanent "0 of 1 remote avatars visible".
+   */
+  private countVisibleGroups(): number {
+    let visible = 0;
+    for (const group of this.playerGroups.values()) {
+      if (group.visible && group.parent === this.scene) visible += 1;
+    }
+    return visible;
+  }
+
+  private collectPlayerPositions(): Record<string, { x: number; y: number; z: number }> {
+    const result: Record<string, { x: number; y: number; z: number }> = {};
+    for (const [playerId, record] of this.players.entries()) {
+      const position = record.entity.getPosition();
+      result[playerId] = { x: position.x, y: position.y, z: position.z };
+    }
+    return result;
   }
 
   getMovementDebugStates(): Array<any> {
@@ -424,6 +491,14 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     if (playerId === this.localPlayerId) return;
     if (this.players.has(playerId)) return;
 
+    // A respawn, a zone re-entry or a hard reset can bring back a player whose
+    // binding was queued for release. Drop the pending release: the coordinator
+    // drains this set right AFTER it binds every live record, so a stale id
+    // that has since become live again would unbind a healthy player one
+    // statement after binding it — and the mirror would go silent until the
+    // next full resync, with nothing in the logs to say why.
+    this.staleBindingPlayerIds.delete(playerId);
+
     let registryEntry = this.entityRegistry.get(playerId);
     if (!registryEntry) {
       registryEntry = this.upsertEntityRegistryEntry(playerId, playerId, 'initializing');
@@ -471,7 +546,18 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       isAirborne: false,
       pendingSnapshots: [],
       lastQueuedSnapshotTimestamp: 0,
+      // Engine clock, not the server clock. Every writer of
+      // `lastSeenSnapshotTimestamp` is compared against
+      // `Math.max(snapshotTimestamp, Engine.time.now())`, and the engine value
+      // is the floor of that pair, so seeding a server-clock value here would
+      // let a record that the server already stopped sending survive the
+      // prune for as long as the two clocks differ.
       lastSeenSnapshotTimestamp: Engine.time.now(),
+      // One mirror per remote player, created here and handed to the network
+      // layer on the next `syncRemotePlayerBindings`. Allocated at spawn, not
+      // per snapshot — the snapshot path reuses this exact instance.
+      replicatedState: new ReplicatedPlayerState(),
+      renderedEquipmentId: '',
     };
     this.players.set(playerId, record);
     this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'bound');
@@ -500,6 +586,76 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
   // ─── Sync / update from network ────────────────────────────────────────────
 
+  /**
+   * Hand each live remote player's `replicatedInstance` to the network layer.
+   *
+   * Called after `syncFromPayload` from the runtime coordinator, in the same
+   * frame the records were created or refreshed. Registering the binding is
+   * idempotent (`bindRemotePlayer` short-circuits on an unchanged instance), so
+   * this is safe at snapshot rate.
+   *
+   * The indirection through a callback is a layer boundary, not indirection for
+   * its own sake: this system is 2-systems, `NetworkSyncSystem` is 3-network, and
+   * a 2 → 3 import is the direction the architecture forbids. The coordinator in
+   * 4-runtime owns the wiring for both sides.
+   */
+  syncRemotePlayerBindings(
+    bind: (playerId: string, entity: Entity, replicatedInstance: ReplicatedPlayerState) => void,
+  ): void {
+    for (const [playerId, record] of this.players.entries()) {
+      bind(playerId, record.entity, record.replicatedState);
+    }
+  }
+
+  /**
+   * Release the network-layer binding for players that no longer exist here.
+   *
+   * The sync system's delta baseline and binding map are keyed by player id and
+   * would otherwise keep a destroyed entity alive as a replication target.
+   */
+  releaseRemotePlayerBindings(
+    unbind: (playerId: string) => void,
+  ): void {
+    if (this.staleBindingPlayerIds.size === 0) return;
+    for (const playerId of this.staleBindingPlayerIds) {
+      // Second guard, behind the one in `spawnPlayer`. This runs immediately
+      // after the coordinator has bound every live record, so unbinding an id
+      // that has a record again would tear down a binding that was just
+      // established. Cheap, and it makes the invariant local instead of
+      // depending on the caller's ordering.
+      if (this.players.has(playerId)) continue;
+      unbind(playerId);
+    }
+    this.staleBindingPlayerIds.clear();
+  }
+
+  /**
+   * Apply authoritative equipment to the avatar's held-item mesh.
+   *
+   * Only rebuilds when the visible item actually changed. The server re-sends
+   * the full `equipment` array on every snapshot, and a naive implementation
+   * would construct and discard a mesh 60 times a second per player for an
+   * unchanged weapon. `ReplicatedPlayerState.hasEquipmentChanged` does the
+   * element-wise compare; the `renderedEquipmentId` guard is the second line of
+   * defence for the `activeWeaponId`-only case.
+   */
+  private syncEquipmentMesh(playerId: string, record: PlayerRecord, equipment: readonly string[] | undefined, activeWeaponId: string | undefined): void {
+    if (equipment !== undefined) {
+      record.replicatedState.equipment = Array.isArray(equipment) ? equipment : [];
+    }
+    if (activeWeaponId !== undefined) {
+      record.replicatedState.activeWeaponId = typeof activeWeaponId === 'string' ? activeWeaponId : '';
+    }
+
+    const visibleItemId = record.replicatedState.getVisibleItemId();
+    if (visibleItemId === record.renderedEquipmentId) return;
+    record.renderedEquipmentId = visibleItemId;
+
+    const group = this.playerGroups.get(playerId);
+    if (!group) return;
+    setAvatarEquippedItem(group, visibleItemId);
+  }
+
   syncFromPayload(entities: NetworkPlayerPayload[], snapshotTimestamp = Engine.time.now()): void {
     this.refreshEntityRegistryFromSnapshot(entities, snapshotTimestamp);
     const seenRemotePlayerIds = new Set<string>();
@@ -520,6 +676,10 @@ export class PlayerModelSystem implements CharacterDashboardSource {
             if (we.isCrouching !== undefined) created.isCrouching = we.isCrouching;
             if (we.isAirborne !== undefined) created.isAirborne = we.isAirborne;
             created.lastSeenSnapshotTimestamp = snapshotTimestamp;
+            // Equipment is applied BEFORE `syncRemotePlayerBindings` runs, so the
+            // first mesh the peer sees is already the right one rather than a
+            // bare-handed avatar that fills in a frame later.
+            this.syncEquipmentMesh(we.id, created, we.equipment, we.activeWeaponId);
           }
         } else {
           seenRemotePlayerIds.add(we.id);
@@ -527,6 +687,10 @@ export class PlayerModelSystem implements CharacterDashboardSource {
           if (we.statusMovementModifier !== undefined) existing.statusMovementModifier = we.statusMovementModifier;
           if (we.isCrouching !== undefined) existing.isCrouching = we.isCrouching;
           if (we.isAirborne !== undefined) existing.isAirborne = we.isAirborne;
+          if (we.health !== undefined && Number.isFinite(we.health)) {
+            existing.replicatedState.health = we.health;
+          }
+          this.syncEquipmentMesh(we.id, existing, we.equipment, we.activeWeaponId);
 
           const currentGroup = this.playerGroups.get(we.id);
           const pos: Vector3 = we.position
@@ -543,13 +707,32 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       }
     }
 
-    if (seenRemotePlayerIds.size > 0) {
-      const now = Math.max(snapshotTimestamp, Engine.time.now());
-      for (const [playerId, record] of this.players.entries()) {
-        if (seenRemotePlayerIds.has(playerId)) continue;
-        if (now - record.lastSeenSnapshotTimestamp < REMOTE_STALE_PRUNE_MS) continue;
-        this.removePlayer(playerId);
-      }
+    // Prune unconditionally.
+    //
+    // This block used to be gated on `seenRemotePlayerIds.size > 0`, which is
+    // the one condition under which the prune has nothing to do. The set is
+    // populated only from the loop above, and the loop skips the local player —
+    // so in a room containing exactly one partner who has walked out of the
+    // server's relevance radius, the snapshot carries the local player alone,
+    // the set is EMPTY, and the whole prune is skipped. The guard that exists
+    // to detect "the peer set shrank" was therefore gated on "the peer set is
+    // non-empty", and could never observe the transition it was written for.
+    //
+    // The bug only reproduced botless. Bots are force-included server-side
+    // (SnapshotBroadcast), so a bot id kept the set non-empty on every tick and
+    // the prune ran — which is exactly why the two-human test looked fine
+    // whenever a bot was present and leaked a permanent ghost avatar without
+    // one: the departed partner froze at their last interpolated position,
+    // kept their walk pose, stayed lit and hittable, and was never removed.
+    //
+    // The debounce below is what makes running this on an empty set safe: a
+    // single dropped snapshot cannot evict anyone, so a transient gap in the
+    // stream does not make avatars blink.
+    const pruneNow = Math.max(snapshotTimestamp, Engine.time.now());
+    for (const [playerId, record] of this.players.entries()) {
+      if (seenRemotePlayerIds.has(playerId)) continue;
+      if (pruneNow - record.lastSeenSnapshotTimestamp < REMOTE_STALE_PRUNE_MS) continue;
+      this.removePlayer(playerId);
     }
   }
 
@@ -670,10 +853,14 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
   removePlayer(playerId: string): void {
     const rec = this.players.get(playerId);
-    const removedEntityId = rec?.entity.id ?? null;
+    const removedEntityId = rec?.entity?.id ?? null;
     if (rec) {
       this.entityManager.destroyEntity(rec.entity);
       this.players.delete(playerId);
+      // Tell the network layer its binding is orphaned. The sync system holds
+      // the entity reference and would keep applying snapshots to a destroyed
+      // entity for as long as the id stayed in its map.
+      this.staleBindingPlayerIds.add(playerId);
     }
 
     this.appearanceUnsubs.get(playerId)?.();
@@ -1034,6 +1221,13 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     group.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       if (obj.userData.isHitbox) return;
+      // Equipment meshes are excluded on purpose. The recolour below works by
+      // comparing each mesh's `_baseColor` against the current body/leg/skin
+      // colour, and an equipment mesh carries its own `_baseColor` from
+      // `EQUIPMENT_PROFILES`. A player whose leg colour happens to equal a
+      // weapon colour would otherwise have their weapon silently recoloured to
+      // match their trousers on every appearance update.
+      if (obj.userData.isEquipmentMesh) return;
       const mat = obj.material as THREE.MeshLambertMaterial;
       const base = obj.userData._baseColor as number | undefined;
       if (base === undefined) return;

@@ -1,8 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { gameBus } from '../../../../../client/src/engine/core/EventBus'
 
+// Minimal by design — the bootstrap graph is mocked away — but it has to carry
+// every method the handlers actually call. `runtimeEventHandlers.ts:134` asks
+// `isPlayerReady(activePlayerId)`, which this stub did not provide, so all eight
+// cases threw `getEntityManager(...)?.isPlayerReady is not a function` while
+// being registered.
 vi.mock('../../../../../client/src/engine/foundation/Engine', () => ({
-  getEntityManager: vi.fn(() => ({ markPlayerPhaseReady: vi.fn() })),
+  getEntityManager: vi.fn(() => ({
+    markPlayerPhaseReady: vi.fn(),
+    isPlayerReady: vi.fn(() => false),
+  })),
 }))
 
 import { bootstrapRuntimeEventHandlers } from '../../../../../client/src/engine/runtime/bootstrap/runtimeEventHandlers'
@@ -28,7 +36,21 @@ describe('bootstrapRuntimeEventHandlers', () => {
       getLocalFreeplayPlayerId: vi.fn(() => 'player-1'),
       syncHealthChannelsFromGAS: vi.fn(),
     }
-    weaponSystem = { equip: vi.fn() }
+    // `runtimeEventHandlers.ts:100/:104/:110` also call `registerInstance`,
+    // `setEnhancement` and `equipInstance` on the INVENTORY_READY path. A stub
+    // carrying only `equip` fails that case with `registerInstance is not a
+    // function`, so the whole surface the handlers touch is listed here rather
+    // than discovered one crash at a time.
+    //
+    // `registerInstance` returns a BOOLEAN the handler branches on
+    // (`if (!weaponSystem.registerInstance(...)) continue`), so the stub has to
+    // answer one. `vi.fn()` returns undefined, which is falsy: the handler
+    // skipped every item and nothing downstream ran.
+    weaponSystem = {
+      registerInstance: vi.fn(() => true),
+      setEnhancement: vi.fn(),
+      equipInstance: vi.fn(),
+    }
     stateManager = { set: vi.fn(), get: vi.fn() }
     networkSyncSystem = { setPlayerInitReady: vi.fn() }
     const eventHandlers: Record<string, Function> = {}
@@ -84,7 +106,14 @@ describe('bootstrapRuntimeEventHandlers', () => {
       ],
     })
 
-    expect(weaponSystem.equip).toHaveBeenCalledWith('player-1', 'pistol')
+    // `equip(playerId, weaponId)` is not what the handler calls, and has not been
+    // for a while: the grid inventory is instance-based, so the bridge registers
+    // each grid item as a combat instance and equips by INSTANCE. Asserting
+    // `equip('player-1', 'pistol')` here was asserting an older contract, and it
+    // never noticed that the double's `registerInstance` returned undefined and
+    // short-circuited the whole loop.
+    expect(weaponSystem.registerInstance).toHaveBeenCalledWith('player-1', 'item-1', 'pistol')
+    expect(weaponSystem.equipInstance).toHaveBeenCalledWith('player-1', 'item-1')
     expect(stateManager.set).toHaveBeenCalledWith('player.player-1.inventory', expect.any(Object))
   })
 

@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../../../../client/src/engine/foundation/Engine', () => ({
+// Partial: the closed eight-getter literal this replaces did not cover
+// `phase6CoordinatorWiring.ts:2`, which imports `markBootstrapComplete` from the
+// public-api barrel.
+vi.mock('../../../../../client/src/engine/foundation/Engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../../client/src/engine/foundation/Engine')>()),
   getStateManagerInstance: vi.fn(),
   getEngineController: vi.fn(),
   getSystemContext: vi.fn(),
@@ -15,7 +19,6 @@ import * as Engine from '../../../../../client/src/engine/foundation/Engine'
 import {
   bootstrapPhase1_CoreRuntime,
   bootstrapPhase2_RenderingRuntime,
-  executeBootstrapPhases,
 } from '../../../../../client/src/engine/runtime/bootstrap/phases'
 
 describe('bootstrap phases', () => {
@@ -67,11 +70,30 @@ describe('bootstrap phases', () => {
     expect(() => bootstrapPhase2_RenderingRuntime(ctx)).toThrow('[Phase 2] Engine scene not initialized')
   })
 
-  it('executes bootstrap phases and returns a valid phase context', async () => {
-    const ctx = await executeBootstrapPhases()
-
-    expect(ctx.stateManager).toBe(fakeStateManager)
-    expect(ctx.systemContext).toBe(fakeSystemContext)
-    expect(ctx.engineController).toBe(fakeEngineController)
-  })
+  // There is deliberately NO "runs all six phases in order" test here.
+  //
+  // One used to exist and called `executeBootstrapPhases()`, which has never been
+  // exported — `bootstrap/phases.ts` is a 21-line re-export barrel and nothing
+  // else. So the test asserted a function that does not exist, and its failure
+  // named that phantom rather than any product code.
+  //
+  // The real orchestrator is `bootstrapRuntime` in bootstrapClientRuntime.ts, and
+  // a test of IT is not worth writing — it fails the same "no theatre" standard
+  // for concrete reasons:
+  //   - the body is 2620 lines with NO injection point: its one parameter is
+  //     `Record<string, unknown>` and is never read, so nothing can be injected;
+  //   - it pulls ~40 getters off the Engine facade and feeds them into
+  //     constructors as non-null assertions, so the mock would have to be the
+  //     engine;
+  //   - it calls `Engine.start()`, allocates a 512x512 navigation grid, requests
+  //     Web Audio and writes ~20 window globals;
+  //   - its `isRuntimeInitialized` latch has no reset, so one file gets one run.
+  //
+  // And the coverage would be worthless even if it ran: Phase 1 and Phase 2 are
+  // NEVER called by that function. It runs 4 -> 3 -> 5 -> 6, inlining what is
+  // left of 1 and 2 by hand. A test pinning "the order" would pin an order the
+  // product does not have.
+  //
+  // The phases are tested individually instead, which is what the split is for:
+  // 1 and 2 here, 3/4/5/6 in BootstrapPhaseContracts.test.ts.
 })

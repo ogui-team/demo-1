@@ -17,6 +17,7 @@ import { AuthAvatarBadge } from '../../ui/docking/AuthAvatarBadge';
 import { CommandPalette } from '../../ui/docking/CommandPalette';
 import { EditorSelectionStore } from '../../ui/docking/EditorSelectionStore';
 import { GridSpawnLibrary } from '../../ui/docking/GridSpawnLibrary';
+import { ModelBrowserPanel } from '../../ui/docking/ModelBrowserPanel';
 import { HierarchyPanel } from '../../ui/docking/HierarchyPanel';
 import { InspectorPanel } from '../../ui/docking/InspectorPanel';
 import { SystemsPanel } from '../../ui/docking/SystemsPanel';
@@ -27,7 +28,22 @@ import type { LifecycleOrchestrator } from '../../debug/LifecycleOrchestrator';
 import { RendererRebindService } from '../RendererRebindService';
 import type { WorldBuildService } from '../WorldBuildService';
 import { EditorSyncBackListener } from '../EditorSyncBackListener';
+import type { ItemSpawnService } from '../spawn/ItemSpawnService';
 import type { UndoRedoSystem } from '../../../1-kernel/core/UndoRedoSystem';
+import { EditorInputSafetyGuard } from '../../editor/EditorInputSafetyGuard';
+import { WorldEnvironmentService } from '../../editor/WorldEnvironmentService';
+import type { SpawnLibraryMetadata } from '../../../4-runtime/ui/SpawnLibraryMetadata';
+
+/**
+ * `Entity.createEntity(type, transform)` requires BOTH position and rotation;
+ * a position-only literal does not satisfy the `Transform` contract. Logical
+ * groups/folders have no meaningful transform, so they are created at the
+ * origin with a zeroed rotation.
+ */
+const IDENTITY_TRANSFORM = {
+  position: { x: 0, y: 0, z: 0 },
+  rotation: { x: 0, y: 0, z: 0 },
+} as const;
 
 interface CreateRuntimeUiCompositionCoordinatorOptions {
   modeManager: ReturnType<typeof Engine.getModeManger> | null;
@@ -43,8 +59,12 @@ interface CreateRuntimeUiCompositionCoordinatorOptions {
   debugManager: { enable: () => void };
   lifecycleOrchestrator: LifecycleOrchestrator;
   worldBuildService: WorldBuildService | null;
+  levelPersistenceService: import('../LevelPersistenceService').LevelPersistenceService | null;
   rendererRebindService: RendererRebindService | null;
   undoRedoSystem: UndoRedoSystem;
+  itemSpawnService: ItemSpawnService;
+  getPlayExitPolicy?: () => 'discard' | 'keep';
+  setPlayExitPolicy?: (policy: 'discard' | 'keep') => void;
 }
 
 export async function createRuntimeUiCompositionCoordinator(
@@ -58,6 +78,10 @@ export async function createRuntimeUiCompositionCoordinator(
   const dockLayout = new EditorDockLayout();
   const selectionStore = new EditorSelectionStore();
   const cleanupFns: Array<() => void> = [];
+  cleanupFns.push(() => editorSyncBackListener.destroy());
+  const placementLifecycleController = new AbortController();
+  const placementSignal = placementLifecycleController.signal;
+  cleanupFns.push(() => placementLifecycleController.abort());
   const applyEditorUndo = (): void => {
     options.undoRedoSystem.undo();
   };
@@ -200,12 +224,6 @@ export async function createRuntimeUiCompositionCoordinator(
     updateStatusBadge();
   };
 
-  const handleBeforeUnload = (event: BeforeUnloadEvent): void => {
-    if (!isDirty) return;
-    event.preventDefault();
-    event.returnValue = 'You have unsaved editor changes. Leave without saving?';
-  };
-
   const loadRecoveryState = (): void => {
     if (!isLocalStorageAvailable()) return;
     const recoveryMarker = window.localStorage.getItem(RECOVERY_STATUS_KEY);
@@ -244,48 +262,90 @@ export async function createRuntimeUiCompositionCoordinator(
     if (persistenceActionInFlight) return;
     persistenceActionInFlight = true;
     try {
-    if (!await buildWorld('save')) return;
-    const name = promptForMapName('Save');
-    if (!name) return;
-    const saved = Engine.saveMap(name);
-    if (!saved) {
-      window.alert(`Unable to save map "${name}".`);
-      return;
-    }
-    markClean();
+      const persistence = options.levelPersistenceService;
+      if (persistence) {
+        const result = await persistence.save('autosave_level');
+        if (!result.success) {
+          window.alert(result.reason ?? 'Save World failed.');
+          return;
+        }
+        markClean();
+        return;
+      }
+      if (!await buildWorld('save')) return;
+      const name = promptForMapName('Save');
+      if (!name) return;
+      const saved = Engine.saveMap(name);
+      if (!saved) {
+        window.alert(`Unable to save map "${name}".`);
+        return;
+      }
+      markClean();
     } finally {
       persistenceActionInFlight = false;
     }
+  };
+  const loadCurrentSlot = async (): Promise<void> => {
+    const persistence = options.levelPersistenceService;
+    if (!persistence) {
+      window.alert('Level persistence service is unavailable.');
+      return;
+    }
+    const result = await persistence.load('autosave_level');
+    if (!result.success) {
+      window.alert(result.reason ?? 'Load World failed.');
+      return;
+    }
+    markDirty();
+    hierarchyPanel.renderRows();
+    window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+  };
+  const newLevel = (): void => {
+    const persistence = options.levelPersistenceService;
+    if (!persistence) {
+      window.alert('Level persistence service is unavailable.');
+      return;
+    }
+    const cleared = persistence.clearLevel();
+    Engine.getSelectionSystem()?.clearSelection();
+    selectionStore.clear();
+    markDirty();
+    hierarchyPanel.renderRows();
+    window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+    console.info('[LevelPersistence] New level created', cleared);
   };
   const exportCurrentMap = async (): Promise<void> => {
     if (persistenceActionInFlight) return;
     persistenceActionInFlight = true;
     try {
-    if (!await buildWorld('export')) return;
-    const name = promptForMapName('Export');
-    if (!name) return;
-    let exported = '';
-    try {
-      exported = Engine.exportMap(name);
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Export failed.');
-      return;
-    }
-    const validation = options.worldBuildService?.validateExportPayload(exported) ?? { success: !!exported, reason: 'Export validation unavailable.' };
-    if (!exported || !validation.success) {
-      window.alert(`Unable to export map "${name}".`);
-      return;
-    }
+      const persistence = options.levelPersistenceService;
+      const name = promptForMapName('Export', 'level');
+      if (!name) return;
+      let exported = persistence?.exportJson() ?? '';
+      if (!exported) {
+        if (!await buildWorld('export')) return;
+        try {
+          exported = Engine.exportMap(name);
+        } catch (error) {
+          window.alert(error instanceof Error ? error.message : 'Export failed.');
+          return;
+        }
+      }
+      const validation = options.worldBuildService?.validateExportPayload(exported) ?? { success: !!exported, reason: 'Export validation unavailable.' };
+      if (!exported || !validation.success) {
+        window.alert(`Unable to export map "${name}".`);
+        return;
+      }
 
-    const blob = new Blob([exported], { type: 'application/json' });
-    const url = window.URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${name}.json`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.URL.revokeObjectURL(url);
+      const blob = new Blob([exported], { type: 'application/json' });
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${name}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(url);
     } finally {
       persistenceActionInFlight = false;
     }
@@ -315,12 +375,42 @@ export async function createRuntimeUiCompositionCoordinator(
 
       const fallbackName = ((typeof file.name === 'string' ? file.name : '') || '').replace(/\.json$/i, '').trim() || 'imported_map';
       const mapName = promptForMapName('Import', fallbackName) ?? fallbackName;
-      const result = Engine.importMap(json, mapName);
+      const result = options.levelPersistenceService
+        ? await options.levelPersistenceService.importJson(json, mapName)
+        : Engine.importMap(json, mapName);
       if (!result.success) {
         window.alert(`Import failed for "${mapName}".`);
         return;
       }
 
+      markDirty();
+      selectionStore.clear();
+      hierarchyPanel.renderRows();
+      window.dispatchEvent(new CustomEvent('editor:spawn-library-updated'));
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Import failed.');
+    } finally {
+      persistenceActionInFlight = false;
+    }
+  };
+  const importLevelFileByDrop = async (file: File): Promise<void> => {
+    if (persistenceActionInFlight) return;
+    persistenceActionInFlight = true;
+    try {
+      const json = await file.text();
+      const validation = options.worldBuildService?.validateExportPayload(json) ?? { success: !!json, reason: 'Export validation unavailable.' };
+      if (!validation.success) {
+        window.alert(`Invalid map JSON: ${validation.reason ?? 'Unknown format.'}`);
+        return;
+      }
+      const slot = (file.name || 'imported_map').replace(/\.json$/i, '').trim() || 'imported_map';
+      const result = options.levelPersistenceService
+        ? await options.levelPersistenceService.importJson(json, slot)
+        : Engine.importMap(json, slot);
+      if (!result.success) {
+        window.alert(`Import failed for "${slot}".`);
+        return;
+      }
       markDirty();
       selectionStore.clear();
       hierarchyPanel.renderRows();
@@ -346,6 +436,16 @@ export async function createRuntimeUiCompositionCoordinator(
     }
     return entity.type || 'Unknown Entity';
   };
+  const getHierarchyRowState = (entity: Entity) => {
+    const placement = entity.getComponent('editorPlacement')?.data as { kind?: unknown } | undefined;
+    const properties = entity.getComponent('editorProperties')?.data as { visible?: unknown } | undefined;
+    const locked = entity.getComponent('locked')?.data as { immovable?: unknown } | undefined;
+    return {
+      visible: properties?.visible !== false,
+      transformLocked: locked?.immovable === true,
+      isFolder: entity.type === 'EditorObject_Group' || placement?.kind === 'group',
+    };
+  };
 
   if (selectionSystem) {
     let syncingFromRuntimeSelection = false;
@@ -363,6 +463,7 @@ export async function createRuntimeUiCompositionCoordinator(
       });
 
       if (selectedIds.length === 1) {
+        console.log('[SelectionBridge] Forwarding selected entity to Inspector:', selectedIds[0]);
         selectionStore.selectEntity(selectedIds[0], labels[0]);
         return;
       }
@@ -438,9 +539,102 @@ export async function createRuntimeUiCompositionCoordinator(
   // NOTE: 'editorPlacement' must be checked at hierarchy-render time, not in onEntityCreated,
   // because components are attached after the entity-created event fires during deserialization.
   const isHierarchyEntity = (entity: { hasComponent: (k: string) => boolean; type: string }) =>
-    entity.hasComponent('editorPlacement') || entity.type === 'LocalPlayer' || entity.type === 'EditorObject_Room';
+    entity.hasComponent('editorPlacement')
+    || entity.type === 'LocalPlayer'
+    || entity.type === 'StaticLevelMarker'
+    || entity.type === 'EditorObject_Room'
+    || entity.type === 'EditorObject_RoomWalls'
+    || entity.type === 'EditorObject_RoomFloor'
+    || entity.type === 'EditorObject_RoomDecorations'
+    || entity.type === 'EditorObject_Group';
 
   const sceneGraph = Engine.getSceneGraph();
+  const groupSelected = (entityIds: string[]): string | null => {
+    if (!sceneGraph || !entityManager || entityIds.length < 2) return null;
+    const group = entityManager.createEntity('EditorObject_Group', IDENTITY_TRANSFORM);
+    group.addComponent({ name: 'editorPlacement', data: { serialize: true, kind: 'group', label: 'Folder' } });
+    group.addComponent({ name: 'editorProperties', data: { visible: true } });
+    for (const entityId of entityIds) sceneGraph.reparent(entityId, group.id);
+    gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { groupId: group.id });
+    return group.id;
+  };
+  const createFolder = (parentId: string | null): string | null => {
+    if (!entityManager) return null;
+    const folder = entityManager.createEntity('EditorObject_Group', IDENTITY_TRANSFORM);
+    folder.addComponent({ name: 'editorPlacement', data: { serialize: true, kind: 'group', label: 'Folder' } });
+    folder.addComponent({ name: 'editorProperties', data: { visible: true } });
+    if (parentId && sceneGraph) sceneGraph.reparent(folder.id, parentId);
+    gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId: folder.id, parentId });
+    selectionStore.selectEntity(folder.id, 'Folder');
+    return folder.id;
+  };
+  const collectSubtree = (entityId: string): string[] => {
+    if (!sceneGraph) return [entityId];
+    return [entityId, ...sceneGraph.getChildren(entityId).flatMap(collectSubtree)];
+  };
+  const setHierarchyVisibility = (entityId: string, visible: boolean, recursive: boolean): boolean => {
+    if (!entityManager) return false;
+    // Static level markers own no entity mesh; the eye icon must drive the
+    // real level-group meshes behind the row.
+    if (options.worldRuntime.setStaticLevelMarkerVisible(entityId, visible)) {
+      gameBus.emit('stateMutation', { source: 'EditorHierarchy', path: 'staticLevel.visible', changedCount: 1 });
+      return true;
+    }
+    const ids = recursive ? collectSubtree(entityId) : [entityId];
+    for (const id of ids) {
+      const entity = entityManager.getEntity(id);
+      if (!entity) continue;
+      const properties = entity.getComponent('editorProperties');
+      entity.addComponent({
+        name: 'editorProperties',
+        data: { ...(properties?.data ?? {}), visible },
+      });
+      const mesh = Engine.getEntityRenderer()?.getMeshForEntity(id);
+      if (mesh) {
+        mesh.userData.editorHidden = !visible;
+        mesh.visible = visible && mesh.userData.forceHidden !== true;
+      }
+      entity.touch();
+    }
+    gameBus.emit('stateMutation', { source: 'EditorHierarchy', path: 'entities.editorProperties.visible', changedCount: ids.length });
+    return true;
+  };
+  const setHierarchyTransformLocked = (entityId: string, locked: boolean, recursive: boolean): boolean => {
+    if (!entityManager) return false;
+    const ids = recursive ? collectSubtree(entityId) : [entityId];
+    for (const id of ids) {
+      const entity = entityManager.getEntity(id);
+      if (!entity || entity.type === 'WorldGround' || entity.type === 'EditorObject_Floor') continue;
+      if (entity.type === 'EditorObject_Group') continue;
+      if (locked) entity.addComponent({ name: 'locked', data: { reason: 'editor_hierarchy', immovable: true } });
+      else entity.removeComponent('locked');
+      entity.touch();
+    }
+    Engine.getGizmoSystem()?.refreshSelectedTransform();
+    gameBus.emit('stateMutation', { source: 'EditorHierarchy', path: 'entities.locked', changedCount: ids.length });
+    return true;
+  };
+  const renameHierarchyEntity = (entityId: string, newName: string): boolean => {
+    gameBus.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName, timestamp: Date.now() });
+    return true;
+  };
+  const reparentEntity = (entityId: string, parentId: string | null): boolean => {
+    if (!sceneGraph) return false;
+    sceneGraph.reparent(entityId, parentId ?? undefined);
+    gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId, parentId });
+    return true;
+  };
+  const ungroupEntity = (entityId: string): boolean => {
+    if (!sceneGraph || !entityManager) return false;
+    const group = entityManager.getEntity(entityId);
+    if (!group || group.type !== 'EditorObject_Group') return false;
+    for (const childId of [...sceneGraph.getChildren(entityId)]) {
+      sceneGraph.reparent(childId, undefined);
+    }
+    entityManager.destroyEntity(entityId);
+    gameBus.emit('EDITOR_HIERARCHY_INVALIDATED', { entityId });
+    return true;
+  };
 
   const hierarchyPanel = new HierarchyPanel({
     selectionStore,
@@ -452,6 +646,13 @@ export async function createRuntimeUiCompositionCoordinator(
           onHierarchyChanged: (callback) => sceneGraph.onHierarchyChanged(() => callback()),
         }
       : undefined,
+    groupSelected,
+    reparentEntity,
+    ungroupEntity,
+    createFolder,
+    setVisibility: setHierarchyVisibility,
+    setTransformLocked: setHierarchyTransformLocked,
+    renameEntity: renameHierarchyEntity,
     entityManager: {
       // Surface editor-placed entities AND the local player entity (if present).
       // The LocalPlayer type is the runtime avatar — show it so the user can see
@@ -462,14 +663,29 @@ export async function createRuntimeUiCompositionCoordinator(
           id: entity.id,
           type: entity.type,
           label: entity.type === 'LocalPlayer' ? 'Player' : getEntityLabel(entity),
+          ...getHierarchyRowState(entity),
         })),
       onEntityCreated: (callback) => entityManager?.onEntityCreated((entity) => {
-        if (!isHierarchyEntity(entity)) return;
-        callback({ id: entity.id, type: entity.type, label: entity.type === 'LocalPlayer' ? 'Player' : getEntityLabel(entity) });
+        queueMicrotask(() => {
+          if (!isHierarchyEntity(entity)) return;
+          callback({
+            id: entity.id,
+            type: entity.type,
+            label: entity.type === 'LocalPlayer' ? 'Player' : getEntityLabel(entity),
+            ...getHierarchyRowState(entity),
+          });
+        });
       }) ?? (() => {}),
       onEntityUpdated: (callback) => entityManager?.onEntityUpdated((entity) => {
-        if (!isHierarchyEntity(entity)) return;
-        callback({ id: entity.id, type: entity.type, label: entity.type === 'LocalPlayer' ? 'Player' : getEntityLabel(entity) });
+        queueMicrotask(() => {
+          if (!isHierarchyEntity(entity)) return;
+          callback({
+            id: entity.id,
+            type: entity.type,
+            label: entity.type === 'LocalPlayer' ? 'Player' : getEntityLabel(entity),
+            ...getHierarchyRowState(entity),
+          });
+        });
       }) ?? (() => {}),
       onEntityDestroyed: (callback) => entityManager?.onEntityDestroyed(callback) ?? (() => {}),
     },
@@ -477,12 +693,31 @@ export async function createRuntimeUiCompositionCoordinator(
   const topActionBar = new TopActionBar({
     selectionStore,
     onSelectTool: (tool) => {
+      if (tool === 'SPLINE') {
+        gameBus.emit('EDITOR_MODE_CHANGE_REQUESTED', {
+          mode: 'SPLINE_DRAFTING',
+          reason: 'dock_toolbar',
+          source: 'ui',
+          timestamp: Engine.time.now(),
+        });
+        return;
+      }
       gameBus.emit('EDITOR_TOOL_CHANGE_REQUESTED', {
         tool,
         reason: 'dock_toolbar',
         source: 'ui',
         timestamp: Engine.time.now(),
       });
+    },
+    getGameModes: () => options.engineGameModes.listModes().map((id) => {
+      const mode = options.engineGameModes.getMode(id);
+      return { id, label: mode?.displayName ?? id.toUpperCase() };
+    }),
+    getCurrentGameMode: () => options.engineController.getGameMode(),
+    onGameModeChange: (modeId) => {
+      if (!options.engineGameModes.getMode(modeId)) return;
+      options.engineController.setGameMode(modeId, 'editor-toolbar');
+      logEvent('engine', `Gamemode set to ${modeId} (editor toolbar)`);
     },
     onUndo: () => {
       applyEditorUndo();
@@ -502,12 +737,26 @@ export async function createRuntimeUiCompositionCoordinator(
       const snapSettings = gizmoSystem.getSnapSettings();
       gizmoSystem.setSnapSettings({ enabled: !snapSettings.enabled });
     },
+    onSetGridSnap: (translate) => {
+      Engine.getGizmoSystem()?.setSnapSettings({ translate, enabled: translate > 0 || Engine.getGizmoSystem()?.getSnapSettings().enabled === true });
+    },
+    onSetAngleSnap: (rotate) => {
+      Engine.getGizmoSystem()?.setSnapSettings({ rotate, enabled: rotate > 0 || Engine.getGizmoSystem()?.getSnapSettings().enabled === true });
+    },
+    onSetScaleSnap: (scale) => {
+      Engine.getGizmoSystem()?.setSnapSettings({ scale, enabled: scale > 0 || Engine.getGizmoSystem()?.getSnapSettings().enabled === true });
+    },
     getGizmoState: () => {
       const gizmoSystem = Engine.getGizmoSystem();
+      const snap = gizmoSystem?.getSnapSettings();
+      const mode = gizmoSystem?.getMode() ?? 'translate';
       return {
-        mode: gizmoSystem?.getMode() ?? 'translate',
-        orientation: gizmoSystem?.getOrientationMode() ?? 'world',
-        snapEnabled: gizmoSystem?.getSnapSettings().enabled ?? false,
+        mode,
+        orientation: mode === 'scale' ? 'local' : gizmoSystem?.getOrientationMode() ?? 'world',
+        snapEnabled: snap?.enabled ?? false,
+        translateSnap: snap?.translate ?? 0,
+        rotateSnap: snap?.rotate ?? 0,
+        scaleSnap: snap?.scale ?? 0,
       };
     },
     onToggleWallDraftingMode: () => {
@@ -537,12 +786,20 @@ export async function createRuntimeUiCompositionCoordinator(
         timestamp: Engine.time.now(),
       });
     },
+    onToggleEditorPlay: () => {
+      window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
+    },
+    getPlayExitPolicy: options.getPlayExitPolicy ?? (() => 'discard'),
+    setPlayExitPolicy: options.setPlayExitPolicy ?? (() => {}),
     onBuildWorld: () => {
       void buildWorld('toolbar');
     },
     onSave: () => { void saveCurrentMap(); },
+    onLoad: () => { void loadCurrentSlot(); },
+    onNewLevel: newLevel,
     onExport: () => { void exportCurrentMap(); },
     onImport: () => { void importMapFromJson(); },
+    onImportFile: (file) => { void importLevelFileByDrop(file); },
   });
 
   let placementSnapEnabled = true;
@@ -562,10 +819,23 @@ export async function createRuntimeUiCompositionCoordinator(
   updateStatusBadge();
   topActionBar.mountRight(statusContainer);
 
+  const inputSafetyGuard = new EditorInputSafetyGuard(
+    () => isDirty,
+    () => (typeof options.engineController.getRuntimeMode === 'function'
+      ? options.engineController.getRuntimeMode() === 'editor'
+      // 'editor' is a RUNTIME MODE, not an AppState. AppState has no such
+      // member, so `is('editor')` was always false and the guard never armed.
+      : options.engineController.is('play_in_editor')
+        || options.engineController.is('menu'))
+      || options.engineController.is('play_in_editor'),
+  );
   if (typeof window !== 'undefined') {
-    window.addEventListener('beforeunload', handleBeforeUnload, true);
+    inputSafetyGuard.attach();
     loadRecoveryState();
   }
+
+  const worldEnvironmentService = new WorldEnvironmentService({ modeManager: options.modeManager });
+  cleanupFns.push(() => worldEnvironmentService.destroy());
 
   const authAvatarBadge = new AuthAvatarBadge();
   const inspectorPanel = new InspectorPanel({
@@ -575,12 +845,13 @@ export async function createRuntimeUiCompositionCoordinator(
     },
     requestTool: (tool) => {
       if (tool === 'SPLINE') {
-        gameBus.emit('EDITOR_MODE_CHANGE_REQUESTED', {
-          mode: 'SPLINE_DRAFTING',
-          reason: 'inspector_tool',
-          source: 'ui',
-          timestamp: Engine.time.now(),
-        });
+        const coordinator = Engine.getEditorToolCoordinator();
+        coordinator?.setEditorMode('SPLINE_DRAFTING', 'inspector_tool', 'ui');
+        return;
+      }
+      const coordinator = Engine.getEditorToolCoordinator();
+      if (coordinator) {
+        coordinator.setActiveTool(tool, 'inspector_tool', 'ui');
         return;
       }
       gameBus.emit('EDITOR_TOOL_CHANGE_REQUESTED', {
@@ -593,23 +864,42 @@ export async function createRuntimeUiCompositionCoordinator(
   });
 
   // Create GridSpawnLibrary early so it can be used by syncInspectorSpawnLibrary
+  const spawnLibraryEntryAt = (prefabId: string, position: { x: number; y: number; z: number }): Entity | null => {
+    const spawned = options.itemSpawnService.spawnAt(prefabId, position, 'ui');
+    if (spawned) return spawned;
+
+    // Legacy built-in primitives/whitebox entries are not registered in the
+    // asset-backed PrefabSystem. Preserve their click/drop placement path via
+    // EditorMenu while procedural primitives use the authoritative prefab path.
+    const entry = Engine.getEditorMenu()?.getSpawnLibraryEntries()
+      ?.find((candidate) => candidate.prefabId === prefabId || candidate.id === prefabId);
+    const fallbackEntity = entry?.spawn?.(position) ?? null;
+    if (fallbackEntity) {
+      Engine.getSelectionSystem()?.selectEntity(fallbackEntity.id);
+    }
+    return fallbackEntity;
+  };
+
   const gridSpawnLibrary = new GridSpawnLibrary({
     entries: [],
     onSpawn: (prefabId) => {
-      // Randomize spawn position slightly to avoid debounce blocking repeated spawns
-      const basePosition = { x: 0, y: 0, z: 0 };
-      const randomOffset = 0.1;
-      const spawnPosition = {
-        x: basePosition.x + (Math.random() - 0.5) * randomOffset,
-        y: basePosition.y,
-        z: basePosition.z + (Math.random() - 0.5) * randomOffset,
-      };
-      gameBus.emit('EDITOR_SPAWN_PREFAB', {
-        prefabId,
-        position: spawnPosition,
-        source: 'ui',
-        timestamp: Engine.time.now(),
-      });
+      const renderer = Engine.getEngineRenderer();
+      if (!renderer) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      // A zero-sized canvas (dock not yet laid out, panel collapsed) makes the
+      // screen-space projection meaningless, and previously the ray then hit
+      // nothing and the object was created at a bogus world position. Fall back
+      // to the validated camera placement path in that case.
+      const hasUsableRect = rect.width > 0 && rect.height > 0;
+      const viewportCenter = hasUsableRect
+        ? options.itemSpawnService.resolveEditorScreenPosition(
+            rect.left + rect.width * 0.5,
+            rect.top + rect.height * 0.5,
+          )
+        : null;
+      const position = viewportCenter
+        ?? options.itemSpawnService.resolveGameplayCameraPosition();
+      spawnLibraryEntryAt(prefabId, position);
     },
   });
 
@@ -620,6 +910,7 @@ export async function createRuntimeUiCompositionCoordinator(
     description?: string;
     glyph?: string;
     accentColor?: string;
+    previewRenderData?: SpawnLibraryMetadata['previewRenderData'];
     buildSpawnRequest?: (position: { x: number; y: number; z: number }) => {
       entityType: string;
       position: { x: number; y: number; z: number };
@@ -627,19 +918,25 @@ export async function createRuntimeUiCompositionCoordinator(
       renderData: { meshType: string; color: number; geometry: Record<string, unknown> };
     } | null;
   }>): void => {
-    const sourceEntries = entries ?? Engine.getEditorMenu()?.getSpawnLibraryEntries() ?? [];
-    gridSpawnLibrary.setEntries(sourceEntries.map((entry) => ({
-      id: entry.id,
-      label: entry.label,
-      category: entry.category,
-      description: entry.description,
-      glyph: entry.glyph,
-      accentColor: entry.accentColor,
-      previewRenderData: entry.buildSpawnRequest?.({ x: 0, y: 0, z: 0 })?.renderData ?? undefined,
-    })));
+    const sourceEntries = entries ?? Engine.getEditorMenu()?.getCanonicalSpawnCatalog() ?? [];
+    gridSpawnLibrary.setEntries(sourceEntries.map((entry) => {
+      // `buildSpawnRequest` only exists on the editor-menu catalog, not on the
+      // asset-backed SpawnLibraryMetadata. Narrow before touching it.
+      const withSpawnRequest = entry as SpawnLibraryMetadata & {
+        buildSpawnRequest?: (position: { x: number; y: number; z: number }) => {
+          renderData: { meshType: string; color: number; geometry: Record<string, unknown> };
+        } | null;
+      };
+      return {
+        ...entry,
+        previewRenderData: entry.previewRenderData
+          ?? withSpawnRequest.buildSpawnRequest?.({ x: 0, y: 0, z: 0 })?.renderData
+          ?? undefined,
+      };
+    }));
   };
   syncInspectorSpawnLibrary();
-  window.addEventListener('editor:spawn-library-updated', ((event: Event) => {
+  const spawnLibraryUpdatedHandler = ((event: Event) => {
     const detail = (event as CustomEvent<{ entries?: Array<{
       id: string;
       label: string;
@@ -649,7 +946,11 @@ export async function createRuntimeUiCompositionCoordinator(
       accentColor?: string;
     }> }>).detail;
     syncInspectorSpawnLibrary(detail?.entries);
-  }) as EventListener);
+  }) as EventListener;
+  window.addEventListener('editor:spawn-library-updated', spawnLibraryUpdatedHandler);
+  cleanupFns.push(() => window.removeEventListener('editor:spawn-library-updated', spawnLibraryUpdatedHandler));
+  cleanupFns.push(gameBus.on('EDITOR_PREFAB_PLACED', () => hierarchyPanel.renderRows()));
+  cleanupFns.push(gameBus.on('EDITOR_HIERARCHY_INVALIDATED', () => hierarchyPanel.renderRows()));
 
   const renderer = Engine.getEngineRenderer();
   const viewportElement = renderer?.domElement ?? null;
@@ -822,13 +1123,10 @@ export async function createRuntimeUiCompositionCoordinator(
   let activeDragPrefabId: string | null = null;
   window.addEventListener('editor:spawn-library-drag-start', (evt) => {
     activeDragPrefabId = (evt as CustomEvent<{ prefabId: string }>).detail?.prefabId ?? null;
-  }, true);
+  }, { capture: true, signal: placementSignal });
   window.addEventListener('editor:spawn-library-drag-end', () => {
     activeDragPrefabId = null;
-  }, true);
-
-  const viewportPreviewRaycaster = new THREE.Raycaster();
-  const viewportPreviewMouse = new THREE.Vector2();
+  }, { capture: true, signal: placementSignal });
 
   const releasePlacementSession = (): void => {
     placementSession.state = 'idle';
@@ -877,28 +1175,23 @@ export async function createRuntimeUiCompositionCoordinator(
 
   const updatePlacementPreview = (clientX: number, clientY: number): void => {
     if (!placementSession.previewMesh || placementSession.state !== 'previewing') return;
-    const camera = Engine.getEngineCamera();
-    const activeRenderer = Engine.getEngineRenderer();
-    if (!camera || !activeRenderer) {
-      return;
-    }
-
-    const rect = activeRenderer.domElement.getBoundingClientRect();
-    viewportPreviewMouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    viewportPreviewMouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    viewportPreviewRaycaster.setFromCamera(viewportPreviewMouse, camera);
-
-    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const hitPoint = new THREE.Vector3();
-    const didIntersect = viewportPreviewRaycaster.ray.intersectPlane(groundPlane, hitPoint);
+    const worldPosition = options.itemSpawnService.resolveEditorScreenPosition(clientX, clientY);
     const material = placementSession.previewMesh.material as THREE.MeshBasicMaterial;
-    if (didIntersect) {
-      placementSession.previewMesh.position.set(hitPoint.x, 0.1, hitPoint.z);
+    if (worldPosition) {
+      // Restored here because `updatePlacementPreview` is the only thing that
+      // hides the preview, and a drag that passes over empty sky and then back
+      // onto valid ground must show its ghost again.
+      placementSession.previewMesh.visible = true;
+      placementSession.previewMesh.position.set(worldPosition.x, worldPosition.y + 0.1, worldPosition.z);
       material.color.set(0x44ccff);
       material.opacity = 0.28;
-      placementSession.position = { x: hitPoint.x, y: 0, z: hitPoint.z };
+      placementSession.position = worldPosition;
     } else {
-      placementSession.previewMesh.position.set(0, 0.1, 0);
+      // Hidden rather than parked at the origin. The preview used to move to
+      // (0, 0.1, 0) when the ray missed, which drew a valid-looking ghost in the
+      // middle of the scene — so an invalid drop looked *confirmed* right up to
+      // the moment the object appeared there.
+      placementSession.previewMesh.visible = false;
       material.color.set(0xff6644);
       material.opacity = 0.16;
       placementSession.position = null;
@@ -912,29 +1205,53 @@ export async function createRuntimeUiCompositionCoordinator(
     console.log('[EditorPlacement] Placement session cancelled:', reason);
   };
 
-  const finishPlacementSession = (clientX: number, clientY: number): void => {
-    if (placementSession.state !== 'previewing' || !placementSession.prefabId) {
-      releasePlacementSession();
+  const finishPlacementSession = (clientX: number, clientY: number, droppedPrefabId?: string): void => {
+    const prefabId = droppedPrefabId ?? placementSession.prefabId ?? activeDragPrefabId;
+    if (!prefabId) {
+      cleanupPlacementSession();
       return;
     }
+    if (placementSession.state === 'previewing') {
+      placementSession.state = 'committing';
+      updatePlacementPreview(clientX, clientY);
+    }
 
-    placementSession.state = 'committing';
-    updatePlacementPreview(clientX, clientY);
-
-    const prefabId = placementSession.prefabId;
-    const position = placementSession.position ?? { x: 0, y: 1, z: 0 };
+    // A miss must NOT become the world origin. The old `{ x: 0, y: 0.05, z: 0 }`
+    // fallback placed every unresolvable drop in the middle of the scene, which
+    // reads as "the drag dropped it in the wrong place" rather than "the drag had
+    // no ground under it". Refusing is the honest outcome, and the warning names
+    // the prefab so the gap is traceable.
+    const position = placementSession.position
+      ?? options.itemSpawnService.resolveEditorScreenPosition(clientX, clientY);
     removePlacementPreview();
     releasePlacementSession();
 
+    if (!position) {
+      console.warn('[EditorPlacement] Drop resolved to no ground point; nothing placed.', { prefabId, clientX, clientY });
+      return;
+    }
+
     // Arm auto-select before the event so it is guaranteed set when EDITOR_PREFAB_PLACED fires.
     autoSelectNextPlacedPrefab = true;
-
-    gameBus.emit('EDITOR_SPAWN_PREFAB', {
-      prefabId,
-      position,
-      source: 'ui',
-      timestamp: Engine.time.now(),
-    });
+    // Routed through `spawnLibraryEntryAt`, NOT `itemSpawnService.spawnAt`.
+    //
+    // These are two different resolvers and only one of them can place
+    // everything the library lists. `spawnAt` goes straight to `placePrefab`,
+    // which resolves prefab ids through `PrefabSystem` and procedural
+    // primitives through its own table — and answers `false` for the legacy
+    // editor entries. `arch` (label "Arch", category "Structures") is exactly
+    // such an entry: `canResolvePrefab('arch') === false` while
+    // `canResolvePrefab('castle_arch') === true`, so dragging the arch did
+    // nothing at all while every primitive and every real prefab worked.
+    //
+    // `spawnLibraryEntryAt` already carries the fallback to
+    // `EditorMenu.getSpawnLibraryEntries().spawn`, which is what makes those
+    // entries placeable at all — and the click-to-spawn path already used it.
+    // The drag path was the only one bypassing it, which is why dragging worked
+    // for some entries and silently did nothing for others.
+    if (!spawnLibraryEntryAt(prefabId, position)) {
+      console.warn('[EditorPlacement] Entry resolved but placed no entity.', { prefabId });
+    }
   };
 
   const cleanupPlacementSession = (): void => {
@@ -944,9 +1261,27 @@ export async function createRuntimeUiCompositionCoordinator(
 
   // Viewport drop routing is the single owner for prefab spawn commits.
   // Engine global drop hooks are intentionally not responsible for final placement.
+  //
+  // These listeners are bound in the CAPTURE phase on purpose. The editor dock
+  // stacks a CSS grid (z-index 2) above the canvas viewport layer (z-index 1)
+  // with `pointer-events: none`. A non-capturing listener still receives the
+  // events, but any future overlay that stops propagation in the bubble phase
+  // would silently kill the drop. Capture guarantees the viewport sees the
+  // drag first, and the gate below keeps it from swallowing unrelated drags
+  // (e.g. level-file imports) that other handlers own.
+  const hasPrefabPayloadTypes = (dataTransfer: DataTransfer | null | undefined): boolean => {
+    const types = dataTransfer?.types ? Array.from(dataTransfer.types) : [];
+    return types.includes('EDITOR_SPAWN_PREFAB')
+      || types.includes('application/x-editor-prefab')
+      || types.includes('application/json')
+      || types.includes('text/plain');
+  };
+  const isPrefabDragActive = (dataTransfer?: DataTransfer | null): boolean => {
+    return activeDragPrefabId !== null || hasPrefabPayloadTypes(dataTransfer);
+  };
+
   viewportElement?.addEventListener('dragover', (event) => {
-    const types = event.dataTransfer?.types ? Array.from(event.dataTransfer.types) : [];
-    if (!types.includes('EDITOR_SPAWN_PREFAB') && !types.includes('application/x-editor-prefab') && !activeDragPrefabId) {
+    if (!isPrefabDragActive(event.dataTransfer)) {
       return;
     }
     // getData() returns '' during dragover (browser security) — use activeDragPrefabId instead.
@@ -958,6 +1293,7 @@ export async function createRuntimeUiCompositionCoordinator(
     }
 
     event.preventDefault();
+    event.stopPropagation();
     if (event.dataTransfer) {
       event.dataTransfer.dropEffect = 'copy';
     }
@@ -965,37 +1301,113 @@ export async function createRuntimeUiCompositionCoordinator(
       createPlacementPreview(prefabId);
     }
     updatePlacementPreview(event.clientX, event.clientY);
-  });
+  }, { signal: placementSignal, capture: true });
   viewportElement?.addEventListener('dragleave', (event) => {
     if (!viewportElement) return;
     if (event.relatedTarget instanceof Node && viewportElement.contains(event.relatedTarget)) {
       return;
     }
     cancelPlacementSession('viewport_leave');
-  });
+  }, { signal: placementSignal });
   viewportElement?.addEventListener('drop', (event) => {
-    const prefabId = event.dataTransfer?.getData('EDITOR_SPAWN_PREFAB')
+    if (!isPrefabDragActive(event.dataTransfer)) return;
+    // Accept the drop before resolving the payload: browsers may withhold
+    // dataTransfer.getData() during the drop event for security reasons.
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+
+    let prefabId = event.dataTransfer?.getData('EDITOR_SPAWN_PREFAB')
       || event.dataTransfer?.getData('application/x-editor-prefab')
       || activeDragPrefabId;
     if (!prefabId) {
-      return;
+      try {
+        const rawPayload = event.dataTransfer?.getData('application/json');
+        const decoded = rawPayload ? JSON.parse(rawPayload) as { prefabId?: string; id?: string } : null;
+        prefabId = decoded?.prefabId || decoded?.id || event.dataTransfer?.getData('text/plain') || null;
+      } catch {
+        prefabId = event.dataTransfer?.getData('text/plain') || activeDragPrefabId;
+      }
     }
+    if (!prefabId) return;
+    finishPlacementSession(event.clientX, event.clientY, prefabId);
+  }, { signal: placementSignal, capture: true });
+
+  // WINDOW-level safety net for the prefab drop.
+  //
+  // This replaces a fallback that was bound to the dock root, which cannot work:
+  // the dock is a grid of `pointer-events: none` layers (the root, the grid, every
+  // slot, the center workspace) with only the panels and handles set to `auto`.
+  // A listener on such an element is still reached by events that *bubble* up
+  // from a hit-tested descendant, but it is never itself a hit target — so a drag
+  // that ends over one of the transparent regions (the gap between panels, the
+  // empty band above the bottom panel) had `event.target === body`, and no
+  // listener in the dock subtree could see the drop at all.
+  //
+  // The window is the only ancestor that cannot be defeated by layering. Both
+  // handlers are in the CAPTURE phase and sit outside every element the editor
+  // can mount, so no future overlay, z-index or pointer-events change can move a
+  // prefab drop out of reach.
+  //
+  // The `viewportElement` guard is what keeps this a NET rather than a second
+  // owner: a drop that landed on the canvas is already committed by the canvas
+  // listener above, and committing it twice would place two entities.
+  const isCanvasOwnedDrag = (target: EventTarget | null): boolean => {
+    if (!viewportElement || !(target instanceof Node)) return false;
+    return target === viewportElement || viewportElement.contains(target);
+  };
+
+  // Tighter gate than the canvas path on purpose. `isPrefabDragActive` also
+  // accepts a bare `text/plain` / `application/json` drag, which is safe for an
+  // element only the spawn library can reach but not at window altitude: a text
+  // selection dragged in from another tab would otherwise be committed to the
+  // world as a placement. The editor's own drag signal is the only payload
+  // trustworthy from up here, and the same `editor:spawn-library-drag-start` event
+  // that arms the canvas path sets it.
+  //
+  // Both handlers read `activeDragPrefabId` rather than `dataTransfer.getData()`:
+  // the browser blocks `getData()` for the whole `dragover` phase, so a payload
+  // read there would be an empty string and the drag would be rejected with
+  // nothing to show for it.
+  window.addEventListener('dragover', (event) => {
+    const prefabId = activeDragPrefabId;
+    if (!prefabId) return;
+    if (isCanvasOwnedDrag(event.target)) return; // Already handled by the canvas listener.
     event.preventDefault();
-    finishPlacementSession(event.clientX, event.clientY);
-  });
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    // Drive the preview here too, not just on the canvas. A preview created only
+    // in the canvas `dragover` is invisible for the whole stretch where the drag
+    // has left the panel but not yet reached the viewport, which is exactly the
+    // stretch where the user is deciding where to let go.
+    if (placementSession.state === 'idle' || placementSession.prefabId !== prefabId) {
+      createPlacementPreview(prefabId);
+    }
+    updatePlacementPreview(event.clientX, event.clientY);
+  }, { signal: placementSignal, capture: true });
+
+  window.addEventListener('drop', (event) => {
+    const prefabId = activeDragPrefabId;
+    if (!prefabId) return;
+    if (isCanvasOwnedDrag(event.target)) return; // Canvas listener owns this drop.
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    finishPlacementSession(event.clientX, event.clientY, prefabId);
+  }, { signal: placementSignal, capture: true });
+
   window.addEventListener('dragend', () => {
     cleanupPlacementSession();
-  }, true);
+  }, { capture: true, signal: placementSignal });
 
   let autoSelectNextPlacedPrefab = false;
 
-  gameBus.on('EDITOR_SPAWN_PREFAB', ({ source }) => {
+  cleanupFns.push(gameBus.on('EDITOR_SPAWN_PREFAB', ({ source }) => {
     if (source === 'ui') {
       autoSelectNextPlacedPrefab = true;
     }
-  });
+  }));
 
-  gameBus.on('EDITOR_PREFAB_PLACED', ({ entityId }) => {
+  cleanupFns.push(gameBus.on('EDITOR_PREFAB_PLACED', ({ entityId }) => {
     const entity = Engine.getEntityManager()?.getEntity(entityId);
     if (entity) {
       hierarchyPanel.updateRow(entityId, getEntityLabel(entity));
@@ -1007,7 +1419,7 @@ export async function createRuntimeUiCompositionCoordinator(
 
     autoSelectNextPlacedPrefab = false;
     Engine.getSelectionSystem()?.selectEntity(entityId);
-  });
+  }));
 
   const placementSessionEscapeHandler = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape') return;
@@ -1016,27 +1428,66 @@ export async function createRuntimeUiCompositionCoordinator(
     event.stopPropagation();
     cancelPlacementSession('escape');
   };
+  cleanupFns.push(() => window.removeEventListener('keydown', placementSessionEscapeHandler, true));
   window.addEventListener('keydown', placementSessionEscapeHandler, true);
-  window.addEventListener('ui:hard-reset-input-stack', () => {
+  const hardResetPlacementHandler = (): void => {
     autoSelectNextPlacedPrefab = false;
     cleanupPlacementSession();
-  }, true);
-  gameBus.on('ENGINE_RESET', () => {
+  };
+  cleanupFns.push(() => window.removeEventListener('ui:hard-reset-input-stack', hardResetPlacementHandler, true));
+  window.addEventListener('ui:hard-reset-input-stack', hardResetPlacementHandler, true);
+  cleanupFns.push(gameBus.on('ENGINE_RESET', () => {
     autoSelectNextPlacedPrefab = false;
     cleanupPlacementSession();
-  });
+  }));
 
-  options.modeManager?.registerListener({
+  const disposeModeListener = options.modeManager?.registerListener({
     onEnterEditor: () => {
+      options.setPlayExitPolicy?.('discard');
+      topActionBar.setPlayControlsVisible(false);
       autoSelectNextPlacedPrefab = false;
       cleanupPlacementSession();
     },
     onEnterPlay: () => {
+      topActionBar.setPlayControlsVisible(true);
       autoSelectNextPlacedPrefab = false;
       cleanupPlacementSession();
     },
   });
+  if (disposeModeListener) cleanupFns.push(disposeModeListener);
   const systemsPanel = new SystemsPanel();
+  /**
+   * Minecraft slice launch: a normal freeplay session with a block world on top.
+   *
+   * The order is load-bearing. A launch tears down and rebuilds the scene (level
+   * group, world objects, player spawn), so installing the slice first would put
+   * its meshes into a scene that is about to be cleared. Launching first also
+   * means the freeplay world is already standing when the slice arrives, which
+   * reads as a blocky island floating above it.
+   *
+   * `autoExitWithPlayMode` makes the slice tear itself down when the session
+   * ends, so returning to the menu does not leave a block world and a pack of
+   * mobs hovering over the main menu preview.
+   *
+   * Declared above the command palette on purpose: the palette entry below
+   * closes over it, and that is only safe while nothing between the two can
+   * await. Move it up if this ever grows an `await` in the middle.
+   */
+  const launchMinecraftSlice = async (): Promise<void> => {
+    try {
+      await Promise.resolve(options.gameLaunchCoordinator.startLocalFreeplay());
+    } catch (error) {
+      console.error('[MinecraftSlice] Freeplay launch failed, slice not installed:', error);
+      return;
+    }
+    try {
+      const { installMinecraftSlice } = await import('@engine/games/minecraft_slice/index');
+      installMinecraftSlice({ autoExitWithPlayMode: true });
+    } catch (error) {
+      console.error('[MinecraftSlice] Install after launch failed:', error);
+    }
+  };
+
   const commandPalette = new CommandPalette({
     commands: [
       {
@@ -1070,6 +1521,12 @@ export async function createRuntimeUiCompositionCoordinator(
         run: () => {
           window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
         },
+      },
+      {
+        id: 'minecraft-slice',
+        label: 'Minecraft Slice',
+        hint: 'Block world sandbox',
+        run: () => { void launchMinecraftSlice(); },
       },
       {
         id: 'undo-action',
@@ -1122,23 +1579,63 @@ export async function createRuntimeUiCompositionCoordinator(
   });
   const menuIdentityPanel = options.menuIdentitySystem.getElement();
 
-  // Create tabbed bottom panel with Systems and Spawn Library tabs
+  // Every registered model, previewable. Placed on a tab rather than replacing
+  // the spawn library because the two answer different questions: the spawn
+  // library is "what can I place", the model browser is "what does that look
+  // like". The browser also surfaces unresolved asset keys as flagged cards, so
+  // a declared-but-unbuilt model is visible here instead of only in a console
+  // warning nobody reads.
+  //
+  // `reload()` is deferred: the panel measures zero size until the dock lays
+  // out, and it skips rendering entirely when hidden, so the first real load
+  // happens when the tab is actually opened.
+  const modelBrowserPanel = new ModelBrowserPanel({
+    // No `onPick` is wired here, and that is the honest choice rather than a
+    // missing one. An asset key is not a prefab id, and the canonical spawn
+    // catalog does not expose asset keys to reverse-map — so the only action
+    // the key genuinely supports is copying it, which the panel already does.
+    // Wiring a spawn here would require inventing the key→prefab mapping, and a
+    // wrong guess silently places the wrong object in the world.
+  });
+
+  // ORDER IS INTENTIONAL, AND THE ORDER *IS* THE FEATURE.
+  //
+  // `TabbedBottomPanel` activates the first entry in this array, so array order
+  // decides both the button order and which tab opens. The Spawn Library leads
+  // because it is the only one of the three that PLACES things — it is what a
+  // level designer opens the editor to use.
+  //
+  // Systems used to lead, and it was the wrong default for two reasons: it is
+  // entirely read-only (no row, header or cell is interactive), and it consumed
+  // the full bottom dock to say so, which pushed the Spawn Library and Models
+  // tabs out of view. Its contents are still reachable behind the Show toggle —
+  // useful when something is misbehaving, which is exactly when you want it, and
+  // not what you want to look at while building.
   const tabbedBottomPanel = new TabbedBottomPanel([
-    {
-      id: 'systems-tab',
-      label: 'Systems',
-      content: systemsPanel.getElement(),
-    },
     {
       id: 'spawn-library-tab',
       label: 'Spawn Library',
       content: gridSpawnLibrary.getElement(),
     },
+    {
+      id: 'model-browser-tab',
+      label: 'Models',
+      content: modelBrowserPanel.getElement(),
+    },
+    {
+      id: 'systems-tab',
+      label: 'Systems',
+      content: systemsPanel.getElement(),
+    },
   ]);
 
   dockLayout.setPanel('left', 'Hierarchy', hierarchyPanel.getElement());
   dockLayout.setPanel('right', 'Inspector', inspectorPanel.getElement());
-  dockLayout.setPanel('bottom', 'Systems', tabbedBottomPanel.getElement());
+  // Panel title follows the LEADING tab, not the literal word "Systems". The
+  // header is what a user reads first when the bottom dock is collapsed, and
+  // labelling it "Systems" while the Spawn Library is showing is the same
+  // wrong-default mistake one level up.
+  dockLayout.setPanel('bottom', 'Spawn Library', tabbedBottomPanel.getElement());
   dockLayout.setTopbar(topActionBar.getElement());
   topActionBar.mountRight(authAvatarBadge.getElement());
 
@@ -1155,10 +1652,10 @@ export async function createRuntimeUiCompositionCoordinator(
   menuIdentityPanel.style.minHeight = '0';
   compositeAccessoryPanel.appendChild(menuIdentityPanel);
 
+  topActionBar.setPlayControlsVisible(options.engineController.is('in_game'));
+
   const uiCoordinator = new UICompositionCoordinator({
-    registerModeListener: (listener) => {
-      options.modeManager?.registerListener(listener);
-    },
+    registerModeListener: (listener) => options.modeManager?.registerListener(listener),
     shortcuts: {
       undo: () => applyEditorUndo(),
       redo: () => applyEditorRedo(),
@@ -1182,6 +1679,20 @@ export async function createRuntimeUiCompositionCoordinator(
     rendererRebind: options.rendererRebindService ?? undefined,
     mainMenu: {
       onLaunchMode: (modeId, launchOptions) => options.gameLaunchCoordinator.startLaunchMode(modeId, launchOptions),
+      onLaunchMinecraftSlice: () => launchMinecraftSlice(),
+      // Editor -> play resume: restores the already-built world from the active
+      // world buffer instead of re-running the staged cold build.
+      resumeGameMode: (modeId) => options.gameLaunchCoordinator.resumeGameMode(modeId),
+      // Generating a procedural world and handing it to the editor is handled by
+      // UICompositionCoordinator, which needs both the launch entry point and a
+      // way to capture the built world before the level is torn down.
+      onOpenModeInEditor: async (modeId, launchOptions) => {
+        options.gameLaunchCoordinator.startLaunchMode(modeId, launchOptions);
+      },
+      buildActiveWorldBuffer: async (reason: string) => {
+        return options.worldBuildService?.buildActiveWorldBuffer(reason)
+          ?? { success: false, reason: 'WorldBuildService unavailable.' };
+      },
       onFreeplay: (fromEditor) => options.gameLaunchCoordinator.startLocalFreeplay(fromEditor ?? false),
       onHorde: () => void options.gameLaunchCoordinator.startHorde(),
       onDriftBomb: () => options.gameLaunchCoordinator.startDriftBomb().then(() => {}),
@@ -1219,7 +1730,14 @@ export async function createRuntimeUiCompositionCoordinator(
         options.audioManager.stopMusic();
       },
       getHasActiveLevel: () => !!options.worldRuntime.getActiveLevelGroup(),
-      buildEditorPreviewLevel: () => options.worldRuntime.buildFlatTestMap('editor_preview', true),
+      buildEditorPreviewLevel: () => {
+        try {
+          return options.worldRuntime.buildFlatTestMap('editor_preview', true);
+        } catch (error) {
+          console.error('[RuntimeUiCompositionCoordinator] Failed to build editor preview level:', error);
+          return null;
+        }
+      },
       clearActiveLevel: () => options.worldRuntime.clearActiveLevel(),
       buildBuiltInMap: (mapId) => options.worldRuntime.buildMatchLevel(mapId, mapId),
       setActiveLevelGroup: (group) => {
@@ -1262,7 +1780,7 @@ export async function createRuntimeUiCompositionCoordinator(
       getMaps: () => {
         const engineMaps = Engine.listMaps();
         const savedMaps = getSavedLevelNames();
-        const builtInMaps = ['forest_arena', 'map_default'];
+        const builtInMaps = ['forest_arena', 'map_default', 'aurelia_frontier'];
         const nonPlayableMap = /(^|[_\-\s])(test|recovery|debug|fallback)([_\-\s]|$)/i;
         return Array.from(new Set([...engineMaps, ...savedMaps, ...builtInMaps]))
           .filter((mapId) => !nonPlayableMap.test(mapId));
@@ -1327,7 +1845,11 @@ export async function createRuntimeUiCompositionCoordinator(
       wsUrl: options.multiplayerRuntime.getServerWsUrl(),
       client: options.mpClient,
       getMaps: () => {
-        const builtIn = ['forest_arena', 'map_default', 'rts_test_arena'];
+        // `aurelia_frontier` is listed explicitly: the frontier is a MAP, not a
+        // mode, and it is the multiplayer sprint's target world. Without this it
+        // only appears if some save happens to produce that id, which made the
+        // host dialog silently unable to host the thing it was built for.
+        const builtIn = ['forest_arena', 'map_default', 'rts_test_arena', 'aurelia_frontier'];
         const saved = Engine.listMaps().filter((map) => !builtIn.includes(map));
         return [...builtIn, ...saved];
       },
@@ -1346,6 +1868,7 @@ export async function createRuntimeUiCompositionCoordinator(
           killLimit: config.killLimit,
           roundDurationSec: config.roundDurationSec,
           maxPlayers: config.maxPlayers,
+          botCount: config.botCount,
           wsUrl,
           httpUrl,
           backendFingerprint,
@@ -1377,14 +1900,15 @@ export async function createRuntimeUiCompositionCoordinator(
           cleanupFns.pop()?.();
         }
         clearRecoverySnapshotTimer();
-        if (typeof window !== 'undefined') {
-          window.removeEventListener('beforeunload', handleBeforeUnload, true);
-        }
+        inputSafetyGuard.destroy();
         themeManager.destroy();
         commandPalette.destroy();
         inspectorPanel.destroy();
         systemsPanel.destroy();
         gridSpawnLibrary.destroy();
+        // The model browser creates a throwaway WebGLRenderer per thumbnail, so
+        // unlike the DOM-only panels above it leaks GPU resources if skipped.
+        modelBrowserPanel.destroy();
         hierarchyPanel.destroy();
         topActionBar.destroy();
         authAvatarBadge.destroy();
@@ -1393,6 +1917,5 @@ export async function createRuntimeUiCompositionCoordinator(
     },
   });
 
-  void editorSyncBackListener;
   return uiCoordinator;
 }

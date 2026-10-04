@@ -26,7 +26,7 @@
 
 import * as THREE from 'three';
 import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
-import { gameBus } from '@engine/1-kernel/core/public-api';
+import { gameBus, getContext, onContextChange } from '@engine/1-kernel/core/public-api';
 import { INTERACTION_PRIORITY } from './InteractionContracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
@@ -59,7 +59,35 @@ interface InteractionManagerAdapter {
 
 interface WorldObjectAuthorityAdapter {
   syncAuthorityTransformForEntity(entityId: string): boolean;
+  /**
+   * The server-side holder lock. Optional so the offline construction path —
+   * and the existing test doubles — keep working; when absent the physgun
+   * behaves exactly as it did before multiplayer authority.
+   */
+  getHolderPlayerId?(authorityIdOrEntityId: string): string | null;
+  requestWorldObjectGrab?(authorityIdOrEntityId: string): boolean;
+  requestWorldObjectRelease?(authorityIdOrEntityId: string): boolean;
+  getLocalPlayerId?(): string | null;
 }
+
+/**
+ * How far the grab ray reaches, in meters.
+ *
+ * Deliberately WIDER than the hold range. The hold distance is where the object
+ * floats once you have it; the reach is how far you have to be to take it. They
+ * used to be the same constant, which made "reach out and pull it in" and "push
+ * it away" the same gesture.
+ */
+const GRAB_REACH_METERS = 34;
+
+/**
+ * Seconds between grab-target list rebuilds while the physgun is active.
+ *
+ * A hover highlight at 4 Hz reads as instant, and the entity walk costs a quarter
+ * of what it did at frame rate. The list is rebuilt immediately on activation, so
+ * this is a steady-state cost and never a first-frame one.
+ */
+const MESH_REFRESH_SECONDS = 0.25;
 
 // ─── PhysGunSystem ────────────────────────────────────────────────────────────
 
@@ -71,8 +99,23 @@ export class PhysGunSystem implements RoutedInputHandler {
   private readonly SCROLL_FACTOR  = 0.008;
 
   // ── Dependencies ──────────────────────────────────────────────────────────
-  private camera: THREE.PerspectiveCamera;
-  private scene: THREE.Scene;
+  /**
+   * The live camera, or null when none is available.
+   *
+   * RE-RESOLVED EVERY FRAME, never the constructor-captured instance. The engine
+   * camera is a module singleton that the P-editor's orthographic switch
+   * REPLACES, so a captured reference silently keeps aiming at the abandoned
+   * perspective camera: the crosshair drifts, the grab lands on whatever the
+   * old frustum pointed at, and there is nothing in the log to explain it.
+   */
+  private camera: THREE.PerspectiveCamera | null;
+  /**
+   * Optional live camera resolver, preferred over the captured instance when
+   * present. The director binds this so a camera swap is picked up without a
+   * re-construction of this system.
+   */
+  private readonly getCamera: (() => THREE.PerspectiveCamera | null) | null;
+  private readonly scene: THREE.Scene;
   private entityManager: PhysGunEntityManagerAdapter;
   private entityRenderer: PhysGunEntityRendererAdapter;
   private stateManager: PhysGunStateStoreAdapter;
@@ -95,10 +138,69 @@ export class PhysGunSystem implements RoutedInputHandler {
   // ── Raycast (used only for grab action + hover detection) ─────────────────
   private _raycaster = new THREE.Raycaster();
 
+  /**
+   * Reusable forward vector.
+   *
+   * THREE separate sites used to do `new THREE.Vector3()` inside a per-frame
+   * function: the grab ray, the held-object follow, and the hover ray. That is
+   * three allocations PER FRAME while the physgun is active, on a code path that
+   * this repo otherwise keeps at zero — and a GC pause in the middle of dragging
+   * a crate is visible as the crate stuttering.
+   */
+  private readonly _forward = new THREE.Vector3();
+
+  /**
+   * Reusable grab-target list, refilled in place.
+   *
+   * `_collectEntityMeshes` used to allocate a fresh array of every grabbable
+   * mesh on every call, and the hover ray called it once per frame. So holding
+   * the physgun up cost one array allocation plus N mesh lookups per frame,
+   * immediately garbage. The array is now a field; only the mesh LOOKUPS remain
+   * per-call, and those are cheap.
+   */
+  private readonly _meshScratch: THREE.Object3D[] = [];
+
+  /**
+   * Seconds until the grab-target list is refilled.
+   *
+   * The hover highlight does not need a fresh candidate set every frame, and a
+   * full entity walk does: at 4 Hz a highlight reads as instant while the walk
+   * costs a quarter of what it did. Refilled IMMEDIATELY on activation, so
+   * picking the tool up never shows a stale list.
+   */
+  private _meshRefreshTimer = 0;
+
+  /**
+   * Whether the current game mode allows the physgun.
+   *
+   * SEPARATE FROM `_enabled` on purpose. `_enabled` is the Play-mode lifecycle
+   * (the system may be running); this is the MODE POLICY (should the tool be
+   * offered at all). The launch coordinator used to encode that policy as
+   * `disable()` — a one-way latch with no inverse — so a mode that turned the
+   * physgun off could not turn it back on without leaving and re-entering Play
+   * mode. Two fields with distinct meanings means the policy can be flipped per
+   * mode in one place.
+   */
+  private _modeAvailable = true;
+
   // ── HUD ───────────────────────────────────────────────────────────────────
   private _hudEl:    HTMLDivElement | null = null;
   private _beamEl:   HTMLDivElement | null = null;   // thin "tether" line visual
   private _lifecycleDisposers: Array<() => void> = [];
+  /**
+   * Menu-awareness subscription, held only while enabled.
+   *
+   * The badge is written once, when the tool is raised, and then never again
+   * until the state changes — so nothing in the play lifecycle would ever take
+   * it down. Opening the main menu over a live session therefore left
+   * "PHYSGUN [LMB grab · SCROLL dist:… · G exit]" sitting in the middle of the
+   * menu, next to a toolbar that had the same problem. Both are the same mistake
+   * made twice: a gameplay HUD with no notion of a modal UI over it.
+   *
+   * `MainMenu.show()` is what sets the `'ui'` context, so this needs no new
+   * signal and no cooperation from the menu.
+   */
+  private _unsubContext: (() => void) | null = null;
 
   // ─────────────────────────────────────────────────────────────────────────
 
@@ -109,8 +211,16 @@ export class PhysGunSystem implements RoutedInputHandler {
     entityRenderer: PhysGunEntityRendererAdapter;
     stateManager: PhysGunStateStoreAdapter;
     interactionManager?: InteractionManagerAdapter;
+    /**
+     * Live camera resolver. When provided it wins over the captured `camera` on
+     * every frame, so a camera replacement is picked up without rebuilding this
+     * system. See the field comment on `_forward`/`camera` for why the captured
+     * reference alone is not enough.
+     */
+    getCamera?: () => THREE.PerspectiveCamera | null;
   }) {
     this.camera             = deps.camera;
+    this.getCamera          = deps.getCamera ?? null;
     this.scene              = deps.scene;
     this.entityManager      = deps.entityManager;
     this.entityRenderer     = deps.entityRenderer;
@@ -128,11 +238,32 @@ export class PhysGunSystem implements RoutedInputHandler {
   enable(): void {
     this._enabled = true;
     this._buildHUD();
+    // Idempotent: `activate()` calls `enable()` when the tool is picked up
+    // outside play, so this runs again on a path that has no business
+    // attaching a second listener.
+    if (this._unsubContext) return;
+    this._unsubContext = onContextChange((next) => {
+      if (next === 'ui') this._hideHUD();
+      else this._refreshHUD();
+    });
+  }
+
+  /** Hides both HUD elements. Separate from `_refreshHUD` so it can be called
+   *  from the context listener, where the point is precisely NOT to re-evaluate
+   *  a state that would put them back. */
+  private _hideHUD(): void {
+    if (this._hudEl) this._hudEl.style.display = 'none';
+    if (this._beamEl) this._beamEl.style.display = 'none';
   }
 
   /** Activate physgun mode while staying inside play-mode lifecycle. */
   activate(): void {
     if (!this._enabled) this.enable();
+    if (!this._modeAvailable) return;
+    // Rebuild the grab list NOW, not on the first hover tick: picking the tool up
+    // and having the highlight lag a quarter second behind the crosshair is the
+    // difference between "responsive" and "broken".
+    this._meshRefreshTimer = 0;
     this._setActive(true);
   }
 
@@ -145,6 +276,24 @@ export class PhysGunSystem implements RoutedInputHandler {
   disable(): void {
     this._enabled = false;
     this._setActive(false);
+    if (this._unsubContext) { this._unsubContext(); this._unsubContext = null; }
+    // Belt to the `update()` backstop's braces. `_setActive(false)` already calls
+    // `_refreshHUD()`, which hides both elements when `_enabled` is already false
+    // — but that ordering is a coincidence of two methods, and this is the
+    // method whose entire job is to leave nothing on screen.
+    this._hideHUD();
+  }
+
+  /**
+   * Re-points the system at the live camera.
+   *
+   * Exposed for the case where a host prefers an explicit rebind over the
+   * `getCamera` resolver supplied at construction. The resolver is the better
+   * mechanism — it needs no callsite cooperation — but a system assembled without
+   * one can still be corrected.
+   */
+  setCamera(camera: THREE.PerspectiveCamera | null): void {
+    this.camera = camera;
   }
 
   destroy(): void {
@@ -190,9 +339,14 @@ export class PhysGunSystem implements RoutedInputHandler {
       active: this._active,
       metrics: {
         enabled: this._enabled,
+        modeAvailable: this._modeAvailable,
         holding: this._heldId !== null,
         heldId: this._heldId,
         holdDistance: this._holdDist,
+        // Null when no camera is resolvable, which is the one state that explains
+        // "I am aiming at it and grabbing the wall".
+        hasCamera: this.camera !== null,
+        grabTargets: this._meshScratch.length,
         hasInteractionManager: this.interactionManager !== null,
         hasSystemContext: this.systemContext !== null,
       },
@@ -210,7 +364,38 @@ export class PhysGunSystem implements RoutedInputHandler {
   // ── Per-frame update ──────────────────────────────────────────────────────
 
   update(dt: number): void {
-    if (!this._enabled) return;
+    if (!this._enabled) {
+      // The HUD is taken down HERE rather than trusting `disable()` to have run.
+      // `update()` is the only thing that turns the beam on (`_updateBeam`), and
+      // it is also the only thing that turns it off — every other path sets
+      // `display` optimistically while holding. A player who was holding a crate
+      // when a mode ended therefore left a 16x2 px cyan rule parked in the middle
+      // of the screen, and the main menu — which never disables this system, and
+      // never ticks it — is exactly where such a rule is most visible and least
+      // explicable.
+      //
+      // Guarded on the current value, so the common case — already hidden, every
+      // frame, for the rest of the session — costs one property read instead of
+      // two style writes.
+      if (this._beamEl && this._beamEl.style.display !== 'none') this._refreshHUD();
+      return;
+    }
+    // Re-resolve the camera BEFORE anything reads `this.camera`. See the field
+    // comment: the P-editor replaces the engine camera, and a stale one aims the
+    // grab at the abandoned frustum.
+    this.camera = this.getCamera?.() ?? this.camera;
+    if (!this.camera) {
+      // No camera yet (world mid-rebuild). Hold nothing rather than raycasting
+      // from the origin, which is how a physgun ends up grabbing the floor.
+      this._drop();
+      return;
+    }
+
+    // Decay the grab-target refresh timer while active. The list is only needed
+    // for the hover ray, and the held branch does not touch it at all.
+    if (this._active && !(this._heldId)) {
+      this._meshRefreshTimer -= Math.min(Math.max(dt, 0), 0.1);
+    }
 
     if (this._active && this._heldId) {
       this._updateHeld(dt);
@@ -230,6 +415,29 @@ export class PhysGunSystem implements RoutedInputHandler {
       this._beamEl && (this._beamEl.style.display = 'none');
       this.interactionManager?.clearOverride('physgun');
     }
+  }
+
+  /**
+   * Whether the current game mode offers the physgun.
+   *
+   * The mode policy, and REVERSIBLE. The launch coordinator used to call
+   * `disable()` for a mode that did not want the tool, which latched the whole
+   * system off: re-enabling it required leaving and re-entering Play mode, and
+   * the toolbar's slot 0 was emptied along the way. This is the inverse.
+   */
+  setModeAvailable(available: boolean): void {
+    this._modeAvailable = available;
+    if (!available) {
+      // Drop before disabling, or a held object is stranded mid-air with no way to
+      // release it: `_drop` also clears the interaction override, which a bare
+      // `disable()` would leave pinned to a gone entity.
+      this._drop();
+      this._setActive(false);
+    }
+  }
+
+  isModeAvailable(): boolean {
+    return this._modeAvailable;
   }
 
   isActive(): boolean {
@@ -268,27 +476,25 @@ export class PhysGunSystem implements RoutedInputHandler {
 
   handlePointerDown(e: MouseEvent): boolean {
     if (!this._enabled || !this._active) {
-      console.log('[PhysGun] Skipped - not enabled/active', { enabled: this._enabled, active: this._active });
+      // NO LOG HERE. This used to log on every single click, in every mode,
+      // because the method is consulted first for all pointer-down. The pack
+      // and viewmodel diagnostics the project relies on all live in the console,
+      // and this line buried them at click rate.
       return false;
     }
 
     if (e.button === 0) {
       if (this._heldId) {
-        // Already holding - drop it
-        console.log('[PhysGun] Dropping held object', { heldId: this._heldId });
+        // Already holding — drop it.
         this._drop();
         return true;
-      } else {
-        // Try to grab - only consume click if successful
-        console.log('[PhysGun] Attempting to grab...');
-        this._tryGrab();
-        const grabbed = !!this._heldId;
-        console.log('[PhysGun] Grab result:', { grabbed, heldId: this._heldId });
-        
-        // ─ CRITICAL: Only consume click if we actually grabbed something
-        // Otherwise let combat system handle the click for shooting
-        return grabbed;
       }
+      // Try to grab, and consume the click ONLY on success. Returning false on a
+      // miss is what lets the same click fall through to combatSystem as a shot:
+      // a tool that swallowed every left-click in every mode would make the game
+      // unplayable the moment the physgun slot were selected.
+      this._tryGrab();
+      return !!this._heldId;
     }
 
     if (e.button === 2) {
@@ -328,29 +534,49 @@ export class PhysGunSystem implements RoutedInputHandler {
   }
 
   private _tryGrab(): void {
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    this._raycaster.set(this.camera.position, dir);
-    this._raycaster.far = this.HOLD_DIST_MAX;
+    const camera = this.camera;
+    if (!camera) return;
+    this._forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    this._raycaster.set(camera.position, this._forward);
+    // Longer than the hold range on purpose: you should be able to REACH OUT and
+    // take something, then pull it in with the wheel. The old far plane was
+    // HOLD_DIST_MAX, so the maximum reach and the maximum hold distance were the
+    // same number and pulling an object in was the only way to move it closer.
+    this._raycaster.far = GRAB_REACH_METERS;
 
-    const meshes = this._collectEntityMeshes();
-    const hits   = this._raycaster.intersectObjects(meshes, true);
-    const hit    = hits.find((h) => {
+    const hits = this._raycaster.intersectObjects(this._collectEntityMeshes(), true);
+    const hit = hits.find((h) => {
       const entityId = h.object.userData.entityId as string | undefined;
       if (!entityId) return false;
-      const entity = this.entityManager.getEntity(entityId);
-      return this._isEntityGrabbable(entity);
+      return this._isEntityGrabbable(this.entityManager.getEntity(entityId));
     });
     if (!hit) return;
 
-    const entityId = hit.object.userData.entityId as string;
-    this._heldId   = entityId;
-    this._holdDist = Math.max(this.HOLD_DIST_MIN, hit.distance);
+    this._heldId = hit.object.userData.entityId as string;
+    // Ask the server for the holder lock. In multiplayer this is the point
+    // where authority transfers: until the server grants it, other clients keep
+    // seeing the crate where it was, and until they say so the local move is
+    // just prediction. A refusal is not an error — `requestWorldObjectGrab`
+    // returns false when there is no live session and the tool simply stays
+    // local, which is the correct offline behaviour.
+    this.worldObjectAuthority?.requestWorldObjectGrab?.(this._heldId);
+    // CLAMP the player's chosen hold distance into the reachable range rather
+    // than overwriting it. The old line set `_holdDist` to the hit distance, so
+    // every grab threw away the wheel setting — pick something up, and the tool
+    // forgot how far out you had set it.
+    this._holdDist = Math.max(
+      this.HOLD_DIST_MIN,
+      Math.min(this.HOLD_DIST_MAX, this._holdDist),
+    );
     this._refreshHUD();
   }
 
   private _drop(): void {
     if (!this._heldId) return;
+    // Hand the lock back before clearing the local id, otherwise the service
+    // cannot resolve the authority id and the release would go out for an
+    // untracked object.
+    this.worldObjectAuthority?.requestWorldObjectRelease?.(this._heldId);
     this._heldId = null;
     this.interactionManager?.clearOverride('physgun');
     this._refreshHUD();
@@ -358,14 +584,17 @@ export class PhysGunSystem implements RoutedInputHandler {
 
   private _updateHeld(dt: number): void {
     if (!this._heldId) return;
+    const camera = this.camera;
+    if (!camera) return;
 
     const entity = this.entityManager.getEntity(this._heldId);
     if (!entity) { this._heldId = null; this._refreshHUD(); return; }
 
-    // Target = camera origin + look * holdDist (keep Y free for 3D movement)
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    this._targetPos.copy(this.camera.position).addScaledVector(dir, this._holdDist);
+    // Target = camera origin + look * holdDist (keep Y free for 3D movement).
+    // The forward vector is the shared scratch — `getWorldDirection` was writing
+    // into a fresh Vector3 on this line, every frame, for every held object.
+    this._forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    this._targetPos.copy(camera.position).addScaledVector(this._forward, this._holdDist);
 
     // Smooth lerp
     const cur = entity.getPosition();
@@ -394,13 +623,14 @@ export class PhysGunSystem implements RoutedInputHandler {
    * This ensures physgun hover always overrides the proximity highlight.
    */
   private _detectHoverAndRegister(): void {
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    this._raycaster.set(this.camera.position, dir);
-    this._raycaster.far = this.HOLD_DIST_MAX;
+    const camera = this.camera;
+    if (!camera) return;
+    this._forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    this._raycaster.set(camera.position, this._forward);
+    this._raycaster.far = GRAB_REACH_METERS;
 
-    const hits  = this._raycaster.intersectObjects(this._collectEntityMeshes(), true);
-    const hit   = hits.find(h => h.object.userData.entityId);
+    const hits = this._raycaster.intersectObjects(this._collectEntityMeshes(), true);
+    const hit = hits.find((h) => h.object.userData.entityId);
 
     if (!hit || !this.interactionManager) {
       this.interactionManager?.clearOverride('physgun');
@@ -408,20 +638,32 @@ export class PhysGunSystem implements RoutedInputHandler {
     }
 
     const entityId = hit.object.userData.entityId as string;
-    const mesh     = this.entityRenderer.getMeshForEntity(entityId) ?? hit.object;
+    const mesh = this.entityRenderer.getMeshForEntity(entityId) ?? hit.object;
     this.interactionManager.setOverride(
       'physgun', entityId, mesh, INTERACTION_PRIORITY.PHYSGUN_HOVER,
     );
   }
 
+  /**
+   * Grabbable meshes, REUSED across calls.
+   *
+   * The returned array is the shared scratch: callers must not retain it, and
+   * must finish with it before the next call. That is the whole point — this used
+   * to return a fresh array, and the hover ray called it once per frame, so
+   * pointing the tool at a wall allocated a list of every prop in the level on
+   * every single frame.
+   */
   private _collectEntityMeshes(): THREE.Object3D[] {
-    const out: THREE.Object3D[] = [];
-    for (const entity of this.entityManager.getEntities()) {
-      if (!this._isEntityGrabbable(entity)) continue;
-      const mesh = this.entityRenderer.getMeshForEntity(entity.id);
-      if (mesh) out.push(mesh);
+    if (this._meshRefreshTimer <= 0) {
+      this._meshRefreshTimer = MESH_REFRESH_SECONDS;
+      this._meshScratch.length = 0;
+      for (const entity of this.entityManager.getEntities()) {
+        if (!this._isEntityGrabbable(entity)) continue;
+        const mesh = this.entityRenderer.getMeshForEntity(entity.id);
+        if (mesh) this._meshScratch.push(mesh);
+      }
     }
-    return out;
+    return this._meshScratch;
   }
 
   private _isEntityGrabbable(entity: PhysGunEntity | null | undefined): entity is PhysGunEntity {
@@ -431,6 +673,11 @@ export class PhysGunSystem implements RoutedInputHandler {
     if (typeof entity.hasComponent === 'function' && entity.hasComponent('locked')) {
       return false;
     }
+    // Projectile effects and similar transient visuals are grabbable-looking:
+    // they have a mesh, they are in the entity list, and they sit right in front
+    // of the crosshair when a mob is shooting. Grabbing one gives the player a
+    // glowing ball on a string and no way to make anything interesting happen.
+    if (entity.type === 'FlyingMaskShot') return false;
     return true;
   }
 
@@ -438,6 +685,13 @@ export class PhysGunSystem implements RoutedInputHandler {
 
   private _updateBeam(): void {
     if (!this._beamEl) return;
+    // Written every frame while an object is held, so the menu guard cannot live
+    // only in the context listener: this is the line that would put the rule
+    // straight back over the menu one frame after the menu appeared.
+    if (getContext() === 'ui') {
+      this._beamEl.style.display = 'none';
+      return;
+    }
     this._beamEl.style.display = 'block';
   }
 
@@ -487,9 +741,11 @@ export class PhysGunSystem implements RoutedInputHandler {
   private _refreshHUD(): void {
     if (!this._hudEl) return;
 
-    if (!this._enabled || !this._active) {
-      this._hudEl.style.display  = 'none';
-      if (this._beamEl) this._beamEl.style.display = 'none';
+    // The `'ui'` arm is the one that had no equivalent in the play lifecycle:
+    // everything else here is answered by `_enabled`/`_active`, and neither of
+    // those changes when the player merely opens a menu over a live session.
+    if (!this._enabled || !this._active || getContext() === 'ui') {
+      this._hideHUD();
       return;
     }
 
