@@ -184,15 +184,32 @@ describe('developer console bootstrap', () => {
 
     // The game input stack listens on `window`. A console that let a `w` through
     // would move the player while they are typing a command.
-    const leaked = vi.fn()
-    window.addEventListener('keydown', leaked)
+    //
+    // BOTH PHASES, because this test previously only registered a bubble listener and
+    // therefore only proved half the claim. The half it missed is the half that broke:
+    // a CAPTURE-phase `window` listener runs before the event reaches the input, so the
+    // console's own `stopPropagation()` cannot stop it. The `P` play/editor toggle is
+    // registered that way, and typing `p` tore the player out of the horde and into
+    // the editor. What protects against that is not anything the console does — it is
+    // `isTextEntryTarget()` being asked by each global handler, so the capture case is
+    // covered in `TextEntryTargetGuard.test.ts`. This test records the phase here so a
+    // future reader does not mistake the console for the thing that fixed it.
+    const leakedBubble = vi.fn()
+    const leakedCapture = vi.fn()
+    window.addEventListener('keydown', leakedBubble)
+    window.addEventListener('keydown', leakedCapture, true)
     try {
       typeInConsoleInput('w')
     } finally {
-      window.removeEventListener('keydown', leaked)
+      window.removeEventListener('keydown', leakedBubble)
+      window.removeEventListener('keydown', leakedCapture, true)
     }
 
-    expect(leaked).not.toHaveBeenCalled()
+    expect(leakedBubble).not.toHaveBeenCalled()
+    // Expected to HAVE fired: this is the phase the console cannot block, and the
+    // assertion exists so that the reason it is harmless is a visible fact rather than
+    // an assumption — the capture handler asks `isTextEntryTarget` and returns.
+    expect(leakedCapture).toHaveBeenCalled()
   })
 
   it('leaves the weapon-slot digits to the combat system', () => {

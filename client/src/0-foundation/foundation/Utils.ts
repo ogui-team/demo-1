@@ -104,3 +104,36 @@ export function toRadians(degrees: number): number {
 export function toDegrees(radians: number): number {
   return radians * (180 / Math.PI);
 }
+
+/**
+ * Is the given element (default: the focused one) a text-entry field?
+ *
+ * A global keyboard handler must ask this before acting on a bare letter key. Two
+ * independent listeners both needed it, which is why it lives here rather than being
+ * written twice — the second copy is the one that drifts.
+ *
+ * WHY IT MATTERS FOR CAPTURE-PHASE HANDLERS SPECIFICALLY. A handler registered with
+ * `addEventListener('keydown', fn, true)` on `window` runs during the CAPTURE phase,
+ * which the event passes through BEFORE it reaches its target. So a text field cannot
+ * protect itself by calling `stopPropagation()` on its own keydown: the global handler
+ * has already run and already acted. This predicate is the only thing standing between
+ * a focused input and every single-key hotkey in the engine.
+ *
+ * That is not hypothetical. The developer console registers its own key handling on
+ * its input element, and the `P` play/editor toggle is a capture-phase `window` handler
+ * — so typing `p` into the console tore the player out of the horde and into the
+ * editor. Not a layout bug, not a propagation bug: the console could not have won that
+ * argument from where it listens.
+ *
+ * `@param element` defaults to `document.activeElement`, which is what a keydown
+ * handler wants. Pass the event target explicitly when the handler runs during capture
+ * and the field has not been focused in the usual way (an inline field inside a
+ * shadow root, say).
+ */
+export function isTextEntryTarget(element?: Element | null): boolean {
+  const active = element ?? (typeof document !== 'undefined' ? document.activeElement : null);
+  if (!active) return false;
+  const tag = active.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+    || (active as HTMLElement).isContentEditable === true;
+}

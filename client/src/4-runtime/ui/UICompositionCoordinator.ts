@@ -1,6 +1,7 @@
 import type { Group } from 'three';
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { InGamePlayerMode } from './InGameModePanel';
@@ -210,6 +211,21 @@ export class UICompositionCoordinator {
     this.config = config;
     this.builtInMaps = new Set(config.mainMenu.builtInMaps);
     this.keyboardHandler = (event: KeyboardEvent) => {
+      // A focused text field owns its own keys. This check is FIRST and it is on the
+      // event target, not on `document.activeElement`, because this handler is
+      // registered in the CAPTURE phase (see the `addEventListener` call below) and
+      // capture runs before the event reaches the field — so a field cannot protect
+      // itself with `stopPropagation()`, and this predicate is the only thing that can.
+      //
+      // The `P` play/editor toggle below is the concrete casualty: it is a bare letter
+      // key on a capture-phase window listener, so typing `p` into the developer
+      // console tore the player out of the horde and into the editor. `escape` is
+      // deliberately NOT exempted — the console's input handler closes on Escape
+      // itself, and a global Escape that fires while typing is the same class of bug.
+      if (isTextEntryTarget(event.target as Element | null)) {
+        return;
+      }
+
       const inEditorWorkspace = this.config.mainMenu.getCurrentMode() === 'editor';
 
       if (shouldSuppressRepeatedEditorCommand(event)) {

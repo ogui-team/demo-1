@@ -1,5 +1,6 @@
 import type { InputContext } from './InputContext';
 import { getContext, onContextChange, setContext } from './InputContext';
+import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
 import { getContextRaycastLayers, type RaycastLayer } from './RaycastLayers';
 
 type InputResult = boolean | void;
@@ -808,12 +809,17 @@ export class InputRouter {
     return false;
   }
 
+  /**
+   * Delegated to the one owner of this question.
+   *
+   * This was a private copy, and a second consumer needed the same answer — the `P`
+   * play/editor toggle in `UICompositionCoordinator`, which is a capture-phase `window`
+   * handler and therefore could not be protected by the console stopping propagation on
+   * its own input. Two copies of "is the user typing" is how they drift apart, so both
+   * now ask the foundation.
+   */
   private isTypingTarget(): boolean {
-    const active = document.activeElement;
-    if (!(active instanceof HTMLElement)) return false;
-    return active.tagName === 'INPUT'
-      || active.tagName === 'TEXTAREA'
-      || active.isContentEditable;
+    return isTextEntryTarget();
   }
 
   private invoke<T extends Event>(
