@@ -842,6 +842,20 @@ export interface DummyEnemy {
   lastVisZ?: number;
   planarSpeed?: number;
   /**
+   * The averaging window `planarSpeed` is published from.
+   *
+   * `DummyEnemyVisualSync` accumulates DISTANCE and SECONDS here and publishes one
+   * average per `LEG_SPEED_WINDOW` instead of a per-frame reading that is then
+   * smoothed, because a staircase cannot be corrected after the fact — the spike has
+   * to be averaged into the sum, not filtered out of the result.
+   *
+   * Both are optional and read as `?? 0` at every use, so a record that never enters
+   * the branch needs no initialiser and a mob cannot inherit a half-filled window
+   * across a respawn: the no-baseline branch zeroes both.
+   */
+  speedWindowDistance?: number;
+  speedWindowSeconds?: number;
+  /**
    * How many frames the visual sync has actually differenced this mob's position,
    * as opposed to taking its no-baseline branch. Diagnostics only.
    *
@@ -1206,6 +1220,8 @@ export function createDummyRecord(init: {
     // reason `ensurePoiseBudget` documents: a property added to the object after
     // construction is a hidden-class TRANSITION in V8, so the map's shape changes
     // the first time it happens and every per-frame walk over `dummies` pays for it.
+    speedWindowDistance: 0,
+    speedWindowSeconds: 0,
     planarSamples: 0,
     lastLeanDt: 0,
 
@@ -1259,6 +1275,93 @@ export function createDummyRecord(init: {
     // still a mob?" — see the interface.
     deathFlight: undefined,
   };
+}
+
+/**
+ * One row of the mob-pose census. Named and exported so there is exactly one copy.
+ *
+ * WHY IT IS NAMED NOW
+ * ===================
+ * This shape existed as three independent inline literals: the method's return type
+ * in `DummyEnemySystem`, the structural type in `RuntimeOverlayCoordinator`, and the
+ * adapter in `registerDeveloperConsoleCommands`. Two were widened when the walk-cycle
+ * work added the sample diagnostics; the one on the method was not. The build
+ * reported it as an unsatisfiable contract rather than as the real defect, which is
+ * that a type copied three times has three places to forget.
+ *
+ * The method body already computed every field. Its declared return type was the only
+ * stale part, so the census read as "six fields missing" when nothing was missing at
+ * runtime - the shape this repo's doctrine calls a field that lies: a guarantee
+ * asserted in a type and not provided by the code it describes.
+ */
+export interface ArmPoseDebugRow {
+  handle: number;
+  entityId: string | null;
+  pivotL: boolean;
+  pivotR: boolean;
+  pose: number | null;
+  /**
+   * `boolean | null`, not a number.
+   *
+   * `resolveAggro` is declared `(entityId: string) => boolean` and optional, and the
+   * call site is `resolveAggro?.(id) ?? null` - so the honest type is boolean-or-
+   * unknown. The declaration this replaced said `number | null`, which was never true
+   * of anything: no code path produced a number here. It survived because the row
+   * object is built by inference at the push site and the declared type was only ever
+   * checked against two structural copies that had drifted the same way.
+   */
+  aggro: boolean | null;
+  legPivotL: boolean;
+  legPivotR: boolean;
+  planarSpeed: number | null;
+  legAngleL: number | null;
+  spatialTier: string | null;
+  /**
+   * The two gates `DummyEnemyVisualSync.sync()` applies BEFORE it reaches the
+   * planar-speed sample and before it reaches `poseLegs`. Reported because their
+   * failure is indistinguishable from each other and from a genuinely stationary
+   * mob: all three report `planarSpeed: 0` and `legAngleL: 0`, because the same two
+   * `continue`s at the top of that loop skip the speed sample AND the leg pose
+   * together.
+   *
+   * A mob with neither is never simulated visually at all - no lean, no terrain
+   * alignment, no walk cycle - even though it is very much on screen. That is the
+   * shape of "the zombies float", and it has nothing to do with pivots, tiers or
+   * tuning constants.
+   *
+   * DERIVED on demand rather than cached on the dummy: a stale flag that outlives its
+   * entity is exactly how this class of question gets answered wrongly, and a
+   * diagnostic is not worth a field that can go stale.
+   */
+  hasVisualEntity: boolean;
+  hasKernelRow: boolean;
+  /**
+   * The last position the visual sync sampled off the mob's transform, and how many
+   * times it actually differenced rather than taking its no-baseline branch.
+   *
+   * `lastVisX/Z` alone answers the question this census kept circling: if those are
+   * constant while the mob is visibly moving, the transform is not what is moving on
+   * screen and the walk cycle is reading the wrong object. If they DO move while
+   * `planarSpeed` reads 0, then the difference itself is being discarded - which
+   * points at the guard above the sample, not at the sample.
+   *
+   * `planarSamples` separates those two. A mob the sync samples every frame but never
+   * differences has a clock problem; a mob it never differentiates has a
+   * missing-baseline problem. Both report `planarSpeed: 0`, which is how this went
+   * four rounds without an answer.
+   */
+  lastVisX: number | null;
+  lastVisZ: number | null;
+  planarSamples: number;
+  /** The delta, in seconds, the visual sync last had to difference against. */
+  lastLeanDt: number | null;
+}
+
+export interface ArmPoseDebugReport {
+  override: number | null;
+  packAiBound: boolean;
+  total: number;
+  rows: ArmPoseDebugRow[];
 }
 
 export class DummyEnemySystem {
@@ -2639,76 +2742,8 @@ let fired = false;
    *                     not happen to be one of them.
    *   speed > 0.12, legAngle still 0 ? `poseLegs` is not being reached at all.
    */
-  getArmPoseDebug(): {
-    override: number | null;
-    packAiBound: boolean;
-    total: number;
-    rows: Array<{
-      handle: number;
-      entityId: string | null;
-      pivotL: boolean;
-      pivotR: boolean;
-      pose: number | null;
-      aggro: boolean | null;
-      legPivotL: boolean;
-      legPivotR: boolean;
-      planarSpeed: number | null;
-      legAngleL: number | null;
-      spatialTier: string | null;
-    }>;
-  } {
-    const rows: Array<{
-      handle: number;
-      entityId: string | null;
-      pivotL: boolean;
-      pivotR: boolean;
-      pose: number | null;
-      aggro: boolean | null;
-      legPivotL: boolean;
-      legPivotR: boolean;
-      planarSpeed: number | null;
-      legAngleL: number | null;
-      spatialTier: string | null;
-      /**
-       * The two gates `DummyEnemyVisualSync.sync()` applies BEFORE it reaches the
-       * planar-speed sample and before it reaches `poseLegs`. Added because their
-       * failure is indistinguishable from each other and from a genuinely
-       * stationary mob: all three report `planarSpeed: 0` and `legAngleL: 0`,
-       * because the same two `continue`s at the top of that loop skip the speed
-       * sample AND the leg pose together.
-       *
-       * A mob with neither is never simulated visually at all — no lean, no
-       * terrain alignment, no walk cycle — even though it is very much on screen.
-       * That is the shape of "the zombies float", and it has nothing to do with
-       * pivots, tiers or tuning constants.
-       *
-       * DERIVED on demand rather than cached on the dummy: a stale flag that
-       * outlives its entity is exactly how this class of question gets answered
-       * wrongly, and a diagnostic is not worth a field that can go stale.
-       */
-      hasVisualEntity: boolean;
-      hasKernelRow: boolean;
-      /**
-       * The last position the visual sync sampled off the mob's transform, and how
-       * many times it actually differenced rather than taking its no-baseline branch.
-       *
-       * `lastVisX/Z` alone answers the question this census kept circling: if those
-       * are constant while the mob is visibly moving, the transform is not what is
-       * moving on screen and the walk cycle is reading the wrong object. If they DO
-       * move while `planarSpeed` reads 0, then the difference itself is being
-       * discarded — which points at the guard above the sample, not at the sample.
-       *
-       * `planarSamples` separates those two. A mob the sync samples every frame but
-       * never differences has a clock problem; a mob it never differentiates has a
-       * missing-baseline problem. Both report `planarSpeed: 0`, which is how this
-       * went four rounds without an answer.
-       */
-      lastVisX: number | null;
-      lastVisZ: number | null;
-      planarSamples: number;
-      /** The delta, in seconds, the visual sync last had to difference against. */
-      lastLeanDt: number | null;
-    }> = [];
+  getArmPoseDebug(): ArmPoseDebugReport {
+    const rows: ArmPoseDebugRow[] = [];
     let live = 0;
 
     for (const dummy of this.dummies.values()) {

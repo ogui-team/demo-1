@@ -98,18 +98,56 @@ const LEG_SPEED_NORMALIZER = 2.6;
 const LEG_SPEED_MAX = 6;
 
 /**
- * How fast the measured speed bleeds away while the position is not changing, m/s².
+ * Window over which planar speed is averaged, seconds.
  *
- * Snapping to zero instead would be simpler and wrong for the same reason the clamp
- * exists: `REDUCED_TICK_INTERVAL` means 11 frames out of 12 report "this mob did
- * not move", and a zero in those frames drives the stride to a stand between two
- * steps. The result is a mob that walks in 5 Hz increments — which is what "the
- * zombies float at me" looks like when you are standing still watching it.
+ * WHY A WINDOW AND NOT A SMOOTHED PER-FRAME READING
+ * -------------------------------------------------
+ * The horde's positions arrive by NETWORK SNAPSHOT, which steps rather than glides.
+ * Per-frame differencing of a staircase gives two artefacts at once:
  *
- * At 10 m/s² a full-amplitude stride bleeds to nothing in about 0.25 s, which is
- * under the threshold at which a viewer reads the mob as having stopped.
+ *   THE LANDING FRAME OVER-ESTIMATES. One snapshot carries the whole interval's
+ *   movement, but dividing it by a single frame's delta multiplies the true speed by
+ *   the number of frames per snapshot. Measured across five mobs this read 0.471,
+ *   1.098, 1.255, 2.196 and 2.306 m/s for mobs walking at a constant shamble.
+ *
+ *   THE FRAMES BETWEEN SEE NOTHING. Eleven of every twelve frames report zero
+ *   movement, so any per-frame decay large enough to be responsive empties the value
+ *   between snapshots. At 10 m/s² that is 1.76 m/s lost per interval against roughly
+ *   1.0 regained on the landing frame, so the envelope never levels: `poseLegs` scales
+ *   the stride by this number, and the legs pumped between a fifth and a full stride
+ *   several times a second. That was the flicker.
+ *
+ * Averaging the DISTANCE over a window and dividing once by the window's own duration
+ * fixes both, because the staircase stops being a spike and becomes part of the sum:
+ * one 0.20 m jump inside a 0.15 s window reads as 1.33 m/s, which is the mob's real
+ * speed, and the eleven quiet frames contribute their zero honestly instead of
+ * triggering a decay that fights the next spike.
+ *
+ * A window this long also replaces the decay entirely. A mob that stops publishes a
+ * window of pure zero ~0.15 s later, which is faster than a viewer reads as "stopped",
+ * so `LEG_SPEED_DECAY` is gone rather than retuned — one mechanism instead of a
+ * measurement plus a correction fighting it.
+ *
+ * NOT TUNED AGAINST THE AMPLITUDE. `LEG_SPEED_NORMALIZER` below was calibrated
+ * against instantaneous readings, which were inflated by the over-estimate above, so
+ * the stride may now read as softer than before. It is left alone deliberately: that
+ * is a judgement about how a zombie should look, and it is one in-game look, not
+ * something to change blind.
+ *
+ * THE LENGTH IS THE WHOLE BALANCE, and the first attempt at it was wrong in a way worth
+ * recording. At 0.15 s the window is SHORTER than a plausible snapshot interval, so a
+ * window can close between two snapshots, average pure zero, and publish zero — which
+ * is a worse staircase than the one it replaced, because the amplitude would drop out
+ * entirely for a frame instead of merely dipping. A window has to span at least one
+ * snapshot interval to see one.
+ *
+ * 0.35 s spans snapshot rates down to about 3 Hz, which covers ordinary netcode, and it
+ * is the cost side of that: a mob that starts walking takes up to 0.35 s to reach full
+ * stride. That is a real trade, chosen for a stable amplitude over a responsive one
+ * because an amplitude that pumps reads as broken and a stride that eases in reads as
+ * weight. It is the dial if the walk ever feels like it starts late.
  */
-const LEG_SPEED_DECAY = 10;
+const LEG_SPEED_WINDOW = 0.35;
 
 /**
  * Below this the mob is standing still. **In m/s, compared against the measured
@@ -433,7 +471,15 @@ const transform = dummy.visualEntity.getTransform();
           // spatial tier only moves every `REDUCED_TICK_INTERVAL`, so eleven frames
           // out of twelve genuinely report no movement while the mob is walking at
           // full speed. See `LEG_SPEED_DECAY` and `LEG_SPEED_MAX`.
-          if (dummy.lastVisX !== undefined && dummy.lastVisZ !== undefined) {
+          // Recorded for EVERY dummy on EVERY frame, before the baseline check, so the census
+// reports the delta the sync actually had. It used to be written only inside the
+// branch that differences — which made the field ambiguous between "the clock stood
+// still" and "no sample ran", and it is read by a diagnostic whose entire purpose is
+// to tell those apart. A field that cannot support the claim made of it is worse than
+// no field.
+        dummy.lastLeanDt = leanDt;
+
+        if (dummy.lastVisX !== undefined && dummy.lastVisZ !== undefined) {
             // A baseline exists, so this mob has been observed before. Whether it can
             // be DIFFERENCED is a separate question from whether it moved, and the old
             // code conflated the two: `&& leanDt > 0` sent every zero-delta frame down
@@ -453,16 +499,31 @@ const transform = dummy.visualEntity.getTransform();
               const moveX = visX - dummy.lastVisX;
               const moveZ = visZ - dummy.lastVisZ;
               const distance = Math.hypot(moveX, moveZ);
-              dummy.planarSpeed = distance > 0
-                ? Math.min(distance / leanDt, LEG_SPEED_MAX)
-                : Math.max(0, (dummy.planarSpeed ?? 0) - leanDt * LEG_SPEED_DECAY);
+              const measured = distance;
+              // Accumulate the DISTANCE and publish one average per window, rather than
+              // publishing a per-frame reading that is then smoothed or decayed. See
+              // `LEG_SPEED_WINDOW` for why a staircase cannot be corrected after the
+              // fact — the spike has to be averaged into the sum, not filtered out of
+              // the result.
+              dummy.speedWindowDistance = (dummy.speedWindowDistance ?? 0) + measured;
+              dummy.speedWindowSeconds = (dummy.speedWindowSeconds ?? 0) + leanDt;
+              if (dummy.speedWindowSeconds >= LEG_SPEED_WINDOW) {
+                const average = dummy.speedWindowDistance / dummy.speedWindowSeconds;
+                dummy.planarSpeed = Math.min(average, LEG_SPEED_MAX);
+                dummy.speedWindowDistance = 0;
+                dummy.speedWindowSeconds = 0;
+              }
             }
             // Zero delta with a baseline: deliberately NOT touched. There is no
             // measurement to update it from, and the last real measurement stands.
           } else {
             // Genuinely no baseline — the mob has been observed exactly once, so it
-            // has not moved. Zero is the correct answer here and only here.
+            // has not moved. Zero is the correct answer here and only here, and the
+            // window is reset with it so a mob that respawns cannot inherit a
+            // half-filled window from its previous life.
             dummy.planarSpeed = 0;
+            dummy.speedWindowDistance = 0;
+            dummy.speedWindowSeconds = 0;
           }
           // The PRE-overwrite sample, deliberately. Setting these to the kernel value
           // that was just written above would compare this frame's real position
