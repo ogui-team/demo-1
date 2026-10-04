@@ -20,7 +20,7 @@ import { resolveAuthFromRequest, socketRejectionFor, toRequestLike, JWT_TTL_SECO
 import { webSocketIdentityTunnel } from './auth/websocket-identity';
 import { inventorySessionGuard } from './auth/inventory-session-guard';
 import { resolvePlayerIdForConnection } from './auth/player-id';
-import { resolveOwnedCharacterForJoin } from './auth/character-store';
+import { characterStore } from './auth/character-store';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   isEquipmentSlot,
@@ -568,8 +568,8 @@ wss.on('connection', (ws: WebSocket, req) => {
         //
         // What arrives now is a `characterId`, and it is not even consulted for the answer: the
         // sheet is looked up by the identity the handshake resolved. See
-        // `resolveOwnedCharacterForJoin` for why the client's string is powerless on purpose.
-        const owned = resolveOwnedCharacterForJoin(playerId, msg.characterId);
+        // `characterStore.characterForJoin` for why the client's string is powerless on purpose.
+        const owned = characterStore.characterForJoin(playerId, msg.characterId);
         if (!owned.claimedIdMatched) {
           console.warn('[Server] Join carried a characterId this player does not own; using their own.', { playerId });
         }
@@ -642,9 +642,9 @@ wss.on('connection', (ws: WebSocket, req) => {
         const appearance = sanitizePlayerAppearancePayload(msg.appearance);
         const archetypeId = resolveTropicalHorrorArchetypeId(msg.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
         // Same rule as `HOST_GAME`: the sheet comes from the identity, never from the message.
-        // See `resolveOwnedCharacterForJoin` — a `characterId` a player does not own is read and
-        // ignored, because `findById(msg.characterId)` would hand them somebody else's sheet.
-        const owned = resolveOwnedCharacterForJoin(playerId, msg.characterId);
+        // See `characterStore.characterForJoin` — a `characterId` a player does not own is read
+        // and ignored, because `findById(msg.characterId)` would hand them somebody else's sheet.
+        const owned = characterStore.characterForJoin(playerId, msg.characterId);
         if (!owned.claimedIdMatched) {
           console.warn('[Server] Join carried a characterId this player does not own; using their own.', { playerId });
         }

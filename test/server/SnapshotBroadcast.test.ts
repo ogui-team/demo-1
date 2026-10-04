@@ -10,7 +10,9 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
   // `ReplicationSystem.applySnapshots` calls `cleanupRemovedEntities` on every
   // non-empty snapshot, which deletes every entity absent from the payload. So
   // omitting an unchanged entity deletes it, 60 times a second. These tests pin
-  // the encoding that avoids it: an unchanged entity ships as a bare `{ id }`.
+  // the encoding that avoids it: an unchanged entity ships as `{ id, position }`.
+  // The position is not padding — see below, and see
+  // `test/network/entityDeltaClientMerge.test.ts` for the receiver side.
 
   function broadcastOnce(
     entity: Record<string, unknown>,
@@ -56,7 +58,7 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
     delete process.env.SNAPSHOT_ENTITY_DELTA
   })
 
-  it('sends an unchanged entity as a bare id, never omitting it', () => {
+  it('sends an unchanged entity as id plus position, never omitting it', () => {
     const snapshots = new Map<string, Record<string, unknown>>()
     const first = broadcastOnce(mob(), snapshots)
     expect(Object.keys(first.entities[0]).length).toBeGreaterThan(3)

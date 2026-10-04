@@ -192,6 +192,36 @@ const PHASE_SPREAD = 0.6180339887;
 /** Physics body sits slightly above the feet so projectiles overlap the torso. */
 const PHYSICS_BODY_Y_OFFSET = 0.38;
 
+/**
+ * A monotonic millisecond clock that cannot read zero.
+ *
+ * `DummyEnemyVisualSync` needs a MONOTONIC DELTA and nothing else, and it is the
+ * only reason this helper exists. The census caught why: `planarSamples` sat at 0
+ * for every mob with a baseline present, so the guard `leanDt > 0` never opened,
+ * which given `leanDt = lastSyncAt > 0 ? … : 0` means the clock it was reading
+ * never returned anything greater than zero. Not an unlucky first frame — the whole
+ * session, and `leanDt` gates the walk cycle, the mob lean and the speed sample
+ * together.
+ *
+ * FALLS BACK TO A COUNTER, not to `Date.now()`. The failure being guarded against is
+ * precisely a clock stuck at an absolute value, so falling back to another absolute
+ * clock would reintroduce the same class of bug — and jump when the system time is
+ * adjusted. A counter only has to advance between two calls in one tick, which it
+ * does unconditionally. `performance` is absent under some non-browser test
+ * environments; every branch here is monotonic, which is the actual contract.
+ */
+let fallbackClock = 0;
+
+function monotonicNowMs(): number {
+  const perf = (globalThis as { performance?: { now?: () => number } }).performance;
+  if (perf && typeof perf.now === 'function') {
+    const value = perf.now();
+    if (Number.isFinite(value)) return value;
+  }
+  fallbackClock += 1;
+  return fallbackClock;
+}
+
 export class DummyEnemyVisualSync {
   private readonly kernel: SimulationKernel;
   private readonly getPhysicsSystem: () => DummyPhysicsSystemAdapter | null;
@@ -298,7 +328,37 @@ export class DummyEnemyVisualSync {
     // a buffer read that does not care. Taken from the simulation clock rather than
     // from a frame counter so a paused game produces no lean at all: zero delta is
     // zero rate, which is the correct answer for a mob that is not moving.
-    const now = engineTime.now() / 1000;
+    // The clock for this method's delta, and why it is NOT the engine's.
+//
+// THE REQUIREMENT IS A MONOTONIC DELTA. Nothing else. `leanDt` feeds a
+// finite-difference, so it needs two samples and the time between them, and it is
+// clamped because a hitch must not teleport a mob.
+//
+// `engineTime.now()` cannot be relied on for that, and this file's own census proved
+// it: `planarSamples` stayed at 0 for every mob, every frame, with a baseline
+// present — so the guard `leanDt > 0` never opened, which given
+// `leanDt = lastSyncAt > 0 ? … : 0` means `now` was never greater than zero. Not an
+// unlucky first frame: the whole session. `performance.now()` is used instead,
+// because that is the source this same feel layer already proves works — the camera
+// lean in `ClientWorldRuntimeCoordinatorCameraSync` derives its delta the same way,
+// and that one is visibly animating.
+//
+// A monotonic performance clock rather than the wall clock for two reasons that
+// matter here: it cannot be zero (it is a small float from navigation start), and it
+// is unaffected by wall-clock adjustments, which on a machine that has been awake
+// for a week is not a theoretical concern.
+//
+// THE COST, STATED PLAINLY. The old comment here claimed the simulation clock so
+// that "a paused game produces no lean at all". That intent is not preserved by this
+// change and cannot be preserved this way: it was only ever satisfied by the clock
+// being unable to advance, which is the same property that killed the walk cycle.
+// Pausing should be asked for explicitly, by reading the engine's paused state, and
+// not obtained as a side effect of trusting an absolute epoch that may read zero.
+// Nothing in this file consults a paused flag today, so the honest statement is that
+// the walk cycle and the mob lean now run on wall time and would keep animating
+// while the game is paused. That is a real behaviour change and it is visible, so it
+// is recorded here rather than discovered later.
+const now = monotonicNowMs() / 1000;
     const leanDt = this.lastSyncAt > 0 ? Math.min(Math.max(now - this.lastSyncAt, 0), 0.1) : 0;
     this.lastSyncAt = now;
     this.leanSeen.clear();
@@ -373,15 +433,35 @@ const transform = dummy.visualEntity.getTransform();
           // spatial tier only moves every `REDUCED_TICK_INTERVAL`, so eleven frames
           // out of twelve genuinely report no movement while the mob is walking at
           // full speed. See `LEG_SPEED_DECAY` and `LEG_SPEED_MAX`.
-          if (dummy.lastVisX !== undefined && dummy.lastVisZ !== undefined && leanDt > 0) {
-            dummy.planarSamples = (dummy.planarSamples ?? 0) + 1;
-            const moveX = visX - dummy.lastVisX;
-            const moveZ = visZ - dummy.lastVisZ;
-            const distance = Math.hypot(moveX, moveZ);
-            dummy.planarSpeed = distance > 0
-              ? Math.min(distance / leanDt, LEG_SPEED_MAX)
-              : Math.max(0, (dummy.planarSpeed ?? 0) - leanDt * LEG_SPEED_DECAY);
+          if (dummy.lastVisX !== undefined && dummy.lastVisZ !== undefined) {
+            // A baseline exists, so this mob has been observed before. Whether it can
+            // be DIFFERENCED is a separate question from whether it moved, and the old
+            // code conflated the two: `&& leanDt > 0` sent every zero-delta frame down
+            // the `else`, which hard-resets `planarSpeed` to 0.
+            //
+            // That is wrong for the same reason the no-movement case already was, and
+            // for the same reason the decay branch below exists: a frame that cannot be
+            // differenced is not a frame with no movement. Two syncs inside one
+            // millisecond, a clock that does not advance, a hitch that lands both
+            // samples together — each of those produced a hard zero, and a hard zero
+            // read by `poseLegs` is legs easing back to a stand. The mob flickered once
+            // at spawn and then stood, and no amount of pivots or tuning would have
+            // touched it, because the reset was upstream of all of that.
+            if (leanDt > 0) {
+              dummy.planarSamples = (dummy.planarSamples ?? 0) + 1;
+              dummy.lastLeanDt = leanDt;
+              const moveX = visX - dummy.lastVisX;
+              const moveZ = visZ - dummy.lastVisZ;
+              const distance = Math.hypot(moveX, moveZ);
+              dummy.planarSpeed = distance > 0
+                ? Math.min(distance / leanDt, LEG_SPEED_MAX)
+                : Math.max(0, (dummy.planarSpeed ?? 0) - leanDt * LEG_SPEED_DECAY);
+            }
+            // Zero delta with a baseline: deliberately NOT touched. There is no
+            // measurement to update it from, and the last real measurement stands.
           } else {
+            // Genuinely no baseline — the mob has been observed exactly once, so it
+            // has not moved. Zero is the correct answer here and only here.
             dummy.planarSpeed = 0;
           }
           // The PRE-overwrite sample, deliberately. Setting these to the kernel value

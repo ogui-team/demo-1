@@ -84,6 +84,53 @@ against the old line (`lengthSq 0.8276`, `y = 0`).
 A doctrine rule (`in-place-vector-mutation`, warn) now covers the shape, with
 four self-test cases.
 
+## SPRINT P0 — the verdict, measured
+
+```
+npx vitest run --config test/vitest.config.ts --reporter=dot
+  → Test Files 1 failed | 388 passed (389)
+    Tests      1 failed | 3201 passed (3202)
+```
+
+The one red test is `test/spawning/DummyEnemyShape.test.ts > DummyEnemy — one
+hidden class` — an untracked file belonging to a concurrent agent's in-flight
+work. Earlier in the same session the red set was 7 tests / 4 files; the owners
+of `BootstrapPhaseContracts` and `GiveAllConsoleCommand` landed fixes while this
+work ran. Nothing in that set was touched here.
+
+## SPRINT P1 NACH PUNKTE — Punkt 18 (Audio Voice-Limit) ist implementiert
+
+`docs/SPRINT_MARATHON_P0_P1.md` belongs to another agent's edit window and was
+deliberately not edited; recording it here instead.
+
+`client/src/2-systems/gameplay/systems/audio/AudioEngine.ts` now bounds the
+audio graph per category and ranks voices by importance:
+
+- `VOICE_POLICY` — per-category one-shot budget + priority (music 2/100,
+  ui 6/80, weapon 12/70, enemy 14/50, footstep 10/30, ambient 6/20), plus a
+  global ceiling of 32.
+- Importance = priority × loudness × inverse distance to the listener. A pure
+  function of its inputs — no wall-clock, no `Math.random`, so a replay drops
+  the same voices (same determinism rule as the hashed footstep jitter).
+- A full category is contested: the newcomer takes a slot only by replacing a
+  **strictly less important** voice in the same category. Nothing stealable →
+  the newcomer is refused. Looping beds (music, ambience) are exempt and can
+  never be stolen.
+- The gate runs **before** any `createBufferSource`/`createPanner`, because the
+  cost being bounded is the node graph, not the bookkeeping.
+- `getVoiceStats()` / `resetVoiceStats()` expose `{active, limit, peakActive,
+  dropped, stolen, byCategory}` — the number the audit asked for, so "audio got
+  expensive" stops being a story. Not yet wired into `/status`; that needs a
+  server-side carrier and is deliberately left for the next slot.
+
+Evidence (`test/gameplay/AudioVoiceBudget.test.ts`, 9 tests): an 800-play burst
+allocates 14 panners. With the gate stubbed to `return true`, the same suite
+reports **800** panners and 6 of 9 tests fail — the lock discriminates.
+
+**Needs a human ear:** the budgets were chosen from the existing category table,
+not from listening. A horde fight should still read as a horde at 14 enemy
+voices. `VOICE_POLICY` is the single place to change that.
+
 ## FIRST ACTIONS FOR THE NEXT SESSION
 
 1. Read `AGENTS.md` and `docs/AGENT_DOCTRINE.md` — they are the contract.

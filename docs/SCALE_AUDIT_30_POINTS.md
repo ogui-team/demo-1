@@ -4,19 +4,79 @@
 **Methode:** Datei-Audit (grep + read), kein Terminal. Keine Live-Messung, keine Performance-Profiling-Zahlen.
 **Bewertungsskala:** `GUT` = produktiv verdrahtet · `TEILWEISE` = Kern existiert, Lücke/Einseitigkeit · `FEHLT` = nicht gebaut.
 
-## Kurzfassung
+## Nachtrag — 2026-10-04, 19:45: Punkte 1, 3, 10, 12, 21 nachgemessen
+
+Diese fünf Punkte waren seit dem 03.10. ungeprüft. Alle fünf sind **am HEAD nachgemessen**, statisch
+wie das Audit selbst (Importketten und Aufrufer, kein Lauf). Ergebnis: **kein einziger Statuswert
+hat sich geändert.** Die Begründungen halten — mit zwei Korrekturen, die beide die Form und nicht
+den Befund betreffen.
+
+| # | Behauptung | Nachgemessen | Befund |
+|---|---|---|---|
+| 1 | SoA neben aktivem OOP | **bestätigt** | `EntityRegistry.ts:112` mit `Uint32Array`/`Int32Array`; `EntityManager.ts` hat weiter **155 Aufrufer** im Produktivcode; `DummyEnemySystem.ts` ist 295 KB. Das Nebeneinander ist real und groß. |
+| 3 | Instancing für Props/Voxel/VFX, **null** für NPCs | **bestätigt** | `InstancedMesh` in `AureliaInstancedProps`, `AureliaVoxelLayer`, `VFXMaker`, `VFXSystem`, `ShowcaseLandscape`, `SkyIslands`. In `FrontierPackPresenter`: **null Treffer**, stattdessen `new THREE.Mesh(...)` pro Partikel (`:430`). Der Marker „The real prefab is a Phase 3 follow-up" (`:39`) steht unverändert. |
+| 10 | Terrain vorbildlich, Assets lecken | **bestätigt** | `GltfModelCache.ts:81/84/87` — `cache`, `pending` und `reports` sind drei unbeschränkte `Map`s, die Dispose-Helfer (`:490`) werden nicht für Eviction benutzt. `ResourceManager.soundCache` (`:47`) unbeschränkt. **Kein globales GPU-Budget** (null Treffer). Dagegen `PathfindingSystem.ts:668` ein echter LRU. Beide Hälften stimmen. |
+| 12 | Canvas-Sprite pro Text, kein Atlas | **bestätigt** | `AureliaFrontierWorldBuilder.ts:118-142` — `createLabelSprite` erzeugt pro Label ein eigenes `CanvasTexture` + `SpriteMaterial`. Welt-Raum-Labels existieren (`:580`, `:718`). |
+| 21 | FEHLT, WebGL2 | **bestätigt, aber unpräzise** | `navigator.gpu` / `GPUDevice` / `drawIndexedIndirect` / `mapAsync(`: **null Treffer** im Produktivcode. `THREE.WebGLRenderer` bei `Renderer.ts:12`. Der Status „kein WebGPU" stimmt. Siehe die Korrektur unten. |
+
+### Korrektur 1 — Punkt 21 ist nicht „FEHLT", sondern das Audit-Muster „gebaut und nicht angeschlossen"
+
+Das Audit hat bei den Punkten 7, 14, 20, 23 und 27 ausdrücklich erkannt, dass „fehlt" dort eigentlich
+„gebaut und nicht angeschlossen" heißt — dieser Befund steht ganz am Ende dieses Dokuments als wichtigste
+Aussage. **Auf Punkt 21 trifft er inzwischen genauso zu, wurde aber nicht angewandt.**
+
+Es existieren vier ausgearbeitete, getestete GPU-Module:
+
+| Modul | Bytes | Zustand |
+|---|---|---|
+| `foundation/gpu/StagingRingBuffer.ts` | 19445 | gebaut, unbenutzt |
+| `foundation/gpu/IndirectDrawPlan.ts` | 13384 | gebaut, unbenutzt |
+| `foundation/gpu/GpuCullingWGSL.ts` | 9915 | gebaut, unbenutzt — **eine echte WGSL-Compute-Shader-Quelle** |
+| `foundation/gpu/FrustumCuller.ts` | 13358 | gebaut, unbenutzt |
+
+Sie sind in `docs/UNWIRED_PRIMITIVES.md` als **bewusste Entscheidung** festgehalten, und
+`test/core/gpu/UnwiredPrimitives.test.ts` sichert das ab: der Test prüft per AST, dass kein
+Produktivcode sie importiert, und läuft sofort rot, sobald der erste echte Aufrufer auftaucht. Er ist
+aktuell grün (9/9).
+
+Der eigentliche Blocker ist damit nicht mehr „die Primitive fehlen", sondern **„es gibt keinen
+WebGPU-Renderer"**. Das ist dieselbe Verschiebung wie bei Punkt 7 (Router gebaut, Kugel-Filter
+statt Grid) und Punkt 23 (`DriverOcclusionPass` existiert, `frustumCulled=false` bleibt). Die
+Kompaktliste führt Punkt 21 weiterhin als `FEHLT` mit dem Vermerk „Partikel + Crowd komplett CPU" —
+das stimmt für den Frame-Pfad und unterschlägt, dass der Nachwuchs da ist.
+
+**Konkret:** Punkt 21 ist von `FEHLT` nach **TEILWEISE** zu verschieben, mit derselben Begründung
+wie bei 1 und 3. Die Absicht, es **nicht** zu bauen, bleibt davon unberührt (siehe „Was bewusst
+nicht gebaut werden sollte") — die CPU-Variante ist weiterhin die richtige Wahl. Nur die Diagnose
+wird präziser: der Aufwand liegt in einem WebGPU-Renderer, nicht in den Primitiven.
+
+### Korrektur 2 — Zeilennummern und Pfade sind überholt
+
+Jeder geprüfte Pfad ist gewandert. Wer der Begründung folgt, findet heute nichts:
+
+| Audit sagt | Tatsächlich |
+|---|---|
+| `render/Renderer.ts:33` | `2-systems/render/Renderer.ts:12` |
+| `AureliaFrontierWorldBuilder.ts:114` | `AureliaFrontierWorldBuilder.ts:118` |
+| `assets/GltfModelCache.ts` | `2-systems/gameplay/systems/assets/GltfModelCache.ts` |
+| `frontier/FrontierPackPresenter.ts` | `2-systems/gameplay/systems/frontier/FrontierPackPresenter.ts` |
+| `assets/ResourceManager.ts` | `2-systems/gameplay/systems/assets/ResourceManager.ts` |
 
 | Status | Anzahl | Punkte |
 |---|---|---|
 | GUT | 5 | 2, 5, 9, 13, 25 (Kern) |
-| TEILWEISE | 15 | 1, 3, 7, 10, 12, 15, 16, 18, 19, 21*, 22, 24, 26, 28, 30 |
-| FEHLT | 10 | 4, 6, 11, 14, 17, 20, 21, 23, 27, 29 |
+| TEILWEISE | 16 | 1, 3, 7, 10, 12, 15, 16, 18, 19, 21, 22, 24, 26, 28, 30 |
+| FEHLT | 9 | 4, 6, 11, 14, 17, 20, 23, 27, 29 |
 
 > **Diese Zählung ist der Stand vom 2026-10-03 und ist überholt.** Nachgemessen am 2026-10-04:
 > 9, 23, 26 und 27 sind **erledigt** (siehe „Erledigt seit diesem Audit"), 7 ist implementiert und
 > wartet auf Messung, und **25 ist von TEILWEISE nach FEHLT gefallen** — der Kompressor hat keine
 > Aufrufer. Die Zahlen oben bleiben als datierter Ausgangspunkt stehen; wer nachzählt, benutzt die
 > Korrekturen im Text.
+>
+> **Nachtrag 19:45:** 21 ist von FEHLT nach TEILWEISE verschoben ( vier fertige Primitive, unbenutzt
+> und per Tripwire festgehalten). Damit stimmt die TEILWEISE-Zahl oben nachträglich; siehe den
+> Nachtrag am Dokumentanfang.
 
 > Korrektur zur Einordnung aus der Aufgabenstellung: **Punkt 25 ist nicht „halb"** — der Delta-Compressor ist vollständig implementiert, aber per `const forceFull = true` abgeschaltet. Das ist ein Einzeiler, kein Feature.
 > Punkt 21 ist als „CPU statt GPU" bewertet, nicht als „fehlt" — die CPU-Variante ist performant und deterministisch, WebGPU wäre reine Neuorientierung, kein Defizit.
@@ -448,11 +508,17 @@ Kein STUN/TURN, kein Signaling, kein Peer-Discovery-Problem gelöst. Für Kosmet
 
 ## TEIL 3 — Gott-Modus
 
-### 21. WebGPU Compute Shaders — FEHLT (aber CPU-Variante ist gut)
+### 21. WebGPU Compute Shaders — TEILWEISE (die Primitive liegen fertig da, der Renderer fehlt) · korrigiert 2026-10-04
+
+> **Nachtrag.** Die Überschrift sagte einmal „FEHLT". Am 2026-10-04 nachgemessen gilt: **der Status
+> stimmt, die Einordnung nicht.** Null WebGPU-Tokens im Produktivcode, `WebGLRenderer` bestätigt —
+> aber es existiert inzwischen ein ausgearbeiteter, getesteter und **bewusst unbenutzter**
+> WGSL-/GPU-Nachwuchs (vier Module, siehe Nachtrag am Dokumentanfang). Das ist dasselbe Muster wie
+> bei 7 und 23. Der Blocker ist der WebGPU-Renderer, nicht die Primitive.
 
 - Renderer ist klassisch: `new THREE.WebGLRenderer({...})` in `Renderer.ts`, `PS1Renderer.ts`, `MenuIdentitySystem.ts`, `EditorMenu.ts` u.a. `EngineBootstrapCore.ts` castet den Kontext explizit auf `WebGLRenderingContext | WebGL2RenderingContext`.
 - `client/package.json` — `"three": "^0.152.0"`. Das ist die **WebGL-Linie**; WebGPU kam erst mit r167+.
-- Null Treffer für `navigator.gpu`, `WGSL`, `TSL`, `GPUShaderStage`. `GpuTimer` nutzt `EXT_disjoint_timer_query_webgl2` — WebGL2-Timing, kein Compute.
+- Null Treffer für `navigator.gpu`, `GPUDevice`, `drawIndexedIndirect`, `mapAsync(` **im Produktivcode**; `WGSL`/`TSL`/`GPUShaderStage` ebenfalls. Die WGSL-Quelle in `foundation/gpu/GpuCullingWGSL.ts` ist durch `docs/UNWIRED_PRIMITIVES.md` ausgenommen, weil sie die API dokumentiert, die sie noch nicht nutzen kann. `GpuTimer` nutzt `EXT_disjoint_timer_query_webgl2` — WebGL2-Timing, kein Compute.
 
 **Was CPU läuft:**
 - **Partikel:** `VFXMaker.ts` — `THREE.InstancedMesh` + `instanceColor`, Kapazität 342 Slots, Partikel-Update in JS. Bekannte Defekte dokumentiert: eine `THREE.Color`-Allokation pro Partikel pro Frame, O(n)-Scan mit Closure-Allokation pro Spawn.
@@ -645,14 +711,14 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 |---|---|---|---|---|
 | 1 | SoA statt OOP | TEILWEISE | Kernel + Frontier-SoA existieren, laufen aber neben aktivem OOP-`EntityManager`/`DummyEnemy` | `1-kernel/core/kernel/EntityRegistry.ts` |
 | 2 | Spatial Hash & Throttling | GUT | Echte SoA-Linked-List, 3-Tier-Throttling, Cell-basierter Sleep/Wake; 2 tote Duplikat-Grids | `frontier/FrontierCrowdSystem.ts` |
-| 3 | Hardware Instancing | TEILWEISE | Perfekt für Props/Voxel/VFX, **null** für NPCs (~20 Mesh pro Gegner) | `frontier/FrontierPackPresenter.ts` |
+| 3 | Hardware Instancing | TEILWEISE | Perfekt für Props/Voxel/VFX, **null** für NPCs (~20 Mesh pro Gegner) | `2-systems/gameplay/systems/frontier/FrontierPackPresenter.ts` |
 | 4 | Vertex Animation Textures | FEHLT | Null Treffer; Animation nur 2D-Framesheet + CPU-Rig-Posen; keine Shader-Dateien im Repo | — (fehlt komplett) |
 | 5 | Floating Origin | GUT | FLOAT64-Origin, Hysterese, Re-Entranz-Guard, Self-Test, `?rebase=0`-Bisektierer | `render/world/RenderOriginShift.ts` |
 | 6 | Binäres Netzprotokoll | FEHLT | 100 % JSON bei 60 Hz; Server serialisiert + parst jeden Tick doppelt | `snapshot/SnapshotBroadcast.ts` |
 | 7 | AoI Server-Filtering | TEILWEISE | 72-m-Kugel als O(S×E)-Volliteration; Mob-Packs per `_broadcastAll` an alle | `session/SnapshotFilter.ts` |
 | 8 | Worker / SAB | FEHLT | Infra vorbildlich, aber `new Worker` existiert nirgends; `Atomics` nirgends | `workers/ChunkSeedWorker.ts` |
 | 9 | COOP/COEP | GUT | Dev + Prod (globale MW vor `static`); nur keine `<meta http-equiv>` | `server/src/index.ts:208` |
-| 10 | Chunk-Lifecycle & LRU | GUT/TEILWEISE | Terrain-Pipeline vorbildlich; `GltfModelCache` + `ResourceManager` unbegrenzt | `assets/GltfModelCache.ts` |
+| 10 | Chunk-Lifecycle & LRU | GUT/TEILWEISE | Terrain-Pipeline vorbildlich; `GltfModelCache` + `ResourceManager` unbegrenzt | `2-systems/gameplay/systems/assets/GltfModelCache.ts` |
 | 11 | Vector Flow Fields | FEHLT | A* pro Entity + LRU-Cache; kein Flow-Field | `ai/PathfindingSystem.ts:649` |
 | 12 | GPU Loot-Spills | TEILWEISE | Canvas-Sprite pro Text; kein Atlas, kein Ground-Loot-Label, kein Instancing | `AureliaFrontierWorldBuilder.ts:114` |
 | 13 | Prediction & Reconciliation | **GUT** | Vollständig inkl. serverseitiger Lag-Compensation über History-Frames | `server/src/session/combatValidationRuntime.ts` |
@@ -663,7 +729,7 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 | 18 | Audio Voice-Manager | TEILWEISE | HRTF-Panning + deterministisches Jitter gut; **kein** Voice-Limit, keine Priorität | `audio/AudioEngine.ts:117` |
 | 19 | FBO Blood-Splatting | TEILWEISE | Deferred Depth-Reconstruction ja, aber Splats faden statt zu persistieren | `render/BloodSplatField.ts` |
 | 20 | WebRTC P2P | FEHLT | Null Treffer; alles über einen WebSocket | `3-network/network/NetworkTransport.ts` |
-| 21 | WebGPU Compute | FEHLT | WebGL2 (`three@0.152`); Partikel + Crowd komplett CPU | `render/Renderer.ts:33` |
+| 21 | WebGPU Compute | **TEILWEISE** (2026-10-04 korrigiert, war `FEHLT`) | Im Frame-Pfad weiter WebGL2 und **null** WebGPU-Tokens im Produktivcode. Aber: vier ausgearbeitete Primitives liegen fertig und unbenutzt da — WGSL-Cull, Staging-Ring, Indirect-Draw-Plan, FrustumCuller — als Entscheidung in `docs/UNWIRED_PRIMITIVES.md` mit Tripwire. Der Blocker ist ein WebGPU-Renderer, nicht die Primitive | `2-systems/render/Renderer.ts:12` |
 | 22 | Fixed-Point Math | TEILWEISE | PCG32/Mulberry32/Hash gut; Simulation in IEEE-754, kein `Fixed`-Typ | `sdk/deterministic-utils.ts:165` |
 | 23 | Hi-Z Occlusion | FEHLT | O(N)-`intersectsSphere`-Loop; `frustumCulled = false`; Dither-Treiber ohne Aufrufer | `rendering/CullingSystem.ts:320` |
 | 24 | CCD / Swept Bodies | TEILWEISE | Rapier ohne `setCcdEnabled`; echter Sweep nur in `minecraft_slice` | `physics/RapierPhysicsKernel.ts:112` |
@@ -738,7 +804,7 @@ Abschluss datiert bleibt:
 ### Was bewusst *nicht* gebaut werden sollte
 
 Nicht jede Lücke ist eine Lücke:
-- **Punkt 21 (WebGPU Compute)** — die CPU-Variante ist nullallokiert und deterministisch. Das wäre eine Neuorientierung mit hohem Risiko für eine Kapazität, die heute nicht angestrebt wird.
+- **Punkt 21 (WebGPU Compute)** — die CPU-Variante ist nullallokiert und deterministisch. Das wäre eine Neuorientierung mit hohem Risiko für eine Kapazität, die heute nicht angestrebt wird. **Nachgemessen 2026-10-04:** Das gilt unabhängig davon, dass die Primitive inzwischen fertig dastehen — sie zu nutzen setzt einen WebGPU-Renderer voraus, und der ist die eigentliche Neuorientierung.
 - **Punkt 23 (Hi-Z)** — bei 15 440 Instanzen in 9 Sectors ist ein O(N)-Frustum-Pass vertretbar.
 - **Punkt 6 (Binärprotokoll)** — macht erst nach Punkt 25 Sinn, und Punkt 25 ist inzwischen selbst ein Vertragsproblem (25a/25b). Vorher komprimiert man Full-Snapshots binär, also den falschen Engpass.
 
@@ -752,3 +818,9 @@ Dieses Audit ist **statisch**: Datei-Inventar und Verdrahtungsprüfung, keine La
 2. Aussagen der Form *"läuft"* stammen aus Importketten und Aufrufern, nicht aus einem Lauf. Wo nur eine Datei existiert und kein Aufrufer gefunden wurde, steht das explizit dabei (Punkte 8, 23, 27).
 
 Der zweite Punkt ist der wichtigste Befund dieses Audits: **Bei fünf Punkten (7, 14, 20, 23, 27) ist die Aussage "fehlt" eigentlich "gebaut und nicht angeschlossen."**
+
+> **2026-10-04, nach der Re-Audit-Runde:** derselbe Befund trifft inzwischen auch **Punkt 21** zu
+> (vier fertige GPU-Primitive, per Manifest und Tripwire bewusst unbenutzt) sowie **Punkt 25**, wo
+> `computeDelta` ohne Aufrufer dasteht. Die Liste ist damit eine Liste von *fast* geschlossenen
+> Verdrahtungen, nicht von fehlender Arbeit — und jeder einzelne Fall ist billiger zu schließen als
+> neu zu bauen, weil die schwere Hälfte bereits steht.

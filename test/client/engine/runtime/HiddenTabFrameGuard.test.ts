@@ -42,12 +42,25 @@ import { readSnapshotMovementSpeed } from '@engine/3-network/network/NetworkSync
 afterEach(() => {
   document.body.innerHTML = '';
   vi.restoreAllMocks();
+  // `restoreAllMocks` does NOT undo `stubGlobal`, so without this the final test's
+  // `requestAnimationFrame = undefined` would outlive the file's own cleanup.
+  vi.unstubAllGlobals();
 });
 
 /** Make `requestAnimationFrame` a callback that is never invoked. */
 function freezeAnimationFrame(): void {
   vi.stubGlobal('requestAnimationFrame', (() => 0) as unknown as typeof requestAnimationFrame);
   vi.stubGlobal('cancelAnimationFrame', (() => {}) as unknown as typeof cancelAnimationFrame);
+}
+
+/**
+ * Let queued promise callbacks run without moving any clock.
+ *
+ * Deliberately not `vi.advanceTimersByTime(0)` — that would also fire the 250 ms
+ * guard, which is the thing under test. Only microtask turns are wanted.
+ */
+async function flushMicrotasks(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
 }
 
 describe('yieldToFrame resolves in a hidden tab', () => {
@@ -86,35 +99,80 @@ describe('yieldToFrame resolves in a hidden tab', () => {
     // staged build stops actually yielding to the compositor and the overlay it
     // exists to animate stops animating.
     //
-    // TWO frames are requested, not one: `yieldToFrame` nests `rAF` inside
-    // `rAF` on purpose, because the first callback runs at the START of the next
-    // frame — before that frame is painted — so a single frame would not
-    // guarantee the caller sees its progress. This mock has to honour that, or
-    // it tests a shape the real function never has.
-    let pending: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', ((cb: FrameRequestCallback) => {
-      pending.push(cb);
-      // Drive the queue the way a browser would: drain whatever is queued now,
-      // on a macrotask, exactly once per "frame".
-      if (pending.length === 1) {
-        setTimeout(() => {
-          const batch = pending;
-          pending = [];
-          for (const callback of batch) callback(performance.now());
-        }, 5);
-      }
-      return pending.length;
-    }) as unknown as typeof requestAnimationFrame);
+    // WHY THIS TEST USES FAKE TIMERS AND NO CLOCK
+    // -------------------------------------------
+    // It used to stub rAF to drain on a 5 ms `setTimeout` and assert
+    // `elapsed < 200`. That made correctness depend on the event loop: under a
+    // full parallel suite two macrotask hops can take longer than 200 ms, so the
+    // test failed on load while asserting nothing about the code. It passed 5/5 in
+    // isolation and failed in CI — a flake, not a defect.
+    //
+    // The wall clock was never the property. The property is WHICH PATH RESOLVED
+    // IT, and that is observable without any clock at all: fake timers never fire
+    // unless advanced, so if the promise settles while the clock has not moved,
+    // the 250 ms guard provably did not decide the outcome — the frame did.
+    //
+    // This also pins something the old version could not see at all: that it takes
+    // TWO frames. One frame is scheduled, not painted, and the caller would return
+    // before the compositor ever showed its progress.
+    vi.useFakeTimers();
+    try {
+      // A hand-driven queue. Nothing auto-drains, so every frame in this test is
+      // delivered by this file at a moment it chooses.
+      const queue: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', ((cb: FrameRequestCallback) => {
+        queue.push(cb);
+        return queue.length;
+      }) as unknown as typeof requestAnimationFrame);
+      vi.stubGlobal('cancelAnimationFrame', (() => {}) as unknown as typeof cancelAnimationFrame);
 
-    const started = performance.now();
-    await yieldToFrame();
-    const elapsed = performance.now() - started;
+      const settled = vi.fn();
+      void yieldToFrame().then(settled);
 
-    // Two macrotask hops at ~5 ms each. The assertion is deliberately loose:
-    // what it must catch is the guard FIRING (250 ms), not jitter. A tight
-    // bound here would be a performance test that fails on a loaded machine
-    // and tells us nothing about correctness.
-    expect(elapsed, 'the frame path resolved it, not the 250 ms guard').toBeLessThan(200);
+      await flushMicrotasks();
+      expect(settled, 'resolved before the browser painted anything').not.toHaveBeenCalled();
+      // Exactly one pending timer: the 250 ms guard, still armed and never run.
+      expect(vi.getTimerCount(), 'the hidden-tab guard should be armed, not yet fired').toBe(1);
+
+      const first = queue.shift();
+      expect(first, 'no frame was requested at all').toBeTypeOf('function');
+      first!(0);
+      await flushMicrotasks();
+      expect(settled, 'one frame is not two frames — the caller has not seen its paint yet').not.toHaveBeenCalled();
+
+      const second = queue.shift();
+      expect(second, 'the nested frame was never requested').toBeTypeOf('function');
+      second!(16);
+      await flushMicrotasks();
+
+      expect(settled, 'the real frame path resolved it, not the 250 ms guard').toHaveBeenCalledTimes(1);
+      expect(queue, 'a third frame was requested; the nesting is unbounded').toHaveLength(0);
+      expect(vi.getTimerCount(), 'the guard timer outlived the frame it was racing').toBe(0);
+
+      // ── The guard's own distance, pinned exactly ────────────────────────
+      // A guard shortened toward 0 is the failure this second phase catches, and
+      // it is invisible to the frame path above: on a real browser a `setTimeout`
+      // of 0 beats `requestAnimationFrame`, so the build would stop yielding to
+      // the compositor and the overlay it exists to animate would freeze — the
+      // exact bug the nested rAF was introduced to prevent.
+      //
+      // Faking the clock makes the boundary a fact instead of a measurement.
+      // Nothing here reads the wall clock, so this holds under any load.
+      const guarded = vi.fn();
+      queue.length = 0;
+      void yieldToFrame().then(guarded);
+
+      vi.advanceTimersByTime(249);
+      await flushMicrotasks();
+      expect(guarded, 'the guard fired early; a visible tab would never reach it').not.toHaveBeenCalled();
+      expect(queue, 'the frame was still requested alongside the guard').toHaveLength(1);
+
+      vi.advanceTimersByTime(1);
+      await flushMicrotasks();
+      expect(guarded, 'the guard never fired, so a hidden tab would hang again').toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('still falls back to a macrotask when there is no rAF at all', async () => {

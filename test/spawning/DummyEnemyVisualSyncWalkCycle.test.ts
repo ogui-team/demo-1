@@ -87,6 +87,12 @@ function makeHarness(options: { kernelPosition: { x: number; y: number; z: numbe
     visualEntityId: 'mob-1',
     enemyType: 'zombie',
     __poiseInitFor: -1,
+    // Mirrors `createDummyRecord`, which owns the field initialisation for this
+    // record shape — and whose own test fails if a declared field is missing from
+    // it, precisely so a diagnostic field cannot read as `undefined` here while
+    // reading as `0` in the game.
+    planarSamples: 0,
+    lastLeanDt: 0,
   } as never
 
   return { sync, dummy, position }
@@ -128,7 +134,43 @@ describe('walk-cycle speed source', () => {
     expect((dummy as unknown as { planarSpeed?: number }).planarSpeed).toBe(0)
   })
 
-  it('still measures speed when the kernel itself is what moves the mob', () => {
+  it('keeps the last real measurement when a frame has no delta to difference against', () => {
+    // A frame that CANNOT be differenced is not a frame with no movement. The old
+    // guard folded the two together (`&& leanDt > 0` sent every zero-delta frame
+    // down the branch that hard-resets speed to zero), so two syncs inside one
+    // millisecond — or a clock that stops advancing — read as "stationary" to
+    // `poseLegs`, and legs eased back to a stand. That reset sat upstream of pivots,
+    // tiers and every tuning constant, so nothing else could have fixed it.
+    const { sync, dummy, position } = makeHarness()
+
+    tick(); sync.sync([dummy], null)
+    position.x += 0.05
+    tick(); sync.sync([dummy], null)
+    const moving = (dummy as unknown as { planarSpeed?: number }).planarSpeed
+    expect(moving).toBeGreaterThan(0)
+
+    // Now a frame with no elapsed time at all, and the mob standing still.
+    sync.sync([dummy], null)
+
+    expect((dummy as unknown as { planarSpeed?: number }).planarSpeed).toBe(moving)
+  })
+
+it('reports a zero delta rather than a missing one, so a stopped clock is visible', () => {
+    const { sync, dummy } = makeHarness()
+    tick(); sync.sync([dummy], null)
+
+    // Second sync in the SAME millisecond: a baseline exists, the delta does not.
+    sync.sync([dummy], null)
+
+    // `lastLeanDt` is only written when a sample actually runs, so it stays at its
+    // initialised 0 — which is the signal that the delta, not the baseline, is what
+    // is missing. The census verdict reads this field to tell those apart, and a
+    // diagnostic that silently reports nothing is how this question took four rounds.
+    expect((dummy as unknown as { lastLeanDt?: number }).lastLeanDt).toBe(0)
+    expect((dummy as unknown as { planarSamples?: number }).planarSamples).toBe(0)
+  })
+
+it('still measures speed when the kernel itself is what moves the mob', () => {
     // The single-player / offline case, which must be unchanged by this fix. Here the
     // kernel buffer moves, the sync writes it into the transform, and the next
     // frame's pre-overwrite sample is that same kernel value.

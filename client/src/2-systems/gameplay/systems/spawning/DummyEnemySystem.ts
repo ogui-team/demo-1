@@ -851,6 +851,16 @@ export interface DummyEnemy {
    */
   planarSamples?: number;
   /**
+   * The delta, in seconds, that the visual sync last had available to difference
+   * against. Diagnostics only.
+   *
+   * This is the number that answers "is the clock running". `planarSpeed: 0` with
+   * `planarSamples: 0` means the sample never opened, and the only two things that
+   * can stop it are a missing baseline or a zero delta — so without this, a frozen
+   * clock and an unobserved mob are the same observation.
+   */
+  lastLeanDt?: number;
+  /**
    * Arm pose, 0 = hanging, 1 = reaching toward the player.
    *
    * Blended rather than switched, so a mob raising its arms is a visible event
@@ -1197,6 +1207,7 @@ export function createDummyRecord(init: {
     // construction is a hidden-class TRANSITION in V8, so the map's shape changes
     // the first time it happens and every per-frame walk over `dummies` pays for it.
     planarSamples: 0,
+    lastLeanDt: 0,
 
     // Aggro pose (visual synchroniser).
     armPose: undefined,
@@ -2695,6 +2706,8 @@ let fired = false;
       lastVisX: number | null;
       lastVisZ: number | null;
       planarSamples: number;
+      /** The delta, in seconds, the visual sync last had to difference against. */
+      lastLeanDt: number | null;
     }> = [];
     let live = 0;
 
@@ -2720,6 +2733,7 @@ let fired = false;
         lastVisX: typeof dummy.lastVisX === 'number' ? dummy.lastVisX : null,
         lastVisZ: typeof dummy.lastVisZ === 'number' ? dummy.lastVisZ : null,
         planarSamples: dummy.planarSamples ?? 0,
+        lastLeanDt: typeof dummy.lastLeanDt === 'number' ? dummy.lastLeanDt : null,
       });
     }
 

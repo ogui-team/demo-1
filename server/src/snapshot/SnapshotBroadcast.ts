@@ -155,61 +155,41 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
 
     const relevantEntityIds = new Set<string>();
     const payloadEntities: Array<Record<string, unknown>> = [];
-    // ─ DELTA-SNAPSHOTS: STILL DELIBERATELY OFF ────────────────────────────
+    // ─ ENTITY-DELTA PATH: default OFF, and the switch IS the whole feature ────
     //
-    // DO NOT flip this to `false` as part of an unrelated change, and do not
-    // flip it to test the delta path. The order is: establish a green baseline
-    // HERE, on `true`, and only then switch. A break observed after switching
-    // has two candidate causes — the spawn handshake or the delta bitmask — and
-    // nothing in a failing delta run distinguishes them. A break on `true` has
-    // exactly one.
+    // Enable with `SNAPSHOT_ENTITY_DELTA=1`. Expect a MODEST win and know where it
+    // comes from: an entity that is MOVING pays nearly what it paid before, because
+    // position is the field that changed. What the delta removes is the other ~27
+    // fields on entities that are idle, static or unchanged — props, an untouched
+    // inventory, a mob at rest. Moving crowds are the pack channel's bit mask
+    // (`FrontierPackSnapshot`), not this.
     //
-    // This is the entity-delta path. It is unrelated to the mob-pack
-    // `forceFull` in `GameSession._gameTick` (`:1333`), which is a per-zone
-    // resend flag and is already on for its own reasons.
-// ─ ENTITY-DELTA PATH: default OFF, and the switch IS the whole feature ────
-//
-// The delta is the DEFAULT-OFF kind of change, not a dangerous one, because of
-// how an unchanged entity is encoded. See the record push further down: an
-// entity with no changed field is still SENT, carrying only its id.
-//
-// The previous version of this comment demanded a green baseline before anyone
-// touched the flag. The reasoning was sound and that baseline now exists. What
-// it could not know is that `computeDelta` had NO CALLERS AT ALL, so flipping
-// the constant would have changed nothing except the counter below. The switch
-// and the wiring were separate pieces of work and only one of them existed.
-//
-// Enable with `SNAPSHOT_ENTITY_DELTA=1`. Expect a MODEST win and know where it
-// comes from: an entity that is MOVING pays nearly what it paid before, because
-// position is the field that changed. What the delta removes is the other ~27
-// fields on entities that are idle, static or unchanged — props, an untouched
-// inventory, a mob at rest. Moving crowds are the pack channel's bit mask
-// (`FrontierPackSnapshot`), not this.
-//
-// POSITION IS NOT OPTIONAL IN A DELTA. `MultiplayerClient` drops any record
-// without one before it reaches the replication system, which would read as
-// deletion. See the record push below.
-//
-// Unrelated to the mob-pack path in `GameSession._broadcastPackSnapshot`, which
+    // POSITION IS NOT OPTIONAL IN A DELTA. `MultiplayerClient` drops any record
+    // without one before it reaches the replication system, which would read as
+    // deletion. See the record push below. `test/network/entityDeltaClientMerge.test.ts`
+    // covers the receiving end, including the stationary-idle case that a moving
+    // entity hides.
+    //
+    // Unrelated to the mob-pack path in `GameSession._broadcastPackSnapshot`, which
     // has its own per-player filtering and its own force flag.
-//
-// READ ONCE, AT MODULE LOAD. This used to be evaluated inside the per-player loop: two
-// `process.env` string comparisons per player per snapshot, on a path that runs at the
-// tick rate for every connected client. `process.env` is not a plain property — it is a
-// live handle into the process environment, and a read can hit the OS on some platforms.
-// The answer cannot change between two players in one tick, so it is hoisted out of the
-// loop entirely.
-//
-// A test cannot set `process.env.SNAPSHOT_ENTITY_DELTA` and expect this module to notice
-// any more. `vi.resetModules()` before setting it. That is the correct trade: an operator
-// flipping a flag mid-run should not be able to change snapshot encoding for one player
-// and not the next.
-const FORCE_FULL_SNAPSHOTS = !(process.env.SNAPSHOT_ENTITY_DELTA === '1' || process.env.SNAPSHOT_ENTITY_DELTA === 'true');
+    //
+    // READ ONCE, AT MODULE LOAD. This used to be evaluated inside the per-player loop: two
+    // `process.env` string comparisons per player per snapshot, on a path that runs at the
+    // tick rate for every connected client. `process.env` is not a plain property — it is a
+    // live handle into the process environment, and a read can hit the OS on some platforms.
+    // The answer cannot change between two players in one tick, so it is hoisted out of the
+    // loop entirely.
+    //
+    // A test cannot set `process.env.SNAPSHOT_ENTITY_DELTA` and expect this module to notice
+    // any more. `vi.resetModules()` before setting it. That is the correct trade: an operator
+    // flipping a flag mid-run should not be able to change snapshot encoding for one player
+    // and not the next.
+    const FORCE_FULL_SNAPSHOTS = !(process.env.SNAPSHOT_ENTITY_DELTA === '1' || process.env.SNAPSHOT_ENTITY_DELTA === 'true');
 
     const forceFull = FORCE_FULL_SNAPSHOTS;
-if (forceFull) {
-  forcedRefreshes += 1;
-}
+    if (forceFull) {
+      forcedRefreshes += 1;
+    }
 
     for (const entity of snapshotEntities) {
       // ─ SERVER AUTHORITY HARDENING: Force-include every PLAYER entity ─
@@ -254,8 +234,8 @@ if (forceFull) {
 
       snapshotStore.set(entity.id, nextSnapshot);
 
-if (forceFull) {
-      payloadEntities.push({ id: entity.id, ...nextSnapshot });
+      if (forceFull) {
+        payloadEntities.push({ id: entity.id, ...nextSnapshot });
     } else {
       // `cloneEntitySnapshot` widens its return to `Record<string, unknown>`, but the
       // runtime object is a spread of the entity with position/rotation/velocity

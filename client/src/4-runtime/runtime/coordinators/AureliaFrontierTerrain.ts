@@ -17,7 +17,9 @@
 // The starting zone is the single source of truth for "where the player begins",
 // so the terrain module can name it as a respawn anchor without duplicating the
 // coordinates. `AureliaZoneRegistry` (same layer) already imports from there.
-import { AURELIA_STARTING_SPAWN } from '../../content/AureliaSpawnZones';
+// Phase 6 moved that anchor into shared-contracts, which reads the coordinates
+// from `aurelia-zones` directly, so this module no longer needs the spawn point
+// and the import went with it.
 
 // Phase 3: the world extent and the barrier moved to shared-contracts. The
 // server now uses `AURELIA_PLAYABLE_HALF` as its authoritative world boundary —
@@ -72,6 +74,29 @@ export {
   type AureliaFlatZone,
   type AureliaRoadSegment,
 } from '@shared/contracts';
+// Phase 6: the anchor TABLE moved to `packages/shared-contracts/src/world/
+// aurelia-anchors.ts`, because a spawn position the server cannot read is a
+// position the client decides. Re-exported rather than redeclared: a second
+// `AureliaAnchor` interface here would be a second source of truth for the same
+// shape, which is a worse defect than the layering one it was meant to fix — the
+// server would type-check against the shared interface while the client's
+// consumers widened against this one, and the mismatch would appear as a runtime
+// undefined rather than a compile error.
+//
+// `ResolvedAureliaAnchor` stays HERE and not in the shared module, because `y` is
+// sampled from the heightfield at load time and is not part of the authored table.
+// That is the reason this relocation could not move the whole block: see
+// `resolveAureliaAnchorPositions` below.
+export {
+  AURELIA_ANCHORS,
+  AURELIA_RESPAWN_ANCHORS,
+  type AureliaAnchor,
+} from '@shared/contracts';
+// Imported as a value as well as re-exported, because
+// `resolveAureliaAnchorPositions` below uses it as its default argument. A bare
+// `export ... from` does not put a name in scope — the same trap the terrain
+// re-exports above are already split around.
+import { AURELIA_ANCHORS, type AureliaAnchor } from '@shared/contracts';
 import {
   AURELIA_SEA_LEVEL,
   AURELIA_FOREST_EDGE,
@@ -266,65 +291,6 @@ export function getAureliaRegionGroundHeight(regionId: string): number {
   if (!region) return 0;
   return getAureliaTerrainHeight(region.x, region.z);
 }
-
-export interface AureliaAnchor {
-  id: string;
-  label: string;
-  x: number;
-  z: number;
-  /** Player eye/centre offset above the ground surface. */
-  groundOffset: number;
-  kind: 'settlement' | 'citadel' | 'outpost' | 'fort';
-}
-
-/**
- * Player spawn and respawn anchors. The Y value is derived from the terrain at
- * load time by {@link resolveAureliaAnchorPositions}, never hard-coded, so the
- * compass, the respawn director, and the spawn system can never desync from
- * the heightfield.
- */
-export const AURELIA_ANCHORS: readonly AureliaAnchor[] = [
-  { id: 'willowmere-gate', label: 'Willowmere Gate', x: -318, z: 268, groundOffset: 0.8, kind: 'settlement' },
-  { id: 'willowmere-square', label: 'Willowmere Square', x: -300, z: 246, groundOffset: 0.8, kind: 'settlement' },
-  { id: 'emberfall-square', label: 'Emberfall Square', x: 296, z: -262, groundOffset: 0.8, kind: 'settlement' },
-  { id: 'crownspire-gate', label: 'Crownspire Gate', x: 0, z: 66, groundOffset: 0.8, kind: 'citadel' },
-  { id: 'crownspire-court', label: 'Crownspire Court', x: 0, z: 18, groundOffset: 0.8, kind: 'citadel' },
-  { id: 'greenford-square', label: 'Greenford', x: -58, z: 316, groundOffset: 0.8, kind: 'settlement' },
-  { id: 'greenward', label: 'Greenward', x: -196, z: 92, groundOffset: 0.8, kind: 'outpost' },
-  { id: 'sunwell', label: 'Sunwell', x: 178, z: 128, groundOffset: 0.8, kind: 'outpost' },
-  { id: 'ash-watch', label: 'Ash Watch', x: -142, z: -236, groundOffset: 0.8, kind: 'outpost' },
-  { id: 'riverwatch', label: 'Riverwatch', x: 196, z: -104, groundOffset: 0.8, kind: 'outpost' },
-  { id: 'saltgate', label: 'Saltgate', x: 22, z: -128, groundOffset: 0.8, kind: 'outpost' },
-  { id: 'verdant-hollow', label: 'Verdant Hollow', x: 356, z: 292, groundOffset: 0.8, kind: 'fort' },
-];
-
-/**
- * The player's own starting point, promoted to a respawn anchor.
- *
- * Sunwell is authored as an `outpost`, so the `kind` filter below used to drop
- * it. The respawn policy picks the NEAREST candidate by XZ, so a player who
- * died in the opening minutes was thrown 188 m to Crownspire — the death read
- * as being teleported across the map, and the citadel was sealed by the gate
- * barrier, so they landed unable to move. The point the player starts at is
- * always a legitimate place to come back to.
- */
-const STARTING_RESPAWN_ANCHOR: AureliaAnchor = {
-  id: 'aurelia-start',
-  label: 'Sunwell Meadow',
-  x: AURELIA_STARTING_SPAWN.x,
-  z: AURELIA_STARTING_SPAWN.z,
-  groundOffset: 0.8,
-  kind: 'outpost',
-};
-
-/** Respawn anchors: towns, the citadel, and the starting meadow. */
-export const AURELIA_RESPAWN_ANCHORS: readonly AureliaAnchor[] = (() => {
-  const base = AURELIA_ANCHORS.filter((anchor) => anchor.kind !== 'outpost');
-  const alreadyCovered = base.some(
-    (anchor) => anchor.x === STARTING_RESPAWN_ANCHOR.x && anchor.z === STARTING_RESPAWN_ANCHOR.z,
-  );
-  return alreadyCovered ? base : [...base, STARTING_RESPAWN_ANCHOR];
-})();
 
 export interface ResolvedAureliaAnchor extends AureliaAnchor {
   y: number;

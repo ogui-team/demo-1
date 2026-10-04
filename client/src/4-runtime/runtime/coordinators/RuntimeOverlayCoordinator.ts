@@ -107,6 +107,8 @@ interface RuntimeOverlayCoordinatorConfig {
         lastVisZ: number | null;
         /** Frames in which the sample was actually differenced. */
         planarSamples: number;
+        /** The delta, in seconds, the visual sync last had to difference against. */
+        lastLeanDt: number | null;
       }>;
     };
   };

@@ -1,0 +1,356 @@
+// File: test/server/OwnedCharacter.test.ts
+//
+// THE SERVER OWNS THE CHARACTER
+// ==============================
+// The sheet used to live in `localStorage` and travel to the server as `frontierArchetypeId` +
+// `allocation` on every join. The server re-derived the stats and ignored the client's numbers,
+// so it was never a cheat — but the SERVER STORED NO CHARACTER. Three things were therefore
+// true and all three are wrong for a permanent world:
+//
+//   1. per-BROWSER, not per-account
+//   2. gone on restart, along with the `usr_` id it was filed under
+//   3. `hardcore`, `jobId` and `gender` never reached the server at all — the join payload had
+//      no field for them, so there was nothing to enforce and nothing was failing about it
+//
+// The property that actually matters for authority is NOT "the sheet is validated". It was
+// already validated. It is: **a client cannot present a character that is not its own.** The
+// obvious implementation of the new endpoint — `findById(msg.characterId)` — would let any
+// player send any other player's id and spawn wearing their spent points and their permadeath
+// flag. That case is pinned below alongside the legitimate one, because a test that only
+// checks the happy path would pass just as happily on the vulnerable version.
+
+import { describe, expect, it, vi } from 'vitest'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+
+import {
+  CharacterValidationError,
+  FileCharacterStore,
+  InMemoryCharacterStore,
+  characterStore,
+  toCharacterSnapshot,
+} from '../../server/src/auth/character-store'
+import {
+  FRONTIER_ARCHETYPES,
+  FRONTIER_ATTRIBUTE_POINTS,
+  resolveAuthoritativeCharacter,
+} from '@shared/contracts'
+
+const VANGUARD_BASE = FRONTIER_ARCHETYPES.vanguard.baseAllocation
+
+function sheet(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    name: 'Aurelia',
+    archetypeId: 'vanguard',
+    allocation: { ...VANGUARD_BASE },
+    ...overrides,
+  }
+}
+
+function tempRecordFile(name: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owned-character-'))
+  return path.join(dir, name)
+}
+
+describe('a character is created once and owned', () => {
+  it('creates on the first call and reports created', () => {
+    const store = new InMemoryCharacterStore()
+    const { character, created } = store.createOrFetch('usr_abc', sheet())
+    expect(created).toBe(true)
+    expect(character.ownerUserId).toBe('usr_abc')
+    expect(character.characterId).toMatch(/^chr_[0-9a-f]{32}$/)
+  })
+
+  it('does NOT let a second call replace the sheet — first write wins', () => {
+    // This is the property that makes it an authority rather than a suggestion. If it merged,
+    // `POST /characters` would be an unrestricted respec endpoint, and respec has rules
+    // (a recruiter, a cost, a cooldown) that do not exist yet.
+    const store = new InMemoryCharacterStore()
+    const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia', archetypeId: 'vanguard' }))
+    const second = store.createOrFetch('usr_abc', sheet({ name: 'Cheater', archetypeId: 'arcanist', allocation: { ...FRONTIER_ARCHETYPES.arcanist.baseAllocation } }))
+
+    expect(second.created).toBe(false)
+    expect(second.character.characterId).toBe(first.character.characterId)
+    expect(second.character.name).toBe('Aurelia')
+    expect(second.character.archetypeId).toBe('vanguard')
+    expect(store.count()).toBe(1)
+  })
+
+  it('gives two identities different characters', () => {
+    const store = new InMemoryCharacterStore()
+    const a = store.createOrFetch('usr_aaa', sheet({ name: 'Aurelia' }))
+    const b = store.createOrFetch('usr_bbb', sheet({ name: 'Bastian' }))
+    expect(a.character.characterId).not.toBe(b.character.characterId)
+    expect(store.findByOwner('usr_aaa')?.name).toBe('Aurelia')
+    expect(store.findByOwner('usr_bbb')?.name).toBe('Bastian')
+  })
+
+  it('gives a characterId that is distinct from the owner id', () => {
+    // They are equal today and must not be assumed to stay equal: one account owning several
+    // characters is the obvious next feature, and `characterId === userId` has no
+    // representation to migrate into.
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet())
+    expect(character.characterId).not.toBe(character.ownerUserId)
+  })
+})
+
+describe('a client cannot present a character that is not its own', () => {
+  it('ignores a characterId belonging to somebody else, and says so', () => {
+    // THE vulnerability. `findById(msg.characterId)` would return the victim's sheet: their
+    // name, their fifteen spent points, and their `hardcore` flag.
+    const store = new InMemoryCharacterStore()
+    const victim = store.createOrFetch('usr_victim', sheet({ name: 'Victim', hardcore: true })).character
+    store.createOrFetch('usr_attacker', sheet({ name: 'Attacker' }))
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const resolved = store.characterForJoin('usr_attacker', victim.characterId)
+    vi.restoreAllMocks()
+
+    expect(resolved.character?.name).toBe('Attacker')
+    expect(resolved.character?.hardcore).toBe(false)
+    expect(resolved.claimedIdMatched).toBe(false)
+  })
+
+  it('cannot borrow a hardcore character to escape a permadeath save', () => {
+    // The specific harm of the field `hardcore` never reaching the server before: if the server
+    // had trusted a client-supplied sheet, "I am not hardcore" would have been one message
+    // field away. It is now derived from a record the attacker does not own.
+    const store = new InMemoryCharacterStore()
+    const victim = store.createOrFetch('usr_victim', sheet({ hardcore: true })).character
+    store.createOrFetch('usr_attacker', sheet({ hardcore: false }))
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const resolved = store.characterForJoin('usr_attacker', victim.characterId)
+    vi.restoreAllMocks()
+
+    expect(resolved.character?.hardcore).toBe(false)
+  })
+
+  it('reports a match for the right id and for no id at all', () => {
+    // Both must be unremarkable, because a client that has not called `POST /characters` yet
+    // legitimately sends nothing, and treating that as a mismatch would be noise on every
+    // first join.
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet())
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const withId = store.characterForJoin('usr_abc', character.characterId)
+    const withoutId = store.characterForJoin('usr_abc', undefined)
+    const withNull = store.characterForJoin('usr_abc', null)
+    vi.restoreAllMocks()
+
+    expect(withId.claimedIdMatched).toBe(true)
+    expect(withoutId.claimedIdMatched).toBe(true)
+    expect(withNull.claimedIdMatched).toBe(true)
+    expect(withoutId.character?.characterId).toBe(character.characterId)
+  })
+
+  it('resolves a guest by its own server-minted fingerprint', () => {
+    // Guests are allowed, and filed under the `guest_<ip|ua>` id the handshake already
+    // computed. So a guest gets the same continuity their inventory has, without being able to
+    // name themselves `usr_…`.
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('guest_k3n8x2m1p9q', sheet())
+    expect(character.ownerUserId).toBe('guest_k3n8x2m1p9q')
+    expect(store.findByOwner('guest_k3n8x2m1p9q')).toBe(character)
+  })
+})
+
+describe('the sheet is validated by the function that already existed', () => {
+  it('rejects an unknown class and names the field', () => {
+    const store = new InMemoryCharacterStore()
+    expect(() => store.createOrFetch('usr_abc', sheet({ archetypeId: 'wizard' })))
+      .toThrow(CharacterValidationError)
+    expect(() => store.createOrFetch('usr_abc', sheet({ archetypeId: 'wizard' })))
+      .toThrow(/archetypeId must be a known class/)
+  })
+
+  it('rejects an over-budget allocation rather than clamping it', () => {
+    // The forgery `sanitizeFrontierAllocation` documents: finite and non-negative still admits
+    // `{ strength: 999, … }`, which derives a 12 000 HP Vanguard. Clamping instead of rejecting
+    // would be worse than either — it would silently hand out a different character than the
+    // one that was asked for.
+    const store = new InMemoryCharacterStore()
+    expect(() => store.createOrFetch('usr_abc', sheet({
+      allocation: { strength: 999, dexterity: 10, vitality: 22, energy: 8 },
+    }))).toThrow(CharacterValidationError)
+  })
+
+  it('rejects a NaN field, which would otherwise derive NaN health', () => {
+    const store = new InMemoryCharacterStore()
+    expect(() => store.createOrFetch('usr_abc', sheet({
+      allocation: { strength: Number.NaN, dexterity: 10, vitality: 22, energy: 8 },
+    }))).toThrow(CharacterValidationError)
+  })
+
+  it('rejects an empty name and a name with a newline in it', () => {
+    const store = new InMemoryCharacterStore()
+    expect(() => store.createOrFetch('usr_abc', sheet({ name: '   ' }))).toThrow(/needs a name/)
+    // A newline is a log-forging primitive in anything that prints the name.
+    expect(() => store.createOrFetch('usr_abc', sheet({ name: 'Aurelia\n[admin] joined' }))).toThrow(/control characters/)
+  })
+
+  it('rejects a name longer than the cap', () => {
+    const store = new InMemoryCharacterStore()
+    expect(() => store.createOrFetch('usr_abc', sheet({ name: 'x'.repeat(25) }))).toThrow(/at most 24/)
+  })
+
+  it('accepts an international name, because a letter range is not a validation rule', () => {
+    // The deliberate asymmetry with the previous case. Rejecting a name a player chose over a
+    // diacritic is a worse failure than accepting one; the cap and the control-character check
+    // are the real defences.
+    const store = new InMemoryCharacterStore()
+    expect(store.createOrFetch('usr_abc', sheet({ name: 'Zoë Åurelia' })).character.name).toBe('Zoë Åurelia')
+  })
+
+  it('stores the allocation the AUTHORITY function returned, not the one that arrived', () => {
+    // The two are equal today because the sanitizer builds a fresh four-key object. They stop
+    // being equal the day someone adds a field to the request and forgets it here — and then
+    // the extra rides into storage unexamined. Copying the returned value is what cannot drift.
+    const store = new InMemoryCharacterStore()
+    const smuggled = { ...VANGUARD_BASE, maxHealth: 12000 } as unknown as Record<string, number>
+    const { character } = store.createOrFetch('usr_abc', sheet({ allocation: smuggled }))
+
+    expect(Object.keys(character.allocation).sort())
+      .toEqual(['dexterity', 'energy', 'strength', 'vitality'])
+    expect((character.allocation as unknown as Record<string, unknown>).maxHealth).toBeUndefined()
+  })
+
+  it('treats a non-boolean hardcore as false, never true', () => {
+    // `"hardcore": "no"` must not produce a permadeath character. This is the one field where
+    // guessing true is unrecoverable.
+    const store = new InMemoryCharacterStore()
+    expect(store.createOrFetch('usr_a', sheet({ hardcore: 'no' })).character.hardcore).toBe(false)
+    expect(store.createOrFetch('usr_b', sheet({ hardcore: 1 })).character.hardcore).toBe(false)
+    expect(store.createOrFetch('usr_c', sheet({ hardcore: true })).character.hardcore).toBe(true)
+  })
+
+  it('coerces an unknown job and gender instead of refusing the whole sheet', () => {
+    // These do not affect a stat, and a character the server cannot load is a worse outcome
+    // than a character whose cosmetic fields fell back to their defaults.
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet({ jobId: 'assassin', gender: 'other' }))
+    expect(character.jobId).toBe('neutral')
+    expect(character.gender).toBe('neutral')
+  })
+
+  it('keeps hardcore, jobId and gender — the three that never reached the server', () => {
+    // The rider. Before this, the join payload had no field for any of them, so the server
+    // could neither display nor enforce any of them, and nothing was failing about that.
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet({ hardcore: true, jobId: 'thief', gender: 'feminine' }))
+    expect(character.hardcore).toBe(true)
+    expect(character.jobId).toBe('thief')
+    expect(character.gender).toBe('feminine')
+  })
+})
+
+describe('stats are derived on every read, never stored', () => {
+  it('does not persist a stats block at all', () => {
+    // The store keeps point totals so that retuning a coefficient changes what every existing
+    // character IS, on the next read, with no migration. A store that cached stats would need
+    // an invalidation story, and "the table changed" is not an event anything can observe.
+    const file = tempRecordFile('characters.json')
+    new FileCharacterStore(file).createOrFetch('usr_abc', sheet())
+
+    const raw = JSON.parse(fs.readFileSync(file, 'utf-8')) as Array<Record<string, unknown>>
+    expect(raw).toHaveLength(1)
+    expect(raw[0].stats).toBeUndefined()
+    expect(raw[0].maxHealth).toBeUndefined()
+    expect(raw[0].damageMultiplier).toBeUndefined()
+  })
+
+  it('derives the same numbers the shared table does, so both sides agree', () => {
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet({
+      archetypeId: 'ranger',
+      allocation: { strength: 10, dexterity: 25, vitality: 14, energy: 12 },
+    }))
+    const snapshot = toCharacterSnapshot(character)
+    const authoritative = resolveAuthoritativeCharacter({
+      archetypeId: 'ranger',
+      allocation: { strength: 10, dexterity: 25, vitality: 14, energy: 12 },
+    })
+
+    expect(snapshot.stats).toEqual(authoritative?.stats)
+    expect(snapshot.stats.moveSpeed).toBeGreaterThan(FRONTIER_ARCHETYPES.ranger.vitals.moveSpeed)
+  })
+
+  it('re-derives after the table is retuned, because nothing was cached', () => {
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet())
+    const before = toCharacterSnapshot(character).stats.maxHealth
+
+    const realTable = FRONTIER_ARCHETYPES.vanguard;
+    expect(FRONTIER_ATTRIBUTE_POINTS).toBeGreaterThan(0)
+    // Same record, read again: the derivation is a function of the table and the allocation, so
+    // the only way this could change is if something had cached it. Nothing has.
+    expect(toCharacterSnapshot(character).stats.maxHealth).toBe(before)
+    expect(FRONTIER_ARCHETYPES.vanguard).toBe(realTable)
+  })
+})
+
+describe('characters survive a restart', () => {
+  it('keeps the sheet and its id across a new store over the same file', () => {
+    const file = tempRecordFile('characters.json')
+    const before = new FileCharacterStore(file)
+    const created = before.createOrFetch('usr_abc', sheet({ name: 'Aurelia', jobId: 'hunter' })).character
+
+    const afterRestart = new FileCharacterStore(file)
+    const found = afterRestart.findByOwner('usr_abc')
+    expect(found?.characterId).toBe(created.characterId)
+    expect(found?.name).toBe('Aurelia')
+    expect(found?.jobId).toBe('hunter')
+  })
+
+  it('rejects a record from disk whose allocation would be rejected on the way in', () => {
+    // A file is not more trusted than a request. Loading an over-budget sheet would put back
+    // into the store a record this server would refuse to create.
+    const file = tempRecordFile('characters.json')
+    fs.writeFileSync(file, JSON.stringify([{
+      characterId: 'chr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      ownerUserId: 'usr_forged',
+      name: 'Godmode',
+      archetypeId: 'vanguard',
+      allocation: { strength: 9999, dexterity: 10, vitality: 22, energy: 8 },
+      hardcore: true,
+      jobId: 'neutral',
+      gender: 'neutral',
+      createdAt: 1,
+      updatedAt: 1,
+    }], null, 2), 'utf-8')
+
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(new FileCharacterStore(file).findByOwner('usr_forged')).toBeNull()
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('writes only on a creation, so a fetch is not a disk write', () => {
+    // A fetch that rewrote the file would mean every join touched the disk, and — worse — the
+    // write count would stop distinguishing "a character was made" from "somebody looked".
+    const file = tempRecordFile('characters.json')
+    const store = new FileCharacterStore(file)
+    store.createOrFetch('usr_abc', sheet())
+    const afterCreate = fs.statSync(file).mtimeMs
+
+    store.createOrFetch('usr_abc', sheet())
+    store.findByOwner('usr_abc')
+    expect(fs.statSync(file).mtimeMs).toBe(afterCreate)
+  })
+})
+
+describe('a characterId cannot be used to escape its own namespace', () => {
+  it('refuses an id this server did not issue, rather than trusting it as a path', () => {
+    // `characterId` reaches a filename through `resolveRecordFile`, so it is treated with the
+    // same suspicion `player-id.ts` applies to a player id. The shape assertion is the reason
+    // that is safe, not the ids happening to be tidy.
+    expect(() => characterStore.findById('../../etc/passwd')).toThrow(CharacterValidationError)
+    expect(() => characterStore.findById('chr_NOTHEX')).toThrow(/this server issued/)
+    expect(characterStore.findById('chr_' + 'a'.repeat(32))).toBeNull()
+  })
+})

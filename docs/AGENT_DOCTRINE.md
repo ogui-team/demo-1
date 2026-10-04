@@ -1,0 +1,280 @@
+# Agent Doctrine
+
+**Purpose:** the failures in this engine that cost real debugging time, written
+down so they cannot be paid for twice — and, where a machine can hold the line,
+executable so they cannot be reintroduced by accident.
+
+The short contract every session is bound by is [`AGENTS.md`](../AGENTS.md) at
+the repo root. This file is the reasoning behind it: what happened, why the
+static check is shaped the way it is, and how to add the next rule.
+
+---
+
+## 1. The one shape
+
+Three of the most expensive bugs in this engine were the same bug:
+
+> **A builder produced the right per-child or per-frame value, and a later pass
+> silently undid it. No error. No warning. Not even a wrong number in the
+> entity data.**
+
+| Symptom | The correct builder | The pass that undid it |
+|---|---|---|
+| Every enemy rendered as one flat monochrome blob | `createCompositeObject` authored six part colours for `enemy_bloodspawn` | `EntityRenderer.applyMaterialSettings` (`client/src/2-systems/render/EntityRenderer.ts:1156`) stamped the prefab's top-level preview swatch onto every mesh it traversed |
+| Selection outline stopped following the selected object | selection tracked the object and asked for fresh bounds each frame | `THREE.BoxHelper.update()` is a no-op in this three build because `helper.box` is undefined — the call succeeded and changed nothing (`client/src/4-runtime/editor/tools/SelectionSystem.ts:599` documents the replacement) |
+| Rotate gizmo handle slipped off the object while dragging | the drag produced a **cumulative** angle from drag start | the cumulative delta was `premultiply`-ed onto the live quaternion every frame, compounding it (`client/src/4-runtime/editor/tools/GizmoSystem.ts:1076`) |
+| Object turned, but the gizmo **arrows stretched and shrank** while rotating | the drag axis was a unit `THREE.Vector3` | `THREE.Vector3.cross()` mutates its receiver, so reading the rotation sign with `axisDir.cross(worldDelta)` rewrote `axisDir` into the cross product — a 0.5-length vector. `setFromAxisAngle` then produced a quaternion with `lengthSq() = 0.8276`, and three.js turns a non-unit quaternion on a node into an implicit scale of `\|q\|²` (`GizmoSystem.ts:1095`) |
+
+### The three.js corollary
+
+The vector API is **half in-place**. `cross()`, `add()`, `normalize()` and
+friends overwrite their receiver; `crossVectors()`, `addVectors()` and
+`clone()` write somewhere else. A `const` vector can therefore be silently
+rewritten *through an operator* while reading as immutable at every call site —
+which is exactly how a `const axisDir` became a 0.5-length vector one line
+before it was used as a rotation axis. The rotation stayed "correct-looking"
+because the object still turned; only the handle's geometry was wrong.
+
+**Any time a vector is used for two different purposes, use the copying form.**
+The cost of the clone is zero next to the cost of debugging a node that
+silently scales itself.
+
+**The diagnostic tell, identical in all three:** entity/component data was
+provably **correct** while the scene graph was uniformly **wrong**. If you are
+staring at correct data and a wrong result, stop auditing the data. Go find the
+later pass that collapses it.
+
+### Two corollaries
+
+- **A catch-all `return` is a black hole, not a fallback.**
+  `GridSpawnLibrary.normalizeCategory` returned `'whitebox'` for every category
+  it did not recognise, which filed 24 enemy assets and 23 FX assets as
+  throwaway blockout. The function did not crash; it quietly reclassified the
+  library. A default is only a fallback if unknown input stays *observable* —
+  propagate it, count it, or log it.
+- **A field whose docblock promises a guarantee is worse than no field.**
+  `rotationBase` / `dragStartRotation` were captured on every drag, never read,
+  and the comment claimed "rotation delta is stable across all frames". During
+  review that comment read as evidence. A promise in a comment must be
+  traceable to the code that keeps it, or it must be deleted.
+
+---
+
+## 2. What is executable, and what cannot be
+
+```
+npm run validate:doctrine          # errors block, warnings report
+npm run validate:doctrine:strict   # warnings block too
+```
+
+`scripts/validate-agent-doctrine.mjs` is wired into
+`npm run validate:architecture`, so it runs with the layer-boundary gate.
+
+| Rule | Severity | The regression it exists to stop |
+|---|---|---|
+| `child-appearance-collapse` | error | a top-level colour/tint scalar stamped onto per-child appearance inside a traversal, with no composite guard |
+| `cumulative-delta-compound` | error / warn | `quaternion.premultiply(delta)` (error) and `position.add(cumulativeDelta)` (warn) |
+| `silent-noop-helper-refresh` | error | `BoxHelper.update()` — the API that succeeds and does nothing here |
+| `in-place-vector-mutation` | warn | an in-place three.js operator (`cross`, `applyQuaternion`, …) applied to a `const` binding |
+| `duplicate-mapping-ownership` | warn | a prefab→renderData mapping rebuilt inline instead of via `PrefabSystem` |
+| `black-hole-classifier-default` | warn | a classifier catch-all that hides unknown input |
+
+`in-place-vector-mutation` is deliberately narrow and deliberately a warning.
+Deliberate in-place use on a locally constructed vector is normal
+(`const v = new Vector3(); v.applyQuaternion(q)`), so a hit is a "look here"
+prompt, not a verdict — `// doctrine-allow` with a reason is the expected
+answer for an intentional scratch vector. The arithmetic operators (`add`,
+`sub`, `multiplyScalar`, `normalize`) are excluded from the mutator set
+entirely: including them produced 701 findings on a clean tree and no signal at
+all. The load-bearing protection for the gizmo bug is the regression test that
+asserts the quaternion stays unit-length, not this rule.
+
+Suppression is deliberate and costly: `// doctrine-allow` **plus a reason** on
+the line, or a standing entry in `scripts/agent-doctrine-allow.json`. An
+unexplained suppression is a regression with extra paperwork.
+
+### Why two doctrines are deliberately *not* automated
+
+- **Fields that lie.** A candidate rule ("private field never read") was built
+  and deleted. It reported 586 findings on a clean tree, and a spot check of the
+  first six (`EventBus._listeners`, `TeardownRegistry.teardowns`,
+  `EntityManager.entityPools`, …) showed they are all live. The failure is
+  structural: a `Map` field used only through `.get()`/`.set()` is textually
+  indistinguishable from a dead field, and treating a method call as a "write"
+  to stay conservative turns every container field into a false positive. A gate
+  that cries wolf 586 times does not get read, and an unread gate is worse than
+  no gate because it looks like coverage.
+- **Docblock guarantees.** Whether a comment describes the code is a question
+  only review can answer.
+
+The obligation survives as a review checklist item: *a field whose comment
+claims a guarantee must be shown to be read somewhere, or deleted.* Verify by
+hand — `grep -n "<name>" <file>` and read the hits.
+
+### A ratchet born red protects nothing
+
+The "unread gate" argument above was demonstrated for real by
+`scripts/validate-domain-leakage.mjs`, and the shape is worth recognising
+because it looks like ordinary tech debt and is not.
+
+The guard landed in commit `022fdb1` — a 703-file squash that took
+`client/src` from 525 to 705 `.ts` files, introduced all 1069 domain tokens in
+the same commit, and shipped a baseline claiming **854**. Its parent commit has
+zero tokens. So the guard was **215 tokens in the hole on its first-ever run**
+and reported 27 violations immediately. That baseline was not a ratchet
+position; it was an incorrect constant.
+
+The consequence is mechanical and predictable:
+
+- every run printed 34 violations, of which ~215 tokens were pre-existing noise
+  and the signal was one new file or one new token buried inside them;
+- `validate:architecture` was therefore permanently red, and CI ran the gate
+  `continue-on-error`;
+- a session "fixed" it the only way a permanently red gate invites, by
+  `--write-baseline --force-up` (854 → 861), which made it *weaker* without
+  making it *true*.
+
+**The rule: a ratchet's first baseline must be a measurement of the tree that
+introduced it. If the number was never true, it is not a ceiling — it is a
+mistake, and it converts a check into decoration.** Adopting the true count is
+not raising a ceiling to dodge a red build; it is the only step that makes the
+guard capable of failing at all. Verified both directions: armed at the real
+value, the gate then correctly rejects a new leaking file *and* a single extra
+token in an existing one.
+
+The distinction that matters when you find yourself reaching for `--force-up`:
+
+| Situation | Correct response |
+|---|---|
+| Total rose while a *green* guard was running | extraction. The guard was working and the debt is new. |
+| Total was never under the baseline | arm it at the true value, document the provenance, then ratchet down |
+| You are rewriting a baseline to silence a failure | stop; you are deleting the check |
+
+Provenance for the current number lives in the `_comment` of
+`scripts/domain-leakage-baseline.json`, which is where the next person looks
+after the gate trips.
+
+---
+
+## 3. The gate is itself tested
+
+`test/runtime/AgentDoctrineValidator.test.ts` feeds every rule a reduced
+version of the bug it was written from, plus the legitimate case that must stay
+clean (a guarded composite traversal, an absolute composition against a
+drag-start snapshot, a classifier that logs unknown values). If a rule is ever
+"simplified" into uselessness, that test fails before the next regression does.
+
+```
+npx vitest run --config test/vitest.config.ts test/runtime/AgentDoctrineValidator.test.ts
+```
+
+When you add a rule, add both halves of that pair to that file.
+
+---
+
+## 4. Fixing a silent bug: the four-step loop
+
+1. **Reproduce the shape**, not just the symptom. Reduce it to the smallest
+   input that still shows per-child collapse / cumulative compounding / silent
+   no-op.
+2. **Add the rule to `scripts/validate-agent-doctrine.mjs`**, with the real
+   file and line as provenance inside the finding text — a future reader must be
+   able to go look at the original.
+3. **Add the failing case and the clean case to the validator self-test.**
+4. **Add a regression test in the layer's own suite** for the specific fix, so
+   the behaviour is locked independently of the lint rule.
+
+A fix with only a comment attached has not been finished.
+
+---
+
+## 5. Resident roles
+
+The engine is divided into residents. Each owns a layer slice, knows the single
+source of truth it must not duplicate, and carries the doctrine traps nearest to
+it. `AGENTS.md` §2 is binding for all of them.
+
+| Resident | Owns | Never duplicates | Sharpest trap |
+|---|---|---|---|
+| **Kernel** | `client/src/0-foundation`, `client/src/1-kernel` | `EngineBootstrapCore.createSystemContext()`, `SystemContract`, `PublicSystemRegistry` | hot paths must allocate nothing; no system-access globals |
+| **Runtime bootstrap** | `client/src/4-runtime/runtime`, `bootstrap/`, `systemRegistration.ts` | system inventory and category metadata | phase order and idempotency; every new runtime-owned component must be disposed |
+| **Gameplay** | `client/src/2-systems/gameplay` | system IDs, save/load handlers | authority boundaries; refresh derived state without resetting it (`trackEntity` must preserve `runtime`) |
+| **Network / authority** | `client/src/3-network`, `server/src` | server-authoritative state, protocol shapes | never let a client write authoritative state; preserve protocol compatibility and diagnostics |
+| **SDK / platform** | `packages/shared-contracts/src/sdk`, `PublicSystemRegistry`, `PublicEventBus`, `GameEngineSdk`, `test/sdk` | the public plugin surface | public API first, zero internal leakage; keep external smoke tests green |
+| **Render / editor** | `client/src/2-systems/render`, `client/src/assets`, `client/src/4-runtime/editor` | `PrefabSystem` as prefab→renderData owner | **every bug in §1 lives here** — per-child collapse, no-op helper refresh, cumulative gizmo deltas |
+
+Material style for this resident: `MeshLambertMaterial` + `flatShading` for
+structural geometry (`client/src/assets/models/shared.ts`). Enemies are the
+deliberate exception (`MeshPhongMaterial`) because hit-flash needs per-variant
+emissive. There are no model files — every model is a built `THREE.Group`.
+
+---
+
+## 6. Standing open items the gate keeps visible
+
+These are the warnings the doctrine gate currently reports. They are not
+regressions; they are places where the known shape still exists and nobody has
+made the call yet.
+
+- `client/src/4-runtime/runtime/EditorAuthorityCoordinator.ts:185` — inline
+  prefab→renderData composite mapping, bypassing `PrefabSystem.toSpawnDef`.
+  Every fix made in `toSpawnDef` (surface textures, colour) silently fails to
+  reach the editor because of this. Blocked on undo/serialization implications.
+- `client/src/4-runtime/content/TitanContentPipelineUtils.ts:178` — a second
+  composite mapping in the content pipeline. Same ownership question.
+- 11 × `black-hole-classifier-default` across gameplay, runtime, UI and server.
+  Each one is either a legitimate fallback or an `AssetLoader`-style
+  misclassification waiting to happen; the gate cannot tell which, and a human
+  has to look.
+
+---
+
+## 7. Verification recipes that actually work
+
+- **In the live editor**, re-select and re-place inside the *same* evaluation
+  block as the measurement. The page hot-reloads and clears scene state, so a
+  split probe measures nothing and reads as "the fix failed".
+- **Never measure a saturated frame loop with `requestAnimationFrame`.** It
+  stops firing, the probe times out, and the timeout reads as a hang. Call the
+  update function directly in a loop.
+- **A clean type-check is not evidence.** It cannot see a duplicate `const`, a
+  bundler parse error, or a wrong scene graph. Only a test or a live
+  measurement is.
+- **A wall-clock assertion in a unit test is a load-dependent flake.** The
+  corollary of the line above, and it has a clean fix. See below.
+- **Canvas-rendered menus ignore synthetic clicks.** `dispatchEvent('click')`
+  and Playwright `.click()` do nothing; only real pointer input on a measured
+  bounding box works.
+- **Never assert on elapsed time when the property is *which path ran*.**
+  `HiddenTabFrameGuard` asserted `elapsed < 200 ms` to prove that a real frame
+  beat a 250 ms fallback guard. It passed 5/5 in isolation and failed under full
+  parallel-suite load, because two `setTimeout` hops can exceed 200 ms on a busy
+  event loop — a flake asserting nothing, since no plausible amount of correct
+  code fails it and no incorrect amount reliably passes it.
+
+  Fake timers turn the timing question into a structural one, because *fake
+  timers never fire unless advanced*:
+
+  ```ts
+  vi.useFakeTimers();
+  const settled = vi.fn();
+  void yieldToFrame().then(settled);
+
+  await flushMicrotasks();
+  expect(settled).not.toHaveBeenCalled();   // nothing painted yet
+  expect(vi.getTimerCount()).toBe(1);      // the 250 ms guard, armed and un-run
+
+  queue.shift()!(0);                        // deliver frame 1
+  expect(settled).not.toHaveBeenCalled();
+
+  queue.shift()!(16);                       // deliver frame 2
+  expect(settled).toHaveBeenCalledTimes(1); // resolved with the clock unmoved
+  expect(vi.getTimerCount()).toBe(0);      // guard cleared, not leaked
+  ```
+
+  The clock never advanced, so the 250 ms guard provably did not decide the
+  outcome — the frame did. That is deterministic under any load, and it asserts
+  *strictly more* than the wall-clock version did: it pins the two-frame nesting
+  contract and the timer cleanup, neither of which any time bound could see.
+  Each was verified to fire by breaking it (single frame / `clearTimeout`
+  removed / guard shortened to 5 ms).

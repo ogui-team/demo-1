@@ -26,3 +26,17 @@ export * from './world/aurelia-npcs';
 // had no static geometry for the frontier at all, so `_raycastFrontierMobs` shot
 // through the Crownspire keep and mobs saw players through town walls.
 export * from './world/aurelia-structures';
+// Phase 6: where the frontier PUTS players. The zone table says how hard a
+// district is, the terrain function says where the ground is, and the NPC table
+// says where the quest-givers stand — but none of them says where a player
+// spawns or respawns, and that list was readable only from `client/src/4-runtime`,
+// which the server cannot import. A spawn position the server cannot read is a
+// position the client decides, which is the authority inversion AGENTS.md §5
+// forbids; the alternative was a second copy in `server/src` waiting to drift.
+// The client's terrain module re-exports these, so no call site changed.
+export * from './world/aurelia-anchors';
+// The walkable-floor guarantee, shared by the client's and the server's
+// `MapCollisionData` so the two sides cannot disagree about where the ground is.
+// Both already load the same `mapColliders.json`, so this is the last piece of
+// the floor that was still maintained twice.
+export * from './world/map-floor';

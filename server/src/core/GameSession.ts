@@ -2271,7 +2271,20 @@ export class GameSession {
       now,
       PICKUP_COOLDOWN_MS,
     );
-    this._syncWorldObjectCollider(this.worldObjects.getManaged(worldObject.id)!);
+    // NO COLLIDER, and this is a movement blocker, not decoration.
+    //
+    // `upsertDynamicCollider` feeds `CollisionAuthoritySystem.getMovementBlockingBoxes`,
+    // and `isPositionValid` computes dx = dz = 0 for any candidate position inside
+    // the box, so a 0.35 m box at the actor's own feet (which is where
+    // `_handleInventoryDrop` places it — the position is the server's decision) makes
+    // every nearby candidate invalid: the player drops an item and cannot walk away
+    // until they pick it back up. A corpse's drop did the same to anyone within
+    // `PLAYER_COLLISION_RADIUS`.
+    //
+    // Nothing needs the collider: the pickup range check compares the actor to the
+    // drop's POSITION, and the client creates the drop without a collider too — a
+    // mismatch here would show the player standing inside an object the server
+    // refuses to let them step out of.
     this._broadcastAll({ type: 'WORLD_OBJECT_PLACE', object: worldObject });
   }
 
@@ -2439,29 +2452,7 @@ export class GameSession {
    * survived the wire is not automatically a value worth crediting.
    */
   private _readDropMetadata(dropId: string): CreditedItemMetadata | undefined {
-    const metadata = this.worldObjects.get(dropId)?.metadata;
-    if (!metadata) return undefined;
-
-    const bag: CreditedItemMetadata = {};
-    const level = metadata.enhancementLevel;
-    if (typeof level === 'number' && Number.isInteger(level) && level >= 0 && level <= MAX_ENHANCEMENT_LEVEL) {
-      bag.enhancementLevel = level;
-    }
-    if (typeof metadata.isCorrupted === 'boolean') {
-      bag.isCorrupted = metadata.isCorrupted;
-    }
-    if (Array.isArray(metadata.affixes)) {
-      bag.affixes = metadata.affixes.filter((entry): entry is string => typeof entry === 'string');
-    }
-    if (typeof metadata.sourceTableId === 'string' && metadata.sourceTableId.length > 0) {
-      bag.sourceTableId = metadata.sourceTableId;
-    }
-
-    // Nothing valid survived, so there is no per-instance state to preserve and
-    // the item may stack. Returning undefined rather than an empty bag is what
-    // makes that decision — see `hasPerInstanceState`.
-    if (Object.keys(bag).length === 0) return undefined;
-    return bag;
+    return sanitizeCreditedItemMetadata(this.worldObjects.get(dropId)?.metadata);
   }
 
   /**

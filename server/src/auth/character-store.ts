@@ -246,6 +246,43 @@ export class InMemoryCharacterStore {
     return record;
   }
 
+  /**
+   * The character a join should use, and what to make of the id the client claimed.
+   *
+   * A METHOD rather than a free function over the singleton, which is a correction rather than
+   * a style choice: the free-function version read through the module-level `characterStore`, so
+   * a test that created its own store and asserted ownership was silently asserting against an
+   * EMPTY one — the lookup returned null, the assertions that only compared names passed
+   * vacuously, and the suite was green while proving nothing. Binding the receiver is what makes
+   * the test able to mean what it says.
+   *
+   * THE CLIENT'S `characterId` HAS NO POWER HERE, and that is the design, not an oversight. It
+   * is READ, COMPARED, and REPORTED — and the answer is always whatever this identity owns.
+   * The obvious implementation, `this.findById(msg.characterId)`, would let any player send any
+   * other player's id and spawn wearing their sheet: their name, their spent points, and their
+   * `hardcore` flag. The id is a string on a socket, so it is exactly as forgeable as the
+   * `playerId` this codebase already had to stop trusting — and the same fix applies.
+   *
+   * So the lookup key is the identity the handshake resolved, never the payload. A client that
+   * sends the RIGHT id and one that sends a wrong or absent one get the same character, which is
+   * the only outcome in which a client cannot improve its own situation by editing a message.
+   *
+   * `claimedIdMatched` is diagnostics, not behaviour. It is the difference between "the join
+   * carried no id, because the client has not called `POST /characters` yet" and "the join
+   * carried someone else's id", and only the second is a client that deserves a bug report.
+   */
+  characterForJoin(ownerUserId: string, claimedCharacterId: unknown): {
+    character: CharacterRecord | null;
+    claimedIdMatched: boolean;
+  } {
+    const character = this.findByOwner(ownerUserId);
+    if (!character) {
+      return { character: null, claimedIdMatched: false };
+    }
+    const claimed = typeof claimedCharacterId === 'string' ? claimedCharacterId : null;
+    return { character, claimedIdMatched: claimed === null || claimed === character.characterId };
+  }
+
   count(): number {
     return this.byCharacterId.size;
   }
@@ -377,37 +414,6 @@ export class FileCharacterStore extends InMemoryCharacterStore {
 
 export function resolveCharacterFile(): string {
   return resolveRecordFile('characters.json');
-}
-
-/**
- * The character a join should use, and what to make of the id the client claimed.
- *
- * THE CLIENT'S `characterId` HAS NO POWER HERE, and that is the design, not an oversight.
- * It is READ, COMPARED, AND REPORTED — and the answer is always whatever this identity owns.
- * The obvious implementation, `characterStore.findById(msg.characterId)`, would let any player
- * send any other player's `characterId` and spawn wearing their sheet: their name, their spent
- * points, and their `hardcore` flag. The id is a string on a socket, so it is exactly as
- * forgeable as the `playerId` this codebase already had to stop trusting — and the same fix
- * applies, which is `player-id.ts`'s whole argument.
- *
- * So the lookup key is the identity the handshake resolved, never the payload. A client that
- * sends the RIGHT id and one that sends a wrong or absent one get the same character, which is
- * the only outcome in which a client cannot improve its own situation by editing a message.
- *
- * `claimedIdMatched` is diagnostics, not behaviour. It is the difference between "the join
- * carried no id, because the client has not called `POST /characters` yet" and "the join
- * carried someone else's id", and only the second is a client that deserves a bug report.
- */
-export function resolveOwnedCharacterForJoin(
-  ownerUserId: string,
-  claimedCharacterId: unknown,
-): { character: CharacterRecord | null; claimedIdMatched: boolean } {
-  const character = characterStore.findByOwner(ownerUserId);
-  if (!character) {
-    return { character: null, claimedIdMatched: false };
-  }
-  const claimed = typeof claimedCharacterId === 'string' ? claimedCharacterId : null;
-  return { character, claimedIdMatched: claimed === null || claimed === character.characterId };
 }
 
 export const characterStore = new FileCharacterStore();

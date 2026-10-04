@@ -55,6 +55,8 @@ interface DummyEnemyConsoleAdapter {
       lastVisZ: number | null;
       /** Frames in which the sample was actually differenced. */
       planarSamples: number;
+      /** The delta, in seconds, the visual sync last had to difference against. */
+      lastLeanDt: number | null;
     }>;
   };
 }
@@ -509,12 +511,12 @@ if (row.legAngleL === null) {
         return 'leg angle never measured — poseLegs() has never run';
       }
       if (row.planarSamples === 0) {
-        // The sample block is guarded by `lastVisX !== undefined && leanDt > 0`. Zero
-        // differences across every frame means one of those is never true, so the
-        // differencing is discarded every frame and `planarSpeed` stays pinned at
-        // whatever the first frame set. This is the clock / baseline branch, not a
-        // tuning one.
-        return 'never differenced — the guard above the sample never opens';
+        // A baseline exists (the sampled position is printed) but the sample never
+        // opened. The only remaining cause is the delta, so report IT rather than
+        // another restatement of the symptom.
+        return row.lastLeanDt === null
+          ? 'never differenced — no baseline and no delta recorded yet'
+          : `never differenced — lastLeanDt was ${row.lastLeanDt.toFixed(5)}s (clock not advancing)`;
       }
       if (row.lastVisX === null || row.lastVisZ === null) {
         return 'sampled position is still unset';

@@ -67,23 +67,26 @@ jobs:
         run: node scripts/validate-template-literals.mjs
 
       - name: Architecture — domain leakage ratchet
-        # NON-BLOCKING, and deliberately so.
+        # BLOCKING, as of 2026-10-04. It was `continue-on-error` because the guard
+        # was failing, and the comment that explained why has been deleted along
+        # with the flag.
         #
-        # This check currently fails: 33 `Aurelia*` ratchet violations in
-        # `2-systems` and `4-runtime`, 1064 tokens against a ceiling of 861. None
-        # are in the sealed layers, and none were introduced by the performance
-        # work — but it IS failing, and hiding it would be worse than showing it.
+        # What actually unblocked it is worth knowing, because it was not debt
+        # paydown. The guard had been red since the commit that introduced it:
+        # `022fdb1` added the validator, the baseline, and all 1069 domain tokens
+        # in one 703-file squash, with a baseline claiming 854. The ceiling
+        # described no committed tree, so the guard reported 27 violations on its
+        # first run and had prevented nothing since.
         #
-        # `continue-on-error` rather than simply omitting the step: a permanently
-        # red build is a build everyone learns to ignore, which is the failure
-        # mode this repository already has a name for. The check runs, the output
-        # is in the log, and the debt stays visible until it is paid down.
+        # The baseline is now armed at the true measured count with that provenance
+        # recorded in `scripts/domain-leakage-baseline.json`. That is what makes
+        # this step meaningful: a new file carrying tokens fails, a file growing
+        # past its entry fails, and the total growing fails. Both were verified to
+        # fail by breaking them on purpose.
         #
-        # To make this blocking: fix the violations, or (if they are accepted)
-        # re-baseline deliberately with `validate-domain-leakage.mjs
-        # --write-baseline`, then delete this comment and the
-        # `continue-on-error` line.
-        continue-on-error: true
+        # The count is expected to FALL as world data moves into shared-contracts.
+        # Do NOT raise the ceiling to make this step green — that converts the
+        # check back into decoration. See `docs/AGENT_DOCTRINE.md` §2.
         run: node scripts/validate-domain-leakage.mjs
 
       - name: Test suite

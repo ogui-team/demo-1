@@ -33,6 +33,56 @@ const SERVER_DROP_KIND = 'loot_drop';
  */
 const SERVER_DROP_ENTITY_TYPE = 'WorldItem';
 
+/**
+ * Largest quantity a remote drop may claim.
+ *
+ * See `spawnServerDrop`: the client's per-unit grant loop has no capacity exit,
+ * so the number that reaches `interactable.quantity` is a number of allocations.
+ */
+const MAX_DROP_QUANTITY = 999;
+
+/**
+ * Largest tessellation count a remote object may ask for.
+ *
+ * `EntityRenderer` feeds `geometry.segments` straight into
+ * `new THREE.SphereGeometry(radius, segments, segments)`, and a client-authored
+ * `WORLD_OBJECT_PLACE` reaches this client verbatim — `createWorldObjectFromRequest`
+ * validates that `geometry` is an object and copies it. So `segments: 100000` is
+ * ~10^10 triangles allocated on every client in the session from one packet. The
+ * prefab path never took wire geometry, which is why this clamp is new with the
+ * drop branch.
+ */
+const MAX_REMOTE_TESSELLATION = 32;
+
+const TESSELLATION_KEYS = ['segments', 'radialSegments', 'widthSegments', 'heightSegments'] as const;
+
+/**
+ * Render data for a remote object, with tessellation counts bounded.
+ *
+ * Everything else is passed through: the server owns colour and shape, and a drop
+ * is a box either way. Only the numbers that multiply into an allocation are
+ * touched — a non-numeric or absent value is dropped rather than defaulted, so
+ * `EntityRenderer`'s own default applies instead of our guess.
+ */
+function buildDropRenderData(renderData: WorldObjectData['renderData']): WorldObjectData['renderData'] {
+  const source = renderData.geometry;
+  const geometry: Record<string, unknown> = {};
+  if (source && typeof source === 'object') {
+    for (const [key, value] of Object.entries(source)) {
+      geometry[key] = value;
+    }
+  }
+  for (const key of TESSELLATION_KEYS) {
+    const value = geometry[key];
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      delete geometry[key];
+      continue;
+    }
+    geometry[key] = Math.min(MAX_REMOTE_TESSELLATION, Math.max(1, Math.trunc(value)));
+  }
+  return { meshType: renderData.meshType, color: renderData.color, geometry };
+}
+
 interface WorldObjectData {
   id: string;
   entityType: string;
@@ -143,6 +193,15 @@ export class WorldObjectAuthorityService {
    */
   private readonly holderByAuthorityId = new Map<string, string>();
   /**
+   * Which mapped objects are server drops, and therefore carry no collider.
+   *
+   * A `Set` rather than a flag on the entity because the rule has to survive the
+   * paths that only know the authority id: `applyRemoteUpdate` receives a wire
+   * payload, not an entity it built. Cleared in `untrack`, which is the single
+   * funnel every removal goes through.
+   */
+  private readonly dropAuthorityIds = new Set<string>();
+  /**
    * Resolves the local player's network id, or null offline.
    *
    * Supplied by the bootstrapper rather than captured from the transport,
@@ -233,6 +292,7 @@ export class WorldObjectAuthorityService {
     this.localToAuthorityEntity.clear();
     this.cleanupLayerByAuthorityId.clear();
     this.holderByAuthorityId.clear();
+    this.dropAuthorityIds.clear();
     this.recordOperation('cleared');
     gameBus.emit('worldObjectAuthority', {
       action: 'cleared',
@@ -337,6 +397,7 @@ export class WorldObjectAuthorityService {
   untrack(authorityId: string): string | null {
     const localEntityId = this.authorityToLocalEntity.get(authorityId) ?? null;
     this.holderByAuthorityId.delete(authorityId);
+    this.dropAuthorityIds.delete(authorityId);
     if (localEntityId) {
       this.authorityToLocalEntity.delete(authorityId);
       this.localToAuthorityEntity.delete(localEntityId);
@@ -470,27 +531,40 @@ export class WorldObjectAuthorityService {
    * server's own discriminator for a drop and `entityType` is a bare string that a
    * future editor prop could plausibly reuse.
    *
-   * NO COLLIDER, deliberately. The prefab path registers a dynamic collider for
-   * whatever it spawns; a dropped item is something the player walks over and
-   * stands next to, and a 35 cm box they cannot reach into is worse than no box at
-   * all. `applyRemoteUpdate` would add one if the server ever moved this drop,
-   * which it cannot: drops are never movable (`_placeLootDrop` writes them with
-   * `serverAuthoritative: true` and no holder lock is ever offered on them).
+   * NO COLLIDER, and the guarantee is enforced rather than assumed. The prefab
+   * path registers a dynamic collider for whatever it spawns; a dropped item is
+   * something the player walks over and stands next to, and a 35 cm box they
+   * cannot step out of is a trap, not a prop.
+   *
+   * It used to be written as "drops are never movable, so no update can add one",
+   * which was false: `WorldObjectStore.claim` checks only the holder and the
+   * range, never `serverAuthoritative`, so a physgun can pick a drop up and drag
+   * it, and the resulting `WORLD_OBJECT_UPDATE` landed in `applyRemoteUpdate` —
+   * which added exactly the collider this branch exists to avoid, on the mover and
+   * on every other client. So the rule is now kept per authority id and
+   * `applyRemoteUpdate` honours it. The server still lets a drop be grabbed; that
+   * is a server-side authority question and it no longer has this side effect.
    */
   private spawnServerDrop(obj: WorldObjectData): { localEntityId: string; spawned: boolean } | null {
     if (obj.metadata?.kind !== SERVER_DROP_KIND) return null;
 
     const itemId = typeof obj.metadata.itemId === 'string' ? obj.metadata.itemId.trim() : '';
     const rawQuantity = obj.metadata.quantity;
+    // Ceiling, not just a floor. `GASBridge.onPickup` runs one `createInstance` +
+    // `addToBackpack` per unit with no capacity break, so an unbounded quantity
+    // from the wire is a loop the player cannot escape. The server only ever
+    // sends a drop's real stack size; the clamp exists because this data is
+    // remote, and a client that authors its own world object can put anything
+    // here.
     const quantity = typeof rawQuantity === 'number' && Number.isFinite(rawQuantity)
-      ? Math.max(1, Math.trunc(rawQuantity))
+      ? Math.min(MAX_DROP_QUANTITY, Math.max(1, Math.trunc(rawQuantity)))
       : 1;
 
     const entity = this.getEntityManager().createEntity(SERVER_DROP_ENTITY_TYPE, {
       position: obj.position,
       rotation: obj.rotation,
     });
-    entity.addComponent({ name: 'render', data: { ...obj.renderData } });
+    entity.addComponent({ name: 'render', data: buildDropRenderData(obj.renderData) });
 
     // A drop with no item id is still SHOWN, and is deliberately not pickupable:
     // `PickupSystem` grants whatever `itemId` it is handed, so an empty id would
@@ -519,6 +593,7 @@ export class WorldObjectAuthorityService {
     this.entityRenderer.syncEntity(entity);
     this.authorityToLocalEntity.set(obj.id, entity.id);
     this.localToAuthorityEntity.set(entity.id, obj.id);
+    this.dropAuthorityIds.add(obj.id);
     this.recordOperation('spawned_remote_drop');
     // `entityType` rather than a bespoke `itemId` field: `worldObjectAuthority` has
     // a declared payload shape in the kernel, and widening it for one event's
@@ -558,7 +633,13 @@ export class WorldObjectAuthorityService {
       mesh.rotation.set(obj.rotation.x, obj.rotation.y, obj.rotation.z);
     }
 
-    this.syncDynamicCollider(obj.id, localEntityId);
+    // A drop never gets a collider, however it got moved. See `spawnServerDrop`:
+    // the prefab path adds one for anything it spawns, and the server will happily
+    // let a physgun drag a drop around, so this is the line that would put a 35 cm
+    // blocker under a player who is merely standing near their own loot.
+    if (!this.dropAuthorityIds.has(obj.id)) {
+      this.syncDynamicCollider(obj.id, localEntityId);
+    }
     this.recordOperation('updated_remote');
     gameBus.emit('worldObjectAuthority', {
       action: 'updated_remote',
