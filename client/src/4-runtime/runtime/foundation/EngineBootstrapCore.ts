@@ -610,6 +610,8 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
     inventoryGridManager: null,
     inventoryGridUI: null,
     toolbarSystem: null,
+    // Replaced by the gameplay inventory stack; see bindEngineInventoryStack.
+    inventoryPickupService: null,
     preferredRuntimePlayerId: null,
     engineScope,
     cleanupCallbacks,

@@ -7,6 +7,12 @@ export default defineConfig({
     environment: 'happy-dom',
     setupFiles: [path.resolve(__dirname, 'setup/engine-globals.ts')],
     include: ['test/**/*.test.ts'],
+    // Allocation gates need to force a collection before and after sampling the
+    // heap, otherwise they measure floating garbage rather than newly allocated
+    // objects. `test/kernel/KernelHotPathAllocations.test.ts` skips itself when
+    // `globalThis.gc` is absent, so without this flag the one test that proves the
+    // frame path is allocation-free is the one test that never runs.
+    execArgv: ['--expose-gc'],
     testTimeout: 30000,
     hookTimeout: 30000,
     coverage: {

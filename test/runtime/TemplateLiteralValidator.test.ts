@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   collectUnbalancedCssTemplates,
+  collectUnterminatedCssComments,
   looksLikeCss,
   scanTemplateLiterals,
 } from '../../scripts/validate-template-literals.mjs'
@@ -91,6 +92,73 @@ describe('validate-template-literals', () => {
       // The actionable hint must point at the comment, because that is where
       // the fix goes — escaping it or moving it above the literal.
       expect(collectUnbalancedCssTemplates(source)[0]?.preview).toBe('no. `ItemInstanceSystem` here')
+    })
+  })
+
+  describe('a truncation between two rules', () => {
+    // The case the brace-balance rule structurally cannot see.
+    //
+    // A stylesheet is a run of balanced `{ ... }` blocks, so the running count is
+    // zero at every boundary BETWEEN them — and CSS comments live there. A
+    // backtick in a comment under a rule therefore closes the literal with the
+    // count already back at zero, which is exactly the shape the first rule
+    // reports as healthy. This bit three times in one session against
+    // `InventoryGridUI._injectCSS` before it was noticed.
+    const betweenRules = [
+      's.textContent = `',
+      '  #inv-a {',
+      '    display: none;',
+      '  }',
+      '  /* Cells keep the `pointer-events: auto` the toolbar gives them. */',
+      '  #inv-b {',
+      '    flex: 1;',
+      '  }',
+      '`;',
+    ].join('\n')
+
+    it('leaves the brace rule blind to it', () => {
+      // Stated as a test so the gap is documented rather than re-discovered: if
+      // this ever starts failing, the second rule has become redundant.
+      expect(collectUnbalancedCssTemplates(betweenRules)).toHaveLength(0)
+    })
+
+    it('is caught by counting the comment that was left open', () => {
+      const violations = collectUnterminatedCssComments(betweenRules)
+      expect(violations).toHaveLength(1)
+      expect(violations[0]).toMatchObject({ kind: 'open-css-comment' })
+      expect(violations[0]?.preview).toContain('Cells keep the')
+    })
+
+    it('accepts the same stylesheet with the backticks removed', () => {
+      const healthy = betweenRules.replace(/`pointer-events: auto`/, 'pointer-events: auto')
+      expect(collectUnterminatedCssComments(healthy)).toHaveLength(0)
+      expect(collectUnbalancedCssTemplates(healthy)).toHaveLength(0)
+    })
+
+    it('does not flag an ordinary template string', () => {
+      // The point of counting the open comment instead of inspecting the
+      // literal's surroundings: a stylesheet used as an expression is
+      // indistinguishable from one cut short on prose, so a neighbour-based rule
+      // has to flag it. Counting what is actually broken does not.
+      expect(collectUnterminatedCssComments('const msg = `count is ${n} of {total}` + more')).toHaveLength(0)
+      expect(collectUnterminatedCssComments('const css = `#a { color: red; }` + rest')).toHaveLength(0)
+      expect(collectUnterminatedCssComments('f(`#a { color: red; }`)')).toHaveLength(0)
+      expect(collectUnterminatedCssComments('function f() { return `#a { color: red; }`\n}')).toHaveLength(0)
+    })
+
+    it('accepts a healthy stylesheet with many comments', () => {
+      const healthy = [
+        's.textContent = `',
+        '  #inv-a { /* one */',
+        '    display: none; /* two */',
+        '  }',
+        '  #inv-b {',
+        '    /* three */',
+        '    flex: 1;',
+        '  }',
+        '`;',
+      ].join('\n')
+      expect(collectUnterminatedCssComments(healthy)).toHaveLength(0)
     })
   })
 

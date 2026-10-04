@@ -6,6 +6,7 @@
   RoundState,
   ClientToServerMessage,
   CombatEvent,
+  EquipmentSlot,
   PlayerFireCommand,
   PlayerReloadCommand,
   WeaponSwitchCommand,
@@ -22,6 +23,16 @@ import { logEvent } from '@engine/1-kernel/core/public-api';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION, isSupportedSnapshotSchema } from './SnapshotContract';
 import { networkTrafficDebugger } from './NetworkTrafficDebugger';
 import type { FrontierPackSnapshotPayload } from './MultiplayerContracts';
+
+/**
+ * Where the game API JWT lives in `localStorage`.
+ *
+ * NAMED HERE because `AuthPlugin` writes the same key, and two writers on one credential is
+ * the failure mode this whole change exists to remove: a refresh landing in one of them while
+ * the other re-presents the old token would be indistinguishable, from the outside, from the
+ * lockout it is meant to fix. One key, one name, two writers who both mean it.
+ */
+const JWT_STORAGE_KEY = 'sdk.auth.jwt';
 
 /**
  * The slice of the collision authority this file needs.
@@ -90,6 +101,8 @@ export interface LobbyState {
   killLimit?: number;
   roundDurationSec?: number;
   maxPlayers?: number;
+  /** See `HostedRoomConfig.persistent`. */
+  persistent?: boolean;
 }
 
 export interface WorldEntity {
@@ -256,6 +269,16 @@ export interface HostedRoomConfig {
   roundDurationSec: number;
   maxPlayers: number;
   botCount?: number;
+  /**
+   * A world rather than a match — no round clock, no kill limit, no teardown when the
+   * room empties.
+   *
+   * NOT expressible as `killLimit: 0`. The server clamps with
+   * `Math.max(1, Math.min(100, killLimit))`, so a zero becomes 1 and a `roundDurationSec`
+   * of zero becomes 30: the client would ask for "never ends" and get an arena that ends
+   * on the first kill. See `RoundState.persistent` in `@shared/contracts`.
+   */
+  persistent?: boolean;
 }
 
 export interface InventorySyncPayload {
@@ -480,9 +503,12 @@ export class MultiplayerClient {
   private _recentIncoming: Array<{ receivedAt: number; type: string; parseOk: boolean; rawPreview: string }> = [];
   private _pendingJoinAppearance: Record<string, unknown> | null = null;
   private _pendingJoinArchetypeId: TropicalHorrorArchetypeId | null = null;
-  private _pendingFrontierArchetypeId: string | null = null;
-  private _pendingAllocation: unknown = null;
+  private _pendingCharacterId: string | null = null;
   private _identitySnapshot: { userId: string; isGuest: boolean; permissions: string[] } | null = null;
+  /** Set while a `POST /auth/refresh` is outstanding. Guards against a second one. */
+  private _jwtRefreshInFlight = false;
+  /** Set while a connect is parked behind that refresh, so it happens once. */
+  private _connectAfterRefreshScheduled = false;
 
   on<K extends keyof EventMap>(event: K, callback: EventCallback<K>): void {
     if (!this.listeners.has(event)) this.listeners.set(event, new Set());
@@ -547,18 +573,21 @@ export class MultiplayerClient {
   }
 
   /**
-   * Stage the D2 frontier character sheet for the next HOST_GAME / PLAYER_JOIN
-   * payload.
+   * Stage WHICH CHARACTER the next HOST_GAME / PLAYER_JOIN payload claims to be.
    *
-   * ONLY POINT TOTALS MAY BE SENT. `allocation` is the player's raw spend per
-   * D2 stat; every derived stat (max health, armour, damage, carry weight, …)
-   * is recomputed server-side from those points, so shipping a precomputed
-   * value would let a client invent its own character. The value is also
-   * unvalidated here on purpose — `playerSessionRuntime` sanitises it.
+   * AN ID, not a sheet. This used to take `frontierArchetypeId` + `allocation` and put them on
+   * the wire, which made the character per-browser: the same account had a different one on
+   * another machine, the server stored nothing, and a server restart lost the sheet along with
+   * the `usr_` id it was filed under. The sheet is now the server's, fetched from
+   * `POST /characters`.
+   *
+   * The server does not believe this string — it looks the sheet up by the identity its own
+   * handshake resolved — so this is an assertion it checks and reports on, not an input. Which
+   * is why it is still worth sending: a mismatch is the only signal that a client and a server
+   * disagree about who somebody is.
    */
-  setPendingFrontierCharacter(frontierArchetypeId: string | null, allocation: unknown): void {
-    this._pendingFrontierArchetypeId = frontierArchetypeId;
-    this._pendingAllocation = allocation;
+  setPendingCharacterId(characterId: string | null): void {
+    this._pendingCharacterId = characterId;
   }
 
   init(ctx: SystemContext): void {
@@ -654,11 +683,10 @@ export class MultiplayerClient {
     this._pendingJoinRoomId = undefined;
     this._pendingJoinAppearance = null;
     this._pendingJoinArchetypeId = null;
-    // The staged D2 sheet must be cleared alongside the appearance archetype:
-    // it is consumed by the next join payload, so leaving it set would let a
-    // second join attempt replay the PREVIOUS player's character sheet.
-    this._pendingFrontierArchetypeId = null;
-    this._pendingAllocation = null;
+    // The staged character must be cleared alongside the appearance archetype: it is consumed
+    // by the next join payload, so leaving it set would let a second join attempt replay the
+    // PREVIOUS player's character.
+    this._pendingCharacterId = null;
     this.systemContext = null;
     this._collisionAuthoritySystem = null;
   }
@@ -821,8 +849,99 @@ export class MultiplayerClient {
     this._send({ type: 'ACTION', action: 'world_object_release', data: { id } });
   }
 
-  sendItemPickupIntent(dropId: string): void {
+  /**
+ * Ask the server to accept a pickup of `dropId`.
+ *
+ * Returns whether the message actually left, like the inventory sends. A caller
+ * that cannot tell "sent" from "silently dropped into a closed socket" has no way
+ * to distinguish "the server is thinking about it" from "the server never heard of
+ * this drop", and those need opposite answers about whether the item is still on
+ * the ground.
+ */
+sendItemPickupIntent(dropId: string): boolean {
+    if (!this.isSocketOpen()) return false;
     this._send({ type: 'ACTION', action: 'item_pickup_intent', data: { id: dropId } });
+    return true;
+  }
+
+  /**
+   * True when a message would actually leave this client.
+   *
+   * Exists because `_send` drops silently when the socket is not open, and every
+   * inventory mutation is request/response: the client applies its optimistic
+   * change, sends, and waits for the server's `INVENTORY_SYNC`. A dropped send is
+   * therefore not a no-op, it is a permanent divergence — the item moved on this
+   * machine and not on the server's. Callers check this and fall back to the REST
+   * path rather than waiting forever for an answer that is not coming.
+   */
+  isSocketOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /**
+   * Inventory mutations over the socket.
+   *
+   * WHY THESE EXIST AND WHY THE SERVER ALREADY HANDLED THEM
+   * =======================================================
+   * `server/src/index.ts` has handled `INVENTORY_REQUEST`, `INVENTORY_MOVE`,
+   * `INVENTORY_EQUIP` and `INVENTORY_DROP` from the start, and derives the player id
+   * from the CONNECTION. No client ever sent one: the inventory went over HTTP
+   * `POST /inventory/:playerId/move|equip|drop` instead, where `:playerId` is
+   * whatever the caller put in the path and nothing checks it. Any anonymous caller
+   * could move, equip or drop any player's inventory by id.
+   *
+   * So this is not a new protocol. It is the existing one, connected to the client
+   * that was missing from it — and it retires the IDOR as a side effect rather
+   * than as a separate patch.
+   *
+   * All four return whether the message went out, for the reason above.
+   */
+  sendInventoryRequest(): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'INVENTORY_REQUEST' });
+    return true;
+  }
+
+  sendInventoryMove(instanceId: string, toX: number, toY: number): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'INVENTORY_MOVE', instanceId, toX, toY });
+    return true;
+  }
+
+  /**
+   * Toggles an item into or out of an equipment slot.
+   *
+   * Typed as `EquipmentSlot` rather than `string` even though the server validates
+   * with `isEquipmentSlot` and substitutes `weapon` for anything else. The server
+   * check is the security boundary; this type is the compile-time half, and letting
+   * a bare `string` through here would mean the only thing keeping a nonsense slot
+   * off the wire was a runtime guard on the other machine.
+   */
+  sendInventoryEquip(instanceId: string, slot: EquipmentSlot): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'INVENTORY_EQUIP', instanceId, slot });
+    return true;
+  }
+
+  /**
+ * Ask the server to drop an item, which means: consume it AND put it in the world.
+ *
+ * SENT AS A SESSION ACTION, NOT AS THE TOP-LEVEL `INVENTORY_DROP` MESSAGE.
+ * The top-level message is handled by the connection layer, which has no world and
+ * could only ever delete the row — so a "confirmed" drop through that path removed
+ * the item and placed nothing anywhere. `GameSession._handleInventoryDrop` consumes
+ * and places in one authoritative step, at the actor's own position rather than at
+ * a position the client supplies, and broadcasts `WORLD_OBJECT_PLACE` so the item
+ * appears for everyone.
+ *
+ * The top-level `INVENTORY_DROP` handler has been removed for that reason: two drop
+ * paths where one deletes and one places is exactly the split this transport work
+ * exists to end.
+ */
+  sendInventoryDrop(instanceId: string): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'ACTION', action: 'inventory_drop', data: { instanceId } });
+    return true;
   }
 
   /**
@@ -1100,13 +1219,160 @@ private _validateServerProtocol(
     }
 
     try {
-      return window.localStorage.getItem('sdk.auth.jwt');
+      return window.localStorage.getItem(JWT_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Persist a token the server just issued.
+   *
+   * Same key `AuthPlugin` writes, so the two cannot end up holding different tokens — two
+   * writers on one credential would mean a refresh landing in one and the other re-presenting
+   * the old one, which is the bug this is fixing.
+   */
+  private _storeJwt(token: string): void {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(JWT_STORAGE_KEY, token);
+    } catch {
+      // A full or disabled localStorage costs the player a refresh, not their session: the
+      // cookie path still authenticates the handshake. Not worth failing a connection over.
+    }
+  }
+
+  /**
+   * Has this token already run out?
+   *
+   * Read from the token's OWN `exp` claim rather than from a separately stored expiry, so the
+   * question cannot be answered by a stale copy. A token whose payload will not decode is
+   * treated as expired: sending a token we cannot read is how the original lockout happened,
+   * and the refresh costs one request.
+   */
+  private _isStoredJwtExpired(token: string): boolean {
+    const parts = token.split('.');
+    if (parts.length !== 3) return true;
+    try {
+      const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: unknown };
+      if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return true;
+      // 30s of slack, so a token does not expire in the gap between this check and the socket
+      // opening. Without it, a connection started one second before expiry is refused one
+      // second after — which is exactly the retry loop this is meant to end.
+      return payload.exp - 30 <= Math.floor(Date.now() / 1000);
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Ask the server for a fresh token, using the session cookie.
+   *
+   * The cookie is the credential here and the expired token is not — which is why this
+   * endpoint exists at all, and why the session store has to outlive the process.
+   *
+   * `credentials: 'include'` is not optional. Without it the browser omits the cookie on a
+   * cross-origin request, the server answers 401, and the client is exactly where it started.
+   * One retry, then give up and say so: a silent failure here would look like a network fault.
+   */
+  private async _refreshJwt(httpOrigin: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const response = await fetch(`${httpOrigin}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+          return false;
+        }
+        const body = await response.json() as { gameApiJwt?: unknown };
+        if (typeof body.gameApiJwt !== 'string' || body.gameApiJwt.length === 0) {
+          return false;
+        }
+        this._storeJwt(body.gameApiJwt);
+        return true;
+      } catch {
+        // Fall through to the retry. A `fetch` rejection is a transport problem and is
+        // frequently transient; a 401 is not, and returns above rather than looping.
+      }
+    }
+    return false;
+  }
+
+  /** The http origin for a `ws(s)://` server URL, for the one endpoint that needs HTTP. */
+  private _httpOriginFor(wsUrl: string): string | null {
+    try {
+      return new URL(wsUrl, window.location.href).origin.replace(/^ws/, 'http');
     } catch {
       return null;
     }
   }
 
   private _doConnect(allowLateJoin = this._pendingAllowLateJoin): void {
+    // Refresh BEFORE opening the socket, not after it is refused.
+    //
+    // The alternative is what this used to do: connect, get `AUTH_EXPIRED`, reconnect, get it
+    // again. Each attempt costs a round trip and the reconnect budget is five, so a player who
+    // had been away for a while burned the whole budget on a token the server had already told
+    // them how to replace. Checking `exp` locally is free and the refresh is one request.
+    if (!this._ensureFreshJwtBeforeConnect()) {
+      this._connectNow(allowLateJoin);
+      return;
+    }
+    this._connectWhenJwtReady(allowLateJoin);
+  }
+
+  /**
+   * Returns true when a refresh is in flight and the caller must WAIT rather than connect.
+   *
+   * A boolean rather than a callback because the two outcomes are not symmetric: "connect now"
+   * and "connect after the refresh resolves, if it worked" are different paths, and returning
+   * a promise to be ignored would silently take the first one.
+   */
+  private _ensureFreshJwtBeforeConnect(): boolean {
+    if (this._jwtRefreshInFlight) return true;
+
+    const token = this._readStoredJwt();
+    if (!token || !this._isStoredJwtExpired(token)) return false;
+
+    const httpOrigin = this._httpOriginFor(this._serverUrl);
+    if (!httpOrigin) return false;
+
+    this._jwtRefreshInFlight = true;
+    void this._refreshJwt(httpOrigin).then((refreshed) => {
+      this._jwtRefreshInFlight = false;
+      if (!refreshed) {
+        // The cookie is gone or rejected, so there is no way back to this identity. Say so
+        // instead of opening a socket that will be refused: the reconnect loop would otherwise
+        // spend five attempts on an answer the server already gave us.
+        this.emit('error', {
+          message: 'Session expired and could not be refreshed. Sign in again to reconnect.',
+          code: 'AUTH_REFRESH_FAILED',
+        });
+        return;
+      }
+      this._connectWhenJwtReady(this._pendingAllowLateJoin);
+    });
+    return true;
+  }
+
+  private _connectWhenJwtReady(allowLateJoin: boolean): void {
+    // A second call means a connect was requested while the refresh was running. The refresh's
+    // own `.then` will connect, so this one is dropped rather than opening two sockets.
+    if (this._connectAfterRefreshScheduled) return;
+    this._connectAfterRefreshScheduled = true;
+    Promise.resolve().then(() => {
+      this._connectAfterRefreshScheduled = false;
+      if (!this._jwtRefreshInFlight && this.ws?.readyState !== WebSocket.OPEN) {
+        this._connectNow(allowLateJoin);
+      }
+    });
+  }
+
+  private _connectNow(allowLateJoin: boolean): void {
     try {
       this.ws = new WebSocket(this._buildWebSocketUrl());
     } catch (error) {
@@ -1132,8 +1398,7 @@ private _validateServerProtocol(
           settings: this._pendingHostConfig,
           appearance: this._pendingJoinAppearance,
           archetypeId: this._pendingJoinArchetypeId,
-          frontierArchetypeId: this._pendingFrontierArchetypeId ?? null,
-          allocation: this._pendingAllocation ?? null,
+          characterId: this._pendingCharacterId,
           protocol: this._getProtocolHandshake(),
         });
       } else {
@@ -1145,8 +1410,7 @@ private _validateServerProtocol(
           allowLateJoin,
           appearance: this._pendingJoinAppearance,
           archetypeId: this._pendingJoinArchetypeId,
-          frontierArchetypeId: this._pendingFrontierArchetypeId ?? null,
-          allocation: this._pendingAllocation ?? null,
+          characterId: this._pendingCharacterId,
           protocol: this._getProtocolHandshake(),
         });
       }
@@ -1221,6 +1485,21 @@ private _validateServerProtocol(
         (window as any).__serverIdentitySnapshot = identitySnapshot;
         if (typeof (window as any).__applyServerIdentitySnapshot === 'function') {
           (window as any).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
+        }
+        // THE SERVER REFRESHES THE TOKEN ON EVERY HANDSHAKE, AND THIS IS WHERE IT IS KEPT.
+        //
+        // `resolveAuthFromRequest` mints a new `gameApiJwt` for whichever identity it resolved
+        // and the server now ships it in `AUTH_CONTEXT`. Before that it was minted and
+        // discarded, so the client went on presenting the token from sign-in until its 900s TTL
+        // ran out — at which point the socket was refused and the player was locked out until
+        // they repeated the whole OAuth flow. Storing it makes the credential age from the last
+        // connection instead of from the login.
+        //
+        // Only a STRING is stored. `AUTH_CONTEXT` also carries `expiresAtSeconds`, and writing
+        // that next to the token would be a second copy of the same fact that could disagree
+        // with the token's own `exp` claim — and the disagreement would be invisible.
+        if (typeof msg.gameApiJwt === 'string' && msg.gameApiJwt.length > 0) {
+          this._storeJwt(msg.gameApiJwt);
         }
         this.emit('auth_context', {
           identitySnapshot,

@@ -7,6 +7,7 @@ import {
 } from '../../2-systems/ArchetypeDefinitions';
 import type { MenuIdentitySystem } from './MenuIdentitySystem';
 import { AureliaAttributeAllocator, loadFrontierCharacterProfile } from './AureliaAttributeAllocator';
+import { applyCharacterSilhouette, CHARACTER_APPEARANCE_PATHS, type ICharacterProfile } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 
 /**
  * Diablo-style character gate for Aurelia Frontier.
@@ -24,8 +25,17 @@ import { AureliaAttributeAllocator, loadFrontierCharacterProfile } from './Aurel
 const STATE_ARCHETYPE_PATH = 'lobby.localPlayer.archetype';
 const STATE_PLAYER_ARCHETYPE_PATH = 'player.local.archetype';
 const STATE_PLAYERS_ARCHETYPE_PATH = 'players.local.archetype';
-const STATE_APPEARANCE_PATH = 'lobby.localPlayer.appearance';
-const STATE_PLAYER_APPEARANCE_PATH = 'player.local.appearance';
+
+/**
+ * The two appearance paths, taken from the shared list rather than re-spelled.
+ *
+ * The menu writes the character's silhouette to these same paths before the launch, and
+ * it took them from `applyCharacterSilhouette`'s own list. Two independent string
+ * literals for one path is exactly how the gender ended up erased on the way into the
+ * world — the menu merged into one pair, the gate replaced a different pair, and neither
+ * noticed. One definition, referenced twice.
+ */
+const [STATE_APPEARANCE_PATH, STATE_PLAYER_APPEARANCE_PATH] = CHARACTER_APPEARANCE_PATHS;
 
 const STORAGE_KEY = 'aurelia.selected-character';
 
@@ -172,10 +182,29 @@ export class AureliaCharacterSelect {
    * Opens the screen and resolves once the player confirms (with their choice)
    * or cancels (null). Only the first call is honoured, so a double open cannot
    * leave a second dangling promise.
+   *
+   * ONE SHEET PER LAUNCH. A player who already has a committed character does not get
+   * asked again: the menu's `character` screen is where a character is made or changed,
+   * and a hosted frontier reads that sheet — the server was sent it at `HOST_GAME` time,
+   * long before `GAME_START` arrived. Presenting the same form here would be a second
+   * form for one character, and a change made in it would be committed to storage AFTER
+   * the join payload was frozen, leaving the client and the server holding different
+   * characters with no visible disagreement anywhere.
+   *
+   * So an existing sheet is ADOPTED: applied, and resolved immediately without ever
+   * mounting the UI. The player still gets the class they chose, with no second form to
+   * dismiss, and the server's copy is the one they get.
    */
   open(): Promise<AureliaCharacterSelection | null> {
     if (this.resolved) return Promise.resolve(null);
     if (typeof document === 'undefined') return Promise.resolve(null);
+
+    const adopted = this.adoptCommittedCharacter();
+    if (adopted !== null) {
+      this.resolved = true;
+      return Promise.resolve(adopted);
+    }
+
     this.render();
     this.root!.style.display = 'flex';
     this.reclaimPointerForGate();
@@ -183,6 +212,53 @@ export class AureliaCharacterSelect {
     return new Promise<AureliaCharacterSelection | null>((resolve) => {
       this.resolve = resolve;
     });
+  }
+
+  /**
+   * Apply an already-committed character, or null when there is none to adopt.
+   *
+   * Returns null for a sheet whose archetype is not one this gate can honour, which is a
+   * real case rather than a theoretical one: the profile contract and the TropicalHorror
+   * archetype table are separate surfaces, and a character from one is not necessarily
+   * valid in the other. Falling through to the form is the correct outcome there — the
+   * player picks something the gate understands instead of being rejected.
+   */
+  private adoptCommittedCharacter(): AureliaCharacterSelection | null {
+    const profile = loadFrontierCharacterProfile();
+    if (profile === null) return null;
+
+    const archetype = getTropicalHorrorArchetype(profile.archetypeId as TropicalHorrorArchetypeId);
+    if (archetype === null || archetype === undefined) return null;
+
+    this.selected = archetype.id;
+    this.applySelection(archetype.id);
+    return {
+      archetypeId: archetype.id,
+      displayName: archetype.displayName,
+      classLabel: archetype.stats.classLabel,
+    };
+  }
+
+  /**
+   * Merge the committed character's silhouette onto the appearance paths.
+   *
+   * Called after every archetype write, so the class's own full-replace cannot undo it.
+   * A missing or unreadable sheet is not an error: it just means the player has never
+   * committed one, and the archetype's default body is correct.
+   */
+  private applyCommittedSilhouette(): void {
+    const profile = this.committedProfile();
+    if (profile === null) return;
+    applyCharacterSilhouette(this.stateManager, profile);
+  }
+
+  /** The committed sheet, or null. Read once per apply rather than cached — see below. */
+  private committedProfile(): ICharacterProfile | null {
+    // Not memoised. It is read on every archetype click, and it can legitimately change
+    // inside one of these screens — `confirm()` writes the allocator's sheet, which may
+    // carry a different gender than the one that was there when the gate opened. A cached
+    // copy would apply a silhouette the player has already replaced.
+    return loadFrontierCharacterProfile();
   }
 
   /**
@@ -245,7 +321,19 @@ export class AureliaCharacterSelect {
     }, { passive: false });
   }
 
-  /** Persists the chosen class into the state paths the engine already reads. */
+  /**
+   * Persists the chosen class into the state paths the engine already reads.
+   *
+   * THE GATE IS THE ONLY WRITER OF THE ARCHETYPE APPEARANCE, and the last step here
+   * exists because of that. `cloneTropicalHorrorArchetypeAppearance` FULL-REPLACES the
+   * appearance, carrying its own `scaleX`/`scaleY`, so a silhouette written earlier — by
+   * the menu, when the player picked a gender — was erased on the way into the world. The
+   * player's chosen body silently reverted to the class's default every single launch.
+   *
+   * So the replace runs first and the silhouette is merged back on top, through the same
+   * helper the menu used. Both sides read the same committed profile and run the same
+   * merge, which is what makes it impossible for them to disagree.
+   */
   private applySelection(archetypeId: TropicalHorrorArchetypeId): void {
     this.selected = archetypeId;
     const archetype = getTropicalHorrorArchetype(archetypeId);
@@ -256,6 +344,7 @@ export class AureliaCharacterSelect {
     this.stateManager.set(STATE_PLAYERS_ARCHETYPE_PATH, archetypeId);
     this.stateManager.set(STATE_APPEARANCE_PATH, { ...appearance });
     this.stateManager.set(STATE_PLAYER_APPEARANCE_PATH, { ...appearance });
+    this.applyCommittedSilhouette();
     persistTropicalHorrorArchetypeSelection(
       typeof window !== 'undefined' ? window.localStorage : null,
       archetypeId,

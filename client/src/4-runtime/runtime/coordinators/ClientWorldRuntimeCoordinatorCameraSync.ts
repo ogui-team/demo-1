@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCameraStateAdapter } from '../../../2-systems/camera/CameraStateAdapter';
-import { LeanBank } from '../../../2-systems/gameplay/systems/feel/LeanBank';
+import { LeanBank, MAX_LEAN_RADIANS } from '../../../2-systems/gameplay/systems/feel/LeanBank';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 
 export interface CameraSyncContext {
@@ -19,8 +19,8 @@ const THIRD_PERSON_BOOM_DISTANCE = 4.0;
 const THIRD_PERSON_BOOM_HEIGHT = 1.8;
 
 /**
- * THE LEAN BANK, AND WHY IT IS ON THE CAMERA AT ALL
- * ------------------------------------------------
+ * THE LEAN BANK, AND WHY IT IS SMALLER THAN THE SPEC'S EIGHT DEGREES
+ * -----------------------------------------------------------------
  * The spec for this effect says the CHARACTER leans into a turn. There is no
  * character: `PlayerModelSystem` builds a six-box avatar for the local player and
  * then hides it, because the frontier camera rides inside the capsule's head and
@@ -39,6 +39,31 @@ const THIRD_PERSON_BOOM_HEIGHT = 1.8;
  * cosmetic spring here and could not be a spring on yaw or pitch: a lagged YAW
  * would put the reticle somewhere other than where the player is pointing.
  *
+ * WHY A TENTH OF THE CEILING
+ * --------------------------
+ * `MAX_LEAN_RADIANS` is eight degrees, and that number is sized for a MOB body
+ * that the player can see tip over — at ten the feet leave the ground on a mesh
+ * with any width to it. None of that reasoning transfers to the camera. A bank
+ * sized for a visible body is a large roll here, because the thing that reads as
+ * weight on a body three metres away reads as a broken horizon from inside a
+ * head: sweeping the mouse left to right tilted the world far enough to be
+ * disorienting, which is the opposite of the "settles while you turn" the effect
+ * exists for.
+ *
+ * The feed makes that worse than it looks, and this is the part worth knowing
+ * before anyone tunes it: the bank is meant to follow changes in RUNNING
+ * DIRECTION, and it is fed `localTransform.rotation.y` on the theory that this is
+ * the body's facing rather than the view's. For the local player that transform
+ * carries the view yaw — `syncPlayControllerToLocalRotation` below reads the view
+ * back OUT of it — so a fast mouse sweep banks exactly as hard as a sprint pivot.
+ * The lever is therefore the mouse, and the ceiling has to be small enough to
+ * survive that.
+ *
+ * At 0.8° a hard flick still reads as the camera settling into a turn, and the
+ * horizon is level enough to aim on. `LeanBank` scales its gain with the ceiling,
+ * so this one constant is the whole dial: raising it brings the mob-sized eight
+ * degrees back, and it applies to first- and third-person alike.
+ *
  * THE RULE THIS SITS UNDER
  * ------------------------
  * `feel/INTEGRATION.md` §3: no spring on anything that feeds the input payload,
@@ -52,7 +77,7 @@ const THIRD_PERSON_BOOM_HEIGHT = 1.8;
  * would mean threading a constructor parameter through the coordinator for a value
  * with one owner.
  */
-const cameraLeanBank = new LeanBank();
+const cameraLeanBank = new LeanBank({ maxLeanRadians: MAX_LEAN_RADIANS / 10 });
 
 /** The one key this bank has; a bank is per-body and there is one body. */
 const CAMERA_LEAN_KEY = 'local';
@@ -67,7 +92,9 @@ let lastCameraLeanAt = 0;
  * direction, and the view yaw leads the body in every first-person game — feeding
  * it would make a mouse flick lean the player into a turn they never made.
  * `localTransform.rotation` is the body's own facing, and it is the honest feed
- * even where the engine also folds the view into it.
+ * even where the engine also folds the view into it. Read the note above: for the
+ * LOCAL player the engine does fold the view in, which is why the ceiling is a
+ * tenth of the mob figure and not equal to it.
  *
  * Returns 0 outside play mode and in fly mode. Fly is not a stylistic choice:
  * `PlayController.updateFlyMode` derives its strafe basis from

@@ -43,8 +43,13 @@ export type AdminHotkeyCombo = 'f1' | 'f7' | 'backquote' | 'ctrl+shift+d';
  * Hotkey ownership map — verified against the live runtime, do not reuse:
  *   F1  DebugManager (system dashboard)  F2  DebugOverlay / FeatureMenuUI
  *   F3  Debug inspector                 F4  DODInspector
- *   F6  legacy DebugMenu                `   GameConsole
+ *   F6  legacy DebugMenu                0   GameConsole
  * Free: F5, F7, and Ctrl+Shift+D.
+ *
+ * `0` is GameConsole's, not this panel's: `ADMIN_HOTKEYS.backquote` below is a
+ * selectable option for the ADMIN panel alone and is unused by default
+ * (`phase5-ui.ts` passes `ctrl+shift+d`). The console's own binding lives in
+ * `editor/Console.ts` and is not configurable from here.
  */
 export const ADMIN_HOTKEYS: Record<AdminHotkeyCombo, string> = {
   f1: 'F1',

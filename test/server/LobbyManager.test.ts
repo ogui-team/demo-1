@@ -235,3 +235,95 @@ describe('LobbyManager', () => {
     expect(String(vi.mocked(ws1.send).mock.calls[0][0])).toContain('LOBBY_UPDATE')
   })
 })
+
+// ─── Persistent rooms ─────────────────────────────────────────────────────────────
+//
+// A frontier is a world, not a match. The room builder is where that distinction has to
+// survive, because every downstream check (`advanceActiveRoundClock`,
+// `hasReachedKillLimit`, `endRound`) reads it off the room it was handed — and because
+// this is where the clamps live that used to silently turn "no limit" into "one kill,
+// thirty seconds".
+
+describe('LobbyManager — persistent rooms', () => {
+  let lobby: LobbyManager
+
+  beforeEach(() => {
+    lobby = new LobbyManager()
+  })
+
+  it('defaults to a round-based room when nothing asks for persistence', () => {
+    // The backstop that keeps every existing arena finite. `undefined` and `false` both
+    // have to land here, because the flag is optional on the wire.
+    expect(lobby.createRoom().persistent).toBe(false)
+    expect(lobby.createRoom({ persistent: undefined }).persistent).toBe(false)
+    expect(lobby.createRoom({ persistent: false }).persistent).toBe(false)
+  })
+
+  it('marks a room persistent and never clamps the round limits into meaning', () => {
+    // The limits are still normalised, deliberately, so a round-based client cannot read
+    // nonsense. What matters is that nothing READS them: `Math.max(1, ...)` turning a
+    // zero into 1 is harmless once the two consumers short-circuit on `persistent`.
+    const room = lobby.createRoom({ persistent: true, killLimit: 0, roundDurationSec: 0 })
+    expect(room.persistent).toBe(true)
+    expect(room.killLimit).toBeGreaterThanOrEqual(1)
+    expect(room.roundDurationSec).toBeGreaterThanOrEqual(30)
+  })
+
+  it('admits more than a round room does', () => {
+    // The regression: `Math.min(16, ...)` meant a host asking for a frontier got a
+    // sixteen-seat room with no indication that anything else was requested.
+    const round = lobby.createRoom({ maxPlayers: 256 })
+    const persistent = lobby.createRoom({ persistent: true, maxPlayers: 256 })
+
+    expect(round.maxPlayers).toBe(16)
+    expect(persistent.maxPlayers).toBe(256)
+  })
+
+it('still bounds a persistent room, and still refuses nonsense', () => {
+    expect(lobby.createRoom({ persistent: true, maxPlayers: 1_000_000 }).maxPlayers).toBe(256)
+    expect(lobby.createRoom({ persistent: true, maxPlayers: 0 }).maxPlayers).toBe(2)
+  })
+
+it('sizes the bot budget from the room it actually built', () => {
+    // `botCount` used to re-derive the 16-player ceiling inline, so a persistent room's
+    // bot budget came from a ceiling the room does not use. Two copies of one number,
+    // drifting.
+    const room = lobby.createRoom({ persistent: true, maxPlayers: 64, botCount: 15 })
+    expect(room.botCount).toBe(15)
+
+    expect(lobby.createRoom({ persistent: true, maxPlayers: 4, botCount: 15 }).botCount).toBe(3)
+    // A round room still defaults to eight seats, so seven bots is the cap and not
+    // fifteen. Asserted because "the budget ignores the room's real size" is exactly the
+    // bug being guarded.
+    expect(lobby.createRoom({ botCount: 15 }).botCount).toBe(7)
+  })
+
+  it('rejects a non-numeric seat count instead of producing an unjoinable room', () => {
+    // `Math.min(16, NaN)` is `NaN`, and `players.size < NaN` is false for every size —
+    // so the room exists, is listed, and can never be entered. The host's frontier is
+    // simply absent with nothing in the log.
+    for (const maxPlayers of [Number.NaN, Number.POSITIVE_INFINITY, -Number.POSITIVE_INFINITY]) {
+      const room = lobby.createRoom({ persistent: true, maxPlayers })
+      expect(Number.isFinite(room.maxPlayers)).toBe(true)
+      expect(room.maxPlayers).toBeGreaterThanOrEqual(2)
+    }
+    // A nonsense value takes the DEFAULT rather than the ceiling. Filling a room is a
+    // deliberate act; an unparseable one should not quietly grant the most the room can
+    // hold.
+    expect(lobby.createRoom({ persistent: true, maxPlayers: Number.NaN }).maxPlayers).toBe(8)
+    // A fractional count is floored rather than left fractional: `players.size < 2.5`
+    // admits two players and then stops, which is an off-by-one nobody would notice.
+    expect(lobby.createRoom({ persistent: true, maxPlayers: 10.9 }).maxPlayers).toBe(10)
+  })
+
+  it('publishes persistence to the client in the lobby update', () => {
+    // Without this a client renders a countdown for a world that has no deadline.
+    const room = lobby.createRoom({ persistent: true })
+    const ws = { readyState: WebSocket.OPEN, send: vi.fn() }
+    lobby.joinRoom(ws, room.id, 'p1', 'Alice')
+    lobby.broadcastRoomState(room.id)
+
+    const sent = ws.send.mock.calls.map((call: unknown[]) => JSON.parse(call[0] as string))
+    expect(sent.at(-1).lobby.persistent).toBe(true)
+  })
+})

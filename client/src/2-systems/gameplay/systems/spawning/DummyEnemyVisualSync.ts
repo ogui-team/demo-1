@@ -313,11 +313,39 @@ export class DummyEnemyVisualSync {
         this.ensurePoiseBudget(dummy, denseIndex);
         const basePos = denseIndex * 3;
 
-        const transform = dummy.visualEntity.getTransform();
-        if (transform && transform.position) {
-          transform.position.x = readPosBuffer[basePos];
-          transform.position.y = readPosBuffer[basePos + 1];
-          transform.position.z = readPosBuffer[basePos + 2];
+const transform = dummy.visualEntity.getTransform();
+      if (transform && transform.position) {
+        // Read the transform's CURRENT value before this method overwrites it below.
+        //
+        // The walk cycle used to be derived from the kernel position buffer, which
+        // is right exactly when the kernel is what moves the mob — single player, and
+        // offline horde. In multiplayer it is the wrong signal completely: the horde
+        // is server-authoritative, so the kernel row exists (the census reports
+        // `hasKernelRow: true`) but nothing local integrates it. Its position buffer
+        // holds the spawn-time value forever, which is why the mobs flickered once
+        // when the spawn settled and then never moved a metre in the eyes of this
+        // calculation. `planarSpeed` sat at exactly 0 for every mob, every frame,
+        // and `poseLegs` — which eases to a stand whenever speed is under the
+        // threshold — held every leg straight. The mobs walked; the legs stood.
+        //
+        // This value is measured BEFORE the overwrite below, so it is whatever the
+        // LAST writer of this frame left behind. In multiplayer that is the snapshot
+        // interpolator, which runs after this sync and therefore overwrites whatever
+        // is written here — meaning consecutive frames' samples are consecutive
+        // frames' real, on-screen positions. In single player there is no second
+        // writer, the sample is the kernel value this method wrote last frame, and
+        // the delta is the same kernel delta as before. Same numbers, so the offline
+        // walk cycle is unchanged by this.
+        //
+        // Measuring the thing that is actually drawn rather than the buffer that is
+        // supposed to drive it also removes the two-writers-on-one-field trap: this
+        // no longer cares WHO moved the mob, only that it moved.
+        const visX = transform.position.x;
+        const visZ = transform.position.z;
+
+        transform.position.x = readPosBuffer[basePos];
+        transform.position.y = readPosBuffer[basePos + 1];
+        transform.position.z = readPosBuffer[basePos + 2];
 
           // Facing. Precedence: an explicit yaw from the pack AI wins, then the
           // long-standing "face the local player" default. Without a player
@@ -346,8 +374,9 @@ export class DummyEnemyVisualSync {
           // out of twelve genuinely report no movement while the mob is walking at
           // full speed. See `LEG_SPEED_DECAY` and `LEG_SPEED_MAX`.
           if (dummy.lastVisX !== undefined && dummy.lastVisZ !== undefined && leanDt > 0) {
-            const moveX = readPosBuffer[basePos] - dummy.lastVisX;
-            const moveZ = readPosBuffer[basePos + 2] - dummy.lastVisZ;
+            dummy.planarSamples = (dummy.planarSamples ?? 0) + 1;
+            const moveX = visX - dummy.lastVisX;
+            const moveZ = visZ - dummy.lastVisZ;
             const distance = Math.hypot(moveX, moveZ);
             dummy.planarSpeed = distance > 0
               ? Math.min(distance / leanDt, LEG_SPEED_MAX)
@@ -355,8 +384,14 @@ export class DummyEnemyVisualSync {
           } else {
             dummy.planarSpeed = 0;
           }
-          dummy.lastVisX = readPosBuffer[basePos];
-          dummy.lastVisZ = readPosBuffer[basePos + 2];
+          // The PRE-overwrite sample, deliberately. Setting these to the kernel value
+          // that was just written above would compare this frame's real position
+          // against last frame's frozen kernel value, which reports a large one-off
+          // jump the moment the network takes over and then zero again forever —
+          // the flicker this is meant to remove. Two consecutive pre-overwrite
+          // samples are what this calculation needs.
+          dummy.lastVisX = visX;
+          dummy.lastVisZ = visZ;
 
           if (overrideYaw !== null) {
             if (!transform.rotation) transform.rotation = { x: 0, y: 0, z: 0 };
@@ -455,16 +490,16 @@ export class DummyEnemyVisualSync {
   /**
    * Drop the spring of any mob that was not seen this frame.
    *
-   * Iterated over a copy of the keys, so forgetting cannot mutate the map while it
-   * is being walked — the same reason the dead-record sweep in this codebase is
-   * written as `[...map.keys()]`. The cost is one iteration over the number of
-   * living mobs, which is the same order as the walk above.
+   * Was `[...this.leanBank.keys()]` followed by a `forget` per stale key — an
+   * array of **every tracked mob id**, allocated once per frame, to perform a set
+   * difference that usually removes nothing. The copy existed so that forgetting
+   * could not mutate the map mid-walk; `LeanBank.pruneMissing` does the same
+   * pruning without the copy and owns that argument, because it is a property of
+   * the `Map` rather than of this call site.
    */
   private pruneLeanBank(): void {
     if (this.leanBank.trackedCount === 0) return;
-    for (const key of [...this.leanBank.keys()]) {
-      if (!this.leanSeen.has(key)) this.leanBank.forget(key);
-    }
+    this.leanBank.pruneMissing(this.leanSeen);
   }
 
   /**
@@ -492,9 +527,15 @@ export class DummyEnemyVisualSync {
    * bookkeeping for this file, and the gameplay type is not ours to widen.
    */
   private ensurePoiseBudget(dummy: DummyEnemy, denseIndex: number): void {
-    const flagged = dummy as unknown as { __poiseInitFor?: number };
-    if (flagged.__poiseInitFor === denseIndex) return;
-    flagged.__poiseInitFor = denseIndex;
+    // No cast any more. `__poiseInitFor` was being attached to the record from
+    // OUTSIDE the object literal through one, which is a property added after
+    // construction — in V8 that is a hidden-class TRANSITION, so the mob's map
+    // changed the first time this ran and the per-frame walks over `dummies` saw
+    // a second shape. It is now a declared field initialised by
+    // `createDummyRecord` to -1, which is not a real dense index, so the first mob
+    // in the world still gets its grant.
+    if (dummy.__poiseInitFor === denseIndex) return;
+    dummy.__poiseInitFor = denseIndex;
 
     const profile = poiseProfileFor(dummy.enemyType);
     this.kernel.poise.setPoise(denseIndex, profile.maxPoise, profile.breakTier);

@@ -27,6 +27,11 @@ import {
   type PackMobArchetype,
 } from './FrontierPackRuntime';
 import { type Vec3 } from '../sessionContracts';
+import {
+  decodeFrontierAffixMask,
+  isFrontierAffixableItem,
+  rollFrontierAffixMask,
+} from '@shared/contracts';
 
 export interface LootEntry {
   itemId: string;
@@ -178,6 +183,35 @@ function pickWeighted(entries: readonly LootEntry[], roll: () => number): LootEn
  * half-height. A drop at chest height reads as a bug to the player, and the
  * mob's half-extents are the only thing that knows where its feet are — the
  * loot table has no notion of a mob at all.
+ *
+ * WHAT IS ROLLED HERE, AND WHY IT IS ROLLED HERE
+ * ----------------------------------------------
+ * Affixes, for an elite's gear, at the moment of the drop. This is the piece that
+ * used to be missing on the server, and the consequence was that the whole affix
+ * and branding system was singleplayer-only: `FrontierLootService` runs off
+ * `DUMMY_ENEMY_KILLED`, which the local `DummyEnemySystem` emits, so in multiplayer —
+ * where the server simulates the pack — it never fired and an elite dropped a plain
+ * item. Two modes, two very different drops.
+ *
+ * Rolling here fixes the parity AND the ownership question at once: the roll is
+ * decided by the authority that simulates the mob, from the same RNG the rest of
+ * the pack uses, and it rides out on the drop. Nobody re-rolls it later.
+ *
+ * The singleplayer behaviour this mirrors is deliberately partial, and the gap is
+ * named rather than quietly papered over: `FrontierLootService.rollEliteDrop` pays a
+ * gold BONUS on top of the base award and rolls an independent consumable. Neither
+ * exists here. Those are loot-table design decisions, not missing wiring, so they are
+ * left alone — see `docs/SCALE_AUDIT_30_POINTS.md` point 16.
+ *
+ * `enhancementLevel: 0` is not the same as absent, and that is the point:
+ * `ServerInventoryWriter` treats a missing level as a stackable plain item and a
+ * present one as a distinct instance. An affixed weapon has to be its own inventory
+ * entry or it would stack with a plain one and the affixes would belong to whichever
+ * copy the player picked up first.
+ *
+ * No `isCorrupted`: in singleplayer that comes from the anvil
+ * (`FrontierAlchemySystem`), never from a drop, and inventing a drop-side corruption
+ * roll would be a difficulty change.
  */
 export function createLootRoller(
   nextWorldObjectId: () => string,
@@ -187,12 +221,31 @@ export function createLootRoller(
     if (!LOOT_TABLES_BY_ID.has(tableId)) return [];
 
     const groundY = position.y - archetype.halfExtents.y;
-    return rollLootTable(tableId, roll).map((drop) => ({
-      itemId: drop.itemId,
-      quantity: drop.quantity,
-      position: { x: position.x, y: groundY, z: position.z },
-      worldObjectId: nextWorldObjectId(),
-    }));
+    const isElite = archetype.eliteModifierId !== null;
+
+    return rollLootTable(tableId, roll).map((drop) => {
+      // Rolled per DROP, not per mob: one elite can drop two things, and only the
+      // gear one carries affixes. A husk gets none — the same tiering
+      // `FrontierLootService.rollDrop` applies when it splits elite from ordinary.
+      const affixes = isElite && isFrontierAffixableItem(drop.itemId)
+        ? decodeFrontierAffixMask(rollFrontierAffixMask(roll))
+        : undefined;
+
+      return {
+        itemId: drop.itemId,
+        quantity: drop.quantity,
+        position: { x: position.x, y: groundY, z: position.z },
+        worldObjectId: nextWorldObjectId(),
+        ...(affixes === undefined
+          ? {}
+          : {
+              enhancementLevel: 0,
+              isCorrupted: false,
+              affixes,
+              sourceTableId: tableId,
+            }),
+      };
+    });
   };
 }
 

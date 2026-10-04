@@ -141,18 +141,61 @@ last held, and a vista framed as "that, plus a bit" is not a vista.
 a few milliseconds. The demo's 900 m peaks at 12 km are cliffs at this scale, and a
 login screen wants the *landmark* to be the tallest thing in frame.
 
-**The shot** is six keys over 48 seconds, not a circle: low and far for the first
-third so terrain fills the lower frame, rising and closing through the middle so the
-landmark grows, wide again at the end. A constant-radius circle reads as a turntable
-— technically a shot, visually a product photo. The loop is closed on purpose
-(`0 === 48`); a shot whose last key does not match its first snaps once per cycle,
-and a login screen that snaps once a minute is the one thing every visitor notices
-and nobody can name.
+**The shot is a HELD FRAME, not a tour.** It used to be six keys over 48 seconds
+around the landmark — a screensaver. A sign-in form wants a held picture the way a
+WoW login screen holds one, so the 48-second `LOGIN_SHOT` is gone and what is left is
+a fixed pose in `LOGIN_POSE`: four numbers, ten lines above the write that uses them.
+The camera sits 62 m out and 9 m up looking at the landmark's shaft at 24 m, FOV 44 —
+low enough to read the shaft as tall, narrow enough to read as a portrait. One writer,
+one transform, no clock. `update()` re-applies the *same* transform every tick, which
+is idempotent and therefore cannot drift and cannot fight anybody.
 
-**It stops itself** on `LIFECYCLE_CHANGED → PLAY_ACTIVE`. A backdrop whose teardown
-the caller has to remember is a backdrop that eventually follows the player into the
-game; making the failure mode "the vista never appears" rather than "the vista never
-goes away" is the whole point.
+**It follows the camera stage**, not the bootstrap. It builds itself when a menu screen
+that wants the monolith takes the camera and tears itself down when anything else
+does; see `FrontEndCameraStage` below.
+
+### Who owns the camera: one mode, not a flag per writer
+
+Three things wanted the one perspective camera before a match exists — the menu, the
+vista, and the fly-through — and two of them also wanted `scene.fog` and
+`scene.background`. It used to be solved with a flag per writer and every writer
+testing every other writer:
+
+```ts
+// GONE. Three flags over one camera is three save/restore stacks racing over the
+// same two globals, and the winner was whichever guard ran last.
+if (!isFlythroughCameraActive() && !isLoginVistaDriving()) {
+  this.startMenuCameraMotion();
+}
+```
+
+That shape cannot express the request the screens actually make ("the main menu is a
+static forward camera; the sign-in and host-match screens want a pillar"), because a
+boolean can only answer *is somebody else already holding it*.
+
+The replacement is `client/src/4-runtime/runtime/camera/FrontEndCameraStage.ts`: one
+mode, `'menu' | 'vista' | 'flythrough' | 'game'`, and exactly one owner at a time.
+
+* `wantsVistaBackdrop()` in `MainMenu` is the only place that answers "which picture
+  does this screen want", and `renderCurrent()` calls it first, on every screen.
+* `setFrontEndCameraMode()` notifies listeners **before** it returns, so an owner that
+  is losing the camera has already restored what it took by the time the incoming
+  owner writes. That ordering is why `applyScreenBackdrop()` is a method rather than
+  an assignment scattered through the screens.
+* `'game'` means "the player owns it". It is a real value, not `null`, because
+  `if (owner === null) takeIt()` is exactly how a menu grabs the camera back during a
+  live match.
+* The menu's own shot is the orbit it always ran, **frozen at angle zero** — 3.8 m
+  from the local player at chest height, looking at their chest — written once. No rAF
+  loop, no wall clock, and no per-frame re-check of whether it is still allowed to
+  exist.
+* The fly-through claims the stage from its *start hook*, which the menu registers, so
+  the lower-layer `FlythroughCameraSystem` never imports a `4-runtime` module.
+* `PLAY_ACTIVE` hands the camera back, and that subscription lives in the stage rather
+  than in the vista, so there is one thing driving front-end ownership.
+
+Consequence, and it is the intended one: the vista is a backdrop for the sign-in
+screen and for host match, and for nothing else.
 
 ### The landmark is a callback
 
@@ -178,46 +221,27 @@ possible focal point, and it stops the anchor being a dark shape against a dark 
 opaque across the viewport. That is the right call only while there is nothing behind
 the menu; with a real vista it hides 88% of it.
 
-It is now a left-to-right gradient: opaque under the text column, thinning to a haze
+It is a left-to-right gradient: opaque under the text column, thinning to a haze
 on the right where the vista is the content. **It never reaches zero** — a gradient
 ending fully transparent makes text on the right unreadable over a bright vista, and
 legibility outranks maximal vista for a screen someone types a password into.
 
-### It does NOT own the camera alone
+There are now **two** scrims and they switch in `setVistaBackdrop()`. The gradient is
+for the screens that have the monolith behind them; the rest get a flat 93% fill,
+because with no vista to reveal there is nothing for a gradient to do and the
+character shot only ever lived in the left third anyway.
 
-This is the part that nearly shipped broken.
+---
 
-`MainMenu.startMenuCameraMotion()` already runs a camera loop from its own
-`requestAnimationFrame`, and it saves and restores the camera, the background
-colour and the fog around it. Its own comment names the hazard:
+## The menu column is centred
 
-> Camera ownership is exclusive … two writers on one transform is not a blend — it
-> is whichever one ran last, which flickers once per frame.
-
-So the vista is a **third** writer, and `MainMenu.show()` now checks it exactly the
-way it already checked the fly-through:
-
-```ts
-if (!isFlythroughCameraActive() && !isLoginVistaDriving()) {
-  this.startMenuCameraMotion();
-}
-```
-
-The two cameras are also at opposite ends of the scale, which is what makes the
-collision obvious once seen. The menu's orbit is **3.8 m from the player at chest
-height** — a character showcase, correct for a menu with a character in it. The
-vista is at 300 m and 62° FOV looking at a landmark. Two of those per frame is not a
-blend, it is a strobe between a character portrait and a mountain.
-
-`isLoginVistaDriving()` is a module-level flag rather than an instance method
-because the menu holds no handle on the vista: it is constructed in the bootstrap
-and lives as scenery. The flag is set **before** the first camera write and cleared
-**after** the restore, so a menu that asks mid-teardown cannot start an orbit that
-`restoreState()` then overwrites.
-
-Consequence, and it is the intended one: from boot until the first `PLAY_ACTIVE`
-the vista owns the camera, and the menu's orbit takes over again afterwards — for
-the menus where there actually is a character to look at.
+The root style was `padding: 60px 0 60px 8vw` with `alignItems: flex-start`, which
+looks deliberate and is not: it put the entire menu in the left eighth of a 16:9
+window, with the sign-in controls nowhere near the monolith behind them. `alignItems`
+on a column flex container is the cross axis, so centring the block is that one
+property plus symmetric padding, and `justifyContent: center` on the content row
+centres the primary column and the accessory panel as one group rather than letting
+the column drift away from it.
 
 ---
 
@@ -268,15 +292,75 @@ Two details that are not cosmetic:
 
 ---
 
+## CONTINUE → the character sheet, and then hosting
+
+The sign-in screen's `CONTINUE` used to be `hide(); _onOpenMultiplayer?.()` — straight
+into the lobby browser. That is the wrong first question. A player who has not made a
+character yet cannot meaningfully pick a server, because the character is what they
+are bringing to it.
+
+So `CONTINUE` opens a `character` screen, and the flow ends in a host attempt with no
+server list in between.
+
+### It is a panel, and it reuses the sheet that already exists
+
+The engine already has a character gate: `AureliaCharacterSelect`, opened by
+`GameLaunchCoordinator` through the `openCharacterSelect` seam on the frontier launch
+path. It is a good screen and it is the right gate for "I picked Aurelia Frontier from
+the play menu". It is the wrong *shape* here, for one reason: it is a modal that owns
+the whole viewport, and this screen is one screen of a menu that is still navigable.
+
+`CharacterSheetPanel` is a mount point and two buttons. Everything else —
+name, class, gender, the fifteen points, hardcore, the derived-stat preview,
+persistence, validation — is `AureliaAttributeAllocator`, reused. A second sheet
+would mean two writers of one storage key and two cancel paths, which is the
+duplication that file's own header warns about.
+
+(`AureliaCharacterCreationScreen.ts` — a second, 722-line, never-constructed
+duplicate of the same form — was deleted rather than wired up.)
+
+### The sheet commits BEFORE the host is called
+
+Not as bookkeeping. `hostLobby` reads the stored sheet at join time and puts it in the
+`HOST_GAME` payload, so hosting before the write sends the **previous** character and
+drops the player into a frontier they did not pick. `hostCharacterFrontier()` commits,
+applies the profile, hides the menu, and only then calls `onHostCharacter`.
+
+`playerName` is `profile.name`. That was a real gap: the sheet's name was written to
+storage and read by nothing, so a hosted frontier listed its host as `Host_a3f1`
+beside a character called Vaelen.
+
+### Gender is profile state with a visible consequence
+
+`ICharacterProfile` gained `gender`, and the save format went to **v2**. A v1 sheet is
+*migrated*, not discarded: everything the player chose is carried across and the one
+new field gets `neutral`, which is the silhouette the avatar already draws. Refusing
+to migrate would cost a player's name, class and fifteen spent points over a field
+they never had.
+
+`CHARACTER_GENDER_SILHOUETTE` is proportion only — `scaleX`/`scaleY` inside the clamps
+`AvatarBuilder` already enforces, and already on the server's
+`sanitizePlayerAppearancePayload` allow-list. Nothing new is drawn and nothing new has
+to be whitelisted. A gender you cannot see is not a choice.
+
+The archetype half is deliberately **not** written to appearance state here:
+`MenuIdentitySystem.applyArchetypeSelection()` owns the appearance that class implies,
+and two writers of one path is the exact "last one ran wins" bug the camera work just
+removed.
+
+---
+
 ## Tests
 
 ```
-npx vitest run test/render/CameraShots.test.ts --config test/vitest.config.ts
+npx vitest run test/render/CameraShots.test.ts test/render/FrontEndCameraStage.test.ts \
+             test/render/CharacterProfile.test.ts test/client/engine/ui/MainMenu.test.ts \
+             --config test/vitest.config.ts
 npm run type-check
 ```
 
-31 cases, all headless. The ones that look excessive are excessive on purpose: each
-is a bug the design admits, and each was found by writing the design down.
+All headless. The ones that look excessive are excessive on purpose: each is a bug the
+design admits, and each was found by writing the design down.
 
 Two worth knowing before adding to them:
 

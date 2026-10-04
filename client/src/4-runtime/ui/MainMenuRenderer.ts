@@ -22,6 +22,14 @@ export interface SubMenuDef {
   subtitle?: string;
 }
 
+// ─── Scrims ────────────────────────────────────────────────────────────
+
+/** Behind every screen without a 3D backdrop: no vista to protect, so a flat fill. */
+const MENU_SCRIM = 'rgba(6,11,22,0.93)';
+
+/** Behind the screens that DO have the monolith: the vista is the content, so a gradient. */
+const VISTA_SCRIM = 'linear-gradient(100deg, rgba(6,11,22,0.94) 0%, rgba(6,11,22,0.90) 38%, rgba(6,11,22,0.62) 68%, rgba(6,11,22,0.46) 100%)';
+
 // ─── MainMenuRenderer ─────────────────────────────────────────────────
 
 export class MainMenuRenderer {
@@ -268,34 +276,57 @@ export class MainMenuRenderer {
     s.height = '100vh';
     s.display = 'flex';
     s.flexDirection = 'column';
-    s.alignItems = 'flex-start';
+    // CENTRED, not hugging the left edge.
+    //
+    // `alignItems` is the cross axis of a column, so this centres the content block
+    // horizontally, and the symmetric padding is what actually makes it symmetric —
+    // `8vw` on the left only was a deliberate-looking inset that put the whole menu in
+    // the left eighth of a 16:9 window, with the sign-in controls nowhere near the
+    // monolith behind them.
+    s.alignItems = 'center';
     s.justifyContent = 'flex-start';
-    s.padding = '60px 0 60px 8vw';
+    s.padding = '60px 24px';
     s.zIndex = String(OGUI.zMenu);
     s.fontFamily = "'Inter', system-ui, sans-serif";
     s.userSelect = 'none';
-    // A SIDE SCIM, NOT A FLAT FILL.
+    // TWO SCRIMS, SWITCHED IN `setVistaBackdrop()`.
     //
-    // This was `backgroundColor: rgba(6,11,22,0.88)` — 88% opaque across the whole
-    // viewport — which is the right call only while there is nothing behind the menu.
-    // Now that the login backdrop is a real 3D vista, a flat fill hides 88% of it and
-    // the work is invisible. Hence a gradient: opaque under the text column on the
-    // left, thinning to a haze on the right where the vista is the content.
+    // The vista is not behind every menu — it belongs to the sign-in screen and to host
+    // match, and to nothing else — so the root menu is looking at whatever the main
+    // menu's held frame happens to frame, which at boot is the character against the
+    // clear colour. A vista-tuned gradient thinning to 46% on the right buys nothing
+    // there: there is no vista to reveal, and the character shot only ever lived in the
+    // left third.
     //
-    // IT NEVER REACHES ZERO. A gradient that ends fully transparent makes any text or
-    // panel on the right unreadable over a bright vista, and "legible" outranks
-    // "maximal vista" for a screen people have to type a password into. The
-    // `backdrop-filter` alternative was already rejected for GPU cost and stays
-    // rejected: a gradient is free and does not readback.
-    s.background = 'linear-gradient(100deg, rgba(6,11,22,0.94) 0%, rgba(6,11,22,0.90) 38%, rgba(6,11,22,0.62) 68%, rgba(6,11,22,0.46) 100%)';
+    // The vista screens keep the gradient: the monolith IS their backdrop, and the eye
+    // has to land on the controls rather than on a tower.
+    //
+    // Neither scrim reaches zero opacity. A gradient that ends fully transparent makes
+    // anything on the right unreadable over a bright backdrop, and legibility outranks
+    // maximal backdrop for a screen people type a password into. The `backdrop-filter`
+    // alternative was already rejected for GPU cost and stays rejected: a gradient is
+    // free and does not readback.
+    s.background = MENU_SCRIM;
     s.color = '#ffffff';
+  }
+
+  /**
+   * The scrim is the one piece of this screen that has to know what is behind it, so it
+   * is switched explicitly rather than derived from the menu's screen name — the renderer
+   * is constructed with no knowledge of which screen is on, and `MainMenu` is the only
+   * thing that knows.
+   */
+  setVistaBackdrop(active: boolean): void {
+    this.root.style.background = active ? VISTA_SCRIM : MENU_SCRIM;
   }
 
   private applyContentRowStyle(): void {
     const s = this.contentRow.style;
     s.display = 'flex';
     s.alignItems = 'stretch';
-    s.justifyContent = 'flex-start';
+    // Centred as a group, so the primary column and the accessory panel sit as one
+    // centred block rather than the column alone drifting off to the left of it.
+    s.justifyContent = 'center';
     s.gap = '32px';
     s.width = 'min(1360px, 92vw)';
     s.height = 'calc(100vh - 120px)';

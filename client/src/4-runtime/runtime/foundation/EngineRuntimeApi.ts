@@ -70,6 +70,7 @@ import {
   PickupSystem,
   InventoryGridManager,
   ToolbarSystem,
+  InventoryPickupService,
   DataRegistry,
   EntityAttributeStore,
   EffectSystem,
@@ -234,6 +235,8 @@ let frameCount = 0;
 let inventoryGridManager: InventoryGridManager | null = null;
 let inventoryGridUI: InventoryGridUI | null = null;
 let toolbarSystem: ToolbarSystem | null = null;
+/** Bound with the stack; see `bindEngineInventoryStack`. */
+let inventoryPickupService: InventoryPickupService | null = null;
 let preferredRuntimePlayerId: string | null = null;
 let globalPrefabDragOverHandler: ((event: DragEvent) => void) | null = null;
 
@@ -493,6 +496,13 @@ export function bindEngineInventoryStack(stack: {
   inventoryGridManager?: InventoryGridManager | null;
   inventoryGridUI?: InventoryGridUI | null;
   toolbarSystem?: ToolbarSystem | null;
+  /**
+   * The pickup grant policy. Bound with the stack rather than reached through a
+   * module global so the transport it needs — the multiplayer client and the
+   * world-object authority service — can be attached later, once those exist. The
+   * inventory stack is built before either of them is available.
+   */
+  inventoryPickupService?: InventoryPickupService | null;
 }): void {
   if (stack.inventoryGridManager) {
     inventoryGridManager = stack.inventoryGridManager;
@@ -512,12 +522,33 @@ export function bindEngineInventoryStack(stack: {
       currentContext.toolbarSystem = stack.toolbarSystem;
     }
   }
+  if (stack.inventoryPickupService) {
+    inventoryPickupService = stack.inventoryPickupService;
+    if (currentContext) {
+      currentContext.inventoryPickupService = stack.inventoryPickupService;
+    }
+  }
   gameBus.emit('stateMutation', {
     source: 'EngineRuntimeApi',
     path: 'engine.inventoryStack.bound',
-    changedCount: [stack.inventoryGridManager, stack.inventoryGridUI, stack.toolbarSystem]
-      .filter(Boolean).length,
+    changedCount: [
+      stack.inventoryGridManager,
+      stack.inventoryGridUI,
+      stack.toolbarSystem,
+      stack.inventoryPickupService,
+    ].filter(Boolean).length,
   });
+}
+
+/**
+ * The live pickup grant policy, or null before the inventory stack is bound.
+ *
+ * Null means "no inventory exists", not "pickup is disabled": `PickupSystem` in
+ * that state leaves the world item alone and says so, which is the whole reason
+ * pressing E can no longer delete loot.
+ */
+export function getInventoryPickupService(): InventoryPickupService | null {
+  return inventoryPickupService ?? null;
 }
 
 export function runRuntimeCleanup(): void {

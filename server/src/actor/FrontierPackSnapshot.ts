@@ -187,7 +187,27 @@ export class PackSnapshotSender {
       this.diagnostics.skipped += 1;
       return null;
     }
+    return this.buildAndAccount(options);
+  }
 
+  /**
+   * Build and account for one snapshot regardless of the cadence.
+   *
+   * For a world-wide event every recipient has to hear about on the same tick —
+   * a zone change, or a slot whose generation was recycled. A per-recipient
+   * cadence cannot express that: with one shared sender everybody is in lockstep
+   * and everybody sees the event, but once each player owns a sender, two
+   * recipients joined at different moments are out of phase, and one of them
+   * would carry on with a stale baseline until its next scheduled send. The
+   * client cannot recover from that on its own — membership only reconciles on
+   * a full snapshot, and a delta carrying a bumped generation is dropped
+   * against a mob the client is still holding.
+   */
+  forceBuild(options: BuildPackSnapshotOptions): PackSnapshotPayload {
+    return this.buildAndAccount(options);
+  }
+
+  private buildAndAccount(options: BuildPackSnapshotOptions): PackSnapshotPayload {
     const payload = buildPackSnapshot({
       ...options,
       previousHealthByIndex: this.healthBaselineByIndex,

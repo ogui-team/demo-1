@@ -687,6 +687,27 @@ export interface GameEvents {
     quantity: number;
   };
 
+  /**
+   * A pickup the PLAYER should be told about, in either direction.
+   *
+   * Separate from `itemPicked` on purpose. `itemPicked` is a gameplay fact — the
+   * item is in the bag and the world entity is gone — and it only fires on the
+   * confirmed path now. This one is a UI obligation: without it every refusal along
+   * the pickup chain (no room, too far, someone else took it, the server never
+   * answered) is a `console.warn` and nothing else, so the player watches loot sit
+   * on the ground with no idea whether the game is broken or they did something
+   * wrong.
+   *
+   * `ok: false` carries `reason` as a finished sentence, not a server code.
+   */
+  itemPickedFeedback: {
+    ok: boolean;
+    itemId: string;
+    quantity: number;
+    /** Present when `ok` is false. Player-facing text. */
+    reason?: string;
+  };
+
   /** A player entity received damage. */
   playerHit: {
     entityId: EntityID;

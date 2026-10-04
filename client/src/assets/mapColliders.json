@@ -617,6 +617,48 @@
           }
         }
       ]
+    },
+    "rts_test_arena": {
+      "bounds": {
+        "halfWidth": 58,
+        "halfDepth": 58
+      },
+      "boxes": [
+        {
+          "id": "ground_floor",
+          "position": {
+            "x": 0,
+            "y": -0.5,
+            "z": 0
+          },
+          "size": {
+            "x": 116,
+            "y": 1,
+            "z": 116
+          }
+        }
+      ]
+    },
+    "drift_bomb_debug_map": {
+      "bounds": {
+        "halfWidth": 80,
+        "halfDepth": 80
+      },
+      "boxes": [
+        {
+          "id": "ground_floor",
+          "position": {
+            "x": 0,
+            "y": -0.5,
+            "z": 0
+          },
+          "size": {
+            "x": 160,
+            "y": 1,
+            "z": 160
+          }
+        }
+      ]
     }
   }
 }

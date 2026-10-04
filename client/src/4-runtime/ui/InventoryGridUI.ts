@@ -1,35 +1,42 @@
 /**
  * InventoryGridUI
  *
- * Diablo 2–style grid inventory panel.
+ * Diablo 2–style grid inventory panel, with a World-of-Warcraft-style paper
+ * doll: the character stands in the middle of the equipment column and the slots
+ * sit around him.
  *
  * Layout (numbers approximate):
- *   ┌──────────────────────────────────────────────────────────┐
- *   │  INVENTORY                              [I] / [ESC] close│
- *   ├─────────────┬────────────────────────────────────────────┤
- *   │ EQUIPPED    │                 BACKPACK                   │
- *   │  weapon     │  ┌─┬─┬─┬─┬─┬─┬─┬─┬─┬─┐                   │
- *   │  helm       │  │ │ │ │ │ │ │ │ │ │ │                   │
- *   │  armor      │  ├─┼─┼─┼─┼─┼─┼─┼─┼─┼─┤                   │
- *   │  gloves     │  │ │ │ │ │ │ │ │ │ │ │                   │
- *   │  boots      │  ├─┼─┼─┼─┼─┼─┼─┼─┼─┼─┤                   │
- *   │  belt       │  …  6 rows total                          │
- *   │  amulet     │  └─┴─┴─┴─┴─┴─┴─┴─┴─┴─┘                  │
- *   │  ring/ring  │                                           │
- *   │  + stat sums│                                          │
- *   ├─────────────┴────────────────────────────────────────────┤
- *   │  [item name]  [stat block]  [description]                │
- *   └──────────────────────────────────────────────────────────┘
+ *   ┌────────────────────────────────────────────────────────────────────┐
+ *   │  INVENTORY              [I] Toggle · Drag · Right-click · [Close]  │
+ *   ├────────────────────┬──────────────────┬────────────────────────────┤
+ *   │ EQUIPPED           │                  │  Satchel                   │
+ *   │      ┌───┐         │   ┌──────────┐   │   ┌──┬──┬──┬──┬──┬──┬──┐   │
+ *   │  ┌─┐ │HLM│         │   │          │   │   ├──┼──┼──┼──┼──┼──┤   │
+ *   │  │AMU│ └─┘         │   │          │   │   │  │  │  │  │  │  │   │
+ *   │  ├─┴┬───────┬──┬──┐ │   │ character│   │   ├──┼──┼──┼──┼──┼──┤   │
+ *   │  │R1│  (the figure  │ │   ├──────────┤   │   │  │  │  │  │  │  │   │
+ *   │  ├─┤│       │ARM│ │ │   │  │BELT │  │   │   ├──┼──┼──┼──┼──┼──┤   │
+ *   │  │R2│       │  │ │ │   │  │BOT │  │   │   │  │  │  │  │  │  │   │
+ *   │  └─┘└───────┴──┴──┘ │   └──────────┘   │   └──┴──┴──┴──┴──┴──┘   │
+ *   │  DEFENSE        0   │  ┌─┬─┬─┬─┬─┬─┬─┐ │   MAIN: sigil_meteor     │
+ *   │  DAMAGE       +20   │  │ │ │ │ │ │ │ │ │                            │
+ *   │  RANGE        +30   │  ├─┼─┼─┼─┼─┼─┼─┤ │                            │
+ *   │  RATE OF FIRE  +3   │  │ │ │ │ │ │ │ │ │                            │
+ *   ├────────────────────┴──┴─┴─┴─┴─┴─┴─┴─┴─┴─┴────────────────────────────┤
+ *   │  [item name]  [description]  [stat block]                          │
+ *   └────────────────────────────────────────────────────────────────────┘
  *
  * The slot list is NOT written out here — it is `EQUIPMENT_SLOTS` from
  * `@shared/contracts`, which the server's `toggleEquip` also validates against.
- * Adding a slot is one line in that file and this panel draws it.
+ * Adding a slot is one line in that file plus one table entry in `EQUIP_DOLL`,
+ * and this panel draws it.
  *
  * Features:
  *   - 44 px² grid cells; items span their catalogued gridW × gridH
  *   - Drag & drop with snap-to-grid and green/red placement highlight
  *   - Right-click context menu: Equip / Drop
  *   - Nine equipment slots, drag-to-equip or click-to-equip
+ *   - Engine-rendered character in the middle of the doll, holding the weapon
  *   - Worn-stat totals summed under the slots
  *   - Hover tooltip in the info bar
  *   - Fully OGUI-themed (grey/monochrome)
@@ -45,60 +52,24 @@ import { EQUIPMENT_SLOTS, isEquipmentSlot, kindFitsSlot, slotsForKind, type Equi
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { InventoryCharacterView } from './InventoryCharacterView';
+import {
+  CELL,
+  CELL_GAP,
+  EQUIP_DOLL_COLUMN_TRACKS,
+  EQUIP_DOLL_ROWS,
+  EQUIP_DOLL_STAGE_HEIGHT,
+  EQUIP_DOLL_STAGE_WIDTH,
+  equipLayoutFor,
+} from './InventoryDollLayout';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-
-const CELL  = 44;     // pixel size per grid cell
-
-// ── Equipment paper doll ──────────────────────────────────────────────────────
 //
-// The equip column used to be a plain vertical flex list in which EVERY slot was
-// `EQUIP_H_MAP.weapon` tall — 9 slots x 132px plus gaps came to ~1270px, taller
-// than any viewport. `#inv-panel` is `inset: 0` with no scrollbar and the page
-// itself is `overflow: hidden`, so the panel was simply clipped top and bottom.
-//
-// Diablo 2's answer is a paper doll: slots at different sizes, packed into a
-// roughly square block beside the bag. That is what this table describes. The
-// grid is 4 columns x 5 rows of CELL, i.e. 188x236px — shorter than the bag
-// itself, so the panel now fits on a laptop screen.
-//
-// Column/row are 0-based and are turned into CSS grid lines at render time.
-// `EQUIPMENT_SLOTS` keeps its contract order (weapon first); the LAYOUT decides
-// where each one sits, so adding a slot is a contract edit plus one table entry.
-const EQUIP_DOLL_COLUMNS = 4;
-const EQUIP_DOLL_ROWS = 5;
-
-interface EquipSlotLayout {
-  readonly col: number;
-  readonly row: number;
-  readonly w: number;
-  readonly h: number;
-}
-
-const EQUIP_DOLL: Readonly<Record<EquipmentSlot, EquipSlotLayout>> = {
-  //            col row  w  h
-  weapon:     {  col: 1, row: 0, w: 2, h: 1 },
-  helm:       {  col: 1, row: 1, w: 2, h: 1 },
-  amulet:     {  col: 0, row: 1, w: 1, h: 1 },
-  gloves:     {  col: 3, row: 1, w: 1, h: 1 },
-  armor:      {  col: 0, row: 2, w: 2, h: 2 },
-  belt:       {  col: 2, row: 2, w: 1, h: 1 },
-  ring1:      {  col: 2, row: 3, w: 1, h: 1 },
-  boots:      {  col: 0, row: 4, w: 1, h: 1 },
-  ring2:      {  col: 3, row: 3, w: 1, h: 1 },
-};
-
-/**
- * Paper-doll cell for a slot, or null for a slot the layout does not place.
- *
- * The null case is not theoretical: `EQUIPMENT_SLOTS` lives in shared contracts
- * and a new slot can land there before anyone adds it here. An unplaced slot
- * falls back to the next free cell rather than disappearing, so the player can
- * still see and move the item.
- */
-function equipLayoutFor(slot: EquipmentSlot): EquipSlotLayout {
-  return EQUIP_DOLL[slot] ?? { col: 0, row: 0, w: 1, h: 1 };
-}
+// The paper doll's geometry — where each slot sits, how big the stage is, and
+// what the character's track is — lives in `InventoryDollLayout`. It was inline
+// here once, and a mistake in it drew two slots on top of each other without
+// producing an error anywhere, which is the whole class of "the menu looks
+// buggy" this panel had. See that module's header.
 
 // ─── InventoryGridUI ──────────────────────────────────────────────────────────
 
@@ -436,6 +407,41 @@ export class InventoryGridUI {
   private _satchel:      HTMLDivElement | null = null;
   private _satchelSlots: HTMLDivElement | null = null;
   private _satchelGrants: HTMLDivElement | null = null;
+  /**
+   * The engine-rendered character at the centre of the doll.
+   *
+   * BUILT ON THE FIRST RENDER, NOT IN THE CONSTRUCTOR. A `WebGLRenderer` is a
+   * GPU context for the whole session, and a player who never opens the bag
+   * should not be paying for one — the panel is constructed during bootstrap
+   * for every client, in play mode and in the editor.
+   *
+   * Built once and then kept, rather than per open, because of what a browser
+   * does to a failed request: Chrome allows sixteen live contexts and the
+   * seventeenth request FAILS. Retrying on every open would mean a player who
+   * hit the cap sees the doll once, then never again, with nothing to
+   * distinguish that from a panel that is merely closed.
+   */
+  private _character: InventoryCharacterView | null = null;
+  /** Latched when no context was available, so `_ensureCharacter` stops asking. */
+  private _characterUnavailable = false;
+  /**
+   * Footer slot the live toolbar is docked into while the panel is open.
+   *
+   * The panel OWNS this host and is responsible for releasing it: `close()`
+   * undocks and `destroy()` undocks, because `ToolbarSystem` remembers the host
+   * across a teardown by design. A dock left pointing at a removed subtree would
+   * quietly swallow the toolbar's next build into nothing.
+   */
+  private _toolbarDock: HTMLDivElement | null = null;
+  /**
+   * Whether the toolbar was on screen before the panel docked it.
+   *
+   * Docking forces the bar visible — `ToolbarSystem.setVisible` is wired to the
+   * INPUT CONTEXT, not to this panel, so a bag opened outside gameplay would
+   * otherwise dock a `display: none` bar the player cannot see. Restoring this on
+   * close is what keeps that force from leaking past the panel.
+   */
+  private _toolbarWasVisible = true;
   private _ghost:      HTMLDivElement | null = null;
   private _highlight:  HTMLDivElement | null = null;
   private _ctxMenu:    HTMLDivElement | null = null;
@@ -539,12 +545,21 @@ export class InventoryGridUI {
     Engine.ensureGameplayUiActive();
     this._enabled = true;
 
+    // Dock the hotbar into the panel's footer. AFTER `ensureGameplayUiActive()`
+    // — which is what creates the toolbar — and BEFORE the panel is shown, so the
+    // bar is never on screen at the bottom of the viewport for a frame between
+    // being moved and the panel covering it.
+    this._dockToolbar();
+
     console.log('[InventoryGridUI] Opening inventory panel');
     this._open = true;
     this._panel.style.display = 'flex';
     // Release pointer lock so the player can interact
     if (document.pointerLockElement) document.exitPointerLock();
     this._render();
+    // AFTER the first render, so the doll's first painted frame is the one the
+    // panel opens on rather than the bare-handed default that preceded it.
+    this._character?.start();
 
     // Move focus into the panel. Without this the first Tab press after
     // opening goes wherever the document happened to leave focus, so the
@@ -559,6 +574,18 @@ export class InventoryGridUI {
     this._panel.style.display = 'none';
     this._stopDrag();
     this._hideCtxMenu();
+    // The doll's render loop stops with the panel. A modal that is open for four
+    // seconds and then closed for six minutes must not keep a WebGL context
+    // submitting frames for those six minutes — and `start()` on the next open
+    // picks the loop back up where it left off.
+    this._character?.stop();
+
+    // Hand the hotbar back to the HUD. This is the mirror of `_dockToolbar` and
+    // has to run BEFORE the teardown branch below: that branch calls
+    // `toolbar.disable()`, which destroys the bar's DOM, and undocking a
+    // destroyed element would leave the toolbar believing it is docked with
+    // nothing in it.
+    this._undockToolbar();
 
     // Return focus to whatever opened the panel. Without this the focused cell
     // stays focused inside a `display: none` subtree, so the next Tab press
@@ -583,8 +610,23 @@ export class InventoryGridUI {
 
   isOpen(): boolean { return this._open; }
 
-  /** EngineController calls this every frame. */
-  update(_dt: number): void { /* no per-frame work needed */ }
+  /**
+   * NOT called every frame, whatever a comment here used to say.
+   *
+   * The engine only ticks an `update(dt)` that is registered as an auxiliary
+   * system, and this panel is not: it is constructed by
+   * `bootstrapInventoryStack`, which does not register with `EngineController`,
+   * and it is absent from every live auxiliary list. The only registration is in
+   * `EngineBootstrapper`, which is unreachable. Anything added here in the
+   * belief that it runs per frame would never execute at all.
+   *
+   * So the two things that DO animate while the panel is open drive themselves:
+   * the paper doll's character runs its own `requestAnimationFrame`, gated on
+   * `open()`/`close()`, and the hotbar's cooldown meters are ticked by the
+   * `ToolbarSystem` entry in `RuntimeAuxiliaryAssembly`. This method stays the
+   * panel's seam for a future per-frame need, with the trap documented.
+   */
+  update(_dt: number): void { /* deliberately empty — see above */ }
 
   // ── CSS injection ─────────────────────────────────────────────────────────
 
@@ -618,6 +660,17 @@ export class InventoryGridUI {
         overflow-y: auto;
         overflow-x: hidden;
         user-select: none;
+        /* THE PANEL USED TO BE ~1850px WIDE ON A 1920px SCREEN, with the doll and
+           the bag crammed into the left third and a third of the height empty.
+           The cause is not any one element but the SUM: a wrapping flex row's
+           max-content width is the sum of its items, so the satchel's 26 tiles
+           were allowed to sit in one 1300px line, and with no width on the
+           window the panel grew to fit exactly that.
+
+           So the window gets a WIDTH, not only a max-width. CSS min() rather than
+           a bare max-width so a 1280px laptop gets a narrower panel instead of
+           a horizontal scrollbar the panel has no way to shed. */
+        width: min(1180px, 96vw);
       }
       #inv-header {
         display: flex;
@@ -660,6 +713,10 @@ export class InventoryGridUI {
         align-items: flex-start;
         gap: 0;
         padding: 14px;
+        /* Wraps because the window is now width-bounded: on a narrow viewport the
+           satchel drops under the doll and the bag rather than being clipped by
+           the window's overflow-x:hidden. */
+        flex-wrap: wrap;
       }
       #inv-equip-panel {
         display: flex;
@@ -669,13 +726,56 @@ export class InventoryGridUI {
         border-right: 1px solid ${OGUI.borderDim};
         margin-right: 14px;
       }
-      /* The paper doll. Sized from the table above rather than per-slot, so the
-         box is the same whether it holds nine slots or one. */
+      /* ── The paper doll stage ─────────────────────────────────────────────
+         The character lives here, at the BACK, and the slots live on top of it.
+         Sized from InventoryDollLayout rather than per-slot, so the stage is
+         the same whether it holds nine slots or one, and so the canvas has a box
+         to be centred in that no slot can change. */
+      #inv-doll-stage {
+        position: relative;
+        width: ${EQUIP_DOLL_STAGE_WIDTH}px;
+        height: ${EQUIP_DOLL_STAGE_HEIGHT}px;
+        /* The silhouette the doll falls back to. ON THE STAGE, not on the
+           character's host, because the host does not exist when there was no
+           WebGL context for it — and a doll whose middle is a flat black hole
+           is exactly what made this look broken before. */
+        background:
+          radial-gradient(ellipse at 50% 26%, rgba(120,130,145,0.20) 0%, rgba(0,0,0,0) 40%),
+          radial-gradient(ellipse at 50% 62%, rgba(120,130,145,0.12) 0%, rgba(0,0,0,0) 55%),
+          linear-gradient(180deg, rgba(255,255,255,0.030), rgba(255,255,255,0) 74%);
+      }
+      /* The engine-rendered character. Transparent scene background so the
+         stage's own backdrop shows through, and pointer-events ON because the
+         doll is drag-to-turn. The slots above it are what take clicks. */
+      #inv-character {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        cursor: grab;
+        touch-action: none;
+      }
+      #inv-character:active { cursor: grabbing; }
+      #inv-character canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        /* Rendered at a third of display size (see InventoryCharacterView), so
+           the upscale has to be nearest-neighbour or the paper doll is the only
+           smooth thing on the panel. */
+        image-rendering: pixelated;
+      }
       #inv-equip-doll {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
         display: grid;
-        grid-template-columns: repeat(${EQUIP_DOLL_COLUMNS}, ${CELL}px);
+        grid-template-columns: ${EQUIP_DOLL_COLUMN_TRACKS};
         grid-template-rows: repeat(${EQUIP_DOLL_ROWS}, ${CELL}px);
-        gap: 4px;
+        gap: ${CELL_GAP}px;
+        /* The GRID is a positioning context, not a click target. Without this the
+           whole stage — including the gap between slots — would swallow pointer
+           events that have to reach the panel's drag handling. */
+        pointer-events: none;
       }
       .inv-section-label {
         font-size: 9px;
@@ -703,16 +803,24 @@ export class InventoryGridUI {
          Styled distinctly from the grid above so the two stores are never
          confused: the grid is the loadout, the satchel is what you are carrying. */
       #inv-satchel {
-        flex: 1;
-        min-width: 0;
+        flex: 1 1 300px;
+        min-width: 240px;
+        /* The upper bound is the fix, not the lower one. A bare flex-grow lets a
+           26-tile satchel claim 1300px of the window and leaves the doll and the
+           bag sharing the remainder; capped here it wraps into rows and the
+           window keeps its proportions. */
+        max-width: 460px;
         display: flex;
         flex-direction: column;
         gap: 8px;
       }
       #inv-satchel-slots {
-        display: flex;
+        display: grid;
+        /* auto-fill rather than a fixed column count, so the tiles reflow to
+           whatever width the satchel actually got instead of overflowing it or
+           leaving a gap when it is given more. */
+        grid-template-columns: repeat(auto-fill, ${CELL}px);
         gap: 6px;
-        flex-wrap: wrap;
       }
       .inv-satchel-slot {
         width: ${CELL}px;
@@ -775,14 +883,34 @@ export class InventoryGridUI {
         min-width: 0;
         min-height: 0;
         overflow: hidden;
-        border: 1px solid ${OGUI.borderDim};
-        background: rgba(255,255,255,0.012);
+        border: 1px solid ${OGUI.border};
+        background: rgba(255,255,255,0.03);
         position: relative;
         cursor: pointer;
-        transition: border-color 0.1s;
+        transition: border-color 0.1s, background 0.1s;
         box-sizing: border-box;
+        /* The grid is pointer-events:none so its gaps do not eat drags; every
+           slot has to turn that back on for itself. */
+        pointer-events: auto;
       }
-      .inv-equip-slot:hover { border-color: ${OGUI.border}; }
+      /* AN EMPTY SLOT HAS TO LOOK LIKE A SLOT.
+         It used to be borderDim (rgba(70,70,70,0.6)) on a 1.2%-white fill,
+         which against this panel is a border you cannot see and a fill you
+         cannot see — so the doll read as the words AMULET HELM GLOVES floating in
+         the dark and the panel read as broken. Dashed plus a real fill is the
+         standard empty-container signal and costs one rule. */
+      .inv-equip-slot[data-empty="true"] {
+        border-style: dashed;
+        border-color: rgba(96, 96, 96, 0.55);
+        background:
+          repeating-linear-gradient(
+            135deg,
+            rgba(255,255,255,0.022) 0 6px,
+            rgba(255,255,255,0) 6px 12px
+          );
+      }
+      .inv-equip-slot[data-empty="true"]:hover { border-color: ${OGUI.borderSel}; }
+      .inv-equip-slot:hover { border-color: ${OGUI.borderSel}; }
       .inv-equip-slot:focus-visible {
         outline: none;
         border-color: ${OGUI.textAct};
@@ -797,8 +925,57 @@ export class InventoryGridUI {
         letter-spacing: 2px;
         color: ${OGUI.textDim};
         pointer-events: none;
+        /* The label now sits over the character as often as over the panel
+           background — helm, amulet, belt and boots land on the figure — so it
+           needs its own contrast rather than inheriting whatever is behind it. */
+        text-shadow: 0 1px 2px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.85);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
-      .inv-equip-slot.equipped { border-color: ${OGUI.borderSel}; }
+      /* An equipped slot's name is a caption for a thing you can see; an empty
+         slot's name is a placeholder, and the two should not compete. */
+      .inv-equip-slot.equipped .inv-equip-slot-label { color: ${OGUI.textSec}; }
+      /* Equipped reads as a FILLED socket, not as a brighter outline: the item's
+         own colour is the background (see _renderEquipPanel), so the slot only
+         has to stop looking like an empty box. */
+      .inv-equip-slot.equipped {
+        border-style: solid;
+        border-color: ${OGUI.borderSel};
+        box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);
+      }
+      /* ── The hotbar dock ───────────────────────────────────────────────────
+         A footer row for the live in-game toolbar. justify-content: center
+         because the toolbar's floating position centres itself with
+         left:50% plus translateX(-50%), and the docked wrapper drops both in
+         favour of margin:0 auto inside a flex row that is already centred —
+         so without this the cells would sit hard left of the panel.
+
+         No height of its own: an empty dock collapses to nothing rather than
+         leaving a bordered bar with nothing in it, which is what happens before
+         the toolbar is enabled or after it has been torn down. */
+      #inv-toolbar-dock {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 12px 16px;
+        border-top: 1px solid ${OGUI.borderDim};
+        background: rgba(8,8,8,0.55);
+        flex-wrap: wrap;
+        /* Transparent to clicks, like the toolbar's own wrapper. The dock's
+           padding and its label are not controls, and a 72px strip in the middle
+           of the panel that swallows presses aimed past it is worse than an
+           inert one — the cells re-enable pointer events themselves. */
+        pointer-events: none;
+      }
+      #inv-toolbar-dock > .inv-section-label { margin-bottom: 0; }
+      /* The docked wrapper becomes a plain flex child (ToolbarSystem clears
+         position, bottom, left, transform and z-index when docked), so it needs
+         no rule of its own here — only the dock has to be a flex row for
+         margin:0 auto to centre it. Cells keep the pointer-events:auto the
+         toolbar gives them, which is what makes them droppable. */
+      #inv-toolbar-dock > #ogui-toolbar { pointer-events: none; }
       #inv-grid-wrap { position: relative; }
       #inv-grid {
         position: relative;
@@ -1100,6 +1277,23 @@ export class InventoryGridUI {
     body.appendChild(this._satchel);
     win.appendChild(body);
 
+    // ── The hotbar dock ─────────────────────────────────────────────────────
+    // The footer slot the LIVE in-game toolbar moves into while this panel is
+    // open. Empty until then, and that is not a placeholder: `open()` docks the
+    // real `#ogui-toolbar` element in and `close()` moves the same element back
+    // out, so there is exactly one toolbar and this is only ever where it sits.
+    // A second toolbar built here would be a second copy of the loadout, and the
+    // copy inside the panel would be the one nobody can drag items onto.
+    this._toolbarDock = document.createElement('div');
+    this._toolbarDock.id = 'inv-toolbar-dock';
+
+    const dockLabel = document.createElement('div');
+    dockLabel.className = 'inv-section-label';
+    dockLabel.textContent = 'Hotbar';
+    this._toolbarDock.appendChild(dockLabel);
+
+    win.appendChild(this._toolbarDock);
+
     // Info bar
     this._infoBar = document.createElement('div');
     this._infoBar.id = 'inv-info-bar';
@@ -1167,9 +1361,73 @@ export class InventoryGridUI {
    */
   private _render(): void {
     const inv = this._manager.getInventory();
+    const character = this._ensureCharacter();
     this._renderEquipPanel(inv);
     this._renderGrid(inv);
     this._renderSatchel();
+    if (character === null) return;
+    // The appearance, unlike the loadout, is not an argument to `_render`: it
+    // lives in the state store and the panel has no change signal for it. It is
+    // read here as well as on the `PLAYER_APPEARANCE_CHANGED` bus event because
+    // the menu writes it straight to the store, with no event, and a doll that
+    // shows the default body until the player next reskins is worse than the
+    // cost of one stringified compare per render.
+    character.syncFromPlayer();
+    character.setHeldItem(this._heldItemId(inv));
+  }
+
+  /**
+   * The paper doll's character, built on first use.
+   *
+   * Returns null — permanently — when the browser would not give out a WebGL
+   * context. The doll then keeps its slots and its backdrop, which is the whole
+   * point of the fallback: an inventory panel that cannot render a picture must
+   * still be an inventory panel.
+   */
+  private _ensureCharacter(): InventoryCharacterView | null {
+    if (this._characterUnavailable) return null;
+    if (this._character === null) {
+      this._character = InventoryCharacterView.create();
+      if (this._character === null) this._characterUnavailable = true;
+    }
+    return this._character;
+  }
+
+  /**
+   * Moves the live in-game hotbar into the panel's footer.
+   *
+   * One toolbar, not two. `ToolbarSystem` hands over the same `#ogui-toolbar`
+   * element it renders over the HUD, so the slots, the pins, the active-slot
+   * indicator and the drag-hover state are the same objects the player has been
+   * using all game — and a drop from the bag onto a hotbar slot inside the panel
+   * is the same `assignInstanceToSlot` call that path always made.
+   *
+   * `setDockHost` handles the case where the toolbar has not been built yet by
+   * remembering the host, which is why this does not care whether `enable()`
+   * created the bar a moment ago or found one already running.
+   */
+  private _dockToolbar(): void {
+    const dock = this._toolbarDock;
+    const toolbar = Engine.getToolbarSystem();
+    if (dock === null || toolbar === null) return;
+
+    this._toolbarWasVisible = toolbar.isVisible();
+    toolbar.setDockHost(dock);
+    // `setVisible` follows the INPUT CONTEXT, not this panel. A bag opened from
+    // the menu — where the context is 'ui' — would otherwise dock a bar the
+    // player is looking straight at and cannot see. The previous state is in
+    // `_toolbarWasVisible` and goes back on close.
+    if (!this._toolbarWasVisible) toolbar.setVisible(true);
+  }
+
+  /** The inverse of `_dockToolbar`: the bar returns to the bottom of the HUD. */
+  private _undockToolbar(): void {
+    const toolbar = Engine.getToolbarSystem();
+    if (toolbar === null || !toolbar.isDocked()) return;
+    toolbar.setDockHost(null);
+    if (!this._toolbarWasVisible) toolbar.setVisible(false);
+    // Reset, so a close that ran without an open cannot restore a stale answer.
+    this._toolbarWasVisible = true;
   }
 
   private _renderEquipPanel(inv: GridInventory | null): void {
@@ -1200,6 +1458,10 @@ export class InventoryGridUI {
       const slotEl = document.createElement('div');
       slotEl.className = 'inv-equip-slot' + (equippedItem ? ' equipped' : '');
       slotEl.dataset['slot'] = slot;
+      // The empty/occupied distinction is an ATTRIBUTE, not a class, so the CSS
+      // has one selector for it and the render loop has one line. It used to be
+      // implied by nothing at all, which is why empty slots vanished.
+      slotEl.dataset['empty'] = equippedItem ? 'false' : 'true';
       // Paper doll placement, 0-based -> CSS grid lines, which are 1-based.
       const place = equipLayoutFor(slot);
       slotEl.style.gridColumn = `${place.col + 1} / span ${place.w}`;
@@ -1261,13 +1523,28 @@ export class InventoryGridUI {
       this._equip.appendChild(slotEl);
     }
 
+    // ── The stage: character behind, slots in front ─────────────────────────
+    //
+    // The doll is a positioned GRID inside a sized STAGE, and the character's
+    // canvas is the stage's background layer. That is what lets helm, amulet,
+    // belt and boots sit on the figure instead of next to it — the arrangement
+    // that reads as a paper doll rather than as a column of buttons.
+    const stage = document.createElement('div');
+    stage.id = 'inv-doll-stage';
+    // The character's backdrop lives on the STAGE, not on the view's host, so
+    // the doll still reads as a doll when `create()` returned null and there was
+    // no host to style. `_render` builds the view before it gets here.
+    const character = this._character;
+    if (character !== null) stage.appendChild(character.element);
+
     // Move the slots into the doll grid. They were appended straight to the
     // panel above; the doll is a grid, so it owns placement and the flow order
     // of its children is irrelevant.
     const doll = document.createElement('div');
     doll.id = 'inv-equip-doll';
     while (label.nextSibling) doll.appendChild(label.nextSibling);
-    this._equip.appendChild(doll);
+    stage.appendChild(doll);
+    this._equip.appendChild(stage);
 
     // ── Totals ──────────────────────────────────────────────────────────────
     // The stat block of every worn piece, summed. Not decoration: the alternative
@@ -1300,6 +1577,20 @@ export class InventoryGridUI {
       totalEl.appendChild(row);
     }
     this._equip.appendChild(totalEl);
+  }
+
+  /**
+   * Catalog id of whatever is in the `weapon` slot, or null.
+   *
+   * Read from the SAME `inv` the render above walked rather than from a second
+   * `getInventory()` call: the doll is a picture of what the panel just drew,
+   * and a second read could in principle be a different snapshot of it.
+   */
+  private _heldItemId(inv: GridInventory | null): string | null {
+    const instanceId = inv?.equipment?.['weapon'] ?? null;
+    if (instanceId === null) return null;
+    const item = inv?.items.find((i) => i.instanceId === instanceId);
+    return item?.itemId ?? null;
   }
 
   /**
@@ -1911,6 +2202,13 @@ export class InventoryGridUI {
       this._keyHandler = null;
     }
     this._stopDrag();
+    // Before the panel node goes, and before the character view. Undocking is a
+    // live reference the toolbar holds on this panel's DOM, and
+    // `InventoryCharacterView` owns a WebGL context — the only two resources in
+    // this class that a `remove()` would strand rather than release.
+    this._undockToolbar();
+    this._character?.dispose();
+    this._character = null;
     this._panel?.remove();
     this._ghost?.remove();
     this._ctxMenu?.remove();

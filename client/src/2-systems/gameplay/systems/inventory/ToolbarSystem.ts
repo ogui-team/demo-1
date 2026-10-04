@@ -143,6 +143,26 @@ export class ToolbarSystem implements RoutedInputHandler {
 
   private enabled = false;
   /**
+   * Cooldown bar and fill per slot, held by reference for the per-frame path.
+   *
+   * Parallel to `cells` and written at the same moment, so they cannot drift out
+   * of step with it — and both are emptied together in `_destroyDOM`.
+   */
+  private readonly _cooldownBars: HTMLElement[] = [];
+  private readonly _cooldownFills: HTMLDivElement[] = [];
+  /**
+   * The last percentage written to each fill, as a number.
+   *
+   * The reason an idle hotbar costs ZERO DOM writes per frame. A cooldown fraction
+   * only moves while something is actually on cooldown, but the loop still runs
+   * every frame; without this comparison it would reassign the same `width` to
+   * five elements sixty times a second, which dirties style for no visible change.
+   * `-1` rather than `0`, so a real 0% is written once on the first frame.
+   */
+  private readonly _cooldownPercents: number[] = new Array<number>(SLOT_COUNT).fill(-1);
+  /** Last opacity written to each bar, for the same reason. */
+  private readonly _cooldownOpacities: string[] = new Array<string>(SLOT_COUNT).fill('');
+  /**
    * Whether the bar is ON SCREEN. Separate from `enabled` because they answer
    * different questions: `enabled` is "does this toolbar exist and own a
    * loadout", `visible` is "should the player be looking at it right now".
@@ -155,6 +175,21 @@ export class ToolbarSystem implements RoutedInputHandler {
    * menu would hand the player back an empty hotbar and a re-granted tool.
    */
   private visible = true;
+  /**
+   * Element the bar currently lives in, or null for the floating HUD position.
+   *
+   * The bar is ONE element, never two. The inventory panel docks it by handing
+   * over an element; the same `#ogui-toolbar` node that sits above the hotkey
+   * strip is moved into the panel's footer and moved back on close. A second
+   * copy would be two sources of truth for one loadout, and the copy inside the
+   * panel would be the one nobody drags items onto.
+   *
+   * Held independently of `container` on purpose: the panel docks BEFORE the
+   * toolbar is enabled, and `enable()` is what builds the DOM. Remembering the
+   * host means the bar is created straight into the dock instead of appearing
+   * at the bottom of the screen for a frame first.
+   */
+  private dockHost: HTMLElement | null = null;
   /**
    * Context subscription, held only while enabled.
    *
@@ -341,9 +376,29 @@ export class ToolbarSystem implements RoutedInputHandler {
     });
   }
 
+  /**
+   * The per-frame half of the repaint: the cooldown meters, and nothing else.
+   *
+   * THIS IS THE ONLY PART OF THE BAR THAT IS TIME-DEPENDENT, and the split is
+   * what makes registering this system with the engine tick affordable.
+   *
+   * `_renderCells` is the full repaint: borders, background, box-shadow, the
+   * 2px lift on the active cell, the key digit, the icon URL, the empty-slot
+   * dimming. All of that is EVENT state — it changes when the loadout changes,
+   * the selection moves, the pointer enters or leaves — and the events that move
+   * it are already subscribed. Re-deriving it sixty times a second would mean
+   * about a hundred style writes per frame on properties that invalidate paint
+   * (border, box-shadow, transform), plus ten `querySelector` calls, in exchange
+   * for nothing: the values would be identical.
+   *
+   * The cooldown fraction is the exception. It comes from the ability system and
+   * moves on a clock, so an event can never carry it — which is exactly why it
+   * did not animate before this system was registered anywhere in the live
+   * build, and why the fix is a per-frame path rather than one more event.
+   */
   update(_dt: number): void {
     if (!this.enabled) return;
-    this._renderCells();
+    this._renderCooldowns();
   }
 
   /**
@@ -376,6 +431,44 @@ export class ToolbarSystem implements RoutedInputHandler {
 
   isVisible(): boolean {
     return this.visible;
+  }
+
+  /**
+   * Moves the bar into `host`, or back to the bottom of the viewport for null.
+   *
+   * Nothing else in this class cares where the bar lives, and that is the reason
+   * this is one method rather than a mount/unmount pair: `getSlotIndexAtPoint`
+   * hit-tests `getBoundingClientRect()` in viewport coordinates, the cell
+   * listeners are bound per-cell rather than to the wrapper, `_renderCells`
+   * reaches only into each cell's own descendants, and `_destroyDOM` uses
+   * `remove()`, which is parent-agnostic. The single parent assumption in the
+   * whole file was the `document.body.appendChild` this replaces.
+   *
+   * What DOES have to change is placement. `position: fixed` resolves against
+   * the viewport, and no ancestor of the inventory panel establishes a
+   * containing block, so a docked bar left on `fixed; bottom: 26px; left: 50%`
+   * would hover over the bottom of the SCREEN while claiming to be in the
+   * panel. Hence `_applyContainerPlacement`, which is the whole difference
+   * between docked and floating.
+   *
+   * Safe to call when the bar has not been built: the host is remembered and
+   * `_buildDOM` honours it. Safe to call with the host it already has.
+   */
+  setDockHost(host: HTMLElement | null): void {
+    if (this.dockHost === host) return;
+    this.dockHost = host;
+    const container = this.container;
+    if (container === null) return;
+    // Append first, restyle second. Re-parenting an element that is still
+    // `position: fixed; left: 50%` inside the panel would flash it across the
+    // screen before the placement swap lands.
+    (host ?? document.body).appendChild(container);
+    this._applyContainerPlacement();
+  }
+
+  /** True while the bar is docked rather than floating over the HUD. */
+  isDocked(): boolean {
+    return this.dockHost !== null;
   }
 
   destroy(): void {
@@ -850,14 +943,9 @@ export class ToolbarSystem implements RoutedInputHandler {
     const wrap = document.createElement('div');
     wrap.id = 'ogui-toolbar';
     Object.assign(wrap.style, {
-      position:  'fixed',
-      bottom:    TOOLBAR_BOTTOM,
-      left:      '50%',
-      transform: 'translateX(-50%)',
       display:   'flex',
       flexDirection: 'row',
       gap:       `${CELL_GAP}px`,
-      zIndex:    '9000',
       userSelect: 'none',
       // The bar must never swallow a click meant for the world behind it.
       // Only the cells re-enable pointer events, and only so they can show a
@@ -970,14 +1058,55 @@ export class ToolbarSystem implements RoutedInputHandler {
       cooldownBar.appendChild(cooldownFill);
       cell.appendChild(cooldownBar);
 
+      // Held directly rather than reached with `querySelector` later. The
+      // cooldown meters are the only nodes this class writes every frame, and a
+      // `querySelector` per slot per frame is ten selector-engine walks doing
+      // work whose result never changes.
+      this._cooldownBars.push(cooldownBar);
+      this._cooldownFills.push(cooldownFill);
+
       this.cells.push(cell);
       wrap.appendChild(cell);
     }
 
-    document.body.appendChild(wrap);
+    // The host is read HERE, not only in `setDockHost`, because the panel docks
+    // the bar before it is enabled and `enable()` is what gets here.
+    (this.dockHost ?? document.body).appendChild(wrap);
     this.container = wrap;
+    this._applyContainerPlacement();
     this._renderCells();
     this._attachCellInteractions();
+  }
+
+  /**
+   * Placement for the bar's current home: the HUD anchor, or the dock's flow.
+   *
+   * The two states differ in more than `position`. Docked, the wrapper becomes an
+   * ordinary flex child of the panel's footer, so it needs `margin: 0 auto` to
+   * stay centred and its `z-index` has to go — `static` ignores it anyway, and
+   * leaving `9000` behind would only mislead the next reader. Floating, all of it
+   * comes back, including the elevation that puts the bar above the health and
+   * ammo panels.
+   */
+  private _applyContainerPlacement(): void {
+    const container = this.container;
+    if (container === null) return;
+    const style = container.style;
+    if (this.dockHost !== null) {
+      style.position  = 'static';
+      style.bottom    = 'auto';
+      style.left      = 'auto';
+      style.transform = 'none';
+      style.zIndex    = 'auto';
+      style.margin    = '0 auto';
+      return;
+    }
+    style.position  = 'fixed';
+    style.bottom    = TOOLBAR_BOTTOM;
+    style.left      = '50%';
+    style.transform = 'translateX(-50%)';
+    style.zIndex    = '9000';
+    style.margin    = '0px';
   }
 
   /**
@@ -1020,6 +1149,14 @@ export class ToolbarSystem implements RoutedInputHandler {
       this.container.remove();
       this.container = null;
       this.cells = [];
+      this._cooldownBars.length = 0;
+      this._cooldownFills.length = 0;
+      // The change-detection memos go with the nodes they describe. Left in
+      // place, the next build's meters would compare against percentages from
+      // bars that no longer exist and skip their first real write — a cooldown
+      // that never appears until it moves again.
+      this._cooldownPercents.fill(-1);
+      this._cooldownOpacities.fill('');
       // Reset, so the next `_buildDOM` is not judged against a stale decision.
       // `_buildDOM` mounts the bar visible, and `enable()` immediately follows it
       // with `setVisible(getContext() !== 'ui')` — which early-outs when the
@@ -1027,6 +1164,59 @@ export class ToolbarSystem implements RoutedInputHandler {
       // screen under a menu. Clearing it here makes that early-out unreachable
       // from a stale state.
       this.visible = true;
+    }
+    // `dockHost` deliberately SURVIVES, because the panel docks before the
+    // toolbar is enabled and a later `enable()` should rebuild straight into
+    // the dock. The panel owns that host and releases it in its own `destroy()`,
+    // which is the only place that can know the dock is about to be detached —
+    // a dock left pointing at a removed subtree would quietly swallow the next
+    // build.
+  }
+
+  /**
+   * The per-frame cooldown pass. See `update` for why this is separate from
+   * `_renderCells`.
+   */
+  private _renderCooldowns(): void {
+    if (this.container === null) return;
+    // No provider means no clock to read. This is the common case in the menu
+    // and in every mode that grants no tools, and it is where an unconditional
+    // per-frame loop would otherwise be pure overhead.
+    if (this.cooldownProvider === null) return;
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      this._writeCooldown(i, this.slots[i]);
+    }
+  }
+
+  /**
+   * Draws one slot's cooldown meter, writing only what actually changed.
+   *
+   * The change check is what makes the per-frame path free when it has nothing
+   * to show. `style.width` and `style.opacity` are idempotent assignments to the
+   * same string, but a browser still compares and style-recalcs them; over five
+   * slots at sixty frames a second that wakes a repaint pipeline for no visible
+   * change, on the HUD, in the middle of gameplay.
+   */
+  private _writeCooldown(index: number, slot: ToolbarSlot): void {
+    const provider = this.cooldownProvider;
+    const fraction = provider !== null ? provider(slot) : 0;
+    const clamped = fraction > 0 ? (fraction < 1 ? fraction : 1) : 0;
+
+    const fill = this._cooldownFills[index];
+    if (fill !== undefined) {
+      const percent = clamped * 100;
+      if (percent !== this._cooldownPercents[index]) {
+        this._cooldownPercents[index] = percent;
+        fill.style.width = `${percent}%`;
+      }
+    }
+    const bar = this._cooldownBars[index];
+    if (bar !== undefined) {
+      const opacity = clamped > 0 ? '1' : '0';
+      if (opacity !== this._cooldownOpacities[index]) {
+        this._cooldownOpacities[index] = opacity;
+        bar.style.opacity = opacity;
+      }
     }
   }
 
@@ -1110,16 +1300,12 @@ export class ToolbarSystem implements RoutedInputHandler {
       // The track was always visible, so an idle hotbar carried five grey
       // bars that looked like disabled content. It is now only drawn while
       // something is actually on cooldown.
-      const cooldownBar = cell.querySelector<HTMLElement>('.toolbar-cooldown-bar');
-      const cooldownFill = cell.querySelector<HTMLDivElement>('.toolbar-cooldown-fill');
-      const cooldownFraction = this.cooldownProvider ? this.cooldownProvider(slot) : 0;
-      const clamped = Math.max(0, Math.min(1, cooldownFraction));
-      if (cooldownFill) {
-        cooldownFill.style.width = `${clamped * 100}%`;
-      }
-      if (cooldownBar) {
-        cooldownBar.style.opacity = clamped > 0 ? '1' : '0';
-      }
+      //
+      // Written through the shared per-frame path rather than inline, so there is
+      // ONE place that knows how a cooldown meter is drawn. Two copies of the
+      // clamp-and-write pair would drift — the event path is the one that stops
+      // being exercised the moment anything starts ticking.
+      this._writeCooldown(i, slot);
 
       // An empty slot is dimmed as a whole, so the bar does not read as five
       // loaded items when the player owns two.

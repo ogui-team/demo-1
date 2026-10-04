@@ -597,10 +597,12 @@ export function getFlythroughCameraSystem(): FlythroughCameraSystem | null {
   return activeSystem;
 }
 
-/** True while the fly-through owns the camera. The main menu reads this. */
-export function isFlythroughCameraActive(): boolean {
-  return activeSystem !== null && activeSystem.isActive();
-}
+// `isFlythroughCameraActive()` used to live here and is GONE. It was the demo's half of
+// the mutual-flag arrangement — the menu tested it before taking the camera, and the
+// result was whichever writer ran last. `FrontEndCameraStage` replaced it: the demo now
+// CLAIMS the stage from its start hook, and nobody polls to find out whether it holds it.
+// Leaving the query here would invite the guard back, since a reader who can ask "is the
+// demo driving?" is one refactor away from deciding to stand aside for it.
 
 /** Tear the system down and unhook the engine tick. Idempotent. */
 export function disposeFlythroughCameraSystem(): void {

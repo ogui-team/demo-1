@@ -1,7 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { randomBytes, createHash } from 'node:crypto';
 import { request as httpsRequest } from 'node:https';
-import { buildRequestAuthContext } from './request-auth';
+import { buildRequestAuthContext, JWT_TTL_SECONDS } from './request-auth';
+import {
+  characterStore,
+  CharacterValidationError,
+  toCharacterSnapshot,
+} from './character-store';
 import { userIdentityStore } from './user-identity-store';
 import { sessionStore } from './session-store';
 import { attachAuthContext, clearSessionCookie, setSessionCookie } from './session-middleware';
@@ -502,6 +507,122 @@ router.post('/discord/callback', async (req: Request, res: Response): Promise<vo
     console.error('[auth/discord/callback]', message);
     res.status(502).json({ ok: false, error: message });
   }
+});
+
+// ── Token refresh ───────────────────────────────────────────────────────────
+//
+// WHY THIS ENDPOINT EXISTS
+// -----------------------
+// The client keeps its JWT in `localStorage` and re-sends it on every WebSocket handshake.
+// `GAME_API_JWT_TTL_SECONDS` defaults to 900. Nothing refreshed it, and an expired token
+// arrived at the server as the same hard refusal as a forged one, so the client's reconnect
+// loop re-sent the same dead token five times and gave up. A signed-in player who left the
+// tab open for a quarter of an hour could not rejoin without repeating the whole OAuth round
+// trip — in a frontier whose entire premise is "come back later and the world is still there".
+//
+// WHAT IT WILL AND WILL NOT DO
+// ----------------------------
+// It mints a new token from a SESSION, and a session is a 7-day server-side credential
+// delivered as an HttpOnly cookie. It will not revive an expired token: an expired token is
+// exactly the thing that proves nothing, so accepting one here would make `exp` decorative.
+// That is why the session store has to be durable — an in-memory session dies with the
+// process, and then this endpoint is as dead as the token it replaces.
+//
+// 401 rather than a guest snapshot. A caller with no session is not a guest here, they are a
+// caller who cannot be authenticated, and handing them a `guest_` identity would quietly move
+// them to a different player id — which is their inventory filename.
+
+router.post('/refresh', (req: Request, res: Response) => {
+  const authContext = req.authContext;
+  // `authState === 'guest'` is the honest signal: `resolveAuthFromRequest` only produces it
+  // when there was neither a session nor a usable token. Checking the session id instead
+  // would be checking for a cookie that `buildGuestSnapshot` never sets — and a guest token
+  // that IS valid would pass that check while having nothing behind it.
+  if (!authContext || authContext.authState === 'guest') {
+    res.status(401).json({ ok: false, error: 'No refreshable session. Sign in again.' });
+    return;
+  }
+
+  const snapshot = authContext.identitySnapshot;
+  res.json({
+    ok: true,
+    gameApiJwt: buildRequestAuthContext(snapshot).gameApiJwt,
+    identitySnapshot: snapshot,
+    expiresInSeconds: JWT_TTL_SECONDS,
+  });
+});
+
+// ── Characters ──────────────────────────────────────────────────────────────
+//
+// WHERE A CHARACTER SHEET LIVES
+// ------------------------------
+// It used to be `localStorage`, sent as `frontierArchetypeId` + `allocation` on every join.
+// The server re-derived the stats and ignored the client's numbers, so it was never a cheat —
+// but it was per-BROWSER, the server stored nothing, and a restart lost both the sheet and the
+// id it was filed under. `POST /characters` create-or-fetches it against the caller's identity.
+//
+// CREATE-OR-FETCH, NOT CREATE
+// ---------------------------
+// One character per identity, chosen once. A second POST returns the existing character and
+// IGNORES the body, which is what makes this an authority rather than a suggestion: if it
+// merged, it would be an unrestricted respec endpoint, and if it 409'd it would break the
+// client boot sequence on any second call. So `created` is in the response and the client
+// decides what to do about it — it is told, rather than it having to detect the difference.
+//
+// GUESTS ARE ALLOWED, DELIBERATELY
+// -------------------------------
+// A guest's owner id is the server's own `guest_<ip|ua>` fingerprint, the same one that files
+// their inventory, so guests get exactly the continuity the player-id work gave them and cannot
+// name themselves `usr_…`. Refusing guests here would mean every guest plays a default Vanguard
+// forever, which is a worse product than a per-fingerprint sheet.
+//
+// The identity comes from `authContext`, never from the body — `req.body.ownerUserId` is not
+// read at all, which is the same mistake `oauth-routes`' machine callbacks used to make.
+
+router.post('/characters', (req: Request, res: Response) => {
+  const snapshot = req.authContext?.identitySnapshot;
+  if (!snapshot) {
+    res.status(401).json({ ok: false, error: 'No identity to bind a character to.' });
+    return;
+  }
+
+  try {
+    const { character, created } = characterStore.createOrFetch(snapshot.userId, req.body);
+    res.status(created ? 201 : 200).json({
+      ok: true,
+      created,
+      character: toCharacterSnapshot(character),
+    });
+  } catch (error) {
+    if (error instanceof CharacterValidationError) {
+      // 400 with the FIELD named. "Invalid character" with no field is the least useful thing
+      // this endpoint can say: the caller cannot tell a typo'd class from an over-budget
+      // allocation, and those have completely different fixes.
+      res.status(400).json({ ok: false, error: error.message, field: error.field });
+      return;
+    }
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    console.error('[auth/characters]', message);
+    res.status(500).json({ ok: false, error: 'Could not store the character.' });
+  }
+});
+
+router.get('/characters', (req: Request, res: Response) => {
+  const snapshot = req.authContext?.identitySnapshot;
+  if (!snapshot) {
+    res.status(401).json({ ok: false, error: 'No identity.' });
+    return;
+  }
+
+  const character = characterStore.findByOwner(snapshot.userId);
+  if (!character) {
+    // 404 rather than a fabricated default. The client needs to tell "I have never created a
+    // character" apart from "here is the one I created", and a default returned for both would
+    // make the creation screen unreachable for anyone who has one — silently.
+    res.status(404).json({ ok: true, character: null });
+    return;
+  }
+  res.json({ ok: true, character: toCharacterSnapshot(character) });
 });
 
 // ── Logout ────────────────────────────────────────────────────────────────

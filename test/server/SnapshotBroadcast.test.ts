@@ -1,6 +1,110 @@
-import { expect, type Mock, vi } from 'vitest'
+import { afterEach, beforeEach, expect, type Mock, vi } from 'vitest'
 import * as SnapshotBroadcastModule from '../../server/src/snapshot/SnapshotBroadcast'
 import { broadcastWorldDelta, cloneEntitySnapshot, createInitialSnapshotDiagnostics, countIterable, isEntityRelevantToPlayer, computeDelta, arraysEqual } from '../../server/src/snapshot/SnapshotBroadcast'
+
+describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
+  // Point 25 of docs/SCALE_AUDIT_30_POINTS.md. `computeDelta` existed with no
+  // callers, and the blocker was never the compressor — it was what an UNCHANGED
+  // entity looks like on the wire.
+  //
+  // `ReplicationSystem.applySnapshots` calls `cleanupRemovedEntities` on every
+  // non-empty snapshot, which deletes every entity absent from the payload. So
+  // omitting an unchanged entity deletes it, 60 times a second. These tests pin
+  // the encoding that avoids it: an unchanged entity ships as a bare `{ id }`.
+
+  function broadcastOnce(
+    entity: Record<string, unknown>,
+    snapshots: Map<string, Record<string, unknown>>,
+  ): { entities: Array<Record<string, unknown>>; bytes: number } {
+    const sentPayloads: Array<{ payload: string }> = []
+    const player = { id: 'player-1', position: { x: 0, y: 0, z: 0 } }
+    broadcastWorldDelta({
+      tick: 1,
+      timestamp: 1000,
+      round: null,
+      events: [],
+      players: [player],
+      entities: [entity] as never,
+      snapshots,
+      snapshotDiagnostics: createInitialSnapshotDiagnostics(),
+      relevanceRadius: 0,
+      canSendToPlayer: () => true,
+      sendToPlayer: (_player, payload) => { sentPayloads.push({ payload }) },
+      lastProcessedInputSeqForPlayer: () => 0,
+      lastProcessedInputTickForPlayer: () => 0,
+      cloneStatusMovementModifier: (modifier) => modifier,
+      statusMovementModifiersEqual: () => true,
+    })
+    const message = JSON.parse(sentPayloads[0].payload)
+    return { entities: message.entities, bytes: sentPayloads[0].payload.length }
+  }
+
+  const mob = () => ({
+    id: 'player-1',
+    type: 'player',
+    position: { x: 1, y: 0, z: 2 },
+    rotation: { x: 0, y: 0, z: 0 },
+    health: 80,
+    name: 'Hero',
+  })
+
+  beforeEach(() => {
+    process.env.SNAPSHOT_ENTITY_DELTA = '1'
+  })
+
+  afterEach(() => {
+    delete process.env.SNAPSHOT_ENTITY_DELTA
+  })
+
+  it('sends an unchanged entity as a bare id, never omitting it', () => {
+    const snapshots = new Map<string, Record<string, unknown>>()
+    const first = broadcastOnce(mob(), snapshots)
+    expect(Object.keys(first.entities[0]).length).toBeGreaterThan(3)
+
+    const second = broadcastOnce(mob(), snapshots)
+    // Present, so the client's ghost prevention does not delete it — and carrying
+    // nothing but the id and the position.
+    expect(second.entities).toHaveLength(1)
+    expect(second.entities[0]).toEqual({ id: 'player-1', position: { x: 1, y: 0, z: 2 } })
+    expect(second.bytes).toBeLessThan(first.bytes)
+  })
+
+  it('always sends a position, because the client drops records without one', () => {
+    // `MultiplayerClient._toForcedNetworkSnapshot` filters on `.filter((entity) =>
+    // entity.position)`, and `ReplicationSystem.applySnapshots` reaps every entity
+    // absent from the snapshot it applied. An entity record WITHOUT a position is
+    // therefore dropped and then read as gone — the deletion bug, one layer up
+    // from where it looks like it belongs.
+    const snapshots = new Map<string, Record<string, unknown>>()
+    broadcastOnce(mob(), snapshots)
+
+    for (const second of [broadcastOnce(mob(), snapshots), broadcastOnce(mob({ activeWeaponId: 'sword-1' }), snapshots)]) {
+      for (const record of second.entities) {
+        expect(record).toHaveProperty('position')
+        expect((record.position as { x: number }).x).toBe(1)
+      }
+    }
+  })
+
+  it('sends the changed field alone when something moved', () => {
+    const snapshots = new Map<string, Record<string, unknown>>()
+    broadcastOnce(mob(), snapshots)
+
+    const moved = { ...mob(), position: { x: 4, y: 0, z: 2 } }
+    const delta = broadcastOnce(moved, snapshots).entities[0]
+
+    expect(delta.id).toBe('player-1')
+    expect(delta.position).toEqual({ x: 4, y: 0, z: 2 })
+    // The untouched fields are genuinely absent, which is the saving.
+    expect(delta.health).toBeUndefined()
+    expect(delta.name).toBeUndefined()
+  })
+
+  it('still sends the full record the first time an entity is seen', () => {
+    const { entities } = broadcastOnce(mob(), new Map())
+    expect(entities[0]).toMatchObject({ id: 'player-1', position: { x: 1, y: 0, z: 2 }, health: 80, name: 'Hero' })
+  })
+})
 
 describe('SnapshotBroadcast', () => {
   it('sends a player snapshot payload to connected players', () => {

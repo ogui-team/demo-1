@@ -12,8 +12,10 @@ import * as THREE from 'three';
 
 import {
   clearDismemberments,
-  dismemberHead,
-  DISMEMBER_HEAD_TAG,
+  dismemberLimb,
+  DISMEMBER_TAG,
+  DISMEMBER_LIMB_ID_TAG,
+  LIMB_HEAD,
   activeDismembermentCount,
   getDismembermentDiagnostics,
   setDismembermentGround,
@@ -45,6 +47,15 @@ describe('dismemberment', () => {
    * A stand-in for the mob prefab: a root group with a tagged skull and jaw, and
    * nothing else. Exactly the structure `createDummyPrefabObject` produces around
    * the head, because the tag search is all that matters here.
+   *
+   * TWO tags per mesh, and that is the current contract. It used to be one
+   * (`DISMEMBER_HEAD_TAG = true`) back when a cut could only ever mean "the head";
+   * the API was generalised to `dismemberLimb` with a limb id so one call can take
+   * a whole arm, and this fixture was never moved across. `dismemberLimb` matches
+   * on `DISMEMBER_TAG` AND the id, so tagging only the first silently detaches
+   * nothing — which is how thirteen tests in this file came to fail with
+   * `dismemberHead is not a function` and then, once the name was fixed, with a
+   * zero that looked like a physics bug.
    */
   function makeBody(): { root: THREE.Group; container: THREE.Group; head: THREE.Mesh; jaw: THREE.Mesh } {
     const container = new THREE.Group();
@@ -54,13 +65,18 @@ describe('dismemberment', () => {
     const geometry = new THREE.BoxGeometry(0.3, 0.3, 0.3);
     const material = new THREE.MeshBasicMaterial();
 
+    const tag = (mesh: THREE.Mesh): void => {
+      mesh.userData[DISMEMBER_TAG] = true;
+      mesh.userData[DISMEMBER_LIMB_ID_TAG] = LIMB_HEAD;
+    };
+
     const head = new THREE.Mesh(geometry, material);
-    head.userData[DISMEMBER_HEAD_TAG] = true;
+    tag(head);
     head.position.set(0, 1.8, 0);
     root.add(head);
 
     const jaw = new THREE.Mesh(geometry, material);
-    jaw.userData[DISMEMBER_HEAD_TAG] = true;
+    tag(jaw);
     jaw.position.set(0, 1.62, 0.05);
     root.add(jaw);
 
@@ -80,12 +96,12 @@ describe('dismemberment', () => {
 
     // An authored .glb with no tag: the honest answer is zero, not a search that
     // grabs whichever mesh happens to be highest.
-    expect(dismemberHead(root, container, 0, 0)).toBe(0);
+    expect(dismemberLimb(root, container, 0, 0)).toBe(0);
   });
 
   it('detaches every tagged part and hides it on the body', () => {
     const { root, container, head, jaw } = makeBody();
-    expect(dismemberHead(root, container, 1, 0)).toBe(2);
+    expect(dismemberLimb(root, container, 1, 0)).toBe(2);
 
     expect(head.visible).toBe(false);
     expect(jaw.visible).toBe(false);
@@ -102,7 +118,7 @@ describe('dismemberment', () => {
     other.root.position.set(50, 0, 0);
     container.add(other.root);
 
-    expect(dismemberHead(root, container, 1, 0)).toBe(2);
+    expect(dismemberLimb(root, container, 1, 0)).toBe(2);
     // The neighbouring mob keeps its head.
     expect(other.head.visible).toBe(true);
   });
@@ -113,7 +129,7 @@ describe('dismemberment', () => {
     container.updateMatrixWorld(true);
     root.updateMatrixWorld(true);
 
-    dismemberHead(root, container, 1, 0);
+    dismemberLimb(root, container, 1, 0);
     const detached = detachedParts(container)[0];
     // Parented as a child of a container that is NOT at the origin, so its
     // position has to be container-local or it lands 100 m away.
@@ -123,7 +139,7 @@ describe('dismemberment', () => {
 
   it('gives the parts their own material rather than the body\'s', () => {
     const { root, container, head } = makeBody();
-    dismemberHead(root, container, 1, 0);
+    dismemberLimb(root, container, 1, 0);
     const detached = detachedParts(container)[0];
 
     // THE hazard this design exists for: the mob's head material is per-prefab and
@@ -134,7 +150,7 @@ describe('dismemberment', () => {
 
   it('sends the parts away from the blow, and upward', () => {
     const { root, container } = makeBody();
-    dismemberHead(root, container, 1, 0);
+    dismemberLimb(root, container, 1, 0);
     const parts = detachedParts(container);
     expect(parts).toHaveLength(2);
     // Each part's OWN starting height: the skull sits at 1.8 and the jaw below it,
@@ -153,7 +169,7 @@ describe('dismemberment', () => {
   it('lands a part and then stops integrating it', () => {
     setDismembermentGround(() => 0);
     const { root, container } = makeBody();
-    dismemberHead(root, container, 1, 0);
+    dismemberLimb(root, container, 1, 0);
     const detached = detachedParts(container)[0];
 
     for (let i = 0; i < 10; i++) updateDismemberments(1 / 60);
@@ -170,7 +186,7 @@ describe('dismemberment', () => {
   it('retires an orphaned part instead of integrating a destroyed container', () => {
     setDismembermentGround(() => 0);
     const { root, container } = makeBody();
-    dismemberHead(root, container, 1, 0);
+    dismemberLimb(root, container, 1, 0);
 
     // A mode change disposes the container. A record left pointing at a mesh with
     // no parent would hold geometries alive until its lifetime ran out.
@@ -182,7 +198,7 @@ describe('dismemberment', () => {
   it('recycles a retired mesh instead of allocating a new one', () => {
     setDismembermentGround(() => 0);
     const { root, container } = makeBody();
-    dismemberHead(root, container, 1, 0);
+    dismemberLimb(root, container, 1, 0);
     container.clear();
     updateDismemberments(1 / 60);
 
@@ -190,7 +206,7 @@ describe('dismemberment', () => {
     expect(before).toBeGreaterThan(0);
 
     const second = makeBody();
-    dismemberHead(second.root, second.container, 1, 0);
+    dismemberLimb(second.root, second.container, 1, 0);
     expect(getDismembermentDiagnostics().pooledMeshes).toBeLessThan(before);
   });
 
@@ -205,21 +221,39 @@ describe('dismemberment', () => {
     // the gap between them is the thing that has to be closed.
     root.position.y = 7;
 
-    dismemberHead(root, container, 1, 0, 7);
+    dismemberLimb(root, container, 1, 0, 7);
     const detached = detachedParts(container)[0];
-    for (let i = 0; i < 180; i++) updateDismemberments(1 / 60);
 
-    // It came down to the floor, not through it and not to a plane at its own
-    // starting height.
-    expect(detached.position.y).toBeLessThan(7);
-    expect(detached.position.y).toBeGreaterThan(6.5);
+    // Sampled at the moment of landing, NOT after the full three seconds.
+    //
+    // A part that has come to rest deliberately sinks — `SINK_SPEED` in
+    // `Dismemberment.ts`, "a head that stops dead on the ground reads as an object
+    // that was switched off". So the final position is `7 − 0.35 · (time since it
+    // came to rest)`, and a window assertion on it measures the sink constant
+    // rather than the ground. That is what the old `< 7 / > 6.5` pair did: it
+    // passed for a body landing anywhere in a half-metre band below the floor, and
+    // it only ever ran at all by accident.
+    //
+    // What this test is actually about is that `groundY` is honoured: the part
+    // must come down ONTO 7 — not to a plane at its own starting height (8.8),
+    // which is the bug the parameter was added to kill, and not through it. The
+    // integrator clamps to exactly `ground` on the landing frame
+    // (`mesh.position.y = ground`), so that frame is the precise thing to assert.
+    let landedAt: number | null = null;
+    for (let i = 0; i < 180 && landedAt === null; i++) {
+      updateDismemberments(1 / 60);
+      if (detached.position.y <= 7 + 1e-6) landedAt = detached.position.y;
+    }
+
+    expect(landedAt).not.toBeNull();
+    expect(landedAt!).toBeCloseTo(7, 3);
   });
 
   it('lets a part fall forever when no floor is known at any level', () => {
     setDismembermentGround(null);
     const { root, container } = makeBody();
     // No ground argument at all: the part has nothing to land on.
-    dismemberHead(root, container, 1, 0);
+    dismemberLimb(root, container, 1, 0);
     for (let i = 0; i < 60 * 10; i++) updateDismemberments(1 / 60);
 
     // It retired on its lifetime rather than hanging at head height. A head that
@@ -228,14 +262,14 @@ describe('dismemberment', () => {
   });
 
   it('ignores a missing body or container', () => {
-    expect(dismemberHead(null, new THREE.Group(), 0, 0)).toBe(0);
+    expect(dismemberLimb(null, new THREE.Group(), 0, 0)).toBe(0);
     const { root } = makeBody();
-    expect(dismemberHead(root, null, 0, 0)).toBe(0);
+    expect(dismemberLimb(root, null, 0, 0)).toBe(0);
   });
 
   it('clears everything on demand', () => {
     const { root, container } = makeBody();
-    dismemberHead(root, container, 1, 0);
+    dismemberLimb(root, container, 1, 0);
     expect(activeDismembermentCount()).toBe(2);
     clearDismemberments();
     expect(activeDismembermentCount()).toBe(0);

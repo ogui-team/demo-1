@@ -128,17 +128,60 @@ describe('shot sampling', () => {
 
   it('wraps a looping shot and holds a non-looping one past its end', () => {
     const keys = [{ at: 0, positionOffset: POS(0) }, { at: 2, positionOffset: POS(2) }];
-    const looped = shot({ loop: true }, keys);
+
+    // `durationSeconds: 2` IS THE POINT OF WRITING IT, and it was the bug in this case:
+    // the helper defaults it to 4, so with the default a "2 s loop" is really a 4 s loop
+    // and t = 3 lands past the last key — where holding the final value is correct, and
+    // the test fails while the code is right. A wrap is only observable at a time that
+    // wraps INTO the authored range, so the duration has to be the one the keys describe.
+    const looped = shot({ loop: true, durationSeconds: 2 }, keys);
     // t = 3 on a 2 s loop is t = 1, which is mid-move — the only value a wrap can
     // have that is actually observable in a position sample.
     expect(sampleShot(looped, 3).positionOffset).toEqual(sampleShot(looped, 1).positionOffset);
     expect(sampleShot(looped, 3).positionOffset).toEqual(POS(1));
 
-    const once = shot({ loop: false }, keys);
+    const once = shot({ loop: false, durationSeconds: 2 }, keys);
     // A non-looping shot is NOT wrapped. `sampleShot` clamps rather than wrapping,
     // so a finished dialogue shot holds its final framing instead of snapping back
     // to the establishing pose.
     expect(sampleShot(once, 3).positionOffset).toEqual(POS(2));
+  });
+
+  it('snaps once per cycle when a looping shot does not close its own loop', () => {
+    // NOT a bug in the sampler — it holds the last authored value, which is the only
+    // reading that does not invent motion nobody authored. It is a trap for whoever
+    // writes the next looping shot, which is why it is pinned here.
+    //
+    // A loop is SEAMLESS when the value at the wrap equals the value just before it, and
+    // the only way to arrange that is for the first and last key to hold the same value.
+    // On a login screen or a dialogue loop that reads as the camera glitching once a
+    // cycle, and it is invisible in any test that only samples inside the authored range.
+    //
+    // THE FIX IS IN THE SHOT, not the sampler. Asserted here by contrast: same shape, one
+    // closed and one not, and the difference is the jump across the wrap.
+    const jumpAcrossWrap = (subject: CinematicShot): number => {
+      const justBefore = sampleShot(subject, subject.durationSeconds - 0.001).positionOffset.x;
+      const atWrap = sampleShot(subject, subject.durationSeconds).positionOffset.x;
+      return Math.abs(justBefore - atWrap);
+    };
+
+    // Keys describe 0..2 but the shot lasts 4 s: the camera holds the final pose for two
+    // seconds, then jumps back to the opening pose on the wrap.
+    const open = shot({ loop: true, durationSeconds: 4 }, [
+      { at: 0, positionOffset: POS(0) },
+      { at: 2, positionOffset: POS(2) },
+    ]);
+    // The un-authored tail is held, not interpolated — nothing moves between 2 and 4.
+    expect(sampleShot(open, 3).positionOffset).toEqual(POS(2));
+    // And the wrap is a 2-unit discontinuity, in a single frame.
+    expect(jumpAcrossWrap(open)).toBeCloseTo(2, 3);
+
+    // Closed: first and last key agree, so the wrap lands on the value already being held.
+    const closed = shot({ loop: true, durationSeconds: 4 }, [
+      { at: 0, positionOffset: POS(0) },
+      { at: 4, positionOffset: POS(0) },
+    ]);
+    expect(jumpAcrossWrap(closed)).toBeLessThan(0.01);
   });
 
   it('keeps two keys at the same time deterministic', () => {

@@ -304,12 +304,27 @@ describe('ActionStateStorage — hitstop', () => {
     expect(s.currentFrame(0)).toBe(1);
     expect(s.stateFlagsAt(0) & FrameFlag.HITSTOP_SUSPENDED).toBe(FrameFlag.HITSTOP_SUSPENDED);
 
+    // ONE tick is held. Neither clock moves, and the flag stays reported so a
+    // renderer can still show the freeze.
+    //
+    // This test used to hold for TEN ticks and expect the frame never to move
+    // again, which it did — because the freeze never lifted. The suspension is a
+    // one-shot REQUEST from a frame, not a property of the frame: without a
+    // record of which frame's request had been spent, holding the frame meant
+    // re-reading the table for the SAME frame, which recomputed the same
+    // suspension, which held it again. An action containing a hitstop frame could
+    // therefore never advance past it — a permanent stun.
     const frozenFrame = s.currentFrame(0);
-    for (let i = 0; i < 10; i++) s.tick(FRAME_SECONDS, TABLE, FRAME_SECONDS);
-    // Frame is stuck, but the state flag is still reported so a renderer can show
-    // the freeze.
+    const timerAtFreeze = s.actionTimerAt(0);
+    s.tick(FRAME_SECONDS, TABLE, FRAME_SECONDS);
     expect(s.currentFrame(0)).toBe(frozenFrame);
+    expect(s.actionTimerAt(0)).toBe(timerAtFreeze);
     expect(s.stateFlagsAt(0) & FrameFlag.HITSTOP_SUSPENDED).toBe(FrameFlag.HITSTOP_SUSPENDED);
+
+    // And then it releases, which is the half that was missing.
+    s.tick(FRAME_SECONDS, TABLE, FRAME_SECONDS);
+    expect(s.currentFrame(0)).toBe(frozenFrame + 1);
+    expect(s.stateFlagsAt(0) & FrameFlag.HITSTOP_SUSPENDED).toBe(0);
   });
 
   it('does not accumulate frame time while frozen', () => {
@@ -504,13 +519,35 @@ describe('ActionStateStorage — robustness', () => {
 
   it('excludes frozen time from the action clock', () => {
     // A freeze must not consume the animation it is freezing.
+    //
+    // The invariant is stated as a RELATION rather than as a frozen snapshot: the
+    // action clock must always equal `frames * step`. That is exactly what "frozen
+    // time is excluded" means, and unlike the snapshot form it keeps holding after
+    // the freeze lifts — so it tests the accounting instead of the deadlock.
     const s = makeStorage();
     s.startAction(0, 3, 0.5, FrameFlag.NONE, TABLE);
     s.tick(FRAME_SECONDS, TABLE, FRAME_SECONDS);
     expect(s.stateFlagsAt(0) & FrameFlag.HITSTOP_SUSPENDED).toBe(FrameFlag.HITSTOP_SUSPENDED);
-    const atFreeze = s.actionTimerAt(0);
-    for (let i = 0; i < 10; i++) s.tick(FRAME_SECONDS, TABLE, FRAME_SECONDS);
-    expect(s.actionTimerAt(0)).toBe(atFreeze);
+
+    let sawFrozenTick = false;
+    for (let i = 0; i < 10; i++) {
+      const before = s.actionTimerAt(0);
+      const frameBefore = s.currentFrame(0);
+      s.tick(FRAME_SECONDS, TABLE, FRAME_SECONDS);
+      const frameMoved = s.currentFrame(0) !== frameBefore;
+      const timerMoved = s.actionTimerAt(0) !== before;
+      // Both clocks stop together or not at all. A frame that advances while the
+      // clock stands still is the silent half of the animation-jump bug.
+      expect(frameMoved).toBe(timerMoved);
+      if (!frameMoved) {
+        sawFrozenTick = true;
+      }
+      expect(s.actionTimerAt(0)).toBeCloseTo(s.currentFrame(0) * FRAME_SECONDS, 6);
+    }
+
+    // If no tick was ever frozen, this suite is not testing the thing it claims.
+    expect(sawFrozenTick).toBe(true);
+    expect(s.actionTimerAt(0)).toBeCloseTo(s.currentFrame(0) * FRAME_SECONDS, 6);
   });
 
   it('never reports past-duration for an action with no authored length', () => {

@@ -72,6 +72,44 @@ interface RuntimeOverlayCoordinatorConfig {
   spawnSystem: SpawnSystem;
   inventorySystem: InventorySystem;
   weaponSystem: WeaponSystem;
+  /**
+   * Only for `getArmPoseDebug()`, which is the console's read on the mob pose
+   * systems. Structural rather than the concrete class because the coordinator
+   * does not need to know what a `DummyEnemySystem` is beyond that one call.
+   */
+  dummyEnemySystem: {
+    getArmPoseDebug(): {
+      override: number | null;
+      packAiBound: boolean;
+      total: number;
+      rows: Array<{
+        handle: number;
+        entityId: string | null;
+        pivotL: boolean;
+        pivotR: boolean;
+        pose: number | null;
+        aggro: boolean | null;
+        legPivotL: boolean;
+        legPivotR: boolean;
+        planarSpeed: number | null;
+        legAngleL: number | null;
+        spatialTier: string | null;
+        /**
+         * The two gates `DummyEnemyVisualSync.sync()` applies before it samples
+         * planar speed or poses the legs. Reported because a mob that never
+         * reaches either reads exactly like a mob that is merely standing still,
+         * and those need opposite fixes.
+         */
+        hasVisualEntity: boolean;
+        hasKernelRow: boolean;
+        /** The last position the visual sync sampled off the mob's transform. */
+        lastVisX: number | null;
+        lastVisZ: number | null;
+        /** Frames in which the sample was actually differenced. */
+        planarSamples: number;
+      }>;
+    };
+  };
   undoRedoSystem: UndoRedoSystem;
   prefabSystem: PrefabSystem;
   saveLoadManager: SaveLoadManager | null;
@@ -371,6 +409,7 @@ export class RuntimeOverlayCoordinator {
           worldObjectAuthorityService: this.config.worldObjectAuthorityService,
           inventorySystem: this.config.inventorySystem,
           weaponSystem: this.config.weaponSystem,
+          dummyEnemySystem: this.config.dummyEnemySystem,
           undoRedoSystem: this.config.undoRedoSystem,
           prefabSystem: this.config.prefabSystem,
           saveLoadManager: this.config.saveLoadManager,

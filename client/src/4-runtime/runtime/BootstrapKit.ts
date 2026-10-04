@@ -38,6 +38,7 @@ export { InteractionManager } from '../../2-systems/gameplay/systems/interaction
 export { PickupSystem } from '../../2-systems/gameplay/systems/interaction/PickupSystem';
 export { InventoryGridManager } from '../../2-systems/gameplay/systems/inventory/InventoryGridManager';
 export { ToolbarSystem } from '../../2-systems/gameplay/systems/inventory/ToolbarSystem';
+export { InventoryPickupService } from '../../2-systems/gameplay/systems/inventory/InventoryPickupService';
 export { DataRegistry } from '../../2-systems/gameplay/systems/gas/DataRegistry';
 export { EntityAttributeStore } from '../../2-systems/gameplay/systems/gas/AttributeContainer';
 export { EffectSystem } from '../../2-systems/gameplay/systems/gas/EffectSystem';

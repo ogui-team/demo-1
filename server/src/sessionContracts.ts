@@ -20,6 +20,14 @@ export interface RoomCreateOptions {
   roundDurationSec?: number;
   spawnPoints?: Vec3[];
   botCount?: number;
+  /**
+   * A world rather than a match: no round clock, no kill limit, and no teardown when the
+   * room empties. See `RoundState.persistent` for why this is not `killLimit: 0`.
+   *
+   * Optional and defaulted, so a host that has not heard of it gets the round-based room
+   * every existing caller expects.
+   */
+  persistent?: boolean;
 }
 
 export interface LobbyPlayerState {
@@ -75,6 +83,8 @@ export interface LobbyRoom {
   maxPlayers: number;
   killLimit: number;
   roundDurationSec: number;
+  /** See `RoomCreateOptions.persistent`. */
+  persistent: boolean;
   spawnPoints: Vec3[];
   stagedWorldObjects: Map<string, LobbyWorldObjectState>;
   botCount: number;

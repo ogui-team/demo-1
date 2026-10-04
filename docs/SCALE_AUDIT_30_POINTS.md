@@ -12,6 +12,12 @@
 | TEILWEISE | 15 | 1, 3, 7, 10, 12, 15, 16, 18, 19, 21*, 22, 24, 26, 28, 30 |
 | FEHLT | 10 | 4, 6, 11, 14, 17, 20, 21, 23, 27, 29 |
 
+> **Diese Zählung ist der Stand vom 2026-10-03 und ist überholt.** Nachgemessen am 2026-10-04:
+> 9, 23, 26 und 27 sind **erledigt** (siehe „Erledigt seit diesem Audit"), 7 ist implementiert und
+> wartet auf Messung, und **25 ist von TEILWEISE nach FEHLT gefallen** — der Kompressor hat keine
+> Aufrufer. Die Zahlen oben bleiben als datierter Ausgangspunkt stehen; wer nachzählt, benutzt die
+> Korrekturen im Text.
+
 > Korrektur zur Einordnung aus der Aufgabenstellung: **Punkt 25 ist nicht „halb"** — der Delta-Compressor ist vollständig implementiert, aber per `const forceFull = true` abgeschaltet. Das ist ein Einzeiler, kein Feature.
 > Punkt 21 ist als „CPU statt GPU" bewertet, nicht als „fehlt" — die CPU-Variante ist performant und deterministisch, WebGPU wäre reine Neuorientierung, kein Defizit.
 
@@ -270,7 +276,109 @@ Für Silkroad-Karawanen (Punkt 14 der Bibel) gibt es im Frontier-Metainhalt **ke
 
 ---
 
-### 16. Bit-Packed Affix-System — TEILWEISE (Affixes als Struktur-JSON, kein Bitmask-Encoding)
+### 16. Bit-Packed Affix-System — **AUDIT-FALSCH, aber die Lücke wurde gefunden und geschlossen** · 2026-10-04
+
+> **Die Erstfassung dieses Punkts ist an der Prämisse gescheitert, nicht an der Umsetzung.** Sie
+> behauptete: „Item-Daten gehen als JSON über die Leitung, mit vollen Affix-Listen pro Drop-Event,
+> und Loot-Filter sind Objekt-Vergleiche." Nachgemessen:
+>
+> - **Affixes gehen nicht über die Leitung.** `FrontierLootDrop` deklariert `affixes?: string[]`
+>   (`FrontierPackRuntime.ts:154`), aber `createLootRoller` (`FrontierLootTable.ts:190-195`)
+>   konstruiert ausschließlich `{ itemId, quantity, position, worldObjectId }`. Das Feld wird
+>   **nie befüllt**. Dasselbe gilt für `enhancementLevel`, `isCorrupted` und `sourceTableId`.
+> - **Der Affix-Roll passiert clientseitig beim Aufheben** — `rollLootAffixes` wird von
+>   `FrontierLootService.ts:342` aufgerufen, nie vom Server.
+> - Der Server liest die Felder trotzdem (`GameSession.ts:2230-2232`, mit `?? 'loot_low'` als
+>   Fallback) und schreibt sie in den Item-Sack (`ServerInventoryWriter.ts:102`). Die Kette ist
+>   vollständig gebaut und an ihrem Ursprung leer.
+>
+> **Für das Bit-Packing selbst wäre es billiger als BigUint64, aber es gibt nichts zu packen.**
+> Es gibt genau 6 Affixes (`FrontierLootContract.ts:54-61`) und `rollLootAffixes` zieht ohne
+> Ersetzen (`pool.splice`), also ist die Menge eine echte Teilmenge von 6 Elementen → **6 Bit, ein
+> Byte** statt eines String-Arrays. Das ist die richtige Kodierung — aber sie gehört in einen
+> Kanal, den es nicht gibt.
+
+**Der eigentliche Befund ist ein Gameplay-Bug, kein Performance-Thema — mit einer Korrektur an mir selbst:**
+
+`FrontierLootDrop.enhancementLevel` trägt eine ausführliche Begründung, warum der Roll beim Tod
+statt beim Aufheben passiert: *„Rolling again at pickup would mean a player could reroll by walking
+away and coming back."* Der Affix-Roll passiert tatsächlich beim Aufheben (`FrontierLootService.ts:342`),
+clientseitig — also ist er genau das, was die Begründung verhindern will. **Loot ist rerollbar.**
+
+**Was ich zuerst falsch benannt habe — zweimal, und die zweite Korrektur ist die wichtige:**
+
+1. Ich hatte als Ursache genannt, `attemptSmithRoll` habe null Produktionsaufrufe. Falsch: es ist der
+   **Amboss-Roll (+1..+12)** (`FrontierSmithRoll.ts:2`), nicht der Drop-Roll, und seine null Aufrufe
+   sind **dokumentiert und beabsichtigt** (`FrontierSmithRoll.ts:19-27`: *„the wiring that feeds it is
+   deliberately absent rather than faked"*).
+2. Ich habe daraus geschlossen, **Loot sei rerollbar**. **Das ist ebenfalls falsch.** Der Affix-Roll
+   passiert beim Tod, nicht beim Aufheben: `handleEnemyKilled` → `rollDrop`
+   (`AureliaFrontierRuntimeDirector.ts:1884`), und der Grant ist **explizit verzögert**
+   (`{ deferGrant: true }`, Kommentar Z1874-1878: *„The roll decides what dropped; it does NOT hand it
+   over… Rolling and granting in the same breath is what would have produced two war scythes"*). Der
+   Roll passiert also **einmal**, das Ergebnis reist am Boden-Drop mit. Der Schutz funktioniert.
+
+**Was tatsächlich übrig bleibt, und es ist viel kleiner:**
+
+Es gibt **zwei unabhängige Loot-Systeme**, und nur eines davon ist serverautoritativ:
+
+| | Pack-Mob-Drop | Elite-/Consumable-Drop |
+|---|---|---|
+| Ort | `server/src/actor/FrontierLootTable.ts` | `client/src/.../FrontierLootService.ts` |
+| Autorität | Server | Client |
+| Affixes | **keine** | 1..2, beim Tod gerollt |
+| Grant | Welt-Objekt zum Aufheben (`_placeLootDrop`) | verzögert auf den Boden-Drop |
+
+Der einzige konkrete Befund: **`_placeLootDrop`'s Metadaten-Zweig ist toter Code.** Er persistiert
+`enhancementLevel`/`isCorrupted`/`affixes`/`sourceTableId` nur wenn `drop.enhancementLevel !== undefined`
+(`GameSession.ts:2244`) — und `createLootRoller` setzt nur vier Felder. Der Zweig kann nie laufen.
+Sein Kommentar beschreibt einen Schutz gegen Rerollen, den es hier nicht braucht (dieser Pfad hat
+keine Affixes) und den der andere Pfad korrekt hat.
+
+Das ist kein Reroll-Bug. Es ist eine Phase-4-Mechanik, die nie angeschlossen wurde, plus zwei
+ loot-Systeme mit zwei Autoritäten — was die interessantere Frage aufwirft, aber eine
+Architekturentscheidung ist und keine Audit-Position.
+
+### Was am 2026-10-04 gebaut wurde
+
+**Die tatsächliche Lücke war kein Reroll, sondern ein Paritätsloch.** Die Affix-Mechanik hängt an
+`DUMMY_ENEMY_KILLED`, das nur der lokale `DummyEnemySystem` emittiert
+(`DummyEnemySystem.ts:4443`; `bootstrapClientRuntime.ts:1680`: *"Kills in singleplayer come from the
+client"*). Im Mehrspieler simuliert der Server den Pack, das Event feuert nie, und ein Elite droppte
+ein Plain-Item. **Die Affix- und Brand-Mechanik war Singleplayer-only.**
+
+| | Singleplayer | MP, vorher | MP, jetzt |
+|---|---|---|---|
+| Affixes auf Elite-Gear | 1..2 | **keine** | 1..2 |
+| Plus-Level / Corruption | nur Amboss | — | nur Amboss (unverändert) |
+| Gold-Bonus Elite | ja | nein | **nein, bewusst offen** |
+| Unabhängiger Consumable-Roll | ja | nein | **nein, bewusst offen** |
+
+1. `packages/shared-contracts/src/gameplay/frontier-loot.ts` — Affix-Universe, **Bitordnung**,
+   `encode`/`decode`, der Draw und `isFrontierAffixableItem`. Sechs Affixes ohne Duplikate → ein Byte.
+   Ein Drift-Guard prüft über 300 Seeds, dass der Client-Draw exakt das Shared-Resultat liefert.
+2. `createLootRoller` rollt für **Elite-Gear** jetzt Affixes und hängt sie als
+   `{ enhancementLevel: 0, isCorrupted: false, affixes, sourceTableId }` an den Drop. Damit greift der
+   seit Phase 4 existierende, aber nie erreichte Zweig in `_placeLootDrop` (`GameSession.ts:2244`)
+   zum ersten Mal. Die Kette dahinter — `_readDropMetadata` validiert und credittet — war bereits
+   vollständig.
+3. **Nicht gemacht, und benannt:** der Gold-Bonus und der unabhängige Consumable-Roll aus
+   `FrontierLootService.rollEliteDrop`. Das sind Loot-Tabellen-Entscheidungen, keine fehlende
+   Verdrahtung — sie zu bauen wäre eine Difficulty-Änderung.
+
+`enhancementLevel: 0` ist bewusst nicht „kein Level": `ServerInventoryWriter` behandelt ein fehlendes
+Level als stackbares Plain-Item und ein vorhandenes als eigene Instanz. Ein affixiertes Schwert muss
+eine eigene Inventarzeile sein, sonst stapelt es sich mit einem plainen und die Affixes gehören
+whichever zuerst aufgehoben wurde.
+
+**Punkt 16 selbst bleibt inhaltlich offen** und seine Prämisse weiterhin falsch: es gibt keinen
+Loot-Kanal, auf dem die Bit-Maske transportiert würde. Die Kodierung liegt jetzt bereit, ungenutzt.
+
+**Nicht angefasst**, weil der Fix in `client/src/2-systems/gameplay/systems/frontier/` liegt, wo
+parallel gearbeitet wird, und weil er das Verhalten des Aufnehmens ändert.
+
+**Original-Bewertung der Erstfassung:** „Affix-Roll + Auflösung existieren, Kodierung ist
+JSON-Array; kein `BigUint64`" — zutreffend, aber gegen eine Leitung, die es nicht gibt.
 
 `ItemInstanceSystem.ts` rollt Affixes:
 - `AFFIX_COUNT_BY_RARITY` („How many affixes each rarity tier generates", Z55)
@@ -409,11 +517,33 @@ Der Sweep-Code in `VoxelBodyPhysics` zeigt, dass die Lösung im Repo schon einma
 
 ---
 
-### 25. Network Delta-Compression & Snapshot-Interpolation — TEILWEISE, aber der Kern ist fertig und abgeschaltet
+### 25. Network Delta-Compression & Snapshot-Interpolation — VERDRAHTET (default off) · 2026-10-04
 
-**Delta-Compressor: vollständig implementiert, per `const` tot.**
-- `SnapshotBroadcast.computeDelta()` — 27 verglichene Felder, `compareVec3` mit Positions-Epsilon 0.001.
-- `SnapshotBroadcast.ts:170` — `const forceFull = true;`. Der Kommentar Z159–168 sagt ausdrücklich: erst Baseline auf `true`, dann umschalten. Bestätigt in drei Handover-Dokumenten und `scripts/verify-consolidation.ps1:99–101`.
+> **Korrektur an der Erstfassung, und was daraus wurde.** Die Erstfassung bewertete Punkt 25 als
+> „TEILWEISE, Kern fertig, per `const forceFull = true` abgeschaltet — ein Einzeiler". Das war
+> **falsch**: `computeDelta` (`SnapshotBroadcast.ts:419`) hatte null Aufrufer, ein Wechsel auf `false`
+> hätte nichts außer dem Zähler `forcedRefreshes` geändert, und `deltaMode` war nur ein Etikett.
+>
+> **Der eigentliche Blocker war nicht der Kompressor, sondern die Kodierung unveränderter Entities.**
+> `ReplicationSystem.applySnapshots` (`ReplicationSystem.ts:258`) ruft `cleanupRemovedEntities` bei jedem
+> nicht-leeren Snapshot auf und löscht jede Entity, die nicht im Payload steht. Ein Delta, das eine
+> unveränderte Entity weglässt, löscht sie — 60 Hz, für jeden ruhenden Mob, jedes Prop und jeden Spieler.
+>
+> **Die Lösung ohne Vertragsänderung:** eine unveränderte Entity wird als `{ id, position }` gesendet —
+> nicht weggelassen. `position` ist dabei **Pflicht**, weil `MultiplayerClient._toForcedNetworkSnapshot`
+> mit `.filter((entity) => entity.position)` beginnt: ein Record ohne Position fällt schon dort raus und
+> wäre danach genau die Abwesenheit, die als Löschung gelesen wird. Genau das war der Fehler in der
+> ersten Fassung dieser Implementierung, und der Test dafür heißt
+> *"always sends a position, because the client drops records without one"*.
+>
+> **Was es wirklich spart:** alles **nach** der Position. Ein ruhendes Entity kostet eine Position und
+> sonst nichts; ein bewegtes Entity spart seine 27 anderen Felder. Der Gewinn ist also **modest** und
+> konzentriert sich auf statische und ruhende Entities — eine bewegende Horde ist der Bit-Mask-Kanal
+> (`FrontierPackSnapshot`), nicht dieser.
+>
+> **Eingeschaltet mit `SNAPSHOT_ENTITY_DELTA=1`.** Default aus zwei Gründen: die Suite war previously
+> nicht grün, und dieser Pfad war noch nie in einem echten Lauf. Er hat Unit-Tests, aber keine
+> Zwei-Browser-Messung.
 
 **Mob-Packs sind besser und aktiv:** `FrontierPackSnapshot.ts` — Bitmask `s: encodePackState(...) | (healthChanged ? PackStateBits.Dirty : 0)`, HP nur bei Änderung, `generation`-Guard gegen Slot-Recycling-Zustandslecks, Positionen auf 3 Dezimalen gerundet. **Das ist genau das Bitmask-Delta-Muster aus Punkt 25 der Bibel, verdrahtet und in Produktion.**
 
@@ -528,7 +658,7 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 | 13 | Prediction & Reconciliation | **GUT** | Vollständig inkl. serverseitiger Lag-Compensation über History-Frames | `server/src/session/combatValidationRuntime.ts` |
 | 14 | Boids / Flocking | FEHLT | Nur Separation (Anti-Überlappung), kein Flocking; Doku nennt es Boid-Separation | `frontier/FrontierCrowdSystem.ts` |
 | 15 | Deferred Decals | TEILWEISE | Deferred-Splat-Technik existiert (für Blut), aber keine AoE-Flächen existieren | `render/BloodSplatField.ts` |
-| 16 | Bit-Packed Affixes | TEILWEISE | Affix-Roll + Auflösung existieren, Kodierung ist JSON-Array; kein `BigUint64` | `gas/ItemInstanceSystem.ts` |
+| 16 | Bit-Packed Affixes | **AUDIT-FALSCH** | Affixes gingen nie über die Leitung. Der echte Befund war ein SP/MP-Paritätsloch: die Affix-Mechanik hängt an `DUMMY_ENEMY_KILLED` und lief im MP nie. **Geschlossen** — der Server rollt jetzt Affixes für Elite-Gear. Die Bit-Maske selbst bleibt ungenutzt | `actor/FrontierLootTable.ts:190` |
 | 17 | Server Fog of War | FEHLT | Null Treffer serverseitig; Client-Visibility ≠ Server-Filter → **Wallhack** | — (fehlt) |
 | 18 | Audio Voice-Manager | TEILWEISE | HRTF-Panning + deterministisches Jitter gut; **kein** Voice-Limit, keine Priorität | `audio/AudioEngine.ts:117` |
 | 19 | FBO Blood-Splatting | TEILWEISE | Deferred Depth-Reconstruction ja, aber Splats faden statt zu persistieren | `render/BloodSplatField.ts` |
@@ -537,7 +667,7 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 | 22 | Fixed-Point Math | TEILWEISE | PCG32/Mulberry32/Hash gut; Simulation in IEEE-754, kein `Fixed`-Typ | `sdk/deterministic-utils.ts:165` |
 | 23 | Hi-Z Occlusion | FEHLT | O(N)-`intersectsSphere`-Loop; `frustumCulled = false`; Dither-Treiber ohne Aufrufer | `rendering/CullingSystem.ts:320` |
 | 24 | CCD / Swept Bodies | TEILWEISE | Rapier ohne `setCcdEnabled`; echter Sweep nur in `minecraft_slice` | `physics/RapierPhysicsKernel.ts:112` |
-| 25 | Delta-Compression | TEILWEISE | `computeDelta` fertig, aber `forceFull = true`; Pack-Bitmask aktiv | `snapshot/SnapshotBroadcast.ts:170` |
+| 25 | Delta-Compression | **verdrahtet, default off** | `computeDelta` war unbenutzt; jetzt im Payload-Pfad, unveränderte Entities als `{id, position}` statt weggelassen. `SNAPSHOT_ENTITY_DELTA=1` | `snapshot/SnapshotBroadcast.ts:419` |
 | 26 | Ring-Event-Bus | TEILWEISE | `ImpactBus` + `KernelCommandQueue` echt zero-alloc; globaler Bus `[...bucket]` | `foundation/EventBus.ts:44` |
 | 27 | OffscreenCanvas | FEHLT | Kein OffscreenCanvas; Worker gebaut, konfiguriert, **nie instanziiert** | `workers/ChunkSeedWorker.ts` |
 | 28 | PRNG Map-Seeds | TEILWEISE | PCG32 stark, aber `hash2` seed-los; Welt ist ein PlaneGeometry-Blob | `spatial/aurelia-terrain.ts:226` |
@@ -548,22 +678,54 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 
 ## Was die Engine wirklich braucht
 
-### Sofort — Einzeiler, hohe Wirkung
+### ~~Sofort — Einzeiler, hohe Wirkung~~ · **gestrichen 2026-10-04**
 
-**`SnapshotBroadcast.ts:170`: `const forceFull = true` → `false`.**
-Der Delta-Compressor ist vollständig, getestet und dokumentiert. Drei Handover-Dokumente und ein Verify-Skript halten den Schalter fest. Das ist die höchste Wirkung pro Byte in der ganzen Liste — und der Kommentar warnt nur, dass man es erst nach einer Baseline umschalten soll.
+Die Erstfassung empfahl hier `SnapshotBroadcast.ts:170`: `const forceFull = true` → `false`, als
+"höchste Wirkung pro Byte in der ganzen Liste". **Diese Empfehlung war falsch** — `computeDelta`
+hatte keine Aufrufer, der Wechsel hätte nichts bewirkt.
 
-### Billig und direkt — die "letzte Verdrahtung"-Fünf
+Was tatsächlich fehlte, war keine Zeile, sondern eine Kodierungsentscheidung:
 
-Fünf Punkte scheitern am selben Muster: die Infrastruktur ist fertig, nur der letzte Schritt fehlt.
+| # | Was wirklich fehlte | Wo | Stand |
+|---|---|---|---|
+| 25a | `computeDelta` in den Payload-Pfad einhängen | `SnapshotBroadcast.ts` | erledigt |
+| 25b | Festlegen, wie eine **unveränderte** Entity über die Leitung geht | `ReplicationSystem.ts:258` | erledigt: `{ id, position }` |
 
-| # | Was fehlt | Wo |
+Die Entscheidung bei 25b fiel zugunsten der kleinstmöglichen Vertragsänderung: die Entity wird
+**nicht weggelassen**, sondern als Positions-Delta geschickt. Damit braucht der Client keine
+Änderung — `applySnapshot` ist für einen Record ohne `transform.rotation` und ohne
+`replicated`-Felder bereits auf No-Op (`ReplicationSystem.ts:221`, `:234`). Die Alternative
+(explizite Menge der „betrachteten" Ids, oder `cleanupRemovedEntities` nur bei Full) wäre größer
+gewesen und hätte eine zusätzliche Fehlerquelle geschaffen.
+
+**Bis zu einer Zwei-Browser-Messung bleibt `forceFull = true` die korrekte Wahl** — nicht, weil der
+Pfad unsicher ist, sondern weil er nie in einem echten Lauf war.
+
+### Erledigt seit diesem Audit (2026-10-04 am HEAD nachgemessen)
+
+Die „letzte Verdrahtung"-Fünf ist zu vier von fünf geschlossen:
+
+| # | Status | Beleg |
 |---|---|---|
-| 27 | `new Worker(new URL(...ChunkSeedWorker))` | ein Aufruf + ein webpack-Entry |
-| 23 | Aufrufer für `EntityRenderer.setOcclusionVisibility` | ein Treiber (Hook ist da, Doku sagt "DRIVER MISSING") |
-| 26 | `ImpactBus`-Muster auf den globalen Bus | `[...bucket]` → Index-Ring, 30+ Emitter |
-| 7 | `_broadcastAll` → per-Player-Filter für Mob-Packs | ein AoI-Gate |
-| 9 | `<meta http-equiv>` in `index.html` | 2 Zeilen, macht Static-Hosts SAB-fähig |
+| 9 | **erledigt** | `<meta http-equiv>` in `client/src/index.html:27-28` |
+| 23 | **erledigt** | `DriverOcclusionPass` existiert, in `EngineBootstrapCore.ts:422` verdrahtet, Default aus, per Query-Parameter aktivierbar |
+| 26 | **erledigt** | `EventBus` ohne `[...bucket]`-Kopie; Test `test/core/EventBus.test.ts` sichert die Reentrancy ab |
+| 27 | **erledigt** | `ChunkSeedWorkerPool` instanziiert `new Worker(...)` (`ChunkSeedWorkerPool.ts:146`), verdrahtet in `EngineBootstrapCore.ts:381`, `?chunks=0` als A/B-Schalter |
+| 7 | **implementiert, default off** | `server/src/actor/PerPlayerPackSnapshotRouter.ts`, Env-Schalter `FRONTIER_PACK_AOI=1`, Telemetrie unter `/status` → `frontierPackAoi` |
+
+### Die "letzte Verdrahtung"-Fünf — am 2026-10-04 nachgemessen
+
+Fünf Punkte scheiterten am selben Muster: die Infrastruktur ist fertig, nur der letzte Schritt fehlt.
+**Vier davon sind inzwischen geschlossen** (Tabelle oben). Die Liste bleibt als Historie, damit der
+Abschluss datiert bleibt:
+
+| # | Was fehlte | Stand 2026-10-04 |
+|---|---|---|
+| 27 | `new Worker(new URL(...ChunkSeedWorker))` | erledigt |
+| 23 | Aufrufer für `EntityRenderer.setOcclusionVisibility` | erledigt |
+| 26 | `ImpactBus`-Muster auf den globalen Bus | erledigt |
+| 7 | `_broadcastAll` → per-Player-Filter für Mob-Packs | implementiert, default off |
+| 9 | `<meta http-equiv>` in `index.html` | erledigt |
 
 ### Größte Lücke bei gleicher Investition
 
@@ -578,7 +740,7 @@ Fünf Punkte scheitern am selben Muster: die Infrastruktur ist fertig, nur der l
 Nicht jede Lücke ist eine Lücke:
 - **Punkt 21 (WebGPU Compute)** — die CPU-Variante ist nullallokiert und deterministisch. Das wäre eine Neuorientierung mit hohem Risiko für eine Kapazität, die heute nicht angestrebt wird.
 - **Punkt 23 (Hi-Z)** — bei 15 440 Instanzen in 9 Sectors ist ein O(N)-Frustum-Pass vertretbar.
-- **Punkt 6 (Binärprotokoll)** — macht erst nach `forceFull = false` Sinn. Vorher komprimiert man Full-Snapshots binär, was den falschen Engpass optimiert.
+- **Punkt 6 (Binärprotokoll)** — macht erst nach Punkt 25 Sinn, und Punkt 25 ist inzwischen selbst ein Vertragsproblem (25a/25b). Vorher komprimiert man Full-Snapshots binär, also den falschen Engpass.
 
 ---
 

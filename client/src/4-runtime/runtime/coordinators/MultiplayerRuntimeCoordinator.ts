@@ -124,6 +124,17 @@ interface MultiplayerRuntimeCoordinatorConfig {
 export class MultiplayerRuntimeCoordinator {
   private readonly engineController: MultiplayerEngineControllerAuthority;
   private readonly mpClient: MultiplayerClient;
+
+  /**
+   * The character id the server minted for this client, once it has told us.
+   *
+   * Cached so a second join is one socket open rather than a second round trip, and — more to
+   * the point — so the join path does not depend on a fetch succeeding twice. A cache that was
+   * dropped on failure would re-send `null`, and a player on a flaky connection would
+   * intermittently spawn as the default sheet and intermittently not, which is far worse than
+   * either consistent answer.
+   */
+  private ownedCharacterId: string | null = null;
   private readonly networkSyncSystem: NetworkSyncSystem;
   private readonly playerModelSystem: PlayerModelSystem;
   private readonly weaponSystem: WeaponSystem;
@@ -522,13 +533,10 @@ export class MultiplayerRuntimeCoordinator {
     httpUrl?: string;
     backendFingerprint?: string;
   }): void {
-    void this.runAfterAuthLock('host', () => {
+    void this.runAfterAuthLock('host', async () => {
       this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
       this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
-      this.mpClient.setPendingFrontierCharacter(
-        this.getLobbyFrontierArchetypeId(),
-        this.getLobbyFrontierAllocation(),
-      );
+      await this.stageOwnedCharacter(config.httpUrl ?? this.resolveRuntimeHttpUrl());
       this.prepareMultiplayerLobby('host_lobby');
       // Armed AFTER prepareMultiplayerLobby: that call closes any previous
       // socket, which emits `disconnected`. Arming first would let the failure
@@ -560,13 +568,10 @@ export class MultiplayerRuntimeCoordinator {
     backendFingerprint?: string;
     allowLateJoin?: boolean;
   }): void {
-    void this.runAfterAuthLock('join', () => {
+    void this.runAfterAuthLock('join', async () => {
       this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
       this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
-      this.mpClient.setPendingFrontierCharacter(
-        this.getLobbyFrontierArchetypeId(),
-        this.getLobbyFrontierAllocation(),
-      );
+      await this.stageOwnedCharacter(config.httpUrl ?? this.resolveRuntimeHttpUrl());
       this.prepareMultiplayerLobby('join_lobby');
       this.logLobbyAttempt('join', '', config.roomId, config.wsUrl ?? this.resolveRuntimeWsUrl());
       this.transitionEngineState('lobby', 'join_lobby');
@@ -635,7 +640,7 @@ export class MultiplayerRuntimeCoordinator {
     });
   }
 
-  private async runAfterAuthLock(action: 'host' | 'join', callback: () => void): Promise<void> {
+  private async runAfterAuthLock(action: 'host' | 'join', callback: () => void | Promise<void>): Promise<void> {
     const globalAuthLock = this.getGlobalAuthLockPromise();
     if (globalAuthLock) {
       try {
@@ -645,7 +650,11 @@ export class MultiplayerRuntimeCoordinator {
       }
     }
 
-    callback();
+    // Awaited, not fired. The callback registers the character with the server, and a join that
+    // raced ahead of it would carry a null `characterId` and arrive as the default sheet — a
+    // silent wrong answer on the FIRST join after the change, which is exactly the join every
+    // existing player makes.
+    await callback();
   }
 
   private getGlobalAuthLockPromise(): Promise<unknown> | null {
@@ -1077,25 +1086,71 @@ export class MultiplayerRuntimeCoordinator {
   }
 
   /**
-   * The D2 class id from the persisted character sheet, read at join time
-   * rather than from state: the sheet is a localStorage commitment written on
-   * confirm, so there is no state path to mirror. Null when no valid sheet is
-   * stored, which is what lets the server fall back to its own default instead
-   * of being handed a class the player never chose.
+   * Make the server own this player's character, then stage its id for the join payload.
+   *
+   * WHY THIS RUNS BEFORE EVERY JOIN
+   * ------------------------------
+   * The join payload used to carry the sheet. It carries a `characterId` now, and a character
+   * that exists only in `localStorage` has no id — so without this call every existing player
+   * would arrive with no character and silently spawn as the archetype's base sheet, losing the
+   * fifteen points they spent. This is the migration, and it runs on the join path rather than
+   * at boot because the join is the moment the character has to exist.
+   *
+   * `POST /characters` IS CREATE-OR-FETCH, so calling it on every join is correct rather than
+   * wasteful: after the first call the body is ignored and the server's copy comes straight
+   * back. `localStorage` is the SEED, not the record — which is the whole point.
+   *
+   * NEVER BLOCKS THE JOIN. If this fails — offline, a server without the endpoint, a rejected
+   * sheet — the staged id stays null and the server falls back to the archetype's base sheet,
+   * which is exactly what an unreadable sheet produced before. A character fetch that could
+   * prevent somebody from joining would be a worse bug than the one it fixes.
    */
-  private getLobbyFrontierArchetypeId(): string | null {
-    return loadFrontierCharacterProfile()?.archetypeId ?? null;
-  }
+  private async stageOwnedCharacter(httpUrl: string): Promise<void> {
+    const known = this.ownedCharacterId;
+    if (known) {
+      this.mpClient.setPendingCharacterId(known);
+      return;
+    }
 
-  /**
-   * Point TOTALS only, straight off the validated profile — never a derived
-   * stat. The server re-derives everything from the shared table, so a client
-   * that could send a precomputed health number would be inventing its
-   * character.
-   */
-  private getLobbyFrontierAllocation(): unknown {
     const profile = loadFrontierCharacterProfile();
-    return profile ? { ...profile.allocation } : null;
+    if (!profile) {
+      // No local sheet at all. The server has nothing to create one from, and inventing a
+      // default here would mean the player's first character is chosen for them by a network
+      // call rather than by them.
+      this.mpClient.setPendingCharacterId(null);
+      return;
+    }
+
+    try {
+      const response = await fetch(`${httpUrl}/auth/characters`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: profile.name,
+          archetypeId: profile.archetypeId,
+          allocation: profile.allocation,
+          hardcore: profile.hardcore,
+          jobId: profile.jobId,
+          gender: profile.gender,
+        }),
+      });
+      // `historyApiFallback` serves index.html with HTTP 200 for every unknown path, so a 200
+      // is not evidence the endpoint exists. Gating on content-type is the only honest check,
+      // and a bare `catch {}` around the parse would turn that into a silent "no character".
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+        console.warn('[MultiplayerRuntimeCoordinator] Character registration unavailable; joining with the default sheet.');
+        this.mpClient.setPendingCharacterId(null);
+        return;
+      }
+      const body = await response.json() as { character?: { characterId?: unknown } | null };
+      const characterId = typeof body.character?.characterId === 'string' ? body.character.characterId : null;
+      this.ownedCharacterId = characterId;
+      this.mpClient.setPendingCharacterId(characterId);
+    } catch (error) {
+      console.warn('[MultiplayerRuntimeCoordinator] Could not register the character with the server.', error);
+      this.mpClient.setPendingCharacterId(null);
+    }
   }
 
   private resolveDamageDirectionFromSource(sourceId: string | undefined): 'front' | 'back' | 'left' | 'right' | null {

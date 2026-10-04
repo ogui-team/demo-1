@@ -852,6 +852,22 @@ export function migrateInventory(raw: unknown): GridInventory {
 }
 
 
+/**
+ * The four inventory mutations, over the session-bound socket.
+ *
+ * Every method returns whether the message ACTUALLY LEFT. `_send` drops silently
+ * on a closed socket, and these are request/response operations the client has
+ * already answered optimistically — so "not sent" is not a no-op, it is an
+ * optimistic change the server never heard about. The caller has to be able to
+ * tell the difference and fall back.
+ */
+export interface InventorySocketPort {
+  sendMove(instanceId: string, toX: number, toY: number): boolean;
+  sendEquip(instanceId: string, slot: EquipmentSlot): boolean;
+  sendDrop(instanceId: string): boolean;
+  sendRequest(): boolean;
+}
+
 export class InventoryGridManager {
   private playerId:   string = '';
   private inventory:  GridInventory | null = null;
@@ -1183,7 +1199,24 @@ export class InventoryGridManager {
   handleMessage(msg: Record<string, unknown>): void {
     if (msg['type'] === 'INVENTORY_SYNC') {
       this.inventory = migrateInventory(msg['inventory']);
+      // A sync is the server saying "here is the truth". It clears the last
+      // refusal, so a player who was refused once and then succeeds does not keep
+      // seeing the stale reason.
+      this.lastServerError = null;
       this._notify();
+      return;
+    }
+
+    // `INVENTORY_ERROR` used to be handled nowhere. `MultiplayerClient` demultiplexed
+    // it, emitted it locally AND on the gameBus, and nothing on either bus
+    // listened — so the server's reason for refusing a move or an equip was
+    // computed and then thrown away. Recorded here so a caller can explain itself;
+    // the matching `INVENTORY_SYNC` that the server also sends is what repairs the
+    // optimistic write, not this branch.
+    if (msg['type'] === 'INVENTORY_ERROR') {
+      const reason = typeof msg['reason'] === 'string' ? msg['reason'] : 'unknown';
+      this.lastServerError = reason;
+      console.warn(`[InventoryGridManager] Server refused the change: ${reason}`);
     }
   }
 
@@ -1230,6 +1263,35 @@ export class InventoryGridManager {
   // ── Mutations ─────────────────────────────────────────────────────────────
 
   /**
+   * The session-bound socket, when there is one.
+   *
+   * The REST routes this class used to talk to take `:playerId` from the URL and
+   * check nothing against the caller, so any anonymous HTTP client could move,
+   * equip or drop any player's inventory by guessing an id. The server has handled
+   * the same four operations over the WebSocket all along, with the player id taken
+   * from the connection — those handlers were simply never sent to.
+   *
+   * So this port is not an optimisation. It is the transport that knows who the
+   * caller is, and `send*` returning false is what routes an offline session back
+   * to REST rather than leaving a permanent client/server divergence.
+   */
+  socket: InventorySocketPort | null = null;
+
+  /**
+   * Last rejection the server reported, for a caller that wants to explain itself.
+   *
+   * Set by `handleMessage` on `INVENTORY_ERROR`. That message used to be emitted
+   * with zero listeners anywhere, so the server's reason for refusing a move or an
+   * equip was discarded and the player only saw the item spring back.
+   */
+  private lastServerError: string | null = null;
+
+  /** The most recent `INVENTORY_ERROR` reason, or null since the last success. */
+  getLastServerError(): string | null {
+    return this.lastServerError;
+  }
+
+  /**
    * Move an item to (toX, toY).
    * Applies optimistically, reverts on server rejection.
    */
@@ -1247,6 +1309,23 @@ export class InventoryGridManager {
     item.gridX  = toX;
     item.gridY  = toY;
     this._notify();
+
+    // ── Session-bound socket, preferred ────────────────────────────────────
+    //
+    // Resolved BEFORE the REST fallback, and it returns whether the message
+    // actually left: `_send` drops silently on a closed socket, which for a
+    // request/response mutation is a permanent divergence rather than a no-op.
+    if (this.socket !== null) {
+      if (this.socket.sendMove(instanceId, toX, toY)) {
+        // The server answers with `INVENTORY_SYNC`, which `handleMessage` turns
+        // into the authority. Nothing to await here — the optimistic write above
+        // is what the player sees, and the sync either confirms or is replaced by
+        // the next one.
+        return true;
+      }
+      // Socket present but closed. Fall through: the session is on its way out and
+      // REST is the only thing left that answers.
+    }
 
     try {
       const res = await fetch(
@@ -1300,6 +1379,17 @@ export class InventoryGridManager {
     // re-broadcasting to a server that has no record of this player would only
     // produce a rejection.
     if (!this.playerId || this.offlineMode) return true;
+
+    // Session-bound socket, preferred over REST for the same reason as `moveItem`:
+    // the REST equip route takes `:playerId` from the URL and checks nothing
+    // against the caller, so any anonymous HTTP client could change any player's
+    // equipment. The server has handled `INVENTORY_EQUIP` over the socket from the
+    // start and nobody sent it.
+    if (this.socket !== null) {
+      if (this.socket.sendEquip(instanceId, slot)) return true;
+      // Socket present but closed — fall through to REST, which is all that is left
+      // of this session's connection.
+    }
 
     try {
       const res = await fetch(
@@ -1445,6 +1535,27 @@ export class InventoryGridManager {
     syncEquippedFlags(this.inventory);
     projectLegacyFields(this.inventory);
     this._notify();
+
+    // Session-bound socket, preferred over REST: the REST drop route takes
+    // `:playerId` from the URL without checking it against the caller, so any
+    // anonymous HTTP client could delete any player's items.
+    //
+    // NO LOCAL SPAWN ON THIS PATH, deliberately. The optimistic splice above
+    // happens before the server has agreed, and if the server refuses it answers
+    // `INVENTORY_ERROR` plus an `INVENTORY_SYNC` that restores the inventory — but
+    // a ground entity spawned here would survive that restore and become a ghost
+    // the player can pick up a second time. Refusing to spawn is the safe half of
+    // the trade.
+    //
+    // Which means a connected drop currently removes the item and places nothing —
+    // the same defect the REST path has. Phase 2 of
+    // `docs/INVENTORY_AUTHORITY_PLAN.md` fixes that at the source, by having the
+    // SERVER place the world object when it consumes the item, at which point this
+    // branch stops spawning and simply waits for `WORLD_OBJECT_PLACE`. Spawning it
+    // here instead would mean two placements the moment that lands.
+    if (this.socket !== null) {
+      if (this.socket.sendDrop(instanceId)) return true;
+    }
 
     try {
       const res = await fetch(

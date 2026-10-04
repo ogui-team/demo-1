@@ -175,6 +175,38 @@ async function main() {
   const after = await page.evaluate(() => window.__flythroughProbe.read());
   await page.screenshot({ path: path.join(artefactDir, `harness-${stage}-${fieldKm}km-end.png`) });
 
+  /**
+   * What is actually doing the drawing.
+   *
+   * The harness launches with `--use-angle=swiftshader`, which rasterises on the
+   * CPU. That makes every fps number it produces a statement about the host's
+   * single-core rasterisation throughput and nothing at all about the engine —
+   * and SwiftShader does not implement `EXT_disjoint_timer_query_webgl2`, so the
+   * GPU time comes back `n/a` and the two `n/a` lines sit there looking like
+   * missing data rather than like the warning they are.
+   *
+   * Read from a throwaway context rather than inferred from the flags: the flags
+   * say what was requested, the renderer string says what was granted, and those
+   * are not the same thing on a machine with a real GPU that Chromium decided to
+   * ignore.
+   */
+  const renderer = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return { name: 'none', timerExtension: false };
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = debugInfo
+      ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL))
+      : String(gl.getParameter(gl.RENDERER));
+    return {
+      name,
+      timerExtension: !!gl.getExtension('EXT_disjoint_timer_query_webgl2'),
+    };
+  });
+
+  const softwareRendered = /swiftshader|llvmpipe|software|basic render|microsoft basic/i
+    .test(renderer.name);
+
   const report = {
     url,
     stage,
@@ -182,6 +214,14 @@ async function main() {
     sampledSeconds: seconds,
     viewport: { width: 1280, height: 720 },
     browser: { name: browser.browserType().name(), version: browser.version() },
+    renderer,
+    /**
+     * True when the drawing was done by the CPU. Carried into the artefact so a
+     * number cannot be quoted out of context later — the report outlives the
+     * terminal it was printed to, and a bare "observed fps 22" in a file six
+     * weeks old reads as an engine regression.
+     */
+    softwareRendered,
     reading: after,
     readings: [before, after],
     pageErrors,
@@ -192,13 +232,33 @@ async function main() {
 
   console.log('\nMEASUREMENT');
   console.log(LINE);
+
+  if (softwareRendered) {
+    // Printed above the numbers, not below them. A warning at the bottom of a
+    // report is a warning nobody reads.
+    console.log('  *** SOFTWARE RENDERING — THESE NUMBERS DO NOT DESCRIBE THE ENGINE ***');
+    console.log(`  renderer          ${renderer.name}`);
+    console.log('  Everything below is the host CPU rasterising pixels. Triangle count is');
+    console.log('  the only figure here that transfers to real hardware; fps does not.');
+    console.log('  For an engine measurement, open the dev server in a real browser');
+    console.log('  (npm run dev:client) and read the same overlay there — the GPU timer');
+    console.log('  needs a real driver, and this context has none.');
+    console.log(LINE);
+  }
+
+  console.log(`  renderer          ${renderer.name}`);
+  console.log(`  gpu timer ext     ${renderer.timerExtension ? 'present' : 'MISSING'}`);
   console.log(`  gpu ms            ${after.gpuMs > 0 ? after.gpuMs.toFixed(2) : 'n/a'}`);
-  console.log(`  gpu ceiling fps   ${after.impliedFps > 0 ? after.impliedFps.toFixed(0) : 'n/a'}`);
-  console.log(`  observed fps      ${after.observedFps.toFixed(1)}`);
-  console.log(`  cpu frame ms      ${after.cpuMs.toFixed(2)}`);
+console.log(`  gpu ceiling fps   ${after.impliedFps > 0 ? after.impliedFps.toFixed(0) : 'n/a'}`);
+  // The two lines below are the ones that get quoted, and on a software
+  // rasteriser they are the two that mean least. Labelled rather than hidden:
+  // hiding them would make the report look like it had nothing to say, and the
+  // triangle count two lines further down IS a real figure.
+  const qualifier = softwareRendered ? '  (software raster)' : '';
+  console.log(`  observed fps      ${after.observedFps.toFixed(1)}${qualifier}`);
   console.log(`  draw calls        ${after.drawCalls}`);
   console.log(`  triangles         ${after.triangles.toLocaleString('en-US')}`);
-  console.log(`  verdict           ${after.verdict}`);
+  console.log(`  verdict           ${after.verdict}${qualifier}`);
   console.log(`  terrain           ${after.terrainTriangleNote}`);
   console.log(`  shot              ${after.shotTitle} (${after.shotIndex + 1}/${after.shotCount})`);
   if (pageErrors.length > 0) {

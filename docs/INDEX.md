@@ -11,11 +11,12 @@
 **Highlights:** SystemContract replaces SystemHealthCorridor; EngineBootstrapCore.createSystemContext() is the single source of truth for context creation; registry-owned SystemContractStore (multi-instance + teardown isolation); no system-access globals; camera authority functional (editor ↔ game)
 
 **Start Here:**
-1. [SYSTEMS_OVERVIEW.md](SYSTEMS_OVERVIEW.md) — Project structure, SystemContract architecture, gameplay systems
-2. [02_ARCHITECTURE/ARCHITECTURE.md](02_ARCHITECTURE/ARCHITECTURE.md) — v0.3.1 composition layers and integration surfaces
-3. [ENGINE_OVERVIEW.md](../ENGINE_OVERVIEW.md) — Root-level overview (capabilities, SDK, agent templates)
-4. [CAMERA_MOVEMENT_DEBUGGING.md](CAMERA_MOVEMENT_DEBUGGING.md) — Camera authority model (functional) and movement
-5. [DRIFTBOMB_MODE_DEBUGGING.md](DRIFTBOMB_MODE_DEBUGGING.md) — DriftBomb lifecycle, class selection, team assignment
+1. [AGENT_DOCTRINE.md](AGENT_DOCTRINE.md) — the silent-bug shapes that already cost sessions, and the gate that now blocks them
+2. [SYSTEMS_OVERVIEW.md](SYSTEMS_OVERVIEW.md) — Project structure, SystemContract architecture, gameplay systems
+3. [02_ARCHITECTURE/ARCHITECTURE.md](02_ARCHITECTURE/ARCHITECTURE.md) — v0.3.1 composition layers and integration surfaces
+4. [ENGINE_OVERVIEW.md](../ENGINE_OVERVIEW.md) — Root-level overview (capabilities, SDK, agent templates)
+5. [CAMERA_MOVEMENT_DEBUGGING.md](CAMERA_MOVEMENT_DEBUGGING.md) — Camera authority model (functional) and movement
+6. [DRIFTBOMB_MODE_DEBUGGING.md](DRIFTBOMB_MODE_DEBUGGING.md) — DriftBomb lifecycle, class selection, team assignment
 
 ---
 

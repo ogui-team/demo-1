@@ -1084,7 +1084,15 @@ export class GizmoSystem {
     const tangent = worldDelta.clone().addScaledVector(axisDir, -worldDelta.dot(axisDir));
     const angle = this.snapValue(tangent.length() * 2, this.snapSettings.rotate);
     const camDir = this.camera!.getWorldDirection(new THREE.Vector3());
-    const sign = axisDir.cross(worldDelta).dot(camDir) >= 0 ? 1 : -1;
+    // THREEREE'S VECTOR API IS HALF IN-PLACE. `axisDir.cross(worldDelta)`
+    // overwrites the RECEIVER, so this line used to leave `axisDir` as the cross
+    // product instead of the rotation axis. `setFromAxisAngle` then built the
+    // quaternion from a non-unit vector — |q|^2 became 0.8276, and three.js
+    // turns a non-unit quaternion on a scene-graph node into an implicit scale,
+    // which is why the arrows visibly stretched and shrank while the object
+    // turned. `crossVectors(a, b)` writes into a fresh result; clone() does the
+    // same here. Never mutate a vector you still need as an axis.
+    const sign = axisDir.clone().cross(worldDelta).dot(camDir) >= 0 ? 1 : -1;
     const deltaRotation = new THREE.Quaternion().setFromAxisAngle(axisDir, sign * angle);
     const centroid = this.dragStartCentroid;
 

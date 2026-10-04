@@ -145,4 +145,79 @@ describe('PlayerPossessionService editor cleanup', () => {
     expect(body.isStatic).toBe(true);
     expect(body.gravityScale).toBe(0);
   });
+
+  // The editor→play handoff writes the spawn through `forceLocalState`, which
+  // only touches the ENTITY store. The kernel buffer that actually places the
+  // player's mesh is a second store, and possession used to leave it at the
+  // origin — so the pawn rendered at the world origin while the camera stood at
+  // the editor camera, and then walked away from (0, 0, 0) on first input.
+  describe('kernel position seeding', () => {
+    it('seeds the kernel store on a camera-grounded possession', () => {
+      const syncKernelPlayerPosition = vi.fn();
+      const possessed = new PlayerPossessionService({
+        networkSyncSystem: { forceLocalState } as unknown as NetworkSyncSystem,
+        syncKernelPlayerPosition,
+        getLocalPlayerId: () => 'local_freeplay_player',
+      });
+      entities = [entity('local', 'LocalPlayer', { localPlayer: {} })];
+      const camera = new THREE.PerspectiveCamera();
+      camera.position.set(7, 8, 9);
+      camera.updateMatrixWorld(true);
+      mocks.getEngineCamera.mockReturnValue(camera);
+
+      expect(possessed.possessFromEditorCamera().success).toBe(true);
+      expect(syncKernelPlayerPosition).toHaveBeenCalledOnce();
+      expect(syncKernelPlayerPosition).toHaveBeenCalledWith(
+        'local_freeplay_player',
+        expect.objectContaining({ x: expect.any(Number), y: expect.any(Number), z: expect.any(Number) }),
+      );
+      possessed.dispose();
+    });
+
+    it('seeds the kernel store when there is no camera to possess from', () => {
+      const syncKernelPlayerPosition = vi.fn();
+      const possessed = new PlayerPossessionService({
+        networkSyncSystem: { forceLocalState } as unknown as NetworkSyncSystem,
+        syncKernelPlayerPosition,
+        getLocalPlayerId: () => 'local_freeplay_player',
+      });
+      entities = [entity('local', 'LocalPlayer', { localPlayer: {} })];
+      mocks.getEngineCamera.mockReturnValue(null);
+
+      expect(possessed.possessFromEditorCamera().success).toBe(true);
+      expect(syncKernelPlayerPosition).toHaveBeenCalledOnce();
+      possessed.dispose();
+    });
+
+    it('stays silent when no local player id can be resolved', () => {
+      const syncKernelPlayerPosition = vi.fn();
+      const possessed = new PlayerPossessionService({
+        networkSyncSystem: { forceLocalState } as unknown as NetworkSyncSystem,
+        syncKernelPlayerPosition,
+        getLocalPlayerId: () => null,
+      });
+      entities = [entity('local', 'LocalPlayer', { localPlayer: {} })];
+      mocks.getEngineCamera.mockReturnValue(null);
+
+      expect(possessed.possessFromEditorCamera().success).toBe(true);
+      // The entity is still positioned, so the spawn succeeds — only the kernel
+      // seed is skipped. A wrong-keyed write would create a phantom handle.
+      expect(forceLocalState).toHaveBeenCalled();
+      expect(syncKernelPlayerPosition).not.toHaveBeenCalled();
+      possessed.dispose();
+    });
+
+    it('degrades to a no-op when constructed without a kernel bridge', () => {
+      entities = [entity('local', 'LocalPlayer', { localPlayer: {} })];
+      mocks.getEngineCamera.mockReturnValue(null);
+
+      const kernelless = new PlayerPossessionService({
+        networkSyncSystem: { forceLocalState } as unknown as NetworkSyncSystem,
+      });
+
+      expect(() => kernelless.possessFromEditorCamera()).not.toThrow();
+      expect(forceLocalState).toHaveBeenCalled();
+      kernelless.dispose();
+    });
+  });
 });

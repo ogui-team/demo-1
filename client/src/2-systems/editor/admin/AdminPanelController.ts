@@ -389,7 +389,21 @@ export class AdminPanelController {
   };
   consoleHistory: string[] = [];
   consoleHistoryIndex = -1;
-  quickActions: string[] = ['help', 'list', 'clear', 'mode', 'setpos', 'give'];
+  /**
+   * The six buttons under QUICK ACTIONS, run against the same `GameConsole` the
+   * `0` overlay opens — see `executeConsoleCommand`.
+   *
+   * WAS `['help', 'list', 'clear', 'mode', 'setpos', 'give']`, and four of those six
+   * were dead on arrival: `list`, `mode` and `setpos` are names the console
+   * reserves as placeholders that answer "not yet wired", and `give` was never
+   * registered at all — the command is `giveWeapon`. So the most prominent
+   * command surface in the admin panel led with three dead ends and one typo.
+   *
+   * Every entry below is a command that exists and does something. They are the
+   * ones worth reaching for mid-session: what can I type, wipe the log, stock the
+   * loadout, see what I am carrying, move, and list the item ids.
+   */
+  quickActions: string[] = ['help', 'clear', 'giveall', 'showInventory', 'teleport 0 0 0', 'gas_list'];
 
   /**
    * Mirrored world-environment values. Kept here because the Darkness and

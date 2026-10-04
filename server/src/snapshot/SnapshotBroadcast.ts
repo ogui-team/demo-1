@@ -167,10 +167,49 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     // This is the entity-delta path. It is unrelated to the mob-pack
     // `forceFull` in `GameSession._gameTick` (`:1333`), which is a per-zone
     // resend flag and is already on for its own reasons.
-    const forceFull = true;
-    if (forceFull) {
-      forcedRefreshes += 1;
-    }
+// ─ ENTITY-DELTA PATH: default OFF, and the switch IS the whole feature ────
+//
+// The delta is the DEFAULT-OFF kind of change, not a dangerous one, because of
+// how an unchanged entity is encoded. See the record push further down: an
+// entity with no changed field is still SENT, carrying only its id.
+//
+// The previous version of this comment demanded a green baseline before anyone
+// touched the flag. The reasoning was sound and that baseline now exists. What
+// it could not know is that `computeDelta` had NO CALLERS AT ALL, so flipping
+// the constant would have changed nothing except the counter below. The switch
+// and the wiring were separate pieces of work and only one of them existed.
+//
+// Enable with `SNAPSHOT_ENTITY_DELTA=1`. Expect a MODEST win and know where it
+// comes from: an entity that is MOVING pays nearly what it paid before, because
+// position is the field that changed. What the delta removes is the other ~27
+// fields on entities that are idle, static or unchanged — props, an untouched
+// inventory, a mob at rest. Moving crowds are the pack channel's bit mask
+// (`FrontierPackSnapshot`), not this.
+//
+// POSITION IS NOT OPTIONAL IN A DELTA. `MultiplayerClient` drops any record
+// without one before it reaches the replication system, which would read as
+// deletion. See the record push below.
+//
+// Unrelated to the mob-pack path in `GameSession._broadcastPackSnapshot`, which
+    // has its own per-player filtering and its own force flag.
+//
+// READ ONCE, AT MODULE LOAD. This used to be evaluated inside the per-player loop: two
+// `process.env` string comparisons per player per snapshot, on a path that runs at the
+// tick rate for every connected client. `process.env` is not a plain property — it is a
+// live handle into the process environment, and a read can hit the OS on some platforms.
+// The answer cannot change between two players in one tick, so it is hoisted out of the
+// loop entirely.
+//
+// A test cannot set `process.env.SNAPSHOT_ENTITY_DELTA` and expect this module to notice
+// any more. `vi.resetModules()` before setting it. That is the correct trade: an operator
+// flipping a flag mid-run should not be able to change snapshot encoding for one player
+// and not the next.
+const FORCE_FULL_SNAPSHOTS = !(process.env.SNAPSHOT_ENTITY_DELTA === '1' || process.env.SNAPSHOT_ENTITY_DELTA === 'true');
+
+    const forceFull = FORCE_FULL_SNAPSHOTS;
+if (forceFull) {
+  forcedRefreshes += 1;
+}
 
     for (const entity of snapshotEntities) {
       // ─ SERVER AUTHORITY HARDENING: Force-include every PLAYER entity ─
@@ -212,13 +251,43 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       }
       nextSnapshot.isPlayerControlled = entity.type === 'player' && isEntityControlledByPlayer(entity, player.id);
       nextSnapshot.IS_PLAYER_CONTROLLED = entity.type === 'player' && isEntityControlledByPlayer(entity, player.id);
-      const payload = nextSnapshot;
 
       snapshotStore.set(entity.id, nextSnapshot);
-      if (!payload) continue;
-      payloadEntities.push({ id: entity.id, ...payload });
-      
-      // ─ SERVER SNAPSHOT DEBUG: Log local player inclusion ─
+
+if (forceFull) {
+      payloadEntities.push({ id: entity.id, ...nextSnapshot });
+    } else {
+      // `cloneEntitySnapshot` widens its return to `Record<string, unknown>`, but the
+      // runtime object is a spread of the entity with position/rotation/velocity
+      // CLONED, so `computeDelta`'s Vec3 comparisons are valid on it. The cast is
+      // about the static type only, and the widening already existed on the
+      // snapshotStore path this delta reads from.
+      const delta = computeDelta(
+        nextSnapshot as unknown as SnapshotEntity,
+        previousSnapshot,
+        options.statusMovementModifiersEqual,
+      );
+
+      // POSITION IS MANDATORY ON EVERY RECORD, and that is not a style choice.
+      //
+      // `MultiplayerClient._toForcedNetworkSnapshot` opens with
+      // `.filter((entity) => entity.position)`: an entity record without a position
+      // is dropped before it ever reaches `applySnapshots`. Since
+      // `ReplicationSystem.applySnapshots` reaps every entity missing from the
+      // snapshot it just applied, a bare `{ id }` would be filtered away and then
+      // read as "gone" — so every idle mob, prop and player would be deleted, 60
+      // times a second. The first cut of this path sent `{ id }` and would have
+      // done exactly that.
+      //
+      // What the delta actually saves is everything AFTER the position: rotation
+      // when the entity did not turn, velocity at rest, health, state, equipment,
+      // and the rest of the comparable fields. An entity at rest costs a
+      // position and nothing else. A moving entity still ships its position and
+      // saves its other fields — which is why the win here is modest and
+      // concentrated on static and idle entities, not on a moving crowd.
+      payloadEntities.push({ id: entity.id, position: nextSnapshot.position, ...(delta ?? {}) });
+    }
+
       if (isLocalPlayer) {
         console.log('[SERVER_SNAPSHOT_PREPARE] Local player entity included in snapshot', {
           playerId: player.id,

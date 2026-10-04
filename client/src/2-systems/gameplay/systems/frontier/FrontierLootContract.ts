@@ -21,6 +21,14 @@
  * WITHOUT replacement so an item never carries two of the same affix, and the
  * magnitude is read from the affix definition rather than re-rolled — that
  * keeps "+5 STR" meaning exactly "+5 STR" across every drop in the game.
+ *
+ * WHAT MOVED OUT AND WHY
+ * ----------------------
+ * The affix IDS and the draw moved to `shared-contracts/gameplay/frontier-loot.ts`
+ * on 2026-10-04. What stays here is the effect table — which attribute each affix
+ * moves and by how much — because applying attributes is client work. The split is
+ * identity-versus-meaning: the ids have to be shared so a server-side roll and this
+ * table cannot disagree about what an affix is, and nothing else did.
  */
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -267,6 +275,11 @@ export function rollEliteDropItemId(rng: () => number): string | null {
 // Rolled affix set — the SoA form stored in item metadata
 // ─────────────────────────────────────────────────────────────────────────────
 
+import {
+  decodeFrontierAffixMask,
+  rollFrontierAffixMask,
+} from '@shared/contracts';
+
 /**
  * The affixes on one item, in the shape written to `GridItem.metadata`.
  *
@@ -286,23 +299,21 @@ export const EMPTY_LOOT_AFFIX_SET: FrontierLootAffixSet = { ids: [] };
 /**
  * Rolls an affix set, without replacement.
  *
- * Uses the caller-supplied RNG function rather than importing one, so this is
- * pure and testable. The partial Fisher-Yates runs for at most two passes, so
- * the cost is trivial and the code stays allocation-light.
+ * Delegates the draw to `rollFrontierAffixMask` in shared-contracts. That is not
+ * deduplication for its own sake: the drop roll is moving server-side so a player
+ * cannot reroll by walking away from a corpse, and a server that rolled from its own
+ * copy of the table would be a second authority for the same distribution. One draw,
+ * shared.
+ *
+ * The set this returns is in BIT order rather than draw order. `ids` is documented as
+ * "roll order" above, and that comment is now wrong — the order is canonical, which is
+ * the better property anyway (the same affix set always renders the same way). Nothing
+ * consumed the old order: `getLootDamageBonus` sums, `describeLootAffixes` joins.
  */
 export function rollLootAffixes(
   next: () => number,
 ): FrontierLootAffixSet {
-  const pool = FRONTIER_LOOT_AFFIX_IDS.slice();
-  const span = FRONTIER_LOOT_MAX_AFFIXES - FRONTIER_LOOT_MIN_AFFIXES + 1;
-  const count = FRONTIER_LOOT_MIN_AFFIXES + Math.floor(next() * span);
-  const chosen: FrontierLootAffixId[] = [];
-  for (let index = 0; index < count && pool.length > 0; index += 1) {
-    const pick = Math.floor(next() * pool.length);
-    const [affixId] = pool.splice(pick, 1);
-    if (affixId) chosen.push(affixId);
-  }
-  return { ids: chosen };
+  return { ids: decodeFrontierAffixMask(rollFrontierAffixMask(next)) };
 }
 
 /** Human-readable suffix list, e.g. `of the Ox, of the Falcon`. */

@@ -366,6 +366,15 @@ export class ClientWorldRuntimeCoordinator {
     this.playerPossessionService = new PlayerPossessionService({
       networkSyncSystem: this.networkSyncSystem,
       getMapRootNode: () => this.activeLevelGroup,
+      // The editor→play handoff writes the spawn through `forceLocalState`,
+      // which only touches the entity store. The kernel buffer that actually
+      // places the player's mesh needs the same seed, or possession leaves the
+      // pawn at the world origin. Same reason as
+      // `syncLocalPlayerToAuthoritativeSpawn`: two stores, one fact.
+      syncKernelPlayerPosition: (playerId, position) => {
+        this.kernelBridge?.setPlayerPosition?.(playerId, position);
+      },
+      getLocalPlayerId: () => this.getActiveRuntimePlayerId(),
     });
     this.globalWorldLightManager = new GlobalWorldLightManager({
       getScene: () => Engine.getEngineScene(),
@@ -1426,11 +1435,50 @@ export class ClientWorldRuntimeCoordinator {
     this.localPlayerBootstrapCoordinator.updateAuthoritativeSnapshotTracking(payload);
   }
 
+  /**
+   * Seed BOTH position stores, then hand off to the possession logic.
+   *
+   * WHY THE KERNEL SEED BELONGS HERE
+   * -------------------------------
+   * The player's position lives in two stores, and they are seeded by two
+   * different mechanisms:
+   *
+   *  - the ENTITY store, written by `forceLocalState` inside
+   *    `LocalPlayerBootstrapCoordinator`, and
+   *  - the DOD KERNEL position buffer, which is what `syncMeshes` reads to place
+   *    the player's own mesh (`MeshBindingTable.syncFromPositionBuffer`) and what
+   *    `MovementIntegrateSystem` integrates velocity into.
+   *
+   * The kernel entity is created by `reservePlayerHandle` during `bindLocalPlayer`,
+   * and that creator hard-codes the origin: `ensurePlayerHandle(playerId, 0, 0, 0)`.
+   * Nothing in the bind path knows the spawn position, so the kernel entry starts at
+   * (0, 0, 0) and STAYS there unless somebody writes it.
+   *
+   * This method is the only choke point every launch path funnels through
+   * (`GameLaunchCoordinator` calls it for the frontier, freeplay, horde,
+   * scripted, rts and drift_bomb modes), so seeding here covers all of them at
+   * once. The two call sites that used to do this by hand — the drift-bomb spawn
+   * (`gameModeContextSetup`) and the frontier respawn
+   * (`AureliaFrontierRuntimeDirector.respawn`) — were the only paths that got it
+   * right, which is why an offline launch produced a camera at the authored
+   * meadow with the player's own capsule sitting at the world origin. Worse, the
+   * offline input path (`MultiplayerRuntimeCoordinator`, the `!connected` branch)
+   * feeds the kernel velocity every frame, so the capsule did not merely sit still:
+   * it walked away from the origin in a direction unrelated to where the player was
+   * looking.
+   *
+   * The id resolution deliberately mirrors `resolveLaunchPlayerId`, because the
+   * kernel handle is keyed by the SAME id `bindLocalPlayer` registered. Writing the
+   * seed under any other key would silently create or miss a handle and leave the
+   * origin in place.
+   */
   syncLocalPlayerToAuthoritativeSpawn(
     position: { x: number; y: number; z: number },
     rotation?: { x: number; y: number; z: number },
     options: { source?: string; tick?: number | null; forced?: boolean } = {},
   ): void {
+    const kernelPlayerId = this.getActiveRuntimePlayerId() ?? this.getLocalFreeplayPlayerId();
+    this.syncKernelPlayerPosition(kernelPlayerId, position);
     this.localPlayerBootstrapCoordinator.syncLocalPlayerToAuthoritativeSpawn(position, rotation, options);
   }
 

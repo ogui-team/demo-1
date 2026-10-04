@@ -15,6 +15,11 @@ import {
 } from '../../packages/shared-contracts/src/world/aurelia-zones'
 import { getDefaultSpawnPointsForMap } from '../../server/src/sessionContracts'
 import { getMapCollisionLayout, hasMapCollisionLayout } from '../../server/src/collision/MapCollisionData'
+import {
+  computeGeometryChecksum,
+  getAureliaStructureColliderChecksum,
+  getAureliaStructureColliders,
+} from '../../packages/shared-contracts/src/world/aurelia-structures'
 
 describe('isAureliaFrontierMap', () => {
   it('recognises every spelling the frontier arrives under', () => {
@@ -60,11 +65,45 @@ describe('getMapCollisionLayout for the frontier', () => {
     expect(first).toEqual(second)
   })
 
-  it('does not claim the frontier has an authored collider set', () => {
-    // Deliberate and worth pinning: the frontier's buildings are the CLIENT's
-    // to replicate. `hasMapCollisionLayout` must keep saying false so nobody
-    // builds a geometry source on the promise that it exists.
-    expect(hasMapCollisionLayout(AURELIA_MAP_ID)).toBe(false)
+  it('serves the frontier the SHARED authored structure colliders', () => {
+    // This assertion used to be the opposite, and was right when it was written: the
+    // frontier had no authored collider set, `hasMapCollisionLayout` said false, and the
+    // point was that nothing should build a geometry source on the promise that one
+    // existed.
+    //
+    // That has changed, deliberately. `hasMapCollisionLayout` now answers TRUE for the
+    // frontier and `getMapCollisionLayout` serves the boxes transcribed from
+    // `shared-contracts/world/aurelia-structures.ts` — the same table the client declares
+    // through the collision-authority handshake. See `HANDOVER_2026-10-02_QUESTS.md` and
+    // `AureliaStructureColliders.test.ts`, which pins the new behaviour.
+    //
+    // So the promise is now KEPT, and that is the stronger claim worth pinning: the
+    // geometry the server collides against is the geometry the client renders. A frontier
+    // whose buildings block the server but not the client is players walking through
+    // walls, and one whose buildings block the client but not the server is players stuck
+    // in thin air.
+    expect(hasMapCollisionLayout(AURELIA_MAP_ID)).toBe(true)
+
+    const layout = getMapCollisionLayout(AURELIA_MAP_ID, 'lobby_1')
+    expect(layout.boxes.length).toBeGreaterThan(0)
+
+    // Same GEOMETRY as the shared table, not merely "some boxes". The ids differ by
+    // design — the server's are semantic (`crownspire_keep`) and the client's are
+    // positional — so the comparison is on the fingerprint, which excludes labels.
+    expect(layout.boxes.length).toBe(getAureliaStructureColliders().length)
+    expect(computeGeometryChecksum(layout.boxes)).toBe(getAureliaStructureColliderChecksum())
+  })
+
+  it('answers every spelling of the frontier the same way', () => {
+    // `hasMapCollisionLayout` and `getMapCollisionLayout` both branch on the PREDICATE,
+    // not on `config.maps[mapId]`. If either went back to an exact lookup, one spelling
+    // would serve the authored layout and another would silently serve
+    // `{ bounds: null, boxes: [] }` — and the failure would be "the frontier has no
+    // walls", on one map id only.
+    for (const mapId of [AURELIA_MAP_ID, 'aurelia', 'aurelia_frontier_debug']) {
+      expect(hasMapCollisionLayout(mapId)).toBe(true)
+      expect(getMapCollisionLayout(mapId, 'lobby_1').boxes.length).toBeGreaterThan(0)
+    }
   })
 
   it('still serves the arena maps unchanged', () => {

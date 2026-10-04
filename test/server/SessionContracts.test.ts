@@ -59,18 +59,51 @@ describe('Aurelia spawn points are seated on the terrain', () => {
     })
   }
 
-  it('is NOT the old hardcoded height, and not one constant either', () => {
+  it('is NOT one substituted constant — and the pad being flat is WHY the Ys match', () => {
     const points = getDefaultSpawnPointsForMap('aurelia')
 
     // The regression in one assertion: a constant `1` is what this replaced.
     expect(points.some((point) => point.y !== 1)).toBe(true)
 
-    // And a single substituted constant would be the same bug wearing a different
-    // number. The 16 points sit on a 3 m ring, so the surface has to vary with the
-    // terrain — if every Y were identical, the height function is being called with
-    // a constant argument rather than with the point.
-    const distinct = new Set(points.map((point) => point.y.toFixed(4)))
-    expect(distinct.size).toBeGreaterThan(1)
+    // A single substituted constant would be the same bug wearing a different number, and
+    // this case used to try to catch that by asserting the 16 Ys DIFFER from one another.
+    //
+    // That inference was wrong, and the spawn ring is what broke it. The points sit on a
+    // 3 m circle inside a pad the height function reports as FLAT, so every one of them
+    // correctly lands on the same Y. "All sixteen identical" was a true statement about
+    // the pad, not evidence about the code — and a test that reads it the other way round
+    // will eventually be 'fixed' by widening the ring or nudging a constant, both of which
+    // make the game worse.
+    //
+    // So the same property is asserted two ways that are actually true instead.
+    //
+    // 1. The derivation is per-point: each Y comes from the surface under ITS OWN x/z.
+    //    That is the thing the constant would have broken, and it is pinned exactly rather
+    //    than by proxy.
+    for (const point of points) {
+      expect(point.y).toBeCloseTo(
+        getAureliaWalkableSurfaceHeightAt(point.x, point.z) + AURELIA_SPAWN_CLEARANCE,
+        6,
+      )
+    }
+
+    // 2. And the surface really is constant across this ring, so sixteen matching Ys is the
+    //    correct answer rather than a constant leaking through.
+    const ringSurface = new Set(
+      points.map((point) => getAureliaWalkableSurfaceHeightAt(point.x, point.z).toFixed(4)),
+    )
+    expect(ringSurface.size).toBe(1)
+
+    // 3. And the height function is not globally constant. Without this, assertion 1 would
+    //    pass just as happily against `getAureliaWalkableSurfaceHeightAt` stubbed to return
+    //    one number forever — which is the failure the original case was reaching for.
+    const acrossMap = new Set<number>()
+    for (let x = -400; x <= 400; x += 37) {
+      for (let z = -400; z <= 400; z += 41) {
+        acrossMap.add(Number(getAureliaWalkableSurfaceHeightAt(x, z).toFixed(2)))
+      }
+    }
+    expect(acrossMap.size).toBeGreaterThan(1)
   })
 
   it('seats the Sunwell meadow spawns at the meadow pad, not at sea level', () => {

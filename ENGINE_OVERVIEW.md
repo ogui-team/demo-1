@@ -6,10 +6,12 @@ This is the single root-level project overview. Detailed docs live in docs/, his
 
 ## Navigation
 
+- **Binding agent contract: `AGENTS.md`** (repo root) — read it first; it is loaded into every session.
 - Main docs index: docs/INDEX.md
 - Getting started: docs/START_HERE.md
 - Systems reference: docs/SYSTEMS_OVERVIEW.md
 - Architecture: docs/02_ARCHITECTURE/ARCHITECTURE.md
+- Agent doctrine (recurring silent-bug shapes + the executable gate): docs/AGENT_DOCTRINE.md
 - Validation checklist snapshot: archive/root-md/2026-05-11/V0_3_1_VALIDATION_CHECKLIST.md
 - SDK source of truth:
   - packages/shared-contracts/src/sdk/

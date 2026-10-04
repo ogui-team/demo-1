@@ -1,6 +1,6 @@
 import type { PlayerState } from '../core/GameSession';
 import type { Vec3 } from '../sessionContracts';
-import { buildPlayerScoreSummary } from './roundLifecycle';
+import { buildPlayerScoreSummary, hasReachedKillLimit } from './roundLifecycle';
 import { resetPlayerRuntimeState } from './playerSessionRuntime';
 import { ensureWeaponState, resetWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
 
@@ -9,7 +9,15 @@ interface ApplyPlayerDamageOptions {
   targetId: string;
   amount: number;
   sourceId: string;
+  /**
+   * The round's kill limit and whether it has one at all. Passed as the two fields
+   * `hasReachedKillLimit` needs rather than as a bare number, because a persistent round
+   * has no kill limit and this function is the only place that decides whether one was
+   * reached. A bare `killLimit` made that decision at the call site, where a persistent
+   * world would have compared `kills >= 1` and ended on the first kill.
+   */
   killLimit: number;
+  persistent?: boolean;
   now: number;
   getRespawnDelayMs: () => number;
   syncPlayerEntity: (playerId: string) => void;
@@ -166,7 +174,7 @@ export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
     options.broadcastAll({ type: 'PLAYER_DIED', playerId: options.targetId, killedBy: options.sourceId });
     options.broadcastScoreUpdate();
 
-    if (killer && killer.kills >= options.killLimit) {
+    if (killer && hasReachedKillLimit(killer.kills, { killLimit: options.killLimit, persistent: options.persistent })) {
       options.onKillLimitReached();
       return;
     }

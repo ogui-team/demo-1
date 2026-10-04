@@ -539,6 +539,34 @@ export class HUDSystem {
     this.notificationTimer = durationSeconds;
   }
 
+  /**
+   * Says pickup outcomes out loud, in the notification line.
+   *
+   * Subscribed rather than called, because the pickup chain lives in the inventory
+   * stack and this system is constructed later and may not exist at all — the
+   * dependency has to be optional in both directions. Without a subscriber here
+   * every refusal along that chain (no room, too far, someone else took it) is a
+   * `console.warn` and nothing the player can see, which is what makes a broken
+   * pickup indistinguishable from a player mistake.
+   */
+  private subscribePickupFeedback(): void {
+    this.unsubs.push(
+      gameBus.on('itemPickedFeedback', ({ ok, itemId, quantity, reason }) => {
+        if (ok) {
+          const label = itemId.length > 0 ? itemId.replace(/_/g, ' ') : 'item';
+          this.showNotification(
+            quantity > 1 ? `+${quantity} ${label}` : `+1 ${label}`,
+            1.5,
+          );
+          return;
+        }
+        // Longer than a pickup message, because a refusal is the case where the
+        // player is looking for an explanation.
+        this.showNotification(reason ?? 'Pickup refused.', 3);
+      }),
+    );
+  }
+
   /** Update the multiplayer/team player list. */
   setPlayerList(players: Array<{ name: string; hp: number; team?: number }>): void {
     if (!this.playerListEl) return;
@@ -1431,6 +1459,7 @@ export class HUDSystem {
 
   private _attachStateSubscriptions(): void {
     // Re-register gameBus subscriptions (these must survive setPlayerId resets).
+    this.subscribePickupFeedback();
     this.unsubs.push(gameBus.on('hordeWaveState', this._onHordeWaveState.bind(this)));
     this.unsubs.push(gameBus.on('gameModeStarted', (payload) => {
       const wasHorde = this.isHordeModeActive;

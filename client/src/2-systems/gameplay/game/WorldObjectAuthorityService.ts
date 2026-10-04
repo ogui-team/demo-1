@@ -8,6 +8,31 @@ type PhysicsSystemAdapter = {
   removeBody(entityId: string): void;
 };
 
+/**
+ * A server-placed loot drop, as it arrives over the wire.
+ *
+ * `kind: 'loot_drop'` is the server's own discriminator (`buildDropWorldObject` in
+ * `ItemPickupCommands.ts`), and `entityType` is the literal string `'pickup'`.
+ *
+ * The item id and quantity are read HERE and nowhere else on the client, because
+ * they are what makes the drop a pickup rather than a decoration. They are
+ * server-written; the client renders what the server says and never invents one.
+ */
+/**
+ * The server's discriminator for a placed loot drop. See `buildDropWorldObject`.
+ */
+const SERVER_DROP_KIND = 'loot_drop';
+
+/**
+ * The kernel entity type a server drop is created as.
+ *
+ * `WorldItem` rather than the prefab-ish `'pickup'` string the server puts on the
+ * wire: that string is a wire discriminator, and reusing it as an entity type
+ * would make `PrefabSystem.findPrefabNameByEntityType('WorldItem')` the next thing
+ * that quietly resolves to nothing.
+ */
+const SERVER_DROP_ENTITY_TYPE = 'WorldItem';
+
 interface WorldObjectData {
   id: string;
   entityType: string;
@@ -23,6 +48,9 @@ interface WorldObjectData {
     colliderHalfExtents?: { x: number; y: number; z: number };
     isStaticCollider?: boolean;
     cleanupLayer?: 'static-world-bounds' | 'generated-collision-hull';
+    kind?: string;
+    itemId?: string;
+    quantity?: number;
   };
   /**
    * Who the server says is carrying this, or null when it is at rest.
@@ -374,6 +402,11 @@ export class WorldObjectAuthorityService {
       return { localEntityId: obj.id, spawned: true };
     }
 
+    // A server-placed drop is NOT a prefab, and asking the prefab registry for one
+    // is what made every drop disappear. See `spawnServerDrop`.
+    const serverDrop = this.spawnServerDrop(obj);
+    if (serverDrop) return serverDrop;
+
     const prefabEntity = this.getPrefabSystem().createByEntityType(obj.entityType, obj.position, {
       rotation: obj.rotation,
       networked: false,
@@ -411,6 +444,94 @@ export class WorldObjectAuthorityService {
     for (const object of objects) {
       this.spawnOrUpdateRemoteObject(object);
     }
+  }
+
+  /**
+   * Spawn a server-placed loot drop. Returns null when this payload is not one.
+   *
+   * WHY A DROP NEEDS ITS OWN PATH
+   * -----------------------------
+   * The server builds every drop with `entityType: 'pickup'` and a `renderData`
+   * block, and no prefab in the registry carries that entityType — the pickup
+   * prefabs are all `Prefab_PickupPistol` and friends, one per authored weapon. A
+   * drop is data-driven: the item comes from a loot table, so there is no prefab
+   * to name.
+   *
+   * So this used to fall through to `createByEntityType`, find nothing, and return
+   * null after logging `[DANGER] Dropping stale entity from snapshot: pickup`. The
+   * object was never created, the `STALE_SNAPSHOT_ENTITY_DROPPED` event fired, and
+   * the drop existed on the server and nowhere else. The visible consequence is
+   * worse than a missing visual: `inventory_drop` CONSUMES the item server-side
+   * first, so a player who dropped something watched it vanish and nothing appear
+   * — the exact destroy button this transport work exists to remove, relocated
+   * from the client's hands to the network.
+   *
+   * The check is `metadata.kind`, not `entityType`, because `kind` is the
+   * server's own discriminator for a drop and `entityType` is a bare string that a
+   * future editor prop could plausibly reuse.
+   *
+   * NO COLLIDER, deliberately. The prefab path registers a dynamic collider for
+   * whatever it spawns; a dropped item is something the player walks over and
+   * stands next to, and a 35 cm box they cannot reach into is worse than no box at
+   * all. `applyRemoteUpdate` would add one if the server ever moved this drop,
+   * which it cannot: drops are never movable (`_placeLootDrop` writes them with
+   * `serverAuthoritative: true` and no holder lock is ever offered on them).
+   */
+  private spawnServerDrop(obj: WorldObjectData): { localEntityId: string; spawned: boolean } | null {
+    if (obj.metadata?.kind !== SERVER_DROP_KIND) return null;
+
+    const itemId = typeof obj.metadata.itemId === 'string' ? obj.metadata.itemId.trim() : '';
+    const rawQuantity = obj.metadata.quantity;
+    const quantity = typeof rawQuantity === 'number' && Number.isFinite(rawQuantity)
+      ? Math.max(1, Math.trunc(rawQuantity))
+      : 1;
+
+    const entity = this.getEntityManager().createEntity(SERVER_DROP_ENTITY_TYPE, {
+      position: obj.position,
+      rotation: obj.rotation,
+    });
+    entity.addComponent({ name: 'render', data: { ...obj.renderData } });
+
+    // A drop with no item id is still SHOWN, and is deliberately not pickupable:
+    // `PickupSystem` grants whatever `itemId` it is handed, so an empty id would
+    // be a pickup that succeeds and gives the player nothing. Visible and inert
+    // says "the server placed something this client cannot read", which is the
+    // truth. Silently spawning nothing is the failure this branch exists to end.
+    if (itemId.length === 0) {
+      console.warn('[WorldObjectAuthorityService] Server drop has no item id; shown but not pickupable', {
+        authorityId: obj.id,
+        entityId: entity.id,
+      });
+    } else {
+      entity.addComponent({
+        name: 'interactable',
+        data: {
+          type: 'interactable',
+          interactionType: 'item',
+          pickupable: true,
+          highlightable: true,
+          itemId,
+          quantity,
+        },
+      });
+    }
+
+    this.entityRenderer.syncEntity(entity);
+    this.authorityToLocalEntity.set(obj.id, entity.id);
+    this.localToAuthorityEntity.set(entity.id, obj.id);
+    this.recordOperation('spawned_remote_drop');
+    // `entityType` rather than a bespoke `itemId` field: `worldObjectAuthority` has
+    // a declared payload shape in the kernel, and widening it for one event's
+    // convenience would be a wider change than the event is worth. The drop's
+    // identity is readable from the `interactable` component the branch above
+    // attached, and the action name is what distinguishes this from a prefab spawn.
+    gameBus.emit('worldObjectAuthority', {
+      action: 'spawned_remote_drop',
+      authorityId: obj.id,
+      entityId: entity.id,
+      entityType: SERVER_DROP_ENTITY_TYPE,
+    });
+    return { localEntityId: entity.id, spawned: true };
   }
 
   applyRemoteUpdate(obj: Pick<WorldObjectData, 'id' | 'position' | 'rotation' | 'components' | 'holderPlayerId' | 'velocity'>): boolean {

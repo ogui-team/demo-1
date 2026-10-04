@@ -272,18 +272,31 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     entityManager,
     interactionManager,
   });
-  pickupSystem.onPickup = (result) => {
-    console.log('[Engine] Pickup callback fired:', result);
+  // DELEGATED, NOT GRANTED HERE.
+  //
+  // This used to call `inventoryGridManager.giveItem` directly, fire-and-forget,
+  // after `PickupSystem` had already destroyed the world entity — so a failed grant
+  // deleted the loot. `giveItem` cannot work for a player at all: it POSTs
+  // `/inventory/give`, which `requireAdminApi` answers 404 for when
+  // `ADMIN_API_TOKEN` is unset and 401 for when it is set and the client sends no
+  // token (it sends none).
+  //
+  // The grant policy now lives in `InventoryPickupService`, wired on the path the
+  // app actually boots through (`bootstrapGameplayInventoryStack`). This call site
+  // is kept only so a full-bootstrap session is not left unwired, and it follows
+  // the same rule: hand the press over, let the handler say how it went.
+  //
+  // Note this whole function is unreachable — the app boots via `Engine.initCore`.
+  pickupSystem.onPickup = (result, settle) => {
     const itemId = result.interactable.itemId;
-    if (!itemId) {
-      console.warn('[Engine] Pickup item has no itemId:', result.interactable);
+    if (typeof itemId !== 'string' || itemId.length === 0) {
+      settle(false);
       return;
     }
-
-    console.log(`[Engine] Calling giveItem with: ${itemId}, quantity: ${result.interactable.quantity ?? 1}`);
-    inventoryGridManager?.giveItem(itemId, result.interactable.quantity ?? 1).then((success) => {
-      console.log(`[Engine] giveItem returned: ${success}`);
-    });
+    // Local, not `giveItem`: this route has no working server grant, and a refused
+    // grant must leave the item on the ground rather than delete it.
+    const taken = inventoryGridManager?.addItemLocal(itemId, result.interactable.quantity ?? 1) ?? 0;
+    settle(taken > 0);
   };
 
   const editorMenu = new EditorMenu({
@@ -1488,6 +1501,8 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     inventoryGridManager,
     inventoryGridUI,
     toolbarSystem,
+    // Replaced by the gameplay inventory stack; see bindEngineInventoryStack.
+    inventoryPickupService: null,
     preferredRuntimePlayerId: null,
     engineScope,
     cleanupCallbacks,

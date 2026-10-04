@@ -323,19 +323,50 @@ function isUsableOverlayCamera(candidate: unknown): candidate is THREE.Camera {
 /**
  * Best-effort reach for the Three.js scene.
  *
- * Walks the small set of accessors the render facade plausibly exposes. This is
- * deliberately forgiving and returns null with a reason rather than throwing:
- * a diagnostic that crashes on an unfamiliar runtime shape is worse than one
- * that says "I could not find the scene".
+ * The scene accessor chain, and why it is this chain.
+ *
+ * This used to be four guesses about the runtime's shape — `worldRuntime
+ * .getEntityRenderer()`, `.entityRenderer`, `.scene`, `.getScene()`, then
+ * `window.__scene`. ALL FIVE DO NOT EXIST. `ClientWorldRuntimeCoordinator` has no
+ * `getEntityRenderer` method, no `entityRenderer` property, no `scene` property and
+ * no `getScene()` method, and nothing anywhere assigns `window.__scene`. So the
+ * function returned `null` unconditionally, in every mode, and the mob health bars
+ * have never rendered — not in Aurelia, not in horde, not once.
+ *
+ * It survived because it fails SILENTLY and the caller treats a null scene as "no
+ * bars this frame", which is the correct response to a scene that is genuinely not
+ * there. The only symptom was an absence, and an absence has no stack trace. The
+ * one line that would have said so — "overlay group attached to scene" — is behind
+ * `if (this.log)`, which is off by default. So the one piece of evidence that
+ * existed was muted.
+ *
+ * The accessors below are the ones this codebase actually uses, proven rather than
+ * assumed: `Engine.getEngineScene()` is what this very file's siblings use for the
+ * same question (the `getScene: () => Engine.getEngineScene()` adapters in
+ * `bootstrapClientRuntime`), and it survives a world rebuild, which is the whole
+ * reason that accessor exists at all.
+ *
+ * Note what is deliberately NOT in this list: `Engine.getEntityRenderer().scene`.
+ * It is the obvious second guess and it does not compile — `EntityRenderer` holds
+ * its scene privately and exposes no getter, so there is no way to reach the scene
+ * off the renderer at all. The scene belongs to the render facade.
+ *
+ * The `worldRuntime` guesses are kept only as a last resort, AFTER the one that
+ * works. A speculative chain is fine as a fallback and broken as a primary, because
+ * a fallback that never runs cannot mislead anyone.
  */
 function resolveScene(config: { worldRuntime: ClientWorldRuntimeCoordinator }): any | null {
-  const runtime: any = config.worldRuntime as any;
-  const renderer = runtime?.getEntityRenderer?.() ?? runtime?.entityRenderer ?? null;
   const candidates = [
-    renderer?.scene,
-    renderer?.getScene?.(),
-    runtime?.scene,
-    runtime?.getScene?.(),
+    // The canonical one. `Engine.getEngineScene()` delegates to the render facade's
+    // `getScene()`, which is what `initScene` writes and what the orthographic
+    // editor camera swap rewires.
+    Engine.getEngineScene?.() ?? null,
+    // Last resort, and historically the only thing that was here.
+    (() => {
+      const runtime: any = config.worldRuntime as any;
+      const renderer = runtime?.getEntityRenderer?.() ?? runtime?.entityRenderer ?? null;
+      return renderer?.scene ?? renderer?.getScene?.() ?? runtime?.scene ?? runtime?.getScene?.() ?? null;
+    })(),
     (typeof window !== 'undefined' ? (window as any).__scene : null),
   ];
   for (const candidate of candidates) {
@@ -1621,13 +1652,39 @@ export class AureliaFrontierRuntimeDirector {
     // for the player to think they missed. It is a pooled sprite walk with no
     // allocation, so per-frame is affordable.
     if (this.active) {
-      // The server pack FIRST, then the health bars that hang off its meshes: a
-      // bar for a mob whose mesh was only just created this frame would be one
-      // frame behind the thing it measures, and a mob that despawned this frame
-      // would still own a bar for one frame more.
       this.presentServerPack();
-      this.healthBars.update();
       this.supportPulses.update(FRAME_DELTA);
+    }
+
+    // THE BARS ARE NOT GATED ON `this.active`, and that was the bug.
+    //
+    // `this.active` is set from one bus event: `gameModeStarted` with
+    // `modeName === 'aurelia_frontier'` (see `setActive`'s wiring). Horde mode
+    // never sets it, so this call sat behind a branch that is false for the entire
+    // horde session.
+    //
+    // The overlay did not need it. `forEachTarget` walks
+    // `dummyEnemySystem.forEachLivingDummy`, and horde mobs arrive through
+    // `SpawnSystem` → `dummyEnemySystem.spawnDummy` — they ARE local dummies, the
+    // exact population the overlay already draws. Every other wire was in place: the
+    // slot pool, the height resolver, the health ratio, the per-frame update with a
+    // comment explaining why it is per-frame. One predicate was wrong and a whole
+    // mob population had no health bars, in a mode where being able to see how close
+    // a zombie is to dying is most of the fight.
+    //
+    // Hence `|| Engine.isEngineInPlayMode()`: play mode covers horde, freeplay and
+    // the rest, where the sources are empty when there is nothing to show and the
+    // walk costs a fixed pool walk either way. The play-mode half is what keeps the
+    // bars out of the EDITOR, where `forEachLivingDummy` would otherwise report the
+    // dummies placed in the scene and hang sprites off them in the viewport.
+    //
+    // Placed AFTER `presentServerPack()` rather than inside the block above, and
+    // that ordering is load-bearing: the bars read the pack's meshes, so a bar for a
+    // mob whose mesh was only created this frame would be one frame behind the thing
+    // it measures, and a mob that despawned this frame would still own a bar for one
+    // frame more.
+    if (this.active || Engine.isEngineInPlayMode()) {
+      this.healthBars.update();
     }
     this.updateVendorProximity();
     // Beside the vendor check deliberately: both are per-frame proximity tests,
@@ -2479,14 +2536,22 @@ export class AureliaFrontierRuntimeDirector {
    * tells you whether the shaman aura is reaching this director at all.
    */
   getOverlayStats(): {
-    bars: { pooled: number; rendered: number; groupAttached: boolean };
+    bars: ReturnType<EnemyHealthBars['getDebugState']>;
     pulses: { pooled: number; live: number };
     active: boolean;
+    /** Whether `healthBars.update()` ran this frame — see the note on `active`. */
+    inPlayMode: boolean;
   } {
     return {
       bars: this.healthBars.getDebugState(),
       pulses: this.supportPulses.getDebugState(),
+      // `active` alone cannot answer "why are there no bars in horde": it is the
+      // AURELIA flag, so it is false there by design and says nothing about whether
+      // the overlay is being fed. `bars.frames > 0` is the real answer, and
+      // `inPlayMode` is the other half of the gate that decides whether `update()`
+      // is called at all.
       active: this.active,
+      inPlayMode: Engine.isEngineInPlayMode(),
     };
   }
 

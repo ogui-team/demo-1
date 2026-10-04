@@ -44,13 +44,18 @@
 
 import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 import {
+  CHARACTER_GENDER_LABELS,
+  CHARACTER_GENDERS,
   FRONTIER_ARCHETYPE_IDS,
   FRONTIER_ARCHETYPES,
   FRONTIER_ATTRIBUTE_POINTS,
   FRONTIER_PROFILE_STORAGE_KEY,
+  FRONTIER_PROFILE_STORAGE_KEY_V1,
   deriveFrontierStats,
   getRemainingAttributePoints,
-  isCharacterProfile,
+  readStoredCharacterProfile,
+  sanitizeCharacterGender,
+  type CharacterGender,
   type FrontierArchetypeId,
   type FrontierAttributeAllocation,
   type ICharacterProfile,
@@ -70,6 +75,13 @@ const STYLE = {
     'border-radius:4px', 'color:#b3a68c', 'font-family:Georgia,serif', 'font-size:12px',
   ].join(';'),
   archetypeActive: 'border-color:#f2d06b;background:rgba(242,208,107,0.12);color:#f2d06b;',
+  genderRow: 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;',
+  gender: [
+    'padding:7px 6px', 'text-align:center', 'cursor:pointer',
+    'background:rgba(255,255,255,0.03)', 'border:1px solid #4a3a20',
+    'border-radius:4px', 'color:#b3a68c', 'font-family:Georgia,serif', 'font-size:12px',
+  ].join(';'),
+  genderActive: 'border-color:#f2d06b;background:rgba(242,208,107,0.12);color:#f2d06b;',
   attrRow: 'display:grid;grid-template-columns:74px 1fr 30px 22px 22px;gap:6px;align-items:center;',
   attrLabel: 'font-size:11px;color:#a89b80;',
   attrValue: 'font-size:12px;color:#f2d06b;text-align:right;font-variant-numeric:tabular-nums;',
@@ -108,24 +120,81 @@ const STAT_KEYS = ['Health', 'Mana', 'Speed', 'Damage'] as const;
 /**
  * Reads and validates the stored sheet. Returns null when absent, corrupt, or
  * from a future version — in every case the allocator falls back to defaults.
+ *
+ * THREE KEYS' WORTH OF CAREFULNESS, and each one is a way to lose a real character:
+ *
+ *   · v1 is read as a FALLBACK, not as an alternative. A player who has both keys has a
+ *     v2 sheet, and falling back to v1 because it happened to parse would undo their
+ *     newer choices.
+ *   · a v1 sheet that IS read is immediately written forward and the v1 key dropped. A
+ *     migration that leaves the old blob behind has not finished: both keys then coexist
+ *     forever and the next read has to keep deciding between them.
+ *   · a v2 blob that FAILS to parse or validate falls back to v1 before anything is
+ *     deleted. This is the case the fallback exists for, and a version that removed both
+ *     keys on this path would destroy a perfectly good save in exactly the situation where
+ *     it is the only one left.
+ *
+ * Deletion, when it happens, is of the key that FAILED — never of a key that was never
+ * read and might still be valid.
  */
 export function loadFrontierCharacterProfile(): ICharacterProfile | null {
   if (typeof window === 'undefined' || !window.localStorage) return null;
   try {
-    const raw = window.localStorage.getItem(FRONTIER_PROFILE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    return isCharacterProfile(parsed) ? parsed : null;
-  } catch (error) {
-    // A malformed blob must not take down the launch. Drop it so the next
-    // write starts clean rather than failing forever.
-    console.warn('[Aurelia] Stored character profile was unreadable; recreating.', error);
-    try {
-      window.localStorage.removeItem(FRONTIER_PROFILE_STORAGE_KEY);
-    } catch {
-      /* storage may be disabled entirely; the in-memory sheet still works */
+    const currentRaw = window.localStorage.getItem(FRONTIER_PROFILE_STORAGE_KEY);
+    const legacyRaw = window.localStorage.getItem(FRONTIER_PROFILE_STORAGE_KEY_V1);
+    if (currentRaw === null && legacyRaw === null) return null;
+
+    if (currentRaw !== null) {
+      const profile = parseStoredProfile(currentRaw, FRONTIER_PROFILE_STORAGE_KEY);
+      if (profile !== null) return profile;
+      console.warn('[Aurelia] Stored character profile was unreadable; trying the legacy sheet.');
     }
+
+    if (legacyRaw !== null) {
+      const profile = parseStoredProfile(legacyRaw, FRONTIER_PROFILE_STORAGE_KEY_V1);
+      if (profile !== null) {
+        // MIGRATE FORWARD, THEN DROP THE SOURCE. In that order. The reverse order would
+        // leave a window where a crash between the two costs the character entirely.
+        saveFrontierCharacterProfile(profile);
+        removeStorageKey(FRONTIER_PROFILE_STORAGE_KEY_V1);
+        return profile;
+      }
+    }
+
+    // Nothing readable under either key. Only now is a delete the right answer, and only
+    // because both were read and both failed.
+    console.warn('[Aurelia] No readable character profile under any key; recreating.');
+    removeStorageKey(FRONTIER_PROFILE_STORAGE_KEY);
+    removeStorageKey(FRONTIER_PROFILE_STORAGE_KEY_V1);
     return null;
+  } catch (error) {
+    // A malformed blob must not take down the launch. Drop only the CURRENT key: the
+    // legacy one may still be a valid v1 sheet, and a thrown parse here most often means
+    // the v2 blob is half-written rather than that the player never had a character.
+    console.warn('[Aurelia] Stored character profile was unreadable; recreating.', error);
+    removeStorageKey(FRONTIER_PROFILE_STORAGE_KEY);
+    return null;
+  }
+}
+
+/** Parse one raw blob. Returns null for unparseable, invalid or future-version data. */
+function parseStoredProfile(raw: string, key: string): ICharacterProfile | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== 'object') return null;
+    return readStoredCharacterProfile(parsed);
+  } catch (error) {
+    console.warn(`[Aurelia] Character profile under ${key} is not valid JSON.`, error);
+    return null;
+  }
+}
+
+/** `removeItem` can throw when storage is disabled, and a throw here must not mask a result. */
+function removeStorageKey(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    /* nothing to do; the key is already unreachable */
   }
 }
 
@@ -144,11 +213,10 @@ export function saveFrontierCharacterProfile(profile: ICharacterProfile): void {
 /** Removes the stored sheet. Used by the admin panel's "new character". */
 export function clearFrontierCharacterProfile(): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.removeItem(FRONTIER_PROFILE_STORAGE_KEY);
-  } catch {
-    /* nothing to do; the profile is already unreachable */
-  }
+  removeStorageKey(FRONTIER_PROFILE_STORAGE_KEY);
+  // The legacy key too. Otherwise "new character" removes the sheet the player is
+  // looking at and the next read migrates the v1 blob straight back into existence.
+  removeStorageKey(FRONTIER_PROFILE_STORAGE_KEY_V1);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -162,9 +230,11 @@ export class AureliaAttributeAllocator {
   private allocation: FrontierAttributeAllocation = { strength: 0, dexterity: 0, vitality: 0, energy: 0 };
   private hardcore = false;
   private name = 'Wayfarer';
+  private gender: CharacterGender = 'neutral';
 
   // Cached nodes written during render, so a click never re-walks the subtree.
   private readonly archetypeButtons = new Map<FrontierArchetypeId, HTMLButtonElement>();
+  private readonly genderButtons = new Map<CharacterGender, HTMLButtonElement>();
   private readonly attrValues = new Map<keyof FrontierAttributeAllocation, HTMLDivElement>();
   private readonly statValues = new Map<string, HTMLDivElement>();
   private pointsLabel: HTMLDivElement | null = null;
@@ -195,16 +265,32 @@ export class AureliaAttributeAllocator {
   getProfile(): ICharacterProfile {
     const trimmed = this.name.trim();
     return {
-      version: 1,
+      version: 2,
       name: trimmed.length > 0 ? trimmed.slice(0, 24) : FRONTIER_ARCHETYPES[this.archetypeId].label,
       archetypeId: this.archetypeId,
       allocation: { ...this.allocation },
       hardcore: this.hardcore,
       // The job is sworn at a settlement, never at character creation.
       jobId: 'neutral',
+      gender: this.gender,
       createdAtMs: engineTime.now(),
       sessionId: this.sessionId,
     };
+  }
+
+  /**
+ * Set the name from outside, for a caller that owns naming (a re-roll button).
+   *
+   * Goes through the field rather than the DOM on purpose: writing the input alone leaves
+   * `this.name` stale, and the next render — which any attribute click triggers — puts the
+   * old value straight back. The input is updated so the two never disagree on screen.
+   */
+  setName(name: string): void {
+    const next = name.trim().slice(0, 24);
+    if (next.length === 0) return;
+    this.name = next;
+    if (this.nameInput) this.nameInput.value = next;
+    this.emit();
   }
 
   /** Persists the sheet immediately. Called by the embedding screen on confirm. */
@@ -220,6 +306,7 @@ export class AureliaAttributeAllocator {
     for (const remove of this.listeners) remove();
     this.listeners.length = 0;
     this.archetypeButtons.clear();
+    this.genderButtons.clear();
     this.attrValues.clear();
     this.statValues.clear();
     this.root?.remove();
@@ -240,9 +327,20 @@ export class AureliaAttributeAllocator {
       : { ...FRONTIER_ARCHETYPES[archetypeId].baseAllocation };
     this.hardcore = stored?.hardcore ?? false;
     this.name = stored?.name ?? FRONTIER_ARCHETYPES[archetypeId].label;
+    // `sanitizeCharacterGender` rather than `?? 'neutral'`, so a hand-edited save that
+    // says something else still lands on a real value instead of a string that no switch
+    // anywhere will match.
+    this.gender = stored ? sanitizeCharacterGender(stored.gender) : 'neutral';
     if (this.hardcoreInput) this.hardcoreInput.checked = this.hardcore;
     if (this.nameInput) this.nameInput.value = this.name;
     this.render();
+  }
+
+  private setGender(gender: CharacterGender): void {
+    if (this.gender === gender) return;
+    this.gender = gender;
+    this.render();
+    this.emit();
   }
 
   private setArchetype(archetypeId: FrontierArchetypeId): void {
@@ -359,6 +457,27 @@ export class AureliaAttributeAllocator {
       this.archetypeButtons.set(id, button);
     }
     root.appendChild(archetypeRow);
+
+    const genderHeading = document.createElement('div');
+    genderHeading.textContent = 'BUILD';
+    genderHeading.style.cssText = STYLE.heading;
+    root.appendChild(genderHeading);
+
+    // Next to the class, not buried at the bottom: it is half of "who is this
+    // character", and a player who has to scroll past fifteen attribute points to reach
+    // the other half of their own identity has been handed a settings page.
+    const genderRow = document.createElement('div');
+    genderRow.style.cssText = STYLE.genderRow;
+    for (const gender of CHARACTER_GENDERS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = CHARACTER_GENDER_LABELS[gender];
+      button.style.cssText = STYLE.gender;
+      this.track(button, 'click', () => this.setGender(gender));
+      genderRow.appendChild(button);
+      this.genderButtons.set(gender, button);
+    }
+    root.appendChild(genderRow);
 
     const attrHeading = document.createElement('div');
     attrHeading.textContent = `ATTRIBUTES — ${FRONTIER_ATTRIBUTE_POINTS} POINTS`;
@@ -508,6 +627,12 @@ export class AureliaAttributeAllocator {
       button.style.cssText = id === this.archetypeId
         ? `${STYLE.archetype};${STYLE.archetypeActive}`
         : STYLE.archetype;
+    }
+
+    for (const [gender, button] of this.genderButtons) {
+      button.style.cssText = gender === this.gender
+        ? `${STYLE.gender};${STYLE.genderActive}`
+        : STYLE.gender;
     }
 
     for (const row of ATTRIBUTE_ROWS) {

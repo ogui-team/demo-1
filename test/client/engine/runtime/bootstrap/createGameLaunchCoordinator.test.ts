@@ -90,6 +90,12 @@ describe('createGameLaunchCoordinator', () => {
       is: vi.fn(() => false),
       setRuntimeMode: vi.fn(),
       setHudMode: vi.fn(),
+    // Paired with `setHudMode` by the adapter under test: `HUDSystem` hides its whole
+    // root on `(playerMode !== 'hidden') && visible`, and `visible` starts false, so a
+    // launch that writes only the mode leaves the HUD — crosshair included — switched
+    // off. The stub did not have this method at all, which failed as a TypeError at
+    // the call site rather than as an assertion about the pair.
+    setHudVisible: vi.fn(),
       setGameMode: vi.fn(),
       suppressNextMenuShow: vi.fn(),
       getRuntimeMode: vi.fn(() => 'play'),
@@ -215,14 +221,16 @@ describe('createGameLaunchCoordinator', () => {
   })
 
   it('starts local freeplay and initializes offline inventory and freeplay world objects', async () => {
+    // The two lists are deliberately different, because that is the bug: the
+    // authored layout had already been emptied by `hardResetRuntimeState`, while
+    // the system's own list held everything the world builder batch-registered.
     const collisionAuthority = {
-      getStaticLayout: vi.fn(() => ({
-        boxes: [{
-          id: 'box1',
-          position: { x: 0, y: 1, z: 2 },
-          halfExtents: { x: 1, y: 2, z: 3 },
-        }],
-      })),
+      getStaticLayout: vi.fn(() => ({ boxes: [] })),
+      getStaticBoxesForNavigation: vi.fn(() => [{
+        id: 'box1',
+        position: { x: 0, y: 1, z: 2 },
+        halfExtents: { x: 1, y: 2, z: 3 },
+      }]),
     }
     options.worldRuntime.getCollisionAuthoritySystem = vi.fn(() => collisionAuthority)
     options.worldObjectAuthorityService.syncRemoteWorldState = vi.fn()
@@ -238,6 +246,26 @@ describe('createGameLaunchCoordinator', () => {
         entityType: 'static_collider',
         position: { x: 0, y: 1, z: 2 },
       }),
+    ])
+  })
+
+  it('falls back to the authored layout when the owned box list is unavailable', async () => {
+    const collisionAuthority = {
+      getStaticLayout: vi.fn(() => ({
+        boxes: [{
+          id: 'legacy-box',
+          position: { x: 5, y: 0, z: 6 },
+          halfExtents: { x: 1, y: 1, z: 1 },
+        }],
+      })),
+    }
+    options.worldRuntime.getCollisionAuthoritySystem = vi.fn(() => collisionAuthority)
+    options.worldObjectAuthorityService.syncRemoteWorldState = vi.fn()
+
+    await createGameLaunchCoordinator(options as any).startLocalFreeplay()
+
+    expect(options.worldObjectAuthorityService.syncRemoteWorldState).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'legacy-box', position: { x: 5, y: 0, z: 6 } }),
     ])
   })
 
@@ -280,6 +308,11 @@ describe('createGameLaunchCoordinator', () => {
     expect(inputRouter.forceMode).toHaveBeenCalledWith('play')
     expect(inventoryGridManager.initOffline).toHaveBeenCalledWith('player_1', ['weapon_1'])
     expect(options.engineController.setHudMode).toHaveBeenCalledWith('play', 'game-launch')
+    // Visibility is a second, independent state and the HUD needs BOTH: it starts
+    // `visible = false` and hides its entire root on `(playerMode !== 'hidden') &&
+    // visible`. Writing only the mode left the crosshair's own `display` set inside a
+    // `display: none` root, which is what "the crosshair is missing" actually was.
+    expect(options.engineController.setHudVisible).toHaveBeenCalledWith(true, 'game-launch')
   })
 
   it('rejects empty active-world snapshots so freeplay falls back to the runtime arena', async () => {

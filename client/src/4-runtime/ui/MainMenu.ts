@@ -11,19 +11,43 @@ import { setContext } from '@engine/1-kernel/core/public-api';
 import {
   createFlythroughCameraSystem,
   disposeFlythroughCameraSystem,
-  isFlythroughCameraActive,
 } from '@engine/4-runtime/runtime/flythrough/FlythroughCameraRuntime';
 import type { FlythroughCameraSystem } from '@engine/2-systems/render/cinematic';
 import { buildInfoPanel } from './MainMenuInfoPanel';
 import { AuthHudPanel } from './AuthHudPanel';
-import { isLoginVistaDriving } from '@engine/4-runtime/runtime/login/LoginVista';
+import type { FrontEndBackdropComposition } from '@engine/4-runtime/runtime/login/LoginVista';
+import {
+  ownsFrontEndCamera,
+  setFrontEndCameraMode,
+} from '@engine/4-runtime/runtime/camera/FrontEndCameraStage';
+import { CharacterSheetPanel } from './CharacterSheetPanel';
+import {
+  applyCharacterSilhouette,
+  FRONTIER_ARCHETYPES,
+  type ICharacterProfile,
+} from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
+import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
 import { SettingsPanel, loadSettingsState, saveSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
 
 // Pre-allocated static vectors to prevent GC allocations during menu display
 const _STATIC_LOOKAT = new THREE.Vector3();
-const _STATIC_TARGET = new THREE.Vector3();
 const _STATIC_PLAYER_POS = new THREE.Vector3(0, 1.35, 0);
+
+// THE MENU'S FRAME
+// -----------------
+// A held pose, written once. It is the orbit this used to run, frozen at angle zero:
+// the camera 3.8 m out from the local player at chest height, looking at their chest.
+// Same picture the menu has always framed, minus the 3.8 m circle it used to walk.
+//
+// Fixed WORLD-space offsets rather than the player's facing, on purpose. A
+// player-relative pose would be a better shot, and it would also be a camera that has to
+// be re-evaluated whenever the facing changes — which is the loop that was removed. If
+// the framing ever needs to follow the character, it is these three numbers and one
+// `getRotation()` read, not a per-frame rewrite.
+const MENU_CAMERA_DISTANCE_METRES = 3.8;
+const MENU_CAMERA_HEIGHT_METRES = 1.8;
+const MENU_CAMERA_LOOK_AT_HEIGHT_METRES = 1.2;
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -90,8 +114,9 @@ export type MenuScreen =
   | 'audio'
   | 'options'
   | 'presets'
-  | 'multiplayer'
   | 'login'
+  /** The character sheet. Reached from `login`'s CONTINUE, not from the root menu. */
+  | 'character'
   | 'settings'
   | 'info';
 
@@ -179,13 +204,6 @@ export class MainMenu {
   private selectedIndex: number = 0;
   private _visible: boolean = false;
   private _keyHandler: ((e: KeyboardEvent) => void) | null = null;
-  private _menuCameraFrame: number | null = null;
-  private _menuCameraAngle = 0;
-  private _menuCameraCurrent = new THREE.Vector3();
-  private _menuCameraOriginalPosition: { x: number; y: number; z: number } | null = null;
-  private _menuCameraOriginalRotation: { x: number; y: number; z: number } | null = null;
-  private _menuOriginalBackground: THREE.Color | null = null;
-  private _menuOriginalFog: THREE.FogBase | null = null;
 
   /* ── External callbacks ────────────────────────────────────────── */
   private _onFreeplay: (() => void) | null = null;
@@ -193,6 +211,7 @@ export class MainMenu {
   private _onStartLevel: ((levelId: string) => void) | null = null;
   private _onOpenEditor: (() => void) | null = null;
   private _onOpenMultiplayer: (() => void) | null = null;
+  private _onHostCharacter: ((profile: ICharacterProfile) => void) | null = null;
   private _onLaunchMode: ((modeId: string, options: GameModeLaunchOptions) => void) | null = null;
   private _onHorde: (() => void) | null = null;
   private _onDriftBomb: (() => void) | null = null;
@@ -211,6 +230,8 @@ export class MainMenu {
   private _audioStateProvider: (() => AudioMenuState) | null = null;
   private _audioAdjust: ((channel: AudioMenuChannel, delta: number) => void) | null = null;
   private _audioToggleMute: (() => void) | null = null;
+  /** Set by `setBackdropComposition`. Null when no backdrop is wired to this menu. */
+  private _setBackdropComposition: ((composition: FrontEndBackdropComposition) => void) | null = null;
   private _playUiSound: ((kind: MenuUiSoundKind) => void) | null = null;
   private _openDebug: (() => void) | null = null;
   private _getCurrentMode: (() => string) | null = null;
@@ -244,6 +265,16 @@ export class MainMenu {
    * constructor, so a rebuild per visit would leak a timer per visit.
    */
   private authPanel: AuthHudPanel | null = null;
+
+  /**
+   * The character sheet, built on first visit and cached.
+   *
+   * Cached for the same reason as `authPanel` and `infoPanel`, and the reason is a
+   * correctness one rather than a tidiness one: `setAccessoryPanel` replaces by node
+   * identity, so rebuilding per visit leaves the old node mounted and detached — and the
+   * old node holds the name field the player has been typing into.
+   */
+  private characterSheet: CharacterSheetPanel | null = null;
   /**
    * The cinematic fly-through.
    *
@@ -265,6 +296,12 @@ export class MainMenu {
     // camera, so the pre-menu transform is the one that gets restored.
     this.flythrough.setStartHandler(() => {
       if (this._visible) this.hide({ preserveInputContext: true });
+      // Claimed AFTER the hide, because the hide itself stands the menu down. The order
+      // is the whole reason the demo gets a clean camera: by the time the system calls
+      // `captureRestoreCamera()`, this handler has already finished, so the mode is
+      // `flythrough`, nothing else in the front end holds the camera, and what the demo
+      // captures is a frame nobody else is going to write over.
+      setFrontEndCameraMode('flythrough');
     });
     this.renderer = new MainMenuRenderer();
     this.renderer.onHover = (i: number) => this.hoverIndex(i);
@@ -290,6 +327,7 @@ export class MainMenu {
   onStartLevel(cb: (levelId: string) => void): void { this._onStartLevel = cb; }
   onOpenEditor(cb: () => void): void { this._onOpenEditor = cb; }
   onOpenMultiplayer(cb: () => void): void { this._onOpenMultiplayer = cb; }
+  onHostCharacter(cb: (profile: ICharacterProfile) => void): void { this._onHostCharacter = cb; }
   onLaunchMode(cb: (modeId: string, options: GameModeLaunchOptions) => void): void { this._onLaunchMode = cb; }
   onCustomize(cb: () => void): void { this._onCustomize = cb; }
   onCustomizeExit(cb: () => void): void { this._onCustomizeExit = cb; }
@@ -309,6 +347,18 @@ export class MainMenu {
   }
   setAudioAdjust(fn: (channel: AudioMenuChannel, delta: number) => void): void { this._audioAdjust = fn; }
   setAudioToggleMute(fn: () => void): void { this._audioToggleMute = fn; }
+  /**
+   * Tell the backdrop which picture this screen wants.
+   *
+   * Injected rather than imported, because the vista is constructed by the bootstrap with the
+   * scene and camera it will use, and `MainMenu` is constructed independently of both. A
+   * direct import would mean the menu could reach a vista that does not exist yet. Optional:
+   * with no injection the menu still claims `vista`, and the backdrop simply keeps the
+   * composition it had — a missing picture is better than a boot that throws.
+   */
+  setBackdropComposition(fn: (composition: FrontEndBackdropComposition) => void): void {
+    this._setBackdropComposition = fn;
+  }
   setUiSoundPlayer(fn: (kind: MenuUiSoundKind) => void): void { this._playUiSound = fn; }
   setOpenDebug(fn: () => void): void { this._openDebug = fn; }
   setCurrentModeProvider(fn: () => string): void { this._getCurrentMode = fn; }
@@ -331,21 +381,10 @@ export class MainMenu {
     this.setCustomizeActive(false);
     this.buildRootMenu();
     this.renderer.show();
-    this._menuCameraAngle = 0;
-    // Camera ownership is exclusive. The fly-through drives the same camera from
-    // the engine update phase, and two writers on one transform is not a blend —
-    // it is whichever one ran last, which flickers between the menu orbit and the
-    // cinematic path once per frame.
-    //
-    // The login vista is a THIRD writer and needed the same guard, so it announces
-    // itself the same way. It matters more here than it does for the fly-through:
-    // the orbit below is a 3.8 m close orbit around the PLAYER, framed on their
-    // chest, which is right for a character showcase and wrong for a login vista.
-    // Before this check the two fought every frame from opposite ends of the scale —
-    // the vista at 300 m and 62° FOV, the menu at 3.8 m and whatever the last set.
-    if (!isFlythroughCameraActive() && !isLoginVistaDriving()) {
-      this.startMenuCameraMotion();
-    }
+    // No camera call here. `renderCurrent()` owns the backdrop for every screen,
+    // including this one, and it also re-poses the camera when the mode is unchanged —
+    // which is the normal case on the way back from the fly-through demo, where the
+    // demo moved the camera somewhere else entirely and the mode is already `menu`.
     this.renderCurrent();
   }
 
@@ -360,7 +399,21 @@ export class MainMenu {
     if (wasVisible && !options?.preserveInputContext) {
       setContext(Engine.getAuthoritativeInputContext());
     }
-    this.stopMenuCameraMotion();
+    // Stand down. `game` is the honest answer to "the front end is not showing": nobody
+    // in the front end writes the camera, so the editor, the fly-through and the player
+    // controller are each free to take it without checking anything.
+    //
+    // NO RESTORE, and that is the point. The menu restores nothing because the menu takes
+    // nothing: it writes its pose and leaves the rest of the scene alone. Restoring a
+    // "pre-menu" camera on the way out would mean teleporting the new owner's camera to a
+    // transform captured while a different screen was up — the same class of bug as two
+    // loops writing one transform, only one frame wide instead of every frame. Whoever
+    // takes the camera next owns putting it back.
+    setFrontEndCameraMode('game');
+    // The sheet is cached and reusable, so it is NOT disposed here: this runs on every
+    // hide, including the ones that immediately re-show the menu, and destroying a
+    // character form the player is one keypress away from returning to would throw away
+    // the name they typed. Real teardown is `destroy()`, below.
   }
 
   toggle(): void {
@@ -932,7 +985,22 @@ export class MainMenu {
       {
         id: 'login_continue',
         label: 'CONTINUE',
-        description: 'Open the multiplayer browser. Sign in above first — guest access works too.',
+        description: 'Create your character, then host a frontier. Sign in above first — guest access works too.',
+        action: () => this.openCharacterScreen(),
+      },
+      {
+        // THE OTHER DIRECTION. A hosted frontier is only useful if other people can find
+        // it, and a friend who wants to play with you needs the room list — not your
+        // character sheet. So CONTINUE and BROWSE are two peers on the sign-in screen
+        // rather than one replacing the other.
+        //
+        // This item used to be the only exit from this screen, back when CONTINUE meant
+        // "open the browser". When CONTINUE became "create a character", this callback had
+        // no remaining caller and the browser became unreachable — which would have left
+        // a hosted frontier that nobody but its host could ever join.
+        id: 'login_browse',
+        label: 'BROWSE SERVERS',
+        description: 'Join a frontier that somebody else is already hosting.',
         action: () => {
           this.hide();
           this._onOpenMultiplayer?.();
@@ -946,6 +1014,130 @@ export class MainMenu {
     ];
     this.selectedIndex = 1;
     this.renderCurrent();
+  }
+
+  /**
+   * THE CHARACTER SHEET, and the end of the sign-in path.
+   *
+   * This replaced `hide(); _onOpenMultiplayer?.()` — the lobby browser — as what CONTINUE
+   * does, and the order is the whole point. The browser asks "which server?", which is the
+   * wrong first question: a player who has not made a character cannot meaningfully pick
+   * a server yet, because the character is what they are bringing to it. So the sheet comes
+   * first and the hosting follows from it.
+   *
+   * The panel is built on first visit and CACHED, for the same reason the auth panel and
+   * the info panel are: `setAccessoryPanel` replaces by node identity, so rebuilding per
+   * visit would leave the previous node mounted and detached, and the allocator inside
+   * carries a name field the player has typed.
+   */
+  private openCharacterScreen(): void {
+    this.screen = 'character';
+    this.characterSheet ??= new CharacterSheetPanel({
+      onCommit: (profile) => this.applyCharacterProfile(profile),
+      suggestName: () => this.suggestCharacterName(),
+    });
+
+    const profile = this.characterSheet.getProfile();
+    this.items = [
+      {
+        id: 'character_header',
+        label: `${profile.name} — ${FRONTIER_ARCHETYPES[profile.archetypeId].label}`,
+        description: 'Name, class and build. Saved with SAVE CHARACTER, and sent with you when you host.',
+        header: true,
+        action: () => {},
+      },
+      {
+        id: 'character_host',
+        label: 'HOST AURELIA FRONTIER',
+        description: 'Saves this character and opens a hosted frontier as its host.',
+        action: () => this.hostCharacterFrontier(),
+      },
+      {
+        id: 'character_host_solo',
+        label: 'PLAY SOLO ON THIS CHARACTER',
+        description: 'Same character, no server. For trying a build out before hosting it.',
+        action: () => this.launchCharacterSolo(),
+      },
+      {
+        id: 'character_back',
+        label: '← Back',
+        action: () => this.openLoginScreen(),
+      },
+    ];
+    this.selectedIndex = 1;
+    this.renderCurrent();
+  }
+
+  /**
+   * Commit, then host. The commit is not optional bookkeeping — the server reads the
+   * character sheet at join time, so hosting before the write would send the PREVIOUS
+   * character and leave the player in a frontier they did not pick.
+   */
+  private hostCharacterFrontier(): void {
+    const profile = this.characterSheet?.commit();
+    if (profile === undefined) return;
+    this.applyCharacterProfile(profile);
+    this.hide();
+    this._onHostCharacter?.(profile);
+  }
+
+  private launchCharacterSolo(): void {
+    const profile = this.characterSheet?.commit();
+    if (profile === undefined) return;
+    this.applyCharacterProfile(profile);
+    this.hide({ preserveInputContext: true });
+    // Same constant the hosted path uses, and the reason is that they must not diverge:
+    // the two paths differ in transport, not in world. A character is a character whether
+    // it walks into a local build or a friend's socket, and a player who builds solo and
+    // then hosts would otherwise discover two different frontiers.
+    this._onLaunchMode?.(AURELIA_FRONTIER_MAP_ID, {
+      mapId: AURELIA_FRONTIER_MAP_ID,
+      // Zero means "no round timer" on the SOLO path, and it is honoured there because the
+      // launch coordinator builds a local room from these options directly rather than
+      // through `LobbyManager.createRoom`'s clamps. The hosted path cannot express it that
+      // way — see `HostedRoomConfig.persistent`.
+      roundLengthSeconds: 0,
+      botCount: 0,
+    });
+  }
+
+  /**
+   * Put the committed sheet into the state the rest of the engine already reads.
+   *
+   * The appearance half is what makes a gender VISIBLE: the silhouette is written onto the
+   * same appearance state path the frontier gate already uses, merged rather than replaced
+   * so the player's own colours and model variant survive. The archetype half is
+   * deliberately NOT written here — `MenuIdentitySystem.applyArchetypeSelection()` owns the
+   * appearance that class implies, and two writers of one path is the exact "last one ran
+   * wins" bug this screen exists to avoid.
+   */
+  private applyCharacterProfile(profile: ICharacterProfile): void {
+    const stateManager = Engine.getStateManagerInstance();
+    if (stateManager === null) return;
+    // Delegated, not inlined. The frontier gate applies the SAME silhouette on the SAME
+    // paths immediately before spawn, and when both sides held their own copy of this
+    // merge the gate's archetype write silently erased what this one had merged — so the
+    // gender a player picked never reached their own body. One function, two callers.
+    //
+    // The archetype half of the profile is deliberately NOT written here:
+    // `MenuIdentitySystem.applyArchetypeSelection()` owns the appearance that class
+    // implies, and the gate writes it. Two writers of one path is the exact
+    // "last one ran wins" bug the camera work just removed.
+    applyCharacterSilhouette(stateManager, profile);
+  }
+
+  /**
+   * A name to re-roll with, from the engine's own generator.
+   *
+   * `Engine.random` rather than `Math.random`: this codebase's determinism rule is that
+   * anything a session can observe comes from the engine's seeded sources, and a name the
+   * player is about to see and accept is observable.
+   */
+  private suggestCharacterName(): string {
+    const FIRST = ['Ash', 'Bryn', 'Cael', 'Dara', 'Eir', 'Fen', 'Gale', 'Hale', 'Isen', 'Jorn'];
+    const LAST = ['ward', 'fell', 'mere', 'holt', 'brook', 'wick', 'ridge', 'vale', 'thorpe', 'gate'];
+    const pick = (list: readonly string[]): string => list[Math.floor(Engine.random.next() * list.length)] ?? '';
+    return `${pick(FIRST)}${pick(LAST)}`;
   }
 
   private openAudioScreen(): void {
@@ -1048,14 +1240,103 @@ export class MainMenu {
 
   // ─── Rendering delegation ────────────────────────────────────────
 
+  /**
+   * WHICH BACKDROP DOES THIS SCREEN WANT?
+   * ======================================
+   *
+* `vista` — the root menu, sign in, and host match: a landscape behind the front end, with
+ *   the composition chosen per screen (see `backdropCompositionFor`). The vista builds
+ *   itself on the way in and puts itself away on the way out, as a consequence of this
+ *   answer.
+ *
+ *   The root menu joined this list on 2026-10-04. It used to take `menu`, which framed the
+ *   character 3.8 m away — and at boot there is no character yet, so
+ *   `findMenuPlayerPosition` fell back to the world origin and the menu framed whatever the
+ *   showcase scene had standing there. It was reported as "the benchmark shows through the
+ *   menu", which is exactly what it was: not a render fault but a camera pointed at the
+ *   wrong subject, and there was nothing at the origin to point at.
+ *
+ * `menu` — the character screen and the panels behind it: a held shot of the character
+   *   against the clear colour. No 3D backdrop, no fog to put back, nothing to leak.
+   *
+   * ONE PLACE, and that is the point. This decision used to be spread across `show()`,
+   * `goRoot()` and `openLoginScreen()`, each of which had to remember, and a fourth
+   * screen that wanted the vista would have silently got a character shot instead — which
+   * is not a crash, so nothing would have said so. A screen that exists is a screen that
+   * has been asked this question.
+   */
+  private wantsVistaBackdrop(): boolean {
+    return this.screen === 'root' || this.screen === 'login' || this.screen === 'play';
+  }
+
+  /**
+   * Which picture the backdrop shows for THIS screen.
+   *
+   * The menu wants a landscape, the sign-in and host-match want the monolith, and they are
+   * deliberately two pictures rather than one: the menu is "the game you are about to open"
+   * and the sign-in is "the game you are about to enter". Sharing the monolith made the menu
+   * read as a sub-screen of multiplayer; leaving the sign-in with nothing to reveal would
+   * have cost it the other half.
+   *
+   * Called only on screens that already want the vista, so the character screen never
+   * reaches the vista at all.
+   */
+  private backdropCompositionFor(): FrontEndBackdropComposition {
+    return this.screen === 'root' ? 'mainMenu' : 'login';
+  }
+
+  /**
+   * Point the camera at this screen's picture.
+   *
+   * ORDER IS LOAD-BEARING, and it is the reason this is a method rather than an assignment
+   * scattered through the screens. `setFrontEndCameraMode` notifies listeners before it
+   * returns, so a vista that is losing the camera has already torn itself down and put
+   * back the transform it took by the time `applyMenuCamera()` runs. Written the other way
+   * round, the teardown would land on top of the new shot one frame later — a single-frame
+   * jump on every Back press, which is exactly the sort of thing that gets reported as
+   * "the camera fights the menu" and never traced.
+   */
+  private applyScreenBackdrop(): void {
+    // Composition BEFORE the mode, and that order is the whole point. `setFrontEndCameraMode`
+    // notifies its listeners synchronously, and the vista's listener calls `start()` on the
+    // frame it hears `'vista'`. So a composition set after this line would arrive one rebuild
+    // too late: the menu would come up on the sign-in's monolith and swap to its own
+    // landscape a navigation later, which is the single-frame jump this method's shape
+    // exists to prevent. `setComposition` on a not-yet-running vista is just a field write.
+    if (this.wantsVistaBackdrop()) {
+      this._setBackdropComposition?.(this.backdropCompositionFor());
+    }
+    setFrontEndCameraMode(this.wantsVistaBackdrop() ? 'vista' : 'menu');
+    // Written unconditionally on the menu path, not only when the mode changed: coming
+    // back from the fly-through demo leaves the mode already at `menu` and the camera
+    // somewhere else entirely, and re-posing is the whole job here.
+    //
+    // Asked of the stage rather than re-derived from `wantsVistaBackdrop()` on purpose.
+    // Both would answer the same thing today; the stage is the thing that knows, so a
+    // future owner that claims `menu` without going through this method is respected
+    // instead of being overwritten. The polarity is also the opposite of the guards this
+    // replaced: those asked "is anybody ELSE driving?" and stood aside, which is how a
+    // camera ends up owned by nobody; this asks "am I the owner?" and writes if so.
+    if (ownsFrontEndCamera('menu')) this.applyMenuCamera();
+  }
+
   private renderCurrent(): void {
-    // Dropped FIRST, on every screen, and re-set only by the screen that owns it.
+    // Backdrop first, and unconditionally. This is the same shape as the two calls below
+    // and for the same reason: a screen that forgets leaves the previous screen's picture
+    // behind it, and a character shot showing through the settings panel reads as a bug
+    // rather than as a missed line.
+    this.applyScreenBackdrop();
+
+    // Dropped FIRST on every screen, and re-set only by the screen that owns it.
     //
     // The alternative is clearing it in each branch, which is four more places to
     // forget — and the failure is silent and sticky: a login panel left mounted under
     // a settings screen or the launch menu, floating over the vista with nobody
     // owning it. Clearing unconditionally costs one call and cannot drift.
     this.renderer.clearBottomPanel();
+    // The scrim matches the backdrop. A screen with the monolith behind it wants a scrim
+    // thin enough to see it; every other screen has nothing behind it to protect.
+    this.renderer.setVistaBackdrop(this.wantsVistaBackdrop());
 
     const screenTitle: Record<MenuScreen, string> = {
       root: 'NEXUS ENGINE',
@@ -1071,8 +1352,8 @@ export class MainMenu {
       audio: 'Audio Mixer',
       options: 'Feature Toggles',
       presets: 'Feature Presets',
-      multiplayer: 'Multiplayer',
       login: 'Sign In',
+      character: 'Your Character',
       settings: 'Settings',
       info: 'Controls',
     };
@@ -1097,6 +1378,13 @@ export class MainMenu {
       this.renderer.setUpdatesPanelVisible(false);
     } else if (this.screen === 'settings') {
       this.renderer.setAccessoryPanel(this.settingsPanel.element);
+      this.renderer.setUpdatesPanelVisible(false);
+    } else if (this.screen === 'character') {
+      // The accessory column, because this is the one screen whose content is a FORM and
+      // not a list of actions — same treatment as the settings panel. Built on first
+      // visit and cached on the instance; see `characterSheet`.
+      const sheet = this.characterSheet;
+      if (sheet !== null) this.renderer.setAccessoryPanel(sheet.getElement());
       this.renderer.setUpdatesPanelVisible(false);
     } else if (this.screen === 'login') {
       // Bottom-centre, not the accessory column. Mounted HERE because
@@ -1227,147 +1515,49 @@ export class MainMenu {
     return _STATIC_PLAYER_POS.set(transform.position.x, transform.position.y, transform.position.z);
   }
 
-  private startMenuCameraMotion(): void {
-    const engineCamera = Engine.getEngineCamera();
-    const scene = Engine.getEngineScene();
-    if (!engineCamera || !scene || this._menuCameraFrame !== null) return;
-    // Checked HERE as well as in `show()`. The guard in `show()` is a snapshot taken
-    // once, and the world does not stand still for it: `MainMenu` is constructed and
-    // shown during the boot, while the login vista is constructed further down the
-    // same file. So the menu took the camera first, the vista started second, and
-    // from then on two loops wrote the same transform — which is what the "the
-    // camera is still fighting in the main menu" report was.
-    if (isFlythroughCameraActive() || isLoginVistaDriving()) return;
-
-    this._menuCameraOriginalPosition = {
-      x: engineCamera.position.x,
-      y: engineCamera.position.y,
-      z: engineCamera.position.z,
-    };
-    this._menuCameraOriginalRotation = {
-      x: engineCamera.rotation.x,
-      y: engineCamera.rotation.y,
-      z: engineCamera.rotation.z,
-    };
-    this._menuCameraCurrent.copy(engineCamera.position);
-
-    if (scene.background instanceof THREE.Color) {
-      this._menuOriginalBackground = scene.background.clone();
-    } else {
-      this._menuOriginalBackground = null;
-    }
-    this._menuOriginalFog = scene.fog ?? null;
-
-    let lastFrameTime = performance.now();
-    const tick = () => {
-      this._menuCameraFrame = null;
-
-      if (!engineCamera || !this._visible) {
-        return;
-      }
-
-      // RE-CHECKED EVERY FRAME, not once at `show()`.
-      //
-      // This is the fix for two loops writing one transform. A guard evaluated only
-      // when the menu opens cannot see a camera owner that appeared afterwards, and
-      // in this boot the login vista is created *after* the menu is already visible.
-      //
-      // It gives the camera up entirely — frame handle cleared, loop gone — rather
-      // than idling. An idle loop would have to keep re-deciding whether to resume,
-      // and its saved transform would be stale by the time ownership came back.
-      // `show()` restarts it if the menu is ever shown again, which is the only
-      // reachable path back: the vista stops on `PLAY_ACTIVE`, and entering play
-      // hides the menu.
-      if (isFlythroughCameraActive() || isLoginVistaDriving()) {
-        this.releaseMenuCameraOwnership();
-        return;
-      }
-
-      const now = performance.now();
-      const dt = Math.min(0.05, (now - lastFrameTime) * 0.001);
-      lastFrameTime = now;
-      this._menuCameraAngle += dt * 0.2;
-
-      const playerPos = this.findMenuPlayerPosition();
-      const radius = 3.8;
-      const height = 1.8;
-
-      _STATIC_TARGET.set(
-        playerPos.x + Math.sin(this._menuCameraAngle) * radius,
-        playerPos.y + height,
-        playerPos.z + Math.cos(this._menuCameraAngle) * radius,
-      );
-
-      this._menuCameraCurrent.lerp(_STATIC_TARGET, 0.08);
-      engineCamera.position.copy(this._menuCameraCurrent);
-
-      _STATIC_LOOKAT.set(playerPos.x, playerPos.y + 1.2, playerPos.z);
-      engineCamera.lookAt(_STATIC_LOOKAT);
-
-      this._menuCameraFrame = requestAnimationFrame(tick);
-    };
-
-    this._menuCameraFrame = requestAnimationFrame(tick);
-  }
-
   /**
-   * Give the camera up completely: loop, saved transform, saved atmosphere.
+   * Put the camera on the menu's held frame. One write, once, per time the menu takes
+   * the camera.
    *
-   * WHO OWNS THE CAMERA OWNS RESTORING IT. Dropping the saved position here is what
-   * makes that true — the menu captured it when the menu started driving, and by the
-   * time another owner takes over the camera has moved somewhere that has nothing to
-   * do with what the menu captured. Restoring it on `hide()` would teleport the new
-   * owner's camera to a pre-menu position on the frame the menu closes, which is the
-   * same class of bug as two loops writing one transform, just one frame wide instead
-   * of every frame.
+   * NOT IN A LOOP. That is the whole change. The previous implementation ran a
+   * requestAnimationFrame orbit and re-wrote the transform every frame, which meant
+   * (a) the main menu never sat still, (b) it was driven by a wall clock while
+   * everything else in the session was driven by the game clock, and (c) it had to
+   * re-check whether it was still allowed to exist, every frame, forever.
+   *
+   * None of that is a concern now. FrontEndCameraStage guarantees a single owner, so
+   * there is nothing to check and nothing to fight, and a static menu needs no clock at
+   * all. updateMatrixWorld() is called because lookAt only writes the quaternion's
+   * backing fields - without it the first frame can be rendered from a stale matrix.
    */
-  private releaseMenuCameraOwnership(): void {
-    this._menuCameraOriginalPosition = null;
-    this._menuCameraOriginalRotation = null;
-    this._menuOriginalBackground = null;
-    this._menuOriginalFog = null;
-  }
-
-  private stopMenuCameraMotion(): void {
-    if (this._menuCameraFrame !== null) {
-      cancelAnimationFrame(this._menuCameraFrame);
-      this._menuCameraFrame = null;
-    }
+  private applyMenuCamera(): void {
     const engineCamera = Engine.getEngineCamera();
-    const scene = Engine.getEngineScene();
-    if (engineCamera && this._menuCameraOriginalPosition && this._menuCameraOriginalRotation) {
-      engineCamera.position.set(
-        this._menuCameraOriginalPosition.x,
-        this._menuCameraOriginalPosition.y,
-        this._menuCameraOriginalPosition.z,
-      );
-      engineCamera.rotation.set(
-        this._menuCameraOriginalRotation.x,
-        this._menuCameraOriginalRotation.y,
-        this._menuCameraOriginalRotation.z,
-      );
-    }
+    if (!engineCamera) return;
 
-    if (scene) {
-      // Only restore what the menu actually took over. Writing the captured
-      // values back unconditionally clobbered world-owned atmosphere: a menu
-      // that opened while the background was already null (which happens on
-      // the editor <-> play cycle) recorded null and then wrote null back on
-      // hide, leaving the resumed world with a black sky and no fog.
-      if (this._menuOriginalBackground) scene.background = this._menuOriginalBackground;
-      if (this._menuOriginalFog) scene.fog = this._menuOriginalFog;
-    }
-
-    this._menuCameraOriginalPosition = null;
-    this._menuCameraOriginalRotation = null;
-    this._menuOriginalBackground = null;
-    this._menuOriginalFog = null;
+    const playerPos = this.findMenuPlayerPosition();
+    engineCamera.position.set(
+      playerPos.x,
+      playerPos.y + MENU_CAMERA_HEIGHT_METRES,
+      playerPos.z + MENU_CAMERA_DISTANCE_METRES,
+    );
+    engineCamera.up.set(0, 1, 0);
+    _STATIC_LOOKAT.set(
+      playerPos.x,
+      playerPos.y + MENU_CAMERA_LOOK_AT_HEIGHT_METRES,
+      playerPos.z,
+    );
+    engineCamera.lookAt(_STATIC_LOOKAT);
+    engineCamera.updateMatrixWorld();
   }
 
   // ─── Cleanup ─────────────────────────────────────────────────────
 
   destroy(): void {
-    this.stopMenuCameraMotion();
+    // Stand down rather than restore. There is no loop to cancel and nothing this menu
+    // captured to put back, so the only thing left is to make sure a destroyed menu is
+    // not still holding the camera — otherwise the next menu's first frame is written
+    // over by an object that is supposed to be gone.
+    setFrontEndCameraMode('game');
     // Stops a running fly-through and restores the camera, lighting, fog and
     // input context before the key listener goes away — otherwise the system
     // would be torn down still holding the camera it is supposed to give back.
@@ -1382,3 +1572,4 @@ export class MainMenu {
     this.renderer.destroy();
   }
 }
+

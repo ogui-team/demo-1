@@ -158,6 +158,24 @@ export class EnemyHealthBars {
   private readonly anchorScratch = new THREE.Vector3();
   private renderedCount = 0;
   /**
+   * Diagnostics for "there are no bars", which this class cannot report on its own.
+   *
+   * `updateFrames` counts CALLS, so a caller that never invokes `update()` in the
+   * current mode leaves it at 0 while every other field looks healthy — which is
+   * precisely the bug this overlay shipped with. The two `*ResolvedLastFrame`
+   * flags cover the two early returns in `update()`, and `tally` breaks the
+   * per-target filters apart so a dropped mob can be attributed to one of them
+   * instead of to the overlay as a whole.
+   *
+   * All of this is write-only during normal play and read by `getDebugState()`.
+   * The tallies are plain integer fields rather than anything clever because the
+   * hot path cannot afford an allocation and a counter cannot afford a lookup.
+   */
+  private updateFrames = 0;
+  private sceneResolvedLastFrame = false;
+  private cameraResolvedLastFrame = false;
+  private tally = { offered: 0, noVisualId: 0, dormant: 0, deadRatio: 0, tooFar: 0, noSlot: 0 };
+  /**
    * Monotonic frame counter. Incremented once per `update()` and stamped onto
    * each slot the walk claims; anything not stamped this round is stale.
    *
@@ -233,12 +251,14 @@ export class EnemyHealthBars {
     // terrain reads as a HUD element rather than as a wallhack.
     this.group.renderOrder = 900;
     scene.add(this.group);
-    // One line, once. The useful failure here is silent — a group that never
-    // attaches because the scene accessor returns null, which looks exactly like
-    // "the health bars are not implemented".
-    if (this.log) {
-      console.log('[EnemyHealthBars] overlay group attached to scene');
-    }
+    // NOT behind `this.log`, which is off by default.
+    //
+    // This is the one piece of evidence that the overlay ever came up, and it was
+    // muted on exactly the failure that needed it: `resolveScene` returned null
+    // unconditionally in every mode, so this line never ran, and "no bars" reported
+    // nothing at all. A once-per-lifetime success message costs one line of console
+    // per session and is worth far more than the tidiness of a quiet boot.
+    console.log('[EnemyHealthBars] overlay group attached to scene');
     return this.group;
   }
 
@@ -319,8 +339,14 @@ export class EnemyHealthBars {
    */
   update(): void {
     const group = this.ensureGroup();
+    // Recorded BEFORE the early return, because "the update ran but the scene
+    // accessor returned null" and "the update never ran" have to be told apart,
+    // and `groupAttached` reads false for both.
+    this.sceneResolvedLastFrame = group !== null;
+    this.updateFrames += 1;
     if (group === null) return;
     const camera = this.getCamera();
+    this.cameraResolvedLastFrame = camera !== null;
     if (camera === null) {
       this.hideAll();
       return;
@@ -329,6 +355,10 @@ export class EnemyHealthBars {
     camera.getWorldPosition(this.cameraScratch);
     this.generation += 1;
     this.renderedCount = 0;
+    // Reset here, after the two early returns, so the tallies describe a frame
+    // that actually walked the sources. A stale tally from an earlier frame is
+    // worse than none: it reads as data.
+    this.tally = { offered: 0, noVisualId: 0, dormant: 0, deadRatio: 0, tooFar: 0, noSlot: 0 };
 
     this.walkSource(this.forEachTarget, this.mobHeight);
     // Phase 3. Same frame, same pool, same generation counter — so a local
@@ -367,12 +397,13 @@ export class EnemyHealthBars {
     mobHeight: EnemyHealthBarsConfig['mobHeight'],
   ): void {
     forEachTarget((target, ratio) => {
+      this.tally.offered += 1;
       const visualId = target.visualEntityId;
-      if (!visualId) return;
+      if (!visualId) { this.tally.noVisualId += 1; return; }
       // A dormant mob is parked and hidden; a bar floating over an invisible
       // enemy is the exact artefact this whole system exists to avoid.
-      if ((target.spatialTier ?? 'active') === 'dormant') return;
-      if (ratio <= 0) return;
+      if ((target.spatialTier ?? 'active') === 'dormant') { this.tally.dormant += 1; return; }
+      if (ratio <= 0) { this.tally.deadRatio += 1; return; }
 
       const anchorX = target.position[0];
       const anchorY = target.position[1] + mobHeight(target) + BAR_LIFT;
@@ -382,10 +413,10 @@ export class EnemyHealthBars {
       const dy = anchorY - this.cameraScratch.y;
       const dz = anchorZ - this.cameraScratch.z;
       const distanceSq = dx * dx + dy * dy + dz * dz;
-      if (distanceSq > this.maxDistanceSq) return;
+      if (distanceSq > this.maxDistanceSq) { this.tally.tooFar += 1; return; }
 
       const slot = this.acquireSlot(visualId);
-      if (slot === null) return;
+      if (slot === null) { this.tally.noSlot += 1; return; }
 
       // The bar scales with the body AND shrinks a little with distance, so a
       // pack of brutes does not turn the screen into a grid of billboards. The
@@ -476,13 +507,50 @@ export class EnemyHealthBars {
     this.renderedCount = 0;
   }
 
-  getDebugState(): { pooled: number; rendered: number; groupAttached: boolean } {
+  /**
+   * Per-stage tallies from the last `update()`, plus the frame counter.
+   *
+   * ADDED BECAUSE THIS CLASS FAILS SILENTLY AND TOTALY. "No bars" has six
+   * possible causes between `update()` being called and a sprite being visible —
+   * the caller never called it, the scene accessor returned null, the camera was
+   * null, the source offered nothing, every target was filtered by tier / ratio /
+   * distance, or the pool was exhausted — and `rendered: 0` looks identical in
+   * every one of them. Each of those has a different fix, and none of them can be
+   * told apart from the outside.
+   *
+   * `frames` is the discriminator for the first: a director that never calls
+   * `update()` in this mode leaves it at 0 while every other number reads
+   * perfectly healthy, which is the shape of bug this overlay had.
+   */
+  getDebugState(): {
+    pooled: number;
+    rendered: number;
+    groupAttached: boolean;
+    frames: number;
+    sceneResolved: boolean;
+    cameraResolved: boolean;
+    targetsOffered: number;
+    skippedNoVisualId: number;
+    skippedDormant: number;
+    skippedDeadRatio: number;
+    skippedTooFar: number;
+    skippedNoSlot: number;
+  } {
     return {
       pooled: this.slots.length,
       rendered: this.renderedCount,
       // `!= null` covers both null and undefined, so a group that was never
       // created reports as detached instead of as attached.
       groupAttached: this.group?.parent != null,
+      frames: this.updateFrames,
+      sceneResolved: this.sceneResolvedLastFrame,
+      cameraResolved: this.cameraResolvedLastFrame,
+      targetsOffered: this.tally.offered,
+      skippedNoVisualId: this.tally.noVisualId,
+      skippedDormant: this.tally.dormant,
+      skippedDeadRatio: this.tally.deadRatio,
+      skippedTooFar: this.tally.tooFar,
+      skippedNoSlot: this.tally.noSlot,
     };
   }
 }

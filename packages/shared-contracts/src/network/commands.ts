@@ -1,3 +1,5 @@
+import type { EquipmentSlot } from '../gameplay/equipment';
+
 export type ClientActionType =
   | 'LOBBY_READY'
   | 'LOBBY_MAP'
@@ -26,21 +28,23 @@ export interface HostGameCommand {
   appearance?: unknown;
   archetypeId?: string | null;
   /**
-   * The character class from `frontier-archetypes.ts`, and the attribute points
-   * spent on it.
+   * WHICH CHARACTER this player is joining as.
    *
-   * NOT named `archetypeId`, which is already taken two lines above by the
-   * TropicalHorror id — a second, unrelated class system that the lobby still
-   * uses. Two live fields with one name is exactly how they drifted apart.
+   * A POINTER, not a sheet. It used to be `frontierArchetypeId` + `allocation` sent as the
+   * sheet itself, which made the sheet per-browser: the same account had a different character
+   * on another machine, the server stored nothing, `hardcore`/`jobId`/`gender` had no field to
+   * travel in at all, and a restart lost the sheet along with the `usr_` id it was filed under.
    *
-   * The server accepts POINT TOTALS, never derived stats. Every
-   * point-to-stat conversion happens server-side from the shared table, so a
-   * client can spend its points differently but cannot inflate a single number.
-   * That is why falling back to a default sheet on invalid input is safe here
-   * and would not be safe if the payload carried health or damage.
+   * THE SERVER DOES NOT TRUST IT, and the field is here for diagnostics rather than authority:
+   * the sheet is looked up by the identity the handshake resolved, so a client that sends
+   * somebody else's id gets their own character back and a log line. That is deliberate —
+   * `findById(msg.characterId)` would let any player spawn wearing any other player's spent
+   * points and permadeath flag. See `resolveOwnedCharacterForJoin`.
+   *
+   * A client that has not called `POST /characters` yet sends nothing and gets the archetype's
+   * own base sheet, which is what an unreadable sheet already produced.
    */
-  frontierArchetypeId?: string | null;
-  allocation?: unknown;
+  characterId?: string | null;
   protocol?: Record<string, unknown>;
 }
 
@@ -52,9 +56,8 @@ export interface PlayerJoinCommand {
   allowLateJoin?: boolean;
   appearance?: unknown;
   archetypeId?: string | null;
-  /** See {@link HostGameCommand.frontierArchetypeId} — same rationale. */
-  frontierArchetypeId?: string | null;
-  allocation?: unknown;
+  /** See {@link HostGameCommand.characterId} — same rationale, same lack of authority. */
+  characterId?: string | null;
   protocol?: Record<string, unknown>;
 }
 
@@ -106,7 +109,21 @@ export interface InventoryMoveMessage {
 export interface InventoryEquipMessage {
   type: 'INVENTORY_EQUIP';
   instanceId: string;
-  slot?: 'weapon' | 'armor';
+  /**
+   * Every equipment slot, not just the two legacy ones.
+   *
+   * This was `'weapon' | 'armor'`, which described a paper doll that has not
+   * existed for a long time: the panel has nine slots and every one of them has
+   * been sending over REST with the slot named in the JSON body. With the socket
+   * path in use, a contract that only admits two of them would have made helm,
+   * amulet, belt, boots, gloves and both rings untypeable — and the compiler would
+   * have been the only thing standing between the client and the wire, which is
+   * backwards.
+   *
+   * Kept optional because the server substitutes `weapon` for an absent slot
+   * rather than rejecting the message, and that fallback is deliberate.
+   */
+  slot?: EquipmentSlot;
 }
 
 export interface InventoryDropMessage {

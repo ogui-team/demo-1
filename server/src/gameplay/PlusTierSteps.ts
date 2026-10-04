@@ -60,6 +60,13 @@ export interface PlusTierStepGrantPlan {
   readonly ok: boolean;
   /** `null` on every refusal. A caller must not write anything in that case. */
   readonly instanceId: string | null;
+  /**
+   * Always the level the weapon was actually at, refusal or not — `0` only when
+   * there is no weapon to read. Matches the client planner's contract, and the two
+   * are compared against each other in `QuestWeaponPlusSteps.test.ts`: a client
+   * shown "your sword is at +0" because a reward value was malformed is a lie the
+   * player cannot act on.
+   */
   readonly previousLevel: number;
   /** `null` on every refusal, including `already-maxed`. */
   readonly nextLevel: number | null;
@@ -171,19 +178,25 @@ export function planPlusTierStepGrant(
 
   if (!inventory) return refuse('no-held-weapon');
   if (!heldWeaponId) return refuse('no-held-weapon');
-  // Validated HERE rather than left to `computePlusTierStepTarget`, so that a
-  // sub-one step is reported as `invalid-steps` and not as `already-maxed`. Both
-  // make the grant fail, and a caller that branches on the reason to tell the
-  // player "your reward was correct, there is nothing left to give" apart from
-  // "that reward value is broken" would be told the wrong one.
+
+  // The weapon is resolved and its level read BEFORE the steps are validated, so
+  // that an `invalid-steps` refusal can still report the level the weapon is
+  // actually at. `previousLevel` means "the level it was at, refusal or not" —
+  // the same contract the client's planner documents — and the default of 0 in
+  // `refuse` is only honest when there is no weapon to report.
+  //
+  // The refusal PRECEDENCE is unchanged: a bad step count is still reported ahead
+  // of a missing weapon, because `invalid-steps` is a caller bug and reads as one
+  // in the log while `weapon-not-in-grid` is bookkeeping drift.
+  const held = findHeldWeaponInstance(inventory, heldWeaponId);
+  const previousLevel = held === null ? 0 : readEnhancementLevel(held.metadata);
+
   if (!Number.isFinite(steps) || steps <= 0 || Math.floor(steps) <= 0) {
-    return refuse('invalid-steps');
+    return refuse('invalid-steps', previousLevel);
   }
 
-  const held = findHeldWeaponInstance(inventory, heldWeaponId);
   if (!held) return refuse('weapon-not-in-grid');
 
-  const previousLevel = readEnhancementLevel(held.metadata);
   const nextLevel = computePlusTierStepTarget(previousLevel, steps);
   if (nextLevel === null) return refuse('already-maxed', previousLevel);
 

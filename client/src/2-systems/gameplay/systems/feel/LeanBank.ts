@@ -50,14 +50,25 @@ import { stepSpring1, CRITICAL } from './SpringDamper';
 export const MAX_LEAN_RADIANS = (8 * Math.PI) / 180;
 
 /**
- * Seconds of bank per rad/s of yaw rate.
+ * Yaw rate, rad/s, that the bank maps to TWICE its ceiling — so the clamp is what
+ * actually holds the response down.
  *
  * Sized against a real turn: a mob covering 45° in 0.35 s is at 4.5 rad/s, which
  * lands at the ceiling. So is a hard sprint pivot, and is not — a slow walk around
  * a corner, which should barely lean at all. That is the intent: the effect is for
  * the direction CHANGES, and a constant lean would just be a permanent tilt.
+ *
+ * Expressed against the INSTANCE's ceiling rather than kept as a `DEFAULT_YAW_GAIN`
+ * pinned to the module's `MAX_LEAN_RADIANS`, because lowering `maxLeanRadians` has
+ * to scale the ramp down with it. Pinning the gain to the module constant meant a
+ * smaller ceiling CLAMPED the target instead of scaling it: every turn quicker than
+ * half this rate piled up against the new ceiling and sat there, which is the
+ * permanent tilt the note above rules out. The camera bank in
+ * `ClientWorldRuntimeCoordinatorCameraSync` is the caller that hit this — it wants a
+ * tenth of the mob figure, and the ramp has to come down with it or the tenth is
+ * indistinguishable from the full amount.
  */
-const DEFAULT_YAW_GAIN = (MAX_LEAN_RADIANS * 2) / 4.5;
+const YAW_RATE_AT_CEILING = 4.5;
 
 /**
  * Spring frequency, rad/s.
@@ -97,7 +108,10 @@ export class LeanBank {
 
   constructor(config: LeanBankConfig = {}) {
     this.maxLean = config.maxLeanRadians ?? MAX_LEAN_RADIANS;
-    this.yawGain = config.yawGain ?? DEFAULT_YAW_GAIN;
+    // Derived from the ceiling above, not from the module constant: see
+    // `YAW_RATE_AT_CEILING`. For the default config this is the value the gain
+    // used to be, to the bit.
+    this.yawGain = config.yawGain ?? (this.maxLean * 2) / YAW_RATE_AT_CEILING;
     this.omega = config.omega ?? DEFAULT_OMEGA;
     this.zeta = config.zeta ?? CRITICAL;
     this.sign = config.invertSign ? -1 : 1;
@@ -158,12 +172,49 @@ export class LeanBank {
   /**
    * The live keys.
    *
-   * Exposed so a caller that only sees "which mobs are still around" can prune,
-   * rather than having to mirror this map's lifetime itself. Iterating this and
-   * calling `forget` is safe — the caller iterates a copy.
+   * Exposed so a caller that only sees "which mobs are still around" can inspect
+   * what is tracked, rather than having to mirror this map's lifetime itself.
+   *
+   * THIS IS A LIVE ITERATOR, NOT A COPY. `Map` iterators tolerate the current
+   * entry being deleted during iteration — the spec makes that well-defined and it
+   * is the only mutation this bank supports while walking — but entries ADDED
+   * during iteration WILL be visited, which surprises people.
+   *
+   * Callers that need to mutate should use {@link pruneMissing}, which owns that
+   * reasoning instead of every caller re-deriving it.
    */
   keys(): IterableIterator<string> {
     return this.states.keys();
+  }
+
+  /**
+   * Forget every key not present in `seen`.
+   *
+   * WHY THIS EXISTS RATHER THAN `[...keys()].filter(...)`
+   * ---------------------------------------------------
+   * The copy-then-filter form is the safe-looking idiom, and it allocated an
+   * array of **every tracked key** on every call — once per frame from the visual
+   * synchroniser's prune, so one array of N mob ids a frame for a set operation
+   * that changes almost nothing.
+   *
+   * `Map` iteration permits deleting the entry currently being visited: the
+   * iterator simply will not yield it again, which is exactly what "forget it"
+   * wants. So the copy is unnecessary, and putting the deletion here means the
+   * mutation-safety argument is stated once, next to the `Map` it depends on,
+   * rather than copied into every caller that forgets to think about it.
+   *
+   * @param seen anything with `has(key)` — a `Set` in practice.
+   * @returns how many entries were dropped.
+   */
+  pruneMissing(seen: { has(key: string): boolean }): number {
+    let removed = 0;
+    for (const [key] of this.states) {
+      if (!seen.has(key)) {
+        this.states.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   /**

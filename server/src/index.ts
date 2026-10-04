@@ -16,9 +16,11 @@ import { generateDeterministicPlayerId } from './utils/DeterministicIdHash';  //
 import { sessionMiddleware } from './auth/session-middleware';
 import { requireAdminApi } from './auth/admin-guard';
 import { oauthRouter } from './auth/oauth-routes';
-import { resolveAuthFromRequest, toRequestLike } from './auth/request-auth';
+import { resolveAuthFromRequest, socketRejectionFor, toRequestLike, JWT_TTL_SECONDS } from './auth/request-auth';
 import { webSocketIdentityTunnel } from './auth/websocket-identity';
+import { inventorySessionGuard } from './auth/inventory-session-guard';
 import { resolvePlayerIdForConnection } from './auth/player-id';
+import { resolveOwnedCharacterForJoin } from './auth/character-store';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   isEquipmentSlot,
@@ -455,7 +457,11 @@ wss.on('connection', (ws: WebSocket, req) => {
     return;
   }
   if (authResult.invalidToken) {
-    rejectSocket(ws, 'AUTH_INVALID', 'Invalid auth token during WebSocket handshake');
+    // The code carries the reason, because the client's response depends on it: `AUTH_EXPIRED`
+    // means fetch a new token and try once more, `AUTH_INVALID` means stop. Both used to arrive
+    // as one code, which is what turned a 15-minute TTL into a permanent lockout.
+    const rejection = socketRejectionFor(authResult.tokenFailure);
+    rejectSocket(ws, rejection.code, rejection.message);
     return;
   }
 
@@ -473,10 +479,25 @@ wss.on('connection', (ws: WebSocket, req) => {
     connectedAt: Date.now(),
   });
   if (ws.readyState === WebSocket.OPEN) {
+    // THE TOKEN IS REFRESHED HERE, ON EVERY HANDSHAKE.
+    //
+    // `resolveAuthFromRequest` already mints a fresh `gameApiJwt` for whichever identity it
+    // resolved — that field existed and was thrown away. So the server was issuing a new
+    // 15-minute credential on every connection and discarding it, while the client went on
+    // presenting the one it was given at sign-in. A player whose session stayed alive could
+    // therefore be disconnected by the clock at any arbitrary point, and could only recover by
+    // repeating the entire OAuth dance.
+    //
+    // Sending it here closes that loop with no new endpoint and no client round trip: the token
+    // ages from the last handshake rather than from the sign-in. `POST /auth/refresh` is still
+    // needed, because this only helps a client that got here — a token that expired WHILE the
+    // socket was down never reaches the line above.
     ws.send(JSON.stringify({
       type: 'AUTH_CONTEXT',
       identitySnapshot: authResult.context.identitySnapshot,
       sessionId: authResult.context.sessionId,
+      gameApiJwt: authResult.context.gameApiJwt,
+      expiresAtSeconds: Math.floor(Date.now() / 1000) + JWT_TTL_SECONDS,
     }));
   }
   const socketGuard: SocketGuardState = {
@@ -530,16 +551,30 @@ wss.on('connection', (ws: WebSocket, req) => {
           authResult.context,
           sessionId || 'lobby',
           connectionId,
-          msg.playerId as string | undefined,
         );
+        inventorySessionGuard.bind(ws, playerId);
         const name = (msg.name as string) || playerId;
         const settings = (msg.settings as RoomCreateOptions | undefined) ?? {};
         const appearance = sanitizePlayerAppearancePayload(msg.appearance);
         const archetypeId = resolveTropicalHorrorArchetypeId(msg.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
-        const frontierArchetypeId = sanitizeFrontierArchetypeId(msg.frontierArchetypeId);
-        // The allocation is forwarded UNVALIDATED on purpose: it is a client
-        // payload shape, and playerSessionRuntime sanitises it before use.
-        const allocation = msg.allocation ?? null;
+        // THE CHARACTER SHEET IS NOT READ FROM THIS MESSAGE.
+        //
+        // `frontierArchetypeId` and `allocation` used to be forwarded from the browser here,
+        // with a comment saying that was deliberate because `playerSessionRuntime` sanitises
+        // them. It did sanitise them, so it was never a cheat — but it meant the SERVER STORED
+        // NO CHARACTER. The sheet lived in `localStorage`, was per-browser rather than
+        // per-account, and vanished with the process; `hardcore`, `jobId` and `gender` had no
+        // field here at all and so never reached the server by any route.
+        //
+        // What arrives now is a `characterId`, and it is not even consulted for the answer: the
+        // sheet is looked up by the identity the handshake resolved. See
+        // `resolveOwnedCharacterForJoin` for why the client's string is powerless on purpose.
+        const owned = resolveOwnedCharacterForJoin(playerId, msg.characterId);
+        if (!owned.claimedIdMatched) {
+          console.warn('[Server] Join carried a characterId this player does not own; using their own.', { playerId });
+        }
+        const frontierArchetypeId = owned.character?.archetypeId ?? null;
+        const allocation = owned.character?.allocation ?? null;
         const room = lobbyManager.createRoom({
           name: settings.name,
           map: settings.map,
@@ -547,7 +582,12 @@ wss.on('connection', (ws: WebSocket, req) => {
           maxPlayers: settings.maxPlayers,
           killLimit: settings.killLimit,
           roundDurationSec: settings.roundDurationSec,
-           botCount: settings.botCount,
+          // Forwarded, not re-derived. The client asking for a persistent world is the
+          // whole point of the feature — it is the difference between "host a match my
+          // friends can join" and "there is a frontier". `createRoom` treats it as an
+          // opt-in boolean rather than trusting anything else about the room.
+          persistent: settings.persistent,
+          botCount: settings.botCount,
         });
 
         const roomProtocol = createRoomProtocol(room.id, room.selectedMap);
@@ -594,16 +634,22 @@ wss.on('connection', (ws: WebSocket, req) => {
           authResult.context,
           sessionId || 'lobby',
           connectionId,
-          msg.playerId as string | undefined,
         );
+        inventorySessionGuard.bind(ws, playerId);
         const name = (msg.name as string) || playerId;
         const requestedRoomId = msg.roomId as string | undefined;
         const allowLateJoin = msg.allowLateJoin === true;
         const appearance = sanitizePlayerAppearancePayload(msg.appearance);
         const archetypeId = resolveTropicalHorrorArchetypeId(msg.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
-        const frontierArchetypeId = sanitizeFrontierArchetypeId(msg.frontierArchetypeId);
-        // Forwarded UNVALIDATED on purpose — playerSessionRuntime sanitises it.
-        const allocation = msg.allocation ?? null;
+        // Same rule as `HOST_GAME`: the sheet comes from the identity, never from the message.
+        // See `resolveOwnedCharacterForJoin` — a `characterId` a player does not own is read and
+        // ignored, because `findById(msg.characterId)` would hand them somebody else's sheet.
+        const owned = resolveOwnedCharacterForJoin(playerId, msg.characterId);
+        if (!owned.claimedIdMatched) {
+          console.warn('[Server] Join carried a characterId this player does not own; using their own.', { playerId });
+        }
+        const frontierArchetypeId = owned.character?.archetypeId ?? null;
+        const allocation = owned.character?.allocation ?? null;
         const candidate = requestedRoomId ? lobbyManager.getRoom(requestedRoomId) : undefined;
 
         // Late join: emit GAME_START only when the target room is genuinely in-game.
@@ -847,15 +893,22 @@ wss.on('connection', (ws: WebSocket, req) => {
         break;
       }
 
-      case 'INVENTORY_DROP': {
-        if (!playerId) break;
-        const result = inventoryManager.dropItem(playerId, msg.instanceId as string);
-        if (!result.ok) {
-          ws.send(JSON.stringify({ type: 'INVENTORY_ERROR', reason: result.reason }));
-        }
-        ws.send(JSON.stringify({ type: 'INVENTORY_SYNC', inventory: result.inventory }));
-        break;
-      }
+      // `INVENTORY_DROP` used to be handled here, and it could only DELETE.
+      //
+      // The connection layer owns no world: there is nowhere to put the item, so
+      // the handler spliced the row, saved the file and answered with a confident
+      // `INVENTORY_SYNC`. The client was left to spawn the ground entity itself,
+      // and the client-side comment claiming the server had placed one via
+      // `WORLD_OBJECT_PLACE` described no code path that existed. A connected drop
+      // therefore destroyed the item and left nothing behind.
+      //
+      // It is now the session ACTION `inventory_drop`, handled by
+      // `GameSession._handleInventoryDrop`, which consumes and places in one
+      // authoritative step at the actor's own position. Keeping a second drop path
+      // alive here — one that deletes, one that places — is the exact split the
+      // socket transport work exists to end, so this case is gone rather than
+      // deprecated. A stale client that still sends it falls through to `default`
+      // and does nothing, which is the safe direction for a destructive operation.
 
       default:
         break;
@@ -866,6 +919,10 @@ wss.on('connection', (ws: WebSocket, req) => {
     inventoryManager.evict(playerId);
     console.log(`[Server] Client disconnected (${playerId || 'unknown'})`);
     clients.delete(ws);
+    // BEFORE anything else can observe it, so a REST mutation for this player is
+    // unguarded the instant the socket dies. Leaving the entry behind would keep
+    // refusing a legitimate single-player client that reconnects without a session.
+    inventorySessionGuard.unbind(ws);
     webSocketIdentityTunnel.delete(ws);
 
     // Remove from lobby
@@ -884,10 +941,25 @@ wss.on('connection', (ws: WebSocket, req) => {
       // player id it had never seen. `GameSession._broadcastOthers` is the
       // session-scoped channel and is what every other in-session message uses.
       session.notifyOthersPlayerLeft(playerId);
-      if (session.getPlayerCount() === 0) {
+      if (session.getPlayerCount() === 0 && !session.isPersistentWorld()) {
         session.stop();
         sessions.delete(sessionId);
         console.log(`[Server] Session ${sessionId} closed (no players).`);
+      } else if (session.isPersistentWorld()) {
+        // A persistent frontier OUTLIVES its population. It keeps ticking, keeps its mob
+        // population, and keeps whatever its players left lying on the ground.
+        //
+        // This is the single line that separates "a hosted match" from "a place", and it
+        // is here rather than anywhere cleverer because this is the one place that decided
+        // the session's lifetime. `GameSession.endRound` already refuses to tear the world
+        // down; without this guard the session was still destroyed the instant the last
+        // player left, so a host who stepped away came back to an empty room and a host
+        // whose friends all disconnected got a world that had forgotten them.
+        //
+        // The cost of keeping it is real and is stated rather than hidden: an abandoned
+        // frontier ticks at 60 Hz forever. `RoomCapacity` and the idle-unload sweep in
+        // `PersistentWorldRegistry` are where that cost is bounded.
+        console.log(`[Server] Session ${sessionId} is a persistent frontier and stays open with no players.`);
       }
     }
   });
@@ -945,6 +1017,7 @@ app.post('/inventory/:playerId/move', (req, res) => {
   if (!playerId || !instanceId || toX === undefined || toY === undefined) {
     res.status(400).json({ error: 'missing fields' }); return;
   }
+  if (inventorySessionGuard.guardMutation(res, playerId)) return;
   const result = inventoryManager.moveItem(playerId, instanceId, Number(toX), Number(toY));
   if (result.ok) {
     res.json({ inventory: result.inventory });
@@ -967,6 +1040,7 @@ app.post('/inventory/:playerId/equip', (req, res) => {
     res.status(400).json({ error: `unknown equipment slot: ${String(slot)}` });
     return;
   }
+  if (inventorySessionGuard.guardMutation(res, playerId)) return;
   const result = inventoryManager.toggleEquip(playerId, instanceId, slot);
   if (!result.ok) {
     res.status(409).json({ error: result.reason, inventory: result.inventory });
@@ -980,6 +1054,9 @@ app.post('/inventory/:playerId/drop', (req, res) => {
   const { playerId } = req.params;
   const { instanceId } = req.body ?? {};
   if (!playerId || !instanceId) { res.status(400).json({ error: 'missing fields' }); return; }
+  // The one route where an unguarded call DESTROYS, rather than merely corrupting
+  // the arrangement. Guarded before `dropItem` runs, not after.
+  if (inventorySessionGuard.guardMutation(res, playerId)) return;
   const result = inventoryManager.dropItem(playerId, instanceId);
   if (!result.ok) {
     res.status(409).json({ error: result.reason, inventory: result.inventory });

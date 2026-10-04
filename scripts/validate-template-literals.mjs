@@ -233,6 +233,7 @@ export function collectUnbalancedCssTemplates(content) {
     if (template.braceDelta === 0) continue;
     if (!looksLikeCss(template.body)) continue;
     violations.push({
+      kind: 'brace-imbalance',
       startLine: template.startLine,
       braceDelta: template.braceDelta,
       closed: template.closed,
@@ -240,6 +241,62 @@ export function collectUnbalancedCssTemplates(content) {
     });
   }
   return violations;
+}
+
+/**
+ * The rule that catches a stray backtick BETWEEN two CSS rules.
+ *
+ * WHY THE BRACE RULE IS NOT ENOUGH
+ * ================================
+ * A stylesheet is a sequence of balanced `{ ... }` blocks, so the running brace
+ * count is zero at every boundary BETWEEN blocks — and a CSS comment lives
+ * exactly there. A backtick in a comment above a rule therefore terminates the
+ * literal with the count already back at zero, and the brace rule reports a
+ * perfectly healthy `delta: 0`. That is not a narrow corner: the reproducer for
+ * this was a comment directly under a rule, the way half the comments in
+ * `_injectCSS` are written, and it cost three rounds of the same bug.
+ *
+ * THE SIGNAL, WHICH IS NOT A PROXY
+ * ===============================
+ * The defect has an exact shape: the literal now ends while a CSS comment is
+ * still open. That is directly observable as one more comment OPENER than
+ * closer in the recorded body — and it has no false positives, because a
+ * backtick inside a CSS comment is never legitimate. There is nothing to tune
+ * and nothing to allow.
+ *
+ * (Wording note for the next editor: this paragraph once spelled the opener and
+ * closer as literal slash-star tokens inside its own block comment, which ended
+ * the comment and broke the parse. Exactly the bug class this file exists for.)
+ *
+ * An earlier attempt inferred the truncation from the literal's surroundings
+ * (an assignment in front, a `;` behind) and had to be thrown away: a stylesheet
+ * used as an expression, `` `#a { color: red; }` + rest ``, is indistinguishable
+ * from a literal cut short on prose. Neighbour-based rules cannot tell
+ * concatenation from truncation. Counting the thing that is actually broken can.
+ */
+export function collectUnterminatedCssComments(content) {
+  const violations = [];
+  for (const template of scanTemplateLiterals(content)) {
+    if (!looksLikeCss(template.body)) continue;
+    const opened = (template.body.match(/\/\*/g) ?? []).length;
+    const closedCount = (template.body.match(/\*\//g) ?? []).length;
+    if (opened <= closedCount) continue;
+    violations.push({
+      kind: 'open-css-comment',
+      startLine: template.startLine,
+      braceDelta: template.braceDelta,
+      closed: template.closed,
+      preview: firstSuspiciousLine(template.body) ?? openCommentTail(template.body),
+    });
+  }
+  return violations;
+}
+
+/** The tail of the comment the literal was cut inside, for the report. */
+function openCommentTail(body) {
+  const at = body.lastIndexOf('/*');
+  if (at === -1) return null;
+  return stripCommentFurniture(body.slice(at).split('\n')[0] ?? '').slice(0, 100);
 }
 
 /**
@@ -299,7 +356,11 @@ function main() {
 
   for (const file of files) {
     const content = fs.readFileSync(file, 'utf-8');
-    for (const violation of collectUnbalancedCssTemplates(content)) {
+    const found = [
+      ...collectUnbalancedCssTemplates(content),
+      ...collectUnterminatedCssComments(content),
+    ];
+    for (const violation of found) {
       violations.push({ file: path.relative(ROOT_DIR, file).split(path.sep).join('/'), ...violation });
     }
   }
@@ -309,7 +370,7 @@ function main() {
   if (violations.length > 0) {
     console.error(`\n❌ ${violations.length} template literal(s) truncated by a stray backtick:\n`);
     for (const v of violations) {
-      console.error(`   ${v.file}:${v.startLine}  (brace imbalance ${v.braceDelta > 0 ? '+' : ''}${v.braceDelta})`);
+      console.error(`   ${v.file}:${v.startLine}  [${v.kind}]`);
       if (v.preview) console.error(`      suspect line: ${v.preview}`);
       console.error(`      → escape the backticks as \\\` or move the comment above the literal\n`);
     }

@@ -90,6 +90,27 @@ export class CullingSystem {
   private frustum:      THREE.Frustum     = new THREE.Frustum();
   private projMatrix:   THREE.Matrix4     = new THREE.Matrix4();
 
+  /**
+   * Scratch for the camera's world position during a cull pass.
+   *
+   * Was a fresh `new THREE.Vector3()` on every pass. One allocation for a value
+   * read inside the loop and by nothing else.
+   */
+  private readonly cameraPositionScratch: THREE.Vector3 = new THREE.Vector3();
+
+  /**
+   * Scratch for the LOD pass's camera position.
+   *
+   * The LOD loop reads `.position` off the camera directly and never needs a
+   * fallback — and the fallback it used to have, `?? new THREE.Vector3()`, kept
+   * `undefined | Vector3` live at the read site. Beyond the allocation: for
+   * anything that is not a camera with a `.position`, every LOD distance was
+   * silently measured from `(0, 0, 0)` with no error. This writes into the
+   * camera's own vector and falls back to the origin explicitly, so a camera
+   * without a position is a stated behaviour rather than an accident.
+   */
+  private readonly lodCameraPosition: THREE.Vector3 = new THREE.Vector3();
+
   private cullEntries:  Map<string, CullEntry> = new Map();
   private lodEntries:   Map<string, LODEntry>  = new Map();
 
@@ -351,34 +372,60 @@ export class CullingSystem {
     let culledCount = 0;
     let checks = 0;
 
-    const cameraPosition = this.camera.getWorldPosition(new THREE.Vector3());
+    // Writes into the field. This was `new THREE.Vector3()` per pass: one
+    // allocation for a value that lives only for the loop below and is read by
+    // nothing else.
+    const cameraPosition = this.camera.getWorldPosition(this.cameraPositionScratch);
+    const frustum = this.frustum;
     for (const entry of this.cullEntries.values()) {
-      entry.object.updateWorldMatrix(false, false);
-      const rawCenter = entry.object.userData.cullCenter as { x?: number; y?: number; z?: number } | undefined;
+      const object = entry.object;
+      object.updateWorldMatrix(false, false);
+      const userData = object.userData;
+      const rawCenter = userData.cullCenter as { x?: number; y?: number; z?: number } | undefined;
       const centerX = rawCenter?.x;
       const centerY = rawCenter?.y;
       const centerZ = rawCenter?.z;
-      const customCenter = isFiniteNumber(centerX)
-        && isFiniteNumber(centerY)
-        && isFiniteNumber(centerZ)
-        ? { x: centerX, y: centerY, z: centerZ }
-        : null;
-      const customRadius = Number(entry.object.userData.cullRadius);
-      const maxDistance = Number(entry.object.userData.cullMaxDistance);
 
-      if (customCenter) {
-        entry.boundingSphere.center.set(customCenter.x, customCenter.y, customCenter.z);
+      // A boolean rather than an object. The `{ x, y, z }` literal this replaced
+      // was allocated per entry per pass, so `2 + N` allocations for a cull that
+      // makes no new decisions — it re-reads the same three numbers into a
+      // `Vector3` that the following branch overwrites anyway.
+      const hasCustomCenter = isFiniteNumber(centerX)
+        && isFiniteNumber(centerY)
+        && isFiniteNumber(centerZ);
+
+      // `typeof … === 'number'` rather than `Number(…)`. Both fields are
+      // `unknown | number`, so `Number()` invoked the generic `ToNumber` builtin
+      // — a real call, not an inline compare — and the result was `NaN | number`,
+      // which is exactly what forces the `Number.isFinite` guards below. Narrowing
+      // by type instead hands the compiler a real number or `undefined`, and
+      // `undefined` reads as "not set" without a NaN round trip.
+      const rawRadius = userData.cullRadius;
+      const customRadius = typeof rawRadius === 'number' ? rawRadius : undefined;
+      const rawMaxDistance = userData.cullMaxDistance;
+      const maxDistance = typeof rawMaxDistance === 'number' ? rawMaxDistance : undefined;
+
+      const sphereCenter = entry.boundingSphere.center;
+      if (hasCustomCenter) {
+        sphereCenter.set(centerX as number, centerY as number, centerZ as number);
       } else {
-        entry.boundingSphere.center.setFromMatrixPosition(entry.object.matrixWorld);
+        sphereCenter.setFromMatrixPosition(object.matrixWorld);
       }
 
-      const withinDistance = !Number.isFinite(maxDistance)
+      // `maxDistance === undefined || maxDistance <= 0` replaces the original
+      // `!Number.isFinite(maxDistance) || maxDistance <= 0`. The narrowing above
+      // makes `NaN` unreachable for a `number`-typed source, but a caller can
+      // still write `NaN` into userData, so the NaN guard stays — a mob that
+      // vanishes because someone typed NaN into a debug field is exactly the
+      // failure this predicate exists to prevent.
+      const withinDistance = maxDistance === undefined
+        || Number.isNaN(maxDistance)
         || maxDistance <= 0
-        || cameraPosition.distanceTo(entry.boundingSphere.center) <= maxDistance + (Number.isFinite(customRadius) ? customRadius : 0);
+        || cameraPosition.distanceTo(sphereCenter) <= maxDistance + (customRadius ?? 0);
       const visible = withinDistance
-        && this.frustum.intersectsSphere(entry.boundingSphere)
-        && entry.object.userData.forceHidden !== true;
-      entry.object.visible = visible;
+        && frustum.intersectsSphere(entry.boundingSphere)
+        && userData.forceHidden !== true;
+      object.visible = visible;
       checks += 1;
       if (visible) visibleCount += 1;
       else culledCount += 1;
@@ -399,7 +446,12 @@ export class CullingSystem {
   }
 
   private _updateLOD(): void {
-    const camPos = (this.camera as THREE.PerspectiveCamera).position ?? new THREE.Vector3();
+    // `?.position ?? origin` rather than `?? new THREE.Vector3()`. The old form
+    // allocated a Vector3 on every frame that reached the fallback, and — worse —
+    // left `undefined | Vector3` live at `distanceTo`, so V8 saw a union at the
+    // call site. A camera without a `.position` now measures from the origin
+    // deliberately, which is what the old code did by accident anyway.
+    const camPos = (this.camera as THREE.PerspectiveCamera).position ?? this.lodCameraPosition;
 
     for (const entry of this.lodEntries.values()) {
       const dist = camPos.distanceTo(entry.mesh.position);

@@ -46,6 +46,10 @@ import {
   type PackSnapshotPayload,
 } from '../actor/FrontierPackSnapshot';
 import {
+  PerPlayerPackSnapshotRouter,
+  type PackRecipient,
+} from '../actor/PerPlayerPackSnapshotRouter';
+import {
   buildDropWorldObject,
   InMemoryDropPickupStore,
   resolveItemPickup,
@@ -460,8 +464,32 @@ export class GameSession {
    * every frame and it decides which frames actually go on the wire.
    */
   private readonly packSnapshotSender = new PackSnapshotSender();
-  /** Set when the zone set changes, forcing the next snapshot to be full. */
+  /**
+   * Set ONLY when the zone set changes. The next snapshot has to be full because
+   * a delta cannot express absence: the mobs of the old zone are simply not in the
+   * payload, and only `full` reconciles membership on the client.
+   *
+   * Deliberately NOT set for a recycled slot — see the note where
+   * `_hasRecycledPackSlot` used to be, because that force was never needed and
+   * cost a full frame on ordinary mob churn.
+   */
   private packSnapshotNeedsFull = true;
+  /**
+   * Point 7 of the scale audit: per-player area of interest for the mob
+   * population, so a client stops paying for every district's mobs.
+   *
+   * OFF by default, and that is a deliberate choice rather than an unfinished
+   * one. The unfiltered broadcast is the path the two-browser scorecard has
+   * been green against; switching the filter on changes what every client
+   * receives, and a bug in it is invisible mobs rather than a crash. So the
+   * default stays the known-good behaviour and `FRONTIER_PACK_AOI=1` is the
+   * opt-in that the bandwidth measurement compares against.
+   */
+  private readonly packAoiEnabled =
+    process.env.FRONTIER_PACK_AOI === '1' || process.env.FRONTIER_PACK_AOI === 'true';
+  private readonly packAoiRouter = new PerPlayerPackSnapshotRouter();
+  /** Reused per send so the recipient list is not allocated at 20 Hz. */
+  private readonly packRecipients: PackRecipient[] = [];
   /**
    * Phase 5: the server-authoritative quest state.
    *
@@ -474,15 +502,6 @@ export class GameSession {
    * Created in the constructor because its ports capture `this`.
    */
   private readonly questRuntime: FrontierQuestRuntime;
-  /**
-   * Slot -> generation as of the last snapshot actually sent.
-   *
-   * A slot is recycled when its mob dies, so the client can be holding the dead
-   * mob's generation while the server has moved on. Comparing against this is
-   * what tells us a delta would be merged into the wrong mob, and forces a full
-   * snapshot instead.
-   */
-  private readonly lastPackMobGeneration = new Map<number, number>();
 
   /**
    * Register the frontier mob profile, once.
@@ -726,7 +745,14 @@ export class GameSession {
     this._broadcastScoreUpdate();
 
     if (this.roundState.status === 'active' && this.players.size <= 1) {
-      this.endRound('manual');
+      // "Last one out turns the lights off" is a round rule, not a world rule. A
+      // persistent frontier has to survive its population — that is the entire difference
+      // between a hosted session and a place. `endRound` refuses for a persistent round
+      // anyway; this guard is here so the intent is readable at the call site rather than
+      // only inferred from what the callee does with its argument.
+      if (this.roundState.persistent !== true) {
+        this.endRound('manual');
+      }
     }
   }
 
@@ -908,6 +934,16 @@ export class GameSession {
     // a prop channel that must not be able to delete a drop.
     if (action === 'item_pickup_intent' || action === 'ITEM_PICKUP_INTENT') {
       this._handleItemPickupIntent(actor, data);
+      return;
+    }
+
+    // ─ Phase 4: player-initiated drop ──────────────────────────────────────
+    // Beside the pickup intent because the two are halves of one mechanism: a
+    // drop that the server does not register cannot be picked up through the
+    // authoritative path, and a pickup that the server cannot address has
+    // nowhere to come from.
+    if (action === 'inventory_drop' || action === 'INVENTORY_DROP') {
+      this._handleInventoryDrop(actor, data);
       return;
     }
 
@@ -1166,6 +1202,16 @@ export class GameSession {
 
   endRound(reason: 'timer' | 'kill_limit' | 'manual'): void {
     if (this.roundState.status === 'ended') return;
+    // A persistent world has no round to end.
+    //
+    // Not a no-op for convenience — it is the difference between a frontier and a
+    // lobby. Everything below this line destroys the mob profile, prunes AI memory and
+    // restarts the round, so a persistent room that let `endRound` run would be wiped
+    // the moment the last player disconnected, and the world would be gone. Refusing
+    // here is also the backstop: the clock and the kill check both short-circuit on
+    // `persistent`, so in practice nothing should reach this with that flag set, and
+    // "should not" is not a reason to leave the teardown one refactor away from firing.
+    if (this.roundState.persistent === true) return;
     if (this.roundStartTimer) {
       clearTimeout(this.roundStartTimer);
       this.roundStartTimer = null;
@@ -1214,6 +1260,7 @@ export class GameSession {
       amount: scaledAmount,
       sourceId,
       killLimit: this.roundState.killLimit,
+      persistent: this.roundState.persistent,
       now: Date.now(),
       getRespawnDelayMs: () => this._getRespawnDelayMs(),
       syncPlayerEntity: (playerId) => this._syncPlayerEntity(playerId),
@@ -1437,10 +1484,13 @@ export class GameSession {
     const healthByIndex = new Map<number, number>();
     for (const mob of mobs) healthByIndex.set(mob.index, mob.health);
 
-    // Checked BEFORE the build so the very next snapshot is already full. A mob
-    // in a recycled slot would otherwise be sent as a delta, and the client
-    // would merge it into the dead mob's visual instead of replacing it.
-    if (this._hasRecycledPackSlot(mobs)) this.packSnapshotNeedsFull = true;
+    const forceFull = this.packSnapshotNeedsFull;
+    this.packSnapshotNeedsFull = false;
+
+    if (this.packAoiEnabled) {
+      this._broadcastPackSnapshotPerPlayer(now, mobs, healthByIndex, forceFull);
+      return;
+    }
 
     const payload = this.packSnapshotSender.maybeBuild({
       tick: this.tick,
@@ -1452,43 +1502,100 @@ export class GameSession {
       // which frame is "previous", and the symptom would be a spurious dirty
       // flag on every send.
       previousHealthByIndex: new Map(),
-      forceFull: this.packSnapshotNeedsFull,
+      forceFull,
     });
 
-    this.packSnapshotNeedsFull = false;
-    if (!payload) return;
-
-    // Recorded after a successful send only, so a skipped frame cannot leave a
-    // stale generation that would look like a recycle on the next real send.
-    // Replaces rather than merges: a mob that despawned must be forgotten, or its
-    // generation would linger and be compared against a future occupant.
-    this.lastPackMobGeneration.clear();
-    for (const mob of mobs) this.lastPackMobGeneration.set(mob.index, mob.generation);
+    // The zone change is deliberately NOT consumed on a skipped frame — that is
+    // the one event a delta cannot express, and losing it to a cadence skip
+    // would leave every client rendering the previous zone's population as
+    // ghosts. See the note on `packSnapshotNeedsFull`.
+    if (!payload) {
+      this.packSnapshotNeedsFull = forceFull;
+      return;
+    }
 
     this._broadcastAll({ type: 'FRONTIER_PACK_SNAPSHOT', snapshot: payload });
   }
 
   /**
-   * Does a slot now hold a different mob than when we last sent it?
+   * Point 7: one filtered payload per player instead of one payload for all.
    *
-   * A slot is recycled when its mob dies, so the client can be holding the dead
-   * mob's generation while the server has already moved on. Until a full
-   * snapshot tells the client which generation is current, its
-   * `ensureVisual` would keep the corpse's health and mesh for the new mob. One
-   * extra full frame when a slot changes hands is far cheaper than a mob drawn
-   * with another mob's health.
+   * The recipient list is rebuilt per call rather than cached, because a
+   * player's position is the filter input and a cached one would filter on where
+   * they were. The router owns the per-player baselines and prunes anyone who
+   * stops being routed, so a disconnect needs no bookkeeping here.
    *
-   * A mob in a slot we have never sent is NOT a recycle — it is a first send,
-   * which the client's opening full snapshot already covers. So the first
-   * generation recorded for a slot is a baseline, not a change.
+   * The filter is a 2-D XZ sphere while the entity path's is a 3-D one, and the
+   * reason is arithmetic, not cameras. Pack mob Y is a constant 0 — the zones
+   * write `center: { x, y: 0, z }`, spawning copies that Y, and integration only
+   * ever writes x/z. So the only Y term a 3-D test would add is the PLAYER's
+   * terrain height, which would make a player on a plateau silently lose part of
+   * their XZ radius for no gameplay reason. 2-D keeps relevance horizontal.
+   *
+   * The margin that actually matters is the aggro envelope, not the camera:
+   * `detectionRange` is 16-28 m with a 1.2x stickiness multiplier, so any mob
+   * holding a target is inside ~34 m and no mob can be relevant-but-unseen.
    */
-  private _hasRecycledPackSlot(mobs: readonly FrontierPackMob[]): boolean {
-    for (const mob of mobs) {
-      const known = this.lastPackMobGeneration.get(mob.index);
-      if (known !== undefined && known !== mob.generation) return true;
+  private _broadcastPackSnapshotPerPlayer(
+    now: number,
+    mobs: readonly FrontierPackMob[],
+    healthByIndex: ReadonlyMap<number, number>,
+    forceFull: boolean,
+  ): void {
+    const recipients = this.packRecipients;
+    recipients.length = 0;
+    for (const player of this.players.values()) {
+      if (player.ws?.readyState !== WebSocket.OPEN) continue;
+      recipients.push({ id: player.id, x: player.position.x, z: player.position.z });
     }
-    return false;
+
+    const deliveries = this.packAoiRouter.route({
+      tick: this.tick,
+      timestamp: now,
+      mobs,
+      healthByIndex,
+      recipients,
+      forceFull,
+    });
+    if (deliveries.length === 0) return;
+
+    for (const delivery of deliveries) {
+      const player = this.players.get(delivery.playerId);
+      if (!player?.ws) continue;
+      this._sendTo(player.ws, { type: 'FRONTIER_PACK_SNAPSHOT', snapshot: delivery.snapshot });
+    }
   }
+
+  /**
+   * A recycled slot no longer forces a full snapshot. This is the reasoning, kept
+   * here because the force was deliberate once and removing it looks like a
+   * regression otherwise.
+   *
+   * It used to claim: "a mob in a recycled slot would be sent as a delta, and the
+   * client would merge it into the dead mob's visual instead of replacing it."
+   * That is false, at three independent layers:
+   *
+   *   - `buildPackSnapshot` (`FrontierPackSnapshot.ts:94-97`) treats a baseline
+   *     whose generation disagrees as no baseline at all, so the new mob's HP is
+   *     always present in the record. The delta carries `g` and `h`.
+   *   - `PackSnapshotInterpolator.project` (`:198`) refuses to carry the previous
+   *     occupant's health across a generation change, and `lerpPair` (`:232`)
+   *     refuses to interpolate across one — it treats the record as a mob with no
+   *     previous position rather than lerping a corpse to its replacement's spawn.
+   *   - `FrontierPackPresenter.ensureVisual` (`:407-412`) resets scale, archetype,
+   *     health and generation on a generation change, reusing the mesh for a
+   *     different mob.
+   *
+   * So the delta was always sufficient. What the force actually cost is the real
+   * problem: slot churn is routine (a mob lured past its zone radius is reclaimed
+   * and respawned), so this fired on most ticks where any mob anywhere was
+   * recycled, and under per-recipient AoI it also bypassed the cadence, which
+   * would have degraded a filtered 20 Hz stream into a 60 Hz full stream.
+   *
+   * What genuinely needs a full is a ZONE change, and that force is still here —
+   * see `packSnapshotNeedsFull`. Absence is not a field; only `full` reconciles
+   * membership.
+   */
 
   /**
    * Damage a pack mob, place whatever it dropped, and report the death.
@@ -2169,6 +2276,77 @@ export class GameSession {
   }
 
   /**
+   * Handle `inventory_drop`: consume the item and PLACE it, in that order, as one
+   * server-authoritative operation.
+   *
+   * WHAT THIS REPLACES
+   * ------------------
+   * `InventoryManager.dropItem` only ever removed the row and saved the file. The
+   * client was left to spawn the ground entity itself, and the client comment
+   * claiming "a confirmed server drop already put the object in the world via
+   * WORLD_OBJECT_PLACE" was not true of any code path. So a connected drop consumed
+   * the item and put NOTHING anywhere — which is indistinguishable, to a player,
+   * from a destroy button.
+   *
+   * WHY THE POSITION IS NOT TAKEN FROM THE CLIENT
+   * ---------------------------------------------
+   * The client knows where the camera was aiming, and accepting that number would
+   * let anyone drop an item anywhere in the world — into a sealed vault, across a
+   * wall, on a table four rooms away. The drop lands at the ACTOR's own position
+   * instead. The client's aim still decides the cosmetic ray the ghost follows;
+   * the server decides where the item actually is, which is the only arrangement in
+   * which the pickup range check means anything.
+   *
+   * ORDER, AND WHY IT IS NOT THE OTHER WAY ROUND
+   * ---------------------------------------------
+   * Consume, then place. Placing first and failing to consume would spawn a free
+   * item; consuming first and failing to place would be a delete. Only the first
+   * ordering is safe, and it is safe because `_placeLootDrop` cannot fail — the id
+   * is generated here and the store write is unconditional.
+   */
+  private _handleInventoryDrop(actor: PlayerState, data: Record<string, unknown>): void {
+    const instanceId = typeof data.instanceId === 'string' ? data.instanceId.trim() : '';
+    if (!instanceId) return;
+
+    // Read BEFORE consuming. `dropItem` returns `{ ok, reason, inventory }` and no
+    // description of what it removed, so the itemId and quantity have to come from
+    // the player's own inventory while the row is still there.
+    const before = inventoryManager.get(actor.id);
+    const item = before?.items.find((i) => i.instanceId === instanceId);
+    if (!item) {
+      this._sendTo(actor.ws, { type: 'INVENTORY_ERROR', reason: 'Item instance not found' });
+      this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(actor.id) });
+      return;
+    }
+
+    const itemId = item.itemId;
+    const quantity = Math.max(1, Math.trunc(item.quantity ?? 1));
+
+    const result = inventoryManager.dropItem(actor.id, instanceId);
+    if (!result.ok) {
+      this._sendTo(actor.ws, { type: 'INVENTORY_ERROR', reason: result.reason });
+      this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: result.inventory });
+      return;
+    }
+
+    // Where the item IS, as opposed to where it was aimed.
+    const position: Vec3 = {
+      x: actor.position.x,
+      y: actor.position.y,
+      z: actor.position.z,
+    };
+
+    this._placeLootDrop({
+      worldObjectId: this._nextWorldObjectId(actor.id),
+      itemId,
+      quantity,
+      position,
+    });
+
+    this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: result.inventory });
+  }
+
+  /**
    * Handle `item_pickup_intent`.
    *
    * The credit port is the important part: it is a no-op returning false until
@@ -2229,6 +2407,18 @@ export class GameSession {
     this.dropPickupStore.forgetDrop(dropId);
     this.collisionAuthority.removeDynamicCollider(dropId);
     this._broadcastAll({ type: 'WORLD_OBJECT_REMOVE', id: dropId });
+    // The credit landed in the SERVER's inventory, and the client did not grant it
+    // locally: `InventoryPickupService` only takes the local path for drops the
+    // server has never heard of, precisely so a server-credited item is not
+    // minted twice. Which means this sync is the ONLY thing that puts the item in
+    // the picker's bag.
+    //
+    // It was not sent, so a confirmed pickup removed the drop, showed "collected",
+    // and left the grid unchanged until some unrelated mutation happened to push a
+    // sync. The server had the item the whole time. Entity data and world state
+    // disagreeing while the log looks clean is the failure this whole transport
+    // work exists to end, one layer further in.
+    this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(actor.id) });
     this._sendTo(actor.ws, {
       type: 'ITEM_PICKUP_CONFIRMED',
       dropId,
@@ -2522,6 +2712,25 @@ getProtocolHandshake(): {
       //
       // Aggregate only: no per-mob positions, no player identity.
       frontierPack: this.frontierPackRuntime.getDiagnostics(),
+      // The bandwidth number the AoI filter is judged against. Only meaningful
+      // while `frontierPackAoi.enabled` is false: with the filter on, nothing
+      // goes through this sender and the figures go flat at zero. The comparison
+      // is `frontierPackSender.bytesPerSecond` (one shared stream) against
+      // `frontierPackAoi.estimatedBytes` per second DIVIDED BY the player count —
+      // see `scripts/measure-pack-aoi.mjs`.
+      frontierPackSender: this.packSnapshotSender.getDiagnostics(),
+      // Point 7 telemetry. Aggregate counts only, same rule as above: no player
+      // ids and no positions reach `/status`.
+      //
+      // `deliveredRatio` is the number the bandwidth claim rests on — the share
+      // of mob records actually put on the wire against what an unfiltered
+      // broadcast would have carried. With the filter off, `deliveredRatio` is
+      // 1 and `withheldMobRecords` is 0, which is what makes the two runs
+      // comparable.
+      frontierPackAoi: {
+        enabled: this.packAoiEnabled,
+        ...this.packAoiRouter.getDiagnostics(),
+      },
       // Quest counts, NOT quest contents.
       //
       // `/status` is UNAUTHENTICATED (`index.ts`, no `requireAdminApi`, unlike
@@ -2540,4 +2749,22 @@ getProtocolHandshake(): {
   getPlayerCount(): number { return this.players.size; }
   getEntityCount(): number { return this.entities.size; }
   getRoundState(): RoundState { return { ...this.roundState }; }
+
+  /**
+   * Is this a WORLD rather than a match?
+   *
+   * The caller needs it, and it cannot be inferred from anything the session exposes. The
+   * nearest things are all wrong answers: player count zero happens to every arena between
+   * rounds, the round status is `active` for a frontier and also for an arena, and the map
+   * is the frontier for a solo frontier launch and also for a hosted arena on the same
+   * world. Only the flag the host asked for says what this session is FOR.
+   *
+   * Read from the room rather than from `roundState` because the room is what the host
+   * asked for and the round state is what the session derived from it. They are set
+   * together in `startRound`, so they agree — but the room is the one that survives a
+   * round ending, which is exactly the moment a caller wants to ask.
+   */
+  isPersistentWorld(): boolean {
+    return this.room.persistent === true;
+  }
 }

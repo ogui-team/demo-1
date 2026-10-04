@@ -44,6 +44,21 @@ export type AureliaBiome = 'lowland' | 'deepwood' | 'shore' | 'marsh' | 'citadel
 export const AURELIA_MAP_ID = 'aurelia_frontier';
 
 /**
+ * The canonical frontier map id.
+ *
+ * The frontier is addressed by several historical spellings across the codebase and
+ * `isAureliaFrontierMap` matches on the substring `aurelia` rather than one exact string,
+ * so a typo would not crash — it would quietly build a room under the wrong map name.
+ * That leniency is the problem this constant addresses: it means nothing anywhere will
+ * tell you the id is wrong until someone plays the wrong world.
+ *
+ * Used by anything that CREATES a frontier (a menu item, a host config, a dev autostart)
+ * rather than anything that CONSUMES one. Consumers keep using `isAureliaFrontierMap`,
+ * which is deliberately loose so the old ids keep working.
+ */
+export const AURELIA_FRONTIER_MAP_ID = 'aurelia_frontier';
+
+/**
  * Is this map id the frontier?
  *
  * Substring matching, deliberately, because the frontier is addressed by

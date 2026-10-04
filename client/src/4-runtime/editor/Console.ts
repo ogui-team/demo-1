@@ -3,9 +3,9 @@ import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
  * Game Console
  * CS 1.6-style in-game command console.
  *
- * Toggle:  ` (backtick / tilde)
+ * Toggle:  0
  * History: ↑ / ↓
- * Close:   Escape  or  ` again
+ * Close:   Escape  or  0 again
  *
  * Register custom commands:
  *   import { getConsole } from './Engine';
@@ -53,6 +53,47 @@ export interface ConsoleCommandInfo {
 
 export type ConsoleLineListener = (line: ConsoleLine) => void;
 
+/**
+ * The physical key that opens and closes the console: the digit row's `0`.
+ *
+ * WAS the caret, `^`, and it did not work in game — worth recording why, because
+ * the reason is not obvious from the code and the obvious "fix" does not help.
+ * On a German layout `^` is AltGr+0, and Windows reports AltGr as Ctrl+Alt. The
+ * guard this replaced was `!e.ctrlKey && !e.metaKey`, so the browser delivered a
+ * caret keydown with `ctrlKey === true` and the toggle rejected its own key. The
+ * `IntlBackslash` arm of that check could not rescue it either, because the
+ * modifier test came after it and still threw the event away.
+ *
+ * `code` rather than `key`, so this is the key's physical position and not the
+ * character it produces: AltGr+0 is still `Digit0` and would still match, which
+ * is why every modifier is excluded below rather than just ctrl/meta. All four
+ * are checked because a console that opens when you were reaching for Alt+Tab or
+ * a shifted digit is worse than one that needs an unreachable key.
+ *
+ * Free by the runtime's own bindings: weapon slots are `Digit1`–`Digit9`
+ * (`RuntimeAuxiliaryAssembly`), which leaves the digit row's zero unclaimed.
+ */
+const CONSOLE_TOGGLE_CODE = 'Digit0';
+
+/** True for the console toggle with no modifier held. */
+function isConsoleToggleKey(e: KeyboardEvent): boolean {
+  return e.code === CONSOLE_TOGGLE_CODE
+    && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+}
+
+/**
+ * The command name from the first token, lowercased and with any leading slashes
+ * dropped.
+ *
+ * Commands are registered bare (`help`, `giveall`), but a console hint that says
+ * "type /help" teaches a slash that would otherwise answer
+ * `Unknown command: "/help"`. Tolerating it costs one `replace` and saves the
+ * reader the round trip; a leading slash is how half of all consoles are typed.
+ */
+function normalizeCommandName(token: string | undefined): string {
+  return (token ?? '').replace(/^\/+/, '').toLowerCase();
+}
+
 // Module-level singleton flag checked by controllers
 let _open = false;
 export function isConsoleOpen(): boolean {
@@ -78,7 +119,6 @@ export class GameConsole {
     this.buildDOM();
     this.registerBuiltins();
     window.addEventListener('keydown', this.keyDownHandler);
-    this.print('system', 'PS1 Engine Console — type "help" for commands');
   }
 
   // ---------------------------------------------------------------------------
@@ -91,6 +131,12 @@ export class GameConsole {
     if (_open) return;
     _open = true;
     this.container.style.display = 'flex';
+    // Printed HERE, on every open, rather than once in the constructor. The
+    // constructor ran while the console was still hidden, so a banner printed
+    // there is written to a `display: none` element and read by nobody — which is
+    // exactly why opening the console used to show an empty scrollback with no
+    // indication that a command list existed.
+    this.print('system', 'PS1 Engine Console — type "help" for the command list.');
     // Small delay so the same keydown that opened it doesn't land in the input
     requestAnimationFrame(() => this.inputEl.focus());
   }
@@ -172,7 +218,7 @@ export class GameConsole {
 
     this.print('input', `> ${raw}`);
     const tokens = raw.split(/\s+/);
-    const name = (tokens[0] ?? '').toLowerCase();
+    const name = normalizeCommandName(tokens[0]);
     const args = tokens.slice(1);
 
     const cmd = this.commands.get(name);
@@ -201,6 +247,15 @@ export class GameConsole {
     window.removeEventListener('keydown', this.keyDownHandler);
     this.lineListeners.clear();
     this.container.remove();
+    // Release the module singleton too, not just the DOM. `initGameConsole()`
+    // guards on `_instance` being non-null, so leaving it set would hand a
+    // DESTROYED console to the next bootstrap phase — no listener, no node — and
+    // that is precisely the "console does not exist" failure this class of bug
+    // already produced once. `_open` is module state too, and a stale `true`
+    // would leave the fresh console's own key handler swallowing keys as if it
+    // were open.
+    _open = false;
+    if (_instance === this) _instance = null;
   }
 
   // ---------------------------------------------------------------------------
@@ -216,10 +271,29 @@ export class GameConsole {
     // wired". The marker lets the listing say which half actually works
     // instead of sending people to six dead ends.
     this.register('help', 'List all available commands', () => {
-      const lines = ['Available commands:'];
-      for (const cmd of this.commands.values()) {
-        lines.push(`  ${cmd.name.padEnd(16)} ${cmd.placeholder ? '(not implemented) ' : ''}${cmd.description}`);
+      // Sorted and split, because the alternative was one flat wall in
+      // registration order: a handful of engine builtins, then every gameplay
+      // command in whatever order its module happened to register them. The
+      // working half is what a person opening a console is looking for, so it
+      // goes first and the reserved names follow under their own heading.
+      const live = [...this.commands.values()]
+        .filter((cmd) => !cmd.placeholder)
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const reserved = [...this.commands.values()]
+        .filter((cmd) => cmd.placeholder)
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      const lines = [`Commands (${live.length}):`];
+      for (const cmd of live) {
+        lines.push(`  ${cmd.name.padEnd(18)}${cmd.description}`);
       }
+      if (reserved.length > 0) {
+        lines.push('', `Reserved, not implemented yet (${reserved.length}):`);
+        for (const cmd of reserved) {
+          lines.push(`  ${cmd.name.padEnd(18)}${cmd.description}`);
+        }
+      }
+      lines.push('', 'Arguments in <angle brackets> are required. A leading "/" is optional.');
       return lines.join('\n');
     });
 
@@ -258,10 +332,7 @@ export class GameConsole {
   // ---------------------------------------------------------------------------
 
   private onGlobalKeyDown(e: KeyboardEvent): void {
-    const isToggleKey =
-      e.key === '`' || e.key === '~' || e.key === '^' ||
-      e.code === 'Backquote' || e.code === 'IntlBackslash';
-    if (isToggleKey && !e.ctrlKey && !e.metaKey) {
+    if (isConsoleToggleKey(e)) {
       e.preventDefault();
       this.toggle();
       return;
@@ -319,7 +390,7 @@ export class GameConsole {
     this.inputEl.value = '';
 
     const tokens = raw.split(/\s+/);
-    const name = (tokens[0] || '').toLowerCase();
+    const name = normalizeCommandName(tokens[0]);
     const args = tokens.slice(1);
 
     const cmd = this.commands.get(name);
@@ -420,7 +491,7 @@ export class GameConsole {
     `;
     header.innerHTML = `
       <span style="font-weight:bold;letter-spacing:2px;">PS1 ENGINE CONSOLE</span>
-      <span style="color:#888;">[ ^ ] toggle &nbsp;·&nbsp; [ESC] close &nbsp;·&nbsp; [↑↓] history</span>
+      <span style="color:#888;">[ 0 ] toggle &nbsp;·&nbsp; [ESC] close &nbsp;·&nbsp; [↑↓] history</span>
     `;
     this.container.appendChild(header);
 
@@ -466,9 +537,49 @@ export class GameConsole {
       font-size: inherit;
       caret-color: #33ff33;
     `;
-    // Prevent keydown from propagating to game handlers when inside input
+    // Keys typed into the console are handled HERE, on the input itself, and not
+    // left to bubble up to the window-level `onGlobalKeyDown`.
+    //
+    // This listener used to call `e.stopPropagation()` and nothing else, on the
+    // reasonable theory that it would keep typed characters away from the game
+    // input stack. It did that — and it also swallowed the event before it could
+    // reach `window`, which is where this class's OWN key handling lives. So
+    // Enter did not submit, the arrow keys did not walk the history, and Escape
+    // did not close: typing worked, because the characters reach an input
+    // natively, and nothing else did. Latent for the entire life of the file,
+    // because the console was never constructed on the live boot route.
+    //
+    // Handling it here instead makes the console self-contained. It no longer
+    // depends on where this element sits in the propagation path, or on what
+    // else is listening on `window` and in which phase.
+    //
+    // Known limit, not solved here: a CAPTURE-phase listener on `window` that
+    // calls `stopImmediatePropagation` has already run by the time the event
+    // reaches this element, so it can still swallow Enter. `FrontierLootPanel`
+    // does exactly that for Enter while a loot panel is open. Capturing on
+    // `window` ourselves would only help if we were registered first, which is
+    // not ours to decide — see the same reasoning in `FlythroughCameraSystem`.
     this.inputEl.addEventListener('keydown', (e) => {
-      if (_open) e.stopPropagation();
+      if (!_open) return;
+
+      // First, unconditionally: the game input stack listens on `window`, and a
+      // console that leaks `w` into the world is worse than one that eats a key.
+      e.stopPropagation();
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.submit();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        this.historyBack();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        this.historyForward();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.close();
+      }
+      // Everything else is a character: it goes to the input by default.
     });
     inputRow.appendChild(this.inputEl);
 

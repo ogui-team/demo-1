@@ -929,10 +929,14 @@ export const FRONTIER_PACK_ABILITY = {
 // 4. JOB SYSTEM
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type FrontierJobId = 'neutral' | 'hunter' | 'thief';
+// `FrontierJobId` and `FRONTIER_JOB_IDS` are DECLARED IN SHARED CONTRACTS and re-exported
+// below, not declared here. The server owns characters and has to validate this field, and a
+// second copy of the member list would be a second answer to "what is a real job". The TABLE
+// below stays here — labels, factions, tags — typed against the shared union, so adding a job
+// to the union without adding it here is a compile error rather than a disagreement discovered
+// in play. See `packages/shared-contracts/src/gameplay/character-identity.ts`.
 
 export const FRONTIER_JOB_COOLDOWN_SECONDS = 300;
-
 /** Bounty paid to a Hunter for eliminating a Thief. */
 export const FRONTIER_BOUNTY_GOLD = 250;
 
@@ -1007,8 +1011,15 @@ export const FRONTIER_JOBS: Readonly<Record<FrontierJobId, FrontierJobDefinition
   },
 };
 
-/** Every job id, for iteration without allocating. */
-export const FRONTIER_JOB_IDS: readonly FrontierJobId[] = ['neutral', 'hunter', 'thief'];
+/**
+ * Every job id, for iteration without allocating.
+ *
+ * The LIST lives in shared contracts now, next to the union — see the header of this file's
+ * job section. What this re-export exists for is the twenty-odd importers of `FRONTIER_JOB_IDS`
+ * that were written before the move; they must keep working, and a re-export is what makes that
+ * a non-event rather than a twenty-file diff.
+ */
+export { FRONTIER_JOB_IDS };
 
 /**
  * Disguise: while a cloak is worn the *display* name is the pseudonym, but
@@ -1094,9 +1105,14 @@ export function createInitialJobState(): FrontierJobState {
 // `FrontierAttributeAllocation` or `FRONTIER_ARCHETYPES` to refer to. Import
 // them for local use AND re-export them for existing importers.
 import {
+  CHARACTER_GENDERS,
+  FRONTIER_JOB_IDS,
+  sanitizeCharacterGender,
   FRONTIER_ARCHETYPES,
+  type CharacterGender,
   type FrontierArchetypeId,
   type FrontierAttributeAllocation,
+  type FrontierJobId,
 } from '@shared/contracts';
 
 export {
@@ -1117,9 +1133,102 @@ export {
   type FrontierStartItem,
 } from '@shared/contracts';
 
+export type { FrontierJobId } from '@shared/contracts';
+
+export {
+  CHARACTER_GENDERS,
+  sanitizeCharacterGender,
+  type CharacterGender,
+} from '@shared/contracts';
+
+/**
+ * The display label for each gender.
+ *
+ * `Readonly<Record<CharacterGender, string>>` is the enforcement, not decoration: adding a
+ * member to the shared union without giving it a label here is a compile error at this line,
+ * which is the check that keeps the union and its labels from drifting. The server does not
+ * need this — it stores the id, not the word — so it stays on this side.
+ */
+export const CHARACTER_GENDER_LABELS: Readonly<Record<CharacterGender, string>> = {
+  masculine: 'Masculine',
+  feminine: 'Feminine',
+  neutral: 'Neutral',
+};
+
+/**
+ * The silhouette a gender puts on the avatar.
+ *
+ * Proportion only, and read straight out of the numbers `AvatarBuilder` already accepts
+ * (`scaleX`/`scaleY` within `AVATAR_SCALE_XZ_MAX`/`AVATAR_SCALE_Y_MAX`, both already on
+ * the server's `sanitizePlayerAppearancePayload` allow-list). Nothing new is invented and
+ * nothing has to be drawn: the same three body boxes every avatar already uses, at
+ * different proportions. A gender that could not be seen would not be a choice.
+ */
+export const CHARACTER_GENDER_SILHOUETTE: Readonly<Record<CharacterGender, { scaleX: number; scaleY: number }>> = {
+  masculine: { scaleX: 1.07, scaleY: 1.02 },
+  feminine: { scaleX: 0.93, scaleY: 0.97 },
+  neutral: { scaleX: 1, scaleY: 1 },
+};
+
+/**
+ * The minimal slice of the state store this needs — the two accessors, not the manager.
+ *
+ * Deliberately narrow so this stays a pure function of (store, profile) and can be tested
+ * without an engine. It also keeps `2-systems` free of a dependency on the store's type,
+ * which belongs to a layer above.
+ */
+export interface CharacterAppearanceSink {
+  get(path: string): unknown;
+  set(path: string, value: unknown): boolean | void;
+}
+
+/**
+ * The appearance state paths a character's body lives in.
+ *
+ * NAMED HERE so the menu and the frontier gate cannot disagree about where. They used to
+ * each hold their own string literals, and the gate then full-replaced what the menu had
+ * merged — so the gender a player picked was silently erased on the way into the world.
+ * Two callers, one constant, is the only arrangement that survives a path rename.
+ */
+export const CHARACTER_APPEARANCE_PATHS: readonly string[] = [
+  'lobby.localPlayer.appearance',
+  'player.local.appearance',
+];
+
+/**
+ * Write a character's silhouette onto the appearance paths, MERGING.
+ *
+ * ONE FUNCTION, BOTH CALLERS. The menu applies it so the character screen shows the body
+ * the player just chose, and the frontier gate applies it after it writes the archetype's
+ * own appearance, because the archetype replace would otherwise wipe it. Both read the
+ * same profile and run the same merge, so they cannot produce different bodies — which is
+ * the failure mode of having two writers that each know half the answer.
+ *
+ * Merge, not replace: these paths carry the player's own colours and model variant, and a
+ * gender is a proportion on top of them. `scaleZ` is left alone on purpose — a gender does
+ * not change depth, and the archetype's own depth is meaningful.
+ */
+export function applyCharacterSilhouette(
+  sink: CharacterAppearanceSink,
+  profile: Pick<ICharacterProfile, 'gender'>,
+  paths: readonly string[] = CHARACTER_APPEARANCE_PATHS,
+): void {
+  const silhouette = CHARACTER_GENDER_SILHOUETTE[profile.gender];
+  for (const path of paths) {
+    const current = sink.get(path);
+    // A spread of a value read from a shared store: the check is what keeps a
+    // non-object (a stale number, a null from a half-initialised store) from becoming
+    // `{...42}` and writing a nonsense appearance that nothing will complain about.
+    const base = typeof current === 'object' && current !== null && !Array.isArray(current)
+      ? current as Record<string, unknown>
+      : {};
+    sink.set(path, { ...base, scaleX: silhouette.scaleX, scaleY: silhouette.scaleY });
+  }
+}
+
 /** The persisted character sheet. This is the localStorage payload. */
 export interface ICharacterProfile {
-  readonly version: 1;
+  readonly version: 2;
   readonly name: string;
   readonly archetypeId: FrontierArchetypeId;
   /** Base allocation + the player's 15 free points. */
@@ -1127,13 +1236,22 @@ export interface ICharacterProfile {
   /** Permadeath savegame flag. */
   readonly hardcore: boolean;
   readonly jobId: FrontierJobId;
+  readonly gender: CharacterGender;
   /** Epoch millis, from the engine time shim — never `Date.now()`. */
   readonly createdAtMs: number;
   /** Engine session id that authored the sheet, for diagnostics. */
   readonly sessionId: string;
 }
 
-export const FRONTIER_PROFILE_STORAGE_KEY = 'aurelia.frontier.characterProfile.v1';
+/**
+ * v2. The version suffix is part of the KEY as well, so a v1 sheet is not silently read
+ * as a v2 one: a different key means a v1 player's save is simply not found, and they
+ * are offered creation again rather than being handed a half-understood profile.
+ */
+export const FRONTIER_PROFILE_STORAGE_KEY = 'aurelia.frontier.characterProfile.v2';
+
+/** The pre-gender key. Read once, for migration; never written. */
+export const FRONTIER_PROFILE_STORAGE_KEY_V1 = 'aurelia.frontier.characterProfile.v1';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 6. PROFILE DEFAULTS
@@ -1152,30 +1270,113 @@ export function createDefaultCharacterProfile(
   hardcore: boolean,
   createdAtMs: number,
   sessionId: string,
+  gender: CharacterGender = 'neutral',
 ): ICharacterProfile {
   const archetype = FRONTIER_ARCHETYPES[archetypeId];
   return {
-    version: 1,
+    version: 2,
     name: archetype.label,
     archetypeId,
     allocation: { ...archetype.baseAllocation },
     hardcore,
     jobId: 'neutral',
+    gender: sanitizeCharacterGender(gender),
     createdAtMs,
     sessionId,
   };
 }
 
-/** Type guard for values read back out of localStorage, which is untrusted. */
-export function isCharacterProfile(value: unknown): value is ICharacterProfile {
-  if (typeof value !== 'object' || value === null) return false;
+/**
+ * Read an untrusted payload — a localStorage blob, a hand-edited save, a value from a
+ * future version — and return a valid current profile, or null.
+ *
+ * This is the ONLY entry point for anything read back from storage. A type guard cannot
+ * do this job: it answers "is this valid?", and the interesting question for a v1 blob is
+ * "what does this become?". There is deliberately no strict `isCharacterProfile` beside
+ * it — one function with one job, rather than a predicate that rejects v1 blobs and a
+ * reader that migrates them, and a caller picking the wrong one and losing a character.
+ */
+export function readStoredCharacterProfile(value: unknown): ICharacterProfile | null {
+  const current = readCurrentProfile(value);
+  if (current !== null) return current;
+  return migrateV1Profile(value);
+}
+
+function readCurrentProfile(value: unknown): ICharacterProfile | null {
+  if (typeof value !== 'object' || value === null) return null;
   const raw = value as Record<string, unknown>;
-  if (raw.version !== 1) return false;
+  if (raw.version !== 2) return null;
+  if (!hasValidCore(raw)) return null;
+  return {
+    version: 2,
+    name: raw.name as string,
+    archetypeId: raw.archetypeId as FrontierArchetypeId,
+    // COPIED, not carried across by reference. `Readonly<T>` is a compile-time fiction
+    // and one cast away from nothing, so a profile that holds the caller's object lets a
+    // caller's later edit reach through the "read-only" field. Cheap to be sure of.
+    allocation: copyAllocation(raw.allocation),
+    hardcore: raw.hardcore as boolean,
+    jobId: raw.jobId as FrontierJobId,
+    gender: sanitizeCharacterGender(raw.gender),
+    createdAtMs: raw.createdAtMs as number,
+    sessionId: raw.sessionId as string,
+  };
+}
+
+/**
+ * v1 → v2: the one field that changed gets the one value that is a no-op.
+ *
+ * Everything else is carried across untouched, because everything else is still exactly
+ * as valid as it was. Refusing to migrate would cost the player their name, their class
+ * and their fifteen spent points over a field they never had.
+ */
+function migrateV1Profile(value: unknown): ICharacterProfile | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.version !== 1) return null;
+  if (!hasValidCore(raw)) return null;
+  return {
+    version: 2,
+    name: raw.name as string,
+    archetypeId: raw.archetypeId as FrontierArchetypeId,
+    allocation: copyAllocation(raw.allocation),
+    hardcore: raw.hardcore as boolean,
+    jobId: raw.jobId as FrontierJobId,
+    gender: 'neutral',
+    createdAtMs: raw.createdAtMs as number,
+    sessionId: raw.sessionId as string,
+  };
+}
+
+/**
+ * A fresh four-key copy of an already-validated allocation.
+ *
+ * Only ever called after `hasValidCore`, so the cast is safe — the keys are known present
+ * and known finite. Rebuilding the object rather than spreading it is what makes the result
+ * exactly four keys even if the source carried extras, so a hand-edited sheet cannot smuggle
+ * a `maxHealth` into a profile that is supposed to hold point totals and nothing else.
+ */
+function copyAllocation(value: unknown): Readonly<FrontierAttributeAllocation> {
+  const raw = value as Record<string, number>;
+  return {
+    strength: raw.strength,
+    dexterity: raw.dexterity,
+    vitality: raw.vitality,
+    energy: raw.energy,
+  };
+}
+
+/** Every field both versions agree on. Split out so the two readers cannot drift. */
+function hasValidCore(raw: Record<string, unknown>): boolean {
   if (typeof raw.name !== 'string' || raw.name.length === 0 || raw.name.length > 24) return false;
   if (typeof raw.archetypeId !== 'string') return false;
   if (!(raw.archetypeId in FRONTIER_ARCHETYPES)) return false;
   if (typeof raw.hardcore !== 'boolean') return false;
   if (typeof raw.jobId !== 'string' || !(raw.jobId in FRONTIER_JOBS)) return false;
+  const createdAtMs = raw.createdAtMs;
+  if (typeof createdAtMs !== 'number' || !Number.isFinite(createdAtMs)) return false;
+  const sessionId = raw.sessionId;
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return false;
   const allocation = raw.allocation as Record<string, unknown> | undefined;
   if (typeof allocation !== 'object' || allocation === null) return false;
   for (const key of ['strength', 'dexterity', 'vitality', 'energy'] as const) {

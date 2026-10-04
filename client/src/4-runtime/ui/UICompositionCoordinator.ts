@@ -1,4 +1,5 @@
 import type { Group } from 'three';
+import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
@@ -7,6 +8,7 @@ import type { AudioMenuChannel, AudioMenuState, GameModeLaunchOptions, GameModeM
 import type { ServerBrowser } from './ServerBrowser';
 import { DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID, PLAY_VIEWPORT_ID } from '../runtime/RendererRebindService';
 import { TransitionGuardSystem } from './TransitionGuardSystem';
+import { getLoginVista } from '../runtime/login/LoginVista';
 
 type RuntimeAppState = 'menu' | 'lobby' | 'starting' | 'in_game' | 'play_in_editor' | 'post_game';
 type EngineMode = 'editor' | 'play';
@@ -24,6 +26,38 @@ interface MultiplayerGameStartPayload {
 }
 
 const REPEATED_EDITOR_COMMAND_KEYS: ReadonlySet<string> = new Set(['k', 's', 'z', 'y', 'r']);
+
+/**
+ * What "host my character" hosts.
+ *
+ * THE CANONICAL ID, NOT A LITERAL. The server's `isAureliaFrontierMap` matches on the
+ * substring `aurelia` rather than one exact string, so a typo here would not fail — it
+ * would build a room under a map name nothing recognises, and the world would come up
+ * empty with no error anywhere. Every site that CREATES a frontier uses this constant;
+ * sites that CONSUME one keep using `isAureliaFrontierMap`, which is loose on purpose.
+ */
+const CHARACTER_HOST_MAP = AURELIA_FRONTIER_MAP_ID;
+
+/**
+ * Seat cap for a player-hosted frontier.
+ *
+ * AND THE CAP IS NOT THE INTERESTING PART. This is a lobby-level admission number the
+ * host advertises; how many players a server can actually carry is a separate question
+ * answered by `RoomCapacity` on the server. Raised from the round ceiling of 16 because
+ * a frontier is meant to be a populated world — a host who opens one and finds four
+ * people in it has learned nothing about their build.
+ */
+const CHARACTER_HOST_MAX_PLAYERS = 64;
+
+/**
+ * Round defaults carried into a persistent room for the sake of the type.
+ *
+ * NOT sent as "no limit" in disguise. They are simply ignored: `advanceActiveRoundClock`
+ * and `hasReachedKillLimit` both short-circuit on `persistent`, and `endRound` refuses
+ * outright. See `HostedRoomConfig.persistent` for why a zero here would be actively wrong.
+ */
+const DEFAULT_ROUND_KILL_LIMIT = 10;
+const DEFAULT_ROUND_DURATION_SEC = 180;
 
 export function shouldSuppressRepeatedEditorCommand(event: KeyboardEvent): boolean {
   return event.repeat
@@ -612,6 +646,13 @@ export class UICompositionCoordinator {
   }
 
   private configureMainMenu(menu: MainMenu): void {
+    // The backdrop is constructed by `bootstrapClientRuntime` and this coordinator never
+    // sees it, so the menu is given a setter rather than the vista itself. `null` at call
+    // time is expected — the vista is built later in the boot — which is why the menu
+    // resolves it on every call instead of capturing whatever existed now.
+    menu.setBackdropComposition((composition) => {
+      getLoginVista()?.setComposition(composition);
+    });
     menu.onFreeplay(() => {
       this.primeGameplayPointerCapture();
       this.config.mainMenu.onFreeplay();
@@ -661,6 +702,45 @@ export class UICompositionCoordinator {
     });
     menu.onOpenMultiplayer(() => {
       this.openMultiplayer();
+    });
+    // The character screen's HOST action. Deliberately NOT routed through
+    // `showServerBrowser()`: the browser is a room list, and a player who has just made a
+    // character wants a frontier, not a list of frontiers somebody else chose. This calls
+    // the same `onHostLobby` the browser's own button calls, so there is one host path
+    // and one place that knows how a room is made.
+    //
+    // `playerName` is the character's name, not a `Host_xxxx` handle. That was a genuine
+    // gap: the sheet's name was written to storage and read by nothing, so a hosted
+    // frontier listed its host as `Host_a3f1` next to a character called Vaelen.
+    menu.onHostCharacter((profile) => {
+      const { wsUrl, httpUrl } = this.config.serverBrowser;
+      this.config.serverBrowser.onHostLobby({
+        playerName: profile.name,
+        config: {
+          name: `${profile.name}'s Frontier`,
+          map: CHARACTER_HOST_MAP,
+          mode: 'ffa',
+          // A world, not a match. `persistent` rather than zeroed limits, because the
+          // server clamps those — `Math.max(1, Math.min(100, 0))` is 1 and
+          // `Math.max(30, 0)` is 30, so a "no limit" sent as a zero arrives as "one kill
+          // and thirty seconds", and `endRound` destroys the frontier with it.
+          persistent: true,
+          // Carried, and ignored for a persistent room. They still have to be numbers,
+          // because `HostedRoomConfig` has no way to express "unset" for them without
+          // making every existing caller optional, and nothing reads them server-side
+          // when `persistent` is set.
+          killLimit: DEFAULT_ROUND_KILL_LIMIT,
+          roundDurationSec: DEFAULT_ROUND_DURATION_SEC,
+          maxPlayers: CHARACTER_HOST_MAX_PLAYERS,
+          botCount: 0,
+        },
+        wsUrl,
+        httpUrl,
+        // The same fingerprint `ServerBrowser` builds from the two URLs it resolved. It
+        // is how the client and server agree they are talking to the same deployment,
+        // and leaving it out would silently host on a backend the player did not choose.
+        backendFingerprint: `${httpUrl}|${wsUrl}`,
+      });
     });
     menu.onLoadMap((name) => {
       this.loadMap(name);

@@ -3,6 +3,16 @@ export * from './constants';
 export * from './entity';
 export * from './equipment';
 export * from './frontier-archetypes';
+// The character-sheet identity unions. The server OWNS characters as of 2026-10-04, so it
+// has to be able to validate a sheet rather than trust it — which needs the same gender and
+// job member lists the client's creation screen uses. The unions and their member lists moved
+// here; the authored job TABLE stayed client-side and is typed against `FrontierJobId`, so
+// the two cannot disagree. See the header of `character-identity.ts`.
+export * from './character-identity';
+// Affix IDENTITY only — the universe and its bit order, so a server-side drop roll
+// and the client's effect table cannot disagree about what an affix is. The effects
+// stay client-side. See the header for why the drop roll has to move.
+export * from './frontier-loot';
 export * from './frontier-pack';
 // Quests became server-authoritative on 2026-10-02, so the shapes and the
 // authored content moved here for the same reason the zone table did: the server

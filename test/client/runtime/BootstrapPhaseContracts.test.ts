@@ -52,7 +52,21 @@ vi.mock('../../../client/src/2-systems/gameplay/systems/physics/PhysicsSystem', 
   PhysicsSystem: mockDisposableClass(),
 }));
 vi.mock('../../../client/src/2-systems/gameplay/systems/HealthSystem', () => ({
-  HealthSystem: mockDisposableClass(),
+  // `setImpactSink` is a REAL port, called unguarded by phase3 when it wires the
+  // `FeelCoordinator` — the same shape as `AbilitySystem.setShakeSink` below, and
+  // for the same reason. A bare `mockDisposableClass()` has only `dispose`, so
+  // Phase 3 threw `healthSystem.setImpactSink is not a function` before reaching
+  // any assertion, and the Phase 6 reload case failed as the knock-on the comment
+  // there describes.
+  //
+  // Two rounds of the same mistake in one file is the argument for checking the
+  // phase's call sites against the mock surface rather than against the class
+  // name: both of these ports are added by wiring code, not by the system, so
+  // nothing about the system's own shape hints that they exist.
+  HealthSystem: class {
+    dispose = vi.fn();
+    setImpactSink = vi.fn();
+  },
 }));
 vi.mock('../../../client/src/2-systems/gameplay/systems/combat/WeaponSystem', () => ({
   WeaponSystem: mockDisposableClass(),

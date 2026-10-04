@@ -2,17 +2,21 @@
 //
 // THE LOGIN SCREEN'S WORLD
 // ========================
-// A camera that flies over nothing is a screensaver. This builds something to fly
-// over, keeps it alive for exactly as long as nobody has logged in, and then puts
-// every single thing back.
+// A sign-in screen needs something behind it. At that point in the boot there is
+// nothing: no terrain, no sky, no sun, a scene that renders as a flat clear colour
+// behind an opaque menu. So this builds something to look at, holds one frame on it,
+// and then puts every single thing back.
+//
+// IT IS THE LOGIN SCREEN'S, NOT THE MENU'S
+// -----------------------------------------
+// It used to be constructed and started during bootstrap and torn down on `PLAY_ACTIVE`,
+// which made it the backdrop of every menu from boot until a match began — including
+// the main menu, which is a different picture. It is now driven by
+// `FrontEndCameraStage`: it builds itself when the login screen takes the camera and
+// tears itself down when anything else does.
 //
 // WHAT IT OWNS, AND WHY IT HAS TO OWN ALL OF IT
 // ----------------------------------------------
-// At this point in the boot there is no world: no terrain, no sky, no sun, and a
-// scene that renders as a flat clear colour behind an opaque menu. So a backdrop
-// cannot be "the game world, seen from far away" — there isn't one. It has to be
-// built, lit and fogged by this module and then taken away again.
-//
 // "Taken away again" is the part that is easy to skip and the reason this file is
 // written the way it is. Every one of these is a global the rest of the session
 // reads:
@@ -40,8 +44,16 @@
 // a login screen is exactly where someone would later add "and also do this during
 // the match" without noticing.
 //
-// So: direct camera writes, saved and restored, and the shot model supplies the
-// PATH. Same `CinematicShot` arithmetic as a dialogue camera, different sink.
+// So: direct camera writes, saved and restored.
+//
+// A STATIC SHOT, NOT A TOUR
+// -------------------------
+// It used to orbit: six keys over 48 seconds around the landmark, sampled every tick.
+// That was a screensaver, and it was the wrong picture for the screen that wanted it —
+// a sign-in form wants a held frame, the way a WoW login screen holds one. The 48 s shot
+// is gone and what is left is a fixed pose. One writer, written every tick, no clock:
+// `update()` re-applies the SAME transform, which is idempotent, so it cannot drift and
+// it cannot fight anybody, because the stage guarantees there is no second writer.
 
 import * as THREE from 'three';
 import { getFog, initFog } from '@engine/2-systems/render/Fog';
@@ -51,8 +63,10 @@ import {
   type ShowcaseLandscape,
 } from '@engine/2-systems/render/cinematic/ShowcaseLandscape';
 import { buildSkyIslands, type SkyIslandField } from '@engine/2-systems/render/cinematic/SkyIslands';
-import { sampleShot, type CinematicShot } from '@engine/2-systems/camera/shots/CinematicShot';
-import { gameBus } from '@engine/1-kernel/core/public-api';
+import {
+  getFrontEndCameraMode,
+  onFrontEndCameraModeChanged,
+} from '@engine/4-runtime/runtime/camera/FrontEndCameraStage';
 
 export interface LoginVistaOptions {
   /** Metres across. Small on purpose: this has to build in a few milliseconds. */
@@ -92,64 +106,133 @@ const DEFAULTS = {
 } as const;
 
 /**
- * Is the vista driving the camera RIGHT NOW?
+ * The held frame.
  *
- * The single most important line in this file, and it exists because camera
- * ownership in this codebase is exclusive. `MainMenu.startMenuCameraMotion()` runs
- * its own orbit from a `requestAnimationFrame` loop and writes the same transform
- * every frame; `MainMenu.show()` already guards that loop behind
- * `isFlythroughCameraActive()` for exactly this reason, with a comment that names
- * the symptom: two writers on one transform is not a blend, it is whichever one ran
- * last, and it flickers once per frame.
+ * The landmark stands at the field's centre and this is the only place its framing
+ * lives. A camera out in front of it at eye-ish height, low enough that the shaft reads
+ * as tall, close enough that it fills the middle of the viewport rather than sitting in
+ * a landscape — the pillar is the subject, and the terrain is the room it is standing in.
  *
- * So the vista announces itself the same way the fly-through does, and the menu
- * checks before it takes the camera. A module-level flag rather than an instance
- * method because the menu has no handle on this object — it is constructed in the
- * bootstrap and lives as scenery, not as something the UI owns.
+ * These four numbers are the whole shot. They are constants rather than options because
+ * nothing about them varies per install; when the framing needs to change, this is the
+ * one block to change, and it is three lines above the pose that uses it.
  */
-let drivingCamera = false;
+/**
+ * Which picture the backdrop is showing.
+ *
+ * Two, not one, because the main menu and the sign-in screen are two different decisions
+ * and the user reads them as two different screens: the menu is "the game you are about to
+ * open", the sign-in is "the game you are about to enter". Giving both the monolith made
+ * the menu look like a sub-screen of multiplayer, and giving the menu the monolith meant
+ * the sign-in had nothing left to reveal.
+ *
+ * The composition is NOT a camera mode. `FrontEndCameraStage` answers "who is writing the
+ * camera", and one owner at a time is the property that module exists for; folding "which
+ * picture" into that enum would put backdrop content into a camera-authority module and give
+ * every `switch` over the union a second question to answer. So the stage still says `vista`,
+ * and the screen says which composition it wants.
+ */
+export type FrontEndBackdropComposition = 'login' | 'mainMenu';
 
-export function isLoginVistaDriving(): boolean {
-  return drivingCamera;
+interface CompositionPose {
+  /** Metres back from the anchor, along +Z. */
+  readonly distanceMetres: number;
+  /** Metres above the higher of the two footings. */
+  readonly heightMetres: number;
+  /** What the camera looks at. */
+  readonly lookAtHeightMetres: number;
+  readonly fovDegrees: number;
 }
 
+interface CompositionSpec {
+  readonly seed: number;
+  readonly islandCount: number;
+  readonly innerRadiusMetres: number;
+  /**
+   * Whether this composition has a subject. False means the camera looks at the middle
+   * distance of open terrain, which is the point of the main menu: a landscape, not a
+   * monument.
+   */
+  readonly landmark: boolean;
+  readonly pose: CompositionPose;
+};
+
 /**
- * The orbit.
+ * The two pictures.
  *
- * Six keys over 48 seconds, and the shape is deliberate rather than a circle: the
- * camera sits LOW and far out for the first third so the terrain fills the lower
- * half of the frame, rises and closes in through the middle so the landmark grows,
- * and drops back out to a wide vista at the end. A constant-radius circle reads as a
- * turntable — technically a shot, visually a product photo.
+ * The login pose is unchanged from the original single `LOGIN_POSE` — only the islands moved
+ * (see `COMPOSITIONS.islandCount`). The main-menu pose is deliberately WIDER and HIGHER: at
+ * 62 m with a 44° lens the terrain fills the frame and reads as the inside of a hillside,
+ * which is the shot the menu already had and did not want. At 260 m and 52° the same field
+ * reads as a valley, and the extra altitude is what puts the horizon in the upper third
+ * instead of behind the menu panel.
  *
- * The loop is closed ON PURPOSE (`0 === 48`). A shot whose last key does not match
- * its first snaps once per cycle, and a login screen that snaps once a minute is the
- * one thing every visitor notices and nobody can name.
+ * Both land on the SAME seed by accident worth keeping: a different one for the menu means
+ * the two screens do not show the same hill, which is what makes them read as two places.
  */
-const LOGIN_SHOT: CinematicShot = {
-  id: 'login.orbit',
-  durationSeconds: 48,
-  loop: true,
-  keys: [
-    { at: 0, positionOffset: { x: 300, y: 78, z: 0 }, fovOffset: 0, ease: 'easeInOut' },
-    { at: 8, positionOffset: { x: 212, y: 92, z: 212 }, fovOffset: -4 },
-    { at: 18, positionOffset: { x: 0, y: 150, z: 300 }, fovOffset: -6 },
-    { at: 28, positionOffset: { x: -212, y: 104, z: 212 }, fovOffset: -4 },
-    { at: 38, positionOffset: { x: -300, y: 80, z: -60 }, fovOffset: 0 },
-    { at: 48, positionOffset: { x: 300, y: 78, z: 0 }, fovOffset: 0 },
-  ],
+const COMPOSITIONS: Readonly<Record<FrontEndBackdropComposition, CompositionSpec>> = {
+  login: {
+    seed: 90210,
+    // 14 was a visible crown of islands around the monolith; the shot is a portrait of a
+    // pillar, and three distant ones still give the frame depth without competing.
+    islandCount: 3,
+    innerRadiusMetres: 700,
+    landmark: true,
+    pose: { distanceMetres: 62, heightMetres: 9, lookAtHeightMetres: 24, fovDegrees: 44 },
+  },
+  mainMenu: {
+    seed: 4711,
+    islandCount: 0,
+    innerRadiusMetres: 700,
+    landmark: false,
+    pose: { distanceMetres: 260, heightMetres: 95, lookAtHeightMetres: 40, fovDegrees: 52 },
+  },
 };
 
 /** Fog for a 1600 m field. The rim sits ~1.1 km out and must not be an edge. */
 const FOG_COLOR = 0x1b2740;
 const FOG_DENSITY = 0.0016;
 
+/**
+ * The constructed backdrop, or null before the bootstrap has made one.
+ *
+ * A module singleton for the same reason `getFlythroughCameraSystem()` exists: the menu is
+ * built by `UICompositionCoordinator`, the vista by `bootstrapClientRuntime`, and neither
+ * constructs the other. Threading an instance through would mean a third module holding a
+ * reference purely to pass it along.
+ *
+ * `null` is a real answer, not an error state. A boot with no scene or no camera has no
+ * backdrop, and the menu asking for one anyway must degrade to no picture rather than throw.
+ */
+let activeVista: LoginVista | null = null;
+
+export function getLoginVista(): LoginVista | null {
+  return activeVista;
+}
+
+/** Called by the bootstrap right after it constructs one. Returns what it was given back. */
+export function registerLoginVista(vista: LoginVista | null): LoginVista | null {
+  activeVista = vista;
+  return vista;
+}
+
+/** Pre-allocated, because `update()` runs every tick and `lookAt` takes a vector. */
+const _LOOK_AT = new THREE.Vector3();
+
+/** The terrain, while it is built. Structural, so the field type is not imported twice. */
+type HeightField = { heightAt: (x: number, z: number) => number };
+
 export class LoginVista {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly options: LoginVistaOptions;
 
+  /** Which picture to build. Read at `start()`, so it must be set before the mode changes. */
+  private composition: FrontEndBackdropComposition = 'login';
+
   private landscape: ShowcaseLandscape | null = null;
+  /** Kept for diagnostics while built; null between builds. See `fieldHeightAt`. */
+  private field: HeightField | null = null;
   private islands: SkyIslandField | null = null;
   private landmark: THREE.Object3D | null = null;
   private readonly ownedLights: THREE.Object3D[] = [];
@@ -170,17 +253,49 @@ export class LoginVista {
    */
   private savedSceneFog: THREE.Scene['fog'] = null;
   private savedFogObject = false;
-  private elapsedSeconds = 0;
   private running = false;
-  private unsubscribeLifecycle: (() => void) | null = null;
+  private unsubscribeCameraMode: (() => void) | null = null;
 
-  /** Where the camera looks, and what the orbit is composed around. */
-  private readonly anchor = new THREE.Vector3(0, 60, 0);
+  /**
+   * The landmark's footing, in world XZ. The camera pose is measured from here, so the
+   * landmark and the framing cannot drift apart.
+   */
+  private readonly anchor = new THREE.Vector3(0, 0, 0);
+
+  /**
+   * Ground height at the CAMERA's own XZ, sampled once per build.
+   *
+   * This exists because `LOGIN_POSE.heightMetres` used to be added to the ANCHOR's ground
+   * height — the ground the landmark stands on — and then applied at a point 62 m away.
+   * Nothing sampled the ground in between, and with `peakMetres: 110` on a 1600 m field
+   * the rise between the pillar's footing and the camera's own patch can easily exceed the
+   * 9 m the pose lifts by. When it does, the camera is set BELOW the surface it is looking
+   * across, and the shot is the inside of a hillside: reported as "the ground clips into the
+   * tower".
+   */
+  private cameraGroundY = 0;
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, options: LoginVistaOptions = {}) {
     this.scene = scene;
     this.camera = camera;
     this.options = options;
+    registerLoginVista(this);
+  }
+
+  /**
+   * Choose the picture.
+   *
+   * Takes effect immediately when the backdrop is already up (`rebuild()`), and on the next
+   * `start()` when it is not — which is the case the menu relies on, because it sets the
+   * composition BEFORE claiming the mode, so the two settle inside one frame and the vista is
+   * built once with the right picture rather than built and immediately thrown away.
+   *
+   * Setting the same composition twice is free and does not rebuild.
+   */
+  setComposition(composition: FrontEndBackdropComposition): void {
+    if (composition === this.composition) return;
+    this.composition = composition;
+    if (this.running) this.rebuild();
   }
 
   get isRunning(): boolean {
@@ -193,77 +308,150 @@ export class LoginVista {
   }
 
   /**
-   * Build, light, fog and start orbiting. Idempotent.
+   * Ground height at a point of this backdrop's terrain. Diagnostics and tests.
    *
-   * STARTED BY ITSELF rather than behind a flag. A vista that needs a URL parameter
-   * to appear is a vista nobody sees, and the whole request was that it look right
-   * without the user doing anything.
+   * Exists because "is the subject visible" is a question about the TERRAIN, and the camera
+   * transform cannot answer it — a legally-placed camera looking at a landmark behind a ridge
+   * is exactly the failure that shipped, and reading it off `camera.position` would have shown
+   * nothing wrong. Returns 0 rather than throwing when no backdrop is up, because a console
+   * hook must not be the thing that breaks.
    */
+  fieldHeightAt(x: number, z: number): number {
+    return this.field?.heightAt(x, z) ?? 0;
+  }
+
+  /**
+   * Follow the camera stage: run while a menu that wants the monolith holds the camera,
+   * stand down the moment anything else does.
+   *
+   * THE SCREEN DECIDES, NOT THE VISTA. `start()` used to be called by the bootstrap,
+   * which meant the vista was the backdrop of every menu from boot until play began —
+   * including the main menu, which is a different picture entirely. Now the menu sets
+   * the stage's mode per screen and this reacts, so the vista exists for exactly as long
+   * as the screens that want it are on screen, and not one frame longer.
+   *
+   * The failure mode of the alternative is a caller that forgets: a backdrop whose
+   * teardown somebody has to remember is a backdrop that eventually follows the player
+   * into the frontier.
+   */
+  attachToCameraStage(): void {
+    this.unsubscribeCameraMode ??= onFrontEndCameraModeChanged((next) => {
+      if (next === 'vista') this.start();
+      else this.stop();
+    });
+
+    // The transition that already happened. Subscribing is not enough on its own: the menu
+    // is constructed and shown during the boot, and the vista is constructed further down the
+    // same boot. So the mode is already `vista` by the time this is called, the listener has
+    // nothing to catch, and without this line the backdrop simply never builds — which reads
+    // as "the menu is black" and blames the camera.
+    //
+    // Mirrors the same race on the way out: a `stop()` is not needed, because a mode change
+    // after attaching does fire the listener normally.
+    if (getFrontEndCameraMode() === 'vista') this.start();
+  }
+
+  /** Build, light, fog and take the held frame. Idempotent. */
   start(): void {
     if (this.running) return;
     this.running = true;
-    // Announced BEFORE the first camera write, not after the build. The build is
-    // synchronous and can take a few milliseconds; a menu that opened inside that
-    // window would read `false` and start its own orbit on top of this one.
-    drivingCamera = true;
-    this.elapsedSeconds = 0;
 
     this.saveState();
     this.buildWorld();
     this.buildLights();
     this.applyFog();
-
-    // Stop the moment play begins. `PLAY_ACTIVE` is the one lifecycle transition
-    // that means "the world is being built and the camera belongs to the player
-    // again" — and it is used for exactly this kind of handover elsewhere in the
-    // boot. Subscribing here rather than having the caller remember to stop it means
-    // the failure mode of forgetting is "the vista never appears", not "the vista
-    // never goes away".
-    this.unsubscribeLifecycle = gameBus.on('LIFECYCLE_CHANGED', ({ to }) => {
-      if (to === 'PLAY_ACTIVE') this.stop();
-    });
+    this.applyPose();
   }
 
   /**
-   * Advance the orbit. `deltaSeconds` is the GAME delta, from the tick list.
+   * Put the camera on the held frame. Once, at build time.
    *
-   * Not a wall clock, deliberately and not for the reason it was in the fly-through.
-   * There, wall-clock was correct because the demo stops the simulation. Here the
-   * simulation runs, so a wall clock would make the vista drift out of sync with
-   * every other animated thing on screen the moment the time scale moved off 1.
+   * Look-at rather than an authored rotation: the landmark is the subject, so the framing
+   * follows it even if the landmark is swapped for something taller or moved by a prefab
+   * loader. Authored euler angles would freeze that relationship the moment the landmark
+   * changed.
+   */
+  private applyPose(): void {
+    // Max of the two footings, not the anchor's alone. On a flat patch they are equal and
+    // this is the documented shot; where the ground rises toward the camera it lifts the
+    // camera clear of the surface it would otherwise be looking through. The look-at stays
+    // on the anchor, because the SUBJECT is the shaft and the shaft did not move.
+    const groundY = Math.max(this.anchor.y, this.cameraGroundY);
+    const pose = COMPOSITIONS[this.composition].pose;
+    this.camera.position.set(
+      this.anchor.x,
+      groundY + pose.heightMetres,
+      this.anchor.z + pose.distanceMetres,
+    );
+    this.camera.up.set(0, 1, 0);
+    _LOOK_AT.set(this.anchor.x, this.anchor.y + pose.lookAtHeightMetres, this.anchor.z);
+    this.camera.lookAt(_LOOK_AT);
+    this.camera.fov = pose.fovDegrees;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
+
+  /**
+   * Hold the frame. `deltaSeconds` is the GAME delta, from the tick list.
+   *
+   * WRITTEN ONCE, NOT EVERY TICK.
+   *
+   * It was called from the tick list and re-applied the identical transform on every
+   * frame, on the argument that a per-frame rewrite is free and immune to anything else
+   * that touches the camera. It is idempotent but it is not free: `updateProjectionMatrix`
+   * recomputes a matrix and calls `updateMatrixWorld` twice more, 60 times a second, for a
+   * picture that does not change. The immunity argument is also weaker than it looked —
+   * the only other writer was the menu camera, and `FrontEndCameraStage` now guarantees
+   * exactly one of them exists, so there is nothing to be robust against.
+   *
+   * The pose is applied in `start()`, immediately after the build. What could move the
+   * camera afterwards is the game loop's own transition into play, and that is precisely
+   * the transition that takes the stage to `'game'` and stops this object.
+   *
+   * The method stays on the tick list because the bootstrap registers it there and a
+   * no-op tick is cheaper than unregistering it; `deltaSeconds` is accepted and unused for
+   * the same reason `MainMenu.applyMenuCamera` writes on every screen change rather than
+   * only on a mode change.
    */
   update(deltaSeconds: number): void {
     if (!this.running || !(deltaSeconds > 0)) return;
-    this.elapsedSeconds += deltaSeconds;
-    const sample = sampleShot(LOGIN_SHOT, this.elapsedSeconds);
-
-    this.camera.position.set(
-      this.anchor.x + sample.positionOffset.x,
-      this.anchor.y + sample.positionOffset.y,
-      this.anchor.z + sample.positionOffset.z,
-    );
-    // Look-at, not an authored rotation. The landmark is the subject, so the
-    // framing follows it even if the landmark is swapped for something taller or
-    // moved by a prefab loader. Authored euler angles would freeze that relationship
-    // the moment the landmark changed.
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this.anchor);
-    this.camera.fov = 62 + sample.fovOffset;
-    this.camera.updateProjectionMatrix();
-    this.camera.updateMatrixWorld();
+    // The stage owns the camera now, and only the stage. Nothing to do per frame.
+    void deltaSeconds;
   }
 
   /** Tear down and put everything back. Idempotent, and safe to call half-built. */
   stop(): void {
     if (!this.running) return;
     this.running = false;
-    // Cleared only AFTER the restore. A menu that asks mid-teardown and gets
-    // `false` starts its orbit, and then `restoreState()` writes the pre-vista
-    // transform over the top of it.
-    this.unsubscribeLifecycle?.();
-    this.unsubscribeLifecycle = null;
 
-    this.landmark = null;
+    this.teardownWorld();
+    this.restoreState();
+  }
+
+  /**
+   * Drop the built world WITHOUT touching the saved camera or fog.
+   *
+   * Split out of `stop()` because the two callers want opposite halves of it. `stop()` is
+   * "the backdrop is going away": tear the world down, then put the camera and the fog back
+   * the way the session had them. `rebuild()` is "the backdrop is staying, but it is a
+   * different picture": the camera and fog it owns are still its own, and restoring them
+   * before rebuilding would hand it back a transform it is about to overwrite anyway.
+   */
+  private teardownWorld(): void {
+    // The landmark is a plain Group ADDED TO THE SCENE, and nulling the field is not
+    // removing it. `islands.dispose()` and `landscape.dispose()` each take their own group
+    // out; the landmark had no such call, so it survived every `stop()` and went into the
+    // match with the session — which is how a login-screen monolith ended up standing in
+    // the middle distance on Aurelia, visible from spawn.
+    //
+    // It only became visible once the attach-race fix made the vista build at all. Before
+    // that the backdrop usually never started, so there was nothing to leak; fixing the
+    // start exposed the missing cleanup underneath it.
+    if (this.landmark !== null) {
+      this.scene.remove(this.landmark);
+      this.landmark = null;
+    }
+    this.field = null;
     this.islands?.dispose();
     this.islands = null;
     this.landscape?.dispose();
@@ -271,16 +459,46 @@ export class LoginVista {
 
     for (const light of this.ownedLights) this.scene.remove(light);
     this.ownedLights.length = 0;
+  }
 
-    this.restoreState();
-    drivingCamera = false;
+  /**
+   * Rebuild the world in place, for a composition change while the backdrop is up.
+   *
+   * THIS IS WHY `setComposition` CANNOT JUST CALL `start()`. `start()` is idempotent by an
+   * early return on `running`, which is right for the mode listener — a stage transition to
+   * the mode the vista already holds should not rebuild 18k triangles — and wrong here.
+   * Calling it produced the worst possible half-state: the POSE came from the new
+   * composition and the GEOMETRY from the old one, so the sign-in screen framed the
+   * monolith's 62 m portrait at the menu's 260 m valley pose, against a landscape that had
+   * been built without a landmark at all. No tower, no landscape, no error anywhere.
+   */
+  private rebuild(): void {
+    this.teardownWorld();
+    this.buildWorld();
+    this.buildLights();
+    this.applyFog();
+    this.applyPose();
+  }
+
+  /**
+   * Stop and stop listening. The bootstrap owns the lifetime; nothing else may
+   * re-attach, because a second subscription to the same stage would start the vista
+   * twice on one mode change.
+   */
+  dispose(): void {
+    this.stop();
+    this.unsubscribeCameraMode?.();
+    this.unsubscribeCameraMode = null;
   }
 
   // ── construction ─────────────────────────────────────────────────────────
 
   private buildWorld(): void {
     const fieldSize = this.options.fieldSizeMetres ?? DEFAULTS.fieldSizeMetres;
-    const seed = this.options.seed ?? DEFAULTS.seed;
+    const spec = COMPOSITIONS[this.composition];
+    // The composition owns the seed unless the caller pinned one, so an embedder that
+    // passes `seed` still gets exactly the landscape it asked for in both pictures.
+    const seed = this.options.seed ?? spec.seed;
 
     const field = createShowcaseField({
       seed,
@@ -291,6 +509,16 @@ export class LoginVista {
       // the landmark to be the tallest thing in frame.
       peakMetres: 110,
     });
+
+    // BEFORE anything is placed. The landmark used to stand at the field's centre, which
+    // for the login seed is 17.3 m BELOW the waterline, with the ground 62 m away 36.5 m
+    // higher. So the pillar stood in a basin, the camera stood on the ridge above it, and
+    // the shot was a grey wall of intervening hillside and water with the subject behind it.
+    // Measuring confirmed both halves: the old pose put the camera 27 m under the surface
+    // it was looking across, and no amount of clamping fixes a subject that cannot be seen.
+    const anchor = this.chooseAnchor(field, fieldSize, spec.pose.distanceMetres);
+    this.anchor.copy(anchor);
+    this.field = field;
     this.landscape = buildShowcaseLandscape(field, {
       segments: this.options.terrainSegments ?? DEFAULTS.terrainSegments,
       rockCount: 220,
@@ -298,29 +526,112 @@ export class LoginVista {
     });
     this.scene.add(this.landscape.group);
 
-    // The archipelago is an ANNULUS, not a disc: the inner edge starts outside the
-    // orbit's own radius so nothing is ever between the camera and the landmark, and
-    // so nothing can fly through anything. Same rule as the fly-through, for the same
-    // reason.
+    // The archipelago is an ANNULUS, not a disc. The camera is a fixed pose 62 m out, so
+    // the inner edge has only to stay clear of that — and it does so by a wide margin,
+    // which is the point of an annulus rather than a disc: nothing can end up between the
+    // camera and the pillar, and nothing can fly through the shot.
     this.islands = buildSkyIslands({
-      count: this.options.islandCount ?? DEFAULTS.islandCount,
+      count: this.options.islandCount ?? spec.islandCount,
       segments: 14,
       radiusMin: 40,
       radiusMax: 110,
       altitudeMin: 190,
       altitudeMax: 520,
       spreadMetres: fieldSize,
-      innerRadiusMetres: 420,
+      innerRadiusMetres: spec.innerRadiusMetres,
       seed: seed + 17,
     });
     this.scene.add(this.islands.group);
 
-    const landmark = this.options.buildLandmark?.() ?? this.buildDefaultLandmark();
+    const landmark = spec.landmark
+      ? (this.options.buildLandmark?.() ?? this.buildDefaultLandmark())
+      : null;
+
+    // Sampled from the CHOSEN anchor, and before anything is placed on it. It used to sit
+    // inside the `landmark !== null` branch, which meant a landmark-less composition
+    // anchored at y = 0 — sea level — while the terrain under the camera stood elsewhere, so
+    // the pose was measured from the wrong datum. The main menu has no landmark by design,
+    // which is exactly how that would have shown up: a landscape at an arbitrary altitude.
+    this.anchor.y = field.heightAt(this.anchor.x, this.anchor.z);
+
     if (landmark !== null) {
-      landmark.position.set(this.anchor.x, field.heightAt(this.anchor.x, this.anchor.z), this.anchor.z);
+      landmark.position.set(this.anchor.x, this.anchor.y, this.anchor.z);
       this.landmark = landmark;
       this.scene.add(landmark);
     }
+
+    // The ground UNDER THE CAMERA, sampled here because `field` is only in scope in this
+    // method. See `applyPose` for why the camera cannot simply use the anchor's height.
+    this.cameraGroundY = field.heightAt(
+      this.anchor.x,
+      this.anchor.z + spec.pose.distanceMetres,
+    );
+  }
+
+  /**
+   * Pick a footing the camera can actually see the landmark from.
+   *
+   * Two conditions, and the second is the one that matters:
+   *
+   *  1. The ground is above the waterline with a margin. A landmark whose footing is
+   *     underwater is a landmark standing in a lake, whatever the camera does.
+   *  2. The ground BETWEEN the anchor and the camera does not rise above the sight line.
+   *     This is a whole-strip test, not an endpoint test: a ridge in the middle hides the
+   *     subject just as effectively as a wall at the far end, and the login seed has exactly
+   *     that — the camera's own patch is 36.5 m above the pillar's.
+   *
+   * Candidates are scanned on a coarse grid and ranked by how far they are from the field
+   * centre, so the composition stays roughly where it was authored instead of jumping to
+   * whichever corner happened to be flat. Deterministic: fixed scan order, explicit
+   * tie-break, no randomness.
+   *
+   * Falls back to the centre when nothing qualifies, which is the old behaviour and a
+   * visibly bad shot — but a bad shot beats a boot that throws.
+   */
+  private chooseAnchor(
+    field: { heightAt: (x: number, z: number) => number },
+    fieldSize: number,
+    cameraDistance: number,
+  ): THREE.Vector3 {
+    const WATERLINE = 0;
+    const MIN_FREEBOARD_METRES = 3;
+    // How far the ground may rise between the two before the pillar is hidden. Small on
+    // purpose: this is a portrait shot from 62 m, not a valley vista.
+    const MAX_SIGHTLINE_RISE_METRES = 6;
+    const STEPS = 20;
+    const SIGHTLINE_PROBES = 8;
+
+    const span = fieldSize * 0.7;
+    let best: THREE.Vector3 | null = null;
+    let bestDistanceSq = Infinity;
+
+    for (let ix = 0; ix <= STEPS; ix += 1) {
+      const z = (ix / STEPS - 0.5) * span;
+      for (let iz = 0; iz <= STEPS; iz += 1) {
+        const x = (iz / STEPS - 0.5) * span;
+        const ground = field.heightAt(x, z);
+        if (ground <= WATERLINE + MIN_FREEBOARD_METRES) continue;
+
+        let clear = true;
+        for (let probe = 1; probe <= SIGHTLINE_PROBES; probe += 1) {
+          const t = probe / (SIGHTLINE_PROBES + 1);
+          const between = field.heightAt(x, z + cameraDistance * t);
+          if (between > ground + MAX_SIGHTLINE_RISE_METRES) {
+            clear = false;
+            break;
+          }
+        }
+        if (!clear) continue;
+
+        const distanceSq = x * x + z * z;
+        if (distanceSq < bestDistanceSq) {
+          bestDistanceSq = distanceSq;
+          best = new THREE.Vector3(x, 0, z);
+        }
+      }
+    }
+
+    return best ?? new THREE.Vector3(0, 0, 0);
   }
 
   /**

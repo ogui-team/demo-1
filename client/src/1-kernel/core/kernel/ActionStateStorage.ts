@@ -100,6 +100,38 @@ export class ActionStateStorage {
   private readonly actionTimers: Float32Array;
   private readonly durations: Float32Array;
   private readonly actionFlags: Uint8Array;
+  /**
+   * Frame index whose hitstop suspension has already been spent, or -1.
+   *
+   * WHY THIS EXISTS — A PERMANENT STUN
+   * ---------------------------------
+   * `tick` used to derive the freeze from the state flag alone:
+   *
+   *     const frozen = (this.stateFlags[i] & HITSTOP_SUSPENDED) !== 0;
+   *     ...
+   *     state = (stateFlags | (tableFlags & PERSISTENT)) & ~HITSTOP;
+   *     if (tableFlags & HITSTOP) state |= HITSTOP;
+   *
+   * Read that twice and the loop closes on itself. The frame is held, so the
+   * table is read for the SAME frame on the next tick, so the same suspension is
+   * recomputed, so the frame is held again — **forever**. An action containing a
+   * hitstop frame never advanced past it again.
+   *
+   * In game terms: a mob that took an action with a hitstop frame was
+   * **permanently stunned**. Not slow, not visually odd — unable to act for the
+   * rest of the session, standing there taking hits. And the comment in `tick`
+   * claimed the opposite, that recomputing every tick "is what guarantees a
+   * freeze always releases".
+   *
+   * A suspension is a one-shot REQUEST, not a property of the frame. Recording
+   * which frame's request has been spent is what makes it one-shot: the frame
+   * stays frozen for the tick after it is discovered, then the action moves on
+   * and the flag clears with it.
+   *
+   * `Int32Array` rather than `Int8Array`: -1 is the "nothing spent" sentinel and
+   * `FRAMES_PER_ACTION` is 256, so a signed byte cannot hold every frame index.
+   */
+  private readonly honouredHitstopFrame: Int32Array;
   private activeCount = 0;
 
   constructor(capacity: number) {
@@ -115,6 +147,10 @@ export class ActionStateStorage {
     this.actionTimers = new Float32Array(capacity);
     this.durations = new Float32Array(capacity);
     this.actionFlags = new Uint8Array(capacity);
+    // Filled with -1, not left at 0: frame 0 is a real frame index and a frame 0
+    // suspension must read as "unspent", so zero-init would silently pre-arm it.
+    this.honouredHitstopFrame = new Int32Array(capacity);
+    this.honouredHitstopFrame.fill(-1);
   }
 
   get maxCapacity(): number { return this.capacity; }
@@ -140,6 +176,7 @@ export class ActionStateStorage {
     this.actionTimers[index] = 0;
     this.durations[index] = 0;
     this.actionFlags[index] = 0;
+    this.honouredHitstopFrame[index] = -1;
   }
 
   // ─── Queries ────────────────────────────────────────────────────────────────
@@ -228,6 +265,9 @@ export class ActionStateStorage {
     this.durations[index] = Math.max(0, durationSeconds);
     this.stateFlags[index] = persistentFlags & PERSISTENT_FLAGS_MASK;
     this.actionFlags[index] = EntityActionFlag.PLAYING;
+    // A new action starts with nothing spent, or it would inherit the previous
+    // one's freeze and skip a tick it never asked to skip.
+    this.honouredHitstopFrame[index] = -1;
 
     let frame0 = FrameFlag.NONE;
     if (frameDataTable) {
@@ -280,9 +320,16 @@ export class ActionStateStorage {
       // place the freeze decision can live without a one-tick lag: the freeze is
       // requested by the frame the entity is currently on, and that frame's flags
       // were written at the end of the last call.
-      const frozen = (this.stateFlags[i] & FrameFlag.HITSTOP_SUSPENDED) !== 0;
+      //
+      // `honourPending` — not just "is the flag set" — is what makes the freeze
+      // terminate. The flag alone closes the loop: hold the frame, re-read the
+      // table for the same frame, recompute the same suspension, hold again,
+      // forever. A suspension is a one-shot REQUEST, spent once per frame index.
+      // See `honouredHitstopFrame`.
+      const suspended = (this.stateFlags[i] & FrameFlag.HITSTOP_SUSPENDED) !== 0;
+      const honourPending = suspended && this.honouredHitstopFrame[i] !== this.frames[i];
 
-      if (!frozen) {
+      if (!honourPending) {
         // BOTH clocks stop. Advancing the frame timer during a freeze would look
         // harmless and is not: the moment the freeze lifts, all that accumulated
         // time is spent in one go and the animation jumps forward by the entire
@@ -325,14 +372,25 @@ export class ActionStateStorage {
       // Only HITSTOP was propagated before, so an action whose frames declare
       // SUPER_ARMOR never carried it: the mob could be knocked out of a swing
       // that was supposed to shrug the hit off. Explicit flags are OR-ed in and
-      // therefore survive; HITSTOP is recomputed from the table every tick, which
-      // is what guarantees a freeze always releases.
+      // therefore survive.
+      //
+      // HITSTOP is recomputed from the table every tick, and it is the frame's
+      // own suspension that re-arms it after the action MOVES ON — landing on a
+      // suspended frame always arms a fresh one. What it must not do is re-arm the
+      // suspension of a frame the action is still sitting on, which is what made
+      // the freeze permanent. Hence `honourPending`: the flag is set on arrival
+      // and while the freeze is being honoured, and it clears the moment the frame
+      // index moves off the suspended frame.
       let state = (this.stateFlags[i] | (tableFlags & PERSISTENT_FLAGS_MASK))
         & ~FrameFlag.HITSTOP_SUSPENDED;
       if (tableFlags & FrameFlag.HITSTOP_SUSPENDED) {
         state |= FrameFlag.HITSTOP_SUSPENDED;
       }
       this.stateFlags[i] = state;
+
+      // Spent on the tick the freeze is honoured; cleared the moment it is not, so
+      // returning to a previously suspended frame arms it again.
+      this.honouredHitstopFrame[i] = honourPending ? this.frames[i] : -1;
 
       this.movedIndices.push(i);
     }

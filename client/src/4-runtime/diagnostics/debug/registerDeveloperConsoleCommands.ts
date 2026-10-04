@@ -25,10 +25,46 @@ interface InventoryConsoleAdapter {
   showInventory(playerId: string): string;
 }
 
+interface DummyEnemyConsoleAdapter {
+  getArmPoseDebug(): {
+    override: number | null;
+    packAiBound: boolean;
+    total: number;
+    rows: Array<{
+      handle: number;
+      entityId: string | null;
+      pivotL: boolean;
+      pivotR: boolean;
+      pose: number | null;
+      aggro: boolean | null;
+      legPivotL: boolean;
+      legPivotR: boolean;
+      planarSpeed: number | null;
+      legAngleL: number | null;
+      spatialTier: string | null;
+      /**
+       * The two gates `DummyEnemyVisualSync.sync()` applies before it samples
+       * planar speed or poses the legs. Both are reported because the three
+       * causes of `planarSpeed: 0` + `legAngleL: 0` are otherwise identical from
+       * the outside.
+       */
+      hasVisualEntity: boolean;
+      hasKernelRow: boolean;
+      /** The last position the visual sync sampled off the mob's transform. */
+      lastVisX: number | null;
+      lastVisZ: number | null;
+      /** Frames in which the sample was actually differenced. */
+      planarSamples: number;
+    }>;
+  };
+}
+
 interface WeaponConsoleAdapter {
   ensurePlayer(playerId: string): void;
   giveWeapon(playerId: string, weaponName: string, reserveAmmo: number): boolean;
   equip(playerId: string, weaponName: string): void;
+  /** Every registered weapon id. Backs `giveall`. */
+  listWeapons(): string[];
 }
 
 interface UndoRedoConsoleAdapter {
@@ -74,6 +110,7 @@ interface RegisterDeveloperConsoleCommandsOptions {
   worldObjectAuthorityService: WorldObjectAuthorityConsoleAdapter;
   inventorySystem: InventoryConsoleAdapter;
   weaponSystem: WeaponConsoleAdapter;
+  dummyEnemySystem: DummyEnemyConsoleAdapter;
   undoRedoSystem: UndoRedoConsoleAdapter;
   prefabSystem: PrefabConsoleAdapter;
   saveLoadManager: SaveLoadConsoleAdapter | null;
@@ -255,6 +292,42 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
     return `Spawned prefab ${prefabName} as ${entity.id}`;
   });
 
+  /**
+   * Hand the player one instance of every registered GAS item, auto-equipping the
+   * first one that lands in each empty slot.
+   *
+   * Returns the ids granted, or an error string when the GAS systems are not up —
+   * which is the common case outside a running game, and is why `giveall` reports
+   * it as "skipped" instead of failing outright.
+   *
+   * Lives up here rather than in the GAS block below because `giveall` needs it,
+   * and a handler that reaches two hundred lines down for its helper is a handler
+   * the next reader has to trace.
+   */
+  const grantAllGasItems = (playerId: string): string[] | string => {
+    const registry = Engine.getGasDataRegistry();
+    const gasItems = Engine.getGasItemSystem();
+    const gasAttrs = Engine.getGasAttributeStore();
+    if (!registry || !gasItems || !gasAttrs) return 'GAS systems unavailable';
+    gasItems.initPlayer(playerId);
+    gasAttrs.ensure(playerId);
+    const given: string[] = [];
+    for (const template of registry.listItems()) {
+      const instance = gasItems.createInstance(template.id);
+      if (!instance) continue;
+      gasItems.addToBackpack(playerId, instance.uuid);
+      const slot = template.equipSlot;
+      if (slot && slot !== 'None') {
+        const inv = gasItems.getInventory(playerId);
+        if (inv && !inv.equipped[slot as keyof typeof inv.equipped]) {
+          gasItems.equip(playerId, instance.uuid, slot as Parameters<typeof gasItems.equip>[2]);
+        }
+      }
+      given.push(template.id);
+    }
+    return given;
+  };
+
   devConsole.register('giveWeapon', 'Give weapon to player: giveWeapon <weaponName> [playerId]', (args) => {
     const weaponName = args[0];
     const targetPlayerId = args[1] ?? getActiveRuntimePlayerId();
@@ -268,6 +341,239 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
     weaponSystem.equip(targetPlayerId, weaponName);
     logEvent('engine', `Granted ${weaponName} to ${targetPlayerId}`);
     return `Granted ${weaponName} to ${targetPlayerId}`;
+  });
+
+  devConsole.register('giveall', 'Give every weapon and item: giveall [playerId]', (args) => {
+    const targetPlayerId = args[0] ?? getActiveRuntimePlayerId();
+    if (!targetPlayerId) return 'No player available';
+
+    inventorySystem.initPlayer(targetPlayerId);
+    weaponSystem.ensurePlayer(targetPlayerId);
+
+    // Deliberately no `equip` here, unlike `giveWeapon`. Equipping as we went
+    // would leave whichever weapon happened to be last in the list equipped, and
+    // an alphabetical walk ending on some rifle is a worse default than whatever
+    // the player was already holding. The point is the inventory, not the loadout.
+    const weaponIds = weaponSystem.listWeapons();
+    const granted: string[] = [];
+    const skipped: string[] = [];
+    for (const weaponId of weaponIds) {
+      if (weaponSystem.giveWeapon(targetPlayerId, weaponId, 48)) granted.push(weaponId);
+      else skipped.push(weaponId);
+    }
+
+    // Items come from the GAS registry, which is a different system with its own
+    // idea of what exists. Reported rather than assumed: outside a running game it
+    // is simply not up, and that is not a reason to withhold the weapons.
+    const gasResult = grantAllGasItems(targetPlayerId);
+    const gasLine = typeof gasResult === 'string'
+      ? `items skipped (${gasResult})`
+      : `+ ${gasResult.length} items`;
+
+    logEvent('engine', `giveall: ${granted.length} weapons, ${skipped.length} skipped ? ${targetPlayerId}`);
+    const lines = [`Gave ${granted.length}/${weaponIds.length} weapons to ${targetPlayerId} (${gasLine}).`];
+    if (granted.length > 0) lines.push(granted.join(', '));
+    // Only worth saying when something actually failed — otherwise this is noise
+    // on a command whose whole job is a long list.
+    if (skipped.length > 0) lines.push(`Could not give: ${skipped.join(', ')}`);
+    return lines.join('\n');
+  });
+
+  devConsole.register('hbdebug', 'Mob health-bar overlay diagnostics', () => {
+    // WHY THIS GOES THROUGH THE WINDOW HOOK
+    // -------------------------------------
+    // The overlay lives on `AureliaFrontierRuntimeDirector`, which is not part of
+    // this file's dependency surface, and the hook at `window.__getOverlayStats` is
+    // already the F12 path to the same object. One function, two consumers, and no
+    // new plumbing through a coordinator config that exists for a different reason.
+    // Replaced rather than added to, so a director that is torn down makes this
+    // report honestly instead of reading a stale one.
+    const hook = (globalThis as { __getOverlayStats?: () => unknown }).__getOverlayStats;
+    if (typeof hook !== 'function') {
+      return 'Overlay hook not installed — the director has been torn down.';
+    }
+    const stats = hook() as {
+      bars?: Record<string, number | boolean>;
+      pulses?: Record<string, number>;
+      active?: boolean;
+      inPlayMode?: boolean;
+    } | null;
+    if (!stats?.bars) return 'Overlay hook returned nothing.';
+
+    const bars = stats.bars;
+    const num = (key: string): string => String(bars[key] ?? 0);
+
+    // The whole point is to answer "why no bars" in one read, so the interpretation
+    // is computed here rather than left to whoever is reading six numbers.
+    let verdict: string;
+    const frames = Number(bars.frames ?? 0);
+    if (frames === 0) {
+      verdict = 'update() was NEVER called in this mode — the caller gate is wrong.';
+    } else if (bars.sceneResolved !== true) {
+      verdict = 'the scene accessor returned null, so the overlay never attached.';
+    } else if (bars.cameraResolved !== true) {
+      verdict = 'scene is fine but no camera — the overlay has nothing to project against.';
+    } else if (Number(bars.targetsOffered ?? 0) === 0) {
+      verdict = 'the source offered NO targets — the mobs are not reaching the overlay.';
+    } else if (Number(bars.rendered ?? 0) === 0) {
+      const filters: Array<[string, string]> = [
+        ['skippedDormant', 'dormant spatial tier'],
+        ['skippedDeadRatio', 'health ratio <= 0'],
+        ['skippedTooFar', 'beyond maxDistance'],
+        ['skippedNoSlot', 'slot pool exhausted'],
+        ['skippedNoVisualId', 'no visualEntityId'],
+      ];
+      const why = filters
+        .filter(([key]) => Number(bars[key] ?? 0) > 0)
+        .map(([key, label]) => `${label} x${num(key)}`)
+        .join(', ');
+      verdict = `all ${num('targetsOffered')} targets were filtered out (${why || 'no filter matched — see the tallies'})`;
+    } else {
+      verdict = `${num('rendered')} bar(s) drawn — the overlay is working.`;
+    }
+
+    return [
+      verdict,
+      '',
+      `update frames   ${num('frames')}   (0 means update() is not being called)`,
+      `in play mode   ${stats.inPlayMode === true}   aurelia active: ${stats.active === true}`,
+      `scene resolved ${bars.sceneResolved === true}   camera resolved: ${bars.cameraResolved === true}   group attached: ${bars.groupAttached === true}`,
+      `targets offered ${num('targetsOffered')}`,
+      `  skipped: noVisualId ${num('skippedNoVisualId')}  dormant ${num('skippedDormant')}  deadRatio ${num('skippedDeadRatio')}  tooFar ${num('skippedTooFar')}  noSlot ${num('skippedNoSlot')}`,
+      `rendered        ${num('rendered')} / pooled ${num('pooled')}`,
+      `support pulses  ${stats.pulses ? `${stats.pulses.live ?? 0} live of ${stats.pulses.pooled ?? 0}` : 'n/a'}`,
+    ].join('\n');
+  });
+
+  devConsole.register('posedebug', 'Mob pose census: pivots, aggro, walk speed, leg angle', () => {
+    // WHY THIS COMMAND EXISTS
+    // ----------------------
+    // `DummyEnemySystem.getArmPoseDebug()` was written to answer exactly one
+    // question — "why do the zombies glide at me instead of walking" — and it had
+    // no callers at all. That question has three indistinguishable causes, and
+    // telling them apart by reading the code is an archaeology dig across
+    // `EntityRenderer`, `DummyEnemySystem` and `DummyEnemyVisualSync`:
+    //
+    //   legPivot false           the mesh never exposed `leftLegPivot`
+    //   speed 0, tier `full`     the mob genuinely is not moving
+    //   speed 0, tier `reduced`  that tier integrates once per 0.2 s, so this frame
+    //                            simply was not an integration frame
+    //   speed > threshold, angle 0  `poseLegs` is not being reached at all
+    //
+    // The method's own doc comment states that reading these apart is a five-second
+    // job WITH the table and a dig without it. So the table is now reachable, and
+    // the verdict is computed here rather than left to the reader, because a table
+    // of eleven columns still requires the reader to apply the decision tree by
+    // hand every time.
+    const census = options.dummyEnemySystem.getArmPoseDebug();
+    if (census.total === 0) {
+      return 'No live mobs. Start a horde wave first.';
+    }
+
+    // The same threshold `poseLegs` gates on. Duplicated as a named constant
+    // rather than imported from the visual sync, which does not export it: this is
+    // a read-only report, and a private tuning constant is not worth widening a
+    // module's surface to echo. If the two ever disagree, the verdict line is the
+    // thing that shows it — the raw columns are printed underneath either way.
+    const LEG_SPEED_THRESHOLD = 0.12;
+
+    /**
+     * A number, or an honest `-` for "never measured".
+     *
+     * `planarSpeed` and `legAngleL` are both `undefined` until the visual sync
+     * computes them, and a formatter that collapses that into `0` destroys the one
+     * distinction this census exists to make: `0` means "the kernel position did
+     * not change", while `undefined` means "the visual sync never reached this mob
+     * at all". Those have opposite fixes, and both printed as `0.000` — which is
+     * how a question that took two round trips to narrow down was made to look
+     * answered when it was not.
+     */
+    const measured = (value: number | null): string =>
+      value === null || value === undefined ? '-' : value.toFixed(3);
+
+    const verdict = (row: (typeof census.rows)[number]): string => {
+      // The two skip gates come FIRST, because they are the only cause that also
+      // explains `legAngleL` never having a value. A mob that is merely
+      // stationary has a leg pose from the last frame it did move; a mob the
+      // visual sync never reached has never had one at all.
+      if (!row.hasVisualEntity) {
+        return 'NO visualEntity — the visual sync skips this mob entirely';
+      }
+      if (!row.hasKernelRow) {
+        return 'NO kernel row (denseIndex < 0) — positioned by something other than the local kernel';
+      }
+      if (row.planarSpeed === null) {
+        return 'planarSpeed never measured — sync() is not reaching this mob';
+      }
+if (row.legAngleL === null) {
+        return 'leg angle never measured — poseLegs() has never run';
+      }
+      if (row.planarSamples === 0) {
+        // The sample block is guarded by `lastVisX !== undefined && leanDt > 0`. Zero
+        // differences across every frame means one of those is never true, so the
+        // differencing is discarded every frame and `planarSpeed` stays pinned at
+        // whatever the first frame set. This is the clock / baseline branch, not a
+        // tuning one.
+        return 'never differenced — the guard above the sample never opens';
+      }
+      if (row.lastVisX === null || row.lastVisZ === null) {
+        return 'sampled position is still unset';
+      }
+      if (!row.legPivotL && !row.legPivotR) {
+        return 'NO LEG PIVOT — the mesh never exposed them';
+      }
+      const speed = row.planarSpeed;
+      if (speed > LEG_SPEED_THRESHOLD && row.legAngleL === 0) {
+        return 'moving but legAngle is 0 — poseLegs is not being reached';
+      }
+      if (speed <= LEG_SPEED_THRESHOLD && row.spatialTier === 'reduced') {
+        // Checked BEFORE the "transform not moving" branch below, because a `reduced`
+        // tier reporting no movement eleven frames out of twelve is CORRECT and must
+        // not be reported as a frozen transform. This row existed to stop that
+        // false positive and it does no good behind a branch that catches everything.
+        return `speed ${speed.toFixed(3)} on the reduced tier — integration frame, not a bug`;
+      }
+      if (speed <= LEG_SPEED_THRESHOLD) {
+        // Differenced many times and still zero, so the transform itself is not
+        // moving between frames: whatever draws this mob is not the transform the
+        // sync reads. The sampled coordinate is printed so a position can be checked
+        // against the ground truth by eye.
+        return `TRANSFORM NOT MOVING at ${row.lastVisX.toFixed(2)}, ${row.lastVisZ.toFixed(2)} over ${row.planarSamples} samples`;
+      }
+      return `walking, legAngle ${row.legAngleL.toFixed(3)}`;
+    };
+
+    // Counts first: with a full wave on screen the per-row table is 40+ lines, and
+    // the answer is usually in the distribution, not in any one mob.
+    const withLegPivots = census.rows.filter((row) => row.legPivotL || row.legPivotR).length;
+    const measured_ = census.rows.filter((row) => row.planarSpeed !== null).length;
+    const moving = census.rows.filter((row) => (row.planarSpeed ?? 0) > LEG_SPEED_THRESHOLD).length;
+    const swinging = census.rows.filter((row) => (row.legAngleL ?? 0) !== 0).length;
+
+    const lines = [
+      `Mobs: ${census.total} live, ${withLegPivots} with leg pivots, ${measured_} measured by the sync, ${moving} moving, ${swinging} with a non-zero leg angle.`,
+      `Override: ${census.override === null ? 'none' : census.override}   Pack AI bound: ${census.packAiBound ? 'yes' : 'no'}`,
+      '',
+      'handle  legPivot  speed    angle    tier      sampled-pos      samples  verdict',
+    ];
+    for (const row of census.rows) {
+      lines.push(
+        [
+          String(row.handle).padEnd(7),
+          `${row.legPivotL ? 'L' : '-'}${row.legPivotR ? 'R' : '-'}`.padEnd(9),
+          measured(row.planarSpeed).padEnd(8),
+          measured(row.legAngleL).padEnd(8),
+          String(row.spatialTier ?? '-').padEnd(9),
+          (row.lastVisX === null || row.lastVisZ === null
+            ? '-'
+            : `${row.lastVisX.toFixed(2)},${row.lastVisZ.toFixed(2)}`
+          ).padEnd(16),
+          String(row.planarSamples).padEnd(9),
+          verdict(row),
+        ].join(''),
+      );
+    }
+    return lines.join('\n');
   });
 
   devConsole.register('showInventory', 'Show player inventory: showInventory [playerId]', (args) => {
@@ -528,26 +834,8 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
   devConsole.register('gas_give_all', 'Give every GAS item to player: gas_give_all [playerId]', (args) => {
     const playerId = resolveDebugPlayerId(args);
     if (!playerId) return 'No active player. Start freeplay or specify a playerId.';
-    const registry = Engine.getGasDataRegistry();
-    const gasItems = Engine.getGasItemSystem();
-    const gasAttrs = Engine.getGasAttributeStore();
-    if (!registry || !gasItems || !gasAttrs) return 'GAS systems unavailable';
-    gasItems.initPlayer(playerId);
-    gasAttrs.ensure(playerId);
-    const given: string[] = [];
-    for (const template of registry.listItems()) {
-      const instance = gasItems.createInstance(template.id);
-      if (!instance) continue;
-      gasItems.addToBackpack(playerId, instance.uuid);
-      const slot = template.equipSlot;
-      if (slot && slot !== 'None') {
-        const inv = gasItems.getInventory(playerId);
-        if (inv && !inv.equipped[slot as keyof typeof inv.equipped]) {
-          gasItems.equip(playerId, instance.uuid, slot as Parameters<typeof gasItems.equip>[2]);
-        }
-      }
-      given.push(template.id);
-    }
+    const given = grantAllGasItems(playerId);
+    if (typeof given === 'string') return given;
     logEvent('engine', `gas_give_all: ${given.length} items ? ${playerId}`);
     return `Gave ${given.length} items: ${given.join(', ')}`;
   });

@@ -97,6 +97,7 @@ export interface EngineInternalContext {
   inventoryGridManager: InventoryGridManager | null;
   inventoryGridUI: InventoryGridUI | null;
   toolbarSystem: ToolbarSystem | null;
+  inventoryPickupService: import('@engine/4-runtime/runtime/BootstrapKit').InventoryPickupService | null;
   preferredRuntimePlayerId: string | null;
   /** Root scope, disposed with the engine. */
   engineScope?: ResourceScope;

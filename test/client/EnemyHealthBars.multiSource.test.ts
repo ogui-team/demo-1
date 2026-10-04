@@ -148,6 +148,73 @@ describe('EnemyHealthBars', () => {
     expect(bars.getDebugState().rendered).toBe(2)
   })
 
+  it('attributes a dropped mob to the filter that dropped it', () => {
+    // The counters exist because "no bars" is otherwise undiagnosable from the
+    // outside: six causes between "update() was never called" and "a sprite is
+    // visible", all of which read as `rendered: 0`. Each tally below is the whole
+    // point of the change, so each is pinned.
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('alive'), 1)                          // rendered
+      visit(target('far', 5000), 1)                      // skippedTooFar
+      visit(target('dead'), 0)                           // skippedDeadRatio
+      visit({ ...target('tiered'), spatialTier: 'dormant' }, 1)  // skippedDormant
+      visit({ ...target('anonymous'), visualEntityId: '' }, 1)  // skippedNoVisualId
+    })
+
+    bars.update()
+    const state = bars.getDebugState()
+
+    expect(state.rendered).toBe(1)
+    // Every target the source offered is accounted for, so the five filters
+    // partition the input rather than some of them silently swallowing it.
+    expect(state.targetsOffered).toBe(5)
+    expect(state.skippedTooFar).toBe(1)
+    expect(state.skippedDeadRatio).toBe(1)
+    expect(state.skippedDormant).toBe(1)
+    expect(state.skippedNoVisualId).toBe(1)
+  })
+
+  it('reports a frame count of zero when update was never called', () => {
+    // The discriminator for the bug this overlay actually shipped with: a caller
+    // that never invokes `update()` in the current mode. Every other field reads
+    // perfectly healthy while nothing is on screen, which is why "no bars" went
+    // unfixed for a session and got blamed on the gate instead of on the caller.
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('idle'), 1)
+    })
+
+    expect(bars.getDebugState().frames).toBe(0)
+
+    bars.update()
+    expect(bars.getDebugState().frames).toBe(1)
+    bars.update()
+    expect(bars.getDebugState().frames).toBe(2)
+  })
+
+  it('reports which early return in update stopped the walk', () => {
+    // Scene and camera are separate flags because "the overlay never attached" and
+    // "the overlay attached and then had no camera" are different bugs with
+    // different fixes, and `groupAttached` reads false for both.
+    const { camera } = makeHarness()
+    const noScene = makeBars(null as unknown as THREE.Scene, camera, (visit) => {
+      visit(target('a'), 1)
+    })
+    noScene.update()
+    expect(noScene.getDebugState().sceneResolved).toBe(false)
+    // The frame still counts: it WAS called, and that is the information.
+    expect(noScene.getDebugState().frames).toBe(1)
+
+    const scene = new THREE.Scene()
+    const noCamera = makeBars(scene, null as unknown as THREE.Camera, (visit) => {
+      visit(target('a'), 1)
+    })
+    noCamera.update()
+    expect(noCamera.getDebugState().sceneResolved).toBe(true)
+    expect(noCamera.getDebugState().cameraResolved).toBe(false)
+  })
+
   it('drops a mob past the distance cut instead of pooling it forever', () => {
     const { scene, camera } = makeHarness()
     const bars = makeBars(scene, camera, (visit) => {

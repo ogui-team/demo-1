@@ -2,7 +2,8 @@
  * InventoryManager (server-side)
  *
  * - One GridInventory per player, identified by playerId
- * - Persisted to  server/data/inventories/{sanitized_id}_inventory.json
+ * - Persisted under the resolved data root at `inventories/{sanitized_id}_inventory.json`
+ *   — see `DataPaths`, which is why this is not a `__dirname` expression
  * - Validates all moves before applying (bounds + no overlap)
  * - Singleton – import { inventoryManager } from './inventoryManager'
  */
@@ -12,6 +13,7 @@ import * as path from 'path';
 import { EventEmitter } from 'events';
 import { CATALOG_MAP, CatalogItem } from '../data/itemCatalog';
 import { generateDeterministicItemId } from '../utils/DeterministicIdHash';  // ─ TIER 0D: Deterministic IDs ─
+import { resolveServerDataPath } from './DataPaths';
 import {
   kindFitsSlot,
   normalizeEquipment,
@@ -64,16 +66,11 @@ export interface OpResult {
 const GRID_COLS = 10;
 const GRID_ROWS = 6;
 
-// Directory where inventory JSON files are stored (relative to compiled output)
-const DATA_DIR = path.resolve(__dirname, '../../data/inventories');
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function ensureDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
+// ─── Helpers ──────────────────────────────────────────────────────────
+//
+// `ensureDir` is gone with the old `DATA_DIR` constant: `resolveServerDataPath` creates
+// the directory it returns, on the path that also asserts it is outside `dist/`. One
+// place to be wrong instead of two.
 
 /** Sanitise playerId so it is safe as a filename component. */
 function safeName(playerId: string): string {
@@ -81,7 +78,17 @@ function safeName(playerId: string): string {
 }
 
 function inventoryPath(playerId: string): string {
-  return path.join(DATA_DIR, `${safeName(playerId)}_inventory.json`);
+  // `<data root>/inventories/{sanitized_id}_inventory.json`, via `DataPaths`.
+  //
+  // WAS `path.resolve(__dirname, '../../data/inventories')`, which is correct under
+  // `ts-node` and wrong in a build: the compiled layout puts this module at
+  // `dist/server/src/system`, so every save landed under `dist/` — which
+  // `npm run build` deletes outright (`rmSync('dist', { recursive: true })`) before
+  // recompiling. A production deploy therefore erased every player inventory, silently.
+  //
+  // `DataPaths` resolves the same location in both layouts and throws if it is ever
+  // handed a path inside `dist/`, so this cannot regress unnoticed.
+  return path.join(resolveServerDataPath('inventories'), `${safeName(playerId)}_inventory.json`);
 }
 
 function makeInstanceId(): string {
@@ -109,8 +116,8 @@ function loadFromDisk(playerId: string): GridInventory | null {
 }
 
 function saveToDisk(inv: GridInventory): void {
-  ensureDir();
   try {
+    // `inventoryPath` resolves and creates the directory itself.
     fs.writeFileSync(inventoryPath(inv.playerId), JSON.stringify(inv, null, 2), 'utf-8');
   } catch (err) {
     console.error('[InventoryManager] Save error:', (err as Error).message);

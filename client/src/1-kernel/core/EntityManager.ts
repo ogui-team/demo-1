@@ -391,6 +391,37 @@ export class EntityManager {
   }
 
   /**
+   * First active entity carrying a component, or null.
+   *
+   * WHY THIS EXISTS
+   * ---------------
+   * The idiom this replaces, in a per-frame loop:
+   *
+   *     this.entityManager.getEntities().find((e) => e.hasComponent('localPlayer'))
+   *
+   * `getEntities()` is `Array.from(this.activeEntities.values())`, so every call
+   * **materialises an array of every live entity**, and `.find` allocates a
+   * closure on top. At 500 entities and 60 Hz that is two arrays of 500
+   * references a frame, 60 000 a second, to retrieve one entity whose id never
+   * changes.
+   *
+   * This walks the map directly and stops at the first match, allocating nothing.
+   * It is the same answer — `Map` iteration order is insertion order, which is
+   * what `Array.from` preserves — so it is a drop-in for the `.find()` form.
+   *
+   * `activeEntities` holds only active entities already, so there is no `active`
+   * check to perform here; `isEntityAlive` above is the explicit form of that.
+   */
+  findActiveByComponent(componentName: string): Entity | null {
+    for (const entity of this.activeEntities.values()) {
+      if (entity.hasComponent(componentName)) {
+        return entity;
+      }
+    }
+    return null;
+  }
+
+  /**
    * Query entities by criteria
    */
   queryEntities(options: EntityQueryOptions): Entity[] {

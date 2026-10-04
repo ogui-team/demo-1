@@ -1,4 +1,4 @@
-import { activateRoundState, advanceActiveRoundClock, buildPlayerScoreSummary, completeRoundState, createScheduledRoundState, selectRoundWinner } from '../../server/src/session/roundLifecycle'
+import { activateRoundState, advanceActiveRoundClock, buildPlayerScoreSummary, completeRoundState, createScheduledRoundState, hasReachedKillLimit, selectRoundWinner } from '../../server/src/session/roundLifecycle'
 
 describe('RoundLifecycle', () => {
   const room = { selectedMode: 'ffa' as const, killLimit: 10, roundDurationSec: 120 }
@@ -71,5 +71,69 @@ describe('RoundLifecycle', () => {
     ])
 
     expect(winner?.id).toBe('c')
+  })
+})
+
+// A frontier is a WORLD, not a match: no clock, no kill limit, no round to end. Every
+// case below is a place where the round-based default would have silently ended one.
+describe('RoundLifecycle — persistent worlds', () => {
+  // The round-based room, redeclared: it lives inside the describe above, and a
+  // persistent test that reaches out of its own block is a test whose meaning depends on
+  // where it was pasted.
+  const roundRoom = { selectedMode: 'ffa' as const, killLimit: 10, roundDurationSec: 120 }
+
+  // Deliberately hostile numbers: a persistent room's limits are ignored, so whatever the
+  // host happened to send must not matter. The old sentinel encoding passed 0 here and
+  // the room builder turned it into 1 kill / 30 seconds.
+  const persistentRoom = {
+    selectedMode: 'ffa' as const,
+    killLimit: 1,
+    roundDurationSec: 30,
+    persistent: true,
+  }
+
+  it('never arms a deadline', () => {
+    const scheduled = createScheduledRoundState(persistentRoom, 0, 1_000, 500)
+    expect(scheduled.endsAt).toBe(0)
+    expect(scheduled.timeRemainingMs).toBe(0)
+    expect(scheduled.persistent).toBe(true)
+
+    const active = activateRoundState(scheduled, 5_000, 30_000)
+    // Not `5000 + 30000`. The caller still passes the room's duration; it must not
+    // resurrect a deadline for a round that does not have one.
+    expect(active.endsAt).toBe(0)
+    expect(active.timeRemainingMs).toBe(0)
+  })
+
+  it('never times out, however far the clock is advanced', () => {
+    // The regression this guards: `Math.max(0, 0 - now)` is 0, so without the
+    // `persistent` check every persistent room ended the instant its clock was read —
+    // which is the very first tick.
+    const state = activateRoundState(createScheduledRoundState(persistentRoom, 1, 0, 100), 1_000, 30_000)
+    for (const now of [1_000, 60_000, 86_400_000, Number.MAX_SAFE_INTEGER]) {
+      const result = advanceActiveRoundClock(state, now)
+      expect(result.timedOut).toBe(false)
+      // Also returns the state untouched, rather than rewriting `timeRemainingMs` to 0.
+      expect(result.roundState).toBe(state)
+    }
+  })
+
+  it('never reaches a kill limit, however many kills are scored', () => {
+    for (const kills of [1, 2, 10, 1_000, 1_000_000]) {
+      expect(hasReachedKillLimit(kills, { killLimit: 1, persistent: true })).toBe(false)
+    }
+  })
+
+  it('keeps the round-based behaviour when the flag is absent', () => {
+    // Optional on the wire, so absent must mean "a normal round" — not "no limit".
+    // Getting this backwards would make every existing arena infinite.
+    const scheduled = createScheduledRoundState({ ...roundRoom, persistent: undefined }, 0, 1_000, 500)
+    expect(scheduled.persistent).toBe(false)
+    expect(scheduled.endsAt).toBe(scheduled.startedAt + 120_000)
+
+    const state = activateRoundState(scheduled, 1_000, 120_000)
+    expect(advanceActiveRoundClock(state, state.endsAt + 1).timedOut).toBe(true)
+    expect(hasReachedKillLimit(10, { killLimit: 10, persistent: undefined })).toBe(true)
+    expect(hasReachedKillLimit(9, { killLimit: 10, persistent: undefined })).toBe(false)
   })
 })

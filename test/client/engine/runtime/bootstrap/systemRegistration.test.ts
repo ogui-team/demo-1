@@ -4,7 +4,18 @@ vi.mock('../../../../../client/src/engine/foundation/CorridorOrchestrator', () =
   orchestrateCorridorManifest: vi.fn(),
 }))
 
-vi.mock('@engine/core/public-api', () => ({
+// Partial mock, NOT a replacement. This used to return only `registerSystemMetadata`,
+// and that made the whole file uncollectable: `EngineBootstrapper.ts:78` pulls in
+// `TexturePaintTool.ts`, which does `new EventBus(...)` at module scope, so the
+// missing export threw `No "EventBus" export is defined on the "@engine/core/
+// public-api" mock` during collection and the suite reported zero tests — a green-
+// looking skip, not a failure anyone had to notice.
+//
+// Spreading the real module keeps the mock from having to track the production
+// surface by hand, which is what rotted in the first place: the next transitive
+// import to need another export would have failed the same way.
+vi.mock('@engine/core/public-api', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   registerSystemMetadata: vi.fn(),
 }))
 

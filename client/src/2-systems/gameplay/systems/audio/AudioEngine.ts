@@ -83,6 +83,69 @@ interface CategoryConfig {
   reverb:  boolean;  // use convolver
 }
 
+/**
+ * Voice budget per category, and how much a voice of that category is worth
+ * when the budget is full.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * Every `play*` call created a fresh `AudioBufferSource` + `Panner` + reverb
+ * gain pair and left them alive until `onended`. Twenty skeletons hitting at
+ * once meant twenty HRTF panners and forty extra gain nodes, all live, for the
+ * length of the longest sample — and nothing in the engine counted them, so
+ * there was no number to point at when audio got expensive.
+ *
+ * The budget is what makes that number exist. Two rules keep it from audibly
+ * breaking things:
+ *
+ *  1. A voice is only ever dropped in favour of one that is strictly MORE
+ *     important. Loudness and proximity raise importance; a footstep at the far
+ *     end of the fog does not outrank a weapon hit next to the player.
+ *  2. Looping voices (music, ambience beds) are never stolen and are not counted
+ *     against the per-category one-shot budget. A bed that a single gunshot can
+ *     evict is not a bed.
+ *
+ * `priority` is a fixed table rather than a tuning curve because it feeds
+ * decisions that must replay identically — see the determinism note on
+ * `_voiceImportance`.
+ */
+interface VoicePolicy {
+  /** Concurrent one-shots allowed for this category. Loops are exempt. */
+  budget:   number;
+  /** Higher wins a contested slot. */
+  priority: number;
+}
+
+export const VOICE_POLICY: Record<SoundCategory, VoicePolicy> = {
+  music:     { budget:  2, priority: 100 },
+  ui:        { budget:  6, priority:  80 },
+  weapon:    { budget: 12, priority:  70 },
+  enemy:     { budget: 14, priority:  50 },
+  footstep:  { budget: 10, priority:  30 },
+  ambient:   { budget:  6, priority:  20 },
+};
+
+/** Ceiling across all categories, so a burst of everything still bounds the graph. */
+const GLOBAL_VOICE_LIMIT = 32;
+
+/** Categories not in the table above get this, and are counted by category name. */
+const DEFAULT_VOICE_POLICY: VoicePolicy = { budget: 8, priority: 40 };
+
+export interface VoiceStats {
+  /** Live voices right now (loops included). */
+  active:      number;
+  /** Global ceiling. */
+  limit:       number;
+  /** Highest `active` seen since construction or the last `resetVoiceStats`. */
+  peakActive:  number;
+  /** One-shots refused because every slot was held by something as important. */
+  dropped:     number;
+  /** Voices cut short to make room for a more important one. */
+  stolen:      number;
+  /** Live voices per category. */
+  byCategory:  Record<string, number>;
+}
+
 const CATEGORY_DEFAULTS: Record<SoundCategory, CategoryConfig> = {
   footstep: { gain: 0.6,  maxDist: 14,  reverb: true  },
   ambient:  { gain: 0.4,  maxDist: 40,  reverb: true  },
@@ -115,6 +178,17 @@ export class AudioEngine {
 
   private buffers:      Map<string, AudioBuffer> = new Map();
   private activeSounds: Map<string, SoundHandle> = new Map();
+  /**
+   * Importance and loop flag per live voice. Kept beside `activeSounds` rather
+   * *on* the handle so the public `SoundHandle` contract stays exactly what
+   * callers already destructure — this is engine bookkeeping, not caller data.
+   */
+  private voiceMeta:    Map<string, { importance: number; loop: boolean; category: SoundCategory }> = new Map();
+  /** Listener position, recorded for proximity ranking (see `_voiceImportance`). */
+  private listenerPosition = { x: 0, y: 0, z: 0 };
+  private droppedVoices   = 0;
+  private stolenVoices    = 0;
+  private peakActiveVoices = 0;
   private handleCounter = 0;
 
   /** World-unit fog density — affects hearing range scaling. */
@@ -204,7 +278,7 @@ export class AudioEngine {
     for (const [id, handle] of this.activeSounds) {
       if (!category || handle.category === category) {
         handle.stop();
-        this.activeSounds.delete(id);
+        this._releaseVoice(id);
       }
     }
   }
@@ -213,14 +287,157 @@ export class AudioEngine {
     for (const [id, handle] of this.activeSounds) {
       if (handle.entityId === entityId) {
         handle.stop();
-        this.activeSounds.delete(id);
+        this._releaseVoice(id);
       }
     }
+  }
+
+  // ─── Voice budget ──────────────────────────────────────────────────────────
+
+  /**
+   * How much this voice is worth. Higher wins a contested slot.
+   *
+   * Deliberately a pure function of its arguments — category priority, requested
+   * volume, and distance to the listener. No wall-clock, no `Math.random`: two
+   * replays of the same tick must drop the same voices, or a determinism trace
+   * is worthless for bisecting an audio bug (same rule as `playFootstep`'s
+   * hashed jitter).
+   */
+  private _voiceImportance(
+    cat: SoundCategory,
+    position: { x: number; y: number; z: number } | null,
+    volume: number,
+  ): number {
+    const policy = VOICE_POLICY[cat] ?? DEFAULT_VOICE_POLICY;
+    const loudness = volume <= 0 ? 0 : 1 + (volume - 1) * 0.5;
+    if (!position) return policy.priority * loudness;
+
+    const dx = position.x - this.listenerPosition.x;
+    const dy = position.y - this.listenerPosition.y;
+    const dz = position.z - this.listenerPosition.z;
+    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (!Number.isFinite(distance) || distance <= 0) return policy.priority * loudness;
+
+    // Inverse rolloff, matching the panner's `distanceModel: 'inverse'`, floored
+    // at 0.15 so a distant voice is deprioritised but never worthless.
+    const proximity = Math.max(0.15, 1 / (1 + distance));
+    return policy.priority * loudness * proximity;
+  }
+
+  /**
+   * Decide whether a voice may start, and make room for it if it may.
+   * Returns false when the caller must refuse before allocating any node.
+   *
+   * Order matters: this runs BEFORE `createBufferSource`, because the cost being
+   * bounded is the node graph, not the bookkeeping.
+   */
+  private _reserveVoice(
+    cat: SoundCategory,
+    position: { x: number; y: number; z: number } | null,
+    volume: number,
+    loop: boolean,
+  ): boolean {
+    const importance = this._voiceImportance(cat, position, volume);
+
+    const categoryFull = () => {
+      const policy = VOICE_POLICY[cat] ?? DEFAULT_VOICE_POLICY;
+      let live = 0;
+      for (const meta of this.voiceMeta.values()) {
+        if (!meta.loop && meta.category === cat) live += 1;
+      }
+      return live >= policy.budget;
+    };
+
+    // Loops are protected beds: they are exempt from the per-category budget and
+    // are never stolen, so they only have to fit under the global ceiling.
+    if (loop) {
+      if (this.activeSounds.size >= GLOBAL_VOICE_LIMIT) {
+        this.droppedVoices += 1;
+        return false;
+      }
+      return true;
+    }
+
+    if (this.activeSounds.size < GLOBAL_VOICE_LIMIT && !categoryFull()) return true;
+
+    // Contested. Replace the weakest voice OF THIS CATEGORY, and only if it is
+    // strictly less important than the newcomer — a new voice never buys a slot
+    // by being merely newer.
+    //
+    // Scoped to the category on purpose. Cross-category eviction was tried and
+    // is worse than useless: every category has its own slots, so a category with
+    // room never contests, and once several are full the rule degenerates into
+    // "whoever shouts loudest across the whole mix wins" — not a defensible audio
+    // policy, and impossible to reason about when a sound disappears. The global
+    // ceiling is the backstop for the case where every category is full at once.
+    let victimId: string | null = null;
+    let victimImportance = importance;
+    for (const [id, meta] of this.voiceMeta) {
+      if (meta.loop || meta.category !== cat) continue;
+      if (meta.importance >= victimImportance) continue;
+      victimImportance = meta.importance;
+      victimId = id;
+    }
+
+    if (victimId === null) {
+      this.droppedVoices += 1;
+      return false;
+    }
+
+    const victim = this.activeSounds.get(victimId);
+    this._releaseVoice(victimId);
+    victim?.stop();
+    this.stolenVoices += 1;
+    return true;
+  }
+
+  private _registerVoice(id: string, handle: SoundHandle, importance: number, loop: boolean): void {
+    this.activeSounds.set(id, handle);
+    this.voiceMeta.set(id, { importance, loop, category: handle.category });
+    if (this.activeSounds.size > this.peakActiveVoices) {
+      this.peakActiveVoices = this.activeSounds.size;
+    }
+  }
+
+  /** Drop every trace of a voice. Called from stop, steal, natural end and destroy. */
+  private _releaseVoice(id: string): void {
+    this.activeSounds.delete(id);
+    this.voiceMeta.delete(id);
+  }
+
+  /**
+   * Voice budget telemetry. This is the number the audit asked for and the one
+   * worth putting in `/status`: without it, "audio got expensive" is a story.
+   */
+  getVoiceStats(): VoiceStats {
+    const byCategory: Record<string, number> = {};
+    for (const meta of this.voiceMeta.values()) {
+      byCategory[meta.category] = (byCategory[meta.category] ?? 0) + 1;
+    }
+    return {
+      active:     this.activeSounds.size,
+      limit:      GLOBAL_VOICE_LIMIT,
+      peakActive: this.peakActiveVoices,
+      dropped:    this.droppedVoices,
+      stolen:     this.stolenVoices,
+      byCategory,
+    };
+  }
+
+  /** Zero the counters, keeping the live voices. For a measurement window. */
+  resetVoiceStats(): void {
+    this.droppedVoices = 0;
+    this.stolenVoices = 0;
+    this.peakActiveVoices = this.activeSounds.size;
   }
 
   // ─── Listener (Camera) ─────────────────────────────────────────────────────
 
   setListenerPosition(position: { x: number; y: number; z: number }, rotation?: THREE.Euler): void {
+    // Recorded BEFORE the suspended-context guard: voice ranking has to work
+    // before the first gesture unlocks audio, otherwise the first burst after
+    // unlock is ranked as if every sound were at the listener's own position.
+    this.listenerPosition = { x: position.x, y: position.y, z: position.z };
     if (this.ctx.state === 'suspended') return;
     const l = this.ctx.listener;
     if (l.positionX) {
@@ -369,7 +586,7 @@ export class AudioEngine {
 
   stopAmbient(handleId: string): void {
     const h = this.activeSounds.get(handleId);
-    if (h) { h.stop(); this.activeSounds.delete(handleId); }
+    if (h) { h.stop(); this._releaseVoice(handleId); }
   }
 
   // ─── Per-frame ─────────────────────────────────────────────────────────────
@@ -416,6 +633,7 @@ export class AudioEngine {
 
   destroy(): void {
     this.stopAll();
+    this.voiceMeta.clear();
     this.duckState.clear();
     this.categoryGains.clear();
     this.categoryRestingGain.clear();
@@ -444,6 +662,11 @@ export class AudioEngine {
 
     const cat   = opts.category ?? 'ui';
     const catCfg = CATEGORY_DEFAULTS[cat] ?? { gain: 1, maxDist: 30, reverb: false };
+    const loop   = opts.loop ?? false;
+    const volume = opts.volume ?? 1.0;
+
+    // Budget first, nodes second. A refused voice must not allocate.
+    if (!this._reserveVoice(cat, position, volume, loop)) return null;
 
     // Graph: source → gainNode → panner → categoryGain → masterGain
     const source   = this.ctx.createBufferSource();
@@ -451,10 +674,10 @@ export class AudioEngine {
     const panner   = this.ctx.createPanner();
 
     source.buffer             = buffer;
-    source.loop               = opts.loop ?? false;
+    source.loop               = loop;
     source.playbackRate.value = this._resolvePitch(opts);
 
-    gainNode.gain.value = opts.volume ?? 1.0;
+    gainNode.gain.value = volume;
 
     const maxDist = this._adjustedMaxDist(opts.maxDist ?? catCfg.maxDist);
     panner.panningModel    = 'HRTF';
@@ -495,14 +718,15 @@ export class AudioEngine {
         source.disconnect();
         gainNode.disconnect();
         panner.disconnect();
+        this._releaseVoice(id);
       },
       setVolume: (v) => { gainNode.gain.value = Math.max(0, Math.min(1, v)); },
       setPosition: (pos) => { panner.setPosition(pos.x, pos.y, pos.z); },
     };
 
-    this.activeSounds.set(id, handle);
+    this._registerVoice(id, handle, this._voiceImportance(cat, position, volume), loop);
 
-    source.onended = () => { this.activeSounds.delete(id); };
+    source.onended = () => { this._releaseVoice(id); };
 
     return handle;
   }
@@ -522,6 +746,9 @@ export class AudioEngine {
 
     const cat = opts.category ?? 'ui';
     const catCfg = CATEGORY_DEFAULTS[cat] ?? { gain: 1, maxDist: 30, reverb: false };
+    const loop = opts.loop ?? false;
+    const volume = opts.volume ?? 1.0;
+    if (!this._reserveVoice(cat, position, volume, loop)) return null;
     const source = this.ctx.createOscillator();
     const gainNode = this.ctx.createGain();
     const panner = this.ctx.createPanner();
@@ -554,7 +781,7 @@ export class AudioEngine {
     }
 
     source.start(0);
-    if (!opts.loop) {
+    if (!loop) {
       const durationSeconds = Math.max(0.05, (opts.durationMs ?? 180) / 1000);
       source.stop(this.ctx.currentTime + durationSeconds);
     }
@@ -572,13 +799,14 @@ export class AudioEngine {
         source.disconnect();
         gainNode.disconnect();
         panner.disconnect();
+        this._releaseVoice(id);
       },
       setVolume: (v) => { gainNode.gain.value = Math.max(0, Math.min(1, v)); },
       setPosition: (pos) => { panner.setPosition(pos.x, pos.y, pos.z); },
     };
 
-    this.activeSounds.set(id, handle);
-    source.onended = () => { this.activeSounds.delete(id); };
+    this._registerVoice(id, handle, this._voiceImportance(cat, position, volume), loop);
+    source.onended = () => { this._releaseVoice(id); };
     return handle;
   }
 

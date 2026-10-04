@@ -18,11 +18,19 @@ describe('MapCollisionData', () => {
     expect(hasMissing).toBe(false)
   })
 
-  it('returns empty layout for unknown maps', () => {
+  it('floors an unknown map instead of serving an empty world', () => {
+    // This asserted `toHaveLength(0)`, which was the bug rather than the
+    // contract: an empty layout gives a player nothing to stand on, so they fall
+    // out of the world on a branch a lobby can reach with any string it likes.
+    // The footprint is the documented fallback, so `bounds` stays null.
     const layout = getMapCollisionLayout('unknown_map', 'session_test')
 
     expect(layout.mapId).toBe('unknown_map')
-    expect(layout.boxes).toHaveLength(0)
+    expect(layout.bounds).toBeNull()
+
+    const floors = layout.boxes.filter(box => box.id === 'ground_floor')
+    expect(floors).toHaveLength(1)
+    expect(floors[0].position.y + floors[0].halfExtents.y).toBe(0)
   })
 
   it('provides collision config metadata', () => {

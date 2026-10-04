@@ -45,6 +45,8 @@ export class SpatialPartitionSystem {
   private syncAccumulator = 0;
   private readonly syncInterval = 0.1;
   private systemContext: SystemContext | null = null;
+  /** Describes the most recent `queryRadius`. Reset by each call; see `getLastQueryStats`. */
+  private lastQueryStats = { cellsVisited: 0, candidatesExamined: 0, matchesFound: 0 };
 
   constructor(cellSize: number = 16) {
     this.cellSize = Math.max(1, cellSize);
@@ -179,12 +181,18 @@ export class SpatialPartitionSystem {
     const radiusSq = radius * radius;
     const matches: SpatialEntry[] = [];
 
+    // WORK ACTUALLY DONE, not time taken. See `lastQueryStats`.
+    let cellsVisited = 0;
+    let candidatesExamined = 0;
+
     for (let x = minX; x <= maxX; x += 1) {
       for (let y = minY; y <= maxY; y += 1) {
         for (let z = minZ; z <= maxZ; z += 1) {
           const cell = this.cells.get(`${x}:${y}:${z}`);
           if (!cell) continue;
+          cellsVisited += 1;
           for (const id of cell) {
+            candidatesExamined += 1;
             const entry = this.entries.get(id);
             if (!entry) continue;
             if (!options.includeInactive && !entry.isActive) continue;
@@ -197,7 +205,30 @@ export class SpatialPartitionSystem {
       }
     }
 
+    this.lastQueryStats = { cellsVisited, candidatesExamined, matchesFound: matches.length };
     return matches;
+  }
+
+  /**
+   * What the most recent `queryRadius` actually looked at.
+   *
+   * WHY THIS EXISTS RATHER THAN A TIMING THRESHOLD
+   * ----------------------------------------------
+   * The obvious way to test "a spatial query is fast" is to time it and assert a
+   * millisecond budget. That test is not about the code. It measures the machine, the
+   * load on it, and how many other test workers are competing for the same cores — so it
+   * fails at random in a full parallel run and passes on an idle one, which is the worst
+   * possible property for a regression test to have.
+   *
+   * `candidatesExamined` is the thing that actually determines the cost, and it is
+   * deterministic: it is the number of entities in the cells overlapping the query
+   * radius. The property worth pinning is therefore "growing the world tenfold does not
+   * grow the work", which is both stable and the claim the partitioning exists to make.
+   *
+   * Reset by every `queryRadius` call, so it always describes the most recent one.
+   */
+  getLastQueryStats(): { cellsVisited: number; candidatesExamined: number; matchesFound: number } {
+    return { ...this.lastQueryStats };
   }
 
   getEntitiesInRadius(center: Vector3, radius: number, options: SpatialQueryOptions = {}): SpatialEntry[] {

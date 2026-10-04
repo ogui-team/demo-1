@@ -1,4 +1,8 @@
 import collisionConfig from '../../assets/mapColliders.json';
+// The floor guarantee is shared with the server's copy of this file, on purpose:
+// two sides that disagree about where the ground is produce players who stand on
+// nothing. See `packages/shared-contracts/src/world/map-floor.ts`.
+import { ensureWalkableFloor } from '@shared/contracts';
 
 export interface CollisionVector3 {
   x: number;
@@ -194,7 +198,16 @@ export function getMapCollisionLayout(mapId: string, sessionId: string): MapColl
   const config = collisionConfig as CollisionConfig;
   const mapConfig = config.maps[mapId];
   if (!mapConfig) {
-    return { mapId, sessionId, bounds: null, boxes: [] };
+    // Floored, not empty. See the shared rule: with no box top to stand on, the
+    // player falls out of the world — and this branch is reachable with any
+    // lobby-relayed map id. `drift_bomb_debug_map` lived here permanently.
+    console.warn('[MapCollisionData] Unknown map id — serving a fallback floor, not an empty world', {
+      mapId,
+      sessionId,
+      known: Object.keys(config.maps),
+    });
+    const floored = ensureWalkableFloor<CollisionBox>(null, []);
+    return { mapId, sessionId, bounds: floored.bounds, boxes: floored.boxes };
   }
 
   const boxes = (mapConfig.boxes ?? []).map(toCollisionBox);
@@ -205,11 +218,23 @@ export function getMapCollisionLayout(mapId: string, sessionId: string): MapColl
     boxes.push(...buildForestArenaSeededBoxes(sessionId, mapConfig.seeded.forest));
   }
 
+  const floored = ensureWalkableFloor<CollisionBox>(mapConfig.bounds ?? null, boxes);
+  if (floored.synthesizedFloor) {
+    // Loud on purpose. A map authored without a floor is a content bug, and the
+    // symptom it produces points at physics rather than at the map table.
+    console.warn('[MapCollisionData] Map declared no walkable floor; synthesized one from its bounds', {
+      mapId,
+      sessionId,
+      bounds: floored.bounds,
+      usedFallbackFootprint: floored.usedFallbackFootprint,
+    });
+  }
+
   return {
     mapId,
     sessionId,
-    bounds: mapConfig.bounds ?? null,
-    boxes,
+    bounds: floored.bounds ?? null,
+    boxes: floored.boxes,
   };
 }
 

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { resolveServerDataPath } from './DataPaths';
 
 export type RuntimeMetricsScenarioClass = 'baseline' | 'expanded' | 'stress';
 
@@ -32,19 +33,43 @@ export interface RuntimeMetricsSample {
   }>;
 }
 
-// Persist runtime artifacts outside source folders so dev/watch tooling and
-// Windows file locking are less likely to interfere with writes.
-const runtimeMetricsDir = path.resolve(__dirname, '..', '..', 'data', 'runtime_metrics');
-const latestPath = path.join(runtimeMetricsDir, 'latest.json');
-const historyPath = path.join(runtimeMetricsDir, 'history.json');
-const sessionHistoryDir = path.join(runtimeMetricsDir, 'sessions');
+// Resolved through `DataPaths` rather than `path.resolve(__dirname, '../../data', ...)`.
+//
+// It was the same `__dirname` expression as `InventoryManager`, and had the same production
+// behaviour: under the compiled layout this module lives at `dist/server/src/system`, so
+// every metrics file landed under `dist/` and was deleted by the next `npm run build`.
+// That went unnoticed here only because metrics are disposable — inventories written to
+// the same wrong place were not.
+//
+// One resolver for both, and it throws rather than return a path inside a build output.
+//
+// FUNCTIONS, NOT CONSTANTS, so nothing touches the filesystem at import. The previous
+// module-level `path.resolve` was cheap but the directory creation around it was not, and
+// a module that creates directories as a side effect of being imported is impossible to
+// reason about in a test.
+function runtimeMetricsDir(): string {
+  return resolveServerDataPath('runtime_metrics');
+}
+
+function latestPath(): string {
+  return path.join(runtimeMetricsDir(), 'latest.json');
+}
+
+function historyPath(): string {
+  return path.join(runtimeMetricsDir(), 'history.json');
+}
+
+function sessionHistoryDir(): string {
+  return path.join(runtimeMetricsDir(), 'sessions');
+}
+
 const MAX_HISTORY_SAMPLES = 120;
 const MAX_SESSION_HISTORY_SAMPLES = 240;
 
 export function saveRuntimeMetrics(sample: RuntimeMetricsSample): RuntimeMetricsSample[] {
   try {
-    fs.mkdirSync(runtimeMetricsDir, { recursive: true });
-    fs.mkdirSync(sessionHistoryDir, { recursive: true });
+    fs.mkdirSync(runtimeMetricsDir(), { recursive: true });
+    fs.mkdirSync(sessionHistoryDir(), { recursive: true });
   } catch (e) {
     // Directory creation may fail - continue anyway
   }
@@ -55,14 +80,14 @@ export function saveRuntimeMetrics(sample: RuntimeMetricsSample): RuntimeMetrics
   const trimmed = history.slice(-MAX_HISTORY_SAMPLES);
   
   try {
-    fs.writeFileSync(latestPath, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
+    fs.writeFileSync(latestPath(), `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
   } catch (e) {
     // Metrics write may fail - log but don't crash
     console.warn('[RuntimeMetrics] Failed to write latest metrics:', e);
   }
   
   try {
-    fs.writeFileSync(historyPath, `${JSON.stringify(trimmed, null, 2)}\n`, 'utf8');
+    fs.writeFileSync(historyPath(), `${JSON.stringify(trimmed, null, 2)}\n`, 'utf8');
   } catch (e) {
     // History write may fail - log but don't crash
     console.warn('[RuntimeMetrics] Failed to write metrics history:', e);
@@ -86,12 +111,12 @@ export function saveRuntimeMetrics(sample: RuntimeMetricsSample): RuntimeMetrics
 }
 
 export function getLatestRuntimeMetrics(): RuntimeMetricsSample | null {
-  const sample = readJsonFile(latestPath, null as RuntimeMetricsSample | null);
+  const sample = readJsonFile(latestPath(), null as RuntimeMetricsSample | null);
   return sample ? normalizeSample(sample) : null;
 }
 
 export function getRuntimeMetricsHistory(): RuntimeMetricsSample[] {
-  return readJsonFile(historyPath, [] as RuntimeMetricsSample[]).map((sample) => normalizeSample(sample));
+  return readJsonFile(historyPath(), [] as RuntimeMetricsSample[]).map((sample) => normalizeSample(sample));
 }
 
 export function getRuntimeMetricsSessionHistory(sessionId: string): RuntimeMetricsSample[] {
@@ -173,5 +198,5 @@ function isCanonicalReleaseSessionId(sessionId: string | null): boolean {
 }
 
 function getSessionHistoryPath(sessionId: string): string {
-  return path.join(sessionHistoryDir, `${encodeURIComponent(sessionId)}.json`);
+  return path.join(sessionHistoryDir(), `${encodeURIComponent(sessionId)}.json`);
 }

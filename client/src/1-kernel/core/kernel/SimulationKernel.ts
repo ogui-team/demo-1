@@ -11,6 +11,7 @@ import { ActionStateStorage } from './ActionStateStorage';
 import { PoiseStorage } from './PoiseStorage';
 import { PhaseResolveGate2 } from './PhaseResolveGate2';
 import { BinaryTraceCoordinator } from './BinaryTraceCoordinator';
+import { TraceStrideOffset } from './TraceStrideLayout';
 import { TickManager } from './TickManager';
 import { gameBus } from '../public-api';
 
@@ -74,6 +75,117 @@ export class SimulationKernel {
   private readonly gizmoRecorder: any;
   private tickValue = 0;
 
+  // ── Hot-path scratch. Allocated once, never per tick. ─────────────────────
+  //
+  // Every field below used to be created inside `tickOnce`, which meant the
+  // kernel's own steady state was: one closure, two typed arrays and two event
+  // payloads allocated per frame at 60 Hz. That is ~300 allocations a second of
+  // pure garbage on the frame path, and it is the single cheapest V8
+  // pessimisation available in a codebase — the scavenger runs more often, the
+  // nursery fills faster, and none of it is visible in application code.
+  //
+  // The rule this encodes: `tickOnce` may not allocate. Scratch storage is a
+  // field, and anything handed to a caller is a reused object with a documented
+  // "read it during the callback, do not retain it" contract.
+
+  /**
+   * The caller-supplied consumer for the tick currently in flight.
+   *
+   * Read by {@link builtInCommandConsumer}. It used to be captured in a closure
+   * rebuilt every tick, which meant a fresh function object every tick — and,
+   * worse, a fresh *call site* whose closure feedback V8 had to rebuild from
+   * scratch, so `KernelCommandQueue.drain` was calling through a megamorphic
+   * stub instead of the monomorphic one it inlines for.
+   *
+   * A field is monomorphic by construction: one identity, created once, seen
+   * with the same hidden class on every tick for the life of the kernel.
+   */
+  private pendingCommandConsumer: KernelCommandConsumer | null = null;
+
+  /**
+   * Single stable dispatch target for the command queue.
+   *
+   * Bound once in the constructor (arrow property) rather than allocated in
+   * `tickOnce`. `KernelCommandQueue.drain` therefore calls one function object
+   * for the entire session, which is the precondition for TurboFan inlining the
+   * drain loop instead of emitting a call to a generic trampoline.
+   */
+  private readonly builtInCommandConsumer: KernelCommandConsumer = (
+    seq,
+    tick,
+    timestamp,
+    source,
+    type,
+    playerId,
+    payload,
+  ) => {
+    if (type === 'DAMAGE_CMD' && this.healthSystem && 'consumeDamageCommand' in this.healthSystem) {
+      this.healthSystem.consumeDamageCommand(payload as any);
+    }
+    if (type === 'FIRE_CMD' && this.weaponSystem && 'consumeFireCommand' in this.weaponSystem) {
+      this.weaponSystem.consumeFireCommand(payload as any);
+    }
+    const delegate = this.pendingCommandConsumer;
+    if (delegate) {
+      delegate(seq, tick, timestamp, source, type, playerId, payload);
+    }
+  };
+
+  /**
+   * INPUT section scratch for the binary trace recorder: 128 bytes, one per
+   * tick, previously a fresh `Uint8Array` allocation.
+   */
+  private readonly biteInputsScratch: Uint8Array;
+
+  /**
+   * NETWORK_SYNC section scratch: 200 bytes, previously a fresh allocation.
+   *
+   * Both scratch views are handed to `BinaryTraceCoordinator.recordFrame`, which
+   * copies out of them synchronously and does not retain them. That is the
+   * contract that makes reuse safe; a recorder that stashed the array would
+   * break, which is why this is documented at the field and not only here.
+   */
+  private readonly biteNetworkScratch: Uint8Array;
+
+  /**
+   * Reused `KERNEL_TICK_TIME` payload.
+   *
+   * CONTRACT: listeners must read `ms` during the callback. The object is
+   * overwritten by the next tick, so retaining it yields the newest value rather
+   * than the one from when the event fired. Both existing subscribers read it
+   * synchronously.
+   */
+  private readonly tickTimeEvent: { ms: number } = { ms: 0 };
+
+  /** Reused `BITE_FRAME_RECORDED` payload. Same retention contract as above. */
+  private readonly biteFrameEvent: { frameIndex: number } = { frameIndex: 0 };
+
+  /**
+   * Respawn handler, passed to `PhaseResolveGate2` every tick.
+   *
+   * Was an arrow created inside `tickOnce`, so it was a fresh function object per
+   * tick — which means the death-animations loop called through a different
+   * target every frame and V8 had no stable feedback for it. Bound once here.
+   */
+  private readonly respawnCallback = (denseIndex: number): void => {
+    this.positions.setWriteXYZ(denseIndex, 0, 1, 0);
+    this.velocities.setAuthoritativeXYZ(denseIndex, 0, 0, 0);
+    this.healths.setHealth(denseIndex, SimulationKernel.DEFAULT_SPAWN_HEALTH);
+  };
+
+  /**
+   * The trace sections a recorder with nothing to report hands back.
+   *
+   * The default recorders were `() => ({})`, so the binary trace received a fresh
+   * empty object for reconciliation and another for gizmos on *every tick*. One
+   * shared frozen placeholder serves both, because the coordinator copies out of
+   * these sections synchronously and never retains them — see `recordFrame`.
+   *
+   * Frozen so a recorder that does try to write into the placeholder fails
+   * loudly rather than mutating state the next tick also sees.
+   */
+  private static readonly EMPTY_TRACE_SECTION: Readonly<Record<string, never>> = Object.freeze({});
+
   // Sprint-A: System references for command dispatch
   private healthSystem: any = null;
   private weaponSystem: any = null;
@@ -95,8 +207,13 @@ export class SimulationKernel {
     this.tickManager = new TickManager(60); // 60 Hz kernel ticks
     this.interpolationSystem = { interpolate: () => {} };
     this.biteRecorder = new BinaryTraceCoordinator();
-    this.reconciliationRecorder = { exportFrameData: () => ({}) };
-    this.gizmoRecorder = { exportFrameData: () => ({}) };
+    // One shared placeholder object per recorder, not a fresh `{}` per call:
+    // these are read every tick by `recordFrameToBite`.
+    const emptySection = () => SimulationKernel.EMPTY_TRACE_SECTION as Record<string, never>;
+    this.reconciliationRecorder = { exportFrameData: emptySection };
+    this.gizmoRecorder = { exportFrameData: emptySection };
+    this.biteInputsScratch = new Uint8Array(TraceStrideOffset.INPUT_SIZE);
+    this.biteNetworkScratch = new Uint8Array(TraceStrideOffset.NETWORK_SIZE);
   }
 
   get tick(): number {
@@ -336,23 +453,15 @@ export class SimulationKernel {
     }
 
     // Sprint-A: Create built-in command dispatcher for kernel systems
-    const builtInCommandConsumer: KernelCommandConsumer = (
-      seq, tick, timestamp, source, type, playerId, payload
-    ) => {
-      if (type === 'DAMAGE_CMD' && this.healthSystem && 'consumeDamageCommand' in this.healthSystem) {
-        this.healthSystem.consumeDamageCommand(payload as any);
-      }
-      if (type === 'FIRE_CMD' && this.weaponSystem && 'consumeFireCommand' in this.weaponSystem) {
-        this.weaponSystem.consumeFireCommand(payload as any);
-      }
-      // Delegate to user provider if set
-      if (commandConsumer) {
-        commandConsumer(seq, tick, timestamp, source, type, playerId, payload);
-      }
-    };
+    //
+    // The dispatcher is a field bound once in the constructor; only the
+    // delegate is per-call. See `builtInCommandConsumer` for why the closure
+    // this replaces was a per-tick allocation *and* a deoptimisation.
+    this.pendingCommandConsumer = commandConsumer ?? null;
 
     // Drain commands with built-in dispatcher
-    this.commands.drain(builtInCommandConsumer);
+    this.commands.drain(this.builtInCommandConsumer);
+    this.pendingCommandConsumer = null;
 
 const activeCount = this.entities.activeCount;
     this.hitstops.setActiveCount(activeCount);
@@ -366,12 +475,7 @@ const activeCount = this.entities.activeCount;
       this.healths,
       this.animations,
       dt,
-      (denseIndex: number) => {
-        // Respawn callback: reset entity state
-        this.positions.setWriteXYZ(denseIndex, 0, 1, 0);
-        this.velocities.setAuthoritativeXYZ(denseIndex, 0, 0, 0);
-        this.healths.setHealth(denseIndex, SimulationKernel.DEFAULT_SPAWN_HEALTH);
-      }
+      this.respawnCallback,
     );
 
     // Lane B: Process inventory commands (if any queued)
@@ -408,12 +512,18 @@ const activeCount = this.entities.activeCount;
     const frameIndex = this.recordFrameToBite(activeCount);
 
     // TITAN METRICS: Emit kernel tick time for UI monitoring
+    //
+    // Payload is a reused field. `tickElapsedMs` is the only thing that varies,
+    // and the object literal this replaces was 60 allocations a second of
+    // garbage for a number the subscriber reads and throws away.
     const tickElapsedMs = performance.now() - tickStartTime;
-    (gameBus as any).emit('KERNEL_TICK_TIME', { ms: tickElapsedMs });
+    this.tickTimeEvent.ms = tickElapsedMs;
+    (gameBus as any).emit('KERNEL_TICK_TIME', this.tickTimeEvent);
 
     // TITAN METRICS: Emit BITE frame recorded for UI monitoring
     if (frameIndex !== null && frameIndex !== undefined) {
-      (gameBus as any).emit('BITE_FRAME_RECORDED', { frameIndex });
+      this.biteFrameEvent.frameIndex = frameIndex;
+      (gameBus as any).emit('BITE_FRAME_RECORDED', this.biteFrameEvent);
     }
 
     // Optional validation
@@ -502,8 +612,12 @@ const activeCount = this.entities.activeCount;
     const commandCount = this.commands.length ?? 0;
 
     // Prepare data sections
-    const inputs = new Uint8Array(128); // INPUT_SIZE
-    const networkSync = new Uint8Array(200); // NETWORK_SIZE
+    //
+    // Reused scratch views, not fresh arrays. `BinaryTraceCoordinator.recordFrame`
+    // reads these synchronously and copies out of them, so it never observes a
+    // later tick's contents — see the field docs for the full contract.
+    const inputs = this.biteInputsScratch;
+    const networkSync = this.biteNetworkScratch;
     
     // SURGICAL HOOKS: Get reconciliation and gizmo data from recorders (O(1) export)
     const reconciliation = this.reconciliationRecorder.exportFrameData();

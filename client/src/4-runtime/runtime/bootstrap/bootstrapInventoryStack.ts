@@ -22,12 +22,18 @@
 import { InventoryGridManager } from '@engine/4-runtime/runtime/BootstrapKit';
 import { InventoryGridUI } from '@engine/4-runtime/ui/InventoryGridUI';
 import { ToolbarSystem } from '@engine/2-systems/gameplay/systems/inventory/ToolbarSystem';
+import {
+  InventoryPickupService,
+  hudPickupFeedback,
+} from '@engine/2-systems/gameplay/systems/inventory/InventoryPickupService';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 
 export interface GameplayInventoryStack {
   inventoryGridManager: InventoryGridManager;
   inventoryGridUI: InventoryGridUI;
   toolbarSystem: ToolbarSystem;
+  /** Owns the E-press grant policy. Disposed with the stack. */
+  pickupService: InventoryPickupService;
 }
 
 export interface BootstrapInventoryStackOptions {
@@ -68,6 +74,64 @@ export interface BootstrapInventoryStackOptions {
 const DEFAULT_STARTING_TOOL_ITEM_IDS: readonly string[] = [];
 
 /**
+ * Attaches the pickup grant to the live `PickupSystem`.
+ *
+ * THE MISSING PIECE THIS WHOLE MODULE EXISTS FOR
+ * ──────────────────────────────────────────────
+ * `PickupSystem.onPickup` had no assignment on any reachable path. The only one in
+ * the repo was in `EngineBootstrapper`, which `initCore` never calls. `PickupSystem`
+ * destroyed the world entity and then called `this.onPickup?.(...)` — so pressing E
+ * on loot DELETED IT AND GRANTED NOTHING. Inventory was not merely unwired; pickup
+ * was an item-delete button.
+ *
+ * Here, and nowhere else, the E press gets an inventory to go into.
+ *
+ * `PickupSystem` can be null at this point in the bootstrap: it is constructed by
+ * the core engine, and this stack is built later, so it normally exists — but
+ * "normally" is not a reason to leave a pickup path half-wired. If the system is
+ * absent there is nothing to attach to, and saying so beats a silent skip.
+ */
+function attachPickupGrant(
+  manager: InventoryGridManager,
+  teardown: { register: (callback: () => void) => void },
+): InventoryPickupService {
+  const service = new InventoryPickupService({
+    inventory: {
+      addItemLocal: (itemId, quantity) => manager.addItemLocal(itemId, quantity),
+    },
+    // No intent port is wired here. `MultiplayerClient` is not guaranteed to exist
+    // at this phase, and a server-registered drop needs a drop id the Frontier's
+    // locally-spawned coin bags and chests do not carry. When a drop does carry
+    // one, `InventoryPickupService` prefers the server path; until then every grant
+    // is local, which is the same ceiling Frontier chests already have.
+    intent: null,
+    feedback: hudPickupFeedback(),
+  });
+
+  const pickup = Engine.getPickupSystem();
+  if (pickup === null) {
+    console.warn(
+      '[GameplayInventoryStack] No PickupSystem to attach the inventory grant to. ' +
+        'Loot cannot be collected this session; the grid is otherwise unaffected.',
+    );
+  } else {
+    pickup.onPickup = service.handlePickup;
+  }
+
+  teardown.register(() => {
+    // Detach before disposing, so a press that lands mid-teardown cannot reach a
+    // service whose inventory is already gone. `PickupSystem` outlives the play
+    // session, so a handler left on it is a handler onto a disposed stack.
+    if (pickup !== null && pickup.onPickup === service.handlePickup) {
+      pickup.onPickup = null;
+    }
+    service.dispose();
+  });
+
+  return service;
+}
+
+/**
  * Construct and bind the gameplay inventory stack. Idempotent: if the engine
  * already exposes a live manager (e.g., full bootstrap ran first), the
  * existing stack is returned and nothing new is constructed.
@@ -87,16 +151,28 @@ export function bootstrapGameplayInventoryStack(options: BootstrapInventoryStack
       inventoryGridManager: existingManager,
       inventoryGridUI: existingUi,
       toolbarSystem: existingToolbar,
+      inventoryPickupService: attachPickupGrant(existingManager, options.teardown),
     });
-    return { inventoryGridManager: existingManager, inventoryGridUI: existingUi, toolbarSystem: existingToolbar };
+    return {
+      inventoryGridManager: existingManager,
+      inventoryGridUI: existingUi,
+      toolbarSystem: existingToolbar,
+      pickupService: Engine.getInventoryPickupService()!,
+    };
   }
 
   const inventoryGridManager = new InventoryGridManager();
   const inventoryGridUI = new InventoryGridUI(inventoryGridManager);
   const toolbarSystem = new ToolbarSystem(inventoryGridManager, { startingToolItemIds });
+  const pickupService = attachPickupGrant(inventoryGridManager, options.teardown);
 
   // Context binding state transition (not lazy getter registration).
-  Engine.bindEngineInventoryStack({ inventoryGridManager, inventoryGridUI, toolbarSystem });
+  Engine.bindEngineInventoryStack({
+    inventoryGridManager,
+    inventoryGridUI,
+    toolbarSystem,
+    inventoryPickupService: pickupService,
+  });
 
   // Constraint 6 — deterministic teardown: UI disables its key handlers and
   // closes the panel; toolbar disables slot interactions.
@@ -112,5 +188,5 @@ export function bootstrapGameplayInventoryStack(options: BootstrapInventoryStack
 
   console.log('[GameplayInventoryStack] Bound InventoryGridManager + InventoryGridUI + ToolbarSystem at gameplay bootstrap phase');
 
-  return { inventoryGridManager, inventoryGridUI, toolbarSystem };
+  return { inventoryGridManager, inventoryGridUI, toolbarSystem, pickupService };
 }

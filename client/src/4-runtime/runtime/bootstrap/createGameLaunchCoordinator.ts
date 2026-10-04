@@ -166,6 +166,20 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
     },
     setHudMode: (mode) => {
       options.engineController.setHudMode(mode, 'game-launch');
+      // Visibility is a SECOND, independent state, and the HUD needs both.
+      //
+      // `HUDSystem` starts `visible = false` and hides its whole root on
+      // `(playerMode !== 'hidden') && visible`. Writing only the mode therefore
+      // leaves the crosshair's own `display` set while the element containing it
+      // stays `display: none` — the mode says play, nothing appears, and the
+      // symptom reads as "the crosshair is missing" rather than as "the HUD was
+      // never switched on".
+      //
+      // Paired here because this is the seam that already owns the mode write, and
+      // the pairing is not a new idea: the debug bindings do exactly this
+      // (`setHudMode(mode)` + `setHudVisible(mode !== 'hidden')`,
+      // registerMainDebugBindings.ts:227). What was missing was the launch path.
+      options.engineController.setHudVisible(mode !== 'hidden', 'game-launch');
     },
     ensureGameplayUiActive: () => {
       Engine.ensureGameplayUiActive();
@@ -236,13 +250,44 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       options.worldRuntime.getLocalPlayerBootstrapCoordinator().setLocalPlayerDead(dead);
     },
     syncFreeplayWorldObjects: (mapId) => {
-      // Load static colliders from map and spawn them as world objects in freeplay
+      // Publish the world's static colliders as remote world objects.
+      //
+      // WHICH LIST THIS READS, AND WHY IT IS NOT THE OBVIOUS ONE
+      // -------------------------------------------------------
+      // It used to read `getStaticLayout().boxes`. That is the AUTHORED MAP
+      // LAYOUT, and it is a different list from the one the world actually
+      // collides against. The system keeps two:
+      //
+      //  - `staticLayout.boxes`, populated by `setStaticLayout` from the shared
+      //    map table (the authored buildings), and
+      //  - `staticBoxes`, the system's OWN list — the one the broadphase indexes,
+      //    `findFloorY` walks, and `batchRegisterStaticColliders` appends the
+      //    world builder's geometry to.
+      //
+      // Two things then made the count read zero on a real launch:
+      //
+      //  1. The launch path calls `setActiveMapCollisionLayout` and then
+      //     `hardResetRuntimeState`, which calls `clearStaticLayout` and empties
+      //     the layout. The sync runs after the reset, so it read a list that had
+      //     just been wiped.
+      //  2. Even without the wipe it would have been wrong: the several hundred
+      //     colliders the builder reports ("Batched N static colliders in one
+      //     pass") arrive via `batchRegisterStaticColliders`, which appends to
+      //     `staticBoxes` and never touches `staticLayout.boxes`. So the list
+      //     being read could not have contained them at any point in the launch.
+      //
+      // `getStaticBoxesForNavigation` is the accessor for the owned list — the
+      // second consumer of it being the AI nav grid, for exactly the same reason:
+      // the nav grid has to rasterise the walls that are really there. It hands
+      // back live storage, which is fine here because this runs once per launch
+      // and copies each box into the payload immediately.
       try {
         const collisionAuthority = options.worldRuntime.getCollisionAuthoritySystem();
-        const staticLayout = collisionAuthority.getStaticLayout();
-        
+        const staticBoxes = collisionAuthority.getStaticBoxesForNavigation?.()
+          ?? collisionAuthority.getStaticLayout().boxes;
+
         // Convert static boxes to world object format
-        const worldObjects = staticLayout.boxes.map((box: any) => ({
+        const worldObjects = staticBoxes.map((box: any) => ({
           id: box.id,
           entityType: 'static_collider',
           position: { ...box.position },
@@ -258,7 +303,7 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
             cleanupLayer: 'static-world-bounds',
           },
         }));
-        
+
         console.log(`[GameLaunch] Syncing ${worldObjects.length} static colliders for freeplay map "${mapId}"`);
         console.log('[GameLaunch] Sample collider:', worldObjects[0]);
         options.worldObjectAuthorityService.syncRemoteWorldState(worldObjects as any);

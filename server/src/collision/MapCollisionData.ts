@@ -8,6 +8,7 @@ import * as path from 'path';
 import {
   AURELIA_MAP_ID,
   AURELIA_PLAYABLE_HALF,
+  ensureWalkableFloor,
   getAureliaStructureColliders,
   isAureliaFrontierMap,
 } from '@shared/contracts';
@@ -329,12 +330,18 @@ export function getMapCollisionLayout(mapId: string, sessionId: string): MapColl
   const config = loadCollisionConfig();
   const mapConfig = config.maps[mapId];
   if (!mapConfig) {
-    console.warn('[MapCollisionData] Unknown map id — serving an empty layout', {
+    console.warn('[MapCollisionData] Unknown map id — serving a fallback floor, not an empty world', {
       mapId,
       sessionId,
       known: Object.keys(config.maps),
     });
-    return { mapId, sessionId, bounds: null, boxes: [], blocksMovement: true };
+    // The fallback is still floored. An unknown map used to return
+    // `{ boxes: [] }`, and with no box top to stand on the player fell out of
+    // the world: a total, silent failure on a path the lobby can reach with any
+    // string it likes. `ensureWalkableFloor` supplies the bootstrap arena's
+    // footprint so the worst case is "a small known-good arena".
+    const floored = ensureWalkableFloor<CollisionBox>(null, []);
+    return { mapId, sessionId, bounds: floored.bounds, boxes: floored.boxes, blocksMovement: true };
   }
 
   const boxes = (mapConfig.boxes ?? []).map(toCollisionBox);
@@ -345,11 +352,24 @@ export function getMapCollisionLayout(mapId: string, sessionId: string): MapColl
     boxes.push(...buildForestArenaSeededBoxes(sessionId, mapConfig.seeded.forest));
   }
 
+  const floored = ensureWalkableFloor<CollisionBox>(mapConfig.bounds ?? null, boxes);
+  if (floored.synthesizedFloor) {
+    // Loud, because a map authored without a floor is a content bug, and the
+    // symptom it produces — a player falling through the world — points at
+    // physics rather than at the map table.
+    console.warn('[MapCollisionData] Map declared no walkable floor; synthesized one from its bounds', {
+      mapId,
+      sessionId,
+      bounds: floored.bounds,
+      usedFallbackFootprint: floored.usedFallbackFootprint,
+    });
+  }
+
   return {
     mapId,
     sessionId,
-    bounds: mapConfig.bounds ?? null,
-    boxes,
+    bounds: floored.bounds,
+    boxes: floored.boxes,
     blocksMovement: true,
   };
 }

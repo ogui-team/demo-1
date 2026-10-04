@@ -103,6 +103,7 @@ import { runDOD_HealthBufferTest } from '../tests/DOD_HealthBufferTest';
 import { registerRuntimeSystems, registerSaveLoadHandlers } from './bootstrap/systemRegistration';
 import { bootstrapGameplayInputStack } from './bootstrap/bootstrapInputStack';
 import { bootstrapGameplayInventoryStack } from './bootstrap/bootstrapInventoryStack';
+import { bootstrapDeveloperConsoleStack } from './bootstrap/bootstrapConsoleStack';
 import { bootstrapEditorDraftingStack } from './bootstrap/bootstrapEditorStack';
 import { bootstrapEditorLighting } from './render/EditorLightingSetup';
 import { bootstrapRuntimeEventHandlers, bootstrapDebugTestEntitiesIfEnabled } from './bootstrap/runtimeEventHandlers';
@@ -644,6 +645,13 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     console.error('[RuntimeBootstrap] Input stack not bound: engine canvas not found');
   }
 
+  // ─ DEVELOPER CONSOLE ─
+  // Same dead-path shape as the input stack above: GameConsole was only ever
+  // constructed on the never-called full bootstrap, so no console existed at
+  // runtime and no key could open one. Must precede registerLazyBindings()
+  // further down, which is what registers the console's commands.
+  bootstrapDeveloperConsoleStack({ teardown: runtimeTeardownRegistry });
+
   // Store phase results for hot reload capability
   const phaseResults = new Map<string, any>();
 
@@ -1168,6 +1176,88 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // instead of hovering where the camera happened to be pointing.
   const gridManager = Engine.getInventoryGridManager();
   if (gridManager) {
+    // ── The session-bound inventory transport ──────────────────────────────
+    //
+    // Handed the socket BEFORE anything can mutate the grid, so move / equip /
+    // drop / request go over a connection the server can attribute instead of over
+    // `POST /inventory/:playerId/…`. Those routes take `:playerId` from the URL
+    // and compare it to nothing, while the server has handled the identical four
+    // operations over the socket since the beginning with the id taken from the
+    // connection — the client just never sent one.
+    //
+    // Returning whether a message actually left is the load-bearing part: `_send`
+    // drops silently on a closed socket, and these are request/response mutations
+    // the grid has already applied optimistically. A dropped send would be a
+    // permanent client/server divergence rather than a no-op, so the manager falls
+    // back to REST when this returns false — which is also exactly the offline
+    // case, and the only reason REST is still wired at all.
+    gridManager.socket = {
+      sendMove: (instanceId, toX, toY) => mpClient.sendInventoryMove(instanceId, toX, toY),
+      sendEquip: (instanceId, slot) => mpClient.sendInventoryEquip(instanceId, slot),
+      sendDrop: (instanceId) => mpClient.sendInventoryDrop(instanceId),
+      sendRequest: () => mpClient.sendInventoryRequest(),
+    };
+
+    // ── The pickup path, now that drops are addressable ───────────────────
+    //
+    // `sendItemPickupIntent` and the demultiplexing for both answers have existed
+    // on `MultiplayerClient` with no call site, and the server-side half
+    // (`resolveItemPickup`) is the best-tested code in this whole area: range
+    // check, per-drop cooldown, and consume-only-after-the-credit-landed.
+    //
+    // `dropIdFor` is the part that decides WHICH path a pickup takes. A
+    // server-replicated drop has a local entity id that differs from its server
+    // world-object id, and that difference is the evidence: locally spawned
+    // Frontier coin bags map to themselves and return null, so they keep the local
+    // grant, and anything the server placed goes through the authority path. The
+    // `!== entityId` test is exactly `isServerReplicatedEntity`, stated
+    // differently — and stating it differently would be the bug if the two ever
+    // disagreed.
+    const pickupService = Engine.getInventoryPickupService();
+    if (pickupService) {
+      pickupService.setIntent({
+        dropIdFor: (pickup: { entityId: string }) => {
+          const authorityId = worldObjectAuthorityService
+            .getAuthorityIdForLocalEntity(pickup.entityId);
+          // Self-mapped means WE placed it, so the server has never heard of it.
+          return authorityId !== null && authorityId !== pickup.entityId ? authorityId : null;
+        },
+        requestPickup: (dropId: string) => new Promise((resolve) => {
+          let settled = false;
+          // NAMED callbacks, because `on` returns nothing — there is no disposer to
+          // hold. An inline arrow here would leave both listeners attached for the
+          // life of the socket, so every pickup would keep answering every later
+          // one. `off` is the only teardown this emitter offers.
+          const onConfirmed = (payload: { dropId: string }) => {
+            if (payload.dropId === dropId) finish({ accepted: true });
+          };
+          const onRejected = (payload: { dropId: string; reason: string }) => {
+            if (payload.dropId === dropId) finish({ accepted: false, reason: payload.reason });
+          };
+          const finish = (
+            answer: { accepted: true } | { accepted: false; reason: string },
+          ): void => {
+            if (settled) return;
+            settled = true;
+            mpClient.off('item_pickup_confirmed', onConfirmed);
+            mpClient.off('item_pickup_rejected', onRejected);
+            resolve(answer);
+          };
+
+          mpClient.on('item_pickup_confirmed', onConfirmed);
+          mpClient.on('item_pickup_rejected', onRejected);
+
+          if (!mpClient.sendItemPickupIntent(dropId)) {
+            // Not sent means the socket is down. Resolving as a refusal is what
+            // keeps the client's world agreeing with the server's: no intent
+            // arrived, so the server has not consumed the drop, so the item must
+            // stay where it is. The service's timeout would eventually settle this
+            // anyway, but only after four seconds of the item looking broken.
+            finish({ accepted: false, reason: 'drop_not_found' });
+          }
+        }),
+      });
+    }
     // Catalog ids and pickup prefab ids are NOT the same namespace, and the
     // naive `pickup_${itemId}` produced `pickup_weapon_pistol`, which resolves to
     // nothing. The real convention is a prefix SWAP:
@@ -1388,6 +1478,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     spawnSystem,
     inventorySystem,
     weaponSystem,
+    dummyEnemySystem,
     undoRedoSystem,
     prefabSystem,
     saveLoadManager,
@@ -3281,19 +3372,25 @@ const report = {
     engineGameModes,
   });
 
-  // THE LOGIN BACKDROP. Constructed and started here, before the systems are
-  // registered, because it is scenery and nothing else may draw before the tick
-  // exists to animate it.
+  // THE LOGIN BACKDROP. Constructed here, and NOT started.
   //
-  // It tears ITSELF down on `PLAY_ACTIVE` (see `LoginVista.start`), so this line
-  // has no matching stop call and does not need one — a caller that has to remember
-  // to clean up a backdrop is a backdrop that eventually follows the player into the
-  // frontier. Guarded rather than assumed: no scene or no camera means no vista, and
-  // a missing login backdrop is a far better failure than a boot that throws.
-  // Truthiness, not `!== null`. `getScene()`/`getPerspectiveCamera()` return
-  // nullish-on-failure, but which flavour of nullish is exactly the sort of thing
-  // that changes between refactors, and `!== null` lets `undefined` straight through
-  // into a constructor that then fails somewhere else entirely.
+  // It used to be `start()`ed right here, which made it the backdrop of the main menu
+  // too — every menu from boot until a match began got a 300 m, 62°, slowly orbiting
+  // vista instead of the picture the screen actually wanted. Now it follows
+  // `FrontEndCameraStage`: entering the login screen starts it, anything else stops it,
+  // and `PLAY_ACTIVE` hands the camera back through the same stage.
+  //
+  // It is attached rather than started, so the ordering question disappears — there is
+  // no window in which the vista could have begun before the stage knew about it. And
+  // the failure mode of forgetting to stop it is now "the vista never appears", not
+  // "the vista never goes away".
+  //
+  // Guarded rather than assumed: no scene or no camera means no vista, and a missing
+  // login backdrop is a far better failure than a boot that throws. Truthiness, not
+  // `!== null`. `getScene()`/`getPerspectiveCamera()` return nullish-on-failure, but
+  // which flavour of nullish is exactly the sort of thing that changes between
+  // refactors, and `!== null` lets `undefined` straight through into a constructor that
+  // then fails somewhere else entirely.
   const loginVistaScene = getScene();
   const loginVistaCamera = getPerspectiveCamera();
   const loginVista = loginVistaScene && loginVistaCamera
@@ -3302,7 +3399,7 @@ const report = {
   if (loginVista === null) {
     console.warn('[LoginVista] no scene or no perspective camera — the login backdrop is disabled');
   } else {
-    loginVista.start();
+    loginVista.attachToCameraStage();
   }
 
   engineController.registerSystems({
@@ -3335,10 +3432,11 @@ const report = {
       culling: {
         update: (dt: number) => { Engine.getCullingSystem()?.update(dt); },
       },
-      // The login backdrop's ONLY job in this list: hand it the frame's delta.
+      // The login backdrop's ONLY job in this list: hold its frame.
       //
-      // A game delta, not a wall clock — see `LoginVista.update`. It stops itself
-      // when play begins, and then this line turns into a no-op on a null.
+      // It is a no-op unless the login screen currently owns the camera, which
+      // `FrontEndCameraStage` decides — see `LoginVista.update` for why the pose is
+      // re-applied per tick rather than written once.
       loginVista: {
         update: (dt: number) => { loginVista?.update(dt); },
       },

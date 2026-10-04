@@ -1,0 +1,38 @@
+[
+  {
+    "userId": "usr_32f491e2ef6c4eed81",
+    "provider": "google",
+    "providerUserId": "provider-sub-1",
+    "email": "verified@example.com",
+    "displayName": "Verified User",
+    "permissions": [
+      "play"
+    ],
+    "createdAt": 1791132670386,
+    "updatedAt": 1791134281599
+  },
+  {
+    "userId": "usr_29efcf566aa84f2989",
+    "provider": "discord",
+    "providerUserId": "provider-discord-id",
+    "email": "verified@example.com",
+    "displayName": "Verified User",
+    "permissions": [
+      "play"
+    ],
+    "createdAt": 1791132670449,
+    "updatedAt": 1791134281602
+  },
+  {
+    "userId": "usr_5c25a270ccbb4145bc",
+    "provider": "google",
+    "providerUserId": "google-user-42",
+    "email": "user42@example.com",
+    "displayName": "User 42",
+    "permissions": [
+      "play"
+    ],
+    "createdAt": 1791132835795,
+    "updatedAt": 1791133641093
+  }
+]

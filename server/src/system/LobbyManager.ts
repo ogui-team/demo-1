@@ -14,6 +14,10 @@ import {
   type TropicalHorrorArchetypeId,
   type FrontierArchetypeId,
 } from '@shared/contracts';
+import {
+  MAX_PLAYERS_PER_PERSISTENT_ROOM,
+  MAX_PLAYERS_PER_ROUND_ROOM,
+} from './RoomCapacity';
 
 export class LobbyManager {
   private rooms: Map<string, LobbyRoom> = new Map();
@@ -34,8 +38,52 @@ export class LobbyManager {
     this.onStartFn = fn;
   }
 
+  /**
+ * Seat ceilings, and WHICH ceiling applies.
+ *
+ * BOTH NUMBERS LIVE IN `RoomCapacity`. They used to be literals here, which meant the
+ * ceiling existed in two places at once — this file and the answer to "what can this server
+ * hold" — and nothing kept them together. A frontier that admits 16 is not a small
+ * frontier, it is a lobby with the horizon painted on.
+ *
+ * Both are ceilings rather than targets: the real limit is what the process can hold, and
+ * `RoomCapacity` is the whole story about that.
+ */
+  private static readonly MAX_PLAYERS_ROUND = MAX_PLAYERS_PER_ROUND_ROOM;
+  private static readonly MAX_PLAYERS_PERSISTENT = MAX_PLAYERS_PER_PERSISTENT_ROOM;
+  private static readonly MIN_PLAYERS = 2;
+
+  /**
+   * A finite integer in `[min, max]`, falling back to `fallback`.
+   *
+   * `Math.min`/`Math.max` do NOT sanitise: `Math.min(256, NaN)` is `NaN` and
+   * `Math.max(2, NaN)` is `NaN`, so a single client sending `maxPlayers: "lots"` as a
+   * non-numeric value produces a room whose capacity is `NaN`. That room is not
+   * merely oddly sized — `players.size < room.maxPlayers` is `false` for every size, so
+   * the room can never be joined and the host's frontier silently does not exist. There
+   * was no floor on the input before this, so a non-numeric `maxPlayers` was a room
+   * nobody could enter.
+   *
+   * `Number.isFinite` first because it is the only check that rejects `NaN`; a
+   * `Number.isInteger` test alone would pass `NaN` through.
+   */
+  private static clampSeatCount(value: number | undefined, fallback: number, min: number, max: number): number {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+    return Math.max(min, Math.min(max, Math.floor(value)));
+  }
+
   createRoom(options: RoomCreateOptions = {}): LobbyRoom {
     const id = `lobby_${++this.roomCounter}`;
+    const persistent = options.persistent === true;
+    const maxPlayersCeiling = persistent
+      ? LobbyManager.MAX_PLAYERS_PERSISTENT
+      : LobbyManager.MAX_PLAYERS_ROUND;
+    const maxPlayers = LobbyManager.clampSeatCount(
+      options.maxPlayers,
+      Math.min(8, maxPlayersCeiling),
+      LobbyManager.MIN_PLAYERS,
+      maxPlayersCeiling,
+    );
     const room: LobbyRoom = {
       id,
       name: options.name?.trim() || `Server ${id}`,
@@ -45,17 +93,29 @@ export class LobbyManager {
       status: 'waiting',
       countdown: -1,
       hostId: '',
-      maxPlayers: Math.max(2, Math.min(16, options.maxPlayers ?? 8)),
+      maxPlayers,
+      // The clamps below stay exactly as they were for a round room, and are deliberately
+      // NOT consulted for `killLimit`/`roundDurationSec` on a persistent one. Nothing reads
+      // either value when `persistent` is set — `advanceActiveRoundClock` and
+      // `hasReachedKillLimit` both short-circuit — so clamping them would only be
+      // arithmetic with no consumer. They are still normalised to something in range so a
+      // round-based client connecting to a persistent room cannot render a nonsense one.
       killLimit: Math.max(1, Math.min(100, options.killLimit ?? 10)),
       roundDurationSec: Math.max(30, Math.min(1800, options.roundDurationSec ?? 180)),
+      persistent,
       spawnPoints: options.spawnPoints && options.spawnPoints.length > 0
         ? options.spawnPoints.map((point) => ({ ...point }))
         : getDefaultSpawnPointsForMap(options.map ?? 'map_default'),
       stagedWorldObjects: new Map(),
-       botCount: Math.max(0, Math.min(15, Math.min(
-         Math.floor(options.botCount ?? 0),
-         Math.max(0, Math.max(2, Math.min(16, options.maxPlayers ?? 8)) - 1),
-       ))),
+       // Uses the SAME `maxPlayers` the room was built with, rather than re-clamping
+      // `options.maxPlayers` against the round ceiling. It used to re-derive the clamp
+      // inline, so a persistent room's bot budget would have been computed from a
+      // 16-player ceiling the room does not use — a second copy of the same ceiling
+      // drifting from the first.
+      botCount: Math.max(0, Math.min(15, Math.min(
+        LobbyManager.clampSeatCount(options.botCount, 0, 0, Number.MAX_SAFE_INTEGER),
+        Math.max(0, maxPlayers - 1),
+      ))),
     };
 
     this.rooms.set(id, room);
@@ -140,8 +200,24 @@ export class LobbyManager {
 
     if (room.players.size === 0) {
       this._cancelCountdown(room);
-      this.rooms.delete(roomId);
-      this.votes.delete(roomId);
+      // A persistent frontier KEEPS ITS ROOM. Not just its session.
+      //
+      // This is the other half of "the world persists", and without it the room record is
+      // gone the moment the last player disconnects, so the late-join path in the
+      // connection handler (`candidate.status === 'in_game'`) can never be true again:
+      // there is no candidate. A host who stepped away for five minutes would find their
+      // frontier missing from the browser and could only make a new, empty one — which is
+      // the "does it work for my friends" failure this whole feature exists to remove.
+      //
+      // It also keeps `status: 'in_game'`, which is what tells a joiner this is a live
+      // world to walk into rather than a lobby to queue in. A persistent room that fell
+      // back to `waiting` would put every returning player in a pre-game lobby with no way
+      // to start.
+      if (!room.persistent) {
+        this.rooms.delete(roomId);
+        this.votes.delete(roomId);
+      }
+      this._broadcastLobbyState(room);
     } else {
       this._broadcastLobbyState(room);
     }
@@ -307,6 +383,26 @@ export class LobbyManager {
       }
 
       this._cancelCountdown(room);
+      // THE SECOND DELETION PATH, and the reason `leaveRoom` alone was not enough.
+      //
+      // This pruner exists because a dropped socket is not a `close` event: `leaveRoom`
+      // only runs when the connection handler sees one, so a client whose network died
+      // without a FIN stayed in a room forever and the browser listed ghosts. Hence a
+      // sweep driven by `readyState`.
+      //
+      // A persistent frontier is exempt for the same reason it is exempt in `leaveRoom`:
+      // it is a place, and an empty place is still a place. It also is the path that MATTERS
+      // for the "my friends all disconnected" case, because that is a socket drop rather
+      // than a clean leave — so without this exemption the room survived a tidy shutdown
+      // and vanished the first time somebody lost wifi.
+      //
+      // The cost is a room that occupies memory forever once its world has been unloaded.
+      // That is bounded by `PERSISTENT_WORLD_IDLE_UNLOAD_MS`, which stops the ticking but
+      // deliberately leaves the record — a frontier you come back to tomorrow should still
+      // be listed.
+      if (room.persistent) {
+        continue;
+      }
       this.rooms.delete(roomId);
       this.votes.delete(roomId);
     }
@@ -367,7 +463,20 @@ export class LobbyManager {
       clearInterval(timer);
       this.countdownTimers.delete(room.id);
     }
-    room.status = 'waiting';
+    // A persistent frontier that is ALREADY RUNNING keeps its status.
+    //
+    // This runs when the last player leaves, and it unconditionally reset the room to
+    // `waiting` — which is right for a lobby whose match never started and wrong for a
+    // world that has been running for hours. A knocked-back frontier fails the late-join
+    // test in the connection handler (`candidate.status === 'in_game'`), so the host's
+    // friends would arrive in a pre-match lobby with no way to start the match they
+    // travelled to join, and the world they were told was live would be unreachable.
+    //
+    // The status is only reset when it is a pre-match status. `countdown` is always
+    // cleared, because a countdown whose room has emptied is meaningless either way.
+    if (!room.persistent || room.status !== 'in_game') {
+      room.status = 'waiting';
+    }
     room.countdown = -1;
   }
 
@@ -407,6 +516,9 @@ export class LobbyManager {
         killLimit: room.killLimit,
         roundDurationSec: room.roundDurationSec,
         maxPlayers: room.maxPlayers,
+        // Travels so a client can render "PERSISTENT" and skip its countdown. A client
+        // that ignores it keeps working; it only shows a timer for a world that has none.
+        persistent: room.persistent,
         votes: voteTallies,
       },
     });

@@ -16,15 +16,50 @@ export type RoundStatus = 'warmup' | 'active' | 'ended';
 export type GamePhase = 'waiting' | 'starting' | 'in_round' | 'round_end';
 export type RoundPhase = GamePhase;
 
+/**
+ * A round that does not end.
+ *
+ * `persistent: true` means the room has no round to end: no timer, no kill limit, and
+ * — the part that matters — no teardown when the last player leaves. It is how a
+ * frontier is a *world* rather than a match.
+ *
+ * WHY A FLAG AND NOT `killLimit: 0`
+ * ---------------------------------
+ * This was tried, and it does not survive contact with the room builder:
+ * `Math.max(1, Math.min(100, 0))` is `1`, and `Math.max(30, 0)` is `30`. A zero
+ * sentinel does not mean "no limit" anywhere it passes through a clamp — it means "the
+ * smallest limit allowed", which turns a persistent world into a 30-second arena that
+ * ends on the first kill. The clamp is not the bug; the sentinel is. `persistent` is a
+ * value no clamp can reinterpret.
+ *
+ * It is also the honest model. A persistent room genuinely has no `endsAt`, and the
+ * round clock, the kill check and the round-end teardown are three separate places that
+ * each need to know. Encoding "no limit" three times as three magic numbers is how they
+ * drift apart; encoding it once is not.
+ */
 export interface RoundState {
   mode: GameModeId;
   status: RoundStatus;
   phase: GamePhase;
   roundNumber: number;
   killLimit: number;
+  /**
+   * Epoch millis until the round ends, or `0` when `persistent` — the world has no
+   * deadline, and a HUD that renders a countdown from `0` shows "0:00" rather than lying
+   * about a number.
+   */
   timeRemainingMs: number;
   startedAt: number;
+  /** `0` when `persistent`. Same reasoning as `timeRemainingMs`. */
   endsAt: number;
   winnerId: string | null;
   reason: 'timer' | 'kill_limit' | 'manual' | null;
+  /**
+   * No round limits and no round-end teardown. See the note above on why this is a flag
+   * rather than a zero.
+   *
+   * Optional on the wire so an older client that does not know the field keeps working;
+   * absent means `false`, which is the round-based behaviour it already implements.
+   */
+  persistent?: boolean;
 }

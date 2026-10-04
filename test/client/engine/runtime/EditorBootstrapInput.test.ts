@@ -52,7 +52,16 @@ it('binds and activates editor input at startup, routes DOM drag, and tears down
     expect(state.bind).toHaveBeenCalledWith(expect.objectContaining({ editorController: stack.editorController }))
     expect(stack.editorController?.isEnabled()).toBe(true)
     canvas.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2, clientX: 10, clientY: 10 }))
-    canvas.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, buttons: 2, clientX: 30, clientY: 20 }))
+    // `pointermove`, NOT `mousemove`, and the two are not interchangeable.
+    //
+    // `InputManager` binds `pointermove` on window (deliberately — see the comment there
+    // about `getCoalescedEvents()`), while press and release are still plain `mousedown`
+    // and `mouseup`. Dispatching a `MouseEvent` of type `mousemove` therefore hits no
+    // listener at all: the event TYPE has to match, and it bubbles through a listener that
+    // was never registered for it. Verified rather than assumed — the symptom is that
+    // `pointerdown` is handled and logged, and then the drag silently does nothing, which
+    // reads exactly like a broken rotate gizmo.
+    canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, buttons: 2, clientX: 30, clientY: 20 }))
     expect(state.apply).toHaveBeenCalledWith({ rotation: { x: -0.05, y: -0.1, z: 0 } }, 'editor')
     window.dispatchEvent(new MouseEvent('mouseup', { button: 2 }))
     expect(stack.editorController?.isRotating()).toBe(false)
@@ -61,4 +70,47 @@ it('binds and activates editor input at startup, routes DOM drag, and tears down
     canvas.remove()
   }
   expect(stack.editorController?.isEnabled()).toBe(false)
+})
+
+/**
+ * The two drag cases above and below fail in OPPOSITE directions from one typo, which is
+ * why they are worth pinning separately.
+ *
+ * Both look identical in the source — a press, a move, a release — but the move is a
+ * `PointerEvent` while press and release are `MouseEvent`s. That is not an inconsistency
+ * in the test; it mirrors `InputManager`, which binds `pointermove` on window (for
+ * `getCoalescedEvents()`) and plain `mousedown`/`mouseup` for the rest.
+ *
+ * A `mousemove` is not a `pointermove`. Dispatching one produces an event that bubbles
+ * through every ancestor and triggers nothing, and the failure it causes is a drag that
+ * starts and then does nothing — which reads as a broken rotate gizmo rather than as a
+ * test problem. Asserted here so the next person to "tidy up" the event types finds out
+ * from a red test rather than from a bug report.
+ */
+describe('InputManager binds the event types the drag tests assume', () => {
+  it('routes a PointerEvent and not a MouseEvent of the other type', () => {
+    let pointerMoves = 0
+    let mouseMoves = 0
+    const onPointerMove = () => { pointerMoves += 1 }
+    const onMouseMove = () => { mouseMoves += 1 }
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('mousemove', onMouseMove)
+    try {
+      const canvas = document.createElement('canvas')
+      document.body.appendChild(canvas)
+
+      canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 1, clientY: 1 }))
+      expect(pointerMoves).toBe(1)
+      expect(mouseMoves).toBe(0)
+
+      canvas.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 1, clientY: 1 }))
+      expect(pointerMoves).toBe(1)
+      expect(mouseMoves).toBe(1)
+
+      canvas.remove()
+    } finally {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('mousemove', onMouseMove)
+    }
+  })
 })

@@ -13,15 +13,34 @@
  *
  * On pickup
  * ─────────
- *   1. Entity is removed from EntityManager (triggers EntityRenderer cleanup).
- *   2. The onPickup callback fires so Engine.ts can add the item to InventorySystem.
+ *   1. `onPickup` fires WITH A SETTLE CALLBACK, and the entity is still standing.
+ *   2. The callback grants the item — which may be a network round-trip.
+ *   3. Only when it calls `settle(true)` is the entity destroyed and `itemPicked`
+ *      emitted.
+ *
+ * WHY THE ENTITY IS NOT DESTROYED FIRST
+ * ─────────────────────────────────────
+ * It used to be, unconditionally, at step 1: `destroyEntity` ran and the grant
+ * was a fire-and-forget `.then()` afterwards. Two failures followed from that
+ * order, and both cost the player an item.
+ *
+ *   • If nothing was listening on `onPickup`, the press deleted the world entity
+ *      and granted nothing. That was the LIVE behaviour: the only assignment of
+ *     `onPickup` sat in `EngineBootstrapper`, which has no call site — the app
+ *     boots through `Engine.initCore()`. So pressing E on loot removed it.
+ *   • When a listener did exist and the grant failed, the world item was already
+ *     gone and could not be given back.
+ *
+ * The grant is now the gate and the destruction the consequence. An E press on a
+ * world item either puts the item in the bag and removes the item from the
+ * ground, or leaves both alone and says why.
  *
  * Decoupling
  * ──────────
- * PickupSystem has NO dependency on InventorySystem. The Engine wires the
- * onPickup callback to whatever inventory implementation is active. This keeps
- * the system open for extension (future netcode, animation, sound) without
- * touching PickupSystem.
+ * PickupSystem has no dependency on InventorySystem. The Engine wires the
+ * onPickup callback to whatever inventory implementation is active, and settles
+ * the outcome. This keeps the system open for extension (netcode, animation,
+ * sound) without touching PickupSystem.
  *
  * HUD prompt
  * ──────────
@@ -56,6 +75,22 @@ export interface PickupResult {
   interactable: InteractableComponent;
 }
 
+/**
+ * How a pickup ended, handed to the `onPickup` callback so it can decide when the
+ * world item is allowed to disappear.
+ *
+ * Calling it true destroys the entity and emits `itemPicked`. Calling it false
+ * leaves the entity exactly where it was, so the player can try again — which is
+ * the only reason to have a false at all, since a pickup that cannot be honoured
+ * should not be a pickup.
+ *
+ * Idempotent per press. A callback that settles twice — once on a timeout and
+ * again on the real answer — is a bug, and swallowing it here turns that bug into
+ * a no-op instead of a second `destroyEntity` on an id the world has already
+ * forgotten.
+ */
+export type PickupSettle = (ok: boolean) => void;
+
 // ─── PickupSystem ─────────────────────────────────────────────────────────────
 
 /** Interaction sources that may claim the `E` press. */
@@ -74,9 +109,17 @@ export class PickupSystem implements RoutedInputHandler {
 
   /**
    * Wire this to an inventory/gameplay callback in Engine.ts.
-   * Called synchronously on successful pickup AFTER the entity is removed.
+   *
+   * Called on a valid press with the entity STILL STANDING, together with the
+   * settle callback that decides its fate. The callback may grant the item
+   * asynchronously — a server round-trip is the normal case — and the world is
+   * only mutated once it says how it went.
+   *
+   * Returning without settling leaves the item on the ground. That is deliberate
+   * and it is the whole point: the alternative, destroying first and granting
+   * afterwards, means any failure along the way deletes loot.
    */
-  onPickup: ((result: PickupResult) => void) | null = null;
+  onPickup: ((result: PickupResult, settle: PickupSettle) => void) | null = null;
 
   /**
    * Asked BEFORE the world is mutated. Return true to consume the press and do
@@ -173,30 +216,65 @@ export class PickupSystem implements RoutedInputHandler {
     // ── Perform pickup ──────────────────────────────────────────────────────
     const result: PickupResult = { entityId: target.entityId, interactable: ic };
 
-    // Before the destroy, and before the grant. A handler that answers true owns
-    // the press outright, so it must be able to leave the entity standing — a
+    // Before anything at all, and before the grant. A handler that answers true
+    // owns the press outright, so it must be able to leave the entity standing — a
     // container that has not been emptied yet is still there when the player
     // walks away from it.
     if (this.onPickupBlocked?.(result) === true) {
       return true;
     }
 
-    // Remove entity from world first (so proximity scan no longer finds it).
-    this.em.destroyEntity(target.entityId);
-
-    // Notify game layer (Engine wires this to InventorySystem.addItem etc.)
-    this.onPickup?.(result);
-
-    // Broadcast typed event so any system can react without tight coupling.
-    if (ic.itemId) {
-      gameBus.emit('itemPicked', {
-        entityId: target.entityId,
-        itemId:   ic.itemId,
-        quantity: ic.quantity ?? 1,
-      });
+    // Nothing is listening.
+    //
+    // This used to fall through to an unconditional `destroyEntity`, so an E press
+    // on loot deleted the item from the world and granted nothing. It was the
+    // live behaviour, not a hypothetical: `onPickup` was only ever assigned in
+    // `EngineBootstrapper`, which the app never calls. Leaving the item alone and
+    // saying so is the correct outcome for "no inventory is attached".
+    if (this.onPickup === null) {
+      console.warn(
+        '[PickupSystem] E pressed on a pickupable, but no onPickup handler is wired. ' +
+          'The item was left on the ground — check that the inventory stack was bootstrapped.',
+      );
+      return true;
     }
 
-    // Immediately hide prompt since target is gone.
+    // The grant is asynchronous, so the entity goes away AFTER it, not before.
+    let settled = false;
+    const settle: PickupSettle = (ok) => {
+      // First settle wins. A timeout that fires while the real answer is still in
+      // flight must not be able to then destroy the entity a second time.
+      if (settled) return;
+      settled = true;
+
+      if (!ok) {
+        // The item stays. Re-show the prompt so the player is not left standing in
+        // front of loot with no interaction affordance and no explanation.
+        this._lastPromptId = null;
+        this._updatePrompt();
+        return;
+      }
+
+      this.em.destroyEntity(result.entityId);
+
+      // Emitted on the confirmed path only. It used to fire unconditionally after
+      // the destroy, so a subscriber could not tell a pickup from a deletion.
+      if (ic.itemId) {
+        gameBus.emit('itemPicked', {
+          entityId:   result.entityId,
+          itemId:     ic.itemId,
+          quantity:   ic.quantity ?? 1,
+        });
+      }
+
+      // The target is gone, so the prompt has nothing to describe.
+      this._hidePrompt();
+    };
+
+    this.onPickup(result, settle);
+
+    // Immediately hide prompt while the request is in flight. If the grant fails,
+    // `settle(false)` puts it back.
     this._hidePrompt();
 
     return true;

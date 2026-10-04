@@ -133,7 +133,7 @@ describe('readEnhancementLevel', () => {
   });
 
   it('rejects wrongly-typed values instead of producing NaN', () => {
-    expect(readEnhancementLevel({ enhancementLevel: '7' })).to(0);
+    expect(readEnhancementLevel({ enhancementLevel: '7' })).toBe(0);
     expect(readEnhancementLevel({ enhancementLevel: Number.NaN })).toBe(0);
     expect(readEnhancementLevel({ enhancementLevel: Infinity })).toBe(0);
   });

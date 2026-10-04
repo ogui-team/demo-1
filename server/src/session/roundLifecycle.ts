@@ -25,43 +25,65 @@ interface WinnerCandidate {
 }
 
 export function createScheduledRoundState(
-  room: Pick<LobbyRoom, 'selectedMode' | 'killLimit' | 'roundDurationSec'>,
+  room: Pick<LobbyRoom, 'selectedMode' | 'killLimit' | 'roundDurationSec' | 'persistent'>,
   previousRoundNumber: number,
   now: number,
   startDelayMs: number,
 ): RoundState {
-  const roundDurationMs = room.roundDurationSec * 1000;
   const scheduledStartAt = now + startDelayMs;
+  const persistent = room.persistent === true;
+
+  // A persistent world gets no deadline. `endsAt: 0` rather than a huge number so every
+  // consumer's `endsAt - now` arithmetic collapses to "expired" and the explicit
+  // `persistent` check is the only thing that can un-expire it.
+  const roundDurationMs = persistent ? 0 : room.roundDurationSec * 1000;
 
   return {
     mode: room.selectedMode,
     status: 'warmup',
     phase: 'starting',
     roundNumber: previousRoundNumber + 1,
+    // Still the clamped number, and still meaningless for a persistent round — nothing
+    // reads it because nothing checks a kill limit here. Carried rather than zeroed so
+    // a room that is NOT persistent keeps its own value on the round it broadcasts.
     killLimit: room.killLimit,
     timeRemainingMs: roundDurationMs,
     startedAt: scheduledStartAt,
-    endsAt: scheduledStartAt + roundDurationMs,
+    endsAt: persistent ? 0 : scheduledStartAt + roundDurationMs,
     winnerId: null,
     reason: null,
+    persistent,
   };
 }
 
 export function activateRoundState(roundState: RoundState, startedAt: number, roundDurationMs: number): RoundState {
+  const persistent = roundState.persistent === true;
   return {
     ...roundState,
     status: 'active',
     phase: 'in_round',
     startedAt,
-    endsAt: startedAt + roundDurationMs,
-    timeRemainingMs: roundDurationMs,
+    endsAt: persistent ? 0 : startedAt + roundDurationMs,
+    timeRemainingMs: persistent ? 0 : roundDurationMs,
   };
 }
 
+/**
+ * Advance the round clock.
+ *
+ * `timedOut` is ALWAYS false for a persistent round, and that is the whole point of
+ * checking here rather than at the call site: this function is the only thing that ever
+ * decides a round has run out of time, so a persistent round that "runs out" has to be
+ * stopped at the source. `Math.max(0, 0 - now)` is `0`, so without the guard every
+ * persistent room would end the instant its clock was first read.
+ */
 export function advanceActiveRoundClock(
   roundState: RoundState,
   now: number,
 ): { roundState: RoundState; timedOut: boolean } {
+  if (roundState.persistent === true) {
+    return { roundState, timedOut: false };
+  }
   const timeRemainingMs = Math.max(0, roundState.endsAt - now);
   return {
     roundState: {
@@ -70,6 +92,20 @@ export function advanceActiveRoundClock(
     },
     timedOut: timeRemainingMs <= 0,
   };
+}
+
+/**
+ * Has this killer reached the round's kill limit?
+ *
+ * A FUNCTION rather than a `kills >= options.killLimit` comparison at the call site,
+ * because the answer has to be false for a persistent world and the call site has no way
+ * to know that. Left inline it would have been `killer.kills >= 1` on a persistent
+ * round, ending the world on the first kill — the same defect as the zero sentinel,
+ * one layer down.
+ */
+export function hasReachedKillLimit(kills: number, roundState: Pick<RoundState, 'killLimit' | 'persistent'>): boolean {
+  if (roundState.persistent === true) return false;
+  return kills >= roundState.killLimit;
 }
 
 export function completeRoundState(

@@ -37,6 +37,34 @@ function makeMob(overrides: Partial<FrontierPackMob> = {}): FrontierPackMob {
   }
 }
 
+describe('PackSnapshotSender.forceBuild', () => {
+  // The AoI router's global force path. It must ignore the cadence gate, because a
+  // zone change has to reach a recipient whose own phase would have skipped this
+  // frame — and it must still account and still advance the baseline, or the next
+  // scheduled send would be a full again for no reason.
+  const sender = new PackSnapshotSender();
+
+  it('builds where the cadence would have skipped', () => {
+    sender.maybeBuild({ tick: 1, timestamp: 1000, mobs: [makeMob()], healthByIndex: new Map(), previousHealthByIndex: new Map(), forceFull: true });
+
+    // 10 ms later: `maybeBuild` refuses.
+    const skipped = sender.maybeBuild({ tick: 2, timestamp: 1010, mobs: [makeMob()], healthByIndex: new Map(), previousHealthByIndex: new Map(), forceFull: false });
+    expect(skipped).toBeNull();
+
+    const forced = sender.forceBuild({ tick: 3, timestamp: 1010, mobs: [makeMob()], healthByIndex: new Map(), previousHealthByIndex: new Map(), forceFull: true });
+    expect(forced.full).toBe(true);
+    expect(forced.mobs).toHaveLength(1);
+  });
+
+  it('counts a forced build as a send, not as a skipped frame', () => {
+    const fresh = new PackSnapshotSender();
+    fresh.maybeBuild({ tick: 1, timestamp: 1000, mobs: [makeMob()], healthByIndex: new Map(), previousHealthByIndex: new Map(), forceFull: true });
+    fresh.forceBuild({ tick: 2, timestamp: 1010, mobs: [makeMob()], healthByIndex: new Map(), previousHealthByIndex: new Map(), forceFull: true });
+
+    expect(fresh.getDiagnostics()).toMatchObject({ sent: 2, skipped: 0 });
+  });
+});
+
 describe('buildPackSnapshot', () => {
   it('sends health only on a full snapshot', () => {
     const snapshot = buildPackSnapshot({

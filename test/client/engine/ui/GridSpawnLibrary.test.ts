@@ -38,10 +38,16 @@ describe('GridSpawnLibrary', () => {
     const library = new GridSpawnLibrary({ entries, onSpawn: vi.fn() });
     const root = library.getElement();
     const buttons = Array.from(root.querySelectorAll('button'));
+    // These labels are the CURRENT taxonomy, and the fixture above already agrees
+    // with it — its entries are categorised `Foliage` and `Structures`. Only this
+    // assertion was still on the previous set (`vegetation`/`structure`/`pickup`/
+    // `whitebox`), which is why it was the one thing in the file that had not been
+    // updated when the categories were renamed. A stale label list is worth
+    // matching against the fixture's own vocabulary rather than a remembered one.
     expect(buttons.map((button) => button.textContent?.split(' ')[0].toLowerCase()))
-      .toEqual(['all', 'vegetation', 'structure', 'pickup', 'whitebox']);
+      .toEqual(['all', 'primitives', 'structures', 'foliage', 'pickups']);
 
-    buttons.find((button) => button.textContent?.toLowerCase().startsWith('vegetation'))?.click();
+    buttons.find((button) => button.textContent?.toLowerCase().startsWith('foliage'))?.click();
     const cards = Array.from(root.querySelectorAll('[draggable="true"]'));
     expect(cards).toHaveLength(1);
     expect(cards[0]?.textContent).toContain('Oak');

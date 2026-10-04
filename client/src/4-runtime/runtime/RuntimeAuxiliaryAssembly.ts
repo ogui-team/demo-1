@@ -370,6 +370,30 @@ export class RuntimeAuxiliaryAssembly {
         serverStatusMonitor: { update: (dt: number) => this.updateServerStatusMonitor(dt) },
         characterActorSystem: { update: (dt: number) => this.updateCharacterSystems(dt) },
         hudSystem: { update: (dt: number) => this.updateHud(dt) },
+        /**
+         * Toolbar cooldowns.
+         *
+         * WITHOUT THIS THE METERS NEVER MOVED. `ToolbarSystem.update` existed the
+         * whole time, but nothing in the live build ever called it: the toolbar is
+         * constructed by `bootstrapInventoryStack`, which does not register with
+         * `EngineController`, and neither `bootstrapClientRuntime` nor this class
+         * listed it among the auxiliary systems — only the never-called
+         * `EngineBootstrapper` did. So the bar repainted on events (loadout,
+         * selection, pointer) and a cooldown fraction, which comes from the
+         * ability system's clock and moves on no event at all, sat frozen at
+         * whatever value the last repaint happened to read.
+         *
+         * A THUNK rather than the instance, matching `netGraph` above: this object
+         * is constructed before or after the gameplay inventory stack is bound,
+         * and a thunk resolves the system at tick time instead of capturing
+         * whatever happened to exist at registration.
+         *
+         * Placement is with the HUD because that is what it draws. It must not
+         * move below `localCamera` — the two viewmodel systems below are ordered
+         * after the camera write on purpose, and a HUD element has no business
+         * being squeezed between a camera commit and the models that read it.
+         */
+        toolbarSystem: { update: (dt: number) => Engine.getToolbarSystem()?.update(dt) },
         hitFeedback: this.hitFeedbackBridge,
         netGraph: { update: () => { if (this.netGraphBridge.isVisible()) this.netGraphBridge.update(0); } },
         multiplayerInput: { update: (dt: number) => this.multiplayerRuntime.updateInput(dt) },

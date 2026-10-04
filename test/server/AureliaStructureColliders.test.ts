@@ -83,9 +83,41 @@ describe('Aurelia structure colliders', () => {
     expect(buildAureliaStructureColliders()).toEqual(BOXES);
   });
 
-  it('gives every box a unique id', () => {
-    const ids = BOXES.map((entry) => entry.id);
-    expect(new Set(ids).size).toBe(ids.length);
+  it('gives every box an id, and keeps the ids that name ONE structure unique', () => {
+    // NOT every id unique, and deliberately so. The authored layout builds 219
+    // boxes carrying 48 distinct ids, because an id names the STRUCTURE KIND at a
+    // site rather than the box: a town's six houses are six `willowmere_house`
+    // boxes, its five wall segments five `willowmere_wall` boxes, the citadel's 75
+    // battlement blocks 75 `crownspire_battlement` boxes. `computeGeometryChecksum`
+    // ignores ids for the same reason — the client names the same geometry
+    // positionally (`aurelia-blocker-<n>`).
+    //
+    // Sharing an id is only safe while every consumer of that id is asking a
+    // question all instances answer alike, which is what the suites below do: the
+    // repeated kinds are only ever checked with `.some(...)` ("does this town have
+    // houses at all"), and the lookups that identify a SINGLE structure — the
+    // terrace, the keep, the wells, the gate arches, each outpost's tower and hall
+    // pad — must stay unique, because `boxById` resolves to whichever came first.
+    const counts = new Map<string, number>();
+    for (const entry of BOXES) {
+      expect(entry.id.length).toBeGreaterThan(0);
+      counts.set(entry.id, (counts.get(entry.id) ?? 0) + 1);
+    }
+
+    const singleStructureIds = [
+      'crownspire_terrace',
+      'crownspire_keep',
+      'crownspire_inner_hall',
+      'crownspire_keep_roof',
+      'crownspire_inner_hall_roof',
+      'verdant_platform',
+      ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_tower`),
+      ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_hall_pad`),
+      ...AURELIA_TOWN_SITES.map((site) => `${site.id}_well`),
+      ...AURELIA_TOWN_SITES.map((site) => `${site.id}_gate_arch`),
+    ];
+    const ambiguous = singleStructureIds.filter((id) => (counts.get(id) ?? 0) !== 1);
+    expect(ambiguous).toEqual([]);
   });
 
   it('gives every box finite position and POSITIVE half-extents', () => {
@@ -433,7 +465,6 @@ it('hashes the boxes, not the policy around them', () => {
 function frontierChecksum(): string {
   return new CollisionAuthoritySystem('aurelia_frontier', 'session-parity').getColliderChecksum();
 }
-});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Drift against the values the client also publishes

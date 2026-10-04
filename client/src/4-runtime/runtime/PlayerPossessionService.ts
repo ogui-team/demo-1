@@ -8,6 +8,22 @@ import { getCameraStateAdapter, setCameraAuthority } from '../../2-systems/camer
 interface PlayerPossessionServiceConfig {
   networkSyncSystem: NetworkSyncSystem;
   getMapRootNode?: () => THREE.Object3D | null;
+  /**
+   * Seeds the DOD kernel's position store for the possessed player.
+   *
+   * The kernel keeps its own position buffer, and it is the one that places the
+   * player's mesh (`MeshBindingTable.syncFromPositionBuffer`) and that
+   * `MovementIntegrateSystem` integrates velocity into. `forceLocalState` below
+   * writes only the ENTITY store, so without this the kernel entry stays wherever
+   * it was created — the origin — while the camera and the entity are at the
+   * editor camera's position. The player then walks away from the world origin
+   * instead of from where they were placed.
+   *
+   * Optional so a caller that has no kernel (the editor-only tests, and any
+   * minimal facade) keeps working unchanged.
+   */
+  syncKernelPlayerPosition?: (playerId: string, position: { x: number; y: number; z: number }) => void;
+  getLocalPlayerId?: () => string | null;
 }
 
 interface PossessionResult {
@@ -31,12 +47,30 @@ const GRAVITY_RESTORE_DELAY_MS = 100;
 export class PlayerPossessionService {
   private readonly networkSyncSystem: NetworkSyncSystem;
   private readonly getMapRootNode: (() => THREE.Object3D | null) | null;
+  private readonly syncKernelPlayerPosition: ((playerId: string, position: { x: number; y: number; z: number }) => void) | null;
+  private readonly getLocalPlayerId: (() => string | null) | null;
   private gravityRestoreTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPossessedEntityId: string | null = null;
 
   constructor(config: PlayerPossessionServiceConfig) {
     this.networkSyncSystem = config.networkSyncSystem;
     this.getMapRootNode = config.getMapRootNode ?? null;
+    this.syncKernelPlayerPosition = config.syncKernelPlayerPosition ?? null;
+    this.getLocalPlayerId = config.getLocalPlayerId ?? null;
+  }
+
+  /**
+   * Seed the kernel position store, if this service was given one.
+   *
+   * A no-op without a bridge, which is the same degradation the launch path
+   * accepts: the entity is positioned correctly either way, so the worst case is
+   * the old visual bug rather than a failed spawn.
+   */
+  private seedKernelPosition(position: { x: number; y: number; z: number }): void {
+    if (!this.syncKernelPlayerPosition) return;
+    const playerId = this.getLocalPlayerId?.() ?? null;
+    if (!playerId) return;
+    this.syncKernelPlayerPosition(playerId, position);
   }
 
   dispose(): void {
@@ -102,6 +136,7 @@ export class PlayerPossessionService {
       this.networkSyncSystem.forceLocalState(currentPosition, currentRotation, ZERO_VECTOR, {
         clearPendingInputs: true,
       });
+      this.seedKernelPosition(currentPosition);
       this.stabilizePhysicsAfterPossession(player.id, currentPosition);
       this.lastPossessedEntityId = player.id;
     }
@@ -340,6 +375,7 @@ export class PlayerPossessionService {
     this.networkSyncSystem.forceLocalState(spawnPos, rotation, ZERO_VECTOR, {
       clearPendingInputs: true,
     });
+    this.seedKernelPosition(spawnPos);
 
     this.stabilizePhysicsAfterPossession(player.id, spawnPos);
     this.lastPossessedEntityId = player.id;

@@ -1,12 +1,19 @@
 # Sprint Marathon — P0 → P1
 
-**Datum:** 2026-10-03
+**Datum:** 2026-10-03, fortgeschrieben 2026-10-04
 **Umfang:** Verdrahtungs-Fünf + Delta-Schalter (6 Punkte aus `docs/SCALE_AUDIT_30_POINTS.md`)
 **Verifikations-Modell:** Ich schreibe den Code, der User führt die Befehle aus und liefert das Ergebnis zurück.
 
+> **Nachtrag 2026-10-04 — das Arbeitsmodell ist überholt.** Der Terminal-Zugriff ist nicht mehr
+> defekt; `tsc` und `vitest` laufen. Die Einschränkung unten gilt als historische Begründung, nicht
+> mehr als Arbeitsregel. Echte Befunde seitdem: `type-check` ist grün, die Suite hatte **55 rote Tests
+> in 12 Dateien** (alle vorbestehend, keine im Netz-/Pack-Pfad), und `computeDelta` hat null
+> Aufrufer — Punkt 25 ist entgegen der Erstfassung kein Einzeiler, siehe die Korrektur in
+> `docs/SCALE_AUDIT_30_POINTS.md`.
+
 ## Warum dieses Arbeitsmodell
 
-Der Terminal-Zugriff ist auf dieser Maschine defekt (`run_in_terminal` / `run_task` →
+Der Terminal-Zugriff war auf dieser Maschine defekt (`run_in_terminal` / `run_task` →
 Exit-Code `-1073741819` = `0xC0000005` STATUS_ACCESS_VIOLATION). Damit:
 
 - **Was ich prüfen kann:** `get_errors` (TypeScript-Semantik) + Live-Browser-Probe
@@ -117,6 +124,45 @@ die für normale Entities gilt.
 
 **Reihenfolge-Abhängigkeit:** Punkt 7 vor Punkt 25. Ein AoI-Filter plus
 `forceFull = true` ist gut trennbar; beides zusammen macht einen Break unklar.
+
+**Stand 2026-10-04 — implementiert, wartet auf Messung.**
+`server/src/actor/PerPlayerPackSnapshotRouter.ts`, verdrahtet in `GameSession`, **default off**
+per `FRONTIER_PACK_AOI=1`. Telemetrie unter `/status` → `frontierPackAoi`.
+
+Zwei Dinge, die beim Bauen auffielen und die den Aufbau geändert haben:
+
+1. **Pro Empfänger statt pro Session.** Health-Baseline und Membership sind pro Spieler, weil ein
+   Delta keine Abwesenheit ausdrücken kann und `PackSnapshotInterpolator` nur bei `full`
+   reconciliert. Ein gemeinsamer Sender liefert einem neu hinzugekommenen Spieler ein Delta ohne
+   `h` für einen Mob, den er nie gesehen hat.
+2. **Der Recycle-Force ist entfernt.** `_hasRecycledPackSlot` setzte bei jeder Slot-Wiederverwendung
+   ein `full` — und Slot-Churn ist Alltag (ein Mob, der über seine Zonenkugel gelockt wird, wird
+   reclaimed und neu gespawnt). Das war in beiden Pfaden unnötig: `buildPackSnapshot` behandelt eine
+   Generationsabweichung als fehlende Baseline (sendet `h` immer), `FrontierPackInterpolator.project`
+   und `.lerpPair` verweigern Carry-over und Interpolation über eine Generationsgrenze, und
+   `FrontierPackPresenter.ensureVisual:407` setzt den Mesh neu auf. Übrig bleibt der Zonenwechsel —
+   genau der Fall, in dem Abwesenheit tatsächlich ausgedrückt werden muss.
+
+**Messung (2 Browser, muss der User fahren):**
+
+```powershell
+# Terminal 1 — Baseline, Filter AUS
+npm run dev
+node scripts/measure-pack-aoi.mjs --seconds 30 > aoi-off.json
+
+# Terminal 1 — neu starten mit Filter AN
+$env:FRONTIER_PACK_AOI=1; npm run dev
+node scripts/measure-pack-aoi.mjs --seconds 30 > aoi-on.json
+
+node scripts/compare-pack-aoi.mjs aoi-off.json aoi-on.json
+```
+
+Zwei Clients müssen dabei **weit auseinander stehen** (verschiedene Zonen). Stehen sie zusammen,
+filtert der Filter nichts und `deliveredRatio` bleibt über 0.9 — das Skript warnt dann.
+
+**Bekannte Nebenwirkung:** `m25_mob_count_agrees` in `scripts/multiplayer-scorecard.mjs` vergleicht
+die Mob-Zahlen zweier Clients und meldet unter dem Filter `fail`, weil gefilterte Zahlen pro Spieler
+unterschiedlich sein *dürfen*. In diesem Modus ist das keine Desync-Signatur.
 
 ---
 
