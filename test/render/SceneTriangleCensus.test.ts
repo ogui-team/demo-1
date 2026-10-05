@@ -4,7 +4,6 @@ import {
   assertTriangleBudget,
   censusScene,
   DEFAULT_TRIANGLE_BUDGET,
-  formatCensus,
 } from '../../client/src/2-systems/render/SceneTriangleCensus'
 
 /**
@@ -112,16 +111,5 @@ describe('censusScene', () => {
     expect(() => assertTriangleBudget(censusScene(scene), 1000)).toThrow(/terrain_chunk_high/)
     expect(() => assertTriangleBudget(censusScene(scene), 10_000)).not.toThrow()
     expect(DEFAULT_TRIANGLE_BUDGET).toBeGreaterThan(1000)
-  })
-
-  it('summarises a census into one log line', () => {
-    const scene = new THREE.Scene()
-    const mesh = new THREE.Mesh(meshWithTriangles(1000), new THREE.MeshBasicMaterial())
-    mesh.name = 'terrain'
-    scene.add(mesh)
-
-    const line = formatCensus(censusScene(scene))
-    expect(line).toContain('1000 visible tris')
-    expect(line).toContain('terrain:1000')
   })
 })

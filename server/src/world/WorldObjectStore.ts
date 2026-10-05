@@ -117,7 +117,16 @@ export type WorldObjectRejectReason =
   | 'not_held_by_you'
   | 'already_held_by_you'
   | 'out_of_range'
-  | 'invalid_position';
+  | 'invalid_position'
+  /**
+   * The object is server-owned and carries no player contents: a loot drop, or a
+   * static collider the client asked for.
+   *
+   * Its own reason rather than a reuse of `invalid_position`, because "you may not
+   * pick this up" and "that move was nonsense" call for different client reactions
+   * — the first must not be retried, the second should be.
+   */
+  | 'not_grabbable';
 
 export type WorldObjectIntentResult =
   | { accepted: true; object: ManagedWorldObject; clamped: boolean }
@@ -221,10 +230,28 @@ export class WorldObjectStore {
    * Range is checked against `holderPosition` rather than trusted from the
    * client, because the client's raycast reach (34 m) is far wider than the
    * server's grab range and the difference is exactly where cheating lives.
+   *
+   * SERVER-OWNED OBJECTS ARE NOT GRABBABLE, and that check is here rather than in
+   * the session's command layer because the flag is written by the store's own
+   * `upsert` and read by the store's own `claim` — a caller that skipped it would
+   * be the only thing standing between a loot drop and a player carrying it.
+   *
+   * The flag exists because the drop is not a prop. A crate on the ground is a
+   * thing the world owns and a player may pick up; a loot drop is a thing the
+   * AUTHORITY owns, registered in `dropPickupStore` with a cooldown and consumed
+   * by id. Letting one be grabbed makes its position a client's decision: a player
+   * picks the drop up, walks to the one other player, puts it at their feet, and
+   * the per-drop cooldown that makes two players on one corpse a *rule* becomes
+   * something the winner arranges. It also produced a concrete bug on the client:
+   * the drag arrives as `WORLD_OBJECT_UPDATE`, which registered a movement collider
+   * for the drop — a 35 cm box under a player standing near their own loot.
    */
   claim(objectId: string, playerId: string, holderPosition: Vec3): WorldObjectIntentResult {
     const object = this.objects.get(objectId);
     if (!object) return { accepted: false, reason: 'not_found' };
+    if (object.serverAuthoritative) {
+      return { accepted: false, reason: 'not_grabbable' };
+    }
     if (object.holderPlayerId && object.holderPlayerId !== playerId) {
       return { accepted: false, reason: 'held_by_other' };
     }

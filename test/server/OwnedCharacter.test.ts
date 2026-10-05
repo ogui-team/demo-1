@@ -62,19 +62,75 @@ describe('a character is created once and owned', () => {
     expect(character.characterId).toMatch(/^chr_[0-9a-f]{32}$/)
   })
 
-  it('does NOT let a second call replace the sheet — first write wins', () => {
-    // This is the property that makes it an authority rather than a suggestion. If it merged,
-    // `POST /characters` would be an unrestricted respec endpoint, and respec has rules
-    // (a recruiter, a cost, a cooldown) that do not exist yet.
+  it('does NOT let a second call replace a PLAYED sheet — first write wins, then the lock', () => {
+    // This is what makes it an authority rather than a suggestion. If it merged, `POST
+    // /characters` would be an unrestricted respec endpoint, and a player could enter as a
+    // Vanguard and re-enter as an Arcanist on the same run.
     const store = new InMemoryCharacterStore()
     const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia', archetypeId: 'vanguard' }))
-    const second = store.createOrFetch('usr_abc', sheet({ name: 'Cheater', archetypeId: 'arcanist', allocation: { ...FRONTIER_ARCHETYPES.arcanist.baseAllocation } }))
+    store.markPlayed(first.character.characterId, 1_000)
+
+    const second = store.createOrFetch('usr_abc', sheet({
+      name: 'Cheater',
+      archetypeId: 'arcanist',
+      allocation: { ...FRONTIER_ARCHETYPES.arcanist.baseAllocation },
+    }))
 
     expect(second.created).toBe(false)
+    expect(second.locked).toBe(true)
+    expect(second.updated).toBe(false)
     expect(second.character.characterId).toBe(first.character.characterId)
     expect(second.character.name).toBe('Aurelia')
     expect(second.character.archetypeId).toBe('vanguard')
     expect(store.count()).toBe(1)
+  })
+
+  it('lets an UNPLAYED character be re-entered freely', () => {
+    // The rule is "editable until it has been PLAYED", not "editable once". Locking a
+    // character nobody has used protects nothing, because no world state can depend on it yet —
+    // and the previous "never editable" behaviour produced a silent failure, where a player who
+    // changed their sheet after their first join watched the server ignore it forever.
+    const store = new InMemoryCharacterStore()
+    const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia', archetypeId: 'vanguard' }))
+    expect(first.character.playedAt).toBeNull()
+
+    const second = store.createOrFetch('usr_abc', sheet({
+      name: 'Renamed',
+      archetypeId: 'arcanist',
+      allocation: { ...FRONTIER_ARCHETYPES.arcanist.baseAllocation },
+    }))
+
+    expect(second.updated).toBe(true)
+    expect(second.locked).toBe(false)
+    expect(second.character.characterId).toBe(first.character.characterId)
+    expect(second.character.name).toBe('Renamed')
+    expect(second.character.archetypeId).toBe('arcanist')
+    expect(store.count()).toBe(1)
+  })
+
+  it('reports updated:false when a re-entry changes nothing, so updatedAt means something', () => {
+    // Otherwise every join writes the file and `updatedAt` becomes a clock reading rather than a
+    // record of intent — a silent disk write per lobby entry and a bug nobody can reproduce.
+    const store = new InMemoryCharacterStore()
+    store.createOrFetch('usr_abc', sheet(), 500)
+
+    const again = store.createOrFetch('usr_abc', sheet(), 900)
+    expect(again.updated).toBe(false)
+    expect(again.character.updatedAt).toBe(500)
+  })
+
+  it('ignores hardcore, jobId and gender changes once played, like every other field', () => {
+    // The three fields that only just gained a route to the server. If the lock covered the
+    // stats but not these, a player could flip their permadeath flag after the run started.
+    const store = new InMemoryCharacterStore()
+    const first = store.createOrFetch('usr_abc', sheet({ hardcore: false, jobId: 'neutral', gender: 'neutral' }))
+    store.markPlayed(first.character.characterId, 1_000)
+
+    const second = store.createOrFetch('usr_abc', sheet({ hardcore: true, jobId: 'thief', gender: 'feminine' }))
+    expect(second.locked).toBe(true)
+    expect(second.character.hardcore).toBe(false)
+    expect(second.character.jobId).toBe('neutral')
+    expect(second.character.gender).toBe('neutral')
   })
 
   it('gives two identities different characters', () => {
@@ -341,6 +397,140 @@ describe('characters survive a restart', () => {
     store.createOrFetch('usr_abc', sheet())
     store.findByOwner('usr_abc')
     expect(fs.statSync(file).mtimeMs).toBe(afterCreate)
+  })
+})
+
+describe('the lock is played, not created', () => {
+  it('is not locked by creation', () => {
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet())
+    expect(character.playedAt).toBeNull()
+  })
+
+  it('is set by markPlayed, which is what the join path calls', () => {
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet())
+    expect(store.markPlayed(character.characterId, 1_700_000_000_000)).toBe(true)
+    expect(store.findByOwner('usr_abc')?.playedAt).toBe(1_700_000_000_000)
+  })
+
+  it('is idempotent, so a hundred rejoins of a persistent frontier cost one write', () => {
+    // The reason `markPlayed` RETURNS whether it changed anything: `FileCharacterStore` persists
+    // on the transition only. A store that wrote per join would turn "come back to your world"
+    // into a disk write per reconnect.
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet())
+    expect(store.markPlayed(character.characterId, 1_000)).toBe(true)
+    for (let i = 0; i < 100; i += 1) {
+      expect(store.markPlayed(character.characterId, 2_000 + i)).toBe(false)
+    }
+    expect(store.findByOwner('usr_abc')?.playedAt).toBe(1_000)
+  })
+
+  it('does not un-lock a character, and does not move its first-played time', () => {
+    // `playedAt` records WHEN it was first used. Rewriting it on every join would make it a
+    // "last seen" field, which reads as a respec window that reopens every session.
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet())
+    store.markPlayed(character.characterId, 1_000)
+    store.markPlayed(character.characterId, 9_999)
+    expect(store.findByOwner('usr_abc')?.playedAt).toBe(1_000)
+  })
+
+  it('is false for a characterId nobody owns', () => {
+    const store = new InMemoryCharacterStore()
+    expect(store.markPlayed('chr_' + 'b'.repeat(32), 1_000)).toBe(false)
+  })
+
+  it('survives a restart as LOCKED, not as editable', () => {
+    const file = tempRecordFile('characters.json')
+    const before = new FileCharacterStore(file)
+    const { character } = before.createOrFetch('usr_abc', sheet({ name: 'Aurelia' }))
+    before.markPlayed(character.characterId, 1_700_000_000_000)
+
+    const afterRestart = new FileCharacterStore(file)
+    const again = afterRestart.createOrFetch('usr_abc', sheet({ name: 'Renamed' }))
+    expect(again.locked).toBe(true)
+    expect(again.character.name).toBe('Aurelia')
+    expect(again.character.playedAt).toBe(1_700_000_000_000)
+  })
+
+  it('writes to disk exactly once for the first play and never again', () => {
+    const file = tempRecordFile('characters.json')
+    const store = new FileCharacterStore(file)
+    const { character } = store.createOrFetch('usr_abc', sheet())
+    const afterCreate = fs.statSync(file).mtimeMs
+
+    store.markPlayed(character.characterId, Date.now())
+    const afterPlay = fs.statSync(file).mtimeMs
+
+    for (let i = 0; i < 5; i += 1) store.markPlayed(character.characterId, Date.now())
+    expect(fs.statSync(file).mtimeMs).toBe(afterPlay)
+    // The create itself still wrote; the lock is an ADDITIONAL write, not a replacement.
+    expect(afterPlay).toBeGreaterThanOrEqual(afterCreate)
+  })
+})
+
+describe('a sheet written before the lock existed is treated as unplayed', () => {
+  it('migrates a record with no playedAt rather than rejecting it', () => {
+    // Rejecting would delete a real character. Every sheet created before this field existed
+    // lacks it, and "has not been played" is the honest reading of a record that predates the
+    // concept. The failure mode of getting this wrong is a `console.error` and a player who has
+    // lost their character, with nothing to connect the two.
+    const file = tempRecordFile('characters.json')
+    fs.writeFileSync(file, JSON.stringify([{
+      characterId: 'chr_cccccccccccccccccccccccccccccccc',
+      ownerUserId: 'usr_legacy',
+      name: 'Legacy',
+      archetypeId: 'vanguard',
+      allocation: { strength: 12, dexterity: 10, vitality: 20, energy: 13 },
+      hardcore: false,
+      jobId: 'neutral',
+      gender: 'neutral',
+      createdAt: 1,
+      updatedAt: 1,
+    }], null, 2), 'utf-8')
+
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const store = new FileCharacterStore(file)
+      const loaded = store.findByOwner('usr_legacy')
+      expect(loaded).not.toBeNull()
+      expect(loaded?.playedAt).toBeNull()
+
+      // And it is therefore still editable, which is the point of the migration.
+      const again = store.createOrFetch('usr_legacy', sheet({ name: 'Renamed' }))
+      expect(again.locked).toBe(false)
+      expect(again.updated).toBe(true)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('rejects a playedAt that is present but not a finite number', () => {
+    // Absent migrates; PRESENT AND WRONG is corruption, and repairing it to null would silently
+    // unlock somebody who has been playing for a week.
+    const file = tempRecordFile('characters.json')
+    fs.writeFileSync(file, JSON.stringify([{
+      characterId: 'chr_dddddddddddddddddddddddddddddddd',
+      ownerUserId: 'usr_bad',
+      name: 'Bad',
+      archetypeId: 'vanguard',
+      allocation: { strength: 12, dexterity: 10, vitality: 20, energy: 13 },
+      hardcore: false,
+      jobId: 'neutral',
+      gender: 'neutral',
+      playedAt: 'yesterday',
+      createdAt: 1,
+      updatedAt: 1,
+    }], null, 2), 'utf-8')
+
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(new FileCharacterStore(file).findByOwner('usr_bad')).toBeNull()
+    } finally {
+      error.mockRestore()
+    }
   })
 })
 

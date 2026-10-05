@@ -73,6 +73,7 @@ Fast reference for common dev tasks (bookmarks this!)
 **[01_GUIDES/](01_GUIDES/)** — Practical tutorials and setup guides
 
 - **[DEVELOPER_GUIDE.md](01_GUIDES/DEVELOPER_GUIDE.md)** — Development setup & workflow
+- **[ADDING_MODELS.md](01_GUIDES/ADDING_MODELS.md)** — Adding a procedural model (no asset files; registry, material rules, validator)
 - **[DEBUGGING.md](01_GUIDES/DEBUGGING.md)** — Debugging strategies (includes F6 debug menu)
 - **[ADMIN_PANEL.md](01_GUIDES/ADMIN_PANEL.md)** — Unified admin & debug panel (Ctrl+Shift+D): cheats, spawner, time control, console
 - **[EDITOR_QUICK_START.md](01_GUIDES/EDITOR_QUICK_START.md)** — In-game editor tutorial

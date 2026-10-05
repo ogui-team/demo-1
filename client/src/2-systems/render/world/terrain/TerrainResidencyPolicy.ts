@@ -62,7 +62,7 @@
  * was written at the origin, where a missing conversion produces the right answer
  * by coincidence. There is now a case at 500 km.
  */
-import { SECTOR_SIZE_METRES } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
+import { sectorOriginToWorld } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
 
 /**
  * Detail tiers, matched to `TerrainChunkPool`'s tiers. Duplicated rather than
@@ -332,22 +332,33 @@ export class TerrainResidencyPolicy {
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index];
       if (candidate === undefined) continue;
+      // SECTOR INDEX → METRES, via the function that owns the conversion.
+      //
+      // This used to inline `candidate.sectorX * SECTOR_SIZE_METRES`, the same
+      // arithmetic written a third time in this subsystem — one file away from the
+      // comment below describing exactly the bug that duplication causes. The
+      // `SectorCoordinate` helpers that define it had no caller in the repo.
+      //
+      // Called ONCE per candidate and both axes read off the result: this is a
+      // small short-lived object on a rebase-sized loop (~(2r+1)^2 candidates, and
+      // `plan()` runs on origin change, not per frame), so the single allocation
+      // is not worth a second call or a hand-rolled copy.
+      const candidateMetres = sectorOriginToWorld({ sx: candidate.sectorX, sy: 0, sz: candidate.sectorZ });
       const distanceSquared = nearestCornerDistanceSquared(
         observerX,
         observerZ,
-        // SECTOR INDEX → METRES. `SectorRequest.sectorX` is a grid coordinate
-        // (the store's own doc says "in RENDER-sector coordinates"), while
-        // `nearestCornerDistanceSquared` subtracts CHUNK_RADIUS_METRES and so
-        // requires metres. Passing the index straight through compares metres
-        // against sectors, which silently works near the origin and is
-        // catastrophically wrong everywhere else: at 18 km from the origin every
-        // candidate measures ~16 km away, every one falls outside the 6 km
-        // horizon, and the world unloads completely. The visible symptom is a
-        // total blackout the moment the player walks more than about one sector
-        // from spawn — which is why it survived a self-test that never left the
-        // origin.
-        candidate.sectorX * SECTOR_SIZE_METRES,
-        candidate.sectorZ * SECTOR_SIZE_METRES,
+        // `SectorRequest.sectorX` is a grid coordinate (the store's own doc says
+        // "in RENDER-sector coordinates"), while `nearestCornerDistanceSquared`
+        // subtracts CHUNK_RADIUS_METRES and so requires metres. Passing the index
+        // straight through compares metres against sectors, which silently works
+        // near the origin and is catastrophically wrong everywhere else: at 18 km
+        // from the origin every candidate measures ~16 km away, every one falls
+        // outside the 6 km horizon, and the world unloads completely. The visible
+        // symptom is a total blackout the moment the player walks more than about
+        // one sector from spawn — which is why it survived a self-test that never
+        // left the origin.
+        candidateMetres.x,
+        candidateMetres.z,
       );
       const lod = detailForDistance(distanceSquared, this.rings);
       if (lod === null) continue;
@@ -400,15 +411,16 @@ export class TerrainResidencyPolicy {
       if (key === undefined || key < 0) continue;
       const sector = keyToSector(key);
       if (sector === null) continue;
+      const sectorMetres = sectorOriginToWorld({ sx: sector.sectorX, sy: sector.sectorY, sz: sector.sectorZ });
       const distanceSquared = nearestCornerDistanceSquared(
         observerX,
         observerZ,
-        // Same sector-index → metres conversion as the load pass. Leaving this one
-        // out would make eviction distance wrong in the opposite direction:
-        // every resident chunk would measure as astronomically far and be evicted
-        // the frame the observer moved.
-        sector.sectorX * SECTOR_SIZE_METRES,
-        sector.sectorZ * SECTOR_SIZE_METRES,
+        // Same sector-index → metres conversion as the load pass, through the
+        // same owner. Leaving this one out would make eviction distance wrong in
+        // the opposite direction: every resident chunk would measure as
+        // astronomically far and be evicted the frame the observer moved.
+        sectorMetres.x,
+        sectorMetres.z,
       );
       if (distanceSquared < this.evictHysteresisSquared) continue;
       const slot = scratch.evictionCount;

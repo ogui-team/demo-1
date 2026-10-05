@@ -68,6 +68,12 @@ interface WorldObjectAuthorityAdapter {
   requestWorldObjectGrab?(authorityIdOrEntityId: string): boolean;
   requestWorldObjectRelease?(authorityIdOrEntityId: string): boolean;
   getLocalPlayerId?(): string | null;
+  /**
+   * Is this a server-owned loot drop? Optional for the same reason as the rest:
+   * absent means "no authority service", which is the offline path, and offline
+   * drops are locally owned and genuinely grabbable.
+   */
+  isServerDropEntity?(idOrAuthorityId: string): boolean;
 }
 
 /**
@@ -671,6 +677,19 @@ export class PhysGunSystem implements RoutedInputHandler {
     if (entity.type === 'LocalPlayer' || entity.type === 'RemotePlayer') return false;
     if (entity.type === 'WorldGround' || entity.type === 'EditorObject_Floor') return false;
     if (typeof entity.hasComponent === 'function' && entity.hasComponent('locked')) {
+      return false;
+    }
+    // Loot is not a prop. The server refuses a grab on anything it owns
+    // (`WorldObjectStore.claim` checks `serverAuthoritative`), and a drop is
+    // grabbable-LOOKING: mesh, in the entity list, sitting under the crosshair, so
+    // the refusal would fire every time a player points at their own loot. This is
+    // the client asking first. The server's check is still the boundary — this one
+    // only keeps the refusal routine.
+    //
+    // Deliberately keyed on the DROP flag rather than on "was this replicated":
+    // server-placed crates are replicated too, and refusing those would take crate
+    // handling away from the game.
+    if (this.worldObjectAuthority?.isServerDropEntity?.(entity.id)) {
       return false;
     }
     // Projectile effects and similar transient visuals are grabbable-looking:

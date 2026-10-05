@@ -20,6 +20,8 @@
 // that reason.
 
 import type { FlythroughCameraSystem } from '@engine/2-systems/render/cinematic';
+import type * as THREE from 'three';
+import { censusScene, type SceneCensus } from '@engine/2-systems/render/SceneTriangleCensus';
 
 export interface FlythroughProbeReading {
   readonly active: boolean;
@@ -39,9 +41,32 @@ export interface FlythroughProbeReading {
   readonly terrainTriangleNote: string;
 }
 
+export interface FlythroughSceneCensusReading {
+  /** False when the fly-through has no scene to walk yet. `reason` says why. */
+  readonly available: boolean;
+  readonly reason: string;
+  readonly census: SceneCensus | null;
+}
+
 export interface FlythroughProbe {
   isActive(): boolean;
   read(): FlythroughProbeReading;
+  /**
+   * Per-object triangle attribution for the scene the fly-through is looking at.
+   *
+   * WHY IT LIVES HERE
+   * -----------------
+   * `read()` reports one triangle total, and a total cannot settle an argument
+   * about what to optimise next: "1.26M triangles" is consistent with a hundred
+   * streaming terrain sectors and with one enormous unsplit mesh. The engine
+   * exposes no scene handle anywhere (`window.__scene` is declared in types and
+   * assigned nowhere), so this probe — the one surface built to be read from
+   * outside — is the only place a per-object breakdown can be obtained without
+   * inventing a second measurement path.
+   *
+   * It is a snapshot, not a series: frame-varying budgets belong to the sweep.
+   */
+  census(): FlythroughSceneCensusReading;
 }
 
 declare global {
@@ -74,6 +99,16 @@ export function publishFlythroughProbe(system: FlythroughCameraSystem, host: {
   getShot: () => { index: number; count: number; title: string };
   getVerdict: () => string;
   getTerrainNote: () => string;
+  /**
+   * The scene the fly-through is looking at, for the per-object census.
+   *
+   * Taken from the host rather than the system because that is where the scene
+   * lives: `FlythroughHost.getScene()` is the engine capability the system is
+   * *given*. Reading it off the system would be a second path to the same
+   * object, and two paths to one scene is how a caller ends up censusing a
+   * different graph than the one being rendered.
+   */
+  getScene: () => THREE.Scene | null;
 }): FlythroughProbe {
   const probe: FlythroughProbe = {
     isActive: () => system.isActive(),
@@ -101,6 +136,15 @@ export function publishFlythroughProbe(system: FlythroughCameraSystem, host: {
         verdict: host.getVerdict(),
         terrainTriangleNote: host.getTerrainNote(),
       };
+    },
+    census: (): FlythroughSceneCensusReading => {
+      const scene = host.getScene();
+      if (!scene) {
+        // Observable rather than a bare null: "no census" and "zero triangles"
+        // must never look the same.
+        return { available: false, reason: 'the fly-through has no scene yet', census: null };
+      }
+      return { available: true, reason: '', census: censusScene(scene) };
     },
   };
 

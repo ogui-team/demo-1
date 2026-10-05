@@ -38,6 +38,7 @@ import {
   PACK_ARCHETYPES_BY_ID,
   type FrontierMobDeath,
   type FrontierPackMob,
+  type FrontierPackWorldState,
   type PackZone,
 } from '../actor/FrontierPackRuntime';
 import { createLootRoller, PICKUP_COOLDOWN_MS } from '../actor/FrontierLootTable';
@@ -218,6 +219,47 @@ const ROUND_START_DELAY_MS = 1200;
 const SHIELD_DASH_HORIZONTAL_IMPULSE = PHYSICS_CONSTANTS.SHIELD_DASH_HORIZONTAL_IMPULSE;
 const ALLOW_DEBUG_STATUS_HOOKS = process.env.NODE_ENV !== 'production' && process.env.DISABLE_DEBUG_STATUS_HOOKS !== '1';
 
+/**
+ * Validate a metadata bag into the subset that survives a round trip.
+ *
+ * ONE implementation for two callers that must agree: a placed drop's metadata
+ * (read back when the loot is picked up) and an inventory row's metadata (read
+ * when that row is dropped). They were the same five lines duplicated, and the
+ * duplication was already costing a bug — the drop path validated and the
+ * inventory-drop path did not, so a +12 corrupted weapon dropped by hand lost its
+ * roll on the way to the floor and came back as a plain +0.
+ *
+ * Every field is checked rather than trusted. The bag is server-written in both
+ * cases, but it round-trips through the wire and the disk, and a value that
+ * survived that is not automatically a value worth crediting. An out-of-range
+ * level is DROPPED, not clamped: a clamp would hide a bug, and here a hidden bug
+ * is a weapon that silently stops being worth anything.
+ *
+ * Returns undefined rather than an empty bag when nothing valid survives, because
+ * that is the signal `hasPerInstanceState` reads to decide the item may stack.
+ */
+function sanitizeCreditedItemMetadata(raw: unknown): CreditedItemMetadata | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const metadata = raw as Record<string, unknown>;
+
+  const bag: CreditedItemMetadata = {};
+  const level = metadata.enhancementLevel;
+  if (typeof level === 'number' && Number.isInteger(level) && level >= 0 && level <= MAX_ENHANCEMENT_LEVEL) {
+    bag.enhancementLevel = level;
+  }
+  if (typeof metadata.isCorrupted === 'boolean') {
+    bag.isCorrupted = metadata.isCorrupted;
+  }
+  if (Array.isArray(metadata.affixes)) {
+    bag.affixes = metadata.affixes.filter((entry): entry is string => typeof entry === 'string');
+  }
+  if (typeof metadata.sourceTableId === 'string' && metadata.sourceTableId.length > 0) {
+    bag.sourceTableId = metadata.sourceTableId;
+  }
+
+  if (Object.keys(bag).length === 0) return undefined;
+  return bag;
+}
 
 export class GameSession {
   readonly sessionId: string;
@@ -944,6 +986,16 @@ export class GameSession {
     // nowhere to come from.
     if (action === 'inventory_drop' || action === 'INVENTORY_DROP') {
       this._handleInventoryDrop(actor, data);
+      return;
+    }
+
+    // ─ Phase 4: toolbar pins ─────────────────────────────────────────────────
+    // Beside the drop action because both are "the player rearranged something and
+    // the server now owns it". A session action rather than a top-level message, for
+    // the same reason the drop is: the connection layer has no inventory, so a
+    // top-level handler could only echo what the client claimed.
+    if (action === 'inventory_toolbar_pins' || action === 'INVENTORY_TOOLBAR_PINS') {
+      this._handleToolbarPins(actor, data);
       return;
     }
 
@@ -2335,6 +2387,13 @@ export class GameSession {
     const itemId = item.itemId;
     const quantity = Math.max(1, Math.trunc(item.quantity ?? 1));
 
+    // The smith roll rides OUT with the drop. Without this a +12 corrupted weapon
+    // dropped by hand lands as a plain stackable and is credited through `givePlain`
+    // on pickup, so the roll is gone for good — the same silent loss
+    // `ServerInventoryWriter` exists to prevent, reached by a different door. The
+    // mob-kill path has always forwarded it; this is the hand-drop path catching up.
+    const instanceMetadata = sanitizeCreditedItemMetadata(item.metadata);
+
     const result = inventoryManager.dropItem(actor.id, instanceId);
     if (!result.ok) {
       this._sendTo(actor.ws, { type: 'INVENTORY_ERROR', reason: result.reason });
@@ -2354,6 +2413,10 @@ export class GameSession {
       itemId,
       quantity,
       position,
+      // `undefined` rather than a spread, because `buildDropWorldObject` treats an
+      // absent level and `enhancementLevel: 0` as different things: the first is a
+      // stackable plain item, the second is a distinct +0 instance.
+      ...(instanceMetadata ?? {}),
     });
 
     this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: result.inventory });
@@ -2369,6 +2432,41 @@ export class GameSession {
    * between "the game ate my drop" and "loot pickup is not wired to the server
    * inventory yet".
    */
+  /**
+   * The player's toolbar pin arrangement, as a server fact.
+   *
+   * BEFORE: `ToolbarSystem` kept a `Map` in client RAM. It was the last piece of
+   * loadout state the server did not own, which meant the hotbar reset to inventory
+   * order on every reconnect — a "cosmetic" detail that quietly determines which
+   * slot your best gun is on when a fight starts.
+   *
+   * The whole map arrives, not a delta: the client owns the arrangement while the
+   * player drags it, it knows the complete state, and "unpin everything" has no
+   * expression as a single-pin message.
+   *
+   * Validation is entirely `setToolbarPins`'s — bad slot keys, non-instance values,
+   * one instance in two slots, and a pin on an item the player does not hold are all
+   * dropped there, not filtered here. Filtering twice is how the two copies drift.
+   * A refused pin therefore does not fail the whole request: the client's optimistic
+   * map is replaced by the sync that follows, so a pin the server would not take
+   * visibly reverts instead of silently disagreeing.
+   */
+  private _handleToolbarPins(actor: PlayerState, data: Record<string, unknown>): void {
+    const raw = (data as { pins?: unknown }).pins;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      // Not an error worth a dedicated message: the client always sends an object,
+      // and a malformed one is replaced by the sync below either way.
+      this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(actor.id) });
+      return;
+    }
+
+    inventoryManager.setToolbarPins(actor.id, raw);
+    // The answer rides on the ordinary inventory sync rather than a new message
+    // type: the pins ARE part of the inventory document now, so a second channel
+    // carrying them would be a second source of truth for one fact.
+    this._sendTo(actor.ws, { type: 'INVENTORY_SYNC', inventory: inventoryManager.getOrCreate(actor.id) });
+  }
+
   private _handleItemPickupIntent(actor: PlayerState, data: Record<string, unknown>): void {
     const dropId = typeof data.id === 'string' ? data.id.trim() : '';
     if (!dropId) return;
@@ -2757,5 +2855,39 @@ getProtocolHandshake(): {
    */
   isPersistentWorld(): boolean {
     return this.room.persistent === true;
+  }
+
+  /**
+   * Capture the mob population for persistence, or null when there is nothing to capture.
+   *
+   * Null until the zone table has been armed, which is the honest answer rather than an empty
+   * population: a session whose zones are not yet set has no world to save, and writing an empty
+   * snapshot would overwrite a good one with nothing.
+   */
+  exportFrontierPackState(): FrontierPackWorldState | null {
+    if (!this.frontierPackZonesArmed) return null;
+    return this.frontierPackRuntime.exportMobState();
+  }
+
+  /**
+   * Restore a captured population. Mob records in zones this build does not define are dropped,
+   * and the count is returned so the caller can report it.
+   *
+   * THE ZONE CHECK IS NOT DEFENSIVENESS, IT IS CORRECTNESS. Zones come from the shared contract
+   * at build time and are deliberately NOT persisted, so a mob standing in a zone that no longer
+   * exists would have no anchor to return to and a wander radius measured from nothing. Dropping
+   * is observable; restoring it anyway is not.
+   */
+  importFrontierPackState(state: FrontierPackWorldState): { restored: number; dropped: number } | null {
+    // ARMS THE ZONES FIRST, rather than returning null because they are not armed yet.
+    //
+    // `_armFrontierPackZones` is idempotent and derived entirely from `AURELIA_SPAWN_ZONES`, so
+    // calling it here is safe — and it has to happen here, because "which zones exist" is exactly
+    // what decides which saved mobs may be restored. Waiting for the first tick meant this method
+    // returned null on the only call anyone makes, which is a restore that silently does nothing
+    // and logs nothing.
+    this._armFrontierPackZones();
+    const known = new Set(this.frontierPackRuntime.getZones().map((zone) => zone.id));
+    return this.frontierPackRuntime.importMobState(state, (mob) => known.has(mob.zoneId));
   }
 }

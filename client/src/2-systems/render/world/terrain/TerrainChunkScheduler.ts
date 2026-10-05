@@ -35,7 +35,7 @@
 // allocates its scratch ONCE and then does not allocate again for the process's
 // life.
 
-import { SECTOR_SIZE_METRES } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
+import { SECTOR_SIZE_METRES, worldToSector } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
 import type { RenderOriginShift } from '../RenderOriginShift';
 import { TerrainChunkStore, type OriginApplier } from './TerrainChunkStore';
 import {
@@ -185,8 +185,16 @@ export class TerrainChunkScheduler {
     // second conversion anywhere else would silently double-shift it.
     this.renderX = observer.x - originX;
     this.renderZ = observer.z - originZ;
-    this.sectorX = Math.floor(this.renderX / SECTOR_SIZE_METRES);
-    this.sectorZ = Math.floor(this.renderZ / SECTOR_SIZE_METRES);
+    // Delegates to the sector owner instead of re-deriving
+    // `Math.floor(render / SECTOR_SIZE_METRES)`. This inlined copy sat beside a
+    // comment explaining that a second conversion anywhere else would silently
+    // double-shift the stream — and `SectorCoordinate.worldToSector`, the one
+    // place that conversion is defined and guarded, had no caller in the repo.
+    // Y is zero: render space is horizontal for streaming purposes, and this
+    // scheduler has no vertical term to convert.
+    const renderSector = worldToSector({ x: this.renderX, y: 0, z: this.renderZ });
+    this.sectorX = renderSector.sx;
+    this.sectorZ = renderSector.sz;
 
     // Rebuild candidates around the CURRENT render sector. Mutated in place
     // rather than reallocated; the array is sized for `sectorRadius` at

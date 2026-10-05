@@ -1189,7 +1189,151 @@ export class FrontierPackRuntime {
       occupancyRatio: this.mobs.size / MAX_FRONTIER_PACK_ACTORS,
     };
   }
+
+  /**
+   * Capture the population, for persistence.
+   *
+   * DEEP COPIES every field. A shallow snapshot would share each mob's `position` object with the
+   * live record, so a mob that took one step between the capture and the serialization would write
+   * its new position into the snapshot — and the file on disk would then disagree with what the
+   * process believed it had saved, with no way to tell which of the two is the bug.
+   */
+  exportMobState(): FrontierPackWorldState {
+    const generations = new Array<number>(MAX_FRONTIER_PACK_ACTORS);
+    for (let index = 0; index < MAX_FRONTIER_PACK_ACTORS; index += 1) {
+      generations[index] = this.slotGeneration[index];
+    }
+
+    const mobs: FrontierPackMob[] = [];
+    for (const mob of this.mobs.values()) {
+      mobs.push({
+        index: mob.index,
+        generation: mob.generation,
+        archetypeId: mob.archetypeId,
+        zoneId: mob.zoneId,
+        position: { ...mob.position },
+        spawnPosition: { ...mob.spawnPosition },
+        rotation: { ...mob.rotation },
+        health: mob.health,
+        state: mob.state,
+        targetPlayerId: mob.targetPlayerId,
+        stateSeconds: mob.stateSeconds,
+        wanderPhase: mob.wanderPhase,
+        wanderRadius: mob.wanderRadius,
+      });
+    }
+
+    return { slotGeneration: generations, mobs };
+  }
+
+  /**
+   * Put a captured population back.
+   *
+   * `accept` decides which records are legal, and returning `false` DROPS one. That is what the
+   * zone check uses: zones are authored in the shared contract rather than persisted, so a mob
+   * standing in a zone this build no longer defines cannot be restored — and quietly restoring
+   * it anyway would produce a mob whose home does not exist and whose wander radius is measured
+   * from nothing. Dropping it is observable because the count is returned.
+   *
+   * REPLACES rather than merges. A merge would leave any mob present in the live map but absent
+   * from the snapshot alive and never written to disk, which is the "written somewhere the server
+   * then forgot" failure this whole exercise exists to fix.
+   *
+   * Rebuilds the free list and the SoA arrays here rather than leaving both to the next tick, so
+   * a caller that restores and immediately snapshots gets a consistent answer from each.
+   */
+  importMobState(
+    state: FrontierPackWorldState,
+    accept: (mob: FrontierPackMob) => boolean = () => true,
+  ): { restored: number; dropped: number } {
+    this.mobs.clear();
+
+    for (let index = 0; index < MAX_FRONTIER_PACK_ACTORS; index += 1) {
+      const generation = state.slotGeneration[index];
+      // 0 is never legitimate here — the constructor starts every slot at 1 precisely so that a
+      // `g` of 0 on the wire is a malformed record rather than a first use of a slot. A file that
+      // says 0 is therefore corruption, and 1 is the safe floor.
+      this.slotGeneration[index] = typeof generation === 'number' && Number.isFinite(generation) && generation > 0
+        ? generation & 0xffff
+        : 1;
+    }
+
+    let restored = 0;
+    let dropped = 0;
+    for (const candidate of state.mobs) {
+      if (candidate.index < 0 || candidate.index >= MAX_FRONTIER_PACK_ACTORS) {
+        dropped += 1;
+        continue;
+      }
+      if (!accept(candidate)) {
+        dropped += 1;
+        continue;
+      }
+      this.mobs.set(candidate.index, {
+        ...candidate,
+        position: { ...candidate.position },
+        spawnPosition: { ...candidate.spawnPosition },
+        rotation: { ...candidate.rotation },
+      });
+      restored += 1;
+    }
+
+    this.rebuildFreeSlots();
+    // From the map, through the same call the tick uses. Doing it here rather than leaving it to
+    // the next tick means a restore immediately followed by a snapshot cannot capture stale arrays.
+    this.syncSoaFromMobs();
+    return { restored, dropped };
+  }
+
+  /**
+   * Rebuild the free-slot stack from the occupied set, WITHOUT touching generations.
+   *
+   * Written descending so `acquireSlot` — which pops from the top — hands out ASCENDING indices,
+   * matching `resetSlotAllocator`. The order is not a correctness property, but `wanderPhase` is
+   * derived from the slot index, so a different order gives a restored world a different wander
+   * pattern than an uninterrupted one, and that difference is invisible until two runs are
+   * compared.
+   *
+   * Deliberately not `clear()` then re-add: `clear()` releases each slot through `releaseSlot`,
+   * which BUMPS the generation — which is exactly the corruption this avoids.
+   */
+  private rebuildFreeSlots(): void {
+    this.freeSlotCount = 0;
+    for (let index = MAX_FRONTIER_PACK_ACTORS - 1; index >= 0; index -= 1) {
+      if (this.mobs.has(index)) continue;
+      this.freeSlots[this.freeSlotCount] = index;
+      this.freeSlotCount += 1;
+    }
+  }
 }
+
+/**
+ * Everything needed to put this population back exactly as it was.
+ *
+ * THE MOB MAP AND THE GENERATIONS — NOT THE SoA ARRAYS. That is the whole subtlety of this
+ * type, and getting it backwards produces a world that looks alive and is not.
+ *
+ * The arrays above are a derived view, rewritten every tick by `syncSoaFromMobs`, and the field
+ * comment on them says so: "The per-mob Map above stays the authority." Dumping them would
+ * persist a cache and leave the authority empty, so a restored world would refill from the
+ * spawner with full-health mobs at their anchors — which looks like a working world and is not
+ * one. The map is restored instead, and `syncSoaFromMobs` rebuilds the arrays from it on the
+ * next tick, which is the same path the runtime already uses 20 times a second.
+ *
+ * `slotGeneration` travels WITH the map for a reason that is easy to miss: it is the ABA guard,
+ * and it is deliberately NOT reset by `clear()`. A restart that reset generations to 1 would
+ * hand every client that still holds a `g` for slot *N* a match against whatever now occupies
+ * *N* — reintroducing the ghost-hit bug through the exact mechanism written to remove it.
+ *
+ * The free list is deliberately absent. It is derived from the occupied set, and rebuilding it
+ * from that is the only way to avoid a second thing that can disagree with the map.
+ */
+export interface FrontierPackWorldState {
+  /** Slot → generation for ALL slots, live or not. Length is always the actor cap. */
+  readonly slotGeneration: readonly number[];
+  readonly mobs: readonly FrontierPackMob[];
+}
+
 
 /** The per-mob record. Mutated in place; the SoA arrays mirror it once a tick. */
 export interface FrontierPackMob {

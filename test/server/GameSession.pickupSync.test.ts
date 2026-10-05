@@ -5,6 +5,8 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
   CollisionAuthoritySystem: class {
     mapId: string
     sessionId: string
+    /** Every id this session was asked to block movement for. */
+    readonly colliderUpserts: string[] = []
 
     constructor(mapId: string, sessionId: string) {
       this.mapId = mapId
@@ -19,10 +21,10 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
       return { boxes: [] }
     }
 
-    upsertDynamicCollider() {
+    upsertDynamicCollider(id: string) {
+      this.colliderUpserts.push(id)
       return undefined
     }
-
     removeDynamicCollider() {
       return undefined
     }
@@ -105,6 +107,17 @@ function lastSentTo(ws: WebSocket, type: string): any | null {
   return matching.length > 0 ? matching[matching.length - 1][1] : null
 }
 
+/**
+ * The newest object the session placed in the world, for tests that did not place
+ * it themselves — `inventory_drop` generates the id server-side, which is the point
+ * of it.
+ */
+function lastBroadcastOfType(type: string): any | null {
+  const broadcastAll = broadcastRuntime.broadcastAll as Mock
+  const matching = broadcastAll.mock.calls.filter((call) => call[0]?.type === type)
+  return matching.length > 0 ? matching[matching.length - 1][0] : null
+}
+
 describe('GameSession — a confirmed pickup reaches the picker inventory', () => {
   let gameSession: GameSession
   let mockWs: WebSocket
@@ -185,5 +198,68 @@ describe('GameSession — a confirmed pickup reaches the picker inventory', () =
     expect(lastSentTo(mockWs, 'ITEM_PICKUP_REJECTED')).not.toBeNull()
     expect(lastSentTo(mockWs, 'ITEM_PICKUP_CONFIRMED')).toBeNull()
     expect(lastSentTo(mockWs, 'INVENTORY_SYNC')).toBeNull()
+  })
+
+  it('registers no movement collider for a drop', () => {
+    // `upsertDynamicCollider` feeds `getMovementBlockingBoxes`, and `isPositionValid`
+    // computes dx = dz = 0 for any candidate inside the box — so a 35 cm collider at
+    // the actor's own feet makes every nearby position invalid. The player drops an
+    // item and cannot walk away until they pick it back up.
+    const dropId = placeDropAtPlayer('weapon_pistol', 1)
+
+    const colliders = (gameSession as any).collisionAuthority.colliderUpserts as string[]
+    expect(colliders).not.toContain(dropId)
+  })
+
+  it('carries a smith roll out with a hand-dropped item and back again on pickup', () => {
+    inventoryManager.getOrCreate(playerId)
+    const given = inventoryManager.giveInstance(playerId, 'weapon_scimitar', 1, {
+      enhancementLevel: 7,
+      isCorrupted: true,
+      affixes: ['of_the_ox'],
+      sourceTableId: 'loot_mid',
+    })
+    expect(given.ok).toBe(true)
+    const instanceId = given.inventory.items[given.inventory.items.length - 1].instanceId
+
+    gameSession.handleAction(mockWs, 'inventory_drop', { instanceId })
+    const dropId = lastBroadcastOfType('WORLD_OBJECT_PLACE')?.object?.id
+    expect(typeof dropId).toBe('string')
+
+    vi.advanceTimersByTime(3000)
+    sendToSpy.mockClear()
+    gameSession.handleAction(mockWs, 'item_pickup_intent', { id: dropId })
+
+    const sync = lastSentTo(mockWs, 'INVENTORY_SYNC')
+    expect(sync).not.toBeNull()
+    // Without the roll travelling with the drop this comes back through `givePlain`
+    // as a stackable +0, and the +7 is gone for good — the same silent loss
+    // `ServerInventoryWriter` exists to prevent, reached by a different door.
+    const restored = (sync.inventory.items as Array<{ metadata?: Record<string, unknown> }>)
+      .find((item) => (item.metadata as { enhancementLevel?: number } | undefined)?.enhancementLevel !== undefined);
+    expect(restored?.metadata?.enhancementLevel).toBe(7);
+    expect(restored?.metadata?.isCorrupted).toBe(true);
+    expect(restored?.metadata?.affixes).toEqual(['of_the_ox'])
+  })
+
+  it('drops an out-of-range enhancement level rather than clamping it', () => {
+    inventoryManager.getOrCreate(playerId)
+    const given = inventoryManager.giveInstance(playerId, 'weapon_scimitar', 1, {
+      enhancementLevel: 99,
+    })
+    const instanceId = given.inventory.items[given.inventory.items.length - 1].instanceId
+
+    gameSession.handleAction(mockWs, 'inventory_drop', { instanceId })
+    const dropId = lastBroadcastOfType('WORLD_OBJECT_PLACE')?.object?.id
+
+    vi.advanceTimersByTime(3000)
+    gameSession.handleAction(mockWs, 'item_pickup_intent', { id: dropId })
+
+    // A clamp would hide the bug; dropping the field makes the item a plain one and
+    // says so, which is what `hasPerInstanceState` is for.
+    const sync = lastSentTo(mockWs, 'INVENTORY_SYNC');
+    (sync?.inventory.items as Array<{ metadata?: Record<string, unknown> }>).forEach((item) => {
+      expect(item.metadata?.enhancementLevel).toBeUndefined()
+    })
   })
 })

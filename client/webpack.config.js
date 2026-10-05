@@ -126,16 +126,32 @@ module.exports = (_env, argv = {}) => {
         // path, so every existing `.ts`/`.tsx` file keeps the exact loader
         // chain it had before. No `oneOf` restructuring, no behaviour change for
         // the main bundle.
-        {
-          test: /[\\/]src[\\/]workers[\\/].*\.ts$/,
-          use: {
-            loader: 'ts-loader',
-            options: {
-              configFile: path.resolve(__dirname, 'tsconfig.worker.json'),
-              transpileOnly: !isProduction,
-              compilerOptions: {
-                sourceMap: !isProduction,
-              },
+          {
+            test: /[\\/]src[\\/]workers[\\/].*\.ts$/,
+            use: {
+              loader: 'ts-loader',
+              options: {
+                configFile: path.resolve(__dirname, 'tsconfig.worker.json'),
+                transpileOnly: !isProduction,
+                compilerOptions: {
+                  sourceMap: !isProduction,
+                  // `noEmit: false` OVERRIDES `tsconfig.worker.json`'s `"noEmit": true`.
+                  //
+                  // That setting is right for `npm run type-check:worker` (`tsc --noEmit`) and
+                  // fatal here. `transpileOnly: !isProduction` means a PRODUCTION build runs
+                  // ts-loader in full-program mode, where ts-loader needs tsc's real output; with
+                  // `noEmit: true` tsc type-checks the worker correctly and then writes nothing,
+                  // and ts-loader fails the module with:
+                  //
+                  //     Error: TypeScript emitted no output for client/src/workers/ChunkSeedWorker.ts
+                  //
+                  // So `npm run dev:client` worked, `npm run build:client:prod` did not, and the
+                  // only symptom was a build error in a file nobody had edited. Overriding it
+                  // here changes what the LOADER does and leaves the standalone type-check
+                  // exactly as strict as it was — which is why the fix belongs in the loader
+                  // rather than in the tsconfig.
+                  noEmit: false,
+                },
             },
           },
           exclude: /node_modules/,

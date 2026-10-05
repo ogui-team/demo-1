@@ -57,9 +57,13 @@ domain concept; `persistent` is.
 
 - **World state does not survive a process restart.** Everything is in memory. Restarting
   the server resets every frontier — including one that has been played for a week.
+  *(Accounts, sessions and characters now do survive; see §5 and
+  `SERVER_OWNED_CHARACTERS.md`. Frontier world state is still the gap.)*
+
+  > **Deploy plan:** `RENDER_PERMANENT_WORLD_PLAN.md`. Read the two notes in its §5 before
+  > implementing — dumping the SoA arrays persists a *derived* view, and dropping
+  > `slotGeneration` resurrects the ghost-hit bug across a restart.
 - **One world is one process.** There is no cross-process player movement.
-- **The character sheet is per-browser** (`localStorage`), so the same account has a
-  different character on a different machine, and two players can be the same character.
 - **The entity path is still `O(players × entities)`** per tick. The mob path is fixed;
   the player-entity path is not.
 
@@ -134,34 +138,47 @@ What a frontier holds, and how hard each is to make durable:
 | Zone definitions + spawn state | 10 zones | trivial | Already a shared contract. |
 | World objects (doors, chests) | small | easy | Already have ids and state. |
 | Dropped items on the ground | small | easy | Same. |
-| Player characters | N players | **hard** | Needs the server to own the character. See below. |
-| Quest progress | per player | hard | Same reason. |
+| Player characters | N players | **done** | The server owns them. See `SERVER_OWNED_CHARACTERS.md`. |
+| Quest progress | per player | hard | Still `localStorage`-shaped. |
 
 The first four are a periodic append-only log plus an on-load replay, and the shape is
 already right because the SoA arrays were built to be dumped.
 
-### The character is the real blocker, and it is a product decision
+> **Correction (2026-10-04).** The mechanism above is wrong for this data size, and so is the
+> reasoning. At ~170 actors the whole world is ~4 KB, so a full atomic snapshot every 15 s is
+> cheaper *and* safer than an append-only log — a log has a torn tail by definition. And the
+> SoA arrays are a **derived view** rewritten each tick by `syncSoaFromMobs`; the per-mob Map is
+> the authority. Dumping the arrays persists a cache. `slotGeneration` must be persisted with
+> the Map or a restart resurrects the ghost-hit bug. See `RENDER_PERMANENT_WORLD_PLAN.md` §5.
 
-Right now the sheet lives in `localStorage`. For a permanent world that is wrong in three
-ways at once: it is per-browser rather than per-account, two players can claim the same
-name, and nothing the server stores can be trusted because the client invented it.
+### The character was the blocker — it is done
 
-The good news from the review: **the server is already authoritative on the parts that
-matter.** `resolveAuthoritativeCharacter` re-derives stats from its own copy of the
-archetype table and ignores the client's numbers, and the join payload already carries
-`frontierArchetypeId` and `allocation`. So the migration is:
+> Shipped 2026-10-04. Full write-up in **`docs/SERVER_OWNED_CHARACTERS.md`**.
 
-1. `POST /characters` on sign-in — create-or-fetch, bound to the auth account.
-2. The join payload carries a **character id**, not a name and a stat block.
-3. The server loads the character itself and ignores anything the client says about it.
-4. `localStorage` becomes a cache for offline play, not the record of truth.
+The four steps below are all in place. `POST /auth/characters` create-or-fetches against the
+identity the handshake resolved; the join payload carries a `characterId`; the server loads the
+sheet itself; `localStorage` is now a **seed** for the first call rather than the record.
 
-There is a bug this exposes, worth fixing before the migration: the existing
-`AureliaCharacterSelect` gate is opened on a **hosted** `GAME_START` — after the join
-payload was frozen — so a player who changed class there committed a sheet the server
-never saw. That is fixed (the gate now adopts an existing sheet instead of asking again),
-but it is the shape of the problem: **two sheets, one character, and the server only knows
-about one.**
+Two findings from doing it are worth keeping here:
+
+- **`usr_…` ids did not survive a restart either.** They were minted into a `Map`, so every
+  deploy re-minted them — and the player id *is* the inventory filename. That was the same
+  silent data loss as the `dist/` deletion, from the other end. Accounts, sessions and characters
+  are now JSON files under `resolveServerDataPath`. No new dependency.
+- **A 15-minute TTL was a hard lockout.** `verifyGameApiJwt` returned `null` for every failure,
+  so expiry and forgery closed the socket the same way and the reconnect loop re-sent the dead
+  token five times. `AUTH_EXPIRED` and `AUTH_INVALID` are different codes now, and the server
+  ships a refreshed token on every handshake.
+
+**Still open:** there is no respec. The character creation screen still edits `localStorage`, so
+a player who changes their sheet after their first join will find the server ignoring it. That
+needs a product decision about what respec costs before it needs code.
+
+There is a bug this exposed, worth keeping in mind: the existing `AureliaCharacterSelect` gate is
+opened on a **hosted** `GAME_START` — after the join payload was frozen — so a player who changed
+class there committed a sheet the server never saw. That is fixed (the gate now adopts an existing
+sheet instead of asking again), but it is the shape of the problem: **two sheets, one character,
+and the server only knows about one.**
 
 ---
 

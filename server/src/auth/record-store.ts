@@ -135,22 +135,26 @@ export function loadRecords<T>(file: string, codec: RecordFileCodec<T>, label: s
 }
 
 /**
- * Write records through a temp file and an atomic rename.
+ * Write a file through a temp file and an atomic rename.
  *
- * THROWS on failure. Every caller is a `save()` inside a `try/catch` that logs, because a store
- * that swallowed a write error would keep serving from memory and report success — the
- * in-memory copy and the disk copy would diverge with nothing saying so.
+ * EXTRACTED so there is exactly ONE atomic writer in this server. `FrontierWorldPersistence`
+ * needs the same guarantee for a single snapshot object rather than an array of records, and a
+ * second hand-rolled temp-file dance would be the duplicate-ownership bug in a different costume
+ * — the failure being invisible until a crash truncated somebody's world.
+ *
+ * THROWS on failure. Every caller logs and continues: a store that swallowed a write error would
+ * keep serving from memory and report success, and the in-memory copy and the disk copy would
+ * diverge with nothing saying so.
  */
-export function saveRecords<T>(file: string, records: readonly T[], label: string): void {
+export function writeFileAtomic(file: string, contents: string, label: string): void {
   const directory = path.dirname(file);
   if (!fs.existsSync(directory)) {
     fs.mkdirSync(directory, { recursive: true });
   }
 
   const temporary = `${file}.tmp`;
-  const serialized = JSON.stringify(records, null, 2);
   try {
-    fs.writeFileSync(temporary, serialized, 'utf-8');
+    fs.writeFileSync(temporary, contents, 'utf-8');
     fs.renameSync(temporary, file);
   } catch (error) {
     // The temp file is the only thing that can be half-written, so it is the only thing worth
@@ -163,4 +167,15 @@ export function saveRecords<T>(file: string, records: readonly T[], label: strin
     console.error(`[${label}] Save error for ${file}: ${(error as Error).message}`);
     throw error;
   }
+}
+
+/**
+ * Write records atomically.
+ *
+ * THROWS on failure. Every caller is a `save()` inside a `try/catch` that logs, because a store
+ * that swallowed a write error would keep serving from memory and report success — the
+ * in-memory copy and the disk copy would diverge with nothing saying so.
+ */
+export function saveRecords<T>(file: string, records: readonly T[], label: string): void {
+  writeFileAtomic(file, JSON.stringify(records, null, 2), label);
 }

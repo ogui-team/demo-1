@@ -1196,6 +1196,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       sendEquip: (instanceId, slot) => mpClient.sendInventoryEquip(instanceId, slot),
       sendDrop: (instanceId) => mpClient.sendInventoryDrop(instanceId),
       sendRequest: () => mpClient.sendInventoryRequest(),
+      sendToolbarPins: (pins) => mpClient.sendToolbarPins(pins),
     };
 
     // ── The pickup path, now that drops are addressable ───────────────────

@@ -1,6 +1,6 @@
 # Inventory Authority — Plan
 
-Status: phases 1 and 2 landed; phases 3–4 open.
+Status: phases 1, 2 and 4 landed; phase 3 open.
 
 ## The problem in one paragraph
 
@@ -167,6 +167,35 @@ server's authoritative path, with range check, per-drop cooldown, and
 consume-only-after-the-credit-landed — and, as of the fix above, both actually
 appear in the world first.
 
+### What the review of this phase turned up afterwards
+
+Three of the fixes here were found by reviewing the phase's own diff, and all
+three were the same shape: correct data, wrong consequence.
+
+- **A drop must not be a movement blocker.** `_placeLootDrop` registered the drop's
+  35 cm box as a dynamic collider, and `_handleInventoryDrop` places it at the
+  actor's own position. `isPositionValid` computes `dx = dz = 0` for any candidate
+  inside a dynamic box, so dropping an item made every nearby position invalid —
+  the player could not walk away until they picked it back up. The client creates
+  the drop with no collider at all, so the two disagreed about the same object.
+- **A hand-drop must carry the smith roll.** `_handleInventoryDrop` read the row
+  for `itemId` and `quantity` only, so a +12 corrupted weapon dropped by hand was
+  credited through `givePlain` on pickup and came back as a plain +0. The
+  validation now lives in one `sanitizeCreditedItemMetadata` used by both the drop
+  read and the drop write.
+- **Remote render data is remote.** The drop branch is the first client path that
+  feeds wire `renderData.geometry` into `EntityRenderer`, and a client-authored
+  `WORLD_OBJECT_PLACE` reaches it verbatim. `segments: 100000` is ~10^10 triangles
+  on every client from one packet, and an unbounded `quantity` becomes a
+  per-unit allocation loop in `GASBridge.onPickup`. Both are clamped at the branch,
+  where the data enters.
+
+The no-collider guarantee in the client branch is now enforced per authority id
+rather than asserted: `WorldObjectStore.claim` ignores `serverAuthoritative`, so a
+physgun *can* drag a drop, and the resulting update used to add exactly the
+collider the spawn branch withholds. The server still permits the grab — that is a
+server-side authority question, and it no longer has this side effect.
+
 ### The Frontier ground drops: why there is no `drop_place` intent
 
 The open item in this phase used to read "Frontier coin bags and chests are still
@@ -202,7 +231,53 @@ and produce a ghost drop — un-persisted, un-shared. In practice
 corner case, and it is the only path where the local grant can fire while a socket
 is open.
 
-## Phase 3 — satchel equip is a server fact
+## Phase 3 — the satchel is a server fact  ·  OPEN, and it is not what it looks like
+
+The plan used to read this as "move `ItemInstanceSystem` to the server". Looking at
+it properly, that is the wrong shape, and the evidence is worth writing down before
+anyone spends a session on it.
+
+**There are two item models, and the server already owns one of them.**
+
+| | `InventoryManager` (server) | `ItemInstanceSystem` (client) |
+|---|---|---|
+| Item rows | `GridItem[]` with `instanceId`, `gridX/gridY`, `quantity`, `equipped`, `metadata` | `ItemInstance` with a `uuid`, a template id, and a derived ability list |
+| Equipment | `equipment: { weapon, armour, helm, … }` | `equip(playerId, uuid, slot)` |
+| Ammo | `weaponStates: Map<playerId, WeaponRuntimeState>` with `currentAmmo` / `reserveAmmo` | `consumeAmmo`, `startReload`, `addReserveAmmo` |
+| Ability grants | `abilityCooldowns` + `validateAbilityUse` | `getGrantedAbilities` → `GASBridge` |
+| Persistence | JSON on disk, per player | nothing — a `Map` in RAM |
+| Authority | authoritative, synced, migrated | client-local |
+
+So this phase is **not** "port a data structure up". It is: *decide which of two
+competing item models is the authority, and derive or delete the other.* The repo's
+own rule — one source of truth per concern, a second one is a bug — already answers
+it: the grid wins, and the GAS instance system becomes a projection of it.
+
+**Why that is more than wiring.** The client system is not vestigial: it is what
+currently grants abilities, runs ammo and reload, and feeds `GASBridge.onPickup`.
+Every one of those is combat authority, so the work is:
+
+1. The server's `weaponStates` has to become the ammo authority end to end —
+   `consumeAmmo`, reload timing, and the reserve split are currently decided on the
+   client and only *mirrored* into snapshots.
+2. `getGrantedAbilities` has to be derived from the server's `equipment` map rather
+   than from an instance list, which means the server has to know which abilities a
+   template grants. That is a contract addition, not a move.
+3. `GASBridge.onPickup`'s per-unit `createInstance` loop — the one my quantity clamp
+   exists to bound — becomes a projection instead of an allocation.
+4. `InventoryGridUI`'s equip path already goes through the grid; it has to stop
+   consulting the instance system for the grant map.
+5. Only then can `ItemInstanceSystem` be deleted rather than merely trusted, which is
+   the only outcome that actually removes the second source of truth.
+
+**The order matters and the first step is a decision, not a code change:** write down
+which system owns abilities, and get that agreed before anything moves. A half-moved
+satchel is worse than the current honest split — it would have the grid and the
+instance system both answering "what is this player carrying", which is the exact
+failure this whole plan exists to end.
+
+**Do not do this in the same pass as anything else.** It touches combat authority,
+the contract, and the client's GAS path at once.
 
 `EQUIP_ITEM` / `UNEQUIP_ITEM` reach `LegacySessionActions.executeLegacySessionAction`
 and fall through a `default: break`. The satchel is a different store from the
@@ -211,13 +286,52 @@ model satchel equipment at all — it is not a routing fix.
 
 Closes: audit item 4.
 
-## Phase 4 — toolbar pins persist
+## Phase 4 — toolbar pins persist  ·  LANDED
 
-`pinnedSlotInstanceIds` is an in-memory `Map`. On reconnect `_syncFromInventory`
-refills slots in bag order, so an arranged hotbar silently reverts. Pins belong in
-the server's inventory document next to the grid they point into.
+`toolbarPins` is now a field on the inventory document, server-owned and persisted
+with the grid it points into. On reconnect the toolbar reads the map out of the
+sync instead of refilling slots in bag order.
 
 Closes: audit item 5.
+
+**The whole map, not a delta.** The toolbar owns the arrangement while the player
+drags it and knows the complete state, and "unpin everything" has no expression as a
+single-pin message — which is why there is no `instanceId: null` verb on either
+side, and why the answer rides on the ordinary `INVENTORY_SYNC` rather than a new
+message type. The pins ARE part of the document now; a second channel carrying them
+would be a second source of truth for one fact.
+
+**Two validators, deliberately symmetric.** `normalizeToolbarPins` +
+`pruneToolbarPinsToOwnedItems` exist on both sides with the same three refusals: a
+slot key that is not a slot index, a value that is not an instance id, and an
+instance claimed by two slots (the toolbar cannot draw that, and it deletes the old
+entry when pinning, so the lower slot wins on both). Duplicated rather than shared
+because the client cannot import server code, and the alternative — trusting what
+arrives and letting the UI sort it out — is how a pin naming nothing ends up in a
+slot the player cannot clear.
+
+**The optimistic write goes into the DOCUMENT, not into the toolbar.** This one is
+easy to get wrong and was: `_syncFromInventory` adopts `inv.toolbarPins`, so a pin
+written only into `pinnedSlotInstanceIds` was wiped by the very re-sync that
+`assignInstanceToSlot` triggers — set it, read it back, gone. `assignInstanceToSlot`
+now writes through `InventoryGridManager.sendToolbarPins`, so the toolbar's map and
+the document cannot disagree. An `onPinsChanged` callback was the first attempt and
+was worse: it made the toolbar's own consistency depend on whether the caller had
+remembered to wire it.
+
+**Held until the server echoes, not until the next sync.** Syncs also arrive for
+unrelated reasons — a kill reward fires on every frontier mob — so "take the first
+one" would revert the drag almost every time. `_handleToolbarPins` answers
+synchronously, so the agreeing sync does arrive, and that is the one being waited
+for. A sync that DISAGREES is the server filtering the map, and it is warned about
+once per pin episode rather than accepted; the pin drops for good at the next
+reload, which is the same authority model every optimistic field in that manager
+already uses.
+
+A send that does not leave clears the pending map rather than keeping it. The pins
+stay in the local document — the arrangement is correct for this session and there
+is nothing better to fall back to — but the client stops believing the server owes
+it an echo.
 
 ## Explicitly not in scope
 

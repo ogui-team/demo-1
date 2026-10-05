@@ -217,6 +217,65 @@ export function clearFrontierCharacterProfile(): void {
   // The legacy key too. Otherwise "new character" removes the sheet the player is
   // looking at and the next read migrates the v1 blob straight back into existence.
   removeStorageKey(FRONTIER_PROFILE_STORAGE_KEY_V1);
+  // "New character" means a character that has NOT been played, so the lock has to go with
+  // the sheet. Leaving it behind is the one way this cache can be wrong: a fresh browser is
+  // editable, and an admin who deliberately discarded a sheet would get a read-only screen
+  // explaining that a character they just deleted cannot be changed.
+  removeStorageKey(FRONTIER_PROFILE_LOCKED_KEY);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE LOCK
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// A character is editable until it has been PLAYED, and the server owns that fact
+// (`CharacterRecord.playedAt`). This is a CACHE of it, stored next to the sheet it protects
+// because that is where every other reader of "what character does this player have" looks.
+//
+// WHY A CACHE AND NOT A FETCH
+// --------------------------
+// The screen is a DOM component built synchronously; making it do HTTP to learn whether its
+// controls should be enabled is the wrong shape, and it would also be a second place that can
+// disagree with the server. So the auth layer refreshes this on sign-in, and the join path
+// refreshes it again whenever the server says `locked`. Two writers, one key, both meaning it.
+//
+// WHY THE FIRST LAUNCH IS THE INTERESTING CASE
+// --------------------------------------------
+// On a fresh browser this key is absent, so the screen opens editable. The player edits, hosts,
+// and the coordinator gets `locked: true` back — the sheet is corrected AND this key is set, so
+// from then on the screen is read-only with a reason. One silent revert on the very first
+// launch, then never again. Closing that last one needs the sign-in fetch, which is why
+// `AuthPlugin` asks the server before the menu is usable.
+//
+// OFFLINE IS NOT AN ERROR HERE. An absent key means "editable", which is the old behaviour, and
+// a player who cannot reach the server cannot be told they are locked by the server. Guessing
+// "locked" on a fetch failure would make the game unplayable offline for a reason the player
+// could do nothing about.
+
+const FRONTIER_PROFILE_LOCKED_KEY = 'aurelia.frontier.characterProfile.locked';
+
+/** Has the server told us this character has been played? */
+export function isFrontierCharacterLocked(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(FRONTIER_PROFILE_LOCKED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Record the server's answer. Idempotent, and never throws: a locked screen beats a crash. */
+export function setFrontierCharacterLocked(locked: boolean): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (locked) {
+      window.localStorage.setItem(FRONTIER_PROFILE_LOCKED_KEY, '1');
+    } else {
+      window.localStorage.removeItem(FRONTIER_PROFILE_LOCKED_KEY);
+    }
+  } catch (error) {
+    console.warn('[Aurelia] Could not persist the character lock.', error);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -231,6 +290,10 @@ export class AureliaAttributeAllocator {
   private hardcore = false;
   private name = 'Wayfarer';
   private gender: CharacterGender = 'neutral';
+
+  /** See `commit()` — the control state is a courtesy, the refusal to write is the rule. */
+  private locked = false;
+  private lockNotice: HTMLDivElement | null = null;
 
   // Cached nodes written during render, so a click never re-walks the subtree.
   private readonly archetypeButtons = new Map<FrontierArchetypeId, HTMLButtonElement>();
@@ -296,8 +359,97 @@ export class AureliaAttributeAllocator {
   /** Persists the sheet immediately. Called by the embedding screen on confirm. */
   commit(): ICharacterProfile {
     const profile = this.getProfile();
+
+    // A LOCKED CHARACTER IS NOT WRITTEN. This is the load-bearing line of the whole lock on
+    // this side, and the failure it prevents is the one that started all of it.
+    //
+    // `MultiplayerRuntimeCoordinator.stageOwnedCharacter` reads the sheet from here and posts it
+    // as the seed. If a read-only allocator still wrote its (edited) copy on confirm, every join
+    // would re-post an edit the server refuses, the coordinator would write the server's sheet
+    // back, and the player would watch their character snap back every single time they pressed
+    // the button. Disabling the controls prevents that by hand; refusing the write makes it
+    // impossible, which is the difference between a UI convention and a rule.
+    if (this.locked) {
+      // Returns the COMMITTED sheet, not the edited one, so a caller that displays the result
+      // shows the character the player actually has rather than the one they just typed.
+      const committed = loadFrontierCharacterProfile();
+      return committed ?? profile;
+    }
+
     saveFrontierCharacterProfile(profile);
     return profile;
+  }
+
+  /**
+   * Enable or disable editing, and say why when disabled.
+   *
+   * Called by the embedding screen on open from `isFrontierCharacterLocked()`. NOT called by the
+   * allocator itself: it must not read its own lock from storage, because that would make the
+   * control's enabled state depend on a cache the allocator also writes, and a component that
+   * both owns and consults a value cannot be reasoned about.
+   */
+  setLocked(locked: boolean): void {
+    if (this.locked === locked) return;
+    this.locked = locked;
+    if (locked) {
+      // Adopt the committed sheet on the way IN, so the screen does not open showing the
+      // player's rejected edit and then revert under them a moment later. Two different things
+      // on screen at once is worse than either.
+      const committed = loadFrontierCharacterProfile();
+      if (committed) {
+        this.name = committed.name;
+        this.archetypeId = committed.archetypeId;
+        this.allocation = { ...committed.allocation };
+        this.hardcore = committed.hardcore;
+        this.gender = committed.gender;
+        if (this.nameInput) this.nameInput.value = committed.name;
+      }
+    }
+    this.applyLockToControls();
+    this.render();
+  }
+
+  /** Is this allocator refusing edits? Read by the embedding screen for its own buttons. */
+  isLocked(): boolean {
+    return this.locked;
+  }
+
+  /**
+   * Put the DOM into read-only mode.
+   *
+   * EVERY interactive control, found by selector rather than by remembering the handles.
+   *
+   * The first version disabled `archetypeButtons`, `genderButtons` and `nameInput` — the three
+   * the private fields happened to hold — and the test caught that the attribute steppers, the
+   * hardcore checkbox and the autofill button were all still live. A player could stand there
+   * permadeath-checking and re-rolling points against a sheet the server would refuse, and
+   * `commit()` would silently discard every one of them. Enumerating controls means the next
+   * control added to this panel is covered without anyone remembering to add it here, which is
+   * the only version of this that survives.
+   *
+   * `disabled` rather than a guard in the handler: a control that looks live and does nothing is
+   * exactly what this whole change exists to remove, and a player cannot tell "locked" from
+   * "broken" by looking.
+   */
+  private applyLockToControls(): void {
+    if (this.locked && !this.lockNotice && this.root) {
+      const notice = document.createElement('div');
+      notice.className = 'aurelia-lock-notice';
+      notice.textContent = 'This character has already entered the frontier and cannot be changed.';
+      this.root.insertBefore(notice, this.root.firstChild);
+      this.lockNotice = notice;
+    } else if (!this.locked && this.lockNotice) {
+      this.lockNotice.remove();
+      this.lockNotice = null;
+    }
+
+    const controls = this.root?.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>(
+      'button, input, select, textarea',
+    );
+    if (!controls) return;
+    for (const control of Array.from(controls)) {
+      control.disabled = this.locked;
+    }
   }
 
   dispose(): void {

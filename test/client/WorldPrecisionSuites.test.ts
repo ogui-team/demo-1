@@ -35,6 +35,7 @@ import {
   packSector,
   unpackSector,
 } from '../../client/src/1-kernel/core/world/precision/SectorCoordinate';
+import { runSectorCoordinateSelfTest } from '../../client/src/1-kernel/core/world/precision/SectorCoordinate.selftest';
 import { runRenderOriginShiftSelfTest } from '../../client/src/2-systems/render/world/RenderOriginShift.selftest';
 import { runTerrainChunkPoolSelfTest } from '../../client/src/2-systems/render/world/terrain/TerrainChunkPool.selftest';
 import { TerrainChunkPool } from '../../client/src/2-systems/render/world/terrain/TerrainChunkPool';
@@ -74,6 +75,14 @@ describe('world precision suites (headless CI mirror of window.__worldSelfTest)'
 
   it('terrain residency policy: every case passes', () => {
     assertSuiteGreen(runTerrainResidencyPolicySelfTest(), 'TerrainResidencyPolicy');
+  });
+
+  it('sector coordinate: every case passes', () => {
+    // Added last, and it should have been here first. The module owns the
+    // world/sector conversion for the whole engine, its own header records the
+    // incident it was written to prevent, and seven of its exports had no caller
+    // and no test while three sites open-coded the arithmetic instead.
+    assertSuiteGreen(runSectorCoordinateSelfTest(), 'SectorCoordinate');
   });
 });
 

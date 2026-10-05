@@ -85,6 +85,7 @@ function makeHarness(): Harness {
   const colliders: string[] = []
   const droppedEvents: Array<Record<string, unknown>> = []
   let nextId = 1
+  let prefabSeq = 1
 
   const service = new WorldObjectAuthorityService({
     entityManager: {
@@ -107,13 +108,16 @@ function makeHarness(): Harness {
       },
       getMeshForEntity: () => undefined,
     },
-    // Mirrors the real registry: nothing answers to `'pickup'`. If a future prefab
-    // ever does, the drop branch must still win, which `expect(prefabLookups)`
-    // below pins.
+    // Mirrors the real registry closely enough to catch the bug: nothing answers to
+    // `'pickup'` (the server's drop entityType has no prefab), and anything named
+    // `Prefab_*` does, the way `Prefab_CrateSupply` does.
     prefabSystem: {
-      createByEntityType: (entityType: string) => {
-        prefabLookups.push(entityType)
-        return null
+      createByEntityType: (entityType: string, position: { x: number; y: number; z: number }) => {
+        prefabLookups.push(entityType);
+        if (!entityType.startsWith('Prefab_')) return null;
+        const entity = new FakeEntity(`prefab-${prefabSeq++}`, entityType, { position });
+        entities.set(entity.id, entity);
+        return entity as never;
       },
     },
     collisionAuthority: {
@@ -245,7 +249,7 @@ describe('WorldObjectAuthorityService — server-placed drops', () => {
     } as never)
 
     expect(prefabLookups).toEqual(['Prefab_CrateSupply'])
-    expect(result).toBeNull()
+    expect(result!.spawned).toBe(true)
   })
 
   it('leaves a payload that merely claims to be a pickup to the prefab path', () => {
@@ -270,5 +274,131 @@ describe('WorldObjectAuthorityService — server-placed drops', () => {
     } as never)
 
     expect(entities.get(result.localEntityId)!.getPosition()).toEqual({ x: 30, y: 1, z: 6 })
+  })
+
+  it('still gives a drop no collider after the server moves it', () => {
+    const { service, colliders } = makeHarness()
+    service.spawnOrUpdateRemoteObject(serverDrop() as never)!
+    colliders.length = 0
+
+    // The server lets a physgun drag a drop — `WorldObjectStore.claim` checks the
+    // holder and the range, never `serverAuthoritative` — so "drops never move" is
+    // not a guarantee this client can rely on. A move must not produce the 35 cm
+    // blocker the spawn branch deliberately withholds.
+    service.applyRemoteUpdate({
+      id: 'drop-7',
+      position: { x: 30, y: 1, z: 6 },
+      rotation: { x: 0, y: 0, z: 0 },
+    } as never)
+
+    expect(colliders).toEqual([])
+  })
+
+  it('clamps a wire tessellation count that would allocate a geometry storm', () => {
+    const { service, entities } = makeHarness()
+
+    // `createWorldObjectFromRequest` copies `geometry` verbatim from any client that
+    // authors a `WORLD_OBJECT_PLACE`, and `EntityRenderer` feeds `segments` straight
+    // into `new THREE.SphereGeometry(radius, segments, segments)`. Unbounded, one
+    // packet freezes every client in the session.
+    const result = service.spawnOrUpdateRemoteObject(serverDrop({
+      renderData: {
+        meshType: 'sphere',
+        color: 0xd8b048,
+        geometry: { radius: 0.2, segments: 100000, heightSegments: 4 },
+      },
+    }) as never)!
+
+    const geometry = (entities.get(result.localEntityId)!.getComponent('render')!.data as {
+      geometry: Record<string, unknown>;
+    }).geometry;
+    expect(geometry.segments).toBe(32);
+    expect(geometry.heightSegments).toBe(4);
+    expect(geometry.radius).toBe(0.2);
+  })
+
+  it('drops a non-numeric tessellation count rather than guessing one', () => {
+    const { service, entities } = makeHarness()
+
+    const result = service.spawnOrUpdateRemoteObject(serverDrop({
+      renderData: {
+        meshType: 'sphere',
+        color: 0xd8b048,
+        geometry: { segments: 'lots', radialSegments: Infinity },
+      },
+    }) as never)!
+
+    const geometry = (entities.get(result.localEntityId)!.getComponent('render')!.data as {
+      geometry: Record<string, unknown>;
+    }).geometry;
+    // Absent, so `EntityRenderer`'s own default applies — not our idea of one.
+    expect('segments' in geometry).toBe(false);
+    expect('radialSegments' in geometry).toBe(false);
+  })
+
+  it('caps a quantity that would become a per-unit allocation loop', () => {
+    const { service, entities } = makeHarness()
+
+    const result = service.spawnOrUpdateRemoteObject(serverDrop({
+      metadata: { kind: 'loot_drop', itemId: 'weapon_pistol', quantity: 1e9 },
+    }) as never)!
+
+    const interactable = entities.get(result.localEntityId)!.getComponent('interactable')!.data as {
+      quantity: number;
+    };
+    // `GASBridge.onPickup` runs one createInstance + addToBackpack per unit with no
+    // capacity break, so this number is a number of allocations.
+    expect(interactable.quantity).toBeLessThanOrEqual(999);
+  })
+
+  it('forgets a drop when it is removed, so a reused id inherits no stale rule', () => {
+    const { service, colliders } = makeHarness()
+    service.spawnOrUpdateRemoteObject(serverDrop() as never)!
+    service.removeRemoteObject('drop-7')
+    colliders.length = 0
+
+    // The same authority id, now a prefab prop. If the drop bookkeeping leaked, this
+    // prop would silently lose its collider — which is the same freeze bug wearing
+    // the opposite mask.
+    service.spawnOrUpdateRemoteObject({
+      id: 'drop-7',
+      entityType: 'Prefab_CrateSupply',
+      position: { x: 1, y: 0, z: 1 },
+      rotation: { x: 0, y: 0, z: 0 },
+      renderData: { meshType: 'box', color: 0x884422, geometry: {} },
+    } as never)
+
+    expect(colliders).toContain('drop-7')
+  })
+
+  it('reports a drop to the physgun, and stops reporting it once removed', () => {
+    const { service } = makeHarness()
+    const result = service.spawnOrUpdateRemoteObject(serverDrop() as never)!
+
+    // Both id forms: the physgun raycast yields a local entity id, the store's flags
+    // live under the authority id.
+    expect(service.isServerDropEntity(result.localEntityId)).toBe(true)
+    expect(service.isServerDropEntity('drop-7')).toBe(true)
+
+    service.removeRemoteObject('drop-7')
+    expect(service.isServerDropEntity('drop-7')).toBe(false)
+    expect(service.isServerDropEntity(result.localEntityId)).toBe(false)
+  })
+
+  it('does not report an ordinary replicated prop as a drop', () => {
+    const { service } = makeHarness()
+
+    // Server-placed crates are replicated too. Keying the physgun's refusal on
+    // "was this replicated" would take crate handling away from the game.
+    const prop = service.spawnOrUpdateRemoteObject({
+      id: 'crate-9',
+      entityType: 'Prefab_CrateSupply',
+      position: { x: 1, y: 0, z: 1 },
+      rotation: { x: 0, y: 0, z: 0 },
+      renderData: { meshType: 'box', color: 0x884422, geometry: {} },
+    } as never)!
+
+    expect(service.isServerReplicatedEntity(prop.localEntityId)).toBe(true)
+    expect(service.isServerDropEntity(prop.localEntityId)).toBe(false)
   })
 })

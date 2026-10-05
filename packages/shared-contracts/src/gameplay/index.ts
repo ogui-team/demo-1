@@ -13,6 +13,12 @@ export * from './character-identity';
 // and the client's effect table cannot disagree about what an affix is. The effects
 // stay client-side. See the header for why the drop roll has to move.
 export * from './frontier-loot';
+// Gold is a VOCABULARY, and the vocabulary was written out on both sides with a
+// comment on each promising they were kept in step. Nothing was. It is here now
+// so that `itemCatalog` and `AureliaEconomyService` import one list instead of
+// mirroring two — a server that counts a gold row the client does not know about
+// prices a player correctly while their HUD reads zero. See the header.
+export * from './frontier-gold';
 export * from './frontier-pack';
 // Quests became server-authoritative on 2026-10-02, so the shapes and the
 // authored content moved here for the same reason the zone table did: the server

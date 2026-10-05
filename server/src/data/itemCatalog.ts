@@ -14,6 +14,7 @@
  */
 
 import type { EquipmentKind, ItemCategory } from '@shared/contracts';
+import { GOLD_ITEM_IDS, isGoldItemId } from '@shared/contracts';
 
 /**
  * Re-exported so existing importers of `itemCatalog` keep working while the
@@ -470,18 +471,25 @@ export const CATALOG_MAP = new Map<string, CatalogItem>(
  * `FrontierLootCatalogSuite` checks ids only — never fields or lists. Stated here
  * as loudly as it can be.
  */
-export const GOLD_ITEM_IDS: readonly string[] = [
-  'gold_coin',
-  'gold_small',
-  'gold_medium',
-  'gold_large',
-  'gold_elite',
-];
-
-/** Fast membership test for the set above. */
-const GOLD_ITEM_ID_SET: ReadonlySet<string> = new Set(GOLD_ITEM_IDS);
-
-/** Is this catalog id money? */
-export function isGoldItemId(itemId: string): boolean {
-  return GOLD_ITEM_ID_SET.has(itemId);
-}
+/**
+ * Every catalog id that counts as gold, and the membership test for it.
+ *
+ * RE-EXPORTED from `packages/shared-contracts/src/gameplay/frontier-gold.ts`.
+ *
+ * This list used to be spelled out here and MIRRORED in the client's
+ * `AureliaEconomyService`, and both files said in as many words that they had to
+ * stay in step and that nothing enforced it. They were kept in step by being
+ * equal, which is not a property — it is a coincidence with a long life, and the
+ * failure it hides is a split brain on one balance: the server credits and prices
+ * a denomination the client does not recognise, so the HUD reads `GOLD 0` and
+ * every vendor row says "Need more gold".
+ *
+ * Both sides now import one list, and `test/shared/frontierGoldVocabulary.test.ts`
+ * fails if the client and the server ever resolve to different arrays. See that
+ * file's header for the bug this vocabulary already caused once.
+ *
+ * This module still owns the per-item `maxStack` rows above, including the
+ * 99 → 999 reconciliation, because a stack cap belongs to the catalogue entry
+ * rather than to the vocabulary.
+ */
+export { GOLD_ITEM_IDS, isGoldItemId };

@@ -5,6 +5,10 @@ import { setContext } from '@engine/1-kernel/core/public-api';
 import { logEvent } from '@engine/1-kernel/core/public-api';
 import type { StatusMovementDebugState } from '../../runtime/RuntimeAuxiliaryAssembly';
 import type { Vector3 as Vec3 } from '@shared/contracts';
+// Type-only, so this erases at compile time. The mob-pose row shape is imported
+// rather than restated here: this file held the third copy of it, and a shape kept
+// in three places is a shape that will be updated in two of them.
+import type { ArmPoseDebugReport } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
 
 interface SpawnableEntity {
   id: string;
@@ -25,40 +29,16 @@ interface InventoryConsoleAdapter {
   showInventory(playerId: string): string;
 }
 
+/**
+ * One call, and the row shape is imported rather than restated.
+ *
+ * This adapter carried the third copy of the mob-pose row literal. All three had
+ * to be edited when the walk-cycle work added its diagnostics, and only two were,
+ * so the class stopped satisfying a contract it was in fact satisfying at runtime.
+ * Importing the type is compile-time only and adds no runtime edge.
+ */
 interface DummyEnemyConsoleAdapter {
-  getArmPoseDebug(): {
-    override: number | null;
-    packAiBound: boolean;
-    total: number;
-    rows: Array<{
-      handle: number;
-      entityId: string | null;
-      pivotL: boolean;
-      pivotR: boolean;
-      pose: number | null;
-      aggro: boolean | null;
-      legPivotL: boolean;
-      legPivotR: boolean;
-      planarSpeed: number | null;
-      legAngleL: number | null;
-      spatialTier: string | null;
-      /**
-       * The two gates `DummyEnemyVisualSync.sync()` applies before it samples
-       * planar speed or poses the legs. Both are reported because the three
-       * causes of `planarSpeed: 0` + `legAngleL: 0` are otherwise identical from
-       * the outside.
-       */
-      hasVisualEntity: boolean;
-      hasKernelRow: boolean;
-      /** The last position the visual sync sampled off the mob's transform. */
-      lastVisX: number | null;
-      lastVisZ: number | null;
-      /** Frames in which the sample was actually differenced. */
-      planarSamples: number;
-      /** The delta, in seconds, the visual sync last had to difference against. */
-      lastLeanDt: number | null;
-    }>;
-  };
+  getArmPoseDebug(): ArmPoseDebugReport;
 }
 
 interface WeaponConsoleAdapter {
@@ -511,12 +491,14 @@ if (row.legAngleL === null) {
         return 'leg angle never measured — poseLegs() has never run';
       }
       if (row.planarSamples === 0) {
-        // A baseline exists (the sampled position is printed) but the sample never
-        // opened. The only remaining cause is the delta, so report IT rather than
-        // another restatement of the symptom.
+        // The baseline is missing or the delta is zero, and those are now separable:
+        // `lastLeanDt` is recorded for every dummy on every frame, so a zero here is
+        // the clock's own value rather than a field nobody wrote. An earlier version
+        // wrote it only when a sample ran, which made this verdict report a stopped
+        // clock off an ambiguous zero — a conclusion the number could not support.
         return row.lastLeanDt === null
           ? 'never differenced — no baseline and no delta recorded yet'
-          : `never differenced — lastLeanDt was ${row.lastLeanDt.toFixed(5)}s (clock not advancing)`;
+          : `never differenced — lastLeanDt was ${row.lastLeanDt.toFixed(5)}s`;
       }
       if (row.lastVisX === null || row.lastVisZ === null) {
         return 'sampled position is still unset';

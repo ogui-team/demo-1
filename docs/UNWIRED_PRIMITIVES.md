@@ -131,7 +131,36 @@ So it stays as a specification, which is a real and non-vacuous use.
 
 ---
 
-## What was checked, and how
+## Independent verification — 2026-10-04, 20:05 (independently re-checked, not assumed)
+
+This document's reasoning was re-derived from the tree rather than trusted, because "we could wire it
+but chose not to" and "we could wire it" look identical from the outside. It holds. The concrete
+numbers:
+
+| claim | re-measured |
+|---|---|
+| "zero WebGPU in production" | confirmed — `navigator.gpu`, `GPUDevice`, `drawIndexedIndirect`, `mapAsync(` have **zero** hits outside this manifest's own modules |
+| `Renderer.ts:33` is `WebGLRenderer` | confirmed, though the line moved: it is `2-systems/render/Renderer.ts:12` |
+| no `.wgsl` files on disk | confirmed — the WGSL is a string inside `GpuCullingWGSL.ts`, so the shader has no loader to be found |
+| `CullingSystem` "runs at 10 Hz" | confirmed — `EngineBootstrapCore.ts:219` and `EngineBootstrapper.ts:214` both construct `new CullingSystem(camera, scene, 0.1)` |
+| three predicates, only one is a frustum test | confirmed — `CullingSystem.ts:424-427` tests `maxDistance`, then `frustum.intersectsSphere(...)`, then `forceHidden` |
+
+**One correction, and it strengthens the decision.** The audit files this under point 23 as an
+"O(N)-`intersectsSphere`-Loop". That was true once and no longer is: the per-pass `new THREE.Vector3()`
+is gone, replaced by a reused `cameraPositionScratch` (`CullingSystem.ts:96-99`, with the reasoning
+kept in place). So the loop is now a **non-allocating sphere test at 10 Hz** — not a per-frame cost at
+all.
+
+That removes the last argument for rewiring: substituting `FrustumCuller` would mean restructuring
+`CullingSystem`'s per-object `Sphere` storage into SoA `Float32Array` columns, and the speedup would
+land on a loop that runs ten times a second and no longer allocates. **Cost without benefit.** The
+decision to keep it as a specification stands, and point 23's evidence for wanting it is the part that
+has gone stale — not the culler.
+
+Worth stating plainly, because it is the actual answer to "can we just use these": three of the four
+cannot be used at any effort short of writing a WebGPU renderer, and the fourth's speedup has nowhere
+to land. The modules are not sitting there wasted; they are waiting on a renderer, and their tripwire
+is what keeps that waiting honest.
 
 `grep` across `client/src`, `server/src` and `packages/` for `navigator.gpu`,
 `GPUDevice`, `createBuffer`, `writeBuffer`, `mapAsync`, `drawIndexedIndirect`,

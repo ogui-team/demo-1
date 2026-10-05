@@ -154,8 +154,24 @@ describe('the frontier anchor table has one home', () => {
     // may not be is DECLARED again: the server would type-check against the shared
     // interface while the client widened against its own, and the mismatch would
     // surface as a runtime undefined rather than a compile error.
+    //
+    // BOTH SPELLINGS, and that is the whole point. This pattern originally matched
+    // only `interface AureliaAnchor`, which left `type AureliaAnchor = { ... }` —
+    // an equally valid fork of the same shape, and the one a refactor is most
+    // likely to produce — passing a test whose entire subject is that shape. A
+    // guard on a specific defect has to cover the ways that defect gets written.
+    //
+    // AND IT MUST NOT MATCH THE RE-EXPORT. Widening to a bare
+    // `(?:interface|type)\s+AureliaAnchor` immediately flagged this project's own
+    // `export { type AureliaAnchor } from '@shared/contracts'` re-export, so the
+    // suite went red on a correct tree. Requiring the declaration form — `{` after
+    // `interface`, `=` after `type` — is what separates "declares the shape" from
+    // "re-exports the shape", and the distinction is the whole test. A guard that
+    // cries wolf on the intended pattern gets deleted, and then it protects nothing.
     const redeclarations = scanClientAndServer().filter((file) =>
-      /^\s*(?:export\s+)?interface\s+AureliaAnchor\b/m.test(fs.readFileSync(file, 'utf8')),
+      /^\s*(?:export\s+)?(?:interface\s+AureliaAnchor\s*\{|type\s+AureliaAnchor\s*=)/m.test(
+        fs.readFileSync(file, 'utf8'),
+      ),
     );
     expect(
       redeclarations.map((file) => path.relative(REPO_ROOT, file).split(path.sep).join('/')),

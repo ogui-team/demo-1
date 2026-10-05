@@ -40,7 +40,7 @@
 // ZERO ALLOCATION in the hot path: all scratch state is preallocated in the
 // constructor. `beginRenderFrame`/`endRenderFrame`/`translate*` allocate nothing.
 
-import { SECTOR_SIZE_METRES, type SectorCoordinate } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
+import { SECTOR_SIZE_METRES, worldToSector, type SectorCoordinate } from '@engine/1-kernel/core/world/precision/SectorCoordinate';
 
 /**
  * Structural camera view. Allocated nowhere; the caller owns the object.
@@ -282,11 +282,20 @@ export class RenderOriginShift {
 
   /** Sector that the current render origin sits in. */
   getOriginSector(): SectorCoordinate {
-    return {
-      sx: Math.floor(this.origin[0] / SECTOR_SIZE_METRES),
-      sy: Math.floor(this.origin[1] / SECTOR_SIZE_METRES),
-      sz: Math.floor(this.origin[2] / SECTOR_SIZE_METRES),
-    };
+    // Delegates rather than re-deriving. This inlined `Math.floor(origin /
+    // SECTOR_SIZE_METRES)` three times, which is the arithmetic
+    // `SectorCoordinate.worldToSector` exists to own — and that function had no
+    // caller anywhere in the repo, tests included, while this copy was the one
+    // actually running. The header of that file calls itself the designated input
+    // set for the world-precision tsconfig, so the guarded version is the one
+    // that gets `exactOptionalPropertyTypes` and friends; re-deriving here meant
+    // this call site quietly opted out of all of it.
+    //
+    // Behaviour is identical for every reachable input: the origin is validated
+    // in the constructor, and 500 km is sector 122070 — nowhere near the int32
+    // bound the assertion checks. The assertion is left in because a non-finite
+    // origin at this depth is a real fault and should say so.
+    return worldToSector({ x: this.origin[0], y: this.origin[1], z: this.origin[2] });
   }
 
   /** Monotonic stamp so consumers can skip redundant re-projection. */

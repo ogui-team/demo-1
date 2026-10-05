@@ -34,7 +34,11 @@ import {
 // `2-systems/.../frontier/FrontierContracts` — the contract module owns the
 // storage KEY and the type guard, but the read/write helpers live beside the
 // UI that writes them.
-import { loadFrontierCharacterProfile } from '../../ui/AureliaAttributeAllocator';
+import {
+  loadFrontierCharacterProfile,
+  saveFrontierCharacterProfile,
+  setFrontierCharacterLocked,
+} from '../../ui/AureliaAttributeAllocator';
 
 /**
  * `readyState` as a word. The numeric constants (0/1/2/3) are meaningless in a
@@ -1143,14 +1147,84 @@ export class MultiplayerRuntimeCoordinator {
         this.mpClient.setPendingCharacterId(null);
         return;
       }
-      const body = await response.json() as { character?: { characterId?: unknown } | null };
+      const body = await response.json() as {
+        locked?: unknown;
+        character?: {
+          characterId?: unknown;
+          name?: unknown;
+          archetypeId?: unknown;
+          allocation?: unknown;
+          hardcore?: unknown;
+          jobId?: unknown;
+          gender?: unknown;
+        } | null;
+      };
       const characterId = typeof body.character?.characterId === 'string' ? body.character.characterId : null;
       this.ownedCharacterId = characterId;
       this.mpClient.setPendingCharacterId(characterId);
+
+      if (body.locked === true) {
+        this.adoptServerCharacter(body.character, profile);
+      }
     } catch (error) {
       console.warn('[MultiplayerRuntimeCoordinator] Could not register the character with the server.', error);
       this.mpClient.setPendingCharacterId(null);
     }
+  }
+
+  /**
+   * Overwrite the local sheet with the one the server actually holds.
+   *
+   * WHY THIS IS THE FIX FOR A SILENT FAILURE
+   * ---------------------------------------
+   * A character locks once it has been played. A player who edits their sheet after that gets
+   * the server's sheet back and nothing else happens: no error, no message, and the local copy
+   * still showing the edit they were told was saved. The two sheets simply disagree forever.
+   *
+   * Writing the server's copy over the local one makes `localStorage` behave like what it was
+   * always supposed to become — a CACHE of the server's record rather than a second one. The
+   * edit is still there for the rest of the session; on the next launch the creation screen
+   * reads the authoritative sheet and shows the character the player actually has.
+   *
+   * It needs no change to the creation screen, which is the point: the UI reads the same
+   * `loadFrontierCharacterProfile` it always has, so it inherits the correction for free. The
+   * alternative — a "this character is locked" banner — is better UX and belongs in the screen,
+   * but it would leave the stale sheet in place underneath it, and a stale sheet is the thing
+   * that caused this.
+   *
+   * FIELD-BY-FIELD, and only the ones the server actually answered. A blanket spread of the
+   * response would write `undefined` over anything the server omitted, which is the opposite of
+   * a cache: it destroys the local copy on the strength of a partial answer.
+   */
+  private adoptServerCharacter(
+    character: { name?: unknown; archetypeId?: unknown; allocation?: unknown; hardcore?: unknown; jobId?: unknown; gender?: unknown } | null | undefined,
+    local: ReturnType<typeof loadFrontierCharacterProfile>,
+  ): void {
+    if (!character || !local) return;
+
+    const allocation = character.allocation;
+    if (!allocation || typeof allocation !== 'object') return;
+
+    const corrected = {
+      ...local,
+      name: typeof character.name === 'string' ? character.name : local.name,
+      archetypeId: typeof character.archetypeId === 'string' ? (character.archetypeId as typeof local.archetypeId) : local.archetypeId,
+      // `saveFrontierCharacterProfile` re-sanitises the whole sheet on write, so a malformed
+      // allocation cannot be smuggled in through here — and re-deriving from the server's
+      // archetypeId rather than the local one is what keeps the two from disagreeing about how
+      // many points exist.
+      allocation: { ...local.allocation, ...(allocation as Record<string, number>) } as typeof local.allocation,
+      hardcore: typeof character.hardcore === 'boolean' ? character.hardcore : local.hardcore,
+      jobId: typeof character.jobId === 'string' ? (character.jobId as typeof local.jobId) : local.jobId,
+      gender: typeof character.gender === 'string' ? (character.gender as typeof local.gender) : local.gender,
+    };
+
+    saveFrontierCharacterProfile(corrected);
+    // And record the lock, so the character screen opens READ-ONLY next time with a stated
+    // reason instead of offering an edit that will be discarded. This is the second of two
+    // writers to that key; the auth layer refreshes it on sign-in.
+    setFrontierCharacterLocked(true);
+    console.info('[MultiplayerRuntimeCoordinator] This character has been played and is now fixed; the local sheet was reset to the server\'s copy.');
   }
 
   private resolveDamageDirectionFromSource(sourceId: string | undefined): 'front' | 'back' | 'left' | 'right' | null {

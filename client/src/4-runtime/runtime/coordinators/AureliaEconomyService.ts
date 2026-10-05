@@ -14,6 +14,12 @@
  */
 
 import { DAILY_WEAPON_STEP_PRICE_GOLD } from '../../../2-systems/gameplay/systems/frontier/FrontierQuestContent';
+// Imported as VALUES as well as re-exported, because this module CALLS
+// `isGoldItemId`, sums over `GOLD_ITEM_IDS`, and names `GOLD_ITEM_ID` in the drain
+// order below. A bare `export ... from` re-exports without putting a name in
+// scope — the same trap the terrain module's re-exports are already split around,
+// and the compiler finds it immediately.
+import { GOLD_ITEM_ID, GOLD_ITEM_IDS, isGoldItemId } from '@shared/contracts';
 
 /**
  * The daily commission's price.
@@ -27,7 +33,42 @@ import { DAILY_WEAPON_STEP_PRICE_GOLD } from '../../../2-systems/gameplay/system
  */
 export { DAILY_WEAPON_STEP_PRICE_GOLD };
 
-export const GOLD_ITEM_ID = 'gold_coin';
+/**
+ * Every id that counts as gold, plus the membership test and the plain-coin
+ * denomination.
+ *
+ * RE-EXPORTED from `packages/shared-contracts/src/gameplay/frontier-gold.ts`.
+ *
+ * This was a MIRROR of `server/src/data/itemCatalog.ts` `GOLD_ITEM_IDS`, and both
+ * files carried a paragraph saying they had to stay in step and that no
+ * cross-boundary test could enforce it — because they were separate packages with
+ * separate build targets. They are the same package now. One list, imported by
+ * both sides, and `test/shared/frontierGoldVocabulary.test.ts` fails if the two
+ * ever resolve to different arrays.
+ *
+ * WHY A LIST AND NOT A PREFIX TEST
+ * --------------------------------
+ * `startsWith('gold')` would admit `goldsmith_contract`, which is a quest item
+ * and not a wage. Five ids, spelled out.
+ *
+ * WHY FIVE AND NOT ONE — and what it cost when it was one
+ * -------------------------------------------------------
+ * The server's `FrontierLootTable` pays ONLY the tiered ids; `gold_coin` appears
+ * in no drop table at all. They exist so a per-tier quantity fits in one weighted
+ * row, and they are NOT four currencies.
+ *
+ * This client used to read `countItem('gold_coin')` and nothing else. In
+ * singleplayer that was merely harmless — no client loot table names a tiered id,
+ * so nothing could produce one. In MULTIPLAYER it was a split brain on the same
+ * balance: the server credited `gold_elite` into the grid and priced that player
+ * correctly, while the client HUD read `GOLD 0`, every vendor row said "Need more
+ * gold", and the gold throw silently did nothing. Two numbers, never agreeing,
+ * and the wrong one is the one on screen.
+ *
+ * The full reasoning lives with the definition.
+ */
+export { GOLD_ITEM_ID, GOLD_ITEM_IDS, isGoldItemId };
+
 export const GOLD_ITEM_MAX_STACK = 999;
 
 /**
@@ -65,22 +106,6 @@ export const GOLD_ITEM_MAX_STACK = 999;
  * packages with separate build targets — so it is stated here as loudly as it can
  * be.
  */
-export const GOLD_ITEM_IDS: readonly string[] = [
-  GOLD_ITEM_ID,
-  'gold_small',
-  'gold_medium',
-  'gold_large',
-  'gold_elite',
-];
-
-/** Fast membership test for the set above. */
-const GOLD_ITEM_ID_SET: ReadonlySet<string> = new Set(GOLD_ITEM_IDS);
-
-/** Is this item id money? */
-export function isGoldItemId(itemId: string): boolean {
-  return GOLD_ITEM_ID_SET.has(itemId);
-}
-
 /** Vendor markup and cut, as fractions. */
 const VENDOR_BUY_RATE = 0.5;
 const VENDOR_SELL_MARKUP = 1.0;

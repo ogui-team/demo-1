@@ -563,11 +563,15 @@ router.post('/refresh', (req: Request, res: Response) => {
 //
 // CREATE-OR-FETCH, NOT CREATE
 // ---------------------------
-// One character per identity, chosen once. A second POST returns the existing character and
-// IGNORES the body, which is what makes this an authority rather than a suggestion: if it
-// merged, it would be an unrestricted respec endpoint, and if it 409'd it would break the
-// client boot sequence on any second call. So `created` is in the response and the client
-// decides what to do about it — it is told, rather than it having to detect the difference.
+// One character per identity. A character that has not been PLAYED may be re-entered freely; one
+// that has gets its request ignored and `locked: true` back. See `InMemoryCharacterStore`
+// .createOrFetch for why that is the rule rather than "never editable" (which produced a silent
+// no-op) or "always editable" (which is a free stat re-roll).
+//
+// If it merged unconditionally it would be an unrestricted respec endpoint, and respec has rules
+// — a recruiter, a cost, a cooldown — that do not exist yet. So `created`, `updated` and `locked`
+// are all in the response and the client decides what to do about them; it is told, rather than
+// having to detect the difference.
 //
 // GUESTS ARE ALLOWED, DELIBERATELY
 // -------------------------------
@@ -587,10 +591,17 @@ router.post('/characters', (req: Request, res: Response) => {
   }
 
   try {
-    const { character, created } = characterStore.createOrFetch(snapshot.userId, req.body);
+    const { character, created, locked, updated } = characterStore.createOrFetch(snapshot.userId, req.body);
+    // `locked` is in the response because a refusal the client cannot report is
+    // indistinguishable from a refusal that did not happen — which is exactly what the previous
+    // behaviour was. The client writes the returned sheet back over its local copy, so a player
+    // whose edit was refused sees their own character again instead of an edit that never
+    // happened and never will.
     res.status(created ? 201 : 200).json({
       ok: true,
       created,
+      locked,
+      updated,
       character: toCharacterSnapshot(character),
     });
   } catch (error) {

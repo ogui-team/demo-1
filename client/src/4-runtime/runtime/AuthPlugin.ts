@@ -10,6 +10,7 @@ import type {
   PluginInitContext,
   UserProfile,
 } from '@shared/contracts';
+import { setFrontierCharacterLocked } from '../ui/AureliaAttributeAllocator';
 
 const AUTH_MANAGER_SERVICE_ID = 'auth.manager';
 const PROFILE_SERVICE_ID = 'profile.service';
@@ -421,6 +422,71 @@ class AuthService implements IAuthManager {
       };
     }
   }
+
+  /**
+   * Ask the server whether this player's character has been played, and cache the answer.
+   *
+   * WHY THIS LIVES HERE
+   * -------------------
+   * A character is editable until it has been played, and that fact lives on the server. Without
+   * this, a fresh browser opens the character screen editable, the player edits, hosts, and gets
+   * the server's sheet back — a silent revert on the first launch, fixed only from the second
+   * join onward by the coordinator's own refresh. This is what makes the FIRST launch behave.
+   *
+   * The character screen cannot do this itself: it is a synchronous DOM constructor, and a
+   * control whose enabled state depends on a request that has not answered is a control that
+   * flickers. So the auth layer asks once the identity is known and the screen reads the cache.
+   *
+   * NEVER GUESSES, IN EITHER DIRECTION
+   * ---------------------------------
+   * A failure leaves the cache untouched. Defaulting to "locked" would make the game unplayable
+   * for a player who is merely offline, for a reason they can do nothing about and cannot see;
+   * defaulting to "unlocked" is the pre-existing behaviour and merely postpones the correction.
+   * Absence of an answer is not an answer, and the honest thing to do with it is nothing.
+   *
+   * `404` IS an answer, though — it means the server has no character for this identity, which is
+   * "not locked" and must actively CLEAR the cache. Otherwise a player who signed out and in as
+   * somebody else kept a stale lock from the previous identity and got a read-only sheet for a
+   * character that does not exist yet.
+   *
+   * KNOWN LIMIT: a character screen opened DURING the auth window reads the cache before this
+   * resolves and opens editable. Closing that needs a subscription the screen can unsubscribe
+   * from, which is more machinery than the failure is worth — the worst case is today's
+   * behaviour, corrected a moment later by the join path.
+   */
+  async refreshCharacterLock(): Promise<void> {
+    const baseUrl = this.resolveAuthHttpBaseUrl();
+    if (!baseUrl || typeof window === 'undefined') return;
+
+    try {
+      const response = await fetch(`${baseUrl}/auth/characters`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      // `historyApiFallback` serves index.html with HTTP 200 for every unknown path, so a 200 is
+      // not evidence the endpoint exists. Content-type is the only honest gate — and parsing it
+      // without checking is how "no character" and "the SPA swallowed my request" end up
+      // indistinguishable.
+      if (!response.headers.get('content-type')?.includes('application/json')) {
+        return;
+      }
+      if (response.status === 404) {
+        setFrontierCharacterLocked(false);
+        return;
+      }
+      if (!response.ok) return;
+
+      const body = await response.json() as { character?: { playedAt?: unknown } | null };
+      const playedAt = body.character?.playedAt;
+      // `playedAt` is `null` for unplayed. A shape that has never heard of the field is treated
+      // as unlocked, because that is what every record written before the field existed means —
+      // and refusing to lock over a missing field would make the lock unreleasable.
+      setFrontierCharacterLocked(typeof playedAt === 'number');
+    } catch (error) {
+      // Offline, DNS failure, server restarting. See "NEVER GUESSES": do nothing.
+      console.info('[AuthPlugin] Could not read the character lock from the server; leaving it as cached.', error);
+    }
+  }
 }
 
 class ProfileService implements IProfileService {
@@ -465,7 +531,29 @@ export class AuthPlugin implements GamePlugin {
     authService.initialize();
 
     if (typeof window !== 'undefined') {
-      (window as any).__authLockReady = authService.waitForLock(1);
+      // The character lock refresh is CHAINED onto the auth lock rather than fired beside it, so
+      // it runs exactly once, exactly when the identity is settled, and inside the same 3s budget
+      // `runAfterAuthLock` already applies before a join. That budget is why this is safe to be
+      // here at all: a server that is slow or absent delays the menu by at most what it already
+      // delayed it by, and the join proceeds regardless.
+      //
+      // THE LOCK'S RESOLVED VALUE IS PASSED THROUGH, not discarded. `__authLockReady` is typed
+      // and asserted elsewhere as resolving to a defined value, and a bare
+      // `.then(() => refresh())` would resolve to `undefined` — silently redefining a global
+      // contract to match a new implementation. Nothing in production reads the value, which is
+      // exactly why changing it would be invisible until it was not.
+      //
+      // And it CANNOT REJECT because of the refresh. `refreshCharacterLock` already swallows its
+      // own failures; this is the belt to that braces, because a gate that every join waits on
+      // rejecting because an optional side-request failed is a new failure mode nobody asked for.
+      (window as any).__authLockReady = authService.waitForLock(1).then(async (lock) => {
+        try {
+          await authService.refreshCharacterLock();
+        } catch {
+          /* the character lock is an optimisation; the auth lock is not */
+        }
+        return lock;
+      });
       (window as any).__applyServerIdentitySnapshot = (snapshot: OpaqueUserIdentity, provider?: AuthProvider | null) => {
         authService.applyServerIdentitySnapshot(snapshot, provider ?? null);
       };

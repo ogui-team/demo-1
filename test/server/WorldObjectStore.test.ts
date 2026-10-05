@@ -113,6 +113,53 @@ describe('WorldObjectStore ownership', () => {
     expect(store.get('crate_1')?.holderPlayerId).toBeNull()
     expect(store.get('crate_2')?.holderPlayerId).toBeNull()
   })
+
+  it('refuses to hand a server-owned drop to anyone', () => {
+    const store = new WorldObjectStore()
+    // What `_placeLootDrop` writes: a drop the authority owns, registered in
+    // `dropPickupStore` with a cooldown and consumed by id.
+    store.upsert(
+      makeObject({ id: 'drop_1', entityType: 'pickup' }),
+      { ownerPlayerId: null, serverAuthoritative: true },
+    )
+
+    const result = store.claim('drop_1', 'player_a', { x: 0, y: 0, z: 0 })
+
+    expect(result.accepted).toBe(false)
+    if (!result.accepted) {
+      // Its own reason, not `invalid_position`: "you may not pick this up" must not
+      // be retried the way a nonsense move should be.
+      expect(result.reason).toBe('not_grabbable')
+    }
+    expect(store.get('drop_1')?.holderPlayerId).toBeNull()
+  })
+
+  it('refuses a grab on a drop even for the player who dropped it, at zero range', () => {
+    const store = new WorldObjectStore()
+    store.upsert(
+      makeObject({ id: 'drop_1', entityType: 'pickup' }),
+      { ownerPlayerId: 'player_a', serverAuthoritative: true },
+    )
+
+    // Standing exactly on it, which is where `inventory_drop` puts a drop. Every
+    // other guard would pass this: it exists, nobody holds it, range is zero.
+    const result = store.claim('drop_1', 'player_a', { x: 0, y: 0, z: 0 })
+
+    expect(result.accepted).toBe(false)
+  })
+
+  it('still lets a player grab an ordinary prop after the rule exists', () => {
+    const store = new WorldObjectStore()
+    store.upsert(makeObject())
+    store.upsert(
+      makeObject({ id: 'drop_1', entityType: 'pickup' }),
+      { serverAuthoritative: true },
+    )
+
+    // The rule is keyed on the flag the store writes, not on `entityType`, so the
+    // crates the client places keep working.
+    expect(store.claim('crate_1', 'player_a', { x: 1, y: 0, z: 0 }).accepted).toBe(true)
+  })
 })
 
 describe('resolveWorldObjectIntent', () => {

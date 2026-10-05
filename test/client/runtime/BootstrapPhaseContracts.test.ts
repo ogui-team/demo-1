@@ -1,7 +1,50 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const registerRuntimeSystemMock = vi.fn();
-const wireRuntimeAssembliesMock = vi.fn();
+// WHY THESE ARE STATIC IMPORTS AND NOT `await import(...)` INSIDE EACH TEST
+// ------------------------------------------------------------------------
+// They were dynamic, and every test began with `await import(...phases)`. That
+// put the module-graph load INSIDE the test body, which means the cost of
+// transforming and executing the whole phase graph was charged to the 30 s
+// `testTimeout` — the budget the assertions are supposed to be measured
+// against. In isolation the file runs in ~4 s; under a full parallel suite the
+// event loop is contended enough that the same work exceeded 30 s and Phase 3
+// reported `Test timed out in 30000ms`, having asserted nothing.
+//
+// This is a measurement error rather than a slow test. Paying a load cost
+// inside an assertion window makes the timeout a function of machine load, and a
+// timeout that is a function of machine load trains everyone to re-run the
+// suite instead of reading it. `vi.mock` above is hoisted above these imports
+// by vitest's transform, so the mocks still apply — that is the documented
+// ordering, and the suite passing below is the proof.
+//
+// The imports are not per-test-fresh either way: nothing calls `resetModules()`,
+// so each dynamic `import()` returned the same cached module. No isolation was
+// given up by making them static.
+import {
+  Phase3_GameplayRuntime,
+  Phase4_NetworkingRuntime,
+  Phase5_UIRuntime,
+} from '../../../client/src/4-runtime/runtime/bootstrap/phases';
+import { completePhase6CoordinatorWiring } from '../../../client/src/4-runtime/runtime/bootstrap/phase6CoordinatorWiring';
+
+// `vi.hoisted` IS LOAD-BEARING HERE, NOT COSMETIC.
+//
+// `vi.mock(...)` factories are hoisted to the top of the file, above ordinary
+// declarations. With plain `const x = vi.fn()`, the factory closes over a binding
+// that is still in its temporal dead zone when the factory runs, and the static
+// imports at the top of this file — which trigger the Engine mock while
+// evaluating `bootstrap/phases` — fail with `Cannot access
+// 'registerRuntimeSystemMock' before initialization` before a single test runs.
+//
+// That failure is also WHY this file used `await import(...)` inside every test:
+// dynamic imports deferred the load until after module init, which papered over
+// the ordering problem rather than fixing it. `vi.hoisted` fixes it properly, so
+// the modules can load at collection time and their cost stops being charged to
+// an assertion's timeout budget.
+const { registerRuntimeSystemMock, wireRuntimeAssembliesMock } = vi.hoisted(() => ({
+  registerRuntimeSystemMock: vi.fn(),
+  wireRuntimeAssembliesMock: vi.fn(),
+}));
 
 // Engine foundation moved from 0-foundation to 4-runtime in the layer refactor;
 // the mock must target the resolved module path the bootstrap phases import.
@@ -126,8 +169,6 @@ describe('Bootstrap phase contracts', () => {
   });
 
   it('Phase3 creates disposable systems and dispose tears them down', async () => {
-    const { Phase3_GameplayRuntime } = await import('../../../client/src/4-runtime/runtime/bootstrap/phases');
-
     const result = Phase3_GameplayRuntime({
       stateManager: {} as never,
       systemContext: {} as never,
@@ -165,8 +206,6 @@ describe('Bootstrap phase contracts', () => {
   });
 
   it('Phase4 is idempotent and disposable', async () => {
-    const { Phase4_NetworkingRuntime } = await import('../../../client/src/4-runtime/runtime/bootstrap/phases');
-
     const first = Phase4_NetworkingRuntime({
       stateManager: {} as never,
       systemContext: {} as never,
@@ -193,8 +232,6 @@ describe('Bootstrap phase contracts', () => {
   });
 
   it('Phase5 creates HUD/inventory and disposes cleanly', async () => {
-    const { Phase5_UIRuntime } = await import('../../../client/src/4-runtime/runtime/bootstrap/phases');
-
     const result = Phase5_UIRuntime(
       {
         stateManager: {} as never,
@@ -216,8 +253,6 @@ describe('Bootstrap phase contracts', () => {
   });
 
   it('Phase6 wiring exposes reload and wires assemblies', async () => {
-    const { completePhase6CoordinatorWiring } = await import('../../../client/src/4-runtime/runtime/bootstrap/phase6CoordinatorWiring');
-
     const removePhase = vi.fn();
     const phaseResults = new Map<string, { systems: Record<string, unknown>; dispose(): void }>();
     const phase3Dispose = vi.fn();

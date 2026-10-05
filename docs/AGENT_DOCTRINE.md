@@ -58,6 +58,58 @@ later pass that collapses it.
   review that comment read as evidence. A promise in a comment must be
   traceable to the code that keeps it, or it must be deleted.
 
+### The same shape in the identity path
+
+Three bugs from 2026-10-04, found while moving character identity onto the
+server. None is a later pass undoing a builder. All three are **a correct
+answer to a question nobody asked.**
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Every player came back to an empty inventory after each deploy | the inventory write was correct, and the build succeeded | `usr_…` ids were minted into a `Map` and read back from the same `Map`. The data was written correctly **somewhere the server then forgot.** |
+| Signed-in players locked out after exactly fifteen minutes | TTL 900s, one rejection code, clean reconnect logic | `verifyGameApiJwt` returned `null` for **every** failure, so `expired` and `bad_signature` produced the same hard socket close. |
+| A green security test that asserted nothing | seven cases asserting a spoofed id was ignored | the parameter had been **removed from the signature**; vitest does not type-check, so the extra argument was silently discarded. |
+
+The first is the `dist/` deletion from the other end. `DataPaths` fixed "written
+somewhere that gets deleted". This is "written correctly and not read back" —
+and the second one is `black-hole-classifier-default` again, in a validator:
+six distinct failures collapsed into one opaque `null`, so the caller had no way
+to respond differently and therefore did not try.
+
+Four rules fall out of these, and all four are about **whether a thing can
+change**:
+
+- **A parameter kept after the trust was removed is a hole, not a transition.**
+  "Retained in the signature only, so the change is visible in the diff" was
+  right while callers were migrating and wrong the moment they had. Anyone
+  reading the signature has to open the implementation to learn the obvious
+  argument is dead.
+- **A test can only fail if the thing it names can change.** When the
+  capability goes, the guarding test has to be rewritten to assert the
+  capability is *gone*. `resolvePlayerIdForConnection.length === 3` is worth
+  more than seven cases passing a fourth argument.
+- **A helper bound to a module-level singleton cannot be tested honestly.**
+  `resolveOwnedCharacterForJoin` read through the exported `characterStore`, so
+  a test that built its own store and asserted *ownership* was silently
+  asserting against an empty one — the lookup returned `null`, the assertions
+  that compared names passed vacuously, and the suite was green while proving
+  nothing. It is now a method, so the receiver under test is the receiver the
+  test built. **Ask what a test is actually reading.**
+- **A negative check must assert its own scope.** A source-scanning rule whose
+  region extraction silently matched nothing passes on any input, including the
+  bug. Mine scanned half the file because the terminator regex did not match.
+  Both failure directions are real: too narrow and the assertion is vacuous,
+  too broad and it fails on unrelated code while the real signal is buried.
+  Assert the extracted region is non-empty *and* bounded.
+
+These are **not** in `validate-agent-doctrine.mjs`, deliberately. A rule for
+"a test calls a function with more arguments than it declares" needs to resolve
+imports and parse signatures — a mini type-checker that will produce false
+positives, and a gate that cries wolf gets ignored. The "payload-keyed store
+lookup" rule is the same story: it would be precise to write and it has never
+fired on this codebase, because `player-id.ts` and `character-store.ts` both got
+it right. Rules here encode shapes that have **already cost a session**.
+
 ---
 
 ## 2. What is executable, and what cannot be

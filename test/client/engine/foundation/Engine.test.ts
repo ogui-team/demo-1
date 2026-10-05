@@ -2,6 +2,34 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const engineImportPath = '../../../../client/src/engine/foundation/Engine'
 
+// WHY THIS TOP-LEVEL AWAIT EXISTS, AND WHY IT IS NOT THE SAME AS HOISTING
+// ------------------------------------------------------------------------
+// Every test below does `await import(engineImportPath)`, and that stays — see
+// the warning further down. Measured in isolation, the FIRST of those imports
+// costs 3,087 ms and tests 2-6 cost 50-83 ms each, so essentially the entire
+// cost is the module graph being TRANSFORMED, once, and the remaining per-test
+// cost is just re-evaluating an already-compiled body.
+//
+// Left as-is, that one-time 3 s transform is charged to whichever test runs
+// first. Under a full parallel suite on a loaded machine it stretches past the
+// 30 s `testTimeout` and reports `Test timed out in 30000ms` with nothing wrong
+// in it — the timeout is measuring the compiler, not the assertions.
+//
+// Importing here instead pays the transform during COLLECTION, which is not
+// bounded by `testTimeout`, so the first test's measured body drops from ~3 s to
+// the same ~60 ms as its siblings.
+//
+// WHAT THIS MUST NOT DO: collapse the per-test module instances. `beforeEach`
+// calls `vi.resetModules()`, which clears the module REGISTRY — that is what lets
+// test 1 mutate `fogDensity` and test 2 still observe the pristine default. Vite's
+// transform cache is a separate layer from that registry, so warming the
+// transform here leaves the reset-and-re-evaluate behaviour intact. Replacing
+// the per-test dynamic imports with a static import WOULD break the isolation and
+// make these tests order-dependent, which is why they were dynamic in the first
+// place. The prediction that this is a pure win — all 6 still pass, and test 1
+// falls to ~60 ms — is what makes it verifiable rather than hopeful.
+await import(engineImportPath)
+
 describe('Engine foundation helpers', () => {
   let consoleError: ReturnType<typeof vi.spyOn>
   let consoleWarn: ReturnType<typeof vi.spyOn>

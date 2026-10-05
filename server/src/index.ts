@@ -21,6 +21,7 @@ import { webSocketIdentityTunnel } from './auth/websocket-identity';
 import { inventorySessionGuard } from './auth/inventory-session-guard';
 import { resolvePlayerIdForConnection } from './auth/player-id';
 import { characterStore } from './auth/character-store';
+import { loadWorld, saveWorld, type LoadOutcome } from './world/FrontierWorldPersistence';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   isEquipmentSlot,
@@ -404,6 +405,10 @@ function relayLobbyWorldObject(room: { players: Map<string, { ws: WebSocket }> }
 lobbyManager.onGameStart((room) => {
   console.log(`[Server] Starting game session for lobby ${room.id}`);
   const session = new GameSession(room, 60); // MILESTONE 1: Fixed to 60Hz to match client frame rate
+  // BEFORE any player is added and before the first broadcast, so nobody ever sees a frame of an
+  // empty frontier followed by mobs teleporting into existence — which reads as a desync rather
+  // than a load.
+  restoreFrontierWorld(room.id, session);
   const seededWorldObjectCount = session.seedWorldObjects(Array.from(room.stagedWorldObjects.values()) as any);
   room.stagedWorldObjects.clear();
   if (seededWorldObjectCount > 0) {
@@ -575,6 +580,19 @@ wss.on('connection', (ws: WebSocket, req) => {
         }
         const frontierArchetypeId = owned.character?.archetypeId ?? null;
         const allocation = owned.character?.allocation ?? null;
+        // THE SHEET IS NOW FROZEN. This is the join, which is the earliest point at which
+        // something outside the store depends on the character, and therefore the earliest
+        // honest moment to lock it — a character that reached a room has been chosen. It is
+        // deliberately not `GAME_START`: the previous session established that the sheet is
+        // committed at `HOST_GAME`, so a player who joins and immediately leaves has still used
+        // it, and a respec window that survived a disconnect is a respec window somebody will
+        // use to re-roll a class between two rounds of the same match.
+        //
+        // Idempotent, and it persists only on the transition, so a player rejoining a
+        // persistent frontier a hundred times costs one write rather than a hundred.
+        if (owned.character) {
+          characterStore.markPlayed(owned.character.characterId);
+        }
         const room = lobbyManager.createRoom({
           name: settings.name,
           map: settings.map,
@@ -650,6 +668,12 @@ wss.on('connection', (ws: WebSocket, req) => {
         }
         const frontierArchetypeId = owned.character?.archetypeId ?? null;
         const allocation = owned.character?.allocation ?? null;
+        // Same freeze as `HOST_GAME`, and for the same reason. Both paths need it: a fix applied
+        // only to the one that was easier to find is the ordinary outcome, and a join is exactly
+        // as much a use of the sheet as a host is.
+        if (owned.character) {
+          characterStore.markPlayed(owned.character.characterId);
+        }
         const candidate = requestedRoomId ? lobbyManager.getRoom(requestedRoomId) : undefined;
 
         // Late join: emit GAME_START only when the target room is genuinely in-game.
@@ -1209,10 +1233,149 @@ app.get('/servers', (_req, res) => {
   res.json({ servers: serverList });
 });
 
+// ─── Frontier world persistence ───────────────────────────────────────────────
+//
+// A persistent world that lives only in RAM is a session, not a place: stop the server and the
+// frontier refills from the spawner with full-health mobs at their anchors, which looks like a
+// working world and is not one. Accounts, sessions, characters and inventories already survive in
+// `server/data/`; this is the last piece.
+//
+// WHY HERE AND NOT IN `GameSession`
+// ---------------------------------
+// The SESSION should not know it is being persisted — that is a process-level policy, and a
+// session that also owned a file path would have to be told which directory to write to, which is
+// a deployment concern leaking into a simulation object. The scheduler walks the sessions map,
+// which this file already owns, and asks each persistent one for its state.
+//
+// ONLY PERSISTENT WORLDS. An arena's whole point is that it resets, and snapshotting one would
+// resurrect a finished match on the next boot.
+
+const FRONTIER_SNAPSHOT_INTERVAL_MS = Number(process.env.FRONTIER_SNAPSHOT_INTERVAL_MS ?? 15_000);
+
+const shouldStartServer = process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true';
+
+/**
+ * Snapshot one session. Never throws — a world that cannot be saved is still a world worth serving.
+ *
+ * Takes the room id as an argument rather than reading it off the session, because `room` is
+ * private on `GameSession` and adding a third accessor for a value this file already has as a map
+ * key would be a worse answer than passing it in.
+ */
+function snapshotFrontierWorld(roomId: string, session: GameSession): boolean {
+  if (!session.isPersistentWorld()) return false;
+  try {
+    const state = session.exportFrontierPackState();
+    if (!state) return false;
+    saveWorld(roomId, state);
+    return true;
+  } catch (error) {
+    // Logged, not swallowed. The world is still correct in memory — it just is not durable yet —
+    // so serving continues. But silent is how a player finds out by losing an evening.
+    console.error(`[Server] Could not snapshot frontier ${roomId}: ${(error as Error).message}`);
+    return false;
+  }
+}
+
+/**
+ * Restore a world if one was saved for this room.
+ *
+ * Called when the session is created, BEFORE anybody joins. Restoring later — after `GAME_START`
+ * has already broadcast a snapshot — would show every client an empty frontier for a frame and
+ * then teleport mobs into existence, which reads as a desync rather than a load.
+ */
+function restoreFrontierWorld(roomId: string, session: GameSession): void {
+  if (!session.isPersistentWorld()) return;
+  let outcome: LoadOutcome;
+  try {
+    outcome = loadWorld(roomId);
+  } catch (error) {
+    console.error(`[Server] Could not look for a saved frontier ${roomId}: ${(error as Error).message}`);
+    return;
+  }
+
+  if (outcome.status === 'absent') {
+    console.log(`[Server] Frontier ${roomId}: no saved world, starting a new one.`);
+    return;
+  }
+  if (outcome.status === 'refused') {
+    // Already logged by `loadWorld`. The world starts EMPTY and stays empty until this is dealt
+    // with — deliberately, because overwriting the file with a fresh world would destroy the only
+    // copy of the real one.
+    console.error(`[Server] Frontier ${roomId}: refusing a saved world (${outcome.reason}). Starting EMPTY; the file is untouched.`);
+    return;
+  }
+  if (outcome.status === 'corrupt') {
+    console.error(`[Server] Frontier ${roomId}: saved world is unreadable (${outcome.reason}). Starting EMPTY; the file is untouched.`);
+    return;
+  }
+
+  const restored = session.importFrontierPackState(outcome.file.state);
+  if (!restored) return;
+  if (restored.dropped > 0) {
+    // The only silent-loss path in here, so it is never silent.
+    console.warn(`[Server] Frontier ${roomId}: restored ${restored.restored} mob(s), DROPPED ${restored.dropped} in zones this build does not define.`);
+  } else {
+    console.log(`[Server] Frontier ${roomId}: restored ${restored.restored} mob(s) from ${new Date(outcome.file.savedAtMs).toISOString()}.`);
+  }
+}
+
+const frontierSnapshotTimer = shouldStartServer
+  ? setInterval(() => {
+      for (const [roomId, session] of sessions.entries()) snapshotFrontierWorld(roomId, session);
+    }, FRONTIER_SNAPSHOT_INTERVAL_MS)
+  : null;
+// A timer that holds the event loop open would stop the process exiting on its own, which matters
+// for `npm --prefix server run start` and for a test that imports this file.
+frontierSnapshotTimer?.unref?.();
+
+/**
+ * Snapshot every persistent world. Returns how many were written.
+ *
+ * A FUNCTION rather than inline handler code, so a test can drive it without sending a real
+ * `SIGTERM` — which would take the test runner down with it, since the handler's job is to call
+ * `process.exit`. The handler below is three lines of plumbing around this.
+ */
+function collectWorldSnapshots(): number {
+  let saved = 0;
+  for (const [roomId, session] of sessions.entries()) {
+    if (snapshotFrontierWorld(roomId, session)) saved += 1;
+  }
+  return saved;
+}
+
+/**
+ * Save every world and leave.
+ *
+ * `SIGTERM` IS WHAT RENDER SENDS. There was no handler for it anywhere in `server/src` before
+ * this, so every restart threw away up to one snapshot interval — and with a 15-minute spin-down
+ * timer, that is a world that resets itself overnight, which is the exact bug this whole project
+ * is about.
+ *
+ * NO `SIGINT` HANDLER ON PURPOSE, and this is worth being explicit about: `SIGINT` is what a
+ * developer sends with Ctrl-C, and trapping it would mean a second Ctrl-C is needed to stop a
+ * process that is wedged on a socket. A test runner sends `SIGINT` too, so trapping it would also
+ * make `npm test` hang. `SIGTERM` is the polite request; the default disposition stays for
+ * everything else.
+ */
+function installShutdownHandler(): void {
+  process.on('SIGTERM', () => {
+    console.log('[Server] SIGTERM: saving frontier worlds before exit.');
+    const saved = collectWorldSnapshots();
+    if (frontierSnapshotTimer) clearInterval(frontierSnapshotTimer);
+    console.log(`[Server] SIGTERM: saved ${saved} frontier world(s). Exiting.`);
+    // Exit explicitly rather than letting the event loop drain. A WebSocket server holds open
+    // handles indefinitely, so there is nothing to drain to and the process would hang until
+    // Render killed it — which loses whatever the next save would have written.
+    process.exit(0);
+  });
+}
+
+export { collectWorldSnapshots, installShutdownHandler };
+
 // ─── Start ────────────────────────────────────────────────────────────────────
 
-const shouldStartServer = process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true'
 if (shouldStartServer) {
+  installShutdownHandler();
   server.listen(PORT, HOST, () => {
     console.log(`[Server] WebSocket + HTTP server running on ${HOST}:${PORT}`);
   });

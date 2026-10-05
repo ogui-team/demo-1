@@ -506,6 +506,7 @@ function publishProbe(system: FlythroughCameraSystem, host: EngineFlythroughHost
     getShot: () => system.shotInfo,
     getVerdict: () => system.getVerdict(),
     getTerrainNote: () => system.getTerrainTriangleNote(),
+    getScene: () => host.getScene(),
   });
 }
 

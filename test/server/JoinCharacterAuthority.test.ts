@@ -107,6 +107,28 @@ describe('the join payload carries a pointer, not a sheet', () => {
     }
   })
 
+  it('freezes the character on BOTH paths, or the lock has a hole in it', () => {
+    // The lock is `playedAt`, and the join is what sets it. If only one handler called
+    // `markPlayed`, a player could join as a locked character, disconnect, and then edit their
+    // sheet freely — because the one path that plays a character failed to say so. Both are
+    // asserted because "the other one too" is the usual way this rule ships half-applied.
+    for (const type of ['HOST_GAME', 'PLAYER_JOIN'] as const) {
+      const body = handlerBody(INDEX_SOURCE, type)
+      expect(body, `${type} must freeze the character`).toContain('characterStore.markPlayed(')
+    }
+  })
+
+  it('freezes AFTER resolving the character, not before', () => {
+    // Order matters in the direction that bites: marking played before resolving would create a
+    // lock for a character id the player does not own, and `markPlayed` on a missing id is a
+    // silent no-op, so the failure would be a lock that never happens rather than an error.
+    for (const type of ['HOST_GAME', 'PLAYER_JOIN'] as const) {
+      const body = handlerBody(INDEX_SOURCE, type)
+      expect(body.indexOf('characterStore.markPlayed('))
+        .toBeGreaterThan(body.indexOf('characterStore.characterForJoin('))
+    }
+  })
+
   it('keeps the claimed id powerless rather than merely unused', () => {
     // `.characterForJoin(playerId, msg.characterId)` — the claimed id is PASSED, so a future
     // edit to make it authoritative is a one-word change. Asserting it is passed at all is
@@ -161,6 +183,21 @@ describe('the client registers its character before joining', () => {
       expect(body, `${field} must reach POST /auth/characters`).toContain(`${field}:`)
     }
     expect(body).toContain('/auth/characters')
+  })
+
+  it('adopts the server\'s sheet when the character is already locked', () => {
+    // The silent-failure half. A refused re-entry with nothing done about it leaves the local
+    // sheet showing an edit the server will never honour, and the two disagree forever with no
+    // error anywhere. Writing the server's copy back makes localStorage a cache again, and it
+    // needs no change to the creation screen — which reads the same loader — so the UI inherits
+    // the correction rather than needing to be told.
+    const body = COORDINATOR_SOURCE.slice(
+      COORDINATOR_SOURCE.indexOf('private async stageOwnedCharacter'),
+      COORDINATOR_SOURCE.indexOf('private resolveDamageDirectionFromSource'),
+    )
+    expect(body).toContain('adoptServerCharacter')
+    expect(body).toMatch(/body\.locked === true/)
+    expect(body).toContain('saveFrontierCharacterProfile')
   })
 
   it('never lets a failed registration stop the join', () => {

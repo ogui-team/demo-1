@@ -52,6 +52,14 @@ export interface GridInventory {
   equipment:      EquipmentMap;
   equippedWeapon: string | null;
   equippedArmor:  string | null;
+  /**
+   * Toolbar slot index -> instanceId. The hotbar arrangement, server-owned.
+   *
+   * Written through `setToolbarPins` and read as-is everywhere else. There is no
+   * derived mirror of it, deliberately: nothing projects pins into a second field,
+   * so there is nothing to keep in step.
+   */
+  toolbarPins:    ToolbarPins;
   version:        number;
 }
 
@@ -147,6 +155,7 @@ function makeDefaultInventory(playerId: string): GridInventory {
     equipment: { weapon: items[1].instanceId },
     equippedWeapon: items[1].instanceId,
     equippedArmor:  null,
+    toolbarPins:    {},
     version: 1,
   };
 }
@@ -221,6 +230,67 @@ function pruneEquipmentToOwnedItems(inv: GridInventory): void {
 }
 
 /**
+ * Toolbar pins: slot index (as a string key) -> instanceId.
+ *
+ * The player's hotbar arrangement. It lives HERE, in the inventory document,
+ * because the alternative is what it was: a `Map` in client RAM, so the
+ * arrangement survived exactly as long as the tab did. The client still keeps a
+ * local copy — it has to, to render before the first sync — but the server's word
+ * is the one that survives a reload, the same way `equipment` is.
+ */
+export type ToolbarPins = Record<string, string>;
+
+/**
+ * Validate an incoming pin map down to what it is allowed to say.
+ *
+ * Three things are refused, and each of them is a way the map could lie:
+ *
+ *  - a slot key that is not a non-negative integer, which no toolbar slot ever is;
+ *  - an instance id that is not a string, which no inventory row ever has;
+ *  - the same instance in two slots, which the toolbar cannot represent — it
+ *    deletes the old entry when pinning, so a map claiming both is describing a
+ *    state the UI cannot draw. The FIRST slot wins, matching that behaviour.
+ *
+ * An empty result is `{}`, not undefined: a pin map is always present, and a field
+ * that is sometimes missing is a field every reader has to guard.
+ */
+function normalizeToolbarPins(raw: unknown): ToolbarPins {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: ToolbarPins = {};
+  const seen = new Set<string>();
+  // Sorted so "first slot wins" is deterministic rather than dependent on key order.
+  for (const slot of Object.keys(raw as Record<string, unknown>).sort((a, b) => Number(a) - Number(b))) {
+    const index = Number(slot);
+    if (!Number.isInteger(index) || index < 0) continue;
+    const instanceId = (raw as Record<string, unknown>)[slot];
+    if (typeof instanceId !== 'string' || instanceId.length === 0) continue;
+    if (seen.has(instanceId)) continue;
+    seen.add(instanceId);
+    out[String(index)] = instanceId;
+  }
+  return out;
+}
+
+/**
+ * Drops pins pointing at instances the inventory no longer holds.
+ *
+ * Same invariant as `pruneEquipmentToOwnedItems`, and for the same reason: every
+ * value names a row in `items`, and a pin that names nothing is a toolbar slot the
+ * player cannot clear.
+ *
+ * Reachable by migration, by drop, and by a consumed stack — which is why it also
+ * runs on every write rather than only on the paths that know they removed
+ * something. A pin set by a client that no longer owns the item is refused at the
+ * door for the same reason.
+ */
+function pruneToolbarPinsToOwnedItems(inv: GridInventory): void {
+  const owned = new Set(inv.items.map((i) => i.instanceId));
+  for (const [slot, instanceId] of Object.entries(inv.toolbarPins)) {
+    if (!owned.has(instanceId)) delete inv.toolbarPins[slot];
+  }
+}
+
+/**
  * Sets every `equipped` flag in `items` from `equipment`, in one pass.
  *
  * `equipped` predates the slot system and is a plain boolean, so an item in any
@@ -274,6 +344,11 @@ export class InventoryManager {
     // A stale legacy pointer to something the player no longer carries would
     // otherwise render a paper doll slot pointing at a dropped item.
     pruneEquipmentToOwnedItems(loaded);
+    // Same migration for the hotbar: a file written before pins existed has no
+    // field at all, and `Object.entries(undefined)` is the kind of crash that only
+    // ever happens to the player who has played longest.
+    loaded.toolbarPins = normalizeToolbarPins(loaded.toolbarPins);
+    pruneToolbarPinsToOwnedItems(loaded);
     projectLegacyFields(loaded);
 
     // Written back immediately so the migration is a one-time event rather than
@@ -516,7 +591,14 @@ export class InventoryManager {
     for (const [slot, wornId] of Object.entries(inv.equipment)) {
       if (wornId === instanceId) delete inv.equipment[slot as EquipmentSlot];
     }
+    // And the same for the hotbar. The client's toolbar prunes this on the next
+    // sync, but the server's copy is the one that has to be right on disk: a pin
+    // left here is a slot naming an item that is on the floor.
+    for (const [slot, pinnedId] of Object.entries(inv.toolbarPins)) {
+      if (pinnedId === instanceId) delete inv.toolbarPins[slot];
+    }
     pruneEquipmentToOwnedItems(inv);
+    pruneToolbarPinsToOwnedItems(inv);
     syncEquippedFlags(inv);
     projectLegacyFields(inv);
 
@@ -641,6 +723,37 @@ export class InventoryManager {
     this.diskWriteCount += 1;
     this.mutationCount += 1;
     this.events.emit('changed', { action: 'set_metadata', playerId, instanceId, itemId: item.itemId });
+    return { ok: true, inventory: inv };
+  }
+
+  /**
+   * Replace a player's toolbar pins.
+   *
+   * The hotbar arrangement is a SERVER FACT now, for the same reason equipment is:
+   * a `Map` in client RAM does not survive a reload, so every session started with
+   * whatever order the items happened to arrive in.
+   *
+   * WHOLE MAP, NOT A DIFF. The client owns the arrangement while the player drags
+   * it, and it knows the complete state; sending one pin at a time would make
+   * "unpin everything" inexpressible and would need its own unpin verb. A map is one
+   * message and one atomic write.
+   *
+   * Validated on the way in, never trusted: `normalizeToolbarPins` drops slot keys
+   * that are not slot indices, values that are not instance ids, and any instance
+   * claimed by two slots — the toolbar cannot represent that state, so accepting it
+   * would store a map the UI cannot draw. Then `pruneToolbarPinsToOwnedItems`
+   * refuses to keep a pin on an item the player does not hold, which is what stops
+   * a client from pinning an arbitrary instance id to keep a slot busy.
+   */
+  setToolbarPins(playerId: string, raw: unknown): OpResult {
+    const inv = this.getOrCreate(playerId);
+    inv.toolbarPins = normalizeToolbarPins(raw);
+    pruneToolbarPinsToOwnedItems(inv);
+    inv.version++;
+    saveToDisk(inv);
+    this.diskWriteCount += 1;
+    this.mutationCount += 1;
+    this.events.emit('changed', { action: 'set_toolbar_pins', playerId });
     return { ok: true, inventory: inv };
   }
 

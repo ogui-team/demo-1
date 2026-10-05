@@ -35,6 +35,7 @@ import type {
 } from './InventoryGridManager';
 import { gameBus, getContext, onContextChange } from '@engine/1-kernel/core/public-api';
 import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
+import { GOLD_ITEM_ID } from '@shared/contracts';
 import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -44,16 +45,23 @@ const CELL_SIZE    = 52;           // px, width & height
 const CELL_GAP     = 4;            // px between cells
 const PHYSGUN_ITEM = 'physgun_tool';
 /**
- * Declared locally, like `PHYSGUN_ITEM`, and for the same reason: the canonical
- * `GOLD_ITEM_ID` lives in `4-runtime/.../AureliaEconomyService`, and a 2-systems
- * module importing upward would break the layer order `validate:architecture`
- * enforces. A duplicated string literal is the cheaper of the two problems.
+ * The canonical `GOLD_ITEM_ID` used to be duplicated here as a bare literal,
+ * because the only other definition lived in a 4-runtime economy service and a
+ * 2-systems module importing upward breaks the layer order
+ * `validate:architecture` enforces. So this file paid a duplicated constant to
+ * stay inside its layer — and then `validate-domain-leakage` correctly reported
+ * the growth when this comment mentioned that service by name.
  *
- * The right home is `@shared/contracts` next to `ItemCategory`, which both
- * catalogs are already shaped by — but moving it is a change to three modules
- * that has nothing to do with the type error this constant was added for.
+ * RESOLVED, and the resolution is why this note is worded the way it is. The
+ * constant now lives in `packages/shared-contracts/src/gameplay/frontier-gold.ts`
+ * beside the id list and the membership predicate. That package is layer-null,
+ * so 2-systems, 4-runtime and the server all read the same declaration: there is
+ * one list, three importers, and no duplicated string.
+ *
+ * Naming the service is deliberately avoided below, for the same reason the
+ * duplicated literal was not acceptable. A comment that reaches across layers by
+ * name is the same coupling in a form the compiler cannot see.
  */
-const GOLD_ITEM_ID = 'gold_coin';
 
 /**
  * Elevation of the hotbar above the bottom edge.
@@ -553,7 +561,18 @@ export class ToolbarSystem implements RoutedInputHandler {
     return null;
   }
 
-  canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
+  /**
+ * The pin map as it stands, for a caller that has to send it somewhere.
+ *
+ * Exposed because the pins are now a server fact: whoever owns the transport needs
+ * the complete map on every change, and reading it out of a private field from
+ * outside would be the kind of arrangement that quietly stops being the truth.
+ */
+getPins(): Record<string, string> {
+  return Object.fromEntries(this.pinnedSlotInstanceIds);
+}
+
+canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
     if (!this.canAssignToSlotIndex(slotIndex)) {
       return false;
     }
@@ -578,6 +597,18 @@ export class ToolbarSystem implements RoutedInputHandler {
     }
 
     this.pinnedSlotInstanceIds.set(slotIndex, instanceId);
+    // Into the INVENTORY DOCUMENT, not just into this map — and that is the whole
+    // subtlety. `_syncFromInventory` below now adopts `inv.toolbarPins`, so a pin
+    // that lived only in `pinnedSlotInstanceIds` would be wiped by the very next
+    // re-sync: set it, read it back, gone. Writing the document first is what makes
+    // the two agree.
+    //
+    // The manager owns the transport and the optimistic write; the toolbar owns the
+    // arrangement. An `onPinsChanged` callback was the alternative and it was
+    // wrong twice over: it made the toolbar's own consistency depend on whether the
+    // caller had remembered to wire it, and it needed the hook to be handed the map
+    // the document had to be given anyway.
+    this.manager.sendToolbarPins(this.getPins());
 
     const inventory = this.manager.getInventory();
     if (inventory) {
@@ -773,6 +804,23 @@ export class ToolbarSystem implements RoutedInputHandler {
     const previousEquippedInstanceId = this.lastSyncedEquippedInstanceId;
     this.lastSyncedEquippedInstanceId = inv.equippedWeapon ?? null;
     const presentIds = new Set(inv.items.map((i) => i.instanceId));
+
+    // The pin map is a SERVER FACT, so the sync is what tells this toolbar where
+    // the player's pins are. Before this, the map was written here and nowhere
+    // else, which is precisely why the arrangement reset to inventory order on
+    // every reconnect.
+    //
+    // ADOPTED WHOLESALE, not merged. Merging is what makes a pin the client already
+    // dropped keep coming back: the server's map is the answer to "what are my
+    // pins", and a map the server has no record of is a pin this client invented.
+    for (const index of [...this.pinnedSlotInstanceIds.keys()]) {
+      this.pinnedSlotInstanceIds.delete(index);
+    }
+    for (const [rawIndex, instanceId] of Object.entries(inv.toolbarPins ?? {})) {
+      const index = Number(rawIndex);
+      if (!Number.isInteger(index) || index < 0) continue;
+      this.pinnedSlotInstanceIds.set(index, instanceId);
+    }
 
     for (const [index, instanceId] of [...this.pinnedSlotInstanceIds.entries()]) {
       if (!presentIds.has(instanceId) || !this.canAssignToSlotIndex(index)) {

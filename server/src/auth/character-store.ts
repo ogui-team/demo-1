@@ -71,8 +71,38 @@ export interface CharacterRecord {
   readonly hardcore: boolean;
   readonly jobId: FrontierJobId;
   readonly gender: CharacterGender;
+  /**
+   * When this character first entered a world, or null while it has not.
+   *
+   * THIS IS THE LOCK. Non-null means the sheet is frozen and `POST /auth/characters` will ignore
+   * any attempt to change it. It is null for characters written before this field existed, which
+   * is the correct reading of a sheet that predates the concept: nothing has depended on it yet,
+   * so nothing can be inconsistent with it.
+   */
+  readonly playedAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
+}
+
+/**
+ * Would re-entering with `parsed` change anything?
+ *
+ * FIELD-BY-FIELD, not by JSON comparison. A sheet has seven fields and comparing them by name
+ * means adding a field to the sheet cannot be forgotten here — a `JSON.stringify` comparison
+ * would need no change today and would start reporting "changed" for every join the day someone
+ * added an eighth, which is a silent disk write on every lobby entry and a bug report nobody
+ * could reproduce.
+ */
+function sameSheet(existing: CharacterRecord, parsed: CharacterRequestFields): boolean {
+  if (existing.name !== parsed.name) return false;
+  if (existing.archetypeId !== parsed.archetypeId) return false;
+  if (existing.hardcore !== parsed.hardcore) return false;
+  if (existing.jobId !== parsed.jobId) return false;
+  if (existing.gender !== parsed.gender) return false;
+  for (const key of Object.keys(FRONTIER_ARCHETYPES[existing.archetypeId].baseAllocation) as Array<keyof FrontierAttributeAllocation>) {
+    if (existing.allocation[key] !== parsed.allocation[key]) return false;
+  }
+  return true;
 }
 
 /** The character as it goes over the wire, with the derived stats attached. */
@@ -109,9 +139,16 @@ const CHARACTER_NAME_MAX_LENGTH = 24;
  * terminal escape — but it is not a filename and not an authority input, so an aggressive
  * character-class allow-list would reject names people legitimately want.
  */
+/**
+ * The fields a REQUEST can set. `playedAt` is excluded because it is not one: it is server state
+ * that only `markPlayed` writes, and letting a request name it would be the one field on this
+ * record a client could set for itself.
+ */
+type CharacterRequestFields = Omit<CharacterRecord, 'characterId' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'playedAt'>;
+
 function parseCharacterRequest(
   raw: unknown,
-): Omit<CharacterRecord, 'characterId' | 'ownerUserId' | 'createdAt' | 'updatedAt'> {
+): CharacterRequestFields {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new CharacterValidationError('body', 'A character must be a JSON object.');
   }
@@ -174,6 +211,25 @@ const characterCodec: RecordFileCodec<CharacterRecord> = {
     if (typeof raw !== 'object' || raw === null) return null;
     const value = raw as Record<string, unknown>;
     if (typeof value.characterId !== 'string' || value.characterId.length === 0) return null;
+    // The `characterId` SHAPE is validated here as well as in `assertCharacterIdShape`, and it has
+    // to be. `assertCharacterIdShape` THROWS, and it runs on the read path: `markPlayed` calls
+    // `findById`, which asserts. So a record whose id this server never minted loaded cleanly
+    // under the old parse (any non-empty string passed) and then threw the first time its owner
+    // joined — inside the WebSocket message dispatch, which wraps only `JSON.parse`, so it
+    // surfaced as an uncaught exception rather than a rejected join. That is a permanent
+    // per-player lockout over a file this server wrote.
+    //
+    // Rejecting at load is the alternative to letting that happen, and the rejection is logged
+    // rather than swallowed: a hand-edited or foreign id is a real thing to want to see, and
+    // the `playedAt` migration below is the reason this file does NOT drop records quietly.
+    if (!CHARACTER_ID_SHAPE.test(value.characterId)) {
+      console.error(
+        `[CharacterStore] Dropping a character record with an id this server never issued: ` +
+          `${value.characterId}. Its owner cannot join until the record is removed or the id is ` +
+          `corrected by hand.`,
+      );
+      return null;
+    }
     if (typeof value.ownerUserId !== 'string' || value.ownerUserId.length === 0) return null;
     if (typeof value.name !== 'string' || value.name.length === 0) return null;
 
@@ -191,6 +247,18 @@ const characterCodec: RecordFileCodec<CharacterRecord> = {
     if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return null;
     if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return null;
 
+    // `playedAt` ABSENT MIGRATES TO null. It is not a validation failure, and rejecting it
+    // would delete a real character: every sheet written before this field existed lacks it, and
+    // "this character has not been played" is the honest reading of a record that predates the
+    // concept. Rejecting here would look like data hygiene and would actually be a silent
+    // `console.error` followed by a player who has lost their character and a file that no
+    // longer contains it.
+    let playedAt: number | null = null;
+    if (value.playedAt !== undefined && value.playedAt !== null) {
+      if (typeof value.playedAt !== 'number' || !Number.isFinite(value.playedAt)) return null;
+      playedAt = value.playedAt;
+    }
+
     return {
       characterId: value.characterId,
       ownerUserId: value.ownerUserId,
@@ -200,6 +268,7 @@ const characterCodec: RecordFileCodec<CharacterRecord> = {
       hardcore: value.hardcore === true,
       jobId: sanitizeFrontierJobId(value.jobId),
       gender: sanitizeCharacterGender(value.gender),
+      playedAt,
       createdAt,
       updatedAt,
     };
@@ -297,38 +366,102 @@ export class InMemoryCharacterStore {
   }
 
   /**
-   * Create this identity's character, or hand back the one it already has.
+   * Create this identity's character, hand back the one it has, or re-enter the one it has not
+   * played yet.
    *
-   * `created` is in the return because the caller genuinely needs to distinguish the two: the
-   * client uses it to decide whether to open the creation screen or adopt what came back, and a
-   * player who is quietly handed a default character instead of the one they designed is the
-   * "two sheets, one character" failure the previous session documented.
+   * THE RULE: a character is editable until it has been PLAYED. `markPlayed` is what plays it,
+   * and the join path calls that. Before that, re-entry is free and total; after it, the sheet
+   * is fixed and the request is ignored.
    *
-   * THE REQUEST IS IGNORED WHEN A CHARACTER ALREADY EXISTS. Not merged, not validated-then-
-   * discarded, not logged as a warning about the caller — ignored. A rejected re-spec would
-   * need a user-facing message and a rule for when it is allowed, and inventing either here
-   * would ship a respec endpoint by accident.
+   * Why this rule and not the alternatives. "Never editable" was the previous behaviour and it
+   * produced a silent failure: a player who changed their sheet after their first join watched
+   * the server ignore it, with no error and nothing on screen — the localStorage sheet and the
+   * server's sheet simply disagreed. Locking a character the player has never *used* protects
+   * nothing, because no world state can depend on it yet. "Always editable" is not an option at
+   * all: it is a free stat re-roll, so a player could enter as a Vanguard and re-enter as an
+   * Arcanist on the same run.
+   *
+   * A costed respec is the eventual answer and it is deliberately NOT here — it needs a
+   * currency, a rate limit and a UI, none of which exist. Inventing them inside a store method
+   * would ship an economy by accident. Until then this rule is the one that is both safe and
+   * explainable to a player in a sentence.
+   *
+   * `locked` is returned so the caller can TELL the player, which is the half of this that the
+   * previous version was missing. A refusal the client cannot report is indistinguishable from
+   * a refusal that did not happen.
    */
   createOrFetch(ownerUserId: string, request: unknown, now: number = Date.now()): {
     character: CharacterRecord;
     created: boolean;
+    locked: boolean;
+    /** True when an existing UNPLAYED character was actually changed by this call. */
+    updated: boolean;
   } {
     const existing = this.findByOwner(ownerUserId);
-    if (existing) {
-      return { character: existing, created: false };
+    if (!existing) {
+      const parsed = parseCharacterRequest(request);
+      const characterId = `chr_${randomUUID().replace(/-/g, '')}`;
+      const record: CharacterRecord = {
+        characterId,
+        ownerUserId,
+        ...parsed,
+        playedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.put(record);
+      return { character: record, created: true, locked: false, updated: false };
     }
 
+    if (existing.playedAt !== null) {
+      // Ignored, not merged and not validated-then-discarded: validating a body we are going to
+      // throw away would let a client probe which sheets are legal, for no benefit.
+      return { character: existing, created: false, locked: true, updated: false };
+    }
+
+    // Unplayed, so re-entry is allowed — but only if it CHANGES something. Writing on every
+    // fetch would make `updatedAt` a clock reading rather than a record of intent, and would
+    // turn every join into a disk write.
     const parsed = parseCharacterRequest(request);
-    const characterId = `chr_${randomUUID().replace(/-/g, '')}`;
-    const record: CharacterRecord = {
-      characterId,
-      ownerUserId,
+    if (sameSheet(existing, parsed)) {
+      return { character: existing, created: false, locked: false, updated: false };
+    }
+
+    const updatedRecord: CharacterRecord = {
+      ...existing,
       ...parsed,
-      createdAt: now,
       updatedAt: now,
     };
-    this.put(record);
-    return { character: record, created: true };
+    this.put(updatedRecord);
+    return { character: updatedRecord, created: false, locked: false, updated: true };
+  }
+
+  /**
+   * Mark a character as played. Idempotent, and a no-op for a locked one.
+   *
+   * CALLED FROM THE JOIN PATH, on the resolved character — the same place the sheet is handed to
+   * a session. That is the earliest point at which something outside this store depends on the
+   * sheet, and therefore the earliest honest moment to freeze it. It happens on the lobby join,
+   * not on `GAME_START`, because the previous session established that the sheet is committed
+   * at `HOST_GAME`: a character that reached a room has been chosen.
+   *
+   * Returns whether the state CHANGED, so `FileCharacterStore` can persist exactly once per
+   * character rather than once per join. A player rejoining a persistent frontier a hundred
+   * times should cost one write, not a hundred.
+   *
+   * IT DELIBERATELY CANNOT THROW. `findById` asserts the id shape, and that assertion is
+   * load-bearing on the path that turns an id into a FILENAME — but this method is bookkeeping,
+   * called from the join handler, and a join is not the place to fail over a timestamp. An id
+   * this server never minted has no record to mark, so the honest answer is `false`. Letting the
+   * assertion escape here put a permanent per-player lockout inside the WebSocket dispatch,
+   * which wraps only `JSON.parse` and therefore delivered it as an uncaught exception.
+   */
+  markPlayed(characterId: string, now: number = Date.now()): boolean {
+    if (!CHARACTER_ID_SHAPE.test(characterId)) return false;
+    const existing = this.findById(characterId);
+    if (!existing || existing.playedAt !== null) return false;
+    this.put({ ...existing, playedAt: now });
+    return true;
   }
 }
 
@@ -395,16 +528,29 @@ export class FileCharacterStore extends InMemoryCharacterStore {
   override createOrFetch(ownerUserId: string, request: unknown, now?: number): {
     character: CharacterRecord;
     created: boolean;
+    locked: boolean;
+    updated: boolean;
   } {
     this.ensureHydrated();
     const result = super.createOrFetch(ownerUserId, request, now);
-    // Only a creation is a change worth writing. A fetch is a read, and making a read rewrite
-    // the file would mean every join touched the disk — and, worse, that the write count would
-    // no longer distinguish "a character was made" from "somebody looked".
-    if (result.created) {
+    // Written on a creation OR an update, and NOT on a fetch. A fetch that rewrote the file
+    // would mean every join touched the disk, and — worse — the write count would stop
+    // distinguishing "the player changed their mind" from "somebody looked".
+    if (result.created || result.updated) {
       this.persist();
     }
     return result;
+  }
+
+  override markPlayed(characterId: string, now?: number): boolean {
+    this.ensureHydrated();
+    const changed = super.markPlayed(characterId, now);
+    // Once per character, not once per join. `markPlayed` returns false for an already-played
+    // character, so a player rejoining a persistent frontier a hundred times costs one write.
+    if (changed) {
+      this.persist();
+    }
+    return changed;
   }
 
   resetHydrationForTests(): void {

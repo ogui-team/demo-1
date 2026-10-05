@@ -770,10 +770,19 @@ export interface GridInventory {
    * readers that predate the slot system. They are projections, not inputs —
    * every write to `equipment` re-projects them in the same pass.
    */
-  equipment:      EquipmentMap;
-  equippedWeapon: string | null;
-  equippedArmor:  string | null;
-  version:        number;
+equipment:      EquipmentMap;
+equippedWeapon: string | null;
+equippedArmor:  string | null;
+  /**
+   * Toolbar slot index -> instanceId, server-owned.
+   *
+   * Written optimistically by `sendToolbarPins` and replaced by the server's sync.
+   * The optimistic write is not optional: the toolbar has to show the new
+   * arrangement on the same frame as the drag, and there is no local-only path for
+   * it once the pins are a server fact.
+   */
+  toolbarPins:    Record<string, string>;
+version:        number;
 }
 
 // ─── InventoryGridManager ────────────────────────────────────────────────────
@@ -837,6 +846,7 @@ export function migrateInventory(raw: unknown): GridInventory {
     equipment: {},
     equippedWeapon: null,
     equippedArmor: null,
+    toolbarPins: normalizeToolbarPins(source.toolbarPins),
     version: typeof source.version === 'number' ? source.version : 1,
   };
   // Seeded from the legacy pair as well as from `equipment`, for the same reason
@@ -846,9 +856,52 @@ export function migrateInventory(raw: unknown): GridInventory {
   if (typeof source.equippedArmor === 'string') legacy.armor = source.equippedArmor;
   inv.equipment = { ...normalizeEquipment(source), ...legacy };
   pruneEquipmentToOwnedItems(inv);
+  pruneToolbarPinsToOwnedItems(inv);
   syncEquippedFlags(inv);
   projectLegacyFields(inv);
   return inv;
+}
+
+/**
+ * Validate a pin map down to what it is allowed to say.
+ *
+ * The SAME three refusals as the server's `normalizeToolbarPins`, deliberately
+ * duplicated rather than shared: the client cannot import server code, and the
+ * alternative — trusting whatever arrives and letting the toolbar figure it out —
+ * is how a pin naming a nonexistent instance ends up occupying a slot the player
+ * cannot clear. Duplication with a stated invariant is the lesser risk here;
+ * a shared helper would mean a contract module for six lines.
+ */
+function normalizeToolbarPins(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const slot of Object.keys(raw as Record<string, unknown>).sort((a, b) => Number(a) - Number(b))) {
+    const index = Number(slot);
+    if (!Number.isInteger(index) || index < 0) continue;
+    const instanceId = (raw as Record<string, unknown>)[slot];
+    if (typeof instanceId !== 'string' || instanceId.length === 0) continue;
+    if (seen.has(instanceId)) continue;
+    seen.add(instanceId);
+    out[String(index)] = instanceId;
+  }
+  return out;
+}
+
+/** Drops pins pointing at instances the inventory no longer holds. */
+function pruneToolbarPinsToOwnedItems(inv: GridInventory): void {
+  const owned = new Set(inv.items.map((i) => i.instanceId));
+  for (const [slot, instanceId] of Object.entries(inv.toolbarPins)) {
+    if (!owned.has(instanceId)) delete inv.toolbarPins[slot];
+  }
+}
+
+/** Order-independent equality, so "the server agreed" is not a key-order test. */
+function samePinMap(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((key) => a[key] === b[key]);
 }
 
 
@@ -866,6 +919,12 @@ export interface InventorySocketPort {
   sendEquip(instanceId: string, slot: EquipmentSlot): boolean;
   sendDrop(instanceId: string): boolean;
   sendRequest(): boolean;
+  /**
+   * The whole toolbar pin map. Optional for the same reason the offline
+   * construction path and the existing test doubles need it to be: absent means
+   * "no session", and pins then live only in the local document.
+   */
+  sendToolbarPins?(pins: Record<string, string>): boolean;
 }
 
 export class InventoryGridManager {
@@ -1198,7 +1257,35 @@ export class InventoryGridManager {
   /** Call this from whatever handles raw WS messages (Engine game loop, etc.). */
   handleMessage(msg: Record<string, unknown>): void {
     if (msg['type'] === 'INVENTORY_SYNC') {
-      this.inventory = migrateInventory(msg['inventory']);
+      const migrated = migrateInventory(msg['inventory']);
+      // Pins this client sent and has not yet seen agreed to. See the field
+      // comment: holding them is what stops a sync that was already in flight when
+      // the player pinned something from visibly undoing the drag.
+      //
+      // Held until the server ECHOES them, not until the next sync of any kind.
+      // Syncs also arrive for unrelated reasons — a kill reward fires on every
+      // frontier mob — and "take the first one" would revert the drag almost every
+      // time. `_handleToolbarPins` answers synchronously, so the agreeing sync does
+      // arrive, and that is the one this is waiting for.
+      //
+      // A sync that DISAGREES is the server filtering the map, and its word is the
+      // fact. It is warned about once per pin episode rather than accepted, because
+      // accepting it is the flicker above; the pin is dropped for good at the next
+      // reload, which is the same authority model every optimistic field here uses.
+      if (this.pendingToolbarPins) {
+        if (samePinMap(migrated.toolbarPins, this.pendingToolbarPins)) {
+          this.pendingToolbarPins = null;
+        } else if (!this.pendingToolbarPinsWarned) {
+          this.pendingToolbarPinsWarned = true;
+          console.warn(
+            '[InventoryGridManager] Server did not accept the toolbar pins; they will reset on reload',
+            { sent: this.pendingToolbarPins, authoritative: migrated.toolbarPins },
+          );
+        }
+        migrated.toolbarPins = normalizeToolbarPins(this.pendingToolbarPins);
+        pruneToolbarPinsToOwnedItems(migrated);
+      }
+      this.inventory = migrated;
       // A sync is the server saying "here is the truth". It clears the last
       // refusal, so a player who was refused once and then succeeds does not keep
       // seeing the stale reason.
@@ -1276,6 +1363,64 @@ export class InventoryGridManager {
    * to REST rather than leaving a permanent client/server divergence.
    */
   socket: InventorySocketPort | null = null;
+
+  /**
+   * Toolbar pins this client has sent and not yet seen echoed, or null.
+   *
+   * This is the whole reconciliation. `INVENTORY_SYNC` replaces the inventory
+   * wholesale, so without it a sync that was already in flight when the player
+   * pinned something would arrive with the OLD arrangement and visibly undo the
+   * drag. Holding the pending map until the server echoes it means the player's
+   * arrangement stands, and the moment the server's answer matches, it is adopted
+   * as fact.
+   *
+   * Null rather than an empty object when nothing is in flight, because "no pins"
+   * and "pins pending" are different states and conflating them is how an
+   * optimistic write becomes permanent.
+   */
+  private pendingToolbarPins: Record<string, string> | null = null;
+
+  /**
+   * Has the disagreement warning already fired for the pending episode?
+   *
+   * Once per episode, not once per sync: an unrelated sync arrives on every kill
+   * reward, and a warning that repeats is a warning nobody reads.
+   */
+  private pendingToolbarPinsWarned = false;
+
+  /**
+   * Record a new toolbar pin arrangement, optimistically and then for real.
+   *
+   * The optimistic write is what makes the toolbar feel like the player's own
+   * arrangement: `assignInstanceToSlot` has already updated the local map and
+   * re-rendered, and this puts the same pins into the inventory document so the
+   * next sync cannot roll them back.
+   *
+   * A send that does not leave CLEARS the pending map rather than keeping it. The
+   * pins stay in the local document — the player's arrangement is correct for this
+   * session and there is nothing better to fall back to — but the client stops
+   * believing the server owes it an echo, so the next sync is free to say
+   * otherwise. That is the honest reading of "not sent".
+   *
+   * @returns whether the message actually left.
+   */
+  sendToolbarPins(pins: Record<string, string>): boolean {
+    const normalized = normalizeToolbarPins(pins);
+    if (this.inventory) {
+      this.inventory.toolbarPins = normalized;
+      pruneToolbarPinsToOwnedItems(this.inventory);
+    }
+
+    const sent = this.socket?.sendToolbarPins?.(normalized) ?? false;
+    this.pendingToolbarPins = sent ? normalized : null;
+    this.pendingToolbarPinsWarned = false;
+    return sent;
+  }
+
+  /** The pin arrangement as it stands, for the toolbar to render. */
+  getToolbarPins(): Record<string, string> {
+    return this.inventory?.toolbarPins ?? {};
+  }
 
   /**
    * Last rejection the server reported, for a caller that wants to explain itself.
@@ -1965,6 +2110,10 @@ export class InventoryGridManager {
       equipment: equippedWeapon ? { weapon: equippedWeapon } : {},
       equippedWeapon,
       equippedArmor: null,
+      // An offline inventory has no server to hold the hotbar arrangement, so it
+      // starts unpinned — the same as it always did, and it stays correct within
+      // the session.
+      toolbarPins: {},
       version: 1,
     };
   }

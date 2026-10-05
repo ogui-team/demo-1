@@ -19,6 +19,18 @@ Continue the Lvl 4 performance pass on this engine. Read, in this order:
 the count rose because tests were added, and the remaining failure is a
 30 s-timeout flake under load, not the one from last session).
 
+> **The ratchet has since gone RED again, on purpose-adjacent work — do NOT
+> "fix" it by re-baselining.** Within hours of the baseline being armed, a
+> concurrent session added 4 tokens of real domain leakage:
+> `client/src/4-runtime/runtime/AuthPlugin.ts:13` (a new file importing
+> `../ui/AureliaAttributeAllocator`) and `AureliaAttributeAllocator.ts`
+> 12 → 15. Total 1070 > 1066, so `validate:architecture` exits 1 and the now
+> blocking CI step will fail. **That is the gate working.** It had been red for
+> its entire life and could not distinguish this from its own 215 pre-existing
+> violations; armed at the true count it flagged them within hours. The fix is
+> to extract or consciously accept those 4 tokens — *not* to move the ceiling.
+> `docs/AGENT_DOCTRINE.md` §2 has the table for telling those apart.
+
 **Both of last session's unfinished blockers are now closed.** Details below.
 
 ---

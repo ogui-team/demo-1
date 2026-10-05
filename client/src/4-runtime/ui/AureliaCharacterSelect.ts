@@ -6,7 +6,7 @@ import {
   type TropicalHorrorArchetypeId,
 } from '../../2-systems/ArchetypeDefinitions';
 import type { MenuIdentitySystem } from './MenuIdentitySystem';
-import { AureliaAttributeAllocator, loadFrontierCharacterProfile } from './AureliaAttributeAllocator';
+import { AureliaAttributeAllocator, isFrontierCharacterLocked, loadFrontierCharacterProfile } from './AureliaAttributeAllocator';
 import { applyCharacterSilhouette, CHARACTER_APPEARANCE_PATHS, type ICharacterProfile } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 
 /**
@@ -155,6 +155,16 @@ export class AureliaCharacterSelect {
     // stored payload. Seeded from the stored profile so a returning player
     // sees their own allocation rather than a blank sheet.
     this.allocator = new AureliaAttributeAllocator('aurelia_character_select');
+
+    // A character that has already been played opens READ-ONLY, with a stated reason.
+    //
+    // Read from the cache the auth layer and the join path maintain, not fetched here: this is
+    // a synchronous DOM constructor, and a control whose enabled state depends on a request that
+    // has not answered yet is a control that flickers. The allocator refuses the WRITE as well,
+    // so this is the courtesy and that is the rule — a screen that forgot to disable would be
+    // annoying, whereas a screen that disabled but still wrote would reintroduce the silent
+    // revert this whole path exists to remove.
+    this.allocator.setLocked(isFrontierCharacterLocked());
   }
 
   /**

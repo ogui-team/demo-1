@@ -94,6 +94,30 @@ Two corollaries that also cost real time:
   than no field. `rotationBase` claimed "rotation delta is stable across all
   frames" while never being read — it read as evidence during review.
 
+And three found on 2026-10-04, all in the auth/identity path rather than the
+scene graph. None of them is a later pass undoing a builder; they are the same
+shape wearing a different hat — **a correct answer to a question nobody asked.**
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Every player came back to an empty inventory after each deploy | the inventory write was correct, and the build succeeded | `usr_…` ids were minted into a `Map` and read back from the same `Map`. The data was written correctly **somewhere the server then forgot**. Same class as the `dist/` deletion, from the other end: "written somewhere that gets deleted" vs "written correctly and not read back". |
+| Signed-in players locked out after exactly fifteen minutes | TTL 900s, one rejection code, clean reconnect logic | `verifyGameApiJwt` returned `null` for **every** failure, so `expired` and `bad_signature` produced the same hard socket close, and the reconnect loop re-sent the same dead token five times. Distinct failures collapsed into one opaque value are the same defect as a black-hole classifier: the caller cannot respond differently, so it does not try. |
+| A green security test that asserted nothing | `PlayerIdAuthority.test.ts` passed a 4th argument asserting a spoofed id was ignored | the parameter had been **removed from the signature**. Vitest does not type-check, so the extra argument was silently discarded and the test spent its life asserting that a function which can no longer see one ignores it. |
+
+Two rules fall out of that third row, and both are about tests:
+
+- **A parameter kept after the trust was removed is a hole, not a transition.**
+  "Retained in the signature only, so the change is visible in the diff" was
+  correct while callers were migrating and wrong the moment they had. Anyone
+  reading the signature has to open the implementation to learn the obvious
+  argument is dead.
+- **A test can only fail if the thing it names can change.** If you remove the
+  capability, the test that guards it must be rewritten to assert the capability
+  is *gone* — `resolvePlayerIdForConnection.length === 3` is worth more than
+  seven cases passing a fourth argument. And assert the scope of a negative
+  check: a source-scanning test whose region extraction silently matched nothing
+  passes on any input whatsoever, including the bug.
+
 ---
 
 ## 4. The Doctrine Gate
@@ -196,6 +220,13 @@ This repo is worked on by several agents at once, often in worktrees.
   do not swallow parse errors in a bare `catch {}`.
 - Canvas-rendered menus ignore synthetic clicks; only real pointer input on a
   measured box works.
+- **A reviewer's finding is a hypothesis, not a diff.** Verify the cited code
+  before editing it. A finding on `WorldObjectStore` claimed `claim()` "checks
+  only holder and range, never `serverAuthoritative`" — it does, at
+  `WorldObjectStore.ts:252`, with a test already pinning it, because a
+  concurrent session had added both while the review was still running.
+  Applying that "fix" would have added a redundant guard to a file another agent
+  was mid-edit on. Open the cited function, then decide.
 
 ---
 

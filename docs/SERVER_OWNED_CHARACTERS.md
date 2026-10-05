@@ -97,8 +97,9 @@ codebase already had to stop trusting. Same fix, same argument (`player-id.ts`).
 
 ### Other deliberate choices
 
-- **First write wins.** `createOrFetch` never overwrites. If it merged it would be an unrestricted
-  respec endpoint, and respec has rules (a recruiter, a cost, a cooldown) that do not exist yet.
+- **First write wins — until it has been played.** `createOrFetch` never overwrites a *played*
+  character. If it merged unconditionally it would be an unrestricted respec endpoint. Before the
+  first join it *may* be re-entered, which is §6.
 - **Stats are never stored.** Only point totals. `deriveFrontierStats` runs on every read, so
   retuning a coefficient changes what every existing character *is*, with no migration — and a
   hand-edited data file cannot hand somebody 12 000 HP.
@@ -123,13 +124,78 @@ The authored **tables** (`FRONTIER_JOBS`, `CHARACTER_GENDER_LABELS`) stayed in
 `FrontierContracts.ts` and are typed against the shared unions, so adding a member to one side
 is a compile error on the other. `FrontierContracts.ts` re-exports, so **no importer changed**.
 
-## 6. Still missing
+## 6. Respec: editable until played
 
-- **No respec.** First write wins and there is no way to change a character. The character
-  creation screen still edits `localStorage`, so a player who changes their sheet after their
-  first join will see the server ignore it. The screen does not know the server owns it yet —
-  `GET /auth/characters` exists and is unused by the UI. **This is the next thing to fix**, and it
-  needs a product decision about what respec costs before it needs code.
+A character is **editable until it has been played**, and then fixed. `markPlayed` is what plays
+it, and both join handlers call it.
+
+This needed no economy, which is the point. The two alternatives were both worse:
+
+| Rule | What happens |
+|---|---|
+| **Never editable** (what this replaced) | a player who changed their sheet after their first join watched the server ignore it — no error, nothing on screen, and the local sheet and the server's sheet simply disagreed forever. **Silent.** |
+| **Always editable** | a free stat re-roll. Enter as a Vanguard, re-enter as an Arcanist on the same run. |
+| **Costed respec** | the eventual answer. It needs a currency, a rate limit and a UI, none of which exist. Inventing them inside a store method would ship an economy by accident. |
+| **Editable until played** ✅ | locking a character nobody has *used* protects nothing, because no world state can depend on it yet. |
+
+Three details that are easy to get wrong:
+
+- **The lock is set at the JOIN, not at `GAME_START`.** The sheet is committed at `HOST_GAME`, so
+  a player who joins and immediately leaves has still used it. A respec window that survives a
+  disconnect is a window somebody will use to re-roll a class between two rounds.
+- **`markPlayed` is idempotent and persists on the transition only.** A hundred rejoins of a
+  persistent frontier cost one write.
+- **A record with no `playedAt` migrates to `null`, it is not rejected.** Every sheet created
+  before this field existed lacks it, and "has not been played" is the honest reading. Rejecting
+  it would look like data hygiene and would actually delete real characters, with a
+  `console.error` as the only trace. A `playedAt` that is *present but not a finite number* is
+  corruption and is still rejected — repairing that to `null` would silently unlock somebody who
+  has been playing for a week.
+
+`locked` is in the response because **a refusal the client cannot report is indistinguishable
+from a refusal that did not happen.** When it comes back, the client writes the server's sheet
+over its local copy — which needs no change to the character screen, since it reads the same
+loader and so inherits the correction. That is `localStorage` finally behaving as a cache.
+
+### The client half, and the two writers of the lock
+
+| Writer | When | Why there |
+|---|---|---|
+| `AuthService.refreshCharacterLock` | `GET /auth/characters`, chained onto `__authLockReady` | the character screen is a synchronous DOM constructor; making its controls' enabled state depend on an unanswered request would make them flicker. The auth layer already owns "who am I to the server", and the existing 3 s auth budget before a join means this cannot block one. |
+| `MultiplayerRuntimeCoordinator.adoptServerCharacter` | whenever a join is refused | catches a character that became locked through no sign-in this session. |
+
+`__authLockReady` is chained rather than fired beside the auth lock so it runs once, when the
+identity is settled, inside the budget the join already applies.
+
+The refresh **never guesses in either direction.** A failure leaves the cache alone: defaulting
+to "locked" would make the game unplayable for a player who is merely offline, for a reason they
+can neither see nor act on. `404` *is* an answer, though — no character for this identity means
+not locked, and it must actively clear the cache, or a player who signed in as somebody else
+inherits the previous identity's lock.
+
+### Why `commit()` refuses to write, and not just the buttons
+
+`stageOwnedCharacter` reads the sheet from `localStorage` and posts it as the seed. A locked
+allocator that still *wrote* its edited copy would mean every join re-posted an edit the server
+refuses, the coordinator wrote the server's sheet back, and the player watched their character
+snap back every time they pressed the button.
+
+Disabling the controls prevents that by convention; refusing the write makes it impossible.
+**That distinction only became real because of a test.** The first implementation disabled three
+remembered handles — archetype buttons, gender buttons, the name field — and left the attribute
+steppers, the hardcore checkbox and the autofill button live. A player could permadeath-check and
+re-roll points against a sheet that cannot change, and every edit vanished on commit. It now
+disables every `button, input, select, textarea` in the panel, so the next control added is
+covered without anyone remembering to add it.
+
+## 7. Still missing
+
+- **No costed respec.** §6 is the interim rule, and it is explainable to a player in one
+  sentence. A real respec needs a product decision about what it costs.
+- **A screen opened DURING the auth window may briefly be editable.** It reads the lock cache
+  before `refreshCharacterLock` resolves. Closing that needs a subscription the screen can
+  unsubscribe from, which is more machinery than the failure is worth — the worst case is the
+  old behaviour, corrected a moment later by the join path.
 - **`frontendAuthController` is partly speculative.** It calls `ensureSignedIn()` and offers
   "Sign in to enable online play" on what used to be a purely offline-playable path. Read it
   before trusting any of it.
@@ -138,14 +204,15 @@ is a compile error on the other. `FrontierContracts.ts` re-exports, so **no impo
   vitest and `tsconfig` both alias `@shared/contracts` to source. Run `npm install` at the repo
   root before claiming the server starts.
 
-## 7. Where the tests are
+## 8. Where the tests are
 
 | File | Pins |
 |---|---|
 | `test/server/DurableIdentity.test.ts` | the same `usr_` id after a restart; corrupt files reported not swallowed; atomic writes leave the previous file intact |
 | `test/server/AuthTokenExpiry.test.ts` | expiry and forgery are named differently; a forged token can never present itself as refreshable |
-| `test/server/OwnedCharacter.test.ts` | another player's `characterId` is powerless; first write wins; `hardcore`/`jobId`/`gender` reach the server |
-| `test/server/JoinCharacterAuthority.test.ts` | the join handlers read no sheet, on **both** paths; the client registers before joining |
+| `test/server/OwnedCharacter.test.ts` | another player's `characterId` is powerless; the lock is *played*, not created; a record with no `playedAt` migrates |
+| `test/server/JoinCharacterAuthority.test.ts` | the join handlers read no sheet and freeze the character on **both** paths, in the right order |
+| `test/client/ui/CharacterLock.test.ts` | a locked allocator does not write, disables *every* control, and says why |
 | `test/server/PlayerIdAuthority.test.ts` | rewritten — see below |
 
 `PlayerIdAuthority.test.ts` is worth reading. Its cases used to pass a fourth argument that has

@@ -136,20 +136,3 @@ export function assertTriangleBudget(census: SceneCensus, budget = DEFAULT_TRIAN
     `visible triangles ${census.visibleTriangles} exceed the budget of ${budget}. Heaviest: ${worst}`,
   );
 }
-
-/** One-line summary for a log or a HUD, largest contributors first. */
-export function formatCensus(census: SceneCensus, topCount = 5): string {
-  const parts = [
-    `${census.visibleTriangles} visible tris`,
-    `${census.shadowTriangles} in shadow casters`,
-    `${census.objects} objects`,
-    `${census.unculledCount} unculled`,
-  ];
-  if (census.top.length > 0) {
-    const worst = census.top.slice(0, topCount)
-      .map((entry) => `${entry.name}:${entry.triangles}`)
-      .join(' ');
-    parts.push(`heaviest ${worst}`);
-  }
-  return parts.join(' · ');
-}

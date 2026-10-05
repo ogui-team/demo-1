@@ -260,7 +260,27 @@ describe('unwired primitives manifest', () => {
       + 'remove it from UNWIRED_SPECIFIERS in this test.\n'
       + consumers.join('\n'),
     ).toEqual([])
-  })
+    // SCOPED TIMEOUT — see the note above `SOURCE_ROOTS`.
+    //
+    // This walks every source file in client/src and server/src and parses each
+    // one with the TypeScript compiler API. That is the check: a textual grep
+    // cannot see a re-export or an aliased specifier, which is precisely the
+    // shape a first consumer arrives in. So the cost is inherent, not incidental,
+    // and it scales with the size of the tree rather than with anything this test
+    // controls.
+    //
+    // Measured 6,777 ms here and 4,290 ms for the sibling tripwire below, against
+    // a default `testTimeout` of 30,000 ms — a 4.4x margin on the slowest one.
+    // A full parallel run on a loaded machine stretches the same walk by roughly
+    // 7x, which is what produced `Test timed out in 30000ms` on a tree where
+    // nothing had gained a consumer. 120 s covers the worst observed case
+    // (6.8 s x 7 = 48 s) with headroom, and a genuine regression — which is a
+    // FAILURE here, not a hang — still reports immediately rather than waiting.
+    //
+    // Note the contrast with `HiddenTabFrameGuard`, fixed the same day: there the
+    // cost was a wall-clock assertion that should never have existed. Here the
+    // work IS the assertion, so the answer is budget, not removal.
+  }, 120_000)
 
   it('TRIPWIRE: nothing imports the dead half of the partially-wired module', () => {
     // `CacheLine.ts` has one live consumer — `FrameMemoryArena` imports
@@ -292,7 +312,7 @@ describe('unwired primitives manifest', () => {
       + "PARTIALLY_WIRED.deadExports and update docs/UNWIRED_PRIMITIVES.md.\n"
       + consumers.join('\n'),
     ).toEqual([])
-  })
+  }, 120_000)
 
   it('CLAIM: there is still no WebGPU, so the WebGPU primitives are still blocked', () => {
     const files = SOURCE_ROOTS.flatMap(sourceFiles)

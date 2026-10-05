@@ -44,6 +44,17 @@ server/data/inventories/*.json
 server/data/runtime_metrics/**/*.json
 runtime_metrics*
 
+# Auth state. MUST stay untracked.
+#
+# `server/src/auth/request-auth.ts` authenticates a bare `game_session` cookie
+# value with `sessionStore.get(sessionId)` — no HMAC, no signature — so a
+# sessionId is a bearer credential, and `FileSessionStore.ensureHydrated()`
+# loads every record whose `expiresAt > now`. Tracking these files therefore
+# commits working logins for their whole TTL, and `request-auth` refreshes on
+# every authenticated request, so the tracked file also churns on every deploy.
+server/data/auth-sessions.json
+server/data/user-identities.json
+
 # Local git metadata backups created during recovery
 .git_backup_*/
 .git_reset_tmp_*/

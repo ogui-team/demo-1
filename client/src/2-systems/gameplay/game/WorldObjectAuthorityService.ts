@@ -382,6 +382,20 @@ export class WorldObjectAuthorityService {
     return true;
   }
 
+  /**
+   * Is this a server-owned loot drop, in either id form?
+   *
+   * The physgun asks, because a drop is grabbable-LOOKING on the client — it has a
+   * mesh, it is in the entity list, and it sits under the crosshair — and the
+   * server's answer to a grab attempt is a refusal. Making the client not offer it
+   * is what keeps that refusal routine rather than constant: the server check is
+   * the boundary, and this is what stops a legitimate player generating a refused
+   * intent every time they point at their own loot.
+   */
+  isServerDropEntity(idOrAuthorityId: string): boolean {
+    return this.dropAuthorityIds.has(this.getAuthorityIdForLocalEntity(idOrAuthorityId) ?? idOrAuthorityId);
+  }
+
   trackLocalPlacement(entityId: string): void {
     this.authorityToLocalEntity.set(entityId, entityId);
     this.localToAuthorityEntity.set(entityId, entityId);

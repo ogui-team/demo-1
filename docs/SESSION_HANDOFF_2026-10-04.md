@@ -131,6 +131,101 @@ reports **800** panners and 6 of 9 tests fail — the lock discriminates.
 not from listening. A horde fight should still read as a horde at 14 enemy
 voices. `VOICE_POLICY` is the single place to change that.
 
+## TRIAGE INSTRUMENT — scene triangle census
+
+`client/src/2-systems/render/SceneTriangleCensus.ts` (+ 9 tests in
+`test/render/SceneTriangleCensus.test.ts`). `censusScene(root)` attributes
+triangles per object: per-instance vs multiplied (instancing), visible vs loaded,
+shadow-caster vs not (paid twice), and how many objects opted out of frustum
+culling. `assertTriangleBudget` is opt-in and deliberately generous — a budget
+should come from a measurement, not from a test's imagination.
+
+Not wired to `window` on purpose: the only bootstrap surface that could host it
+(`bootstrapClientRuntime.ts`) is inside another agent's edit window. It is instead
+reachable through the fly-through probe, which is the surface built to be read
+from outside:
+
+```js
+window.__flythroughProbe.census()   // per-object attribution, after a reload
+window.__flythroughProbe.read()     // totals + terrainTriangleNote (works today)
+```
+
+`FlythroughProbe.census()` returns `{available, reason, census}` — never a bare
+null, so "no census" and "zero triangles" cannot be confused. The scene comes
+from `FlythroughHost.getScene()`, the same capability object the system is given,
+so there is exactly one path to the graph being rendered.
+
+**`window.__scene` does not exist.** It appears in a `declare global` block and in
+one comment (`AureliaFrontierRuntimeDirector.ts:330` says so explicitly:
+"nothing anywhere assigns `window.__scene`"), which is exactly how a probe gets
+written against a handle that was never there. Grep for an *assignment*, not for
+the name.
+
+**Current type-check state (moving target):** other agents are mid-refactor in
+`TerrainChunkScheduler.ts` / `TerrainResidencyPolicy.ts` (`worldToSector`,
+`sectorOriginToWorld` unresolved) and previously in
+`DummyEnemyVisualSync.ts` (duplicate `LEG_SPEED_WINDOW`, which is what served the
+transient bundle parse error). Coordinate before touching terrain.
+
+**Measured context for the next person:** a headless Chrome (Playwright
+`channel: 'chrome'`, swiftshader) boots the client on `:3000` fine, but the main
+menu is canvas-rendered and ignores synthetic clicks; keyboard reaches the
+character screen and then stalls. Entering a session unattended is not solved.
+During one attempt the dev bundle served a **transient parse error**
+(`Unexpected token (277:10)`) that `tsc` does not reproduce — concurrent agents
+were writing `DummyEnemyVisualSync.ts` / `WorldObjectAuthorityService.ts` at that
+moment. A reload fixed it. Do not chase that one; check `tsc` first.
+
+## MEASURED — fly-through triangle census (24 km showcase)
+
+`node scripts/flythrough-triangle-census.mjs 24` (committed, reproducible).
+Full table and interpretation in `docs/BASELINE_FLYTHROUGH_TRIANGLES.md`.
+
+Headline: **4,067,318 loaded visible triangles, of which 2,747,168 (67.5%) are a
+single mesh** — `flythrough-showcase-terrain`, one non-instanced draw that cannot
+be partially culled. Next: `rocks` 34,332 × 20 = 686,640, submitted whole every
+frame (`frustumCulled: false`, one 24 km bounding sphere). Outlier:
+`sky-island-instances` at **2,256 triangles per instance** × 90.
+
+`fps 1.1`, `cpu 10.47 ms`, verdict "GPU-bound — 99% of the frame is GPU" under
+SwiftShader.
+
+**The conclusion that matters more than the numbers:** the showcase stage is a
+deliberate stress case that bypasses the streaming terrain path
+(`TerrainChunkPool` LOD 8/16/32 + `TerrainChunkRenderer`), and 24 km on a software
+rasteriser is not a gameplay baseline. Use the census on a gameplay session before
+spending effort on points 3/4 — which needs a probe reachable outside the
+fly-through, and `bootstrapClientRuntime.ts` is inside another agent's edit
+window.
+
+## GAMEPLAY CENSUS — capability landed, one session-entry gap remains
+
+Two routes now exist, both using the same
+`client/src/2-systems/render/SceneTriangleCensus.ts`:
+
+1. **Diagnostics hub (committed).** `hubApi.sceneCensus()` on
+   `window.__diagnosticsHub`, mounted by `?debug=hub-api`. This is the project's
+   existing headless CI surface, and it reads the scene through the Engine
+   facade (`getEngineScene()`), so it stays inside that module's own contract:
+   facade-only reads, plain-data results, no engine reference escaping. Tests in
+   `test/client/engine/runtime/DiagnosticsHubSceneCensus.test.ts` assert those
+   constraints rather than assuming them.
+2. **`window.__Engine.getEngineScene()` — verified live, no query parameter.**
+   Checked in a real browser, not assumed: `__Engine` is the Engine module
+   namespace, `getEngineScene` is a function, and it returned a real
+   `THREE.Scene` (7 meshes / 26,287 tris at boot). This is the route to use in an
+   already-running session.
+
+`scripts/gameplay-triangle-census.mjs` drives route 1 unattended via
+`window.__multiplayerRuntime.hostLobby(...)` (the scorecard's public path, which
+bypasses the canvas menu). **It measures an empty scene today:** a lone host
+connects and then sits in the lobby — `inGame: null`, `players: null`, 2 objects
+/ 32 triangles after 30 s. A playable session needs a second participant, which
+is `scripts/multiplayer-scorecard.mjs`'s two-tab job, not this script's. The
+script now polls and reports the world as empty rather than printing a confident
+number about nothing — the "census of an empty landscape is a lie" rule, applied
+to gameplay.
+
 ## FIRST ACTIONS FOR THE NEXT SESSION
 
 1. Read `AGENTS.md` and `docs/AGENT_DOCTRINE.md` — they are the contract.

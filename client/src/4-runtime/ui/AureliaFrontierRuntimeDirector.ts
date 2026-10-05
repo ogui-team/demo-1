@@ -1911,6 +1911,25 @@ export class AureliaFrontierRuntimeDirector {
     const handle = typeof payload?.handle === 'number' ? payload.handle : null;
     if (handle === null) return;
 
+    // THE SERVER OWNS THE FRONTIER, so a local kill is not a frontier event.
+    //
+    // `setLocalSpawningSuppressed` stops the client SPAWNING dummies on a connected
+    // frontier session — the server simulates the pack, rolls the loot and places it
+    // through `_placeLootDrop`. It gates spawning, though, and not the lives of mobs
+    // that already exist: `matchBoundary`'s `hardResetRuntimeState` clears the
+    // population, so a leftover local dummy is a corner case rather than the normal
+    // path. But when it happened, this handler rolled a client-side drop and granted
+    // it locally — an item the server has never heard of, un-persisted, un-shared, and
+    // granted by the one path (`dropIdFor → null → local grant`) that exists precisely
+    // for drops the server does not own.
+    //
+    // The same predicate the spawners consult, rather than a second one that can
+    // disagree: if the two ever diverged, loot would reappear for mobs the server is
+    // already accounting for.
+    if (this.config.dummyEnemySystem?.isLocalSpawningSuppressed()) {
+      return;
+    }
+
     // The elite modifier system is OPTIONAL, and a missing one must not mean a
     // dead mob. It used to be read as the elite test, which made every ordinary
     // kill a silent no-op whenever the optional system was absent — the pack

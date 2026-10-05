@@ -945,6 +945,24 @@ sendItemPickupIntent(dropId: string): boolean {
   }
 
   /**
+   * Tell the server the player's toolbar pin arrangement, as a session action.
+   *
+   * The WHOLE map, not a delta. The client owns the arrangement while the player is
+   * dragging it and knows the complete state, and "unpin everything" has no
+   * expression as a single-pin message — which is why there is no `instanceId: null`
+   * verb here and no separate unpin path on the server.
+   *
+   * Returns whether the message left, like every other inventory send. A pin set
+   * that never reaches the server is not a cosmetic loss: it is a hotbar that
+   * reverts on the next reload, and the caller has to be able to say so.
+   */
+  sendToolbarPins(pins: Record<string, string>): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'ACTION', action: 'inventory_toolbar_pins', data: { pins } });
+    return true;
+  }
+
+  /**
    * Ask the server to accept a quest.
    *
    * A REQUEST, never a local accept. The client used to be able to open a quest

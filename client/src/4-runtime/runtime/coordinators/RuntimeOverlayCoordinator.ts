@@ -26,6 +26,10 @@ import type { StatusMovementDebugPanel } from '../../diagnostics/debug/StatusMov
 import type { EditorMenu } from '../../editor/EditorMenu';
 import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
 import type { ClientWorldRuntimeCoordinator } from './ClientWorldRuntimeCoordinator';
+// Type-only, so it erases at compile time and adds no runtime edge to the
+// spawning system. Imported rather than restated: the inline copy of this shape
+// is what drifted out of sync with the implementation in the first place.
+import type { ArmPoseDebugReport } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
 
 interface RuntimeLaunchActions {
   startLocalFreeplay(): void;
@@ -77,40 +81,15 @@ interface RuntimeOverlayCoordinatorConfig {
    * systems. Structural rather than the concrete class because the coordinator
    * does not need to know what a `DummyEnemySystem` is beyond that one call.
    */
+  /**
+   * Structural on purpose: the coordinator needs exactly one call, and does not
+   * otherwise care what a DummyEnemySystem is. The ROW SHAPE is not repeated
+   * here, though - it is imported. That literal used to be maintained in three
+   * places at once and drifted in all three, which is how the build ended up
+   * rejecting a class whose body computed every field correctly.
+   */
   dummyEnemySystem: {
-    getArmPoseDebug(): {
-      override: number | null;
-      packAiBound: boolean;
-      total: number;
-      rows: Array<{
-        handle: number;
-        entityId: string | null;
-        pivotL: boolean;
-        pivotR: boolean;
-        pose: number | null;
-        aggro: boolean | null;
-        legPivotL: boolean;
-        legPivotR: boolean;
-        planarSpeed: number | null;
-        legAngleL: number | null;
-        spatialTier: string | null;
-        /**
-         * The two gates `DummyEnemyVisualSync.sync()` applies before it samples
-         * planar speed or poses the legs. Reported because a mob that never
-         * reaches either reads exactly like a mob that is merely standing still,
-         * and those need opposite fixes.
-         */
-        hasVisualEntity: boolean;
-        hasKernelRow: boolean;
-        /** The last position the visual sync sampled off the mob's transform. */
-        lastVisX: number | null;
-        lastVisZ: number | null;
-        /** Frames in which the sample was actually differenced. */
-        planarSamples: number;
-        /** The delta, in seconds, the visual sync last had to difference against. */
-        lastLeanDt: number | null;
-      }>;
-    };
+    getArmPoseDebug(): ArmPoseDebugReport;
   };
   undoRedoSystem: UndoRedoSystem;
   prefabSystem: PrefabSystem;
