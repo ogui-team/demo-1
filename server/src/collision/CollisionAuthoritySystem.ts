@@ -106,6 +106,18 @@ export class CollisionAuthoritySystem {
     return { ...this.staticLayout, boxes: this.staticLayout.boxes.map(cloneBox) };
   }
 
+  /**
+   * How many static boxes the raycast walks per probe.
+   *
+   * Exists because `getStaticLayout()` CLONES every box, and the point-17
+   * diagnostics block wants this number on `/status` — an unauthenticated
+   * endpoint an operator may well poll. Three hundred object allocations per
+   * request to report a count is a cost with no reading.
+   */
+  getStaticBoxCount(): number {
+    return this.staticLayout.boxes.length;
+  }
+
   upsertDynamicCollider(id: string, position: CollisionVector3, halfExtents: CollisionVector3): void {
     this.dynamicColliders.set(id, {
       id,

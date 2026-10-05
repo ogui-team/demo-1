@@ -4,6 +4,24 @@
 **Methode:** Datei-Audit (grep + read), kein Terminal. Keine Live-Messung, keine Performance-Profiling-Zahlen.
 **Bewertungsskala:** `GUT` = produktiv verdrahtet · `TEILWEISE` = Kern existiert, Lücke/Einseitigkeit · `FEHLT` = nicht gebaut.
 
+## Nachtrag — 2026-10-05: Punkt 17 gebaut, Punkt 2 bereinigt, Punkt 8/27 korrigiert
+
+Am HEAD nachgemessen und **implementiert**, nicht nur geprüft. Belege stehen bei den Punkten.
+
+| # | Status heute | Was sich geändert hat |
+|---|---|---|
+| 17 | **Geschlossen** | Server filtert jetzt nach Sichtbarkeit, nicht nach Distanzkugel. `snapshot/ServerVisibility.ts`, Telemetrie unter `/status` → `serverVisibility` |
+| 2 | **bereinigt** | `SimulationKernel` trug ein Feld, das eine Integration behauptete, die es nicht gab — mit dem falschen Methodennamen. Siehe Punkt 2. |
+| 8, 27 | **korrigiert, nicht geschlossen** | `new Worker` existiert und der Pool wird konstruiert. `requestSeed` hat trotzdem null Aufrufer, weil es keine Seed-Kette gibt. Siehe Punkt 27. |
+
+Die Zählung am Dokumentanfang (GUT 5 / TEILWEISE 16 / FEHLT 9, Stand 2026-10-03) bleibt als
+datierter Ausgangspunkt stehen. **Stand 2026-10-05:** GUT 7 · TEILWEISE 14 · FEHLT 7 · gebaut-aber-nicht-verdrahtet 2.
+
+> **Punkt 17 war der einzige dieser drei, der das Spiel verändert hat.** Alles andere auf dieser
+> Liste ist Framerate, Bandbreite oder Politur. Er war auch der einzige, der ein Exploit war.
+
+---
+
 ## Nachtrag — 2026-10-04, 19:45: Punkte 1, 3, 10, 12, 21 nachgemessen
 
 Diese fünf Punkte waren seit dem 03.10. ungeprüft. Alle fünf sind **am HEAD nachgemessen**, statisch
@@ -110,7 +128,29 @@ Zwei SoA-Welten nebeneinander, und die falsche gewinnt.
 
 ---
 
-### 2. Spatial Hash Grid & Tick-Throttling — GUT
+### 2. Spatial Hash Grid & Tick-Throttling — GUT, mit einer bereinigten Umgebung · 2026-10-05
+
+> **Nachtrag zum Vorfeld, nicht zum Befund.** Dieser Punkt selbst ist unverändert GUT: echte
+> SoA-Linked-List, 3-Tier-Throttling, zellbasierter Sleep/Wake. Der Grund, warum er hier trotzdem
+> steht, ist ein Fund, den die Suche nach "welche Systeme sind gebaut und nicht verdrahtet"
+> zutage gefördert hat und der genau diesem Muster folgt:
+>
+> `SimulationKernel` führte ein Feld `interpolationSystem`, belegt mit `{ interpolate: () => {} }`.
+> Der einzige Leser, `EntityRenderer.update()`, rief `.update()` darauf auf. Das Feld behauptete
+> also eine Integration, die es nicht gab, **in einer Form, die beim ersten Kontakt geworfen
+> hätte** — und der Pfad lief nie, weil `EntityRenderer.update()` genau einen Aufrufer hat
+> (`EngineBootstrapper.ts`, nicht auf dem Default-Boot-Pfad).
+>
+> Behoben, nicht kaschiert: das Feld ist weg, weil ein Simulations-Kernel nicht wissen sollte,
+> dass etwas rendert. Der Port (`InterpolationPort`) sitzt jetzt auf dem **Verbraucher**, in
+> derselben Schicht wie die Klasse, die ihn erfüllen würde — `EntityRenderer.setInterpolationSystem`.
+> `null` ist der ehrliche heutige Zustand und zugleich die richtige Render-Antwort (roher
+> Read-Buffer). Die echte `InterpolationSystem` ist weiterhin nicht verdrahtet, und das ist jetzt
+> eine sichtbare Aussage statt einer Behauptung.
+>
+> **Beleg:** `test/client/render/EntityRenderer.interpolationPort.test.ts` — 6 Fälle,
+> mutationsgeprüft (der Port wird ignoriert → 2 rot). Der Test prüft **auch, dass das Feld weg
+> ist**: eine entfernte Fähigkeit braucht eine Assertion, dass sie fort ist.
 
 Der beste Punkt der Engine.
 
@@ -150,7 +190,42 @@ LOD existiert nur als `mesh.visible`-Toggle bei 120 m — kein LOD-Swap, kein In
 
 ---
 
-### 4. Vertex Animation Textures — FEHLT (komplett, keine Ausnahme)
+### 4. Vertex Animation Textures — ~~FEHLT~~ · **vertagt, mit Auslöser und Begründung** · 2026-10-05
+
+> **Diese Erstfassung hat Punkt 4 mit Punkt 3 zu einer einzigen Aufgabe erklärt** — „ohne
+> GPU-Skinning kann man keinen instanzierten, animierten Crowd bauen" — und damit die richtige
+> Reihenfolge für den falschen Zielzustand ausgegeben. Die Kopplung folgt der Annahme, das Ziel
+> seien animierte Charaktere. Das Ziel ist es nicht.
+
+**Nachgemessen am HEAD, mit Zahlen statt Argumenten:**
+
+| Frage | Zahl | Wo |
+|---|---|---|
+| Wie viele Mobs sind es **insgesamt**? | **170** | `aurelia-zones.ts`, Summe über 10 Zonen |
+| Wie viele Slots hat der Server? | **256** | `frontier-pack.ts:25` |
+| Wie viele Meshes pro Mob? | **eines** | `FrontierPackPresenter.ts:430`, gecacht nach Slot |
+| Wo kommen die "~20 Meshes pro Gegner" her? | am `DummyEnemySystem`-Rig in `EntityRenderer` | nicht am Pack-Pfad |
+
+170 Draw Calls für die **gesamte** Mob-Bevölkerung der Welt. Das ist eine Zahl, die man nicht
+einmal bemerkt. VAT ist eine Technik, um **tausende** animierte Charaktere in einen Draw Call zu
+quetschen. Der Bedarf dafür ist um drei Größenordnungen größer als der Bestand.
+
+**Und die Messung, die die ganze Argumentation dreht:** `docs/BASELINE_FLYTHROUGH_TRIANGLES.md`
+misst bei 4 M sichtbaren Dreiecken **1,1 fps, GPU-bound zu 99 %**, CPU 10,47 ms. Das Frame ist
+Vertex- und Füllrate, nicht Submission. Der gesamte Einsparraum von Punkt 3 wäre ein Bruchteil
+von 0,1 ms in einem 900-ms-Frame.
+
+**Die Regel, die aus dieser Korrektur folgt:** *Keine Technik wird nach ihrer eigenen
+Voraussetzung beurteilt.* „Ohne VAT kein instanzierter Crowd" ist richtig und irrelevant für eine
+Welt, die 170 Boxen hat. Ein `InstancedMesh` braucht keine Animation — Punkt 3 ist **ohne** Punkt
+4 schließbar, und Punkt 4 ist erst dann eine offene Rechnung, wenn ein echtes Prefab existiert.
+Der Marker im Code sagt das seit Monaten unverändert: *„The real prefab is a Phase 3 follow-up."*
+
+**Was fehlt, bleibt unverändert:** null Treffer für VAT, AnimationBaker, Bone-Texture, Skinning;
+null Shader-Dateien im Repo. Und es bleibt eine Lücke — nur keine, die diese Woche etwas kostet.
+
+**Auslöser für die Wiederaufnahme, wörtlich:** *sobald `FrontierPackPresenter` ein Prefab statt
+einer Box zeichnet.*
 
 Null Treffer für VAT, AnimationBaker, Bone-Texture, Skinning, KeyframeTrack, AnimationMixer, AnimationClip.
 
@@ -508,6 +583,62 @@ Kein STUN/TURN, kein Signaling, kein Peer-Discovery-Problem gelöst. Für Kosmet
 
 ## TEIL 3 — Gott-Modus
 
+### 17. Server-Side Fog of War — ~~FEHLT~~ · **Geschlossen 2026-10-05**
+
+> **Die Erstfassung dieses Punkts ist an einer falschen Prämisse gescheitert.** Sie schrieb: „Der
+> Server filtert nach Distanzkugel, nicht nach Sichtbarkeit. Zwei Spieler 70 m auseinander mit einer
+> Festungsmauer dazwischen replizieren Positionen und HP vollständig. Das ist ein Wallhack."
+>
+> Die Beobachtung stimmte. Die Ursache war nicht eine fehlende Fähigkeit, sondern **eine
+> überkorrigierte Regel**: `shouldInclude = isPlayerEntity || isEntityRelevantToPlayer(...)`. Ein
+> Spieler-Entity übersprang die Distanzprüfung **vollständig** — nicht, weil Sichtbarkeit geprüft
+> werden sollte, sondern weil die Regel aus einem anderen Bug entstanden war (zwei Spieler in
+> verschiedenen Zonen wurden auf einer 1024-m-Map nie repliziert). Die Sichtbarkeitsprüfung war
+> nie das Problem; **es fehlte die zweite Bedingung.**
+
+**Was gebaut wurde** — `server/src/snapshot/ServerVisibility.ts`:
+
+- **`VisibilityProbe`** — ein Raycast pro Paar, über eine strukturelle Port-Schnittstelle
+  (`OcclusionRaycaster`), die `CollisionAuthoritySystem.raycast` strukturell bereits erfüllt.
+- **`VisibilityMemory`** — ein Latch pro (Viewer, Target). **Kein Raycast-Filter pro Tick**, weil
+  Abwesenheit im Snapshot nicht ausdrückbar ist: `ReplicationSystem.applySnapshots` erntet jede
+  Entity, die im Payload fehlt. Ein pro Tick gefiltertes Entity wird auf dem Client **gelöscht**
+  und beim Zurückkommen neu erzeugt — 60-mal pro Sekunde ein Aufblitzen. Occlusion startet deshalb
+  einen **Timer** (1500 ms), keine Löschung.
+- **`SERVER_VISIBILITY=0`** als Kill-Switch. **Default ist AN**, im Gegensatz zu
+  `SNAPSHOT_ENTITY_DELTA` und `FRONTIER_PACK_AOI`: die beiden anderen sind Optimierungen und
+  dürfen default aus sein, ohne dass jemand Schaden anrichtet. Dieser Schalter beseitigt einen
+  Wallhack, und ein Sicherheitsfix, der default aus ist, ist ein Fix, der nie ausgeliefert wird.
+- **`/status` → `serverVisibility`** mit `blocked`, `grantedByGrace` und `staticLayoutBoxes`.
+  Letzteres ist Pflicht: eine Frontier, in der `blocked` dauerhaft null bleibt, ist entweder
+  wirklich flach oder die Boxen fehlen im Layout — und diese beiden Fälle sind von hier aus
+  nicht unterscheidbar.
+
+**Die Geometrie war bereits da, und sie hatte es sogar dokumentiert.** `MapCollisionLayout.boxes`
+ist für die Frontier `getAureliaStructureColliders()` — die Crownspire-Feste, die Stadtmauern, das
+Palisadenzaun. Das Feld steht auf `blocksMovement: false`, und sein Docblock sagt wörtlich:
+
+> *For a RAYCAST the same error is harmless: a wall that is 30 cm off still blocks a shot at a
+> player standing behind it… So the geometry earns its LOS value immediately and its movement
+> authority only once it has been verified.*
+
+Diese Arbeit verbraucht genau die Hälfte, die als sicher ausgewiesen war. Das war der Grund,
+warum das in einem Tag machbar war und nicht in einer Woche.
+
+**Was es NICHT tut, und warum das nicht jetzt nachgezogen wurde:** Mobs. Die Mobs fahren auf
+`FrontierPackSnapshot`, einem eigenen Kanal mit eigenem Per-Recipient-Router und eigener
+Mitgliedschaftslogik (`reconcileMembership` läuft nur auf `full`). Ein Mob, dessen `h` bereits
+unterdrückt wurde, würde bei Occlusion für einen Empfänger mit Default-HP wiederkommen. Das ist
+eine zweite, eigene Änderung.
+
+**Beleg:** `test/server/ServerVisibility.test.ts` (18 Fälle, Probe + Latch) und
+`test/server/ServerVisibilityWiring.test.ts` (7 Fälle, treibt `broadcastWorldDelta` selbst und
+liest die Bytes). **Beide mutationsgeprüft:** das Zurücksetzen des Filters auf die alte
+Bedingung lässt 4 Tests fallen, ein Latch, der default „sichtbar" liefert, lässt 7 fallen.
+991/991 Server-Tests grün.
+
+---
+
 ### 21. WebGPU Compute Shaders — TEILWEISE (die Primitive liegen fertig da, der Renderer fehlt) · korrigiert 2026-10-04
 
 > **Nachtrag.** Die Überschrift sagte einmal „FEHLT". Am 2026-10-04 nachgemessen gilt: **der Status
@@ -645,7 +776,51 @@ Das Muster ist bekannt und die richtige Lösung existiert im Repo. Was fehlt, is
 
 ---
 
-### 27. OffscreenCanvas Main-Loop Separation — FEHLT (mit fertiger, toter Infrastruktur)
+### 27. OffscreenCanvas Main-Loop Separation — FEHLT, aber die Diagnose war falsch · korrigiert 2026-10-05
+
+> **Die Erstfassung hat `new Worker(` als null Treffer gemeldet und daraus "gebaut und nie
+> instanziiert" geschlossen. Die Instanziierung war inzwischen da — und die Schlussfolgerung war
+> trotzdem falsch, nur eine Ebene tiefer.** Am HEAD nachgemessen:
+>
+> `ChunkSeedWorkerPool` wird konstruiert (`EngineBootstrapCore.ts:416`, `?chunks=0` als
+> A/B-Schalter), und `new Worker(` existiert (`ChunkSeedWorkerPool.ts:146`). **Und `requestSeed`
+> hat null Aufrufer** — in `client/src`, `server/src` und `test/`.
+>
+> Das ist nicht eine vergessene Aufrufstelle. Es gibt **keine Seed-Kette**:
+>
+> | was | Zustand |
+> |---|---|
+> | `deriveChunkSeed` | einziger Aufrufer ist der Worker selbst, der die Anfrage spiegelt |
+> | `createChunkNoiseStream` | **null Aufrufer**, nicht einmal im Test |
+> | `TerrainChunkPool` / `TerrainChunkStore` / `StreamedTerrain` | **null** Vorkommen von `seed` |
+>
+> Das gestreamte Terrain wird nicht aus Seeds erzeugt. `StreamedTerrain.ts:327` schreibt Geometrie
+> direkt in die Puffer des Pools. Es gibt also keinen prozeduralen Chunk-Generator, in den ein
+> Sektions-Seed hineingeht, und der Worker-Pool beantwortet eine Frage, die im Codebase niemand
+> stellt.
+>
+> **Es wurde kein Aufrufer geschrieben, und das ist der Punkt.** Ein `requestSeed`-Aufruf im
+> Terrain-Scheduler hätte kompiliert, hätte den richtigen Seed geliefert (beide Pfade ableiten
+> denselben Wert, bauweise), und hätte die Zeile "erledigt" im Audit wahr im Wortlaut gemacht —
+> bei einer Engine, die einen Worker-Thread eine Zahl berechnen lässt, die keinen Weltinhalt
+> ändert. Das ist exakt der Fehler, den dieses Repo sich selbst als AGENTS.md §3 §1 notiert.
+>
+> **Was den Punkt tatsächlich schließen würde, in Abhängigkeitsreihenfolge:** (1) ein
+> prozeduraler Chunk-Generator, der einen Sektions-Seed nimmt; (2) das gestreamte Terrain als
+> Live-Pfad statt als privater der Flythrough-Demo — siehe Punkt 28, dessen Befund unverändert
+> gilt; (3) erst dann hat `requestSeed` einen Aufrufer, den es wert ist.
+>
+> **Beleg:** `test/core/gpu/UnwiredPrimitives.test.ts` prüft jetzt, dass `requestSeed` keine
+> Produktions-Aufrufstelle hat — **und als Positivkontrolle, dass derselbe Scanner die
+> Konstruktion in `EngineBootstrapCore` findet.** Ohne die Kontrolle ist die negative Aussage
+> nicht widerlegbar. Sie hat ihren Zweck beim ersten Lauf bewiesen: sie fing einen Scanner, der
+> `new ChunkSeedWorkerPool()` nicht als Aufruf erkannte, weil es kein Property-Access ist.
+> Ausführlich in `docs/UNWIRED_PRIMITIVES.md`.
+
+**Was tatsächlich noch fehlt, unverändert:** Kein `OffscreenCanvas`, kein
+`transferControlToOffscreen`. `GameLoop.ts` fährt weiter auf `requestAnimationFrame` im
+Main-Thread. **Punkt 8** (`Atomics.*`, Worker für Physik/Pathfinding/AI, `worker_threads`
+serverseitig) ist ebenfalls unberührt.
 
 - Kein `OffscreenCanvas`, kein `transferControlToOffscreen` im Code (1 Treffer in einem Audit-Dokument).
 - `GameLoop.ts:195` → `requestAnimationFrame(tick)`. Update-Callbacks mit `FIXED_STEP_DELTA = 1/60`, dann Render-Callbacks. **Alles auf dem Main-Thread.**
@@ -712,7 +887,7 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 | 1 | SoA statt OOP | TEILWEISE | Kernel + Frontier-SoA existieren, laufen aber neben aktivem OOP-`EntityManager`/`DummyEnemy` | `1-kernel/core/kernel/EntityRegistry.ts` |
 | 2 | Spatial Hash & Throttling | GUT | Echte SoA-Linked-List, 3-Tier-Throttling, Cell-basierter Sleep/Wake; 2 tote Duplikat-Grids | `frontier/FrontierCrowdSystem.ts` |
 | 3 | Hardware Instancing | TEILWEISE | Perfekt für Props/Voxel/VFX, **null** für NPCs (~20 Mesh pro Gegner) | `2-systems/gameplay/systems/frontier/FrontierPackPresenter.ts` |
-| 4 | Vertex Animation Textures | FEHLT | Null Treffer; Animation nur 2D-Framesheet + CPU-Rig-Posen; keine Shader-Dateien im Repo | — (fehlt komplett) |
+| 4 | Vertex Animation Textures | **vertagt, mit Auslöser** | Null Treffer bleibt. Aber: 170 Mobs gesamt, 1 Mesh pro Mob, und das Frame ist zu 99 % GPU-bound bei 1,1 fps. Die Kopplung an Punkt 3 war eine Fehlannahme über das Ziel | — (vertagt bis ein Prefab existiert) |
 | 5 | Floating Origin | GUT | FLOAT64-Origin, Hysterese, Re-Entranz-Guard, Self-Test, `?rebase=0`-Bisektierer | `render/world/RenderOriginShift.ts` |
 | 6 | Binäres Netzprotokoll | FEHLT | 100 % JSON bei 60 Hz; Server serialisiert + parst jeden Tick doppelt | `snapshot/SnapshotBroadcast.ts` |
 | 7 | AoI Server-Filtering | TEILWEISE | 72-m-Kugel als O(S×E)-Volliteration; Mob-Packs per `_broadcastAll` an alle | `session/SnapshotFilter.ts` |
@@ -725,8 +900,8 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 | 14 | Boids / Flocking | FEHLT | Nur Separation (Anti-Überlappung), kein Flocking; Doku nennt es Boid-Separation | `frontier/FrontierCrowdSystem.ts` |
 | 15 | Deferred Decals | TEILWEISE | Deferred-Splat-Technik existiert (für Blut), aber keine AoE-Flächen existieren | `render/BloodSplatField.ts` |
 | 16 | Bit-Packed Affixes | **AUDIT-FALSCH** | Affixes gingen nie über die Leitung. Der echte Befund war ein SP/MP-Paritätsloch: die Affix-Mechanik hängt an `DUMMY_ENEMY_KILLED` und lief im MP nie. **Geschlossen** — der Server rollt jetzt Affixes für Elite-Gear. Die Bit-Maske selbst bleibt ungenutzt | `actor/FrontierLootTable.ts:190` |
-| 17 | Server Fog of War | FEHLT | Null Treffer serverseitig; Client-Visibility ≠ Server-Filter → **Wallhack** | — (fehlt) |
-| 18 | Audio Voice-Manager | TEILWEISE | HRTF-Panning + deterministisches Jitter gut; **kein** Voice-Limit, keine Priorität | `audio/AudioEngine.ts:117` |
+| 17 | Server Fog of War | **Geschlossen 2026-10-05** | Sichtbarkeits-Gate auf dem Entity-Kanal: Raycast gegen die bereits vorhandene Frontier-Geometrie, plus 1500-ms-Latch gegen das Löschen-Flackern. Default AN, `SERVER_VISIBILITY=0` als Schalter. Mobs fahren auf anderem Kanal und sind nicht Teil davon | `snapshot/ServerVisibility.ts` |
+| 18 | Audio Voice-Manager | **GUT** | Nachtrag 2026-10-05: war TEILWEISE, ist gebaut. Voice-Policy-Tabelle mit Budget+Priorität pro Kategorie, Opfer-Auswahl, Telemetrie. `test/gameplay/AudioVoiceBudget.test.ts` | `audio/AudioEngine.ts:120` |
 | 19 | FBO Blood-Splatting | TEILWEISE | Deferred Depth-Reconstruction ja, aber Splats faden statt zu persistieren | `render/BloodSplatField.ts` |
 | 20 | WebRTC P2P | FEHLT | Null Treffer; alles über einen WebSocket | `3-network/network/NetworkTransport.ts` |
 | 21 | WebGPU Compute | **TEILWEISE** (2026-10-04 korrigiert, war `FEHLT`) | Im Frame-Pfad weiter WebGL2 und **null** WebGPU-Tokens im Produktivcode. Aber: vier ausgearbeitete Primitives liegen fertig und unbenutzt da — WGSL-Cull, Staging-Ring, Indirect-Draw-Plan, FrustumCuller — als Entscheidung in `docs/UNWIRED_PRIMITIVES.md` mit Tripwire. Der Blocker ist ein WebGPU-Renderer, nicht die Primitive | `2-systems/render/Renderer.ts:12` |
@@ -735,7 +910,7 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 | 24 | CCD / Swept Bodies | TEILWEISE | Rapier ohne `setCcdEnabled`; echter Sweep nur in `minecraft_slice` | `physics/RapierPhysicsKernel.ts:112` |
 | 25 | Delta-Compression | **verdrahtet, default off** | `computeDelta` war unbenutzt; jetzt im Payload-Pfad, unveränderte Entities als `{id, position}` statt weggelassen. `SNAPSHOT_ENTITY_DELTA=1` | `snapshot/SnapshotBroadcast.ts:419` |
 | 26 | Ring-Event-Bus | TEILWEISE | `ImpactBus` + `KernelCommandQueue` echt zero-alloc; globaler Bus `[...bucket]` | `foundation/EventBus.ts:44` |
-| 27 | OffscreenCanvas | FEHLT | Kein OffscreenCanvas; Worker gebaut, konfiguriert, **nie instanziiert** | `workers/ChunkSeedWorker.ts` |
+| 27 | OffscreenCanvas | **FEHLT, Diagnose korrigiert** | Kein OffscreenCanvas; Worker existiert und wird konstruiert — aber `requestSeed` hat null Aufrufer, weil es keine Seed-Kette gibt. Nicht "ein Aufruf vergessen", sondern die halbe Funktion dahinter fehlt | `workers/ChunkSeedWorkerPool.ts` |
 | 28 | PRNG Map-Seeds | TEILWEISE | PCG32 stark, aber `hash2` seed-los; Welt ist ein PlaneGeometry-Blob | `spatial/aurelia-terrain.ts:226` |
 | 29 | IndexedDB VFS | FEHLT | IndexedDB nur als Level-Save; Assets In-Memory-Map; kein KTX2/Draco | `runtime/LevelPersistenceService.ts` |
 | 30 | WASM SIMD | TEILWEISE | Rapier3D-compat bringt WASM-SIMD als Fremd-Dep; kein eigener Kernel, kein Rechenweg-Fallback | `physics/RapierPhysicsKernel.ts:68` |

@@ -1,0 +1,20 @@
+[
+  {
+    "characterId": "chr_9b68fa6bd547427dbfa0dddbda815b6b",
+    "ownerUserId": "guest_MTI3LjAuMC4x",
+    "name": "Ranger",
+    "archetypeId": "ranger",
+    "allocation": {
+      "strength": 8,
+      "dexterity": 22,
+      "vitality": 14,
+      "energy": 12
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1791152656268,
+    "createdAt": 1791152656106,
+    "updatedAt": 1791152656106
+  }
+]

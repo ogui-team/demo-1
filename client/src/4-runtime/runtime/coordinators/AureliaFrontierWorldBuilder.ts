@@ -289,20 +289,24 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     addBlocker(x, y, z, width, height, depth);
     // ALSO recorded as BUILT GEOMETRY, which is what it always has been.
     //
-    // `addCollider` is the structure path — `placeOnTerrain`, `localMesh`,
-    // `addCitadelMesh`, `addFortMesh`, the outpost towers and the town wells all
-    // come through here, and vegetation, market stalls, quest boards and the ruins
-    // call `addBlocker` directly. So this array is exactly the set of structures,
-    // separated from the props for the first time.
+    // `addCollider` MEANS "an authored structure", and `addBlocker` means "collides but
+    // is not one". Both add the same box to `staticBoxes` — collision is identical
+    // either way — and the difference is only in what the collision handshake
+    // fingerprints, because the server collides against the authored set in the
+    // shared-contracts structures table and nothing else.
     //
-    // It exists so the collision handshake can compare this builder's literals
-    // against the server's copy in `shared-contracts/world/aurelia-structures.ts`.
-    // Before it, the two could only be compared by hand: `staticBoxes` holds all
-    // three thousand of everything, and a blocker carries no kind tag, so the
-    // buildings could not be picked back out of it.
+    // WHICH IS WHY THE DISTINCTION IS A CALL-SITE RULE AND NOT A PARAMETER. It used to
+    // be one function that recorded everything it collided, so the builder's set was
+    // 698 boxes: the authored structures PLUS every tree trunk, rock, reed and market
+    // counter that happened to route through it. The server's set was 219. The two
+    // fingerprints could therefore never agree, and the client refused to build the
+    // world with a collider-schema mismatch — which is the check working, but with no
+    // test behind it to say which side was wrong. `FrontierBuilderGeometryGuard` runs
+    // this builder for real and compares the two sets; it is what found it.
     //
-    // `addBlocker` still receives the box as well — the two arrays are not
-    // alternatives, and nothing here changes which boxes collide.
+    // So: a new PROP calls `addBlocker`. A new authored STRUCTURE calls
+    // `addCollider`, and belongs in the shared table too — the guard will tell you in
+    // box counts rather than in a hash nobody can read.
     structureBoxes.push({
       id: '',
       position: { x, y, z },
@@ -881,7 +885,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     counter.receiveShadow = true;
     setRaycastLayers(counter, ['world', 'noninteractive']);
     stall.add(counter);
-    addCollider(vendor.x, counterLowest + counterHeight * 0.5, vendor.z, counterHalfWidth * 2, counterHeight, counterHalfDepth * 2);
+    addBlocker(vendor.x, counterLowest + counterHeight * 0.5, vendor.z, counterHalfWidth * 2, counterHeight, counterHalfDepth * 2);
 
     // Awning posts and roof.
     for (const [ox, oz] of [[-2.6, -1.1], [2.6, -1.1], [-2.6, 1.1], [2.6, 1.1]] as Array<[number, number]>) {
@@ -988,7 +992,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       // for every escape candidate until it is clear by `halfExtent + radius`, so
       // an oversized box is a soft-lock rather than a subtle one. The board is
       // thin, so its collider is too.
-      addCollider(npc.x, base + 1.4, npc.z, 2.2, 2.8, 0.5);
+      addBlocker(npc.x, base + 1.4, npc.z, 2.2, 2.8, 0.5);
     } else {
       // The smith, as a figure. Proportioned from `MODEL_PROFILES` in
       // `AvatarBuilder` — the same blocky silhouette the player and every remote
@@ -1038,7 +1042,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       stand.add(body);
       // Torso only — a full-body collider would be a box the player has to escape,
       // and the quest ring is proximity on the AUTHORITY side, not a wall.
-      addCollider(npc.x, base + 0.9, npc.z, 0.9, 1.8, 0.6);
+      addBlocker(npc.x, base + 0.9, npc.z, 0.9, 1.8, 0.6);
     }
 
     const label = createLabelSprite(npc.label.toUpperCase(), '#f0c07a', 11);
@@ -1188,7 +1192,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     // The trade is stated rather than hidden: tall trees stay solid, short ones
     // become passable, and a player who notices a specific tree is walk-through
     // now has a lever to raise this.
-    if (height > 16) addCollider(x, y + 3, z, 1.3, 6, 1.3);
+    if (height > 16) addBlocker(x, y + 3, z, 1.3, 6, 1.3);
     // Yield periodically: a 5,200-iteration loop with several instanced adds per
     // tree is long enough to stall the frame and freeze the loading overlay.
     if ((index + 1) % 800 === 0) {
@@ -1219,7 +1223,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       random() * Math.PI,
       random() * Math.PI,
     );
-    if (scale > 2) addCollider(x, y + scale * 0.4, z, scale * 1.6, scale, scale * 1.6);
+    if (scale > 2) addBlocker(x, y + scale * 0.4, z, scale * 1.6, scale, scale * 1.6);
     if ((index + 1) % 300 === 0) {
       await report('Scattering boulders', 0.9 + 0.03 * (index / ROCK_COUNT));
     }
@@ -1279,7 +1283,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const y = groundAt(x, z);
     const height = 5 + random() * 8;
     addBox('shattered_column', x, y + height / 2, z, 2.4, height, 2.4, stoneDarkMaterial, angle);
-    addCollider(x, y + height / 2, z, 2.4, height, 2.4);
+    addBlocker(x, y + height / 2, z, 2.4, height, 2.4);
   }
   const groveLabel = createLabelSprite('SHATTERED GROVE', '#b8d5a0', 18);
   groveLabel.position.set(-232, groundAt(-232, 168) + 20, 168);
@@ -1587,6 +1591,21 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     // drifting apart, which until now was only knowable by reading both.
     collisionAuthority.setDeclaredStructureColliders(structureBoxes);
 
+    // LOGGED BEFORE THE VERIFY, not after it.
+    //
+    // `verifyRemoteColliderChecksum` throws on a mismatch, and the count was logged
+    // after that call — so the one number a drift diagnosis needs was unreachable in
+    // exactly the case where it is needed. A mismatch error says "these hashes differ"
+    // and leaves the reader to guess which side moved; `boxes=N` against the server's
+    // own count answers it, because a different COUNT means one side is missing
+    // geometry and an equal count means one side moved it.
+    console.log(
+      `[Aurelia] Frontier geometry BUILT: ${structureBoxes.length} structure boxes, `
+      + `checksum ${collisionAuthority.getLocalColliderChecksum()}. `
+      + `Server advertises ${collisionAuthority.getRemoteColliderChecksum() ?? '(none)'} `
+      + `for '${collisionAuthority.getRemoteColliderMapId()}'.`,
+    );
+
     // THE HALF OF THE DRIFT CHECK THE HANDSHAKE CANNOT DO. `GAME_START` arrives
     // before this build, so at protocol time the local side is the shared table
     // compared against itself. Here the local side is the boxes this builder
@@ -1646,7 +1665,25 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const sun = new THREE.DirectionalLight(0xffe6b0, 1.2);
   sun.name = 'aurelia_sun';
   sun.position.set(-260, 420, 210);
-  sun.castShadow = true;
+  // FALSE, DELIBERATELY, and it is the one level that does NOT hand its shadows to
+  // its own sun. The arithmetic:
+  //
+  //   AURELIA_PLAYABLE_HALF is 496, so the world is 992 m across. A single
+  //   directional shadow map covering that at 2048² is ~2 texels per metre — shadow
+  //   edges half a metre wide. The global sun is 2048² over a ±48 box that follows
+  //   the player, which is ~21 texels per metre and ten times the resolution.
+  //
+  // So Aurelia's shadows come from the camera-following global sun, which is the
+  // only instrument in the engine that can cover a kilometre at a usable
+  // resolution. A one-cascade `createLevelSun` here would be strictly worse: it
+  // would look correct in a still and fall apart while walking.
+  //
+  // The previous value was `true`, which was neither of these things — it was a 10 m
+  // box at the origin (three's default ortho) costing a full-scene pass per frame
+  // and darkening the spawn patch a second time on top of the real shadow.
+  //
+  // If Aurelia ever gets real cascades, this line is where that changes.
+  sun.castShadow = false;
   root.add(sun);
 
   scene.background = new THREE.Color(0x8fb5c8);

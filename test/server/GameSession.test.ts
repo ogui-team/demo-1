@@ -19,6 +19,28 @@ vi.mock('../../server/src/collision/CollisionAuthoritySystem', () => ({
       return { boxes: [] }
     }
 
+    // Point 17 (`snapshot/ServerVisibility.ts`) reads both of these off the real
+    // class, so the stub carries them too.
+    //
+    // They default to the answers an EMPTY layout gives — no static geometry, no
+    // collider in the way — which is what makes a mocked map behave like a
+    // featureless one rather than throwing. Tests that need a specific answer
+    // overwrite `raycast` on the instance, as several below already did before
+    // this method existed.
+    //
+    // A partial stub is not a neutral simplification here: it turns a missing
+    // method into a `TypeError` thrown from inside production code, at a call
+    // site that reads like a telemetry report. See `GameSession.test.ts`
+    // "updates ping and exposes network diagnostics", which failed exactly that
+    // way when `serverVisibility` telemetry was added.
+    getStaticBoxCount() {
+      return 0
+    }
+
+    raycast() {
+      return null
+    }
+
     upsertDynamicCollider() {
       return undefined
     }

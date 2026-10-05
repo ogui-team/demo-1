@@ -264,24 +264,47 @@ export class AureliaInstancedProps {
       const radius = center.distanceTo(new THREE.Vector3(minX, minY, minZ)) + 3;
       mesh.userData.cullCenter = { x: center.x, y: center.y, z: center.z };
       mesh.userData.cullRadius = radius;
-      // 260 m, not 420.
+      // 900 m, not 260 — and the old number was wrong by arithmetic, not by taste.
       //
-      // A batch is a SECTOR, and with `REGION_GRID_SIZE = 3` a sector is ~341 m
-      // across. The culling test is `distance(camera, center) <= cullMaxDistance +
-      // cullRadius`, and a sector's own radius is roughly 240 m — so a 420 m limit
-      // evaluates to a ~660 m threshold against a 1024 m map. No sector was ever
-      // far enough to cull, and the number was decorative.
+      // THE BUG
+      // -------
+      // This limit was justified as "260 m sits inside the fog: FogExp2(0x77939d, 0.0026)
+      // gives an effective visibility around 385 m, so a prop disappearing at ~500 m is
+      // already too deep in the haze to be identified."
       //
-      // 260 m sits INSIDE the fog: `FogExp2(0x77939d, 0.0026)` gives an effective
-      // visibility around 385 m, so a prop disappearing at ~500 m (260 + radius)
-      // is already too deep in the haze to be identified. Anything further out
-      // costs a shadow-map pass and a draw call to produce a silhouette nobody can
-      // resolve.
+      // FogExp2 is `exp(-(d * density)^2)`, so that density gives:
       //
-      // Not derived from the fog constant at runtime, which would be tidier and
-      // wrong: the fog density is a look and this is a budget, and coupling them
-      // means someone tuning the atmosphere silently halves the render distance.
-      mesh.userData.cullMaxDistance = 260;
+      //   half-bright          320 m
+      //   5 % remaining         666 m
+      //   1 % remaining         825 m
+      //
+      // A tree culled at 260 m is therefore about 60 % visible, and the far edge of a
+      // sector (~500 m) is nearer 15 % than "unidentifiable". The number was set from a
+      // miscalculation, so it culled geometry the player can plainly see — and because
+      // the limit is radial, that read as "trees disappear in certain directions", which
+      // is exactly what it looks like when you are looking toward the far side of a
+      // region.
+      //
+      // It only became VISIBLE recently: `CullingSystem.update()` had no call site, so
+      // `cullMaxDistance` was written and never read. `bootstrapClientRuntime` now drives
+      // it every frame, and `registerStaticLevelGeometryForCulling` registers every batch
+      // (an `InstancedMesh` is a `Mesh`), so an inert budget became an enforced one and
+      // the arithmetic error started culling the forest.
+      //
+      // THE NUMBER NOW
+      // -------------
+      // 900 m is past 1 % remaining (825 m), so a prop is only dropped once the haze has
+      // genuinely swallowed it, and the fog — not this test — remains the thing that
+      // decides what the player can see. Against a 1024 m map it still culls the far
+      // corner from the opposite side, which is correct: nothing there is resolvable.
+      // The camera's far plane is 5000 m, so projection is not the binding limit.
+      //
+      // Still not read from the fog constant at runtime, and that reasoning holds: the
+      // density is a look and this is a budget, and coupling them means someone tuning
+      // the atmosphere silently halves the render distance. What was missing is the
+      // other half — nothing TESTED the relationship, so the number drifted. The
+      // invariant now lives in `AureliaInstancedProps.cullBudget.test.ts`.
+      mesh.userData.cullMaxDistance = 900;
       mesh.userData.aureliaInstanced = true;
       mesh.userData.instanceCount = batch.transforms.length;
       parent.add(mesh);

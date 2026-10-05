@@ -372,4 +372,115 @@ describe('unwired primitives manifest', () => {
     expect(text).toContain('new SharedArrayBuffer')
     expect(text).not.toContain('Atomics.')
   })
+
+  // ── Constructed, but never asked ──────────────────────────────────────────
+  //
+  // `ChunkSeedWorkerPool` is a different failure shape from the four above: it IS
+  // constructed, on the default boot path. What it has is no caller for its one
+  // public method — `requestSeed`. The manifest documents why in
+  // docs/UNWIRED_PRIMITIVES.md: the streamed terrain is fed geometry, not seeds,
+  // so there is no procedural chunk generator for a sector seed to feed.
+  //
+  // This pair of assertions is deliberately shaped so the negative one cannot
+  // pass vacuously. `AGENTS.md` §3 calls out a source-scanning test whose region
+  // extraction silently matched nothing as a test that "passes on any input
+  // whatsoever, including the bug" — and a scanner that finds no call sites
+  // because it cannot resolve anything is exactly that. So the control asserts
+  // the SAME scan DOES find the pool's construction. If the control goes red the
+  // scanner broke; if only the second goes red, a caller appeared.
+  const POOL_CONSTRUCTION = 'ChunkSeedWorkerPool'
+
+  /**
+   * Every production call site of a name, as `file:line`.
+   *
+   * Matches BOTH shapes a call takes, and the first version of this scanner only
+   * matched one of them — which the control assertion below caught on its first
+   * run, because `new ChunkSeedWorkerPool()` is a `NewExpression` over a bare
+   * identifier rather than a property access. A scanner that silently finds
+   * nothing is indistinguishable from a scanner that works and the code has no
+   * caller.
+   *
+   *   - `pool.requestSeed(...)` / `this.requestSeed(...)` — property access
+   *   - `new ChunkSeedWorkerPool(...)` / `ChunkSeedWorkerPool(...)` — identifier
+   */
+  function productionCallSitesOf(name: string): string[] {
+    const hits: string[] = []
+    for (const root of SOURCE_ROOTS) {
+      for (const file of sourceFiles(root)) {
+        if (isTestFile(file)) continue
+        const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+        const calleeName = (expression: ts.Expression): string | null => {
+          if (ts.isPropertyAccessExpression(expression)) return expression.name.text
+          if (ts.isIdentifier(expression)) return expression.text
+          return null
+        }
+        const record = (expression: ts.Expression): void => {
+          if (calleeName(expression) !== name) return
+          const { line } = source.getLineAndCharacterOfPosition(expression.getStart())
+          hits.push(`${path.relative(REPO_ROOT, file).replace(/\\/g, '/')}:${line + 1}`)
+        }
+        const visit = (node: ts.Node): void => {
+          if (ts.isCallExpression(node)) record(node.expression)
+          else if (ts.isNewExpression(node)) record(node.expression)
+          ts.forEachChild(node, visit)
+        }
+        visit(source)
+      }
+    }
+    return hits
+  }
+
+  it('CONTROL: the call-site scanner really does see the pool being constructed', () => {
+    // Without this, "no caller" below is unfalsifiable.
+    //
+    // Matched on the FILE, not on `file:line`. A line number in an assertion like
+    // this is a tripwire that fires on every unrelated edit above it — and a
+    // control that cries wolf gets deleted, which would take the only thing
+    // making the negative assertion meaningful with it.
+    const constructions = productionCallSitesOf(POOL_CONSTRUCTION)
+    const constructingFiles = constructions.map((hit) => hit.split(':')[0])
+    expect(
+      constructingFiles,
+      'ChunkSeedWorkerPool is no longer constructed anywhere. Either it moved or it '
+      + 'was deleted — in both cases docs/UNWIRED_PRIMITIVES.md is wrong and this '
+      + 'control has nothing to be a control for.\n'
+      + constructions.join('\n'),
+    ).toContain('client/src/4-runtime/runtime/foundation/EngineBootstrapCore.ts')
+  })
+
+  it('TRIPWIRE: requestSeed still has no production caller', () => {
+    const callers = productionCallSitesOf('requestSeed')
+    expect(
+      callers,
+      'requestSeed now has a production caller. That is good news — a procedural '
+      + 'chunk generator now feeds on sector seeds, which is exactly the event '
+      + 'docs/UNWIRED_PRIMITIVES.md was waiting for. Update the manifest.\n'
+      + callers.join('\n'),
+    ).toEqual([])
+  })
+
+  it('CLAIM: the streamed terrain takes no seed, which is why there is no caller', () => {
+    // The manifest's reason. If a seed parameter appears, the reason is stale and
+    // the entry belongs in the "wire it" column instead of the prose above.
+    const terrainFiles = [
+      'client/src/2-systems/render/world/terrain/TerrainChunkPool.ts',
+      'client/src/2-systems/render/world/terrain/TerrainChunkStore.ts',
+      'client/src/2-systems/render/cinematic/StreamedTerrain.ts',
+    ]
+    const seeded: string[] = []
+    for (const relative of terrainFiles) {
+      const full = path.join(REPO_ROOT, ...relative.split('/'))
+      if (!fs.existsSync(full)) {
+        seeded.push(`${relative}: FILE MISSING`)
+        continue
+      }
+      if (/seed/i.test(fs.readFileSync(full, 'utf8'))) seeded.push(relative)
+    }
+    expect(
+      seeded,
+      'the terrain pipeline now mentions a seed. The manifest claims it is mesh-fed, '
+      + 'which would now be false — and there may be a caller for the worker pool.\n'
+      + seeded.join('\n'),
+    ).toEqual([])
+  })
 })

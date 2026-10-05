@@ -155,7 +155,46 @@ function createSkyBackdrop(): SkyBackdrop | null {
   };
 }
 
-class EngineFlythroughHost implements FlythroughHost {
+/**
+ * Count the lights in a scene that actually cast shadows.
+ *
+ * Exported for tests because the invariant below is only meaningful against a
+ * real scene graph, and a synthetic one is the honest way to prove it.
+ */
+export function countSceneShadowCasters(scene: THREE.Scene | null): number {
+  if (scene === null) return 0;
+  let casters = 0;
+  scene.traverse((object) => {
+    const light = object as THREE.Light;
+    if (light.isLight && light.castShadow === true) casters += 1;
+  });
+  return casters;
+}
+
+/**
+ * Whether the sun's shadows must be re-armed after a restore.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * `restoreEnvironment` writes `castShadow` back from the snapshot, and that is
+ * correct in intent: a world that genuinely had shadows off must not get them
+ * forced on. But the snapshot can capture `false` for a sun that the engine
+ * built with `castShadow = true` (`Lights.ts`), because something in the start
+ * path may have switched it off before the capture. The restore then does its
+ * job perfectly and the engine is left with **no shadow caster at all** — which
+ * is exactly what a fly-through run did: measured before/during/after on one
+ * page, the caster count went 1 → 0 → 0 and never came back.
+ *
+ * So the rule is deliberately narrow. It fires only when the fly-through is
+ * *responsible* for the loss — there was a caster at snapshot time and there is
+ * none now. A scene that had no casters before the fly-through is left alone,
+ * which is the case the existing comment warns about.
+ */
+export function shouldRearmSunShadows(castersAtSnapshot: number, castersAfterRestore: number): boolean {
+  return castersAtSnapshot > 0 && castersAfterRestore === 0;
+}
+
+export class EngineFlythroughHost implements FlythroughHost {
   private readonly sky: SkyBackdrop | null;
   /** `-1` means "never painted", which no valid hex can be. */
   private lastSkyTop = -1;
@@ -313,12 +352,23 @@ class EngineFlythroughHost implements FlythroughHost {
     return null;
   }
 
+  /**
+   * Shadow casters present when the environment was captured. See
+   * `shouldRearmSunShadows` for why a restore is not allowed to end with none.
+   */
+  private shadowCastersAtSnapshot = 0;
+
   captureEnvironment(): FlythroughEnvironmentSnapshot {
     const sun = getSunAngles();
     const directional = getDirectionalLight();
     const ambient = getAmbientLight();
     const fog = getFogConfig();
     const scene = Engine.getEngineScene();
+
+    // Recorded outside the snapshot on purpose: it is a fact about this host's
+    // scene at this moment, not part of the environment contract the camera
+    // system passes around.
+    this.shadowCastersAtSnapshot = countSceneShadowCasters(scene);
 
     return {
       sunAzimuthDegrees: sun.azimuthDegrees,
@@ -357,6 +407,20 @@ class EngineFlythroughHost implements FlythroughHost {
     const scene = Engine.getEngineScene();
     if (scene !== null) {
       scene.background = snapshot.sceneBackground;
+    }
+
+    // A restore that ends with fewer casters than the capture saw means the
+    // snapshot carried a weaker sun than the engine built, and the fly-through
+    // has just made that permanent. Re-arm it and say so — a silent capability
+    // loss is the failure mode this whole guard exists for.
+    const castersAfter = countSceneShadowCasters(scene);
+    if (shouldRearmSunShadows(this.shadowCastersAtSnapshot, castersAfter) && directional !== null) {
+      directional.castShadow = true;
+      console.warn(
+        '[Flythrough] Re-armed the sun\'s shadow map: the captured environment had '
+        + `${this.shadowCastersAtSnapshot} shadow caster(s) and the restore ended with 0. `
+        + 'Something disabled the sun before capture; without this the engine stays flat-lit.',
+      );
     }
   }
 

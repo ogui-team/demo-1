@@ -1,16 +1,16 @@
 /**
  * CullingSystem  —  Tier 1
- * Frustum culling, distance-based LOD, and static mesh batching.
+ * Distance culling, distance-based LOD, and static mesh batching.
  *
  * Three strategies:
- *   1. Frustum culling   — toggle mesh.visible based on camera frustum
+ *   1. Distance culling  — toggle mesh.visible past a per-object distance limit
  *   2. Distance LOD      — swap geometry based on camera distance
  *   3. Static batching   — merge static BufferGeometries into a single draw call
  *
  * Usage:
  *   const culling = new CullingSystem(camera, scene);
  *
- *   // Register any Three.js Object3D for frustum culling
+ *   // Adopt any Three.js Object3D for distance culling
  *   culling.registerForCulling(mesh);
  *
  *   // Register LOD levels (near → far)
@@ -25,6 +25,35 @@
  *
  *   // Each frame:
  *   culling.update(deltaTime);
+ *
+ * ── WHAT THIS SYSTEM DOES **NOT** OWN, AND WHY ──────────────────────────────
+ *
+ * It does not own `frustumCulled`. It used to — see `registerForCulling`.
+ *
+ * three.js reads the SAME flag in two unrelated places:
+ *
+ *   WebGLRenderer.projectObject   — "is this in the MAIN camera's frustum?"
+ *   WebGLShadowMap.renderObject   — "is this in THIS LIGHT's frustum?"
+ *                                    (guarded by `! object.frustumCulled ||`)
+ *
+ * So clearing the flag does not merely stand down the main-camera test. It also
+ * disables the shadow pass's per-LIGHT rejection, which is a different frustum
+ * against a different camera, and the only test standing between a shadow-casting
+ * light and every mesh in the world. With the flag cleared, shadow-map cost scales
+ * with TOTAL scene size rather than with what the light can actually see — and
+ * because a `PointLight` shadow is six cube faces, one bad entity light multiplied
+ * that by six.
+ *
+ * This system still runs its own frustum test and still writes `object.visible`,
+ * so clearing the flag bought the main pass nothing: three.js and this file both
+ * had to agree for a mesh to draw, and three.js's test is the more accurate of
+ * the two — it rebuilds the bounding sphere from `matrixWorld` every frame, while
+ * `registerForCulling` computes it once, so this file's sphere goes stale on every
+ * moving object. What the flag cost was the shadow pass. What it bought was
+ * nothing.
+ *
+ * The split is now: three.js owns the frustum (both cameras), this system owns the
+ * distance limit — the one thing a frustum cannot express.
  */
 
 import * as THREE from 'three';
@@ -80,7 +109,45 @@ interface LODEntry {
 interface CullEntry {
   object:      THREE.Object3D;
   boundingSphere: THREE.Sphere;
+  /**
+   * Which coordinate space this object's bounding volume is expressed in.
+   *
+   * NOT A DETAIL. The scene graph currently holds two spaces at once: the floating
+   * origin (`RenderOriginShift`) moves the active level group by `-origin`, so level
+   * geometry's `matrixWorld` and its `userData.cullCenter` are in RENDER space,
+   * while entity meshes — whose positions come straight from the kernel's world
+   * position buffer — are in WORLD space. Both are correct. They are simply not the
+   * same, and a cull loop that assumed they were would be comparing the camera to
+   * the wrong universe.
+   *
+   * It did assume it, and that is the reported bug. See `_updateFrustumCulling`.
+   */
+  space: CullEntrySpace;
 }
+
+/**
+ * The space an adopted object's bounding volume lives in.
+ *
+ * - `world` — the default, and the right answer for anything whose transform comes
+ *   from ordinary world coordinates. Every entity mesh.
+ * - `render` — the floating-origin space. Anything parented under the active level
+ *   group, because `applyRenderOriginToLevelGroup` offsets that group.
+ */
+export type CullEntrySpace = 'world' | 'render';
+
+/** The floating origin, as a plain object. */
+export interface CullRenderOrigin {
+  x: number; y: number; z: number;
+}
+
+/**
+ * Supplies the current render origin, or null when there is none.
+ *
+ * INJECTED rather than imported so this file never has to know that a floating
+ * origin exists, and so a test can hand it a fake one. Read lazily inside the cull
+ * pass, because the shift is installed well after this system's construction.
+ */
+export type CullRenderOriginProvider = () => CullRenderOrigin | null;
 
 // ─── CullingSystem ────────────────────────────────────────────────────────────
 
@@ -131,10 +198,30 @@ export class CullingSystem {
   private lastUpdatedAt = 0;
   private samples = 0;
 
-  constructor(camera: THREE.Camera, scene: THREE.Scene, cullInterval = 0) {
+  private renderOriginProvider: CullRenderOriginProvider | null = null;
+
+  constructor(
+    camera: THREE.Camera,
+    scene: THREE.Scene,
+    cullInterval = 0,
+    options: { renderOrigin?: CullRenderOriginProvider } = {},
+  ) {
     this.camera       = camera;
     this.scene        = scene;
     this.cullInterval = cullInterval;
+    this.renderOriginProvider = options.renderOrigin ?? null;
+  }
+
+  /**
+   * Install (or replace) the floating-origin provider.
+   *
+   * Separate from the constructor because the shift system is built later in
+   * bootstrap than this system is, and an injected-at-construction callback that
+   * reads a not-yet-installed singleton would be indistinguishable from one that is
+   * broken.
+   */
+  setRenderOriginProvider(provider: CullRenderOriginProvider | null): void {
+    this.renderOriginProvider = provider;
   }
 
   init(ctx: SystemContext): void {
@@ -190,31 +277,25 @@ export class CullingSystem {
   }
 
   /**
-   * Turn culling on or off — and RETURN THE TAKEOVER either way.
+   * Turn distance culling on or off, and report the change.
    *
-   * THE INVARIANT, made structural instead of documented: an object this system
-   * adopts is never left with `frustumCulled === false` and nobody managing it.
-   * That state is the total failure — three.js has stood down and `update()` is
-   * not running, so nothing culls anything and every mesh in the world is
-   * submitted every frame with no error and no dropped frame rate to notice it by.
+   * It used to also flip `entry.object.frustumCulled` here. It does not any more,
+   * because it no longer owns that flag; see `registerForCulling` for why clearing
+   * it was never only about the main camera.
    *
-   * The first version only flipped a boolean and restored `visible`. That left
-   * `frustumCulled = false` on every adopted object, so "disabled" was precisely
-   * the broken state, and the fix everyone reaches for — `setEnabled(false)` — was
-   * the bug. A boolean flag cannot carry this; what carries it is giving the
-   * object back to three.js, which then filters the frustum properly.
+   * The invariant this method still guarantees is the one that actually matters: an
+   * adopted object this system stops managing is handed back VISIBLE, so it is
+   * never left invisible with nobody restoring it.
    *
    * The trade is honest and worth stating: while disabled, the DISTANCE limit
    * stops being applied. Objects past `cullMaxDistance` come back, because the
    * system that enforced it is the one that stood down. That is the correct
-   * degradation — frustum culling without a distance limit is merely conservative,
-   * whereas no culling at all is not.
+   * degradation - distance culling without a limit is merely wasteful, whereas a
+   * limit whose enforcer is no longer running is a world that never shrinks.
    */
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     for (const entry of this.cullEntries.values()) {
-      // Symmetric: enabled takes the takeover, disabled hands it back.
-      entry.object.frustumCulled = !enabled;
       if (!enabled) {
         entry.object.visible = entry.object.userData.forceHidden !== true;
       }
@@ -227,9 +308,9 @@ export class CullingSystem {
     }
   }
 
-  // ─── Frustum culling ───────────────────────────────────────────────────────
+  // ─── Distance culling ───────────────────────────────────────────────────────
 
-  registerForCulling(object: THREE.Object3D, id?: string): void {
+  registerForCulling(object: THREE.Object3D, id?: string, space: CullEntrySpace = 'world'): void {
     const key = id ?? object.uuid;
     // Compute bounding sphere from geometry if available
     object.updateWorldMatrix(true, false);
@@ -243,28 +324,56 @@ export class CullingSystem {
       }
     }
 
-    this.cullEntries.set(key, { object, boundingSphere: sphere });
+    this.cullEntries.set(key, { object, boundingSphere: sphere, space });
     gameBus.emit('stateMutation', {
       source: 'cullingSystem',
       path: `culling.entries.${key}`,
       changedCount: 1,
     });
 
-    // Disable Three.js built-in frustum culling — we handle it
-    object.frustumCulled = false;
+// `object.frustumCulled` IS DELIBERATELY NOT TOUCHED HERE.
+    //
+    // This line used to be `object.frustumCulled = false`, commented "Disable
+    // Three.js built-in frustum culling - we handle it". The premise was half
+    // true: this system DOES apply a DISTANCE limit, which a frustum cannot
+    // express. What the line actually disabled was three.js's own frustum test -
+    // and that flag is read by `WebGLShadowMap.renderObject` as well as by
+    // `projectObject`, where it guards a DIFFERENT frustum against a DIFFERENT
+    // camera:
+    //
+    //   if ( ( object.castShadow || ... )
+    //        && ( ! object.frustumCulled || _frustum.intersectsObject( object ) ) )
+    //
+    // Clearing it therefore told the shadow pass "no per-light rejection". Every
+    // adopted mesh entered every shadow map whether or not the light could see it,
+    // and shadow cost tracked TOTAL scene size rather than visible geometry. On the
+    // frontier world - ~31k instanced props plus every mob's ~15 meshes - with two
+    // shadow-casting directional lights and a point light contributing six cube
+    // faces, that was the dominant cost in the frame, and it was invisible in every
+    // per-system profile because all of the work happened inside
+    // `renderer.render()`.
+    //
+    // Nothing is lost by leaving the flag alone. `update()` still runs its own
+    // frustum test and still writes `object.visible`, so an adopted mesh is hidden
+    // exactly as before - but now three.js ALSO gets to reject it, against a
+    // bounding sphere it rebuilds from `matrixWorld` every frame. That is strictly
+    // more accurate than the sphere computed once above, which goes stale the
+    // moment the object moves.
+    //
+    // Note the `space` argument, which is the OTHER half of this system's
+    // responsibilities and the source of a much worse bug than this one - see
+    // `CullEntrySpace` and `_updateFrustumCulling`.
   }
 
   unregisterForCulling(id: string): void {
     const entry = this.cullEntries.get(id);
     if (entry === undefined) return;
-    // Hand the object back to three.js.
-    //
-    // This line did not exist, and its absence is a leak of authority rather than
-    // of memory: `registerForCulling` set `frustumCulled = false`, and dropping the
-    // entry without restoring it leaves an object that three.js no longer filters
-    // and this system no longer manages. It is drawn every frame, forever, and no
-    // counter moves — the diagnostics report it as neither registered nor visible.
-    entry.object.frustumCulled = true;
+    // Nothing to hand back. An earlier version restored `frustumCulled = true` here
+    // and in `dispose`, because this system used to be the thing that had cleared
+    // it. It no longer clears it, so restoring it is a write to a flag this system
+    // does not own - and a harmful one: an object another system deliberately set
+    // `frustumCulled = false` on (`VFXMaker` does, `Proxy2DManager` does) would be
+    // silently switched to "always drawn" by being deregistered.
     this.cullEntries.delete(id);
     gameBus.emit('stateMutation', {
       source: 'cullingSystem',
@@ -362,6 +471,35 @@ export class CullingSystem {
 
   private _updateFrustumCulling(): void {
     const startedAt = performance.now();
+
+    // BOTH OF THESE ARE WORLD-SPACE, AND EVERY VOLUME BELOW IS BROUGHT INTO THAT
+    // SAME SPACE BEFORE IT IS TESTED.
+    //
+    // This loop runs in the UPDATE phase (it is an aux-system `update` callback), so
+    // `endRenderFrame` from the previous frame has already restored the camera and
+    // `matrixWorldInverse` points back at world coordinates. That was always true,
+    // and it was correct for every entry — until the floating origin arrived and
+    // started moving half the scene into render space.
+    //
+    // `applyRenderOriginToLevelGroup` offsets the active level group by `-origin`,
+    // and walks each `userData.cullCenter` by the same delta, because those centres
+    // are data and do not travel with a parent transform. So the level's terrain,
+    // treeline, mountains and instanced props report volumes in RENDER space, while
+    // entity meshes — positioned straight from the kernel's world buffer — report
+    // them in WORLD space, and this loop compared the first kind against a camera
+    // living in the second.
+    //
+    // The symptom was not a subtle drift. The origin snaps to the camera, so the
+    // error is the player's own distance from spawn: at spawn it is zero and nothing
+    // looks wrong; past the 256 m rebase band it grows until batches you are standing
+    // next to fail the test, and the frustum half is binary — facing back the way you
+    // came puts the whole level behind the camera. "Objects stop being rendered when
+    // I walk out" was this, and it began at the FIRST rebase rather than gradually.
+    //
+    // The fix is a per-entry translation rather than a second camera. Adding the
+    // origin back to a render-space centre is exact, costs three adds, and leaves
+    // one frustum and one camera position for every entry instead of two of each.
+    const origin = this.renderOriginProvider?.() ?? null;
     this.projMatrix.multiplyMatrices(
       this.camera.projectionMatrix,
       this.camera.matrixWorldInverse
@@ -410,6 +548,19 @@ export class CullingSystem {
         sphereCenter.set(centerX as number, centerY as number, centerZ as number);
       } else {
         sphereCenter.setFromMatrixPosition(object.matrixWorld);
+      }
+
+      // RENDER → WORLD. One translation, applied per entry, immediately after the
+      // centre is resolved and before either test. Both branches above can produce a
+      // render-space centre — `cullCenter` because the walker moved it, `matrixWorld`
+      // because the parent group moved — so this cannot be narrowed to one of them.
+      //
+      // The RADIUS needs no correction: a radius is a length, and a translation does
+      // not change lengths. Only the centre carries the space.
+      if (origin !== null && entry.space === 'render') {
+        sphereCenter.x += origin.x;
+        sphereCenter.y += origin.y;
+        sphereCenter.z += origin.z;
       }
 
       // `maxDistance === undefined || maxDistance <= 0` replaces the original
@@ -476,16 +627,12 @@ export class CullingSystem {
       mesh.geometry.dispose();
     }
     this.batchedMeshes = [];
-    // Give every adopted object back to three.js before dropping the bookkeeping.
-    //
-    // Same reasoning as `unregisterForCulling`, and it matters more here because
-    // this runs on teardown: a hot reload disposes the system and builds a new one
-    // against the SAME scene, so without this the scene fills up with meshes that
-    // the previous runtime switched off and the new one never adopted. Nothing logs
-    // it, nothing counts it, and the cost grows with every reload.
-    for (const entry of this.cullEntries.values()) {
-      entry.object.frustumCulled = true;
-    }
+    // No `frustumCulled` restore loop here any more, and there was never a reason
+    // for one after `registerForCulling` stopped clearing the flag. A hot reload
+    // disposes this system and builds a new one against the SAME scene, so a loop
+    // that wrote `frustumCulled = true` here would be a teardown path silently
+    // overriding another system's deliberate opt-out on every reload - with no
+    // error, and with the cost growing as those objects stopped being culled.
     this.cullEntries.clear();
     this.lodEntries.clear();
   }

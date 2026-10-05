@@ -21,14 +21,16 @@ the count rose because tests were added, and the remaining failure is a
 
 > **The ratchet has since gone RED again, on purpose-adjacent work — do NOT
 > "fix" it by re-baselining.** Within hours of the baseline being armed, a
-> concurrent session added 4 tokens of real domain leakage:
+> concurrent session added domain leakage:
 > `client/src/4-runtime/runtime/AuthPlugin.ts:13` (a new file importing
 > `../ui/AureliaAttributeAllocator`) and `AureliaAttributeAllocator.ts`
-> 12 → 15. Total 1070 > 1066, so `validate:architecture` exits 1 and the now
-> blocking CI step will fail. **That is the gate working.** It had been red for
-> its entire life and could not distinguish this from its own 215 pre-existing
-> violations; armed at the true count it flagged them within hours. The fix is
-> to extract or consciously accept those 4 tokens — *not* to move the ceiling.
+> 12 → 15. As of the last check the total is **1069 > 1066**, i.e. +3, all of it
+> theirs — this session's own work moved `ToolbarSystem.ts` 2 → 1. So
+> `validate:architecture` exits 1 and the now blocking CI step will fail.
+> **That is the gate working.** It had been red for its entire life and could not
+> distinguish this from its own 215 pre-existing violations; armed at the true
+> count it flagged them within hours. The fix is to extract or consciously accept
+> those 4 tokens — *not* to move the ceiling.
 > `docs/AGENT_DOCTRINE.md` §2 has the table for telling those apart.
 
 **Both of last session's unfinished blockers are now closed.** Details below.
@@ -98,6 +100,31 @@ keeping:
 Honest accounting: this extraction saved **4 net tokens** (1070 → 1066). The value
 is architectural, not numeric — do not expect token-heavy wins here.
 
+### 3. Four load-sensitive tests — diagnosed, not just retried
+
+The suite's failures that "pass in isolation" were four separate tests, with two
+*different* root causes, and the distinction decides the fix:
+
+| Test | Cause | Fix |
+|---|---|---|
+| `BootstrapPhaseContracts` | `await import()` of the phase graph **inside** each test body, so the compile cost was charged to a 30 s assertion budget | static imports + `vi.hoisted` for the mock fns |
+| `Engine.test` | same anti-pattern — **but `vi.resetModules()` makes it load-bearing** | warmed the transform at collection; per-test instances kept |
+| `Tier0ValidationSuiteCoverage` | the work *is* the test (runs the whole Tier0 suite): 10,974 ms and 16,010 ms on two runs | scoped `120_000` |
+| `UnwiredPrimitives` tripwires | full-tree TS-parser walk: 6,777 ms and 4,290 ms | scoped `120_000` each |
+
+The rule: **when the cost is incidental, remove it; when the cost *is* the
+assertion, fund it.** `Engine.test` nearly caught the wrong one — hoisting there
+looks identical to the `BootstrapPhaseContracts` fix and would have silently
+broken the per-test isolation those six tests depend on. The check that
+distinguishes them is measurable: after the fix, test 1 dropped 3,087 ms → 76 ms
+and all 6 still passed.
+
+**Do not tighten those budgets.** Two isolated measurements of the same test
+differed by 50%, so any number picked from one run is wrong by the day's load.
+`UnwiredPrimitives` was additionally verified to still FAIL on a real consumer
+after being given a 120 s budget — a gate with a timeout must be shown still to
+bite.
+
 ---
 
 ## Still open
@@ -112,14 +139,15 @@ is architectural, not numeric — do not expect token-heavy wins here.
    associative — a grid walk reorders the sum and breaks frame-exact determinism
    replay. If you attempt it, attach a determinism check; `npm run validate:replay`
    is the gate that will catch you.
-3. **The gold vocabulary is still duplicated.** `GOLD_ITEM_IDS` exists on both
-   sides — `server/src/data/itemCatalog.ts:473` and
-   `client/src/4-runtime/runtime/coordinators/AureliaEconomyService.ts:68` — and
-   both files' docblocks *concede* that nothing enforces they stay in step. There
-   is no cross-boundary test, and the two existing tests use different fixtures,
-   so nothing would fail if the lists diverged. A third copy of one literal sits at
-   `client/src/2-systems/gameplay/systems/inventory/ToolbarSystem.ts:56`. This is
-   the one real remaining two-source-of-truth item found this session.
+3. ~~**The gold vocabulary is still duplicated.**~~ **DONE 2026-10-04.** Moved
+   to `packages/shared-contracts/src/gameplay/frontier-gold.ts` as
+   `GOLD_ITEM_ID` / `GOLD_ITEM_IDS` / `isGoldItemId`. `server/src/data/itemCatalog.ts`,
+   `client/.../AureliaEconomyService.ts` and
+   `client/2-systems/.../ToolbarSystem.ts` all import it, so the third copy of the
+   `gold_coin` literal is gone too. Pinned by
+   `test/shared/frontierGoldVocabulary.test.ts` — six cases, three verified able to
+   fail. Net effect on the leakage ratchet: **−1 token**, because the
+   `ToolbarSystem` note no longer names the 4-runtime service.
 4. **Client-authoritative vendor purchase.** The client both prices and pays
    (`AureliaEconomyService.purchase`, reached from `AureliaVendorHUD.ts:368`); no
    server path exists. Already tracked as M1.1 — do not re-litigate.

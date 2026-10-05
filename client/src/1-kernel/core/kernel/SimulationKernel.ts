@@ -15,7 +15,6 @@ import { TraceStrideOffset } from './TraceStrideLayout';
 import { TickManager } from './TickManager';
 import { gameBus } from '../public-api';
 
-type InterpolationSystemLike = any;
 type ReconciliationEventRecorderLike = any;
 type GizmoTraceRecorderLike = any;
 import type { BufferSystem, EntityHandle, KernelCommandConsumer, SimulationCommandSource, AuthoritativeSnapshot, IKernelSystem } from './types';
@@ -65,8 +64,7 @@ export class SimulationKernel {
    */
   readonly poise: PoiseStorage;
   readonly commands: KernelCommandQueue;
-  readonly tickManager: TickManager;
-  readonly interpolationSystem: any;
+readonly tickManager: TickManager;
 
   private readonly systems: BufferSystem[] = [];
   private readonly kernelSystems: IKernelSystem[] = [];
@@ -205,7 +203,6 @@ export class SimulationKernel {
     this.poise = new PoiseStorage(config.maxEntities);
     this.commands = new KernelCommandQueue(config.commandCapacity);
     this.tickManager = new TickManager(60); // 60 Hz kernel ticks
-    this.interpolationSystem = { interpolate: () => {} };
     this.biteRecorder = new BinaryTraceCoordinator();
     // One shared placeholder object per recorder, not a fresh `{}` per call:
     // these are read every tick by `recordFrameToBite`.

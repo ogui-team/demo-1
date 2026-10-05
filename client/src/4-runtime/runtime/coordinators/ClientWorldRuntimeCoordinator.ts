@@ -120,6 +120,11 @@ import {
 } from './AureliaFrontierTerrain';
 import { AURELIA_STARTING_SPAWN } from '../../content/AureliaSpawnZones';
 import { disposeFoliageCardTextures } from '@engine/2-systems/render/world/FoliageCards3D';
+// The floating-origin shifter, reached through its static accessor rather than
+// injected: the level group has to follow every rebase, and a reference captured at
+// construction would be the one the editor swaps out on mode change. See
+// `applyRenderOriginToLevelGroup`.
+import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 import {
   hardResetRuntimeStateHelper,
   cleanupEditorTransitionRuntimeStateHelper,
@@ -275,6 +280,22 @@ export class ClientWorldRuntimeCoordinator {
   private readonly pathfindingSystem: PathfindingSystem;
 
   private activeLevelGroup: THREE.Group | null = null;
+  /**
+   * The floating-origin revision the level group was last offset for.
+   *
+   * -1 means "never", which is deliberately not a valid revision: `RenderOriginShift`
+   * starts at 0, so 0 is a real state that has to be applied rather than skipped.
+   */
+  private levelGroupOriginRevision = -1;
+  /**
+   * The offset currently applied to the level group, as `group.position`.
+   *
+   * Needed because a rebase moves the group by a DELTA from wherever it already was, and
+   * the cull centres baked onto the meshes have to be moved by the same delta. Reading
+   * `originShift.getOriginX()` afresh gives the absolute value, which is only correct on
+   * the first rebase.
+   */
+  private levelGroupOrigin = { x: 0, y: 0, z: 0 };
   private hordeStartReady = false;
   private hordeStarted = false;
   private pendingMultiplayerHordeAutostart = false;
@@ -515,6 +536,10 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   update(dt: number): void {
+    // Every frame, ahead of everything else: a level group that is one frame behind
+    // the origin is a visible pop, and this is a revision compare in the common case.
+    this.applyRenderOriginToLevelGroup();
+
     if (!this.pendingMultiplayerHordeAutostart) return;
 
     this.multiplayerHordeAutostartAccumulator += Math.max(0, dt);
@@ -523,6 +548,97 @@ export class ClientWorldRuntimeCoordinator {
     this.pendingMultiplayerHordeAutostart = false;
     this.multiplayerHordeAutostartAccumulator = 0;
     this.tryStartHordeEncounter();
+  }
+
+  /**
+   * Keep the static level group in the same space as everything else the rebase moves.
+   *
+   * THE BUG THIS FIXES
+   * -----------------
+   * The floating origin works by subtracting the origin from the CAMERA inside the render
+   * window (`RenderOriginShift.beginRenderFrame`) and restoring it afterwards. Three
+   * consumers follow it into render space: the camera, the entity meshes (via the
+   * kernel's render-space `syncMeshes`), and the streamed terrain chunks
+   * (`TerrainChunkScheduler` re-applies on `originShift.revision`).
+   *
+   * The STATIC level group did not. It is built once, with its vertices in absolute
+   * world coordinates — the Aurelia heightfield is a single baked mesh spanning
+   * +/-512 m — and `activeLevelGroup` was only ever mounted and unmounted, never
+   * offset. So after the first rebase past the 256 m band the player was drawn over
+   * world origin while the world stayed where it was. Three symptoms, one cause:
+   *
+   *  - you are teleported into the middle of the citadel, which is exactly where world
+   *    origin is, while your logical position never changed;
+   *  - the ground appears to drop away, because the camera has moved and it has not;
+   *  - trees and props vanish at particular camera angles, because their bounding
+   *    spheres are world-space while the camera sits at render-space ~0, so which
+   *    batches fall outside the frustum depends on where you are looking.
+   *
+   * It is a no-op until the first rebase, which is why it looks like spawn works and
+   * then stops working once you have walked far enough.
+   *
+   * WHY THE WHOLE GROUP AND NOT THE TERRAIN MESH
+   * --------------------------------------------
+   * The group holds the terrain, the ocean plane, the roads, the instanced tree and
+   * rock batches and every settlement. Offsetting one child would leave the others
+   * behind, and the instanced batches are the ones with the wrong bounds. One
+   * transform on the parent fixes all of them together, and it costs one comparison
+   * per frame plus one write per rebase.
+   *
+   * `revision` is the guard rather than a distance check: it changes only on an actual
+   * rebase, so this is inert on every other frame and cannot drift against the
+   * shifter's own idea of where the origin is.
+   */
+  private applyRenderOriginToLevelGroup(): void {
+    const group = this.activeLevelGroup;
+    if (group === null) return;
+    const originShift = OriginRebaseSystem.currentOriginShift();
+    if (originShift === null) return;
+    if (originShift.revision === this.levelGroupOriginRevision) return;
+
+    const previous = this.levelGroupOrigin;
+    this.levelGroupOriginRevision = originShift.revision;
+    const ox = -originShift.getOriginX();
+    const oy = -originShift.getOriginY();
+    const oz = -originShift.getOriginZ();
+    group.position.set(ox, oy, oz);
+    this.levelGroupOrigin = { x: ox, y: oy, z: oz };
+
+    // THE CULL CENTRES HAVE TO MOVE WITH THE GEOMETRY.
+    //
+    // `AureliaInstancedProps` bakes `userData.cullCenter` from build-time world
+    // coordinates, and `CullingSystem` compares the camera against it as an
+    // override in place of the bounding-sphere centre. Those centres are data on the
+    // mesh, not part of its transform, so moving the parent does NOT move them — and
+    // this is the second half of the bug the parent offset fixes.
+    //
+    // With the group shifted and the centres left behind, the distance test compares a
+    // render-space camera (~0 after a rebase) against world-space centres spread over
+    // +/-512 m. The two disagree about where everything is, so batches that are plainly
+    // in front of you fail the test and the whole scene — terrain, treeline, mountains —
+    // disappears at once, which is what "all objects vanish" looks like. Applying the
+    // DELTA rather than the absolute value keeps this correct across consecutive
+    // rebases: storing the offset and re-deriving from the previous one would
+    // accumulate, and reading `cullCenter` as if it were still in world space is the
+    // bug.
+    const dx = ox - previous.x;
+    const dy = oy - previous.y;
+    const dz = oz - previous.z;
+    if (dx === 0 && dy === 0 && dz === 0) return;
+
+    group.traverse((object) => {
+      const centre = (object as THREE.Object3D).userData?.cullCenter as
+        | { x?: number; y?: number; z?: number }
+        | undefined;
+      if (centre === undefined) return;
+      // A malformed centre is left exactly as it is. `CullingSystem` already ignores a
+      // non-finite one rather than reading it as the origin, so repairing it here would
+      // be inventing data the builder never produced.
+      if (typeof centre.x !== 'number' || typeof centre.y !== 'number' || typeof centre.z !== 'number') return;
+      centre.x += dx;
+      centre.y += dy;
+      centre.z += dz;
+    });
   }
 
   setScriptedLevelSystem(scriptedLevelSystem: ScriptedLevelSystem | null): void {
@@ -733,6 +849,12 @@ export class ClientWorldRuntimeCoordinator {
         engineScene.remove(this.activeLevelGroup);
       }
     }
+    // A NEW group starts un-offset, so the cached revision must not be allowed to
+    // suppress the first application. -1 is not a reachable revision. The offset goes
+    // back to zero with it, because this group's cull centres are baked in build-time
+    // world coordinates and have had no delta applied yet.
+    this.levelGroupOriginRevision = -1;
+    this.levelGroupOrigin = { x: 0, y: 0, z: 0 };
     this.activeLevelGroup = group;
     // Ensure the level group is mounted to the engine scene so it renders
     if (engineScene && group) {
@@ -1255,7 +1377,19 @@ export class ClientWorldRuntimeCoordinator {
       if (!(object instanceof THREE.Mesh)) return;
       const registrationId = `static_level:${group.uuid}:${object.uuid}`;
       object.userData.cullingRegistrationId = registrationId;
-      culling.registerForCulling(object, registrationId);
+      // `'render'`, and this is the argument that was missing. Everything reached
+      // through this registrar is parented under the active level group, which
+      // `applyRenderOriginToLevelGroup` offsets by `-origin` — so these objects
+      // report `matrixWorld`, and their `userData.cullCenter`, in the floating
+      // origin's space. `CullingSystem` runs its pass in the UPDATE phase, where the
+      // camera is back in world coordinates, so it has to be told which of its entries
+      // are render-space in order to translate them.
+      //
+      // With the default left in place the cull compared a world-space camera against
+      // render-space volumes: correct at spawn, since the origin is the identity
+      // there, and progressively wrong after every rebase. It read as "objects stop
+      // being rendered when I walk out", because that is exactly when it began.
+      culling.registerForCulling(object, registrationId, 'render');
     });
   }
 

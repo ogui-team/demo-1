@@ -405,6 +405,40 @@ export class RuntimeAuxiliaryAssembly {
         // MILESTONE 3: Camera sync, after kernel physics update completes, so the
         // camera reads the latest position from the kernel WriteBuffer.
         localCamera: { update: () => this.updateLocalCamera() },
+        // ── Interaction + pickup ──
+        //
+        // IMMEDIATELY AFTER THE CAMERA WRITE, and that placement is load-bearing.
+        // `InteractionManager` measures proximity from `camera.position` and
+        // raycasts along its forward vector, so ticking it before `localCamera`
+        // would detect against the PREVIOUS frame's camera — invisible at rest,
+        // and a pickup radius that lags behind the player while they move.
+        //
+        // THUNKS, matching `toolbarSystem` above: both systems are constructed by
+        // `bootstrapGameplayInteractionStack`, a different bootstrap phase.
+        //
+        // WITHOUT THIS TICK NOTHING INTERACTS AT ALL. Both systems were fully
+        // implemented and neither had a single call site outside the unreachable
+        // `EngineBootstrapper`. A proximity target is a per-frame answer computed
+        // by `ProximityInteraction.update`; a system that is never updated has no
+        // target, so `PickupSystem.handleKeyDown` reads `null` and E does nothing
+        // however correct the handler is. This is the second of three independent
+        // breaks behind "E doesn't pick things up" — constructing the systems
+        // without ticking them would have produced a working pickup system that
+        // was asked a question nobody ever answered.
+        //
+        // GATED ON PLAY MODE, like `dummyEnemySystem` above: the editor must not
+        // grow proximity highlights and a pickup prompt over its own scene.
+        interactionManager: {
+          update: (dt: number) => {
+            if (!Engine.isEngineInPlayMode()) return;
+            Engine.getInteractionManager()?.update(dt);
+          },
+          getDebugState: () => Engine.getInteractionManager()?.getDebugState() ?? null,
+        },
+        pickupSystem: {
+          update: (dt: number) => Engine.getPickupSystem()?.update(dt),
+          getDebugState: () => Engine.getPickupSystem()?.getDebugState() ?? null,
+        },
         // Viewmodels LAST, immediately after the camera write.
         //
         // Both viewmodel systems derive their world transform from the camera
@@ -649,6 +683,52 @@ export class RuntimeAuxiliaryAssembly {
     });
 
     this.bindGrantRefresh();
+    this.bindDropReconciliation();
+  }
+
+  /**
+   * Makes the combat layer forget a weapon the grid has actually dropped.
+   *
+   * WHY THIS IS NEEDED — DROPPING THE LAST WEAPON LEFT IT IN HAND
+   * ──────────────────────────────────────────────────────────────
+   * `WeaponSystem` keeps its own `equippedInstanceId`, and nothing on any path
+   * cleared it when an item left the bag. `InventoryGridManager.dropItem` spliced
+   * the item out, pruned `equipment`, and called `_notify()`; `_notify` reaches
+   * the toolbar, which rebuilt its slots and cleared the active one — but
+   * `ToolbarSystem._activateSlot` REFUSES an empty slot (it warns "Cannot select
+   * empty slot" and returns), so `activeSlotCallbacks` never fired, so the combat
+   * layer was never told.
+   *
+   * The consequence was not cosmetic. `WeaponPresentationSystem.resolveHeldModelKey`
+   * fell through to `weaponSystem.getEquipped()`, which still returned the dropped
+   * pistol, so the view model stayed visible — and the player could still FIRE it,
+   * because `WeaponSystem` still owned the instance, its ammo and its reserve.
+   *
+   * `WeaponSystem.removeWeapon` already exists for exactly this and already
+   * handles the awkward part (if the removed weapon was held, equip a replacement
+   * through `equipInstance` so the HUD and the view model agree, and so the
+   * replacement owes the player its equip animation and network sync). It had
+   * zero call sites — a correct function, never reached.
+   *
+   * BOUND TO `onDropCommitted`, NOT `onChange`. `dropItem` removes optimistically
+   * and restores the previous inventory if the server refuses, calling `_notify()`
+   * on the way out. Acting on `onChange` would unequip a weapon on a drop that was
+   * rejected, and the revert cannot put it back because the consumer already acted.
+   */
+  private bindDropReconciliation(): void {
+    const manager = Engine.getInventoryGridManager();
+    if (!manager) return;
+
+    manager.onDropCommitted((instanceId) => {
+      const runtimeId = this.worldRuntime.getActiveRuntimePlayerId();
+      if (!runtimeId) return;
+
+      // Only the HELD instance matters. `removeWeapon` already no-ops when the key
+      // is not one it owns and re-equips a survivor when it is, so this is safe to
+      // call for any committed drop — a gold coin does not disturb the loadout.
+      if (this.weaponSystem.getEquippedInstance(runtimeId) !== instanceId) return;
+      this.weaponSystem.removeWeapon(runtimeId, instanceId);
+    });
   }
 
   /**

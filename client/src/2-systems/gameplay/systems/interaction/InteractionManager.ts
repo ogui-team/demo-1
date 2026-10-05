@@ -83,7 +83,17 @@ interface OverrideEntry {
 
 export interface InteractionManagerConfig {
   scene:             THREE.Scene;
-  camera:            THREE.PerspectiveCamera;
+  /**
+   * The live camera, resolved per frame.
+   *
+   * A closure, not a value: the P-editor's orthographic switch REPLACES the
+   * engine camera rather than mutating it (Camera.ts:135), so a camera captured
+   * at construction leaves the proximity scan measuring from a camera that is no
+   * longer the one rendering — which reads as "E collects from the wrong place"
+   * and cannot be diagnosed from the symptom. Same reasoning as the PhysGun
+   * wiring at EngineBootstrapper.ts:248.
+   */
+  getCamera:         () => THREE.PerspectiveCamera | null;
   entityManager:     InteractionEntityManagerAdapter;
   entityRenderer:    InteractionEntityRendererAdapter;
   /** Max raycast distance in metres. Default: 22. */
@@ -98,7 +108,7 @@ export class InteractionManager {
   private highlight: HighlightSystem;
   private raycast:   RaycastInteraction;
   private proximity: ProximityInteraction;
-  private camera:    THREE.PerspectiveCamera;
+  private getCamera: () => THREE.PerspectiveCamera | null;
 
   /** External priority overrides (e.g. physgun). Source key → entry. */
   private overrides = new Map<string, OverrideEntry>();
@@ -108,7 +118,7 @@ export class InteractionManager {
   private warnedBeforeInit = false;
 
   constructor(cfg: InteractionManagerConfig) {
-    this.camera = cfg.camera;
+    this.getCamera = cfg.getCamera;
 
     const raycastEntityManager = cfg.entityManager as unknown as ConstructorParameters<typeof RaycastInteraction>[0]['entityManager'];
     const raycastEntityRenderer = cfg.entityRenderer as unknown as ConstructorParameters<typeof RaycastInteraction>[0]['entityRenderer'];
@@ -118,7 +128,7 @@ export class InteractionManager {
     this.highlight = new HighlightSystem(cfg.scene);
 
     this.raycast = new RaycastInteraction({
-      camera:         cfg.camera,
+      getCamera:    cfg.getCamera,
       entityManager:  raycastEntityManager,
       entityRenderer: raycastEntityRenderer,
       maxDistance:    cfg.raycastMaxDist ?? 22,
@@ -218,9 +228,28 @@ export class InteractionManager {
 
     const previousActive = this._active;
 
+    // Resolved per frame, and a missing camera is a real state rather than an
+    // error: the P-editor swaps in an orthographic camera while drafting, and
+    // there is no perspective camera to measure a proximity radius from. Running
+    // the detection against a stale camera would keep the highlight and the
+    // prompt alive on objects nobody is looking at, so both are cleared instead.
+    const camera = this.getCamera();
+    if (!camera) {
+      this.raycast.update(null);
+      // The PROXIMITY target as well as the resolved winner. `PickupSystem` reads
+      // `getProximityTarget()` directly, so clearing only `_active` would hide
+      // the highlight while E still collected through a camera that is not
+      // rendering anything.
+      this.proximity.clearTarget();
+      this._clearActive();
+      this.highlight.setTarget(null, 'hover');
+      this.highlight.update(dt);
+      return;
+    }
+
     // 1. Run built-in detection.
-    this.raycast.update();
-    this.proximity.update(this.camera.position, dt);
+    this.raycast.update(camera);
+    this.proximity.update(camera.position, dt);
 
     // 2. Collect ALL candidates with their priorities.
     const candidates: InteractionTarget[] = [];
@@ -253,14 +282,7 @@ export class InteractionManager {
     if (candidates.length === 0) {
       this.highlight.setTarget(null, 'hover');
       this.highlight.update(dt);
-      this._active = null;
-      if (previousActive) {
-        gameBus.emit('stateMutation', {
-          source: 'interactionManager',
-          path: 'interaction.activeTarget',
-          changedCount: 1,
-        });
-      }
+      this._clearActive();
       return;
     }
 
@@ -294,8 +316,38 @@ export class InteractionManager {
     this.highlight.update(dt);
   }
 
-  // ── Accessors ──────────────────────────────────────────────────────────────
+  /**
+   * Drop the active target and announce the transition.
+   *
+   * Shared by the two ways a target can go away — no candidates this frame, and no
+   * camera to detect them with — because a `stateMutation` that fires on one and
+   * not the other makes the two indistinguishable to any subscriber counting
+   * transitions, and the second one is exactly the state a debugger needs to see.
+   */
+  private _clearActive(): void {
+    if (!this._active) return;
+    this._active = null;
+    gameBus.emit('stateMutation', {
+      source: 'interactionManager',
+      path: 'interaction.activeTarget',
+      changedCount: 1,
+    });
+  }
 
+  /**
+   * Release the scene objects this system owns.
+   *
+   * `HighlightSystem` adds a `LineSegments` to the scene in its constructor, so
+   * without this a `__reloadPhase` accumulates one outline per cycle — and
+   * `getDebugState()` keeps reporting a healthy system while the leaks do.
+   */
+  destroy(): void {
+    this._clearActive();
+    this.overrides.clear();
+    this.highlight.destroy();
+  }
+
+  // ── Accessors ──────────────────────────────────────────────────────────────
   /** The winning target after priority resolution. Null when nothing targeted. */
   getActiveTarget(): InteractionTarget | null {
     return this._active;
@@ -330,9 +382,5 @@ export class InteractionManager {
       path: 'interaction.proximityRadius',
       changedCount: 1,
     });
-  }
-
-  destroy(): void {
-    this.highlight.destroy();
   }
 }

@@ -1,0 +1,162 @@
+/**
+ * The builder's geometry and the shared table must describe the same world.
+ *
+ * WHY THIS FILE IS THE POINT
+ * --------------------------
+ * `AureliaFrontierWorldBuilder` builds its structures from its OWN literals and seats
+ * each one on the terrain, recording them in `structureBoxes` so the collision
+ * handshake can compare that set against the server's copy in
+ * `shared-contracts/world/aurelia-structures.ts`.
+ *
+ * Two transcriptions of one world, with nothing asserting they agree. The other
+ * tests around them do NOT close this gap, which is worth being precise about:
+ *
+ *   - `AureliaMultiplayerEntryPoint.test.ts` compares the server's LAYOUT against the
+ *     shared TABLE. Both are transcriptions of the same source, so it proves the two
+ *     agree with each other and says nothing about the builder. Its comment claims the
+ *     stronger thing — "the geometry the server collides against is the geometry the
+ *     client renders" — which is exactly the half it never asserts.
+ *   - `AureliaStructureColliders.test.ts` tests the TABLE: determinism, unique ids,
+ *     bounds, positive extents, and that the hash moves when a box moves. All true,
+ *     none of it about the builder.
+ *
+ * So the drift was real, committed, and invisible to CI. It surfaced as a browser
+ * refusing to build the world: `ERR_COLLIDER_SCHEMA_MISMATCH`, server `6d45ecfd` vs
+ * built `b71cfbf0` — which is the check WORKING, since playing on would mean hits
+ * adjudicated against walls this client does not render.
+ *
+ * WHY IT NEEDS THE BUILDER RUN FOR REAL
+ * -------------------------------------
+ * There is no cheap equality to assert. The builder does not read the table; it
+ * derives its boxes from terrain sampling, so every `y` is a function call. A test
+ * that compares the table against itself is the vacuous check AGENTS.md §3 warns
+ * about, and a source check cannot see a geometry mismatch at all.
+ */
+
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import * as THREE from 'three'
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine'
+import {
+  computeGeometryChecksum,
+  getAureliaStructureColliders,
+} from '@shared/contracts'
+import type { AureliaStructureBox } from '@shared/contracts'
+
+/** What the builder produced, captured at the moment it declared its geometry. */
+interface BuiltGeometry {
+  boxes: AureliaStructureBox[]
+  localChecksum: string
+}
+
+async function buildAndCapture(): Promise<BuiltGeometry> {
+  // The builder needs a scene to add to; every existing world-builder test mocks
+  // `getEngineScene` the same way rather than booting the engine.
+  vi.spyOn(Engine, 'getEngineScene').mockReturnValue(new THREE.Scene())
+
+  let declared: readonly AureliaStructureBox[] = []
+  let localChecksum = ''
+  const collisionAuthority = {
+    batchRegisterStaticColliders: (boxes: unknown[]) => boxes.length,
+    setDeclaredStructureColliders: (boxes: readonly AureliaStructureBox[]) => {
+      declared = boxes;
+    },
+    getLocalColliderChecksum: () => localChecksum,
+    getRemoteColliderChecksum: () => null,
+    getRemoteColliderMapId: () => 'aurelia_frontier',
+    verifyRemoteColliderChecksum: () => 'unavailable',
+    getBroadphaseDebugState: () => ({ boxes: 0, cells: 0, cellSizeMeters: 0 }),
+    upsertDynamicCollider: () => undefined,
+    removeDynamicCollider: () => undefined,
+  }
+
+  const { buildAureliaFrontierWorld } = await import('@engine/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder')
+  await buildAureliaFrontierWorld(
+    {
+      collisionAuthority,
+      registerStaticLevelGeometryForCulling: () => undefined,
+      registerTerrainHeightSampler: () => undefined,
+      tagGeneratedBoundsEntity: () => undefined,
+      clearRect: () => undefined,
+      fillRect: () => undefined,
+      fillText: () => undefined,
+      strokeRect: () => undefined,
+      fillStyle: '',
+      strokeStyle: '',
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      lineWidth: 0,
+    } as never,
+    'frontier-guard',
+  )
+
+  localChecksum = computeGeometryChecksum(declared)
+  return { boxes: [...declared], localChecksum }
+}
+
+/**
+ * Positions only, rounded to the millimetre.
+ *
+ * Y IS COMPARED. It would be easy, and wrong, to compare only the footprint: a wall
+ * whose height differs is a wall that stops a different set of shots, which is the
+ * entire failure this check exists to catch. It is compared because the builder SEATS
+ * each structure on sampled terrain, so a `y` difference is a real disagreement
+ * about where the ground is, not noise.
+ */
+function positions(boxes: readonly AureliaStructureBox[]): string[] {
+  return boxes
+    .map((box) => [
+      box.position.x,
+      box.position.y,
+      box.position.z,
+      box.halfExtents.x,
+      box.halfExtents.y,
+      box.halfExtents.z,
+    ].map((value) => value.toFixed(3)).join(','))
+    .sort();
+}
+
+describe('frontier geometry — the builder and the shared table must agree', () => {
+  let built: BuiltGeometry
+
+  beforeEach(async () => {
+    built = await buildAndCapture()
+  }, 180_000)
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('builds a non-empty set of structures, or nothing here means anything', () => {
+    // The vacuity guard. A test that compares two lists which are both empty passes on
+    // any input whatsoever, including a builder that stopped building.
+    expect(built.boxes.length).toBeGreaterThan(0)
+    expect(getAureliaStructureColliders().length).toBeGreaterThan(0)
+  })
+
+  it('hashes to the same value the server advertises', () => {
+    // THE assertion. This is what the browser refused to do without.
+    expect(built.localChecksum).toBe(computeGeometryChecksum(getAureliaStructureColliders()))
+  })
+
+  it('builds the same NUMBER of structures the table lists', () => {
+    // Count first, because it is the diagnosis: fewer built boxes than the table lists
+    // means the builder dropped structures; more means it invents some.
+    expect(built.boxes.length).toBe(getAureliaStructureColliders().length)
+  })
+
+  it('places every structure where the table places it', () => {
+    // Reported as a diff rather than an equality so a failure says WHICH structure
+    // moved instead of leaving the reader to bisect 219 boxes by hand.
+    const builtPositions = positions(built.boxes)
+    const tablePositions = positions(getAureliaStructureColliders())
+    const missing = tablePositions.filter((entry) => !builtPositions.includes(entry))
+    const extra = builtPositions.filter((entry) => !tablePositions.includes(entry))
+
+    expect({ missing, extra: extra.slice(0, 12), extraCount: extra.length }).toEqual({
+      missing: [],
+      extra: [],
+      extraCount: 0,
+    })
+  })
+})

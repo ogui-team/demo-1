@@ -1585,12 +1585,31 @@ export class WeaponPresentationSystem {
    *    the smith level is stored. The combat system only knows the level for
    *    weapons it owns.
    *
-   * Falls back to the combat layer when no toolbar is bound, so this still
-   * renders in a build without the inventory stack.
+   * A BOUND TOOLBAR IS AUTHORITATIVE, INCLUDING WHEN IT IS EMPTY.
+   * ──────────────────────────────────────────────────────────
+   * The combat fallback used to fire on `itemId` being falsy, which cannot tell
+   * "no toolbar is bound" from "the toolbar's active slot is empty" — both read
+   * as `undefined`. The second case is the one that bit: drop the last weapon in
+   * the bag, the toolbar rebuilds and clears the active slot, the fallback
+   * consults `weaponSystem.getEquipped()` … which still returns the dropped
+   * pistol, because `InventoryGridManager.dropItem` never told the combat layer
+   * the weapon was gone. `viewModelRoot.visible = true` with a valid key, and the
+   * player kept a pistol in hand — and could still fire it — after throwing it on
+   * the floor.
+   *
+   * Two stores, one of them stale, and a resolver that asked the stale one
+   * precisely when the answer mattered. So the presence of the toolbar decides
+   * which store is asked, and an empty active slot is an answer: the player is
+   * holding nothing.
    */
   private resolveHeldModelKey(): string | null {
-    const itemId = this.getToolbarSystem()?.getActiveSlot()?.itemId;
-    if (itemId) return itemId;
+    const toolbar = this.getToolbarSystem();
+    if (toolbar) {
+      // Toolbar present: it owns the hotbar, so its empty slot is authoritative.
+      return toolbar.getActiveSlot()?.itemId ?? null;
+    }
+    // No inventory stack in this build. The combat layer is then the only
+    // available answer, which is the case the fallback was written for.
     const localPlayerId = this.getLocalPlayerId();
     return localPlayerId ? this.weaponSystem.getEquipped(localPlayerId) ?? null : null;
   }

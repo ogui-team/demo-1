@@ -282,6 +282,25 @@ export class InputRouter {
     this.toolbarSystem = handler;
   }
 
+  /**
+   * Rebind the routed interact handler (`PickupSystem` on the live route).
+   *
+   * The `interactionSystem` slot was constructor-only, and the only place that
+   * ever passed one was `EngineBootstrapper` — the full-bootstrap path the app
+   * does not boot through. So `handleKeyDown`'s `physGun → interactionSystem`
+   * chain invoked `undefined`, the chain short-circuited, and E reached neither
+   * the toolbar nor combat. The chain itself was correct; the handler was never
+   * in it.
+   *
+   * A setter rather than a constructor argument, for the same reason as
+   * `setToolbarSystem`: the live boot path builds the router before the
+   * interaction stack exists, and a handler captured at construction would be
+   * null forever.
+   */
+  setInteractionSystem(handler: RoutedInputHandler | undefined): void {
+    this.interactionSystem = handler;
+  }
+
   setUiManager(handler: RoutedInputHandler | undefined): void {
     this.uiManager = handler;
   }

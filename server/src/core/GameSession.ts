@@ -101,6 +101,7 @@ import {
   type PlayerInputState,
 } from '../movement/MovementRuntime';
 import { broadcastWorldDelta, createInitialSnapshotDiagnostics, type SnapshotDiagnostics } from '../snapshot/SnapshotBroadcast';
+import { VisibilityMemory, VisibilityProbe } from '../snapshot/ServerVisibility';
 import {
   cloneStatusMovementModifier,
   refreshPlayerStatusMovementModifier,
@@ -293,6 +294,9 @@ export class GameSession {
   /** Counters surfaced by the diagnostics dump; see `getDiagnostics()`. */
   private readonly worldObjectCommandStats = { accepted: 0, rejected: 0, clamped: 0 };
   private readonly collisionAuthority: CollisionAuthoritySystem;
+  /** Point 17: server-side occlusion. See `snapshot/ServerVisibility.ts`. */
+  private readonly visibilityProbe: VisibilityProbe;
+  private readonly visibilityMemory: VisibilityMemory;
   private readonly actorRuntime: AuthoritativeActorRuntime;
   private readonly spawnSystem: SpawnSystem;
   private readonly spawnPointRegistry: SpawnPointRegistry;
@@ -316,6 +320,11 @@ export class GameSession {
     this.frontierMobRandom = createSeededRandom(hashSessionId(this.sessionId));
     this.spawnPointRegistry = new SpawnPointRegistry();
     this.collisionAuthority = new CollisionAuthoritySystem(room.selectedMap, room.id);
+    // Point 17. `hasLineOfSight` returns true when the map's collision layout is
+    // empty, so this is correct on every map — on one with no walls there is
+    // nothing to hide behind, and the gate is inert rather than wrong.
+    this.visibilityProbe = new VisibilityProbe({ raycaster: this.collisionAuthority });
+    this.visibilityMemory = new VisibilityMemory();
 
     // Phase 3/4. One PRNG stream for the whole world simulation — the mob
     // profile and the pack share it deliberately, because two streams would
@@ -774,6 +783,10 @@ export class GameSession {
 
     this.wsToId.delete(ws);
     this.players.delete(id);
+    // Point 17: the departed player's occlusion memory dies with them. Left in
+    // place it would keep granting a grace window against a target whose id the
+    // next occupant of this slot may well reuse.
+    this.visibilityMemory.forgetViewer(id);
     this.entities.delete(id);
     this.snapshots.delete(id);
     this.weaponStates.delete(id);
@@ -2039,6 +2052,21 @@ export class GameSession {
         (left as PlayerStatusMovementModifier | null | undefined) ?? null,
         (right as PlayerStatusMovementModifier | null | undefined) ?? null,
       ),
+      // ─ POINT 17: server-side line of sight ──
+      //
+      // `collisionAuthority` is the authority that already validates movement and
+      // adjudicates hits, and its static layout carries the frontier's buildings
+      // as SIGHT geometry (`blocksMovement: false`, see `MapCollisionLayout`). The
+      // probe borrows only the raycast half, which that field's docblock says is
+      // safe before the geometry has been verified against the client's meshes.
+      //
+      // Owning the memory per session rather than per module is deliberate: a
+      // stale pair would outlive the player it was remembered for, and the next
+      // session to be handed the same string would inherit it.
+      visibility: {
+        probe: this.visibilityProbe,
+        memory: this.visibilityMemory,
+      },
     });
   }
 
@@ -2819,6 +2847,20 @@ getProtocolHandshake(): {
       frontierPackAoi: {
         enabled: this.packAoiEnabled,
         ...this.packAoiRouter.getDiagnostics(),
+      },
+      // Point 17 telemetry. Aggregate counts only — same rule as the two blocks
+      // above, and for the same reason: `/status` is unauthenticated.
+      //
+      // `blocked` is the number that says whether the gate is doing anything at
+      // all. A frontier where it stays at zero is either genuinely flat ground
+      // or the boxes are not in the layout the server reads, and those two look
+      // identical from here — which is why `staticLayoutBoxes` is reported
+      // alongside it. `grantedByGrace` is the cost of the anti-flicker latch:
+      // targets still replicated after they stopped being visible.
+      serverVisibility: {
+        staticLayoutBoxes: this.collisionAuthority.getStaticBoxCount(),
+        ...this.visibilityProbe.getDiagnostics(),
+        ...this.visibilityMemory.getDiagnostics(),
       },
       // Quest counts, NOT quest contents.
       //

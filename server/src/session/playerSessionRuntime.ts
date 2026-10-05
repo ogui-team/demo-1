@@ -223,7 +223,28 @@ function resolvePlayerArchetypeRuntimeState(
   if (rawFrontierArchetypeId != null || rawAllocation != null) {
     const character = resolveFrontierCharacter(rawFrontierArchetypeId, rawAllocation);
     return {
-      archetypeId: DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
+      // THE SHEET DECIDES STATS. IT DOES NOT DECIDE WHO YOU LOOK LIKE.
+      //
+      // This used to be a hardcoded `DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID`, on the
+      // reasoning that the sheet branch "wins". It does win — over the STATS — but
+      // `archetypeId` is not a stat. It is the TropicalHorror id, and the contract
+      // (`sessionContracts.ts`: "The D2 sheet class; decides stats. Distinct from
+      // `archetypeId` above") says it decides APPEARANCE. Discarding the player's
+      // lobby pick here threw that away in two places, both invisible:
+      //
+      //   · `createPlayerState`'s appearance fallback — `cloneTropicalHorrorArchetypeAppearance
+      //     (archetype.archetypeId)` — so a reconnect or a late join that arrived
+      //     without an `appearance` payload rebuilt the player as the DEFAULT altar
+      //     instead of the Ravager they picked. First spawn looked right because
+      //     `options.appearance` was still carrying the pick; the second one did not.
+      //   · the scoreboard line (`GameSession` snapshot) — which sends `archetypeId`
+      //     beside `archetypeName`, so the roster showed the sheet's class NAME next
+      //     to the default altar's id, and the two disagreed on the same row.
+      //
+      // Both are the §3 shape rather than a crash: the stored `p.archetypeId` in the
+      // lobby is still the player's pick, so the data is right, and the value the
+      // runtime derives from it is quietly not.
+      archetypeId: resolveTropicalHorrorArchetypeId(rawArchetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
       archetypeName: character.archetypeName,
       health: character.maxHealth,
       maxHealth: character.maxHealth,

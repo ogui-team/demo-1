@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { setRaycastLayers } from '@engine/1-kernel/core/public-api';
 import { getGeneratedItemTexture } from "@engine/2-systems/render/ui/GeneratedItemTextures";
+import { createLevelSun } from '@engine/2-systems/render/Lights';
 import type { Entity } from '../../../1-kernel/core/Entity';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import type { MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
@@ -385,10 +386,22 @@ export function buildRTSTestMap(context: LevelBuilderContext, sessionId: string)
 
   const ambientLight = new THREE.AmbientLight(0x8aa79a, 0.75);
   group.add(ambientLight);
-  const sun = new THREE.DirectionalLight(0xf4f1df, 1.1);
-  sun.position.set(40, 70, 30);
-  sun.castShadow = true;
+  // The arena is 110 m square with its perimeter walls at ±54, so ±58 is the level
+  // and the shadow box has to be that big. This used to be
+  // `sun.castShadow = true` on a bare DirectionalLight, which is a TEN METRE box at
+  // the origin paying a full-scene depth pass per frame — and stacking a second,
+  // pointless shadow on the global sun's real one. `createLevelSun` sizes the box,
+  // gives the light a target, and stands the global sun down.
+  const { light: sun, target: sunTarget } = createLevelSun({
+    color: 0xf4f1df,
+    intensity: 1.1,
+    position: { x: 40, y: 70, z: 30 },
+    extent: 60,
+    mapSize: 2048,
+    far: 200,
+  });
   group.add(sun);
+  group.add(sunTarget);
 
   scene.background = new THREE.Color(0xb2d8d0);
   (scene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0xb2d8d0, 60, 120);
@@ -629,11 +642,19 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   // every box unlit and the low-poly forms would lose their facets.
   const ambient = new THREE.HemisphereLight(0x9fc490, 0x2a3a20, 0.85);
   group.add(ambient);
-  const sun = new THREE.DirectionalLight(0xfff0d0, 1.15);
-  sun.position.set(40, 70, 25);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  group.add(sun);
+  const sun = createLevelSun({
+    color: 0xfff0d0,
+    intensity: 1.15,
+    position: { x: 40, y: 70, z: 25 },
+    // `FOREST_HALF_EXTENT` is 58, so 62 covers the props on the boundary. The old
+    // `castShadow = true` on a bare DirectionalLight was a 10 m box at the origin
+    // paying a full-scene pass per frame, on top of the global sun's shadow.
+    extent: 62,
+    mapSize: 2048,
+    far: 220,
+  });
+  group.add(sun.light);
+  group.add(sun.target);
   const fill = new THREE.DirectionalLight(0x6f8fa8, 0.35);
   fill.position.set(-35, 20, -30);
   group.add(fill);

@@ -333,4 +333,132 @@ describe('validate-agent-doctrine', () => {
       expect(findingsFor(source, 'client/src/4-runtime/ui/GridSpawnLibrary.ts')).toHaveLength(0)
     })
   })
+
+  describe('type-discriminating-catch-all-else', () => {
+    // The real bug: `LightingSystem.createLightEntry` branched
+    //   if (data.type === 'spot') { SpotLight } else { PointLight }
+    // where `data.type` was typed `'point' | 'spot'` but arrives as unvalidated
+    // component data, and `WorldBuildService` wrote `type: 'directional'`. The
+    // unrecognised value became a shadow-casting, infinite-range PointLight — six
+    // cube faces, per frame, for a light the author had asked to be a sun.
+    const lightingPath = 'client/src/2-systems/gameplay/systems/rendering/LightingSystem.ts'
+
+    it('flags an else branch that substitutes a different type than the if branch', () => {
+      const source = [
+        '  private createLightEntry(data: LightComponentData): LightMapEntry {',
+        "    if (data.type === 'spot') {",
+        '      const spot = new THREE.SpotLight(data.color, data.intensity);',
+        '      return { light: spot, type: "spot", originalCastShadow: true };',
+        '    } else {',
+        '      const point = new THREE.PointLight(data.color, data.intensity);',
+        '      return { light: point, type: "point", originalCastShadow: true };',
+        '    }',
+        '  }',
+      ].join('\n')
+
+      const findings = findingsFor(source, lightingPath)
+      expect(findings).toHaveLength(1)
+      expect(findings[0]).toMatchObject({ rule: 'type-discriminating-catch-all-else', severity: 'warn' })
+    })
+
+    it('accepts the fixed shape, which enumerates every kind and makes the residual observable', () => {
+      const source = [
+        '  private createLightEntry(data: LightComponentData): LightMapEntry | null {',
+        '    switch (data.type) {',
+        "      case 'spot': {",
+        '        const spot = new THREE.SpotLight(data.color, data.intensity);',
+        '        return { light: spot, type: "spot", originalCastShadow: true };',
+        '      }',
+        "      case 'point': {",
+        '        const point = new THREE.PointLight(data.color, data.intensity);',
+        '        return { light: point, type: "point", originalCastShadow: true };',
+        '      }',
+        '      default: {',
+        '        console.warn("unknown light type", data.type);',
+        '        return null;',
+        '      }',
+        '    }',
+        '  }',
+      ].join('\n')
+
+      expect(findingsFor(source, lightingPath)).toHaveLength(0)
+    })
+
+    it('does not flag an else branch that builds the SAME type — a threshold, not a catch-all', () => {
+      // The false-positive surface matters more than the true positive here. An
+      // `else` that constructs the same type is ordinary control flow, and flagging
+      // those would train people to suppress the rule.
+      const source = [
+        '  private buildMaterial(data: MaterialData): THREE.Material {',
+        '    if (data.transparent) {',
+        '      const mat = new THREE.MeshLambertMaterial({ transparent: true });',
+        '      return mat;',
+        '    } else {',
+        '      const mat = new THREE.MeshLambertMaterial({ transparent: false });',
+        '      return mat;',
+        '    }',
+        '  }',
+      ].join('\n')
+
+      expect(findingsFor(source, 'client/src/2-systems/gameplay/systems/assets/MaterialManager.ts')).toHaveLength(0)
+    })
+
+    it('does not flag an else branch that already reports the unknown case', () => {
+      const source = [
+        '  private createLightEntry(data: LightComponentData): LightMapEntry {',
+        "    if (data.type === 'spot') {",
+        '      const spot = new THREE.SpotLight(data.color, data.intensity);',
+        '      return { light: spot, type: "spot", originalCastShadow: true };',
+        '    } else if (data.type !== "point") {',
+        '      throw new Error(`unknown light type ${data.type}`);',
+        '    } else {',
+        '      const point = new THREE.PointLight(data.color, data.intensity);',
+        '      return { light: point, type: "point", originalCastShadow: true };',
+        '    }',
+        '  }',
+      ].join('\n')
+
+      expect(findingsFor(source, lightingPath)).toHaveLength(0)
+    })
+
+    it('does not flag a non-discriminating if/else at all', () => {
+      const source = [
+        '  private buildShape(data: ShapeData): THREE.BufferGeometry {',
+        '    if (data.size > 12) {',
+        '      return new THREE.SphereGeometry(data.size, 24, 16);',
+        '    } else {',
+        '      return new THREE.SphereGeometry(data.size, 8, 6);',
+        '    }',
+        '  }',
+      ].join('\n')
+
+      expect(findingsFor(source, 'client/src/assets/models/shared.ts')).toHaveLength(0)
+    })
+  })
+
+  // NOT AUTOMATED, DELIBERATELY. See AGENTS.md §4 and §8.
+  //
+  // The E key was dead because `InteractionManager` and `PickupSystem` were
+  // complete, correct, and covered by a passing test — and completely
+  // unreachable: never constructed on the live boot route, never ticked, and
+  // never placed in `InputRouter`'s routed chain, whose `interactionSystem` slot
+  // was constructor-ONLY with the sole caller sitting on a boot path that has no
+  // call site.
+  //
+  // Two candidate rules were written and both were WRONG:
+  //
+  //   1. "A routed slot with no setter is unreachable." False on four slots —
+  //      `editorTool`, `editorSelection`, `editorGizmo`, `editorController` — all
+  //      of which are legitimately bound from the constructor config
+  //      (InputRouter.ts:128-131). Four false positives on files other agents own.
+  //   2. "A routed slot no `new InputRouter({...})` call site passes." This is
+  //      closer, but "is that call site reachable" is precisely the question that
+  //      made the bug possible in the first place. Deciding it statically re-encodes
+  //      the mistake instead of catching it.
+  //
+  // §4: "static detection lies and a gate that cries wolf gets ignored." So this
+  // lesson is guarded by `test/client/gameplay/InteractionWiring.guard.test.ts`,
+  // which asserts against the ACTUAL live bootstrap call sites — including their
+  // relative order — and therefore has no false-positive surface. A test is the
+  // right instrument here; a regex is not.
 })

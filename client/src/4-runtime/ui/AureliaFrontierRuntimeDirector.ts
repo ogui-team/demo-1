@@ -146,6 +146,56 @@ function nearestRespawnCandidate(current: { x: number; z: number }): ResolvedAur
 const VENDOR_INTERACT_RANGE = 9;
 
 /**
+ * A fingerprint of what the player is WEARING, for change detection.
+ *
+ * Covers the slot map, the legacy pair, and the identity, quantity and metadata of
+ * every worn row. The extra fields are not decoration: a per-instance stat can change
+ * without `equipment` changing — a weapon's plus level, an affix — and a projection
+ * keyed on the slot map alone would then silently go stale, which is the same defect
+ * as rebuilding on every keystroke.
+ *
+ * Deliberately EXCLUDES grid position, stack counts of unworn items, and pins. Those
+ * change constantly and alter nothing a worn-loadout projection reads; including them
+ * is what made moving a single item re-derive the player's abilities.
+ *
+ * JSON, not a hand-rolled compare: key order is stable for a given construction order,
+ * and a signature that reports "changed" when nothing relevant changed only costs work,
+ * while one that reports "unchanged" when something did costs correctness.
+ *
+ * THE PARAMETER IS LOOSE ON PURPOSE. This director is handed a narrow grid PORT, not
+ * the concrete `InventoryGridManager`, and that port does not promise the legacy pair
+ * or per-row metadata. So every field is read defensively and a missing one contributes
+ * nothing — a projection that treats "unknown" as "changed" is correct but rebuilds
+ * constantly, and one that treats it as "unchanged" would silently go stale. Reading
+ * it as "whatever is there" is the only answer that cannot be wrong in either
+ * direction.
+ */
+export function loadoutSignature(inventory: {
+  equipment?: Record<string, string> | null;
+  equippedWeapon?: string | null;
+  equippedArmor?: string | null;
+  items?: Array<{ instanceId: string; itemId: string; quantity?: number; equipped?: boolean; metadata?: unknown }>;
+} | null): string {
+  if (!inventory) return 'none';
+  const rows = inventory.items ?? [];
+  const worn = rows
+    .filter((item) => item.equipped === true)
+    .map((item) => ({
+      instanceId: item.instanceId,
+      itemId: item.itemId,
+      quantity: item.quantity ?? 0,
+      metadata: item.metadata ?? null,
+    }))
+    .sort((a, b) => a.instanceId.localeCompare(b.instanceId));
+  return JSON.stringify({
+    equipment: inventory.equipment ?? {},
+    equippedWeapon: inventory.equippedWeapon ?? null,
+    equippedArmor: inventory.equippedArmor ?? null,
+    worn,
+  });
+}
+
+/**
  * `quest_visit` retry cadence and budget.
  *
  * The client sends the visit on entering an NPC ring, and the server re-checks
@@ -3432,8 +3482,42 @@ export class AureliaFrontierRuntimeDirector {
     // Released in `dispose()` alongside the pickup hook. A change listener onto
     // a disposed director is the same shape of problem as a context listener
     // onto a destroyed toolbar.
-    this.disposers.push(grid.onChange(() => this.syncEquippedArmor()));
-    this.syncEquippedArmor();
+    //
+    // Filtered by what is WORN, for the same reason as the grant bridge above: a move
+    // does not change armour, and re-deriving on every grid edit is how a projection
+    // stops being a projection.
+    this.bindLoadoutProjection(() => this.syncEquippedArmor());
+  }
+
+  /**
+   * Re-run `apply` only when the WORN loadout changed, not on every grid edit.
+   *
+   * `grid.onChange` fires for a move, a stack change, a gold tick and a pin — none of
+   * which alter what the player is wearing, and all of which used to trigger a full
+   * re-derivation of the two projections bound through here (equipped armour, granted
+   * abilities). The symptom was a loadout that changed while the player reorganised
+   * their bag.
+   *
+   * THE SIGNATURE IS ABOUT THE WORN THING, and it covers more than the slot map on
+   * purpose: a per-instance stat can change without `equipment` changing — a weapon's
+   * plus level, an affix, a stack that becomes the equipped one. Projecting on
+   * `equipment` alone would then miss a real change, which is the same defect in the
+   * other direction: a projection that silently goes stale.
+   *
+   * `apply` is called once on bind, so the initial state is not left to the first
+   * mutation that happens to arrive.
+   */
+  private bindLoadoutProjection(apply: () => void): void {
+    const grid = this.config.inventoryGrid;
+    if (!grid) return;
+    let last = loadoutSignature(grid.getInventory());
+    this.disposers.push(grid.onChange((inventory) => {
+      const next = loadoutSignature(inventory);
+      if (next === last) return;
+      last = next;
+      apply();
+    }));
+    apply();
   }
 
 /**
@@ -3475,10 +3559,20 @@ export class AureliaFrontierRuntimeDirector {
     // GRID side. Kept because a weapon swapped in the Frontier grid changes
     // nothing in the GAS store, and a swap that fires no re-derivation would
     // leave the previous owner's abilities granted.
-    const grid = this.config.inventoryGrid;
-    if (grid) {
-      this.disposers.push(grid.onChange(() => this.syncGrantedAbilities()));
-    }
+    //
+    // FILTERED BY WHAT IS WORN, not by "the grid changed". It used to be
+    // `grid.onChange(() => this.syncGrantedAbilities())` — unfiltered, directly
+    // contradicting the note on the GAS listener below about not rebuilding "on every
+    // pickup, every gold change and every grid edit".
+    //
+    // And it was not free: `syncItemGrants` is documented as a FULL REBUILD keyed on
+    // what the GAS store currently has equipped, so dragging one item to another slot
+    // re-derived the player's whole ability set from a store the grid and the server do
+    // not own. From the player's side the loadout changed when they picked something
+    // up. Two systems reading "what am I wearing", one of them consulted after every
+    // keystroke — see `docs/INVENTORY_AUTHORITY_PLAN.md`, Phase 3, which is the fix
+    // that removes the second reader rather than muting it.
+    this.bindLoadoutProjection(() => this.syncGrantedAbilities());
 
     // GAS side. The payload is filtered by SOURCE rather than re-derived from it:
     // `stateMutation` is the project's general inventory-notification channel and

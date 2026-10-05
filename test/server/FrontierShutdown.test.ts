@@ -17,7 +17,7 @@
 // manual check. What IS covered is the part that can silently regress: someone removing the
 // handler, trapping the wrong signal, or the timer keeping the loop alive forever.
 
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 
 import {
   installShutdownHandler,
@@ -93,3 +93,62 @@ describe('shutdown saves the world', () => {
     expect(collectWorldSnapshots()).toBe(0)
   })
 })
+
+describe('what happens when SIGTERM actually fires', () => {
+  let exitStub: ReturnType<typeof vi.spyOn>
+  let logStub: ReturnType<typeof vi.spyOn>
+  let sigtermBefore: number
+
+  beforeEach(() => {
+    sigtermBefore = process.listenerCount('SIGTERM')
+    exitStub = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+    logStub = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+  })
+
+  afterEach(() => {
+    exitStub.mockRestore()
+    logStub.mockRestore()
+    for (let i = process.listenerCount('SIGTERM'); i > sigtermBefore; i -= 1) {
+      process.removeAllListeners('SIGTERM')
+    }
+  })
+
+  it('exits 0 explicitly rather than waiting for the event loop to drain', () => {
+    // A WebSocket server holds open handles indefinitely. There is nothing to drain to, so
+    // without the explicit exit the process hangs until Render kills it — losing whatever the
+    // next snapshot would have written. This is the whole reason the handler ends in `exit`.
+    installShutdownHandler()
+    process.emit('SIGTERM' as never)
+
+    expect(exitStub).toHaveBeenCalledWith(0)
+  })
+
+  it('says what it did, in a line an operator can grep for', () => {
+    // Silent shutdown handling is indistinguishable from a crash in the logs, and the log is the
+    // only evidence a player has that their world was saved on the way down.
+    installShutdownHandler()
+    process.emit('SIGTERM' as never)
+
+    const lines = logStub.mock.calls.map((call) => String(call[0]))
+    expect(lines.some((l) => l.includes('SIGTERM: saving frontier worlds'))).toBe(true)
+    expect(lines.some((l) => /SIGTERM: saved \d+ frontier world\(s\)\. Exiting\./.test(l))).toBe(true)
+  })
+
+  it('does NOT exit 0 on SIGINT, which must keep its default disposition', () => {
+    installShutdownHandler()
+    process.emit('SIGINT' as never)
+    expect(exitStub).not.toHaveBeenCalled()
+  })
+})
+
+// WHY THIS FILE EMITS THE SIGNAL RATHER THAN SENDING IT
+// ------------------------------------------------------
+// The obvious test — spawn the compiled server, `kill('SIGTERM')`, assert the file appears — does
+// not work on Windows and was tried before this comment existed. Windows has no catchable
+// SIGTERM: `child.kill('SIGTERM')` maps to `TerminateProcess`, so the process dies with
+// `signal: SIGTERM` and no listener ever runs. The check reports a failure that is a property of
+// the platform.
+//
+// `process.emit('SIGTERM')` invokes the same listeners a real signal would, which covers
+// everything except the OS handing the signal over. What is NOT covered anywhere on this machine:
+// real delivery, and the child process actually exiting on its own. Both need Linux, or Render.

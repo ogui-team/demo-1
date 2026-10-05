@@ -82,6 +82,24 @@ const FALLBACK_KEY_POSITION = new THREE.Vector3(5, 10, 7);
  */
 export const viewModelScene = new THREE.Scene();
 
+/**
+ * Each mounted root's authored position, captured at mount time.
+ *
+ * A `WeakMap` rather than a field on the object so the layer owns nothing that keeps a
+ * disposed weapon alive, and so a root removed from the scene stops being tracked without
+ * an explicit forget call on the teardown path.
+ */
+const viewModelBaseOffsets = new WeakMap<THREE.Object3D, THREE.Vector3>();
+
+/**
+ * Reused for the per-frame camera read, so following the camera allocates nothing.
+ *
+ * Module scope for the same reason the viewmodel scene is: `renderViewModelLayer` is
+ * called from inside the render loop, and a fresh `Vector3` per root per frame across two
+ * render pipelines is exactly the garbage this layer exists to avoid.
+ */
+const viewModelCameraScratch = new THREE.Vector3();
+
 let lightsReady = false;
 
 /**
@@ -156,6 +174,22 @@ export function initViewModelLayer(): void {
  * MOVED rather than duplicated. That matters: leaving it in both places would
  * draw the weapon twice, and the copy in the main scene is the one transparent
  * world geometry paints over.
+ *
+ * THE BASE OFFSET IS CAPTURED HERE, and it is the whole fix for the weapon
+ * disappearing after a walk.
+ *
+ * The viewmodel lives in its own scene but is rendered with the main camera, so it
+ * has to be positioned RELATIVE to that camera every frame. It was not: a root kept
+ * whatever position it was mounted at — roughly 0.3-1.4 m in front of the origin —
+ * while the camera drifts through render space. The floating origin snaps the origin
+ * onto the camera on each rebase, so the camera sits near render-space zero right
+ * after one and then walks away from it by up to the rebase band (256 m). Once the
+ * gap exceeded the camera's far plane the weapon was simply culled, and a HUD that
+ * still reported a equipped weapon looked like a desync rather than a render bug.
+ *
+ * Recording the mount-time offset and re-adding the camera position each frame keeps
+ * the authored placement exactly — it is the same numbers, just expressed relative to
+ * where the camera ended up.
  */
 export function addToViewModelLayer(object: THREE.Object3D): void {
   initViewModelLayer();

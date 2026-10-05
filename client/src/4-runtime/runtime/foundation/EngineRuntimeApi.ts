@@ -541,6 +541,44 @@ export function bindEngineInventoryStack(stack: {
 }
 
 /**
+ * Bind a late-constructed interaction stack (InteractionManager + PickupSystem)
+ * into the engine runtime API.
+ *
+ * Same Hazard C topology as its sibling stacks: `bootstrapCoreEngine` is
+ * mode-agnostic and binds both of these as `null` (EngineBootstrapCore.ts:607-608),
+ * so the gameplay bootstrap phase owns construction and this performs the
+ * context-equivalent binding. Registration happens at a bootstrap boundary,
+ * never lazily inside a getter (Constraint 2).
+ *
+ * The context write is what makes `EngineLifecycleManager` able to enable and
+ * disable the pickup system across play transitions — that manager reads
+ * `context.pickupSystem`, not the module-level variable, so a bind that skipped
+ * `currentContext` would leave the system constructed but permanently disabled.
+ */
+export function bindEngineInteractionStack(stack: {
+  interactionManager?: InteractionManager | null;
+  pickupSystem?: PickupSystem | null;
+}): void {
+  if (stack.interactionManager) {
+    interactionManager = stack.interactionManager;
+    if (currentContext) {
+      currentContext.interactionManager = stack.interactionManager;
+    }
+  }
+  if (stack.pickupSystem) {
+    pickupSystem = stack.pickupSystem;
+    if (currentContext) {
+      currentContext.pickupSystem = stack.pickupSystem;
+    }
+  }
+  gameBus.emit('stateMutation', {
+    source: 'EngineRuntimeApi',
+    path: 'engine.interactionStack.bound',
+    changedCount: [stack.interactionManager, stack.pickupSystem].filter(Boolean).length,
+  });
+}
+
+/**
  * The live pickup grant policy, or null before the inventory stack is bound.
  *
  * Null means "no inventory exists", not "pickup is disabled": `PickupSystem` in

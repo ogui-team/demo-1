@@ -63,6 +63,31 @@ export interface InteractableComponent {
    * Falls back to itemId when omitted.
    */
   prompt?: string;
+
+  /**
+   * Epoch milliseconds before which this entity REFUSES pickup.
+   *
+   * THE SERVER ALREADY SENDS THIS, AND UNTIL NOW NOTHING READ IT.
+   * `GameSession._placeLootDrop` stamps every drop with
+   * `availableAt = now + PICKUP_COOLDOWN_MS` (2500 ms) and puts it in the
+   * `WORLD_OBJECT_PLACE` metadata, with the comment "Replicated so the client can
+   * grey out its own prompt at the same moment the server will accept. Advisory
+   * only — the server decides." The client parsed it off the *rejection* path into
+   * a field nobody read, and `spawnServerDrop` set `pickupable: true`
+   * unconditionally — so the prompt appeared instantly and the first press was
+   * refused with "Not ready yet." for 2.5 seconds after every drop.
+   *
+   * A TIMESTAMP, NOT A BOOLEAN, deliberately. The obvious shortcut is a
+   * spawn-time `pickupable: availableAt <= Date.now()`, which is a snapshot taken
+   * while the cooldown is still running and therefore always false — a field that
+   * reads as current state and is stale the instant it is written. Whether this
+   * entity may be taken is a question about NOW, so it has to be answered at press
+   * time. See `PickupSystem.cooldownRemainingMs`.
+   *
+   * Absent means "no cooldown". It is absent for every mob drop, every
+   * client-authoritative local drop, and anything the server did not stamp.
+   */
+  availableAt?: number;
 }
 
 /** Factory with sensible defaults for a world pick-up item. */

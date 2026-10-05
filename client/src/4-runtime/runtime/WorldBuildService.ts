@@ -821,7 +821,20 @@ export class WorldBuildService {
           type: 'directional',
           color: 0xb8d7ff,
           intensity: 1.1,
-          castShadow: true,
+          // FALSE. This is the editor BASELINE light — it exists so a scene is never
+          // black before anything is authored, not to be a level's shadow authority.
+          //
+          // It said `true`, and `ensureEditorEnvironment()` runs from
+          // `LevelPersistenceService` on every level load, so this stacked a third
+          // shadow map onto every loaded level. It earned nothing for it: an entity
+          // directional light's shadow camera is three's default ortho, a 10 m box at
+          // the origin. A real shadow pass per frame for a postage stamp, darkening
+          // the spawn area where the player starts and looking everywhere else.
+          //
+          // Whatever ends up casting the world's shadows, it is not a placeholder
+          // nobody asked to be one — that is the level's own sun via
+          // `createLevelSun`, or the global camera-following fallback.
+          castShadow: false,
         },
       });
       skylightEntity?.addComponent?.({

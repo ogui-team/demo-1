@@ -118,6 +118,19 @@ have the client prefer `window.location` — it already does in production.
 This is the remaining engineering, and it is not large. The doc's `§5` table is right about the
 data being small; it is wrong about the mechanism in a way that would cost you a bug.
 
+> **Status: shipped 2026-10-04.** `FrontierPackRuntime.exportMobState()` / `importMobState()`,
+> `server/src/world/FrontierWorldPersistence.ts`, a 15-second snapshot of every persistent
+> session, and a `SIGTERM` handler. Verified across **two separate processes** through the
+> compiled layout: 6 mobs saved, a wounded mob still at 3.5 HP at x=41.25 after the restart, all
+> 256 slot generations intact. 23 tests in
+> `test/server/FrontierWorldPersistence.test.ts` and `test/server/FrontierShutdown.test.ts`.
+>
+> The `SIGTERM` handler is the one thing **not** verified end-to-end, and the reason is worth
+> knowing: Windows has no catchable `SIGTERM` — `child.kill('SIGTERM')` maps to
+> `TerminateProcess`, so a spawn-and-signal test dies with `signal: SIGTERM` and no listener ever
+> runs. That test was written, failed, and was reporting a property of the platform. The handler
+> body is covered by emitting the signal directly instead; real delivery needs Linux or Render.
+
 ### Do not dump the SoA arrays
 
 `docs/PERSISTENT_WORLDS_AND_SCALE.md` says "the shape is already right because the SoA arrays
@@ -182,8 +195,13 @@ refusal** — leave it, and say so in a log line.
 |---|---|
 | every 15 s while a persistent session has players | snapshot |
 | session end (tidy shutdown) | snapshot |
-| `SIGTERM` | snapshot, then exit — **verified absent: no `process.on`, `SIGTERM` or `SIGINT` handler exists anywhere in `server/src`** |
+| `SIGTERM` | snapshot, then exit — **done**. Verified absent before this work; there was no `process.on`, `SIGTERM` or `SIGINT` handler anywhere in `server/src`. |
 | `endRound` for a persistent round | already refuses (`:794`, `:1265`) |
+
+**No `SIGINT` handler, on purpose.** `SIGINT` is what Ctrl-C sends, so trapping it would mean a
+second Ctrl-C to kill a process wedged on a socket — and a test runner sends `SIGINT` too, which
+would make `npm test` hang instead of stopping. `SIGTERM` is the polite request; everything else
+keeps its default disposition.
 
 `SIGTERM` is the one people forget, and it is the one Render actually sends. Without it, every
 restart throws away up to one interval — and on a 15-minute spin-down timer that is a world that
@@ -218,11 +236,12 @@ instance with a disk is exactly right, and it is cheap.
 
 1. Blueprint change (§4). Deploy. **Verify a player survives a redeploy.** This is the whole
    payoff of Phase 0 and it takes an hour.
-2. `SIGTERM` snapshot + `FrontierPackRuntime` export/restore of the mob Map and `slotGeneration`,
-   reusing `record-store.ts`. One file each way, plus the scheduler.
-3. Zone spawn state and world objects — small, same mechanism.
+2. ~~`SIGTERM` snapshot + mob export/restore~~ **done** — `FrontierPackRuntime.exportMobState()` /
+   `importMobState()`, `server/src/world/FrontierWorldPersistence.ts`, the 15-second scheduler and
+   the `SIGTERM` handler. `FrontierPackRuntime.test.ts` and friends unchanged and green.
+3. Zone spawn state and world objects — small, same mechanism. The store and the codec are written;
+   what is missing is that those two are still reconstructed from their build-time sources.
 4. Quest progress off `localStorage`.
 5. Only then: think about sharding, which means giving up the disk.
 
-Steps 2 and 3 are the same shape. Do 2 first and prove it with a restart, because a world that
-loses its mobs on every deploy is still more persistent than one that never was.
+Step 3 is now the smallest remaining item, and step 4 is the one that still affects players.

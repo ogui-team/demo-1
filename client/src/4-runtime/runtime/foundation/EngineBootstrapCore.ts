@@ -216,19 +216,54 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   entityManager.setSceneGraph(sceneGraph);
 
   const entityRenderer = new EntityRenderer(entityManager, scene, false, stateManager, null);
-  const cullingSystem = new CullingSystem(camera, scene, 0.1);
-  // LEFT ENABLED, and the two lines this replaces were a silent performance bug
-  // rather than a conservative default.
+
+  // HOISTED ABOVE `CullingSystem` ON PURPOSE, and the only reason is ordering.
   //
-  // `CullingSystem.registerForCulling` sets `object.frustumCulled = false` on
-  // every mesh it adopts (`CullingSystem.ts:180`) — it takes over the object's
-  // visibility so it can apply a DISTANCE limit as well as the frustum. With
-  // `setEnabled(false)` the takeover stayed in place and `update()` returned
-  // immediately, so the engine culling it disables was off and the system
-  // replacing it was off too. Every registered level mesh was drawn every frame,
-  // including entirely behind the camera.
+  // `renderOriginHolder` used to be declared ~130 lines further down, next to the
+  // `OriginRebaseSystem` that fills it. The `CullingSystem` closure below only READS
+  // it, and only at cull time — long after this function has returned — so a `const`
+  // declared later was never actually in its temporal dead zone when read. "Never
+  // actually" is doing a lot of work in a sentence about initialization order, and a
+  // reader has to prove it rather than see it. Declaring the holder before its first
+  // closure reference makes the order local and obvious, and costs one line.
+  const renderOriginHolder: { current: RenderOriginShift | null } = { current: null };
+
+  const cullingSystem = new CullingSystem(camera, scene, 0.1, {
+    // THE FLOATING ORIGIN, INJECTED — read lazily, because the shift is installed
+    // later in this same function than this constructor call.
+    //
+    // `CullingSystem.update` is an aux-system UPDATE callback, so it runs outside the
+    // render window with the camera back in world coordinates — while
+    // `applyRenderOriginToLevelGroup` has the active level group's geometry (and its
+    // `userData.cullCenter`) sitting in the render-origin space. It needs the origin
+    // to translate the second kind into the first, or it culls the whole level against
+    // the wrong universe once the player has walked far enough to trip a rebase.
+    //
+    // Null until `originRebase` is bound, which is the correct value: with no shift
+    // installed there is no second space and no translation is needed.
+    renderOrigin: () => {
+      const shift = renderOriginHolder.current;
+      if (shift === null) return null;
+      return { x: shift.getOriginX(), y: shift.getOriginY(), z: shift.getOriginZ() };
+    },
+  });
+  // LEFT ENABLED, and the line this replaces was a silent performance bug rather
+  // than a conservative default.
   //
-  // `update()` is registered in the tick list by `bootstrapClientRuntime.ts`; an
+  // `CullingSystem.registerForCulling` used to set `object.frustumCulled = false` on
+  // every mesh it adopts, so it could apply a DISTANCE limit as well as a frustum.
+  // That flag is read by the shadow pass as well as the main pass
+  // (`WebGLShadowMap.renderObject`: `! object.frustumCulled || _frustum.intersects…`),
+  // so the takeover also switched off per-LIGHT frustum rejection: every adopted mesh
+  // entered every shadow map regardless of whether the light could see it, and shadow
+  // cost tracked total scene size. With `setEnabled(false)` the takeover stayed in
+  // place and `update()` returned immediately, so the engine culling it disabled was
+  // off and the system replacing it was off too — every registered level mesh drawn
+  // every frame, including entirely behind the camera.
+  //
+  // `registerForCulling` no longer touches the flag, so the two failure modes are
+  // now the same one: distance culling, applied by a system that has to be ticked.
+  // `update()` is registered in the tick list by `bootstrapClientRuntime.ts`, and an
   // enabled system that is never ticked is the same failure with extra steps, so
   // that registration is not optional either.
   entityRenderer.setCullingSystem(cullingSystem);
@@ -338,13 +373,15 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
    *    zero-ambient-globals rule forbids. `null` keeps the loop byte-identical
    *    to its previous behaviour until the rebase is switched on deliberately.
    */
-  const renderOriginHolder: { current: RenderOriginShift | null } = { current: null };
 
   // Floating origin. Constructed and bound HERE, because this is the only scope
   // in which all three render entry points are simultaneously reachable: the
   // module-level `Renderer`, this function's own `renderingPipeline`, and the
   // holder the crunchy branch above reads. Binding them from three different
   // modules is the failure mode this single call exists to prevent.
+  //
+  // `renderOriginHolder` itself is declared up beside `CullingSystem`, which reads it
+  // through a closure — see the comment there.
   const originRebase = new OriginRebaseSystem();
   originRebase.bind({
     rendererModule: { setRenderOrigin },

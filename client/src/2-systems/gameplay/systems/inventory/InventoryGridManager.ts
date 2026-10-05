@@ -939,6 +939,11 @@ export class InventoryGridManager {
   private initInProgressForPlayer: string | null = null;
 
   private changeCallbacks: Array<(inv: GridInventory) => void> = [];
+  /**
+   * Subscribers to drops that were ACCEPTED, as opposed to `changeCallbacks`
+   * which also fires for a drop the server then refused. See `onDropCommitted`.
+   */
+  private dropCommittedCallbacks: Array<(instanceId: string) => void> = [];
   private catalogReadyCallbacks: Array<() => void> = [];
   private catalogLoaded = false;
   /**
@@ -1245,6 +1250,46 @@ export class InventoryGridManager {
     return () => {
       this.changeCallbacks = this.changeCallbacks.filter((c) => c !== cb);
     };
+  }
+
+  /**
+   * Subscribe to COMMITTED drops: instances that have genuinely left the bag.
+   *
+   * NOT the same signal as `onChange`, and the distinction is the whole point.
+   *
+   * `dropItem` removes the item optimistically and then talks to the server. If
+   * the server refuses, it restores the previous inventory and calls `_notify()`
+   * — so `onChange` fires for a drop that did not happen. Anything that acts on
+   * `onChange` as "this item is gone" therefore fires on a REJECTED drop too,
+   * and on the revert there is nothing to put the state back, because the
+   * consumer already acted destructively.
+   *
+   * That is the shape of the dropped-weapon bug: `WeaponSystem` kept its own
+   * `equippedInstanceId` pointing at a pistol that had left the bag, because
+   * nothing on any path told it. A consumer needs the commit, not the guess.
+   *
+   * Fired only from the branches of `dropItem` that ACCEPT the removal — the
+   * socket send, the offline accepts, and the confirmed REST response. Never
+   * from the two revert branches.
+   */
+  onDropCommitted(cb: (instanceId: string) => void): () => void {
+    this.dropCommittedCallbacks.push(cb);
+    return () => {
+      this.dropCommittedCallbacks = this.dropCommittedCallbacks.filter((c) => c !== cb);
+    };
+  }
+
+  /** Announce a committed drop to `onDropCommitted` subscribers. */
+  private _notifyDropCommitted(instanceId: string): void {
+    for (const cb of this.dropCommittedCallbacks) {
+      // One listener throwing must not abort the drop that already succeeded, and
+      // must not stop the remaining listeners from hearing about it.
+      try {
+        cb(instanceId);
+      } catch (error) {
+        console.warn('[InventoryGridManager] onDropCommitted subscriber threw:', error);
+      }
+    }
   }
 
   onCatalogReady(cb: () => void): void {
@@ -1699,7 +1744,10 @@ export class InventoryGridManager {
     // branch stops spawning and simply waits for `WORLD_OBJECT_PLACE`. Spawning it
     // here instead would mean two placements the moment that lands.
     if (this.socket !== null) {
-      if (this.socket.sendDrop(instanceId)) return true;
+      if (this.socket.sendDrop(instanceId)) {
+        this._notifyDropCommitted(instanceId);
+        return true;
+      }
     }
 
     try {
@@ -1722,8 +1770,12 @@ export class InventoryGridManager {
           // `droppedItemId`, not `instanceId`: the item was spliced out of the
           // inventory above, so the spawner cannot look it up any more.
           this.spawnLocalDropEntity(droppedItemId, dropPosition);
+          this._notifyDropCommitted(instanceId);
           return true;
         }
+        // REVERTED. Deliberately no `_notifyDropCommitted` — the item is going
+        // back in the bag, and a consumer that already dropped the weapon it held
+        // has no way to learn it should be re-equipped.
         this.inventory.items = prevItems;
         this.inventory.equipment = prevEquipment;
         syncEquippedFlags(this.inventory);
@@ -1737,6 +1789,7 @@ export class InventoryGridManager {
       // A CONFIRMED server drop already put the object in the world via
       // WORLD_OBJECT_PLACE. Spawning another one here would duplicate it.
       this._notify();
+      this._notifyDropCommitted(instanceId);
       return true;
     } catch (err) {
       const errMsg = (err as Error).message;
@@ -1745,9 +1798,11 @@ export class InventoryGridManager {
         // Same reason as the 404 branch above: the removal is accepted, so the
         // ground entity is this module's responsibility, not the server's.
         this.spawnLocalDropEntity(droppedItemId, dropPosition);
+        this._notifyDropCommitted(instanceId);
         return true;
       }
       console.warn(`[InventoryGridManager.dropItem] Server unreachable (${errMsg}) - reverting drop`);
+      // REVERTED — no `_notifyDropCommitted`. Same reason as the 404 branch.
       this.inventory.items = prevItems;
       this.inventory.equipment = prevEquipment;
       syncEquippedFlags(this.inventory);

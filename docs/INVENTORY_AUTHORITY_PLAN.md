@@ -333,6 +333,53 @@ stay in the local document — the arrangement is correct for this session and t
 is nothing better to fall back to — but the client stops believing the server owes
 it an echo.
 
+## Open: two archetype systems, and the half that is still lobby-driven
+
+Reported from play: hosting from the character-select screen, then entering the
+session, the player ends up on the frontier's archetype content rather than the sheet
+they built — and it changes further when an item is moved in the inventory.
+
+Both halves of that are visible in the code, and one of them is already documented as
+unfinished. The map, for whoever is working in there:
+
+**The two systems.**
+
+| | Player's own sheet | Lobby archetype |
+|---|---|---|
+| Written by | `AureliaCharacterSelect` → `player.local.archetype`, `players.local.archetype`, **and** `lobby.localPlayer.archetype` | same call, all three paths |
+| Reaches | **STATS** — `loadFrontierCharacterProfile()` → `applyProfileToSpawnLoadout` | **APPEARANCE** — `cloneTropicalHorrorAppearance` is still driven by the lobby's `archetypeId` |
+| Server | `resolveAuthoritativeCharacter` from `@shared/contracts` | not sent; travels on the join payload |
+
+The character-select writes all three paths, so `lobby.localPlayer.archetype` is **not**
+a second authority — it is where the player's own choice is stored. Reading it as "the
+lobby's answer" is the mistake that makes this look like a lobby-wins bug. It is not.
+
+**What is genuinely unfinished** is in `bootstrapClientRuntime.ts`, in the comment
+above the loadout resolver:
+
+> Appearance is deliberately NOT derived here. `cloneTropicalHorrorAppearance` is
+> still driven by the lobby's `archetypeId` … Until then, dropping it would reset
+> everyone's avatar for no reason.
+
+So appearance and stats come from **two different decisions**, and the UI consolidation
+that was supposed to merge them is not done. That is the seam. The consequence is
+predictable: a decision made on the appearance path survives a session, and any code
+that re-derives the loadout from the sheet will land the player on the frontier's kit
+while the avatar still reflects the sheet's look — or the reverse, depending on which
+listener ran last.
+
+**The rule to preserve when it is fixed:** appearance and stats are two decisions, so
+they need two explicit inputs — not one function that quietly prefers whichever it
+reads first. `mergeSpawnLoadoutWithArchetype` was deleted for exactly that shape (it
+overwrote nine of thirteen fields and ran last, so the loser won), and re-introducing a
+single merged writer would bring it back with a different name.
+
+**Not yet localised:** what reacts to an *inventory move*. `InventoryGridManager.moveItem`
+writes only `gridX/gridY` and sends; the loadout is rewritten by a listener on `_notify()`.
+Which listener has not been identified, and guessing has already cost three wrong
+answers here — it is `WeaponSystem`'s `INVENTORY_READY` bridge, `GASBridge`'s
+ability-grant path, or the toolbar. It needs a browser and a bisect, not a reading.
+
 ## Explicitly not in scope
 
 - **Per-slot meshes for the paper doll.** Nine slots need nine material/geometry

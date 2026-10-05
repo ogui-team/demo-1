@@ -209,6 +209,19 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
   inputRouter.setToolbarSystem(Engine.getToolbarSystem() ?? undefined);
   inputRouter.setPhysGun(Engine.getPhysGunSystem() ?? undefined);
 
+  // The E key. `handleKeyDown`'s game-context chain runs
+  // `physGun → interactionSystem → toolbarSystem → gameMode → play → combat`,
+  // and `interactionSystem` was the ONE routed slot with no setter at all — it
+  // was only ever set through `InputRouterConfig` by `EngineBootstrapper`, the
+  // path the app does not boot through. So the chain invoked `undefined`,
+  // short-circuited on the first missing handler, and E reached nothing: not
+  // pickup, not the toolbar, not combat. `PickupSystem` existed the entire time
+  // and was fully implemented; it was simply not in the chain.
+  //
+  // `bootstrapGameplayInteractionStack` runs before this module, so the instance
+  // is already bound here.
+  inputRouter.setInteractionSystem(Engine.getPickupSystem() ?? undefined);
+
   // ── PRIMARY TRIGGER (full-auto) ───────────────────────────────────────────
   //
   // Over the bus, not by handing the router the weapon system. `WeaponSystem` is

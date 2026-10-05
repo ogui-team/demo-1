@@ -228,6 +228,18 @@ interface CullingSystemAdapter {
 }
 
 /**
+ * What an injected position interpolator must provide.
+ *
+ * The method is named `update`, and it is named that because `InterpolationSystem`
+ * already has it — the previous stand-in was `{ interpolate: () => {} }`, so the
+ * port below is simultaneously the record of that mismatch.
+ */
+export interface InterpolationPort {
+  /** Returns a `Float32Array` of `activeCount * 3` XYZ triples. */
+  update(activeCount: number): Float32Array;
+}
+
+/**
  * Reusable breadth-first queue for rig traversal.
  *
  * Module-level on purpose: `setOcclusionVisibility` runs per entity per frame,
@@ -263,6 +275,27 @@ export class EntityRenderer {
    */
   private pendingAuthoredModelReloads: Map<string, Set<string>> = new Map();
   public kernel: any = null; // PUBLIC: SimulationKernel reference for DOD mesh syncing (can be injected)
+  /**
+   * Optional position interpolator, injected by whoever owns both.
+   *
+   * THIS USED TO BE `kernel.interpolationSystem`, and that was wrong twice over.
+   * A simulation kernel should not know that anything renders, and the field it
+   * held was a literal `{ interpolate: () => {} }` — an object whose only method
+   * was a name no caller invokes. `update()` below called `.update()` on it, so
+   * the moment this path ran at all it would have thrown; it never ran, because
+   * `update()` has exactly one call site (`EngineBootstrapper.ts:1309`) and
+   * `EngineBootstrapper` is not on the default boot route.
+   *
+   * `InterpolationSystem` (`2-systems/graphics/`) is a real, complete
+   * implementation and is still not wired — see that file. What changed here is
+   * that the affordance now sits on the CONSUMER, in the same layer as the class
+   * that would satisfy it, so wiring it is a call to `setInterpolationSystem`
+   * rather than a layer violation.
+   *
+   * `null` is the honest current state, and it is the correct rendering answer:
+   * `update()` falls back to the kernel's published read buffer.
+   */
+  private interpolationSystem: InterpolationPort | null = null;
 
   constructor(entityManager: EntityManager, scene: THREE.Scene, enableLogging: boolean = false, stateManager?: StateManager, kernel?: any) {
     this.entityManager = entityManager;
@@ -2428,6 +2461,17 @@ let geometry!: THREE.BufferGeometry;
   }
 
   /**
+   * Supply a position interpolator, or `null` to read raw kernel positions.
+   *
+   * Takes the port rather than the concrete `InterpolationSystem` so this file
+   * does not have to know which class fills it — the same reason `setKernel`
+   * takes `any`.
+   */
+  setInterpolationSystem(system: InterpolationPort | null): void {
+    this.interpolationSystem = system;
+  }
+
+  /**
    * Get Three.js mesh for entity
    */
   getMeshForEntity(entityId: string): THREE.Object3D | undefined {
@@ -2533,12 +2577,15 @@ let geometry!: THREE.BufferGeometry;
 
     // TICK INTERPOLATION: Get interpolated positions instead of raw kernel positions
     // This eliminates microsnapping caused by 60Hz kernel ticks vs 144fps rendering
-    let visualPositions = this.kernel.positions.getReadBuffer(); // Default to read buffer
+    //
+    // The raw read buffer is the DEFAULT, not the fallback: no interpolator is
+    // injected today (see `interpolationSystem`), so this is what actually runs.
+    let visualPositions = this.kernel.positions.getReadBuffer();
     const activeCount = this.kernel.entities.activeCount;
 
-    if (this.kernel.interpolationSystem) {
+    if (this.interpolationSystem) {
       // If interpolation system is available, use interpolated positions
-      visualPositions = this.kernel.interpolationSystem.update(activeCount);
+      visualPositions = this.interpolationSystem.update(activeCount);
     }
 
     const entityRegistry = this.kernel.entities;
@@ -2546,7 +2593,18 @@ let geometry!: THREE.BufferGeometry;
     // DEBUG: Count fallback meshes
     let fallbackMeshCount = 0;
     let failedDenseIndexCount = 0;
-    const samplePositions: Array<[EntityHandle, [number, number, number]]> = [];
+
+    // The diagnostic below fires on ~1.6% of frames, and it is the ONLY reader of
+    // these samples. Deciding whether to log BEFORE the loop — rather than after it,
+    // with the samples already built — is the whole difference between paying for
+    // them every frame and paying only on the frames that print.
+    //
+    // It was the other way round: the array, and up to five two-element arrays
+    // inside it, were allocated unconditionally on every frame, then 98% of the time
+    // dropped unread. `Engine.random.next()` is consumed either way so the sampling
+    // cadence is unchanged — moving the draw earlier must not shift which frames log.
+    const shouldLogSync = Engine.random.next() < 0.016;
+    const samplePositions: Array<[EntityHandle, [number, number, number]]> = shouldLogSync ? [] : [];
 
     // Iterate through all tracked meshes and update positions from kernel
     for (const [handle, mesh] of this.meshMap.entries()) {
@@ -2578,7 +2636,7 @@ let geometry!: THREE.BufferGeometry;
         mesh.position.set(x, y, z);
 
         // Sample first 5 for debugging
-        if (samplePositions.length < 5) {
+        if (shouldLogSync && samplePositions.length < 5) {
           samplePositions.push([handle as EntityHandle, [x, y, z]]);
         }
       } catch (error) {
@@ -2589,9 +2647,9 @@ let geometry!: THREE.BufferGeometry;
       }
     }
 
-    // DEBUG: Log sync status every 60 frames with sample positions
-    if (fallbackMeshCount > 0 && Engine.random.next() < 0.016) {
-      const interpolationStatus = this.kernel.interpolationSystem ? '[INTERPOLATED]' : '[RAW]';
+    // DEBUG: Log sync status with sample positions
+    if (fallbackMeshCount > 0 && shouldLogSync) {
+      const interpolationStatus = this.interpolationSystem ? '[INTERPOLATED]' : '[RAW]';
       console.log(`[EntityRenderer] Syncing ${fallbackMeshCount} meshes ${interpolationStatus} | Samples: ${samplePositions.map(([h, [x, y, z]]) => `h${h}@(${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)})`).join(', ')}`);
     }
   }

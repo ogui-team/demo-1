@@ -140,7 +140,19 @@ export function socketRejectionFor(failure: GameApiJwtFailure | null): { code: s
   if (failure === 'expired') {
     return {
       code: 'AUTH_EXPIRED',
-      message: 'Auth token expired. Fetch POST /auth/refresh and reconnect.',
+      // "Fetch POST /auth/refresh and reconnect" was advice a GUEST could not follow, and
+      // it is the text a player sees when it goes wrong.
+      //
+      // `/auth/refresh` mints from a server-side session delivered as an HttpOnly cookie.
+      // A guest has no session, so the endpoint answers 401 for them by design — which
+      // made the instruction a dead end that looked like a fix. It also said nothing
+      // about what actually happens next, so a locked-out player had no idea the
+      // client was about to drop the dead token and continue as a guest.
+      //
+      // So: the code stays `AUTH_EXPIRED` (it is the client's cue to fetch a new token,
+      // and the forged cases must never reach this path), and the message says what
+      // will really happen.
+      message: 'Auth token expired. The client will discard it and continue as a guest.',
     };
   }
   return {

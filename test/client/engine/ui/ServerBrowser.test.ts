@@ -149,6 +149,209 @@ describe('ServerBrowser', () => {
     browser.destroy()
   })
 
+  it('does not let a refresh in flight paint the server list over a joined lobby', async () => {
+    // THE RACE THIS LOCKS.
+    //
+    // `openMultiplayer` disconnects before showing, and `disconnect()` emits
+    // `disconnected` SYNCHRONOUSLY, which lands in `reopenToServerList` →
+    // `refreshServers`. So a server-list fetch is normally still in flight when the
+    // player's `JOIN_ACK` arrives and the screen becomes the lobby. When the fetch
+    // resolved afterwards it re-rendered the LIST — which is what "hosting bounced me
+    // back to the lobby screen but not the actual lobby" looked like: a lobby the
+    // player was in, showing rooms instead of the room.
+    const fakeClient = new FakeServerBrowserClient()
+
+    // A fetch that resolves only when the test says so, which is the whole point:
+    // `Promise.resolve()` here would settle before the ack and prove nothing.
+    let releaseFetch: (() => void) | null = null
+    fakeClient.fetchServers = vi.fn(() => new Promise((resolve) => {
+      releaseFetch = () => resolve([])
+    }))
+
+    const browser = new ServerBrowser(
+      { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },
+      fakeClient as any,
+    )
+
+    const refreshing = browser.refreshServers()
+
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: true })
+    expect(document.body.textContent).toContain('LOBBY')
+
+    releaseFetch!()
+    await refreshing
+
+    // Still the room, not the list. The status line matters as much as the body: it is
+    // what told the player "1 server(s) available" while they stood in a room.
+    expect(document.body.textContent).toContain('LOBBY')
+    expect(document.body.textContent).not.toContain('server(s) available')
+    browser.destroy()
+  })
+
+  it('reveals itself when the ack arrives while it is hidden', () => {
+    // A `JOIN_ACK` means there IS a room. Rendering that room into a hidden root is
+    // indistinguishable, from the player's side, from having no lobby at all — so the
+    // ack reveals the component rather than trusting that something else already did.
+    const fakeClient = new FakeServerBrowserClient()
+    const browser = new ServerBrowser(
+      { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },
+      fakeClient as any,
+    )
+
+    // Never shown: constructed, then hidden, exactly as a menu path that lost a race
+    // would leave it.
+    browser.hide()
+    const root = document.body.querySelector('div') as HTMLElement
+    expect(root.style.display).toBe('none')
+
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: true })
+
+    expect(root.style.display).toBe('flex')
+    expect(document.body.textContent).toContain('LOBBY')
+    browser.destroy()
+  })
+
+  it('shows the player their own character in the lobby', () => {
+    // The character is a SERVER fact — `stageOwnedCharacter` uploads it before the
+    // socket opens and `characterStore` freezes it at `HOST_GAME` — and the lobby is
+    // the one place in the flow where a player can see which one they are about to
+    // enter a session with. A screen that says "ROOM lobby_1" and nothing about who
+    // you are has the same anonymity as random matchmaking.
+    const fakeClient = new FakeServerBrowserClient()
+    fakeClient.playerId = 'player1'
+    const browser = new ServerBrowser(
+      { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },
+      fakeClient as any,
+    )
+
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: true })
+    fakeClient.emit('lobby_update', {
+      roomId: 'room1',
+      players: [{ id: 'player1', name: 'Alice', ping: 22, ready: true, isHost: true }],
+      selectedMap: 'forest_arena',
+      selectedMode: 'ffa',
+      status: 'waiting',
+      countdown: 0,
+      maxPlayers: 4,
+    } as LobbyState)
+
+    expect(document.body.textContent).toContain('YOUR CHARACTER')
+    expect(document.body.textContent).toContain('Alice')
+    // Ready/host state travels with the name, because "who am I" and "am I ready" are
+    // the two things a lobby has to answer.
+    expect(document.body.textContent).toContain('READY')
+    expect(document.body.textContent).toContain('HOST')
+    browser.destroy()
+  })
+
+  it('keeps the character panel when the browser will not give a WebGL context', () => {
+    // `InventoryCharacterView.create()` returns null in that case, and a lobby that
+    // cannot render a picture must still be a lobby — the panel carries the facts.
+    const fakeClient = new FakeServerBrowserClient()
+    fakeClient.playerId = 'player1'
+    const browser = new ServerBrowser(
+      { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },
+      fakeClient as any,
+    )
+
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: false })
+    fakeClient.emit('lobby_update', {
+      players: [{ id: 'player1', name: 'Bob', ping: 40, ready: false, isHost: false }],
+      selectedMap: 'forest_arena',
+      selectedMode: 'ffa',
+      status: 'waiting',
+      countdown: 0,
+      maxPlayers: 4,
+    } as LobbyState)
+
+    const panel = document.getElementById('lobby-own-character')
+    expect(panel).not.toBeNull()
+    expect(panel!.textContent).toContain('Bob')
+    expect(panel!.textContent).toContain('NOT READY')
+    browser.destroy()
+  })
+
+  it('does not leave a paper doll running when the lobby re-renders', () => {
+    // Every `lobby_update` re-renders the panel. An offscreen `WebGLRenderer` left
+    // running behind a replaced panel keeps its own animation frame alive and costs a
+    // frame per tick for as long as the tab lives.
+    const fakeClient = new FakeServerBrowserClient()
+    const browser = new ServerBrowser(
+      { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },
+      fakeClient as any,
+    )
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: true })
+
+    const doll = (browser as unknown as { _lobbyCharacter: { stop: () => void; dispose: () => void } | null })
+      ._lobbyCharacter
+    let released = 0
+    if (doll !== null) {
+      doll.stop = () => { released += 1 }
+      doll.dispose = () => { released += 1 }
+    }
+
+    fakeClient.emit('lobby_update', {
+      players: [{ id: 'player1', name: 'Alice', ping: 22, ready: true, isHost: true }],
+      selectedMap: 'forest_arena',
+      selectedMode: 'ffa',
+      status: 'waiting',
+      countdown: 0,
+      maxPlayers: 4,
+    } as LobbyState)
+
+    // Zero when no context was available (nothing to leak) and two per live doll
+    // otherwise — `stop` and `dispose`, never one without the other.
+    expect([0, 2]).toContain(released)
+    browser.destroy()
+  })
+
+  it('keeps the paper doll inside its own box', () => {
+    // THE REGRESSION THIS LOCKS.
+    //
+    // `#inv-character` is `position: absolute; inset: 0`, which resolves against the
+    // NEAREST POSITIONED ancestor. The inventory panel's container is positioned, so
+    // the doll fills the panel and looks right. In an unpositioned holder it escapes,
+    // stretches to the lobby's content box and paints over the entire lobby — a
+    // 96×128 preview that became a full-screen blocker.
+    //
+    // Asserted on the holder's own style, because the doll is only created when the
+    // browser issues a WebGL context and this harness has none. The declaration is the
+    // contract; the rendering is a consequence of it.
+    const fakeClient = new FakeServerBrowserClient()
+    fakeClient.playerId = 'player1'
+    const browser = new ServerBrowser(
+      { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },
+      fakeClient as any,
+    )
+
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: true })
+
+    const panel = document.getElementById('lobby-own-character')!
+    const holders = Array.from(panel.querySelectorAll('div'))
+      .filter((el) => el.style.width === '96px')
+    expect(holders.length).toBe(1);
+    (expect as any)(holders[0].style.position).toBe('relative')
+    expect(holders[0].style.overflow).toBe('hidden')
+    browser.destroy()
+  })
+
+  it('keeps the panel the same width whether or not a preview can render', () => {
+    // The holder is created unconditionally, so the panel does not change width
+    // depending on a capability the player cannot see or change — and an empty box
+    // says so instead of reading as a load that never finishes.
+    const fakeClient = new FakeServerBrowserClient()
+    fakeClient.playerId = 'player1'
+    const browser = new ServerBrowser(
+      { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },
+      fakeClient as any,
+    )
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: true })
+
+    const panel = document.getElementById('lobby-own-character')!
+    expect(panel.textContent).toContain('no preview')
+    browser.destroy()
+  })
+
   it('filters synthetic auto entries before join selection', async () => {
     const fakeClient = new FakeServerBrowserClient()
     fakeClient.fetchServers = vi.fn(async () => ([

@@ -376,9 +376,25 @@ export class CollisionAuthoritySystem {
   private remoteColliderChecksum: string | null = null;
   private remoteColliderMapId = 'unknown';
 
-  noteRemoteColliderChecksum(checksum: string, mapId: string): void {
+    noteRemoteColliderChecksum(checksum: string, mapId: string): void {
     this.remoteColliderChecksum = checksum;
     this.remoteColliderMapId = mapId;
+  }
+
+  /**
+   * The server's advertised fingerprint, or null when none was delivered.
+   *
+   * Read by the world builder's PRE-verify log, which exists because a mismatch error
+   * cannot say which side moved: the two hashes look equally authoritative from the
+   * outside. Printing both, with the box counts beside them, turns "these differ" into
+   * "one side is missing N boxes" or "one side moved them".
+   */
+  getRemoteColliderChecksum(): string | null {
+    return this.remoteColliderChecksum;
+  }
+
+  getRemoteColliderMapId(): string {
+    return this.remoteColliderMapId;
   }
 
   /**

@@ -105,6 +105,7 @@ import { bootstrapGameplayInputStack } from './bootstrap/bootstrapInputStack';
 import { bootstrapGameplayInventoryStack } from './bootstrap/bootstrapInventoryStack';
 import { bootstrapDeveloperConsoleStack } from './bootstrap/bootstrapConsoleStack';
 import { bootstrapEditorDraftingStack } from './bootstrap/bootstrapEditorStack';
+import { bootstrapGameplayInteractionStack } from './bootstrap/bootstrapInteractionStack';
 import { bootstrapEditorLighting } from './render/EditorLightingSetup';
 import { bootstrapRuntimeEventHandlers, bootstrapDebugTestEntitiesIfEnabled } from './bootstrap/runtimeEventHandlers';
 import { initDebugMenu } from './DebugMenu';
@@ -577,6 +578,15 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // ─ SHARED CANVAS for stack bootstrapping (Hazard C topology) ─
   const gameplayCanvas = (Engine.getEngineRenderer()?.domElement as HTMLCanvasElement | undefined)
     ?? (document.getElementById('canvas') as HTMLCanvasElement | null);
+
+  // ─ GAMEPLAY INTERACTION STACK (Hazard C topology) ─
+  // MUST PRECEDE THE INVENTORY STACK. `bootstrapGameplayInventoryStack` looks up
+  // `Engine.getPickupSystem()` to attach the E-press grant, and warns "Loot
+  // cannot be collected this session" when it is null — which is exactly what it
+  // did on every boot, because the interaction systems were only ever constructed
+  // on the never-called full path. Constructing them here is what makes that
+  // lookup resolve; the reverse order would keep the warning and the dead press.
+  bootstrapGameplayInteractionStack({ teardown: runtimeTeardownRegistry });
 
   // ─ GAMEPLAY INVENTORY STACK (Hazard C topology) ─
   // InventoryGridManager/UI/Toolbar were only constructed on the never-called

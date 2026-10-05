@@ -118,6 +118,103 @@ Two rules fall out of that third row, and both are about tests:
   check: a source-scanning test whose region extraction silently matched nothing
   passes on any input whatsoever, including the bug.
 
+And one found 2026-10-05, the purest instance of the shape yet — because the code
+was *correct*, and every test written about it passed.
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| E does not pick anything up. Drop and inventory work. | `InteractionManager` and `PickupSystem` are complete, and `PickupSystem.grant.test.ts` passes | Three independent breaks, each reproducing the identical symptom. (1) `bootstrapCoreEngine` binds `interactionManager: null, pickupSystem: null`; the only construction was in `EngineBootstrapper`, reachable solely via `Engine.init()`, which has no call site. (2) Neither `update()` had a call site *anywhere* — a proximity target is a per-frame answer, and a system nobody ticks has none. (3) `InputRouter.interactionSystem` was constructor-ONLY, so the live route could not fill it and the `physGun → interactionSystem → …` chain short-circuited on `undefined`. |
+| Drop the last weapon; it stays in the viewport and is still shootable | `resolveHeldModelKey` reads the toolbar, which is the documented source of truth for the held item | It read `?.getActiveSlot()?.itemId` and fell through to `weaponSystem.getEquipped()` on a *falsy* result — which cannot tell "no toolbar" from "empty slot". And the stale store had an answer, because nothing ever told `WeaponSystem` the weapon was gone: `_notify()` reaches the toolbar, `ToolbarSystem._activateSlot` **refuses an empty slot**, so `activeSlotCallbacks` never fired. `removeWeapon` existed for exactly this, with zero call sites. |
+
+Four rules, and the first two are new:
+
+- **A correct answer to a question nobody asked is still a dead feature.** The
+  `||`-chain in `handleKeyDown` was right; the handler was not in it. Walk the
+  chain to its leaf and prove a handler is actually bound at the end — do not
+  read the dispatch logic and infer it works.
+- **"Constructed" is not "wired", and "wired" is not "ticked".** Three separate
+  pieces of evidence, each of which can be present alone and mean nothing.
+- **An optimistic local removal is not a fact.** `dropItem` removes the item and
+  only then asks the server; on refusal it restores and calls `_notify()`. So
+  `onChange` fires for a drop that did not happen, and any consumer that acts on
+  it destructively has nothing to restore from. That is why the fix introduced
+  `onDropCommitted`, fired only from the branches that *accept* the removal —
+  never from the two revert branches. If you wire a listener to `onChange`, ask
+  whether a revert can happen after it fires.
+- **`const`-only is not a synonym for read-only, and `if (x)` is not a
+  distinction.** The fourth row's resolver collapsed "absent" and "present but
+  empty" into one branch. When two different states read the same way through a
+  chain of optional accesses, the chain is the bug.
+
+And two found on 2026-10-05 while chasing a frame-rate ceiling, both of which are
+the *silent* half of this list again — no error, no dropped-frame warning, and in
+one case the per-system profiles were all green because the cost was not in a
+system at all.
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| ~15 FPS; every per-system profile healthy | `CullingSystem.registerForCulling` sets `frustumCulled = false` "because we handle culling" — and it did, for the distance limit a frustum cannot express | three.js reads that SAME flag in `WebGLShadowMap.renderObject`, where it guards a **different** frustum against a **different** camera: `! object.frustumCulled \|\| _frustum.intersectsObject( object )`. Clearing it therefore switched off per-**light** shadow rejection. Every adopted mesh entered every shadow map regardless of whether the light could see it, so shadow cost scaled with *total* scene size (~31k instanced props plus every mob's ~15 meshes) instead of visible geometry. A `PointLight` shadow is six cube faces, so the second row's bug multiplied it by six. |
+| A sun authored as a sun cost six full-scene depth passes per frame | `createLightEntry` was `if (data.type === 'spot') { … } else { PointLight }`, and `LightComponentType` was `'point' \| 'spot'` — so the `else` looked exhaustive | Component data is not validated on the way in, and `WorldBuildService` wrote `type: 'directional'`, a value the union did not contain. The unrecognised string fell into the catch-all and became an **infinite-range shadow-casting `PointLight`** (six cube faces at 1024², 500 m far plane). A sun, six face-renders deep. |
+
+Three rules, and all three are about *what a flag or a branch is actually read by*:
+
+- **A flag is owned by every reader of it, not by the writer.** `frustumCulled`
+  looked like a private toggle between "three.js culls" and "we cull". It is read
+  by two subsystems, one of which the writer had never heard of. Before clearing a
+  boolean that hands control of something to your system, grep for the read — and
+  grep *outside your own layer*. The shadow pass is a second consumer of the render
+  graph that no amount of profiling the systems will ever show you.
+- **Clearing a flag you were assigned is only free if you re-implement every
+  reader's job.** `CullingSystem` kept running its own frustum test and writing
+  `visible`, so nothing looked different in the main pass — which is precisely why
+  the regression is invisible from the code that made it. Compare against the
+  reader, not against your own intent.
+- **`else` on a `type` field is not exhaustiveness.** The union says two members;
+  the data is JSON. A branch that discriminates on `type`/`kind`/`tag` and falls
+  through to a *different constructed type* is a black hole wearing a type
+  signature — see `black-hole-classifier-default` in §4 for the `default:` variant.
+  Enumerate every kind, and make the residual return `null` and log.
+
+The flag shape is now guarded by a rule and by a test; the classifier shape by the
+other one:
+
+- `type-discriminating-catch-all-else` in `scripts/validate-agent-doctrine.mjs`,
+  with its failure case and four legitimate cases (same-type `else`, an `else` that
+  already throws, a non-discriminating `if`, and the fixed `switch`) in
+  `test/runtime/AgentDoctrineValidator.test.ts`. It fires once on the real tree, at
+  `VisualStyle.ts:306` — whose `_applyFog` has the identical shape, on a class
+  that turns out to have no construction site outside its own file.
+- `test/client/gameplay/CullingSystem.selftest.test.ts` runs
+  `CullingSystem.selftest.ts` under vitest. That self-test is a **boot-path**
+  instrument and was never wired into the runner, so every one of its cases could
+  be wrong and the suite stayed green — the `PlayerIdAuthority` trap with the sign
+  flipped. Rewriting a self-test that CI never executes is how a self-test rots.
+- `test/client/gameplay/LightingSystem.lightType.test.ts` for the classifier.
+  Both suites were mutation-checked: reintroducing each bug fails 3 and 5 tests
+  respectively. A regression test that cannot fail is worse than no test, because it
+  buys the reading.
+
+One more lesson from the second row, which is about the *type* rather than the
+value: `LightMapEntry` was `{ light: THREE.Light; target?: Object3D }`, and
+assigning a target meant casting to `THREE.SpotLight`. That cast was sound only
+while `spot` was the single target-bearing kind. Adding a second one made it a lie
+the compiler could not catch, so the entry became a **discriminated union** and
+`entry.type` is now the thing that narrows `entry.light`. When a field is load-
+bearing for narrowing, it has to be in the type system, not in a comment.
+
+**This shape is guarded by a test, not a validator rule, and that was the
+hard part.** Two candidate `validate-agent-doctrine.mjs` rules were written and
+both were wrong: "a routed slot with no setter is unreachable" fires on four
+slots that are legitimately bound from the constructor config
+(`InputRouter.ts:128-131`), and "a routed slot no `new InputRouter({…})` passes"
+has to answer *is that call site reachable* — which is the very question that
+caused the bug. The guard is
+`test/client/gameplay/InteractionWiring.guard.test.ts`, which asserts against the
+actual live bootstrap call sites **and their relative order** (the interaction
+stack must be constructed before the inventory stack, or the pickup grant attaches
+to nothing). Order and call sites are facts a regex can check; reachability is
+not.
+
 ---
 
 ## 4. The Doctrine Gate

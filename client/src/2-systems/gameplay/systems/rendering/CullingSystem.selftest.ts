@@ -2,29 +2,31 @@
 //
 // CULLING/LOD/BATCHING — THE SELF-TEST, AND WHY IT EXISTS
 // =======================================================
-// `CullingSystem` takes over two responsibilities the renderer used to have:
-// `registerForCulling` sets `object.frustumCulled = false` on everything it adopts
-// (because it applies a DISTANCE limit as well as a frustum), so the engine's own
-// culling is off from that moment on. Every visual property after that belongs to
-// this file alone.
+// `CullingSystem` applies a per-object DISTANCE limit — the one thing a camera
+// frustum cannot express — and writes `mesh.visible` to enforce it. It does NOT
+// own `mesh.frustumCulled`; three.js does.
 //
-// That used to be a ONE-WAY door with no compile-time protection: nothing handed
-// the object back, so `unregisterForCulling` and `dispose` left adopted meshes with
-// `frustumCulled === false` and no manager — drawn every frame, counted by nothing.
-// Both now return the takeover, and the cases below pin that they do.
+// It used to own it. `registerForCulling` set `frustumCulled = false` so this
+// system "handled" culling itself, and that belief was half wrong in a way that
+// cost the shadow pass. three.js reads the same flag in two places: `projectObject`
+// against the main camera, and `WebGLShadowMap.renderObject` against EACH LIGHT's
+// camera. Clearing it therefore did not just stand down the main-camera test — it
+// disabled per-light shadow rejection, so every adopted mesh entered every shadow
+// map whether or not the light could see it. Shadow cost tracked total scene size
+// instead of visible geometry, and none of it showed up in a per-system profile
+// because it all happened inside `renderer.render()`.
 //
-// What is STILL a one-way door is the system never being ticked. Registration is
-// what switches three.js off; if `update()` is never called, nothing switches it
-// back on, and the state is indistinguishable from normal at a glance. If the
-// system stops updating, or a `userData` key is misspelled, NOTHING throws and
-// NOTHING logs: the meshes are simply all drawn, every frame, including the ones
-// behind the camera. `EngineBootstrapCore` carries a long comment about having
-// shipped exactly that, and a boot path that left the system disabled hit it again.
+// So the takeover is gone, and these cases now assert that it STAYS gone: a test
+// guarding a capability that no longer exists passes forever and proves nothing.
+// What remains is the load-bearing risk, which is that this system is never
+// ticked. Registration no longer switches three.js off, so if `update()` stops
+// running the meshes simply stop being distance-culled — a visible degradation
+// rather than a total one, but still silent. That is what most of these cases do:
+// assert on `mesh.visible` after a tick, never on a return value.
 //
 // A silent performance bug cannot be caught by a test that asserts on a return
 // value, because there is no return value. It can only be caught by asserting on
-// `mesh.visible` and `mesh.frustumCulled` after a tick, which is what most of the
-// cases below do.
+// the scene-graph state after a tick, which is what the cases below do.
 //
 // WHY THE `Engine` GLOBAL IS MOUNTED HERE
 // ---------------------------------------
@@ -133,7 +135,7 @@ export function runCullingSystemSelfTest(): SelfTestResult {
   const culling = new CullingSystem(camera, scene, 0);
 
   try {
-    /* ── 1. the takeover ─────────────────────────────────────────────────── */
+    /* ── 1. the flag this system does NOT own ───────────────────────────── */
 
     {
       const mesh = makeBox();
@@ -143,9 +145,12 @@ export function runCullingSystemSelfTest(): SelfTestResult {
       culling.registerForCulling(mesh);
       cases.push(
         check(
-          'takeover: registering disables three.js frustum culling',
-          mesh.frustumCulled === false,
-          `frustumCulled=${String(mesh.frustumCulled)} — if this is true the engine draws the mesh AND this system hides it, and the two disagree`,
+          'ownership: adopting a mesh leaves three.js frustum culling switched on',
+          mesh.frustumCulled === true,
+          `frustumCulled=${String(mesh.frustumCulled)} — three.js reads this in TWO places: projectObject, and `
+          + 'WebGLShadowMap.renderObject against each light\'s camera. Clearing it here does not just stand down '
+          + 'the main-camera test, it turns off per-LIGHT shadow rejection, so every adopted mesh enters every '
+          + 'shadow map regardless of whether the light can see it.',
         ),
       );
 
@@ -310,10 +315,13 @@ export function runCullingSystemSelfTest(): SelfTestResult {
 
       /* ── 5. disabling ───────────────────────────────────────────────────── */
 
-      // The failure this system actually shipped: `setEnabled(false)` restores
-      // visibility and stops the pass, while `registerForCulling` has already
-      // turned three.js culling off. So a DISABLED system means nothing is culled
-      // at all. The restoration must therefore be total apart from `forceHidden`.
+      // The failure this system actually shipped: `setEnabled(false)` stops the
+      // pass, so the DISTANCE limit is no longer enforced and objects past
+      // `cullMaxDistance` come back. The restoration must therefore be total apart
+      // from `forceHidden`. (An earlier version of this case also asserted the
+      // `frustumCulled` handover; that flag is no longer this system's to hand
+      // over, and asserting it here would guard a capability that no longer exists
+      // — a test that can no longer fail is worse than no test.)
       culling.setEnabled(false);
       const behindHidden = behind.visible;
       const sideHidden = side.visible;
@@ -321,9 +329,10 @@ export function runCullingSystemSelfTest(): SelfTestResult {
       const forcedStillHidden = forced.visible === false;
       cases.push(
         check(
-          'disable: the takeover is handed BACK to three.js',
+          'disable: the flag this system does not own is left alone',
           behind.frustumCulled === true && side.frustumCulled === true && unbounded.frustumCulled === true,
-          `behind.frustumCulled=${String(behind.frustumCulled)} — an adopted object left with frustumCulled false and no system managing it is the total failure: nothing culls, everything is drawn`,
+          `behind.frustumCulled=${String(behind.frustumCulled)} — setEnabled must not write a flag it never set, `
+          + 'or a teardown/reload cycle slowly overrides every deliberate frustumCulled=false in the scene',
         ),
       );
       culling.update(0);
@@ -352,13 +361,13 @@ export function runCullingSystemSelfTest(): SelfTestResult {
       );
       cases.push(
         check(
-          'disable: re-enabling takes the takeover again',
-          behind.frustumCulled === false,
-          `frustumCulled=${String(behind.frustumCulled)} — the handover has to be symmetric or the second disable leaves the scene unmanaged`,
+          'disable: re-enabling does not touch frustumCulled in either direction',
+          behind.frustumCulled === true,
+          `frustumCulled=${String(behind.frustumCulled)} — the handover has to be gone in both directions, or the second disable leaves the scene unmanaged`,
         ),
       );
 
-      /* ── 5b. unregistering gives the object back ────────────────────────── */
+      /* ── 5b. unregistering stops managing the object ───────────────────── */
 
       {
         const adopted = makeBox();
@@ -366,21 +375,21 @@ export function runCullingSystemSelfTest(): SelfTestResult {
         scene.add(adopted);
         culling.registerForCulling(adopted);
         culling.update(0);
-        const tookOver = adopted.frustumCulled === false;
 
         culling.unregisterForCulling(adopted.uuid);
         culling.update(0);
         cases.push(
           check(
-            'unregister: the object goes back to three.js culling',
-            tookOver && adopted.frustumCulled === true,
-            `frustumCulled after unregister=${String(adopted.frustumCulled)} — dropping the entry without restoring it leaves an object no culler manages: drawn every frame, counted by nothing`,
+            'unregister: the flag this system does not own is not "restored"',
+            adopted.frustumCulled === true,
+            `frustumCulled after unregister=${String(adopted.frustumCulled)} — a write here would clobber an object that another `
+            + 'system deliberately set frustumCulled=false on (VFXMaker, Proxy2DManager) simply for being deregistered',
           ),
         );
         cases.push(
           check(
             'unregister: a deregistered object is no longer touched',
-            adopted.visible === true && adopted.frustumCulled === true,
+            adopted.visible === true,
             `visible=${String(adopted.visible)} — after deregistration visibility belongs to three.js again`,
           ),
         );
@@ -507,13 +516,13 @@ export function runCullingSystemSelfTest(): SelfTestResult {
         );
 
         const registeredInSceneBefore = scene.children.includes(mesh);
-        const takeoverBefore = mesh.frustumCulled;
         culling.dispose();
         cases.push(
           check(
-            'dispose: every adopted object goes back to three.js',
-            takeoverBefore === false && mesh.frustumCulled === true,
-            `frustumCulled=${String(mesh.frustumCulled)} — teardown runs on every hot reload against the SAME scene, so an object left switched off is never adopted again by the next runtime`,
+            'dispose: teardown does not write frustumCulled',
+            mesh.frustumCulled === true,
+            `frustumCulled=${String(mesh.frustumCulled)} — dispose runs on every hot reload against the SAME scene, so a write here `
+            + 'would re-assert "always draw" over every deliberate frustumCulled=false in the world, once per reload, silently',
           ),
         );
         cases.push(

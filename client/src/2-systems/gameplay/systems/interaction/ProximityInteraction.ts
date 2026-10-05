@@ -126,6 +126,26 @@ export class ProximityInteraction {
     return this._current;
   }
 
+  /**
+   * Forget the current target outright, including the pending candidate.
+   *
+   * Needed when the question itself stops being meaningful — the P-editor swaps
+   * in an orthographic camera, so there is no player position to measure a radius
+   * from. Clearing only the reported target is not enough and is actively
+   * dangerous: `PickupSystem.handleKeyDown` reads `getProximityTarget()`, so a
+   * stale target left here still lets E collect an item through a camera that is
+   * not rendering anything, while the highlight correctly shows nothing.
+   *
+   * The candidate is cleared too, so re-acquiring the same entity after the
+   * camera returns goes through the full stability window rather than snapping
+   * straight back to a target that was promoted under the previous camera.
+   */
+  clearTarget(): void {
+    this._current = null;
+    this._candidateId = null;
+    this._candidateTimer = 0;
+  }
+
   /** Change the detection radius at runtime (e.g. for crouching, items, etc.) */
   setRadius(r: number): void {
     this.radius = r;

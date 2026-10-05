@@ -3668,7 +3668,17 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         intensity: 4.2,
         distance: 14,
         decay: 2,
-        castShadow: true,
+        // FALSE, and deliberately so. A `PointLight` shadow is SIX cube faces —
+        // six full-scene depth passes per frame, per projectile in flight — so a
+        // fireball casting shadows costs six times what the world's directional sun
+        // costs, several times over, for a 14 m light on a moving object.
+        //
+        // This said `true` while the projectile's own visual mesh two blocks up says
+        // `castShadow: false` (line 3652): the author had already decided the
+        // fireball does not cast, and the light contradicted it. Its two sibling
+        // projectile lights — the ice shard at 1610 and the generic one at 4710 —
+        // both already opt out, so this was the odd one out rather than a policy.
+        castShadow: false,
       }).data,
     });
     entity.addComponent({

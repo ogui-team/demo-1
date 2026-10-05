@@ -42,6 +42,24 @@ const SERVER_DROP_ENTITY_TYPE = 'WorldItem';
 const MAX_DROP_QUANTITY = 999;
 
 /**
+ * Upper bound on how far into the future a drop's `availableAt` may plausibly sit.
+ *
+ * The server's own cool-down is `PICKUP_COOLDOWN_MS = 2500`
+ * (`server/src/actor/FrontierLootTable.ts:123`). This is deliberately an order of
+ * magnitude looser rather than a re-declaration of that constant: the two live in
+ * different packages, the client must not import a server constant to validate
+ * server data, and a clock offset between two machines is exactly the case this
+ * tolerance exists for.
+ *
+ * Its real job is refusing an AUTHORED value. `spawnOrUpdateRemoteObject` also
+ * handles world objects clients create themselves, so a client that puts
+ * `availableAt: 1e15` on the wire would otherwise make its own drop permanently
+ * uncollectable. A number that far out is not a cool-down; it is a denial of
+ * service, and "not ready in 31700 years" is not a message worth showing anyone.
+ */
+const MAX_REASONABLE_PICKUP_COOLDOWN_MS = 30_000;
+
+/**
  * Largest tessellation count a remote object may ask for.
  *
  * `EntityRenderer` feeds `geometry.segments` straight into
@@ -101,6 +119,17 @@ interface WorldObjectData {
     kind?: string;
     itemId?: string;
     quantity?: number;
+    /**
+     * Epoch ms before which the server will refuse a pickup of this drop.
+     *
+     * Present only on `kind: 'loot_drop'` objects the server placed, and set to
+     * `now + PICKUP_COOLDOWN_MS`. Declared rather than read through an index
+     * signature because it is load-bearing: it decides whether E works, and a
+     * field that decides behaviour while living only in a comment — or only as an
+     * untyped `[k: string]` — is a field nobody can check the type of at the one
+     * place the decision is made.
+     */
+    availableAt?: number;
   };
   /**
    * Who the server says is carrying this, or null when it is at rest.
@@ -591,6 +620,38 @@ export class WorldObjectAuthorityService {
         entityId: entity.id,
       });
     } else {
+      // The server's pickup unlock time, carried onto the component so
+      // `PickupSystem` can answer "may this be taken yet?" at press time.
+      //
+      // It arrives in the SAME metadata as `itemId` and `quantity`, stamped by
+      // `_placeLootDrop` as `now + PICKUP_COOLDOWN_MS`. Until this line existed
+      // the field reached the client and was dropped on the floor: `availableAt`
+      // appeared nowhere in `client/src` except the rejection parser, so the
+      // prompt appeared instantly and the first press was refused for 2.5 s.
+      //
+      // Validated the same way `quantity` is, because it is remote data: a
+      // non-finite or absurd value must not become a permanent lockout. `Number.isFinite`
+      // alone is not enough — a client that authors its own world object could
+      // send `availableAt: 1e15` and make the item uncollectable for ~31 years,
+      // which is a denial of service, not a cool-down.
+      const rawAvailableAt = obj.metadata.availableAt;
+      const serverNow = engineTime.now();
+      const hasCooldown =
+        typeof rawAvailableAt === 'number'
+        && Number.isFinite(rawAvailableAt)
+        && rawAvailableAt > 0
+        // Anything further out than the server's own cooldown window is not a
+        // cool-down, it is junk or an attack. Measured against the server's clock
+        // only to establish plausibility; the client clock may legitimately lag.
+        && rawAvailableAt - serverNow <= MAX_REASONABLE_PICKUP_COOLDOWN_MS;
+
+      if (rawAvailableAt !== undefined && !hasCooldown) {
+        console.warn(
+          '[WorldObjectAuthorityService] Server drop carried an implausible availableAt; ignoring it',
+          { authorityId: obj.id, availableAt: rawAvailableAt, serverNow },
+        );
+      }
+
       entity.addComponent({
         name: 'interactable',
         data: {
@@ -600,6 +661,12 @@ export class WorldObjectAuthorityService {
           highlightable: true,
           itemId,
           quantity,
+          // Spread so the key is genuinely ABSENT when there is no cool-down,
+          // rather than present-and-undefined. `cooldownRemainingMs` reads
+          // `typeof … === 'number'`, and `availableAt: undefined` would satisfy
+          // that check's inverse — an object key that exists, means nothing, and
+          // reads exactly like "the server told us something".
+          ...(hasCooldown ? { availableAt: rawAvailableAt } : {}),
         },
       });
     }

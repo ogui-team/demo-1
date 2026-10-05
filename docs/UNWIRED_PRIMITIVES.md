@@ -100,6 +100,64 @@ likely of the five to become unnecessary, and the least painful to drop. Keep
 
 ---
 
+## Constructed, and never asked — the chunk-seed chain
+
+**Verified 2026-10-05.** This is a second category, and it is the one the audit
+called "erledigt" while it was still open.
+
+`ChunkSeedWorkerPool` really is constructed on the default boot path
+(`EngineBootstrapCore.ts:386`, with `?chunks=0` as the A/B switch), and
+`new Worker(...)` really does exist at `ChunkSeedWorkerPool.ts:146`. Both of the
+audit's claims hold.
+
+**`requestSeed` has zero callers.** Not in `client/src`, not in `server/src`, not
+in `test/`. And the reason is one level deeper than a forgotten call site:
+
+| what | state |
+|---|---|
+| `requestSeed(rootSeed, sx, sy, sz)` | no caller |
+| `deriveChunkSeed` | only caller is the worker itself, echoing the request |
+| `createChunkNoiseStream` | **no caller at all**, not even a test |
+| `TerrainChunkPool` / `TerrainChunkStore` / `StreamedTerrain` | contain **zero** occurrences of `seed` |
+
+The streamed terrain is not generated from seeds. `StreamedTerrain` writes
+geometry into the pool's shared buffers directly (`StreamedTerrain.ts:327`), and
+the pool stores and evicts what it is handed. So there is no procedural chunk
+generator for a sector seed to feed, and the worker pool is answering a question
+nobody in this codebase asks.
+
+**Why no caller was written.** Inventing one would have been the wrong fix and
+would have looked like the right one: a `requestSeed` call placed in the terrain
+scheduler would compile, would return the correct seed (both paths derive the
+same value, by design), and would have made the audit's "erledigt" claim true in
+letter while leaving the engine with a worker thread computing a number that
+changes no world content. That is the failure this repository keeps paying for —
+a correct answer to a question nobody asked.
+
+**What would actually close it,** in dependency order:
+
+1. A procedural chunk generator that takes a per-sector seed. Until one exists
+   there is nothing for `deriveChunkSeed` to be the input *of*.
+2. The streamed terrain becomes the live path rather than the flythrough demo's
+   private one. `TerrainChunkPool` is currently consumed only by
+   `StreamedTerrain`, which only `FlythroughCameraSystem` consumes — audit point
+   28 says this and it still holds.
+3. Only then does `requestSeed` have a caller worth having.
+
+**Tripwire:** `test/core/gpu/UnwiredPrimitives.test.ts` asserts that
+`requestSeed` has no production call site, and — as a positive control for the
+scanner itself — that the pool's construction in `EngineBootstrapCore` IS found.
+A negative source scan that cannot prove it looked at the right files is the
+failure mode described in `AGENTS.md` §3, so the control is part of the
+assertion, not a nicety.
+
+**Delete it if** the terrain stays mesh-fed. A worker pool with a handshake, a
+protocol version, a timeout, a fallback path and no caller is four hundred lines
+of machinery around a function nothing invokes. `ChunkSeedProtocol.ts` is pure
+and worth keeping; the pool is not.
+
+---
+
 ## `FrustumCuller` is the exception — it has a job, just not a call site
 
 `gpu/FrustumCuller.ts` is listed with the others but is not the same situation. Its

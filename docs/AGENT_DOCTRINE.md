@@ -130,6 +130,56 @@ npm run validate:doctrine:strict   # warnings block too
 | `in-place-vector-mutation` | warn | an in-place three.js operator (`cross`, `applyQuaternion`, …) applied to a `const` binding |
 | `duplicate-mapping-ownership` | warn | a prefab→renderData mapping rebuilt inline instead of via `PrefabSystem` |
 | `black-hole-classifier-default` | warn | a classifier catch-all that hides unknown input |
+| `type-discriminating-catch-all-else` | warn | an `if (x.type === 'literal')` whose `else` constructs a **different** type, so any value outside the enumerated set silently gets the last branch's semantics |
+
+`type-discriminating-catch-all-else` is the `if/else` sibling of
+`black-hole-classifier-default`, and it exists because the second one missed a real
+bug. `LightingSystem.createLightEntry` branched `if (data.type === 'spot') { … }
+else { new PointLight }` with `LightComponentType = 'point' | 'spot'`, so the
+`else` was exhaustive *on the type* and not on the *data* — component data is not
+validated on the way in, and `WorldBuildService` wrote `type: 'directional'`. The
+unrecognised string became an infinite-range shadow-casting `PointLight`, which is
+six cube faces per frame for a light authored as a sun. `black-hole-classifier-default`
+could not see it: that rule requires a `default:` inside a function *named* like a
+classifier, and neither condition held.
+
+Three deliberate narrowings, because a gate that cries wolf gets ignored:
+
+- It only fires when the two branches construct **different** types. An `else` that
+  builds the same type is a threshold or a default value, and flagging those would
+  be noise — the suite pins that case as clean.
+- It only fires when the branch discriminates on `.type` / `.kind` / `.tag` /
+  `.variant` / `.mode` against a string literal, not on any `if`.
+- An `else` that already logs, throws, or names the unknown case is clean, which is
+  what the fix for the bug itself looks like.
+
+The distinguishing detail is that the constructor regex must accept **dotted**
+names: `new THREE.SpotLight(…)` is the common case, and a character class that
+stops at `.` captures `THREE`, then fails to find the `(` — which yields a rule that
+silently never fires. That is the worst shape a static check can have, and it is
+why the failure case in `test/runtime/AgentDoctrineValidator.test.ts` uses the real
+`THREE.` prefix rather than a bare name.
+
+### Flags that other subsystems also read
+
+There is no validator rule for the biggest rendering bug of 2026-10-05, and the
+reason is worth recording. `CullingSystem.registerForCulling` set
+`object.frustumCulled = false` on every mesh it adopted, so it could apply a
+distance limit a camera frustum cannot express. The premise was half true — and
+`frustumCulled` is read by `WebGLRenderer.projectObject` **and** by
+`WebGLShadowMap.renderObject`, where it guards a per-**light** frustum test
+(`! object.frustumCulled || _frustum.intersectsObject( object )`). Clearing it
+therefore disabled per-light shadow rejection as a side effect, so every adopted
+mesh entered every shadow map whether or not the light could see it. Shadow cost
+scaled with total scene size instead of visible geometry, and none of it appeared in
+a per-system profile because it all happened inside `renderer.render()`.
+
+No honest static rule exists for this. A rule would have to know every reader of a
+boolean, in three.js, in every future version — and "which subsystems read this
+flag" is exactly the question the writer had not asked. The guards are instead
+`test/client/gameplay/CullingSystem.selftest.test.ts` (which asserts the flag is
+never written, and exists partly because that self-test is a boot-path instrument
+CI never ran) and the docblock on `registerForCulling` naming the second reader.
 
 `in-place-vector-mutation` is deliberately narrow and deliberately a warning.
 Deliberate in-place use on a locally constructed vector is normal
@@ -162,6 +212,50 @@ unexplained suppression is a regression with extra paperwork.
 The obligation survives as a review checklist item: *a field whose comment
 claims a guarantee must be shown to be read somewhere, or deleted.* Verify by
 hand — `grep -n "<name>" <file>` and read the hits.
+
+### The unreachable system: a third doctrine that is *not* automated
+
+Added 2026-10-05, and it is the third entry in this section, for the same reason
+as the other two: the honest rule is false-positive-prone.
+
+`InteractionManager` and `PickupSystem` were complete, correct, and covered by a
+passing test. They were also connected to nothing, in three independent ways that
+each reproduced the identical symptom — "E does not pick anything up":
+
+1. `bootstrapCoreEngine` bound `interactionManager: null, pickupSystem: null`. The
+   only construction was in `EngineBootstrapper`, reachable solely through
+   `Engine.init()`, which has no call site in the app.
+2. Neither `update()` had a call site *anywhere*. A proximity target is a
+   per-frame answer; a system nobody ticks has none.
+3. `InputRouter.interactionSystem` was constructor-only, so the live boot route —
+   which builds the router before the interaction stack exists — could not fill it,
+   and `handleKeyDown`'s `physGun → interactionSystem → …` chain short-circuited
+   on `undefined`.
+
+Two rules were written for this and **both were wrong**:
+
+- *"A routed slot with no setter is unreachable."* Fires on four slots that are
+  fine: `editorTool`, `editorSelection`, `editorGizmo` and `editorController` are
+  all legitimately bound from the constructor config (`InputRouter.ts:128-131`).
+  Four false positives in a file other agents are editing.
+- *"A routed slot that no `new InputRouter({…})` call site passes."* Structurally
+  closer, but answering it requires deciding *is that call site reachable* — which
+  is precisely the question whose wrong answer caused the bug. Encoding it
+  re-encodes the mistake.
+
+So the guard is
+`test/client/gameplay/InteractionWiring.guard.test.ts`: it asserts against the
+**actual live bootstrap call sites and their relative order**. The interaction
+stack must be constructed *before* the inventory stack, because
+`bootstrapGameplayInventoryStack` resolves `Engine.getPickupSystem()` to attach
+the E-press grant and warns "Loot cannot be collected this session" otherwise —
+and that warning was the corroborating string sitting unread in the source the
+whole time.
+
+The generalisable lesson, and the reason a unit test could not have found this:
+**a test written about a system's own behaviour passes no matter what the wiring
+does.** Constructing the system, ticking it and pressing the key are three
+separate claims, and only the first is observable from inside the system.
 
 ### A ratchet born red protects nothing
 
@@ -330,3 +424,36 @@ made the call yet.
   contract and the timer cleanup, neither of which any time bound could see.
   Each was verified to fire by breaking it (single frame / `clearTimeout`
   removed / guard shortened to 5 ms).
+
+- **A static probe for a data SHAPE cannot tell an authored copy from a
+  legitimate use. Probe the DECLARATION instead.** This was learned twice in one
+  day, by writing the same mistake twice.
+
+  The anchor guard grepped for the id `'willowmere-gate'` and reported three
+  duplicates on a tree that had none — the compass and the mode registry
+  legitimately compare against that id. Widening the pattern to also accept
+  `type AureliaAnchor = {…}` then flagged the project's own
+  `export { type AureliaAnchor }` re-export. The fix in both cases was the same:
+  stop guessing at shapes and match the thing that is unambiguous — a second
+  `const GOLD_ITEM_IDS` / `function isGoldItemId`, or `interface X`/`type X =`
+  **with** its declaration punctuation, never a bare name.
+
+  For the gold vocabulary no shape worked at all: `ITEM_CATALOG` legitimately
+  contains a row for every denomination, and the client's drain ORDER is
+  deliberately a four-id list because a membership list cannot express an order.
+  Six "duplicates", zero real. A probe with false positives does not get
+  tolerated, it gets deleted — and then it protects nothing, which is worse than
+  never having written it.
+
+  Three rules that came out of it:
+  - **Assert `toBe`, not `toEqual`, for "these must be the same thing".** A copy
+    passes `toEqual` and fails `toBe`. The failure output is the proof:
+    `expected [ …(12) ] to be [ …(12) ]`.
+  - **Prove a scanning probe is not vacuous** by asserting it visited a plausible
+    number of files. A probe pointed at the wrong path reads nothing, finds no
+    offenders, and reports success — which is how two suites in this repo once
+    passed while asserting nothing.
+  - **Check the regex against bracket nesting.** `\[[^\]]*\]` happily matched
+    from `ITEM_CATALOG = [` across four hundred lines to the first `]` later on,
+    and in JavaScript `[^][]` is not even the class you meant — write
+    `[^\[\]]`.

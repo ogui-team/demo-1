@@ -13,6 +13,9 @@ import { NetworkConnectionResolver } from '../../3-network/network/NetworkConnec
 import { SCHEMA_PATHS } from '@engine/4-runtime/runtime/foundation/state/hydrateStateManager';
 import { gameBus, setContext } from '@engine/1-kernel/core/public-api';
 import { OGUI, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
+import { InventoryCharacterView } from './InventoryCharacterView';
+import { loadFrontierCharacterProfile } from './AureliaAttributeAllocator';
+import { FRONTIER_ARCHETYPES, deriveFrontierStats } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 
 export interface ServerBrowserConfig {
   httpUrl: string;
@@ -57,6 +60,8 @@ export class ServerBrowser {
   private isHost = false;
   private hostingDialogVisible = false;
   private destroyed = false;
+  /** The lobby's paper doll, while its panel is mounted. See _releaseLobbyCharacter. */
+  private _lobbyCharacter: InventoryCharacterView | null = null;
 
   private onCloseCallback: (() => void) | null = null;
   private onGameStartCallback: ((data: { map: string; mode: string; sessionId: string }) => void) | null = null;
@@ -148,6 +153,14 @@ export class ServerBrowser {
     this.client.on('connected', this.onConnected = (data) => {
       this.isHost = !!data.hosted;
       this.lobbyState = this.client.getLastLobbyState() ?? this.lobbyState;
+      // A JOIN_ACK MEANS THERE IS A ROOM, so the room view must be on screen.
+      //
+      // Without this the handler below happily set `screen = 'lobby'` and rendered
+      // into a root that was hidden — which is what a hidden lobby looks like from
+      // the player's side: the menu, no room, no error. Any path that hides this
+      // between `show()` and the ack (the disconnect above, a close click, the
+      // character overlay) produced a lobby nobody could see.
+      this.reveal();
       this.statusEl.textContent = data.hosted
         ? `Hosting ${data.roomId} as ${data.playerId}`
         : `Connected to ${data.roomId} as ${data.playerId}`;
@@ -285,6 +298,45 @@ export class ServerBrowser {
     this.statusEl.textContent = 'Review the room settings, then press START SERVER';
   }
 
+  /**
+   * Make this visible WITHOUT the side effects of `show()`.
+   *
+   * `show()` also refreshes the server list and arms the auto-refresh interval, which
+   * is right when the player asked for the browser and wrong from an event handler:
+   * `connected` fires because a room exists, and the room view is what is needed, not
+   * another fetch. It also re-renders the LIST, which is the race this class of fix
+   * exists to end.
+   *
+   * So this only makes the root visible and marks the state consistent. `visible` is
+   * set because `lobby_update` and the ack handler both branch on it, and leaving it
+   * false while the root is on screen produces a component that looks open and behaves
+   * closed.
+   */
+  /**
+   * Stop and dispose the lobby's paper doll, if one is running.
+   *
+   * Called from `_renderLobby` before it rebuilds the panel and from `destroy()`.
+   * NOT optional: an offscreen `WebGLRenderer` left running behind a hidden panel
+   * keeps its own animation frame alive and costs a frame per tick for as long as the
+   * tab lives, and the lobby re-renders on every `lobby_update`.
+   */
+  private _releaseLobbyCharacter(): void {
+    if (this._lobbyCharacter === null) return;
+    this._lobbyCharacter.stop();
+    this._lobbyCharacter.dispose();
+    this._lobbyCharacter = null;
+  }
+
+  private reveal(): void {
+    if (this.visible) return;
+    this.visible = true;
+    if (typeof window !== 'undefined' && window.localStorage != null) {
+      window.localStorage.setItem(ServerBrowser.STORAGE_KEY, '1');
+    }
+    setContext('ui');
+    this.root.style.display = 'flex';
+  }
+
   hide(): void {
     this.visible = false;
     if (typeof window !== 'undefined' && window.localStorage != null) {
@@ -331,6 +383,26 @@ export class ServerBrowser {
 
     this.servers = servers;
     this.selectedServerIndex = Math.min(this.selectedServerIndex, Math.max(0, this.servers.length - 1));
+
+    // THE `await` ABOVE IS A RACE, AND THIS IS THE FIX.
+    //
+    // `openMultiplayer` disconnects before showing, and `disconnect()` emits
+    // `disconnected` SYNCHRONOUSLY, which lands in `reopenToServerList` → this
+    // method. So a refresh is normally in flight when the player's `JOIN_ACK`
+    // arrives and `onConnected` switches the screen to `'lobby'`. Without the
+    // guard below, the fetch resolves afterwards and paints the SERVER LIST over a
+    // lobby the player is already in — which reads as "hosting bounced me back to
+    // the lobby screen but not the actual lobby", and looks like a missing UI
+    // rather than a lost race.
+    //
+    // Re-rendering the lobby instead of the list is deliberate: being in a room is
+    // the stronger claim, and the list is a view of a state that has moved on.
+    if (this.screen === 'lobby') {
+      this._renderLobby();
+      return;
+    }
+    if (this.screen !== 'list') return;
+
     this._renderServerList();
     this.statusEl.textContent = `${this.servers.length} server(s) available`;
   }
@@ -422,6 +494,96 @@ export class ServerBrowser {
     this._addButton('close', 'BACK [ESC]');
   }
 
+  /**
+   * The player's OWN character, as a small panel beside the room.
+   *
+   * WHY IT IS HERE, and not only in the inventory screen: the character is a server
+   * fact — `stageOwnedCharacter` uploads it before the socket opens and
+   * `characterStore` freezes it at `HOST_GAME` — and this is the one place in the
+   * whole flow where a player can see WHICH character they are about to enter a
+   * session with, next to the other players who will meet them there. A screen that
+   * says "LOBBY / ROOM lobby_1" and nothing about who you are is the same anonymity a
+   * random matchmaking lobby has, in a game whose premise is that your character
+   * persists.
+   *
+   * THE PAPER DOLL IS THE EXISTING ONE. `InventoryCharacterView` renders an offscreen
+   * WebGL avatar blitted onto a 2D canvas, and it is deliberately not a full spin — a
+   * lobby panel is not a place to inspect an outfit. Reusing it rather than writing a
+   * second one means a second WebGL context per lobby, which is a real cost on the
+   * machines this has to run on.
+   *
+   * And it is allowed to be missing. `create()` returns null when the browser will
+   * not issue a WebGL context, and a lobby that cannot render a picture must still be
+   * a lobby — the panel keeps its text either way.
+   */
+  private _renderOwnCharacterPanel(lobbyState: LobbyState | null): HTMLDivElement {
+    const panel = document.createElement('div');
+    panel.id = 'lobby-own-character';
+    panel.style.cssText = 'padding:10px 14px;border-bottom:1px solid ' + OGUI.borderDim
+      + ';display:flex;gap:12px;align-items:center;background:rgba(8,8,8,0.55);';
+
+    const text = document.createElement('div');
+    text.style.cssText = 'flex:1 1 auto;min-width:0;';
+    const heading = document.createElement('div');
+    heading.textContent = 'YOUR CHARACTER';
+    heading.style.cssText = `color:${OGUI.textSec};font-size:10px;letter-spacing:2px;margin-bottom:3px;`;
+    const name = document.createElement('div');
+    const own = lobbyState?.players.find((player) => player.id === this.client.playerId);
+    name.textContent = own?.name ?? this.client.playerId ?? 'unknown';
+    name.style.cssText = `color:${OGUI.textPri};font-size:15px;letter-spacing:1px;`;
+    const detail = document.createElement('div');
+    detail.textContent = own
+      ? `${own.ready ? 'READY' : 'NOT READY'} • ${own.isHost ? 'HOST' : 'GUEST'} • PING ${own.ping}`
+      : 'Waiting for your player record…';
+    detail.style.cssText = `color:${OGUI.textSec};font-size:11px;letter-spacing:1px;margin-top:3px;`;
+    text.append(heading, name, detail);
+    panel.appendChild(text);
+
+    // Mounted only if a WebGL context is actually available, and torn down with the
+    // lobby: an offscreen renderer left running behind a hidden panel is a leak that
+    // costs a frame every tick for as long as the tab lives.
+    // The box is ALWAYS created, whether or not a doll exists in it.
+    //
+    // `InventoryCharacterView.create()` returns null when the browser will not issue a
+    // WebGL context, and a holder that only exists in that case makes the panel a
+    // different WIDTH depending on a capability the player cannot see or change. A
+    // fixed box with a placeholder inside is both deterministic and testable — the
+    // alternative could not be asserted here at all, because this harness has no WebGL
+    // context and the assertion would have had to be a source check.
+    const holder = document.createElement('div');
+    // `position: relative` IS LOAD-BEARING, not decoration.
+    //
+    // `#inv-character` is styled `position: absolute; inset: 0`, which resolves
+    // against the NEAREST POSITIONED ancestor. The inventory panel's container is
+    // positioned, so there the doll fills the panel and looks right. In an
+    // unpositioned holder it escapes, stretches to the lobby's content box, and paints
+    // over the whole lobby — which is exactly what it did, at 96×128 intended.
+    //
+    // One declaration, and the reason deserves the comment: the doll brings its own
+    // positioning contract, and a host that does not establish a containing block
+    // silently becomes the viewport.
+    holder.style.cssText = 'position:relative;flex:0 0 auto;width:96px;height:128px;'
+      + 'overflow:hidden;border:1px solid ' + OGUI.borderDim + ';background:rgba(0,0,0,0.4);';
+    panel.appendChild(holder);
+
+    const doll = InventoryCharacterView.create();
+    if (doll !== null) {
+      this._lobbyCharacter = doll;
+      holder.appendChild(doll.element);
+      doll.start();
+    } else {
+      // Said out loud rather than left blank: an empty box next to a character name
+      // reads as a loading state that never finishes.
+      const unavailable = document.createElement('div');
+      unavailable.textContent = 'no preview';
+      unavailable.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;'
+        + `justify-content:center;color:${OGUI.textDim};font-size:9px;letter-spacing:1px;`;
+      holder.appendChild(unavailable);
+    }
+
+    return panel;
+  }
+
   private _renderLobby(): void {
     const lobbyState = this.lobbyState ?? this.client.getLastLobbyState();
     const selectedArchetypeId = this._getSelectedLobbyArchetypeId(lobbyState);
@@ -432,6 +594,11 @@ export class ServerBrowser {
       ? `LOBBY / ${this.lobbyState.roomName.toUpperCase()} / ROOM ${activeRoomId} / BACKEND ${activeBackendFingerprint}`
       : `LOBBY / ROOM ${activeRoomId} / BACKEND ${activeBackendFingerprint}`;
     this.contentEl.innerHTML = '';
+    // A re-render replaces the panel, so the previous doll goes with it — before the
+    // new one is built, so two renderers never exist at once.
+    this._releaseLobbyCharacter();
+
+    this.contentEl.appendChild(this._renderOwnCharacterPanel(lobbyState));
 
     const info = document.createElement('div');
     info.style.cssText = `padding:10px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${selectedArchetype.hudTheme.notification};font-size:12px;background:${selectedArchetype.hudTheme.atmosphere}, ${selectedArchetype.hudTheme.background};box-shadow:inset 0 -1px 0 ${selectedArchetype.hudTheme.border};`;
@@ -461,6 +628,37 @@ export class ServerBrowser {
     const altarGrid = document.createElement('div');
     altarGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;';
 
+    // THE VITALS THIS PLAYER WILL ACTUALLY SPAWN WITH
+    //
+    // These cards describe an ALTAR — Ravager / Shaman / Stalker — and
+    // `archetype.stats` is that altar's table. It is not the player's numbers. The
+    // lobby used to print it as though it were: a Ranger whose saved sheet derives
+    // 239 HP was shown "HP 165" here, and 165 is a figure no session ever gives
+    // them. Nothing was broken about the data — the sheet was correct, the server
+    // honoured it, and the screen in between quoted a different table. That is the
+    // §3 tell: correct data, wrong answer, because the layer that formatted it read
+    // the wrong source.
+    //
+    // The branch below MIRRORS `resolvePlayerArchetypeRuntimeState` on the server:
+    // a saved sheet decides the stats, the altar decides appearance, and with no
+    // sheet saved the altar table is what actually applies. The arithmetic is
+    // `deriveFrontierStats` — the same shared function the server derives from, and
+    // the same one `AureliaAttributeAllocator` previews with. Writing the formula
+    // out here instead would be a third copy of the one thing that must not fork.
+    const sheet = loadFrontierCharacterProfile();
+    const sheetStats = sheet ? deriveFrontierStats(FRONTIER_ARCHETYPES[sheet.archetypeId], sheet.allocation) : null;
+    const ownVitals = {
+      maxHealth: sheetStats?.maxHealth ?? selectedArchetype.stats.maxHealth,
+      maxMana: sheetStats?.maxMana ?? selectedArchetype.stats.maxMana,
+      armor: sheetStats?.armor ?? selectedArchetype.stats.armor,
+      damageMultiplier: sheetStats?.damageMultiplier ?? selectedArchetype.stats.damageMultiplier,
+      moveSpeed: sheetStats?.moveSpeed ?? selectedArchetype.stats.moveSpeed,
+      // Whether the numbers above came from the sheet or the altar. Shown, because
+      // a player whose sheet decides their stats deserves to know that the altar
+      // cards above are not competing for them.
+      source: sheet ? `your ${FRONTIER_ARCHETYPES[sheet.archetypeId].label} sheet` : 'the altar table',
+    };
+
     listTropicalHorrorArchetypes().forEach((archetype) => {
       const isSelected = archetype.id === selectedArchetypeId;
       const altar = document.createElement('button');
@@ -478,6 +676,7 @@ export class ServerBrowser {
           <div style="width:14px;height:14px;border-radius:999px;background:${archetype.hudTheme.accent};box-shadow:0 0 18px ${archetype.hudTheme.shadow};opacity:${isSelected ? '1' : '0.55'};"></div>
         </div>
         <div style="color:${OGUI.textPri};font-size:10px;line-height:1.5;min-height:45px;">${this._escape(archetype.subtitle)}</div>
+        <div style="color:${OGUI.textSec};font-size:9px;letter-spacing:1px;">ALTAR BASE · NOT YOUR VITALS</div>
         <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:6px;font-size:10px;color:${OGUI.textPri};">
           <span>HP ${archetype.stats.maxHealth}</span>
           <span>MANA ${archetype.stats.maxMana}</span>
@@ -494,8 +693,8 @@ export class ServerBrowser {
     const ritualSummary = document.createElement('div');
     ritualSummary.style.cssText = `margin-top:12px;padding:12px 14px;border:1px solid ${selectedArchetype.hudTheme.border};background:${selectedArchetype.hudTheme.panel};display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.03);`;
     ritualSummary.innerHTML = `
-      <div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">VITALS</div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${selectedArchetype.stats.maxHealth} HP · ${selectedArchetype.stats.maxShield} SHIELD</div></div>
-      <div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">CHANNELS</div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${selectedArchetype.stats.maxMana} MANA · ${(selectedArchetype.stats.armor * 100).toFixed(0)}% MITIGATION</div></div>
+      <div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">YOUR VITALS <span style="opacity:0.7;">(${this._escape(ownVitals.source)})</span></div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${ownVitals.maxHealth} HP · ${ownVitals.maxMana} MANA</div></div>
+      <div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">MITIGATION · DAMAGE</div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${(ownVitals.armor * 100).toFixed(0)}% · x${ownVitals.damageMultiplier.toFixed(2)}</div></div>
       <div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">RITUAL TAGS</div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${this._escape(selectedArchetype.spawn.conditionTags.join(' · '))}</div></div>
     `;
     ritualDeck.appendChild(ritualSummary);

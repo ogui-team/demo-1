@@ -61,8 +61,24 @@ function randomVector(range: VectorRange): THREE.Vector3 {
   );
 }
 
+/**
+ * Interpolate two colours into {@link colorScratch}.
+ *
+ * Returns the SHARED scratch, not a fresh colour. It used to `a.clone()`, and this
+ * is called once per active particle per frame from `update()` — so a 300-particle
+ * emitter allocated 300 `THREE.Color` objects per frame, 18,000 a second, for a
+ * value the very next line copies straight into an instance colour buffer and drops.
+ *
+ * Writing into a field rather than allocating is only sound because the result never
+ * escapes: the single call site passes it directly to `_writeParticle`, which copies
+ * `r`/`g`/`b` out. A second caller that KEPT the return value would now be holding
+ * the same object as the first — which is why the name says `colorScratch` and not
+ * `lerpColor`.
+ */
+const colorScratch = new THREE.Color();
+
 function colorLerp(a: THREE.Color, b: THREE.Color, t: number): THREE.Color {
-  return a.clone().lerp(b, Math.max(0, Math.min(1, t)));
+  return colorScratch.copy(a).lerp(b, Math.max(0, Math.min(1, t)));
 }
 
 export const VFX_PRESETS: Record<string, Omit<ParticleEmitterConfig, 'origin'>> = {

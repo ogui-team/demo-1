@@ -1,5 +1,6 @@
 import { type Vec3 } from '../sessionContracts';
 import { calculatePositionHash, shouldIncludeDeterminismHash, type PositionHashData } from './DeterminismHash'; // MILESTONE 4
+import type { VisibilityMemory, VisibilityProbe } from './ServerVisibility';
 
 export interface SnapshotDiagnostics {
   samples: number;
@@ -54,6 +55,21 @@ function isEntityControlledByPlayer<TEntity extends SnapshotEntity>(entity: TEnt
   return candidateIds.some((candidateId) => typeof candidateId === 'string' && candidateId === playerId);
 }
 
+/**
+ * Server-side occlusion, for the entity channel only.
+ *
+ * Optional so that a caller which does not pass it keeps the pre-point-17
+ * behaviour exactly — which is what the existing snapshot tests do, and what
+ * makes "is this test asserting the old filter or the new one" answerable by
+ * reading the options block. `GameSession` passes it; nothing else does.
+ */
+export interface EntityVisibilityOptions {
+  probe: VisibilityProbe;
+  memory: VisibilityMemory;
+  /** Overridable so a test can advance the grace window without a clock. */
+  nowMs?: () => number;
+}
+
 interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity extends SnapshotEntity> {
   tick: number;
   timestamp: number;
@@ -64,6 +80,7 @@ interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity ext
   snapshots: Map<string, Map<string, Record<string, unknown>>>;
   snapshotDiagnostics: SnapshotDiagnostics;
   relevanceRadius: number;
+  visibility?: EntityVisibilityOptions;
   canSendToPlayer: (player: TPlayer) => boolean;
   sendToPlayer: (player: TPlayer, payload: string) => void;
   lastProcessedInputSeqForPlayer: (player: TPlayer) => number;
@@ -73,6 +90,22 @@ interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity ext
   cloneEntitySnapshot?: (entity: TEntity, cloneStatusMovementModifier: (modifier: unknown) => unknown) => Record<string, unknown> | null | undefined;
   includeEntityInSnapshot?: (entity: TEntity) => boolean;
 }
+
+/**
+ * Kill switch for the server-side line-of-sight gate on player entities.
+ *
+ * DEFAULT OFF-MEANS-ON: the gate is active unless `SERVER_VISIBILITY=0`. The
+ * audit's other two switches (`SNAPSHOT_ENTITY_DELTA`, `FRONTIER_PACK_AOI`) are
+ * optimisations and default off for good reason — they can cost you framerate
+ * for bandwidth. This one removes a wallhack, so the failure mode of leaving it
+ * off by default is a cheat that ships forever. It is an escape hatch for an
+ * operator whose map geometry is wrong, not a feature toggle.
+ *
+ * READ ONCE AT MODULE LOAD, for the same reason `SNAPSHOT_ENTITY_DELTA` is: the
+ * answer cannot differ between two players in one tick, and `process.env` is a
+ * live handle rather than a plain property.
+ */
+const PLAYER_VISIBILITY_GATE_OFF = process.env.SERVER_VISIBILITY === '0';
 
 export function createInitialSnapshotDiagnostics(): SnapshotDiagnostics {
   return {
@@ -192,28 +225,58 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     }
 
     for (const entity of snapshotEntities) {
-      // ─ SERVER AUTHORITY HARDENING: Force-include every PLAYER entity ─
+      // ─ PLAYER REPLICATION, AND WHERE POINT 17 CHANGES IT ────────────────
       //
-      // The local player and bots were force-included; a remote HUMAN was not,
-      // and fell through to the 3-D distance test alone. On a 1024 m map whose
-      // authored zone centres span ~240 m, that meant two players in different
-      // zones were never replicated to each other at all — while the lobby
-      // roster listed both, so every other signal said "they are here" and the
-      // world was silent. Nothing logged it either.
+      // The original rule was an unconditional `isPlayerEntity || ...`: a player
+      // entity bypassed the distance sphere entirely. That fixed a real bug —
+      // on a 1024 m map two players in different zones were never replicated to
+      // each other at all, while the lobby roster listed both. The fix over-corrected,
+      // because "distance is the wrong filter for a participant" does not imply
+      // "no filter is the right filter for a participant".
       //
-      // A lobby holds at most `maxPlayers` humans, so this costs a handful of
-      // small entities per snapshot and removes a whole class of "same room,
-      // cannot see him" reports. World objects keep the distance filter; only
-      // players bypass it.
+      // `PLAYER_REPLICATION_RADIUS` is the radius that bug needed and it stays:
+      // a remote player anywhere on the map is still a candidate.
       //
-      // This is the whole of the "force include" rule now: a player entity is
-      // a session participant, not a proximity-cullable world object, whether
-      // it is yours, a bot's, or another human's.
+      // What is new is the SECOND condition. `PLAYER_VISIBILITY_GATE_OFF` is the
+      // kill switch; default is ON, because the thing being fixed is a wallhack and
+      // a security fix defaulted off is a fix that never ships. With it on, a remote
+      // player must additionally be revealed by `VisibilityMemory` — seen now, or
+      // seen within the grace window.
+      //
+      // The viewer's OWN entity is never occlusion-tested: the ray would start
+      // inside the capsule it is testing against, and "you cannot see yourself"
+      // is not a state this filter is allowed to have.
       const isPlayerEntity = (entity as any).type === 'player';
       const isLocalPlayer = isPlayerEntity && isEntityControlledByPlayer(entity, player.id);
 
-      const shouldInclude = isPlayerEntity
-        || isEntityRelevantToPlayer(player, entity, options.relevanceRadius);
+      const withinRelevance = isEntityRelevantToPlayer(player, entity, options.relevanceRadius);
+      let shouldInclude: boolean;
+      if (isPlayerEntity) {
+        if (isLocalPlayer) {
+          shouldInclude = true;
+        } else if (PLAYER_VISIBILITY_GATE_OFF || !options.visibility) {
+          shouldInclude = true;
+        } else {
+          const nowMs = options.visibility.nowMs?.() ?? options.timestamp;
+          // An entity with no finite position cannot be raycast at. Included
+          // rather than dropped: the distance test would also have included it,
+          // and silently dropping a player entity is the failure mode this
+          // whole branch exists to stop.
+          const probeable = Number.isFinite(entity.position?.x)
+            && Number.isFinite(entity.position?.y)
+            && Number.isFinite(entity.position?.z);
+          const hasLineOfSight = !probeable
+            || options.visibility!.probe.hasLineOfSight(player.position, entity.position);
+          shouldInclude = options.visibility!.memory.isRevealed(
+            player.id,
+            entity.id,
+            hasLineOfSight,
+            nowMs,
+          );
+        }
+      } else {
+        shouldInclude = withinRelevance;
+      }
       if (!shouldInclude) continue;
       
       relevantEntityIds.add(entity.id);

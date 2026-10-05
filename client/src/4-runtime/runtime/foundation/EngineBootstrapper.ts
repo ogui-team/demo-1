@@ -259,7 +259,14 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   // Initialize modular interaction + highlight system
   const interactionManager = new InteractionManager({
     scene,
-    camera,
+    // Resolved per frame rather than captured, for the same reason as the
+    // PhysGun above: the P-editor's orthographic switch REPLACES the engine
+    // camera, so a captured perspective reference leaves the proximity scan
+    // measuring from a frustum nobody is rendering into.
+    getCamera: () => {
+      const live = getCamera();
+      return live instanceof THREE.PerspectiveCamera ? live : null;
+    },
     entityManager,
     entityRenderer,
   });
@@ -271,6 +278,11 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   const pickupSystem = new PickupSystem({
     entityManager,
     interactionManager,
+    scene,
+    getCamera: () => {
+      const live = getCamera();
+      return live instanceof THREE.PerspectiveCamera ? live : null;
+    },
   });
   // DELEGATED, NOT GRANTED HERE.
   //

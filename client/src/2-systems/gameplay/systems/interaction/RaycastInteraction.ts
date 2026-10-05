@@ -29,7 +29,17 @@ export interface RaycastTarget {
 }
 
 export interface RaycastInteractionConfig {
-  camera:            THREE.PerspectiveCamera;
+  /**
+   * The live camera, resolved per frame.
+   *
+   * A closure rather than a value because the P-editor's orthographic switch
+   * REPLACES the engine camera (Camera.ts:135). A camera captured at construction
+   * keeps raycasting out of an abandoned frustum: the crosshair drifts off the
+   * object under the cursor and the grab lands on whatever the old camera pointed
+   * at, with nothing in the log to explain it. Same reasoning as the PhysGun
+   * wiring at EngineBootstrapper.ts:248.
+   */
+  getCamera:         () => THREE.PerspectiveCamera | null;
   entityManager:     EntityManager;
   entityRenderer:    EntityRenderer;
   /** Maximum ray distance (metres). Default: 22. */
@@ -45,7 +55,7 @@ export interface RaycastInteractionConfig {
 // ─── RaycastInteraction ───────────────────────────────────────────────────────
 
 export class RaycastInteraction {
-  private cam:                  THREE.PerspectiveCamera;
+  private getCamera:        () => THREE.PerspectiveCamera | null;
   private em:                   EntityManager;
   private er:                   EntityRenderer;
   private maxDist:              number;
@@ -56,21 +66,35 @@ export class RaycastInteraction {
   private _current:  RaycastTarget | null = null;
 
   constructor(cfg: RaycastInteractionConfig) {
-    this.cam                 = cfg.camera;
-    this.em                  = cfg.entityManager;
-    this.er                  = cfg.entityRenderer;
-    this.maxDist             = cfg.maxDistance           ?? 22;
-    this.requireInteractable = cfg.requireInteractable   ?? false;
+    this.getCamera            = cfg.getCamera;
+    this.em                   = cfg.entityManager;
+    this.er                   = cfg.entityRenderer;
+    this.maxDist              = cfg.maxDistance           ?? 22;
+    this.requireInteractable  = cfg.requireInteractable   ?? false;
   }
 
   // ── Detection ──────────────────────────────────────────────────────────────
 
   /**
    * Run the raycast. Must be called once per frame before getTarget().
+   *
+   * The camera is passed in rather than read from `getCamera()` here so that
+   * `InteractionManager` resolves it exactly once per frame and every subsystem
+   * it drives sees the same camera. Two independent resolutions per frame can
+   * straddle an orthographic switch, and the highlight would then describe a
+   * different camera than the one the prompt was computed against.
    */
-  update(): void {
-    this.cam.getWorldDirection(this._dir);
-    this._raycaster.set(this.cam.position, this._dir);
+  update(camera: THREE.PerspectiveCamera | null): void {
+    // No camera means no frustum to cast into — the P-editor is orthographic.
+    // Holding the previous target would keep a highlight and a prompt alive on
+    // an object the player is not looking at, so the target is dropped instead.
+    if (!camera) {
+      this._current = null;
+      return;
+    }
+
+    camera.getWorldDirection(this._dir);
+    this._raycaster.set(camera.position, this._dir);
     this._raycaster.far = this.maxDist;
 
     const meshes = this._collectCandidateMeshes();

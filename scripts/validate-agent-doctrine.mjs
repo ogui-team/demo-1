@@ -134,6 +134,119 @@ const CLASSIFIER_NAME = /(?:function\s+)?(?:normalize|classify|categorize|catego
 const CATCH_ALL_RETURN = /^\s*default\s*:\s*(?:\/\/[^\n]*)?\s*$|^\s*return\s+['"][^'"]+['"]/
 const UNKNOWN_VISIBLE = /(?:unknown|throw\s+new|console\.|warn\(|logger\.)/i
 const IN_PLACE_MUTATOR = '(cross|applyQuaternion|applyMatrix4|applyNormalMatrix|applyEuler|project|unproject)'
+/**
+ * Shape 6 — the type-discriminating catch-all `else`.
+ *
+ * `LightingSystem.createLightEntry` read
+ *
+ *   if (data.type === 'spot') { … SpotLight … } else { … PointLight … }
+ *
+ * `data.type` is typed `'point' | 'spot'`, so the `if` is exhaustive and the
+ * `else` looks like it can only be `'point'`. It could not: component data is
+ * carried as unvalidated JSON/prefab data, and `WorldBuildService` wrote
+ * `type: 'directional'` — a value the union did not contain and nothing rejected.
+ * The `else` reinterpreted a SUN as a `PointLight`, with `distance` left undefined
+ * (three's default `0`, i.e. infinite) and `castShadow` true. A point-light shadow
+ * is SIX cube faces, so the misread cost six full-scene depth passes every frame,
+ * permanently, for every world built by that service.
+ *
+ * This is `black-hole-classifier-default` wearing a different hat. That rule looks
+ * for `default:` inside a function NAMED like a classifier; this one looks for the
+ * `if (x.type === 'literal') … else` shape, which needs no classifier name and no
+ * `default:` — the `else` IS the catch-all.
+ *
+ * What makes it a finding rather than a style note is that the two branches
+ * construct DIFFERENT types. A same-type if/else (a threshold, a range) has an
+ * `else` that means something. Cross-type means the `else` is answering a question
+ * the author never asked, and every value outside the enumerated set silently
+ * receives the last branch's semantics.
+ */
+const DISCRIMINANT_COMPARE = /\.\s*(type|kind|tag|variant|mode)\s*===\s*['"][^'"]+['"]/
+const UNKNOWN_IS_OBSERVABLE = /(?:unknown|unhandled|unrecognized|unrecognised|throw\s|console\.)/i
+
+function collectTypeDiscriminatingElseFindings(relativePath, lines) {
+  const findings = []
+  for (let i = 0; i < lines.length; i += 1) {
+    if (hasSuppression(lines[i])) continue
+    if (!/^\s*\}\s*else\s*\{/.test(lines[i])) continue
+
+    // Walk back to the nearest `if` that discriminates on a discriminant field.
+    // Anything else in between (`for`, plain `if`, a nested block) means this is
+    // not the `else` of a type test.
+    let testIndex = -1
+    for (let j = i - 1; j >= Math.max(0, i - 12); j -= 1) {
+      if (/^\s*\}\s*$/.test(lines[j])) continue
+      if (DISCRIMINANT_COMPARE.test(lines[j])) {
+        testIndex = j
+        break
+      }
+      if (/^\s*\}\s*(else\s+)?(if|\{|;)/.test(lines[j])) break
+    }
+    if (testIndex === -1) continue
+
+    // Bodies are indent-scoped, and the `if` body is bounded by the `else` line
+    // itself rather than by its own closing brace — the brace that ends the `if`
+    // branch is at the SAME indent as the `if`, so an indent test cannot see it.
+    const elseIndent = lines[i].search(/\S/)
+    const ifBody = lines.slice(testIndex + 1, i)
+    const elseBody = lines.slice(i + 1, blockEnd(lines, i + 1, elseIndent))
+
+    // An `else` that already names the unknown case, logs, or throws is doing the
+    // right thing and is not a black hole.
+    if (UNKNOWN_IS_OBSERVABLE.test(elseBody.join('\n'))) continue
+
+    const ifTypes = constructedTypeNames(ifBody)
+    const elseTypes = constructedTypeNames(elseBody)
+
+    // Only cross-type substitutions are findings. An `else` that builds the same
+    // type is a threshold or a default value, and flagging those would cry wolf.
+    const swapsType = ifTypes.length > 0
+      && elseTypes.length > 0
+      && ifTypes.some((name) => !elseTypes.includes(name))
+    if (!swapsType) continue
+
+    findings.push(
+      createFinding(
+        'type-discriminating-catch-all-else',
+        'warn',
+        relativePath,
+        i + 1,
+        'A branch that discriminates on a type/kind field falls through to an `else` that constructs a '
+        + `DIFFERENT type (${ifTypes.join('/')} -> ${elseTypes.join('/')}). Any value outside the `
+        + 'enumerated set silently gets the last branch\'s semantics. Enumerate every kind explicitly, and '
+        + 'make the residual observable (warn, or return null) rather than constructing something.',
+      ),
+    )
+  }
+  return findings
+}
+
+/** Distinct constructor names appearing in a set of lines, in first-seen order. */
+function constructedTypeNames(lines) {
+  const names = []
+  // Dotted names matter: `new THREE.SpotLight(…)` is the common case, and a
+  // character class that stops at `.` captures `THREE` and then fails to find the
+  // `(` — which is a rule that silently never fires, the worst possible failure.
+  for (const match of lines.join('\n').matchAll(/\bnew\s+([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)\s*[(<]/g)) {
+    if (!names.includes(match[1])) names.push(match[1])
+  }
+  return names
+}
+
+/**
+ * Index just past the last line of an indent-scoped block that starts at
+ * `startIndex`. A line closes the block when it is non-blank and indented strictly
+ * less than `indent`.
+ */
+function blockEnd(lines, startIndex, indent) {
+  for (let i = startIndex; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (!line.trim()) continue
+    if (line.search(/\S/) < indent) return i
+  }
+  return lines.length
+}
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -410,6 +523,7 @@ export function collectDoctrineFindings(relativePath, content) {
     ...collectDuplicateMappingFindings(relativePath, lines),
     ...collectBlackHoleClassifierFindings(relativePath, lines),
     ...collectInPlaceVectorMutationFindings(relativePath, masked),
+    ...collectTypeDiscriminatingElseFindings(relativePath, lines),
   ]
 
   return findings.filter((finding) => !hasSuppression(rawLines[finding.line - 1] ?? ''))

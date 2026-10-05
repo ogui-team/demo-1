@@ -899,6 +899,33 @@ export class GameLaunchCoordinator {
     hideLoadingScreenAfterDelay();
   }
 
+  /**
+   * The fallback spawn for a multiplayer launch, when the server has not already
+   * supplied a position.
+   *
+   * Aurelia gets the authored starting zone — the SAME `AURELIA_STARTING_SPAWN` the
+   * singleplayer frontier launch uses, and the same point
+   * `registerAureliaSpawnPoints` hands to the SpawnSystem. Deliberately the same
+   * constant rather than a second opinion: two authorities for "where does the player
+   * start on Aurelia" is how the castle spawn and the meadow spawn drifted apart in
+   * the first place.
+   *
+   * The Y is sampled from the terrain plus the standard spawn clearance, because the
+   * constant is a ground XZ and using it raw would place the player at `y = 0` under
+   * the meadow.
+   */
+  private resolveMultiplayerDefaultSpawn(map: string): Vector3Like {
+    if (isAureliaFrontierMap(map)) {
+      const x = AURELIA_STARTING_SPAWN.x;
+      const z = AURELIA_STARTING_SPAWN.z;
+      return { x, y: getAureliaTerrainHeight(x, z) + AURELIA_SPAWN_CLEARANCE, z };
+    }
+    // Non-frontier maps are arenas centred on the origin, so the origin IS their
+    // spawn — and it is stated here rather than left implicit so that a map which is
+    // NOT origin-centred has to say so in this function.
+    return { x: 0, y: GROUND_SPAWN_CLEARANCE, z: 0 };
+  }
+
   private async runAureliaFrontierLaunch(launchOptions?: GameModeLaunchOptions): Promise<void> {
     // The character gate is an interactive UI overlay, not a build stage, so
     // the loading screen must be hidden BEFORE it opens. showLoadingScreen()
@@ -1739,6 +1766,34 @@ export class GameLaunchCoordinator {
       // Multiplayer inventory can be empty/late; seed local grid from mode loadout.
       // Server sync can still overwrite later when authoritative inventory arrives.
       void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+
+      // PLACE THE PLAYER, BEFORE THE BIND. This is the missing line.
+      //
+      // `bindNetworkSyncLocalPlayer` reaches `reserveHandleForPlayer`, which mints the
+      // kernel entity through `ensurePlayerHandle(playerId, 0, 0, 0)`. Nothing in the
+      // bind path knows a spawn position, so the kernel entry starts at the WORLD
+      // ORIGIN and stays there unless somebody writes it — and that kernel buffer is
+      // what places the player's own mesh and what movement integrates velocity
+      // into. On Aurelia the origin is the geometric centre of the map, inside the
+      // Crownspire keep, so a multiplayer launch dropped the player in the castle.
+      //
+      // Every OTHER launch path here places the player first: the singleplayer frontier
+      // launch at `finishAureliaFrontierLaunch`, plus freeplay, horde, drift bomb, RTS
+      // and scripted. Multiplayer was the only one that reached the bind with nothing
+      // written first, which is why it was the only one that reported it.
+      //
+      // `syncOrPossessLocalPlayer` is the same call those paths use, so the walkability
+      // guard and the ground probe apply here too rather than being reimplemented.
+      // The server stays authoritative — the authoritative snapshot corrects this
+      // position once it arrives (`MultiplayerRuntimeCoordinator`, the
+      // `authoritative_snapshot` handler) — but the client needs a legal starting
+      // placement to stand on until then, and "the origin" is not one.
+      const multiplayerSpawn = this.selectSpawnPosition(
+        this.resolveMultiplayerDefaultSpawn(data.map),
+        'freeplay',
+      );
+      this.syncOrPossessLocalPlayer(multiplayerSpawn, { x: 0, y: 0, z: 0 });
+
       this.config.bindNetworkSyncLocalPlayer(playerId, 'remote');
     }
 
