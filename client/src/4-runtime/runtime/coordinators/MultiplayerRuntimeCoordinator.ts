@@ -252,17 +252,44 @@ export class MultiplayerRuntimeCoordinator {
    * backend is not listening on the port at all. So the message names the URL
    * and says the server is not reachable, and it does so ONCE per attempt —
    * a reconnect loop would otherwise reprint it several times a second.
+   *
+   * A REFUSAL IS NOT AN ABSENCE
+   * --------------------------
+   * That advice is only correct for a socket that never came up. This method also serves
+   * `MultiplayerClient`'s `error` event, which fires for any frame the SERVER SENT
+   * (`{ type: 'ERROR', code, message }`) — and a frame proves the opposite: the TCP connection
+   * was established, the upgrade completed, and the server chose to answer.
+   *
+   * The two used to share one sentence, so an expired credential was reported as "no server at
+   * <url>. Start the backend, then retry." with the server's own refusal text printed underneath
+   * it as the detail argument. The server was running the whole time. That is worse than a vague
+   * message: it is actionable in exactly the wrong direction, and it sent a developer to restart
+   * a backend that was already healthy instead of looking at the token it had just rejected.
+   *
+   * `serverCode` is the discriminator, and it is a value that already exists rather than a new
+   * flag: `MultiplayerClient._handleMessage`'s `ERROR` case sets it from `msg.code`, and its
+   * `ws.onerror` emits the same event with no `code` at all. Absent code therefore means the
+   * socket never opened, which is the one case where "start the backend" is right.
    */
-  private reportLobbyConnectionFailure(detail: string, terminal: boolean): void {
+  private reportLobbyConnectionFailure(detail: string, terminal: boolean, serverCode?: string): void {
     const attempt = this.pendingLobbyAttempt;
     if (!attempt) return;
     if (this.lobbyFailureReported) return;
     this.lobbyFailureReported = true;
 
     const action = attempt.kind === 'host' ? 'host' : 'join';
-    const message = terminal
-      ? `Could not ${action}: no server at ${attempt.wsUrl}. Start the backend, then retry.`
-      : `Lost the server at ${attempt.wsUrl} — reconnecting…`;
+    let message: string;
+    if (serverCode) {
+      // The server answered and declined. Name its code, because the code is the actionable
+      // half — "the room is full" and "your token expired" need different things from the player.
+      message = terminal
+        ? `Could not ${action}: ${attempt.wsUrl} refused the connection (${serverCode}). ${detail}`
+        : `The server at ${attempt.wsUrl} refused the connection (${serverCode}) — reconnecting…`;
+    } else {
+      message = terminal
+        ? `Could not ${action}: no server at ${attempt.wsUrl}. Start the backend, then retry.`
+        : `Lost the server at ${attempt.wsUrl} — reconnecting…`;
+    }
 
     console.error(`[MultiplayerRuntimeCoordinator] ${message}`, detail);
     this.gameHUD.showNotification(message, terminal ? 9 : 4);
@@ -914,6 +941,9 @@ export class MultiplayerRuntimeCoordinator {
       this.reportLobbyConnectionFailure(
         `${payload?.message ?? 'WebSocket error'} (${attempt.wsUrl})`,
         true,
+        // PRESENT only when the server sent the frame. `ws.onerror` emits the same event
+        // with no code, and that absence is what makes "no server" the correct reading.
+        typeof payload?.code === 'string' ? payload.code : undefined,
       );
     });
 

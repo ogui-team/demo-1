@@ -1263,6 +1263,44 @@ private _validateServerProtocol(
   }
 
   /**
+   * Forget the stored token.
+   *
+   * EXISTS FOR ONE SITUATION, and it is the one that locked people out: the refresh
+   * failed, so there is no way back to that identity.
+   *
+   * A guest never had a way back. `/auth/refresh` mints from a 7-day server-side
+   * session delivered as an HttpOnly cookie, and a guest has no session — the
+   * endpoint answers 401 by design, because a caller it cannot authenticate must
+   * not be handed a `guest_` identity *there*. So a guest whose 15-minute token
+   * expired sat on a dead credential forever: every handshake re-presented it, every
+   * handshake was refused with `AUTH_EXPIRED`, and the only way out was clearing
+   * localStorage by hand. Fifteen minutes of playing, then a lockout, for someone
+   * who never signed in.
+   *
+   * The dead token is worth nothing — an expired token is exactly the thing that
+   * proves nothing, which is why `/auth/refresh` refuses to revive one. Sending it
+   * again can only fail. Dropping it means the next handshake carries no token, and
+   * `resolveAuthFromRequest` mints a guest identity from the connection.
+   *
+   * THE COST, stated plainly: a new guest id is a new player, so anything keyed to
+   * the old one — the guest's inventory above all — is not carried over. That is a
+   * real loss, and it is strictly smaller than being locked out of the client
+   * entirely. A signed-in player with a live session never reaches this: their
+   * refresh succeeds.
+   */
+  private _clearStoredJwt(): void {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    try {
+      window.localStorage.removeItem(JWT_STORAGE_KEY);
+    } catch {
+      // Nothing to do: the next handshake simply presents whatever is still there,
+      // which is the behaviour this method exists to improve, not to guarantee.
+    }
+  }
+
+  /**
    * Has this token already run out?
    *
    * Read from the token's OWN `exp` claim rather than from a separately stored expiry, so the
@@ -1363,14 +1401,22 @@ private _validateServerProtocol(
     void this._refreshJwt(httpOrigin).then((refreshed) => {
       this._jwtRefreshInFlight = false;
       if (!refreshed) {
-        // The cookie is gone or rejected, so there is no way back to this identity. Say so
-        // instead of opening a socket that will be refused: the reconnect loop would otherwise
-        // spend five attempts on an answer the server already gave us.
+        // NO WAY BACK TO THIS IDENTITY, so stop pretending the token is worth
+        // anything. It used to emit an error and stop, which for a guest was a
+        // permanent lockout: `/auth/refresh` needs a session cookie, a guest has
+        // no session, and the endpoint answers 401 by design. Every reconnect then
+        // re-presented the same dead credential.
+        //
+        // Dropping it reconnects as a guest, which is what this client already does
+        // for someone with no token at all. The notice says THAT, rather than
+        // "sign in again" — which is advice a guest cannot follow and which sends
+        // them looking for a login they never used.
+        this._clearStoredJwt();
         this.emit('error', {
-          message: 'Session expired and could not be refreshed. Sign in again to reconnect.',
+          message: 'Sign-in expired and could not be refreshed — reconnecting as a guest.',
           code: 'AUTH_REFRESH_FAILED',
         });
-        return;
+        console.warn('[MultiplayerClient] Token refresh failed; continuing as a guest with a new identity');
       }
       this._connectWhenJwtReady(this._pendingAllowLateJoin);
     });
@@ -1981,6 +2027,33 @@ private _validateServerProtocol(
       case 'ERROR':
         if (msg.code === 'PROTOCOL_MISMATCH') {
           this._handleProtocolMismatch(msg.message ?? 'Protocol mismatch', 'PROTOCOL_MISMATCH');
+          break;
+        }
+        if (msg.code === 'AUTH_EXPIRED') {
+          // THE SERVER NAMED A RECOVERABLE FAILURE, AND UNTIL NOW NOTHING READ IT.
+          //
+          // `socketRejectionFor` (`server/src/auth/request-auth.ts`) splits this from
+          // `AUTH_INVALID` for exactly one reason, stated in its own docblock: "the client's
+          // response depends on it — AUTH_EXPIRED means fetch a new token and try once more,
+          // AUTH_INVALID means stop." The `ERROR` case below implemented neither. It fell
+          // through to the generic `emit('error')`, leaving the credential the server had just
+          // refused sitting in localStorage — and the reconnect loop then re-presented it on
+          // every attempt until the five-attempt budget ran out. Five round trips to be told
+          // the same thing five times, which is what the split was built to prevent.
+          //
+          // Discarding is the documented behaviour (`_clearStoredJwt`), and it is the only
+          // move left: the server has already inspected this token and refused it, so
+          // re-sending it can only fail again. `rejectSocket` also closes the socket right
+          // after this frame, so `onclose` fires and reconnects — now with no token, which
+          // `resolveAuthFromRequest` mints a guest from.
+          //
+          // A guest's inventory does not follow a new guest id. That cost is unchanged from
+          // the pre-connect path and is the smaller loss next to being locked out.
+          this._clearStoredJwt();
+          this.emit('error', {
+            message: 'Auth token expired. The client will discard it and continue as a guest.',
+            code: 'AUTH_EXPIRED',
+          });
           break;
         }
         if (msg.code === 'ROOM_UNAVAILABLE' || msg.code === 'NO_ROOMS_AVAILABLE') {
