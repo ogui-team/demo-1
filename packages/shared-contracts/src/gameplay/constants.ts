@@ -31,7 +31,25 @@ export const PHYSICS_CONSTANTS = {
   PLAYER_EYE_HEIGHT: 1.65, // units - standing camera height (not crouch)
   PLAYER_CROUCH_HALF_HEIGHT: 0.9, // units - crouch capsule half-height
   PLAYER_CROUCH_SPEED_MULTIPLIER: 0.5, // 50% speed when crouching
-  
+
+  /**
+   * STANDING CAPSULE HALF-HEIGHT — the collision body, NOT the camera.
+   *
+   * The arena maps author their ground floor as a slab spanning y −1 … 0, and
+   * every default spawn point sits at y = 1 — the CENTRE convention: a standing
+   * capsule of half-height 1 rests exactly on the slab's top surface, which is
+   * also what `CollisionAuthoritySystem.isPositionValid` defaults its
+   * `playerHalfHeight` parameter to. Passing `PLAYER_EYE_HEIGHT` (1.65) into
+   * that path instead pinned every player on `map_default`/`forest_arena` at
+   * spawn: the ground slab counted as an obstacle the capsule stood inside, so
+   * `resolveMovement` had no valid candidate and wrote velocity 0,0,0 forever.
+   * `aurelia_frontier` escaped only because it sets `blocksMovement: false`.
+   *
+   * The eye height stays the right number for aiming and hit-scan origins.
+   * Two constants for two different jobs is the point.
+   */
+  PLAYER_STANDING_HALF_HEIGHT: 1, // units - standing capsule half-height (centre convention)
+
   // ─ AIR CONTROL ─
   PLAYER_AIR_CONTROL_FACTOR: 0.45, // 45% movement control while airborne
   
@@ -40,6 +58,17 @@ export const PHYSICS_CONSTANTS = {
   
   // ─ GROUND DETECTION ─
   GROUND_DETECTION_THRESHOLD: 0.01, // units - epsilon for ground raycast
+
+  // ─ CONTINUOUS COLLISION DETECTION ─
+  // Longest distance a body may travel in one collision sub-step. Derived from
+  // the thinnest blocker the engine must catch: at 0.35 m a projectile moving
+  // at PLAYER_MOVE_SPEED (6 m/s) crosses 0.06 m per 60 Hz frame — well under
+  // the step — while a body at terminal velocity (42 m/s) still gets 7 sub-steps
+  // per frame. The minecraft_slice solver used this exact value against 1 m
+  // voxels; the main path never subdivided, so a fast body's single full step
+  // carried it clean through a thin wall and `isPositionValid` at the far side
+  // returned true. See audit gap #24.
+  CCD_MAX_SUB_STEP: 0.35, // units - per-sub-step movement ceiling
   
   // ─ CLIENT-SIDE RECONCILIATION ─
   // These are client-only for prediction smoothing (not gameplay-critical)

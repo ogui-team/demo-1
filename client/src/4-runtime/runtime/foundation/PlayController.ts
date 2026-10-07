@@ -741,6 +741,11 @@ export class PlayController {
       return true;
     }
 
+    if (e.code === 'KeyW' && e.ctrlKey) {
+      // Prevent Ctrl+W from closing the tab in game mode
+      e.preventDefault();
+    }
+
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ControlLeft', 'ControlRight'].includes(e.code)) {
       e.preventDefault();
     }

@@ -1,4 +1,5 @@
 import { LobbyManager } from '../../server/src/system/LobbyManager'
+import type { RoomCreateOptions } from '../../server/src/sessionContracts'
 import { WebSocket } from 'ws'
 import { cloneTropicalHorrorArchetypeAppearance } from '@shared/contracts'
 
@@ -325,5 +326,182 @@ it('sizes the bot budget from the room it actually built', () => {
 
     const sent = ws.send.mock.calls.map((call: unknown[]) => JSON.parse(call[0] as string))
     expect(sent.at(-1).lobby.persistent).toBe(true)
+  })
+})
+
+describe('LobbyManager — a host gets their own room back', () => {
+  // THE DEAD-LOBBY BUG, and the shape of it.
+  //
+  // `HOST_GAME` called `createRoom` unconditionally, and a persistent room is never
+  // deleted — `leaveRoom` and `pruneDisconnectedRooms` both exempt it. Those two facts
+  // together mean every press of "host" added one more entry to `/servers` forever.
+  // The evidence was already on disk: nine orphaned `server/data/worlds/lobby_*.json`
+  // files from a single day of testing, one per host session, none of them reachable,
+  // each one still listed in the browser.
+  //
+  // And because the room id changed every time, the world saved under the old id could
+  // never be loaded again — `restoreFrontierWorld` is keyed by room id. So hosting
+  // twice meant two rooms, two orphaned worlds, and the player starting fresh in the
+  // one they did not want. Reuse fixes the list and the world in the same move.
+  let lobby: LobbyManager
+  let host: { readyState: number; send: ReturnType<typeof vi.fn> }
+  let friend: { readyState: number; send: ReturnType<typeof vi.fn> }
+
+  // Exactly what `UICompositionCoordinator`'s character-host path sends: a persistent
+  // frontier, named after the character. `satisfies` rather than `as` so a rename of
+  // the mode type fails here instead of at runtime.
+  const FRONTIER = {
+    persistent: true,
+    map: 'aurelia_frontier',
+    mode: 'aurelia_frontier',
+    name: "Vaelen's Frontier",
+  } satisfies RoomCreateOptions
+
+  beforeEach(() => {
+    lobby = new LobbyManager()
+    host = { readyState: WebSocket.OPEN, send: vi.fn() }
+    friend = { readyState: WebSocket.OPEN, send: vi.fn() }
+  })
+
+  it('gives the owner back the empty persistent room they already own', () => {
+    const first = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    lobby.joinRoom(host, first.id, 'usr_host', 'Vaelen')
+    lobby.leaveRoom(host)
+    // Still listed after the host leaves — that is the deliberate persistent-room rule,
+    // and it is exactly what made the old unconditional `createRoom` accumulate.
+    expect(lobby.listRooms().map((room) => room.id)).toContain(first.id)
+
+    const second = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    expect(second.id).toBe(first.id)
+    expect(lobby.listRooms()).toHaveLength(1)
+  })
+
+  it('resumes its own in_game room as a joinable lobby', () => {
+    // The case that made reuse a correctness question rather than a convenience. A
+    // persistent room whose match started KEEPS `in_game` forever — that status is what
+    // tells a late joiner the world is live — and `joinRoom` REFUSES an `in_game` room.
+    // So resuming your own frontier without a revive produces `ERROR: Failed to host
+    // room` on the one room that is definitely yours.
+    vi.useFakeTimers()
+    const first = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    lobby.joinRoom(host, first.id, 'usr_host', 'Vaelen')
+    lobby.handleLobbyAction(host, 'LOBBY_FORCE_START', {})
+    vi.advanceTimersByTime(2000)
+    expect(first.status).toBe('in_game')
+    lobby.leaveRoom(host)
+    vi.useRealTimers()
+
+    const resumed = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    expect(resumed.id).toBe(first.id)
+    expect(resumed.status).toBe('waiting')
+    expect(lobby.joinRoom(friend, resumed.id, 'usr_friend', 'Tess')).toBe(true)
+  })
+
+  it('leaves a room somebody else is still playing in alone', () => {
+    // Ownership is not possession of the id, it is the right to take it back when it is
+    // empty. A frontier with a friend inside belongs to the session, not to the person
+    // who first pressed host.
+    const mine = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    lobby.joinRoom(host, mine.id, 'usr_host', 'Vaelen')
+    lobby.joinRoom(friend, mine.id, 'usr_friend', 'Tess')
+    lobby.leaveRoom(host)
+
+    const next = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    expect(next.id).not.toBe(mine.id)
+    expect(mine.players.has('usr_friend')).toBe(true)
+  })
+
+  it('does not reuse a persistent room on a different map', () => {
+    // The world saved under a room id belongs to that map. Handing a frontier's id to a
+    // host who asked for `forest_arena` would restore a jungle into an arena.
+    const frontier = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    lobby.joinRoom(host, frontier.id, 'usr_host', 'Vaelen')
+    lobby.leaveRoom(host)
+
+    const arena = lobby.createRoomForOwner(
+      { persistent: true, map: 'forest_arena', mode: 'ffa' } satisfies RoomCreateOptions,
+      'usr_host',
+    )
+    expect(arena.id).not.toBe(frontier.id)
+  })
+
+  it('does not reuse a room the owner did not create', () => {
+    const theirs = lobby.createRoomForOwner(FRONTIER, 'usr_other')
+    lobby.joinRoom(host, theirs.id, 'usr_other', 'Tess')
+    lobby.leaveRoom(host)
+
+    const mine = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    expect(mine.id).not.toBe(theirs.id)
+  })
+
+  it('still mints a fresh room for every round host', () => {
+    // The reuse rule is scoped to persistent rooms on purpose. A round is a fresh match
+    // by definition, and an arena that came back carrying the previous round's score
+    // would be a bug, not a feature. Every existing arena host keeps getting a new room.
+    const first = lobby.createRoomForOwner({ map: 'forest_arena', mode: 'ffa' } satisfies RoomCreateOptions, 'usr_host')
+    const second = lobby.createRoomForOwner({ map: 'forest_arena', mode: 'ffa' } satisfies RoomCreateOptions, 'usr_host')
+    expect(second.id).not.toBe(first.id)
+  })
+
+  it('drops the stale map vote, and heals the mode the old host path wrote', () => {
+    // Two separate lies a revived room must not carry.
+    //
+    // The mode one is the FFA bug: the play-online host path hardcoded `mode: 'ffa'`,
+    // so a frontier room was born advertising the wrong mode and kept it for the life
+    // of the room — because nothing ever re-applied the mode. The next host supplies
+    // the truth, and the revived room takes it instead of keeping the lie.
+    //
+    // The vote one is quieter: votes belong to the lobby that cast them, and a stale
+    // map vote tallied at the next start would silently move a room to a map its new
+    // players never chose.
+    const first = lobby.createRoomForOwner({ ...FRONTIER, mode: 'ffa' } satisfies RoomCreateOptions, 'usr_host')
+    lobby.joinRoom(host, first.id, 'usr_host', 'Vaelen')
+    lobby.handleLobbyAction(host, 'MAP_VOTE', { mapId: 'forest_arena' })
+    lobby.leaveRoom(host)
+
+    const resumed = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    expect(resumed.id).toBe(first.id)
+    expect(resumed.selectedMode).toBe('aurelia_frontier')
+    expect(resumed.selectedMap).toBe('aurelia_frontier')
+
+    lobby.joinRoom(friend, resumed.id, 'usr_friend', 'Tess')
+    lobby.broadcastRoomState(resumed.id)
+    const payload = JSON.parse(friend.send.mock.calls.at(-1)[0] as string)
+    expect(payload.lobby.votes).toEqual({})
+  })
+
+  it('forgets the owner of a room that was deleted', () => {
+    // Memory hygiene for the bookkeeping the reuse feature added. A round room dies when
+    // it empties, and its owner entry has to die with it — a Map that only ever grows is
+    // the same defect as the browser list, one layer down.
+    const room = lobby.createRoomForOwner({ map: 'map_default', mode: 'ffa' } satisfies RoomCreateOptions, 'usr_host')
+    lobby.joinRoom(host, room.id, 'usr_host', 'Vaelen')
+    lobby.leaveRoom(host)
+
+    expect(lobby.listRooms()).toHaveLength(0)
+    // Reaching into a private Map, and the reason is that a leak is only observable
+    // through the thing that leaks. Asserted on the private field rather than a
+    // getter would be testing the test.
+    const owners = (lobby as unknown as { roomOwners: Map<string, string> }).roomOwners
+    expect(owners.size).toBe(0)
+  })
+
+  it('prunes a ghost socket before deciding the room is occupied', () => {
+    // A dropped socket is not a `close` event, so a host whose network died leaves a
+    // player entry whose `readyState` is no longer OPEN. If that ghost counted as an
+    // occupant, the reuse scan would skip the room and mint a new one — the exact
+    // accumulation this feature exists to stop, reached by a slightly different door.
+    const first = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    lobby.joinRoom(host, first.id, 'usr_host', 'Vaelen')
+    host.readyState = WebSocket.CLOSING
+    lobby.leaveRoom(host)
+    // `leaveRoom` already removed the entry; the ghost case is the one where it did
+    // not run. Re-create that state directly and let the sweep handle it.
+    lobby.joinRoom(host, first.id, 'usr_host', 'Vaelen')
+    host.readyState = WebSocket.CLOSING
+    lobby.broadcastRoomState(first.id)
+
+    const second = lobby.createRoomForOwner(FRONTIER, 'usr_host')
+    expect(second.id).toBe(first.id)
   })
 })

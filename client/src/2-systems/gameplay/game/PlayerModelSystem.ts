@@ -84,8 +84,54 @@ interface BufferedRemoteSnapshot {
   position: Vector3;
   rotation: Vector3;
   dead: boolean;
+  /**
+   * The SERVER's stamp for this snapshot.
+   *
+   * Kept for diagnostics and for ordering-of-record on the wire. It is NOT a
+   * deadline, and using it as one is what froze every remote avatar: the server
+   * stamps `Date.now()` on its own machine (real epoch, ~1.79e12), while this
+   * client's `Engine.time.now()` and `Date.now()` are both pinned to 0 by the
+   * determinism shim, so `snapshotTimestamp <= now - 50` could never hold for a
+   * single snapshot that ever arrived. The buffer filled to its cap of 8, lost
+   * the oldest entry of every burst, and never drained — the wire moved, the
+   * rendered avatar did not.
+   */
   timestamp: number;
+  /**
+   * Local arrival time, on a clock that ADVANCES and belongs to THIS machine.
+   *
+   * The interpolation delay is a statement about local time — "hold each
+   * snapshot for 50 ms before rendering it" — so it must be measured from
+   * arrival rather than compared against a remote clock. Two machines' wall
+   * clocks are never something this buffer can safely subtract, and the shimmed
+   * one here is not a wall clock at all.
+   */
+  arrivedAtMs: number;
+  /**
+   * Local push counter, strictly increasing, so the "never queue an older
+   * snapshot after a newer one" guard cannot depend on either clock.
+   */
+  seq: number;
 }
+
+/**
+ * A monotonic, machine-local clock in milliseconds.
+ *
+ * `Engine.time.now()` is the deterministic SIM clock and, with the shim
+ * installed as it is, is pinned to 0; `Date.now()` is patched to the same
+ * value. Neither can measure elapsed wall time. `performance.now()` is neither
+ * patched nor epoch-based, and is monotonic across NTP steps and suspend — which
+ * is exactly the property an interpolation delay needs. Used only for timing
+ * this buffer; never in a simulation path.
+ */
+function localMonotonicMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+/** Strictly increasing id for buffered snapshots — the ordering key of the queue. */
+let bufferedSnapshotSeq = 0;
 
 type PlayerModelBindingState = 'pending' | 'initializing' | 'bound';
 
@@ -111,7 +157,17 @@ interface PlayerRecord {
   isCrouching: boolean;
   isAirborne: boolean;
   pendingSnapshots: BufferedRemoteSnapshot[];
-  lastQueuedSnapshotTimestamp: number;
+  /**
+   * `seq` of the last buffered snapshot handed to the interpolator.
+   *
+   * A local counter, deliberately. This guard was previously the server's stamp
+   * against the last server stamp, which was sound while the server's clock was
+   * monotonic — but it is a clock this client does not own, its value starts at
+   * 0, and a server restart would send it backwards and stall every avatar in
+   * the room from then on with no error. A counter is monotonic by construction
+   * and belongs to the reader.
+   */
+  lastQueuedSnapshotSeq: number;
   lastSeenSnapshotTimestamp: number;
   /**
    * The `replicatedInstance` handed to `NetworkSyncSystem.bindRemotePlayer`.
@@ -155,7 +211,7 @@ const REMOTE_STALE_PRUNE_MS = 2000;
 // ─── PlayerModelSystem ───────────────────────────────────────────────────────
 
 export class PlayerModelSystem implements CharacterDashboardSource {
-  private scene:          THREE.Scene;
+  private scene:          THREE.Object3D;
   private entityManager:  PlayerModelEntityManagerAdapter;
   private entityRenderer: PlayerModelRendererAdapter;
   private stateManager:   PlayerModelStateStoreAdapter;
@@ -192,12 +248,13 @@ export class PlayerModelSystem implements CharacterDashboardSource {
   private readonly INTERP_SPEED = 8;
 
   constructor(
-    scene: THREE.Scene,
+    scene: THREE.Object3D,
     entityManager: PlayerModelEntityManagerAdapter,
     entityRenderer: PlayerModelRendererAdapter,
     stateManager: PlayerModelStateStoreAdapter,
+    entityRoot?: THREE.Group,
   ) {
-    this.scene          = scene;
+    this.scene          = entityRoot ?? scene;
     this.entityManager  = entityManager;
     this.entityRenderer  = entityRenderer;
     this.stateManager   = stateManager;
@@ -545,7 +602,7 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       isCrouching: false,
       isAirborne: false,
       pendingSnapshots: [],
-      lastQueuedSnapshotTimestamp: 0,
+      lastQueuedSnapshotSeq: 0,
       // Engine clock, not the server clock. Every writer of
       // `lastSeenSnapshotTimestamp` is compared against
       // `Math.max(snapshotTimestamp, Engine.time.now())`, and the engine value
@@ -756,6 +813,10 @@ export class PlayerModelSystem implements CharacterDashboardSource {
       rotation: { ...rotation },
       dead,
       timestamp: snapshotTimestamp,
+      // Stamped HERE, on arrival, so the delay measures time this machine has
+      // actually waited — see the field docs for why neither clock above can.
+      arrivedAtMs: localMonotonicMs(),
+      seq: ++bufferedSnapshotSeq,
     });
 
     while (rec.pendingSnapshots.length > 8) {
@@ -763,17 +824,28 @@ export class PlayerModelSystem implements CharacterDashboardSource {
     }
   }
 
+  /**
+   * Drain the interpolation queue once per frame.
+   *
+   * `now` is a LOCAL monotonic timestamp (`performance.now()`), never
+   * `Engine.time.now()` — the deterministic sim clock, which the determinism
+   * shim pins to 0 — and never a server stamp. Passing it in rather than
+   * reading it here keeps the deadline injectable, which is what makes the
+   * regression test able to freeze a clock and prove the buffer still drains.
+   */
   private flushDelayedSnapshot(playerId: string, rec: PlayerRecord, now: number): void {
     if (rec.pendingSnapshots.length === 0) return;
-    const targetTime = now - this.snapshotInterpolationDelayMs;
+    const deadline = now - this.snapshotInterpolationDelayMs;
     let selected: BufferedRemoteSnapshot | null = null;
 
-    while (rec.pendingSnapshots.length > 0 && rec.pendingSnapshots[0].timestamp <= targetTime) {
+    // FIFO by arrival, so the last one popped is the newest one that has aged
+    // past the delay.
+    while (rec.pendingSnapshots.length > 0 && (rec.pendingSnapshots[0] as BufferedRemoteSnapshot).arrivedAtMs <= deadline) {
       selected = rec.pendingSnapshots.shift() ?? null;
     }
 
-    if (!selected || selected.timestamp <= rec.lastQueuedSnapshotTimestamp) return;
-    rec.lastQueuedSnapshotTimestamp = selected.timestamp;
+    if (!selected || selected.seq <= rec.lastQueuedSnapshotSeq) return;
+    rec.lastQueuedSnapshotSeq = selected.seq;
     this._queueTransformUpdate(playerId, selected.position, selected.rotation, selected.dead);
   }
 
@@ -810,7 +882,8 @@ export class PlayerModelSystem implements CharacterDashboardSource {
 
   update(deltaTime: number): void {
     const dt = Math.min(deltaTime, 0.1);
-    const now = Engine.time.now();
+    // Local monotonic clock, NOT `Engine.time.now()` — see `flushDelayedSnapshot`.
+    const now = localMonotonicMs();
     this.lastUpdateDt = Math.max(dt, 1 / 240);
 
     for (const [playerId, rec] of this.players.entries()) {

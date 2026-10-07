@@ -1,5 +1,5 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import type * as THREE from 'three';
+import * as THREE from 'three';
 // The module that OWNS the active camera. Imported directly rather than reached
 // for through the world runtime so the frontier overlays and the renderer can
 // never disagree about which camera is live.
@@ -10,7 +10,7 @@ import type { GameModeSystem } from '../../2-systems/gameplay/game/GameModeSyste
 import type { DummyEnemySystem } from '../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import type { ClientWorldRuntimeCoordinator } from '../runtime/coordinators/ClientWorldRuntimeCoordinator';
 import { AureliaCompassHUD } from './AureliaCompassHUD';
-import { AureliaMinimapHUD, type MinimapFigure } from './AureliaMinimapHUD';
+import { AureliaMinimapHUD, readCompassBearing, type MinimapFigure } from './AureliaMinimapHUD';
 import { AureliaWorldMapOverlay } from './AureliaWorldMapOverlay';
 import { AureliaVendorHUD, getLocalPlayerXZ } from './AureliaVendorHUD';
 // Where the quest-givers stand. Shared rather than client-local because a visit
@@ -960,9 +960,11 @@ export class AureliaFrontierRuntimeDirector {
       return {
         x: position.x,
         z: position.z,
-        // Facing, in the compass frame. Zero when the rotation has not been
-        // written yet, which points the arrow north rather than at NaN.
-        bearing: Number.isFinite(rotation?.y) ? rotation.y : 0,
+        // Facing, in the compass frame (atan2(dx, -dz)) — NOT the raw
+        // `rotation.y`: that is the three.js camera yaw, its mirror. Both maps
+        // rotate the player arrow by this value with north drawn up, so a raw
+        // yaw points the needle on the wrong side of the map.
+        bearing: readCompassBearing(rotation),
       };
     };
 
@@ -3520,7 +3522,7 @@ export class AureliaFrontierRuntimeDirector {
     apply();
   }
 
-/**
+  /**
    * Registers the abilities the player's equipped items GRANT, and keeps that
    * in step with the loadout.
    *

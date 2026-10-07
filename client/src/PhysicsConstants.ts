@@ -28,16 +28,60 @@ export const PHYSICS_CONSTANTS = {
   PLAYER_EYE_HEIGHT: 1.65, // units - standing camera height (not crouch)
   PLAYER_CROUCH_HALF_HEIGHT: 0.9, // units - crouch capsule half-height
   PLAYER_CROUCH_SPEED_MULTIPLIER: 0.5, // 50% speed when crouching
-  
+
+  /**
+   * STANDING CAPSULE HALF-HEIGHT — the collision body, NOT the camera.
+   *
+   * WHY THIS IS A SEPARATE CONSTANT AND NOT `PLAYER_EYE_HEIGHT`
+   * ---------------------------------------------------------
+   * The arena maps author their ground floor as a slab spanning y −1 … 0, and
+   * every default spawn point sits at y = 1. That is the CENTRE convention: a
+   * standing capsule of half-height 1 rests exactly on the slab's top surface,
+   * which is also the number `CollisionAuthoritySystem.isPositionValid` defaults
+   * its `playerHalfHeight` parameter to.
+   *
+   * The movement path used to pass `PLAYER_EYE_HEIGHT` (1.65) there instead —
+   * a camera offset standing in for a collision dimension. `isPositionValid`
+   * compares |Δy| against `boxHalfHeight + playerHalfHeight`, so a 1.65
+   * half-height puts the capsule's underside at y = −0.65 and the ground slab
+   * counts as an obstacle the player is standing inside. `resolveMovement` then
+   * has no valid candidate at all, returns the current position, and the
+   * authoritative velocity is written as exactly `0,0,0` — every tick, forever.
+   *
+   * The measured symptom: on `map_default` and `forest_arena` a player cannot
+   * walk one step from spawn, and nothing anywhere reports an error. The
+   * frontier escaped by accident — `aurelia_frontier` sets `blocksMovement:
+   * false`, so its static boxes never reach this test.
+   *
+   * The eye height is still the right number for aiming, hit-scan origins and
+   * sanitised muzzle positions (`playerValidationRuntime`, bot aiming), and it
+   * stays where it is. Two constants for two different jobs is the point.
+   *
+   * Duplicated verbatim from `server/src/PhysicsConstants.ts` — the parity test
+   * (`test/core/PhysicsConstants.test.ts`) compares the key sets.
+   */
+  PLAYER_STANDING_HALF_HEIGHT: 1, // units - standing capsule half-height (centre convention)
+
   // ─ AIR CONTROL ─
   PLAYER_AIR_CONTROL_FACTOR: 0.45, // 45% movement control while airborne
   
   // ─ ABILITY IMPULSES ─
   SHIELD_DASH_HORIZONTAL_IMPULSE: 10, // units/sec - shield dash velocity
   
-  // ─ GROUND DETECTION ─
+// ─ GROUND DETECTION ─
   GROUND_DETECTION_THRESHOLD: 0.01, // units - epsilon for ground raycast
-  
+
+  // ─ CONTINUOUS COLLISION DETECTION ─
+  // Longest distance a body may travel in one collision sub-step. Derived from
+  // the thinnest blocker the engine must catch: at 0.35 m a projectile moving
+  // at PLAYER_MOVE_SPEED (6 m/s) crosses 0.06 m per 60 Hz frame — well under
+  // the step — while a body at terminal velocity (42 m/s) still gets 7 sub-steps
+  // per frame. The minecraft_slice solver used this exact value against 1 m
+  // voxels; the main path never subdivided, so a fast body's single full step
+  // carried it clean through a thin wall and `isPositionValid` at the far side
+  // returned true. See audit gap #24.
+  CCD_MAX_SUB_STEP: 0.35, // units - per-sub-step movement ceiling
+
   // ─ CLIENT-SIDE RECONCILIATION ─
   // These are client-only for prediction smoothing (not gameplay-critical)
   CLIENT_POSITION_ERROR_DECAY_MS: 100, // milliseconds - decay window

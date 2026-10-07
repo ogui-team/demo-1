@@ -18,6 +18,16 @@ const MOVEMENT_COYOTE_TIME_SECONDS = PHYSICS_CONSTANTS.PLAYER_COYOTE_TIME_SECOND
 const LOCAL_DESYNC_WARNING_DISTANCE = PHYSICS_CONSTANTS.CLIENT_DESYNC_WARNING_DISTANCE;
 const LOCAL_DESYNC_WARNING_STREAK = PHYSICS_CONSTANTS.CLIENT_DESYNC_WARNING_STREAK;
 const CORRECTION_THRESHOLD = PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD;
+
+/**
+ * Distance past which the server's position is ADOPTED instead of preserved.
+ *
+ * See the adoption block below for why this exists and why it is not
+ * CORRECTION_THRESHOLD. It is a local constant rather than a shared-contract one because it
+ * is a CLIENT-SIDE POLICY about when to stop trusting prediction � the server has no
+ * opinion about it, and putting it in the contract would imply there is one.
+ */
+const HARD_ADOPT_DISTANCE = 100;
 const POSITION_ERROR_DECAY_MS = PHYSICS_CONSTANTS.CLIENT_POSITION_ERROR_DECAY_MS;
 
 /**
@@ -303,6 +313,51 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         groundHeight: after.y,
         lastCorrectionTick: snapshot.tick,
       };
+
+      // THE ADOPTION. `preservePosition: true` above means the client keeps its own
+      // position — `ReplicationSystem.applySnapshot` reads it as
+      // `position: options.preservePosition ? current.position : snapshot…`, so the
+      // server's X and Z are DISCARDED, and only Y is corrected afterwards. That is
+      // right while prediction is working, and wrong the moment it is not: the loop
+      // then replays inputs against a position it is never allowed to reach.
+      //
+      // So past a hard distance the authoritative position is ADOPTED rather than
+      // preserved. Observed from play: a player stood still with velocity 0 while the
+      // log produced, every single tick, `DESYNC_CRITICAL` → `INPUT_REPLAY Starting
+      // replay` → `Correction Applied` → `reconciliation lock enabled` — forever. Over
+      // 100 m apart with the correction measured and then thrown away, which is a loop
+      // with no exit: the client could not move and the warning never stopped.
+      //
+      // WHY A BIG NUMBER AND NOT `CORRECTION_THRESHOLD` (5 cm). Below it, snapping
+      // would fight prediction over ordinary jitter and make the game feel sticky. Over
+      // it, prediction is not "slightly wrong", it has failed — most often because the
+      // client never adopted the server's spawn, in which case NO amount of input
+      // replay finds the right answer, because the client's origin is wrong.
+      if (authoritative.transform && correctionDistance > HARD_ADOPT_DISTANCE) {
+        console.warn('[DESYNC_CRITICAL] Adopting the authoritative position; prediction could not reach it', {
+          playerId: localBinding.playerId,
+          tick: snapshot.tick,
+          correctionDistance: correctionDistance.toFixed(2),
+          from: { x: after.x.toFixed(2), y: after.y.toFixed(2), z: after.z.toFixed(2) },
+          to: {
+            x: authoritative.transform.position.x.toFixed(2),
+            y: authoritative.transform.position.y.toFixed(2),
+            z: authoritative.transform.position.z.toFixed(2),
+          },
+        });
+        context.replicationSystem.applySnapshot(authoritative, {
+          preservePosition: false,
+          preserveRotation,
+        });
+        after = localBinding.entity.getPosition();
+        // The error is now zero BY CONSTRUCTION rather than by decay, so the decay
+        // timer is cleared instead of left to pull the client back toward the position
+        // it was just moved off.
+        runtime.positionError = { x: 0, y: 0, z: 0 };
+        runtime.positionErrorDecayRemaining = 0;
+        runtime.lastCorrectionTick = snapshot.tick;
+        runtime.groundHeight = after.y;
+      }
 
       if (correctionDistance > 100) {
         console.warn('[DESYNC_CRITICAL] Massive position correction!', {

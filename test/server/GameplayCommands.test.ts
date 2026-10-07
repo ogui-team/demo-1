@@ -333,4 +333,148 @@ describe('GameplayCommands', () => {
     expect(options.applyDamage).not.toHaveBeenCalled()
     expect(options.dispatchGameplayCommand).not.toHaveBeenCalled()
   })
+
+  it('equip switches to the melee sentinel -1/-1 instead of relabelling the shared magazine', () => {
+    const options = createDefaultOptions()
+    options.weaponStates.set('player-1', {
+      equippedWeaponId: 'pistol',
+      currentAmmo: 12,
+      reserveAmmo: 96,
+      lastShotAt: 0,
+      isReloading: false,
+      reloadEndsAt: 0,
+    })
+    options.command = 'weapon_equip'
+    options.data = { weaponId: 'shortsword' }
+
+    executeGameplayCommand(options)
+
+    const state = options.weaponStates.get('player-1')
+    expect(state.equippedWeaponId).toBe('shortsword')
+    expect(state.currentAmmo).toBe(-1)
+    expect(state.reserveAmmo).toBe(-1)
+  })
+
+  it('restores the outgoing weapon ammo when switching back', () => {
+    const options = createDefaultOptions()
+    options.weaponStates.set('player-1', {
+      equippedWeaponId: 'pistol',
+      currentAmmo: 5,
+      reserveAmmo: 41,
+      lastShotAt: 0,
+      isReloading: false,
+      reloadEndsAt: 0,
+    })
+
+    options.command = 'weapon_equip'
+    options.data = { weaponId: 'shortsword' }
+    executeGameplayCommand(options)
+    expect(options.weaponStates.get('player-1').currentAmmo).toBe(-1)
+
+    options.command = 'weapon_equip'
+    options.data = { weaponId: 'pistol' }
+    executeGameplayCommand(options)
+
+    const state = options.weaponStates.get('player-1')
+    expect(state.equippedWeaponId).toBe('pistol')
+    expect(state.currentAmmo).toBe(5)
+    expect(state.reserveAmmo).toBe(41)
+  })
+
+  it('melee attacks fire with -1 ammo and drain nothing', () => {
+    const options = createDefaultOptions()
+    options.weaponStates.set('player-1', {
+      equippedWeaponId: 'pistol',
+      currentAmmo: 12,
+      reserveAmmo: 96,
+      lastShotAt: 0,
+      isReloading: false,
+      reloadEndsAt: 0,
+    })
+    options.command = 'weapon_equip'
+    options.data = { weaponId: 'shortsword' }
+    executeGameplayCommand(options)
+
+    options.command = 'player_shoot'
+    options.data = {
+      weapon: 'shortsword',
+      origin: { x: 0, y: 0, z: 0 },
+      direction: { x: 1, y: 0, z: 0 },
+      timestamp: 1000,
+      shotId: 'sword-swing',
+    }
+    options.validateHitscan = () => 'target-1'
+    options.applyDamage = vi.fn()
+
+    executeGameplayCommand(options)
+
+    const state = options.weaponStates.get('player-1')
+    expect(options.pushGameplayEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'player_shoot', shooterId: 'player-1' }),
+    )
+    expect(state.currentAmmo).toBe(-1)
+    // The pistol's magazine survived the swing — melee used to decrement it.
+    expect(state.ammoByWeapon.get('pistol').currentAmmo).toBe(12)
+  })
+
+  it('a melee-first spawn does not poison the pistol with -1/-1', () => {
+    // Vanguard spawns holding only a sword: the state is seeded -1/-1 from
+    // the melee rule. Equipping the pistol must give it its OWN magazine —
+    // with the old shared block the -1 leaked into the shoot gate
+    // (`currentAmmo <= 0`) and every pistol shot was silently dropped.
+    const options = createDefaultOptions()
+    options.weaponStates.set('player-1', {
+      equippedWeaponId: 'shortsword',
+      currentAmmo: -1,
+      reserveAmmo: -1,
+      lastShotAt: 0,
+      isReloading: false,
+      reloadEndsAt: 0,
+    })
+
+    options.command = 'weapon_equip'
+    options.data = { weaponId: 'pistol' }
+    executeGameplayCommand(options)
+
+    const pistolRule = { magazineSize: 12 }
+    options.command = 'player_shoot'
+    options.data = {
+      weapon: 'pistol',
+      origin: { x: 0, y: 0, z: 0 },
+      direction: { x: 1, y: 0, z: 0 },
+      timestamp: 1000,
+      shotId: 'test-shot',
+    }
+    options.validateHitscan = () => null
+    options.applyDamage = vi.fn()
+
+    executeGameplayCommand(options)
+
+    const state = options.weaponStates.get('player-1')
+    expect(state.currentAmmo).toBe(pistolRule.magazineSize - 1)
+    expect(options.pushGameplayEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'player_shoot', shooterId: 'player-1' }),
+    )
+  })
+
+  it('refuses to start a reload for a melee weapon', () => {
+    const options = createDefaultOptions()
+    options.weaponStates.set('player-1', {
+      equippedWeaponId: 'shortsword',
+      currentAmmo: -1,
+      reserveAmmo: -1,
+      lastShotAt: 0,
+      isReloading: false,
+      reloadEndsAt: 0,
+    })
+    options.command = 'weapon_reload'
+    options.data = { weaponId: 'shortsword' }
+
+    executeGameplayCommand(options)
+
+    expect(options.weaponStates.get('player-1').isReloading).toBe(false)
+    expect(options.pushGameplayEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'weapon_reload' }),
+    )
+  })
 })

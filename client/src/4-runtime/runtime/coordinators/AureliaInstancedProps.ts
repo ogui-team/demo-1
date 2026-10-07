@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AURELIA_WORLD_HALF, AURELIA_WORLD_SIZE } from './AureliaFrontierTerrain';
 
 interface InstanceTransform {
   x: number;
@@ -20,7 +21,10 @@ interface BatchDefinition {
 }
 
 const REGION_GRID_SIZE = 3;
-const REGION_SIZE = 1024 / REGION_GRID_SIZE;
+// Derived from the world, not a literal: this used to duplicate the old
+// 1024 m extent, which silently clamped every batch outside it into the
+// edge sectors.
+const REGION_SIZE = AURELIA_WORLD_SIZE / REGION_GRID_SIZE;
 
 /**
  * Map an instanced batch's authored prop name onto an editor Scene Hierarchy
@@ -46,8 +50,8 @@ function classifyPropBatch(batchKey: string): string {
 }
 
 function regionForPosition(x: number, z: number): string {
-  const column = Math.max(0, Math.min(REGION_GRID_SIZE - 1, Math.floor((x + 512) / REGION_SIZE)));
-  const row = Math.max(0, Math.min(REGION_GRID_SIZE - 1, Math.floor((z + 512) / REGION_SIZE)));
+  const column = Math.max(0, Math.min(REGION_GRID_SIZE - 1, Math.floor((x + AURELIA_WORLD_HALF) / REGION_SIZE)));
+  const row = Math.max(0, Math.min(REGION_GRID_SIZE - 1, Math.floor((z + AURELIA_WORLD_HALF) / REGION_SIZE)));
   return `sector_${row}_${column}`;
 }
 
@@ -304,7 +308,7 @@ export class AureliaInstancedProps {
       // the atmosphere silently halves the render distance. What was missing is the
       // other half — nothing TESTED the relationship, so the number drifted. The
       // invariant now lives in `AureliaInstancedProps.cullBudget.test.ts`.
-      mesh.userData.cullMaxDistance = 900;
+      mesh.userData.cullMaxDistance = 1500;
       mesh.userData.aureliaInstanced = true;
       mesh.userData.instanceCount = batch.transforms.length;
       parent.add(mesh);

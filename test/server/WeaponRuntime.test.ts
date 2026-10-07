@@ -1,4 +1,4 @@
-import { ensureWeaponState, resetWeaponState, updateWeaponRuntime, type WeaponRuntimeState } from '../../server/src/rules/WeaponRuntime'
+import { activateWeaponState, ensureWeaponState, resetWeaponState, updateWeaponRuntime, type WeaponRuntimeState } from '../../server/src/rules/WeaponRuntime'
 import { getWeaponRule } from '../../server/src/rules/WeaponRules'
 
 describe('WeaponRuntime', () => {
@@ -70,5 +70,56 @@ describe('WeaponRuntime', () => {
 
     expect(weaponStates.get('player1')!.equippedWeaponId).toBe('pistol')
     expect(weaponStates.get('player2')!.equippedWeaponId).toBe('rifle')
+  })
+
+  it('seeds the melee sentinel -1/-1 on first activation instead of inheriting the gun numbers', () => {
+    // The reported bug: equipping the Frontier Shortsword showed "12 of 96
+    // reserve". `weapon_equip` used to relabel `equippedWeaponId` over the
+    // shared ammo block, so the sword inherited the pistol's magazine; the
+    // HUD only special-cases -1 and rendered the leftover as ammo.
+    const state = ensureWeaponState(weaponStates, 'player1', 'pistol')
+    expect(state.currentAmmo).toBe(12)
+
+    activateWeaponState(state, 'shortsword')
+
+    expect(state.equippedWeaponId).toBe('shortsword')
+    expect(state.currentAmmo).toBe(-1)
+    expect(state.reserveAmmo).toBe(-1)
+    expect(state.isReloading).toBe(false)
+  })
+
+  it('preserves each weapon across switches in both directions', () => {
+    const state = ensureWeaponState(weaponStates, 'player1', 'pistol')
+    state.currentAmmo = 5
+    state.reserveAmmo = 41
+
+    activateWeaponState(state, 'shortsword')
+    expect(state.currentAmmo).toBe(-1)
+
+    activateWeaponState(state, 'pistol')
+    expect(state.currentAmmo).toBe(5)
+    expect(state.reserveAmmo).toBe(41)
+  })
+
+  it('is a no-op when the weapon is already active', () => {
+    const state = ensureWeaponState(weaponStates, 'player1', 'pistol')
+    state.currentAmmo = 7
+
+    activateWeaponState(state, 'pistol')
+
+    expect(state.currentAmmo).toBe(7)
+    expect(state.ammoByWeapon).toBeUndefined()
+  })
+
+  it('forgets stashed mags on reset so a respawn cannot inherit them', () => {
+    const state = ensureWeaponState(weaponStates, 'player1', 'pistol')
+    state.currentAmmo = 1
+    activateWeaponState(state, 'shortsword')
+    expect(state.ammoByWeapon?.has('pistol')).toBe(true)
+
+    resetWeaponState(weaponStates, 'player1', 'pistol')
+
+    expect(state.ammoByWeapon).toBeUndefined()
+    expect(state.currentAmmo).toBe(getWeaponRule('pistol').magazineSize)
   })
 })

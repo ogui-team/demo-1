@@ -66,6 +66,14 @@ export function executeLegacySessionAction<TActor extends LegacySessionActor, TW
       break;
     }
     case 'WORLD_OBJECT_PLACE': {
+      // Players are not world objects. A client used to place its own spawn
+      // through this handler, and the echo is what put a STATIC white avatar
+      // copy at the spawn point on every screen — plus the dynamic collider
+      // the line below builds, and a world object that never despawned with
+      // its owner. Players replicate on the snapshot channel. Both client
+      // edges refuse their half too — see `ObjectCreatorSystem.spawn` and
+      // `WorldObjectAuthorityService.spawnOrUpdateRemoteObject`.
+      if (data.entityType === 'player') break;
       const obj = options.createWorldObjectFromRequest(data, actor.id);
       if (!obj) break;
       options.setWorldObject(obj.id, obj);

@@ -190,8 +190,9 @@ export const AURELIA_ROADS: readonly AureliaRoadSegment[] = [
  * order; the alternative (hoisting, or a getter) would only hide the ordering
  * constraint instead of satisfying it.
  */
+// 10km map configuration - world half is 5000m (total 10km diameter)
 export const AURELIA_TERRAIN_CONFIG: TerrainFormulaConfig = {
-  worldHalf: 512,
+  worldHalf: 5000,
   seaLevel: AURELIA_SEA_LEVEL,
   oceanEdge: AURELIA_OCEAN_EDGE,
   forestEdge: AURELIA_FOREST_EDGE,
@@ -203,6 +204,13 @@ export const AURELIA_TERRAIN_CONFIG: TerrainFormulaConfig = {
     topLift: CITADEL_TERRACE.topLift,
   },
 };
+
+// 10km map world boundaries (suffixed to avoid conflict with aurelia-zones)
+// Total world diameter: 10,000m
+// Playable area: 9,800m (allows for edge rampart)
+export const AURELIA_WORLD_HALF_10KM = 5000;
+export const AURELIA_PLAYABLE_HALF_10KM = 4900;
+export const AURELIA_WORLD_SIZE_10KM = 10000;
 
 // ── Noise primitives ───────────────────────────────────────────────────────
 // All integer-based and deterministic across engines. `Math.imul` is required:
@@ -337,57 +345,50 @@ function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): numb
   const nx = x / config.worldHalf;
   const nz = z / config.worldHalf;
 
-  let height = fbm(x * 0.0042, z * 0.0042, 4) * 3.4;
-  height += fbm(x * 0.013, z * 0.013, 3) * 1.05;
+  // Base landform - broader rolling hills for 10km map
+  let height = fbm(x * 0.0018, z * 0.0018, 4) * 8.0;
+  height += fbm(x * 0.0055, z * 0.0055, 3) * 2.1;
 
-  // Stonecrag Spine across the northern edge.
+  // Stonecrag Spine across the northern edge - huge mountains!
   const spineBand = smoothstep(0.52, 0.9, -nz);
   if (spineBand > 0) {
-    const spine = ridge(x * 0.0055, z * 0.0055, 4);
-    height += spineBand * (8 + spine * 44);
+    // Amplified ridge for massive mountains: 80m base, up to 520m peaks
+    const spine = ridge(x * 0.0025, z * 0.0025, 5);
+    height += spineBand * (80 + spine * 440);
   }
 
   // A second, lower ridge in the north-west so the map is not a single wall.
   const shoulderBand = smoothstep(0.62, 0.95, -nz) * smoothstep(0.15, 0.72, -nx);
   if (shoulderBand > 0) {
-    height += shoulderBand * ridge(x * 0.0075, z * 0.0075, 3) * 17;
+    // Moderate ridges extending from the spine
+    height += shoulderBand * ridge(x * 0.004, z * 0.004, 3) * 34;
   }
 
-  // Sunward Downs in the south.
+  // Sunward Downs in the south - softer rolling hills
   const downsBand = smoothstep(0.6, 0.94, nz);
   if (downsBand > 0) {
-    height += downsBand * (3.5 + fbm(x * 0.008, z * 0.008, 3) * 5.5);
+    height += downsBand * (7.0 + fbm(x * 0.003, z * 0.003, 3) * 11.0);
   }
 
-  // Verdant Deep highlands in the east.
+  // Verdant Deep highlands in the east - rolling foothills
   const forestBand = smoothstep(0.42, 0.92, nx);
   if (forestBand > 0) {
-    height += forestBand * (4.5 + fbm(x * 0.0065, z * 0.0065, 3) * 7.5);
+    height += forestBand * (9.0 + fbm(x * 0.004, z * 0.004, 3) * 15.0);
   }
 
   // Beach shelf and ocean basin in the west.
   //
-  // THE BAND EDGES ARE SHAPE CONSTANTS AND STAY HARD-CODED, and there was an
-  // attempt to derive them from `config.oceanEdge` that had to be reverted. The
-  // derivation was wrong in a way worth recording: `-430 / 512` is `-0.84`, and
-  // using it for BOTH edges of the smoothstep collapses the range to zero, which
-  // turns a smooth falloff into a step. The heightfield would have changed
-  // shape everywhere and every spawn on the map would have moved.
-  //
-  // `config.oceanEdge` is therefore not used HERE. It is the WORLD coordinate
-  // where water begins, and it is used for that — in `isDeterministicOcean` and
-  // in the walkability gate. A normalised band edge for a noise composition is
-  // part of the SHAPE of a coastline, and belongs beside the other shape numbers
-  // rather than being reverse-engineered from where the water happens to start.
+  // THE BAND EDGES ARE SHAPE CONSTANTS AND STAY HARD-CODED.
+  // `config.oceanEdge` is the WORLD coordinate where water begins.
   const oceanBand = smoothstep(-0.7, -0.88, nx);
   if (oceanBand > 0) {
-    const basin = -2.2 - oceanBand * 16 - fbm(x * 0.01, z * 0.01, 3) * 2.5;
+    const basin = -3.0 - oceanBand * 20 - fbm(x * 0.005, z * 0.005, 3) * 3.0;
     height = lerp(height, basin, oceanBand);
   }
 
   // Keep the shoreline from spiking above the water line.
   if (nx < -0.74 && height > config.seaLevel + 1.2) {
-    height = Math.min(height, config.seaLevel + 1.2 + (-nx - 0.74) * 8);
+    height = Math.min(height, config.seaLevel + 1.2 + (-nx - 0.74) * 12);
   }
 
   // Outside the ocean basin the land must never dip under the water line, or the
@@ -402,9 +403,10 @@ function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): numb
 
   // Rise the very edge of the playable map into an impassable rampart so the
   // barrier reads as terrain rather than an invisible wall.
+  // Amplified edge rampart for 10km map
   const edge = Math.max(Math.abs(nx), Math.abs(nz));
   const edgeBand = smoothstep(0.9, 1.0, edge);
-  height += edgeBand * 26;
+  height += edgeBand * 60;
 
   return height;
 }

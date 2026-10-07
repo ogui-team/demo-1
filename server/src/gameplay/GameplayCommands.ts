@@ -3,7 +3,7 @@ import { type GameplayEvent, type PlayerMovementIntent } from './GameplayTypes';
 import { type Vec3 } from '../sessionContracts';
 import { buildDebugStatusOverride, refreshPlayerStatusMovementModifier, type StatusTrackedPlayer } from './StatusRuntime';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
-import { ensureWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
+import { activateWeaponState, ensureWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
 
 export type GameplayCommand =
   | 'weapon_equip'
@@ -129,10 +129,18 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       if (actor.dead) break;
       const weaponId = sanitizeWeaponId(data.weaponId, actor.equipment[0] ?? 'pistol');
       const weaponState = ensureWeaponState(options.weaponStates, actor.id, weaponId);
-      actor.equipment = [weaponId, ...actor.equipment.filter((item) => item !== weaponId)];
-      weaponState.equippedWeaponId = weaponId;
+      // Cancel an in-progress reload BEFORE the switch so the OUTGOING
+      // weapon's stashed record doesn't inherit a reload this equip just
+      // cancelled; then swap. `activateWeaponState` stashes the outgoing
+      // weapon's flat numbers and loads the incoming weapon's own — rule
+      // defaults on first use, `-1/-1` for melee, which is exactly what the
+      // HUD's `∞` branch reads. The old code relabelled `equippedWeaponId`
+      // over the shared block, which is how the Frontier Shortsword ended up
+      // displaying the pistol's 12/96.
       weaponState.isReloading = false;
       weaponState.reloadEndsAt = 0;
+      activateWeaponState(weaponState, weaponId);
+      actor.equipment = [weaponId, ...actor.equipment.filter((item) => item !== weaponId)];
       options.syncPlayerEntity(actor.id);
       options.pushGameplayEvent({
         type: 'weapon_equip',
@@ -147,12 +155,17 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       if (!options.canUseWeapons(actor)) break;
       const weaponId = sanitizeWeaponId(data.weaponId, actor.equipment[0] ?? 'pistol');
       const weaponState = ensureWeaponState(options.weaponStates, actor.id, weaponId);
+      // The gates below must read the REQUESTED weapon's ammo rather than
+      // whatever the shared block was last labelled with. No-op when the
+      // weapon is already active (the normal case).
+      activateWeaponState(weaponState, weaponId);
       const rule = getWeaponRule(weaponId);
       const now = Date.now();
       if (weaponState.isReloading && weaponState.reloadEndsAt > now) break;
+      // Melee (`magazineSize === -1`) also lands here: `currentAmmo >=
+      // magazineSize` is `-1 >= -1`, so a sword never starts a reload.
       if (weaponState.currentAmmo >= rule.magazineSize || weaponState.reserveAmmo <= 0) break;
 
-      weaponState.equippedWeaponId = weaponId;
       weaponState.isReloading = true;
       weaponState.reloadEndsAt = now + Math.round(rule.reloadTime * 1000);
       options.syncPlayerEntity(actor.id);
@@ -168,6 +181,7 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       if (!options.canUseWeapons(actor)) break;
       const weaponId = sanitizeWeaponId(data.weapon, actor.equipment[0] ?? 'pistol');
       const weaponState = ensureWeaponState(options.weaponStates, actor.id, weaponId);
+      activateWeaponState(weaponState, weaponId);
       const rule = getWeaponRule(weaponId);
       const now = Date.now();
       if (weaponState.isReloading && weaponState.reloadEndsAt > now) break;
@@ -176,7 +190,18 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       const minIntervalMs = Math.max(40, Math.round((1000 / effectiveFireRate) * 0.85));
       if (now - weaponState.lastShotAt < minIntervalMs) break;
 
-      if (weaponState.currentAmmo <= 0) {
+      // `magazineSize === -1` is the melee/no-magazine sentinel: infinite
+      // use, nothing to drain. The old shared block never took this branch
+      // for a sword — it read the PISTOL's 12 and decremented the pistol on
+      // every swing; and with a melee-first spawn it read `-1` and refused
+      // the attack outright. Both are the same bug from two directions.
+      // `magazineSize === -1` is the melee/no-magazine sentinel: infinite
+      // use, nothing to drain. The old shared block never took this branch
+      // for a sword — it read the PISTOL's 12 and decremented the pistol on
+      // every swing; and with a melee-first spawn it read `-1` and refused
+      // the attack outright. Both are the same bug from two directions.
+      const hasMagazine = rule.magazineSize !== -1;
+      if (hasMagazine && weaponState.currentAmmo <= 0) {
         if (weaponState.reserveAmmo > 0) {
           options.dispatchGameplayCommand('weapon_reload', { weaponId });
         }
@@ -188,11 +213,12 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       const timestamp = options.sanitizeTimestamp(data.timestamp);
       const shotId = typeof data.shotId === 'string' && data.shotId.trim() ? data.shotId : `shot_${actor.id}_${now}`;
 
-      weaponState.equippedWeaponId = weaponId;
       weaponState.lastShotAt = now;
       weaponState.isReloading = false;
       weaponState.reloadEndsAt = 0;
-      weaponState.currentAmmo = Math.max(0, weaponState.currentAmmo - 1);
+      if (hasMagazine) {
+        weaponState.currentAmmo = Math.max(0, weaponState.currentAmmo - 1);
+      }
 
       const hitId = options.validateHitscan(actor.id, weaponId, origin, direction, timestamp);
       if (hitId) {

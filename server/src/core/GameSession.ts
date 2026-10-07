@@ -5,7 +5,7 @@ import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETY
 // can use real tiers and real population caps instead of the hard-coded tier 1
 // it was born with. The table is content, not behaviour, which is what makes it
 // safe to read from the server at all.
-import { AURELIA_SPAWN_ZONES } from '@shared/contracts';
+import { AURELIA_SPAWN_ZONES, getAureliaWalkableSurfaceHeightAt } from '@shared/contracts';
 import { isAureliaFrontierMap } from '@shared/contracts';
 // The quest table and shapes live in shared-contracts so the server and the client
 // read ONE definition rather than two that drift. See `quest-contracts.ts` for why
@@ -210,7 +210,8 @@ const PLAYER_MOVE_SPEED = PHYSICS_CONSTANTS.PLAYER_MOVE_SPEED;
 const PLAYER_MOVE_ACCELERATION = PHYSICS_CONSTANTS.PLAYER_MOVE_ACCELERATION;
 const PLAYER_COLLISION_RADIUS = PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS;
 const PLAYER_EYE_HEIGHT = PHYSICS_CONSTANTS.PLAYER_EYE_HEIGHT;
-const PLAYER_CROUCH_HALF_HEIGHT = PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT;
+  const PLAYER_CROUCH_HALF_HEIGHT = PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT;
+  const PLAYER_STANDING_HALF_HEIGHT = PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
 const PLAYER_JUMP_IMPULSE = PHYSICS_CONSTANTS.PLAYER_JUMP_IMPULSE;
 const PLAYER_GRAVITY = PHYSICS_CONSTANTS.PLAYER_GRAVITY;
 const PLAYER_JUMP_BUFFER_SECONDS = PHYSICS_CONSTANTS.PLAYER_JUMP_BUFFER_SECONDS;
@@ -341,6 +342,10 @@ export class GameSession {
         level: player.level,
       })),
       isPositionUsable: (position, radius) => this._isActorPositionUsable(position, radius),
+      // Aurelia's formula directly: the pack only ticks inside
+      // `isAureliaFrontierSession()`, so this is always the right map's
+      // ground — see the port's docblock for why mobs were buried without it.
+      getWalkableSurfaceHeightAt: getAureliaWalkableSurfaceHeightAt,
       applyDamageToPlayer: (playerId, amount, sourceId) => this.applyDamage(playerId, amount, sourceId),
       rollLoot: createLootRoller(() => this.frontierPackRuntime.nextDropWorldObjectId()),
     });
@@ -529,15 +534,21 @@ export class GameSession {
    * Point 7 of the scale audit: per-player area of interest for the mob
    * population, so a client stops paying for every district's mobs.
    *
-   * OFF by default, and that is a deliberate choice rather than an unfinished
-   * one. The unfiltered broadcast is the path the two-browser scorecard has
-   * been green against; switching the filter on changes what every client
-   * receives, and a bug in it is invisible mobs rather than a crash. So the
-   * default stays the known-good behaviour and `FRONTIER_PACK_AOI=1` is the
-   * opt-in that the bandwidth measurement compares against.
+   * ON by default as of 2026-10-07. The router path was previously opt-in
+   * because the unfiltered broadcast was the only path with a green
+   * two-browser scorecard, and a bug in the filter produces invisible mobs
+   * rather than a crash. That reasoning was right on the day it was written
+   * and is now stale: `test/server/GameSession.packAoi.test.ts` exercises
+   * the packAoiEnabled branch directly (per-player sendTo vs broadcastAll),
+   * and `scripts/measure-pack-aoi.mjs` + `compare-pack-aoi.mjs` compare the
+   * two paths against a live server. The default is flipped because the gap
+   * this closes is the O(SxE) full broadcast — leaving it off means the audit
+   * gap stays open in every production session.
+   *
+   * Override with FRONTIER_PACK_AOI=0 to return to the unfiltered path.
    */
   private readonly packAoiEnabled =
-    process.env.FRONTIER_PACK_AOI === '1' || process.env.FRONTIER_PACK_AOI === 'true';
+    process.env.FRONTIER_PACK_AOI !== '0' && process.env.FRONTIER_PACK_AOI !== 'false';
   private readonly packAoiRouter = new PerPlayerPackSnapshotRouter();
   /** Reused per send so the recipient list is not allocated at 20 Hz. */
   private readonly packRecipients: PackRecipient[] = [];
@@ -1397,9 +1408,25 @@ export class GameSession {
           playerAirControlFactor: PLAYER_AIR_CONTROL_FACTOR,
           playerCollisionRadius: PLAYER_COLLISION_RADIUS,
           playerCrouchHalfHeight: PLAYER_CROUCH_HALF_HEIGHT,
-          playerEyeHeight: PLAYER_EYE_HEIGHT,
+          // The collision capsule, not the camera. Passing `PLAYER_EYE_HEIGHT`
+          // here is what pinned every player on the arena maps: see
+          // `MovementRuntimeConfig.playerStandingHalfHeight`.
+          playerStandingHalfHeight: PLAYER_STANDING_HALF_HEIGHT,
         },
         resolveMovement: (playerId: string, position: Vec3, desiredMovement: Vec3, radius: number, playerHalfHeight: number) => CollisionHelpers.resolveMovement(playerId, position, desiredMovement, radius, this.collisionAuthority, playerHalfHeight),
+        // The terrain floor, per tick. `player.groundHeight` was written only
+        // at spawn/respawn, so the server held every player on a flat plane at
+        // spawn height while the client's prediction followed the real
+        // landscape — authoritative Y then dragged avatars off the hills they
+        // stood on (sunk into slopes, floating over dips). Convention matches
+        // the spawn point: surface + standing capsule half-height (centre).
+        // Arena maps get `undefined` and keep the spawn-constant slab floor.
+        sampleGroundHeight: this.isAureliaFrontierSession()
+          ? (position: Vec3): number | null => {
+              const surface = getAureliaWalkableSurfaceHeightAt(position.x, position.z);
+              return Number.isFinite(surface) ? surface + PLAYER_STANDING_HALF_HEIGHT : null;
+            }
+          : undefined,
         refreshPlayerStatusMovementModifier: (nextPlayer: PlayerState, nextNow: number) => {
           refreshPlayerStatusMovementModifier(nextPlayer, nextNow);
         },
@@ -1514,6 +1541,9 @@ export class GameSession {
     const zones: PackZone[] = AURELIA_SPAWN_ZONES.map((zone) => ({
       id: zone.id,
       center: { x: zone.x, y: 0, z: zone.z },
+      // `y: 0` is NOT a mob height and nothing downstream should read it as
+      // one: mob Y comes from the `getWalkableSurfaceHeightAt` port (the
+      // walkable surface under the mob), not from here. x/z only, for now.
       radius: zone.radius,
       populationTarget: zone.populationCap,
       // The real level band, not a guess. `FrontierPackRuntime.pickArchetype`
@@ -1591,11 +1621,11 @@ export class GameSession {
    * stops being routed, so a disconnect needs no bookkeeping here.
    *
    * The filter is a 2-D XZ sphere while the entity path's is a 3-D one, and the
-   * reason is arithmetic, not cameras. Pack mob Y is a constant 0 — the zones
-   * write `center: { x, y: 0, z }`, spawning copies that Y, and integration only
-   * ever writes x/z. So the only Y term a 3-D test would add is the PLAYER's
-   * terrain height, which would make a player on a plateau silently lose part of
-   * their XZ radius for no gameplay reason. 2-D keeps relevance horizontal.
+   * reason is arithmetic, not cameras. Pack mob Y is the walkable surface under
+   * the mob (seated at spawn, re-seated every tick), so the only Y term a 3-D
+   * test would add is the ELEVATION DIFFERENCE between mob and player — a mob
+   * in a valley and a player on a plateau would silently lose part of their XZ
+   * radius for no gameplay reason. 2-D keeps relevance horizontal.
    *
    * The margin that actually matters is the aggro envelope, not the camera:
    * `detectionRange` is 16-28 m with a 1.2x stickiness multiplier, so any mob

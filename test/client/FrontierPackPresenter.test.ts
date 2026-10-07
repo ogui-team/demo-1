@@ -19,7 +19,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { FrontierPackPresenter } from '../../client/src/2-systems/gameplay/systems/frontier/FrontierPackPresenter'
-import { PackStateBits, type PackSnapshotPayload } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
+import { PackStateBits, PACK_ARCHETYPES_BY_ID, type PackSnapshotPayload } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
 
 const SNAPSHOT_HZ = 20
 const INTERVAL = 1000 / SNAPSHOT_HZ
@@ -77,17 +77,54 @@ describe('FrontierPackPresenter', () => {
     expect(presenter.getInterpolatedLiveCount()).toBe(2)
   })
 
-  it('scales a mesh from its archetype half-extents', () => {
+  it('draws a composite prefab body, not a primitive box', () => {
+    // THE POINT OF THE 2026-10-05 CHANGE, and the test that stops it regressing.
+    //
+    // A frontier mob used to be one `THREE.Mesh` on a unit `BoxGeometry`. The
+    // archetype table now carries `visualPrefab`, and `pack_common_low` names
+    // `enemy_jungle_stalker` — a five-part body. A player who sees a coloured cube
+    // next to a singleplayer zombie has found this again.
     const { presenter, camera } = makePresenter()
     presenter.pushSnapshot(snapshot(1, 0, [{ i: 0 }]))
     presenter.present(camera, INTERVAL + 1)
 
-    // pack_common_low is 0.5 x 0.9 x 0.5 half-extents, so a unit box scales
-    // to 1 x 1.8 x 1. A mesh at the wrong size is a mob that reads as a
-    // crate, which is confusing in exactly the situation it matters.
-    const mesh = presenter.visuals.get(0)!.mesh as THREE.Mesh
-    expect(mesh.scale.x).toBeCloseTo(1, 3)
-    expect(mesh.scale.y).toBeCloseTo(1.8, 3)
+    const mesh = presenter.visuals.get(0)!.mesh
+    // More than one part, and specifically not a bare box: the part count is what
+    // distinguishes a prefab body from the primitive fallback, and asserting the
+    // count (rather than only "not a box") means a regression to a single mesh
+    // also fails.
+    const parts: THREE.Mesh[] = []
+    mesh.traverse((child) => { if (child instanceof THREE.Mesh) parts.push(child) })
+    expect(parts.length).toBeGreaterThan(1)
+    expect(mesh).not.toBeInstanceOf(THREE.Mesh)
+  })
+
+it('scales the prefab body to its OWN collider height', () => {
+    const { presenter, camera } = makePresenter()
+    presenter.pushSnapshot(snapshot(1, 0, [{ i: 0 }]))
+    presenter.present(camera, INTERVAL + 1)
+
+    // This test used to be called "scales the prefab body to a human-ish height
+    // INSTEAD OF the collider box", and asserted that the collider dimensions are
+    // "deliberately NOT what the mesh scale should be". That was the 1.8 m
+    // flattening: every tier rendered 1.80 m tall, so the size ordering the prefab
+    // choice was made for did not exist, and the drawn body disagreed with the
+    // body the server collides against.
+    //
+    // The target is now `halfExtents.y * 2` — the archetype's own collision
+    // height. The full ordering across all four tiers is in
+    // `FrontierPackMobVisuals.test.ts`; this pins the single-mob relationship,
+    // which is the one that cannot drift from the server.
+    const mesh = presenter.visuals.get(0)!.mesh
+    const bounds = new THREE.Box3().setFromObject(mesh)
+    const colliderHeight = PACK_ARCHETYPES_BY_ID.get('pack_common_low')!.halfExtents.y * 2
+
+    // To one decimal, because the arms are animated: a `wiggle` part rotates
+    // about its own centre and dips below the rest floor line by
+    // `hy·cos θ + hx·|sin θ| − hy`, measured at 1.6 cm. Five millimetres would
+    // fail on the animation rather than on the placement.
+    expect(bounds.max.y - bounds.min.y).toBeCloseTo(colliderHeight, 1)
+    expect(bounds.min.y).toBeCloseTo(0, 1)
   })
 
   it('hides a mob beyond the draw distance but keeps simulating it', () => {
@@ -133,20 +170,28 @@ describe('FrontierPackPresenter', () => {
   it('releases the material of a reaped mob', () => {
     // A material leak here is one per mob death, and a long frontier session
     // has hundreds. The geometry is shared and must survive.
+    //
+    // Rewritten for composite bodies. It used to spy on `mesh.material`, which
+    // works only because a mob WAS one mesh — `THREE.Group.material` is
+    // `undefined`, and reading `.dispose` off it throws. The old assertion could
+    // not have caught that; this one asserts on every part, which is also what
+    // "the leak is per mob" now means, since a prefab mob owns several materials.
     const { presenter, camera } = makePresenter()
     presenter.pushSnapshot(snapshot(1, 0, [{ i: 0 }]))
     presenter.present(camera, INTERVAL + 1)
 
-    const mesh = presenter.visuals.get(0)!.mesh as THREE.Mesh
-    const material = mesh.material as THREE.Material
-    const dispose = vi.spyOn(material, 'dispose')
+    const mesh = presenter.visuals.get(0)!.mesh
+    const parts: THREE.Mesh[] = []
+    mesh.traverse((child) => { if (child instanceof THREE.Mesh) parts.push(child) })
+    expect(parts.length).toBeGreaterThan(1)
+    const spies = parts.map((part) => vi.spyOn(part.material as THREE.Material, 'dispose'))
 
     presenter.pushSnapshot(snapshot(2, INTERVAL, []))
     presenter.present(camera, INTERVAL * 2 + 1)
 
     expect(presenter.visuals.size).toBe(0)
-    // The geometry is shared and is NOT disposed here — only in `dispose()`.
-    expect(dispose).toHaveBeenCalledTimes(1)
+    // Every part released exactly once — a double dispose is as wrong as none.
+    for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1)
   })
 
   it('balances spawns against reaps over a long fight', () => {
@@ -374,18 +419,28 @@ describe('FrontierPackPresenter recycled slots', () => {
     // still lists that slot, so a reap keyed on the slot alone would either keep
     // a dead mob's mesh or destroy the live one's material. Keyed on the pair,
     // the mesh is reused and no material is disposed.
+    //
+    // Composite-aware: the spy is on every PART's material, and `scene.children`
+    // counts groups now. Both changed with the body, and the "one child per mob"
+    // count is now what proves the old body was replaced rather than duplicated —
+    // `releaseBody` runs on the generation change, so a mob whose archetype is
+    // also recycled rebuilds rather than growing a body per occupant.
     const { scene, presenter, camera } = makePresenter()
     presenter.pushSnapshot(snapshot(1, 0, [{ i: 0, x: 0, y: 0, z: 0, g: 1 }]))
     presenter.present(camera, INTERVAL + 1)
     const mesh = presenter.visuals.get(0)!.mesh
-    const dispose = vi.spyOn(mesh.material as THREE.Material, 'dispose')
+    const parts: THREE.Mesh[] = []
+    mesh.traverse((child) => { if (child instanceof THREE.Mesh) parts.push(child) })
+    const spies = parts.map((part) => vi.spyOn(part.material as THREE.Material, 'dispose'))
 
     presenter.pushSnapshot(snapshot(2, INTERVAL, [{ i: 0, x: 9, y: 0, z: 9, g: 2 }]))
     presenter.present(camera, INTERVAL * 2 + 1)
 
     expect(presenter.getVisualCount()).toBe(1)
     expect(presenter.visuals.get(0)!.mesh).toBe(mesh)
-    expect(dispose).not.toHaveBeenCalled()
     expect(scene.children.length).toBe(1)
+    // The mesh OBJECT survives the recycle — same archetype, so `releaseBody` is
+    // not called and nothing is disposed.
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled()
   })
 })

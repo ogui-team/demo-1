@@ -2,6 +2,8 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { ServerBrowser } from '../../../../client/src/4-runtime/ui/ServerBrowser'
 import type { ServerInfo, LobbyState } from '../../../../client/src/3-network/network/MultiplayerClient'
 import { NetworkConnectionResolver } from '../../../../client/src/3-network/network/NetworkConnectionResolver'
+import { createDefaultCharacterProfile } from '../../../../client/src/2-systems/gameplay/systems/frontier/FrontierContracts'
+import { saveFrontierCharacterProfile } from '../../../../client/src/4-runtime/ui/AureliaAttributeAllocator'
 
 describe('ServerBrowser', () => {
   beforeEach(() => {
@@ -442,6 +444,174 @@ describe('ServerBrowser', () => {
     ;(browser as any)._handleAction('join_in_progress')
     expect(fakeClient.lastJoin?.roomId).toBe('live-room')
     expect(fakeClient.lastJoin?.allowLateJoin).toBe(true)
+    browser.destroy()
+  })
+})
+
+describe('ServerBrowser frontier lobby', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    window.localStorage.clear()
+  })
+
+  afterEach(() => {
+    document.body.replaceChildren()
+  })
+
+  class FakeLobbyClient {
+    playerId = 'player1'
+    lastJoin?: { wsUrl: string; playerName: string; roomId?: string; allowLateJoin?: boolean }
+    private listeners = new Map<string, Set<Function>>()
+
+    on(event: string, callback: Function): void {
+      if (!this.listeners.has(event)) this.listeners.set(event, new Set())
+      this.listeners.get(event)?.add(callback)
+    }
+    off(event: string, callback: Function): void {
+      this.listeners.get(event)?.delete(callback)
+    }
+    emit(event: string, data: unknown): void {
+      this.listeners.get(event)?.forEach((callback) => callback(data))
+    }
+    getLastLobbyState(): LobbyState | null { return null }
+
+    async fetchServers(): Promise<ServerInfo[]> {
+      return [{
+        id: 'server1',
+        name: 'Test Server',
+        map: 'forest_arena',
+        mode: 'ffa',
+        players: 1,
+        maxPlayers: 8,
+        status: 'waiting',
+        killLimit: 10,
+        roundDurationSec: 180,
+        ping: 45,
+      }]
+    }
+
+    joinRoom(wsUrl: string, playerName: string, roomId?: string, allowLateJoin?: boolean): void {
+      this.lastJoin = { wsUrl, playerName, roomId, allowLateJoin }
+    }
+    hostRoom(): void { /* unused */ }
+    setReady(): void { /* unused */ }
+    sendLobbyAction(): void { /* unused */ }
+    disconnect(): void { /* unused */ }
+  }
+
+  function makeBrowser() {
+    const fakeClient = new FakeLobbyClient()
+    const browser = new ServerBrowser(
+      { httpUrl: 'http://localhost:8080', wsUrl: 'ws://localhost:8080' },
+      fakeClient as any,
+    )
+    return { fakeClient, browser }
+  }
+
+  function enterLobby(fakeClient: FakeLobbyClient, lobby: Partial<LobbyState>): void {
+    fakeClient.emit('connected', { playerId: 'player1', roomId: 'room1', hosted: true })
+    fakeClient.emit('lobby_update', {
+      players: [],
+      selectedMap: 'aurelia_frontier',
+      selectedMode: 'ffa',
+      status: 'waiting',
+      countdown: 0,
+      ...lobby,
+    } as LobbyState)
+  }
+
+  it('shows the frontier sheet class in the roster, not the altar default', () => {
+    // THE REGRESSION THIS LOCKS.
+    //
+    // The roster's class column rendered the tropical-horror ALTAR pick
+    // (`archetypeId` — an appearance axis) for every room. On the frontier the
+    // class that decides what the server spawns is the sheet's
+    // `frontierArchetypeId`, which the server already broadcasts. A frontier
+    // lobby that showed the altar half listed every player as RAVAGER next to
+    // a character sheet that said Ranger.
+    const { fakeClient, browser } = makeBrowser()
+    enterLobby(fakeClient, {
+      players: [
+        { id: 'p1', name: 'Ashthorpe', ping: 0, ready: false, isHost: true, frontierArchetypeId: 'ranger' },
+        { id: 'p2', name: 'Player_02ak', ping: 0, ready: true, isHost: false, frontierArchetypeId: null },
+      ],
+    })
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('RANGER')
+    expect(text).toContain('NO SHEET')
+    expect(text).not.toContain('RAVAGER')
+    // The header names the axis it shows: a frontier lobby has classes, not rituals.
+    expect(text).toContain('Class')
+    expect(text).not.toContain('Ritual')
+    browser.destroy()
+  })
+
+  it('keeps the altar class label for non-frontier rooms', () => {
+    // The legitimate case that must stay clean: outside the frontier the altar
+    // pick IS the only class a player has, and the roster has always shown it.
+    const { fakeClient, browser } = makeBrowser()
+    enterLobby(fakeClient, {
+      selectedMap: 'forest_arena',
+      players: [
+        { id: 'p1', name: 'Alice', ping: 22, ready: true, isHost: true },
+      ],
+    })
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('RAVAGER')
+    expect(text).toContain('Ritual')
+    browser.destroy()
+  })
+
+  it('shows OPEN WORLD for a persistent room instead of a round timer', () => {
+    // A persistent frontier has no kill limit and no round clock. Printing
+    // `LIMIT 10 | TIME 180s` described a ruleset the room does not run — the
+    // host config carries those numbers only because the contract cannot
+    // express "unset".
+    const { fakeClient, browser } = makeBrowser()
+    enterLobby(fakeClient, {
+      persistent: true,
+      roundDurationSec: 180,
+      killLimit: 10,
+      players: [{ id: 'p1', name: 'Ashthorpe', ping: 0, ready: false, isHost: true }],
+    })
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('OPEN WORLD')
+    expect(text).not.toContain('TIME 180')
+    expect(text).not.toContain('LIMIT 10')
+    browser.destroy()
+  })
+
+  it('names a joining player from the saved character sheet', async () => {
+    // THE REGRESSION THIS LOCKS.
+    //
+    // The character-HOST path enters its room as `profile.name`; the join path
+    // auto-generated a `Player_xxxx` handle instead of reading the same sheet.
+    // Two names for one player — and the joiner's character, which they had
+    // built and named, was invisible in the roster.
+    saveFrontierCharacterProfile({
+      ...createDefaultCharacterProfile('ranger', false, Date.now(), 'test-session'),
+      name: 'Vaelen',
+    })
+    const { fakeClient, browser } = makeBrowser()
+
+    await browser.refreshServers()
+    ;(browser as any)._handleAction('join')
+    expect(fakeClient.lastJoin?.playerName).toBe('Vaelen')
+    browser.destroy()
+  })
+
+  it('falls back to a generated handle when no sheet exists', async () => {
+    // A browser with no sheet is an honest account of what that player brings:
+    // no character, just a presence. The handle stays, but only as the
+    // fallback — never in front of a real name.
+    const { fakeClient, browser } = makeBrowser()
+
+    await browser.refreshServers()
+    ;(browser as any)._handleAction('join')
+    expect(fakeClient.lastJoin?.playerName).toMatch(/^Player_[a-z0-9]{4}$/)
     browser.destroy()
   })
 })

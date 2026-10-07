@@ -299,9 +299,22 @@ export class ObjectCreatorSystem {
       }
     }
 
-    // Notify multiplayer
+    // Notify multiplayer — but never for PLAYERS: a player is not a world
+    // object. Placing one made the server echo it back to EVERY client
+    // including the sender, where the fresh server-minted id matched no local
+    // entity and a SECOND, static copy of the avatar was created at the spawn
+    // point — the white capsule standing in front of both players, sitting
+    // under a dynamic collider the server also built, never moving (nothing
+    // sends `WORLD_OBJECT_UPDATE` for a player: the only caller of
+    // `updateTransform` is the frontier director) and never despawning with
+    // its owner. Moving avatars never came from this channel — they are
+    // replicated on the snapshot channel (`PlayerModelSystem.syncFromPayload`
+    // → `bindRemotePlayer`) — which is what makes this place pure duplication.
+    // Both other edges refuse the same shape: the server in
+    // `LegacySessionActions` (`WORLD_OBJECT_PLACE`), the receiver in
+    // `WorldObjectAuthorityService.spawnOrUpdateRemoteObject`.
     const transport = this.getWorldTransport();
-    if ((resolved.networked ?? true) && transport?.connected) {
+    if ((resolved.networked ?? true) && entityType !== 'player' && transport?.connected) {
       const renderData = renderComp ?? { meshType: 'box', color: 0xffffff, geometry: {} };
       if (!renderComp) {
         const details = {

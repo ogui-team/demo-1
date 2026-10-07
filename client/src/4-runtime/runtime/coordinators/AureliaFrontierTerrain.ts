@@ -6,11 +6,11 @@
  * function is sampled everywhere, hills and mountains are always walkable and
  * never drift away from the visible geometry.
  *
- * Regional layout (world is 1024 m × 1024 m, origin at the citadel):
- *   • West  (-512 … -430)  Ocean of Aurelia — hard boundary, impassable.
- *   • North (-512 … -430)  Stonecrag mountain spine.
- *   • South ( +430 … +512)  Sunward Downs — rolling hills.
- *   • East  ( +430 … +512)  Verdant Deep — the forest faction territory.
+ * Regional layout (world is 10 km × 10 km, origin at the citadel):
+ *   • West  (x < -3500)   Ocean of Aurelia — hard boundary, impassable.
+ *   • North (z < -2600)   Stonecrag mountain spine.
+ *   • South (z > +3000)   Sunward Downs — rolling hills.
+ *   • East  (x > +2100)   Verdant Deep — the forest faction territory.
  *   • Centre              Lowlands with fields, roads, towns, and Crownspire.
  */
 

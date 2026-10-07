@@ -148,6 +148,17 @@ export function Phase5_UIRuntime(
     // it shares the same scene/camera handles as the controller.
     const visualizer = new AdminVisualizer({
       getScene: () => Engine.getEngineScene(),
+      // The overlay describes LEVEL geometry, so it is parented to the level group —
+      // the node the floating origin offsets. Parented to the scene instead, it sat a
+      // whole origin away from the geometry it annotates, and the collision wireframe
+      // (`depthTest: false`, `renderOrder: 999`) then drew over the real world, which
+      // read as invisible geometry and as mobs vanishing.
+      getMapRootNode: () => {
+        const worldRuntime = registry.getSystem<{
+          getMapRootNode?: () => THREE.Object3D | null;
+        }>('worldRuntime');
+        return worldRuntime?.getMapRootNode?.() ?? null;
+      },
       getCamera: () => Engine.getEngineCamera(),
       getCollisionBoxes: () => {
         const collision = registry.getSystem<{

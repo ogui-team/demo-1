@@ -28,12 +28,20 @@ import {
 const STYLE = {
   root: [
     'position:fixed',
-    // Below the HUD's own top gutter and the editor badge, but on the LEFT,
-    // which is where the health panel lives at the bottom. The job readout and
-    // the debug overlay used to share `left: 18px / left: 12px` at nearly the
-    // same height, so turning on the debug overlay covered the job — and the
-    // job panel is gameplay information, the overlay is not.
-    'left:18px', 'top:78px', 'padding:9px 14px',
+    // In the left column, UNDER the minimap rather than on top of it.
+    //
+    // This used to be `top:78px`, which was free while the corner minimap
+    // HUD lived bottom-left. The map moved to `left:18px; top:18px` (190px
+    // tall, z 7950 against this panel's 7900), so `top:78px` would have put
+    // the job and faction readout underneath an opaque canvas. 18 + 190 + 18
+    // = 226 is the map's own height plus the same gutter it uses everywhere,
+    // so the two stack as one column: map first (what is around me), job
+    // second (what I am doing).
+    //
+    // The debug overlay and the editor badge are the other two top-left
+    // residents; both are opt-in and both are documented in the minimap's own
+    // header, which now owns that corner.
+    'left:18px', 'top:226px', 'padding:9px 14px',
     'background:rgba(14,13,11,0.82)',
     'border:1px solid #8a6a32',
     // Square, like every other panel in the engine. A 6px radius here was the

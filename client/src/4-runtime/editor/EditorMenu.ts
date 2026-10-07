@@ -164,7 +164,7 @@ export class EditorMenu {
   constructor(config: EditorMenuConfig = {}) {
     this.config = {
       container: config.container || document.body,
-      hotkey: config.hotkey || 'm',
+      hotkey: config.hotkey || 'n',
       enableLogging: config.enableLogging ?? false,
     };
 

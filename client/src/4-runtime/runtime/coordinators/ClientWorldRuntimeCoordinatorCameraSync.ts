@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCameraStateAdapter } from '../../../2-systems/camera/CameraStateAdapter';
+import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
 import { LeanBank, MAX_LEAN_RADIANS } from '../../../2-systems/gameplay/systems/feel/LeanBank';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 
@@ -119,9 +120,8 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
 
   const playViewRotation = Engine.getPlayController()?.getViewRotation();
   const isCrouching = context.networkSyncSystem.getLocalResolvedMovementState()?.isCrouching ?? false;
-  // Eye height ABOVE THE PLAYER'S FEET. The player entity's origin is at the
-  // feet, so this is always relative to the capsule — never an absolute world
-  // Y. See the first-person branch below for why that distinction matters.
+  // Eye height ABOVE THE PLAYER'S FEET. Both branches below are heights above
+  // the ground the player stands on, so they are measured from the FEET.
   const cameraHeightOffset = isCrouching
     ? context.localCrouchCameraOffset
     : context.localStandCameraOffset;
@@ -129,6 +129,23 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
   const cameraMode = context.cameraMode ?? 'firstperson';
 
   const playerPosition = localTransform?.position ?? localEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
+  //
+  // THE CENTRE → FEET CONVERSION. `playerPosition.y` is the capsule's CENTRE:
+  // `PLAYER_STANDING_HALF_HEIGHT` documents the convention outright ("centre
+  // convention"), the arena spawns sit at `y = 1` on a slab whose top is `y = 0`,
+  // and Aurelia's spawn is `surface(2.9) + 1.0 = 3.9`. The docblock above this
+  // function USED TO CLAIM "the player entity's origin is at the feet", and that
+  // claim was false — which is why the camera floated a metre above every
+  // player: adding an eye height of 1.65 to a centre at `surface + 1.0` put the
+  // eye at `surface + 2.65`, one whole half-height too high, on top of the
+  // avatar-root bug (see AvatarBuilder.AVATAR_ROOT_OFFSET_Y — the same wrong
+  // premise, a second consumer).
+  //
+  // The conversion is one subtraction, applied once. Crouch does not change the
+  // capsule centre: the server clamps `position.y` to `groundHeight`, which is
+  // the STANDING centre, so the feet stay on the surface in both states and the
+  // crouch eye height (measured from the feet) stays valid.
+  const playerFeetY = playerPosition.y - PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
   const viewRotation = playViewRotation
     ?? localTransform?.rotation
     ?? localEntity?.getRotation()
@@ -165,7 +182,7 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
     // quantity and the one that tracks the capsule on hills.
     const cameraPosition = {
       x: playerPosition.x,
-      y: playerPosition.y + cameraHeightOffset,
+      y: playerFeetY + cameraHeightOffset,
       z: playerPosition.z,
     };
 
@@ -198,7 +215,7 @@ export function syncCameraToLocalPlayerEntity(context: CameraSyncContext): void 
 
   const cameraPosition = {
     x: playerPosition.x - forward.x * boomScale,
-    y: playerPosition.y + THIRD_PERSON_BOOM_HEIGHT,
+    y: playerFeetY + THIRD_PERSON_BOOM_HEIGHT,
     z: playerPosition.z - forward.z * boomScale,
   };
 

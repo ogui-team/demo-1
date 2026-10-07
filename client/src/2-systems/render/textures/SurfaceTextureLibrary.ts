@@ -63,7 +63,8 @@ export type SurfaceTextureFamily =
   | 'metal'
   | 'roof'
   | 'ground'
-  | 'fabric';
+  | 'fabric'
+  | 'water';
 
 export const SURFACE_TEXTURE_FAMILIES: readonly SurfaceTextureFamily[] = [
   'wood',
@@ -75,6 +76,7 @@ export const SURFACE_TEXTURE_FAMILIES: readonly SurfaceTextureFamily[] = [
   'roof',
   'ground',
   'fabric',
+  'water',
 ];
 
 export interface SurfaceTextureOptions {
@@ -437,6 +439,27 @@ function drawFabric(ctx: CanvasRenderingContext2D, size: number, rand: () => num
   }
 }
 
+/** Flowing water: horizontal wave bands with soft highlights. */
+function drawWater(ctx: CanvasRenderingContext2D, size: number, rand: () => number): void {
+  const bands = 18;
+  for (let i = 0; i < bands; i++) {
+    const y = (i / bands) * size + rand() * 14;
+    const h = 6 + rand() * 14;
+    ctx.fillStyle = `rgba(255,255,255,${0.04 + rand() * 0.08})`;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    for (let x = 0; x <= size; x += 12) {
+      ctx.lineTo(x, y + Math.sin((x + rand() * 40) * 0.04) * 4);
+    }
+    ctx.lineTo(size, y + h);
+    for (let x = size; x >= 0; x -= 12) {
+      ctx.lineTo(x, y + h + Math.sin((x + rand() * 40) * 0.04) * 4);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
 /** Smooth lime plaster with a few hairline cracks and a trowel grain. */
 function drawPlaster(ctx: CanvasRenderingContext2D, size: number, rand: () => number): void {
   for (let i = 0; i < 40; i++) {
@@ -484,6 +507,7 @@ const RECIPES: Record<SurfaceTextureFamily, FamilyRecipe> = {
   roof: { base: '#8a4230', mottle: '#a85a42', paint: drawRoof },
   ground: { base: '#4e442e', mottle: '#6b5c3c', paint: drawGround },
   fabric: { base: '#6d5f52', mottle: '#8a7a68', paint: drawFabric },
+  water: { base: '#3a6ec4', mottle: '#3364b4', paint: drawWater },
 };
 
 function isSurfaceTextureFamily(value: string): value is SurfaceTextureFamily {
@@ -545,6 +569,10 @@ export function resolveSurfaceFamily(prefabId: string): SurfaceTextureFamily {
     ['granite', 'stone'],
     ['stone', 'stone'],
     ['wall', 'stone'],
+    ['water', 'water'],
+    ['river', 'water'],
+    ['ocean', 'water'],
+    ['sea', 'water'],
   ];
 
   for (const [cue, family] of specific) {
@@ -578,6 +606,7 @@ const SURFACE_SWATCHES: Record<SurfaceTextureFamily, number> = {
   roof: 0x8a4230,
   ground: 0x4e442e,
   fabric: 0x6d5f52,
+  water: 0x3a6ec4,
 };
 
 /**

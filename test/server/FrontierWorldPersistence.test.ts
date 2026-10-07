@@ -62,6 +62,7 @@ function makePorts(): FrontierPackRuntimePorts {
     random: () => 0.5,
     getPlayers: () => players,
     isPositionUsable: () => true,
+    getWalkableSurfaceHeightAt: () => 0,
     applyDamageToPlayer: () => undefined,
     rollLoot: () => [],
   }

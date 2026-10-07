@@ -15,7 +15,12 @@
  *
  *   const style = initVisualStyle(scene, camera, renderer, PRESETS.ps1Horror);
  *   onUpdate((dt) => style.update(dt));          // fog pulsing, etc.
- *   window.addEventListener('resize', () => style.onResize());
+ *
+ * Resize needs NO wiring from the caller. The constructor observes this class's own
+ * canvas and calls {@link VisualStyle.onResize} itself; `dispose()` disconnects it.
+ * The `window.addEventListener('resize', ...)` line this header used to advertise
+ * was never written anywhere, and the one method that owned the pixelated canvas
+ * box therefore had no caller at all.
  */
 
 import * as THREE from 'three';
@@ -121,6 +126,12 @@ export class VisualStyle {
   // Pixelation tracking
   private _pixelEnabled: boolean = false;
   private _nativeRes: NativeResolution = { width: window.innerWidth, height: window.innerHeight };
+  /**
+   * Scoped to this class's own canvas. Element-scoped rather than a `window`
+   * listener because the box can change without `resize` firing — see
+   * {@link onResize}.
+   */
+  private _canvasObserver: ResizeObserver | null = null;
 
   // Fog pulsing runtime
   private _fogPulseTime: number = 0;
@@ -140,6 +151,21 @@ export class VisualStyle {
     // Deep-merge supplied config over the ps1Horror preset
     this.config = this._mergeConfig(PRESETS.ps1Horror, config);
     this._apply(this.config);
+    this._observeCanvasBox();
+  }
+
+  /**
+   * Watch this class's own canvas for box changes.
+   *
+   * Guarded because `ResizeObserver` is absent in some non-browser hosts, and a
+   * missing observer must degrade to the previous behaviour rather than throw out
+   * of a constructor.
+   */
+  private _observeCanvasBox(): void {
+    if (this._canvasObserver) return;
+    if (typeof ResizeObserver !== 'function') return;
+    this._canvasObserver = new ResizeObserver(() => this.onResize());
+    this._canvasObserver.observe(this.canvas);
   }
 
   // ─── Public API ─────────────────────────────────────────────────────────────
@@ -240,10 +266,28 @@ export class VisualStyle {
   // --- Resize ---------------------------------------------------------------
 
   /**
-   * Call on window resize.
-   * When pixelation is active the internal resolution stays fixed; only the
-   * CSS scale changes, which is handled automatically by the 100vw/100vh style.
-   * When pixelation is disabled the renderer is resized to the full window.
+   * Re-read the viewport and re-assert the canvas box this class owns.
+   *
+   * This used to be called by nobody. The only mention in the tree was the
+   * example in this file's own header comment
+   * (`window.addEventListener('resize', () => style.onResize())`), which is the
+   * §3 shape exactly: a docblock promising a wiring that does not exist, so a
+   * reader takes the method for the thing that keeps the canvas correct.
+   *
+   * Two things were silently wrong because of it:
+   *
+   *  - `_nativeRes` was only ever written by `_enablePixelation`, from the window
+   *    at construction time. `_disablePixelation` restores the canvas from
+   *    `_nativeRes`, so toggling pixelation off after the window had moved put the
+   *    canvas back at its boot-time size.
+   *  - Nothing re-asserted the `100vw`/`100vh` box, so it depended entirely on
+   *    every other owner of that element declining to touch it.
+   *
+   * It is now driven by a `ResizeObserver` on this class's OWN canvas rather than
+   * a fourth `window` listener. Element-scoped is the point: the transitions that
+   * make `innerWidth/innerHeight` and the layout viewport disagree — pinch-zoom,
+   * browser zoom, `fullscreenchange` — resize the element without anything here
+   * being told, and a window-level event is not the signal for them.
    */
   onResize(width?: number, height?: number): void {
     const w = width  ?? window.innerWidth;
@@ -251,12 +295,18 @@ export class VisualStyle {
 
     this._nativeRes = { width: w, height: h };
 
-    if (!this._pixelEnabled) {
-      this.renderer.setSize(w, h, true);
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
+    if (this._pixelEnabled) {
+      // The retro buffer stays at its authored size and the box keeps tracking the
+      // viewport, so there is nothing to resize — but the native resolution is
+      // refreshed above, which is what makes a later `_disablePixelation` land on
+      // the CURRENT window instead of the one from construction.
+      this._assertPixelCanvasBox();
+      return;
     }
-    // Pixelated: canvas CSS auto-fills viewport; internal resolution unchanged.
+
+    this.renderer.setSize(w, h, /* updateStyle = */ false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
   }
 
   // --- Config access --------------------------------------------------------
@@ -272,6 +322,10 @@ export class VisualStyle {
   // --- Cleanup --------------------------------------------------------------
 
   dispose(): void {
+    // Disconnect BEFORE dropping the pixelation state, so a queued callback
+    // cannot re-enter `onResize` against a half-torn-down instance.
+    this._canvasObserver?.disconnect();
+    this._canvasObserver = null;
     if (this._pixelEnabled) this._disablePixelation();
   }
 
@@ -340,10 +394,7 @@ export class VisualStyle {
     // Draw at the target (low) resolution — do NOT update CSS size.
     this.renderer.setSize(w, h, /* updateStyle = */ false);
 
-    // Stretch the canvas to fill the viewport using pixelated interpolation.
-    this.canvas.style.width           = '100vw';
-    this.canvas.style.height          = '100vh';
-    this.canvas.style.imageRendering  = 'pixelated';
+    this._assertPixelCanvasBox();
 
     // Fix camera aspect for the low-res dimensions
     this.camera.aspect = w / h;
@@ -352,11 +403,30 @@ export class VisualStyle {
     this._pixelEnabled = true;
   }
 
+  /**
+   * The one place the pixelated canvas box is written.
+   *
+   * `100vw`/`100vh` rather than a pixel count, because viewport units track the
+   * viewport by themselves. That is the property the pixel value lacked: this
+   * element's box has to agree with the `position: fixed; inset: 0` overlays the
+   * reticle and the hit marker live in, and a frozen pixel count agrees only until
+   * the next thing that moves the viewport.
+   */
+  private _assertPixelCanvasBox(): void {
+    this.canvas.style.width          = '100vw';
+    this.canvas.style.height         = '100vh';
+    this.canvas.style.imageRendering = 'pixelated';
+  }
+
   private _disablePixelation(): void {
     if (!this._pixelEnabled) return;
 
     const { width, height } = this._nativeRes;
-    this.renderer.setSize(width, height, /* updateStyle = */ true);
+    // `updateStyle = false`: the box belongs to CSS. Writing a pixel count here
+    // re-creates the second owner described in `Renderer.setSafeRendererSize`,
+    // and clearing the inline declarations immediately afterwards is how that
+    // owner used to win and lose in the same call.
+    this.renderer.setSize(width, height, /* updateStyle = */ false);
 
     this.canvas.style.width          = '';
     this.canvas.style.height         = '';

@@ -61,3 +61,116 @@ describe('UICompositionCoordinator play capture handoff', () => {
     expect(coordinator.transitionGuard.releaseInputLock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('UICompositionCoordinator character-host lobby handoff', () => {
+  afterEach(() => document.body.replaceChildren());
+
+  it('constructs the server browser before hosting a character', async () => {
+    // THE REGRESSION THIS LOCKS.
+    //
+    // The lobby the host lands in is rendered by `ServerBrowser._renderLobby`,
+    // and the listener that reveals it (`connected` → reveal) is registered in
+    // the ServerBrowser CONSTRUCTOR — which is lazy. The character-host path
+    // deliberately skips `showServerBrowser()` (the host wants a frontier, not
+    // the room list), but that skip also skipped the construction, so the
+    // host's JOIN_ACK had no UI consumer: menu hidden, engine in `lobby`
+    // state, no level built — a grey viewport, and a room the host could only
+    // see from a second browser.
+    const onHostLobby = vi.fn();
+    const coordinator = Object.create(UICompositionCoordinator.prototype) as any;
+    // `configureMainMenu` wires ~25 menu setters and reads an equal number of
+    // providers off `config.mainMenu`. None of them run during this test — only
+    // the `onHostCharacter` registration matters — so both surfaces are Proxies
+    // that answer any method with a no-op, and the one handler under test is
+    // captured rather than stubbed.
+    const noop = () => undefined;
+    coordinator.config = {
+      serverBrowser: {
+        httpUrl: 'http://localhost:8080',
+        wsUrl: 'ws://localhost:8080',
+        onHostLobby,
+        onJoinLobby: vi.fn(),
+      },
+      mainMenu: new Proxy({}, { get: () => noop }) as any,
+    };
+    let releaseBrowser!: () => void;
+    const browserReady = new Promise<void>((resolve) => { releaseBrowser = resolve; });
+    coordinator.ensureServerBrowser = vi.fn(() => browserReady);
+
+    const handlers = new Map<string, Function>();
+    const menu = new Proxy({}, {
+      get: (_target, prop) => prop === 'onHostCharacter'
+        ? (cb: Function) => { handlers.set('host', cb); }
+        : noop,
+    }) as any;
+
+    coordinator.configureMainMenu(menu);
+    handlers.get('host')!({ name: 'Vaelen' });
+
+    // Not synchronously: the browser must exist before the socket opens.
+    expect(onHostLobby).not.toHaveBeenCalled();
+
+    releaseBrowser();
+    await browserReady;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(coordinator.ensureServerBrowser).toHaveBeenCalledTimes(1);
+    expect(coordinator.ensureServerBrowser.mock.invocationCallOrder[0])
+      .toBeLessThan(onHostLobby.mock.invocationCallOrder[0]);
+    expect(onHostLobby).toHaveBeenCalledTimes(1);
+    expect(onHostLobby).toHaveBeenCalledWith(expect.objectContaining({ playerName: 'Vaelen' }));
+  });
+
+  it('hosts the frontier with the frontier own mode and the persistent flag', async () => {
+    // THE FFA BUG, and the timer that came with it.
+    //
+    // The PLAY ONLINE → character → HOST AURELIA FRONTIER path hardcoded
+    // `mode: 'ffa'` while hosting `aurelia_frontier`. The server took that at face
+    // value, so the lobby header read `MODE FFA` on a frontier and the round
+    // ruleset that mode names came with it — including the round timer that
+    // eventually ended a world with one player declared the winner of it.
+    //
+    // The mode is derived from the map (`CHARACTER_HOST_MODE`), not written as a
+    // second literal, so this asserts both halves of one answer: the map, and the
+    // mode that map carries.
+    const onHostLobby = vi.fn();
+    const coordinator = Object.create(UICompositionCoordinator.prototype) as any;
+    const noop = () => undefined;
+    coordinator.config = {
+      serverBrowser: {
+        httpUrl: 'http://localhost:8080',
+        wsUrl: 'ws://localhost:8080',
+        onHostLobby,
+        onJoinLobby: vi.fn(),
+      },
+      mainMenu: new Proxy({}, { get: () => noop }) as any,
+    };
+    let releaseBrowser!: () => void;
+    const browserReady = new Promise<void>((resolve) => { releaseBrowser = resolve; });
+    coordinator.ensureServerBrowser = vi.fn(() => browserReady);
+
+    const handlers = new Map<string, Function>();
+    const menu = new Proxy({}, {
+      get: (_target, prop) => prop === 'onHostCharacter'
+        ? (cb: Function) => { handlers.set('host', cb); }
+        : noop,
+    }) as any;
+
+    coordinator.configureMainMenu(menu);
+    handlers.get('host')!({ name: 'Vaelen' });
+    releaseBrowser();
+    await browserReady;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(onHostLobby).toHaveBeenCalledTimes(1);
+    const payload = onHostLobby.mock.calls[0][0];
+    expect(payload.config.map).toBe('aurelia_frontier');
+    expect(payload.config.mode).toBe('aurelia_frontier');
+    // The second half of the same bug. `persistent` is what tells the server this is a
+    // world rather than a match — no round clock, no kill limit, and no teardown when
+    // the room empties. It is NOT expressible as `killLimit: 0` because the server
+    // clamps that to 1 and a zeroed `roundDurationSec` to 30, so a host asking for
+    // "no limit" would get an arena that ended on the first kill.
+    expect(payload.config.persistent).toBe(true);
+  });
+});

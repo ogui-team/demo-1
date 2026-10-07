@@ -411,7 +411,20 @@ export class AdminPanelController {
    * value so a drag on one does not reset the other.
    */
   private worldDarkness = 0;
-  private worldVisibilityMeters = 120;
+  // 300, WHICH MUST MATCH `AureliaEnvironmentController.AURELIA_DEFAULT_ENVIRONMENT`.
+  //
+  // This is a DUPLICATE, not a derivation, and it cannot be derived: this file is in
+  // `2-systems` and the owner is in `4-runtime`, so importing the constant is an
+  // upward layer violation that `validate:architecture` correctly rejects. The right
+  // fix is for the runtime to push its state into this mirror at startup, the way it
+  // pushes everything else; until that exists the copy has to be guarded instead.
+  //
+  // It WAS 120, silently, while the world started at a different value — so the
+  // slider rendered a position that did not describe the scene, and the first drag
+  // changed the fog by more than the operator asked for.
+  // `EnvironmentMirrorDefault.test.ts` asserts the two agree, so the next divergence
+  // fails a test rather than a play session.
+  private worldVisibilityMeters = 300;
 
   player: PlayerCheatState = {
     noclip: false,

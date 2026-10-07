@@ -1,21 +1,18 @@
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
-  cloneTropicalHorrorArchetypeAppearance,
   getTropicalHorrorArchetype,
-  listTropicalHorrorArchetypes,
-  persistTropicalHorrorArchetypeSelection,
   resolveTropicalHorrorArchetypeId,
   type TropicalHorrorArchetypeId,
 } from '../../2-systems/ArchetypeDefinitions';
 import { HostedRoomConfig, LobbyPlayer, LobbyState, MultiplayerClient, ServerInfo } from '../../3-network/network/MultiplayerClient';
 import { NetworkConnectionResolver } from '../../3-network/network/NetworkConnectionResolver';
-import { SCHEMA_PATHS } from '@engine/4-runtime/runtime/foundation/state/hydrateStateManager';
-import { gameBus, setContext } from '@engine/1-kernel/core/public-api';
+import { setContext } from '@engine/1-kernel/core/public-api';
+import { isAureliaFrontierMap } from '@shared/contracts';
 import { OGUI, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 import { InventoryCharacterView } from './InventoryCharacterView';
 import { loadFrontierCharacterProfile } from './AureliaAttributeAllocator';
-import { FRONTIER_ARCHETYPES, deriveFrontierStats } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
+import { FRONTIER_ARCHETYPES, CHARACTER_GENDER_LABELS, deriveFrontierStats } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 
 export interface ServerBrowserConfig {
   httpUrl: string;
@@ -121,10 +118,6 @@ export class ServerBrowser {
       event.preventDefault();
       const action = (event.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
       if (action) {
-        if (action.dataset.archetypeId) {
-          this._selectLobbyArchetype(action.dataset.archetypeId);
-          return;
-        }
         this._handleAction(action.dataset.action ?? '');
         return;
       }
@@ -247,7 +240,7 @@ export class ServerBrowser {
   async showHostDialogPreset(preset: {
     roomName?: string;
     map?: string;
-    mode?: 'ffa' | 'horde' | 'drift_bomb';
+    mode?: 'ffa' | 'horde' | 'drift_bomb' | 'rts' | 'aurelia_frontier';
     maxPlayers?: number;
     botCount?: number;
     killLimit?: number;
@@ -293,6 +286,15 @@ export class ServerBrowser {
           maps,
         );
       }
+    }
+
+    // When the preset map is the Aurelia Frontier, the room mode must be
+    // `aurelia_frontier` so the lobby displays "MODE AURELIA" and the launched
+    // game is open‑world rather than an arena round.  The mousedown dispatch
+    // above may not reach `selectMap` (no [ServerBrowser] log appeared in
+    // user testing), so we set the mode here as a safety net.
+    if (preset.map && isAureliaFrontierMap(preset.map)) {
+      setValue('mode', 'aurelia_frontier');
     }
 
     this.statusEl.textContent = 'Review the room settings, then press START SERVER';
@@ -604,101 +606,76 @@ export class ServerBrowser {
     info.style.cssText = `padding:10px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${selectedArchetype.hudTheme.notification};font-size:12px;background:${selectedArchetype.hudTheme.atmosphere}, ${selectedArchetype.hudTheme.background};box-shadow:inset 0 -1px 0 ${selectedArchetype.hudTheme.border};`;
     if (lobbyState) {
       const seconds = lobbyState.countdown > 0 ? ` | START ${lobbyState.countdown}s` : '';
-      info.textContent = `MAP ${lobbyState.selectedMap} | MODE ${lobbyState.selectedMode.toUpperCase()} | LIMIT ${lobbyState.killLimit ?? 10} | TIME ${lobbyState.roundDurationSec ?? 180}s${seconds}`;
+      // A persistent room is a world, not a match: it has no kill limit and no
+      // round clock, so printing `LIMIT 10 | TIME 180s` describes a ruleset the
+      // room does not run (the host config carries those numbers only because
+      // the contract cannot express "unset" — see onHostCharacter).
+      info.textContent = lobbyState.persistent
+        ? `MAP ${lobbyState.selectedMap} | MODE ${lobbyState.selectedMode.toUpperCase()} | OPEN WORLD${seconds}`
+        : `MAP ${lobbyState.selectedMap} | MODE ${lobbyState.selectedMode.toUpperCase()} | LIMIT ${lobbyState.killLimit ?? 10} | TIME ${lobbyState.roundDurationSec ?? 180}s${seconds}`;
     } else {
       info.textContent = 'Waiting for lobby data…';
     }
     this.contentEl.appendChild(info);
 
-    const ritualDeck = document.createElement('div');
-    ritualDeck.style.cssText = `padding:16px 14px 18px;border-bottom:1px solid ${OGUI.borderDim};background:${selectedArchetype.hudTheme.atmosphere}, linear-gradient(180deg, rgba(5,5,5,0.88) 0%, rgba(12,12,12,0.96) 100%);`;
-
-    const ritualHeader = document.createElement('div');
-    ritualHeader.style.cssText = 'display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:12px;';
-    ritualHeader.innerHTML = `
-      <div>
-        <div style="color:${selectedArchetype.hudTheme.notification};font-size:11px;letter-spacing:2px;margin-bottom:4px;">TROPICAL HORROR SELECTION SUITE</div>
-        <div style="color:${selectedArchetype.hudTheme.text};font-size:22px;letter-spacing:1px;line-height:1.1;">${this._escape(selectedArchetype.displayName)}</div>
-        <div style="color:${OGUI.textSec};font-size:11px;letter-spacing:1px;margin-top:4px;">${this._escape(selectedArchetype.title)} • ${this._escape(selectedArchetype.subtitle)}</div>
-      </div>
-      <div style="max-width:300px;color:${OGUI.textPri};font-size:11px;line-height:1.55;text-align:right;">${this._escape(selectedArchetype.description)}</div>
-    `;
-    ritualDeck.appendChild(ritualHeader);
-
-    const altarGrid = document.createElement('div');
-    altarGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;';
-
-    // THE VITALS THIS PLAYER WILL ACTUALLY SPAWN WITH
+// ONE CHARACTER, CHOSEN ONCE, AND THE LOBBY SHOWS IT
     //
-    // These cards describe an ALTAR — Ravager / Shaman / Stalker — and
-    // `archetype.stats` is that altar's table. It is not the player's numbers. The
-    // lobby used to print it as though it were: a Ranger whose saved sheet derives
-    // 239 HP was shown "HP 165" here, and 165 is a figure no session ever gives
-    // them. Nothing was broken about the data — the sheet was correct, the server
-    // honoured it, and the screen in between quoted a different table. That is the
-    // §3 tell: correct data, wrong answer, because the layer that formatted it read
-    // the wrong source.
+    // This used to be the "Tropical Horror Selection Suite": three altar cards —
+    // Ravager, Shaman, Stalker — rendered inside this frontier lobby, each with its own
+    // HP, mana, damage and weapon loadout, any of which could be clicked to re-pick the
+    // player's class mid-lobby. It was not a lobby control. It was a SECOND, COMPETING
+    // character sheet, living in the wrong place, for a setting that has nothing to do
+    // with a jungle frontier: the lobby offered you a horror-movie altar on the same
+    // screen as the map banner directly above it.
     //
-    // The branch below MIRRORS `resolvePlayerArchetypeRuntimeState` on the server:
-    // a saved sheet decides the stats, the altar decides appearance, and with no
-    // sheet saved the altar table is what actually applies. The arithmetic is
-    // `deriveFrontierStats` — the same shared function the server derives from, and
-    // the same one `AureliaAttributeAllocator` previews with. Writing the formula
-    // out here instead would be a third copy of the one thing that must not fork.
+    // Two sheets for one player is the defect underneath the ugly panel. `archetypeId`
+    // and `frontierArchetypeId` were separate axes that had to be reconciled on every
+    // read — the lobby printing one system's numbers while the server obeyed the other's
+    // was the symptom of that, and it is fixed at the source rather than papered over
+    // here. What remains is one character, saved on the character screen, frozen at
+    // first join, and this deck reports exactly that: the sheet the server will spawn.
+    //
+    // The altar `archetypeId` is deliberately NOT removed here. It still decides avatar
+    // APPEARANCE (`bootstrapClientRuntime.applyLocalArchetypeSelection` seeds it at boot,
+    // and `createPlayerState` falls back to it for a reconnect that arrives without
+    // one), so deleting it would strip every player of their look. Only the picker is
+    // gone — a player without a saved sheet is told so honestly rather than shown a
+    // default's stats dressed as their own.
     const sheet = loadFrontierCharacterProfile();
-    const sheetStats = sheet ? deriveFrontierStats(FRONTIER_ARCHETYPES[sheet.archetypeId], sheet.allocation) : null;
-    const ownVitals = {
-      maxHealth: sheetStats?.maxHealth ?? selectedArchetype.stats.maxHealth,
-      maxMana: sheetStats?.maxMana ?? selectedArchetype.stats.maxMana,
-      armor: sheetStats?.armor ?? selectedArchetype.stats.armor,
-      damageMultiplier: sheetStats?.damageMultiplier ?? selectedArchetype.stats.damageMultiplier,
-      moveSpeed: sheetStats?.moveSpeed ?? selectedArchetype.stats.moveSpeed,
-      // Whether the numbers above came from the sheet or the altar. Shown, because
-      // a player whose sheet decides their stats deserves to know that the altar
-      // cards above are not competing for them.
-      source: sheet ? `your ${FRONTIER_ARCHETYPES[sheet.archetypeId].label} sheet` : 'the altar table',
-    };
+    const sheetArchetype = sheet ? FRONTIER_ARCHETYPES[sheet.archetypeId] : null;
+    const sheetStats = sheet && sheetArchetype ? deriveFrontierStats(sheetArchetype, sheet.allocation) : null;
 
-    listTropicalHorrorArchetypes().forEach((archetype) => {
-      const isSelected = archetype.id === selectedArchetypeId;
-      const altar = document.createElement('button');
-      altar.type = 'button';
-      altar.dataset.action = 'select_archetype';
-      altar.dataset.archetypeId = archetype.id;
-      altar.style.cssText = `display:flex;flex-direction:column;gap:10px;padding:14px 14px 12px;border:1px solid ${isSelected ? archetype.hudTheme.border : OGUI.borderDim};border-left:4px solid ${isSelected ? archetype.hudTheme.accent : 'transparent'};background:${archetype.hudTheme.atmosphere}, ${archetype.hudTheme.panel};box-shadow:${isSelected ? `0 0 0 1px ${archetype.hudTheme.shadow}, 0 14px 30px rgba(0,0,0,0.28)` : 'inset 0 1px 0 rgba(255,255,255,0.04)'};color:${archetype.hudTheme.text};cursor:pointer;text-align:left;font-family:${OGUI.font};transition:transform 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease;`;
-      altar.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-          <div>
-            <div style="color:${archetype.hudTheme.notification};font-size:10px;letter-spacing:2px;margin-bottom:5px;">${isSelected ? 'ACTIVE ALTAR' : 'RITUAL ALTAR'}</div>
-            <div style="font-size:18px;line-height:1.1;">${this._escape(archetype.stats.classLabel)}</div>
-            <div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;margin-top:4px;">${this._escape(archetype.displayName)}</div>
-          </div>
-          <div style="width:14px;height:14px;border-radius:999px;background:${archetype.hudTheme.accent};box-shadow:0 0 18px ${archetype.hudTheme.shadow};opacity:${isSelected ? '1' : '0.55'};"></div>
-        </div>
-        <div style="color:${OGUI.textPri};font-size:10px;line-height:1.5;min-height:45px;">${this._escape(archetype.subtitle)}</div>
-        <div style="color:${OGUI.textSec};font-size:9px;letter-spacing:1px;">ALTAR BASE · NOT YOUR VITALS</div>
-        <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:6px;font-size:10px;color:${OGUI.textPri};">
-          <span>HP ${archetype.stats.maxHealth}</span>
-          <span>MANA ${archetype.stats.maxMana}</span>
-          <span>DMG x${archetype.stats.damageMultiplier.toFixed(2)}</span>
-          <span>ROF x${archetype.stats.attackSpeed.toFixed(2)}</span>
-        </div>
-        <div style="padding-top:8px;border-top:1px solid ${isSelected ? archetype.hudTheme.border : OGUI.borderDim};color:${archetype.hudTheme.notification};font-size:10px;letter-spacing:1px;">LOADOUT · ${this._escape(archetype.spawn.weapons.join(' / ').toUpperCase())}</div>
-      `;
-      altarGrid.appendChild(altar);
-    });
+    const frontierDeck = document.createElement('div');
+    frontierDeck.style.cssText = `padding:16px 14px 18px;border-bottom:1px solid ${OGUI.borderDim};background:${selectedArchetype.hudTheme.atmosphere}, linear-gradient(180deg, rgba(5,5,5,0.88) 0%, rgba(12,12,12,0.96) 100%);`;
 
-    ritualDeck.appendChild(altarGrid);
+    if (sheet && sheetArchetype && sheetStats) {
+      const statCell = (label: string, value: string): string =>
+        `<div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">${label}</div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${value}</div></div>`;
 
-    const ritualSummary = document.createElement('div');
-    ritualSummary.style.cssText = `margin-top:12px;padding:12px 14px;border:1px solid ${selectedArchetype.hudTheme.border};background:${selectedArchetype.hudTheme.panel};display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.03);`;
-    ritualSummary.innerHTML = `
-      <div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">YOUR VITALS <span style="opacity:0.7;">(${this._escape(ownVitals.source)})</span></div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${ownVitals.maxHealth} HP · ${ownVitals.maxMana} MANA</div></div>
-      <div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">MITIGATION · DAMAGE</div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${(ownVitals.armor * 100).toFixed(0)}% · x${ownVitals.damageMultiplier.toFixed(2)}</div></div>
-      <div><div style="color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">RITUAL TAGS</div><div style="color:${selectedArchetype.hudTheme.text};font-size:12px;margin-top:4px;">${this._escape(selectedArchetype.spawn.conditionTags.join(' · '))}</div></div>
-    `;
-    ritualDeck.appendChild(ritualSummary);
-    this.contentEl.appendChild(ritualDeck);
+      frontierDeck.innerHTML = `
+    <div style="margin-bottom:12px;">
+      <div style="color:${selectedArchetype.hudTheme.notification};font-size:11px;letter-spacing:2px;margin-bottom:4px;">YOUR CHARACTER</div>
+      <div style="color:${selectedArchetype.hudTheme.text};font-size:22px;letter-spacing:1px;line-height:1.1;">${this._escape(sheetArchetype.label)}</div>
+      <div style="color:${OGUI.textSec};font-size:11px;letter-spacing:1px;margin-top:4px;">${this._escape(sheet.name)} · ${this._escape(CHARACTER_GENDER_LABELS[sheet.gender] ?? sheet.gender)}${sheet.hardcore ? ' · HARDCORE' : ''}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:10px;padding:12px 14px;border:1px solid ${selectedArchetype.hudTheme.border};background:${selectedArchetype.hudTheme.panel};box-shadow:inset 0 1px 0 rgba(255,255,255,0.03);">
+      ${statCell('VITALS', `${sheetStats.maxHealth} HP · ${sheetStats.maxMana} MANA`)}
+      ${statCell('OFFENCE', `${(sheetStats.damageMultiplier * 100).toFixed(0)}% DMG · ${(sheetStats.critChance * 100).toFixed(0)}% CRIT`)}
+      ${statCell('ARMOUR · SPEED', `${(sheetStats.armor * 100).toFixed(0)}% · ${sheetStats.moveSpeed.toFixed(2)}`)}
+      ${statCell('ATTRIBUTES', `STR ${sheet.allocation.strength} · DEX ${sheet.allocation.dexterity} · VIT ${sheet.allocation.vitality} · ENE ${sheet.allocation.energy}`)}
+    </div>
+    <div style="margin-top:10px;padding-top:8px;border-top:1px solid ${OGUI.borderDim};color:${selectedArchetype.hudTheme.notification};font-size:10px;letter-spacing:1px;">LOADOUT · ${this._escape(sheetArchetype.startItems.map((item) => item.label).join(' · ').toUpperCase())}</div>
+    <div style="margin-top:6px;color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">SKILL · ${this._escape(sheetArchetype.signatureAbilityLabel.toUpperCase())}</div>
+  `;
+    } else {
+      // No sheet. Say so rather than inventing numbers — a fallback character presented as
+      // "yours" is the same class of lie the altar cards were.
+      frontierDeck.innerHTML = `
+    <div style="color:${selectedArchetype.hudTheme.notification};font-size:11px;letter-spacing:2px;margin-bottom:6px;">NO CHARACTER SAVED</div>
+    <div style="color:${selectedArchetype.hudTheme.text};font-size:13px;line-height:1.6;">This browser has no saved character, so you will spawn on the server's default sheet. Build one on the character screen and it will travel with you — it is chosen once and frozen the moment you join a room.</div>
+  `;
+    }
+    this.contentEl.appendChild(frontierDeck);
 
     const showTeamColumn = lobbyState?.selectedMode === 'rts' || lobbyState?.selectedMode === 'drift_bomb';
     const teamLabelFor = (player: LobbyPlayer): string => {
@@ -788,11 +765,33 @@ export class ServerBrowser {
       this.contentEl.appendChild(teamPanel);
     }
 
+    // The class column reports the axis that DECIDES what the server spawns, and
+    // that axis depends on the room. On the frontier it is the character sheet's
+    // class (`frontierArchetypeId` — Ranger/Vanguard/Arcanist, staged before the
+    // socket opens); anywhere else it is the tropical-horror altar pick
+    // (`archetypeId`), which there is the only class a player has. Rendering the
+    // altar half in a frontier lobby showed every player as the altar default —
+    // RAVAGER — next to a character sheet that said Ranger.
+    const isFrontierRoom = lobbyState?.selectedMap === 'aurelia_frontier';
+    const classLabelFor = (player: LobbyPlayer): string => {
+      if (isFrontierRoom) {
+        const frontier = player.frontierArchetypeId
+          ? FRONTIER_ARCHETYPES[player.frontierArchetypeId as keyof typeof FRONTIER_ARCHETYPES]
+          : undefined;
+        // No sheet staged = the server's default sheet. Say so rather than print
+        // a default's label as if it were the player's choice.
+        return frontier ? frontier.label.toUpperCase() : 'NO SHEET';
+      }
+      return getTropicalHorrorArchetype(resolveTropicalHorrorArchetypeId(player.archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID)
+        .stats.classLabel.toUpperCase();
+    };
+
     const header = document.createElement('div');
     header.style.cssText = `display:grid;grid-template-columns:${showTeamColumn ? '1.6fr 1.2fr 0.8fr 0.8fr 1fr' : '2fr 1.2fr 0.8fr 1fr'};gap:12px;padding:8px 14px;border-bottom:1px solid ${OGUI.borderDim};color:${OGUI.textSec};font-size:11px;letter-spacing:1px;`;
+    const classHeader = isFrontierRoom ? 'Class' : 'Ritual';
     header.innerHTML = showTeamColumn
-      ? '<span>Player</span><span>Ritual</span><span>Ping</span><span>Team</span><span>Status</span>'
-      : '<span>Player</span><span>Ritual</span><span>Ping</span><span>Status</span>';
+      ? `<span>Player</span><span>${classHeader}</span><span>Ping</span><span>Team</span><span>Status</span>`
+      : `<span>Player</span><span>${classHeader}</span><span>Ping</span><span>Status</span>`;
     this.contentEl.appendChild(header);
 
     (lobbyState?.players ?? []).forEach((player: LobbyPlayer) => {
@@ -803,14 +802,14 @@ export class ServerBrowser {
       row.innerHTML = showTeamColumn
         ? `
           <span>${this._escape(player.name)}${player.isBot ? ' [BOT]' : player.isHost ? ' [HOST]' : ''}</span>
-          <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(playerArchetype.stats.classLabel.toUpperCase())}</span>
+          <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(classLabelFor(player))}</span>
           <span>${player.ping}ms</span>
           <span>${this._escape(teamLabelFor(player))}</span>
           <span style="color:${player.isBot || player.ready ? OGUI.ok : OGUI.warn}">${player.isBot ? 'READY [BOT]' : player.ready ? 'READY' : 'WAITING'}</span>
         `
         : `
           <span>${this._escape(player.name)}${player.isBot ? ' [BOT]' : player.isHost ? ' [HOST]' : ''}</span>
-          <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(playerArchetype.stats.classLabel.toUpperCase())}</span>
+          <span style="color:${playerArchetype.hudTheme.notification}">${this._escape(classLabelFor(player))}</span>
           <span>${player.ping}ms</span>
           <span style="color:${player.isBot || player.ready ? OGUI.ok : OGUI.warn}">${player.isBot ? 'READY [BOT]' : player.ready ? 'READY' : 'WAITING'}</span>
         `;
@@ -849,42 +848,12 @@ export class ServerBrowser {
     return resolveTropicalHorrorArchetypeId(playerArchetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
   }
 
-  private _selectLobbyArchetype(rawArchetypeId: unknown): void {
-    const archetypeId = resolveTropicalHorrorArchetypeId(rawArchetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
-    const stateManager = Engine.getStateManagerInstance();
-    const appearance = cloneTropicalHorrorArchetypeAppearance(archetypeId);
-
-    persistTropicalHorrorArchetypeSelection(typeof window !== 'undefined' ? window.localStorage : null, archetypeId);
-    stateManager?.set(SCHEMA_PATHS.LOBBY_LOCAL_PLAYER_ARCHETYPE, archetypeId);
-    stateManager?.set(SCHEMA_PATHS.PLAYER_LOCAL_ARCHETYPE, archetypeId);
-    stateManager?.set(SCHEMA_PATHS.PLAYERS_LOCAL_ARCHETYPE, archetypeId);
-    stateManager?.set(SCHEMA_PATHS.LOBBY_LOCAL_PLAYER_APPEARANCE, { ...appearance });
-    stateManager?.set(SCHEMA_PATHS.PLAYER_LOCAL_APPEARANCE, { ...appearance });
-
-    this.client.setPendingJoinArchetypeId(archetypeId);
-    this.client.setPendingJoinAppearance({ ...appearance });
-    this.client.sendLobbyAction('LOBBY_ARCHETYPE', { archetypeId });
-
-    if (this.lobbyState) {
-      this.lobbyState = {
-        ...this.lobbyState,
-        players: this.lobbyState.players.map((player) => (
-          player.id === this.client.playerId
-            ? { ...player, archetypeId }
-            : player
-        )),
-      };
-    }
-
-    const archetype = getTropicalHorrorArchetype(archetypeId);
-    this.statusEl.textContent = `${archetype.displayName} prepared for deployment`;
-    gameBus.emit('LIFECYCLE_CHANGED', {
-      from: 'LOBBY',
-      to: 'LOBBY',
-      timestamp: Engine.time.now(),
-    });
-    this._renderLobby();
-  }
+  // `_selectLobbyArchetype` used to live here. It was reachable only from the
+  // `[data-archetypeId]` branch in the click router, and the only elements carrying that
+  // attribute were the three altar cards — so removing the picker made it unreachable.
+  // Deleted rather than left behind: a re-pick handler with no way to fire is a second
+  // class sheet waiting for someone to wire a button to it, which is exactly how the
+  // lobby ended up offering two.
 
   private _handleAction(action: string): void {
     switch (action) {
@@ -923,6 +892,23 @@ export class ServerBrowser {
     }
   }
 
+  /**
+   * The name the roster shows for this player.
+   *
+   * The character sheet is the single source: the character screen is where a
+   * name is chosen, and the character-HOST path already enters its room as
+   * `profile.name` (see `UICompositionCoordinator.onHostCharacter`). A joiner who
+   * auto-generated a `Player_xxxx` handle while their saved sheet said "Vaelen"
+   * was two names for one player — this reads the same sheet on every path. The
+   * random handle remains for a browser with no sheet at all, which is an honest
+   * account of what that player is bringing: no character, just a presence.
+   */
+  private _resolveLocalPlayerName(fallbackPrefix: 'Player' | 'Host'): string {
+    const sheetName = loadFrontierCharacterProfile()?.name?.trim() ?? '';
+    if (sheetName.length > 0) return sheetName.slice(0, 24);
+    return `${fallbackPrefix}_${Engine.random.next().toString(36).slice(2, 6)}`;
+  }
+
   private _joinSelected(allowLateJoin = false): void {
     const server = this.servers[this.selectedServerIndex];
     if (!server) return;
@@ -930,7 +916,7 @@ export class ServerBrowser {
       this.statusEl.textContent = 'Selected room is already in progress';
       return;
     }
-    const playerName = `Player_${Engine.random.next().toString(36).slice(2, 6)}`;
+    const playerName = this._resolveLocalPlayerName('Player');
     this.statusEl.textContent = `Joining ${server.name}…`;
     const targets = this.resolveConnectionTargets();
     const backendFingerprint = server.backendFingerprint ?? this.buildBackendFingerprint(targets.httpUrl, targets.wsUrl);
@@ -1102,6 +1088,7 @@ export class ServerBrowser {
                 <option value="horde">Horde</option>
                 <option value="drift_bomb">Drift Bomb</option>
                 <option value="rts">RTS Strategy</option>
+                <option value="aurelia_frontier">Aurelia Frontier</option>
               </select>
             </label>
             <label style="display:flex;flex-direction:column;gap:4px;color:${OGUI.textSec};font-size:10px;letter-spacing:1px;">KILL LIMIT
@@ -1131,6 +1118,7 @@ export class ServerBrowser {
     const dlg = this.dialogEl.querySelector<HTMLElement>('#cs-host-dlg')!;
     const mapRowsEl = this.dialogEl.querySelector<HTMLElement>('#cs-map-rows')!;
     const previewEl = this.dialogEl.querySelector<HTMLElement>('#cs-map-preview')!;
+    const modeSelect = dlg.querySelector<HTMLSelectElement>('[data-host-field="mode"]');
 
     // Add a hidden input to hold the chosen map value
     const hiddenMapInput = document.createElement('input');
@@ -1146,6 +1134,26 @@ export class ServerBrowser {
       previewEl.innerHTML = renderPreview();
       // Sync hidden value
       mapField.value = maps[selectedMapIndex];
+      // The frontier is a MAP that carries its own MODE. Selecting it must switch
+      // the room to `aurelia_frontier`, or the lobby renders `MODE FFA` and the
+      // round is created as an arena match on the frontier world. Selecting a
+      // non-frontier map reverts a lingering frontier mode to `ffa` so the two
+      // cannot disagree.
+      if (modeSelect) {
+        const frontier = isAureliaFrontierMap(maps[selectedMapIndex]);
+        modeSelect.value = frontier
+          ? 'aurelia_frontier'
+          : modeSelect.value === 'aurelia_frontier' ? 'ffa' : modeSelect.value;
+        console.log('[ServerBrowser] selectMap', {
+          map: maps[selectedMapIndex],
+          frontier,
+          mode: modeSelect.value,
+        });
+      } else {
+        console.warn('[ServerBrowser] selectMap: modeSelect is null', {
+          map: maps[selectedMapIndex],
+        });
+      }
       // Scroll selected row into view
       const row = mapRowsEl.querySelector<HTMLElement>(`[data-map-index="${selectedMapIndex}"]`);
       row?.scrollIntoView({ block: 'nearest' });
@@ -1170,22 +1178,35 @@ export class ServerBrowser {
     this.dialogEl.querySelector('[data-host-action="create"]')?.addEventListener('click', () => {
       const read = (field: string): string =>
         (this.dialogEl.querySelector(`[data-host-field="${field}"]`) as HTMLInputElement | HTMLSelectElement | null)?.value ?? '';
+      const selectedMap = read('map') || maps[selectedMapIndex] || defaultConfig.map;
+      const selectedMode = read('mode');
+      const resolvedMode = isAureliaFrontierMap(selectedMap)
+        ? 'aurelia_frontier'
+        : selectedMode === 'horde'
+          ? 'horde'
+          : selectedMode === 'drift_bomb'
+            ? 'drift_bomb'
+            : selectedMode === 'rts'
+              ? 'rts'
+              : 'ffa';
       const hostConfig: HostedRoomConfig = {
         name: read('name').trim() || defaultConfig.name,
-        map: read('map') || maps[selectedMapIndex] || defaultConfig.map,
-        mode: read('mode') === 'horde'
-          ? 'horde'
-          : read('mode') === 'drift_bomb'
-            ? 'drift_bomb'
-            : read('mode') === 'rts'
-              ? 'rts'
-              : 'ffa',
+        map: selectedMap,
+        mode: resolvedMode,
+        // The frontier is an open world, not a round: no kill limit, no clock.
+        persistent: isAureliaFrontierMap(selectedMap),
         killLimit: Math.max(1, Math.min(100, Number(read('killLimit')) || defaultConfig.killLimit)),
         roundDurationSec: Math.max(30, Math.min(1800, Number(read('roundDurationSec')) || defaultConfig.roundDurationSec)),
         maxPlayers: Math.max(2, Math.min(16, Number(read('maxPlayers')) || defaultConfig.maxPlayers)),
         botCount: Math.max(0, Math.min(15, Number(read('botCount')) || 0)),
       };
-      const playerName = `Host_${Engine.random.next().toString(36).slice(2, 6)}`;
+      console.log('[ServerBrowser] create hostConfig', {
+        selectedMap,
+        selectedMode,
+        resolvedMode,
+        persistent: hostConfig.persistent,
+      });
+      const playerName = this._resolveLocalPlayerName('Host');
       this.statusEl.textContent = `Hosting ${hostConfig.name}…`;
       
       // Resolve server URL with optional manual override

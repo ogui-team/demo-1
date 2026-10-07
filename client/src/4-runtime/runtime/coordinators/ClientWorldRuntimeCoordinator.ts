@@ -322,8 +322,30 @@ export class ClientWorldRuntimeCoordinator {
   // (applySnapshot preserves position, positionError is zeroed and returned),
   // freezing the local player while the server moves it. Default ON; the
   // debug console can still toggle it for experiments.
+  //
+  // THE FIRST TWO ARE ONE SWITCH. This pair already cost a session, because
+  // they read like independent experiments and are not: turning the first one
+  // on only makes `applyAuthoritativeSnapshot` ARM `runtime.positionError` and
+  // warn about the drift — the only code that ever APPLIES that error to the
+  // entity is `applyPositionErrorDecay`, whose first statement is
+  // `if (!context.visualCorrectionEnabled) return`.
+  //
+  // So `false` below does not "turn off a cosmetic effect". It leaves the
+  // arming half live and the applying half dead: `positionErrorDecayRemaining`
+  // is never decremented (it is re-armed to 100 ms on every snapshot), the
+  // entity never moves, `correctionDistance` is recomputed each snapshot from
+  // that frozen entity, and `[PERF_WARNING] Physics Desync Detected` fires on
+  // its 8-frame streak for the entire session at a constant value — a warning
+  // about work the gate will never do. Reported from a two-client playtest as
+  // `correctionDistance ≈ 2.200` against a 0.05 threshold that never closed,
+  // and reproduced end to end by
+  // `test/network/VisualCorrectionConvergence.test.ts`.
+  //
+  // If a genuinely separated pair is ever needed again, the guard has to move
+  // with it: while visual correction is off, the drift warning must not fire
+  // either, because a warning nobody can act on is how this stayed invisible.
   private debugLocalReconciliationEnabled = true;
-  private debugVisualCorrectionEnabled = false;
+  private debugVisualCorrectionEnabled = true;
   private debugReconciliationOverrideEnabled = false;
   private readonly spawnDiagnosticLogTimes = new Map<string, number>();
   private readonly runtimeDisposers: Array<() => void> = [];
@@ -1160,7 +1182,29 @@ export class ClientWorldRuntimeCoordinator {
       }
     };
 
-    if (isWalkable(origin)) return { x: origin.x, y: origin.y, z: origin.z };
+    // RE-SEAT Y ON THE INPUT POSITION TOO, not only on the ring candidates below.
+    //
+    // The ring search learned this lesson and wrote it down at L1174-1178 — testing a
+    // ring point at the origin's altitude throws away good footing on any slope. The
+    // FIRST test, the one that decides the common case, never did it: it returns the
+    // origin's Y verbatim, so when the spawn XZ is already walkable (which it usually
+    // is) the caller's ground-corrected Y was thrown away here.
+    //
+    // Which is how a player ended up inside the citadel. `validateSpawnAgainstGround`
+    // probes by raycasting, and after a floating-origin rebase its WORLD-space ray
+    // misses the RENDER-space terrain entirely and falls back to `y = 1`. That wrong Y
+    // reached here, `isWalkable` was asked about the XZ only and said yes, and the
+    // bad altitude was returned as though it had been validated.
+    //
+    // The surface height here is ANALYTIC (`getAureliaWalkableSurfaceHeight`), not a
+    // scene raycast, so it is world-space data and needs no origin compensation. That
+    // makes it the trustworthy answer even where the raycast is not.
+    const originOnSurface = {
+      x: origin.x,
+      y: getAureliaWalkableSurfaceHeight(origin.x, origin.z) + AURELIA_SPAWN_CLEARANCE,
+      z: origin.z,
+    };
+    if (isWalkable(originOnSurface)) return originOnSurface;
 
     // Widen the ring geometrically out to maxRadius. Aurelia's blocked regions
     // (ocean west, old-growth east) span tens of metres, so a fixed short
@@ -1188,7 +1232,7 @@ export class ClientWorldRuntimeCoordinator {
       }
     }
 
-    return { x: origin.x, y: origin.y, z: origin.z };
+    return { x: origin.x, y: originOnSurface.y, z: origin.z };
   }
 
   getWeaponSystem(): WeaponSystem {
@@ -1374,22 +1418,15 @@ export class ClientWorldRuntimeCoordinator {
     const culling = Engine.getCullingSystem();
     if (!culling) return;
     group.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const registrationId = `static_level:${group.uuid}:${object.uuid}`;
-      object.userData.cullingRegistrationId = registrationId;
-      // `'render'`, and this is the argument that was missing. Everything reached
-      // through this registrar is parented under the active level group, which
-      // `applyRenderOriginToLevelGroup` offsets by `-origin` — so these objects
-      // report `matrixWorld`, and their `userData.cullCenter`, in the floating
-      // origin's space. `CullingSystem` runs its pass in the UPDATE phase, where the
-      // camera is back in world coordinates, so it has to be told which of its entries
-      // are render-space in order to translate them.
-      //
-      // With the default left in place the cull compared a world-space camera against
-      // render-space volumes: correct at spawn, since the origin is the identity
-      // there, and progressively wrong after every rebase. It read as "objects stop
-      // being rendered when I walk out", because that is exactly when it began.
-      culling.registerForCulling(object, registrationId, 'render');
+      if (object instanceof THREE.Mesh) {
+        const registrationId = `static_level:${group.uuid}:${object.uuid}`;
+        object.userData.cullingRegistrationId = registrationId;
+        culling.registerForCulling(object, registrationId, 'render');
+      } else if (object instanceof THREE.Sprite && typeof object.userData.cullMaxDistance === 'number') {
+        const registrationId = `static_level:${group.uuid}:${object.uuid}`;
+        object.userData.cullingRegistrationId = registrationId;
+        culling.registerForCulling(object, registrationId, 'render');
+      }
     });
   }
 
@@ -1829,6 +1866,27 @@ export class ClientWorldRuntimeCoordinator {
       // an empty group would mount a second, bogus "active level" and make the
       // finished level get torn down on the next clearActiveLevel().
       this.setActiveMapCollisionLayout(map, sessionId);
+      // THE SPAWN ANSWER MUST NOT WAIT FOR THE GEOMETRY.
+      //
+      // Callers of this method place the local player synchronously the moment
+      // it returns — `handleMultiplayerGameStart` ends in
+      // `ensureLocalPlayerEntity()` — while the real build only starts here as
+      // a floating promise. Until that promise lands, `registerAureliaSpawnPoints`
+      // has not run: no registered point, no resolver, so
+      // `SpawnSystem.findSpawnPosition` falls through its whole chain to
+      // `{x:0,y:1,z:0}` — the middle of the Crownspire keep — and the server
+      // then corrects the player ~220 m out to the Sunwell ring on every
+      // reconciliation (measured: correctionDistance 221.01, three times in the
+      // first minute of a two-client playtest, with the SpawnSystem warning
+      // firing exactly once at the origin spawn).
+      //
+      // Safe before the build because none of it needs the world: the point and
+      // the resolver are `AURELIA_STARTING_SPAWN` plus the ANALYTIC surface
+      // height, a pure function of (x, z) that does not read the terrain the
+      // builder is about to create. The async build calls this again when it
+      // finishes, which is idempotent (clear + re-register the same point) and
+      // keeps the resolver following the terrain across rebuilds.
+      this.registerAureliaSpawnPoints();
       void this.buildAureliaFrontierAsync(sessionId);
       return new THREE.Group();
     }

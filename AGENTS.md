@@ -202,6 +202,76 @@ the compiler could not catch, so the entry became a **discriminated union** and
 `entry.type` is now the thing that narrows `entry.light`. When a field is load-
 bearing for narrowing, it has to be in the type system, not in a comment.
 
+One more from 2026-10-06, the same shape wearing a third hat — the data is
+right, the convention is unstated, and two independent readers chose opposite
+ends of the capsule:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Every character hovers exactly 1.00 m above the ground, and the camera floats with them ("the camera doesn't know where to actually stand") | `player.position.y` is correct at every stop along the way — server authority, client prediction, the wire and the terrain all agree — and `PLAYER_STANDING_HALF_HEIGHT` documents the value as 1 | Three Y conventions meet on one player and no type says which one a number is. The entity position is the capsule **centre** (arena spawn `y = 1` on a slab whose top is `y = 0`; Aurelia spawn `surface(2.9) + 1.0`), the shared height function is the **surface**, and the avatar model root is the model's **feet** (legs span y ≈ 0.005…0.555). Two consumers each added a "height above the feet" to the centre: `AVATAR_ROOT_OFFSET_Y` was `0.925` and became `0` in commit `c5d1ca7`, whose entire commit message is "yes"; `syncCameraToLocalPlayerEntity` added the 1.65 eye height and the 1.8 boom to the centre under a docblock asserting "the player entity's origin is at the feet" |
+
+Three rules, and all three are about *conventions* rather than values:
+
+- **A convention is part of the data.** "Centre, feet, or surface?" has to be
+  answered where the number is *created*. Every reader that guesses it will
+  guess differently, and the scene graph disagrees with itself while every
+  individual subsystem reports success.
+- **The unit conversion belongs at the boundary, derived from the shared
+  constant.** `AVATAR_ROOT_OFFSET_Y` is now
+  `PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT`, and the camera subtracts the
+  same constant once before adding an eye height. Derive it; do not re-tune it
+  against whichever model or rig happens to be in front of you.
+- **A docblock that names the convention is load-bearing.** The camera's comment
+  claimed the origin was at the feet, read as evidence during review, and stopped
+  anyone checking. When a comment states which convention a number is in, it is
+  part of the type system — and when it lies, every consumer inherits the lie
+  with no complaint anywhere.
+
+Guards: `test/client/AvatarGrounding.test.ts` (5 tests: the constant equals the
+half-height, the built model's origin really is at its feet, and the real
+conversion lands every spawn point of every map on the ground it stands on) and
+`test/client/CameraEyeHeight.test.ts` (6 tests over the real
+`syncCameraToLocalPlayerEntity` in all four branches). Both mutation-checked:
+restoring the bug fails 4 and 5 of them respectively, "difference is 1" every
+time. Deliberately not a validator rule — `position.y +` fires on correct code
+in the same tree, and which end of a capsule a number sits on is not visible in
+the syntax. Long form: `docs/AGENT_DOCTRINE.md` §1, "Three Y's, one player".
+
+And one found 2026-10-06 from a console tell rather than a broken value — the
+correct answer existed the whole time and was installed *after* the only
+consumer had asked:
+
+| Symptom | What looked right | What was wrong |
+|---|---|---|
+| Two-client playtest on `aurelia_frontier`: `DESYNC_CRITICAL correctionDistance: 221.01` three times in the first minute, `SpawnSystem … falling back to the world origin`, player standing inside the Crownspire keep | `registerAureliaSpawnPoints` is complete and correct — it registers the meadow point AND installs the resolver, and its docblock says "one call, invoked from every Aurelia launch path" | No Aurelia launch path made that call *synchronously on the multiplayer route*. `buildMatchLevel('aurelia_frontier')` returns a placeholder and starts the real world as a floating promise, and `handleMultiplayerGameStart` calls `ensureLocalPlayerEntity()` the moment it returns — before the promise can install anything. `findSpawnPosition` then sees no preferred position, no registered point and a null resolver, falls through its whole chain to `{x:0,y:1,z:0}` — the centre of the keep — and the server corrects the player 220 m out to the Sunwell ring on every reconciliation. The answer was never wrong; it was one world-build late. |
+
+Three rules:
+
+- **An async-placeholder branch owes its synchronous callers the *answer*, not
+  just the artifact.** "The real group arrives via the promise" describes the
+  GEOMETRY. Whatever a caller reads the moment the function returns — spawn
+  resolver, spawn points, collision layout, map id — must be installed before
+  the promise starts, or the caller takes the fallback. Worse, the fallback
+  remembers itself: `lastKnownPlayerPosition` deliberately survives a clear, so
+  once the origin has been used it re-enters the base chain on later spawns.
+- **`correctionDistance` ≈ the distance from the world origin to the map's
+  spawn ring is a spawn bug wearing a netcode hat.** 221.01 on
+  `aurelia_frontier` is `|Sunwell ring − (0,1,0)|`. When a physics-desync
+  report's magnitude equals a known landmark's distance, it is telling you
+  *where the client thinks it is* — the origin — and no amount of
+  reconciliation tuning will help.
+- **Pure data must not be gated behind an async build.** The spawn answer is
+  `AURELIA_STARTING_SPAWN` plus the analytic surface height, a pure function of
+  (x, z) that does not read the terrain being generated. Anything with that
+  property belongs at the moment the map id becomes known, not at the moment
+  the geometry lands.
+
+Guard: `test/client/engine/runtime/ClientWorldRuntimeCoordinator.frontierSpawnAnswer.test.ts`
+— 3 tests over the real `buildMatchLevel` with a `buildAureliaFrontierAsync`
+whose promise NEVER settles, so every assertion is made inside the exact window
+where production was wrong. Mutation-checked: deleting the
+`registerAureliaSpawnPoints()` call from the branch fails all three.
+
 **This shape is guarded by a test, not a validator rule, and that was the
 hard part.** Two candidate `validate-agent-doctrine.mjs` rules were written and
 both were wrong: "a routed slot with no setter is unreachable" fires on four
@@ -214,6 +284,68 @@ actual live bootstrap call sites **and their relative order** (the interaction
 stack must be constructed before the inventory stack, or the pickup grant attaches
 to nothing). Order and call sites are facts a regex can check; reachability is
 not.
+
+---
+
+## 4b. The Floating Origin — Two Spaces In One Scene Graph
+
+`RenderOriginShift` moves the active level group by `-origin` and walks every
+`userData.cullCenter` by the same delta, so **level geometry reports
+`matrixWorld` in RENDER space while entity meshes report WORLD space**. Both are
+correct. They are not the same, and before 2026-10-05 almost nothing downstream
+knew which one it was holding.
+
+Because the origin is snapped to the CAMERA, the two spaces **coincide at spawn
+and diverge as you walk** — so every consumer of this data is correct in a fresh
+session and wrong after a 256 m walk. That is the whole reason this took four
+separate reports to pin down.
+
+| Consumer | Symptom when it assumed one space |
+|---|---|
+| `CullingSystem._updateFrustumCulling` | level geometry vanishes as you walk out; binary, because the frustum test is binary and turning around puts the whole level behind the camera |
+| `GameLaunchCoordinator.validateSpawnAgainstGround` | respawn **below the ground** on elevated terrain, so inside the citadel |
+| `AdminVisualizer.ensureRoot` | debug overlay drawn a whole origin from the geometry it annotates — and with `depthTest: false` it covered the real world, which read as *invisible geometry* and *mobs vanishing* |
+| `PlayerPossessionService.getGroundHeightAtWorldPosition` | editor→play handoff silently misses the terrain and spawns in mid-air |
+
+The rules:
+
+- **Declare the space where it is known, not where it is used.** `CullingSystem`
+  entries carry `space: 'world' | 'render'`, set by the registrar that *knows*
+  (`registerStaticLevelGeometryForCulling` knows its meshes are under the shifted
+  group). A consumer cannot infer this.
+- **Numeric world-space data is NOT affected by the shift.** Colliders are
+  `(x,y,z,halfExtents)` tuples, not objects, and the nav grid is a `Uint8Array`
+  anchored on the world origin. `PathfindingSystem`, `CollisionAuthoritySystem`,
+  `findNearestWalkablePosition` and the mob spawner are therefore all correct and
+  need no compensation — checking this before "fixing" them would have been four
+  bugs invented. **Only `THREE.Object3D` transforms are in render space.**
+- **A raycast against level geometry is a render-space operation.** The ray origin
+  is in the target's space. Step in, cast, step back, and make the round trip
+  visible in the code.
+- **Debug overlays must be parented to what they annotate.** Parent to the level
+  group and the overlay tracks every future rebase for free. Subtracting the origin
+  per frame instead means being wrong the moment the parent changes.
+- **`origin.y` is the reason this hid for so long.** On flat ground it is 0, so the
+  vertical axis is shared and the bug is *accidentally* correct. It only appears
+  somewhere elevated — which is exactly where players respawn.
+
+Guards: `CullingSystem.originSpace.test.ts`,
+`test/client/engine/runtime/RespawnAltitude.test.ts`,
+`test/client/engine/editor/AdminVisualizer.overlaySpace.test.ts`. All three are
+mutation-checked; reintroducing each bug fails 5, 3 and 3 tests respectively.
+
+Two lessons from writing them, both of which cost real time:
+
+- **A test whose fixture cannot reproduce the failure is worse than no test.** My
+  first "after a rebase the probe misses" case used a 4000 m ground plane — wide
+  enough that the world-space ray landed on it anyway, so the case passed against the
+  bug. It also encoded a *wrong mechanism*: the X/Z is fine (the origin is the
+  camera, so world−origin ≈ the right render column) and only the vertical round trip
+  is broken. Pinning the real mechanism is what made the case discriminate.
+- **An accidental pass is indistinguishable from a fix until you mutate.** Every one
+  of these suites was re-run with the defect reintroduced. Three of my cases did not
+  fail and were rewritten — including one FOV-shaped hole where the displaced mesh
+  landed 44° off-axis, inside the 51° half-FOV.
 
 ---
 

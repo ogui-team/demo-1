@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { registerModelTemplate } from '../../2-systems/gameplay/systems/assets/AssetRegistry';
 import { mesh } from './shared';
+import { getTiledSurfaceTexture } from '../../2-systems/render/textures/SurfaceTextureLibrary';
 import { ALTAR_MODELS } from './altars';
 import { FETISH_MODELS } from './fetish';
 import { FX_MODELS } from './fx';
@@ -387,7 +388,9 @@ function createPistolPickup(): THREE.Group {
   const grip = mesh(new THREE.BoxGeometry(0.12, 0.28, 0.08), 0x3a3a3a);
   grip.rotation.z = -0.3;
   grip.position.set(0, 0.1, 0);
-  const slide = mesh(new THREE.BoxGeometry(0.5, 0.1, 0.06), 0x555555);
+  const slideTex = getTiledSurfaceTexture({ family: 'metal', variant: 'pistol' }, 2, 1);
+  const slideMat = new THREE.MeshLambertMaterial({ color: 0xaaaaaa, flatShading: true, map: slideTex });
+  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.06), slideMat);
   slide.position.set(0.1, 0.28, 0);
   group.add(grip, slide);
   return group;

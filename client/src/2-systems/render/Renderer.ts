@@ -3,6 +3,7 @@ import { getCamera, getProjectionPolicyConfig } from './Camera';
 import { beginGpuFrame, disposeGpuTimer, endGpuFrame, initGpuTimer } from './GpuTimer';
 import type { RenderOriginShift } from './world/RenderOriginShift';
 import { renderViewModelLayer } from './ViewModelLayer';
+import { EntityRenderer } from './EntityRenderer';
 
 /**
  * Renderer module
@@ -66,6 +67,7 @@ export function render(): void {
   if (!renderer || !scene) return;
   const activeCamera = getCamera() ?? camera;
   if (!activeCamera) return;
+  const entityRoot = scene.getObjectByName('entityRoot') as THREE.Group | undefined;
   // Origin-rebase window, paired exactly like the one in
   // PS1RenderingPipeline.render(). Both entry points are wrapped because which
   // one the frame uses is resolved at runtime, and a shift installed in only
@@ -75,7 +77,16 @@ export function render(): void {
   // The viewmodel pass runs INSIDE the window: it reads the same camera, so a
   // rebased world with an unshifted weapon in front of it is exactly the
   // mismatch this placement prevents.
-  if (renderOrigin !== null) renderOrigin.beginRenderFrame(activeCamera);
+  if (renderOrigin !== null) {
+    renderOrigin.beginRenderFrame(activeCamera);
+    if (entityRoot && !renderOrigin.isIdentity()) {
+      entityRoot.position.set(
+        -renderOrigin.getOriginX(),
+        -renderOrigin.getOriginY(),
+        -renderOrigin.getOriginZ(),
+      );
+    }
+  }
   // GPU-timer bracket. OUTSIDE the origin window on purpose: the timer measures
   // GPU time for everything inside, and the origin shift is two float
   // subtractions — including it would only add noise. Inside `try` so a throw
@@ -92,7 +103,12 @@ export function render(): void {
     renderViewModelLayer(renderer, activeCamera);
   } finally {
     endGpuFrame();
-    if (renderOrigin !== null) renderOrigin.endRenderFrame(activeCamera);
+    if (renderOrigin !== null) {
+      if (entityRoot) {
+        entityRoot.position.set(0, 0, 0);
+      }
+      renderOrigin.endRenderFrame(activeCamera);
+    }
   }
 }
 
@@ -141,9 +157,51 @@ export function disposeRenderer(): void {
   renderOrigin = null;
 }
 
-function setSafeRendererSize(target: THREE.WebGLRenderer, width: number, height: number): void {
+/**
+ * Size the main canvas BACKBUFFER, and nothing else.
+ *
+ * `updateStyle` is passed as `false` on purpose, and the third argument is the
+ * whole content of this function.
+ *
+ * three.js's `setSize` defaults `updateStyle` to `true`, which writes
+ * `canvas.style.width/height` in PIXELS. That makes the renderer's copy of the
+ * canvas box a second, independent source of truth that only refreshes when this
+ * function is called — i.e. only on a `resize` event. Two consequences, both
+ * silent:
+ *
+ *  1. It overwrites the box `VisualStyle._enablePixelation` installs on purpose.
+ *     That method calls `setSize(w, h, /* updateStyle = *\/ false)` and then sets
+ *     `100vw`/`100vh` explicitly, so the retro canvas stretches to the viewport
+ *     instead of being frozen at one pixel count. A single window resize used to
+ *     replace that with `innerWidth px`, and nothing restored it, because the one
+ *     method that knows about the pixelated branch — `VisualStyle.onResize` — had
+ *     no call site at all.
+ *
+ *  2. A pixel value cannot follow the viewport on its own. `fullscreenchange` and
+ *     `visualViewport.resize` (pinch-zoom, browser zoom) are the transitions that
+ *     make `window.innerWidth/innerHeight` and the layout viewport disagree, and
+ *     the codebase listens to neither.
+ *
+ * The stylesheet already sizes this canvas correctly and, unlike a pixel count,
+ * keeps doing it: `#canvas { width: 100%; height: 100vh }` in `client/src/index.html`
+ * resolves against the same initial containing block that the `position: fixed;
+ * inset: 0` HUD and `HitFeedback` overlays use, so the reticle, the hit marker and
+ * the backbuffer all share one centre by construction.
+ *
+ * `RendererRebindService.setSafeRendererSize` already works this way for the
+ * editor viewport, with `100%`/`100%` plus `updateStyle = false`. This is that
+ * same contract applied to the main canvas, not a new idea.
+ *
+ * Exported so the contract is testable without a GL context — see
+ * `test/client/engine/render/ViewportOwnership.test.ts`.
+ */
+export function setSafeRendererSize(target: THREE.WebGLRenderer, width: number, height: number): void {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     return;
   }
-  target.setSize(Math.max(1, Math.floor(width)), Math.max(1, Math.floor(height)));
+  target.setSize(
+    Math.max(1, Math.floor(width)),
+    Math.max(1, Math.floor(height)),
+    /* updateStyle = */ false,
+  );
 }

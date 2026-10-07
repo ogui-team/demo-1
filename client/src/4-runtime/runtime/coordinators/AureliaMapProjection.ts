@@ -5,7 +5,7 @@
  * ---------------------
  * Every other piece of frontier map logic has to answer "where is X on screen",
  * and the two maps answer it differently: the minimap is north-up and zoomed to
- * a local window, the worldmap is north-up and shows the whole 1024 m world. The
+ * a local window, the worldmap is north-up and shows the whole 10 km world. The
  * projection is the same arithmetic in both cases, and it is the part most worth
  * testing. So it lives here, with no engine imports, and the HUD classes stay
  * thin wrappers that own a canvas and a position.
@@ -28,11 +28,10 @@
  * -------------------------------
  * The client's `getAureliaTerrainHeight` wraps the shared heightfield in a
  * build-scoped memo keyed at 0.5 m. That memo is correct for the world builder —
- * it asks thousands of times about nearby points — and WRONG here, for two
- * reasons. It is torn down after a build, and it quantises to half a metre,
- * which on a 1024 m map at minimap resolution is a visible stair-step. So the
- * renderer calls the un-memoised shared function directly and quantises the
- * colour, not the position.
+ * it asks thousands of times about nearby points — and WRONG here: it is torn
+ * down after a build, so the map could ask it nothing once the loading screen
+ * is gone. So the renderer calls the un-memoised shared function directly and
+ * quantises the colour, not the position.
  */
 
 import {
@@ -40,6 +39,7 @@ import {
   AURELIA_SEA_LEVEL,
   AURELIA_ROADS,
   AURELIA_SPAWN_ZONES,
+  AURELIA_WORLD_HALF,
   getAureliaSurfaceHeight,
   getDeterministicForestDensityAtAurelia,
   type AureliaSpawnZone,
@@ -52,24 +52,34 @@ import {
 /**
  * The map covers the FULL world, not the playable half.
  *
- * `AURELIA_PLAYABLE_HALF` (496) is where the player may WALK. `AURELIA_WORLD_HALF`
- * (512) is where the terrain actually ENDS. A map cut at 496 would clip the
- * coastline off the western edge and make the ocean — a real, walkable-looking
- * boundary the player is turned back at — invisible, which reads as "the map is
- * broken" rather than "the map is cropped".
+ * `AURELIA_PLAYABLE_HALF` is where the player may WALK. `AURELIA_WORLD_HALF`
+ * (this constant's source) is where the terrain actually ENDS. A map cut at
+ * the playable half would clip the coastline off the western edge and make
+ * the ocean — a real, walkable-looking boundary the player is turned back at —
+ * invisible, which reads as "the map is broken" rather than "the map is cropped".
+ *
+ * DERIVED, not a literal: this constant used to duplicate the old 512 m world
+ * half, and a duplicated extent is exactly how a map ends up disagreeing with
+ * the world it draws — the player marker walks off the edge the moment the
+ * player passes the stale number.
  */
-export const AURELIA_MAP_HALF = 512;
+export const AURELIA_MAP_HALF = AURELIA_WORLD_HALF;
 
 /**
  * Resolution of the baked terrain bitmap.
  *
- * 128 is a deliberate trade. One texel covers 8 m of world, so a 64 m settlement
- * pad is 8 texels across — enough to read as a plateau, and small enough that
- * the coastline is smooth rather than a staircase. 256 would double the bake cost
- * for detail the minimap is too small to show and the worldmap only just
- * benefits from; 64 turns every zone into two texels.
+ * 128 against the 10 km world is ~78 m per texel — a deliberate trade: at this
+ * size the features a map READS at a glance (the ocean basin, the Stonecrag
+ * spine, the Verdant Deep) are all hundreds of metres across, and the zones are
+ * named by vector markers drawn on top, not sampled from the bitmap. The cost
+ * side is unchanged and still the binding constraint: one pass of 16384 height
+ * samples, once, off the critical path — 256 would be four times that for
+ * detail the minimap is too small to show and the worldmap only just benefits
+ * from; 64 turns the coast into a pure staircase.
  *
- * The bake is 16384 height samples, once, off the critical path.
+ * The old arithmetic (one texel = 8 m, a settlement pad = 8 texels across)
+ * belonged to the 1024 m map. If the coastline reads badly at 78 m, raise THIS
+ * number before touching the projection.
  */
 export const AURELIA_MAP_BAKE_SIZE = 128;
 
@@ -152,6 +162,48 @@ export function createLocalMapView(
   radiusMeters: number,
 ): AureliaMapView {
   return createMapView(size, size, centerX, centerZ, (radiusMeters * 2) / size);
+}
+
+/**
+ * Convert an entity's `rotation.y` into the compass frame used by every frontier
+ * HUD (`atan2(dx, -dz)`: north at 0, east at +PI/2, running clockwise).
+ *
+ * THE TWO FRAMES ARE MIRRORS, AND THIS FUNCTION IS THE ONLY HAND-OFF.
+ * ----------------------------------------------------------------------
+ * The entity yaw is the three.js body/camera yaw: forward = (-sin(y), -cos(y)),
+ * so east is -PI/2 and north is 0. That is what `NetworkPlayerInput` writes as
+ * `rotation.y` (`yaw: this.lookRotation.y` in `PlayController`), it is the frame
+ * `NetworkMovementPrediction` moves on (`wishVelocity -= sin(yaw), cos(yaw)`),
+ * and it is the frame the pack presenter aims with
+ * (`FrontierPackPresenter.resolveChaseFacing` uses `Math.atan2(-dx, -dz)`).
+ *
+ * The compass frame is the NEGATIVE of that: `Math.atan2(dx, -dz)` puts east at
+ * +PI/2. Feeding the raw yaw into anything that expects a compass bearing — the
+ * player arrow in both maps, which does `ctx.rotate(bearing)` with north drawn
+ * up — mirrors the needle about the north-south axis. Facing east (yaw -PI/2),
+ * the needle is drawn at -PI/2, i.e. pointing west; at intermediate headings it
+ * lies on the wrong side of the map while the compass strip above it tells the
+ * truth. A mirror is easy to misread as "the arrow is upside down".
+ *
+ * The normalisation keeps the value in (-PI, PI]; `ctx.rotate` tolerates any
+ * magnitude, but the player's yaw accumulates across a long session and a
+ * caller doing arithmetic (or a test) should not have to think about it.
+ */
+export function yawToCompassBearing(yaw: number): number {
+  const x = -yaw;
+  return ((x + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+}
+
+/**
+ * Bearing, in the compass frame, of an entity rotation (or null).
+ *
+ * The ONLY reader both map HUDs use for the player arrow. Nullable is not "no
+ * heading": the map is drawn every frame and a dead reader would leave the
+ * needle parked wherever it last pointed, so the fallback is north (0) — the
+ * same fallback the raw `rotation?.y ?? 0` had, kept identical on purpose.
+ */
+export function readCompassBearing(rotation: { y?: number } | null | undefined): number {
+  return yawToCompassBearing(typeof rotation?.y === 'number' && Number.isFinite(rotation.y) ? rotation.y : 0);
 }
 
 /** World XZ → canvas pixel. Z is inverted so north is up. */

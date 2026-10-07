@@ -330,7 +330,20 @@ export class LocalPlayerBootstrapCoordinator {
       const localTransform = this.config.getLocalTransform();
       if (!snapshot || !binding.isBound || !binding.entityId || !localTransform) return;
 
-      this.syncLocalPlayerToAuthoritativeSpawn(localTransform.position, localTransform.rotation, {
+      // The SNAPSHOT's position, not the entity's. This failsafe exists because
+      // the normal path did not run, and the normal path takes its position from
+      // the authoritative snapshot. Re-asserting the entity's own transform can
+      // never correct anything: on a late join the entity was just minted at the
+      // world origin, so the failsafe pinned the player to the centre of the
+      // Crownspire keep until the launch placed him — the "snaps to the middle
+      // before going to his zone" report.
+      const authoritativeEntity = this.findLocalAuthoritativeSnapshotEntity(
+        snapshot.entities,
+        currentMultiplayerState.playerId,
+      );
+      const position = authoritativeEntity?.position ?? localTransform.position;
+
+      this.syncLocalPlayerToAuthoritativeSpawn(position, localTransform.rotation, {
         source: `${source}:timeout`,
         tick: snapshot.tick,
         forced: true,

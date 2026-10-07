@@ -16,5 +16,59 @@
     "playedAt": 1791152656268,
     "createdAt": 1791152656106,
     "updatedAt": 1791152656106
+  },
+  {
+    "characterId": "chr_e1e8f7eb219142a09f5f8faa9957b4da",
+    "ownerUserId": "guest_w2Qug_3Rw0jgdYqkjpFWkg",
+    "name": "Ashthorpe",
+    "archetypeId": "arcanist",
+    "allocation": {
+      "strength": 6,
+      "dexterity": 12,
+      "vitality": 10,
+      "energy": 24
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1791230933440,
+    "createdAt": 1791206074176,
+    "updatedAt": 1791206778419
+  },
+  {
+    "characterId": "chr_4fee2c19cc6e4d4e934d6f0ee6f0dd16",
+    "ownerUserId": "guest_iHtF2SV9x8_r_HDRCmwg-A",
+    "name": "Ranger",
+    "archetypeId": "ranger",
+    "allocation": {
+      "strength": 8,
+      "dexterity": 22,
+      "vitality": 14,
+      "energy": 12
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1791206162560,
+    "createdAt": 1791206160607,
+    "updatedAt": 1791206160607
+  },
+  {
+    "characterId": "chr_8082f50050624af8ad7df9fbbf515d62",
+    "ownerUserId": "guest_pOO8zUXmOXrfexDKntOexw",
+    "name": "Ranger",
+    "archetypeId": "ranger",
+    "allocation": {
+      "strength": 8,
+      "dexterity": 22,
+      "vitality": 14,
+      "energy": 12
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1791206859389,
+    "createdAt": 1791206858984,
+    "updatedAt": 1791206858984
   }
 ]

@@ -72,8 +72,15 @@ export function isAureliaFrontierMap(mapId: string | null | undefined): boolean 
   return mapId.includes('aurelia');
 }
 
-/** Total world extent, edge to edge, in metres. */
-export const AURELIA_WORLD_SIZE = 1024;
+/**
+ * Total world extent, edge to edge, in metres.
+ *
+ * Paired with `AURELIA_TERRAIN_CONFIG.worldHalf` in
+ * `packages/shared-contracts/src/spatial/aurelia-terrain.ts`; the two literals
+ * are kept separate deliberately (no cross-import) and
+ * `test/shared/aurelia-terrain.test.ts` pins them equal.
+ */
+export const AURELIA_WORLD_SIZE = 10000;
 
 /** Half of `AURELIA_WORLD_SIZE`. */
 export const AURELIA_WORLD_HALF = AURELIA_WORLD_SIZE / 2;
@@ -85,7 +92,7 @@ export const AURELIA_WORLD_HALF = AURELIA_WORLD_SIZE / 2;
  * authoritative world boundary, and a client-side copy of "how far can you
  * walk" is a copy the client could edit.
  */
-export const AURELIA_PLAYABLE_HALF = 496;
+export const AURELIA_PLAYABLE_HALF = 4900;
 
 export type AureliaZoneId =
   | 'sunwell-meadow'
@@ -192,7 +199,7 @@ export interface AureliaZoneState {
  *   roads and citadel approach 4-6, the wastes and shore 6-8, and the deepwood
  *   fort 12. Walking east therefore always trends upward in danger.
  * - Every zone centre is on reachable ground well inside
- *   AURELIA_PLAYABLE_HALF (496), and discovery radii are 70-110m, so a zone is
+ *   AURELIA_PLAYABLE_HALF (4900), and discovery radii are 70-110m, so a zone is
  *   always unlocked by the time its compass marker is plausibly reachable.
  * - Radii are 64-160m and the simulation tiers are NOT a flat distance cut:
  *   dormancy is measured against each zone's own diameter, so a mob never goes
@@ -237,7 +244,7 @@ export interface AureliaZoneState {
  *  - Spawn legality. The server samples within `spawnRadius` of an authored
  *    spawner, not across the whole disc, so the reach from a zone centre is
  *    `radius/(spawnerCount+1) + spawnRadius` — 71 m at worst here, well inside
- *    `AURELIA_PLAYABLE_HALF` (496).
+ *    `AURELIA_PLAYABLE_HALF` (4900).
  *  - Client spawner-site placement. Acceptance stays between 55% and 100% per
  *    candidate with 60 rejection attempts, i.e. a margin of ~10²⁵, and
  *    `maxAlive` compensates for any shortfall anyway.
@@ -255,9 +262,10 @@ export interface AureliaZoneState {
  *    doubled disc swallowed Verdant Hollow's inner region and Verdant Hollow
  *    read as unpopulated while full of mobs. Attribution is now NEAREST-CENTRE.
  *  - The dormancy cut is the zone's own diameter, so it roughly doubled too
- *    (281-321 m → 441-641 m). On a ~990 m map that means far-field districts
- *    stop ever going dormant, which is a load increase rather than a bug, and
- *    it is why the doubling should be read as "the whole world is awake".
+ *    (281-321 m → 441-641 m). On a map where every district sits within ~700 m
+ *    of the origin that means far-field districts stop ever going dormant,
+ *    which is a load increase rather than a bug, and it is why the doubling
+ *    should be read as "the whole world is awake".
  */
 export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
     id: 'sunwell-meadow',
@@ -541,13 +549,13 @@ export const AURELIA_STARTING_ZONE_ID: AureliaZoneId = 'sunwell-meadow';
  * — the tighter of the two axes, because the disc is symmetric and it is the
  * near edge of the world that matters on both.
  *
- * This is not a silent cap and it is not a rounding concern. Verdant Hollow is
- * centred 356 m from the origin, so its doubled 300 m leash clamps to 140 m —
- * the doubling is genuinely undone for that district, because a 300 m disc
- * centred there reaches x = 656 on a map that ends at 496. There is no way to
- * both double that district and keep its mobs on the map. Interiors are
- * unaffected: Sunwell Meadow clamps to 318 m and Ash Wastes to 260 m, both well
- * above their authored radii.
+ * This is not a silent cap and it is not a rounding concern. On the 10 km map
+ * the clamp is currently INERT — the tightest authored zone (Verdant Hollow,
+ * centred 356 m out with a doubled 300 m leash) reaches x = 656, well inside
+ * the 4900 m playable half — and the function is retained because it is the
+ * only thing that keeps a future zone edit or radius retune from parking mobs
+ * off the edge of the map. It DID bind on the old 1024 m map: Verdant Hollow's
+ * 300 m leash clamped to 140 m there, undoing the doubling for that district.
  */
 export function resolveAureliaLeashRadius(
   zone: Pick<AureliaSpawnZone, 'x' | 'z' | 'radius'>,

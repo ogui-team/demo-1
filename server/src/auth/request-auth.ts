@@ -71,7 +71,58 @@ function readHeader(request: RequestLike, name: string): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+/**
+ * A client-supplied guest id is only ever a LABEL, never an assertion.
+ *
+ * It arrives in a cookie, so it is whatever the browser profile happens to hold, and
+ * a guest can pick it deliberately. That is acceptable precisely because a guest has
+ * no authority attached: the two things a real identity buys you are a session that
+ * can be revoked and an id the server chose. Neither exists here, and the `guest_`
+ * namespace keeps a guest id from ever colliding with a real account.
+ *
+ * The pattern is the load-bearing part and it exists because of what this value
+ * BECOMES: `userId` is the inventory filename. An unvalidated cookie would therefore
+ * be a path-traversal primitive — `../../` and a `?` in a header would be a request to
+ * read and write someone else's save. So the accepted shape is a short opaque
+ * token, and anything else falls through to the network fingerprint rather than being
+ * cleaned up.
+ */
+const GUEST_ID_COOKIE_NAME = 'guest_id';
+const GUEST_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * Who a guest is, when the guest has not signed in.
+ *
+ * THE FINGERPRINT IS PER-CLIENT, AND THAT IS THE WHOLE POINT
+ * ---------------------------------------------------------
+ * This used to hash the IP address first, and that made the guest identity a property
+ * of the NETWORK rather than of the browser. Two visible consequences, one of them a
+ * data-loss bug that has nothing to do with testing:
+ *
+ *   - Two browsers on one machine are ONE player. Observed: a hosted room where the
+ *     server logged `playerId: guest_MTI3LjAuMC4x` for the host AND the joiner, and
+ *     the lobby showed one person because the second person was the first person.
+ *   - **Every device behind one router is one player.** A household, a school, an
+ *     office: they share `request.ip`, so they share a `userId`, and since the userId
+ *     is the inventory filename they share ONE INVENTORY. Whoever saved last owns it.
+ *
+ * A cookie is per browser profile, which is the granularity a player actually reasons
+ * about. The IP fingerprint remains as the fallback for a client that sends no cookie
+ * at all — a bare `curl` or a WebSocket client — so those keep a stable id rather than
+ * a fresh one per connection.
+ */
 export function buildGuestSnapshot(request: RequestLike): IdentitySnapshot {
+  const cookieId = parseCookies(readHeader(request, 'cookie'))[GUEST_ID_COOKIE_NAME];
+  if (typeof cookieId === 'string' && GUEST_ID_PATTERN.test(cookieId)) {
+    return {
+      userId: `guest_${cookieId}`,
+      isGuest: true,
+      permissions: ['play'],
+      provider: 'guest',
+      sessionId: null,
+    };
+  }
+
   const fingerprintSource = request.ip
     || request.socket?.remoteAddress
     || readHeader(request, 'x-forwarded-for')

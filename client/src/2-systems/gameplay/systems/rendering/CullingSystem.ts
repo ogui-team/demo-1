@@ -549,6 +549,9 @@ export class CullingSystem {
       } else {
         sphereCenter.setFromMatrixPosition(object.matrixWorld);
       }
+      if (customRadius !== undefined && Number.isFinite(customRadius) && customRadius > 0) {
+        entry.boundingSphere.radius = customRadius;
+      }
 
       // RENDER → WORLD. One translation, applied per entry, immediately after the
       // centre is resolved and before either test. Both branches above can produce a

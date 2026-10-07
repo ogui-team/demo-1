@@ -244,6 +244,16 @@ export const FRONTIER_CROWD = {
   /** Fraction of the overlap resolved per frame. Below 1.0 it reads as elastic. */
   relaxation: 0.35,
   /**
+   * Cohesion weight — how strongly actors steer toward the centroid of their
+   * neighbours. 0 = off, 1 = full. This is the "stick together" force.
+   */
+  cohesionWeight: 0.15,
+  /**
+   * Alignment weight — how strongly actors steer toward the average heading of
+   * their neighbours. 0 = off, 1 = full. This is the "move together" force.
+   */
+  alignmentWeight: 0.1,
+  /**
    * How much of the separation acts on the Y axis, 0..1.
    *
    * Defaults to 0 — PLANAR — on purpose. The frontier is terrain-consistent:

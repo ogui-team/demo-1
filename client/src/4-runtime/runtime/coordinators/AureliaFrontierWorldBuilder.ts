@@ -11,11 +11,13 @@ import { AURELIA_VENDORS } from './AureliaEconomyService';
 // proximity check and the SERVER's visit validation both read this table, so a
 // second copy here would be a third coordinate set that can disagree with the
 // one the quest logic uses.
-import { AURELIA_NPCS, SUNWELL_BOARD_NPC_ID } from '@shared/contracts';
+import { AURELIA_NPCS, SUNWELL_BOARD_NPC_ID, SUNWELL_SMITH_NPC_ID } from '@shared/contracts';
 import {
   createFoliageCardMaterial,
   createUnitCrossQuadGeometry,
 } from '@engine/2-systems/render/world/FoliageCards3D';
+import { getTiledSurfaceTexture } from '@engine/2-systems/render/textures/SurfaceTextureLibrary';
+import { createLevelSun } from '@engine/2-systems/render/Lights';
 import { AURELIA_SPAWN_ZONES } from '../../content/AureliaSpawnZones';
 // The built-geometry record `addCollider` fills, and the shape the collision
 // authority fingerprints. Shared so the record cannot drift from the type the
@@ -139,6 +141,8 @@ function createLabelSprite(text: string, color: string, scale = 12): THREE.Sprit
   const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
   const sprite = new THREE.Sprite(material);
   sprite.scale.set(scale, scale * 0.1875, 1);
+  sprite.userData.cullMaxDistance = 200;
+  sprite.userData.cullRadius = scale * 0.6;
   return sprite;
 }
 
@@ -236,11 +240,14 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const leafDarkMaterial = material(0x1d4026);
   const verdantLeafMaterial = material(0x3f7a3a);
   const verdantBarkMaterial = material(0x6a5a34);
+  const waterTex = getTiledSurfaceTexture({ family: 'water', variant: 'river' }, 6, 6);
+  waterTex.wrapS = waterTex.wrapT = THREE.RepeatWrapping;
   const waterMaterial = new THREE.MeshLambertMaterial({
-    color: 0x2f6f92,
+    color: 0xffffff,
     transparent: true,
     opacity: 0.8,
     flatShading: true,
+    map: waterTex,
   });
 
   const blockers: Blocker[] = [];
@@ -550,8 +557,12 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const padLowestLocal = padLowest - centerGround;
       localMesh('foundation', lx, lz, width + 2, Math.max(0.6, height + 0.4), depth + 2, foundationMaterial, -height);
       void padLowestLocal;
-      localMesh('house', lx, lz, width, height, depth, stoneMaterial);
-      localMesh('roof', lx, lz, width + 1.8, 2.8, depth + 1.8, roofMaterial, height);
+      const houseWallTex = getTiledSurfaceTexture({ family: 'plaster', variant: 'house' }, Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
+      const houseRoofTex = getTiledSurfaceTexture({ family: 'roof', variant: 'house' }, Math.max(1, Math.round((width + 1.8) / 1)), Math.max(1, Math.round(2.8 / 1)));
+      const houseWallMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: houseWallTex });
+      const houseRoofMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: houseRoofTex });
+      localMesh('house', lx, lz, width, height, depth, houseWallMaterial);
+      localMesh('roof', lx, lz, width + 1.8, 2.8, depth + 1.8, houseRoofMaterial, height);
     }
 
     // Curtain wall with a gate gap on the north side.
@@ -810,7 +821,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const OUTPOST_BUILD_OFFSET_Z = 15;
 
   const addOutpost = (name: string, x: number, z: number, towerHeight = 12): void => {
-    // The authored point stays the anchor; the BUILDING sits south of it.
     const buildX = x;
     const buildZ = z + OUTPOST_BUILD_OFFSET_Z;
     const base = groundAt(buildX, buildZ);
@@ -819,7 +829,16 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     outpostRoot.position.set(buildX, base, buildZ);
     root.add(outpostRoot);
 
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, towerHeight, 8), stoneMaterial);
+    const stoneTex = getTiledSurfaceTexture({ family: 'stone', variant: 'outpost' }, 6, 6);
+    const stoneTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: stoneTex });
+    const crownTex = getTiledSurfaceTexture({ family: 'stone', variant: 'outpost_crown' }, 4, 4);
+    const crownTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: crownTex });
+    const roofTex = getTiledSurfaceTexture({ family: 'roof', variant: 'outpost' }, 4, 4);
+    const roofTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: roofTex });
+    const hallTex = getTiledSurfaceTexture({ family: 'stone', variant: 'outpost_hall' }, 6, 3);
+    const hallTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: hallTex });
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, towerHeight, 8), stoneTexMat);
     shaft.name = `${name}_tower`;
     shaft.position.y = towerHeight / 2;
     shaft.castShadow = true;
@@ -827,23 +846,22 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     outpostRoot.add(shaft);
     addCollider(buildX, base + towerHeight / 2, buildZ, 7, towerHeight, 7);
 
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 1.6, 8), stoneDarkMaterial);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 1.6, 8), crownTexMat);
     crown.name = `${name}_crown`;
     crown.position.y = towerHeight + 0.8;
     setRaycastLayers(crown, ['world', 'noninteractive']);
     outpostRoot.add(crown);
 
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(4, 4, 8), roofMaterial);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(4, 4, 8), roofTexMat);
     roof.name = `${name}_roof`;
     roof.position.y = towerHeight + 3.6;
     outpostRoot.add(roof);
 
-    placeOnTerrain(`${name}_hall`, buildX + 12, buildZ, 11, 8, 6, stoneMaterial);
+    placeOnTerrain(`${name}_hall`, buildX + 12, buildZ, 11, 8, 6, hallTexMat);
 
     const label = createLabelSprite(name, '#c6e5ff', 11);
     label.position.set(0, towerHeight + 12, 0);
     outpostRoot.add(label);
-    // Tagged after construction so it covers what was just built.
     tagStaticLevelCategory(outpostRoot, `${name} Outpost`);
   };
 
@@ -1045,9 +1063,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       addBlocker(npc.x, base + 0.9, npc.z, 0.9, 1.8, 0.6);
     }
 
-    const label = createLabelSprite(npc.label.toUpperCase(), '#f0c07a', 11);
-    label.position.set(0, isBoard ? 3.6 : 2.6, 0);
-    stand.add(label);
+    if (!isBoard && npc.id !== SUNWELL_SMITH_NPC_ID) {
+      const label = createLabelSprite(npc.label.toUpperCase(), '#f0c07a', 11);
+      label.position.set(0, 2.6, 0);
+      stand.add(label);
+    }
     // Tagged after construction so the whole stand becomes one hierarchy row.
     tagStaticLevelCategory(stand, 'Quest NPCs');
   }
@@ -1070,6 +1090,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   {
     const positions: number[] = [];
     const indices: number[] = [];
+    const uvs: number[] = [];
     const steps = 90;
     const halfWidth = 13;
     for (let step = 0; step <= steps; step += 1) {
@@ -1085,7 +1106,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       for (const side of [-1, 1]) {
         const vx = point.x + px * halfWidth * side;
         const vz = point.z + pz * halfWidth * side;
-        positions.push(vx, Math.max(AURELIA_SEA_LEVEL + 0.35, groundAt(vx, vz) + 0.14), vz);
+        positions.push(vx, Math.max(AURELIA_SEA_LEVEL + 0.35, groundAt(vx, vz) + 0.3), vz);
+        uvs.push(t, side * 0.5 + 0.5);
       }
     }
     for (let step = 0; step < steps; step += 1) {
@@ -1094,6 +1116,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
     const river = new THREE.Mesh(geometry, waterMaterial);
@@ -1150,7 +1173,9 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
     const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
     const density = getAureliaForestDensity(x, z);
-    if (density < 0.08 || random() > density) continue;
+    if (isAureliaOcean(x, z)) continue;
+    const treeChance = Math.max(0.015, density * 0.55);
+    if (random() > treeChance) continue;
     if (!isPlacementClear(x, z, 6)) continue;
 
     const regionId = getAureliaRegionId(x, z);
@@ -1533,6 +1558,16 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     halfExtents: { x: number; y: number; z: number };
   }> = [];
 
+  const boundaryHalf = AURELIA_PLAYABLE_HALF - 3;
+  const boundaryThick = 6;
+  const boundaryHeight = 40;
+  const boundarySpan = AURELIA_PLAYABLE_HALF * 2;
+  const boundaryY = boundaryHeight * 0.5;
+  addBlocker(boundaryHalf, boundaryY, 0, boundaryThick, boundaryHeight, boundarySpan);
+  addBlocker(-boundaryHalf, boundaryY, 0, boundaryThick, boundaryHeight, boundarySpan);
+  addBlocker(0, boundaryY, boundaryHalf, boundarySpan, boundaryHeight, boundaryThick);
+  addBlocker(0, boundaryY, -boundaryHalf, boundarySpan, boundaryHeight, boundaryThick);
+
   for (let start = 0; start < blockers.length; start += CHUNK_SIZE) {
     const slice = blockers.slice(start, start + CHUNK_SIZE);
     if (collisionAuthority !== undefined) {
@@ -1662,29 +1697,17 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   hemisphere.name = 'aurelia_hemisphere_light';
   root.add(hemisphere);
 
-  const sun = new THREE.DirectionalLight(0xffe6b0, 1.2);
+  const { light: sun, target: sunTarget } = createLevelSun({
+    color: 0xffe6b0,
+    intensity: 1.2,
+    position: { x: -260, y: 420, z: 210 },
+    extent: AURELIA_PLAYABLE_HALF,
+    mapSize: 4096,
+    far: AURELIA_PLAYABLE_HALF * 2.5,
+  });
   sun.name = 'aurelia_sun';
-  sun.position.set(-260, 420, 210);
-  // FALSE, DELIBERATELY, and it is the one level that does NOT hand its shadows to
-  // its own sun. The arithmetic:
-  //
-  //   AURELIA_PLAYABLE_HALF is 496, so the world is 992 m across. A single
-  //   directional shadow map covering that at 2048² is ~2 texels per metre — shadow
-  //   edges half a metre wide. The global sun is 2048² over a ±48 box that follows
-  //   the player, which is ~21 texels per metre and ten times the resolution.
-  //
-  // So Aurelia's shadows come from the camera-following global sun, which is the
-  // only instrument in the engine that can cover a kilometre at a usable
-  // resolution. A one-cascade `createLevelSun` here would be strictly worse: it
-  // would look correct in a still and fall apart while walking.
-  //
-  // The previous value was `true`, which was neither of these things — it was a 10 m
-  // box at the origin (three's default ortho) costing a full-scene pass per frame
-  // and darkening the spawn patch a second time on top of the real shadow.
-  //
-  // If Aurelia ever gets real cascades, this line is where that changes.
-  sun.castShadow = false;
   root.add(sun);
+  root.add(sunTarget);
 
   scene.background = new THREE.Color(0x8fb5c8);
   (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x77939d, 0.0026);

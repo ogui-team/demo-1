@@ -129,6 +129,10 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   const camera = initCamera();
   const renderer = initRenderer(canvasElement, scene, camera);
 
+  const entityRoot = new THREE.Group();
+  entityRoot.name = 'entityRoot';
+  scene.add(entityRoot);
+
   const getWebGLContextInfo = (): { vendor: string; renderer: string } | null => {
     try {
       const gl = renderer.getContext() as WebGLRenderingContext | WebGL2RenderingContext | null;
@@ -215,7 +219,7 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   const sceneGraph = new SceneGraph(stateManager, false);
   entityManager.setSceneGraph(sceneGraph);
 
-  const entityRenderer = new EntityRenderer(entityManager, scene, false, stateManager, null);
+  const entityRenderer = new EntityRenderer(entityManager, scene, entityRoot, false, stateManager, null);
 
   // HOISTED ABOVE `CullingSystem` ON PURPOSE, and the only reason is ordering.
   //
@@ -304,7 +308,7 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   spatialPartitionSystem.bindEntityManager(entityManager);
   const replicationSystem = new ReplicationSystem();
   const resourceManager = new ResourceManager();
-  const editorMenu = new EditorMenu({ enableLogging: false });
+  const editorMenu = new EditorMenu({ enableLogging: false, hotkey: 'n' });
   const networkSyncSystem = new NetworkSyncSystem({
     networkManager,
     entityManager,

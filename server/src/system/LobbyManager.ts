@@ -28,6 +28,26 @@ export class LobbyManager {
 
   /** votes[roomId][playerId] = mapId */
   private votes: Map<string, Map<string, string>> = new Map();
+
+  /**
+   * Which player created which room, keyed by room id.
+   *
+   * WHY IT IS HERE AND NOT ON `LobbyRoom`
+   * ------------------------------------
+   * It could be a field on the room, and a reader will look for it there. It is not,
+   * because `hostId` already means something else — it is the CURRENT host, which moves
+   * when the host leaves and somebody else is left inside — while this is the creator,
+   * which never moves. Two names for one idea would be the `archetypeId` /
+   * `frontierArchetypeId` confusion all over again, so the second idea gets its own
+   * container instead of a second field that reads like the first one.
+   *
+   * Scoped to this class for the other reason: a room's owner is bookkeeping this class
+   * already owns (it deletes the entry beside every `rooms.delete`), and putting it in
+   * `sessionContracts` would make a socket-level concern part of the wire contract.
+   *
+   * Unbounded in the same way `rooms` is — one entry per room, deleted with it.
+   */
+  private roomOwners: Map<string, string> = new Map();
   private readonly backendFingerprint: string;
 
   constructor(backendFingerprint = 'backend-unknown') {
@@ -123,6 +143,122 @@ export class LobbyManager {
     return room;
   }
 
+  /**
+   * Create a room for `ownerId` — or hand back the one they already own.
+   *
+   * THE WHOLE POINT IS THAT `HOST_GAME` USED TO CALL `createRoom` UNCONDITIONALLY, and
+   * a persistent room is never deleted (`leaveRoom` and `pruneDisconnectedRooms` both
+   * exempt it). Those two facts together mean every press of "host" added one more entry
+   * to `/servers` forever: the browser list grew a dead lobby per host session, and
+   * because the room id changed each time, the world saved under the old id
+   * (`server/data/worlds/lobby_N.json`, keyed by room id) could never be loaded again.
+   * Hosting twice meant two rooms, two orphaned worlds, and the player starting fresh in
+   * the one they did not want.
+   *
+   * So a host gets THEIR room back: same id, so `restoreFrontierWorld` finds the world
+   * they left, and one browser entry instead of one per session.
+   *
+   * REUSE IS NARROW ON PURPOSE — persistent, empty, same map, same owner:
+   *
+   *   · `persistent !== true` → a round is a fresh match by definition; an arena that
+   *     came back with the previous round's score would be a bug, not a feature.
+   *   · not empty → somebody is playing in there. Creating a second room for the owner
+   *     is the old behaviour and it is the right one: their friends' room is not theirs
+   *     to take over.
+   *   · same map → the world saved under this id belongs to this map. Handing a
+   *     frontier's id to a host who asked for `forest_arena` would restore a jungle into
+   *     an arena.
+   *   · same owner → the room is somebody else's world. Guest ids are derived from
+   *     address + user agent and `usr_…` from the account, so this is stable across
+   *     reconnects (see `resolvePlayerIdForConnection`).
+   *
+   * `pruneDisconnectedRooms` runs first for the reason it runs everywhere: a socket that
+   * died without a close event leaves a ghost player entry, and a ghost making the room
+   * look occupied is exactly how a host ends up minting a new room anyway.
+   */
+  createRoomForOwner(options: RoomCreateOptions = {}, ownerId = ''): LobbyRoom {
+    this.pruneDisconnectedRooms();
+
+    if (options.persistent === true && ownerId) {
+      const requestedMap = options.map ?? 'map_default';
+      for (const room of this.rooms.values()) {
+        if (!room.persistent || room.players.size > 0) continue;
+        if (room.selectedMap !== requestedMap) continue;
+        if (this.roomOwners.get(room.id) !== ownerId) continue;
+
+        this._reviveOwnedRoom(room, options);
+        console.log(`[Lobby] ${ownerId} resumed their own room ${room.id} (${room.selectedMap}) instead of creating a new one`);
+        return room;
+      }
+    }
+
+    const room = this.createRoom(options);
+    if (ownerId) {
+      this.roomOwners.set(room.id, ownerId);
+    }
+    return room;
+  }
+
+  /**
+   * Put an owned room back into "a lobby somebody just opened" shape.
+   *
+   * NOT `createRoom` again on the same id — that would reset the fields which are the
+   * point of reusing it (`spawnPoints`, `stagedWorldObjects`, the world the id stands
+   * for). Only the knobs a host chooses when they host are re-applied, and they are
+   * re-applied with the SAME clamps `createRoom` uses, because a room whose settings are
+   * clamped on the way in and unclamped on the way back in is a room with two rulesets.
+   *
+   * `status` is forced to `waiting` rather than left alone. This is the case that made
+   * reuse a correctness question instead of a convenience: a persistent room whose match
+   * started keeps `in_game` forever (that is deliberate — it is what tells a late joiner
+   * the world is live), and `joinRoom` REFUSES an `in_game` room. Resuming your own
+   * frontier would therefore have produced `ERROR: Failed to host room`. The caller stops
+   * the still-running world session for this id; here the room becomes a lobby again, and
+   * the match start restores the world from its snapshot under the same id.
+   *
+   * Votes are dropped for the same reason: they belong to the lobby that cast them, and
+   * a stale map vote tallied at the next start would silently move a room to a map its
+   * new players never chose.
+   */
+  private _reviveOwnedRoom(room: LobbyRoom, options: RoomCreateOptions): void {
+    // Clears any live countdown timer first. Its own status rule ("keep `in_game` for a
+    // persistent room") is the rule being overridden below, so it must run before the
+    // write rather than after.
+    this._cancelCountdown(room);
+    room.status = 'waiting';
+    room.countdown = -1;
+    this.votes.set(room.id, new Map());
+
+    if (typeof options.name === 'string' && options.name.trim()) {
+      room.name = options.name.trim();
+    }
+    if (options.mode) {
+      room.selectedMode = options.mode;
+    }
+    if (typeof options.maxPlayers === 'number') {
+      room.maxPlayers = LobbyManager.clampSeatCount(
+        options.maxPlayers,
+        room.maxPlayers,
+        LobbyManager.MIN_PLAYERS,
+        room.persistent ? LobbyManager.MAX_PLAYERS_PERSISTENT : LobbyManager.MAX_PLAYERS_ROUND,
+      );
+    }
+    if (typeof options.killLimit === 'number') {
+      room.killLimit = Math.max(1, Math.min(100, options.killLimit));
+    }
+    if (typeof options.roundDurationSec === 'number') {
+      room.roundDurationSec = Math.max(30, Math.min(1800, options.roundDurationSec));
+    }
+    // Same expression `createRoom` uses, with `players.size` in the seat the literal had
+    // to hardcode as `maxPlayers - 1` because a new room is always empty. A revived room
+    // is empty too — the reuse test required it — so the two agree, and they agree by
+    // being the same formula rather than by two formulas that happen to match.
+    room.botCount = Math.max(0, Math.min(15, Math.min(
+      LobbyManager.clampSeatCount(options.botCount, 0, 0, Number.MAX_SAFE_INTEGER),
+      Math.max(0, room.maxPlayers - room.players.size),
+    )));
+  }
+
   getOrCreateRoom(defaultMap: string, defaultMode: GameModeId): LobbyRoom {
     this.pruneDisconnectedRooms();
     for (const room of this.rooms.values()) {
@@ -216,6 +352,7 @@ export class LobbyManager {
       if (!room.persistent) {
         this.rooms.delete(roomId);
         this.votes.delete(roomId);
+        this.roomOwners.delete(roomId);
       }
       this._broadcastLobbyState(room);
     } else {
@@ -256,7 +393,7 @@ export class LobbyManager {
         }
         break;
       case 'LOBBY_MODE':
-        if (actor?.isHost && (data.mode === 'ffa' || data.mode === 'horde' || data.mode === 'drift_bomb' || data.mode === 'rts')) {
+        if (actor?.isHost && (data.mode === 'ffa' || data.mode === 'horde' || data.mode === 'drift_bomb' || data.mode === 'rts' || data.mode === 'aurelia_frontier')) {
           room.selectedMode = data.mode;
         }
         break;
@@ -396,15 +533,26 @@ export class LobbyManager {
       // than a clean leave — so without this exemption the room survived a tidy shutdown
       // and vanished the first time somebody lost wifi.
       //
-      // The cost is a room that occupies memory forever once its world has been unloaded.
-      // That is bounded by `PERSISTENT_WORLD_IDLE_UNLOAD_MS`, which stops the ticking but
-      // deliberately leaves the record — a frontier you come back to tomorrow should still
-      // be listed.
+      // The cost is a room that occupies memory forever — and its world keeps ticking
+      // with it, because nothing stops it. The intended bound,
+      // `PERSISTENT_WORLD_IDLE_UNLOAD_MS`, is read by NO production code: it is a value
+      // waiting for a session-level idle sweep, not an enforcement. Anyone trusting this
+      // comment five minutes ago would have believed empty frontiers stop costing after
+      // six hours; they do not, until the process recycles them.
+      //
+      // Whoever wires that sweep should do it where sessions are stopped
+      // (`GameSession.stop()`), not here. This pruner answers "is this room empty", and a
+      // socket sweep that also unloads worlds would turn a two-line rule into a lifecycle
+      // policy in the one function nobody expects it from.
+      //
+      // The record outliving the tick is right either way: a frontier you come back to
+      // tomorrow must still be listed, which is what the exemption below protects.
       if (room.persistent) {
         continue;
       }
       this.rooms.delete(roomId);
       this.votes.delete(roomId);
+      this.roomOwners.delete(roomId);
     }
   }
 

@@ -249,7 +249,7 @@ function buildForestArenaSeededBoxes(sessionId: string, config: any): CollisionB
  * WHY THE BUILDINGS ARE HERE AND NOT IN `mapColliders.json`
  * -------------------------------------------------------
  * `mapColliders.json` carries an explicit box list per map, because an arena's
- * geometry is a design artefact. Aurelia is 1024 m across and procedurally
+ * geometry is a design artefact. Aurelia is 10 km across and procedurally
  * generated, so a hand-maintained box list would be a second copy of a world that
  * already exists — and a stale one. The layout is instead AUTHORED ONCE, in
  * `shared-contracts/world/aurelia-structures.ts`, as the same literals the client's
@@ -280,7 +280,7 @@ function buildAureliaFrontierLayout(sessionId: string): MapCollisionLayout {
     mapId: AURELIA_MAP_ID,
     sessionId,
     // The level barrier, the same constant `AURELIA_PLAYABLE_HALF` the client's
-    // zone validation uses. A player at |x| > 496 is outside the world, and the
+    // zone validation uses. A player at |x| > 4900 is outside the world, and the
     // server refusing that is the only thing standing between a physics exploit
     // and an unbounded walk.
     bounds: { halfWidth: AURELIA_PLAYABLE_HALF, halfDepth: AURELIA_PLAYABLE_HALF },

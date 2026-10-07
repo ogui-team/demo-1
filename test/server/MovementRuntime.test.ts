@@ -113,7 +113,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: () => ({ x: 0, y: 0, z: 0 }),
@@ -147,7 +147,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -186,7 +186,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -233,7 +233,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position) => ({ x: position.x, y: position.y + 1, z: position.z }),
@@ -274,7 +274,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -313,7 +313,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position) => ({ ...position }),
@@ -347,7 +347,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position) => ({ ...position }),
@@ -382,7 +382,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -421,7 +421,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -458,7 +458,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -496,7 +496,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -540,7 +540,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position) => ({ ...position }),
@@ -574,7 +574,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: (_playerId, position, desiredMovement) => ({
@@ -612,7 +612,7 @@ describe('MovementRuntime', () => {
         playerAirControlFactor: 0.5,
         playerCollisionRadius: 0.5,
         playerCrouchHalfHeight: 0.5,
-        playerEyeHeight: 1.8,
+        playerStandingHalfHeight: 1.8,
       },
       syncPlayerEntity,
       resolveMovement: () => ({ x: 0, y: 0, z: 0 }),
@@ -635,5 +635,104 @@ describe('MovementRuntime', () => {
     expect(idle.jump).toBe(false)
     expect(idle.crouch).toBe(false)
     expect(idle.airControl).toBe(true)
+  })
+
+  // ── Terrain floor (sampleGroundHeight) ──────────────────────────────────
+
+  const terrainConfig = () => ({
+    playerMoveSpeed: 5,
+    playerMoveAcceleration: 20,
+    playerJumpImpulse: 10,
+    playerGravity: 9.81,
+    playerJumpBufferSeconds: 0.2,
+    playerCoyoteTimeSeconds: 0.1,
+    playerAirControlFactor: 0.5,
+    playerCollisionRadius: 0.5,
+    playerCrouchHalfHeight: 0.5,
+    playerStandingHalfHeight: 1.8,
+  })
+
+  it('samples terrain at the RESOLVED position and clamps to the sampled floor', () => {
+    const syncPlayerEntity = vi.fn()
+    const sampled: Array<{ x: number; y: number; z: number }> = []
+    player.isAirborne = false
+    player.position = { x: 0, y: 4, z: 0 }
+    player.groundHeight = 4
+    player.velocity = { x: 0, y: 0, z: 0 }
+
+    applyPlayerMovementStep({
+      player,
+      tick: 11,
+      step: 0.1,
+      now: 100,
+      config: terrainConfig(),
+      syncPlayerEntity,
+      // The player walks onto a hill: the resolver puts them at x=2, where
+      // the terrain's floor (capsule-centre convention) is y=7.
+      resolveMovement: () => ({ x: 2, y: 4, z: 0 }),
+      sampleGroundHeight: (position) => {
+        sampled.push({ x: position.x, y: position.y, z: position.z })
+        return position.x >= 2 ? 7 : 4
+      },
+      refreshPlayerStatusMovementModifier: () => undefined,
+    })
+
+    // Sampled where the player ENDED UP, not where the tick started: a sample
+    // at the pre-move position would report the old floor and let this tick
+    // clamp against ground the player already left.
+    expect(sampled).toEqual([{ x: 2, y: 4, z: 0 }])
+    expect(player.groundHeight).toBe(7)
+    // The clamp used the SAMPLED floor: without re-sampling, groundHeight
+    // stays at its spawn constant and the player sits at y=4 inside the hill —
+    // the reported "vertical position doesn't follow the terrain" bug.
+    expect(player.position.y).toBe(7)
+  })
+
+  it('raises the floor under the player when terrain drops, without yanking them down', () => {
+    const syncPlayerEntity = vi.fn()
+    player.isAirborne = false
+    player.position = { x: 0, y: 4, z: 0 }
+    player.groundHeight = 4
+    player.velocity = { x: 0, y: 0, z: 0 }
+
+    applyPlayerMovementStep({
+      player,
+      tick: 12,
+      step: 0.1,
+      now: 100,
+      config: terrainConfig(),
+      syncPlayerEntity,
+      resolveMovement: () => ({ x: 2, y: 4, z: 0 }),
+      sampleGroundHeight: (position) => (position.x >= 2 ? 1 : 4),
+      refreshPlayerStatusMovementModifier: () => undefined,
+    })
+
+    expect(player.groundHeight).toBe(1)
+    // The clamp only pulls UP onto the floor; coming down is gravity's job on
+    // the next tick, exactly as it is for a ledge.
+    expect(player.position.y).toBe(4)
+  })
+
+  it('ignores a non-finite terrain sample instead of poisoning the floor', () => {
+    const syncPlayerEntity = vi.fn()
+    player.isAirborne = false
+    player.position = { x: 0, y: 4, z: 0 }
+    player.groundHeight = 4
+    player.velocity = { x: 0, y: 0, z: 0 }
+
+    applyPlayerMovementStep({
+      player,
+      tick: 13,
+      step: 0.1,
+      now: 100,
+      config: terrainConfig(),
+      syncPlayerEntity,
+      resolveMovement: () => ({ x: 1, y: 4, z: 0 }),
+      sampleGroundHeight: () => Number.NaN,
+      refreshPlayerStatusMovementModifier: () => undefined,
+    })
+
+    expect(player.groundHeight).toBe(4)
+    expect(player.position.y).toBe(4)
   })
 })

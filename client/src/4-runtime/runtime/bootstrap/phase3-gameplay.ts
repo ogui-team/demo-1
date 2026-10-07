@@ -11,8 +11,10 @@
  * NOTE: Designed to be called after Phase 1 & 2, with mpClient passed separately during integration
  */
 
+import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { BootstrapPhaseContext } from './phase1-core';
+import { EntityRenderer } from '../../../2-systems/render/EntityRenderer';
 import { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import { MenuIdentitySystem } from '../../ui/MenuIdentitySystem';
 import { CharacterActorSystem } from '../../../2-systems/gameplay/game/CharacterActorSystem';
@@ -164,6 +166,7 @@ export function Phase3_GameplayRuntime(
     Engine.getEntityManager()!,
     Engine.getEntityRenderer()!,
     stateManager,
+    (Engine.getEntityRenderer() as any)?.scene as THREE.Group | undefined,
   );
   playerModelSystem.setSnapshotInterpolationDelayMs(50);
 

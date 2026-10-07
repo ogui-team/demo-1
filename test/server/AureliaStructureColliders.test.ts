@@ -44,6 +44,7 @@ import {
   AURELIA_FORT_SITE,
   AURELIA_OUTPOST_BUILD_OFFSET_Z,
   AURELIA_OUTPOST_SITES,
+  AURELIA_PLAYABLE_HALF,
   AURELIA_TOWN_SITES,
   buildAureliaStructureColliders,
   computeGeometryChecksum,
@@ -370,7 +371,10 @@ describe('the boxes are SIGHT geometry, not a movement veto', () => {
     // between a physics exploit and an unbounded walk.
     const authority = new CollisionAuthoritySystem('aurelia_frontier', 'session-bounds');
 
-    expect(authority.isPositionValid({ x: 4000, y: 1, z: 0 }, 0.8, undefined, 0.9)).toBe(false);
+    // Derived, not a literal: this probe used to hardcode 4000 because the
+    // world edge was at 496 — a coordinate that walked INTO the world the day
+    // the playable half grew past it. `+100` is outside at any scale.
+    expect(authority.isPositionValid({ x: AURELIA_PLAYABLE_HALF + 100, y: 1, z: 0 }, 0.8, undefined, 0.9)).toBe(false);
     expect(authority.isPositionValid({ x: 0, y: 1, z: 0 }, 0.8, undefined, 0.9)).toBe(true);
   });
 

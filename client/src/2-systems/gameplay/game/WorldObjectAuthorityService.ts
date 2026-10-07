@@ -472,6 +472,25 @@ export class WorldObjectAuthorityService {
   }
 
   spawnOrUpdateRemoteObject(obj: WorldObjectData): { localEntityId: string; spawned: boolean } | null {
+    // Players are not world objects — refuse the shape at the wire, before it
+    // claims any authority bookkeeping. This payload is the ECHO of some
+    // client's own spawn (or a snapshot entry from before both ends learned
+    // this rule): the server mints a fresh id, no local entity matches it, and
+    // a second STATIC copy of that avatar is born at the spawn point — the
+    // white capsule standing in front of both players. Nothing ever moved it
+    // and nothing ever despawned it with its owner. The real avatar is
+    // replicated on the snapshot channel (`PlayerModelSystem.syncFromPayload`);
+    // the sender refuses its half in `ObjectCreatorSystem.spawn`, the server
+    // its half in `LegacySessionActions`.
+    if (obj.entityType === 'player') {
+      this.recordOperation('dropped_player_world_object');
+      gameBus.emit('worldObjectAuthority', {
+        action: 'dropped_player_world_object',
+        authorityId: obj.id,
+        entityType: obj.entityType,
+      });
+      return null;
+    }
     this.trackHolder(obj.id, obj.holderPlayerId ?? null);
     const existingLocalEntityId = this.getLocalEntityId(obj.id);
     if (existingLocalEntityId) {

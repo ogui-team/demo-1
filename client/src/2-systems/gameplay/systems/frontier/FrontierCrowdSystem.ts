@@ -108,6 +108,13 @@ export interface FrontierCrowdActor {
    * pushed while a low-weight one is shoved aside by the same contact.
    */
   readonly separationWeight?: number;
+  /**
+   * Facing direction (XZ plane), as a unit vector. Used for alignment
+   * (boids). If not provided, the actor's heading is assumed to be the
+   * direction of its last movement, or (1, 0) if unknown.
+   */
+  readonly headingX?: number;
+  readonly headingZ?: number;
 }
 
 export interface FrontierCrowdSystemConfig {
@@ -211,6 +218,9 @@ export class FrontierCrowdSystem {
   private readonly outX = new Float32Array(MAX_ACTORS);
   private readonly outY = new Float32Array(MAX_ACTORS);
   private readonly outZ = new Float32Array(MAX_ACTORS);
+  /** Facing direction (XZ plane), unit vector. Used for alignment (boids). */
+  private readonly headingX = new Float32Array(MAX_ACTORS);
+  private readonly headingZ = new Float32Array(MAX_ACTORS);
   private readonly cellX = new Int16Array(MAX_ACTORS);
   private readonly cellZ = new Int16Array(MAX_ACTORS);
   private readonly active = new Uint8Array(MAX_ACTORS);
@@ -542,6 +552,9 @@ export class FrontierCrowdSystem {
     // introduced to remove.
     const weight = actor.separationWeight ?? 1;
     this.weights[index] = Number.isFinite(weight) && weight > 0 ? weight : 1;
+    // Store heading for alignment (boids). Default to (1, 0) if not provided.
+    this.headingX[index] = Number.isFinite(actor.headingX ?? NaN) ? actor.headingX! : 1;
+    this.headingZ[index] = Number.isFinite(actor.headingZ ?? NaN) ? actor.headingZ! : 0;
     this.actorCount += 1;
     /**
      * The crowd index this actor was just written to. Lets a caller that owns

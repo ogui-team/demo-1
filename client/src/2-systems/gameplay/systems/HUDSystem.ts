@@ -872,7 +872,24 @@ export class HUDSystem {
     // ── Top-right: player list
     this.playerListEl = this._el('div', {
       position: 'absolute',
-      minWidth: '120px', background: t.panel,
+      minWidth: '120px',
+      // Bounded, and the bound is a layout contract rather than taste.
+      //
+      // The top-right corner is budgeted from the right edge: 14px HUD gutter
+      // + 150px roster + 12px gap + the ADMIN button. `AdminPanelUI` pins that
+      // button at `right:176px`, which only stays true if this panel cannot
+      // grow past 150px — the button is z 9220 against the HUD's 1000, so an
+      // unbounded roster would slide back underneath it and lose its top rows
+      // to an opaque box. Names are already `text-overflow:ellipsis`; they just
+      // had no width to ellipsize against, because a shrink-to-fit box is
+      // always exactly as wide as its longest name.
+      //
+      // `border-box` so the 150px above IS the footprint a fixed `right`
+      // offset has to clear: content-box would make it 150 + 12 padding +
+      // 2 border = 164px and quietly eat the gap.
+      maxWidth: '150px',
+      boxSizing: 'border-box',
+      background: t.panel,
       padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.sm}`,
       border: `1px solid ${t.border}`,
       borderRadius: OGUI_RADIUS.none,
@@ -880,6 +897,11 @@ export class HUDSystem {
       boxShadow: PANEL_BOX_SHADOW,
     });
     anchorPanel(this.playerListEl, 'topRight');
+    // Named like the other `_hud_*` anchors so the corner budget can be asserted
+    // from outside — `test/client/engine/ui/HUDCornerBudget.test.ts` reads this
+    // element and the ADMIN button together, because a budget only held by two
+    // independent comments is a budget held by neither.
+    this.playerListEl.id = '_hud_playerlist';
     // The list grows downward, so it must never reach the top edge.
     Object.assign(this.playerListEl.style, { maxHeight: '46vh', overflowY: 'auto' });
     this.playerListEl.classList.add('ogui-scroll');

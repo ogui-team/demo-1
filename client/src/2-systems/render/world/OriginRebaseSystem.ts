@@ -95,14 +95,14 @@ export const DEFAULT_REBASE_BAND_METRES = readRebaseBandMetres();
  */
 function readRebaseBandMetres(): number {
   if (typeof window === 'undefined' || typeof window.location === 'undefined') {
-    return 256;
+    return 512;
   }
   const raw = new URLSearchParams(window.location.search).get('rebase');
-  if (raw === null) return 256;
+  if (raw === null) return 512;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 0) {
-    console.warn(`[OriginRebaseSystem] ?rebase=${raw} is not a usable band; using 256 m.`);
-    return 256;
+    console.warn(`[OriginRebaseSystem] ?rebase=${raw} is not a usable band; using 512 m.`);
+    return 512;
   }
   console.info(
     parsed === 0

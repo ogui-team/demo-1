@@ -46,6 +46,17 @@ export interface PlayerHitboxLike {
 
 export interface AdminVisualizerDeps {
   getScene: () => THREE.Scene | null;
+  /**
+   * The active level group — the node the floating origin offsets.
+   *
+   * OPTIONAL, and the overlay root is parented to it when it exists. It has to be,
+   * because the collision boxes and the navmesh grid are world-space data while the
+   * meshes they annotate are drawn at `world - origin`; adding the root to the scene
+   * instead put the overlay a whole origin away from its own geometry, and since the
+   * collision wireframe has `depthTest: false` it then drew over the real world and
+   * read as missing geometry. Falls back to the scene for maps with no level group.
+   */
+  getMapRootNode?: () => THREE.Object3D | null;
   getCamera: () => THREE.PerspectiveCamera | null;
   getCollisionBoxes: () => CollisionBoxLike[];
   /** Optional: the local player capsule. Omit to disable the hitbox overlay. */
@@ -116,6 +127,19 @@ export class AdminVisualizer {
     if (enabled) this.enabled.add(id);
     else this.enabled.delete(id);
 
+    // RECONCILE THE HOST FIRST, UNCONDITIONALLY.
+    //
+    // Each `sync*` below short-circuits when its signature is unchanged, which is the
+    // right thing for the geometry and the wrong thing for the PARENT: a level swap
+    // replaces the level group without changing a single collision box, so a re-parent
+    // that only happened inside a rebuild would never run. The overlay would stay
+    // attached to the disposed group and draw into a detached subtree — invisible, with
+    // no error and no counter that moves.
+    //
+    // `ensureRoot` is two property reads and a comparison when nothing has changed, so
+    // paying it on every toggle is not the cost; paying it only on a rebuild is the bug.
+    if (enabled) this.ensureRoot();
+
     switch (id) {
       case 'collision':
         this.syncCollision(enabled);
@@ -153,13 +177,40 @@ export class AdminVisualizer {
   }
 
   private ensureRoot(): THREE.Group | null {
+    const parent = this.deps.getMapRootNode?.() ?? null;
+    const host = parent ?? this.deps.getScene();
+    if (!host) return null;
+
+    // RE-PARENT WHEN THE HOST CHANGES. A level swap tears the old group down and
+    // builds a new one; a cached root left attached to the disposed one would draw
+    // into a detached subtree — invisible, with no error, which is the same class of
+    // failure as the one this method used to have.
+    if (this.root && this.root.parent !== host) {
+      host.add(this.root);
+      return this.root;
+    }
     if (this.root) return this.root;
-    const scene = this.deps.getScene();
-    if (!scene) return null;
+
     const root = new THREE.Group();
     root.name = 'admin-visualizer';
     root.userData.isAdminVisualizer = true;
-    scene.add(root);
+    // PARENTED TO THE LEVEL GROUP, NOT THE SCENE. This is the whole fix, and it is
+    // one line.
+    //
+    // `applyRenderOriginToLevelGroup` offsets the active level group by `-origin`, so
+    // the geometry this overlay describes is drawn at `world - origin`. The collision
+    // boxes and the navmesh grid are WORLD-space data — numeric boxes registered from
+    // absolute coordinates, and a grid anchored on the world origin — and this method
+    // added the root to the SCENE. So after the first rebase the overlay was drawn a
+    // whole origin away from the thing it was annotating.
+    //
+    // It read as missing geometry rather than as a misplaced annotation, because the
+    // collision wireframe sets `depthTest: false` with `renderOrder: 999` (see
+    // `syncCollision`). Depth testing off means it draws OVER whatever is actually
+    // there — so a player standing in an open field saw a castle's worth of wireframe
+    // drawn on top of them, and mobs behind it appeared to vanish. Both reports were
+    // the overlay, not the world.
+    host.add(root);
     this.root = root;
     return root;
   }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PHYSICS_CONSTANTS } from '../../../PhysicsConstants';
 import { normalizeSilhouetteKey, WeaponViewModelFactory } from './WeaponViewModelFactory';
 import type { WeaponViewModelMaterials } from './WeaponViewModelFactory';
 import { resolveCombatWeaponKey } from '../systems/combat/WeaponContracts';
@@ -385,7 +386,38 @@ const MODEL_PROFILES: Record<AvatarModelVariant, AvatarGeometryProfile> = {
   },
 };
 
-export const AVATAR_ROOT_OFFSET_Y = 0;
+/**
+ * How far BELOW the replicated entity position the avatar model's root sits.
+ *
+ * TWO CONVENTIONS MEET HERE AND NEITHER IS EXPRESSED IN A TYPE:
+ *
+ *   - every player position — the server's authority, the client's own
+ *     prediction, and therefore the wire — is the capsule's **CENTRE**.
+ *     `PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT` says so outright, and the
+ *     data agrees: every arena spawn sits at `y = 1` on a slab whose top face is
+ *     `y = 0`, and Sunwell's spawn is `surface(2.9) + 1.0 = 3.9`.
+ *   - `createAvatarGroup` builds the model with its origin **at the feet** —
+ *     the legs span y ≈ 0.005…0.555, the torso sits at 0.9, the head at 1.55.
+ *
+ * So the offset is the unit conversion between "centre" and "feet", and it is
+ * the standing capsule half-height by definition.
+ *
+ * THIS WAS 0 UNTIL NOW. It was `0.925` (the model's own mid-height, which lands
+ * the feet ~7 cm above the ground) and became `0` in commit `c5d1ca7` — a
+ * 1200-file refactor whose entire commit message is "yes". At 0 the model's
+ * FEET are drawn at the capsule's CENTRE, i.e. a whole half-height too high:
+ * measured live on `aurelia_frontier`, `wire y 3.9 / avatar root y 3.9 /
+ * surface 2.9` — every character hovering exactly 1.00 m over the meadow. The
+ * report was "the characters are too high in the air", and nothing anywhere
+ * failed: the entity, the wire, the interpolation and the buffer were all
+ * correct, and only the drawn model was wrong — the shape from AGENTS.md §3.
+ *
+ * Crouch does not change it: the server clamps `position.y` to `groundHeight`,
+ * which is the STANDING centre (`MovementRuntime`), so a crouched player's
+ * position.y never moves and the rig animates the crouch without the root
+ * changing height.
+ */
+export const AVATAR_ROOT_OFFSET_Y = PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();
 

@@ -228,7 +228,17 @@ export class AdminPanelUI {
     Object.assign(button.style, {
       position: 'fixed',
       top: '12px',
-      right: '12px',
+      // Left of the player roster, not on top of it.
+      //
+      // `HUDSystem` anchors the roster at `top:14px; right:14px`, so this
+      // button used to cover the roster's first rows: it is z 9220 against the
+      // HUD's 1000, so it painted straight over names and HP numbers rather
+      // than sitting behind them. The roster's width is bounded at 150px
+      // (border-box) precisely so this offset can be a constant —
+      // 14 gutter + 150 roster + 12 gap = 176. If the roster cap is ever
+      // raised, this number has to be raised with it;
+      // `test/client/engine/ui/HUDCornerBudget.test.ts` pins the pair together.
+      right: '176px',
       zIndex: String(OGUI.zDebug + 120),
       padding: '6px 12px',
       border: `1px solid ${OGUI.border}`,

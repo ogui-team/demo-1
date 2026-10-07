@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import {
+  visibilityToFogDensity,
+  AURELIA_DEFAULT_ENVIRONMENT,
+} from '@engine/4-runtime/runtime/coordinators/AureliaEnvironmentController';
 
 /**
  * The prop culling budget must stay consistent with the atmosphere.
@@ -92,5 +96,32 @@ describe('prop cull budget agrees with the fog', () => {
     // The order of these two constraints matters: a budget beyond `far` would be
     // clipped by projection first, making the fog relationship moot.
     expect(budget).toBeLessThan(farPlane);
+  });
+
+  it('holds against the density actually in force, not only the authored one', () => {
+    // `AureliaEnvironmentController.reapply()` runs at the END of every Aurelia build
+    // and OVERWRITES the builder's `FogExp2` density with one derived from the
+    // environment state's `visibilityMeters`. So for most of a session the density
+    // in force is the derived one, and the three cases above are guarding a constant
+    // that is not in force — which is the §3 shape: a check that passes on the wrong
+    // value is not a check.
+    //
+    // The derived density is the STRICTER of the two at the current defaults, so
+    // re-asserting the same two relationships against it is sufficient; the authored
+    // literal is kept as the looser bound it actually is.
+    const derived = visibilityToFogDensity(AURELIA_DEFAULT_ENVIRONMENT.visibilityMeters);
+    expect(Number.isFinite(derived)).toBe(true);
+
+    expect(budget).toBeGreaterThanOrEqual(fogDistance(derived, 0.1));
+    expect(budget).toBeGreaterThanOrEqual(fogDistance(derived, 0.02));
+  });
+
+  it('holds at the BRIGHTEST setting the environment slider permits', () => {
+    // The budget has to clear the fog across the whole slider range, not just at the
+    // default. An operator dragging Visibility down to 10 m gets thicker fog and a
+    // smaller requirement; dragging it up to 600 m gets thinner fog and a larger one.
+    // 600 is the clamp in `setWorldEnvironment`, and it is the worst case.
+    const brightest = visibilityToFogDensity(600);
+    expect(budget).toBeGreaterThanOrEqual(fogDistance(brightest, 0.02));
   });
 });

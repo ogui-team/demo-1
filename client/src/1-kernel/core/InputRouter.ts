@@ -428,8 +428,18 @@ export class InputRouter {
         || this.invoke(this.interactionSystem?.handleKeyDown, this.interactionSystem, event)
         || this.invoke(this.toolbarSystem?.handleKeyDown, this.toolbarSystem, event)
         || this.invoke(this.gameModeHandler?.handleKeyDown, this.gameModeHandler, event)
-        || this.invoke(this.playController?.handleKeyDown, this.playController, event)
-        || this.invoke(this.combatSystem?.handleKeyDown, this.combatSystem, event);
+        // combatSystem BEFORE playController — and the order is load-bearing.
+        // `PlayController.handleKeyDown` ingests EVERY key it sees (into the
+        // sets that drive `getMovementInput`) and then returns `true`
+        // unconditionally, so while it sat here it answered `true` for `KeyR`
+        // and `combatSystem` — the one handler that knows `tryManualReload` —
+        // was never reached: reload was structurally dead in the game context
+        // while looking fully wired. `combatSystem` claims only `KeyR` and
+        // `Digit1-9` (and returns false for everything else), so placing it
+        // first costs playController nothing it reads: every other key still
+        // falls through to it exactly as before.
+        || this.invoke(this.combatSystem?.handleKeyDown, this.combatSystem, event)
+        || this.invoke(this.playController?.handleKeyDown, this.playController, event);
     } else if (this.currentContext === 'ui') {
       handled = this.invoke(this.uiManager?.handleKeyDown, this.uiManager, event);
     }

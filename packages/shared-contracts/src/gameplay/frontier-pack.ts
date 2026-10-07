@@ -30,6 +30,18 @@ export const MAX_FRONTIER_PACK_ACTORS = 256;
  * Numbers are deliberately unremarkable: Phase 3's acceptance is "both clients
  * see the same pack", not "the difficulty curve is correct". These exist so the
  * mechanism is exercised end to end, and re-tuning them is a separate job.
+ *
+ * `visualPrefab` was added 2026-10-05, and the choice of which enemy is which is
+ * driven by SIZE: the presenter's composite bodies are authored at roughly human
+ * height, and the tier's job is to read at a glance as "small thing", "the thing
+ * that hurt me", "the big one". Getting the silhouette ordering right matters more
+ * than matching a tier to a species, because a player who cannot tell a stalker
+ * from a brute loses the one piece of information the render is there to give.
+ *
+ *   low   ~1.2 m  crouched, four-legged  -> reads as small and quick
+ *   mid   ~1.8 m  upright, two legs      -> reads as the common shape
+ *   high  ~2.2 m  broad-shouldered       -> reads as a bruiser
+ *   elite ~3.0 m  massive                -> reads as the boss
  */
 export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
   {
@@ -42,6 +54,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     maxHealth: 60,
     halfExtents: { x: 0.5, y: 0.9, z: 0.5 },
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
+    visualPrefab: 'enemy_jungle_stalker',
     lootTableId: 'loot_low',
     eliteModifierId: null,
   },
@@ -55,6 +68,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     maxHealth: 120,
     halfExtents: { x: 0.6, y: 1, z: 0.6 },
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
+    visualPrefab: 'enemy_hollow_stalker',
     lootTableId: 'loot_mid',
     eliteModifierId: null,
   },
@@ -68,6 +82,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     maxHealth: 210,
     halfExtents: { x: 0.7, y: 1.1, z: 0.7 },
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
+    visualPrefab: 'enemy_tusked_brute',
     lootTableId: 'loot_high',
     eliteModifierId: null,
   },
@@ -81,6 +96,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     maxHealth: 900,
     halfExtents: { x: 1, y: 1.5, z: 1 },
     renderData: { meshType: 'box', color: 0xc8a030, geometry: { width: 2, height: 3, depth: 2 } },
+    visualPrefab: 'enemy_oblivion_warden',
     lootTableId: 'loot_elite',
     eliteModifierId: 'elite_aurora',
   },
@@ -130,6 +146,26 @@ export interface PackMobArchetype {
     color: number;
     geometry: Record<string, unknown>;
   };
+  /**
+   * Which prefab to DRAW, or null to draw `renderData`'s primitive.
+   *
+   * This is the field the audit called "a Phase 3 follow-up" and the presenter
+   * called a reason it drew boxes. Both were right about the state and wrong
+   * about the consequence: the type had no place to name a prefab, so the
+   * renderer had nothing to read and fell back to a `BoxGeometry`.
+   *
+   * A NAME, not the prefab itself. The prefab catalogue is client-side content
+   * (`client/src/assets/prefabs/`), and duplicating a composite body into this
+   * shared table would put two copies of every enemy's geometry in the repo with
+   * no way to tell which one the renderer read — the `duplicate-mapping-ownership`
+   * shape in AGENTS.md §4. So the contract carries the key and the client
+   * resolves it against the one catalogue that owns the body.
+   *
+   * `null` is not a fallback for "unauthored": it means "this mob is intentionally
+   * a primitive". A name that does not resolve is a different thing entirely and
+   * is reported, not silently turned into a cube.
+   */
+  visualPrefab: string | null;
   /** Which drop table this archetype rolls on death. */
   lootTableId: string;
   /** Elite modifier id, or null for a common mob. */

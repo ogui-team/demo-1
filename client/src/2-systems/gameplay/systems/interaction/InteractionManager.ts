@@ -12,16 +12,34 @@
  *
  * Each frame InteractionManager collects candidates from:
  *   1. External overrides registered by gameplay systems (physgun held/hover).
- *   2. The built-in RaycastInteraction (priority 40).
- *   3. The built-in ProximityInteraction (priority 10).
+ *   2. The built-in ProximityInteraction (priority 10) — and nothing else.
  *
  * The highest-priority candidate wins and drives HighlightSystem.
+ *
+ * THE CROSSHAIR IS NOT A CANDIDATE
+ * ───────────────────────────────
+ * `RaycastInteraction` still runs every frame, but its hit is a TIE-BREAK handed
+ * to `ProximityInteraction`, not a target in its own right. It was one, at
+ * priority 40, and that single fact produced every symptom this file has had:
+ *
+ *   • A 22 m crosshair outranking a 2.4 m sphere drew an outline on things E
+ *     could not touch — and then a distance gate on that candidate was tried as
+ *     the fix, which closed the DISTANCE disagreement and left the IDENTITY one.
+ *   • `PickupSystem.handleKeyDown` reads `getProximityTarget()` and nothing
+ *     else, so with two objects in range the outline could sit on the coin bag
+ *     (`highlightable: false`, `pickupable: false`, aimed at for the look of it)
+ *     while E collected the chest behind it.
+ *
+ * One candidate, taken from the only scanner the verb actually reads, makes the
+ * two structurally incapable of disagreeing rather than keeping them in sync by
+ * comparison. The crosshair still chooses WHICH of two things you are standing
+ * between; it just cannot reach past the radius or name something the key cannot
+ * take.
  *
  * Priority constants
  * ──────────────────
  *   PHYSGUN_HELD  = 100   physgun currently dragging an object
  *   PHYSGUN_HOVER =  50   physgun is active and crosshair is on an object
- *   RAYCAST       =  40   free raycast (future: doors, NPCs)
  *   PROXIMITY     =  10   walk-up proximity for pickups
  *
  * System ordering requirement
@@ -248,8 +266,13 @@ export class InteractionManager {
     }
 
     // 1. Run built-in detection.
+    //
+    // The raycast still runs — the physgun reads it, and it is the crosshair's
+    // tie-break below — but it is NOT a candidate in its own right. It used to
+    // be, at priority 40, and that is what let the outline and the E key name
+    // two different objects.
     this.raycast.update(camera);
-    this.proximity.update(camera.position, dt);
+    this.proximity.update(camera.position, dt, this.raycast.getTarget()?.entityId ?? null);
 
     // 2. Collect ALL candidates with their priorities.
     const candidates: InteractionTarget[] = [];
@@ -258,16 +281,10 @@ export class InteractionManager {
       candidates.push({ source, ...o });
     }
 
-    const rt = this.raycast.getTarget();
-    if (rt) {
-      candidates.push({
-        entityId: rt.entityId,
-        mesh:     rt.mesh,
-        source:   'raycast',
-        priority: INTERACTION_PRIORITY.RAYCAST,
-      });
-    }
-
+    // One built-in candidate, and it is the proximity target — the same object
+    // `PickupSystem.handleKeyDown` reads. `PickupSystem` has no access to
+    // anything else in this file, so "the outline is on A" and "E collects B"
+    // were two answers to one question, and only one of them was load-bearing.
     const pt = this.proximity.getTarget();
     if (pt) {
       candidates.push({
@@ -302,9 +319,15 @@ export class InteractionManager {
     }
 
     // 4. Determine visual mode.
+    //
+    // The built-in candidate is always `proximity`, so an interactable in reach
+    // gets the AMBER box — the colour that says "E works here" — instead of the
+    // dim blue-grey crosshair colour. Physgun hover is what blue-grey is for,
+    // and physgun hover is an override, which is why the test is on priority
+    // rather than on source.
     const mode: HighlightMode =
-      best.priority >= INTERACTION_PRIORITY.PHYSGUN_HELD ? 'held'      :
-      best.source   === 'proximity'                      ? 'proximity' : 'hover';
+      best.priority >= INTERACTION_PRIORITY.PHYSGUN_HELD ? 'held' :
+      best.priority >= INTERACTION_PRIORITY.PHYSGUN_HOVER ? 'hover' : 'proximity';
 
     // 5. Optional color override from interactable component (proximity case).
     let colorOverride: number | undefined;

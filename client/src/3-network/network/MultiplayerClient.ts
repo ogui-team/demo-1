@@ -1,5 +1,6 @@
 ﻿import type {
   TropicalHorrorArchetypeId,
+  FrontierArchetypeId,
   Vector3,
   WorldProductionSyncPayload,
   GameModeId,
@@ -15,6 +16,11 @@
   // of it cannot describe different structures.
   QuestView,
 } from '@shared/contracts';
+// A VALUE import, deliberately outside the `import type` block above: it is
+// called at runtime by `isFrontierSessionActive`, and a type-only import of a
+// function is erased — the call site then reads `isAureliaFrontierMap is not
+// defined` with nothing in any log to say the import had been dropped.
+import { isAureliaFrontierMap } from '@shared/contracts';
 export type { Vector3 as Vec3 } from '@shared/contracts';
 type Vec3 = Vector3;
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -45,8 +51,21 @@ const JWT_STORAGE_KEY = 'sdk.auth.jwt';
  */
 interface CollisionAuthorityAdapter {
   getHandshake(): { version: number; checksum: string };
-  /** FNV-1a over this client's frontier building geometry. */
-  getLocalColliderChecksum(): string;
+  /**
+   * FNV-1a over the boxes this client expects to collide with.
+   *
+   * THE ARGUMENTS ARE LOAD-BEARING. The fingerprint describes ONE layout — the
+   * frontier table, the builder's boxes, or an arena's `mapColliders.json` set
+   * plus its session-seeded crates — so a claim about "the geometry" is only
+   * meaningful once the MAP is named. With no arguments it answers the frontier
+   * question (the builder's boxes if it has run, the shared table if not),
+   * which is what every pre-map caller wants.
+   *
+   * `sessionId` matters only for maps that seed geometry from it (`map_default`,
+   * `forest_arena`): both sides run the same RNG over the same string, so the
+   * hash matches only when the string does.
+   */
+  getLocalColliderChecksum(mapId?: string, sessionId?: string): string;
   /**
    * False while the fingerprint is the shared table compared against itself,
    * which is all that is available before the world builder has run.
@@ -86,6 +105,14 @@ export interface LobbyPlayer {
   isHost: boolean;
   isBot?: boolean;
   archetypeId?: TropicalHorrorArchetypeId;
+  /**
+   * The frontier sheet class ('vanguard' | 'ranger' | 'arcanist'), seeded from the
+   * player's staged character at join. Distinct axis from `archetypeId` above —
+   * that one is the tropical-horror ALTAR pick and decides avatar APPEARANCE, this
+   * one decides the stats the server spawns. The server broadcasts both; a roster
+   * that renders only the altar half shows every frontier player as RAVAGER.
+   */
+  frontierArchetypeId?: FrontierArchetypeId | string | null;
   team?: 'attacker' | 'defender' | 'vampire' | 'human';
 }
 
@@ -494,6 +521,17 @@ export class MultiplayerClient {
   private _entitySyncCache: Map<string, Partial<WorldEntity>> = new Map();
   private _spawnDiagnosticsSeenPlayers = new Set<string>();
   private _lastLobbyState: LobbyState | null = null;
+  /**
+   * The map the server put us in, as carried by `GAME_START`.
+   *
+   * A late joiner never receives `JOIN_ACK` or `LOBBY_UPDATE` — the server sends
+   * `GAME_START` the moment the room is found in-game — so `_lastLobbyState` is
+   * null for exactly the player who most needs to know which world he is in.
+   * Every consumer that resolves "which map is this session" has to fall back to
+   * this field, or it answers `null` for a late joiner and `aurelia_frontier`
+   * for the host of the same session.
+   */
+  private _lastGameStartMap: string | null = null;
   private _lastRoundState: RoundState | null = null;
   private _lastAuthoritativeSnapshot: AuthoritativeSnapshotPayload | null = null;
   private _lastAuthoritativeSnapshotAt = 0;
@@ -1017,6 +1055,30 @@ sendItemPickupIntent(dropId: string): boolean {
       : null;
   }
   getLastLobbyState(): LobbyState | null { return this._lastLobbyState ? { ...this._lastLobbyState, players: [...this._lastLobbyState.players] } : null; }
+  /**
+   * The map of the session this socket is in, or null before any `GAME_START`.
+   *
+   * Prefer `getLastLobbyState()?.selectedMap` when it exists — it is the
+   * server's room state mirrored back, and it is the field the rest of the
+   * client already reads. This is the fallback for the one arrival path that
+   * has no lobby state at all.
+   */
+  getSessionMap(): string | null {
+    return this._lastLobbyState?.selectedMap ?? this._lastGameStartMap ?? null;
+  }
+  /**
+   * Whether the server currently owns the mob population.
+   *
+   * Mirrors `GameSession.isAureliaFrontierSession()` on the server, which reads
+   * `room.selectedMap`. The client has two ways to know that map and must use
+   * both: gating on the lobby state alone left a late joiner — who has none —
+   * running the singleplayer spawner inside a session the server was already
+   * simulating, so he fought a local zombie population the host never saw.
+   */
+  isFrontierSessionActive(): boolean {
+    if (!this._connected) return false;
+    return isAureliaFrontierMap(this.getSessionMap());
+  }
   getLastRoundState(): RoundState | null { return this._lastRoundState ? { ...this._lastRoundState } : null; }
   getLastAuthoritativeSnapshot(): AuthoritativeSnapshotPayload | null {
     return this._lastAuthoritativeSnapshot
@@ -1133,10 +1195,15 @@ sendItemPickupIntent(dropId: string): boolean {
    JOIN_ACK carries no map, so it arrives `undefined` and the value is corrected by
    the GAME_START call that follows — which is also the one that matters, because the
    world builder runs after that.
+ * @param sessionId  The room id the server seeded the map's geometry with. Required
+   alongside `mapId` for maps that seed crates from it; when either is missing there
+   is no layout on this side that can be hashed, so the GEOMETRY check is deferred to
+   the call that does have both rather than refused.
  */
 private _validateServerProtocol(
     protocol: Record<string, unknown> | undefined,
     mapId?: string,
+    sessionId?: string,
   ): boolean {
     if (!protocol) return true;
     const snapshotSchemaVersion = typeof protocol.snapshotSchemaVersion === 'number'
@@ -1172,6 +1239,17 @@ private _validateServerProtocol(
       // `CollisionAuthoritySystem.verifyRemoteColliderChecksum`, which has the
       // builder's own boxes to compare. Both are needed: this one is the only one
       // that runs early enough to stop a stale bundle entering the session at all.
+      //
+      // AND IT IS A CLAIM ABOUT ONE MAP. `colliderChecksum` hashes the boxes of the
+      // map THIS room is running: the frontier's 219 buildings, an arena's authored
+      // boxes plus its session-seeded crates, or the synthesized floor of an
+      // unrecognised map id. Comparing it against the frontier table unconditionally
+      // — which is what this did — made every non-frontier room fail its own
+      // handshake and drop the player back to the server browser, because the table
+      // describes a map the server is not running. So the local claim is now built
+      // from the same `mapId` + `sessionId` the server hashed, and the check is
+      // skipped while either is unknown rather than answered with the wrong map's
+      // boxes.
       const serverColliderChecksum = typeof serverCollision.colliderChecksum === 'string'
         ? serverCollision.colliderChecksum
         : undefined;
@@ -1184,8 +1262,18 @@ private _validateServerProtocol(
             + 'cannot be verified for this session.',
           code: 'COLLIDER_CHECKSUM_UNAVAILABLE',
         });
+      } else if (mapId === undefined || sessionId === undefined) {
+        // Unknown, not mismatched — and logged rather than dropped, because a check
+        // that silently stops running is indistinguishable from one that passes.
+        // JOIN_ACK carries `roomId` but no map, so this is the normal path there;
+        // GAME_START carries both and runs the real comparison below, still before
+        // the world builder touches anything.
+        console.info('[MultiplayerClient] Deferring collider geometry check until the map is known', {
+          mapId: mapId ?? null,
+          sessionId: sessionId ?? null,
+        });
       } else if (this._collisionAuthoritySystem) {
-        const localChecksum = this._collisionAuthoritySystem.getLocalColliderChecksum();
+        const localChecksum = this._collisionAuthoritySystem.getLocalColliderChecksum(mapId, sessionId);
         if (serverColliderChecksum !== localChecksum) {
           // Routed through the EXISTING mismatch path rather than a bare `throw`.
           // That path suspends reconnect, emits `error`, and closes the socket — so
@@ -1195,8 +1283,8 @@ private _validateServerProtocol(
           // finds out. A throw here would be louder but survivable, which is the
           // worse outcome: a visible, ignored exception instead of a closed socket.
           this._handleProtocolMismatch(
-            `ERR_COLLIDER_SCHEMA_MISMATCH: server frontier geometry ${serverColliderChecksum} `
-            + `does not match this client's ${localChecksum}.`,
+            `ERR_COLLIDER_SCHEMA_MISMATCH: server geometry for map '${mapId}' `
+            + `(${serverColliderChecksum}) does not match this client's ${localChecksum}.`,
             'ERR_COLLIDER_SCHEMA_MISMATCH',
           );
           return false;
@@ -1206,10 +1294,7 @@ private _validateServerProtocol(
         // here. This runs before the world builder, so the check above only proved
         // version parity; the builder's own boxes arrive later and are compared
         // against this value once the world is built.
-        this._collisionAuthoritySystem.noteRemoteColliderChecksum(
-          serverColliderChecksum,
-          mapId ?? 'unknown',
-        );
+        this._collisionAuthoritySystem.noteRemoteColliderChecksum(serverColliderChecksum, mapId);
       }
     }
 
@@ -1367,7 +1452,59 @@ private _validateServerProtocol(
     }
   }
 
+  /**
+   * Make sure this browser has a guest id cookie, and return it.
+   *
+   * Sixteen random bytes, base64url — which is 22 characters and inside the server's
+   * `[A-Za-z0-9_-]{16,64}` without any encoding of ours. Generating it here rather
+   * than asking the server for one is what makes it per-BROWSER: two profiles on one
+   * machine each generate their own, which is the whole point.
+   *
+   * `crypto.randomUUID` is deliberately not used: it contains hyphens, which the
+   * server's pattern happens to allow, but a 36-char uuid would sit at the top of the
+   * accepted range and this is a label, not an identity document. `getRandomValues` is
+   * used directly because a missing `crypto` must not take the connection down — the
+   * server's IP fallback exists for exactly that case.
+   */
+  private _ensureGuestIdentityCookie(): string | null {
+    if (typeof document === 'undefined') return null;
+    const existing = /(?:^|;\s*)guest_id=([A-Za-z0-9_-]{16,64})(?:;|$)/.exec(document.cookie)?.[1];
+    if (existing) return existing;
+
+    try {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      const id = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      // SameSite=Lax rather than Strict: this cookie rides a cross-origin WebSocket
+      // handshake from the dev server on another port, and Strict would withhold it.
+      // Lax still excludes cross-site requests, which is what a label needs.
+      document.cookie = `guest_id=${id}; path=/; max-age=31536000; SameSite=Lax`;
+      return id;
+    } catch (error) {
+      // No `crypto`, or cookies disabled. The server falls back to its network
+      // fingerprint, which is the old behaviour — degraded, not broken.
+      console.warn('[MultiplayerClient] Could not claim a guest identity cookie', error);
+      return null;
+    }
+  }
+
   private _doConnect(allowLateJoin = this._pendingAllowLateJoin): void {
+    // Claim a guest identity BEFORE the socket opens.
+    //
+    // A guest used to be identified by the server from the request's IP address, which
+    // made the identity a property of the NETWORK: two browsers on one machine were
+    // one player — a hosted room logged the same `playerId` for host and joiner, and
+    // the lobby showed one person because the second person was the first — and every
+    // device behind one router shared one `userId`, which is the inventory filename, so
+    // a household shared one save.
+    //
+    // A cookie is per browser profile, which is the granularity a player reasons about,
+    // and it survives a reload so the identity is stable within a browser. It is a
+    // LABEL and not a credential: a guest has no session and no authority, and the
+    // server validates the shape before using it.
+    this._ensureGuestIdentityCookie();
     // Refresh BEFORE opening the socket, not after it is refused.
     //
     // The alternative is what this used to do: connect, get `AUTH_EXPIRED`, reconnect, get it
@@ -1611,6 +1748,11 @@ private _validateServerProtocol(
         if (!this._validateServerProtocol(
           msg.protocol as Record<string, unknown> | undefined,
           typeof msg.map === 'string' ? msg.map : undefined,
+          // The room id the server seeded the map's geometry with — `room.id` on
+          // the server side, `msg.sessionId` here. Absent means the caller cannot
+          // name the layout, which defers the check instead of hashing with the
+          // wrong seed; the session-mismatch guard below then rejects it anyway.
+          typeof msg.sessionId === 'string' ? msg.sessionId : undefined,
         )) break;
         if (!msg.late) {
           const gameSessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
@@ -1640,6 +1782,10 @@ private _validateServerProtocol(
         this._applyIdentitySnapshot(msg.identitySnapshot);
         this._inGame = false;
         this._entitySyncCache.clear();
+        // Recorded on EVERY game start, not only the late one: the normal path
+        // has a lobby state to agree with it, and the two must not be able to
+        // disagree about which world the session is in.
+        this._lastGameStartMap = typeof msg.map === 'string' && msg.map.length > 0 ? msg.map : null;
         logEvent('network', `GAME_START ${msg.map ?? 'unknown'}`);
         console.log('[MultiplayerClient] GAME_START', {
           map: msg.map,
@@ -2490,6 +2636,7 @@ private _validateServerProtocol(
     // rendering the dead session's gear until the player changed weapons twice.
     this._forcedSnapshotEquipmentSignatures.clear();
     this._lastLobbyState = null;
+    this._lastGameStartMap = null;
     this._lastRoundState = null;
     this._lastAuthoritativeSnapshot = null;
     this._lastAuthoritativeSnapshotAt = 0;
@@ -2507,7 +2654,14 @@ private _validateServerProtocol(
     this._stopPing();
     this._pingInterval = Engine.timer.setInterval(() => {
       this._lastPingTs = Engine.time.now();
-      this._send({ type: 'PING', ts: this._lastPingTs });
+      // `ts` is in THIS client's clock domain — and that domain is not stable:
+      // `Engine.time.now()` is the deterministic sim clock once the determinism
+      // shim is installed, and `Date.now()` before that. The server cannot
+      // subtract either from its own epoch (doing so displayed the raw epoch as
+      // "ping" for any shimmed client), so the RTT the server reports is the one
+      // WE measured from the last PONG echo — a same-domain subtraction — sent
+      // along as a number the server does not have to interpret.
+      this._send({ type: 'PING', ts: this._lastPingTs, rtt: this._rtt });
     }, 2000);
   }
 

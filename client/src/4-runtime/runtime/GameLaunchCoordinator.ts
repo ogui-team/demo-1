@@ -23,12 +23,25 @@ import { isAureliaFrontierMap } from '@shared/contracts';
 // activating `'round'` for a frontier map left the world right and the rules
 // wrong.
 import { AURELIA_FRONTIER_MODE_ID } from '@engine/2-systems/gameplay/modes/AureliaFrontierMode';
+import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 
 type Vector3Like = { x: number; y: number; z: number };
 type ResetPhase = 'soft' | 'full';
 
 /** Standing clearance above validated ground for ground-validated spawns. */
 const GROUND_SPAWN_CLEARANCE = 1.0;
+
+/**
+ * The floating origin, when there is not one.
+ *
+ * A frozen object rather than a fresh literal per probe: `getRenderOriginShift`
+ * returns it on every call before the first rebase, and `validateSpawnAgainstGround`
+ * plus `probeGroundBelow` both read it several times per spawn. It is never mutated —
+ * `validateSpawnAgainstGround` destructures it into arithmetic rather than writing to
+ * it, and that is deliberate, because a shared mutable "origin" object is one stray
+ * `+=` away from corrupting every later probe.
+ */
+const ZERO_ORIGIN = Object.freeze({ x: 0, y: 0, z: 0 });
 /** Downward ground-ray search distance for spawn validation. */
 const GROUND_RAY_MAX_DISTANCE = 1000;
 
@@ -152,6 +165,20 @@ export interface GameLaunchCoordinatorConfig {
    * respawn apply the identical rule.
    */
   findNearestWalkablePosition?: (origin: Vector3Like) => Vector3Like;
+  /**
+   * The floating origin the spawn ground-probe has to compensate for.
+   *
+   * The probe raycasts against level meshes, and the floating origin offsets the level
+   * group by `-origin`, so those meshes are in RENDER space while the spawn candidate
+   * is in WORLD space. Left uncompensated the ray misses after the first rebase and the
+   * probe returns a hard `y = 1`, which on Aurelia's citadel is below the ground.
+   *
+   * Optional, and absent means "no shift installed", which is the identity and
+   * therefore the pre-rebase behaviour. Overridable so a test can install a known
+   * origin: the compensation is an arithmetic round trip, and a test that cannot set
+   * the origin cannot observe it.
+   */
+  getRenderOriginShift?: () => Vector3Like | null;
   getSpawnLoadoutWeapons: (playerId: string) => string[];
   getCurrentGameMode?: () => string | null;
   showNotification: (text: string, durationSeconds: number) => void;
@@ -459,7 +486,30 @@ export class GameLaunchCoordinator {
     }
 
     const probeY = Math.min(candidate.y + GROUND_SPAWN_CLEARANCE, GROUND_RAY_MAX_DISTANCE - 1);
-    const origin = new THREE.Vector3(candidate.x, probeY, candidate.z);
+
+    // THE PROBE HAS TO HAPPEN IN THE SPACE THE GEOMETRY IS IN.
+    //
+    // `applyRenderOriginToLevelGroup` offsets the active level group by `-origin`, so
+    // every mesh in this scene reports `matrixWorld` in RENDER space — world position
+    // minus the origin. A `Raycaster` works entirely in the space its target objects
+    // live in, so a ray cast from a WORLD-space position against render-space geometry
+    // is a ray pointed at empty space.
+    //
+    // Before the first rebase the origin is the identity, the two spaces coincide, and
+    // this works — which is why it survived every single-player test. After a rebase
+    // the ray misses everything, `groundHit` is null, and the fallback below returns
+    // `GROUND_SPAWN_CLEARANCE`. That is a hard y of 1.0 regardless of where the ground
+    // actually is, which on Aurelia's citadel is well above zero — so the player
+    // spawned inside the terrain and reported being stuck inside invisible geometry.
+    //
+    // So: step into render space, cast, and step back. The round trip is explicit
+    // because a silent one is what this was.
+    const shift = this.getRenderOriginShift();
+    const origin = new THREE.Vector3(
+      candidate.x - shift.x,
+      probeY - shift.y,
+      candidate.z - shift.z,
+    );
     const raycaster = new THREE.Raycaster(origin, new THREE.Vector3(0, -1, 0), 0, GROUND_RAY_MAX_DISTANCE);
     const candidates: THREE.Object3D[] = [];
     scene.traverseVisible((object) => {
@@ -489,11 +539,48 @@ export class GameLaunchCoordinator {
       };
     }
 
-    return { x: candidate.x, y: groundHit.point.y + GROUND_SPAWN_CLEARANCE, z: candidate.z };
+    // Back to world, so the caller gets a world altitude it can hand to the player.
+    return {
+      x: candidate.x,
+      y: groundHit.point.y + shift.y + GROUND_SPAWN_CLEARANCE,
+      z: candidate.z,
+    };
+  }
+
+  /**
+   * The current floating origin, or the identity when there is not one.
+   *
+   * `this.config.getRenderOriginShift` is preferred over the static so the
+   * compensation can be exercised against a known origin in a test — the whole defect
+   * is an arithmetic round trip, and a test that cannot set the origin cannot observe
+   * it. It is an OPTIONAL config hook for the same reason the other thirty are: a
+   * runtime that has not installed a shift must degrade to the identity, which is
+   * exactly the pre-rebase behaviour, rather than to a wrong offset.
+   */
+  private getRenderOriginShift(): { x: number; y: number; z: number } {
+    const injected = this.config.getRenderOriginShift?.() ?? null;
+    if (injected) {
+      return { x: injected.x, y: injected.y, z: injected.z };
+    }
+    // `currentOriginShift()` is a static that answers `null` until a shift is
+    // installed, so "no shift yet" and "shift at the origin" collapse into the same
+    // correct answer without a branch here.
+    const shift = OriginRebaseSystem.currentOriginShift();
+    if (!shift) return ZERO_ORIGIN;
+    return {
+      x: shift.getOriginX(),
+      y: shift.getOriginY(),
+      z: shift.getOriginZ(),
+    };
   }
 
   private probeGroundBelow(scene: THREE.Scene, x: number, startY: number, z: number): { y: number } | null {
-    const origin = new THREE.Vector3(x, startY, z);
+    // Same render-space round trip as `validateSpawnAgainstGround`, and for the same
+    // reason: this is the fallback for the case where that probe missed, and a probe
+    // that misses for the same reason as the one it is falling back from can never
+    // succeed. It used to be wired identically and fail identically.
+    const shift = this.getRenderOriginShift();
+    const origin = new THREE.Vector3(x - shift.x, startY - shift.y, z - shift.z);
     const raycaster = new THREE.Raycaster(origin, new THREE.Vector3(0, -1, 0), 0, GROUND_RAY_MAX_DISTANCE);
     const candidates: THREE.Object3D[] = [];
     scene.traverseVisible((object) => {
@@ -505,7 +592,7 @@ export class GameLaunchCoordinator {
       const normal = intersection.face?.normal.clone().transformDirection(intersection.object.matrixWorld).normalize();
       return normal ? normal.y >= 0.35 : false;
     });
-    return hit ? { y: hit.point.y } : null;
+    return hit ? { y: hit.point.y + shift.y } : null;
   }
 
   private getForceSpawnPosition(): Vector3Like | null {
@@ -552,7 +639,21 @@ export class GameLaunchCoordinator {
     // the initial spawn and the post-death respawn can never disagree about
     // what counts as standable ground.
     const relocated = findNearest(spawn);
-    if (relocated.x === spawn.x && relocated.z === spawn.z) {
+
+    // UNCHANGED XZ IS NOT "NOTHING CHANGED". It used to return `spawn` outright on
+    // that condition, which silently DISCARDED a corrected altitude — and `relocated`
+    // differs in Y on the common case, because the helper re-seats the spawn onto the
+    // analytic walkable surface even when the XZ is already legal. So the branch threw
+    // away the only correct answer it had been handed.
+    //
+    // That is how a player ended up inside the citadel after a respawn: the spawn XZ
+    // was fine, `findNearestWalkablePosition` returned the right ground height, and the
+    // "nothing moved" test threw it away and returned the raw `y = 1` fallback from a
+    // scene probe that could not see the terrain.
+    const sameFootprint = relocated.x === spawn.x && relocated.z === spawn.z;
+    const altitudeChanged = relocated.y !== spawn.y;
+
+    if (sameFootprint && !altitudeChanged) {
       const isWalkable = this.config.isSpawnPointWalkable;
       const confirmedBlocked = typeof isWalkable === 'function' && !isWalkable(spawn);
       if (confirmedBlocked) {
@@ -561,6 +662,14 @@ export class GameLaunchCoordinator {
         );
       }
       return spawn;
+    }
+
+    if (sameFootprint) {
+      // Legal footprint, corrected altitude. Take the helper's Y as-is: it comes from
+      // the analytic surface height, which is world-space data and unaffected by the
+      // floating origin. Re-probing it against the scene here would trade a correct
+      // number for a render-space raycast that misses after a rebase.
+      return { x: relocated.x, y: relocated.y, z: relocated.z };
     }
 
     // Re-seat Y against the real scene geometry. The helper uses the analytic
@@ -1763,9 +1872,20 @@ export class GameLaunchCoordinator {
       this.config.setRuntimePlayerIdInState(playerId);
       
       this.config.ensurePlayerRuntimeState(playerId);
-      // Multiplayer inventory can be empty/late; seed local grid from mode loadout.
-      // Server sync can still overwrite later when authoritative inventory arrives.
-      void this.config.initOfflineInventoryGrid(playerId, this.config.getSpawnLoadoutWeapons(playerId));
+      // THE GUARDED SEEDER, never the raw one. The comment this replaces read
+      // "Server sync can still overwrite later when authoritative inventory
+      // arrives" — the opposite was true: the server sends `INVENTORY_SYNC` in
+      // the same ordered burst as `GAME_START` (`server/src/index.ts`, the
+      // line after the start send), so the sync lands BEFORE this point runs
+      // through the launch's awaits, and the raw seed then overwrote the
+      // server grid with `offline_…` ids and re-latched `offlineMode`. With
+      // the latch set, every later `equipItem` returned `true` without sending
+      // and every later `dropItem` committed locally — "inventory changes
+      // fail", silently, which is the bug. `initializeInventoryForLaunch` is
+      // the stated rule for exactly this: a server-owned grid is never seeded
+      // over, and connected-but-not-yet-synced WAITS for the sync instead of
+      // racing it.
+      void this.initializeInventoryForLaunch(playerId, selectedMode);
 
       // PLACE THE PLAYER, BEFORE THE BIND. This is the missing line.
       //

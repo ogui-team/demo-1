@@ -39,6 +39,7 @@ function makePorts(overrides: Partial<FrontierPackRuntimePorts> = {}) {
     random: () => 0.5,
     getPlayers: () => players,
     isPositionUsable: () => true,
+    getWalkableSurfaceHeightAt: () => 0,
     applyDamageToPlayer: (playerId, amount, sourceId) => {
       damages.push({ playerId, amount, sourceId })
     },

@@ -152,3 +152,67 @@ describe('interaction stack — the input stack fills the router slot', () => {
     expect(stack).toBeLessThan(input)
   })
 })
+
+describe('interaction stack — the pickup system is ENABLED, not merely constructed', () => {
+  /**
+   * A FOURTH break, and the one that survived the first fix.
+   *
+   * `PickupSystem` gates both `update()` and `handleKeyDown()` on an `_enabled`
+   * latch. Constructing it is not enough: with the latch false the system is dark
+   * and `handleKeyDown` returns `false` before it reads a single component. The
+   * symptom is maddening precisely because the box IS drawn —
+   * `InteractionManager` has no latch and ticks unconditionally — so the game
+   * visibly detects the item and silently ignores the key.
+   *
+   * `enable()` had exactly one caller in `client/src`:
+   * `EngineLifecycleManager.enablePlayRuntimeLifecycle`, reachable only through
+   * `resumeRuntimeLifecycle()` — called once, from `Engine.start()` at boot, while
+   * the engine is still in `editor` mode, so it took the editor branch. A correct
+   * call, reachable from nowhere on the route the app actually boots.
+   */
+  const BOOTSTRAP = 'client/src/4-runtime/runtime/bootstrap/bootstrapInteractionStack.ts'
+  const LIFECYCLE = 'client/src/4-runtime/runtime/foundation/EngineLifecycleManager.ts'
+
+  it('enables the pickup system in the live bootstrap', () => {
+    const source = read(BOOTSTRAP)
+    expect(source.length).toBeGreaterThan(1000)
+    expect(/pickupSystem\.enable\(\)/.test(source)).toBe(true)
+  })
+
+  it('enables it before handing the instance back', () => {
+    // Order inside the bootstrap: the caller must receive the ENABLED instance. A
+    // reordering compiles silently and reintroduces the exact bug.
+    const source = read(BOOTSTRAP)
+    const enabled = source.indexOf('pickupSystem.enable()')
+    const returned = source.lastIndexOf('return { interactionManager, pickupSystem }')
+    expect(enabled).toBeGreaterThan(-1)
+    expect(returned).toBeGreaterThan(enabled)
+  })
+
+  it('does not leave the lifecycle manager as the only enabler', () => {
+    // The precise shape of the miss: a correct call sitting in a function nobody
+    // reaches. Asserted across BOTH files, so "the lifecycle manager enables it"
+    // and "the live bootstrap enables it" have to hold at the same time — which is
+    // what makes the second one a real requirement rather than a duplicate.
+    const live = read(BOOTSTRAP)
+    const lifecycle = read(LIFECYCLE)
+    expect(live.length).toBeGreaterThan(1000)
+    expect(lifecycle.length).toBeGreaterThan(1000)
+    expect(/pickupSystem\.enable\(\)/.test(live)).toBe(true)
+    // The lifecycle manager keeps its call — it is correct for the full-bootstrap
+    // path and harmless here. What must not happen is it being the ONLY one.
+    expect(/pickupSystem\?\.enable\(\)/.test(lifecycle)).toBe(true)
+  })
+
+  it('keeps the interaction tick play-gated, which is what makes enabling safe', () => {
+    // The whole argument for enabling at construction rests on this: no proximity
+    // target outside play mode means nothing for an enabled system to draw. Remove
+    // the gate and the enable becomes a prompt in the editor, so these two have to
+    // move together and the coupling belongs in a test rather than a comment.
+    const source = read(ASSEMBLY)
+    expect(source.length).toBeGreaterThan(1000)
+    const interaction = source.indexOf('interactionManager: {')
+    expect(interaction).toBeGreaterThan(-1)
+    expect(/isEngineInPlayMode\(\)/.test(source.slice(interaction, interaction + 400))).toBe(true)
+  })
+})

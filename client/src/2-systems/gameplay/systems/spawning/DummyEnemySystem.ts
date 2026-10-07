@@ -2838,6 +2838,27 @@ let fired = false;
     packRole?: number,
     scaleMultiplier: number = 1,
   ): EntityHandle | null {
+    // LOCAL SPAWNING IS SUPPRESSED — checked HERE, at the single choke point.
+    //
+    // The gate also lives in `DummyEnemySpawnerEvaluator`, which is where a
+    // gameplay-driven spawner decides whether to spawn. That is the wrong place to
+    // put it alone: `spawnFlyingMask`, `spawnRandomDummy` and any direct caller
+    // bypass the evaluator entirely, so a connected frontier session could grow a
+    // SECOND mob population next to the server-authoritative pack — the local one
+    // drawn as an articulated zombie, the server's as a box, both lethal, and the
+    // player unable to tell which is real.
+    //
+    // Checked at the entry rather than at each caller because a guard that has to
+    // be remembered at every call site is a guard that will be forgotten at one.
+    // The evaluator's copy stays: it also suppresses MARKER visibility, which this
+    // cannot, and skipping the walk is cheaper than creating and dropping.
+    //
+    // Singleplayer is unaffected — `setLocalSpawningSuppressed` is only wired in
+    // multiplayer, and the predicate answers false there.
+    if (this.localSpawningSuppressed?.() === true) {
+      return null;
+    }
+
     // Seat the enemy on the ground at its chosen XZ. Spawners sit at
     // `groundY + 0.2` but sample a point on a slope, and `randomPointAround`
     // can land 15m away where the terrain is metres lower, so inheriting the

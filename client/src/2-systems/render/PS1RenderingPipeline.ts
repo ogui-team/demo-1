@@ -520,7 +520,17 @@ export class PS1RenderingPipeline {
     // different origin than the world it is held in front of.
     const activeCamera = getCamera() ?? this.camera;
     const origin = this.renderOrigin;
-    if (origin !== null) origin.beginRenderFrame(activeCamera);
+    const entityRoot = this.scene.getObjectByName('entityRoot') as THREE.Group | undefined;
+    if (origin !== null) {
+      origin.beginRenderFrame(activeCamera);
+      if (entityRoot && !origin.isIdentity()) {
+        entityRoot.position.set(
+          -origin.getOriginX(),
+          -origin.getOriginY(),
+          -origin.getOriginZ(),
+        );
+      }
+    }
     // GPU-timer bracket. Deliberately the OUTERMOST thing here: this pipeline
     // issues several `render()` calls of its own (world, viewmodel, 2D layers,
     // then the fullscreen composite), and a query opened around only the world
@@ -532,7 +542,12 @@ export class PS1RenderingPipeline {
       this.renderFrame();
     } finally {
       endGpuFrame();
-      if (origin !== null) origin.endRenderFrame(activeCamera);
+      if (origin !== null) {
+        if (entityRoot) {
+          entityRoot.position.set(0, 0, 0);
+        }
+        origin.endRenderFrame(activeCamera);
+      }
     }
   }
 

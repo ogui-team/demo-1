@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // Depth, not existence — this file sits four levels below the root, so the old
 // `../../` resolved into `test/client/src/…`. The coordinator was there.
 import { GameLaunchCoordinator } from '../../../../client/src/4-runtime/runtime/GameLaunchCoordinator'
+import { AURELIA_STARTING_SPAWN } from '@shared/contracts'
 
 function makeConfig(overrides: Record<string, unknown> = {}) {
   const calls: Array<{ name: string; args: unknown[] }> = []
@@ -59,8 +60,24 @@ function makeConfig(overrides: Record<string, unknown> = {}) {
     setRuntimePlayerIdInState: () => {},
     ensurePlayerRuntimeState: () => {},
     initOfflineInventoryGrid: () => Promise.resolve(),
-    bindNetworkSyncLocalPlayer: () => {},
+    // RECORDS. It was a bare `() => {}`, and the ordering case below searches the call log
+    // for this name — so a bind that never appeared looked identical to a bind that
+    // happened after the placement, and the assertion read `expected -1 to be >= 0`.
+    // Same harness blindness the `openCharacterSelect` stub documents above: the
+    // launch code was right and the harness could not see it.
+    bindNetworkSyncLocalPlayer: (...a: unknown[]) => record('bindNetworkSyncLocalPlayer', ...a),
     getSpawnLoadoutWeapons: () => [],
+    // The launch now PLACES the local player before binding it. Both of these are on
+    // the path: `selectSpawnPosition` → `nudgeSpawnToWalkableGround` reads
+    // `findNearestWalkablePosition` and, only when that reports no move, asks
+    // `isSpawnPointWalkable`. Both are OPTIONAL and guarded, so a stub without them
+    // still runs — which is deliberate: the point of the new cases is that a missing
+    // walkability helper degrades to the spawn it was given rather than to nothing.
+    findNearestWalkablePosition: (p: { x: number; y: number; z: number }) => p,
+    isSpawnPointWalkable: () => true,
+    // Records its position, which is the whole point: the assertion is on WHERE the
+    // player was put, not merely that a call happened.
+    syncLocalPlayerToAuthoritativeSpawn: (...a: unknown[]) => record('syncLocalPlayerToAuthoritativeSpawn', ...a),
     getCachedLobbyState: () => null,
     getCachedRoundState: () => null,
     getNextRoundNumber: () => 1,
@@ -271,6 +288,128 @@ describe('startMultiplayerMatch — the frontier world', () => {
   })
 })
 
+describe('startMultiplayerMatch — placing the local player', () => {
+  let calls: Array<{ name: string; args: unknown[] }>
+  let config: Record<string, unknown>
+
+  beforeEach(() => {
+    ;({ config, calls } = makeConfig())
+  })
+
+  it('places the player on the frontier, not at the world origin', async () => {
+    // THE castle spawn. `bindNetworkSyncLocalPlayer` reaches `reserveHandleForPlayer`
+    // → `ensurePlayerHandle(playerId, 0, 0, 0)`, and nothing in the bind path knows a
+    // spawn position — so the kernel entry starts at (0,0,0) and stays there unless
+    // somebody writes it first. That kernel buffer is what places the player's mesh
+    // and what movement integrates velocity into. On Aurelia the origin is the
+    // geometric centre of the map, inside the Crownspire keep.
+    const coordinator = makeCoordinator(config)
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    const placement = calls.find((call) => call.name === 'syncLocalPlayerToAuthoritativeSpawn')
+    expect(placement).toBeDefined()
+
+    const position = placement?.args[0] as { x: number; y: number; z: number }
+    // The authored starting zone is Sunwell Meadow, not the citadel. Asserted against
+    // the constant rather than a copied literal so this test cannot drift from the
+    // map the same way the code did.
+    expect(position.x).toBe(AURELIA_STARTING_SPAWN.x)
+    expect(position.z).toBe(AURELIA_STARTING_SPAWN.z)
+    expect(position.x === 0 && position.z === 0).toBe(false)
+  })
+
+  it('samples the Y from the terrain, so the player is not underground at the zone origin', async () => {
+    // `AURELIA_STARTING_SPAWN` is a ground XZ pair. Used raw, its `y` would be 0 —
+    // under the meadow rather than on it, and the second half of "spawned in the
+    // castle, underground" arriving as one bug.
+    const coordinator = makeCoordinator(config)
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    const placement = calls.find((call) => call.name === 'syncLocalPlayerToAuthoritativeSpawn')
+    const position = placement?.args[0] as { x: number; y: number; z: number }
+    expect(position.y).toBeGreaterThan(0)
+  })
+
+  it('places the player BEFORE binding them, or the bind re-mints the origin', async () => {
+    // ORDERING IS THE FIX, not a style preference. The bind is what creates the
+    // kernel entity at (0,0,0). Writing the spawn after it would leave the buffer at
+    // the origin until something else happened to overwrite it — the correct value,
+    // written too late to matter.
+    const coordinator = makeCoordinator(config)
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    const placed = calls.findIndex((call) => call.name === 'syncLocalPlayerToAuthoritativeSpawn')
+    const bound = calls.findIndex((call) => call.name === 'bindNetworkSyncLocalPlayer')
+    expect(placed).toBeGreaterThanOrEqual(0)
+    expect(bound).toBeGreaterThanOrEqual(0)
+    expect(placed).toBeLessThan(bound)
+  })
+
+  it('places the player on the frontier AFTER the build has finished', async () => {
+    // The spawn point registry is installed by the Aurelia build. Placing the player
+    // before the build completes means the walkability guard has no world to probe and
+    // the `?? {x:0,y:1,z:0}` fallback in `SpawnSystem.findSpawnPosition` is live —
+    // which is the same castle, reached by a different door.
+    const buildOrder: string[] = []
+    const result = makeConfig({
+      buildAureliaFrontierAsync: () => {
+        buildOrder.push('build:start')
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            buildOrder.push('build:done')
+            resolve({ children: [] })
+          }, STAGED_BUILD_DELAY_MS)
+        })
+      },
+      syncLocalPlayerToAuthoritativeSpawn: (...a: unknown[]) => {
+        buildOrder.push('place')
+        result.calls.push({ name: 'syncLocalPlayerToAuthoritativeSpawn', args: a })
+      },
+    })
+    const coordinator = makeCoordinator(result.config)
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    expect(buildOrder.indexOf('build:done')).toBeLessThan(buildOrder.indexOf('place'))
+  })
+
+  it('still places the player when the map is not the frontier', async () => {
+    // Arena maps are origin-centred, so (0,0,0) IS their spawn — but that is now a
+    // stated decision in `resolveMultiplayerDefaultSpawn` rather than an accident of
+    // never writing anything. The placement call still has to happen.
+    const coordinator = makeCoordinator(config)
+    coordinator.startMultiplayerMatch(ARENA as never)
+    await settle()
+
+    expect(calls.find((call) => call.name === 'syncLocalPlayerToAuthoritativeSpawn')).toBeDefined()
+  })
+
+  it('uses the shared spawn selection, so the walkability guard applies', async () => {
+    // `selectSpawnPosition` and `syncOrPossessLocalPlayer` are the same calls the
+    // singleplayer frontier launch and every mode launch use. Reimplementing the
+    // placement here would be how the two drifted apart the first time.
+    const walkable: Array<{ x: number; y: number; z: number }> = []
+    const result = makeConfig({
+      findNearestWalkablePosition: (p: { x: number; y: number; z: number }) => {
+        walkable.push(p)
+        return { x: p.x, y: p.y, z: p.z + 7 }
+      },
+    })
+    const coordinator = makeCoordinator(result.config)
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    expect(walkable.length).toBeGreaterThan(0)
+    const placement = result.calls.find((call) => call.name === 'syncLocalPlayerToAuthoritativeSpawn')
+    const position = placement?.args[0] as { x: number; z: number }
+    // The relocated point, not the original — so the guard really ran.
+    expect(position.z).toBe(AURELIA_STARTING_SPAWN.z + 7)
+  })
+})
+
 describe('startMultiplayerMatch — the character gate', () => {
   let calls: Array<{ name: string; args: unknown[] }>
   let config: Record<string, unknown>
@@ -331,5 +470,51 @@ describe('startMultiplayerMatch — the character gate', () => {
 
     expect(withoutGate.calls.find((call) => call.name === 'hardResetRuntimeState')).toBeDefined()
     expect(withoutGate.calls.find((call) => call.name === 'startRound')).toBeUndefined()
+  })
+})
+
+describe('startMultiplayerMatch — inventory seeding', () => {
+  it('never seeds the offline grid while a session is connected', async () => {
+    // THE entry point of "inventory changes fail". The raw seeder ran here
+    // unconditionally: the server sends `INVENTORY_SYNC` in the same ordered
+    // burst as `GAME_START`, BEFORE this point is reached through the launch's
+    // awaits — so the seed overwrote the server grid with `offline_…` ids and
+    // re-latched `offlineMode`, after which no equip could ever reach the
+    // server again (the offline gate answers `true` without sending).
+    //
+    // The assertion is on the GUARDED seeder's own launch step, not merely on
+    // the absence of the raw call — otherwise a mutation that deleted both
+    // would pass, and "the seed is skipped" and "the rule never ran" would be
+    // indistinguishable.
+    const seeds: unknown[][] = []
+    const steps: unknown[] = []
+    const result = makeConfig({
+      initOfflineInventoryGrid: (...a: unknown[]) => { seeds.push(a) },
+      markLaunchStep: (step: unknown) => { steps.push(step) },
+    })
+    const coordinator = makeCoordinator(result.config)
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    expect(seeds).toEqual([])
+    expect(steps).toContain('aurelia_frontier:inventory:noServerSource')
+  })
+
+  it('takes the serverOwned branch once the sync has been adopted', async () => {
+    // The other half of the rule: a grid the server already owns is never
+    // seeded over, and the launch says so rather than falling through.
+    const seeds: unknown[][] = []
+    const steps: unknown[] = []
+    const result = makeConfig({
+      hasServerInventorySource: () => true,
+      initOfflineInventoryGrid: (...a: unknown[]) => { seeds.push(a) },
+      markLaunchStep: (step: unknown) => { steps.push(step) },
+    })
+    const coordinator = makeCoordinator(result.config)
+    coordinator.startMultiplayerMatch(FRONTIER as never)
+    await settle()
+
+    expect(seeds).toEqual([])
+    expect(steps).toContain('aurelia_frontier:inventory:serverOwned')
   })
 })

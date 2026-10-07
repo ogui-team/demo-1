@@ -801,6 +801,26 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   // Extract systems for use in rest of bootstrap (backwards compatibility)
   const playerModelSystem = phase3Result.systems.playerModel as PlayerModelSystem;
+  // DEV HOOK — the rendered half of the cross-client check.
+  //
+  // `PlayerModelSystem` is the only thing that can answer "is the REMOTE avatar
+  // actually moving?", because it owns the interpolation buffer that sits
+  // between the wire and the mesh. Replication is measured upstream by
+  // `mpClient.getLastAuthoritativeSnapshot()`; for a long time that was the
+  // only cross-client position check anywhere, and it stayed green while every
+  // remote avatar in the game stood frozen — the buffer's deadline was computed
+  // against `Engine.time.now()`, which the determinism shim pins to 0, so
+  // nothing was ever eligible to render. Correct wire data, wrong rendered
+  // transform: the later pass, not replication.
+  //
+  // Consumers: `scripts/multiplayer-scorecard.mjs` (stage
+  // `m12_rendered_avatar_movement`, which reads the hook first and falls back to
+  // `Engine.getKernelRegisteredSystem('playerModelSystem')`) and
+  // `.artifacts/probe/mp-avatar.mjs`.
+  //
+  // Diagnostic, not API: no feature code may read it. Same category as
+  // `window.__cullReport`.
+  if (typeof window !== 'undefined') (window as any).playerModelSystem = playerModelSystem;
   const menuIdentitySystem = phase3Result.systems.menuIdentity as MenuIdentitySystem;
   const characterActorSystem = phase3Result.systems.characterActor as CharacterActorSystem;
   const physicsSystem = phase3Result.systems.physics as PhysicsSystem;
@@ -864,12 +884,17 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   const vfxSystem = new VFXSystem(Engine.getEngineScene()!, Engine.getEngineCamera());
   const audioManager = new GameAudioManager();
   const audioSystem = new AudioSystem();
-  // 2 m cells cover the 1024 m Aurelia frontier (±512 m) while keeping the
-  // navigation grid compact enough for the existing A* implementation.
+  // 2 m cells, 1024² of them: ±1024 m around the origin. cellSize must NOT grow
+  // — it is tied to NAV_MAX_TERRAIN_STEP, and a wider cell doubles the height
+  // delta a slope produces, fencing off gentle hills that movement can walk.
+  // The coverage targets what actually paths: every zone leash disc reaches
+  // ~760 m at the outside (see `resolveAureliaLeashRadius`) and mobs never leave
+  // theirs; the 10 km world beyond this box has nothing to path TO. The rebuild
+  // is stride-2 and debounced, so 4× the cells is 4× an off-critical-path pass.
   const pathfindingSystem = new PathfindingSystem({
     cellSize: 2,
-    width: 512,
-    height: 512,
+    width: 1024,
+    height: 1024,
   });
   // THE NAV GRID READS THE SAME WALLS THE PHYSICS DOES.
   //
@@ -2655,7 +2680,13 @@ const report = {
   // `dummyEnemySystem.clearAll()`.
   dummyEnemySystem.setLocalSpawningSuppressed(() => {
     if (!mpClient.connected) return false;
-    const selectedMap = mpClient.getLastLobbyState()?.selectedMap ?? null;
+    // `getSessionMap()`, not `getLastLobbyState()?.selectedMap`: a late joiner
+    // never receives JOIN_ACK or LOBBY_UPDATE, so the lobby state is null for
+    // exactly the player who is standing in a server-simulated frontier. Reading
+    // only the lobby state left his client running the singleplayer spawner
+    // alongside the server's own pack — he saw a zombie population the host
+    // never had, and the server saw none of his.
+    const selectedMap = mpClient.getSessionMap();
     return isAureliaFrontierMap(selectedMap);
   });
   runtimeTeardownRegistry.register(() => {
@@ -2748,8 +2779,7 @@ const report = {
       bufferedSnapshots: frontierPackPresenter.getBufferedSnapshotCount(),
       connected: mpClient.connected,
       playerId: mpClient.playerId,
-      localSpawningSuppressed: mpClient.connected
-        && isAureliaFrontierMap(mpClient.getLastLobbyState()?.selectedMap ?? null),
+      localSpawningSuppressed: mpClient.isFrontierSessionActive(),
     };
   };
 
@@ -3116,6 +3146,221 @@ const report = {
   };
   (window as any).__cullSelfTest.toString =
     () => '__cullSelfTest() -> {passed, cases, summary}; imports the REAL CullingSystem';
+
+  // ── The LIVE scene's culling state, rather than a synthetic one ──────────
+  //
+  // `__cullSelfTest` proves the system against a scene it builds itself. It
+  // cannot prove that the real level was set up the way the system expects,
+  // because the two halves of the `CullEntrySpace` contract are written by two
+  // different files: `registerStaticLevelGeometryForCulling` DECLARES an entry
+  // `space: 'render'`, while `applyRenderOriginToLevelGroup` is what actually
+  // walks `userData.cullCenter` into render space. If that walk ever fails to
+  // run — a `setActiveLevelGroup` that reset the cached revision, an update
+  // callback gated off — `CullingSystem` adds the origin to a centre that is
+  // still world, every tested sphere is displaced by exactly the origin, and
+  // nothing in the repo reports it. The only symptom is meshes that stop
+  // rendering when you look the wrong way.
+  //
+  // So this reads back what each half is holding and re-derives the decision,
+  // naming the predicate that rejected each object — a caller can then see
+  // WHICH half is lying instead of only that the answer is wrong. The
+  // `fault` field is the whole point: `origin-mismatch` means the centre was
+  // never walked to match the group's offset.
+  (window as any).__cullReport = (limit = 40) => {
+    const shift = OriginRebaseSystem.currentOriginShift();
+    const origin = shift === null
+      ? null
+      : { x: shift.getOriginX(), y: shift.getOriginY(), z: shift.getOriginZ(), revision: shift.revision };
+    const group = worldRuntime.getActiveLevelGroup();
+    const camera = Engine.getEngineCamera();
+    const culling = liveCullingSystem as unknown as {
+      enabled: boolean;
+      cullEntries: Map<string, { object: THREE.Object3D; boundingSphere: THREE.Sphere; space: string }>;
+    };
+    if (camera === null) {
+      return { reason: 'no engine camera' };
+    }
+
+    camera.updateWorldMatrix(true, false);
+    const cameraWorldInverse = new THREE.Matrix4().copy(camera.matrixWorld).invert();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, cameraWorldInverse),
+    );
+    const camPos = camera.getWorldPosition(new THREE.Vector3());
+
+    const rows: Array<Record<string, unknown>> = [];
+    let visibleCount = 0;
+    for (const [id, entry] of culling.cullEntries) {
+      const object = entry.object;
+      object.updateWorldMatrix(true, false);
+      const userData = object.userData;
+      const rawCenter = userData.cullCenter as { x?: number; y?: number; z?: number } | undefined;
+      const hasCustomCenter = typeof rawCenter?.x === 'number'
+        && typeof rawCenter?.y === 'number'
+        && typeof rawCenter?.z === 'number';
+      const rawRadius = userData.cullRadius;
+      const customRadius = typeof rawRadius === 'number' ? rawRadius : undefined;
+      const rawMaxDistance = userData.cullMaxDistance;
+      const maxDistance = typeof rawMaxDistance === 'number' ? rawMaxDistance : undefined;
+
+      // `boundingSphere.center` is written by the LAST cull pass, in world
+      // space, so it is literally the value that pass tested.
+      const testedCenter = entry.boundingSphere.center.clone();
+      const testedRadius = entry.boundingSphere.radius;
+
+      // ── INDEPENDENT GROUND TRUTH ──────────────────────────────────────────
+      //
+      // Deliberately never reads `cullCenter`, because that is the field under
+      // suspicion. `renderPos` is the mesh ORIGIN in scene space: for a regular
+      // mesh the origin sits at the object's own position, but for an
+      // `InstancedMesh` the origin is the level group's and says nothing about
+      // where the instances are — the instance-derived `boundingSphere` (three
+      // builds it from the instance matrices, in mesh-local coordinates) has to
+      // be added or every instanced batch measures as sitting at the origin.
+      // Adding the origin takes scene space back to world, except for entries
+      // declared `space: 'world'`, whose `matrixWorld` never left world.
+      const renderPos = new THREE.Vector3().setFromMatrixPosition(object.matrixWorld);
+      const originVec = origin === null ? null : new THREE.Vector3(origin.x, origin.y, origin.z);
+      const meshSphere = (object as THREE.Mesh & { boundingSphere?: THREE.Sphere | null }).boundingSphere;
+      const geometrySphere = (object as THREE.Mesh).geometry?.boundingSphere ?? null;
+      const boundsCenter = meshSphere !== undefined && meshSphere !== null
+        ? meshSphere.center.clone().add(renderPos)
+        : renderPos.clone();
+      const isRenderSpace = originVec !== null && entry.space === 'render';
+      const objectWorld = isRenderSpace ? boundsCenter.add(originVec) : boundsCenter;
+      const toWorld = (sphere: THREE.Sphere): THREE.Sphere => {
+        const copy = sphere.clone().applyMatrix4(object.matrixWorld);
+        if (isRenderSpace) copy.center.add(originVec);
+        return copy;
+      };
+
+      const withinDistance = maxDistance === undefined
+        || Number.isNaN(maxDistance)
+        || maxDistance <= 0
+        || camPos.distanceTo(testedCenter) <= maxDistance + (customRadius ?? 0);
+      const inFrustum = frustum.intersectsSphere(new THREE.Sphere(testedCenter, testedRadius));
+      const forcedHidden = userData.forceHidden === true;
+      const decided = withinDistance && inFrustum && !forcedHidden;
+
+      // WHAT THREE WILL DO, restated in world space. `projectObject` rejects an
+      // object when `frustumCulled` is set and `Frustum.intersectsObject`
+      // fails, and that test runs in the RENDER window against the object's own
+      // bounds — a completely separate sphere from the one this system writes.
+      // If `visible` is true and this is false, the mesh is being dropped by the
+      // renderer rather than by `CullingSystem`, which no amount of reading the
+      // cull loop will ever show.
+      const selfBounds = meshSphere !== undefined && meshSphere !== null
+        ? meshSphere
+        : geometrySphere;
+      const frustumCulled = (object as unknown as { frustumCulled?: boolean }).frustumCulled !== false;
+      const threeStyleVisible = selfBounds === null
+        ? null
+        : frustum.intersectsSphere(toWorld(selfBounds));
+
+      // THE INDEPENDENT ANSWER: same predicates, run against `objectWorld`.
+      // `contradiction` is the point of this hook — true means the object is
+      // plainly inside the view volume and the last pass hid it anyway.
+      const truthRadius = customRadius ?? testedRadius;
+      const truthDistance = camPos.distanceTo(objectWorld);
+      const truthWithin = maxDistance === undefined
+        || Number.isNaN(maxDistance)
+        || maxDistance <= 0
+        || truthDistance <= maxDistance + (customRadius ?? 0);
+      const truthVisible = truthWithin
+        && !forcedHidden
+        && frustum.intersectsSphere(new THREE.Sphere(objectWorld.clone(), truthRadius));
+      const contradiction = truthVisible && object.visible === false;
+
+      // `testedCenter` and `objectWorld` are two INDEPENDENT definitions of the
+      // same centre — one built from `cullCenter`, the other from `matrixWorld`
+      // plus the instance bounds. Tolerance is the batch's own radius rather
+      // than a magic number: two legitimate definitions of "centre" (the AABB of
+      // instance positions versus the union of per-instance geometry spheres)
+      // can differ by tens of metres on a sparse batch, while a centre that was
+      // never walked into render space differs by exactly the origin — hundreds.
+      // A bound expressed in the data itself cannot be tuned to make either
+      // answer look right.
+      const centreDelta = testedCenter.distanceTo(objectWorld);
+      const fault = centreDelta > (customRadius ?? 50)
+        ? `centre-off ${centreDelta.toFixed(1)} m`
+        : null;
+
+      if (object.visible) visibleCount += 1;
+      rows.push({
+        id,
+        name: object.name,
+        space: entry.space,
+        instanced: (object as unknown as { isInstancedMesh?: boolean }).isInstancedMesh === true,
+        visible: object.visible,
+        decided,
+        truthVisible,
+        contradiction,
+        threeStyleVisible,
+        threeRejects: object.visible === true && threeStyleVisible === false,
+        frustumCulled,
+        failing: forcedHidden ? 'forceHidden' : !withinDistance ? 'distance' : !inFrustum ? 'frustum' : null,
+        fault,
+        centreDelta: Number(centreDelta.toFixed(1)),
+        hasCustomCenter,
+        customRadius,
+        maxDistance,
+        cullCenter: hasCustomCenter
+          ? { x: rawCenter?.x, y: rawCenter?.y, z: rawCenter?.z }
+          : null,
+        tested: { x: testedCenter.x, y: testedCenter.y, z: testedCenter.z, r: testedRadius },
+        objectWorld: { x: objectWorld.x, y: objectWorld.y, z: objectWorld.z },
+        distance: Number(truthDistance.toFixed(1)),
+        cullMaxDistance: maxDistance ?? null,
+        forceHidden: forcedHidden,
+      });
+    }
+
+    rows.sort((a, b) => (a.distance as number) - (b.distance as number));
+    const nearest = rows.slice(0, limit);
+    const hiddenNear = rows.filter((r) => r.visible !== true && (r.distance as number) <= 150);
+    const problems = rows.filter((r) => r.contradiction === true || r.threeRejects === true || r.fault !== null);
+
+    return {
+      origin,
+      enabled: culling.enabled,
+      group: group === null ? null : {
+        position: { x: group.position.x, y: group.position.y, z: group.position.z },
+        children: group.children.length,
+      },
+      // The walker contract in one boolean: the group has to carry exactly
+      // `-origin`, because that is what makes a `space: 'render'` centre
+      // readable. Reporting it rather than the two raw values means a reader
+      // does not have to remember which way round the sign goes.
+      walkerOk: origin === null || group === null
+        ? null
+        : Math.hypot(group.position.x + origin.x, group.position.y + origin.y, group.position.z + origin.z) < 0.01,
+      camera: (() => {
+        const dir = camera.getWorldDirection(new THREE.Vector3());
+        return {
+          x: Number(camPos.x.toFixed(2)),
+          y: Number(camPos.y.toFixed(2)),
+          z: Number(camPos.z.toFixed(2)),
+          dir: { x: Number(dir.x.toFixed(3)), y: Number(dir.y.toFixed(3)), z: Number(dir.z.toFixed(3)) },
+        };
+      })(),
+      playerPos: worldRuntime.getLocalPlayerEntity()?.getPosition() ?? null,
+      total: rows.length,
+      visibleCount,
+      culledCount: rows.length - visibleCount,
+      hiddenNearCount: hiddenNear.length,
+      contradictionCount: problems.filter((r) => r.contradiction === true).length,
+      threeRejectCount: problems.filter((r) => r.threeRejects === true).length,
+      faultCount: problems.filter((r) => r.fault !== null).length,
+      rejectedByFrustum: rows.filter((r) => r.failing === 'frustum').length,
+      rejectedByDistance: rows.filter((r) => r.failing === 'distance').length,
+      rejectedByForceHidden: rows.filter((r) => r.failing === 'forceHidden').length,
+      nearest,
+      hiddenNear: hiddenNear.slice(0, limit),
+      problems: problems.slice(0, limit),
+    };
+  };
+  (window as any).__cullReport.toString =
+    () => '__cullReport(limit?) -> {origin, group, camera, counts, entries[]}; reads the LIVE CullingSystem';
 
   // Execute once, right here, so the console shows the result without the
   // developer having to know the hook names. The first boot is the one place

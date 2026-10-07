@@ -16,6 +16,7 @@ import type { ReplaySystem } from '@engine/1-kernel/core/public-api';
 import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import type { NetworkSyncSystem } from '../../../3-network/network/NetworkSyncSystem';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
+import type { RoundState } from '@shared/contracts';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { UICompositionCoordinator } from '../../ui/UICompositionCoordinator';
 import type { RuntimeIssueInspector } from '../../ui/RuntimeIssueInspector';
@@ -690,7 +691,18 @@ export class RuntimeOverlayCoordinator {
     document.body.appendChild(banner);
     this.roundPhaseBannerEl = banner;
 
-    const onRoundPhaseChanged = ({ nextPhase }: { nextPhase: string }): void => {
+    const onRoundPhaseChanged = ({ round, nextPhase }: { round: RoundState; nextPhase: string }): void => {
+      // A persistent world has no round, so it has no phase to announce —
+      // hosting a frontier used to flash this banner at the player for a match
+      // that never starts and never ends. The server still RUNS an inert round
+      // (its sync is what carries the client lifecycle from 'loading' to
+      // 'active', so suppressing the round itself would strand the session in
+      // loading); `round.persistent` rides on every ROUND_START and snapshot
+      // precisely so presentation can tell the two apart. Every server-side
+      // round decision checks it — `advanceActiveRoundClock`,
+      // `hasReachedKillLimit` in `server/src/session/roundLifecycle.ts` — and
+      // this banner is the client-side presentation's own check.
+      if (round.persistent === true) return;
       if (nextPhase === 'starting') {
         this.showRoundPhaseBanner('GAME START');
       } else if (nextPhase === 'round_end') {

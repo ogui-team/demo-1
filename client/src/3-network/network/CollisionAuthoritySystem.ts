@@ -13,9 +13,11 @@ import {
 import {
   computeGeometryChecksum,
   getAureliaStructureColliderChecksum,
+  isAureliaFrontierMap,
   type AureliaStructureBox,
 } from '@shared/contracts';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { PHYSICS_CONSTANTS } from '../../PhysicsConstants';
 
 export interface CollisionAuthorityHandshake {
   version: number;
@@ -351,10 +353,36 @@ export class CollisionAuthoritySystem {
     return this.declaredStructureBoxes.length > 0;
   }
 
-  /** Fingerprint of the frontier geometry this client expects. */
-  getLocalColliderChecksum(): string {
+  /**
+   * Fingerprint of the geometry this client expects to collide with.
+   *
+   * NO ARGUMENTS = THE FRONTIER QUESTION. That is what every pre-map caller wants:
+   * the builder's own boxes once the world exists, the shared table before it.
+   *
+   * WITH `mapId` = THAT MAP'S BOXES. The server's handshake fingerprint describes
+   * ONE map — the frontier's buildings, an arena's authored boxes plus its
+   * session-seeded crates, or the synthesized floor of an unrecognised id — so
+   * answering every map with the frontier table is a correct answer to the wrong
+   * question, and it is what made each of those rooms fail its own handshake.
+   *
+   * The frontier keeps using the table rather than `getMapCollisionLayout`,
+   * because the CLIENT's copy of that module deliberately has no branch for it:
+   * on this side those buildings are raised by the world builder, so
+   * `getMapCollisionLayout(<frontier map id>, …)` returns the one-box floor.
+   *
+   * `sessionId` only matters for maps that seed crates from it (`map_default`,
+   * `forest_arena`): both sides run the same RNG over the same string, so the
+   * hashes agree exactly when the string does.
+   */
+  getLocalColliderChecksum(mapId?: string, sessionId?: string): string {
     if (this.declaredStructureBoxes.length > 0) {
       return computeGeometryChecksum(this.declaredStructureBoxes);
+    }
+    if (mapId !== undefined) {
+      if (isAureliaFrontierMap(mapId)) return getAureliaStructureColliderChecksum();
+      return computeGeometryChecksum(
+        getMapCollisionLayout(mapId, sessionId ?? this.staticLayout.sessionId).boxes,
+      );
     }
     return getAureliaStructureColliderChecksum();
   }
@@ -957,6 +985,52 @@ export class CollisionAuthoritySystem {
     desiredMovement: CollisionVector3,
     radius: number,
     options: { includeNonDeterministic?: boolean; height?: number } = {},
+  ): CollisionVector3 {
+    // CCD (audit gap #24): walk the movement in sub-steps so a body moving
+    // faster than the thinnest blocker cannot cross it in one frame. The old
+    // code tested the full destination in a single shot; `isPositionValid` at
+    // the far side of a thin wall returns true and the wall is silently
+    // tunneled. The minecraft_slice solver already subdivided — this mirrors
+    // it. The shared constant lives in `PHYSICS_CONSTANTS.CCD_MAX_SUB_STEP`.
+    const maxStep = PHYSICS_CONSTANTS.CCD_MAX_SUB_STEP;
+    const travel = Math.max(
+      Math.abs(desiredMovement.x),
+      Math.abs(desiredMovement.y),
+      Math.abs(desiredMovement.z),
+    );
+    const steps = Math.max(1, Math.ceil(travel / maxStep));
+    const invSteps = 1 / steps;
+
+    let current = currentPosition;
+    for (let i = 0; i < steps; i += 1) {
+      const chunk: CollisionVector3 = {
+        x: desiredMovement.x * invSteps,
+        y: desiredMovement.y * invSteps,
+        z: desiredMovement.z * invSteps,
+      };
+      // `_resolveSingleStep` returns the ACCEPTED DELTA for this
+      // chunk, not a position — accumulate it onto the running
+      // position so the next chunk starts where this one stopped.
+      const delta = this._resolveSingleStep(current, chunk, radius, options);
+      current = {
+        x: current.x + delta.x,
+        y: current.y + delta.y,
+        z: current.z + delta.z,
+      };
+    }
+    return { x: current.x - currentPosition.x, y: current.y - currentPosition.y, z: current.z - currentPosition.z };
+  }
+
+  /**
+   * One CCD sub-step. Same ladder as the old full-step resolver — heightfield,
+   * Y floor, full position, axis slide, dynamic escape, origin — but applied to
+   * a chunk of the movement from the last accepted position.
+   */
+  private _resolveSingleStep(
+    currentPosition: CollisionVector3,
+    desiredMovement: CollisionVector3,
+    radius: number,
+    options: { includeNonDeterministic?: boolean; height?: number },
   ): CollisionVector3 {
     const fullPosition = {
       x: currentPosition.x + desiredMovement.x,

@@ -120,9 +120,6 @@ export type PickupSettle = (ok: boolean) => void;
 
 // ─── PickupSystem ─────────────────────────────────────────────────────────────
 
-/** Interaction sources that may claim the `E` press. */
-const INTERACTABLE_SOURCES = new Set(['raycast', 'proximity']);
-
 export class PickupSystem implements RoutedInputHandler {
   private em: EntityManagerAdapter;
   private im: InteractionManagerAdapter;

@@ -1331,9 +1331,23 @@ export class InventoryGridManager {
         pruneToolbarPinsToOwnedItems(migrated);
       }
       this.inventory = migrated;
-      // A sync is the server saying "here is the truth". It clears the last
-      // refusal, so a player who was refused once and then succeeds does not keep
-      // seeing the stale reason.
+      // A sync is the server saying "here is the truth" — about the CONTENT
+      // and about WHO OWNS IT. `offlineMode` used to survive this branch, so a
+      // latch set by a boot-time init fallback or a game-mode loadout
+      // outlived the very sync that replaced the grid with server items: with
+      // the latch still set, `equipItem` returned `true` at its offline gate
+      // WITHOUT EVER SENDING, `dropItem` committed locally over a server
+      // refusal, and `hasServerInventorySource()` reported false across a
+      // server-owned grid. The player saw a working inventory whose every
+      // change went nowhere, with no error anywhere — content updated by one
+      // pass, ownership by another, and nothing pairing them again.
+      //
+      // Safe for genuine offline play by construction: nothing reaches
+      // `handleMessage` without a server, so a truly local latch can never be
+      // cleared by this line.
+      this.offlineMode = false;
+      // A sync also clears the last refusal, so a player who was refused once
+      // and then succeeds does not keep seeing the stale reason.
       this.lastServerError = null;
       this._notify();
       return;

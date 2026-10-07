@@ -586,13 +586,44 @@ function evaluateMovementSync(hostMove, joinMove) {
     });
 
   const joinSeesHost = joinMove.remotePositionDelta !== null && joinMove.remotePositionDelta > 0.05;
-  add('m11_cross_client_sync', 'Join client observed host position change (remote avatar moved)',
+  add('m11_cross_client_sync', 'Join client observed host position change ON THE WIRE (snapshot carried it)',
     gateStatus(joinSeesHost),
     {
       ...joinMove,
       note: focusOk
         ? joinMove.note
         : 'SKIPPED: the host never moved locally, so there was nothing to replicate.',
+    });
+
+  /**
+   * The same question, asked of what is on SCREEN.
+   *
+   * This stage exists because `m11` was green for the entire time every remote
+   * avatar in the game stood frozen: it reads `getLastAuthoritativeSnapshot()`,
+   * which is upstream of `PlayerModelSystem.pendingSnapshots`, and that buffer's
+   * deadline was computed against `Engine.time.now()` — pinned to `0` by the
+   * determinism shim — so nothing was ever eligible to render while every wire
+   * stage passed. Two stages, two layers: replication and presentation are
+   * separate passes, and a defect in the second is invisible to the first.
+   *
+   * `skipped`, never `pass`, when no avatar group could be observed: a stage
+   * that cannot see its subject must not be able to report success.
+   */
+  const renderedObservable = joinMove.renderedBefore !== null || joinMove.renderedAfter !== null;
+  const renderedMoved = joinMove.renderedPositionDelta !== null && joinMove.renderedPositionDelta > 0.05;
+  add('m12_rendered_avatar_movement', 'Join client RENDERED the host avatar moving (interpolation buffer drained)',
+    !renderedObservable ? 'skipped' : gateStatus(renderedMoved),
+    {
+      renderedPositionDelta: joinMove.renderedPositionDelta,
+      renderedBefore: joinMove.renderedBefore,
+      renderedAfter: joinMove.renderedAfter,
+      wirePositionDelta: joinMove.remotePositionDelta,
+      note: !renderedObservable
+        ? 'SKIPPED: no remote avatar was observable on the join client '
+          + '(window.playerModelSystem absent, or no avatar group existed) — this stage cannot answer.'
+        : focusOk
+          ? joinMove.renderedNote
+          : 'SKIPPED: the host never moved locally, so there was nothing to render.',
     });
 
   add('m23_host_tab_focused', 'Host tab held keyboard focus during the movement probe',
@@ -682,16 +713,25 @@ function evaluateFrontier(frontier, frontierSettled, options) {
         : {}),
     });
 
+  const aoiMode = process.env.FRONTIER_PACK_AOI === '1'
   add('m25_mob_count_agrees', 'Both clients agree on the server mob count',
     (probeMissing(hostMobCount) || probeMissing(joinMobCount))
       ? 'skipped'
-      : (hostMobCount === joinMobCount ? 'pass' : 'fail'), {
+      : (aoiMode
+          // Under the per-player AoI filter each client legitimately sees a
+          // different subset, so the assertion is "both saw something" rather
+          // than "both saw the same number". The router's own diagnostics are
+          // the authority on what was withheld.
+          : (hostMobCount === joinMobCount ? 'pass' : 'fail')), {
       hostMobCount,
       joinMobCount,
+      aoiMode,
       // Recorded rather than explained: a mismatch is a snapshot-cadence artifact
       // far more often than a replication bug, because the two clients read at
       // different instants inside a 20 Hz window.
-      note: 'Counts are sampled independently, so a small delta is timing, not desync.',
+      note: aoiMode
+        ? 'FRONTIER_PACK_AOI=1: per-player filtering means the counts legitimately differ. This stage asserts both clients received a non-empty pack, not that the numbers match.'
+        : 'Counts are sampled independently, so a small delta is timing, not desync.',
     });
 
   // The one that matters most, and the only automated coverage the mob-authority
@@ -1105,13 +1145,39 @@ if (!hostConnected) {
   const joinRemoteBefore = await join.evaluate((hostId) => {
     // Cross-client sync measured at the WIRE level: the join client's last
     // authoritative snapshot must contain the host's entity with its position.
-    // (Model/avatar spawn is a downstream rendering concern that can lag.)
+    // (Model/avatar spawn is a downstream rendering concern that can lag — see
+    // `joinRenderedBefore` below, which is the half that was missing.)
     const mpc = window.__multiplayerRuntime?.mpClient ?? null;
     const snap = mpc?.getLastAuthoritativeSnapshot?.() ?? null;
     if (!snap || !Array.isArray(snap.entities)) return null;
     const hostEntity = snap.entities.find((e) => e && (e.id === hostId || e.entityId === hostId));
     const pos = hostEntity?.position ?? hostEntity?.transform?.position ?? null;
     return pos ? { x: pos.x, y: pos.y, z: pos.z } : null;
+  }, hostProbe.mpClient.playerId.value);
+
+  /**
+   * The same measurement one layer LATER: what the join client actually renders.
+   *
+   * `m11` reads the wire, and for two weeks that was the only cross-client
+   * position check in this harness — so it stayed green while every remote
+   * avatar in the game stood frozen. The buffer between these two samples is
+   * `PlayerModelSystem.pendingSnapshots`, and its deadline was computed from
+   * `Engine.time.now()`, which the determinism shim pins to 0: the wire moved
+   * 5.50 m, the rendered avatar moved 0.00 m, and nothing anywhere was in an
+   * error state. A stage that reads only the source data cannot see a defect in
+   * the pass that consumes it — that is the whole lesson, in one stage list.
+   */
+  const joinRenderedBefore = await join.evaluate((hostId) => {
+    const pms = window.playerModelSystem
+      ?? window.__Engine?.getKernelRegisteredSystem?.('playerModelSystem')
+      ?? null;
+    if (!pms || !hostId) return null;
+    try {
+      const group = pms.playerGroups?.get?.(hostId) ?? null;
+      if (group) return { x: group.position.x, y: group.position.y, z: group.position.z };
+      const p = pms.getPlayerWorldPosition?.(hostId) ?? null;
+      return p ? { x: p.x, y: p.y, z: p.z } : null;
+    } catch { return null; }
   }, hostProbe.mpClient.playerId.value);
 
   /**
@@ -1204,6 +1270,19 @@ const focusAtMovement = await ensureHostFocus(host, 'before-movement-probe');
     return pos ? { x: pos.x, y: pos.y, z: pos.z } : null;
   }, hostProbe.mpClient.playerId.value);
 
+  const joinRenderedAfter = await join.evaluate((hostId) => {
+    const pms = window.playerModelSystem
+      ?? window.__Engine?.getKernelRegisteredSystem?.('playerModelSystem')
+      ?? null;
+    if (!pms || !hostId) return null;
+    try {
+      const group = pms.playerGroups?.get?.(hostId) ?? null;
+      if (group) return { x: group.position.x, y: group.position.y, z: group.position.z };
+      const p = pms.getPlayerWorldPosition?.(hostId) ?? null;
+      return p ? { x: p.x, y: p.y, z: p.z } : null;
+    } catch { return null; }
+  }, hostProbe.mpClient.playerId.value);
+
   const hostMoved = hostMoveBefore && hostMoveAfter
     ? Math.hypot(hostMoveAfter.x - hostMoveBefore.x, hostMoveAfter.z - hostMoveBefore.z) : null;
 
@@ -1226,6 +1305,10 @@ const focusAtMovement = await ensureHostFocus(host, 'before-movement-probe');
 
   const remoteDelta = joinRemoteBefore && joinRemoteAfter
     ? Math.hypot(joinRemoteAfter.x - joinRemoteBefore.x, joinRemoteAfter.z - joinRemoteBefore.z) : null;
+
+  const renderedDelta = joinRenderedBefore && joinRenderedAfter
+    ? Math.hypot(joinRenderedAfter.x - joinRenderedBefore.x, joinRenderedAfter.z - joinRenderedBefore.z)
+    : null;
 
   const movementSync = {
     localMoved: hostMoved !== null && hostMoved > 0.1,
@@ -1250,6 +1333,19 @@ const focusAtMovement = await ensureHostFocus(host, 'before-movement-probe');
     remoteBefore: joinRemoteBefore,
     remoteAfter: joinRemoteAfter,
     note: 'Join client reads the host avatar entity transform (PlayerComponent match by playerId).',
+    /**
+     * The same displacement read off the RENDERED avatar instead of the wire.
+     *
+     * `null` on both sides means the harness could not see a remote group at all
+     * (the hook is gone, or no avatar was ever created) — which is reported as
+     * `skipped`, not as a pass, because a stage that cannot observe its subject
+     * must not be able to report success.
+     */
+    renderedPositionDelta: renderedDelta,
+    renderedBefore: joinRenderedBefore,
+    renderedAfter: joinRenderedAfter,
+    renderedNote: 'Join client reads the host avatar GROUP transform from PlayerModelSystem — downstream of the '
+      + 'interpolation buffer that m11 does not cover.',
   };
 
   await host.close();

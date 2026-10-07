@@ -28,6 +28,36 @@ export const PHYSICS_CONSTANTS = {
   PLAYER_EYE_HEIGHT: 1.65, // units - standing camera height (not crouch)
   PLAYER_CROUCH_HALF_HEIGHT: 0.9, // units - crouch capsule half-height
   PLAYER_CROUCH_SPEED_MULTIPLIER: 0.5, // 50% speed when crouching
+
+  /**
+   * STANDING CAPSULE HALF-HEIGHT — the collision body, NOT the camera.
+   *
+   * WHY THIS IS A SEPARATE CONSTANT AND NOT `PLAYER_EYE_HEIGHT`
+   * ---------------------------------------------------------
+   * The arena maps author their ground floor as a slab spanning y −1 … 0, and
+   * every default spawn point sits at y = 1. That is the CENTRE convention: a
+   * standing capsule of half-height 1 rests exactly on the slab's top surface,
+   * which is also the number `CollisionAuthoritySystem.isPositionValid` defaults
+   * its `playerHalfHeight` parameter to.
+   *
+   * The movement path used to pass `PLAYER_EYE_HEIGHT` (1.65) there instead —
+   * a camera offset standing in for a collision dimension. `isPositionValid`
+   * compares |Δy| against `boxHalfHeight + playerHalfHeight`, so a 1.65
+   * half-height puts the capsule's underside at y = −0.65 and the ground slab
+   * counts as an obstacle the player is standing inside. `resolveMovement` then
+   * has no valid candidate at all, returns the current position, and the
+   * authoritative velocity is written as exactly `0,0,0` — every tick, forever.
+   *
+   * The measured symptom: on `map_default` and `forest_arena` a player cannot
+   * walk one step from spawn, and nothing anywhere reports an error. The
+   * frontier escaped by accident — `aurelia_frontier` sets `blocksMovement:
+   * false`, so its static boxes never reach this test.
+   *
+   * The eye height is still the right number for aiming, hit-scan origins and
+   * sanitised muzzle positions (`playerValidationRuntime`, bot aiming), and it
+   * stays where it is. Two constants for two different jobs is the point.
+   */
+  PLAYER_STANDING_HALF_HEIGHT: 1, // units - standing capsule half-height (centre convention)
   
   // ─ AIR CONTROL ─
   PLAYER_AIR_CONTROL_FACTOR: 0.45, // 45% movement control while airborne
@@ -76,5 +106,23 @@ export function validatePhysicsConstants(): void {
   // Air control between 0 and 1
   if (c.PLAYER_AIR_CONTROL_FACTOR < 0 || c.PLAYER_AIR_CONTROL_FACTOR > 1) {
     throw new Error(`Invalid PLAYER_AIR_CONTROL_FACTOR: ${c.PLAYER_AIR_CONTROL_FACTOR}`);
+  }
+
+  // The capsule must be TALLER than the crouched one and no taller than the
+  // authored floor clearance. The upper bound is what keeps the camera constant
+  // out of this slot: at 1.65 the standing capsule's underside sits below the
+  // ground slab's top face and every player is pinned at spawn. See
+  // PLAYER_STANDING_HALF_HEIGHT for the measured failure.
+  if (c.PLAYER_STANDING_HALF_HEIGHT <= c.PLAYER_CROUCH_HALF_HEIGHT) {
+    throw new Error(
+      `Invalid PLAYER_STANDING_HALF_HEIGHT: ${c.PLAYER_STANDING_HALF_HEIGHT} `
+      + `(must exceed the crouch half-height ${c.PLAYER_CROUCH_HALF_HEIGHT})`,
+    );
+  }
+  if (c.PLAYER_STANDING_HALF_HEIGHT >= c.PLAYER_EYE_HEIGHT) {
+    throw new Error(
+      `Invalid PLAYER_STANDING_HALF_HEIGHT: ${c.PLAYER_STANDING_HALF_HEIGHT} `
+      + `(must stay below PLAYER_EYE_HEIGHT ${c.PLAYER_EYE_HEIGHT}; that is a camera offset, not a collision half-height)`,
+    );
   }
 }

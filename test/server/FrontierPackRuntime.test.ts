@@ -31,6 +31,8 @@ function makePorts(overrides: Partial<FrontierPackRuntimePorts> = {}) {
     getPlayers: () => players,
     // Open world by default; individual tests narrow this.
     isPositionUsable: () => true,
+    // A flat world at y = 0; the terrain-seating tests raise the ground.
+    getWalkableSurfaceHeightAt: () => 0,
     applyDamageToPlayer: (playerId, amount, sourceId) => {
       damages.push({ playerId, amount, sourceId })
     },
@@ -119,6 +121,72 @@ describe('FrontierPackRuntime population', () => {
 
     // Under target, but not a mob in a wall.
     expect(runtime.getMobCount()).toBe(0)
+  })
+})
+
+describe('FrontierPackRuntime terrain seating', () => {
+  /**
+   * The reported bug: "the enemies aren't invisible, they are just under the
+   * map". The zone table's `center` is a plane at y = 0 while Aurelia's meadow
+   * pad is authored at 2.9 m, so every spawned mob was buried ~3 m down —
+   * alive and chasable, but under the terrain. Only its health bar drew on
+   * screen, because those sprites are `depthTest: false`.
+   */
+  it('proposes spawn positions seated on the walkable surface', () => {
+    // Captured through `isPositionUsable`, which sees the candidate BEFORE
+    // the first tick's re-seat runs — the spawn path in isolation, so the
+    // per-tick snap cannot mask a regression here.
+    const proposedYs: number[] = []
+    const { ports } = makePorts({
+      getWalkableSurfaceHeightAt: () => 2.9,
+      isPositionUsable: (position) => {
+        proposedYs.push(position.y)
+        return true
+      },
+    })
+    const runtime = new FrontierPackRuntime(ports)
+    runtime.setZones([ZONE])
+    runtime.tick(TICK)
+
+    expect(proposedYs.length).toBeGreaterThan(0)
+    expect(proposedYs[0]).toBe(2.9)
+  })
+
+  it('re-seats a walking mob on the terrain under its current x/z', () => {
+    // Sloped ground: 10 cm of height per metre of x. `integrate` moves x and
+    // z only, so without the per-tick re-seat a mob that walks keeps its
+    // spawn height and ends up floating over — or buried under — the hill.
+    const groundAt = (x: number) => x * 0.1
+    const { ports } = makePorts({ getWalkableSurfaceHeightAt: (x) => groundAt(x) })
+    const runtime = new FrontierPackRuntime(ports)
+    runtime.setZones([ZONE])
+    runtime.tick(TICK)
+
+    const mob = runtime.listMobs()[0]
+    expect(mob).toBeDefined()
+    const spawnX = mob.position.x
+    for (let tick = 0; tick < 120; tick += 1) runtime.tick(TICK)
+
+    // Fixture guard: the mob must have actually WALKED, or the assertion
+    // below would pass against a stationary mob even with the snap deleted.
+    expect(Math.abs(mob.position.x - spawnX)).toBeGreaterThan(0.5)
+    expect(mob.position.y).toBe(groundAt(mob.position.x))
+  })
+
+  it('lifts a mob whose current y no longer matches the surface', () => {
+    // The restore path: `importMobState` keeps a saved position verbatim, and
+    // saves written before the fix carry y = 0. Nothing about the mob's x/z
+    // changes when the world under it is raised — the tick has to notice.
+    let surface = 0
+    const { ports } = makePorts({ getWalkableSurfaceHeightAt: () => surface })
+    const runtime = new FrontierPackRuntime(ports)
+    runtime.setZones([ZONE])
+    runtime.tick(TICK)
+    expect(runtime.listMobs()[0].position.y).toBe(0)
+
+    surface = 2.9
+    runtime.tick(TICK)
+    expect(runtime.listMobs()[0].position.y).toBe(2.9)
   })
 })
 

@@ -8,6 +8,9 @@
 
 Am HEAD nachgemessen und **implementiert**, nicht nur geprüft. Belege stehen bei den Punkten.
 
+> **Handover:** `docs/SESSION_HANDOFF_2026-10-05.md` — Stand, offene Rechnung, und welche Dateien
+> von dieser Arbeit sind (der Baum war den ganzen Tag dirty mit fremder Arbeit).
+
 | # | Status heute | Was sich geändert hat |
 |---|---|---|
 | 17 | **Geschlossen** | Server filtert jetzt nach Sichtbarkeit, nicht nach Distanzkugel. `snapshot/ServerVisibility.ts`, Telemetrie unter `/status` → `serverVisibility` |
@@ -32,7 +35,7 @@ den Befund betreffen.
 | # | Behauptung | Nachgemessen | Befund |
 |---|---|---|---|
 | 1 | SoA neben aktivem OOP | **bestätigt** | `EntityRegistry.ts:112` mit `Uint32Array`/`Int32Array`; `EntityManager.ts` hat weiter **155 Aufrufer** im Produktivcode; `DummyEnemySystem.ts` ist 295 KB. Das Nebeneinander ist real und groß. |
-| 3 | Instancing für Props/Voxel/VFX, **null** für NPCs | **bestätigt** | `InstancedMesh` in `AureliaInstancedProps`, `AureliaVoxelLayer`, `VFXMaker`, `VFXSystem`, `ShowcaseLandscape`, `SkyIslands`. In `FrontierPackPresenter`: **null Treffer**, stattdessen `new THREE.Mesh(...)` pro Partikel (`:430`). Der Marker „The real prefab is a Phase 3 follow-up" (`:39`) steht unverändert. |
+| 3 | Instancing für Props/Voxel/VFX, **null** für NPCs | **bestätigt, Ursache behoben 2026-10-05** | `InstancedMesh` in `AureliaInstancedProps`, `AureliaVoxelLayer`, `VFXMaker`, `VFXSystem`, `ShowcaseLandscape`, `SkyIslands`. In `FrontierPackPresenter` stand `new THREE.Mesh(...)` pro Mob (`:430`) und der Docblock erklärte das zur Designentscheidung: *„The real prefab is a Phase 3 follow-up."* **Das war die Fehlannahme** — `renderData` hatte kein Feld, in dem ein Prefab-Name stehen konnte. Jetzt `visualPrefab: string \| null` auf `PackMobArchetype`. |
 | 10 | Terrain vorbildlich, Assets lecken | **bestätigt** | `GltfModelCache.ts:81/84/87` — `cache`, `pending` und `reports` sind drei unbeschränkte `Map`s, die Dispose-Helfer (`:490`) werden nicht für Eviction benutzt. `ResourceManager.soundCache` (`:47`) unbeschränkt. **Kein globales GPU-Budget** (null Treffer). Dagegen `PathfindingSystem.ts:668` ein echter LRU. Beide Hälften stimmen. |
 | 12 | Canvas-Sprite pro Text, kein Atlas | **bestätigt** | `AureliaFrontierWorldBuilder.ts:118-142` — `createLabelSprite` erzeugt pro Label ein eigenes `CanvasTexture` + `SpriteMaterial`. Welt-Raum-Labels existieren (`:580`, `:718`). |
 | 21 | FEHLT, WebGL2 | **bestätigt, aber unpräzise** | `navigator.gpu` / `GPUDevice` / `drawIndexedIndirect` / `mapAsync(`: **null Treffer** im Produktivcode. `THREE.WebGLRenderer` bei `Renderer.ts:12`. Der Status „kein WebGPU" stimmt. Siehe die Korrektur unten. |
@@ -886,8 +889,71 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 |---|---|---|---|---|
 | 1 | SoA statt OOP | TEILWEISE | Kernel + Frontier-SoA existieren, laufen aber neben aktivem OOP-`EntityManager`/`DummyEnemy` | `1-kernel/core/kernel/EntityRegistry.ts` |
 | 2 | Spatial Hash & Throttling | GUT | Echte SoA-Linked-List, 3-Tier-Throttling, Cell-basierter Sleep/Wake; 2 tote Duplikat-Grids | `frontier/FrontierCrowdSystem.ts` |
-| 3 | Hardware Instancing | TEILWEISE | Perfekt für Props/Voxel/VFX, **null** für NPCs (~20 Mesh pro Gegner) | `2-systems/gameplay/systems/frontier/FrontierPackPresenter.ts` |
+| 3 | Hardware Instancing | TEILWEISE, **Problemursache behoben** | Instancing selbst weiter offen — bei **170 Draw Calls für die gesamte Mob-Bevölkerung** liegt der Gewinn unter der Rauschgrenze. Die Ursache des Würfelproblems war kein fehlendes Instancing, sondern ein **Datenmodell**: `renderData` hatte kein Feld für einen Prefab-Namen. Siehe Nachtrag unten | `FrontierPackPresenter.ts` |
 | 4 | Vertex Animation Textures | **vertagt, mit Auslöser** | Null Treffer bleibt. Aber: 170 Mobs gesamt, 1 Mesh pro Mob, und das Frame ist zu 99 % GPU-bound bei 1,1 fps. Die Kopplung an Punkt 3 war eine Fehlannahme über das Ziel | — (vertagt bis ein Prefab existiert) |
+
+---
+
+## Nachtrag — 2026-10-05: Frontier-Mobs sind keine Würfel mehr
+
+Punkt 3 und 4 wurden in einem Zug berührt, und die Begründung hat sich gegenüber der
+ursprünglichen Analyse geändert. Was zuerst wie ein Perf-Thema aussah, war ein **Datenmodell-Problem**:
+
+`PackMobArchetype.renderData` hatte genau `{ meshType, color, geometry }` — und `geometry` ist ein
+`Record<string, unknown>`, also eine Tüte mit Maßen, kein Verweis. **Es gab kein Feld, in dem ein
+Prefab-Name stehen konnte.** Der Renderer hatte deshalb nichts anderes zu greifen als ein
+`BoxGeometry`, und der Docblock im Presenter erklärte das korrekt zu einer Designentscheidung, die
+es nicht war.
+
+Der Presenter zog nie den `PrefabSystem` — zu Recht, das ist der Entity-Pfad. Die Archetyp-Tabelle
+trotzdem nicht zu benutzen war die eigentliche Fehlannahme. Der Vertrag trägt jetzt einen **Namen**,
+nicht den Körper:
+
+```
+visualPrefab: string | null        // PACK_ARCHETYPES, packages/shared-contracts/src/gameplay/frontier-pack.ts
+```
+
+Vier Archetypen, vier verschiedene Gegner, nach **Silhouettenhöhe** gewählt und nicht nach Spezies —
+ein Spieler, der einen Stalker nicht von einem Brute unterscheidet, hat von der Darstellung keinen
+Nutzen:
+
+| Tier | Prefab | Silhouette |
+|---|---|---|
+| `pack_common_low` | `enemy_jungle_stalker` | klein, geduckt, vierbeinig |
+| `pack_common_mid` | `enemy_hollow_stalker` | aufrecht, Zweibeiner — die Standardform |
+| `pack_common_high` | `enemy_tusked_brute` | breitschultrig, Bruiser |
+| `pack_elite` | `enemy_oblivion_warden` | massiv, Boss |
+
+Jeder Körper wird auf 1,8 m normalisiert und mit den Füßen auf den Boden gesetzt, damit die
+Tier-Ordnung aus der Silhouette kommt und nicht aus dem Zufall der Prefab-Authoring-Höhe.
+
+**Was es nicht gibt:** keine Modelldateien im Repo (null `.glb`/`.gltf`/`.fbx`). Die 23 `enemy_*`-Prefabs
+sind prozedurale `compositeMesh`-Körper aus Boxen, Kugeln, Kegeln und Zylindern — die beste
+verfügbare Kunst, und sie ist echt. **Und die Mobs bewegen sich nicht:** die Teile tragen
+`animation: 'wiggle' | 'float'`, aber die innere Gruppe wird nicht angetrieben. Ein Mob mit steifem
+Körper ist ein kleinereres Problem als ein Würfel.
+
+**Drei Fehler, die die Tests erst gefunden haben:**
+
+1. **Die Füße sanken um 7,6 cm.** `present()` überschreibt die Root-Position jeden Frame mit der
+   Snapshot-Position, ein Versatz auf der Root ist damit im ersten Frame wieder weg. Er gehört auf die
+   innere Gruppe — genau die Eigenschaft, für die sie existiert. Danach nochmal 3,9 cm, weil die
+   Root-Skalierung den inneren Versatz mitmultipliziert.
+2. **Der Slot-Recycling-Vergleich verglich mit sich selbst.** `existing.archetypeId` wurde überschrieben
+   und *danach* verglichen, also immer gleich. Ein rekylklter Slot behielt den Körper des Vorgängers —
+   ein Crownspire Elite, der sein Leben lang als Grunt gezeichnet wurde. Zwei Tests fielen um; keiner
+   war beim Lesen als falscher Vergleich erkennbar.
+3. **Ein Aufruf verschwand unbemerkt.** Beim Entfernen der Per-Frame-Skalierung war
+   `applyDamageTint` mitverschwunden, und der „heilt zurück"-Test war grün, weil er volle Gesundheit
+   mit voller Gesundheit verglich. Er prüft jetzt zuerst, dass der Mob überhaupt Schaden genommen hat —
+   eine Restore-Assertion, die den Schaden nie beobachtet, prüft nichts.
+
+**Und die zweite Population, die du gesehen hast:** `spawnDummy` war nicht gesperrt. Das
+Multiplayer-Gate saß nur in `DummyEnemySpawnerEvaluator`, aber `spawnFlyingMask`,
+`spawnRandomDummy` und jeder direkte Aufrufer umgehen den Evaluator. Die Sperre sitzt jetzt am
+Eingang, weil eine Wache, die man sich an jeder Aufrufstelle merken muss, an einer vergessen wird.
+`test/client/gameplay/DummyEnemySpawnGate.test.ts` prüft auch die beiden Fehlrichtungen: dass die
+Sperre in Singleplayer nicht hängen bleibt und dass ein System ohne Prädikat weiter spawnt.
 | 5 | Floating Origin | GUT | FLOAT64-Origin, Hysterese, Re-Entranz-Guard, Self-Test, `?rebase=0`-Bisektierer | `render/world/RenderOriginShift.ts` |
 | 6 | Binäres Netzprotokoll | FEHLT | 100 % JSON bei 60 Hz; Server serialisiert + parst jeden Tick doppelt | `snapshot/SnapshotBroadcast.ts` |
 | 7 | AoI Server-Filtering | TEILWEISE | 72-m-Kugel als O(S×E)-Volliteration; Mob-Packs per `_broadcastAll` an alle | `session/SnapshotFilter.ts` |

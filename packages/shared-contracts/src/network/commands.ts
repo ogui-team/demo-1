@@ -92,7 +92,22 @@ export interface ActionCommandMessage {
 
 export interface PingCommandMessage {
   type: 'PING';
+  /**
+   * The client's own clock reading, echoed back untouched in the PONG so the
+   * client can compute its RTT in its own clock domain. The server must not
+   * subtract this from its own clock: the client's domain is the deterministic
+   * sim clock once the determinism shim is installed and the wall clock before
+   * that, so a cross-domain subtraction measures the shim state, not a round
+   * trip (a shimmed host displayed the raw epoch as its lobby ping).
+   */
   ts: number;
+  /**
+   * The RTT the client measured from the previous PONG echo, in milliseconds.
+   * The server records this as the lobby ping; it never derives one from `ts`.
+   * Absent on the first PING, before any PONG has arrived — the server then
+   * reports 0 rather than inventing a number.
+   */
+  rtt?: number;
 }
 
 export interface InventoryRequestMessage {

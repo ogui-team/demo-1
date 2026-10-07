@@ -1114,11 +1114,20 @@ export class WeaponSystem {
       this.setEquippedWeapon(playerId, weaponId, false, false);
     }
 
+    // Boundary validation on the way IN: a weapon whose own definition says
+    // `magazineSize === -1` is melee/no-magazine and its only honest ammo
+    // values are `-1/-1` (the HUD's `∞` branch). The server is authoritative
+    // for ammo, but a payload that hands a sword a positive magazine — which
+    // is exactly what the shared-per-player server state used to do after
+    // `weapon_equip` relabelled the pistol's block — must not be able to arm
+    // the display path. See `server/src/rules/WeaponRuntime.ts`.
+    const isMeleeNoMagazine = this.definitions.get(weaponId)?.magazineSize === -1;
+
     if (typeof snapshot.currentAmmo === 'number') {
-      weaponState.currentAmmo = snapshot.currentAmmo;
+      weaponState.currentAmmo = isMeleeNoMagazine ? -1 : snapshot.currentAmmo;
     }
     if (typeof snapshot.reserveAmmo === 'number') {
-      weaponState.reserveAmmo = snapshot.reserveAmmo;
+      weaponState.reserveAmmo = isMeleeNoMagazine ? -1 : snapshot.reserveAmmo;
     }
     if (typeof snapshot.isReloading === 'boolean') {
       weaponState.isReloading = snapshot.isReloading;

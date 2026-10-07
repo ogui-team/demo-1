@@ -52,8 +52,43 @@ export const TerrainHeightProvider = {
     return TerrainHeightProvider.sample(x, z, fallback);
   },
 
+  /**
+   * Bake a mesh's vertices into a world-space sampling grid.
+   *
+   * THE CAVEAT IS ENFORCED, NOT DOCUMENTED, because the failure it guards against is
+   * silent and wrong in a way nobody would look for.
+   *
+   * `buildMeshGrid` bakes `local → world` through `mesh.matrixWorld`, so the grid is
+   * in whatever space the mesh is drawn in. For a mesh parented under the active level
+   * group that is RENDER space — the floating origin offsets the group by `-origin` —
+   * while every caller of `sample(x, z)` passes WORLD XZ. Handing back a render-space
+   * height would return terrain heights displaced by up to a whole origin, to any
+   * number of consumers, with no error anywhere.
+   *
+   * A bake cannot simply be corrected at query time: the group's offset CHANGES on
+   * every rebase, so a grid baked once is stale the moment the player walks far enough
+   * to trip one. There is no version of "bake the world positions" that stays true.
+   * So an unshifted mesh is the only thing that may be baked at all.
+   *
+   * Refusing degrades to `hasActiveMesh() === false`, which is the correct signal: the
+   * mesh path is unavailable and `sample` falls through to the analytic base provider.
+   */
   setActiveMesh(mesh: THREE.Mesh | null): void {
-    activeMeshGrid = mesh ? buildMeshGrid(mesh) : null;
+    if (!mesh) {
+      activeMeshGrid = null;
+      return;
+    }
+    if (hasFloatingOriginOffset(mesh)) {
+      console.warn(
+        '[TerrainHeightProvider] setActiveMesh refused: this mesh is under the floating-origin '
+        + 'shift, so a world-space bake would answer in render space while every caller samples '
+        + 'world XZ. The grid cannot be corrected at query time because the offset moves on every '
+        + 'rebase. Using the base height provider instead.',
+      );
+      activeMeshGrid = null;
+      return;
+    }
+    activeMeshGrid = buildMeshGrid(mesh);
   },
 
   hasActiveMesh(): boolean {
@@ -65,6 +100,30 @@ export const TerrainHeightProvider = {
     activeMeshGrid = null;
   },
 };
+
+/**
+ * Is any ancestor of `mesh` carrying a non-identity translation?
+ *
+ * A coarse but sufficient test, and deliberately so. The floating origin sets the
+ * level group's `position` to `-origin`, so a mesh under it has a world position that
+ * differs from its local one. Checking the accumulated translation is cheaper than
+ * importing the shift system into the foundation layer — this file is layer 0 and must
+ * not depend upward — and it cannot produce a false NEGATIVE, which is the direction
+ * that matters: refusing a legal bake is a warning plus a fallback, while accepting an
+ * illegal one is wrong heights.
+ *
+ * A false POSITIVE is possible if a mesh has a legitimate non-identity ancestor
+ * transform, and that costs a warning and a fallback rather than a wrong number.
+ */
+function hasFloatingOriginOffset(mesh: THREE.Object3D): boolean {
+  let node: THREE.Object3D | null = mesh.parent;
+  while (node) {
+    const p = node.position;
+    if (p.x !== 0 || p.y !== 0 || p.z !== 0) return true;
+    node = node.parent;
+  }
+  return false;
+}
 
 function buildMeshGrid(mesh: THREE.Mesh): TerrainHeightGrid {
   const geometry = mesh.geometry;

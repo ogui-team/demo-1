@@ -42,6 +42,22 @@ import {
 } from '@shared/contracts'
 import type { AureliaStructureBox } from '@shared/contracts'
 
+// The builder fetches tiled surface textures for water/roof/stone materials, and the
+// library throws when the environment has no 2D canvas (`2D context unavailable`) —
+// which jsdom without the `canvas` package never has. Geometry is what this file
+// asserts, so the render-only dependency is replaced the same way `getEngineScene`
+// is stubbed below: a bare `THREE.Texture` satisfies every use site (wrap mode
+// assignment and material `map:`), and it cannot influence which colliders get
+// declared. Every other export is kept via `importOriginal` — `PrefabSystem` shares
+// this module and would otherwise lose `getSurfaceSwatch` / `resolveSurfaceFamily`.
+// Before this mock existed the parity assertions below could not run at all — the
+// build died in `createCanvas` first, which is this file's own "the guard was
+// blind" failure mode one layer down.
+vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/2-systems/render/textures/SurfaceTextureLibrary')>()
+  return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() }
+})
+
 /** What the builder produced, captured at the moment it declared its geometry. */
 interface BuiltGeometry {
   boxes: AureliaStructureBox[]

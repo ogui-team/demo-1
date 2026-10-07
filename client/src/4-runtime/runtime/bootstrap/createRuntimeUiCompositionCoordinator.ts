@@ -1869,6 +1869,7 @@ export async function createRuntimeUiCompositionCoordinator(
           roundDurationSec: config.roundDurationSec,
           maxPlayers: config.maxPlayers,
           botCount: config.botCount,
+          persistent: config.persistent,
           wsUrl,
           httpUrl,
           backendFingerprint,

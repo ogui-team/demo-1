@@ -246,6 +246,20 @@ export class MeshBindingTable {
     return false;
   }
 
+  /**
+   * Push WORLD-space kernel positions onto the bound meshes.
+   *
+   * The buffer holds raw world coordinates, and that is correct only because
+   * entity meshes are parented OUTSIDE `RenderOriginShift`'s level group —
+   * AGENTS.md §4b: level geometry reports render space, entities report world
+   * space, and both are the truth for their own subtree. A mesh bound while
+   * living UNDER the shifted level group would sit in two spaces at once: the
+   * level would move with a rebase and this write would not.
+   *
+   * The space is a property of the PARENT, so whoever parents a bound mesh
+   * owns this contract; this method can neither see the parent's shift state
+   * nor check it.
+   */
   syncFromPositionBuffer(positionBuffer: Float32Array, registry: EntityRegistry): void {
     for (const binding of this.bindings.values()) {
       const dense = registry.getDenseIndex(binding.handle);

@@ -13,6 +13,8 @@ interface ApplyActivePlayerMovementOptions<TPlayer extends TickRuntimePlayer> {
   tick: number;
   config: MovementRuntimeConfig;
   resolveMovement: (playerId: string, position: Vec3, desiredMovement: Vec3, radius: number, playerHalfHeight: number) => Vec3;
+  /** See `ApplyPlayerMovementStepOptions.sampleGroundHeight` — terrain maps only. */
+  sampleGroundHeight?: (position: Vec3) => number | null;
   refreshPlayerStatusMovementModifier: (player: TPlayer, now: number) => void;
   syncPlayerEntity: (playerId: string) => void;
 }
@@ -59,6 +61,7 @@ export function applyActivePlayerMovement<TPlayer extends TickRuntimePlayer>(opt
       tick: options.tick,
       config: options.config,
       resolveMovement: options.resolveMovement,
+      sampleGroundHeight: options.sampleGroundHeight,
       refreshPlayerStatusMovementModifier: options.refreshPlayerStatusMovementModifier,
       syncPlayerEntity: options.syncPlayerEntity,
     });

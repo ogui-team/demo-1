@@ -4,6 +4,7 @@ import type { Entity, Vector3 } from '../../1-kernel/core/Entity';
 import type { NetworkSyncSystem } from '../../3-network/network/NetworkSyncSystem';
 import type { PhysicsSystem } from '../../2-systems/gameplay/systems/physics/PhysicsSystem';
 import { getCameraStateAdapter, setCameraAuthority } from '../../2-systems/camera/CameraStateAdapter';
+import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 
 interface PlayerPossessionServiceConfig {
   networkSyncSystem: NetworkSyncSystem;
@@ -42,6 +43,15 @@ interface PhysicsBodyLike {
 
 const DEFAULT_POSSESSION_OFFSET: Vector3 = { x: 0, y: 0, z: 0 };
 const ZERO_VECTOR: Vector3 = { x: 0, y: 0, z: 0 };
+
+/**
+ * The floating origin, when there is not one.
+ *
+ * Frozen so a stray write cannot corrupt every later probe — `getGroundHeightAtWorldPosition`
+ * reads it on each possession, and these methods destructure it into arithmetic rather
+ * than mutating it.
+ */
+const ZERO_ORIGIN: Readonly<{ x: number; y: number; z: number }> = Object.freeze({ x: 0, y: 0, z: 0 });
 const GRAVITY_RESTORE_DELAY_MS = 100;
 
 export class PlayerPossessionService {
@@ -62,9 +72,12 @@ export class PlayerPossessionService {
   /**
    * Seed the kernel position store, if this service was given one.
    *
-   * A no-op without a bridge, which is the same degradation the launch path
-   * accepts: the entity is positioned correctly either way, so the worst case is
-   * the old visual bug rather than a failed spawn.
+   * WORLD space, and it has to stay world space: this buffer is what entity meshes are
+   * positioned from, so a render-space value here would place the player's own model
+   * a whole origin away from the physics body that was just moved to the same
+   * coordinates.
+   *
+   * A no-op without a bridge, which is the same degradation the launch path accepts.
    */
   private seedKernelPosition(position: { x: number; y: number; z: number }): void {
     if (!this.syncKernelPlayerPosition) return;
@@ -320,13 +333,35 @@ export class PlayerPossessionService {
     }, GRAVITY_RESTORE_DELAY_MS);
   }
 
+  /**
+   * The world-space ground height under a world-space point.
+   *
+   * THE PROBE HAS TO HAPPEN IN THE SPACE THE GEOMETRY IS IN, THEN COME BACK.
+   *
+   * `applyRenderOriginToLevelGroup` offsets the active level group by `-origin`, so
+   * every mesh in the scene reports `matrixWorld` in RENDER space. A `Raycaster` works
+   * entirely in the space its targets live in, so a ray cast from a WORLD-space origin
+   * against render-space geometry is a ray pointed at the wrong place — and its
+   * `point.y` comes back in render space, which is then used as a world altitude.
+   *
+   * Step in, cast, step back. The round trip is written out rather than hidden because
+   * a hidden one is what this was: the two spaces coincide whenever `origin` is the
+   * identity, which is every fresh editor session and every launch before the first
+   * rebase, so the code looked correct and was wrong only after a walk.
+   */
   private getGroundHeightAtWorldPosition(worldPosition: THREE.Vector3): number | null {
     const scene = Engine.getEngineScene();
     if (!scene) {
       return null;
     }
 
-    const raycaster = new THREE.Raycaster(worldPosition.clone(), new THREE.Vector3(0, -1, 0), 0, 1000);
+    const shift = this.getRenderOriginShift();
+    const renderOrigin = new THREE.Vector3(
+      worldPosition.x - shift.x,
+      worldPosition.y - shift.y,
+      worldPosition.z - shift.z,
+    );
+    const raycaster = new THREE.Raycaster(renderOrigin, new THREE.Vector3(0, -1, 0), 0, 1000);
     const candidates: THREE.Object3D[] = [];
     scene.traverseVisible((object) => {
       if (object instanceof THREE.Mesh) {
@@ -339,7 +374,24 @@ export class PlayerPossessionService {
       return null;
     }
 
-    return intersections[0].point.y;
+    return intersections[0].point.y + shift.y;
+  }
+
+  /**
+   * The current floating origin, or the identity when there is none.
+   *
+   * `currentOriginShift()` answers `null` until a shift is installed, and the identity
+   * is exactly the pre-rebase behaviour — so "no shift yet" and "shift at the origin"
+   * collapse into the same correct value without a branch at the call sites.
+   */
+  private getRenderOriginShift(): { x: number; y: number; z: number } {
+    const shift = OriginRebaseSystem.currentOriginShift();
+    if (!shift) return ZERO_ORIGIN;
+    return {
+      x: shift.getOriginX(),
+      y: shift.getOriginY(),
+      z: shift.getOriginZ(),
+    };
   }
 
   private applyPlayerWorldSpawn(player: Entity, cameraWorldPos: THREE.Vector3, yOffset: number): void {
@@ -352,20 +404,33 @@ export class PlayerPossessionService {
     // materializes at standing height above the ground — never at the raw
     // (potentially sky-high) editor camera altitude. The camera altitude is
     // only used as a fallback when no ground exists below (void maps).
+    //
+    // `getGroundHeightAtWorldPosition` answers in WORLD space, which is what the four
+    // consumers below all require.
     const safeGroundHeight = this.getGroundHeightAtWorldPosition(cameraWorldPos);
     const targetWorldY = safeGroundHeight !== null
       ? safeGroundHeight + 1.0
       : cameraWorldPos.y + yOffset;
 
-    const worldSpawnVector = new THREE.Vector3(cameraWorldPos.x, targetWorldY, cameraWorldPos.z);
-    const localSpawnVector = mapRoot
-      ? mapRoot.worldToLocal(worldSpawnVector.clone())
-      : worldSpawnVector.clone();
-
+    // WORLD, AND IT STAYS WORLD. This used to be routed through
+    // `mapRoot.worldToLocal(...)`, which subtracts the floating origin a SECOND time —
+    // once inside the ground probe and again here — and the result was then handed to
+    // `player.setPosition`, `forceLocalState`, `seedKernelPosition` and the Rapier body.
+    //
+    // All four are world-space consumers: `seedKernelPosition` writes the kernel
+    // position buffer that entity meshes are drawn from, and `forceLocalState` sends
+    // the value to the server as authoritative. So the player was being placed up to a
+    // whole origin away from the camera they were taking over from — a silent
+    // misplacement, again only after a rebase.
+    //
+    // The reason this survived so long is the `localToWorld` a few lines below, applied
+    // to `localSpawnVector` purely to draw the magenta debug line. That line was
+    // therefore the ONE thing in the method that was right, and it is a debug overlay
+    // nobody looks at.
     const spawnPos: Vector3 = {
-      x: localSpawnVector.x,
-      y: localSpawnVector.y,
-      z: localSpawnVector.z,
+      x: cameraWorldPos.x,
+      y: targetWorldY,
+      z: cameraWorldPos.z,
     };
 
     const rotation = player.getRotation();
@@ -380,12 +445,11 @@ export class PlayerPossessionService {
     this.stabilizePhysicsAfterPossession(player.id, spawnPos);
     this.lastPossessedEntityId = player.id;
 
-    const spawnWorldVector = mapRoot
-      ? mapRoot.localToWorld(localSpawnVector.clone())
-      : localSpawnVector.clone();
+    // Straight from the spawn position now that it is world: no round trip, so the
+    // line can no longer disagree with the placement it is annotating.
     this.drawDebugLine(
       { x: cameraWorldPos.x, y: cameraWorldPos.y, z: cameraWorldPos.z },
-      { x: spawnWorldVector.x, y: spawnWorldVector.y, z: spawnWorldVector.z },
+      { x: spawnPos.x, y: spawnPos.y, z: spawnPos.z },
     );
   }
 

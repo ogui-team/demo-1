@@ -131,6 +131,30 @@ export function bootstrapGameplayInteractionStack(
 
   bindEngineInteractionStack({ interactionManager, pickupSystem });
 
+  // `PickupSystem` gates both `update()` and `handleKeyDown()` on an `_enabled`
+  // latch that only `enablePlayRuntimeLifecycle` ever sets — and on the live route
+  // that never runs. `Engine.start()` calls `resumeRuntimeLifecycle()` exactly once,
+  // at boot, while the engine is still in `editor` mode, so it takes the EDITOR
+  // branch; `pickupSystem.enable()` has no other caller in `client/src`. The
+  // symptom was a proximity highlight drawing around a dropped chest and E doing
+  // nothing at all: `InteractionManager` has no such latch and ticks happily, so
+  // the box appeared while the system that serves the keypress stayed dark.
+  //
+  // Enabled HERE rather than by teaching the lifecycle manager about mode
+  // transitions, because doing the latter properly re-enables `playController` and
+  // `physGunSystem` too — a different subsystem's blast radius, and one that a
+  // `stop()`/`start()` cycle leaves broken anyway (`stop` disables, `start` only
+  // re-enables when already in play).
+  //
+  // SAFE IN THE EDITOR, which is the only thing this argument has to survive: the
+  // prompt requires a proximity target, a proximity target requires
+  // `InteractionManager.update()`, and that tick is gated on
+  // `Engine.isEngineInPlayMode()`. So there is no target outside play mode and
+  // therefore nothing for an enabled system to draw. The latch is not what makes
+  // the prompt play-only — it is one layer further down, and that layer was always
+  // correct.
+  pickupSystem.enable();
+
   // Teardown is symmetric with construction: `PickupSystem.destroy()` removes the
   // DOM prompt AND disposes the sprite's canvas texture, and `HighlightSystem`
   // owns a `LineSegments` it added to `scene`. Leaking either across a

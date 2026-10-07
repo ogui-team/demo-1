@@ -152,4 +152,42 @@ describe('InputRouter', () => {
     expect(router.getCurrentContext()).toBe('ui')
     expect(router.getActiveRaycastLayers()).toEqual(expect.any(Array))
   })
+
+  it('routes KeyR to combatSystem in game context even though playController answers true for every key', () => {
+    // Regression guard for the dead reload key: `PlayController.handleKeyDown`
+    // ingests every key and returns `true` unconditionally, so while it sat
+    // BEFORE `combatSystem` in the game-context `||` chain it swallowed `KeyR`
+    // and `tryManualReload` was never reached — a reload handler that was
+    // constructed, bound and unit-tested, and could not fire from a key press.
+    // The chain order is the fix; this test fails if the two swap back.
+    const canvas = document.createElement('canvas')
+    document.body.appendChild(canvas)
+    const playController = { handleKeyDown: vi.fn(() => true) }
+    // Mimics the real combatSystem: claims KeyR (and digits), declines the rest.
+    const combatSystem = { handleKeyDown: vi.fn((e: KeyboardEvent) => e.code === 'KeyR') }
+    // Context BEFORE construction: switching it afterwards fires the router's
+    // `onContextChange` subscription, which arms the 300 ms input gate and
+    // makes every immediate dispatch return `true` from `isInputBlocked`
+    // without invoking a single handler.
+    setContext('game')
+    const router = new InputRouter({ canvas, playController, combatSystem, enableDebugOverlay: false })
+
+    try {
+      expect(router.getCurrentContext()).toBe('game')
+
+      const reload = new KeyboardEvent('keydown', { code: 'KeyR', key: 'r' })
+      expect(router.handleKeyDown(reload)).toBe(true)
+      expect(combatSystem.handleKeyDown).toHaveBeenCalledWith(reload)
+      expect(playController.handleKeyDown).not.toHaveBeenCalledWith(reload)
+
+      // Keys combatSystem declines must still reach playController: only the
+      // handlers' relative order changed, not who ultimately sees a key.
+      const move = new KeyboardEvent('keydown', { code: 'KeyW', key: 'w' })
+      router.handleKeyDown(move)
+      expect(playController.handleKeyDown).toHaveBeenCalledWith(move)
+    } finally {
+      router.destroy()
+      setContext('editor')
+    }
+  })
 })

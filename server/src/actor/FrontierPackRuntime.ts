@@ -107,6 +107,25 @@ export interface FrontierPackRuntimePorts {
    * times, and 50 mobs make it fifty times more likely.
    */
   isPositionUsable: (position: Vec3, radius: number) => boolean;
+  /**
+   * The walkable surface height at (x, z), in metres. Mob Y is a FOOT
+   * position, and the feet must be ON THE TERRAIN.
+   *
+   * The zone table carries `center: { x, y: 0, z }` — a plane at zero — and
+   * spawning mobs on that plane put every one of them UNDER Aurelia's raised
+   * ground (the meadow pad alone is authored at 2.9 m): alive, ticked,
+   * chasable, raycastable, but buried below the visible surface. Only the
+   * health bars showed through, because those sprites draw with
+   * `depthTest: false`. "The enemies are under the map" was this port not
+   * existing — the player spawn anchors had the identical `y: 1` bug and the
+   * identical fix (see `sessionContracts.createAureliaFrontierSpawnPoints`),
+   * and the pack never got it.
+   *
+   * A port, not a direct import of `getAureliaWalkableSurfaceHeightAt`, for
+   * the reason every other edge here is a port: the terrain formula is world
+   * data — the outside — and its tests need to hand the runtime a world.
+   */
+  getWalkableSurfaceHeightAt: (x: number, z: number) => number;
   /** Seeded PRNG in [0, 1). `Math.random()` is forbidden — see the mob module. */
   random: () => number;
   /** Session id, used to make object ids unique. */
@@ -383,6 +402,7 @@ export class FrontierPackRuntime {
 
     for (const mob of this.mobs.values()) {
       this.integrate(mob, dt);
+      this.snapToWalkableSurface(mob);
     }
 
     this.resolveMelee(players);
@@ -611,10 +631,19 @@ export class FrontierPackRuntime {
         originZ = zone.center.z + Math.sin(spawnerAngle) * spawnerSpread;
       }
       const effectiveRadius = zone.spawnerCount > 0 ? zone.spawnRadius : zone.radius;
+      const candidateX = originX + Math.cos(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001));
+      const candidateZ = originZ + Math.sin(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001));
+      // SEATED ON THE WALKABLE SURFACE, not on the zone's zero plane.
+      //
+      // `y: zone.center.y` was `y: 0` in everything but name, and Aurelia's
+      // ground is not at 0 — the meadow pad is authored at 2.9 m, so every
+      // mob spawned ~3 m BURIED. The height is a QUERY of the same formula
+      // the terrain mesh and the player spawn anchors derive from, so mesh,
+      // floor and mob agree by construction rather than by agreement.
       const candidate: Vec3 = {
-        x: originX + Math.cos(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001)),
-        y: zone.center.y,
-        z: originZ + Math.sin(angle) * distance * (effectiveRadius / Math.max(zone.radius, 0.001)),
+        x: candidateX,
+        y: this.ports.getWalkableSurfaceHeightAt(candidateX, candidateZ),
+        z: candidateZ,
       };
       if (this.ports.isPositionUsable(candidate, radius)) return candidate;
     }
@@ -878,6 +907,26 @@ export class FrontierPackRuntime {
   }
 
   /**
+   * Re-seat a mob's feet on the surface under its CURRENT x/z.
+   *
+   * `integrate` moves x and z only — a horizontally-projected step is what
+   * makes chase speed readable — so Y never changes on its own: a mob that
+   * walked down a hill would keep its spawn height and hang in the air, and a
+   * mob restored from a save written before this snap (y = 0) would stay
+   * buried for the life of the session. Y is therefore not simulated, it is
+   * QUERYED, once per mob per tick.
+   *
+   * Runs after `integrate` rather than inside it so it also covers positions
+   * written elsewhere: `resolveSeparation` runs before both, and a mob in
+   * `attack` returns from `integrate` early without ever reaching the move.
+   * The SoA arrays and the snapshot read from `mob.position`, so nothing
+   * downstream needs to know this happened.
+   */
+  private snapToWalkableSurface(mob: FrontierPackMob): void {
+    mob.position.y = this.ports.getWalkableSurfaceHeightAt(mob.position.x, mob.position.z);
+  }
+
+  /**
    * Melee resolution.
    *
    * Server-side on purpose: the client sends a fire *intent*, the server tests
@@ -1114,10 +1163,11 @@ export class FrontierPackRuntime {
       // Aim at the mob's centre, not its feet. Testing the feet means a shot
       // that visibly passes through the chest misses.
       //
-      // `mob.position.y` IS the feet: the spawn sets it to the zone's plane
-      // height and `integrate` only ever writes x and z. The body then spans
+      // `mob.position.y` IS the feet: `findSpawnPosition` seats it on the
+      // walkable surface and `snapToWalkableSurface` re-seats it every tick
+      // (`integrate` still writes x and z only). The body then spans
       // `y … y + 2*halfExtents.y` — 1.8 m for a grunt — so its centre is one
-      // half-height above the origin value.
+      // half-height above the feet value.
       //
       // Using the feet as the centre is not a small offset. `sanitizeOrigin`
       // hands the ray the shooter's EYE height, 1.65 m, and the height test

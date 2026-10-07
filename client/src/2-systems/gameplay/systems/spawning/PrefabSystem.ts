@@ -256,6 +256,7 @@ const PREFAB_SURFACE_TINTS: Record<SurfaceTextureFamily, PrefabSurface> = {
   brick: { textureKey: 'brick', tint: 0xffffff, roughness: 0.84, metalness: 0.03 },
   metal: { textureKey: 'metal', tint: 0xffffff, roughness: 0.42, metalness: 0.72 },
   roof: { textureKey: 'roof', tint: 0xffffff, roughness: 0.8, metalness: 0.05 },
+  water: { textureKey: 'water', tint: 0xffffff, roughness: 0.3, metalness: 0.1 },
 };
 
 /**

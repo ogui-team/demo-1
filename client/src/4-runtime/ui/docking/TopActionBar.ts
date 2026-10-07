@@ -159,17 +159,21 @@ export class TopActionBar {
     this.keepSimulationButton.title = 'Stop PIE and keep validated runtime changes in the editor world';
     this.playControlHost = document.createElement('div');
     this.playControlHost.dataset.uiInteractive = 'true';
-    // Below the admin toggle, not on top of it.
+    // Below the HUD gutter, as its own row.
     //
-    // The admin button is permanently pinned at `top:12px; right:12px` and
-    // visible in every mode. This host sat at `top:8px; right:12px` — eight
-    // pixels higher on the same edge — so for the whole duration of a PIE
-    // session the stop controls were drawn underneath the admin button and the
-    // two controls fought over the same corner.
+    // This used to be `top:8px` and therefore underneath the ADMIN button,
+    // which was pinned at `top:12px; right:12px` — for the whole duration of a
+    // PIE session the stop controls and the admin toggle fought over the same
+    // corner. The second row was the right answer rather than a narrower
+    // offset: PIE controls only exist while a session is running, so the
+    // collision was permanent during exactly the window where the stop buttons
+    // matter most.
     //
-    // A second row is the right answer rather than a narrower offset: PIE
-    // controls only exist while a session is running, so the collision is
-    // permanent during exactly the window where the stop buttons matter most.
+    // The admin toggle has since moved left, to `right:176px`, to clear the
+    // player roster (see `AdminPanelUI.bindEditorHeaderButton`) — so this row
+    // no longer sits under it. It stays a second row anyway: at `top:12px` it
+    // would move into the roster's own footprint (`top:14px; right:14px`, up to
+    // 150px wide), which is the collision this row already escaped once.
     this.playControlHost.style.cssText = 'display:none;position:fixed;top:44px;right:12px;z-index:1205;gap:6px;align-items:center;pointer-events:auto;';
     this.playControlHost.append(this.playStopButton, this.keepSimulationButton);
     document.body.appendChild(this.playControlHost);

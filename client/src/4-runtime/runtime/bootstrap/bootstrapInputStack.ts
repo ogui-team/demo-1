@@ -210,7 +210,7 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
   inputRouter.setPhysGun(Engine.getPhysGunSystem() ?? undefined);
 
   // The E key. `handleKeyDown`'s game-context chain runs
-  // `physGun → interactionSystem → toolbarSystem → gameMode → play → combat`,
+  // `physGun → interactionSystem → toolbarSystem → gameMode → combat → play`,
   // and `interactionSystem` was the ONE routed slot with no setter at all — it
   // was only ever set through `InputRouterConfig` by `EngineBootstrapper`, the
   // path the app does not boot through. So the chain invoked `undefined`,

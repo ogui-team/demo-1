@@ -41,7 +41,24 @@ export interface MovementRuntimeConfig {
   playerAirControlFactor: number;
   playerCollisionRadius: number;
   playerCrouchHalfHeight: number;
-  playerEyeHeight: number;
+  /**
+   * STANDING capsule half-height — the collision body, measured from the entity's
+   * centre (the arena maps' spawn points at y = 1 rest on a ground slab whose top
+   * face is y = 0 through a capsule of half-height 1).
+   *
+   * RENAMED FROM `playerEyeHeight`, and the rename is the fix rather than a
+   * tidy-up. This field was only ever read as the capsule half-height handed to
+   * `resolveMovement`, and it was fed `PLAYER_EYE_HEIGHT` — a camera offset — so
+   * the standing capsule reached 0.65 BELOW the ground it stood on, the slab
+   * counted as a blocker, and `resolveMovement` had no legal candidate anywhere.
+   * The authoritative velocity was then written as exactly `0,0,0` on every
+   * tick, which is a player who cannot move and a log full of nothing.
+   *
+   * A field named for one quantity and read as another is how that survived
+   * review; the eye height is still correct for muzzle origins and bot aim, which
+   * live in `playerValidationRuntime` and read `PLAYER_EYE_HEIGHT` directly.
+   */
+  playerStandingHalfHeight: number;
 }
 
 interface SanitizePlayerInputOptions {
@@ -59,6 +76,20 @@ interface ApplyPlayerMovementStepOptions<TPlayer extends MovementRuntimePlayer> 
   tick: number;
   config: MovementRuntimeConfig;
   resolveMovement: (playerId: string, position: Vec3, desiredMovement: Vec3, radius: number, playerHalfHeight: number) => Vec3;
+  /**
+   * The terrain floor, in the same CONVENTION as `player.groundHeight` — the
+   * capsule-centre height the clamp below snaps to — sampled at the position
+   * the step just resolved to. `null` (or a non-finite value) means "this map
+   * has no terrain"; the spawn-constant floor then applies, which is correct
+   * for the arena maps' slab.
+   *
+   * Without this the server writes `groundHeight` only at spawn/respawn and
+   * simulates the whole map as a flat plane at spawn height: authoritative Y
+   * ignores the landscape while the client's prediction follows it, and every
+   * snapshot drags players off the hills they are standing on — sunk into
+   * slopes, floating over dips. See `GameSession.tick` for the Aurelia wiring.
+   */
+  sampleGroundHeight?: (position: Vec3) => number | null;
   refreshPlayerStatusMovementModifier: (player: TPlayer, now: number) => void;
   syncPlayerEntity: (playerId: string) => void;
 }
@@ -206,8 +237,20 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
       z: nextVelocity.z * step,
     },
     config.playerCollisionRadius,
-    crouchRequested ? config.playerCrouchHalfHeight : config.playerEyeHeight,
+    crouchRequested ? config.playerCrouchHalfHeight : config.playerStandingHalfHeight,
   );
+
+  // Terrain, sampled at the RESOLVED position and BEFORE the clamp: the
+  // clamp below must decide against the ground the player just walked onto,
+  // and this sample becomes `player.groundHeight` for the NEXT tick's
+  // grounded check — which compares the current position, i.e. exactly this
+  // one. One sample, both reads exact.
+  if (options.sampleGroundHeight) {
+    const sampledGroundHeight = options.sampleGroundHeight(resolvedPosition);
+    if (sampledGroundHeight !== null && Number.isFinite(sampledGroundHeight)) {
+      player.groundHeight = sampledGroundHeight;
+    }
+  }
 
   if (resolvedPosition.y <= player.groundHeight + PHYSICS_CONSTANTS.GROUND_DETECTION_THRESHOLD) {
     resolvedPosition.y = player.groundHeight;

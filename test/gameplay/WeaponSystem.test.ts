@@ -178,5 +178,46 @@ describe('WeaponSystem', () => {
     expect(weaponSystem.getEquipped('player1')).toBeUndefined()
     expect(weaponSystem.getDiagnostics().trackedPlayers).toBe(0)
   })
+
+  it('refuses authoritative ammo that contradicts a melee weapon -1 sentinel', () => {
+    // The live bug: the server kept ONE ammo block per player, so equipping
+    // the Frontier Shortsword after the pistol pushed `{currentAmmo: 12,
+    // reserveAmmo: 96}` under the sword's id — and the HUD, whose only melee
+    // branch is `=== -1`, rendered "12 of 96 reserve" for a blade. The server
+    // now sends `-1/-1`; this guards the import boundary itself so a payload
+    // that still claims a magazine cannot arm the display path.
+    const meleeDefinition: WeaponDefinition = {
+      ...pistolDefinition,
+      name: 'Frontier Shortsword',
+      magazineSize: -1,
+      reserveAmmoCap: -1,
+      autoReload: false,
+      reloadTime: 0,
+    }
+    weaponSystem.registerWeapon('shortsword', meleeDefinition)
+
+    const accepted = weaponSystem.syncAuthoritativeAmmoState('player1', 'shortsword', {
+      currentAmmo: 12,
+      reserveAmmo: 96,
+    })
+
+    expect(accepted).toBe(true)
+    expect(weaponSystem.getCurrentAmmo('player1')).toBe(-1)
+    expect(weaponSystem.getReserveAmmo('player1')).toBe(-1)
+  })
+
+  it('imports authoritative ammo unchanged for a magazine weapon', () => {
+    weaponSystem.registerWeapon('test_pistol', pistolDefinition)
+
+    const accepted = weaponSystem.syncAuthoritativeAmmoState('player1', 'test_pistol', {
+      currentAmmo: 3,
+      reserveAmmo: 9,
+      isReloading: false,
+    })
+
+    expect(accepted).toBe(true)
+    expect(weaponSystem.getCurrentAmmo('player1')).toBe(3)
+    expect(weaponSystem.getReserveAmmo('player1')).toBe(9)
+  })
 })
 

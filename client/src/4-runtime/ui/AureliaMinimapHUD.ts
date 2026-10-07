@@ -20,12 +20,33 @@
  *
  * WHERE IT SITS
  * -------------
- * Bottom-left. NOT top-right, and that is a measured decision rather than a
- * taste one: `NetGraph` occupies `top:46px right:14px` and the debug overlay
- * family lives above it. A minimap in the top-right corner would sit underneath
- * a diagnostics panel that is open by default during development, and the map
- * would be invisible exactly when someone is debugging. Bottom-left is free:
- * `FrontierJobHUD` is bottom-centre and the vendor HUD is bottom-right.
+ * Top-left (`left:18px; top:18px`), owning the whole top of the left column.
+ *
+ * It used to sit bottom-left, where it covered the quest tracker button
+ * (`left:18px; bottom:96px` — inside the map's 18..208 band) at z 7950 against
+ * the tracker's 7900. It is now top-left, and the two widgets that used to own
+ * that corner were moved rather than left underneath it:
+ *
+ *   - `FrontierJobHUD` sat at `left:18px; top:78px` and moved to `top:226px`
+ *     (18 gutter + 190 map + 18 gap). Job and faction data is gameplay
+ *     information; a map drawn over it is not an improvement.
+ *   - The tracker button and the health panel keep the bottom-left to
+ *     themselves now that the map has left.
+ *
+ * Top-right is not an option and never was: `NetGraph` occupies
+ * `top:46px right:14px`, the player roster owns `top:14px right:14px`, and the
+ * ADMIN button (`top:12px right:12px`) is pinned above both. That cluster is a
+ * budgeted corner — see the roster's own note in `HUDSystem`.
+ *
+ * WHAT THE MOVE COSTS, STATED HONESTLY: `DebugOverlay` (F2) is anchored
+ * `top:12px left:12px` at z 9100, so while it is open it covers this map — the
+ * exact trade the old comment called out for the top-right corner, now paid on
+ * the left instead. It is closed by default; the HUD's own FPS line
+ * (`HUDSystem.debugEl`, `top:46px left:14px`) has no call site for
+ * `setDebugVisible` and therefore never shows. The compass strip is
+ * top-centre (`left:50%`, `min(680px,72vw)`), whose left edge is past x=208 on
+ * any viewport wider than ~1100px — below that the strip's end and this map
+ * can meet, and the map keeps the corner (z 7950 over the compass's 7900).
  */
 
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
@@ -35,9 +56,16 @@ import {
   bakeAureliaTerrainMap,
   createLocalMapView,
   listMapZones,
+  readCompassBearing,
   type AureliaBakedMap,
   type AureliaMapView,
 } from '../runtime/coordinators/AureliaMapProjection';
+// The director that owns both maps feeds the world-map's player arrow through
+// its own port and cannot add an import of the projection module without
+// growing the domain-leakage ratchet — a ceiling this migration is keeping
+// flat. It already imports this module, so re-export the conversion by binding
+// name: one home (the projection module), zero new domain tokens.
+export { readCompassBearing };
 import {
   drawAureliaRoads,
   drawBakedTerrain,
@@ -67,7 +95,7 @@ const STYLE = {
   root: [
     'position:fixed',
     'left:18px',
-    'bottom:18px',
+    'top:18px',
     // Below the loading overlay (12000) so the map never covers a build bar, and
     // above the gameplay HUD (7900) so it is not hidden behind a panel.
     'z-index:7950',
@@ -264,10 +292,11 @@ export class AureliaMinimapHUD {
     const position = player.getPosition();
     if (!Number.isFinite(position.x) || !Number.isFinite(position.z)) return null;
     const rotation = player.getRotation();
-    // The entity's yaw is the facing direction, which is what the compass frame
-    // wants. Falling back to 0 when it is unavailable would point the arrow
-    // north on every frame the rotation has not been written yet.
-    const bearing = Number.isFinite(rotation?.y) ? rotation.y : 0;
+    // `rotation.y` is the THREE.js camera yaw (forward = (-sin yaw, -cos yaw));
+    // the compass frame every frontier HUD uses is its mirror (atan2(dx, -dz)),
+    // so the arrow must be fed the negated, normalised value. Feeding the raw
+    // yaw points the needle on the wrong side of the map at every diagonal.
+    const bearing = readCompassBearing(rotation);
     return { x: position.x, y: position.y, z: position.z, bearing };
   }
 

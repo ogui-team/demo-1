@@ -110,6 +110,268 @@ lookup" rule is the same story: it would be precise to write and it has never
 fired on this codebase, because `player-id.ts` and `character-store.ts` both got
 it right. Rules here encode shapes that have **already cost a session**.
 
+### The divisor that deletes the feature (2026-10-06)
+
+Reported as a rendering bug: *"the trees disappear when I turn my camera."*
+The cull path was measured first and was **completely correct** — walker
+consistent, zero contradictions between the tested sphere and the object's real
+world position, `space: 'render'` translation right, three's own frustum test
+right. There was nothing to find there, because **there was nothing to draw.**
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Trees, ferns and the deep-forest thicket do not exist anywhere on the map | the tree loop, the density function, and every cull entry — all individually correct | `AURELIA_TERRAIN_CONFIG.worldHalf` was `5000` while `AURELIA_WORLD_HALF` is `512`. `nx = x / worldHalf` therefore never exceeds `0.1024`, so every `smoothstep(0.3, 0.95, nx)` band evaluates to `0` on the entire map: forest density ≡ 0, all 5200 tree candidates rejected at `density < 0.08`, no `tree-trunk` batch ever created. |
+| …and the same edit flattened the whole world | the heightfield still returned finite numbers, and the server returned the same ones | the spine, downs, forest band, ocean basin and edge rampart are the *same* normalised bands, so all of them vanished too: terrain relief collapsed from `98.8 m` to `7.0 m` — a plane with no ocean, no mountains and no rampart. |
+
+Measured on the exact module webpack bundles (the alias points at **src**, not
+`dist`, and so does the server's `tsconfig`), not inferred:
+
+```
+worldHalf 5000 -> density max 0.0000 | 0.0% of the map >= 0.08 | 0.0% > 0.35 | relief 7.0 m | no ocean
+worldHalf 512  -> density max 1.0000 | 25.1% >= 0.08           | 17.7% > 0.35 | relief 98.8 m | ocean present
+```
+
+Three rules, and the middle one is the reason no authority check caught it:
+
+- **A normalisation denominator is a fact about the world, not a tuning knob.**
+  Band edges authored as `±1`, `-0.7..-0.88`, `0.9..1.0` are only reachable if
+  the divisor equals the extent the coordinates actually live in. The moment it
+  does not, the `smoothstep` calls stop being curves and become the constant `0`
+  — and a constant is not an error state, so nothing throws.
+- **"Consistent on client and server" is not evidence of correctness.** Both
+  sides alias `@shared/contracts` to the same source, so both carried the wrong
+  premise *identically*. Agreement proves there is one premise; it says nothing
+  about whether the premise describes the world.
+- **Attribute the stage, not the symptom.** The report named the camera, and the
+  camera was innocent. Before debugging a pass, check that the thing it is
+  supposed to process **exists** — count the instances, the batches, the
+  entries. A build that produces zero of X and a render that hides all of X are
+  indistinguishable from the player's seat, and only one of them has a fix in
+  the render path.
+
+**Guard:** `test/shared/aurelia-terrain.test.ts` — four assertions over a fixed
+96×96 sweep (deterministic, so a failure reproduces), including one that asserts
+the sweep itself sampled `GRID²` points so the other three cannot pass
+vacuously. Mutation-checked: reintroducing `worldHalf: 5000` fails three of the
+four, reporting `expected 0 to be greater than 0.35` and
+`expected 6.999998782222495 to be greater than 40`.
+
+This shape **is** automated, unlike the ones above, because it does not need a
+type-checker: a sweep of two exported pure functions against one constant is
+precise, has no false-positive mode, and cannot cry wolf.
+
+### Two clocks, one fingerprint (2026-10-06)
+
+One playtest, two reports, one shape: *"hosting a map gets me back to the server
+browser"* and *"the other player renders but never moves."* Both were
+comparisons that **type-check** — a `number` against a `number`, a hash against a
+hash — where the two sides are not the same *kind* of thing.
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Hosting any map other than the frontier was refused and dropped back to the server browser | `_validateServerProtocol` compared the server's `colliderChecksum` with the local claim, refused on mismatch and closed the socket: the check itself was working | `getLocalColliderChecksum()` answered **the frontier's 219-box table for every map**, while `colliderChecksum` hashes the layout of the map this room actually runs — `212627f8` (1 box) for `default`, `027984d5` for `map_default`, `cd721f33` for `forest_arena`. `43c647f8 ≠ 212627f8` → `ERR_COLLIDER_SCHEMA_MISMATCH` at `JOIN_ACK`, which carries no map, so there was no map the claim could have been right about. |
+| The remote avatar stood still while the wire moved | replication was correct and measured: over one window the join client's snapshot carried the host **4.20 m** across, and `syncFromPayload` queued it | `flushDelayedSnapshot` compared the SERVER's `Date.now()` stamp (~`1.79e12`) against `Engine.time.now()` — pinned to `0` by the determinism shim — so `targetTime = 0 - 50 = -50`, **no snapshot was ever eligible**, the buffer sat pinned at its cap of `8` and the queue counter never advanced. |
+
+Measured, not inferred:
+
+```
+host map=default  -> server 212627f8 (1 box)   client 43c647f8 (219 boxes)   REFUSED
+join client over 4.99 s:  engine=0ms   date=0ms   perf=4986ms
+wire (host entity): 5.50 m     rendered avatar: 0.00 m     buffer: pending 8, queued 0
+```
+
+Four rules:
+
+- **Type-compatible is not domain-compatible.** A timestamp minted on another
+  machine and one minted on yours are not comparable; neither is a hash of one
+  map's boxes beside a hash of another's. Before a subtraction or `!==`, name
+  both sides out loud — *same clock? same layout?* If you cannot say it in one
+  breath, the comparison is the bug, and it will not throw, because both operands
+  are ordinary `number`s.
+- **A frozen clock is not a slow clock.** `Engine.time.now()` and `Date.now()`
+  both read `0` here (the shim patches the second to the first, and the first has
+  no anchor and no tick source), so everything measuring elapsed time against
+  them does not drift — it *stops*. A stopped feature is indistinguishable from
+  an unwired one. Measure elapsed local time on `performance.now()` (unpatched,
+  monotonic) and keep server stamps for ordering only.
+- **A claim must be keyed by its subject.** The fix was not "make the check
+  pass" — deleting or widening it would have been the easy wrong answer. The
+  local claim became `getLocalColliderChecksum(mapId, sessionId)`, built from the
+  same layout the server hashed, and the one handshake that cannot know its
+  subject (`JOIN_ACK`) now **defers and says so** rather than answering with the
+  wrong map's boxes.
+- **A check that cannot fail is not a check.** Both halves are asserted in both
+  directions: a drifted fingerprint must still close the socket, and a
+  non-frontier room must still open one.
+
+**Guards** (both mutation-checked):
+
+- `test/client/ColliderHandshakePerMap.test.ts` — 14 cross-implementation parity
+  cases (7 maps × 2 session ids, asserting the client's claim equals the server's
+  own layout hash) plus 4 handshake behaviours. Ignoring `mapId` fails 13 of 19;
+  removing the deferral fails 2.
+- `test/client/PlayerModelSystemDelayedFlush.test.ts` — 6 cases over the real
+  methods with an injected clock: drains after the delay, holds before it,
+  ignores a server stamp of `0`, applies the newest eligible snapshot, refuses a
+  stale one, keeps the cap. Restoring the stamp-vs-local deadline fails 6 of 6;
+  dropping the ordering guard fails 1.
+
+Evidence in `.artifacts/probe/mp-avatar.mjs`, which samples the wire snapshot and
+the rendered avatar **in the same window** — before the fix `5.50 m / 0.00 m`,
+after it `5.50 m / 5.50 m`. The standing version of that measurement is
+scorecard stage **`m12_rendered_avatar_movement`**: `m11` had read
+`getLastAuthoritativeSnapshot()` for its whole life and stayed green while every
+remote avatar in the game stood frozen, because replication and presentation are
+separate passes and a defect in the second is invisible to the first. Two
+stages, two layers — a harness that samples only the source data cannot see a
+defect in the pass that consumes it. `m12` reports `skipped` rather than `pass`
+when no avatar group can be observed, so a stage that cannot see its subject
+cannot report success either.
+
+**Not automated as a validator rule, deliberately.** The detectable pattern
+(`Engine.time.now()` or `Date.now()` compared with something called
+`timestamp`/`stamp`) fires immediately on `PlayerModelSystem`'s own
+`Math.max(snapshotTimestamp, Engine.time.now())`, which is a documented and
+correct floor. A rule that cries wolf on the correct code beside the broken code
+teaches readers to ignore it, which is the failure §2 exists to avoid. The guard
+is the tests above; the standing hazard is listed in §6.
+
+### Three Y's, one player (2026-10-06)
+
+**Symptom:** every character hovers exactly 1.00 m above the ground, and the
+camera floats with them — reported as "the characters are too high in the air"
+and "the camera not knowing where to actually stand". Nothing errors, and every
+number involved is individually correct.
+
+**Three conventions meet on one player, and no type says which one a number is:**
+
+| number | what it actually means | how you know |
+|---|---|---|
+| `player.position.y` — server authority, client prediction, the wire | the capsule **centre** | `PLAYER_STANDING_HALF_HEIGHT` documents "centre convention" outright; arena spawns sit at `y = 1` on a slab whose top is `y = 0`; Aurelia's spawn is `surface(2.9) + 1.0 = 3.9` |
+| `getAureliaWalkableSurfaceHeightAt(x, z)` | the ground **surface** | the Sunwell anchor measures 2.9 |
+| the avatar model root built by `createAvatarGroup` | the model's **feet** | the legs span y ≈ 0.005…0.555, the torso sits at 0.9, the head at 1.55 |
+
+**Two consumers each added a "height above the feet" to the centre.** Both are
+silent: the entity, the wire, the interpolation buffer and the terrain agreed in
+the broken build *and* in the fixed one — only the drawn model and the camera
+were wrong.
+
+- `AvatarBuilder.AVATAR_ROOT_OFFSET_Y` was `0.925` (the model's own mid-height,
+  which lands the feet ~7 cm high) and became `0` in commit `c5d1ca7` — a
+  1200-file refactor whose entire commit message is "yes". At `0` the model's
+  feet are drawn at the capsule centre: a 1.00 m hover.
+- `syncCameraToLocalPlayerEntity` adds the standing eye height (1.65) and the
+  third-person boom (1.8, documented as "boom height above the player's feet")
+  to the centre as well, under a docblock that asserted "the player entity's
+  origin is at the feet". The eye landed at `surface + 2.65`.
+
+Measured live, two clients on `aurelia_frontier`, all three numbers sampled in
+one window: `wire y 3.9 / avatar root y 3.9 / surface 2.9` before, and
+`wire y 3.9 / avatar root y 2.9` after.
+
+**Rules:**
+
+- **A convention is part of the data.** When two subsystems exchange a Y, "centre,
+  feet, or surface?" must be answered where the number is *created*. Reading it
+  back out and guessing is how both of these happened.
+- **The unit conversion belongs at the boundary, derived from the shared
+  constant.** `AVATAR_ROOT_OFFSET_Y` is the centre→feet conversion and is now
+  `PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT`; the camera subtracts the same
+  constant once before adding an eye height. A third consumer will need it again —
+  derive it, don't re-tune it against the model's dimensions.
+- **A docblock that names the convention is load-bearing.** The camera's comment
+  asserted the origin was at the feet, read as evidence during review, and
+  stopped anyone checking. When a comment states which convention a number is in,
+  it is part of the type system; when it lies, every consumer inherits the lie
+  with no complaint.
+
+**Mutation-checked:** `AVATAR_ROOT_OFFSET_Y = 0` fails 4 of 5 tests in
+`test/client/AvatarGrounding.test.ts`, each off by exactly 1.0; removing the
+`playerFeetY` subtraction fails 5 of 6 tests in
+`test/client/CameraEyeHeight.test.ts`, "difference is 1" in every case.
+
+**Not automated as a validator rule, deliberately** — for the reason §2 gives
+for the other unautomated doctrines: which end of a capsule `3.9` sits on is not
+visible in the syntax, and the grep that would fire (`position.y +`) hits
+correct code in the same tree (`MinecraftSliceRuntime` adds its own eye height
+to its own voxel player). A rule that cries wolf on the code beside the broken
+code teaches readers to skip it. The guards are the two test files above; this
+entry is what makes the next person adding a height offset ask which end of the
+capsule it is measured from.
+
+---
+
+### The answer that arrived late (2026-10-06)
+
+**Symptom:** two-browser playtest on `aurelia_frontier`. The join client logged
+
+```
+[SpawnSystem] findSpawnPosition called with no preferredPosition and no installed
+player spawn resolver; falling back to the world origin. On Aurelia that is inside
+the citadel keep.
+[DESYNC_CRITICAL] Adopting the authoritative position ... correctionDistance: 221.01
+```
+
+three times in the first minute (probe ticks 46, 927, 47; the user's own session
+saw 51 and 5491), plus `[PERF_WARNING] Physics Desync Detected ≈ 2.9`. The player
+stood inside the Crownspire keep and teleported.
+
+**Why it looked like netcode:** `correctionDistance` is a reconciliation metric and
+everything around it speaks of prediction error. But 221.01 is not a prediction
+error, it is a coordinate — `|Sunwell ring (178, 3.9, 128) − world origin (0,1,0)|`.
+The first question for any desync report is *which known landmark is that
+distance*, because the report is telling you where the client thinks it is.
+
+**The chain, all of it local:**
+
+1. `game_start` → `handleMultiplayerGameStart` → `clearActiveLevel()` (clears the
+   spawn resolver by design) → `buildMatchLevel(sessionId, 'aurelia_frontier')`.
+2. That method's aurelia branch sets the collision layout and starts
+   `buildAureliaFrontierAsync` as a **floating promise** — "the real group is
+   produced later" — then returns a detached placeholder.
+3. The handler calls `ensureLocalPlayerEntity()` synchronously: no registered
+   point (installed when the promise *lands*), resolver answers null → base =
+   `{x:0,y:1,z:0}` → warning → player at the keep.
+4. The promise lands a world-build later and `registerAureliaSpawnPoints()`
+   installs the meadow point and the resolver — for a player already spawned.
+   `lastKnownPlayerPosition` deliberately survives clears, so the origin is
+   never forgotten and re-enters the base chain on later spawns.
+5. The server spawns at the Sunwell ring; every reconciliation thereafter sees
+   ~220 m of disagreement.
+
+**The fix:** call `registerAureliaSpawnPoints()` inside the async-placeholder
+branch, *before* the floating promise starts. Nothing in it needs the world —
+the point and the resolver are `AURELIA_STARTING_SPAWN` plus the **analytic**
+surface height (`getAureliaWalkableSurfaceHeight` is a pure function of (x,z),
+a wrapper over shared-contracts). The async build still calls it when it lands,
+which is idempotent (clear + register the same point) and keeps the resolver
+following the terrain across rebuilds.
+
+**Measured, two clients, same probe:**
+
+| tell | before | after |
+|---|---|---|
+| `[SpawnSystem] …falling back to the world origin` | 1 (join) | **0** (both) |
+| `DESYNC_CRITICAL correctionDistance` | 221.01 ×3 | **0** |
+| `Massive position correction` / `Physics Desync` / `Adopting the authoritative` | present | **0** |
+| worst `correctionDistance` | **221.01** | **3.0** (`INPUT_REPLAY`) |
+
+The residual 3.0 is the client's meadow anchor against the server's randomly
+chosen point on the radius-3 ring around it: server authority doing its job,
+bounded by the ring radius instead of by the map diagonal.
+
+**Mutation-checked:** deleting the `registerAureliaSpawnPoints()` line from the
+branch fails all 3 tests in
+`test/client/engine/runtime/ClientWorldRuntimeCoordinator.frontierSpawnAnswer.test.ts`
+(resolver null at build kickoff, origin spawn, origin warning) — "difference is 3".
+
+**Why a test and not a validator rule:** "a branch that returns before its work
+is done, consumed synchronously by its caller" is only wrong *given the caller*,
+and `buildMatchLevel` also has callers that await. A static rule on the branch
+would fire on correct code. The guard asserts the call site and the timing by
+running the real branch against a `buildAureliaFrontierAsync` whose promise never
+settles — the window production was wrong in, held open.
+
 ---
 
 ## 2. What is executable, and what cannot be
@@ -372,6 +634,18 @@ made the call yet.
   Each one is either a legitimate fallback or an `AssetLoader`-style
   misclassification waiting to happen; the gate cannot tell which, and a human
   has to look.
+- **Not a gate warning — a hand-verified standing hazard:** the client's global
+  clock reads `0`. `bootstrapClientRuntime.ts` calls
+  `injectDeterminismShim({ time, random, timer })`, and that single-argument
+  shape matches `isEngineProxy`, so it takes the **legacy** path and installs
+  `DeterministicTimeImpl` with no gameLoop and no anchor: `now()` is
+  `anchorMs + tickIndex * 16` = `0` forever, and `Date.now` is patched to match.
+  Measured 2026-10-06 over one window: `engine=0ms  date=0ms  perf=4986ms`.
+  One consumer has been moved off it — `PlayerModelSystem` measures its
+  interpolation delay on `performance.now()` — but ping RTT, TTL/expiry and
+  `_lastWorldDeltaAt` still read the frozen clock. Unfreezing it moves every
+  timestamp in the client at once (and collides with work already in flight on
+  the ping path), so it belongs to a session of its own rather than a drive-by.
 
 ---
 

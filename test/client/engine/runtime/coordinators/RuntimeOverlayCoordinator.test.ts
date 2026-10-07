@@ -101,4 +101,60 @@ describe('RuntimeOverlayCoordinator', () => {
       openEditor: expect.any(Function),
     })
   })
+
+  describe('round phase banner', () => {
+    // Fires the REAL handler that production registers on the game mode
+    // manager, so these cases exercise `installRoundPhaseBanner` end to end
+    // rather than a copy of its condition.
+    const fireRoundPhase = (coordinator: ReturnType<typeof makeCoordinator>, payload: unknown) => {
+      const gmm = (coordinator as any).config.gameModeManager as { on: ReturnType<typeof vi.fn> }
+      ;(coordinator as any).installRoundPhaseBanner()
+      const call = gmm.on.mock.calls.find((args: unknown[]) => args[0] === 'round_phase_changed')
+      expect(call, 'round_phase_changed handler must be registered').toBeDefined()
+      ;(call![1] as (p: unknown) => void)(payload)
+      return (coordinator as any).roundPhaseBannerEl as HTMLDivElement
+    }
+
+    it('stays hidden when a persistent world starts its inert round', () => {
+      const banner = fireRoundPhase(makeCoordinator(), {
+        round: { persistent: true, phase: 'starting', roundNumber: 1 },
+        previousPhase: 'waiting',
+        nextPhase: 'starting',
+      })
+      // Hosting an Aurelia Frontier session must not flash "GAME START" at the
+      // player: the server runs a round there only as lifecycle scaffolding.
+      expect(banner.textContent).toBe('')
+      expect(banner.style.opacity).toBe('0')
+    })
+
+    it('stays hidden when a persistent round reports its end', () => {
+      const banner = fireRoundPhase(makeCoordinator(), {
+        round: { persistent: true, phase: 'round_end', roundNumber: 1 },
+        previousPhase: 'in_round',
+        nextPhase: 'round_end',
+      })
+      expect(banner.textContent).toBe('')
+      expect(banner.style.opacity).toBe('0')
+    })
+
+    it('announces GAME START for a real arena round', () => {
+      const banner = fireRoundPhase(makeCoordinator(), {
+        round: { phase: 'starting', roundNumber: 1 },
+        previousPhase: 'waiting',
+        nextPhase: 'starting',
+      })
+      expect(banner.textContent).toBe('GAME START')
+      expect(banner.style.opacity).toBe('1')
+    })
+
+    it('announces ROUND OVER when a real arena round ends', () => {
+      const banner = fireRoundPhase(makeCoordinator(), {
+        round: { phase: 'round_end', roundNumber: 1 },
+        previousPhase: 'in_round',
+        nextPhase: 'round_end',
+      })
+      expect(banner.textContent).toBe('ROUND OVER')
+      expect(banner.style.opacity).toBe('1')
+    })
+  })
 })

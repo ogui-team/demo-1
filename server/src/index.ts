@@ -593,7 +593,7 @@ wss.on('connection', (ws: WebSocket, req) => {
         if (owned.character) {
           characterStore.markPlayed(owned.character.characterId);
         }
-        const room = lobbyManager.createRoom({
+        const room = lobbyManager.createRoomForOwner({
           name: settings.name,
           map: settings.map,
           mode: settings.mode,
@@ -606,11 +606,38 @@ wss.on('connection', (ws: WebSocket, req) => {
           // opt-in boolean rather than trusting anything else about the room.
           persistent: settings.persistent,
           botCount: settings.botCount,
-        });
+          // FOR THE OWNER, so a host who comes back gets the frontier they left instead
+          // of a new empty one — and so the browser list stops growing one dead room per
+          // host session. `createRoomForOwner` only reuses for a persistent room; every
+          // round host still gets a brand-new room, which is what a match wants.
+        }, playerId);
 
         const roomProtocol = createRoomProtocol(room.id, room.selectedMap);
         if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol)) {
           break;
+        }
+
+        // STOP THE WORLD THIS ROOM ID IS ALREADY RUNNING, if it is running one.
+        //
+        // A reused room id is the normal case now, and a persistent frontier outlives its
+        // population: `ws.on('close')` deliberately keeps the session ticking when the
+        // last player leaves. So the id this host is about to occupy can still have a
+        // live `GameSession` behind it — one ticking at 60 Hz with its own snapshot timer.
+        //
+        // `lobbyManager.onGameStart` does `sessions.set(room.id, new GameSession(...))`
+        // when the match starts, which REPLACES that map entry without touching the
+        // object. Without this line the old session would never be stopped: an
+        // unreachable world ticking forever beside the new one, both writing the same
+        // snapshot file.
+        //
+        // After the protocol check and nowhere before it — a handshake that fails must
+        // not be able to tear down a running world. A newly created room id can never
+        // match here (the counter is monotonic), so this costs nothing on a first host.
+        const staleSession = sessions.get(room.id);
+        if (staleSession) {
+          staleSession.stop();
+          sessions.delete(room.id);
+          console.log(`[Server] Reusing room ${room.id}; stopped its previous world session first.`);
         }
 
         if (!lobbyManager.joinRoom(ws, room.id, playerId, name, appearance, archetypeId, frontierArchetypeId, allocation)) {
@@ -870,8 +897,18 @@ wss.on('connection', (ws: WebSocket, req) => {
 
       // ── Ping ────────────────────────────────────────────────────────────
       case 'PING': {
+        // Echo the client's timestamp untouched: the client's PONG handler
+        // subtracts it in the CLIENT's clock domain, which is the only domain
+        // in which that number means anything. `Engine.time.now()` over there
+        // is the deterministic sim clock once the determinism shim is live and
+        // `Date.now()` before that, so `Date.now() - msg.ts` here measured the
+        // client's shim state, not a round trip — a shimmed host displayed the
+        // raw epoch (~1.79e12 "ms") as its ping. The lobby value is the RTT the
+        // client measured and reported; the server records it, it does not
+        // derive it. Clamped so a garbage report cannot paint garbage.
         ws.send(JSON.stringify({ type: 'PONG', clientTs: msg.ts }));
-        const rtt = Date.now() - (msg.ts as number);
+        const reported = Number((msg as { rtt?: unknown }).rtt);
+        const rtt = Number.isFinite(reported) ? Math.max(0, Math.min(10_000, reported)) : 0;
         lobbyManager.updatePing(ws, rtt);
         sessions.get(sessionId)?.setPlayerPing(ws, rtt);
         break;

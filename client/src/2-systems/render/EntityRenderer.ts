@@ -35,6 +35,7 @@ import {
   resolveSurfaceFamily,
 } from './textures/SurfaceTextureLibrary';
 import { proxy2DManager } from './Proxy2DManager';
+import { buildCompositeObject } from './CompositeMeshBuilder';
 import type { Proxy2DComponentData } from './2d/TwoDTypes';
 import type { RenderCompositePart } from '../gameplay/game/components/RenderComponent';
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -258,7 +259,7 @@ const occlusionScanQueue: THREE.Object3D[] = [];
  */
 export class EntityRenderer {
   private entityManager: EntityManager;
-  private scene: THREE.Scene;
+  private scene: THREE.Object3D;
   private meshMap: Map<string | number, THREE.Object3D> = new Map(); // Support both string entity IDs and number handles
   private unsubscribers: Array<() => void> = [];
   private enableLogging: boolean = false;
@@ -297,9 +298,9 @@ export class EntityRenderer {
    */
   private interpolationSystem: InterpolationPort | null = null;
 
-  constructor(entityManager: EntityManager, scene: THREE.Scene, enableLogging: boolean = false, stateManager?: StateManager, kernel?: any) {
+  constructor(entityManager: EntityManager, scene: THREE.Object3D, entityRoot?: THREE.Group, enableLogging: boolean = false, stateManager?: StateManager, kernel?: any) {
     this.entityManager = entityManager;
-    this.scene = scene;
+    this.scene = entityRoot ?? scene;
     this.enableLogging = enableLogging;
     this.stateManager = stateManager || null;
     this.kernel = kernel || null;
@@ -2156,61 +2157,17 @@ let geometry!: THREE.BufferGeometry;
   }
 
   private createCompositeObject(data: RenderComponentData): THREE.Group {
-    const root = new THREE.Group();
-    if (!data.compositeParts?.length) {
-      const fallback = new THREE.Mesh(
-        new THREE.BoxGeometry(1, 1, 1),
-        new THREE.MeshPhongMaterial({ color: 0x888888, flatShading: true }),
-      );
-      root.add(fallback);
-      return root;
-    }
-
-    // The parts live in an INNER group, and that is what makes a whole-prefab
-    // spin or bob possible at all: `updateMeshForEntity` re-writes the root's
-    // position, rotation and scale from the entity transform on every sync, so
-    // an offset applied to the root is gone by the next frame. The inner group is
-    // never touched by that write, which is exactly the stability a decorative
-    // idle animation needs.
-    const motion = new THREE.Group();
-    root.add(motion);
-
-    for (const part of data.compositeParts) {
-      let geometry: THREE.BufferGeometry;
-      switch (part.type) {
-        case 'sphere':
-          geometry = new THREE.SphereGeometry(0.5, 16, 16);
-          break;
-        case 'cylinder':
-          geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 16);
-          break;
-        case 'cone':
-          geometry = new THREE.ConeGeometry(0.5, 1, 16);
-          break;
-        case 'box':
-        default:
-          geometry = new THREE.BoxGeometry(1, 1, 1);
-          break;
-      }
-
-      const material = new THREE.MeshPhongMaterial({
-        color: new THREE.Color(part.color),
-        emissive: new THREE.Color(0x000000),
-        flatShading: true,
-      });
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(part.position[0], part.position[1], part.position[2]);
-      mesh.scale.set(part.scale[0], part.scale[1], part.scale[2]);
-      mesh.userData.compositeAnimation = part.animation ?? 'none';
-      mesh.userData.basePosition = mesh.position.clone();
-      mesh.userData.baseRotation = mesh.rotation.clone();
-      motion.add(mesh);
-    }
-    root.userData.isCompositePrefab = true;
-    root.userData.compositeMotionGroup = motion;
-    root.userData.compositeSpin = data.compositeSpin ?? 0;
-    root.userData.compositeBob = data.compositeBob ?? 0;
-    return root;
+    // Delegates to the single owner in `render/CompositeMeshBuilder`.
+    //
+    // The body of this method used to live here, and `FrontierPackPresenter` grew
+    // a second copy of the same prefab→geometry mapping when frontier mobs became
+    // prefab bodies. Two copies is the `duplicate-mapping-ownership` shape: every
+    // fix to one silently leaves the other wrong. The builder is now the only
+    // place that knows a 'sphere' part is a `SphereGeometry(0.5, 16, 16)`.
+    return buildCompositeObject(data.compositeParts, {
+      spin: data.compositeSpin ?? 0,
+      bob: data.compositeBob ?? 0,
+    });
   }
 
   /**

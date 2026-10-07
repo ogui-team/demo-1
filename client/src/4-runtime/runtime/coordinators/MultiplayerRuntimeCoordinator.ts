@@ -560,6 +560,7 @@ export class MultiplayerRuntimeCoordinator {
     roundDurationSec: number;
     maxPlayers: number;
     botCount?: number;
+    persistent?: boolean;
     wsUrl?: string;
     httpUrl?: string;
     backendFingerprint?: string;
@@ -587,6 +588,7 @@ export class MultiplayerRuntimeCoordinator {
         roundDurationSec: config.roundDurationSec,
         maxPlayers: config.maxPlayers,
         botCount: config.botCount,
+        persistent: config.persistent,
       });
     });
   }

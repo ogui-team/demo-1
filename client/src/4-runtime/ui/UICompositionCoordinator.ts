@@ -1,5 +1,5 @@
 import type { Group } from 'three';
-import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
+import { AURELIA_FRONTIER_MAP_ID, hostGameModeForMap } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
@@ -38,6 +38,36 @@ const REPEATED_EDITOR_COMMAND_KEYS: ReadonlySet<string> = new Set(['k', 's', 'z'
  * sites that CONSUME one keep using `isAureliaFrontierMap`, which is loose on purpose.
  */
 const CHARACTER_HOST_MAP = AURELIA_FRONTIER_MAP_ID;
+
+/**
+ * The mode that map carries.
+ *
+ * THE RULE LIVES IN `@shared/contracts`, NOT HERE. `hostGameModeForMap` owns the answer
+ * to "given this map, what mode is this room", and this file only asks it — because the
+ * rule was written twice, here and in `ServerBrowser`'s host dialog, and two writers of
+ * one answer is how the two ended up disagreeing: this one hardcoded `'ffa'` while the
+ * other derived it correctly.
+ *
+ * `ServerBrowser` still carries its own inline copy, deliberately NOT pointed at this
+ * helper yet. That copy also normalises whatever string its mode `<select>` hands it
+ * (anything unknown → `ffa`), which is boundary behaviour this function refuses to do:
+ * swallowing unknown input inside a helper every caller trusts is the black-hole shape.
+ * Consolidating it needs a real type guard on the DOM read first, and that is a separate
+ * change to a working path — recorded here so the remaining second writer is a decision
+ * rather than an oversight.
+ *
+ * THE DISAGREEMENT WAS THE BUG. This path hardcoded `'ffa'` while building a room on
+ * `CHARACTER_HOST_MAP`, so a hosted frontier advertised the wrong mode: the lobby header
+ * read `MODE FFA` on a frontier, the server's round state carried that mode, and the
+ * round ruleset the mode names came with it — a kill limit and a countdown clock over an
+ * open world that has neither. A map that carries its own mode cannot be hosted with the
+ * mode of a different map.
+ *
+ * A constant, and derived rather than written, for the same reason the map above is one:
+ * if `CHARACTER_HOST_MAP` ever changes, the mode follows it instead of silently
+ * disagreeing with it.
+ */
+const CHARACTER_HOST_MODE = hostGameModeForMap(CHARACTER_HOST_MAP);
 
 /**
  * Seat cap for a player-hosted frontier.
@@ -728,35 +758,51 @@ export class UICompositionCoordinator {
     // `playerName` is the character's name, not a `Host_xxxx` handle. That was a genuine
     // gap: the sheet's name was written to storage and read by nothing, so a hosted
     // frontier listed its host as `Host_a3f1` next to a character called Vaelen.
+    //
+    // THE BROWSER MUST EXIST BEFORE THE SOCKET OPENS. The lobby the host is supposed
+    // to land in is rendered by `ServerBrowser._renderLobby`, and the listener that
+    // triggers it (`connected` → reveal) is registered in the ServerBrowser
+    // CONSTRUCTOR — which is lazy. This path deliberately skips `showServerBrowser()`
+    // (the host wants a frontier, not the room list), but that skip also used to skip
+    // the construction, so the host's JOIN_ACK had no UI consumer: menu hidden,
+    // engine in `lobby` state, no level built — a grey viewport, and a room the
+    // host could see only from a second browser. Constructing is not showing: the
+    // constructor leaves the root hidden, so the list never flashes; the incoming
+    // JOIN_ACK reveals the lobby directly. The `await` matters because the chunk is
+    // lazy-imported — firing `hostLobby` before it lands races a fast connection
+    // (the exact race devAutostart.ts documents for `?autostart=host`).
     menu.onHostCharacter((profile) => {
       const { wsUrl, httpUrl } = this.config.serverBrowser;
-      this.config.serverBrowser.onHostLobby({
-        playerName: profile.name,
-        config: {
-          name: `${profile.name}'s Frontier`,
-          map: CHARACTER_HOST_MAP,
-          mode: 'ffa',
-          // A world, not a match. `persistent` rather than zeroed limits, because the
-          // server clamps those — `Math.max(1, Math.min(100, 0))` is 1 and
-          // `Math.max(30, 0)` is 30, so a "no limit" sent as a zero arrives as "one kill
-          // and thirty seconds", and `endRound` destroys the frontier with it.
-          persistent: true,
-          // Carried, and ignored for a persistent room. They still have to be numbers,
-          // because `HostedRoomConfig` has no way to express "unset" for them without
-          // making every existing caller optional, and nothing reads them server-side
-          // when `persistent` is set.
-          killLimit: DEFAULT_ROUND_KILL_LIMIT,
-          roundDurationSec: DEFAULT_ROUND_DURATION_SEC,
-          maxPlayers: CHARACTER_HOST_MAX_PLAYERS,
-          botCount: 0,
-        },
-        wsUrl,
-        httpUrl,
-        // The same fingerprint `ServerBrowser` builds from the two URLs it resolved. It
-        // is how the client and server agree they are talking to the same deployment,
-        // and leaving it out would silently host on a backend the player did not choose.
-        backendFingerprint: `${httpUrl}|${wsUrl}`,
-      });
+      void (async () => {
+        await this.ensureServerBrowser();
+        this.config.serverBrowser.onHostLobby({
+          playerName: profile.name,
+          config: {
+            name: `${profile.name}'s Frontier`,
+            map: CHARACTER_HOST_MAP,
+            mode: CHARACTER_HOST_MODE,
+            // A world, not a match. `persistent` rather than zeroed limits, because the
+            // server clamps those — `Math.max(1, Math.min(100, 0))` is 1 and
+            // `Math.max(30, 0)` is 30, so a "no limit" sent as a zero arrives as "one kill
+            // and thirty seconds", and `endRound` destroys the frontier with it.
+            persistent: true,
+            // Carried, and ignored for a persistent room. They still have to be numbers,
+            // because `HostedRoomConfig` has no way to express "unset" for them without
+            // making every existing caller optional, and nothing reads them server-side
+            // when `persistent` is set.
+            killLimit: DEFAULT_ROUND_KILL_LIMIT,
+            roundDurationSec: DEFAULT_ROUND_DURATION_SEC,
+            maxPlayers: CHARACTER_HOST_MAX_PLAYERS,
+            botCount: 0,
+          },
+          wsUrl,
+          httpUrl,
+          // The same fingerprint `ServerBrowser` builds from the two URLs it resolved. It
+          // is how the client and server agree they are talking to the same deployment,
+          // and leaving it out would silently host on a backend the player did not choose.
+          backendFingerprint: `${httpUrl}|${wsUrl}`,
+        });
+      })();
     });
     menu.onLoadMap((name) => {
       this.loadMap(name);

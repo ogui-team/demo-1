@@ -74,11 +74,33 @@ export interface AureliaEnvironmentState {
   visibilityMeters: number;
 }
 
-const DEFAULT_STATE: AureliaEnvironmentState = {
+/**
+ * The world's starting environment. Exported so the admin slider starts where the
+ * world does — see `AdminPanelController.worldVisibilityMeters`, which used to carry
+ * its own `120` and would render a slider position that did not match the world it
+ * was editing.
+ */
+export const AURELIA_DEFAULT_ENVIRONMENT: AureliaEnvironmentState = {
   darkness: 0,
-  // Matches the authored baseline: density 0.0026 over ~50m.
-  visibilityMeters: 120,
+  // 300 m, RAISED from 120.
+  //
+  // This is the number that actually governs draw distance, and until it was
+  // measured it was the reason "up the draw distance" had no obvious knob. The world
+  // builder authors `FogExp2(0x77939d, 0.0026)`, and the comment above used to claim
+  // 120 was chosen to "match" it. It did not: `visibilityToFogDensity(120)` is
+  // 0.01648, which is 6.3x DENSER than the authored 0.0026, so the effective
+  // visibility was roughly 92 m to 10% and 130 m to nothing at all — a tenth of what
+  // the authored fog implied, reached because `reapply()` runs at the end of every
+  // Aurelia build and overwrites the authored density.
+  //
+  // At 300 the fog reaches full occlusion where it says it does: 230 m to 10%
+  // transmittance, 300 m to 2%, 325 m to 1%. Still well inside the 600 m the slider
+  // allows, and still short of the `cullMaxDistance` of 900, so props never pop in at
+  // full opacity at either end of the slider.
+  visibilityMeters: 300,
 };
+
+const DEFAULT_STATE = AURELIA_DEFAULT_ENVIRONMENT;
 
 export class AureliaEnvironmentController {
   private darkness = DEFAULT_STATE.darkness;
@@ -210,10 +232,27 @@ export class AureliaEnvironmentController {
  * transmittance at `visibilityMeters` to a small constant and solving for
  * density gives a slider whose unit is metres, which is the only way "I want
  * to see 50m" can be expressed unambiguously.
+ *
+ * THE SQUARE ROOT, WHICH WAS MISSING
+ * ----------------------------------
+ * T = exp(-(V·ρ)²), so `(V·ρ)² = -ln T`, so `V·ρ = sqrt(-ln T)`, so
+ * `ρ = sqrt(-ln T) / V`.
+ *
+ * This used to return `-Math.log(T) / V` — the numerator without the root. That is a
+ * factor of `sqrt(-ln 0.02)` = 1.978 too dense at every setting, and because it is a
+ * constant factor the slider still LOOKED plausible: it moved the fog, in the right
+ * direction, by the wrong amount. At the old default of 120 m it produced a 10%
+ * transmittance at 46 m rather than 92 m, which is the other half of why "objects
+ * stop being rendered when I walk out" looked unrecoverable — the world was putting
+ * up a wall at 46 m.
+ *
+ * The module docblock above states the model correctly and then solved it wrongly,
+ * which is why the error survived: the reasoning in the comment was the thing that
+ * was right.
  */
 export function visibilityToFogDensity(visibilityMeters: number): number {
   const v = Math.max(1, visibilityMeters);
-  return -Math.log(TRANSMITTANCE_AT_CUTOFF) / v;
+  return Math.sqrt(-Math.log(TRANSMITTANCE_AT_CUTOFF)) / v;
 }
 
 function ensureFog(scene: THREE.Scene, color: THREE.Color): THREE.FogExp2 | null {

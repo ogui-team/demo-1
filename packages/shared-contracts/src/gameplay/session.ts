@@ -4,8 +4,40 @@
  * '@shared/contracts'.
  */
 
+import { isAureliaFrontierMap } from '../world/aurelia-zones';
+
 export type LobbyStatus = 'waiting' | 'countdown' | 'in_game';
-export type GameModeId = 'ffa' | 'horde' | 'drift_bomb' | 'rts';
+export type GameModeId = 'ffa' | 'horde' | 'drift_bomb' | 'rts' | 'aurelia_frontier';
+
+/**
+ * The mode a room should be hosted as, given the map it is hosted on.
+ *
+ * THE MAP WINS, AND THAT IS THE WHOLE RULE.
+ *
+ * A frontier map carries its own mode. Hosting `aurelia_frontier` as `ffa` is not a
+ * stylistic difference: the lobby header reads `MODE FFA`, the server's round state
+ * carries that mode, and the round ruleset the mode names comes with it — a kill limit
+ * and a countdown clock standing over an open world that has neither. The mode and the
+ * map are one answer written twice, and this function is the single writer.
+ *
+ * `requestedMode` is still honoured on a NON-frontier map, because the host dialog lets
+ * a player pick horde, drift bomb or RTS on an arena. What it will not honour is the
+ * frontier mode on a map that is not the frontier — that combination is the bug this
+ * exists to close, and it resolves to `ffa` rather than to a mode nothing can satisfy.
+ *
+ * Typed as `GameModeId` rather than accepting arbitrary strings on purpose. Widening it
+ * to `string` would mean the function silently normalises unknown input, which is the
+ * black-hole classifier shape: the caller cannot tell "I asked for horde" from "I asked
+ * for something nobody has heard of". Anything reading this from the DOM has to
+ * validate its own input first, where the failure can be reported.
+ */
+export function hostGameModeForMap(
+  mapId: string | null | undefined,
+  requestedMode: GameModeId = 'ffa',
+): GameModeId {
+  if (isAureliaFrontierMap(mapId)) return 'aurelia_frontier';
+  return requestedMode === 'aurelia_frontier' ? 'ffa' : requestedMode;
+}
 export type RoundStatus = 'warmup' | 'active' | 'ended';
 
 /**

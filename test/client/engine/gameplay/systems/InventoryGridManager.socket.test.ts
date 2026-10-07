@@ -218,6 +218,42 @@ describe('InventoryGridManager.handleMessage', () => {
     expect(manager.getLastServerError()).toBeNull()
   })
 
+  it('releases the offline latch when a sync arrives, because content and ownership are one state', async () => {
+    // THE reported "inventory changes fail" bug. `offlineMode` is set by a
+    // boot-time init fallback or a game-mode loadout and used to survive every
+    // INVENTORY_SYNC: the grid then SHOWED server items while the manager still
+    // believed they were local — `equipItem` returned `true` at its offline
+    // gate without ever sending, and `hasServerInventorySource()` reported
+    // false across a server-owned grid. The sync is the server claiming the
+    // grid, so ownership has to move WITH the content.
+    const { manager } = await makeManager({ offline: true })
+    expect(manager.hasServerInventorySource()).toBe(false)
+
+    manager.handleMessage({
+      type: 'INVENTORY_SYNC',
+      inventory: { version: 9, cols: 10, rows: 8, items: [mkItem()], equipment: {} },
+    })
+
+    expect(manager.hasServerInventorySource()).toBe(true)
+  })
+
+  it('actually sends the equip once the sync has claimed the grid', async () => {
+    // The behavioral half of the same latch. Unreleased, this equip answered
+    // `true` inside `equipItem`'s offline gate and the socket never saw it — a
+    // locally complete change that goes nowhere, which is exactly what the
+    // player reported.
+    const { manager } = await makeManager({ offline: true })
+    const port = socket()
+    manager.socket = port
+    manager.handleMessage({
+      type: 'INVENTORY_SYNC',
+      inventory: { version: 9, cols: 10, rows: 8, items: [mkItem()], equipment: {} },
+    })
+
+    expect(await manager.equipItem('i_1', 'weapon')).toBe(true)
+    expect(port.sendEquip).toHaveBeenCalledWith('i_1', 'weapon')
+  })
+
   it('ignores messages that are not inventory traffic', async () => {
     const { manager } = await makeManager()
     manager.handleMessage({ type: 'PLAYER_DAMAGE' })

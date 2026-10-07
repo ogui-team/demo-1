@@ -139,6 +139,10 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   const camera = initCamera();
   const renderer = initRenderer(canvasElement, scene, camera);
 
+  const entityRoot = new THREE.Group();
+  entityRoot.name = 'entityRoot';
+  scene.add(entityRoot);
+
   // Initialize additional systems
   initLights();
   initFog({
@@ -210,7 +214,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   const sceneGraph = new SceneGraph(stateManager, false);
   entityManager.setSceneGraph(sceneGraph);
 
-  const entityRenderer = new EntityRenderer(entityManager, scene, false, stateManager, null);
+  const entityRenderer = new EntityRenderer(entityManager, scene, entityRoot, false, stateManager, null);
   const cullingSystem = new CullingSystem(camera, scene, 0.1);
   // LEFT ENABLED, mirroring `EngineBootstrapCore.ts`. This line used to read
   // `cullingSystem.setEnabled(false)` and it was the exact failure the core

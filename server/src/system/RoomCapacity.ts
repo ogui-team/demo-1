@@ -56,7 +56,16 @@ export const MAX_SESSIONS_PER_PROCESS = 32;
 /**
  * How long a persistent frontier may sit with nobody in it before it is unloaded.
  *
- * NOT INFINITE, and this is the reason the "keep it open" guard above is safe to have. A
+ * NOT WIRED — read this first. This constant has no production consumer. A repo-wide
+ * search finds its definition, a comment in `LobbyManager.pruneDisconnectedRooms` that
+ * claimed it bounded something, and a test asserting its magnitude. The mechanism it
+ * describes does not exist: an empty frontier's session ticks until the process recycles
+ * it. It is written down here because a confident docblock next to a `const` reads as an
+ * enforced rule to everyone who finds it, and that misreading has already cost one
+ * investigation on this file.
+ *
+ * NOT INFINITE *when wired*, and this is the reason the "keep it open" guard above is
+ * safe to have. A
  * world that is never unloaded is a world that costs a tick loop forever; a frontier that
  * unloads the instant it empties is a frontier that forgets everything the moment the host
  * looks away. An idle timeout is the only answer that is neither.

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { InteractionManager } from '@engine/2-systems/gameplay/systems/interaction/InteractionManager'
 import { PickupSystem } from '@engine/2-systems/gameplay/systems/interaction/PickupSystem'
+import { createInteractableComponent } from '@engine/2-systems/gameplay/systems/components/InteractableComponent'
 import { InputRouter } from '@engine/1-kernel/core/InputRouter'
 
 /**
@@ -218,6 +219,363 @@ describe('InputRouter — the E press must reach the interaction slot', () => {
     pressE(router)
 
     expect(order).toEqual(['interaction'])
+  })
+})
+
+describe('the outline and the E press must agree on reachability', () => {
+  /**
+   * Two scanners, two reach models, one verb.
+   *
+   * `RaycastInteraction` runs with `requireInteractable: true` and a 22 m default,
+   * so the crosshair finds anything pickup-shaped across the room. The winner of
+   * raycast-vs-proximity drives `HighlightSystem`, while
+   * `PickupSystem.handleKeyDown` reads `getProximityTarget()` — proximity only.
+   *
+   * The reported symptom was a box appearing and disappearing around an enemy
+   * chest with no combination of keys taking it: the outline was drawn on the
+   * 22 m raycast winner, E bailed at the first null proximity target, and walking
+   * made the two winners alternate. An affordance that lies about what the key
+   * does is the defect — not the reach distance, which is the game's call.
+   */
+  const CHEST_AT_Z = 10
+
+  function wireChestAt(z: number) {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 200)
+    camera.position.set(0, 1.6, 0)
+    camera.updateMatrixWorld(true)
+
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.5, 0.5), new THREE.MeshBasicMaterial())
+    mesh.position.set(0, 0.25, z)
+    mesh.updateMatrixWorld(true)
+    // `RaycastInteraction` accepts a hit only when the object (or an ancestor)
+    // carries a `userData.entityId` tag — `EntityRenderer.syncEntity` writes it in
+    // production. Without this tag the raycast returns null at EVERY range, so the
+    // reachability tests below would pass while exercising nothing but the
+    // proximity path, and would stay green with the gate deleted.
+    mesh.userData.entityId = 'e_chest'
+
+    const interactable = createInteractableComponent({
+      interactionType: 'item',
+      pickupable: true,
+      highlightable: true,
+      itemId: 'weapon_war_scythe',
+      prompt: 'Take weapon_war_scythe',
+    })
+    const entity = {
+      id: 'e_chest',
+      hasComponent: (n: string) => n === 'interactable',
+      getComponent: (n: string) => (n === 'interactable' ? { data: interactable } : undefined),
+      getPosition: () => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z }),
+    }
+    const entities = [entity]
+
+    const manager = new InteractionManager({
+      scene,
+      getCamera: () => camera,
+      entityManager: { getEntities: () => entities },
+      entityRenderer: { getMeshForEntity: (id: string) => (id === 'e_chest' ? mesh : null) },
+    })
+
+    const destroyed: string[] = []
+    const pickup = new PickupSystem({
+      entityManager: {
+        getEntity: (id: string) => (id === 'e_chest' ? entity : undefined),
+        destroyEntity: (id: string) => destroyed.push(id),
+      },
+      interactionManager: { getProximityTarget: () => manager.getProximityTarget() },
+      scene,
+      getCamera: () => camera,
+    })
+    pickup.enable()
+    let granted = false
+    pickup.onPickup = (_r, settle) => { granted = true; settle(true) }
+
+    // Aiming straight at it, which is what the player does when they see a box.
+    // `lookAt` FIRST, then `updateMatrixWorld` — the reverse order leaves the
+    // camera's world matrix describing the direction it had BEFORE the aim, and
+    // `Raycaster` reads that matrix rather than the camera's forward vector.
+    // Getting this backwards made the raycast miss a chest dead ahead at every
+    // range, so the tests below passed while asserting nothing about the raycast
+    // path at all — they would have gone green again with the reachability gate
+    // deleted, which is how a vacuous test announces itself if you check.
+    camera.lookAt(mesh.position)
+    camera.updateMatrixWorld(true)
+
+    return { scene, camera, mesh, manager, pickup, destroyed, granted: () => granted }
+  }
+
+  const tick = (manager: InteractionManager, frames = 12) => {
+    for (let i = 0; i < frames; i++) manager.update(0.05)
+  }
+
+  it('does not outline a chest that is out of pickup range', () => {
+    // THE regression: 10 m is well inside the 22 m raycast and well outside the
+    // 2.4 m proximity radius. It used to get a bright outline and refuse every E.
+    const w = wireChestAt(CHEST_AT_Z)
+    tick(w.manager)
+
+    expect(w.manager.getActiveTarget()).toBeNull()
+    expect(w.manager.getProximityTarget()).toBeNull()
+  })
+
+  it('refuses E for an out-of-range chest without pretending to have handled it', () => {
+    const w = wireChestAt(CHEST_AT_Z)
+    tick(w.manager)
+
+    expect(w.pickup.handleKeyDown({ key: 'e' } as KeyboardEvent)).toBe(false)
+    expect(w.granted()).toBe(false)
+    expect(w.destroyed).toEqual([])
+  })
+
+  it('still outlines and takes a chest you are standing next to', () => {
+    // The legitimate case that must stay clean. 1.2 m is inside the radius, and
+    // this is the case the whole feature exists for.
+    const w = wireChestAt(1.2)
+    tick(w.manager)
+
+    expect(w.manager.getActiveTarget()?.entityId).toBe('e_chest')
+    expect(w.pickup.handleKeyDown({ key: 'e' } as KeyboardEvent)).toBe(true)
+    expect(w.granted()).toBe(true)
+    expect(w.destroyed).toEqual(['e_chest'])
+  })
+
+  it('stops flickering as the player crosses the range boundary', () => {
+    // The flicker was the two winners alternating. Approaching a chest must give
+    // one stable answer per frame, and it must only change when the answer does.
+    const w = wireChestAt(CHEST_AT_Z)
+
+    const seenAt: Array<string | null> = []
+    for (let z = CHEST_AT_Z; z >= 1.0; z -= 0.5) {
+      w.mesh.position.z = z
+      w.mesh.updateMatrixWorld(true)
+      w.camera.lookAt(w.mesh.position)
+      tick(w.manager, 4)
+      seenAt.push(w.manager.getActiveTarget()?.entityId ?? null)
+    }
+
+    // Exactly one transition: nothing, then the chest. No null/entity/null.
+    const transitions = seenAt.filter((v, i) => i > 0 && v !== seenAt[i - 1]).length
+    expect(transitions).toBe(1)
+    expect(seenAt[0]).toBeNull()
+    expect(seenAt[seenAt.length - 1]).toBe('e_chest')
+  })
+
+  it('moves the range boundary with setRadius, for both scanners at once', () => {
+    // The reach test reads `proximity.getRadius()` rather than its own constant,
+    // so the two scanners cannot drift apart. A single call has to move both, or
+    // the outline and the key press disagree again — which is the whole bug.
+    const w = wireChestAt(6)
+    tick(w.manager)
+    expect(w.manager.getActiveTarget()).toBeNull()
+
+    w.manager.setProximityRadius(8)
+    tick(w.manager)
+
+    expect(w.manager.getActiveTarget()?.entityId).toBe('e_chest')
+    // And the key agrees, because the proximity scanner took the same radius.
+    expect(w.manager.getProximityTarget()?.entityId).toBe('e_chest')
+    expect(w.pickup.handleKeyDown({ key: 'e' } as KeyboardEvent)).toBe(true)
+  })
+})
+
+describe('the crosshair is a tie-break, not a target', () => {
+  /**
+   * THE OUTLINE NAMED A DIFFERENT OBJECT THAN THE KEY
+   * ═════════════════════════════════════════════════
+   *
+   * `InteractionManager` used to enter the raycast as a candidate in its own
+   * right, at priority 40, above the proximity target at 10. `PickupSystem`
+   * reads `getProximityTarget()` and nothing else. So with two objects in range
+   * the outline and the E press were two answers to one question and only one of
+   * them was load-bearing — and when the higher-priority winner was the wrong
+   * object, the player was told to press a key on something that cannot be
+   * pressed.
+   *
+   * It was observable in the shipped loot. A Frontier coin bag carries an
+   * `interactable` purely so the crosshair can see it, and sets
+   * `highlightable: false, pickupable: false` — its gold is paid by walking over
+   * it. `RaycastInteraction` asks only whether an `interactable` component
+   * exists, so a bag was a full candidate: aim at a bag standing in front of a
+   * chest and the box went on the bag while E took the chest.
+   *
+   * A distance gate on the raycast candidate was tried first and did not fix
+   * this. It made the two agree about REACH and left them disagreeing about
+   * IDENTITY, which is the harder half to notice from the outside.
+   *
+   * The fix is structural rather than comparative: the raycast hit is handed to
+   * `ProximityInteraction` as a preference among candidates already inside the
+   * radius, and the outline comes from that one answer. One candidate, taken
+   * from the only scanner the verb reads.
+   */
+
+  const EYE = 1.65
+
+  interface Placed {
+    id: string
+    highlightable: boolean
+    pickupable: boolean
+    /** Metres in front of the camera. Larger is further away. */
+    z: number
+  }
+
+  function wire(placed: Placed[]) {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 200)
+    camera.position.set(0, EYE, 0)
+
+    const meshes = new Map<string, THREE.Mesh>()
+    const entities = placed.map((p) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), new THREE.MeshBasicMaterial())
+      mesh.position.set(0, 0.2, -p.z)
+      mesh.userData.entityId = p.id
+      scene.add(mesh)
+      meshes.set(p.id, mesh)
+
+      const interactable = createInteractableComponent({
+        interactionType: 'item',
+        pickupable: p.pickupable,
+        highlightable: p.highlightable,
+        itemId: p.pickupable ? p.id : undefined,
+        prompt: `Take ${p.id}`,
+      })
+      return {
+        id: p.id,
+        type: 'WorldItem',
+        hasComponent: (n: string) => n === 'interactable',
+        getComponent: (n: string) => (n === 'interactable' ? { data: interactable } : undefined),
+        getPosition: () => ({ x: mesh.position.x, y: mesh.position.y, z: mesh.position.z }),
+      }
+    })
+
+    const manager = new InteractionManager({
+      scene,
+      getCamera: () => camera,
+      entityManager: { getEntities: () => entities },
+      entityRenderer: { getMeshForEntity: (id: string) => meshes.get(id) ?? null },
+    })
+
+    const destroyed: string[] = []
+    const pickup = new PickupSystem({
+      entityManager: {
+        getEntity: (id: string) => entities.find((e) => e.id === id),
+        destroyEntity: (id: string) => destroyed.push(id),
+      },
+      interactionManager: { getProximityTarget: () => manager.getProximityTarget() },
+      scene,
+      getCamera: () => camera,
+    })
+    pickup.enable()
+    let granted: string | null = null
+    pickup.onPickup = (r, settle) => { granted = r.entityId; settle(true) }
+
+    const aimAt = (id: string) => {
+      camera.lookAt(meshes.get(id)!.position)
+      camera.updateMatrixWorld(true)
+      for (const m of meshes.values()) m.updateMatrixWorld(true)
+      for (let i = 0; i < 12; i++) manager.update(0.05)
+    }
+    const highlightMode = () =>
+      (manager as unknown as { highlight: { getCurrentMode(): string | null } })
+        .highlight.getCurrentMode()
+    const pressE = () => pickup.handleKeyDown({ key: 'e' } as KeyboardEvent)
+
+    return { manager, pickup, meshes, aimAt, highlightMode, pressE, granted: () => granted, destroyed }
+  }
+
+  it('outlines the object E collects, not the object the crosshair is on', () => {
+    // THE regression. The bag is nearer AND under the crosshair, so it wins both
+    // the raycast and the nearest-target race — and it is the one object here
+    // that cannot be taken at all. The outline must land on the chest, because
+    // that is what the key press does.
+    const w = wire([
+      { id: 'bag', z: 1.0, highlightable: false, pickupable: false },
+      { id: 'chest', z: 1.4, highlightable: true, pickupable: true },
+    ])
+    w.aimAt('bag')
+
+    // The crosshair really is on the bag — asserted so this case cannot quietly
+    // stop exercising the disagreement it exists to catch.
+    expect(w.manager.getRaycastTarget()?.entityId).toBe('bag')
+    expect(w.manager.getActiveTarget()?.entityId).toBe('chest')
+    expect(w.pressE()).toBe(true)
+    expect(w.granted()).toBe('chest')
+    expect(w.destroyed).toEqual(['chest'])
+  })
+
+  it('never outlines an object E cannot take', () => {
+    // The bag alone, in range, under the crosshair. There is no press to honour
+    // it, so there is nothing for an outline to offer.
+    const w = wire([{ id: 'bag', z: 1.0, highlightable: false, pickupable: false }])
+    w.aimAt('bag')
+
+    expect(w.manager.getRaycastTarget()?.entityId).toBe('bag')
+    expect(w.manager.getActiveTarget()).toBeNull()
+    expect(w.pressE()).toBe(false)
+  })
+
+  it('lets the crosshair choose between two things you are standing between', () => {
+    // The legitimate half: preferring the aimed object is the feature, and
+    // without it the nearest always wins and looking at anything is pointless.
+    // The chest at 1.8 m is FURTHER than the one at 0.8 m, so a nearest-wins
+    // scan would take the near one and this case fails.
+    const w = wire([
+      { id: 'near', z: 0.8, highlightable: true, pickupable: true },
+      { id: 'far', z: 1.8, highlightable: true, pickupable: true },
+    ])
+    w.aimAt('far')
+
+    expect(w.manager.getRaycastTarget()?.entityId).toBe('far')
+    expect(w.manager.getActiveTarget()?.entityId).toBe('far')
+    expect(w.pressE()).toBe(true)
+    expect(w.granted()).toBe('far')
+  })
+
+  it('shows the reach colour on a reachable interactable', () => {
+    // `HighlightMode` has three values and two of them are physgun states. With
+    // the raycast as a candidate, an interactable in reach was drawn in the
+    // dim blue-grey crosshair colour, because the raycast outranked the
+    // proximity target and `hover` is what a non-proximity source selects. The
+    // amber — and the `highlightColor` override hung off it — were unreachable.
+    const w = wire([{ id: 'chest', z: 1.2, highlightable: true, pickupable: true }])
+    w.aimAt('chest')
+
+    expect(w.manager.getActiveTarget()?.entityId).toBe('chest')
+    expect(w.highlightMode()).toBe('proximity')
+  })
+
+  it('still lets a physgun override outrank the proximity target', () => {
+    // The case that must stay clean: PHYSGUN_HOVER is a registered override, not
+    // a scanner result, so folding the crosshair into proximity must not have
+    // touched it. Physgun gets the blue-grey hover colour, not the amber one.
+    const w = wire([{ id: 'crate', z: 1.0, highlightable: true, pickupable: true }])
+    w.aimAt('crate')
+    w.manager.setOverride('physgun', 'crate', w.meshes.get('crate')!, 50)
+    w.manager.update(0.05)
+
+    expect(w.manager.getActiveTarget()).toMatchObject({ source: 'physgun', priority: 50 })
+    expect(w.highlightMode()).toBe('hover')
+    // And the key press is still the proximity target's, which is the whole
+    // reason the override exists.
+    expect(w.pressE()).toBe(true)
+    expect(w.granted()).toBe('crate')
+  })
+
+  it('gives one stable answer as the crosshair sweeps across two items', () => {
+    // Flicker was two winners alternating. Sweeping the aim from the near item to
+    // the far one must change the answer at most once, not once per swap.
+    const w = wire([
+      { id: 'near', z: 1.0, highlightable: true, pickupable: true },
+      { id: 'far', z: 1.5, highlightable: true, pickupable: true },
+    ])
+
+    const seen: Array<string | null> = []
+    for (const aim of ['near', 'near', 'far', 'far', 'near', 'near']) {
+      w.aimAt(aim)
+      seen.push(w.manager.getActiveTarget()?.entityId ?? null)
+    }
+
+    expect(seen).toEqual(['near', 'near', 'far', 'far', 'near', 'near'])
   })
 })
 

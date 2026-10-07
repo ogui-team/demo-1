@@ -21,10 +21,12 @@
  * WHAT IT BROKE, AND IS FIXED HERE
  * --------------------------------
  * 1. The mob LEASH is `zone.radius`, and the mob integration path runs no
- *    bounds test of its own. A leash disc centred 356 m from the origin with a
- *    300 m radius reaches x = 656 on a map that ends at 496, and `applyLeash`
- *    writes its clamped position straight into the buffer — so a mob would be
- *    deliberately parked on impassable ground. Clamped now.
+ *    bounds test of its own. On the 1024 m map a leash disc centred 356 m from
+ *    the origin with a 300 m radius reached x = 656 — past the 496 m edge — and
+ *    `applyLeash` writes its clamped position straight into the buffer, so a mob
+ *    would be deliberately parked on impassable ground. Clamped at the boundary;
+ *    on the 10 km map no authored disc reaches the edge, and the clamp tests
+ *    below build their edge case instead of waiting for one.
  *
  * 2. Zone discs overlap, and `AureliaZoneRegistry` charged a mob to the FIRST
  *    zone whose disc contained it. `sunwell-meadow` is index 0, so once its
@@ -135,26 +137,32 @@ describe('leash clamp', () => {
   })
 
   it('clamps the map-edge districts and leaves the interiors alone', () => {
-    // Not a silent cap: Verdant Hollow is centred 356 m from the origin, so a
-    // 300 m disc there is geometrically impossible on a 496 m map. The
-    // doubling is genuinely undone for that district, and saying so is the
-    // only honest description.
+    // Not a silent cap. On the 10 km map no AUTHORED district reaches the edge
+    // anymore (Verdant Hollow, centred 356 m out, keeps its doubled 300 m
+    // disc), so the binding case is built from a district parked against the
+    // current boundary — otherwise this test passes vacuously and the clamp
+    // loses its only positive case.
     const verdant = doubled('verdant-hollow')
     expect(verdant.radius).toBe(300)
-    expect(resolveAureliaLeashRadius(verdant)).toBe(AURELIA_PLAYABLE_HALF - Math.abs(verdant.x))
-    expect(resolveAureliaLeashRadius(verdant)).toBeLessThan(verdant.radius)
+
+    const edgeDistrict = { ...verdant, x: AURELIA_PLAYABLE_HALF - 100 }
+    expect(resolveAureliaLeashRadius(edgeDistrict)).toBe(100)
+    expect(resolveAureliaLeashRadius(edgeDistrict)).toBeLessThan(edgeDistrict.radius)
 
     // An interior district keeps its authored radius: the clamp is a world
-    // constraint, not a blanket discount.
+    // constraint, not a blanket discount. Verdant Hollow itself is interior
+    // on the 10 km map.
+    expect(resolveAureliaLeashRadius(verdant)).toBe(verdant.radius)
     const meadow = doubled('sunwell-meadow')
     expect(resolveAureliaLeashRadius(meadow)).toBe(meadow.radius)
   })
 
   it('uses the tighter of the two axes, since a disc is symmetric', () => {
     // A zone offset mostly on X has less room on X than on Z, and taking the
-    // larger of the two would let the disc hang off the near edge.
-    const zone = { x: 400, z: 0, radius: 300 }
-    expect(resolveAureliaLeashRadius(zone)).toBe(AURELIA_PLAYABLE_HALF - 400)
+    // larger of the two would let the disc hang off the near edge. Radius is
+    // set above both margins so the clamp is what produces the answer at all.
+    const zone = { x: AURELIA_PLAYABLE_HALF - 50, z: 0, radius: 300 }
+    expect(resolveAureliaLeashRadius(zone)).toBe(50)
   })
 
   it('never returns less than the 2m floor, even for a zone at the origin edge', () => {

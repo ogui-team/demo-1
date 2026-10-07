@@ -117,6 +117,30 @@ const DEFAULT_ARENA_SPAWN_POINTS: Vec3[] = createCircularSpawnPoints(16);
 const FOREST_ARENA_SPAWN_POINTS: Vec3[] = createCircularSpawnPoints(24);
 
 /**
+ * The horde arena's spawn ring, with the origin DELIBERATELY OMITTED.
+ *
+ * `horde_arena` authors a `hazard_center` collision disc centred on the origin
+ * with a 4.5 m radius (`mapColliders.json`), and the generic ring hands its
+ * first point to exactly `{ x: 0, y: 1, z: 0 }` — inside that disc. A spawn
+ * point inside a collision box is not a soft-lock by itself (`getPlayerSpawnPoint`
+ * re-seats outward through `findNearbyValidSpawn`), but it is wrong data: the
+ * server spends a fallback pass it should not need, and the point is the one
+ * every other index is measured against.
+ *
+ * The seven points that remain are the generic ring minus the origin, unchanged
+ * in position, so nothing else on this map moves.
+ */
+const HORDE_ARENA_SPAWN_POINTS: Vec3[] = [
+  { x: 8, y: 1, z: 0 },
+  { x: -8, y: 1, z: 0 },
+  { x: 0, y: 1, z: 8 },
+  { x: 0, y: 1, z: -8 },
+  { x: 6, y: 1, z: 6 },
+  { x: -6, y: 1, z: -6 },
+  { x: 6, y: 1, z: -6 },
+];
+
+/**
  * Phase 3: where two players enter the frontier.
  *
  * Derived from the shared zone table rather than hard-coded, and specifically
@@ -187,8 +211,19 @@ export function getDefaultSpawnPointsForMap(mapId: string): Vec3[] {
   switch (mapId) {
     case 'forest_arena':
       return FOREST_ARENA_SPAWN_POINTS.map((point) => ({ ...point }));
+    case 'horde_arena':
+      return HORDE_ARENA_SPAWN_POINTS.map((point) => ({ ...point }));
     case 'map_default':
       return DEFAULT_ARENA_SPAWN_POINTS.map((point) => ({ ...point }));
+    case 'freeplay_test':
+      // `freeplay_test` authors a `light_pole` collision box ON THE ORIGIN
+      // (client/src/assets/mapColliders.json), and the generic default list's
+      // first point sits exactly inside it — `isPositionValid` correctly
+      // rejects the position. Same wrong-data shape as `horde_arena`'s
+      // `hazard_center` disc: the SPAWN TABLE is what moves, never the test.
+      // The remaining seven points are clear of the pole, the crates and the
+      // walls; `test/server/SpawnWalkability.test.ts` proves it per point.
+      return DEFAULT_SPAWN_POINTS.filter((point) => point.x !== 0 || point.z !== 0).map((point) => ({ ...point }));
     default:
       return DEFAULT_SPAWN_POINTS.map((point) => ({ ...point }));
   }
