@@ -528,7 +528,7 @@ export class MultiplayerClient {
    * `GAME_START` the moment the room is found in-game — so `_lastLobbyState` is
    * null for exactly the player who most needs to know which world he is in.
    * Every consumer that resolves "which map is this session" has to fall back to
-   * this field, or it answers `null` for a late joiner and `aurelia_frontier`
+   * this field, or it answers `null` for a late joiner and the frontier map id
    * for the host of the same session.
    */
   private _lastGameStartMap: string | null = null;
