@@ -140,6 +140,10 @@ export interface AureliaSkillDefinition {
     maxShieldBonus?: number;
     moveSpeedMultiplier?: number;
     damageMultiplierBonus?: number;
+    /** AGI: additive reload-speed fraction (0.15 = 15% faster). */
+    agiReloadSpeedBonus?: number;
+    /** TEC: additive magazine-size fraction (0.20 = +20% mag). Also used for recoil scaling. */
+    tecMagazineBonus?: number;
   };
 }
 
@@ -327,6 +331,10 @@ export type AureliaEconomySnapshot = AureliaEconomyTotals & {
     maxShieldBonus: number;
     moveSpeedMultiplier: number;
     damageMultiplierBonus: number;
+    /** AGI: additive reload-speed fraction, e.g. 0.15 = 15% faster reload. */
+    agiReloadSpeedBonus: number;
+    /** TEC: additive magazine-size fraction, e.g. 0.20 = +20% mag.  Also used for recoil. */
+    tecMagazineBonus: number;
   };
 };
 
@@ -335,6 +343,8 @@ export const EMPTY_AURELIA_MODIFIERS: AureliaEconomySnapshot['totalModifiers'] =
   maxShieldBonus: 0,
   moveSpeedMultiplier: 1,
   damageMultiplierBonus: 0,
+  agiReloadSpeedBonus: 0,
+  tecMagazineBonus: 0,
 };
 
 /**
@@ -518,6 +528,8 @@ export class AureliaEconomyService {
       totals.maxShieldBonus += skill.modifiers.maxShieldBonus ?? 0;
       totals.moveSpeedMultiplier *= skill.modifiers.moveSpeedMultiplier ?? 1;
       totals.damageMultiplierBonus += skill.modifiers.damageMultiplierBonus ?? 0;
+      totals.agiReloadSpeedBonus += skill.modifiers.agiReloadSpeedBonus ?? 0;
+      totals.tecMagazineBonus += skill.modifiers.tecMagazineBonus ?? 0;
     }
     return totals;
   }

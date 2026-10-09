@@ -65,6 +65,12 @@ export interface PlayerState {
   currentInput: any; // PlayerInputState (environment-specific shape)
   jumpBufferRemaining: number;
   coyoteTimeRemaining: number;
+  /**
+   * Air jumps left in this airborne spell. Server-authoritative twin of the client's
+   * prediction counter — both reset from `PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX`.
+   * Not on the wire: derived per-tick on both sides from the same rule.
+   */
+  airJumpsRemaining: number;
   pendingMovementIntent?: any | null; // PlayerMovementIntent (environment-specific)
   activeMovementStatuses?: any[]; // PlayerMovementStatus[] (environment-specific)
   statusMovementModifier?: any | null; // PlayerStatusMovementModifier (environment-specific)
@@ -173,6 +179,10 @@ export interface EntityState {
   deaths?: number;
   level?: number;
   exp?: number;
+  /** Spendable skill-credit balance. Replicated so the skill panel needs no refetch. */
+  skillCredits?: number;
+  /** Spent ranks per skill node id. Small map; replicated whole on change. */
+  skills?: Record<string, number>;
   ping?: number;
   archetypeId?: string;
   archetypeName?: string;

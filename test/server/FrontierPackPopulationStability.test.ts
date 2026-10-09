@@ -57,6 +57,7 @@ const ZONE: PackZone = {
   tier: 1,
   spawnerCount: 0,
   spawnRadius: 0,
+  roster: [],
 }
 
 describe('pack population stability', () => {

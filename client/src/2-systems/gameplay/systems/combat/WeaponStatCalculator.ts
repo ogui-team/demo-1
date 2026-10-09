@@ -58,6 +58,10 @@ export interface WeaponStatModifier {
   affixDamageBonus: number;
   /** Additive fraction from learned skills, e.g. 0.18. */
   skillDamageBonus: number;
+  /** Additive fraction from AGI, e.g. 0.15 = 15% faster reload. */
+  agiReloadSpeedBonus: number;
+  /** Additive fraction from TEC, e.g. 0.20 = +20% magazine. Also used for recoil. */
+  tecMagazineBonus: number;
 }
 
 export const IDENTITY_WEAPON_STAT_MODIFIER: Readonly<WeaponStatModifier> = {
@@ -65,6 +69,8 @@ export const IDENTITY_WEAPON_STAT_MODIFIER: Readonly<WeaponStatModifier> = {
   isCorrupted: false,
   affixDamageBonus: 0,
   skillDamageBonus: 0,
+  agiReloadSpeedBonus: 0,
+  tecMagazineBonus: 0,
 };
 
 /**
@@ -187,8 +193,17 @@ export function computeEffectiveWeaponStats(
   // -1 is this codebase's sentinel for "unlimited" (see resetPlayerState and
   // beginReload). It must survive the write verbatim or infinite-ammo weapons
   // would clamp to a finite mag.
-  out.reserveAmmoCap = definition.reserveAmmoCap ?? -1;
+  // TEC vergrößert das Magazin: -1 (unbegrenzt) bleibt unverändert.
+  if (modifier.tecMagazineBonus > 0 && out.magazineSize > -1) {
+    // Runden auf volle Munition, um keine halben Patronen zu erzeugen.
+    out.magazineSize = Math.ceil(out.magazineSize * (1 + modifier.tecMagazineBonus));
+  }
   out.reloadTime = definition.reloadTime ?? 0;
+  // AGI macht das Nachladen schneller: schneller = kleinerer Wert.
+  // Eine additive Fraktion von 0.15 bedeutet 15 % weniger Reload-Time.
+  if (modifier.agiReloadSpeedBonus > 0) {
+    out.reloadTime *= 1 - modifier.agiReloadSpeedBonus;
+  }
   out.range = definition.range ?? 0;
   out.spread = definition.spread ?? 0;
   out.pellets = Math.max(1, definition.pellets ?? 1);

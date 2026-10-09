@@ -1,0 +1,20 @@
+[Unit]
+Description=PS1 Game Server - Multiplayer Engine
+After=network.target
+Wants=network-online.target
+
+# Restart budget.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# User/Group removed — runs as root in host namespace (no namespace overhead)
+ExecStart=/usr/bin/node --max-old-space-size=512 --max-semi-space-size=64 --expose-gc --initial-old-space-size=128 /opt/game-server/dist-bundle/server.js
+Restart=always
+# Disable namespace features that cause NAMESPACE exit-code 226 on Hetzner
+ProtectSystem=off
+PrivateNetwork=false
+
+[Install]
+WantedBy=multi-user.target

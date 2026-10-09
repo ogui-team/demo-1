@@ -219,6 +219,7 @@ export type AttributeKey =
   | 'MaxHealth'
   | 'Mana'
   | 'MaxMana'
+  | 'ManaRegen'          // mana per second restored by the regen tick
   | 'MoveSpeed'
   | 'DamageMultiplier'    // 1.0 = base, >1 = bonus
   | 'CooldownReduction'  // 0.0 = none, 0.5 = 50% faster
@@ -1198,6 +1199,7 @@ export interface AttributeSnapshot {
   MaxHealth:          number;
   Mana:               number;
   MaxMana:            number;
+  ManaRegen:          number;
   MoveSpeed:          number;
   DamageMultiplier:   number;
   CooldownReduction:  number;
@@ -1223,6 +1225,9 @@ export const DEFAULT_ATTRIBUTES: AttributeSnapshot = {
   MaxHealth:         100,
   Mana:              100,
   MaxMana:           100,
+  // 2 mana/s base: a 30-cost ability recharges in 15 s without investment, which makes Energy
+  // (and +ManaRegen affixes) the lever for caster builds rather than a tax on every cast.
+  ManaRegen:         2.0,
   MoveSpeed:           5,
   DamageMultiplier:    1.0,
   CooldownReduction:   0.0,

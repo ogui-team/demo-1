@@ -54,6 +54,10 @@ const ZONE: PackZone = {
   // want: they assert population and state, not placement density. The
   // spawner-cluster path is covered in FrontierZoneArming.test.ts.
   spawnRadius: 0,
+  // No roster: these tests assert population and state, and the band fallback
+  // keeps that true. Roster→archetype rolling is pinned in the archetype
+  // describe block below and in the shared variant-matrix test.
+  roster: [],
 }
 
 describe('FrontierPackRuntime population', () => {
@@ -449,9 +453,13 @@ describe('FrontierPackRuntime slot recycling', () => {
 
     let spawnedTotal = 0
     // Despawn the whole population every other tick, so each cycle frees 4
-    // slots and consumes 4 more. After 100 cycles that is 400 spawns - well past
-    // the 256 the old allocator would have run dry at.
-    for (let tick = 0; tick < 200; tick += 1) {
+    // slots and consumes 4 more. The cycle count is derived from the cap rather
+    // than written as a literal: the assertion is "well past ONE FULL POOL of
+    // cumulative spawns", and a literal loop bound silently stops clearing that
+    // bar the moment the cap is raised (400 spawns cleared 256, and stopped
+    // clearing 512).
+    const cycles = Math.ceil(MAX_FRONTIER_PACK_ACTORS / 4) + 10
+    for (let tick = 0; tick < cycles * 2; tick += 1) {
       runtime.tick(1 / 60)
       // Sampled on EVERY tick, not only on odd ones. The refill of an emptied
       // zone happens on the even ticks, so a read confined to the odd ticks
@@ -573,5 +581,106 @@ describe('FrontierPackRuntime determinism', () => {
     }
 
     expect(build()).toEqual(build())
+  })
+})
+
+describe('FrontierPackRuntime roster archetypes', () => {
+  // The bug these guard: the server picked `pack_common_low/mid/high` from the
+  // TIER alone and never read `zone.roster`, so every district on the 10 km
+  // map spawned the same three bodies — "im Multiplayer sehe ich gar keine
+  // decayed husks" was this exact gap, reported from the field. All cases run
+  // the real `setZones` → `reconcilePopulation` → `rollArchetype` path, so a
+  // regression that stops reading the roster fails every one of them.
+
+  function spawnedArchetypeIds(ports: FrontierPackRuntimePorts, zone: PackZone): string[] {
+    const runtime = new FrontierPackRuntime(ports)
+    runtime.setZones([zone])
+    runtime.tick(TICK)
+    return runtime.listMobs().map((mob) => mob.archetypeId)
+  }
+
+  it('spawns the roster’s variant body, not the bare band body', () => {
+    const { ports } = makePorts()
+    const ids = spawnedArchetypeIds(ports, {
+      ...ZONE,
+      roster: [{ variantId: 'rot-mask', weight: 1 }],
+    })
+    expect(ids.length).toBeGreaterThan(0)
+    // Tier 1 picks the `low` band; a rot-mask roster means every body in the
+    // district is the matrix's low mask, not `pack_common_low`.
+    for (const id of ids) expect(id).toBe('pack_mask_low')
+  })
+
+  it('falls back to the band body when the roster is empty', () => {
+    // The other half of the contract: empty is a MEANINGFUL value ("no
+    // authored flavour"), not a bug to hide. Tier 1, empty roster, band low.
+    const { ports } = makePorts()
+    const ids = spawnedArchetypeIds(ports, { ...ZONE, roster: [] })
+    expect(ids.length).toBeGreaterThan(0)
+    for (const id of ids) expect(id).toBe('pack_common_low')
+  })
+
+  it('skips zero-weight entries instead of letting them win', () => {
+    // A disabled roster entry is how a designer parks a variant without
+    // deleting the line. If weight 0 still entered the roll's total, or worse
+    // could be returned, the park would leak.
+    const { ports } = makePorts()
+    const ids = spawnedArchetypeIds(ports, {
+      ...ZONE,
+      roster: [
+        { variantId: 'decay-husk', weight: 0 },
+        { variantId: 'canopy-stalker', weight: 1 },
+      ],
+    })
+    for (const id of ids) expect(id).toBe('pack_stalker_low')
+  })
+
+  it('weights the variants by their roster weights, over many spawns', () => {
+    // One spawn proves "the roster is read"; only a distribution over many
+    // spawns proves the WEIGHTS are read. Seeded, so the counts are fixed
+    // rather than flaky: a broken roll that ignored weights (always first
+    // entry, always last, uniform) produces zero masks, zero husks, or a
+    // roughly even split — all of which this fails on.
+    let state = 0xc0ffee
+    const random = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+      return state / 0x100000000
+    }
+    const { ports } = makePorts({ random })
+    const ids = spawnedArchetypeIds(ports, {
+      ...ZONE,
+      populationTarget: 200,
+      roster: [
+        { variantId: 'decay-husk', weight: 3 },
+        { variantId: 'rot-mask', weight: 1 },
+      ],
+    })
+
+    const husks = ids.filter((id) => id === 'pack_husk_low').length
+    const masks = ids.filter((id) => id === 'pack_mask_low').length
+    const unexpected = ids.filter((id) => id !== 'pack_husk_low' && id !== 'pack_mask_low')
+
+    expect(unexpected, 'a spawn ignored the roster entirely').toEqual([])
+    expect(ids.length).toBe(200)
+    expect(husks, 'the 3:1 favourite never won a roll').toBeGreaterThan(0)
+    expect(masks, 'the 1: underdog never won a roll').toBeGreaterThan(0)
+    // 3:1 over 200 seeded rolls lands near 150:50. The bound is deliberately
+    // wide — it exists to catch an IGNORED weight, not to pin the dice.
+    expect(husks).toBeGreaterThan(masks)
+  })
+
+  it('leaves the elite roll variant-less: a boss chance is difficulty, not flavour', () => {
+    // The elite path fires BEFORE the band and variant rolls, on purpose. A
+    // zone that rolls an elite gets `pack_elite` whatever its roster says —
+    // otherwise "25% elites at tier 12" would also mean "25% chance the
+    // district's authored population silently changes species".
+    const { ports } = makePorts({ random: () => 0.1 })
+    const ids = spawnedArchetypeIds(ports, {
+      ...ZONE,
+      tier: 12,
+      populationTarget: 12,
+      roster: [{ variantId: 'rot-mask', weight: 1 }],
+    })
+    for (const id of ids) expect(id).toBe('pack_elite')
   })
 })

@@ -700,13 +700,20 @@ export class WorldBuildService {
           data: {
             meshType: 'box',
             // Sky-blue, but the important part is `transparent` + low opacity
-            // below: this box is 520x220x520 and ENCLOSES the player. It was
-            // rendered fully opaque and lit, so it read as a giant white wall
-            // filling the screen that the player could walk straight through —
-            // it has no collider, by design. Rendering it as a faint, unlit
-            // shell keeps the horizon tint without occluding play.
+            // below: this box ENCLOSES the player. It was rendered fully opaque
+            // and lit, so it read as a giant white wall filling the screen that
+            // the player could walk straight through — it has no collider, by
+            // design. Rendering it as a faint, unlit shell keeps the horizon
+            // tint without occluding play.
+            //
+            // SIZE: 12km x 400m x 12km. The old 520x220x520 fit the legacy
+            // 1km² flat test map. On Aurelia Frontier (10km x 10km playable)
+            // the old box was TINY — the player walked through its walls and
+            // saw them as a "giant transparent wall" at eye level. The new
+            // size encloses the full playable area with 1km margin on every
+            // side and enough vertical clearance for the tallest peaks.
             color: 0x8eb6d8,
-            geometry: { width: 520, height: 220, depth: 520 },
+            geometry: { width: 12000, height: 400, depth: 12000 },
             transparent: true,
             opacity: 0.08,
             emissive: 0x8eb6d8,

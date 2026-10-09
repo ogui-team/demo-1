@@ -28,6 +28,12 @@ export interface MovementRuntimePlayer {
   pendingMovementIntent?: PlayerMovementIntent | null;
   jumpBufferRemaining: number;
   coyoteTimeRemaining: number;
+  /**
+   * Air jumps left in this airborne spell. Reset to `PLAYER_AIR_JUMPS_MAX` on every landing
+   * (and on spawn); decremented by each mid-air jump. A buff that grants or refunds air jumps
+   * writes THIS field — the constant is the grant, this is the wallet.
+   */
+  airJumpsRemaining: number;
   statusMovementModifier?: PlayerStatusMovementModifier | null;
 }
 
@@ -222,6 +228,24 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
       crouch: crouchRequested,
       jumpImpulse,
     });
+  } else if (
+    player.jumpBufferRemaining > 0 &&
+    player.isAirborne &&
+    player.coyoteTimeRemaining <= 0 &&
+    player.airJumpsRemaining > 0
+  ) {
+    // THE DOUBLE JUMP. Same impulse as the ground jump (parity: client and server resolve the
+    // identical value, so no reconciliation sawtooth), one wallet charge spent. Landing refills
+    // the wallet — and a future air-dash buff refills it mid-air, which is the emergent synergy.
+    nextVelocity.y = jumpImpulse;
+    player.jumpBufferRemaining = 0;
+    player.airJumpsRemaining -= 1;
+    console.log('[MovementResolve] air jump applied', {
+      playerId: player.id,
+      tick,
+      jumpImpulse,
+      remaining: player.airJumpsRemaining,
+    });
   }
 
   if (player.isAirborne) {
@@ -259,6 +283,9 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
       nextVelocity.y = 0;
       player.isAirborne = false;
       player.coyoteTimeRemaining = config.playerCoyoteTimeSeconds;
+      // Landed: the air-jump wallet refills. Both the ground jump (above) and the air jump set
+      // isAirborne, so every landing passes through here — exactly one refill site.
+      player.airJumpsRemaining = PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX;
     }
   } else if (nextVelocity.y < 0) {
     player.isAirborne = true;

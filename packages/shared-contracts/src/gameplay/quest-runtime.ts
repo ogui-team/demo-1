@@ -82,6 +82,15 @@ export interface FrontierQuestRuntimePorts {
    * the weapon in hand. Returns false when there is no held weapon.
    */
   grantPlusTierSteps: (playerId: string, steps: number) => boolean;
+  /**
+   * Grant XP to the claiming player's session character.
+   *
+   * A port (not an import) so the runtime stays host-agnostic: the game session wires it to
+   * the same award path as mob kills (shared curve, credits, level-up broadcast), while a
+   * singleplayer host can wire it to its local equivalent. XP failure never blocks the
+   * turn-in — items/gold/steps are the claim, XP is the consequence.
+   */
+  grantXp: (playerId: string, amount: number) => void;
   /** Short player-facing message, e.g. "Quest complete: 500 gold". */
   notify?: (playerId: string, message: string, seconds: number) => void;
   enableLogging?: boolean;
@@ -436,6 +445,11 @@ export class FrontierQuestRuntime {
 
     entry.state = 'claimed';
     entry.claimedOnDay = questDayIndex(this.ports.now());
+    // XP is the consequence, not the claim: it cannot fail the turn-in, and it flows through
+    // the host's award path (shared curve + credits + level-up) rather than a second one.
+    if (rewards.xp > 0) {
+      this.ports.grantXp(playerId, rewards.xp);
+    }
     this.ports.notify?.(playerId, `${definition.title} complete`, 4);
     if (this.ports.enableLogging) {
       console.log(`[quest] ${playerId} claimed '${questId}'`);

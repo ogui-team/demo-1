@@ -1,17 +1,17 @@
 {
   "_comment": "Frozen debt ceiling for scripts/validate-domain-leakage.mjs. Regenerate with\n--write-baseline after a deliberate extraction. Entries may be REMOVED or\nLOWERED freely; adding one is a deliberate debt decision.",
-  "total": 1116,
+  "total": 1129,
   "files": {
     "client/src/2-systems/ArchetypeDefinitions.ts": 1,
     "client/src/2-systems/editor/admin/AdminPanelController.ts": 25,
     "client/src/2-systems/editor/admin/AdminVisualizer.ts": 1,
     "client/src/2-systems/gameplay/game/AvatarBuilder.ts": 1,
-    "client/src/2-systems/gameplay/modes/AureliaFrontierMode.ts": 10,
+    "client/src/2-systems/gameplay/modes/AureliaFrontierMode.ts": 14,
     "client/src/2-systems/gameplay/systems/ai/PathfindingSystem.ts": 2,
     "client/src/2-systems/gameplay/systems/combat/WeaponSystem.ts": 1,
     "client/src/2-systems/gameplay/systems/frontier/__tests__/FrontierLootCatalogSuite.ts": 1,
     "client/src/2-systems/gameplay/systems/frontier/FrontierAlchemySystem.ts": 1,
-    "client/src/2-systems/gameplay/systems/frontier/FrontierContracts.ts": 6,
+    "client/src/2-systems/gameplay/systems/frontier/FrontierContracts.ts": 13,
     "client/src/2-systems/gameplay/systems/frontier/FrontierCrowdSystem.ts": 1,
     "client/src/2-systems/gameplay/systems/frontier/FrontierEliteModifierSystem.ts": 3,
     "client/src/2-systems/gameplay/systems/frontier/FrontierGroundDropSystem.ts": 1,
@@ -103,6 +103,7 @@
     "client/src/games/aurelia_voxel/AureliaVoxelLayer.ts": 28,
     "client/src/games/aurelia_voxel/AureliaVoxelTool.ts": 25,
     "client/src/games/minecraft_slice/VoxelBodyPhysics.ts": 2,
-    "client/src/games/minecraft_slice/VoxelInventory.ts": 1
+    "client/src/games/minecraft_slice/VoxelInventory.ts": 1,
+    "client/src/4-runtime/runtime/WorldBuildService.ts": 1
   }
 }

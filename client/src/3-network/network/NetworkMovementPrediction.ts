@@ -64,6 +64,12 @@ export interface MovementRuntimeState {
   airControlEnabled: boolean;
   jumpBufferRemaining: number;
   coyoteTimeRemaining: number;
+  /**
+   * Air jumps left in this airborne spell. Client-side twin of the server's counter — both
+   * reset from `PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX` on landing, both spent by the same
+   * rule. A buff that refunds air jumps writes this field (and the server's twin).
+   */
+  airJumpsRemaining: number;
   lastJumpImpulse: number;
   positionError: Vector3;
   positionErrorDecayRemaining: number;
@@ -158,6 +164,7 @@ export function createMovementRuntimeState(tick: number): MovementRuntimeState {
     airControlEnabled: true,
     jumpBufferRemaining: 0,
     coyoteTimeRemaining: 0,
+    airJumpsRemaining: PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX,
     lastJumpImpulse: 0,
     positionError: { x: 0, y: 0, z: 0 },
     positionErrorDecayRemaining: 0,
@@ -417,6 +424,7 @@ export function applyInput(params: ApplyInputParams): void {
     runtime.velocity = { x: 0, y: 0, z: 0 };
     runtime.groundHeight = recovered.y - CLIENT_CAPSULE_HALF_HEIGHT;
     runtime.isAirborne = false;
+    runtime.airJumpsRemaining = PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX;
 
     // THE RECOVERY MAY NOT POISON ITS OWN FALLBACK, and that was the bug in
     // this branch before it was guarded here.
@@ -521,6 +529,7 @@ export function applyInput(params: ApplyInputParams): void {
     runtime.velocity.y = 0;
     runtime.isAirborne = false;
     runtime.coyoteTimeRemaining = MOVEMENT_COYOTE_TIME_SECONDS;
+    runtime.airJumpsRemaining = PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX;
   } else {
     runtime.isAirborne = true;
     runtime.coyoteTimeRemaining = Math.max(0, runtime.coyoteTimeRemaining - safeDt);
@@ -626,6 +635,25 @@ export function applyInput(params: ApplyInputParams): void {
       wasAirborne: runtime.isAirborne,
       hadCoyote: runtime.coyoteTimeRemaining > 0,
     });
+  } else if (
+    runtime.jumpBufferRemaining > 0 &&
+    runtime.isAirborne &&
+    runtime.coyoteTimeRemaining <= 0 &&
+    runtime.airJumpsRemaining > 0
+  ) {
+    // THE DOUBLE JUMP — the client twin of the server's air-jump branch. Identical rule,
+    // identical impulse: a predicted jump the server would not take is a correction, so this
+    // mirrors `MovementRuntime.ts` exactly rather than improvising.
+    runtime.lastJumpImpulse = jumpImpulse;
+    runtime.velocity.y = jumpImpulse;
+    runtime.jumpBufferRemaining = 0;
+    runtime.airJumpsRemaining -= 1;
+
+    console.log('[JUMP_DEBUG] Air jump applied in client prediction', {
+      playerId: binding.playerId,
+      jumpImpulse,
+      remaining: runtime.airJumpsRemaining,
+    });
   }
 
   if (runtime.isAirborne || collisionResolver) {
@@ -675,6 +703,7 @@ export function applyInput(params: ApplyInputParams): void {
       runtime.velocity.y = 0;
       runtime.isAirborne = false;
       runtime.coyoteTimeRemaining = MOVEMENT_COYOTE_TIME_SECONDS;
+      runtime.airJumpsRemaining = PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX;
     }
   }
 
@@ -704,6 +733,7 @@ export function applyInput(params: ApplyInputParams): void {
       runtime.velocity.y = 0;
       runtime.isAirborne = false;
       runtime.coyoteTimeRemaining = MOVEMENT_COYOTE_TIME_SECONDS;
+      runtime.airJumpsRemaining = PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX;
     }
   } else if (runtime.velocity.y < 0) {
     runtime.isAirborne = true;

@@ -19,7 +19,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { FrontierPackPresenter } from '../../client/src/2-systems/gameplay/systems/frontier/FrontierPackPresenter'
-import { PackStateBits, PACK_ARCHETYPES_BY_ID, type PackSnapshotPayload } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
+import { PackStateBits, PACK_ARCHETYPES, PACK_ARCHETYPES_BY_ID, type PackSnapshotPayload } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
 
 const SNAPSHOT_HZ = 20
 const INTERVAL = 1000 / SNAPSHOT_HZ
@@ -36,7 +36,7 @@ function makePresenter(drawDistance = 120) {
 function snapshot(
   tick: number,
   timestamp: number,
-  mobs: Array<{ i: number; x?: number; y?: number; z?: number; h?: number; g?: number }>,
+  mobs: Array<{ i: number; x?: number; y?: number; z?: number; h?: number; g?: number; a?: string }>,
   full = true,
 ): PackSnapshotPayload {
   return {
@@ -50,7 +50,7 @@ function snapshot(
       // asserting nothing. Constant unless a case is specifically about a slot
       // being recycled.
       g: mob.g ?? 1,
-      a: 'pack_common_low',
+      a: mob.a ?? 'pack_common_low',
       x: mob.x ?? 0,
       y: mob.y ?? 0,
       z: mob.z ?? 0,
@@ -442,5 +442,94 @@ describe('FrontierPackPresenter recycled slots', () => {
     // The mesh OBJECT survives the recycle — same archetype, so `releaseBody` is
     // not called and nothing is disposed.
     for (const spy of spies) expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+describe('FrontierPackPresenter seating — the snapshot y IS the mob feet', () => {
+  /**
+   * THE SERVER'S Y CONVENTION, PINNED AT THE LAST PLACE IT CAN GO WRONG.
+   *
+   * `FrontierPackRuntime.snapToWalkableSurface` writes `position.y =
+   * getWalkableSurfaceHeightAt(x, z)` every tick — the mob's FEET on the
+   * terrain — and `FrontierPackSnapshot` sends that y verbatim. The presenter
+   * writes it to the root's position. So the drawn body's bottom must land at
+   * that y: the prefab path seats itself (`resolvePrefabMesh` lifts the inner
+   * motion group by `-bounds.min.y`), and the primitive fallback does the same
+   * arithmetic for a centred unit box.
+   *
+   * These run at y = 10, not y = 0. Every feet/centre mistake in this repo has
+   * been accidentally correct on flat ground at the origin — `origin.y` is 0
+   * there, and a half-metre error at y = 0 is indistinguishable from a
+   * different half-metre error. A height the terrain actually has is the only
+   * value that discriminates.
+   */
+  it('seats every archetype body ON the surface', () => {
+    const { presenter, camera } = makePresenter()
+    presenter.pushSnapshot(
+      snapshot(1, 0, PACK_ARCHETYPES.map((archetype, i) => ({ i, a: archetype.id, y: 10 }))),
+    )
+    presenter.present(camera, INTERVAL + 1)
+
+    for (let i = 0; i < PACK_ARCHETYPES.length; i += 1) {
+      const body = presenter.visuals.get(i)!.mesh
+      const bounds = new THREE.Box3().setFromObject(body)
+      // Bottom at the snapshot y, and a body with real height above it: a
+      // centred body would put min.y at 10 − halfHeight and fail both.
+      expect(bounds.min.y, PACK_ARCHETYPES[i].id).toBeCloseTo(10, 1)
+      expect(bounds.max.y, PACK_ARCHETYPES[i].id).toBeGreaterThan(10.5)
+    }
+  })
+
+  it('seats the primitive fallback box ON the surface, not halfway through it', () => {
+    // THE FALLBACK HALF-BURIAL, which is the exact "mobs stuck halfway in the
+    // floor" symptom: the unit BoxGeometry is CENTRED on its own origin, so a
+    // scaled box at the feet position spans feet − halfHeight … feet + halfHeight
+    // — half the mob under the floor, with no error anywhere. The lift lives on
+    // an inner node because `present()` rewrites the root's position every frame.
+    //
+    // An UNKNOWN archetype id reaches the fallback (archetype data absent →
+    // default extents), which is also the path a stale shared-contracts build
+    // takes; the report assertion below pins that it says so instead of drawing
+    // anonymous boxes in silence.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { presenter, camera } = makePresenter()
+    presenter.pushSnapshot(snapshot(1, 0, [{ i: 0, a: 'pack_seating_probe_unknown', y: 10 }]))
+    presenter.present(camera, INTERVAL + 1)
+
+    const body = presenter.visuals.get(0)!.mesh
+    const bounds = new THREE.Box3().setFromObject(body)
+    expect(bounds.min.y).toBeCloseTo(10, 1)
+    // Default halfExtents.y is 0.9, so the seated box is 1.8 m tall. The old
+    // centred box spanned 9.1 … 10.9; these two assertions together fail it.
+    expect(bounds.max.y).toBeCloseTo(11.8, 1)
+
+    error.mockRestore()
+  })
+
+  it('reports an unknown archetype id once per id, not once per mob', () => {
+    // The black-hole rule: unknown input must stay observable. The fallback for
+    // an unknown id has no prefab name to complain about, so without this the
+    // only tell is a box among prefab bodies.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { presenter, camera } = makePresenter()
+    const unknown = 'pack_seating_probe_reported'
+
+    // Two mobs, the same unknown id, two frames: the report is per ID.
+    presenter.pushSnapshot(snapshot(1, 0, [
+      { i: 0, a: unknown },
+      { i: 1, a: unknown },
+    ]))
+    presenter.present(camera, INTERVAL + 1)
+    presenter.pushSnapshot(snapshot(2, INTERVAL, [
+      { i: 0, a: unknown },
+      { i: 1, a: unknown },
+    ], false))
+    presenter.present(camera, INTERVAL * 2 + 1)
+
+    const reports = error.mock.calls.filter((call) => String(call[0]).includes(unknown))
+    expect(reports).toHaveLength(1)
+    expect(String(reports[0]?.[0])).toContain('PACK_ARCHETYPES_BY_ID')
+
+    error.mockRestore()
   })
 })

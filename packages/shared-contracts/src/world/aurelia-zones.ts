@@ -26,8 +26,28 @@
  * here, so the eight existing import sites keep working unchanged.
  */
 
-/** A biome/theme grouping. Zones share a biome's flavour and roster style. */
-export type AureliaBiome = 'lowland' | 'deepwood' | 'shore' | 'marsh' | 'citadel' | 'road';
+import type { EnemyVariantId } from '../gameplay/enemy-variants';
+
+/**
+ * A biome/theme grouping. Zones share a biome's flavour and roster style.
+ *
+ * `mountain`, `downs` and `coast` joined on 2026-10-09 with the four-corridor
+ * expansion. The three new members are presentation-only today (the spawner
+ * component, the discovery log and the zone editor all CARRY `biome` and none
+ * of them switches on it), which is what made widening the union free — had
+ * any consumer been exhaustive over it, the compiler would have listed them,
+ * which is the property the closed union exists to provide.
+ */
+export type AureliaBiome =
+  | 'lowland'
+  | 'deepwood'
+  | 'shore'
+  | 'marsh'
+  | 'citadel'
+  | 'road'
+  | 'mountain'
+  | 'downs'
+  | 'coast';
 
 /**
  * The map id the lobby and the session key on to recognise the frontier.
@@ -104,7 +124,28 @@ export type AureliaZoneId =
   | 'ash-wastes'
   | 'riverwatch-bend'
   | 'saltgate-shore'
-  | 'emberfall-approach';
+  | 'emberfall-approach'
+  // ── Four corridors, 2026-10-09 ──────────────────────────────────────────
+  // North: Stonecrag. East: Verdant Deep. South: Sunward Downs. West: coast.
+  // ids are stable content keys — quests, spawns and persistence reference
+  // them by string, so renaming one is a migration, not an edit.
+  | 'stonecrag-verge'
+  | 'windfold-pass'
+  | 'stonecrag-spine'
+  | 'high-kirk'
+  | 'briar-reach'
+  | 'deepwood-edge'
+  | 'elder-grove'
+  | 'thicket-verge'
+  | 'southdown-cross'
+  | 'harvest-folds'
+  | 'wayfarers-fold'
+  | 'sunward-abbey'
+  | 'downs-vigil'
+  | 'west-march'
+  | 'cliff-road'
+  | 'tide-wrack'
+  | 'grey-harbour';
 
 /**
  * A themed region of the world that owns its own spawners.
@@ -163,7 +204,8 @@ export type AureliaZoneRole = 0 | 1 | 2 | 3 | 4;
 /** One entry in a zone's weighted enemy roster. */
 export interface AureliaZoneEnemy {
   enemyType: 'default' | 'flyingMask';
-  variantId: 'decay-husk' | 'canopy-stalker' | 'rot-mask';
+  /** The shared variant union — see `gameplay/enemy-variants.ts`. */
+  variantId: EnemyVariantId;
   /** Relative selection weight within the zone. */
   weight: number;
   /**
@@ -522,6 +564,428 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
     discoveryRadius: 110,
     locked: true,
     discoveryLine: 'Verdant Hollow. The old-growth has its own rulers now.',
+  },
+
+  /* ────────────────────────────────────────────────────────────────────────
+   * THE FOUR CORRIDORS — added 2026-10-09
+   *
+   * The ten zones above sit inside a ~700 m disc at the origin: about 1.5 %
+   * of a 100 km² world. Everything past that disc was authored terrain with
+   * nothing in it, which reads as "the map is empty" no matter how good the
+   * centre is.
+   *
+   * These seventeen extend that centre outward along FOUR CORRIDORS — north
+   * (Stonecrag), east (Verdant Deep), south (Sunward Downs), west (coast) —
+   * with one zone every 600-900 m, so a player who walks in any direction
+   * meets the NEXT district before the current one runs out. A chain of
+   * districts rather than scattered islands: the walk between them is the
+   * content, and the far zones are the destinations.
+   *
+   * Level ramp: the low bands start at 5 where a corridor leaves the
+   * lowlands and climb outward; the east corridor is the steepest (13 → 17)
+   * because it runs into the old-growth, which is the map's hardest ground.
+   *
+   * CAPS: these seventeen sum to 230 on top of the original 170 = 400, inside
+   * `MAX_FRONTIER_PACK_ACTORS` (512). The sum is asserted, not eyeballed —
+   * `test/shared/aurelia-zones.test.ts` fails if a future edit pushes it over,
+   * because the failure mode (table-order tail zones never spawning) is
+   * silent at runtime.
+   *
+   * PLACEMENT RULES, verified by `test/client/AureliaZonePlacement.test.ts`
+   * against the REAL `isAureliaWalkable`:
+   *   - east stops at x ≈ 2450: past that the deep-forest thicket
+   *     (density > 0.35) is unwalkable ground, and a zone there would spawn
+   *     mobs no player can reach;
+   *   - west stops at x ≈ -3150: the ocean basin begins at x = -3500;
+   *   - north/south run to the mountain band and the downs, which are walkable
+   *     by design (the terrain module's contract: hills are always walkable).
+   * ──────────────────────────────────────────────────────────────────────── */
+
+  // ── NORTH: Stonecrag corridor ───────────────────────────────────────────
+  {
+    id: 'stonecrag-verge',
+    label: 'Stonecrag Verge',
+    biome: 'mountain',
+    x: -60,
+    z: -780,
+    radius: 240,
+    level: 5,
+    levelVariance: 2,
+    spawnerCount: 4,
+    populationCap: 12,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 5 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+    ],
+    discoveryRadius: 90,
+    locked: true,
+    discoveryLine: 'Stonecrag Verge. The standing stones are set on purpose.',
+  },
+  {
+    id: 'windfold-pass',
+    label: 'Windfold Pass',
+    biome: 'mountain',
+    x: -140,
+    z: -1500,
+    radius: 250,
+    level: 8,
+    levelVariance: 2,
+    spawnerCount: 4,
+    populationCap: 13,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 4 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 3 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 1 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
+    ],
+    discoveryRadius: 95,
+    locked: true,
+    discoveryLine: 'Windfold Pass. Count the cairns before you climb.',
+  },
+  {
+    id: 'stonecrag-spine',
+    label: 'The Stonecrag Spine',
+    biome: 'mountain',
+    x: -40,
+    z: -2350,
+    radius: 260,
+    level: 11,
+    levelVariance: 3,
+    spawnerCount: 5,
+    populationCap: 14,
+    spawnRadius: 28,
+    roster: [
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 4 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 3 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+    ],
+    discoveryRadius: 100,
+    locked: true,
+    discoveryLine: 'The Stonecrag Spine. The wind carries a bell you cannot place.',
+  },
+  {
+    id: 'high-kirk',
+    label: 'The High Kirk',
+    biome: 'mountain',
+    x: 170,
+    z: -3250,
+    radius: 260,
+    level: 14,
+    levelVariance: 3,
+    spawnerCount: 5,
+    populationCap: 15,
+    spawnRadius: 28,
+    roster: [
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 4 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 3 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2, packRole: 4 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+    ],
+    discoveryRadius: 110,
+    locked: true,
+    discoveryLine: 'The High Kirk. Its bells have not stopped, and no one climbs to silence them.',
+  },
+
+  // ── EAST: Verdant Deep corridor ─────────────────────────────────────────
+  // The steepest ramp in the world. Verdant Hollow (12) is the doorway;
+  // everything past it goes deeper, not easier, and the last zone sits on the
+  // lip of the impassable thicket.
+  {
+    id: 'briar-reach',
+    label: 'Briar Reach',
+    biome: 'deepwood',
+    x: 760,
+    z: 330,
+    radius: 260,
+    level: 13,
+    levelVariance: 3,
+    spawnerCount: 4,
+    populationCap: 14,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 5 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 2 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
+    ],
+    discoveryRadius: 100,
+    locked: true,
+    discoveryLine: 'Briar Reach. The hedge remembers every pilgrim it has taken.',
+  },
+  {
+    id: 'deepwood-edge',
+    label: 'The Deepwood Edge',
+    biome: 'deepwood',
+    x: 1350,
+    z: 420,
+    radius: 280,
+    level: 14,
+    levelVariance: 3,
+    spawnerCount: 5,
+    populationCap: 16,
+    spawnRadius: 28,
+    roster: [
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 5 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2, packRole: 4 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 3 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
+    ],
+    discoveryRadius: 105,
+    locked: true,
+    discoveryLine: 'The Deepwood Edge. Name the tree you pass, or lose the name instead.',
+  },
+  {
+    id: 'elder-grove',
+    label: 'The Elder Grove',
+    biome: 'deepwood',
+    x: 1950,
+    z: 330,
+    radius: 280,
+    level: 16,
+    levelVariance: 3,
+    spawnerCount: 5,
+    populationCap: 16,
+    spawnRadius: 28,
+    roster: [
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 5 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3, packRole: 4 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 3, packRole: 1 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+    ],
+    discoveryRadius: 110,
+    locked: true,
+    discoveryLine: 'The Elder Grove. The old growth keeps its own hours.',
+  },
+  {
+    id: 'thicket-verge',
+    label: 'Thicket Verge',
+    biome: 'deepwood',
+    x: 2450,
+    z: 480,
+    radius: 240,
+    level: 17,
+    levelVariance: 3,
+    spawnerCount: 4,
+    populationCap: 14,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 5 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3, packRole: 4 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 3, packRole: 1 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+    ],
+    discoveryRadius: 110,
+    locked: true,
+    discoveryLine: 'Thicket Verge. Beyond this line the path is a matter of faith.',
+  },
+
+  // ── SOUTH: Sunward Downs corridor ───────────────────────────────────────
+  {
+    id: 'southdown-cross',
+    label: 'Southdown Crossing',
+    biome: 'downs',
+    x: -70,
+    z: 820,
+    radius: 260,
+    level: 5,
+    levelVariance: 2,
+    spawnerCount: 4,
+    populationCap: 12,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 5 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
+    ],
+    discoveryRadius: 90,
+    locked: true,
+    discoveryLine: 'Southdown Crossing. The road south is longer than it looks.',
+  },
+  {
+    id: 'harvest-folds',
+    label: 'The Harvest Folds',
+    biome: 'downs',
+    x: -330,
+    z: 1450,
+    radius: 280,
+    level: 7,
+    levelVariance: 2,
+    spawnerCount: 4,
+    populationCap: 14,
+    spawnRadius: 28,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 5 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 1 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+    ],
+    discoveryRadius: 95,
+    locked: true,
+    discoveryLine: 'The Harvest Folds. The sheaves are bound in rows of nine.',
+  },
+  {
+    id: 'wayfarers-fold',
+    label: "Wayfarer's Fold",
+    biome: 'downs',
+    x: 60,
+    z: 2200,
+    radius: 280,
+    level: 9,
+    levelVariance: 2,
+    spawnerCount: 4,
+    populationCap: 14,
+    spawnRadius: 28,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 4 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 3 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+    ],
+    discoveryRadius: 100,
+    locked: true,
+    discoveryLine: "Wayfarer's Fold. Someone has left bread on the wayside marker.",
+  },
+  {
+    id: 'sunward-abbey',
+    label: 'The Sunward Abbey',
+    biome: 'downs',
+    x: -160,
+    z: 3050,
+    radius: 260,
+    level: 12,
+    levelVariance: 3,
+    spawnerCount: 4,
+    populationCap: 13,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 4 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 3 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 1, packRole: 1 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+    ],
+    discoveryRadius: 100,
+    locked: true,
+    discoveryLine: 'The Sunward Abbey. Its windows face the wrong sun, and it is warm.',
+  },
+  {
+    id: 'downs-vigil',
+    label: 'The Downs Vigil',
+    biome: 'downs',
+    x: -180,
+    z: 3750,
+    radius: 250,
+    level: 14,
+    levelVariance: 3,
+    spawnerCount: 4,
+    populationCap: 13,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 4 },
+      { enemyType: 'default', variantId: 'decay-husk', weight: 3 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2, packRole: 4 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+    ],
+    discoveryRadius: 105,
+    locked: true,
+    discoveryLine: 'The Downs Vigil. A fire has been kept here with no keeper.',
+  },
+
+  // ── WEST: the coast corridor ────────────────────────────────────────────
+  {
+    id: 'west-march',
+    label: 'The West March',
+    biome: 'lowland',
+    x: -820,
+    z: 90,
+    radius: 260,
+    level: 5,
+    levelVariance: 2,
+    spawnerCount: 4,
+    populationCap: 12,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 5 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+    ],
+    discoveryRadius: 90,
+    locked: true,
+    discoveryLine: 'The West March. West of here the land ends in salt and silence.',
+  },
+  {
+    id: 'cliff-road',
+    label: 'Cliff Road',
+    biome: 'coast',
+    x: -1550,
+    z: 180,
+    radius: 280,
+    level: 7,
+    levelVariance: 2,
+    spawnerCount: 4,
+    populationCap: 13,
+    spawnRadius: 28,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 4 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 3 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
+    ],
+    discoveryRadius: 95,
+    locked: true,
+    discoveryLine: 'Cliff Road. The wrecks below are not all from shipwrecks.',
+  },
+  {
+    id: 'tide-wrack',
+    label: 'Tide Wrack',
+    biome: 'coast',
+    x: -2350,
+    z: 60,
+    radius: 260,
+    level: 9,
+    levelVariance: 2,
+    spawnerCount: 4,
+    populationCap: 13,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 4 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3, packRole: 4 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+    ],
+    discoveryRadius: 95,
+    locked: true,
+    discoveryLine: 'Tide Wrack. The sea returns what it takes, changed.',
+  },
+  {
+    id: 'grey-harbour',
+    label: 'Grey Harbour',
+    biome: 'coast',
+    x: -3150,
+    z: 150,
+    radius: 240,
+    level: 11,
+    levelVariance: 3,
+    spawnerCount: 4,
+    populationCap: 12,
+    spawnRadius: 26,
+    roster: [
+      { enemyType: 'default', variantId: 'decay-husk', weight: 4 },
+      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3, packRole: 4 },
+      { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
+      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+    ],
+    discoveryRadius: 100,
+    locked: true,
+    discoveryLine: 'Grey Harbour. Every sail in this harbour flies no flag.',
   },
 ];
 

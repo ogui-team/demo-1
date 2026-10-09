@@ -7,6 +7,7 @@ import {
 } from '@engine/2-systems/render/GameCursor';
 import { disposeGroundCursorDecal, getGroundCursorDecal } from '@engine/2-systems/render/GroundCursorDecal';
 import { isConsoleOpen } from '@engine/4-runtime/editor/Console';
+import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
 import { gameBus } from '@engine/1-kernel/core/EventBus';
 import { setContext } from '@engine/1-kernel/core/InputContext';
 import { InputContextManager } from '@engine/1-kernel/core/InputContextManager';
@@ -733,7 +734,35 @@ export class PlayController {
     // Suppress all input when console is open
     if (isConsoleOpen()) return false;
 
-    if (e.key === 'p' || e.key === 'P') {
+    // ─ BROWSER-RESERVED COMBOS: crouch is Control, so Ctrl+E is a NORMAL keypress ─
+    //
+    // Crouch sits on Control (`PlayController` movement reads it from the same
+    // event stream), so a player who crouches and presses E — interact, reload,
+    // anything — is holding Ctrl when the keydown lands. The browser then fires
+    // its own reserved shortcut for that combo: Ctrl+E opens the search bar in
+    // Chrome, Ctrl+F find-in-page, Ctrl+P the print dialog. Each one takes focus
+    // away from the canvas mid-fight and drops the player out of pointer lock's
+    // keyboard path. Ctrl+W was already blocked one branch down; the rest of the
+    // reserved space was not.
+    //
+    // `preventDefault()` suppresses the browser DEFAULT only — it does not stop
+    // other listeners, so the app's own capture-phase shortcuts
+    // (`UICompositionCoordinator`: Ctrl+K palette, Ctrl+S save, Ctrl+Z undo) run
+    // exactly as before, and so does every game handler in the router chain.
+    // F5 and F12 are untouched: reload and devtools stay reachable, which is the
+    // escape hatch a player debugging a session needs.
+    //
+    // The editable-target exemption keeps copy/paste/undo working in a focused
+    // field (the inventory grid can focus one), and the console is already
+    // gated above.
+    if ((e.ctrlKey || e.metaKey) && !isTextEntryTarget(e.target as Element | null)) {
+      e.preventDefault();
+    }
+
+    // Modifier combos are not gameplay keys: without this gate Ctrl+P's
+    // suppressed print dialog would still toggle the player into the editor and
+    // Ctrl+K would toggle pointer lock while the command palette opens.
+    if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       if (!e.repeat) {
         window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
@@ -762,7 +791,7 @@ export class PlayController {
     }
 
     // K key to toggle mouse cursor
-    if (e.key === 'k' || e.key === 'K') {
+    if ((e.key === 'k' || e.key === 'K') && !e.ctrlKey && !e.metaKey) {
       if (this.mouseLocked) {
         document.exitPointerLock();
       } else {

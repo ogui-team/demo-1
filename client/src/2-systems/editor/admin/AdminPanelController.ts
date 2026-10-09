@@ -12,6 +12,7 @@
 
 import type { Vector3 } from '../../../1-kernel/core/public-api';
 import type { SystemRegistry } from '../../../1-kernel/kernel/SystemRegistry';
+import type { EnemyVariantId } from '@shared/contracts';
 import { AdminVisualizer } from './AdminVisualizer';
 
 // ─── Structural adapters (duck-typed against the real systems) ───────────────
@@ -128,6 +129,12 @@ export interface PathfindingSystemLike {
   findPath(start: Vector3, end: Vector3): Vector3[];
   rebuildNavMesh(): void;
   isWalkableWorld(pos: Vector3): boolean;
+  /**
+   * Find the nearest walkable position to `origin`, searching up to `maxRadius`.
+   * Used by the admin teleport to nudge an unwalkable target to valid ground.
+   * Returns the original position when nothing walkable is found nearby.
+   */
+  findNearestWalkablePosition?(origin: Vector3, maxRadius?: number): Vector3;
   /** Nav grid geometry + walkability, for the navmesh overlay. */
   getGridInfo?(): {
     width: number;
@@ -284,7 +291,7 @@ export interface AlchemyPanelState {
 }
 
 export interface SpawnState {
-  variantId: 'decay-husk' | 'canopy-stalker' | 'rot-mask';  enemyType: 'default' | 'flyingMask';
+  variantId: EnemyVariantId;  enemyType: 'default' | 'flyingMask';
   count: number;
   radius: number;
   level: number;
@@ -758,18 +765,28 @@ export class AdminPanelController {
 
   teleportTo(position: Vector3): void {
     const pathfinding = this.resolve<PathfindingSystemLike>('pathfindingSystem');
+    let target = position;
     if (pathfinding && !pathfinding.isWalkableWorld(position)) {
-      this.appendLog(
-        `Teleport target (${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)}) is unwalkable — nudged to nearest valid cell`,
-        'warn',
-      );
+      const nudged = pathfinding.findNearestWalkablePosition?.(position);
+      if (nudged) {
+        target = nudged;
+        this.appendLog(
+          `Teleport target (${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)}) was unwalkable — nudged to (${target.x.toFixed(1)}, ${target.y.toFixed(1)}, ${target.z.toFixed(1)})`,
+          'warn',
+        );
+      } else {
+        this.appendLog(
+          `Teleport target (${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)}) is unwalkable and no valid cell was found nearby`,
+          'error',
+        );
+      }
     } else {
       this.appendLog(
-        `Teleported to (${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)})`,
+        `Teleported to (${target.x.toFixed(1)}, ${target.y.toFixed(1)}, ${target.z.toFixed(1)})`,
         'info',
       );
     }
-    this.deps.teleport(position);
+    this.deps.teleport(target);
     this.emitStateChanged();
   }
 
@@ -785,6 +802,12 @@ export class AdminPanelController {
   /**
    * "Teleport to crosshair": raycast along the camera forward vector and use
    * the first hit. Falls back to a fixed forward distance when nothing is hit.
+   *
+   * GROUND SEATING: the raycast returns a point ON the surface of whatever was
+   * hit — a wall, a roof, a tree. Using that point verbatim as the player's
+   * CENTER places the capsule half-inside the geometry. The Y is re-seated on
+   * the terrain heightfield so the feet rest on the ground below the hit point,
+   * and the XZ is validated by `teleportTo`'s walkability nudge.
    */
   teleportToCrosshair(maxDistance = 250): void {
     const camera = this.deps.getCamera();
@@ -796,7 +819,11 @@ export class AdminPanelController {
     if (physics) {
       const hit = physics.raycastFirst(camera.position, camera.getWorldDirection(FORWARD), { maxDistance });
       if (hit) {
-        this.teleportTo(hit.point);
+        this.teleportTo({
+          x: hit.point.x,
+          y: hit.point.y + 1.5, // above the hit surface; teleportTo will seat it
+          z: hit.point.z,
+        });
         return;
       }
     }

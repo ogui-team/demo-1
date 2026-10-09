@@ -78,6 +78,7 @@ const ZONE: PackZone = {
   tier: 1,
   spawnerCount: 0,
   spawnRadius: 0,
+  roster: [],
 }
 
 /** A runtime with one mob and a player standing on top of it. */

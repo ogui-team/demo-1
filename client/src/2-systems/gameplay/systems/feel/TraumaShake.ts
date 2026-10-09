@@ -84,19 +84,36 @@ export interface TraumaShakeConfig {
   noiseSeed: number;
   /** Trauma added per unit of incoming magnitude (the shakeSink contract). */
   magnitudeToTrauma: number;
+  /**
+   * Minimum incoming magnitude (0..1) required to add ANY trauma.
+   *
+   * Without this, a pistol tap dealing 3–5 damage against a reference of 60
+   * still produces `magnitudeForDamage(5) ≈ 0.29`, which the old config
+   * amplified to `trauma += 0.25` on every single hit. The player reported
+   * this as "glitchy nervig" — a constant low-level judder that never reads
+   * as an impact because it never stops.
+   *
+   * 0.15 ≈ damage 5.4 against the reference — a hit must be at least a
+   * chipDamage-before-crit to register. The TraumaShake curve already
+   * squares the trauma, so a magnitude of 0.15 contributes only 2.25% of
+   * max offset; gating below that is the difference between "the camera
+   * notices something happened" and "the camera is broken".
+   */
+  minimumImpactMagnitude: number;
 }
 
 export const DEFAULT_TRAUMA_CONFIG: TraumaShakeConfig = {
-  maxPositionOffset: 0.34,
-  // 1.5 degrees. Past this the roll stops reading as impact and starts reading
+  maxPositionOffset: 0.018,
+  // 0.1 degrees. Past this the roll stops reading as impact and starts reading
   // as a camera fault.
-  maxRollRadians: 1.5 * DEG_TO_RAD,
+  maxRollRadians: 0.1 * DEG_TO_RAD,
   rollShare: 0.8,
   decayRate: 4.5,
   frequency: 28,
   octaves: 2,
   noiseSeed: 0x5eed,
-  magnitudeToTrauma: 0.85,
+  magnitudeToTrauma: 0.085,
+  minimumImpactMagnitude: 0.15,
 };
 
 export class TraumaShake {
@@ -142,10 +159,15 @@ export class TraumaShake {
    * `AbilitySystem._spawnImpactVFX` already calls with a damage-scaled
    * magnitude in 0..1. Wiring is therefore one line at bootstrap and needs no
    * change to the 4924-line ability system.
+   *
+   * The `minimumImpactMagnitude` gate is applied here so that chip damage
+   * (pistol taps, pellet grazes) does not accumulate a constant low-level
+   * judder that reads as a camera fault rather than an impact.
    */
   onImpactMagnitude(magnitude: number): void {
     if (!this.enabled) return;
     if (!Number.isFinite(magnitude) || magnitude <= 0) return;
+    if (magnitude < this.config.minimumImpactMagnitude) return;
     this.trauma = Math.min(1, this.trauma + magnitude * this.config.magnitudeToTrauma);
   }
 

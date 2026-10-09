@@ -1,4 +1,5 @@
 import { createIdleInputState } from '../movement/MovementRuntime';
+import { PHYSICS_CONSTANTS } from '../PhysicsConstants';
 import { getDefaultSpawnPointsForMap, type Vec3 } from '../sessionContracts';
 import type { PlayerState } from '../core/GameSession';
 import {
@@ -354,6 +355,7 @@ export function createPlayerState(options: CreatePlayerStateOptions): PlayerStat
     currentInput: createIdleInputState(),
     jumpBufferRemaining: 0,
     coyoteTimeRemaining: 0,
+    airJumpsRemaining: PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX,
     pendingMovementIntent: null,
     activeMovementStatuses: [],
     statusMovementModifier: null,
@@ -395,6 +397,7 @@ export function resetPlayerRuntimeState(player: PlayerState, spawn: Vec3): void 
   player.currentInput = createIdleInputState();
   player.jumpBufferRemaining = 0;
   player.coyoteTimeRemaining = 0;
+  player.airJumpsRemaining = PHYSICS_CONSTANTS.PLAYER_AIR_JUMPS_MAX;
   player.pendingMovementIntent = null;
   player.activeMovementStatuses = [];
   player.statusMovementModifier = null;

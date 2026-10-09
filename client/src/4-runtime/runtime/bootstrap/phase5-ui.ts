@@ -26,6 +26,7 @@ import {
 } from '../../../2-systems/editor/admin/AdminPanelController';
 import { AdminVisualizer } from '../../../2-systems/editor/admin/AdminVisualizer';
 import { AdminPanelUI } from '../../ui/admin/AdminPanelUI';
+import { SkillPanel } from '../../ui/SkillPanel';
 import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
 import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
 import { onUpdate, onRender } from '../../../4-runtime/runtime/foundation/GameLoop';
@@ -306,6 +307,54 @@ export function Phase5_UIRuntime(
 
   console.log(`[Phase 5] ✓ UI runtime created (${Object.keys(systems).length} systems)`);
 
+  // ── Skill tree panel (T key) ─────────────────────────────────────────────
+  // Resolved lazily through the Engine facade and the system registry: the panel must not
+  // hold a multiplayer client that does not exist yet (singleplayer, editor), so every
+  // dependency is a provider called at open/spend time rather than a captured reference.
+  // A captured client from bootstrap would be the pre-connect instance — and a panel wired
+  // to a stale client spends against nothing.
+  let skillPanel: SkillPanel | null = null;
+  if (registry) {
+    skillPanel = new SkillPanel({
+      getHttpUrl: () => {
+        const mpClient = registry.getSystem<{
+          getServerHttpBaseUrl?: () => string | null;
+        }>('multiplayerClient');
+        try {
+          return mpClient?.getServerHttpBaseUrl?.() ?? null;
+        } catch {
+          return null;
+        }
+      },
+      getLocalPlayerId: () => Engine.getRuntimePlayerId(),
+      getAttributeStore: () => Engine.getGasAttributeStore(),
+      onLevelUp: (callback) => {
+        const mpClient = registry.getSystem<{
+          on?: (event: string, callback: (data: never) => void) => void;
+          off?: (event: string, callback: (data: never) => void) => void;
+        }>('multiplayerClient');
+        const handler = (data: never): void => {
+          callback(data as unknown as {
+            playerId: string; level: number; levelsGained: number; creditsEarned: number; skillCredits: number;
+          });
+        };
+        try {
+          mpClient?.on?.('player_leveled_up', handler);
+        } catch {
+          return () => {};
+        }
+        return () => {
+          try {
+            mpClient?.off?.('player_leveled_up', handler);
+          } catch {
+            // Teardown must not throw: a panel outliving its client is normal on world reset.
+          }
+        };
+      },
+    });
+    systems['skillPanel'] = skillPanel;
+  }
+
   return {
     systems,
     dispose: () => {
@@ -318,6 +367,9 @@ export function Phase5_UIRuntime(
       //    drag handlers); the controller also undoes any active cheats.
       adminPanelUI?.dispose();
       adminPanelUI = null;
+      // Skill panel: key handler, level-up subscription, DOM root.
+      skillPanel?.destroy();
+      skillPanel = null;
       engineUnsubscribe.forEach(unsubscribe => unsubscribe());
       engineUnsubscribe.length = 0;
       // 3. Remove all DOM nodes

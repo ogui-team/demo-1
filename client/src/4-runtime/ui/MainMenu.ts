@@ -21,10 +21,12 @@ import {
   setFrontEndCameraMode,
 } from '@engine/4-runtime/runtime/camera/FrontEndCameraStage';
 import { CharacterSheetPanel } from './CharacterSheetPanel';
+import type { MenuIdentitySystem } from './MenuIdentitySystem';
 import {
   applyCharacterSilhouette,
   FRONTIER_ARCHETYPES,
   type ICharacterProfile,
+  type ServerCharacterEntry,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
 import { SettingsPanel, loadSettingsState, saveSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
@@ -276,6 +278,20 @@ export class MainMenu {
    */
   private characterSheet: CharacterSheetPanel | null = null;
   /**
+   * The menu's identity system, injected by the bootstrap. Supplies the live 3D avatar
+   * preview canvas for the character screen. Null until `setMenuIdentitySystem` runs —
+   * the sheet works without it (placeholder), so injection order never breaks the menu.
+   */
+  private menuIdentitySystem: MenuIdentitySystem | null = null;
+  /**
+   * Fetches the server-held characters for the current identity, or null when the server
+   * knows none (or cannot be reached). Injected by the bootstrap alongside the identity
+   * system; the screen falls back to the browser copy when no provider is set.
+   */
+  private fetchServerCharacters: (() => Promise<ServerCharacterEntry[]>) | null = null;
+  /** Deletes a server character by id. Null when the bootstrap provides none. */
+  private deleteServerCharacter: ((characterId: string) => Promise<boolean>) | null = null;
+  /**
    * The cinematic fly-through.
    *
    * Constructed here rather than lazily on the menu entry so the F9 hotkey
@@ -368,6 +384,31 @@ export class MainMenu {
   setIdentityPanel(element: HTMLElement | null): void {
     this._identityPanel = element;
     this.renderer.setAccessoryPanel(element);
+  }
+  /**
+   * Hand the menu the identity system for the character screen's 3D preview.
+   *
+   * Separate from `setIdentityPanel` (which passes the already-built panel element for
+   * the customize screen): the character sheet needs the SYSTEM to borrow and return the
+   * canvas, not a snapshot of the element.
+   */
+  setMenuIdentitySystem(identity: MenuIdentitySystem | null): void {
+    this.menuIdentitySystem = identity;
+  }
+  /**
+   * Hand the menu a server-character fetcher for the character screen.
+   *
+   * The screen lists the server-held sheets when they exist (the record) and the browser
+   * copy when they do not (the cache). Without a provider the screen is local-only, which
+   * is the pre-existing behaviour.
+   */
+  setCharacterServerProvider(fn: (() => Promise<ServerCharacterEntry[]>) | null): void {
+    this.fetchServerCharacters = fn;
+  }
+
+  /** Hand the menu a server-character deleter for the roster's × buttons. */
+  setCharacterDeleteProvider(fn: ((characterId: string) => Promise<boolean>) | null): void {
+    this.deleteServerCharacter = fn;
   }
 
   // ─── Visibility ──────────────────────────────────────────────────
@@ -1035,7 +1076,17 @@ export class MainMenu {
     this.characterSheet ??= new CharacterSheetPanel({
       onCommit: (profile) => this.applyCharacterProfile(profile),
       suggestName: () => this.suggestCharacterName(),
+      menuIdentity: this.menuIdentitySystem,
+      deleteServerCharacter: this.deleteServerCharacter ?? undefined,
     });
+    // Re-borrow the preview canvas on every visit: leaving the screen returns it to the
+    // identity panel, so a cached sheet without this call would show an empty host.
+    this.characterSheet.mountPreview();
+
+    // The server is the record, the browser copy is the cache. When the server holds a
+    // sheet for this identity it wins — this is how a character created on another browser
+    // (or before a cache clear) shows up here instead of a blank form.
+    void this.refreshSheetFromServer();
 
     const profile = this.characterSheet.getProfile();
     this.items = [
@@ -1061,11 +1112,64 @@ export class MainMenu {
       {
         id: 'character_back',
         label: '← Back',
-        action: () => this.openLoginScreen(),
+        action: () => {
+          this.leaveCharacterScreen();
+          this.openLoginScreen();
+        },
       },
     ];
     this.selectedIndex = 1;
     this.renderCurrent();
+  }
+
+  /**
+   * Pull the server-held sheets into the character screen's roster, when there are any AND
+   * the browser holds nothing.
+   *
+   * Fire-and-forget: the screen opens immediately on the browser copy and grows the roster
+   * when the server answers. A failure (offline, no characters yet, old server) leaves the
+   * local sheet untouched — absence of an answer is not an answer.
+   *
+   * LOCAL-ONLY WHEN LOCAL EXISTS. An earlier version adopted the server copy unconditionally,
+   * which clobbered unsaved edits with a stale server default: open the screen, tweak a build,
+   * the fetch lands, and the tweak is gone — reading as "my character resets to ranger". The
+   * server is the record of COMMITTED characters; the browser copy is the working sheet. A
+   * record must never overwrite work in progress.
+   */
+  private async refreshSheetFromServer(): Promise<void> {
+    if (!this.fetchServerCharacters || !this.characterSheet) return;
+    // The sheet may have been left behind if the player navigated away mid-fetch: capture it
+    // once, compare by identity after the await. A second visit builds nothing new (the panel
+    // is cached), so identity comparison is exact rather than heuristic.
+    const sheet = this.characterSheet;
+    // Skip when the browser already holds a sheet: adopting here would discard whatever the
+    // player is editing. The server copy still reaches the game through the join path, and the
+    // roster still lists it — selection is explicit, background adoption is not.
+    if (sheet.hasLocalSave()) {
+      // Still refresh the ROSTER (the list, not the working sheet) so existing server
+      // characters are selectable even with local work in progress.
+      try {
+        const entries = await this.fetchServerCharacters();
+        if (this.characterSheet === sheet && this.screen === 'character') {
+          sheet.setRoster(entries);
+        }
+      } catch {
+        // Offline. The roster stays local-only.
+      }
+      return;
+    }
+    try {
+      const entries = await this.fetchServerCharacters();
+      if (this.characterSheet === sheet && this.screen === 'character') {
+        sheet.setRoster(entries);
+        const first = entries[0];
+        if (first) {
+          sheet.selectRosterEntry(first.characterId);
+        }
+      }
+    } catch {
+      // Offline or unreachable. The local sheet stands; the join path retries.
+    }
   }
 
   /**
@@ -1077,6 +1181,7 @@ export class MainMenu {
     const profile = this.characterSheet?.commit();
     if (profile === undefined) return;
     this.applyCharacterProfile(profile);
+    this.leaveCharacterScreen();
     this.hide();
     this._onHostCharacter?.(profile);
   }
@@ -1085,6 +1190,7 @@ export class MainMenu {
     const profile = this.characterSheet?.commit();
     if (profile === undefined) return;
     this.applyCharacterProfile(profile);
+    this.leaveCharacterScreen();
     this.hide({ preserveInputContext: true });
     // Same constant the hosted path uses, and the reason is that they must not diverge:
     // the two paths differ in transport, not in world. A character is a character whether
@@ -1099,6 +1205,17 @@ export class MainMenu {
       roundLengthSeconds: 0,
       botCount: 0,
     });
+  }
+
+  /**
+   * Hand the borrowed preview canvas back to the identity panel.
+   *
+   * Called on every path off the character screen (host, solo, back): the sheet is cached,
+   * so without this the canvas would stay inside a hidden node and the customize screen
+   * would permanently lose its preview after one visit here.
+   */
+  private leaveCharacterScreen(): void {
+    this.characterSheet?.restorePreview();
   }
 
   /**

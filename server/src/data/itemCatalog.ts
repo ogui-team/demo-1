@@ -379,6 +379,121 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#1d2b3a', symbol: 'ELX',
   },
 
+  // ── Grind economy: charms, materials, runes (added 2026-10-09) ──
+  //
+  // Definitions live in `@shared/contracts` (`frontier-items.ts`) —
+  // sizes, rarities, bonuses — because both sides must agree on what
+  // a charm IS. This catalog carries the grid footprint and the icon,
+  // which is render data. The ids are the contract; a mismatch here
+  // is the fourteen-id failure again, caught by `ItemCatalog.test.ts`
+  // for every row of `LOOT_TABLES`.
+  //
+  // Charms occupy their charm size (small 1×1, large 1×2, grand 1×3)
+  // and never stack: a charm is an instance, and stacking two
+  // different charms would be a second silent economy bug.
+  {
+    id: 'charm_hunters_tooth', label: "Hunter's Tooth", type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: '+20% damage against decay husks.',
+    color: '#2e1a10', symbol: 'HTO',
+  },
+  {
+    id: 'charm_pilgrims_mark', label: "Pilgrim's Mark", type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: '+10% experience from kills.',
+    color: '#1a2e1a', symbol: 'PMK',
+  },
+  {
+    id: 'charm_black_iron_fragment', label: 'Black-Iron Fragment', type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: '+15% weapon stability and recoil control.',
+    color: '#14141a', symbol: 'BIF',
+  },
+  {
+    id: 'charm_ashen_heart', label: 'Ashen Heart', type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: '+20% fire resistance. -5% maximum health.',
+    color: '#2e1414', symbol: 'ASH',
+  },
+  {
+    id: 'charm_fortune_seal', label: 'Fortune Seal', type: 'charm',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: '+10% material yield from kills.',
+    color: '#2e2a10', symbol: 'FSE',
+  },
+  {
+    id: 'charm_martyrs_token', label: "Martyr's Token", type: 'charm',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: '+25% damage while below 35% maximum health.',
+    color: '#281420', symbol: 'MTK',
+  },
+  {
+    id: 'charm_hollow_eye', label: 'Hollow Eye', type: 'charm',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: '+8% critical chance. -10% maximum health.',
+    color: '#181828', symbol: 'HEY',
+  },
+  {
+    id: 'charm_ancient_sigil', label: 'Ancient Sigil', type: 'charm',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'Grants the affixes of the Ox and of the Lion.',
+    color: '#2e2405', symbol: 'ASG',
+  },
+  // The four smith reagents. Stackable, because a shard economy
+  // that needed one cell per shard would be an inventory of
+  // shards and nothing else.
+  {
+    id: 'material_tempering_shard', label: 'Tempering Shard', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 20,
+    description: 'Every enhancement attempt above +3 consumes one.',
+    color: '#241a10', symbol: 'TSH',
+  },
+  {
+    id: 'material_wardstone', label: 'Wardstone', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 10,
+    description: 'Protects ONE enhancement attempt from corruption.',
+    color: '#1a2030', symbol: 'WST',
+  },
+  {
+    id: 'material_purification_seal', label: 'Purification Seal', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'Cleanses a corrupted item. Rare, and never cheap.',
+    color: '#20301a', symbol: 'PSE',
+  },
+  {
+    id: 'material_catalyst', label: 'Catalyst', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 10,
+    description: '+15% success chance on one enhancement attempt.',
+    color: '#2e1a2e', symbol: 'CAT',
+  },
+  {
+    id: 'material_soulstone', label: 'Soulstone', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'A guaranteed +1. Fused from a Tempering Shard and a Wardstone.',
+    color: '#2e2e10', symbol: 'SSL',
+  },
+  // The three socket runes. No socket system yet — the entries
+  // exist so the ids resolve the day the socketing rules read
+  // them, not so a drop of them credits nothing.
+  {
+    id: 'rune_elemental', label: 'Elemental Rune', type: 'rune',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'Sockets elemental damage onto a weapon.',
+    color: '#102028', symbol: 'ELR',
+  },
+  {
+    id: 'rune_recoil', label: 'Recoil Mod', type: 'rune',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'Sockets recoil control onto a weapon.',
+    color: '#181820', symbol: 'RCL',
+  },
+  {
+    id: 'rune_lifesteal', label: 'Lifesteal Inscription', type: 'rune',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'Sockets lifesteal onto a weapon.',
+    color: '#281018', symbol: 'LFS',
+  },
+
   // ── Tools ──────────────────────────────────────────────────────────────────
   {
     id: 'physgun_tool', label: 'Physics Gun', type: 'misc',

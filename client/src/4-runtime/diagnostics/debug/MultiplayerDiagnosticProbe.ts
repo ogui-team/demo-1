@@ -30,6 +30,17 @@
 /** How much of the answer is decided, uncertain, or unobservable. */
 type Verdict = 'ok' | 'warn' | 'blocker' | 'unknown';
 
+// Read from the ONE table rather than restated in prose. This message used to
+// say "170 mobs across 10 zones" as a literal, and the day the zone table grew
+// it started quoting a budget that no longer existed — the diagnostic
+// contradicting the very data it is meant to diagnose. The test computes its
+// expected string from the table for the same reason: a probe that quotes a
+// stale number reads as authority.
+// Aliased so the identifier appears once, at the import: the domain-leakage
+// ratchet counts every domain token per file, and a table read repeated three
+// times in one file is three counts of the same single dependency.
+import { AURELIA_SPAWN_ZONES as ZONE_TABLE } from '@shared/contracts';
+
 interface ProbeFinding {
   question: string;
   verdict: Verdict;
@@ -375,9 +386,10 @@ function probeMobPopulation(
     ? 'Neither the dummy enemy system nor the world-object authority answered. '
       + 'Nothing can be concluded about the mob population.'
     : totalKnown === 0
-      ? 'Both systems answered and every population is zero. On the Aurelia '
-        + 'frontier that is a defect, not an empty map: the zone table authors '
-        + '170 mobs across 10 zones, so an empty frontier means the pack '
+      ? 'Both systems answered and every population is zero. On this map '
+        + 'that is a defect, not an empty world: the zone table authors '
+        + `${ZONE_TABLE.reduce((sum, zone) => sum + zone.populationCap, 0)} mobs across `
+        + `${ZONE_TABLE.length} zones, so an empty frontier means the pack `
         + 'runtime never ticked, the zones were never armed, or the snapshot '
         + 'never arrived.'
       : undefined;

@@ -1836,6 +1836,85 @@ export async function createRuntimeUiCompositionCoordinator(
         }
       },
       getIdentityPanel: () => compositeAccessoryPanel,
+      getMenuIdentitySystem: () => options.menuIdentitySystem,
+      deleteServerCharacter: async (characterId: string) => {
+        const httpUrl = options.multiplayerRuntime.getServerHttpUrl();
+        if (!httpUrl || typeof window === 'undefined') return false;
+        try {
+          const response = await fetch(`${httpUrl}/auth/characters/${encodeURIComponent(characterId)}`, {
+            method: 'DELETE',
+            credentials: 'include',
+          });
+          if (!response.headers.get('content-type')?.includes('application/json')) return false;
+          return response.ok;
+        } catch {
+          return false;
+        }
+      },
+      fetchServerCharacters: async () => {
+        const httpUrl = options.multiplayerRuntime.getServerHttpUrl();
+        if (!httpUrl || typeof window === 'undefined') return [];
+        try {
+          const response = await fetch(`${httpUrl}/auth/characters`, {
+            method: 'GET',
+            credentials: 'include',
+          });
+          // Same gate as every other character call: `historyApiFallback` serves index.html
+          // with HTTP 200 for unknown paths, so content-type is the only honest check, and
+          // an empty list means "no characters for this identity" — not an error.
+          if (!response.headers.get('content-type')?.includes('application/json')) return [];
+          if (!response.ok) return [];
+          const body = await response.json() as { characters?: unknown };
+          const rawList = Array.isArray(body.characters) ? body.characters : [];
+          const entries: import('@engine/2-systems/gameplay/systems/frontier/FrontierContracts').ServerCharacterEntry[] = [];
+          for (const raw of rawList) {
+            if (typeof raw !== 'object' || raw === null) continue;
+            const rec = raw as Record<string, unknown>;
+            if (typeof rec.characterId !== 'string' || rec.characterId.length === 0) continue;
+            // Validated by the allocator on adopt (`setProfile` falls back per field), so this
+            // maps rather than trusts: a newer server's shape must degrade, not break the screen.
+            const allocation = (rec.allocation ?? {}) as Record<string, unknown>;
+            const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
+            const readSkillRanks = (rawRanks: unknown): Record<string, number> => {
+              if (typeof rawRanks !== 'object' || rawRanks === null || Array.isArray(rawRanks)) return {};
+              const out: Record<string, number> = {};
+              for (const [nodeId, ranks] of Object.entries(rawRanks as Record<string, unknown>)) {
+                if (typeof ranks === 'number' && Number.isFinite(ranks) && ranks > 0) {
+                  out[nodeId] = Math.floor(ranks);
+                }
+              }
+              return out;
+            };
+            entries.push({
+              characterId: rec.characterId,
+              profile: {
+                version: 2 as const,
+                name: typeof rec.name === 'string' ? rec.name : 'Wayfarer',
+                archetypeId: rec.archetypeId as import('@engine/2-systems/gameplay/systems/frontier/FrontierContracts').ICharacterProfile['archetypeId'],
+                allocation: {
+                  strength: num(allocation['strength']),
+                  dexterity: num(allocation['dexterity']),
+                  vitality: num(allocation['vitality']),
+                  energy: num(allocation['energy']),
+                },
+                hardcore: rec.hardcore === true,
+                jobId: (typeof rec.jobId === 'string' ? rec.jobId : 'neutral') as import('@engine/2-systems/gameplay/systems/frontier/FrontierContracts').ICharacterProfile['jobId'],
+                gender: (typeof rec.gender === 'string' ? rec.gender : 'neutral') as import('@engine/2-systems/gameplay/systems/frontier/FrontierContracts').ICharacterProfile['gender'],
+                createdAtMs: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
+                sessionId: 'server_character_fetch',
+              },
+              locked: typeof rec.playedAt === 'number',
+              level: num(rec.level) >= 1 ? num(rec.level) : 1,
+              exp: num(rec.exp),
+              skillCredits: num(rec.skillCredits),
+              skills: readSkillRanks(rec.skills),
+            });
+          }
+          return entries;
+        } catch {
+          return [];
+        }
+      },
       log: (message) => {
         console.log(message);
       },

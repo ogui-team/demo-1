@@ -243,3 +243,125 @@ describe('PlayController', () => {
     expect((controller as any).pendingLockState).toBe('PENDING_LOCK')
   })
 })
+
+describe('PlayController — browser-reserved combos during play', () => {
+  /**
+   * Crouch is Control. Every crouch-held keypress — interact (E), reload (R),
+   * anything — arrives with `ctrlKey: true`, and the browser fires its reserved
+   * shortcut for that combo unless the page suppresses it. Ctrl+E opened the
+   * search bar mid-fight and stole focus from the canvas; Ctrl+P's print dialog
+   * did the same and is one keystroke away on the same hand.
+   *
+   * `cancelable: true` matters: `preventDefault()` only sets `defaultPrevented`
+   * on a cancelable event, and a synthetic KeyboardEvent defaults to
+   * non-cancelable. Real browser keydowns are cancelable, so this matches the
+   * production event rather than weakening the assertion.
+   */
+  function key(init: KeyboardEventInit): KeyboardEvent {
+    return new KeyboardEvent('keydown', { cancelable: true, ...init })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    document.body.innerHTML = '<canvas></canvas>'
+    globalThis.Engine = { time: { now: vi.fn(() => Date.now()) } }
+  })
+
+  it('suppresses the browser default for Ctrl+E — crouch held while interacting', () => {
+    const controller = new PlayController()
+    controller.enable()
+
+    const event = key({ key: 'e', code: 'KeyE', ctrlKey: true })
+    controller.handleKeyDown(event)
+
+    // THE reported bug: crouch (Control) + E fired the browser's search bar
+    // because nothing in the game path called preventDefault for it.
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('suppresses every reserved combo, not just the one reported', () => {
+    // A branch-per-combo fix pins yesterday's shortcut and misses tomorrow's;
+    // the rule is "Ctrl/Meta + anything", because the player's hand on Control
+    // makes every key a reserved combo.
+    const controller = new PlayController()
+    controller.enable()
+
+    for (const combo of [
+      { key: 'f', code: 'KeyF' },
+      { key: 't', code: 'KeyT' },
+      { key: 'n', code: 'KeyN' },
+      { key: 'l', code: 'KeyL' },
+      { key: 'r', code: 'KeyR' },
+    ]) {
+      const event = key({ ...combo, ctrlKey: true })
+      controller.handleKeyDown(event)
+      expect(event.defaultPrevented, combo.key).toBe(true)
+    }
+
+    // Cmd on macOS is the same reserved space.
+    const cmd = key({ key: 'e', code: 'KeyE', metaKey: true })
+    controller.handleKeyDown(cmd)
+    expect(cmd.defaultPrevented).toBe(true)
+  })
+
+  it('leaves a plain key un-prevented, so the game key still behaves normally', () => {
+    const controller = new PlayController()
+    controller.enable()
+
+    const event = key({ key: 'e', code: 'KeyE' })
+    controller.handleKeyDown(event)
+
+    expect(event.defaultPrevented).toBe(false)
+    // And it still counts as an ingested gameplay key.
+    expect(controller.getMovementInput()).toBeDefined()
+  })
+
+  it('lets a focused text field keep Ctrl+C', () => {
+    const controller = new PlayController()
+    controller.enable()
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    input.focus()
+
+    const event = key({ key: 'c', code: 'KeyC', ctrlKey: true })
+    // Dispatched on the field so `event.target` is the field — calling
+    // handleKeyDown directly would leave target null and the exemption
+    // untested.
+    input.addEventListener('keydown', (e) => controller.handleKeyDown(e))
+    input.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('suppresses Ctrl+P without toggling into the editor', () => {
+    const controller = new PlayController()
+    controller.enable()
+    const toggles: number[] = []
+    const onToggle = () => toggles.push(toggles.length + 1)
+    window.addEventListener('ui:toggle-editor-play', onToggle)
+    try {
+      const ctrlP = key({ key: 'p', code: 'KeyP', ctrlKey: true })
+      controller.handleKeyDown(ctrlP)
+      expect(ctrlP.defaultPrevented).toBe(true)
+      expect(toggles).toHaveLength(0)
+
+      // Plain P is still the play/editor toggle.
+      controller.handleKeyDown(key({ key: 'p', code: 'KeyP' }))
+      expect(toggles).toHaveLength(1)
+    } finally {
+      window.removeEventListener('ui:toggle-editor-play', onToggle)
+    }
+  })
+
+  it('suppresses Ctrl+K without toggling pointer lock under the command palette', () => {
+    const { controller, tryLock } = withSpyOnTryLock()
+    controller.enable()
+
+    controller.handleKeyDown(key({ key: 'k', code: 'KeyK', ctrlKey: true }))
+    expect(tryLock).not.toHaveBeenCalled()
+
+    // Plain K still toggles the cursor.
+    controller.handleKeyDown(key({ key: 'k', code: 'KeyK' }))
+    expect(tryLock).toHaveBeenCalledTimes(1)
+  })
+})

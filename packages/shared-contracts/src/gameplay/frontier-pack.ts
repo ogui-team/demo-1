@@ -21,11 +21,41 @@
  * editable from the client.
  */
 
-/** The upper bound on simultaneously simulated mobs per session. */
-export const MAX_FRONTIER_PACK_ACTORS = 256;
+import type { EnemyVariantId } from './enemy-variants';
 
 /**
- * The four non-elite tiers plus the elite.
+ * The upper bound on simultaneously simulated mobs per session.
+ *
+ * This is not a performance guess, it is a CONTENT BUDGET, and the reason is a
+ * silent failure: `FrontierPackRuntime.reconcilePopulation` fills zones in
+ * table order and stops when the pool is full. A zone table whose
+ * `populationCap` sum exceeds this constant means the zones at the tail of the
+ * table never spawn a single mob — no error, no log, just a district that is
+ * quietly empty forever. `test/shared/aurelia-zones.test.ts` pins
+ * `sum(populationCap) <= MAX_FRONTIER_PACK_ACTORS` so the two move together.
+ *
+ * Raised 256 → 512 on 2026-10-09 for the 10 km map expansion. The existing ten
+ * zones already sum to 170, and filling the four empty macro-regions (Stonecrag,
+ * Verdant Deep, Sunward Downs, the coast) needs roughly twenty more zones at
+ * the authored 8–28 band — about 400 authored, which does not fit in 256. The
+ * headroom above the authored sum is deliberate: a future zone edit must not be
+ * able to reach the ceiling without the test saying so first.
+ *
+ * Cost, checked before raising rather than assumed: the SoA slot arrays are
+ * sized by this constant (thirteen arrays × 512 entries — a few KB), and the
+ * SEND path is already bounded per player by the AoI router
+ * (`DEFAULT_PACK_AOI_RADIUS_METERS`), so a wider pool does not widen what any
+ * client receives. What it does widen is the server's per-tick INTEGRATION
+ * cost, because every armed mob is stepped every tick with no proximity gate —
+ * that gate is the change that has to come before this number is raised again,
+ * and until it exists, "raise the cap" and "add a proximity gate" are the same
+ * conversation.
+ */
+export const MAX_FRONTIER_PACK_ACTORS = 512;
+
+/**
+ * The archetype table: four BAND archetypes plus the elite, plus a
+ * variant × band matrix (2026-10-09).
  *
  * Numbers are deliberately unremarkable: Phase 3's acceptance is "both clients
  * see the same pack", not "the difficulty curve is correct". These exist so the
@@ -42,6 +72,28 @@ export const MAX_FRONTIER_PACK_ACTORS = 256;
  *   mid   ~1.8 m  upright, two legs      -> reads as the common shape
  *   high  ~2.2 m  broad-shouldered       -> reads as a bruiser
  *   elite ~3.0 m  massive                -> reads as the boss
+ *
+ * THE VARIANT MATRIX (nine rows below the four)
+ * ---------------------------------------------
+ * The zone table's `roster` (variantId + weight) used to be singleplayer-only:
+ * the server picked `pack_common_low/mid/high` by TIER and ignored the roster
+ * entirely, so in multiplayer every district on a 10 km map produced the same
+ * three bodies — "I see only the pack mobs, never a decay-husk" was this bug
+ * reported from the field. The nine rows below close it without touching the
+ * wire format: `PackMobSnapshot.a` already carries an archetype id, so the
+ * server can name a variant-flavoured archetype and the presenter resolves it
+ * through the same `visualPrefab` path it always did.
+ *
+ * A ROW PER (variant × band), NOT A ROW PER VARIANT. Stats are the band twin's
+ * exactly — a variant expresses LOOKS, the tier band expresses THREAT, and a
+ * variant that also re-rolled stats would make "how hard is this district"
+ * unanswerable from the zone's level. `test/shared/frontier-pack-variants.test.ts`
+ * pins that equality, and pins that no two rows share a body (the presenter's
+ * silhouette contract) and that every row is animatable (the motion guard).
+ *
+ * The four BAND rows stay as the roster-less fallback: a zone with an empty
+ * roster, or a roll that lands between weights, gets the unflavoured band body.
+ * They are not superseded by the matrix; they ARE its default.
  */
 export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
   {
@@ -100,11 +152,208 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     lootTableId: 'loot_elite',
     eliteModifierId: 'elite_aurora',
   },
+
+  // ── The variant matrix: (variant × band), appended 2026-10-09 ─────────────
+  //
+  // APPENDED, never inserted: `FrontierPackMobVisuals` measures
+  // `PACK_ARCHETYPES[0..3]` by INDEX for the tier silhouette ordering, so the
+  // historical four own the first four slots for as long as that test exists.
+  //
+  // Every row's stats are its band twin's, byte for byte — see the note above
+  // the table. The bodies are drawn from the tropical-horror prefab catalogue
+  // and are pinned unique and animatable by `FrontierPackMobVisuals` /
+  // `FrontierPackMobMotion`, which iterate the WHOLE table; that is also why
+  // each pick carries at least one `wiggle`/`float` part.
+  {
+    id: 'pack_husk_low',
+    label: 'Toxic Aspirant',
+    entityType: 'prop',
+    moveSpeed: 2.1,
+    detectionRange: 16,
+    meleeRange: 2.2,
+    maxHealth: 60,
+    halfExtents: { x: 0.5, y: 0.9, z: 0.5 },
+    renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
+    visualPrefab: 'enemy_toxic_aspirant',
+    lootTableId: 'loot_low',
+    eliteModifierId: null,
+  },
+  {
+    id: 'pack_husk_mid',
+    label: 'Pilgrim Husk',
+    entityType: 'prop',
+    moveSpeed: 2.8,
+    detectionRange: 20,
+    meleeRange: 2.4,
+    maxHealth: 120,
+    halfExtents: { x: 0.6, y: 1, z: 0.6 },
+    renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
+    visualPrefab: 'enemy_pilgrim_husk',
+    lootTableId: 'loot_mid',
+    eliteModifierId: null,
+  },
+  {
+    id: 'pack_husk_high',
+    label: 'Corrupted Mud Golem',
+    entityType: 'prop',
+    moveSpeed: 3.2,
+    detectionRange: 24,
+    meleeRange: 2.6,
+    maxHealth: 210,
+    halfExtents: { x: 0.7, y: 1.1, z: 0.7 },
+    renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
+    visualPrefab: 'enemy_mud_golem_corrupted',
+    lootTableId: 'loot_high',
+    eliteModifierId: null,
+  },
+  {
+    id: 'pack_stalker_low',
+    label: 'Shadow-stalker Panther',
+    entityType: 'prop',
+    moveSpeed: 2.1,
+    detectionRange: 16,
+    meleeRange: 2.2,
+    maxHealth: 60,
+    halfExtents: { x: 0.5, y: 0.9, z: 0.5 },
+    renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
+    visualPrefab: 'enemy_panther_shadow',
+    lootTableId: 'loot_low',
+    eliteModifierId: null,
+  },
+  {
+    id: 'pack_stalker_mid',
+    label: 'Chittering Fiend',
+    entityType: 'prop',
+    moveSpeed: 2.8,
+    detectionRange: 20,
+    meleeRange: 2.4,
+    maxHealth: 120,
+    halfExtents: { x: 0.6, y: 1, z: 0.6 },
+    renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
+    visualPrefab: 'enemy_chittering_fiend',
+    lootTableId: 'loot_mid',
+    eliteModifierId: null,
+  },
+  {
+    id: 'pack_stalker_high',
+    label: 'Slime Colossus',
+    entityType: 'prop',
+    moveSpeed: 3.2,
+    detectionRange: 24,
+    meleeRange: 2.6,
+    maxHealth: 210,
+    halfExtents: { x: 0.7, y: 1.1, z: 0.7 },
+    renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
+    visualPrefab: 'enemy_slug_colossus',
+    lootTableId: 'loot_high',
+    eliteModifierId: null,
+  },
+  {
+    id: 'pack_mask_low',
+    label: 'Ghostly Horde',
+    entityType: 'prop',
+    moveSpeed: 2.1,
+    detectionRange: 16,
+    meleeRange: 2.2,
+    maxHealth: 60,
+    halfExtents: { x: 0.5, y: 0.9, z: 0.5 },
+    renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
+    visualPrefab: 'enemy_ghostly_horde',
+    lootTableId: 'loot_low',
+    eliteModifierId: null,
+  },
+  {
+    id: 'pack_mask_mid',
+    label: 'Swamp Banshee',
+    entityType: 'prop',
+    moveSpeed: 2.8,
+    detectionRange: 20,
+    meleeRange: 2.4,
+    maxHealth: 120,
+    halfExtents: { x: 0.6, y: 1, z: 0.6 },
+    renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
+    visualPrefab: 'enemy_swamp_banshee',
+    lootTableId: 'loot_mid',
+    eliteModifierId: null,
+  },
+  {
+    id: 'pack_mask_high',
+    label: 'Swamp Hag',
+    entityType: 'prop',
+    moveSpeed: 3.2,
+    detectionRange: 24,
+    meleeRange: 2.6,
+    maxHealth: 210,
+    halfExtents: { x: 0.7, y: 1.1, z: 0.7 },
+    renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
+    visualPrefab: 'enemy_swamp_hag',
+    lootTableId: 'loot_high',
+    eliteModifierId: null,
+  },
 ];
 
 export const PACK_ARCHETYPES_BY_ID: ReadonlyMap<string, PackMobArchetype> = new Map(
   PACK_ARCHETYPES.map((archetype) => [archetype.id, archetype]),
 );
+
+/**
+ * The threat bands a zone's tier can select, and the roster-less archetype
+ * each one falls back to.
+ *
+ * `low | mid | high` — the elite is deliberately NOT a band: it is a capped
+ * probability roll above them (see `rollArchetype` server-side), and putting it
+ * in this union would make "which common body spawns here" a three-way choice
+ * including a 900-HP boss.
+ */
+export const PACK_ARCHETYPE_BANDS = ['low', 'mid', 'high'] as const;
+export type PackArchetypeBand = (typeof PACK_ARCHETYPE_BANDS)[number];
+
+/** Band → the historical, unflavoured archetype for that band. */
+export const PACK_ARCHETYPE_IDS_BY_BAND: Record<PackArchetypeBand, string> = {
+  low: 'pack_common_low',
+  mid: 'pack_common_mid',
+  high: 'pack_common_high',
+};
+
+/**
+ * (variant × band) → archetype id. The lookup the server rolls against once it
+ * has read a zone's roster.
+ *
+ * A `Record` over the SHARED `EnemyVariantId` union, so a sixth variant cannot
+ * compile without a matrix row — the same closedness the roster table relies on,
+ * now applied to the MP side instead of only the offline one.
+ */
+export const PACK_ARCHETYPE_IDS_BY_VARIANT_BAND: Record<
+  EnemyVariantId,
+  Record<PackArchetypeBand, string>
+> = {
+  'decay-husk': { low: 'pack_husk_low', mid: 'pack_husk_mid', high: 'pack_husk_high' },
+  'canopy-stalker': { low: 'pack_stalker_low', mid: 'pack_stalker_mid', high: 'pack_stalker_high' },
+  'rot-mask': { low: 'pack_mask_low', mid: 'pack_mask_mid', high: 'pack_mask_high' },
+};
+
+/** The band's fallback archetype. Non-null by construction — see the test note. */
+export function getPackArchetypeForBand(band: PackArchetypeBand): PackMobArchetype {
+  // The `!` is not a guess: `test/shared/frontier-pack-variants.test.ts` asserts
+  // every id in `PACK_ARCHETYPE_IDS_BY_BAND` resolves. If a row is ever renamed
+  // out from under this, the lookup returns `undefined` and the spawn crashes
+  // LOUDLY on the next `.id` read rather than silently substituting another
+  // band's body — which is the correct failure direction for a content bug.
+  return PACK_ARCHETYPES_BY_ID.get(PACK_ARCHETYPE_IDS_BY_BAND[band])!;
+}
+
+/**
+ * The variant-flavoured archetype for a band, or (only if the matrix were
+ * somehow incomplete) undefined at runtime.
+ *
+ * Same `!` contract as `getPackArchetypeForBand`, with the same test pinning it.
+ */
+export function getPackArchetypeForVariantBand(
+  variant: EnemyVariantId,
+  band: PackArchetypeBand,
+): PackMobArchetype {
+  return PACK_ARCHETYPES_BY_ID.get(PACK_ARCHETYPE_IDS_BY_VARIANT_BAND[variant][band])!;
+}
 
 /**
  * Mob lifecycle, as a bitmask. See the note on `PackStateBits` below.

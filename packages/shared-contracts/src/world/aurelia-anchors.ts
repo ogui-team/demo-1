@@ -68,6 +68,28 @@ export const AURELIA_ANCHORS: readonly AureliaAnchor[] = [
   { id: 'riverwatch', label: 'Riverwatch', x: 196, z: -104, groundOffset: 0.8, kind: 'outpost' },
   { id: 'saltgate', label: 'Saltgate', x: 22, z: -128, groundOffset: 0.8, kind: 'outpost' },
   { id: 'verdant-hollow', label: 'Verdant Hollow', x: 356, z: 292, groundOffset: 0.8, kind: 'fort' },
+
+  // ── The four corridors (2026-10-09) ────────────────────────────────────
+  // Anchors are the destinations; zones are what lives on the way. The
+  // compass derives every marker from THIS table, so a new anchor is a new
+  // wayfinding point with no HUD edit — and the two settlements plus the fort
+  // become respawn anchors automatically (`kind !== 'outpost'`), which is what
+  // makes dying at the far end of a corridor a setback rather than a march
+  // back across the whole map.
+  //
+  // Kinds: `outpost` for the mid-corridor stations (compass reveals them
+  // within 320 m, so they reward arrival rather than pre-announcing the
+  // route), `settlement` for the two terminus hubs where a pilgrim can rest,
+  // and `fort` for the High Kirk — the monastery is the north corridor's
+  // destination and a legitimate place to come back to.
+  { id: 'stonecrag-waystation', label: 'Stonecrag Waystation', x: -60, z: -780, groundOffset: 0.8, kind: 'outpost' },
+  { id: 'briar-hedgepost', label: 'Briar Hedgepost', x: 760, z: 330, groundOffset: 0.8, kind: 'outpost' },
+  { id: 'elder-shrine', label: 'The Elder Shrine', x: 1950, z: 330, groundOffset: 0.8, kind: 'outpost' },
+  { id: 'wayfarers-fold', label: "Wayfarer's Fold", x: 60, z: 2200, groundOffset: 0.8, kind: 'outpost' },
+  { id: 'cliff-road-station', label: 'Cliff Road Station', x: -1550, z: 180, groundOffset: 0.8, kind: 'outpost' },
+  { id: 'grey-harbour', label: 'Grey Harbour', x: -3150, z: 150, groundOffset: 0.8, kind: 'settlement' },
+  { id: 'sunward-abbey', label: 'The Sunward Abbey', x: -160, z: 3050, groundOffset: 0.8, kind: 'settlement' },
+  { id: 'high-kirk', label: 'The High Kirk', x: 170, z: -3250, groundOffset: 0.8, kind: 'fort' },
 ];
 
 /**

@@ -26,6 +26,11 @@ export * from './world/aurelia-npcs';
 // had no static geometry for the frontier at all, so `_raycastFrontierMobs` shot
 // through the Crownspire keep and mobs saw players through town walls.
 export * from './world/aurelia-structures';
+// The landmark table — the ten monuments (Bergkloster, the windmills, ...)
+// as pure site data. Structure colliders above consume it via
+// `buildLandmarkBoxes`, and the client builder draws those same boxes, so
+// this is the only place a monument's coordinates live.
+export * from './world/aurelia-landmarks';
 // Phase 6: where the frontier PUTS players. The zone table says how hard a
 // district is, the terrain function says where the ground is, and the NPC table
 // says where the quest-givers stand — but none of them says where a player

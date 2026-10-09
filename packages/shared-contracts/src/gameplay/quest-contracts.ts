@@ -135,6 +135,13 @@ export interface QuestReward {
    * REQUEST and the weapon system decides what it means.
    */
   readonly weaponPlusTierSteps: number;
+  /**
+   * XP granted to the claiming player's session character on turn-in.
+   *
+   * Paid through the same award path as mob kills (shared curve, credits, level-up
+   * broadcast), so quest XP and kill XP are one progression rather than two.
+   */
+  readonly xp: number;
 }
 
 /** An authored quest. Immutable; progress lives in `QuestProgress`. */

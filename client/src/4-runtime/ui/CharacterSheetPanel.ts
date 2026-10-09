@@ -26,12 +26,35 @@
  * only read.
  */
 
-import { FRONTIER_ARCHETYPES, type ICharacterProfile } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
-import { AureliaAttributeAllocator } from './AureliaAttributeAllocator';
+import {
+  FRONTIER_ARCHETYPES,
+  loadSelectedCharacterId,
+  saveSelectedCharacterId,
+  type ICharacterProfile,
+  type ServerCharacterEntry,
+} from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
+import { AureliaAttributeAllocator, loadFrontierCharacterProfile, saveFrontierCharacterProfile } from './AureliaAttributeAllocator';
+import type { MenuIdentitySystem } from './MenuIdentitySystem';
 
 const STYLE = {
   root: 'display:flex;flex-direction:column;gap:12px;height:100%;',
   intro: 'font-size:12px;line-height:1.6;color:#9c8f74;',
+  roster: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;',
+  rosterChip: [
+    'padding:6px 10px', 'background:transparent', 'color:#c9b98f',
+    'border:1px solid #4a3a20', 'border-radius:4px', 'cursor:pointer',
+    'font-family:Georgia,serif', 'font-size:11px', 'letter-spacing:1px',
+  ].join(';'),
+  rosterChipActive: [
+    'padding:6px 10px', 'background:#7a5a25', 'color:#fff3d0',
+    'border:1px solid #f2d06b', 'border-radius:4px', 'cursor:pointer',
+    'font-family:Georgia,serif', 'font-size:11px', 'letter-spacing:1px',
+  ].join(';'),
+  rosterDelete: [
+    'padding:2px 6px', 'background:transparent', 'color:#8a5a4a',
+    'border:1px solid #4a2a20', 'border-radius:4px', 'cursor:pointer',
+    'font-family:Georgia,serif', 'font-size:10px',
+  ].join(';'),
   sheet: 'display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;overflow-y:auto;padding-right:6px;',
   summary: 'display:flex;flex-direction:column;gap:4px;margin-top:auto;padding-top:10px;border-top:1px solid #4a3a20;',
   summaryLine: 'font-size:11px;letter-spacing:1px;color:#c9b98f;',
@@ -66,16 +89,33 @@ export interface CharacterSheetPanelOptions {
    * no business reaching for a random source of its own.
    */
   readonly suggestName: () => string;
+  /**
+   * The menu's identity system, when the bootstrap has one. Supplies the live 3D avatar
+   * preview canvas. Optional so the sheet keeps working where no identity system exists
+   * (tests, editor-only builds) — the preview host then shows a placeholder.
+   */
+  readonly menuIdentity?: MenuIdentitySystem | null;
+  /**
+   * Delete a server character by id. Resolves true when the server confirms. Optional —
+   * without it the roster shows no delete buttons and selection/creation still work.
+   */
+  readonly deleteServerCharacter?: (characterId: string) => Promise<boolean>;
 }
 
 export class CharacterSheetPanel {
   private readonly root: HTMLDivElement;
+  private readonly rosterHost: HTMLDivElement;
   private readonly sheetHost: HTMLDivElement;
+  private readonly previewHost: HTMLDivElement;
   private readonly summaryName: HTMLDivElement;
   private readonly summaryClass: HTMLDivElement;
   private readonly allocator: AureliaAttributeAllocator;
+  private readonly menuIdentity: MenuIdentitySystem | null;
+  /** The server roster, most recently updated first. Empty when offline or never fetched. */
+  private roster: ServerCharacterEntry[] = [];
 
   constructor(private readonly options: CharacterSheetPanelOptions) {
+    this.menuIdentity = options.menuIdentity ?? null;
     this.root = document.createElement('div');
     this.root.style.cssText = STYLE.root;
 
@@ -85,6 +125,25 @@ export class CharacterSheetPanel {
       'The character you bring to a hosted frontier. Saved to this browser, and sent with you '
       + 'when you host or join.';
     this.root.appendChild(intro);
+
+    // The roster: every server-held character as a chip, plus "+ NEW". Hidden until the
+    // first fetch lands — a bar with one disabled chip is worse than no bar.
+    this.rosterHost = document.createElement('div');
+    this.rosterHost.style.cssText = `${STYLE.roster};display:none;`;
+    this.root.appendChild(this.rosterHost);
+
+    // The live 3D avatar preview. The identity system owns the canvas (and its WebGL
+    // renderer), so it is borrowed rather than rebuilt — one renderer, one preview.
+    this.previewHost = document.createElement('div');
+    this.previewHost.style.cssText = [
+      'width:100%', 'aspect-ratio:1/1', 'max-height:38vh', 'min-height:220px',
+      'background:linear-gradient(180deg,#151109,#0a0806)',
+      'border:1px solid #4a3a20', 'display:flex',
+      'align-items:center', 'justify-content:center',
+      'color:#6f6a5c', 'font-size:12px', 'overflow:hidden',
+    ].join(';');
+    this.root.appendChild(this.previewHost);
+    this.mountPreview();
 
     this.sheetHost = document.createElement('div');
     this.sheetHost.style.cssText = STYLE.sheet;
@@ -137,6 +196,156 @@ export class CharacterSheetPanel {
   /** The sheet as it stands, for a caller that wants to read it without committing. */
   getProfile(): ICharacterProfile {
     return this.allocator.getProfile();
+  }
+
+  /**
+   * Whether the browser holds a saved sheet.
+   *
+   * The menu asks this — not the storage module directly — so the "local save exists" rule
+   * lives with the panel that owns the sheet. Used to decide whether a server fetch may
+   * adopt (fresh browser) or must only fill the roster (work in progress).
+   */
+  hasLocalSave(): boolean {
+    return loadFrontierCharacterProfile() !== null;
+  }
+
+  /**
+   * Adopt a server-held sheet into the allocator, so the screen shows the character the
+   * player actually has rather than a stale browser copy.
+   *
+   * Called by the menu after `GET /auth/characters` answers. No-ops on a null sheet
+   * (server knows no character for this identity — the local sheet stands).
+   */
+  adoptServerProfile(profile: ICharacterProfile | null): void {
+    if (!profile) return;
+    this.allocator.setProfile(profile);
+    this.refreshSummary(this.allocator.getProfile());
+  }
+
+  /**
+   * Replace the roster with freshly fetched server characters and redraw the chips.
+   *
+   * The working sheet is NOT touched: the roster is a list to pick from, not a value to
+   * adopt. Selection is explicit (`selectRosterEntry`), background adoption is how edits
+   * got clobbered.
+   */
+  setRoster(entries: ServerCharacterEntry[]): void {
+    this.roster = [...entries];
+    this.renderRoster();
+  }
+
+  /**
+   * Select a roster entry: its sheet becomes the working sheet, its id becomes the saved
+   * selection, and the sheet is persisted locally immediately.
+   *
+   * The immediate local save is what makes selection survive a menu round-trip and a
+   * hot-reload: the join path reads the browser copy, so a selection that lived only in
+   * memory would join as the wrong character. Explicit choice, explicit write.
+   */
+  selectRosterEntry(characterId: string): void {
+    const entry = this.roster.find((candidate) => candidate.characterId === characterId);
+    if (!entry) return;
+    this.allocator.setProfile(entry.profile);
+    saveSelectedCharacterId(entry.characterId);
+    saveFrontierCharacterProfile(this.allocator.getProfile());
+    this.allocator.setLocked(entry.locked);
+    this.refreshSummary(this.allocator.getProfile());
+    this.renderRoster();
+  }
+
+  /**
+   * Start a fresh sheet: clear the selection so the next POST creates, and reset the
+   * allocator to its default. The default is NOT saved — an unsaved "+ NEW" that the
+   * player abandons must not overwrite their browser copy with a ranger.
+   */
+  startNewCharacter(): void {
+    saveSelectedCharacterId(null);
+    this.allocator.setLocked(false);
+    this.refreshSummary(this.allocator.getProfile());
+    this.renderRoster();
+  }
+
+  private renderRoster(): void {
+    const host = this.rosterHost;
+    host.innerHTML = '';
+    if (this.roster.length === 0) {
+      host.style.display = 'none';
+      return;
+    }
+    host.style.display = '';
+    const selectedId = loadSelectedCharacterId();
+    for (const entry of this.roster) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      const classLabel = FRONTIER_ARCHETYPES[entry.profile.archetypeId]?.label ?? entry.profile.archetypeId;
+      chip.textContent = `${entry.profile.name} · ${classLabel}${entry.locked ? ' 🔒' : ''}`;
+      chip.title = entry.locked ? 'Played — read-only' : 'Select this character';
+      chip.style.cssText = entry.characterId === selectedId ? STYLE.rosterChipActive : STYLE.rosterChip;
+      chip.addEventListener('click', () => this.selectRosterEntry(entry.characterId));
+      host.appendChild(chip);
+      if (!entry.locked && this.options.deleteServerCharacter) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.textContent = '×';
+        del.title = `Delete ${entry.profile.name}`;
+        del.style.cssText = STYLE.rosterDelete;
+        del.addEventListener('click', (event) => {
+          event.stopPropagation();
+          void this.deleteRosterEntry(entry.characterId);
+        });
+        host.appendChild(del);
+      }
+    }
+    const fresh = document.createElement('button');
+    fresh.type = 'button';
+    fresh.textContent = '+ NEW';
+    fresh.title = 'Start a fresh character';
+    fresh.style.cssText = selectedId === null ? STYLE.rosterChipActive : STYLE.rosterChip;
+    fresh.addEventListener('click', () => this.startNewCharacter());
+    host.appendChild(fresh);
+  }
+
+  private async deleteRosterEntry(characterId: string): Promise<void> {
+    const deleter = this.options.deleteServerCharacter;
+    if (!deleter) return;
+    try {
+      if (!(await deleter(characterId))) return;
+    } catch {
+      return;
+    }
+    this.roster = this.roster.filter((entry) => entry.characterId !== characterId);
+    if (loadSelectedCharacterId() === characterId) {
+      saveSelectedCharacterId(null);
+    }
+    this.renderRoster();
+  }
+
+  /**
+   * Borrow the identity system's preview canvas into this screen.
+   * Idempotent: re-opening the screen re-mounts the same canvas.
+   */
+  mountPreview(): void {
+    if (!this.menuIdentity) {
+      this.previewHost.textContent = 'No preview available';
+      return;
+    }
+    this.previewHost.textContent = '';
+    this.previewHost.style.cssText = 'display:block;';
+    this.menuIdentity.mountPreviewInto(this.previewHost);
+    const canvas = this.menuIdentity.getViewportElement();
+    canvas.style.cssText = [
+      'width:100%', 'aspect-ratio:1/1', 'max-height:38vh', 'display:block',
+      'border:1px solid #4a3a20', 'background:#0b0b0b',
+      'image-rendering:pixelated', 'min-height:220px', 'object-fit:contain',
+    ].join(';');
+  }
+
+  /**
+   * Hand the borrowed canvas back. The menu calls this when leaving the character
+   * screen, so the customize screen keeps its preview after a visit here.
+   */
+  restorePreview(): void {
+    this.menuIdentity?.restorePreview();
   }
 
   /**

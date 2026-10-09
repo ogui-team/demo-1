@@ -8,15 +8,28 @@ export function wireInitialMapSync(
   sceneSerializationSystem: SceneSerializationSystem | null,
 ): () => void {
   const onInitialMapSync = ({ mapData }: { mapData: any }) => {
-    const productionResult = titanContentPipeline?.applyNetworkProductionSync(mapData.productionSync ?? null);
+    if (!mapData || typeof mapData !== 'object') {
+      console.error('[bootstrapClientRuntime] Ignoring invalid initial map sync payload', { mapData });
+      return;
+    }
+    console.info('[bootstrapClientRuntime] Applying initial map sync', {
+      entityCount: Array.isArray((mapData as any).entities) ? (mapData as any).entities.length : null,
+      hasScene: !!(mapData as any).scene,
+      hasSceneRoot: !!(mapData as any).sceneRoot,
+    });
+    const productionResult = titanContentPipeline?.applyNetworkProductionSync((mapData as any).productionSync ?? null);
     if (productionResult && !productionResult.accepted) {
       console.error('[bootstrapClientRuntime] Rejected world production sync', productionResult.reason);
       return;
     }
-    sceneSerializationSystem?.deserializeScene(mapData, {
-      authority: 'replicated',
-      skipAuthoritySync: true,
-    });
+    try {
+      sceneSerializationSystem?.deserializeScene(mapData, {
+        authority: 'replicated',
+        skipAuthoritySync: true,
+      });
+    } catch (error) {
+      console.error('[bootstrapClientRuntime] Initial map sync failed', error);
+    }
   };
 
   mpClient.on('initial_map_sync', onInitialMapSync);

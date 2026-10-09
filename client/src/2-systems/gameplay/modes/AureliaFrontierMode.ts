@@ -11,8 +11,9 @@ export const AURELIA_FRONTIER_MAP_ID = 'aurelia_frontier';
  * Authored world extents. Mirrored from the runtime terrain module on purpose:
  * 2-systems must not import 4-runtime, so these are duplicated as plain data.
  */
-const WORLD_SIZE_METERS = 1024;
-const PLAYABLE_HALF_METERS = 496;
+import { AURELIA_PLAYABLE_HALF, AURELIA_WORLD_SIZE } from '@shared/contracts';
+const WORLD_SIZE_METERS = AURELIA_WORLD_SIZE;
+const PLAYABLE_HALF_METERS = AURELIA_PLAYABLE_HALF;
 
 /**
  * Local-first open-world rules layer for the Aurelia Frontier tech demo.

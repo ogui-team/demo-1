@@ -36,6 +36,7 @@ function toPackZone(zone: (typeof AURELIA_SPAWN_ZONES)[number]) {
     tier: zone.level,
     spawnerCount: zone.spawnerCount,
     spawnRadius: zone.spawnRadius,
+    roster: zone.roster,
   }
 }
 
@@ -77,6 +78,18 @@ describe('authored zone table', () => {
       // The two that used to be dropped.
       expect(runtime.spawnerCount, `${zone.id}: spawnerCount dropped`).toBe(zone.spawnerCount)
       expect(runtime.spawnRadius, `${zone.id}: spawnRadius dropped`).toBe(zone.spawnRadius)
+      // And the one that used to be dropped AND was required to be visible:
+      // without the roster, every zone in multiplayer spawned the same band
+      // bodies no matter what its table entry said.
+      expect(runtime.roster, `${zone.id}: roster dropped`).toHaveLength(zone.roster.length)
+      expect(
+        runtime.roster.map((member) => member.variantId),
+        `${zone.id}: roster variantIds not forwarded`,
+      ).toEqual(zone.roster.map((member) => member.variantId))
+      expect(
+        runtime.roster.map((member) => member.weight),
+        `${zone.id}: roster weights not forwarded`,
+      ).toEqual(zone.roster.map((member) => member.weight))
     }
   })
 })
@@ -127,7 +140,13 @@ describe('runtime mob placement', () => {
     // quarters the density per square metre while leaving the mob COUNT alone,
     // which makes the world emptier rather than fuller. See the block note
     // above AURELIA_SPAWN_ZONES.
+    //
+    // 400, not 170: the 2026-10-09 four-corridor expansion added seventeen
+    // zones (230 caps) across the 10 km map. The budget fits because
+    // `MAX_FRONTIER_PACK_ACTORS` went 256 → 512 in the same change; the sum
+    // and the cap are pinned by `test/shared/aurelia-zones.test.ts` so the
+    // two cannot drift apart the next time content is added.
     const total = AURELIA_SPAWN_ZONES.reduce((sum, zone) => sum + zone.populationCap, 0)
-    expect(total).toBe(170)
+    expect(total).toBe(400)
   })
 })

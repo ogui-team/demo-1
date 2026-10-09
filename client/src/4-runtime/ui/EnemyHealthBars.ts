@@ -32,6 +32,7 @@
  */
 
 import * as THREE from 'three';
+import type { EnemyVariantId } from '@shared/contracts';
 
 /** Minimal slice of `DummyEnemy` this overlay reads. */
 export interface EnemyHealthBarTarget {
@@ -55,7 +56,7 @@ export interface EnemyHealthBarTarget {
    * `DummyEnemy` record through `forEachTarget`, which always carries a
    * `variantId`, so this widening needs no change at that call site.
    */
-  variantId?: 'decay-husk' | 'canopy-stalker' | 'rot-mask';
+  variantId?: EnemyVariantId;
   /** Spatial tier: a dormant mob is 100 m away and does not need a bar. */
   spatialTier?: 'active' | 'reduced' | 'dormant';
 }

@@ -11,7 +11,7 @@ import { AURELIA_VENDORS } from './AureliaEconomyService';
 // proximity check and the SERVER's visit validation both read this table, so a
 // second copy here would be a third coordinate set that can disagree with the
 // one the quest logic uses.
-import { AURELIA_NPCS, SUNWELL_BOARD_NPC_ID, SUNWELL_SMITH_NPC_ID } from '@shared/contracts';
+import { AURELIA_NPCS, SUNWELL_BOARD_NPC_ID, SUNWELL_SMITH_NPC_ID, LANDMARK_SITES, buildLandmarkBoxes } from '@shared/contracts';
 import {
   createFoliageCardMaterial,
   createUnitCrossQuadGeometry,
@@ -71,8 +71,21 @@ interface Blocker {
   depth: number;
 }
 
-/** Terrain mesh tessellation: 1024 m / 256 ≈ 4 m per quad. */
-const TERRAIN_SEGMENTS = 256;
+/**
+ * Terrain mesh tessellation: 10000 m / 512 ≈ 19.5 m per quad.
+ *
+ * Was 256 (≈ 39 m per quad — correct for the legacy 1 km map the comment
+ * still described, far too coarse for the 10 km frontier). The collision
+ * authority samples the ANALYTIC heightfield, while the eye sees this mesh
+ * with linear interpolation between vertices. On the high northern ridges
+ * (ridged noise, peaks to ~520 m) a 39 m sampling grid deviates metres from
+ * the true surface, so the player walked visibly INSIDE the rendered terrain
+ * where the mesh bulged above the collision surface.
+ *
+ * 512 → 263 k vertices / 524 k tris in one static draw call. The build loop
+ * reads through the memoized `groundAt`, so the extra samples cost little.
+ */
+const TERRAIN_SEGMENTS = 512;
 
 const PROP_COLOR = {
   grassLow: new THREE.Color(0x4c6b39),
@@ -871,6 +884,128 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   addOutpost('Riverwatch', 196, -104);
   addOutpost('Saltgate', 22, -128, 11);
 
+  // ── The landmark sites ───────────────────────────────────────────────────
+  // Monuments drawn FROM the shared landmark boxes: one transcription, one
+  // set of numbers, server and client reading the same list. The builder's
+  // job is only to pick a material per role, add the flourishes the collider
+  // set deliberately does not carry (sails, caps, roofs), label, and tag for
+  // culling — and to route EVERY box through `addCollider`, which the
+  // geometry handshake verifies by count.
+  await report('Ringing the landmarks', 0.66);
+  const landmarkBoxes = buildLandmarkBoxes();
+  for (const site of LANDMARK_SITES) {
+    const landmarkRoot = new THREE.Group();
+    landmarkRoot.name = site.id;
+    root.add(landmarkRoot);
+
+    const materialFor = (boxId: string): THREE.Material => {
+      if (boxId.includes('_stair') || boxId.includes('_gate_')) return stoneDarkMaterial;
+      if (boxId.includes('_reliquary')) return roofMaterial;
+      if (boxId.includes('_shrine')) return foundationMaterial;
+      if (site.kind === 'windmill') return site.params.ruined ? woodMaterial : stoneMaterial;
+      return stoneMaterial;
+    };
+
+    let landmarkTop = 0;
+    for (const entry of landmarkBoxes) {
+      if (!entry.id.startsWith(`${site.id}_`)) continue;
+      const width = entry.halfExtents.x * 2;
+      const height = entry.halfExtents.y * 2;
+      const depth = entry.halfExtents.z * 2;
+      const mesh = new THREE.Mesh(unitBoxGeometry, materialFor(entry.id));
+      mesh.name = entry.id;
+      mesh.position.set(entry.position.x, entry.position.y, entry.position.z);
+      mesh.scale.set(width, height, depth);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      setRaycastLayers(mesh, ['world', 'noninteractive']);
+      landmarkRoot.add(mesh);
+      addCollider(entry.position.x, entry.position.y, entry.position.z, width, height, depth);
+      landmarkTop = Math.max(landmarkTop, entry.position.y + entry.halfExtents.y);
+    }
+
+    if (site.kind === 'windmill') {
+      // Flourishes: a cap and a sail cross on the south face. Neither is a
+      // collider — they live above head height, and the server has no
+      // opinion about sails — so a ray passes between the planks, which is
+      // what planks in the wind do.
+      if (!site.params.ruined) {
+        const cap = new THREE.Mesh(unitConeGeometry, roofMaterial);
+        cap.scale.set(site.params.towerWidth * 0.78, 3.4, site.params.towerDepth * 0.78);
+        cap.position.set(site.x, landmarkTop + 1.7, site.z);
+        cap.castShadow = true;
+        setRaycastLayers(cap, ['world', 'noninteractive']);
+        landmarkRoot.add(cap);
+      }
+      const sails = new THREE.Group();
+      sails.position.set(
+        site.x,
+        landmarkTop - site.params.towerHeight * 0.22,
+        site.z + site.params.towerDepth * 0.5 + 0.3,
+      );
+      const plankLength = site.params.towerHeight * 1.15;
+      const addPlank = (angle: number, length: number): void => {
+        const plank = new THREE.Mesh(unitBoxGeometry, woodMaterial);
+        plank.scale.set(0.55, length, 0.2);
+        plank.rotation.z = angle;
+        plank.castShadow = true;
+        setRaycastLayers(plank, ['world', 'noninteractive']);
+        sails.add(plank);
+      };
+      if (site.params.ruined) {
+        // Two broken spars, hanging at angles no miller would choose.
+        addPlank(0.7, plankLength * 0.55);
+        addPlank(2.5, plankLength * 0.78);
+      } else {
+        addPlank(0, plankLength);
+        addPlank(Math.PI / 2, plankLength);
+      }
+      landmarkRoot.add(sails);
+    } else {
+      // Abbey flourishes: a roof slab over the chapel and a spire on the
+      // bell tower — the two silhouettes that make the summit read as
+      // BUILT rather than carved. Both positions are read off the boxes the
+      // shared table declares, so they cannot drift from the geometry
+      // underneath them.
+      const chapel = landmarkBoxes.find((entry) => entry.id === `${site.id}_chapel`);
+      if (chapel) {
+        const roof = new THREE.Mesh(unitBoxGeometry, roofMaterial);
+        roof.scale.set(chapel.halfExtents.x * 2 + 1.4, 1.2, chapel.halfExtents.z * 2 + 1.4);
+        roof.position.set(
+          chapel.position.x,
+          chapel.position.y + chapel.halfExtents.y + 0.6,
+          chapel.position.z,
+        );
+        roof.castShadow = true;
+        setRaycastLayers(roof, ['world', 'noninteractive']);
+        landmarkRoot.add(roof);
+      }
+      const bell = landmarkBoxes.find((entry) => entry.id === `${site.id}_bell`);
+      if (bell) {
+        const spire = new THREE.Mesh(unitConeGeometry, roofMaterial);
+        spire.scale.set(4.6, 5, 4.6);
+        spire.position.set(
+          bell.position.x,
+          bell.position.y + bell.halfExtents.y + 2.5,
+          bell.position.z,
+        );
+        spire.castShadow = true;
+        setRaycastLayers(spire, ['world', 'noninteractive']);
+        landmarkRoot.add(spire);
+      }
+    }
+
+    const landmarkLabel = createLabelSprite(
+      site.label.toUpperCase(),
+      site.kind === 'windmill' ? '#c6e5ff' : '#e8dcc0',
+      site.kind === 'windmill' ? 11 : 30,
+    );
+    landmarkLabel.position.set(site.x, landmarkTop + (site.kind === 'windmill' ? 6 : 14), site.z);
+    landmarkRoot.add(landmarkLabel);
+    // Tagged after construction so the traversal sees every flourish too.
+    tagStaticLevelCategory(landmarkRoot, site.label);
+  }
+
   // ── Vendor stalls ─────────────────────────────────────────────────────────
   await report('Opening the market stalls', 0.68);
   // A market stall per vendor: a counter, an awning, crates, and a hanging
@@ -1167,19 +1302,59 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   };
 
   // Forest: density driven, so the east is old growth and the west stays open.
+  //
+  // DENSITY, NOT SPARSITY. An earlier pass ran 5,200 candidates with a 1.5 % floor chance in
+  // open land — roughly a thousand trees on 100 km², a lawn with ambitions. This runs 20,000
+  // candidates with a 4 % floor and steeper density scaling, landing several thousand trees:
+  // open meadow with copses in the west, closed canopy in the Verdant Deep. Visual instances
+  // are instanced per sector (one draw call per batch), so the cost is build time, not frames.
+  // Colliders stay gated on height > 16 — blocking is expensive (broadphase + nav raster),
+  // seeing is cheap.
   await report('Growing the Verdant Deep', 0.84);
-  const TREE_COUNT = 5200;
+  const TREE_COUNT = 20000;
   for (let index = 0; index < TREE_COUNT; index += 1) {
     const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
     const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
     const density = getAureliaForestDensity(x, z);
     if (isAureliaOcean(x, z)) continue;
-    const treeChance = Math.max(0.015, density * 0.55);
+    // Hoisted: the tree below recomputed both for the same candidate. One read, two users —
+    // and the bush roll underneath borrows them, so it adds underbrush with zero new queries.
+    const regionId = getAureliaRegionId(x, z);
+    const verdant = x > AURELIA_FOREST_EDGE - 120;
+    // Underbrush rolls FIRST, on every land candidate — before the tree gate below. Bushes
+    // belong in meadows too, and gating them behind `treeChance` would leave the open
+    // lowlands as bare as they were. Blob bushes (rock unit geometry, leaf materials) get no
+    // colliders: visual only, underbrush you can push through. Region and palette come from
+    // the hoisted reads above — no new queries for the loop's cheapest props.
+    const bushRolls = density > 0.35 ? 2 : 1;
+    for (let bush = 0; bush < bushRolls; bush += 1) {
+      if (random() > Math.max(0.05, density * 0.75)) continue;
+      const bx = x + (random() - 0.5) * 14;
+      const bz = z + (random() - 0.5) * 14;
+      if (!isPlacementClear(bx, bz, 3)) continue;
+      const by = groundAt(bx, bz);
+      const bushMaterial = verdant ? verdantLeafMaterial : (random() < 0.5 ? leafMaterial : leafDarkMaterial);
+      const scale = 0.7 + random() * 1.4;
+      instancedProps.addRock(
+        regionId,
+        'bush-blob',
+        unitRockGeometry,
+        bushMaterial,
+        bx,
+        by + scale * 0.35,
+        bz,
+        scale * (1.1 + random() * 0.5),
+        random() * Math.PI,
+        random() * Math.PI,
+        random() * Math.PI,
+      );
+    }
+    const treeChance = Math.max(0.04, density * 0.8);
     if (random() > treeChance) continue;
     if (!isPlacementClear(x, z, 6)) continue;
 
-    const regionId = getAureliaRegionId(x, z);
-    const verdant = x > AURELIA_FOREST_EDGE - 120;
+    // `regionId`, `verdant` and `y`'s inputs are the hoisted reads above — the tree does not
+    // recompute what the candidate already knows.
     const y = groundAt(x, z);
     const trunkMaterial = verdant ? verdantBarkMaterial : barkMaterial;
     const canopyMaterial = verdant ? verdantLeafMaterial : leafMaterial;
@@ -1218,16 +1393,17 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     // become passable, and a player who notices a specific tree is walk-through
     // now has a lever to raise this.
     if (height > 16) addBlocker(x, y + 3, z, 1.3, 6, 1.3);
-    // Yield periodically: a 5,200-iteration loop with several instanced adds per
+    // Yield periodically: a 20,000-iteration loop with several instanced adds per
     // tree is long enough to stall the frame and freeze the loading overlay.
-    if ((index + 1) % 800 === 0) {
+    if ((index + 1) % 3000 === 0) {
       await report('Growing the Verdant Deep', 0.84 + 0.03 * (index / TREE_COUNT));
     }
   }
 
-  // Boulders and outcrops, denser high on the mountain spine.
+  // Boulders and outcrops, denser high on the mountain spine. 2,500 candidates: the old
+  // 900 left the Spine's slopes bare rock-texture with nothing sitting on it.
   await report('Scattering boulders', 0.9);
-  const ROCK_COUNT = 900;
+  const ROCK_COUNT = 2500;
   for (let index = 0; index < ROCK_COUNT; index += 1) {
     const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
     const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
@@ -1258,8 +1434,12 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // "tufts" read as little triangles poking out of the ground, so this replaces
   // them with the two-quads-crossed look used by the 2D foliage system. Cards
   // are instanced per sector, so tens of thousands still cost one draw call.
+  //
+  // 40,000 candidates (≈ 400/km² on the playable land): the old 9,000 left visible dirt
+  // between tufts at walking eye level. Same biome split as before — ferns under canopy,
+  // grass in the open, reeds in the damp.
   await report('Dressing the lowlands', 0.93);
-  const GRASS_CARD_COUNT = 9000;
+  const GRASS_CARD_COUNT = 40000;
   const unitCardGeometry = createUnitCrossQuadGeometry();
   const grassCardMaterial = createFoliageCardMaterial('grass', 0.5);
   const fernCardMaterial = createFoliageCardMaterial('fern', 0.35);

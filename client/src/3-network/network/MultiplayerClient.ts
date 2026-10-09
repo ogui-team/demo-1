@@ -353,6 +353,7 @@ type EventMap = {
   entity_spawned: { entityId: string; playerId: string | null; position?: Vec3; isPlayerControlled?: boolean; timestamp: number };
   player_leave: { playerId: string };
   player_killed: { killerId: string; targetId: string; stats?: unknown };
+  player_leveled_up: { playerId: string; level: number; levelsGained: number; creditsEarned: number; skillCredits: number };
   player_died: { playerId: string; killedBy: string };
   player_respawn: { playerId: string; position: Vec3 };
   player_shoot: { shooterId: string; origin: Vec3; direction: Vec3; hitId: string | null; weapon: string; shotId?: string };
@@ -1905,6 +1906,15 @@ private _validateServerProtocol(
         break;
       case 'PLAYER_KILLED':
         this.emit('player_killed', { killerId: msg.killerId, targetId: msg.targetId, stats: msg.stats });
+        break;
+      case 'PLAYER_LEVELED_UP':
+        this.emit('player_leveled_up', {
+          playerId: msg.playerId,
+          level: msg.level,
+          levelsGained: msg.levelsGained,
+          creditsEarned: msg.creditsEarned,
+          skillCredits: msg.skillCredits,
+        });
         break;
       case 'PLAYER_DIED':
         this.emit('player_died', { playerId: msg.playerId, killedBy: msg.killedBy });

@@ -45,14 +45,19 @@
 import { randomUUID } from 'node:crypto';
 import {
   FRONTIER_ARCHETYPES,
-  resolveAuthoritativeCharacter,
-  sanitizeCharacterGender,
-  sanitizeFrontierJobId,
+  PROGRESSION_MAX_LEVEL,
+  SKILL_NODES_BY_ID,
+  canSpendSkillPoint,
+  levelForXp,
+  creditsForLevelUps,
   type CharacterGender,
   type FrontierArchetypeId,
   type FrontierAttributeAllocation,
   type FrontierJobId,
   deriveFrontierStats,
+  resolveAuthoritativeCharacter,
+  sanitizeCharacterGender,
+  sanitizeFrontierJobId,
 } from '@shared/contracts';
 import { loadRecords, resolveRecordFile, saveRecords, type RecordFileCodec } from './record-store';
 
@@ -82,6 +87,19 @@ export interface CharacterRecord {
   readonly playedAt: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
+  /**
+   * PROGRESSION. Cumulative XP, derived level (mirrored from `levelForXp(exp)` — stored so the
+   * list endpoint need not recompute, recomputed on every award so the two cannot drift),
+   * spendable skill-credit balance, and spent ranks per skill node id.
+   *
+   * Skills are NOT part of the sheet `POST /characters` accepts: a sheet re-entry must never
+   * wipe progression, so only the dedicated spend endpoint writes these. Absent on records
+   * written before progression existed — the codec migrates to 0/1/0/{}.
+   */
+  readonly exp: number;
+  readonly level: number;
+  readonly skillCredits: number;
+  readonly skills: Readonly<Record<string, number>>;
 }
 
 /**
@@ -143,8 +161,25 @@ const CHARACTER_NAME_MAX_LENGTH = 24;
  * The fields a REQUEST can set. `playedAt` is excluded because it is not one: it is server state
  * that only `markPlayed` writes, and letting a request name it would be the one field on this
  * record a client could set for itself.
+ *
+ * Progression (`exp`, `level`, `skillCredits`, `skills`) is excluded for the same reason, one
+ * field stricter: only the award and spend paths write those, and a sheet re-entry carrying
+ * them would wipe earned progress with whatever the browser claims.
  */
-type CharacterRequestFields = Omit<CharacterRecord, 'characterId' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'playedAt'>;
+type CharacterRequestFields = Omit<CharacterRecord, 'characterId' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'playedAt' | 'exp' | 'level' | 'skillCredits' | 'skills'>;
+
+/**
+ * The character a request claims to be about, or null.
+ *
+ * Shape-checked but NOT ownership-checked: callers verify `ownerUserId` themselves, because
+ * only they know whose set to check against. A malformed id is null, not an error — it simply
+ * names nothing, and the caller falls through to creation.
+ */
+function readNamedCharacterId(raw: unknown): string | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const id = (raw as Record<string, unknown>).characterId;
+  return typeof id === 'string' && CHARACTER_ID_SHAPE.test(id) ? id : null;
+}
 
 function parseCharacterRequest(
   raw: unknown,
@@ -203,6 +238,47 @@ function parseCharacterRequest(
   };
 }
 
+/**
+ * Progression fields off disk, migrated or rejected.
+ *
+ * Returns the four fields for the record spread, or throws `CharacterValidationError`
+ * (via the null-return convention of the codec: callers treat null as "drop this record").
+ * Absent → zero progress. Present-and-sane → taken. Present-and-insane → null (corruption,
+ * same as a bad playedAt: repairing it would mint progress nobody earned).
+ */
+function readProgressionFields(value: Record<string, unknown>): {
+  exp: number;
+  level: number;
+  skillCredits: number;
+  skills: Record<string, number>;
+} | null {
+  const num = (raw: unknown, fallback: number): number | null => {
+    if (raw === undefined) return fallback;
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return null;
+    return Math.floor(raw);
+  };
+  const exp = num(value.exp, 0);
+  const skillCredits = num(value.skillCredits, 0);
+  if (exp === null || skillCredits === null) return null;
+  // Level is DERIVED, not stored-trusted: a hand-edited file claiming level 100 with 0 XP
+  // gets recomputed, so the stored value is at most a hint. Take it when sane, else derive.
+  const rawLevel = num(value.level, 1);
+  const level = rawLevel === null || rawLevel < 1 ? levelForXp(exp) : Math.min(rawLevel, PROGRESSION_MAX_LEVEL);
+  let skills: Record<string, number> = {};
+  if (value.skills !== undefined) {
+    if (typeof value.skills !== 'object' || value.skills === null || Array.isArray(value.skills)) return null;
+    skills = {};
+    for (const [nodeId, ranks] of Object.entries(value.skills as Record<string, unknown>)) {
+      const node = SKILL_NODES_BY_ID.get(nodeId);
+      if (!node) continue;
+      if (typeof ranks !== 'number' || !Number.isFinite(ranks)) return null;
+      const clamped = Math.max(0, Math.min(node.maxRanks, Math.floor(ranks)));
+      if (clamped > 0) skills[nodeId] = clamped;
+    }
+  }
+  return { exp, level, skillCredits, skills };
+}
+
 const characterCodec: RecordFileCodec<CharacterRecord> = {
   onInvalid: () => {
     // Counted and reported by `loadRecords`.
@@ -259,6 +335,12 @@ const characterCodec: RecordFileCodec<CharacterRecord> = {
       playedAt = value.playedAt;
     }
 
+    // PROGRESSION MIGRATION. Same rule as `playedAt` above: absent means "predates the
+    // concept", and the honest reading is zero progress — not a validation failure. Present
+    // but malformed is corruption, and (like a bad playedAt) rejects the record rather than
+    // repairing it into something the player did not earn.
+    const progression = readProgressionFields(value);
+    if (!progression) return null;
     return {
       characterId: value.characterId,
       ownerUserId: value.ownerUserId,
@@ -271,6 +353,7 @@ const characterCodec: RecordFileCodec<CharacterRecord> = {
       playedAt,
       createdAt,
       updatedAt,
+      ...progression,
     };
   },
 };
@@ -295,24 +378,87 @@ function assertCharacterIdShape(characterId: string): string {
 
 export class InMemoryCharacterStore {
   private readonly byCharacterId = new Map<string, CharacterRecord>();
-  private readonly byOwner = new Map<string, string>();
+  /**
+   * Every character id an identity owns, in creation order (oldest first).
+   *
+   * A SET, not a single id: one identity owns MANY characters. The single-character
+   * era stored one id here; the set is the whole migration. `findByOwner` (singular)
+   * survives as the join-path default — most recently updated wins — so old callers
+   * keep working while the list endpoints use `listByOwner`.
+   */
+  private readonly byOwner = new Map<string, Set<string>>();
+  /**
+   * The character an identity last brought into a world, by owner id.
+   *
+   * Written by `markPlayed` (which runs on every join, on the SELECTED character), read by
+   * progression awards (mob XP, quest XP). The session never carries a characterId, so without
+   * this the award path could only guess "most recently updated" — wrong whenever the player
+   * touched another sheet after joining. Last-played IS the character in the world.
+   */
+  private readonly lastPlayedByOwner = new Map<string, string>();
 
   findById(characterId: string): CharacterRecord | null {
     return this.byCharacterId.get(assertCharacterIdShape(characterId)) ?? null;
   }
 
+  /**
+   * Every character an identity owns, most recently updated first.
+   *
+   * ORDER IS THE CONTRACT: the first element is the join-path default and the screen's
+   * pre-selection, so "most recently touched" is what a returning player expects to see.
+   */
+  listByOwner(ownerUserId: string): CharacterRecord[] {
+    const ids = this.byOwner.get(ownerUserId);
+    if (!ids) return [];
+    const records: CharacterRecord[] = [];
+    for (const id of ids) {
+      const record = this.byCharacterId.get(id);
+      if (record) records.push(record);
+    }
+    records.sort((a, b) => b.updatedAt - a.updatedAt);
+    return records;
+  }
+
+  /**
+   * The join-path default: most recently updated character, or null.
+   *
+   * Kept for the two socket handlers that do not (yet) carry a selection. New code
+   * should call `characterForJoin`, which honours the client's claimed id after
+   * verifying ownership.
+   */
   findByOwner(ownerUserId: string): CharacterRecord | null {
-    const characterId = this.byOwner.get(ownerUserId);
-    return characterId ? (this.byCharacterId.get(characterId) ?? null) : null;
+    return this.listByOwner(ownerUserId)[0] ?? null;
   }
 
   put(record: CharacterRecord): CharacterRecord {
     this.byCharacterId.set(record.characterId, record);
-    // First write wins, and this is where it is enforced. `createOrFetch` is the only writer,
-    // and it returns the existing record before reaching here — so `put` existing an id would
-    // mean a second writer appeared, which is the thing to notice.
-    this.byOwner.set(record.ownerUserId, record.characterId);
+    // ADDITIVE, never replacing: one identity owns many characters, so putting a second
+    // character must not orphan the first. A re-put of the same id is an update, and the
+    // set absorbs it — which is why ownership and identity are separate maps.
+    let owned = this.byOwner.get(record.ownerUserId);
+    if (!owned) {
+      owned = new Set();
+      this.byOwner.set(record.ownerUserId, owned);
+    }
+    owned.add(record.characterId);
     return record;
+  }
+
+  /**
+   * Delete a character an identity owns. Only UNPLAYED characters can go: a played
+   * character is world history (sessions reference it), and deleting history rewrites
+   * what happened. Returns true when something was actually removed.
+   */
+  deleteOwned(ownerUserId: string, characterId: string): boolean {
+    if (!CHARACTER_ID_SHAPE.test(characterId)) return false;
+    const owned = this.byOwner.get(ownerUserId);
+    if (!owned || !owned.has(characterId)) return false;
+    const record = this.byCharacterId.get(characterId);
+    if (!record || record.playedAt !== null) return false;
+    owned.delete(characterId);
+    this.byCharacterId.delete(characterId);
+    if (owned.size === 0) this.byOwner.delete(ownerUserId);
+    return true;
   }
 
   /**
@@ -325,16 +471,16 @@ export class InMemoryCharacterStore {
    * vacuously, and the suite was green while proving nothing. Binding the receiver is what makes
    * the test able to mean what it says.
    *
-   * THE CLIENT'S `characterId` HAS NO POWER HERE, and that is the design, not an oversight. It
-   * is READ, COMPARED, and REPORTED — and the answer is always whatever this identity owns.
-   * The obvious implementation, `this.findById(msg.characterId)`, would let any player send any
-   * other player's id and spawn wearing their sheet: their name, their spent points, and their
-   * `hardcore` flag. The id is a string on a socket, so it is exactly as forgeable as the
-   * `playerId` this codebase already had to stop trusting — and the same fix applies.
+   * THE CLAIMED ID SELECTS, OWNERSHIP AUTHORISES. With one character per identity the id was
+   * powerless on purpose; with many it has to choose, or selection cannot work. The rule is:
+   * a claimed id this identity OWNS resolves to that character; anything else (absent, malformed,
+   * somebody else's) falls back to the most recently updated one. A client can therefore never
+   * improve its situation by editing the message — the best forgery buys is the default it would
+   * have received anyway — which is the same property the single-character version had.
    *
-   * So the lookup key is the identity the handshake resolved, never the payload. A client that
-   * sends the RIGHT id and one that sends a wrong or absent one get the same character, which is
-   * the only outcome in which a client cannot improve its own situation by editing a message.
+   * So the lookup key is still never trusted blindly: the claim is READ, checked against the
+   * owner's set, and only then honoured. `findById(msg.characterId)` without that check would
+   * let any player spawn wearing any other player's sheet, and that has not changed.
    *
    * `claimedIdMatched` is diagnostics, not behaviour. It is the difference between "the join
    * carried no id, because the client has not called `POST /characters` yet" and "the join
@@ -344,12 +490,23 @@ export class InMemoryCharacterStore {
     character: CharacterRecord | null;
     claimedIdMatched: boolean;
   } {
-    const character = this.findByOwner(ownerUserId);
-    if (!character) {
+    const owned = this.listByOwner(ownerUserId);
+    if (owned.length === 0) {
       return { character: null, claimedIdMatched: false };
     }
+    const fallback = owned[0]!;
     const claimed = typeof claimedCharacterId === 'string' ? claimedCharacterId : null;
-    return { character, claimedIdMatched: claimed === null || claimed === character.characterId };
+    if (claimed === null) {
+      return { character: fallback, claimedIdMatched: true };
+    }
+    if (!CHARACTER_ID_SHAPE.test(claimed)) {
+      return { character: fallback, claimedIdMatched: false };
+    }
+    const selected = this.byCharacterId.get(claimed) ?? null;
+    if (!selected || selected.ownerUserId !== ownerUserId) {
+      return { character: fallback, claimedIdMatched: false };
+    }
+    return { character: selected, claimedIdMatched: true };
   }
 
   count(): number {
@@ -363,11 +520,17 @@ export class InMemoryCharacterStore {
   clear(): void {
     this.byCharacterId.clear();
     this.byOwner.clear();
+    this.lastPlayedByOwner.clear();
   }
 
   /**
-   * Create this identity's character, hand back the one it has, or re-enter the one it has not
-   * played yet.
+   * Create a character for this identity, hand back the one it names, or re-enter one it has
+   * not played yet.
+   *
+   * THE REQUEST MAY NAME A CHARACTER (`characterId`). When it names one this identity owns,
+   * that character is the target — updated if unplayed, returned locked if played. When it
+   * names nothing, or a stranger's id, or garbage, a NEW character is created: the client
+   * picks among its own by naming, and can never touch another identity's by doing so.
    *
    * THE RULE: a character is editable until it has been PLAYED. `markPlayed` is what plays it,
    * and the join path calls that. Before that, re-entry is free and total; after it, the sheet
@@ -397,43 +560,46 @@ export class InMemoryCharacterStore {
     /** True when an existing UNPLAYED character was actually changed by this call. */
     updated: boolean;
   } {
-    const existing = this.findByOwner(ownerUserId);
-    if (!existing) {
+    const namedId = readNamedCharacterId(request);
+    const named = namedId ? this.byCharacterId.get(namedId) ?? null : null;
+    if (named && named.ownerUserId === ownerUserId) {
+      if (named.playedAt !== null) {
+        return { character: named, created: false, locked: true, updated: false };
+      }
       const parsed = parseCharacterRequest(request);
-      const characterId = `chr_${randomUUID().replace(/-/g, '')}`;
-      const record: CharacterRecord = {
-        characterId,
-        ownerUserId,
-        ...parsed,
-        playedAt: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      this.put(record);
-      return { character: record, created: true, locked: false, updated: false };
+      if (sameSheet(named, parsed)) {
+        return { character: named, created: false, locked: false, updated: false };
+      }
+      const updatedRecord: CharacterRecord = { ...named, ...parsed, updatedAt: now };
+      this.put(updatedRecord);
+      return { character: updatedRecord, created: false, locked: false, updated: true };
     }
 
-    if (existing.playedAt !== null) {
-      // Ignored, not merged and not validated-then-discarded: validating a body we are going to
-      // throw away would let a client probe which sheets are legal, for no benefit.
-      return { character: existing, created: false, locked: true, updated: false };
-    }
-
-    // Unplayed, so re-entry is allowed — but only if it CHANGES something. Writing on every
-    // fetch would make `updatedAt` a clock reading rather than a record of intent, and would
-    // turn every join into a disk write.
+    // No name, a stranger's id, or garbage. Before minting, check whether this identity
+    // already holds this EXACT sheet unplayed: the join path posts the browser copy on every
+    // join, and without this check every join would mint a duplicate. An identical unplayed
+    // sheet is the same intention, not a second character.
     const parsed = parseCharacterRequest(request);
-    if (sameSheet(existing, parsed)) {
-      return { character: existing, created: false, locked: false, updated: false };
+    for (const owned of this.listByOwner(ownerUserId)) {
+      if (owned.playedAt === null && sameSheet(owned, parsed)) {
+        return { character: owned, created: false, locked: false, updated: false };
+      }
     }
-
-    const updatedRecord: CharacterRecord = {
-      ...existing,
+    const characterId = `chr_${randomUUID().replace(/-/g, '')}`;
+    const record: CharacterRecord = {
+      characterId,
+      ownerUserId,
       ...parsed,
+      playedAt: null,
+      createdAt: now,
       updatedAt: now,
+      exp: 0,
+      level: 1,
+      skillCredits: 0,
+      skills: {},
     };
-    this.put(updatedRecord);
-    return { character: updatedRecord, created: false, locked: false, updated: true };
+    this.put(record);
+    return { character: record, created: true, locked: false, updated: false };
   }
 
   /**
@@ -459,9 +625,95 @@ export class InMemoryCharacterStore {
   markPlayed(characterId: string, now: number = Date.now()): boolean {
     if (!CHARACTER_ID_SHAPE.test(characterId)) return false;
     const existing = this.findById(characterId);
-    if (!existing || existing.playedAt !== null) return false;
+    if (!existing) return false;
+    // Every join, not just the first: a rejoin refreshes which character is in the world, and
+    // the award path reads exactly this. Placed before the played-check so an already-played
+    // character still becomes current on rejoin.
+    this.lastPlayedByOwner.set(existing.ownerUserId, characterId);
+    if (existing.playedAt !== null) return false;
     this.put({ ...existing, playedAt: now });
     return true;
+  }
+
+  /**
+   * The character an identity currently has in a world, if any.
+   *
+   * Falls back to the most-recently-updated character when no join was ever recorded (tests,
+   * legacy flows) — and to null when the identity owns nothing. The award path uses this so
+   * XP lands on the played character rather than on whatever sheet was touched last.
+   */
+  findSessionCharacter(ownerUserId: string): CharacterRecord | null {
+    const lastPlayed = this.lastPlayedByOwner.get(ownerUserId);
+    if (lastPlayed) {
+      const record = this.byCharacterId.get(lastPlayed) ?? null;
+      if (record && record.ownerUserId === ownerUserId) return record;
+    }
+    return this.findByOwner(ownerUserId);
+  }
+
+  /**
+   * Award XP to a character, levelling it and granting skill credits.
+   *
+   * Returns the updated record, or null when the id is unknown. Level-ups grant
+   * `creditsForLevelUps` (base + hoard bonus on the unspent balance) — the hoard mechanic
+   * lives in shared-contracts, this method just applies it. `level` is recomputed from `exp`
+   * every time, so the two fields cannot drift.
+   */
+  awardXp(characterId: string, amount: number, now: number = Date.now()): {
+    character: CharacterRecord;
+    levelsGained: number;
+    creditsEarned: number;
+  } | null {
+    if (!CHARACTER_ID_SHAPE.test(characterId)) return null;
+    if (!(amount > 0)) return null;
+    const existing = this.findById(characterId);
+    if (!existing) return null;
+    const exp = existing.exp + Math.floor(amount);
+    const level = levelForXp(exp);
+    const levelsGained = Math.max(0, level - existing.level);
+    const creditsEarned = creditsForLevelUps(existing.level, level, existing.skillCredits);
+    const updated: CharacterRecord = {
+      ...existing,
+      exp,
+      level,
+      skillCredits: existing.skillCredits + creditsEarned,
+      updatedAt: now,
+    };
+    this.put(updated);
+    return { character: updated, levelsGained, creditsEarned };
+  }
+
+  /**
+   * Spend one skill credit on a node rank for an owned character.
+   *
+   * Spending is NOT respec and is NOT gated on the played lock: the lock freezes the SHEET
+   * (attributes), while skills are progression — a played character that could not spend
+   * earned credits would accumulate a balance it can never use. Validation is shared with
+   * the client's affordance check (`canSpendSkillPoint`), so a disabled button and a
+   * rejected request always agree.
+   *
+   * Returns the updated record, or a reason string when refused. A refusal is data, not an
+   * exception: the route maps it to a 200-with-reason so the client can display it.
+   */
+  spendSkillPoint(ownerUserId: string, characterId: string, nodeId: string, now: number = Date.now()): {
+    character: CharacterRecord;
+  } | { refused: string } {
+    if (!CHARACTER_ID_SHAPE.test(characterId)) return { refused: 'Unknown character.' };
+    const existing = this.findById(characterId);
+    if (!existing || existing.ownerUserId !== ownerUserId) return { refused: 'Unknown character.' };
+    const node = SKILL_NODES_BY_ID.get(nodeId);
+    if (!node) return { refused: 'Unknown skill.' };
+    const currentRanks = existing.skills[nodeId] ?? 0;
+    const reason = canSpendSkillPoint(node, currentRanks, existing.level, existing.skillCredits, existing.skills);
+    if (reason) return { refused: reason };
+    const updated: CharacterRecord = {
+      ...existing,
+      skills: { ...existing.skills, [nodeId]: currentRanks + 1 },
+      skillCredits: existing.skillCredits - node.costPerRank,
+      updatedAt: now,
+    };
+    this.put(updated);
+    return { character: updated };
   }
 }
 
@@ -525,6 +777,20 @@ export class FileCharacterStore extends InMemoryCharacterStore {
     return super.findByOwner(ownerUserId);
   }
 
+  override listByOwner(ownerUserId: string): CharacterRecord[] {
+    this.ensureHydrated();
+    return super.listByOwner(ownerUserId);
+  }
+
+  override deleteOwned(ownerUserId: string, characterId: string): boolean {
+    this.ensureHydrated();
+    const changed = super.deleteOwned(ownerUserId, characterId);
+    if (changed) {
+      this.persist();
+    }
+    return changed;
+  }
+
   override createOrFetch(ownerUserId: string, request: unknown, now?: number): {
     character: CharacterRecord;
     created: boolean;
@@ -551,6 +817,32 @@ export class FileCharacterStore extends InMemoryCharacterStore {
       this.persist();
     }
     return changed;
+  }
+
+  override awardXp(characterId: string, amount: number, now?: number): {
+    character: CharacterRecord;
+    levelsGained: number;
+    creditsEarned: number;
+  } | null {
+    this.ensureHydrated();
+    const result = super.awardXp(characterId, amount, now);
+    // Every award changes exp, so every award writes. Kills are rarer than ticks by orders of
+    // magnitude — a write per kill is the cost of persistent progression, not a leak.
+    if (result) {
+      this.persist();
+    }
+    return result;
+  }
+
+  override spendSkillPoint(ownerUserId: string, characterId: string, nodeId: string, now?: number): {
+    character: CharacterRecord;
+  } | { refused: string } {
+    this.ensureHydrated();
+    const result = super.spendSkillPoint(ownerUserId, characterId, nodeId, now);
+    if ('character' in result) {
+      this.persist();
+    }
+    return result;
   }
 
   resetHydrationForTests(): void {

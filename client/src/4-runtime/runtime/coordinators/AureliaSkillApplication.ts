@@ -37,6 +37,15 @@ export function applyAureliaSkillBonuses(
   // missing health record, which would have swallowed this buff too.
   context.weaponSystem.setSkillDamageBonus(playerId, modifiers.damageMultiplierBonus);
 
+  // AGI: reload-speed bonus – wird in WeaponSystem.setSkillDamageBonus
+  // weitergereicht, dort in WeaponStatModifier überführt und in
+  // computeEffectiveWeaponStats in WeaponStatCalculator als Faktor für
+  // reloadTime verwendet.
+  context.weaponSystem.setAgiReloadSpeedBonus(playerId, modifiers.agiReloadSpeedBonus);
+
+  // TEC: magazin-/recoil-Bonus – analog durch die gleiche Kette.
+  context.weaponSystem.setTecMagazineBonus(playerId, modifiers.tecMagazineBonus);
+
   const health = context.healthSystem.get(playerId);
   if (!health) return;
 

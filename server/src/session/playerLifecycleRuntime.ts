@@ -1,5 +1,6 @@
 import type { PlayerState } from '../core/GameSession';
 import type { Vec3 } from '../sessionContracts';
+import { PVP_KILL_XP, levelForXp } from '@shared/contracts';
 import { buildPlayerScoreSummary, hasReachedKillLimit } from './roundLifecycle';
 import { resetPlayerRuntimeState } from './playerSessionRuntime';
 import { ensureWeaponState, resetWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
@@ -26,6 +27,12 @@ interface ApplyPlayerDamageOptions {
   scheduleRespawn: (playerId: string) => void;
   onKillLimitReached: () => void;
   sendDamageTaken: (player: PlayerState, payload: { amount: number; sourceId: string; health: number; armor: number }) => void;
+  /**
+   * Award kill XP to a killer's persistent character. Optional so bare-arena callers (tests,
+   * legacy modes without characters) keep working: without it the session-local fallback
+   * applies. GameSession wires this to the character store + level-up broadcast.
+   */
+  awardKillXp?: (killerPlayerId: string, amount: number) => void;
 }
 
 interface ScheduleRespawnOptions {
@@ -159,8 +166,15 @@ export function applyPlayerDamage(options: ApplyPlayerDamageOptions): void {
     const killer = options.players.get(options.sourceId);
     if (killer && killer.id !== player.id) {
       killer.kills += 1;
-      killer.exp += 100;
-      killer.level = Math.max(1, 1 + Math.floor(killer.exp / 250));
+      // PvP XP through the shared curve (not the old flat 100/250 formula), with the record
+      // award when wired. Without `awardKillXp` the session-local fallback applies — same
+      // numbers the mob path uses, so arena and frontier agree on what a kill is worth.
+      if (options.awardKillXp) {
+        options.awardKillXp(killer.id, PVP_KILL_XP);
+      } else {
+        killer.exp += PVP_KILL_XP;
+        killer.level = levelForXp(killer.exp);
+      }
       options.syncPlayerEntity(killer.id);
       options.broadcastAll({
         type: 'PLAYER_KILLED',

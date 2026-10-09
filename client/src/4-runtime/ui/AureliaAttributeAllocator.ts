@@ -356,6 +356,31 @@ export class AureliaAttributeAllocator {
     this.emit();
   }
 
+  /**
+   * Adopt a whole sheet from outside — the server's copy after `GET /auth/characters`.
+   *
+   * Mirrors `load()` field for field, but from the supplied profile instead of storage:
+   * the server is the record, `localStorage` is the cache, so the authoritative copy wins
+   * and the screen shows the character the player actually has. Unknown archetypes fall
+   * back to ranger rather than throwing — a sheet from a newer server must degrade, not
+   * break this client.
+   */
+  setProfile(profile: ICharacterProfile): void {
+    const archetypeId: FrontierArchetypeId =
+      (FRONTIER_ARCHETYPE_IDS as readonly string[]).includes(profile.archetypeId)
+        ? profile.archetypeId
+        : 'ranger';
+    this.archetypeId = archetypeId;
+    this.allocation = { ...profile.allocation };
+    this.hardcore = profile.hardcore === true;
+    this.name = profile.name.trim().slice(0, 24) || FRONTIER_ARCHETYPES[archetypeId].label;
+    this.gender = sanitizeCharacterGender(profile.gender);
+    if (this.hardcoreInput) this.hardcoreInput.checked = this.hardcore;
+    if (this.nameInput) this.nameInput.value = this.name;
+    this.render();
+    this.emit();
+  }
+
   /** Persists the sheet immediately. Called by the embedding screen on confirm. */
   commit(): ICharacterProfile {
     const profile = this.getProfile();

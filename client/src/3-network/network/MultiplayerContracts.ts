@@ -46,6 +46,8 @@ export interface WorldEntity {
   deaths?: number;
   level?: number;
   exp?: number;
+  skillCredits?: number;
+  skills?: Record<string, number>;
   ping?: number;
   equipment?: string[];
   activeWeaponId?: string;

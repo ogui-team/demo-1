@@ -807,10 +807,24 @@ describe('FeelCoordinator', () => {
     c.publishImpact(ImpactKind.Light, 'player', 'c', 'w', 0, 0, 0, 1, 0, 0, 4, false, false);
     c.update(1 / 60);
 
-    const expected = TraumaShake.magnitudeForDamage(400);
-    // Three targets, so the small capped multi-target bonus applies, but nowhere
-    // near the sum of a 4, a 400 and a 4.
-    expect(c.traumaShake.traumaLevel).toBeGreaterThan(expected * 0.85);
+    // Gain-independent: the same finisher alone must shake (nearly) the same as the finisher
+    // buried in two chip hits. A summing model would read ~3x the lone hit; the peak model
+    // reads the lone hit plus the small capped multi-target bonus — never the sum.
+    //
+    // The 1.5x bound is arithmetic, not feel: peak gives exactly the target bonus
+    // (1 + 2×0.08 = 1.16x the lone hit), while summing the three magnitudes gives
+    // (0.26 + 1 + 0.26) × 1.16 / 1 ≈ 1.76x. A summing regression lands at 1.76 and
+    // fails the 1.5 ceiling; the peak model lands at 1.16 and passes it.
+    //
+    // (Deliberately not asserted against `magnitudeForDamage(400) * 0.85`: that pins the
+    // absolute trauma gain, which is a feel tuning, not the peak-not-sum property. The gain
+    // lives in `DEFAULT_TRAUMA_CONFIG` and is eyeballed, not tested here.)
+    const lone = new FeelCoordinator({ cameraAdapter: fakeAdapter() });
+    lone.publishImpact(ImpactKind.Finisher, 'player', 'b', 'w', 0, 0, 0, 1, 0, 0, 400, true, true);
+    lone.update(1 / 60);
+
+    expect(c.traumaShake.traumaLevel).toBeGreaterThan(lone.traumaShake.traumaLevel);
+    expect(c.traumaShake.traumaLevel).toBeLessThan(lone.traumaShake.traumaLevel * 1.5);
     expect(c.traumaShake.traumaLevel).toBeLessThanOrEqual(1);
   });
 

@@ -25,6 +25,32 @@
  * day own, and the wiring that feeds it is deliberately absent rather than
  * faked: a server that accepted a client-sent `enhancementLevel` would be
  * trusting the client about the exact number the roll is supposed to decide.
+ *
+ * THE GRIND MATERIALS (2026-10-09)
+ * ---------------------------------
+ * Four reagents were added to the economy, and three of them change this
+ * roll. All three rules live HERE, on the authority, for the same reason
+ * the bands do: a client that can edit its own odds rolls better.
+ *
+ *   - `material_tempering_shard` — one shard per attempt above the Safe
+ *     band (`FRONTIER_SHARD_COST`). The material sink the +12 grind
+ *     needs: every meaningful climb consumes farmable shards.
+ *   - `material_wardstone` — `useWardstone` converts a would-be
+ *     corruption into `corruption-blocked`. The upgrade STILL fails;
+ *     the stone protects against the corruption consequence only, and
+ *     is consumed only when it actually blocks one.
+ *   - `material_catalyst` — `useCatalyst` adds `FRONTIER_CATALYST_BONUS`
+ *     to the success chance, capped at certainty. Consumed on the
+ *     attempt whether it lands or not.
+ *
+ * The fourth, `material_purification_seal`, does not touch this roll:
+ * it is the input to `attemptPurification` below, the one way back
+ * from a corrupted item.
+ *
+ * A caller that passes `useWardstone`/`useCatalyst` is asserting it
+ * holds the reagent. The pure function cannot see the inventory, so
+ * ownership validation — and consumption — is the endpoint's job,
+ * exactly as it is for the wallet.
  */
 
 import { type Vec3 } from '../sessionContracts';
@@ -37,6 +63,44 @@ export const FRONTIER_PLUS_FALLBACK = 3;
 
 /** Durability lost permanently on corruption. */
 export const FRONTIER_CORRUPTION_DURABILITY_LOSS = 0.5;
+
+/**
+ * How many tempering shards one attempt consumes.
+ *
+ * Zero in the Safe band (+1..+3) on purpose: the first three levels
+ * are where a new player learns the anvil, and gating them on a
+ * farmable material would make the tutorial a grind. Every attempt
+ * ABOVE +3 costs one shard — which is the material sink the +12
+ * goal needs, because a +7 miss sends you back to +3 and the climb
+ * starts again, shards and all.
+ */
+export const FRONTIER_SHARD_COST = 1;
+
+/**
+ * The success-chance bonus one catalyst adds, in [0, 1].
+ *
+ * A flat additive bonus, not a multiplier: "15% better odds" is the
+ * promise a player can reason about, and capping the result at 1.0
+ * keeps a catalyst from ever making a Legendary attempt certain.
+ */
+export const FRONTIER_CATALYST_BONUS = 0.15;
+
+/**
+ * The base gold cost of purifying a corrupted item, before the
+ * level scaling. See `purificationGoldCost`.
+ */
+export const FRONTIER_PURIFICATION_GOLD_BASE = 250;
+
+/**
+ * The success-chance bonus a soulstone adds: certainty itself.
+ *
+ * One whole point, so `min(1, chance + 1)` is always 1 — the
+ * stone does not improve the odds, it removes them. The cap in
+ * `attemptSmithRoll` is what keeps the arithmetic honest rather
+ * than a special-cased branch that skips the roll entirely: the
+ * roll is still drawn, it simply cannot lose.
+ */
+export const FRONTIER_SOULSTONE_BONUS = 1;
 
 export interface FrontierPlusBand {
   readonly from: number;
@@ -60,6 +124,14 @@ export const FRONTIER_PLUS_BANDS: readonly FrontierPlusBand[] = [
 ];
 
 /**
+ * The highest target level that is free of tempering shards:
+ * the top of the Safe band. Declared after `FRONTIER_PLUS_BANDS`
+ * because it reads the band table's own edge — the rule and the
+ * table cannot drift apart if the rule is derived from it.
+ */
+export const FRONTIER_TEMPERING_SHARD_COST_TARGET = FRONTIER_PLUS_BANDS[0].to;
+
+/**
  * The per-item state a roll operates on.
  *
  * A structural copy of the client's `FrontierItemMetadata`, narrowed to the
@@ -75,9 +147,20 @@ export interface SmithItemState {
 }
 
 export type SmithOutcome =
-  | { readonly kind: 'success'; readonly level: number; readonly goldSpent: number; readonly elixersSpent: number }
-  | { readonly kind: 'failure'; readonly level: number; readonly goldSpent: number; readonly elixersSpent: number; readonly message: string }
-  | { readonly kind: 'corrupted'; readonly level: number; readonly goldSpent: number; readonly elixersSpent: number; readonly message: string }
+  | { readonly kind: 'success'; readonly level: number; readonly goldSpent: number; readonly elixersSpent: number; readonly shardsSpent: number; readonly soulstoneConsumed?: true }
+  | { readonly kind: 'failure'; readonly level: number; readonly goldSpent: number; readonly elixersSpent: number; readonly shardsSpent: number; readonly soulstoneConsumed?: true; readonly message: string }
+  | {
+      /** A miss the wardstone caught. The item is unchanged — no fall, no brand. */
+      readonly kind: 'corruption-blocked';
+      readonly level: number;
+      readonly goldSpent: number;
+      readonly elixersSpent: number;
+      readonly shardsSpent: number;
+      /** Always true: this outcome IS the consumption event. */
+      readonly wardstoneConsumed: true;
+      readonly message: string;
+    }
+  | { readonly kind: 'corrupted'; readonly level: number; readonly goldSpent: number; readonly elixersSpent: number; readonly shardsSpent: number; readonly soulstoneConsumed?: true; readonly message: string }
   | { readonly kind: 'refused'; readonly reason: string; readonly message: string };
 
 export type SmithRefusalReason =
@@ -87,11 +170,18 @@ export type SmithRefusalReason =
   | 'max-plus'
   | 'not-at-smith'
   | 'insufficient-gold'
-  | 'insufficient-elixiers';
+  | 'insufficient-elixiers'
+  | 'insufficient-shards';
 
 export interface SmithWallet {
   gold: number;
   elixers: number;
+  /**
+   * Tempering shards. Required in the wallet because the Risk band
+   * and above cannot attempt without one — an optional field would
+   * let a caller forget it and discover the refusal only at +4.
+   */
+  shards: number;
 }
 
 export interface AttemptSmithRollOptions {
@@ -104,6 +194,39 @@ export interface AttemptSmithRollOptions {
    * reproducible from the session seed and the determinism hash can cover it.
    */
   roll: () => number;
+  /**
+   * Spend a wardstone on this attempt: a miss that would corrupt
+   * instead becomes `corruption-blocked`. The caller asserts it holds
+   * the stone; the endpoint validates that against the inventory.
+   */
+  useWardstone?: boolean;
+  /**
+   * Spend a catalyst on this attempt: `+FRONTIER_CATALYST_BONUS` to
+   * the success chance. Consumed on any non-refused outcome.
+   */
+  useCatalyst?: boolean;
+  /**
+   * Spend a soulstone on this attempt: the success chance
+   * becomes CERTAIN. A soulstone is a fused Tempering Shard
+   * and Wardstone, so the attempt's shard cost is waived —
+   * charging a shard on top of the stone that already IS
+   * one would double-charge the fusion.
+   *
+   * Consumed on any non-refused outcome, like the catalyst.
+   */
+  useSoulstone?: boolean;
+}
+
+/**
+ * How many shards an attempt at `target` consumes.
+ *
+ * The Safe band (targets +1..+3) is free of shards; every band above
+ * it costs `FRONTIER_SHARD_COST`. A rule, not per-band data, because
+ * the boundary is the band's own edge — one predicate, no second table
+ * to keep in step with `FRONTIER_PLUS_BANDS`.
+ */
+export function shardCostForTargetLevel(target: number): number {
+  return target <= FRONTIER_TEMPERING_SHARD_COST_TARGET ? 0 : FRONTIER_SHARD_COST;
 }
 
 /** The band a target plus level falls into. */
@@ -162,6 +285,9 @@ export function attemptSmithRoll(options: AttemptSmithRollOptions): SmithOutcome
 
   const target = item.enhancementLevel + 1;
   const band = getPlusBand(target);
+  // A soulstone IS a fused tempering shard, so a soulstone
+  // attempt pays no shard: the fusion already spent one.
+  const shardCost = options.useSoulstone ? 0 : shardCostForTargetLevel(target);
 
   if (wallet.gold < band.goldCost) {
     return {
@@ -177,19 +303,41 @@ export function attemptSmithRoll(options: AttemptSmithRollOptions): SmithOutcome
       message: `You need ${band.elixirCost} refinement elixir(s) for a +${target} roll.`,
     };
   }
-
-  // ── The roll. Everything above this line is deterministic. ──────────────
-  if (roll() < band.successChance) {
-    return { kind: 'success', level: target, goldSpent: band.goldCost, elixersSpent: band.elixirCost };
+  if (wallet.shards < shardCost) {
+    return {
+      kind: 'refused',
+      reason: 'insufficient-shards',
+      message: `You need ${shardCost} tempering shard(s) for a +${target} roll.`,
+    };
   }
 
-  // Risk zone (<= +6): a clean drop back to +3. No corruption, per the brief.
+  const spent = {
+    goldSpent: band.goldCost,
+    elixersSpent: band.elixirCost,
+    shardsSpent: shardCost,
+    ...(options.useSoulstone ? { soulstoneConsumed: true as const } : {}),
+  };
+
+  // ── The roll. Everything above this line is deterministic. ──────────────
+  // A catalyst is luck for ONE roll: it moves the chance, never the cost,
+  // and is spent whether the hammer lands or not. A soulstone removes the
+  // luck: the chance is capped at certainty, and the roll still runs — it
+  // simply cannot lose.
+  const reagentBonus =
+    (options.useCatalyst ? FRONTIER_CATALYST_BONUS : 0)
+    + (options.useSoulstone ? FRONTIER_SOULSTONE_BONUS : 0);
+  const successChance = Math.min(1, band.successChance + reagentBonus);
+  if (roll() < successChance) {
+    return { kind: 'success', level: target, ...spent };
+  }
+
+  // Risk zone (<= +6): a clean drop back to +3. No corruption, per the brief,
+  // and therefore nothing a wardstone could protect.
   if (target <= 6) {
     return {
       kind: 'failure',
       level: FRONTIER_PLUS_FALLBACK,
-      goldSpent: band.goldCost,
-      elixersSpent: band.elixirCost,
+      ...spent,
       message: `The hammer slips. Your item falls back to +${FRONTIER_PLUS_FALLBACK}.`,
     };
   }
@@ -200,26 +348,47 @@ export function attemptSmithRoll(options: AttemptSmithRollOptions): SmithOutcome
       return {
         kind: 'failure',
         level: FRONTIER_PLUS_FALLBACK,
-        goldSpent: band.goldCost,
-        elixersSpent: band.elixirCost,
+        ...spent,
         message: `The hammer slips. Your item falls back to +${FRONTIER_PLUS_FALLBACK}.`,
+      };
+    }
+    // The coin landed on corruption. A wardstone catches exactly this
+    // outcome: the attempt still failed, but the item keeps its level and
+    // its soul, and the stone is gone.
+    if (options.useWardstone) {
+      return {
+        kind: 'corruption-blocked',
+        level: item.enhancementLevel,
+        ...spent,
+        wardstoneConsumed: true,
+        message:
+          'The metal screams — and the wardstone answers. The attempt fails, but the item survives unbranded.',
       };
     }
     return {
       kind: 'corrupted',
       level: item.enhancementLevel,
-      goldSpent: band.goldCost,
-      elixersSpent: band.elixirCost,
+      ...spent,
       message: 'The metal screams. Your item is corrupted — a branded relic now.',
     };
   }
 
-  // Legendary (+10..+12): corruption is certain on a miss.
+  // Legendary (+10..+12): corruption is certain on a miss, and a wardstone
+  // is the only thing that is not.
+  if (options.useWardstone) {
+    return {
+      kind: 'corruption-blocked',
+      level: item.enhancementLevel,
+      ...spent,
+      wardstoneConsumed: true,
+      message:
+        'The metal screams — and the wardstone answers. The attempt fails, but the item survives unbranded.',
+    };
+  }
   return {
     kind: 'corrupted',
     level: item.enhancementLevel,
-    goldSpent: band.goldCost,
-    elixersSpent: band.elixirCost,
+    ...spent,
     message: 'The metal screams. Your item is corrupted — a branded relic now.',
   };
 }
@@ -232,13 +401,17 @@ export function attemptSmithRoll(options: AttemptSmithRollOptions): SmithOutcome
  * buffer — an in-place write would be visible there before the roll was
  * confirmed.
  *
- * A refusal returns the input unchanged. Spending the cost is a separate
- * concern, handled by the caller, because a refusal spends nothing and
- * coupling the two would mean a declined roll quietly drained a wallet.
+ * A refusal returns the input unchanged. `corruption-blocked` also
+ * returns the input unchanged — that is the whole definition of the
+ * outcome: the item survived, so its state did not move. Spending the
+ * cost is a separate concern, handled by the caller, because a refusal
+ * spends nothing and coupling the two would mean a declined roll quietly
+ * drained a wallet.
  */
 export function applySmithOutcome(item: SmithItemState, outcome: SmithOutcome): SmithItemState {
   switch (outcome.kind) {
     case 'refused':
+    case 'corruption-blocked':
       return item;
     case 'success':
       return { ...item, enhancementLevel: outcome.level };
@@ -287,4 +460,97 @@ export function isAtFrontierSmith(position: Vec3): boolean {
     if (dx * dx + dy * dy + dz * dz <= anchor.radius * anchor.radius) return true;
   }
   return false;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Purification — the way back from corruption
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The gold cost of cleansing an item at `enhancementLevel`.
+ *
+ * Linear in the plus level: a +11 relic costs twelve times a +0
+ * scrap to cleanse, which is the "significant cost" the seal's
+ * rarity already promises in the other direction. The seal is
+ * the rare reagent; the gold is the scale.
+ */
+export function purificationGoldCost(enhancementLevel: number): number {
+  return FRONTIER_PURIFICATION_GOLD_BASE * (enhancementLevel + 1);
+}
+
+export type PurificationRefusalReason = 'not-corrupted' | 'no-seal' | 'insufficient-gold';
+
+export type PurificationOutcome =
+  | { readonly kind: 'refused'; readonly reason: PurificationRefusalReason; readonly message: string }
+  | { readonly kind: 'purified'; readonly goldSpent: number; readonly message: string };
+
+export interface PurificationRequest {
+  item: SmithItemState;
+  /** Gold on hand. The seal itself is asserted, not held: see the note below. */
+  gold: number;
+  /**
+   * Does the player hold a purification seal? A boolean rather
+   * than a count, because the caller asserts it holds one and
+   * the endpoint validates that against the inventory — the same
+   * split as the wardstone on the roll above.
+   */
+  hasSeal: boolean;
+}
+
+/**
+ * Roll the cleansing of a corrupted item.
+ *
+ * PURE, like the smith roll: it reads the request and answers,
+ * it does not spend, consume or mutate. A refusal spends
+ * nothing; a success spends the seal (the caller, on the
+ * strength of `hasSeal`) and the gold reported in the outcome.
+ *
+ * A purified item keeps its enhancement level. Corruption cost
+ * it half a durability point when it happened; taking the
+ * level too would make the cleanse a second corruption, and
+ * the seal-plus-gold is already the price of undoing a brand.
+ */
+export function attemptPurification(request: PurificationRequest): PurificationOutcome {
+  if (!request.item.isCorrupted) {
+    return {
+      kind: 'refused',
+      reason: 'not-corrupted',
+      message: 'Only a corrupted item needs cleansing.',
+    };
+  }
+  if (!request.hasSeal) {
+    return {
+      kind: 'refused',
+      reason: 'no-seal',
+      message: 'A purification seal is required to cleanse a corrupted item.',
+    };
+  }
+  const cost = purificationGoldCost(request.item.enhancementLevel);
+  if (request.gold < cost) {
+    return {
+      kind: 'refused',
+      reason: 'insufficient-gold',
+      message: `Cleansing this item costs ${cost} gold.`,
+    };
+  }
+  return {
+    kind: 'purified',
+    goldSpent: cost,
+    message: 'The seal burns away the brand. The item is itself again.',
+  };
+}
+
+/**
+ * Apply a purification outcome to an item's state.
+ *
+ * A refusal returns the input unchanged (identity, not a copy —
+ * the caller may hold the same reference in a save buffer). A
+ * success returns a clean copy at the same plus level.
+ */
+export function applyPurificationOutcome(
+  item: SmithItemState,
+  outcome: PurificationOutcome,
+): SmithItemState {
+  if (outcome.kind !== 'purified') return item;
+  return { ...item, isCorrupted: false };
 }

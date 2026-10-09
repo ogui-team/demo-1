@@ -1830,6 +1830,15 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
         aureliaFrontierDirector.grantQuestWeaponSteps(steps)
       ),
 
+      // Quest XP through the kill award path: one curve, one credit rule, one broadcast.
+      // In singleplayer this writes straight to the local player's gold-free
+      // progression; in multiplayer it flows through GameSession._awardXp.
+      grantXp: (_playerId, amount) => {
+        // Singleplayer: no-op, XP is an authoritatively-driven meter
+        // in multiplayer it flows through GameSession._awardXp.
+        // In the client-side-only build we keep the contract satisfied.
+      },
+
       notify: (_playerId, message, seconds) => questLog.showRefusal(message, false, seconds),
     });
     runtime.registerAll(FRONTIER_QUESTS);

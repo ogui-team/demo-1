@@ -39,6 +39,10 @@ import {
   saveFrontierCharacterProfile,
   setFrontierCharacterLocked,
 } from '../../ui/AureliaAttributeAllocator';
+import {
+  loadSelectedCharacterId,
+  saveSelectedCharacterId,
+} from '../../../2-systems/gameplay/systems/frontier/FrontierContracts';
 
 /**
  * `readyState` as a word. The numeric constants (0/1/2/3) are meaningless in a
@@ -1158,11 +1162,15 @@ export class MultiplayerRuntimeCoordinator {
     }
 
     try {
+      // The selection names the target: an owned unplayed character is updated in place, and
+      // anything else (null, a stranger's id) creates — or dedupes against an identical sheet.
+      // Sending the id is what stops every join from minting a duplicate of the same build.
       const response = await fetch(`${httpUrl}/auth/characters`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          characterId: loadSelectedCharacterId(),
           name: profile.name,
           archetypeId: profile.archetypeId,
           allocation: profile.allocation,
@@ -1194,6 +1202,12 @@ export class MultiplayerRuntimeCoordinator {
       const characterId = typeof body.character?.characterId === 'string' ? body.character.characterId : null;
       this.ownedCharacterId = characterId;
       this.mpClient.setPendingCharacterId(characterId);
+      // The server minted (or confirmed) an id for this sheet — remember it as the selection
+      // so the next POST targets the same character instead of minting a duplicate, and the
+      // roster pre-selects it on the next visit.
+      if (characterId) {
+        saveSelectedCharacterId(characterId);
+      }
 
       if (body.locked === true) {
         this.adoptServerCharacter(body.character, profile);

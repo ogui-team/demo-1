@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  AURELIA_PLAYABLE_HALF,
   AURELIA_SPAWN_ZONES,
   AURELIA_STARTING_SPAWN,
   AURELIA_STARTING_ZONE_ID,
@@ -18,6 +19,8 @@ import {
   pickZoneEnemy,
   rollZoneLevel,
 } from '../../packages/shared-contracts/src/world/aurelia-zones'
+import { isAureliaOceanAt } from '../../packages/shared-contracts/src/spatial/aurelia-terrain'
+import { MAX_FRONTIER_PACK_ACTORS } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
 
 describe('AURELIA_SPAWN_ZONES', () => {
   it('has unique zone ids', () => {
@@ -55,29 +58,43 @@ describe('AURELIA_SPAWN_ZONES', () => {
 
   it('sums its caps under the simulation ceiling', () => {
     // The session arms one zone per authored zone, so the sum is what the pack
-    // runtime is asked to hold at once. If this ever exceeds 256 the tail zones
-    // are clamped away and the world is quietly less populated than authored.
+    // runtime is asked to hold at once. If this exceeds
+    // MAX_FRONTIER_PACK_ACTORS the TAIL zones are clamped away in table order
+    // and the world is quietly less populated than authored — the cap and the
+    // table have to move together, which is why this asserts against the real
+    // constant rather than a literal that would go stale on the next raise.
     const total = AURELIA_SPAWN_ZONES.reduce((sum, zone) => sum + zone.populationCap, 0)
-    expect(total).toBeLessThanOrEqual(256)
+    expect(total).toBeLessThanOrEqual(MAX_FRONTIER_PACK_ACTORS)
   })
 
   it('places every zone centre inside the playable half', () => {
     // A centre outside the barrier is a zone that never arms a reachable mob,
-    // and the symptom is an empty district rather than an error.
+    // and the symptom is an empty district rather than an error. Asserted
+    // against the SHARED barrier constant rather than a literal: this table
+    // was written when the map was 1024 m and the literal read 496, which
+    // silently became a stale number the day the world grew to 10 km — a
+    // boundary test pinning the wrong boundary passes just as greenly.
     for (const zone of AURELIA_SPAWN_ZONES) {
-      expect(Math.abs(zone.x)).toBeLessThanOrEqual(496)
-      expect(Math.abs(zone.z)).toBeLessThanOrEqual(496)
+      expect(Math.abs(zone.x), `${zone.id} x`).toBeLessThanOrEqual(AURELIA_PLAYABLE_HALF)
+      expect(Math.abs(zone.z), `${zone.id} z`).toBeLessThanOrEqual(AURELIA_PLAYABLE_HALF)
     }
   })
 
-  it('places every zone centre on walkable ground', () => {
-    // Aurelia's blocked regions: ocean west, old-growth east past x=430, and
-    // the level barrier. A centre in one of them means mobs spawn in a spot the
-    // player can never stand, which is the "spawns but nobody can reach it"
-    // class of bug.
+  it('places every zone centre on ground that is not open ocean', () => {
+    // The west corridor runs to x = -3150, 350 m short of the ocean basin at
+    // x = -3500. The old assertion here (`x > -496 && x < 430`) encoded the
+    // 1024 m map's two blocked regions as absolutes; on the 10 km map both
+    // edges moved with the world, and a stale copy of a moved boundary is
+    // worse than no check — it passes on the very placement it exists to
+    // reject. Ocean is asked of the real shared predicate; the deep-forest
+    // thicket's rule lives client-side and is asserted against the real
+    // `isAureliaWalkable` in `test/client/AureliaZonePlacement.test.ts`,
+    // so neither half is a reimplementation.
     for (const zone of AURELIA_SPAWN_ZONES) {
-      expect(zone.x).toBeGreaterThan(-496)
-      expect(zone.x).toBeLessThan(430)
+      expect(
+        isAureliaOceanAt(zone.x, zone.z),
+        `${zone.id} centres on open ocean at (${zone.x}, ${zone.z})`,
+      ).toBe(false)
     }
   })
 

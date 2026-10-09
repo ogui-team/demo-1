@@ -561,10 +561,12 @@ router.post('/refresh', (req: Request, res: Response) => {
 // but it was per-BROWSER, the server stored nothing, and a restart lost both the sheet and the
 // id it was filed under. `POST /characters` create-or-fetches it against the caller's identity.
 //
-// CREATE-OR-FETCH, NOT CREATE
-// ---------------------------
-// One character per identity. A character that has not been PLAYED may be re-entered freely; one
-// that has gets its request ignored and `locked: true` back. See `InMemoryCharacterStore`
+// CREATE-OR-FETCH, scoped by `characterId`
+// ----------------------------------------
+// Many characters per identity. A request that names one the caller owns targets it
+// (updated when unplayed, returned locked when played); a request that names nothing new
+// creates — unless the caller already holds that exact sheet unplayed, in which case the
+// existing one comes back instead of a duplicate. See `InMemoryCharacterStore`
 // .createOrFetch for why that is the rule rather than "never editable" (which produced a silent
 // no-op) or "always editable" (which is a free stat re-roll).
 //
@@ -625,15 +627,60 @@ router.get('/characters', (req: Request, res: Response) => {
     return;
   }
 
-  const character = characterStore.findByOwner(snapshot.userId);
-  if (!character) {
-    // 404 rather than a fabricated default. The client needs to tell "I have never created a
-    // character" apart from "here is the one I created", and a default returned for both would
-    // make the creation screen unreachable for anyone who has one — silently.
-    res.status(404).json({ ok: true, character: null });
+  const characters = characterStore.listByOwner(snapshot.userId).map(toCharacterSnapshot);
+  // The list, most recently updated first — and the single most recent ALSO under the old
+  // `character` key, so a client written against the one-character API keeps working.
+  // `character: null` with an empty list is "never created", which the client must tell
+  // apart from "here is the one I created".
+  res.json({ ok: true, characters, character: characters[0] ?? null });
+});
+
+router.delete('/characters/:id', (req: Request, res: Response) => {
+  const snapshot = req.authContext?.identitySnapshot;
+  if (!snapshot) {
+    res.status(401).json({ ok: false, error: 'No identity.' });
     return;
   }
-  res.json({ ok: true, character: toCharacterSnapshot(character) });
+
+  const id = typeof req.params.id === 'string' ? req.params.id : '';
+  if (characterStore.deleteOwned(snapshot.userId, id)) {
+    res.json({ ok: true, deleted: id });
+    return;
+  }
+  // 404 covers "never existed", "somebody else's", "malformed" and "already played" alike:
+  // distinguishing them would tell a caller which ids are real and whose they are, which is
+  // an oracle no delete endpoint needs to be.
+  res.status(404).json({ ok: false, error: 'No such deletable character.' });
+});
+
+router.post('/characters/:id/spend', (req: Request, res: Response) => {
+  const snapshot = req.authContext?.identitySnapshot;
+  if (!snapshot) {
+    res.status(401).json({ ok: false, error: 'No identity.' });
+    return;
+  }
+
+  const id = typeof req.params.id === 'string' ? req.params.id : '';
+  const nodeId = (req.body as Record<string, unknown> | null)?.nodeId;
+  if (typeof nodeId !== 'string' || nodeId.length === 0) {
+    res.status(400).json({ ok: false, error: 'A skill node id is required.', field: 'nodeId' });
+    return;
+  }
+
+  try {
+    const result = characterStore.spendSkillPoint(snapshot.userId, id, nodeId);
+    if ('refused' in result) {
+      // 200-with-reason, not 4xx: the request was well-formed and authenticated, the GAME
+      // refused it (no credits, missing prereq). The client displays the reason on the node.
+      res.json({ ok: false, refused: result.refused });
+      return;
+    }
+    res.json({ ok: true, character: toCharacterSnapshot(result.character) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    console.error('[auth/characters/spend]', message);
+    res.status(500).json({ ok: false, error: 'Could not spend the skill point.' });
+  }
 });
 
 // ── Logout ────────────────────────────────────────────────────────────────

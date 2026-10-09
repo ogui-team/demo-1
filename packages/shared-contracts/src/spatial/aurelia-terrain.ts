@@ -171,6 +171,49 @@ export const AURELIA_ROADS: readonly AureliaRoadSegment[] = [
   { a: { x: 0, z: 18 }, b: { x: -142, z: -236 }, width: 7 },
   { a: { x: 0, z: 18 }, b: { x: 196, z: -104 }, width: 7 },
   { a: { x: 0, z: 18 }, b: { x: 22, z: -128 }, width: 7 },
+
+  // ── The four corridors (2026-10-09) ────────────────────────────────────
+  // Each road runs OUT OF the lowlands and THROUGH its corridor's zone
+  // centres, so the road, the district chain and the map overlay all describe
+  // the same route. Roads do four things automatically from this one table:
+  // flatten a walkable grade (terrain), clear props off the way (builder),
+  // draw the ribbon mesh (builder) and bake onto the world map
+  // (`AureliaMapProjection`). No count assertion exists on this table, so
+  // appending segments is data-only work.
+  //
+  // Widths taper 9 → 6 outward: a highway out of the citadel narrows to a
+  // track at the far station, which is what makes distance legible on the map.
+  //
+  // NORTH — Stonecrag: citadel → verge → pass → spine → the High Kirk.
+  { a: { x: 0, z: 18 }, b: { x: -30, z: -420 }, width: 9 },
+  { a: { x: -30, z: -420 }, b: { x: -60, z: -780 }, width: 8 },
+  { a: { x: -60, z: -780 }, b: { x: -140, z: -1500 }, width: 8 },
+  { a: { x: -140, z: -1500 }, b: { x: -40, z: -2350 }, width: 7 },
+  { a: { x: -40, z: -2350 }, b: { x: 170, z: -3250 }, width: 6 },
+  // EAST — Verdant Deep: the fort → briar → edge → grove → verge.
+  { a: { x: 356, z: 292 }, b: { x: 760, z: 330 }, width: 8 },
+  { a: { x: 760, z: 330 }, b: { x: 1350, z: 420 }, width: 8 },
+  { a: { x: 1350, z: 420 }, b: { x: 1950, z: 330 }, width: 7 },
+  { a: { x: 1950, z: 330 }, b: { x: 2450, z: 480 }, width: 6 },
+  // SOUTH — Sunward Downs: greenford → crossing → folds → fold → abbey → vigil.
+  { a: { x: -58, z: 316 }, b: { x: -70, z: 820 }, width: 8 },
+  { a: { x: -70, z: 820 }, b: { x: -330, z: 1450 }, width: 7 },
+  { a: { x: -330, z: 1450 }, b: { x: 60, z: 2200 }, width: 7 },
+  { a: { x: 60, z: 2200 }, b: { x: -160, z: 3050 }, width: 7 },
+  { a: { x: -160, z: 3050 }, b: { x: -180, z: 3750 }, width: 6 },
+  // WEST — the coast: junction → march → cliff → wrack → Grey Harbour.
+  { a: { x: -58, z: 120 }, b: { x: -820, z: 90 }, width: 8 },
+  { a: { x: -820, z: 90 }, b: { x: -1550, z: 180 }, width: 7 },
+  { a: { x: -1550, z: 180 }, b: { x: -2350, z: 60 }, width: 7 },
+  { a: { x: -2350, z: 60 }, b: { x: -3150, z: 150 }, width: 6 },
+
+  // ── The pilgrim approach (2026-10-09) ──────────────────────────────────
+  // Last stretch of the north road, from the High Kirk anchor to the foot
+  // of the Bergkloster: it ends 5 m short of the rock's south face, where
+  // the relic shrine stands off to the west. Deliberate terminal geometry —
+  // the monastery test requires a road ENDPOINT near the rock and keeps
+  // every other landmark clear of corridors.
+  { a: { x: 170, z: -3250 }, b: { x: 170, z: -3560 }, width: 7 },
 ];
 
 /**

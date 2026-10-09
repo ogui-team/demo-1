@@ -66,6 +66,9 @@ export class MenuIdentitySystem {
   private lastSignature = '';
   private previewActive = false;
   private animationFrameId: number | null = null;
+  /** Remembered by `mountPreviewInto` so `restorePreview` puts the canvas back. */
+  private previewHomeParent: HTMLElement | null = null;
+  private previewHomeNext: Node | null = null;
   private readonly unsubscribeState: () => void;
   private readonly unsubscribeArchetype: () => void;
   private readonly unsubscribeMode: (() => void) | null;
@@ -178,6 +181,39 @@ export class MenuIdentitySystem {
 
   getViewportElement(): HTMLElement {
     return this.canvas;
+  }
+
+  /**
+   * Move the preview canvas into a caller-supplied host element.
+   *
+   * The canvas is owned by this system (its WebGL renderer draws into it), but only one
+   * screen can show it at a time. The launch gate used to move it by hand and drop it with
+   * `innerHTML = ''`; this is the honest version of that: the original position is
+   * remembered so `restorePreview()` puts it back exactly where it was, and the customize
+   * screen keeps its preview after any character screen has borrowed it.
+   */
+  mountPreviewInto(host: HTMLElement): void {
+    if (this.canvas.parentElement !== host) {
+      this.previewHomeParent = this.canvas.parentElement;
+      this.previewHomeNext = this.canvas.nextSibling;
+      host.appendChild(this.canvas);
+    }
+  }
+
+  /**
+   * Return a borrowed preview canvas to the position `mountPreviewInto` took it
+   * from. No-op when the canvas was never borrowed or is already home.
+   */
+  restorePreview(): void {
+    const home = this.previewHomeParent;
+    if (!home || this.canvas.parentElement === home) {
+      this.previewHomeParent = null;
+      this.previewHomeNext = null;
+      return;
+    }
+    home.insertBefore(this.canvas, this.previewHomeNext);
+    this.previewHomeParent = null;
+    this.previewHomeNext = null;
   }
 
   setCompactMode(compact: boolean): void {

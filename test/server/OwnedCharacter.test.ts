@@ -62,39 +62,64 @@ describe('a character is created once and owned', () => {
     expect(character.characterId).toMatch(/^chr_[0-9a-f]{32}$/)
   })
 
-  it('does NOT let a second call replace a PLAYED sheet — first write wins, then the lock', () => {
-    // This is what makes it an authority rather than a suggestion. If it merged, `POST
-    // /characters` would be an unrestricted respec endpoint, and a player could enter as a
-    // Vanguard and re-enter as an Arcanist on the same run.
+  it('does NOT let a second call replace a PLAYED sheet — the played record is immutable', () => {
+    // This is what makes it an authority rather than a suggestion. If a played sheet could be
+    // merged, `POST /characters` would be an unrestricted respec endpoint, and a player could
+    // enter as a Vanguard and re-enter as an Arcanist on the same run.
+    //
+    // MULTI-CHARACTER SHAPE: an unnamed request no longer targets "the" character — it mints a
+    // new one. The played sheet must survive that untouched, and a request that NAMES the played
+    // id must come back locked.
     const store = new InMemoryCharacterStore()
     const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia', archetypeId: 'vanguard' }))
     store.markPlayed(first.character.characterId, 1_000)
 
+    // Unnamed: a new character, and the played one is exactly where it was.
     const second = store.createOrFetch('usr_abc', sheet({
       name: 'Cheater',
       archetypeId: 'arcanist',
       allocation: { ...FRONTIER_ARCHETYPES.arcanist.baseAllocation },
     }))
 
-    expect(second.created).toBe(false)
-    expect(second.locked).toBe(true)
-    expect(second.updated).toBe(false)
-    expect(second.character.characterId).toBe(first.character.characterId)
-    expect(second.character.name).toBe('Aurelia')
-    expect(second.character.archetypeId).toBe('vanguard')
-    expect(store.count()).toBe(1)
+    expect(second.created).toBe(true)
+    expect(second.locked).toBe(false)
+    expect(second.character.characterId).not.toBe(first.character.characterId)
+    const played = store.findById(first.character.characterId)
+    expect(played?.name).toBe('Aurelia')
+    expect(played?.archetypeId).toBe('vanguard')
+    expect(played?.playedAt).toBe(1_000)
+    expect(store.count()).toBe(2)
+
+    // Named: the played id comes back locked, unreplaced.
+    const named = store.createOrFetch('usr_abc', sheet({
+      characterId: first.character.characterId,
+      name: 'Cheater',
+      archetypeId: 'arcanist',
+      allocation: { ...FRONTIER_ARCHETYPES.arcanist.baseAllocation },
+    }))
+
+    expect(named.created).toBe(false)
+    expect(named.locked).toBe(true)
+    expect(named.updated).toBe(false)
+    expect(named.character.characterId).toBe(first.character.characterId)
+    expect(named.character.name).toBe('Aurelia')
+    expect(store.count()).toBe(2)
   })
 
-  it('lets an UNPLAYED character be re-entered freely', () => {
+  it('lets an UNPLAYED character be re-entered freely when the request names it', () => {
     // The rule is "editable until it has been PLAYED", not "editable once". Locking a
     // character nobody has used protects nothing, because no world state can depend on it yet —
     // and the previous "never editable" behaviour produced a silent failure, where a player who
     // changed their sheet after their first join watched the server ignore it forever.
+    //
+    // MULTI-CHARACTER SHAPE: the target is named. An unnamed request cannot know which of
+    // several characters to update, so it creates; a named request updates in place.
     const store = new InMemoryCharacterStore()
     const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia', archetypeId: 'vanguard' }))
     expect(first.character.playedAt).toBeNull()
 
     const second = store.createOrFetch('usr_abc', sheet({
+      characterId: first.character.characterId,
       name: 'Renamed',
       archetypeId: 'arcanist',
       allocation: { ...FRONTIER_ARCHETYPES.arcanist.baseAllocation },
@@ -108,6 +133,25 @@ describe('a character is created once and owned', () => {
     expect(store.count()).toBe(1)
   })
 
+  it('mints a second character for an unnamed request that matches nothing unplayed', () => {
+    // The join path posts the browser copy on every join. The sameSheet dedupe below covers the
+    // identical re-post; a genuinely different sheet is a second character, not an edit —
+    // because with several characters an unnamed "update" would be ambiguous.
+    const store = new InMemoryCharacterStore()
+    const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia', archetypeId: 'vanguard' }))
+
+    const second = store.createOrFetch('usr_abc', sheet({
+      name: 'Bastian',
+      archetypeId: 'arcanist',
+      allocation: { ...FRONTIER_ARCHETYPES.arcanist.baseAllocation },
+    }))
+
+    expect(second.created).toBe(true)
+    expect(second.character.characterId).not.toBe(first.character.characterId)
+    expect(store.count()).toBe(2)
+    expect(store.listByOwner('usr_abc').map((record) => record.name).sort()).toEqual(['Aurelia', 'Bastian'])
+  })
+
   it('reports updated:false when a re-entry changes nothing, so updatedAt means something', () => {
     // Otherwise every join writes the file and `updatedAt` becomes a clock reading rather than a
     // record of intent — a silent disk write per lobby entry and a bug nobody can reproduce.
@@ -119,14 +163,17 @@ describe('a character is created once and owned', () => {
     expect(again.character.updatedAt).toBe(500)
   })
 
-  it('ignores hardcore, jobId and gender changes once played, like every other field', () => {
+  it('ignores hardcore, jobId and gender changes on a NAMED played character, like every other field', () => {
     // The three fields that only just gained a route to the server. If the lock covered the
     // stats but not these, a player could flip their permadeath flag after the run started.
     const store = new InMemoryCharacterStore()
     const first = store.createOrFetch('usr_abc', sheet({ hardcore: false, jobId: 'neutral', gender: 'neutral' }))
     store.markPlayed(first.character.characterId, 1_000)
 
-    const second = store.createOrFetch('usr_abc', sheet({ hardcore: true, jobId: 'thief', gender: 'feminine' }))
+    const second = store.createOrFetch('usr_abc', sheet({
+      characterId: first.character.characterId,
+      hardcore: true, jobId: 'thief', gender: 'feminine',
+    }))
     expect(second.locked).toBe(true)
     expect(second.character.hardcore).toBe(false)
     expect(second.character.jobId).toBe('neutral')
@@ -211,6 +258,67 @@ describe('a client cannot present a character that is not its own', () => {
     const { character } = store.createOrFetch('guest_k3n8x2m1p9q', sheet())
     expect(character.ownerUserId).toBe('guest_k3n8x2m1p9q')
     expect(store.findByOwner('guest_k3n8x2m1p9q')).toBe(character)
+  })
+
+  it('honours a claimed id the identity owns — selection, not forgery', () => {
+    // THE multi-character join. The claim is checked against the owner's set first: an owned
+    // id selects, anything else falls back. A client can never improve its situation by editing
+    // the message — the best forgery buys is the default — which is the same property the
+    // single-character version had, now with selection on top.
+    //
+    // The claim names the OLDER character on purpose: "most recently updated" is the fallback,
+    // so claiming the non-default is the only assertion that can tell selection apart from
+    // "always the default". A test that claims the default passes on the vulnerable version too.
+    const store = new InMemoryCharacterStore()
+    const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia' })).character
+    const second = store.createOrFetch('usr_abc', sheet({ name: 'Bastian' })).character
+    // Touch the first so it becomes the fallback; the claim below must still resolve Bastian.
+    store.createOrFetch('usr_abc', sheet({ characterId: first.characterId, name: 'Aurelia the Touched' }))
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const selected = store.characterForJoin('usr_abc', second.characterId)
+    const fallback = store.characterForJoin('usr_abc', null)
+    vi.restoreAllMocks()
+
+    expect(selected.character?.characterId).toBe(second.characterId)
+    expect(selected.character?.name).toBe('Bastian')
+    expect(selected.claimedIdMatched).toBe(true)
+    // The fallback is the most recently updated, whatever it is — never a stranger's.
+    expect(fallback.character?.name).toBe('Aurelia the Touched')
+    expect(first.characterId).not.toBe(second.characterId)
+  })
+
+  it('falls back for a malformed claimed id without failing the join', () => {
+    const store = new InMemoryCharacterStore()
+    const { character } = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia' }))
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const resolved = store.characterForJoin('usr_abc', '../../etc/passwd')
+    vi.restoreAllMocks()
+
+    expect(resolved.character?.characterId).toBe(character.characterId)
+    expect(resolved.claimedIdMatched).toBe(false)
+  })
+
+  it('deletes only its own unplayed characters', () => {
+    const store = new InMemoryCharacterStore()
+    const first = store.createOrFetch('usr_abc', sheet({ name: 'Aurelia' })).character
+    const second = store.createOrFetch('usr_abc', sheet({ name: 'Bastian' })).character
+    const victim = store.createOrFetch('usr_victim', sheet({ name: 'Victim' })).character
+
+    // A stranger's id is not deletable by this identity.
+    expect(store.deleteOwned('usr_abc', victim.characterId)).toBe(false)
+    // Malformed ids are not deletable either.
+    expect(store.deleteOwned('usr_abc', 'nope')).toBe(false)
+    // Own unplayed character deletes.
+    expect(store.deleteOwned('usr_abc', first.characterId)).toBe(true)
+    expect(store.findById(first.characterId)).toBeNull()
+    expect(store.listByOwner('usr_abc').map((record) => record.name)).toEqual(['Bastian'])
+
+    // A played character is history and cannot be deleted.
+    store.markPlayed(second.characterId, 1_000)
+    expect(store.deleteOwned('usr_abc', second.characterId)).toBe(false)
+    expect(store.findById(second.characterId)?.name).toBe('Bastian')
   })
 })
 
@@ -449,7 +557,8 @@ describe('the lock is played, not created', () => {
     before.markPlayed(character.characterId, 1_700_000_000_000)
 
     const afterRestart = new FileCharacterStore(file)
-    const again = afterRestart.createOrFetch('usr_abc', sheet({ name: 'Renamed' }))
+    // Named: the played id is still the played id after a restart.
+    const again = afterRestart.createOrFetch('usr_abc', sheet({ characterId: character.characterId, name: 'Renamed' }))
     expect(again.locked).toBe(true)
     expect(again.character.name).toBe('Aurelia')
     expect(again.character.playedAt).toBe(1_700_000_000_000)
@@ -498,8 +607,9 @@ describe('a sheet written before the lock existed is treated as unplayed', () =>
       expect(loaded).not.toBeNull()
       expect(loaded?.playedAt).toBeNull()
 
-      // And it is therefore still editable, which is the point of the migration.
-      const again = store.createOrFetch('usr_legacy', sheet({ name: 'Renamed' }))
+      // And it is therefore still editable, which is the point of the migration —
+      // addressed by NAMING it, since an unnamed request cannot pick it out of several.
+      const again = store.createOrFetch('usr_legacy', sheet({ characterId: 'chr_cccccccccccccccccccccccccccccccc', name: 'Renamed' }))
       expect(again.locked).toBe(false)
       expect(again.updated).toBe(true)
     } finally {

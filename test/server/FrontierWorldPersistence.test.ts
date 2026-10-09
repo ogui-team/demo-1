@@ -45,6 +45,7 @@ const ZONE = {
   tier: 1,
   spawnerCount: 2,
   spawnRadius: 6,
+  roster: [],
 }
 
 /**

@@ -22,6 +22,15 @@ export const PHYSICS_CONSTANTS = {
   PLAYER_JUMP_IMPULSE: 3.8, // units/sec - jump velocity applied
   PLAYER_JUMP_BUFFER_SECONDS: 0.12, // 120ms - grace window for buffered jumps
   PLAYER_COYOTE_TIME_SECONDS: 0.09, // 90ms - grace time after leaving ground
+  /**
+   * Air jumps granted per airborne spell. 1 = double jump (one extra jump mid-air).
+   *
+   * Read by BOTH client prediction and server authority — a predicted body must be two
+   * reads of one definition, and a jump the server does not know is a correction waiting
+   * to happen. THE HOOK FOR EMERGENT SYNERGIES: future buffs (air-dash resetting the
+   * count, +1 jump boots) modify the RUNTIME counter, never this constant.
+   */
+  PLAYER_AIR_JUMPS_MAX: 1,
   
   // ─ PLAYER PHYSICS PROPERTIES ─
   PLAYER_COLLISION_RADIUS: 0.8, // units - collision sphere radius

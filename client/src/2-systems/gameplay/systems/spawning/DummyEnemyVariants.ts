@@ -15,7 +15,17 @@
  * spawner behaves exactly as it did before this system existed.
  */
 
-export type DummyEnemyVariantId = 'decay-husk' | 'canopy-stalker' | 'rot-mask';
+import type { EnemyVariantId } from '@shared/contracts';
+
+/**
+ * The variant union, re-exported from its single source in shared-contracts.
+ *
+ * It used to be written out here as a second copy of the roster table's union,
+ * and drift between two closed unions is invisible until a sixth variant is
+ * added and half the consumers keep accepting three. Type-only import: this
+ * module stays pure data at runtime.
+ */
+export type DummyEnemyVariantId = EnemyVariantId;
 
 export interface DummyEnemyVariantDefinition {
   maxHealth: number;

@@ -438,6 +438,17 @@ export class FrontierPackPresenter {
    */
   private lastHitGeneration = 0;
   private lastHitAt = 0;
+  /**
+   * Archetype ids this session has already reported as unknown.
+   *
+   * An id the client's own `PACK_ARCHETYPES_BY_ID` does not know lands in the
+   * primitive fallback SILENTLY — no prefab name to complain about, so
+   * `resolvePrefabMesh`'s report never fires — and the black-hole rule applies:
+   * unknown input must stay observable. Once per id, not once per mob: a pack
+   * has up to 256 slots and the same unknown id would otherwise print hundreds
+   * of identical lines.
+   */
+  private readonly reportedUnknownArchetypes = new Set<string>();
 
   constructor(options: FrontierPackPresenterOptions) {
     this.scene = options.scene;
@@ -781,12 +792,32 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       // a primitive". An unresolvable NAME also lands here, but that path has
       // already reported itself in `resolvePrefabMesh`.
       const halfExtents = archetype?.halfExtents ?? { x: 0.5, y: 0.9, z: 0.5 };
+      if (!archetype) {
+        this.reportUnknownArchetype(mob.archetypeId);
+      }
       const mesh = new THREE.Mesh(
         this.boxGeometry,
         new THREE.MeshPhongMaterial({ color: archetype?.renderData.color ?? this.baseColor, flatShading: true }),
       );
       mesh.scale.set(halfExtents.x * 2, halfExtents.y * 2, halfExtents.z * 2);
-      body = mesh;
+      // SEAT THE BOX ON ITS FEET — the unit box is CENTRED on its own origin, so
+      // scaled it spans -halfExtents.y … +halfExtents.y. `present()` writes the
+      // ROOT's position from the snapshot, and the snapshot's y IS the mob's feet
+      // (the server seats every mob on the walkable surface), so a centred box at
+      // that position puts exactly half the mob under the floor: "stuck halfway
+      // in the floor". The prefab path lifts itself the same way
+      // (`resolvePrefabMesh` puts `-bounds.min.y` on the inner motion group) and
+      // for the same reason: any offset on the root is erased by the next
+      // `visual.mesh.position.set(...)`.
+      //
+      // On the INNER mesh, not the root, and it is scale-free by construction:
+      // the lift is `halfExtents.y` in the root's frame and the box's own half
+      // height below it is `halfExtents.y` in the same frame, so the bottom
+      // lands at the root's origin whatever the root's scale later becomes.
+      mesh.position.y = halfExtents.y;
+      const root = new THREE.Group();
+      root.add(mesh);
+      body = root;
     }
 
     // Both kinds of body carry these, so the flag goes on the root AND every part.
@@ -809,6 +840,27 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
     visual.parts = compositeMeshes(body);
     this.captureTintBases(visual);
     this.captureMotionParts(visual);
+  }
+
+  /**
+   * Report a snapshot carrying an archetype id this client has no data for.
+   *
+   * The failure this reports is a CONTRACT drift, not a rendering problem: the
+   * wire delivered an id that `PACK_ARCHETYPES_BY_ID` does not contain, which
+   * means the server's and this client's shared-contracts copies disagree.
+   * The mob still draws — as the default-sized primitive — which is exactly
+   * why the report is needed: an unexplained box among prefab-bodied mobs is
+   * indistinguishable from a deliberate primitive without it.
+   */
+  private reportUnknownArchetype(archetypeId: string): void {
+    if (this.reportedUnknownArchetypes.has(archetypeId)) return;
+    this.reportedUnknownArchetypes.add(archetypeId);
+    console.error(
+      `[FrontierPackPresenter] snapshot carries archetype id "${archetypeId}", which is not in `
+      + 'PACK_ARCHETYPES_BY_ID. Drawing the primitive fallback. This usually means the '
+      + 'server and this client disagree about the shared-contracts version — rebuild '
+      + 'packages/shared-contracts.',
+    );
   }
 
   /**

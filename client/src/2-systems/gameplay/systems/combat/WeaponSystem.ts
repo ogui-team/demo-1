@@ -480,6 +480,8 @@ export class WeaponSystem {
    * through `applySkillBonus`.
    */
   private skillDamageBonus = new Map<string, number>();
+  private agiReloadSpeedBonus = new Map<string, number>();
+  private tecMagazineBonus = new Map<string, number>();
   private instanceCounter = 0;
   private projectileCounter = 0;
   private shotCounter = 0;
@@ -1053,6 +1055,40 @@ export class WeaponSystem {
   setSkillDamageBonus(player: PlayerRef, bonus: number): void {
     const playerId = toPlayerId(player);
     this.skillDamageBonus.set(playerId, bonus);
+    const playerState = this.playerStates.get(playerId);
+    if (!playerState) return;
+    for (const entry of playerState.weapons.values()) {
+      this.recomputeStats(playerId, entry);
+    }
+    this.syncWeaponState(playerId);
+  }
+
+  /**
+   * Sets the player's AGI reload-speed bonus and folds it into every
+   * weapon they own. A bonus of 0.15 means 15 % faster reload (reloadTime
+   * is multiplied by 0.85). Stacks with enhancement-level fire-rate changes
+   * but is independent of the damage bonus.
+   */
+  setAgiReloadSpeedBonus(player: PlayerRef, bonus: number): void {
+    const playerId = toPlayerId(player);
+    this.agiReloadSpeedBonus.set(playerId, bonus);
+    const playerState = this.playerStates.get(playerId);
+    if (!playerState) return;
+    for (const entry of playerState.weapons.values()) {
+      this.recomputeStats(playerId, entry);
+    }
+    this.syncWeaponState(playerId);
+  }
+
+  /**
+   * Sets the player's TEC magazine/recoil bonus and folds it into every
+   * weapon they own. A bonus of 0.20 means +20 % magazine size (rounded up)
+   * and proportional recoil scaling. Stacks with enhancement-level changes
+   * but is independent of the damage bonus.
+   */
+  setTecMagazineBonus(player: PlayerRef, bonus: number): void {
+    const playerId = toPlayerId(player);
+    this.tecMagazineBonus.set(playerId, bonus);
     const playerState = this.playerStates.get(playerId);
     if (!playerState) return;
     for (const entry of playerState.weapons.values()) {
@@ -1869,6 +1905,8 @@ export class WeaponSystem {
       isCorrupted: entry.isCorrupted,
       affixDamageBonus: 0,
       skillDamageBonus: playerId ? this.skillDamageBonus.get(playerId) ?? 0 : 0,
+      agiReloadSpeedBonus: playerId ? this.agiReloadSpeedBonus.get(playerId) ?? 0 : 0,
+      tecMagazineBonus: playerId ? this.tecMagazineBonus.get(playerId) ?? 0 : 0,
     };
     computeEffectiveWeaponStats(definition, modifier, entry.stats, entry.baseDurability, entry.currentDurability);
   }

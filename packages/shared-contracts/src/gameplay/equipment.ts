@@ -41,8 +41,23 @@
  * this union while the client's was a bare `string`. Two spellings of the same
  * classification is how a category ends up handled in one process and silently
  * unhandled in the other.
+ *
+ * `charm`, `rune` and `material` were appended 2026-10-09 for the grind economy
+ * (`frontier-items.ts` owns their definitions). Widening a union is backwards
+ * compatible for every existing consumer: no `switch` over `ItemCategory` existed
+ * that was not already handling the old six, and the three new members are
+ * resolved by registry membership in `classifyFrontierItem`, not by guessing.
  */
-export type ItemCategory = 'weapon' | 'armor' | 'consumable' | 'ammo' | 'key' | 'misc';
+export type ItemCategory =
+  | 'weapon'
+  | 'armor'
+  | 'consumable'
+  | 'ammo'
+  | 'key'
+  | 'misc'
+  | 'charm'
+  | 'rune'
+  | 'material';
 
 /**
  * What an item is. A subset of `ItemCategory`: everything equippable is also a

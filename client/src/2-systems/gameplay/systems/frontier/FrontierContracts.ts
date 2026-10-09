@@ -36,8 +36,9 @@ import { PACK_ROLE_COUNT } from './FrontierPackManifest';
  * culling radii are sized from. Changing this grows real work, so it is a
  * constant and not a query parameter on purpose.
  */
-export const FRONTIER_WORLD_SIZE_METERS = 1024;
-export const FRONTIER_WORLD_HALF_METERS = FRONTIER_WORLD_SIZE_METERS / 2;
+import { AURELIA_PLAYABLE_HALF, AURELIA_WORLD_SIZE } from '@shared/contracts';
+export const FRONTIER_WORLD_SIZE_METERS = AURELIA_WORLD_SIZE;
+export const FRONTIER_WORLD_HALF_METERS = AURELIA_WORLD_SIZE / 2;
 
 /**
  * The PLAYABLE extent — how far the player may walk before the boundary
@@ -74,11 +75,11 @@ function readPlayableHalfMetres(): number {
   // Literals remove the trap; a number inside a four-line clamp is a much
   // smaller cost than a boot that depends on source order.
   if (typeof window === 'undefined' || typeof window.location === 'undefined') {
-    return 496;
+    return AURELIA_PLAYABLE_HALF;
   }
   const raw = new URLSearchParams(window.location.search).get('world');
   if (raw === null) {
-    return 496;
+    return AURELIA_PLAYABLE_HALF;
   }
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -86,7 +87,7 @@ function readPlayableHalfMetres(): number {
       `[FrontierContracts] ?world=${raw} is not a positive number; ` +
         'keeping the default playable radius of 496 m.',
     );
-    return 496;
+    return AURELIA_PLAYABLE_HALF;
   }
   const clamped = Math.min(Math.max(parsed, 512), 100_000_000);
   if (clamped !== parsed) {
@@ -1262,6 +1263,51 @@ export const FRONTIER_PROFILE_STORAGE_KEY = 'aurelia.frontier.characterProfile.v
 
 /** The pre-gender key. Read once, for migration; never written. */
 export const FRONTIER_PROFILE_STORAGE_KEY_V1 = 'aurelia.frontier.characterProfile.v1';
+
+const FRONTIER_SELECTED_CHARACTER_KEY = 'frontier.selectedCharacterId';
+
+/**
+ * A server-held character as the selection UI sees it: the sheet plus the id that names it
+ * and the lock that freezes it. `locked` is `playedAt !== null` — a played character cannot
+ * be edited or deleted, only played again.
+ *
+ * Progression travels with it (level/exp/credits/ranks) so the skill panel needs no second
+ * fetch: one GET answers "who am I, how far, what can I spend".
+ */
+export interface ServerCharacterEntry {
+  readonly characterId: string;
+  readonly profile: ICharacterProfile;
+  readonly locked: boolean;
+  readonly level: number;
+  readonly exp: number;
+  readonly skillCredits: number;
+  readonly skills: Record<string, number>;
+}
+
+/** Which server character the screen selected, or null for "new / local-only". */
+export function loadSelectedCharacterId(): string | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(FRONTIER_SELECTED_CHARACTER_KEY);
+    return typeof raw === 'string' && raw.length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the selection. Null clears it (fresh sheet — the next POST creates). */
+export function saveSelectedCharacterId(characterId: string | null): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (characterId) {
+      window.localStorage.setItem(FRONTIER_SELECTED_CHARACTER_KEY, characterId);
+    } else {
+      window.localStorage.removeItem(FRONTIER_SELECTED_CHARACTER_KEY);
+    }
+  } catch (error) {
+    console.warn('[Character] Could not persist the selected character.', error);
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 6. PROFILE DEFAULTS

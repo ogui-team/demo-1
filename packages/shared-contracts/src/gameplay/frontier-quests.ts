@@ -122,6 +122,7 @@ export const FRONTIER_KILL_LADDER: readonly QuestDefinition[] = [
       // `health_potion_sm`, maxStack 3 — one full stack, no more.
       items: [{ itemId: 'health_potion_sm', count: 3 }],
       weaponPlusTierSteps: 0,
+      xp: 50,
     },
   },
   {
@@ -140,6 +141,7 @@ export const FRONTIER_KILL_LADDER: readonly QuestDefinition[] = [
         { itemId: 'health_small', count: 2 },
       ],
       weaponPlusTierSteps: 1,
+      xp: 100,
     },
   },
   {
@@ -159,6 +161,7 @@ export const FRONTIER_KILL_LADDER: readonly QuestDefinition[] = [
         { itemId: FRONTIER_REFINE_ELIXIR_ID, count: 1 },
       ],
       weaponPlusTierSteps: 2,
+      xp: 150,
     },
   },
   {
@@ -201,6 +204,7 @@ export const FRONTIER_KILL_LADDER: readonly QuestDefinition[] = [
         { itemId: FRONTIER_REFINE_ELIXIR_ID, count: 2 },
       ],
       weaponPlusTierSteps: 3,
+      xp: 200,
     },
   },
 ];
@@ -252,6 +256,7 @@ export const FRONTIER_DAILY: readonly QuestDefinition[] = [
       gold: 0,
       items: [{ itemId: FRONTIER_REFINE_ELIXIR_ID, count: 1 }],
       weaponPlusTierSteps: 1,
+      xp: 75,
     },
   },
 ];

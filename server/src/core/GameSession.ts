@@ -1,6 +1,7 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp } from '@shared/contracts';
+import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
 // it was born with. The table is content, not behaviour, which is what makes it
@@ -102,6 +103,7 @@ import {
 } from '../movement/MovementRuntime';
 import { broadcastWorldDelta, createInitialSnapshotDiagnostics, type SnapshotDiagnostics } from '../snapshot/SnapshotBroadcast';
 import { VisibilityMemory, VisibilityProbe } from '../snapshot/ServerVisibility';
+import { AoiBroadcaster } from '../snapshot/AoiBroadcaster';
 import {
   cloneStatusMovementModifier,
   refreshPlayerStatusMovementModifier,
@@ -299,6 +301,22 @@ export class GameSession {
   private readonly visibilityProbe: VisibilityProbe;
   private readonly visibilityMemory: VisibilityMemory;
   private readonly actorRuntime: AuthoritativeActorRuntime;
+  /**
+   * Spatial-hash-driven AOI filter for the entity broadcast.
+   *
+   * Replaces the O(N²) linear relevance scan in `broadcastWorldDelta` with
+   * an O(1) grid query per player. The grid is rebuilt once per tick from
+   * the current entity set, then each player's relevant entities are
+   * collected from the 9 cells surrounding them.
+   *
+   * See `AoiBroadcaster` for the implementation and `SpatialHashGrid`
+   * for the zero-allocation grid itself.
+   */
+  private readonly aoiBroadcaster = new AoiBroadcaster({
+    cellSize: 100,
+    maxEntities: 1024,
+    relevanceRadius: SNAPSHOT_RELEVANCE_RADIUS,
+  });
   private readonly spawnSystem: SpawnSystem;
   private readonly spawnPointRegistry: SpawnPointRegistry;
   private snapshotDiagnostics: SnapshotDiagnostics = createInitialSnapshotDiagnostics();
@@ -368,6 +386,8 @@ export class GameSession {
       // with no weapon to apply it to is not a step banked, and pretending
       // otherwise would let a player farm plus tiers by dropping their gun.
       grantPlusTierSteps: (playerId, steps) => this._grantPlusTierSteps(playerId, steps),
+      // Quest XP through the shared award path: one curve, one credit rule, one broadcast.
+      grantXp: (playerId, amount) => this._awardXp(playerId, amount),
       notify: (playerId, message) => {
         const player = this.players.get(playerId);
         if (!player?.ws) return;
@@ -1344,6 +1364,7 @@ export class GameSession {
       broadcastScoreUpdate: () => this._broadcastScoreUpdate(),
       scheduleRespawn: (playerId) => this._scheduleRespawn(playerId),
       onKillLimitReached: () => this.endRound('kill_limit'),
+      awardKillXp: (killerPlayerId, amount) => this._awardKillXp(killerPlayerId, amount),
       sendDamageTaken: (player, payload) => {
         if (player.ws) {
           this._sendTo(player.ws, {
@@ -1557,6 +1578,12 @@ export class GameSession {
       // density was never expressed.
       spawnerCount: zone.spawnerCount,
       spawnRadius: zone.spawnRadius,
+      // The variant roster, forwarded so `rollArchetype` can finally see it.
+      // Pass-through, not a pick: `AureliaZoneEnemy` carries `enemyType` and
+      // `packRole` too, and the runtime's member type is the two fields it
+      // actually consumes — structural typing does the narrowing, so nobody
+      // can mistake "forwarded" for "the server now runs shaman AI".
+      roster: zone.roster,
     }));
 
     this.frontierPackRuntime.setZones(zones);
@@ -1765,11 +1792,104 @@ export class GameSession {
 
     this.questRuntime.recordKill(death.killedByPlayerId, death.archetypeId, 1);
 
+    // MOB XP. Awarded to the killer's SESSION character (last-played, not most-recent —
+    // see `findSessionCharacter`), mirrored onto the session player state, and broadcast on
+    // level-up. The session player keeps its own exp/level for the HUD/snapshot; the character
+    // record is the persistent truth both are reconciled against at join.
+    this._awardKillXp(death.killedByPlayerId, mobXpForArchetype(death.archetypeId));
+
     // The state is pushed rather than pulled: a kill can complete a quest, and a
     // panel that only refreshed on open would sit at 49/50 until the player
     // reopened it. Only when progress actually changed, so the common kill does
     // not put a quest payload on the wire.
     this._pushQuestState(death.killedByPlayerId);
+  }
+
+  /**
+   * Award XP for a kill (mob or PvP) and handle the level-up.
+   *
+   * Writes BOTH the persistent character record (via the store, which computes credits with
+   * the hoard bonus) and the session player (exp/level for snapshot + HUD). A level-up
+   * broadcasts `PLAYER_LEVELED_UP` so the client can flash, refresh the skill panel, and
+   * re-check node affordances.
+   */
+  private _awardKillXp(killerPlayerId: string, amount: number): void {
+    if (!(amount > 0)) return;
+    const player = this.players.get(killerPlayerId);
+    if (!player || player.dead) return;
+    // player.id IS the owner id (see `characterForJoin(playerId, …)` at the join handler).
+    const record = characterStore.findSessionCharacter(player.id);
+    if (record) {
+      const result = characterStore.awardXp(record.characterId, amount);
+      if (result) {
+        player.exp = result.character.exp;
+        player.level = result.character.level;
+        if (result.levelsGained > 0) {
+          this._broadcastLevelUp(player, result.levelsGained, result.creditsEarned);
+        }
+        this._syncPlayerEntity(player.id);
+        return;
+      }
+    }
+    // No character record (bots, legacy flows): session-local fallback so the HUD still moves.
+    // Untracked and unpersisted — a bot needs no skill credits.
+    player.exp += amount;
+    player.level = Math.max(1, 1 + Math.floor(player.exp / 250));
+    this._syncPlayerEntity(player.id);
+  }
+
+  /**
+   * Award XP to a player through the shared curve/credit path (quest completion,
+   * vendor rewards, etc.). Mirrors the same logic as `_awardKillXp` so both routes
+   * produce identical level/credit outcomes.
+   */
+  private _awardXp(playerId: string, amount: number): void {
+    if (!(amount > 0)) return;
+    const player = this.players.get(playerId);
+    if (!player) return;
+    // player.id IS the owner id (see `characterForJoin(playerId, …)` at the join handler).
+    const record = characterStore.findSessionCharacter(player.id);
+    if (record) {
+      const result = characterStore.awardXp(record.characterId, amount);
+      if (result) {
+        player.exp = result.character.exp;
+        player.level = result.character.level;
+        if (result.levelsGained > 0) {
+          this._broadcastLevelUp(player, result.levelsGained, result.creditsEarned);
+        }
+        this._syncPlayerEntity(player.id);
+        return;
+      }
+    }
+    // No character record (bots, legacy flows): session-local fallback so the HUD still moves.
+    player.exp = Math.max(0, (player.exp ?? 0) + amount);
+    player.level = levelForXp(player.exp ?? 0);
+    this._syncPlayerEntity(player.id);
+  }
+
+  /**
+   * Tell one player's client they levelled up, with the interesting numbers attached.
+   *
+   * Broadcast (not targeted): level-ups are social events in a shared world — the same reason
+   * kills broadcast. The payload carries what the HUD and the skill panel need without a
+   * refetch: new level, credits earned, and the spendable balance.
+   */
+  private _broadcastLevelUp(player: PlayerState, levelsGained: number, creditsEarned: number): void {
+    const record = characterStore.findSessionCharacter(player.id);
+    this._broadcastAll({
+      type: 'PLAYER_LEVELED_UP',
+      playerId: player.id,
+      level: player.level,
+      levelsGained,
+      creditsEarned,
+      skillCredits: record?.skillCredits ?? 0,
+    });
+    console.log('[GameSession] Player leveled up', {
+      playerId: player.id,
+      level: player.level,
+      levelsGained,
+      creditsEarned,
+    });
   }
 
   /**
@@ -2011,14 +2131,14 @@ export class GameSession {
     const events = this.pendingGameplayEvents.splice(0, this.pendingGameplayEvents.length);
     const allEntities = Array.from(this.entities.values());
     const entitiesToBroadcast = allEntities.filter((entity) => isEntityAllowedForSnapshot(entity));
-    
+
     // ─ SERVER AUTHORITY AUDIT: Dump world state before broadcasting ─
     DiagnosticsHelper.dumpWorldState(this.tick, this.entities, this.players, this.worldObjects, 'PRE_BROADCAST');
-    
+
     // ─ SERVER AUTHORITY AUDIT: Log snapshot preparation ─
     const playerEntities = allEntities.filter((e) => (e as any).type === 'player');
     const filteredOutEntities = allEntities.filter((entity) => !isEntityAllowedForSnapshot(entity));
-    
+
     console.log('[SERVER_SNAPSHOT_PREPARE]', {
       tick: this.tick,
       playersConnected: this.players.size,
@@ -2029,7 +2149,7 @@ export class GameSession {
       filteredOutTypes: Array.from(new Set(filteredOutEntities.map(e => e.type))),
       timestamp: Date.now(),
     });
-    
+
     // ─ SERVER ASSERTION: Never broadcast 0 entities when players with valid entities exist ─
     if (entitiesToBroadcast.length === 0 && playerEntities.length > 0) {
       console.error('[SERVER_ASSERTION_ERROR] SNAPSHOT WOULD HAVE 0 ENTITIES BUT PLAYERS EXIST', {
@@ -2042,7 +2162,7 @@ export class GameSession {
         timestamp: Date.now(),
       });
     }
-    
+
     // ─ PER-PLAYER SNAPSHOT VALIDATION: Ensure each player gets self ─
     for (const player of this.players.values()) {
       const playerEntity = allEntities.find(e => e.id === player.id && (e as any).type === 'player');
@@ -2056,8 +2176,14 @@ export class GameSession {
         });
       }
     }
-    
+
     DiagnosticsHelper.logSnapshotAudit('world_delta', this.tick, allEntities, entitiesToBroadcast);
+
+    // ─ AOI SPATIAL HASH: Build grid once per tick, query per player ─
+    // This replaces the O(N²) linear relevance scan with O(1) grid queries.
+    // The grid is rebuilt from the current entity set, then each player's
+    // relevant entities are collected from the 9 cells surrounding them.
+    this.aoiBroadcaster.buildGrid(entitiesToBroadcast);
 
     this.snapshotDiagnostics = broadcastWorldDelta({
       tick: this.tick,
@@ -2182,6 +2308,9 @@ export class GameSession {
 
   private _toEntityState(player: PlayerState): EntityState {
     const weaponState = this.weaponStates.get(player.id);
+    // Resolved once: the snapshot path runs per entity per tick, and two lookups per player
+    // would double the store reads for fields that always travel together.
+    const sessionCharacter = characterStore.findSessionCharacter(player.id);
     return {
       id: player.id,
       type: 'player',
@@ -2220,6 +2349,8 @@ export class GameSession {
       deaths: player.deaths,
       level: player.level,
       exp: player.exp,
+      skillCredits: sessionCharacter?.skillCredits ?? 0,
+      skills: { ...(sessionCharacter?.skills ?? {}) },
       ping: player.ping,
       equipment: [...player.equipment],
       activeWeaponId: weaponState?.equippedWeaponId ?? player.equipment[0] ?? 'pistol',

@@ -31,6 +31,8 @@ import {
   decodeFrontierAffixMask,
   isFrontierAffixableItem,
   rollFrontierAffixMask,
+  type EnemyVariantId,
+  type FrontierZoneLootAxes,
 } from '@shared/contracts';
 
 export interface LootEntry {
@@ -68,6 +70,10 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'gold_small', weight: 55, minQuantity: 3, maxQuantity: 12 },
       { itemId: 'health_small', weight: 25, minQuantity: 1, maxQuantity: 2 },
       { itemId: 'ammo_9mm', weight: 20, minQuantity: 4, maxQuantity: 16 },
+      // The grind economy's floor: every kill in the meadow is a
+      // chance at the +4-and-up reagent, so the shard economy
+      // starts where the Safe band ends.
+      { itemId: 'material_tempering_shard', weight: 18, minQuantity: 1, maxQuantity: 2 },
     ],
   },
   {
@@ -79,6 +85,12 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'health_medium', weight: 25, minQuantity: 1, maxQuantity: 3 },
       { itemId: 'weapon_scimitar', weight: 12, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'ammo_9mm', weight: 18, minQuantity: 10, maxQuantity: 40 },
+      { itemId: 'material_tempering_shard', weight: 12, minQuantity: 1, maxQuantity: 3 },
+      // The first small charms. Low weight against the gold row,
+      // because a charm that drops every third kill is not a
+      // reward, it is furniture.
+      { itemId: 'charm_hunters_tooth', weight: 3, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'charm_pilgrims_mark', weight: 3, minQuantity: 1, maxQuantity: 1 },
     ],
   },
   {
@@ -91,6 +103,13 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'armor_leather', weight: 15, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'health_large', weight: 15, minQuantity: 2, maxQuantity: 4 },
       { itemId: 'ammo_rifle', weight: 15, minQuantity: 20, maxQuantity: 80 },
+      { itemId: 'material_tempering_shard', weight: 8, minQuantity: 2, maxQuantity: 4 },
+      // The corruption shield enters the economy here, where the
+      // High-stakes band begins to threaten it.
+      { itemId: 'material_wardstone', weight: 6, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'charm_fortune_seal', weight: 3, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'charm_ashen_heart', weight: 2, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'material_catalyst', weight: 2, minQuantity: 1, maxQuantity: 1 },
     ],
   },
   {
@@ -105,6 +124,18 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'potion_heal', weight: 12, minQuantity: 1, maxQuantity: 3 },
       { itemId: 'rune_shard', weight: 10, minQuantity: 1, maxQuantity: 2 },
       { itemId: 'health_large', weight: 8, minQuantity: 3, maxQuantity: 6 },
+      { itemId: 'material_tempering_shard', weight: 10, minQuantity: 3, maxQuantity: 6 },
+      // The elite economy: the reagents the endgame grind is
+      // made of, at weights that make an elite worth the walk.
+      { itemId: 'material_wardstone', weight: 10, minQuantity: 1, maxQuantity: 2 },
+      { itemId: 'material_catalyst', weight: 6, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'material_purification_seal', weight: 4, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'charm_hollow_eye', weight: 4, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'charm_martyrs_token', weight: 3, minQuantity: 1, maxQuantity: 1 },
+      // One in a hundred elite kills, roughly. The grand charm is
+      // a build-defining event, and its home zone (elder-grove)
+      // is where it concentrates.
+      { itemId: 'charm_ancient_sigil', weight: 1, minQuantity: 1, maxQuantity: 1 },
     ],
   },
 ];
@@ -158,8 +189,16 @@ export function rollLootTable(tableId: string, roll: () => number): RolledDrop[]
  * Returns null for an empty table rather than throwing, because a table with no
  * entries is a content bug, and a thrown error in a loot roll would take the
  * session down rather than dropping an empty corpse.
+ *
+ * Generic over the row shape: a loot-table entry carries quantities, a zone
+ * bonus-pool entry does not, and the only field the pick reads is `weight`.
+ * Two copies of the walk would be the second source of truth this file's
+ * header is at pains to avoid.
  */
-function pickWeighted(entries: readonly LootEntry[], roll: () => number): LootEntry | null {
+function pickWeighted<T extends { readonly weight: number }>(
+  entries: readonly T[],
+  roll: () => number,
+): T | null {
   if (entries.length === 0) return null;
 
   let total = 0;
@@ -179,10 +218,18 @@ function pickWeighted(entries: readonly LootEntry[], roll: () => number): LootEn
 /**
  * Build the loot roller the pack runtime takes as a port.
  *
- * The drop lands at the mob's position, nudged to the ground by its own
- * half-height. A drop at chest height reads as a bug to the player, and the
- * mob's half-extents are the only thing that knows where its feet are — the
- * loot table has no notion of a mob at all.
+ * THE DROP LANDS AT THE POSITION IT IS GIVEN, VERBATIM.
+ *
+ * That position is the mob's FEET: `FrontierPackRuntime` seats every mob on the
+ * walkable surface each tick (`snapToWalkableSurface`, which writes
+ * `position.y = getWalkableSurfaceHeightAt(x, z)`), and the death position is a
+ * copy of that. Subtracting `archetype.halfExtents.y` here — as this used to —
+ * buried every drop 0.9–1.5 m below the terrain it came from: the loot table
+ * re-derived "feet" from a value that was already feet.
+ *
+ * This file has no notion of a mob, and that is exactly why it must not do
+ * feet/centre arithmetic on the coordinate it is handed. The convention lives
+ * where the number is created (the pack runtime), not where it is consumed.
  *
  * WHAT IS ROLLED HERE, AND WHY IT IS ROLLED HERE
  * ----------------------------------------------
@@ -212,6 +259,17 @@ function pickWeighted(entries: readonly LootEntry[], roll: () => number): LootEn
  * No `isCorrupted`: in singleplayer that comes from the anvil
  * (`FrontierAlchemySystem`), never from a drop, and inventing a drop-side corruption
  * roll would be a difficulty change.
+ *
+ * THE GRIND ECONOMY (2026-10-09)
+ * ---------------------------------
+ * The four tables above now carry the charm and material rows
+ * (`frontier-items.ts` owns the definitions, both catalogs
+ * carry the entries — see `itemCatalog.ts`'s fourteen-id
+ * failure for why a table row without a catalog entry is a
+ * drop that can never be picked up). The zone-level economy —
+ * per-district bonus pools and family trickle drops — is
+ * `rollZoneBonusLoot` below, on the axes from
+ * `frontier-zone-loot.ts`.
  */
 export function createLootRoller(
   nextWorldObjectId: () => string,
@@ -220,7 +278,6 @@ export function createLootRoller(
     const tableId = archetype.lootTableId;
     if (!LOOT_TABLES_BY_ID.has(tableId)) return [];
 
-    const groundY = position.y - archetype.halfExtents.y;
     const isElite = archetype.eliteModifierId !== null;
 
     return rollLootTable(tableId, roll).map((drop) => {
@@ -234,7 +291,7 @@ export function createLootRoller(
       return {
         itemId: drop.itemId,
         quantity: drop.quantity,
-        position: { x: position.x, y: groundY, z: position.z },
+        position: { x: position.x, y: position.y, z: position.z },
         worldObjectId: nextWorldObjectId(),
         ...(affixes === undefined
           ? {}
@@ -254,3 +311,59 @@ export function createLootRoller(
  * both modules does not have to import two places for one concept.
  */
 export { PACK_ARCHETYPES_BY_ID };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The zone bonus roll
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Roll a zone's own contribution to a kill: the family trickle
+ * drop and the zone bonus pool, over and above the mob's own
+ * drop table.
+ *
+ * The two axes are independent, so one kill can pay both: a
+ * decay-husk in Sunwell Meadow can drop its shard AND the
+ * zone's bonus charm. The family trickle is checked FIRST and
+ * `break`s on its first match — a mob belongs to one family,
+ * and two matching `familyDrops` rows for one family would be
+ * an authoring error, not a double drop.
+ *
+ * `familyId` is an `EnemyVariantId` — the zone roster's
+ * variant axis — because that is the family vocabulary both
+ * the zone table and the pack archetype matrix already speak.
+ *
+ * INTEGRATION POINT, DELIBERATELY NOT WIRED YET:
+ * `FrontierPackRuntime.damageMob` (FrontierPackRuntime.ts)
+ * knows the archetype and the death position, but the mob
+ * record does not carry its spawning zone, so this function
+ * cannot be called there today without the spawner stamping
+ * the zone onto the mob first. That stamping is the next
+ * step; the function is exported and tested so the wiring is
+ * a call, not a design. The loot TABLE rows above are the
+ * path that is live today — every zone's mobs already farm
+ * charms and materials through their archetype's table.
+ */
+export function rollZoneBonusLoot(
+  axes: FrontierZoneLootAxes,
+  familyId: EnemyVariantId,
+  roll: () => number,
+): RolledDrop[] {
+  const out: RolledDrop[] = [];
+
+  for (const familyDrop of axes.familyDrops) {
+    if (familyDrop.family !== familyId) continue;
+    if (roll() < familyDrop.chance) {
+      out.push({ itemId: familyDrop.itemId, quantity: 1 });
+    }
+    // The first matching family row answers for the family,
+    // whether it rolled or not.
+    break;
+  }
+
+  if (roll() < axes.bonusDropChance) {
+    const entry = pickWeighted(axes.bonusPool, roll);
+    if (entry) out.push({ itemId: entry.itemId, quantity: 1 });
+  }
+
+  return out;
+}

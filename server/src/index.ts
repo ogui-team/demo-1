@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import * as fs from 'fs';
 import { GameSession, sanitizePlayerAppearancePayload } from './core/GameSession';
 import { LobbyManager } from './system/LobbyManager';
+import { optimizeSocket } from './socket/SocketOptimizer';
 import { type RoomCreateOptions } from './sessionContracts';
 import { CollisionAuthoritySystem } from './collision/CollisionAuthoritySystem';
 import { inventoryManager } from './system/InventoryManager';
@@ -472,6 +473,11 @@ wss.on('connection', (ws: WebSocket, req) => {
 
   console.log('[Server] Client connected');
   clients.add(ws);
+
+  // ─ SOCKET OPTIMIZATION: TCP_NODELAY + Keepalive ─
+  // Disable Nagle's algorithm to prevent 40-200ms buffering on small packets.
+  // Enable keepalive to detect dead connections.
+  optimizeSocket(ws);
 
   let playerId   = '';
   let sessionId  = '';

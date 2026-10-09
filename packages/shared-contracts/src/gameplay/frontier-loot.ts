@@ -170,6 +170,14 @@ export function rollFrontierAffixMask(next: () => number): number {
  */
 const AFFIXABLE_ITEM_PREFIXES = ['weapon_', 'armor_'] as const;
 
+/**
+ * The affixable prefixes, exported because the grind item classifier
+ * (`frontier-items.ts`) has to agree with this predicate about what a
+ * weapon and an armour are. One list, two consumers — a second copy
+ * here would be the drift the drift tests exist to prevent.
+ */
+export const FRONTIER_AFFIXABLE_ITEM_PREFIXES = AFFIXABLE_ITEM_PREFIXES;
+
 /** Can this item carry affixes? See the id-convention note above. */
 export function isFrontierAffixableItem(itemId: string): boolean {
   return AFFIXABLE_ITEM_PREFIXES.some((prefix) => itemId.startsWith(prefix));

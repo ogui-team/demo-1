@@ -22,12 +22,13 @@ import {
   type AureliaZoneId,
   type AureliaZoneState,
 } from '../../content/AureliaSpawnZones';
+import type { EnemyVariantId } from '@shared/contracts';
 
 /** A resolved spawn decision: which enemy, at what level, and as what. */
 export interface AureliaZoneSpawnRoll {
   zoneId: AureliaZoneId;
   enemyType: 'default' | 'flyingMask';
-  variantId: 'decay-husk' | 'canopy-stalker' | 'rot-mask';
+  variantId: EnemyVariantId;
   level: number;
   /**
    * What the enemy is FOR. Travels with the pick because it is part of the same

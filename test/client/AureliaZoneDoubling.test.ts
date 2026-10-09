@@ -81,25 +81,41 @@ describe('zone doubling', () => {
       'verdant-hollow': [150, 14, 14],
     }
 
-    expect(AURELIA_SPAWN_ZONES).toHaveLength(Object.keys(before).length)
-
-    for (const zone of AURELIA_SPAWN_ZONES) {
-      const original = before[zone.id]
-      expect(original, `unrecorded zone ${zone.id} — add it to the table above`).toBeDefined()
-      if (!original) continue
+    // Iterating the RECORDED zones rather than asserting a total length: the
+    // 2026-10-09 corridor expansion grew the table to 27 zones, and a
+    // length-equality here would make every future content addition fail a
+    // test about the 2026-09-30 doubling. The contract being pinned is "these
+    // ten were doubled", not "there are exactly ten".
+    for (const [zoneId, original] of Object.entries(before)) {
+      const zone = AURELIA_SPAWN_ZONES.find((entry) => entry.id === zoneId)
+      expect(zone, `recorded zone ${zoneId} vanished from the table`).toBeDefined()
+      if (!zone) continue
       expect(zone.radius, `${zone.id} radius`).toBe(original[0] * 2)
       expect(zone.spawnRadius, `${zone.id} spawnRadius`).toBe(original[1] * 2)
       expect(zone.populationCap, `${zone.id} populationCap`).toBe(original[2] * 2)
     }
+
+    // And the recording is complete: a zone added between the doubling and now
+    // that nobody recorded would slip through the loop above silently.
+    expect(AURELIA_SPAWN_ZONES.length).toBeGreaterThanOrEqual(Object.keys(before).length)
   })
 
   it('doubles the total mob budget without exceeding the session cap', () => {
-    // 85 -> 170. The session-wide cap is 256, and it is the reason the caps
-    // could move at all: a smaller headroom would have meant the far-field
-    // districts silently losing their populations to the cap.
+    // 85 -> 170 for the original ten. The corridor zones add 230 on top, so
+    // the whole table now sums to 400 against a raised ceiling of 512 — both
+    // halves asserted, because a total nobody checks is how a table quietly
+    // outgrows its pool and the tail zones stop spawning (see the cap's own
+    // docblock in `frontier-pack.ts`).
+    const originalTen = AURELIA_SPAWN_ZONES
+      .filter((zone) => ['sunwell-meadow', 'willowmere-orchard', 'greenford-fields', 'old-road',
+        'crownspire-approach', 'emberfall-approach', 'ash-wastes', 'riverwatch-bend',
+        'saltgate-shore', 'verdant-hollow'].includes(zone.id))
+      .reduce((sum, zone) => sum + zone.populationCap, 0)
+    expect(originalTen).toBe(170)
+
     const total = AURELIA_SPAWN_ZONES.reduce((sum, zone) => sum + zone.populationCap, 0)
-    expect(total).toBe(170)
-    expect(total).toBeLessThan(MAX_FRONTIER_PACK_ACTORS)
+    expect(total).toBe(originalTen + 230)
+    expect(total).toBeLessThanOrEqual(MAX_FRONTIER_PACK_ACTORS)
   })
 
   it('raises the mob COUNT even though the area quadrupled', () => {

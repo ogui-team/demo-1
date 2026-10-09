@@ -39,9 +39,13 @@ import {
   PACK_ARCHETYPES,
   PACK_ARCHETYPES_BY_ID,
   encodePackState,
+  getPackArchetypeForBand,
+  getPackArchetypeForVariantBand,
   PACK_ATTACK_WINDUP_SECONDS,
   PACK_ATTACK_COOLDOWN_SECONDS,
+  type EnemyVariantId,
   type FrontierPackPlayerView,
+  type PackArchetypeBand,
   type PackMobArchetype,
   type PackMobState,
 } from '@shared/contracts';
@@ -87,6 +91,38 @@ export interface PackZone {
    * could place all four mobs 60 m from the centre.
    */
   spawnRadius: number;
+  /**
+   * The zone's weighted variant roster, forwarded from the shared zone table.
+   *
+   * This is what makes a district's authored population VISIBLE in
+   * multiplayer. Until 2026-10-09 the server chose `pack_common_low/mid/high`
+   * from the tier alone and dropped the roster entirely, so every zone on the
+   * 10 km map produced the same three bodies — the roster, the variant and the
+   * packRole existed only for the offline dummy spawner. `rollArchetype` now
+   * rolls a variant from these weights and resolves it through the shared
+   * variant × band matrix; the ELITE roll above the bands is deliberately
+   * variant-less, because a capped boss chance is a difficulty knob and not a
+   * population flavour.
+   *
+   * `packRole` and `enemyType` are carried in the zone table's entries but are
+   * NOT consumed here: they drive singleplayer AI behaviour (kiter, shaman,
+   * flying), and giving the SERVER roles is a behaviour change — AI, telegraphs,
+   * the snapshot — not a content roll. Passing the entries through structurally
+   * keeps that door open without pretending it is open now.
+   *
+   * Required, and empty is a meaningful value: `[]` says "no authored flavour,
+   * use the band fallback", which is what every test fixture and any future
+   * non-Aurelia zone gets. Making it optional instead would let a call site
+   * forget it, and "forgot the roster" and "zone has no roster" are the exact
+   * distinction this field was added to make observable.
+   */
+  roster: readonly PackZoneRosterMember[];
+}
+
+/** One weighted roster entry, as the runtime consumes it. */
+export interface PackZoneRosterMember {
+  variantId: EnemyVariantId;
+  weight: number;
 }
 
 /** The player shape the pack reads. Re-exported from the shared contract. */
@@ -567,6 +603,12 @@ export class FrontierPackRuntime {
    * elites one time in four is unplayable, and a level-6 zone with no elites is
    * pointless. The weights are a first pass; the plan's Phase 3 explicitly
    * defers balance, and these are here so the mechanism is exercised.
+   *
+   * TWO ROLLS SINCE 2026-10-09: which BAND (from the tier, as before), then
+   * which VARIANT within that band (from the roster). The split is the whole
+   * point — the band answers "how hard", the roster answers "which body", and
+   * a zone's authored population finally reaches multiplayer instead of the
+   * tier picking one of three identical-looking bodies for the whole map.
    */
   private rollArchetype(zone: PackZone): PackMobArchetype {
     const roll = this.ports.random();
@@ -575,22 +617,57 @@ export class FrontierPackRuntime {
     // runs to level 12 and an uncapped linear ramp would make Verdant Hollow
     // (tier 12) an elite-only zone — 50% elites in the deepest district is not
     // a difficulty curve, it is a wall. The cap is 25%: past that the tier
-    // expresses itself through which COMMON archetype spawns, and by tier 6
-    // that is always `pack_common_high`.
+    // expresses itself through which COMMON band spawns, and by tier 6 that
+    // band is almost always `high` — `pack_common_high` or its matrix twins.
     const eliteChance = zone.tier <= 2 ? 0 : Math.min(0.25, (zone.tier - 2) * 0.05);
     if (roll < eliteChance) {
       return PACK_ARCHETYPES_BY_ID.get('pack_elite')!;
     }
 
-    if (zone.tier <= 2) return PACK_ARCHETYPES_BY_ID.get('pack_common_low')!;
-    if (zone.tier <= 4) {
-      return this.ports.random() < 0.5
-        ? PACK_ARCHETYPES_BY_ID.get('pack_common_low')!
-        : PACK_ARCHETYPES_BY_ID.get('pack_common_mid')!;
+    const band: PackArchetypeBand = zone.tier <= 2
+      ? 'low'
+      : zone.tier <= 4
+        ? (this.ports.random() < 0.5 ? 'low' : 'mid')
+        : (this.ports.random() < 0.35 ? 'mid' : 'high');
+
+    const variant = this.rollVariant(zone);
+    return variant === null
+      ? getPackArchetypeForBand(band)
+      : getPackArchetypeForVariantBand(variant, band);
+  }
+
+  /**
+   * Which variant body, weighted by the zone's roster.
+   *
+   * `null` means "no authored flavour" — an empty roster, all-zero weights, or
+   * a roll that somehow lands past the last entry — and the caller falls back
+   * to the band's unflavoured archetype. That is a deliberate degradation, not
+   * a silent one: a district whose roster is empty LOOKS like the fallback by
+   * design, whereas the old behaviour (roster present and ignored) looked the
+   * same while answering a question nobody asked.
+   *
+   * Weights AGGREGATE per variant: a zone that lists `rot-mask` three times
+   * (ground kiter, flying harasser, shaman) means "one third of this district
+   * is a mask", not "three separate 1-in-N chances of which the first wins".
+   */
+  private rollVariant(zone: PackZone): EnemyVariantId | null {
+    let total = 0;
+    for (const member of zone.roster) {
+      if (member.weight > 0) total += member.weight;
     }
-    return this.ports.random() < 0.35
-      ? PACK_ARCHETYPES_BY_ID.get('pack_common_mid')!
-      : PACK_ARCHETYPES_BY_ID.get('pack_common_high')!;
+    if (total <= 0) return null;
+
+    let roll = this.ports.random() * total;
+    for (const member of zone.roster) {
+      if (member.weight <= 0) continue;
+      roll -= member.weight;
+      if (roll < 0) return member.variantId;
+    }
+    // Unreachable for `random()` in [0, 1), kept as float insurance: an
+    // accumulated rounding error the size of a whole entry would have to push
+    // the running total back to non-negative, and returning the band fallback
+    // is the honest answer when the arithmetic says "none of the above".
+    return null;
   }
 
   private findSpawnPosition(zone: PackZone, archetype: PackMobArchetype): Vec3 | null {

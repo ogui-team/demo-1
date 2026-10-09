@@ -136,12 +136,21 @@ describe('the server loot roll', () => {
     expect(second.map((d) => d.affixes)).toEqual(first.map((d) => d.affixes))
   })
 
-  it('gives every drop its own world object id, at the mob its feet', () => {
+  it('gives every drop its own world object id, AT the feet the caller passed', () => {
     const drops = rollFor('pack_elite', 7)
     expect(drops.length).toBeGreaterThan(0)
     expect(new Set(drops.map((d) => d.worldObjectId)).size).toBe(drops.length)
+    const feetY = 5
     for (const drop of drops) {
-      expect(drop.position.y).toBe(5 - (PACK_ARCHETYPES_BY_ID.get('pack_elite')?.halfExtents.y ?? 0))
+      // `rollFor` hands the roller the mob's position, which in the real runtime IS
+      // its feet: `FrontierPackRuntime.snapToWalkableSurface` writes
+      // `position.y = getWalkableSurfaceHeightAt(x, z)` every tick, and the death
+      // position is a copy of that. The roller used to subtract
+      // `archetype.halfExtents.y` from an already-feet y, burying every drop
+      // 0.9–1.5 m below the ground. Feet is a CONVENTION owned by the pack
+      // runtime, not something a consumer re-derives — the drop keeps the y
+      // verbatim.
+      expect(drop.position.y).toBe(feetY)
     }
   })
 })

@@ -60,6 +60,7 @@
  */
 
 import { CITADEL_TERRACE, getAureliaSurfaceHeight } from '../spatial/aurelia-terrain';
+import { LANDMARK_SITES, type LandmarkSite } from './aurelia-landmarks';
 
 /** One axis-aligned box, in the shape BOTH collision authorities already speak. */
 export interface AureliaStructureBox {
@@ -535,6 +536,339 @@ function pushOutposts(out: AureliaStructureBox[]): void {
   }
 }
 
+// ── The landmark sites ─────────────────────────────────────────────────────
+//
+// Monuments, driven by the ONE table in `aurelia-landmarks.ts`. Unlike the
+// towns and the citadel — two transcriptions the geometry guard compares —
+// landmarks have a SINGLE transcription: the client builder draws exactly the
+// boxes `buildLandmarkBoxes()` returns, so drift is structurally impossible
+// for the colliders and the guard still proves the builder ROUTES all of them
+// (a missed `addCollider` changes the count and fails the handshake).
+
+/**
+ * A box resting on the lowest ground under its footprint, sunk `sink` metres
+ * into it. The top stays at `lowest + height` regardless of the sink, so a
+ * monument never ends up shorter than authored just because it stands on a
+ * slope — and the buried part is what keeps daylight from appearing under a
+ * wall on broken ground.
+ */
+function groundedBox(
+  id: string,
+  x: number,
+  z: number,
+  width: number,
+  height: number,
+  depth: number,
+  sink: number,
+  out: AureliaStructureBox[],
+): void {
+  const lowest = lowestGroundUnder(x, z, width * 0.5, depth * 0.5);
+  out.push(box(id, x, lowest + (height - sink) * 0.5, z, width, height + sink, depth));
+}
+
+/**
+ * One windmill: ONE box, exactly the tower's footprint.
+ *
+ * Deliberately NOT `placeOnTerrain`'s pad: that helper adds a 1.6 m margin on
+ * every side, which is right for a hall whose visual foundation covers the
+ * overhang and wrong for a lone tower — the player would bump into an
+ * invisible ring a metre and a half before the wall they can see. The sink
+ * stands in for the foundation instead.
+ */
+function pushWindmill(
+  site: Extract<LandmarkSite, { kind: 'windmill' }>,
+  out: AureliaStructureBox[],
+): void {
+  groundedBox(
+    `${site.id}_tower`,
+    site.x,
+    site.z,
+    site.params.towerWidth,
+    site.params.towerHeight,
+    site.params.towerDepth,
+    2,
+    out,
+  );
+}
+
+/**
+ * The mountain monastery: a four-tier rock, a stair up its south face, an
+ * abbey behind a gated curtain wall, and the relic shrine on the ground
+ * where the pilgrim road ends.
+ *
+ * Every horizontal number derives from `baseSpan`/`summitSpan` (linear
+ * taper), every height from `tierHeights`, so retuning the monument in the
+ * data file moves ALL of it — tiers, rings, stair runs, wall span — and the
+ * stair fitting its terrace is arithmetic (run = ring depth / steps), not a
+ * hand-tuned constant that goes floating the first time someone edits a
+ * height.
+ */
+function pushMonastery(
+  site: Extract<LandmarkSite, { kind: 'mountain-monastery' }>,
+  out: AureliaStructureBox[],
+): void {
+  const { baseSpan, summitSpan, tierHeights, shrineOffset } = site.params;
+  const tiers = tierHeights.length;
+
+  // Five spans for four tiers: `spans[0..3]` are the tiers themselves,
+  // `spans[4]` is the summit reference the abbey is dimensioned from (it
+  // never becomes a box — tier4's plateau is wider than the abbey, which is
+  // the terrace the curtain wall stands back from).
+  const spans: number[] = [];
+  for (let index = 0; index <= tiers; index += 1) {
+    spans[index] = baseSpan - (index * (baseSpan - summitSpan)) / tiers;
+  }
+
+  const padLowest = lowestGroundUnder(site.x, site.z, baseSpan * 0.5, baseSpan * 0.5);
+  const levels: number[] = [padLowest];
+  for (let tier = 0; tier < tiers; tier += 1) {
+    levels.push(levels[tier] + tierHeights[tier]);
+  }
+
+  // Tier 1 sinks 3 m (slope insurance); the rest stack exactly on the tier
+  // below — coplanar interior faces, which are invisible and cost nothing.
+  out.push(box(
+    `${site.id}_tier1`,
+    site.x,
+    padLowest + (tierHeights[0] - 3) * 0.5,
+    site.z,
+    spans[0],
+    tierHeights[0] + 3,
+    spans[0],
+  ));
+  for (let tier = 1; tier < tiers; tier += 1) {
+    out.push(box(
+      `${site.id}_tier${tier + 1}`,
+      site.x,
+      levels[tier] + tierHeights[tier] * 0.5,
+      site.z,
+      spans[tier],
+      tierHeights[tier],
+      spans[tier],
+    ));
+  }
+  const summit = levels[tiers];
+
+  // The long stair up the south face — one flight per tier TRANSITION
+  // (three flights: the base tier's own 24 m is a bare cliff wall, which is
+  // what the valley should see anyway). Each flight stands on the exposed
+  // RING of the tier below and climbs to the top of the tier above; its run
+  // is exactly the ring depth, so the flight fits its terrace by arithmetic
+  // rather than by a hand-tuned constant. Solid wedges: it is the monument's
+  // face, not a path — box tops are not walkable floors (floors are terrain
+  // plus the one Crownspire slab), so the pilgrimage walks the road to the
+  // shrine, and the stair is what makes the ascent LEGIBLE from the valley.
+  const STAIR_WIDTH = 11;
+  for (let tier = 0; tier < tiers - 1; tier += 1) {
+    const ringSouth = site.z + spans[tier] * 0.5; // outer edge of the ring
+    const ringDepth = (spans[tier] - spans[tier + 1]) * 0.5;
+    const rise = tierHeights[tier + 1]; // the tier the flight climbs TO
+    const steps = Math.ceil(rise / 2); // 2 m risers: monumental, unmistakable
+    const run = ringDepth / steps;
+    const base = levels[tier + 1]; // top of the ring the flight stands on
+    for (let step = 0; step < steps; step += 1) {
+      const stepTop = base + ((step + 1) * rise) / steps;
+      out.push(box(
+        `${site.id}_stair${tier + 1}_s${String(step).padStart(2, '0')}`,
+        site.x,
+        base + (stepTop - base) * 0.5,
+        ringSouth - (step + 0.5) * run,
+        STAIR_WIDTH,
+        stepTop - base,
+        run,
+      ));
+    }
+  }
+
+  // The abbey, all inside the summit square.
+  const wallSpan = summitSpan - 8;
+  const wallHalf = wallSpan * 0.5;
+  const wallT = 2.4;
+  const wallH = 6;
+  const wallZ = wallHalf - wallT * 0.5;
+
+  out.push(box(`${site.id}_wall_n`, site.x, summit + wallH * 0.5, site.z - wallZ, wallSpan, wallH, wallT));
+  out.push(box(`${site.id}_wall_e`, site.x + wallZ, summit + wallH * 0.5, site.z, wallT, wallH, wallSpan));
+  out.push(box(`${site.id}_wall_w`, site.x - wallZ, summit + wallH * 0.5, site.z, wallT, wallH, wallSpan));
+
+  // South wall, split around an 8 m gate: two segments flush with the corner
+  // towers, posts on the gap edges, a lintel band across the top. A 9 m
+  // opening under stone reads as "entrance" from the valley floor.
+  const segWidth = (wallSpan - 8) * 0.5;
+  for (const side of [-1, 1] as const) {
+    const edge = side > 0 ? 'e' : 'w';
+    out.push(box(
+      `${site.id}_wall_s_${edge}`,
+      site.x + side * (4 + segWidth * 0.5),
+      summit + wallH * 0.5,
+      site.z + wallZ,
+      segWidth,
+      wallH,
+      wallT,
+    ));
+    out.push(box(
+      `${site.id}_gate_post_${edge}`,
+      site.x + side * 5.2,
+      summit + 4.5,
+      site.z + wallZ,
+      2.4,
+      9,
+      wallT,
+    ));
+  }
+  out.push(box(`${site.id}_gate_lintel`, site.x, summit + 10, site.z + wallZ, 10.4, 2, wallT));
+
+  // Corner towers: outer faces flush with the wall corners, 5 m proud of the
+  // wall walk. Keys are compass-local (e/n/s/w), south toward the pilgrim.
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+    out.push(box(
+      `${site.id}_tower_${sx < 0 ? 'w' : 'e'}${sz < 0 ? 'n' : 's'}`,
+      site.x + sx * (wallHalf - 3),
+      summit + 5.5,
+      site.z + sz * (wallHalf - 3),
+      6,
+      11,
+      6,
+    ));
+  }
+
+  // Chapel (centre-north), bell tower (north-west, the tallest silhouette on
+  // the skyline), reliquary (south-east, near the gate the pilgrim enters).
+  out.push(box(`${site.id}_chapel`, site.x, summit + 4.5, site.z - 8, 16, 9, 9));
+  out.push(box(`${site.id}_bell`, site.x - 15, summit + 9, site.z - 10, 7, 18, 7));
+  out.push(box(`${site.id}_reliquary`, site.x + 12, summit + 3, site.z + 12, 6, 6, 6));
+
+  // The relic shrine at the foot — the walkable heart of the landmark, on
+  // the ground where the approach road ends, south of the rock and outside
+  // every spawn zone's disc (the placement rules test enforces this).
+  groundedBox(
+    `${site.id}_shrine`,
+    site.x + shrineOffset.x,
+    site.z + shrineOffset.z,
+    7,
+    5,
+    7,
+    1.5,
+    out,
+  );
+}
+
+function pushLandmark(site: LandmarkSite, out: AureliaStructureBox[]): void {
+  if (site.kind === 'windmill') pushWindmill(site, out);
+  else if (site.kind === 'mountain-monastery') pushMonastery(site, out);
+  else if (site.kind === 'necropolis') pushNecropolis(site, out);
+  else if (site.kind === 'fortress') pushFortress(site, out);
+}
+
+/**
+ * The landmark boxes alone, in table order.
+ *
+ * The client builder calls this and draws what it gets — mesh per box, with
+ * materials keyed off the box id's role suffix. That inversion is the whole
+ * design: the server's blocking geometry and the client's rendered geometry
+ * for landmarks are ONE list, and `FrontierBuilderGeometryGuard` proves the
+ * builder routed every entry into the built set.
+ */
+export function buildLandmarkBoxes(): AureliaStructureBox[] {
+  const out: AureliaStructureBox[] = [];
+  for (const site of LANDMARK_SITES) pushLandmark(site, out);
+  return out;
+}
+
+/**
+ * A necropolis: a circular underground chamber complex with entrance hall
+ * and burial niches. The server collider is a single large cylinder; the
+ * client draws a ring of sepulchral pillars around it.
+ *
+ * The main chamber is half-buried: its bottom sits at ground level, and it
+ * extends both above ground (visible silhouettes, entrance hall) and below
+ * (the actual crypt). This gives a grounded appearance without needing a
+ * separate "foundation" mesh.
+ */
+function pushNecropolis(
+  site: Extract<LandmarkSite, { kind: 'necropolis' }>,
+  out: AureliaStructureBox[],
+): void {
+  const radius = site.params.radius;
+  const theme = site.params.theme;
+  const ground = lowestGroundUnder(site.x, site.z, radius * 2, radius * 2);
+
+  // Entrance hall: sits exactly on ground, width = diameter, depth into hill
+  out.push(box(`${site.id}_entrance`, site.x, ground, site.z + radius * 0.8, radius * 2, 2, radius * 1.2));
+
+  // Main circular chamber: half-buried. Bottom at ground, top 45 m above,
+  // so half is visible, half is the actual crypt below.
+  const chamberY = ground - radius; // bottom of box = radius m underground
+  out.push(box(`${site.id}_chamber`, site.x, chamberY, site.z, radius * 2, radius * 2, radius * 2));
+
+  // Burial niches around the perimeter (3 levels, spaced angularly)
+  const niches = 12;
+  const nicheWidth = radius * 0.6;
+  const nicheDepth = radius * 1.5;
+  for (let i = 0; i < niches; i += 1) {
+    const angle = (i / niches) * Math.PI * 2;
+    const nicheRadius = radius * 0.7;
+    const nicheX = site.x + Math.cos(angle) * nicheRadius;
+    const nicheZ = site.z + Math.sin(angle) * nicheRadius + radius;
+    const nicheHeight = radius; // same as chamber height above ground
+    out.push(box(`${site.id}_niche${String(i).padStart(2, '0')}`, nicheX, nicheHeight, nicheZ, nicheWidth, nicheHeight, nicheDepth));
+  }
+
+  // thematischer Dekor-Overlay: nur client-seitig, keine Collider
+  if (theme === 'skull') {
+    // Skull‑motif pilaster am Eingang (optisch, keine Box)
+    // wird im Builder extra gezeichnet, hier wird nur die Box‑Liste geschlossen.
+  }
+  if (theme === 'crypt') {
+    // Krypta‑Laternen an Nischen (ebenfalls client-seitig)
+  }
+}
+
+/**
+ * Eine Festung: rechteckiger Grundriss mit Ecktürmen, eines Tor an der
+ * Südseite und einer Patrouille entlang der Mauern.
+ */
+function pushFortress(
+  site: Extract<LandmarkSite, { kind: 'fortress' }>,
+  out: AureliaStructureBox[],
+): void {
+  const { wallSpan, gateX, gateZ, towerCount, wallHeight } = site.params;
+  const wallThickness = 4;
+  const towerDiameter = 8;
+  const halfSpan = wallSpan * 0.5;
+
+  // Hauptmauer als Rechteck
+  out.push(box(`${site.id}_wall_n`, site.x, wallHeight * 0.5, site.z - halfSpan, wallSpan, wallHeight, wallThickness));
+  out.push(box(`${site.id}_wall_e`, site.x + halfSpan, wallHeight * 0.5, site.z, wallThickness, wallHeight, wallSpan));
+  out.push(box(`${site.id}_wall_w`, site.x - halfSpan, wallHeight * 0.5, site.z, wallThickness, wallHeight, wallSpan));
+  out.push(box(`${site.id}_wall_s`, site.x, wallHeight * 0.5, site.z + halfSpan, wallSpan, wallHeight, wallThickness));
+
+  // Ecktürme (im Uhrzeigersinn ab NW)
+  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+    const tx = site.x + sx * (halfSpan - towerDiameter * 0.5);
+    const tz = site.z + sz * (halfSpan - towerDiameter * 0.5);
+    for (let t = 0; t < towerCount; t += 1) {
+      const ty = wallHeight * (0.5 + t * 0.6);
+      out.push(box(
+        `${site.id}_tower_${t}`,
+        tx,
+        ty,
+        tz,
+        towerDiameter,
+        wallHeight * 0.8,
+        towerDiameter,
+      ));
+    }
+  }
+
+  // Toranlage an der Südseite
+  const gateLeftX = site.x + gateX - wallThickness * 0.5;
+  const gateRightX = site.x + gateX + wallThickness * 0.5;
+  out.push(box(`${site.id}_gate_l`, gateLeftX, wallHeight * 0.5, site.z - wallThickness * 0.5, wallThickness, wallHeight, wallThickness));
+  out.push(box(`${site.id}_gate_r`, gateRightX, wallHeight * 0.5, site.z - wallThickness * 0.5, wallThickness, wallHeight, wallThickness));
+  out.push(box(`${site.id}_gate_h`, site.x - wallSpan * 0.5, wallHeight * 1.2, site.z, wallSpan, wallHeight * 0.4, wallThickness));
+}
+
 /**
  * Every building box in Aurelia, in world space, as half-extents.
  *
@@ -572,6 +906,9 @@ export function buildAureliaStructureColliders(): AureliaStructureBox[] {
   pushCitadel(out);
   pushFort(out);
   pushOutposts(out);
+  // Landmarks last: their boxes come pre-built from the same table the
+  // client draws from, so appending here is appending to BOTH sides.
+  out.push(...buildLandmarkBoxes());
 
   return out;
 }

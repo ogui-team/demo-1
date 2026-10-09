@@ -52,12 +52,12 @@ export interface FovImpulseConfig {
 }
 
 export const DEFAULT_FOV_IMPULSE_CONFIG: FovImpulseConfig = {
-  fovDegrees: 3,
+  fovDegrees: 0.3,
   focusFraction: 0.35,
   fovOmega: 26,
   focusOmega: 16,
-  focusMetres: 0.5,
-  maxFocusMetres: 1.1,
+  focusMetres: 0.05,
+  maxFocusMetres: 0.11,
 };
 
 export interface DualFocusTarget {

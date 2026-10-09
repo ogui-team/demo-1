@@ -1,6 +1,7 @@
 import { type Vec3 } from '../sessionContracts';
 import { calculatePositionHash, shouldIncludeDeterminismHash, type PositionHashData } from './DeterminismHash'; // MILESTONE 4
 import type { VisibilityMemory, VisibilityProbe } from './ServerVisibility';
+import { encodeSnapshotBinary, decodeSnapshotBinary, isBinarySnapshot } from './BinarySnapshotCodec';
 
 export interface SnapshotDiagnostics {
   samples: number;
@@ -25,12 +26,12 @@ export interface SnapshotDiagnostics {
   lastUpdatedAt: number;
 }
 
-interface SnapshotPlayer {
+export interface SnapshotPlayer {
   id: string;
   position: Vec3;
 }
 
-interface SnapshotEntity {
+export interface SnapshotEntity {
   id: string;
   position: Vec3;
   rotation: Vec3;
@@ -82,7 +83,7 @@ interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity ext
   relevanceRadius: number;
   visibility?: EntityVisibilityOptions;
   canSendToPlayer: (player: TPlayer) => boolean;
-  sendToPlayer: (player: TPlayer, payload: string) => void;
+  sendToPlayer: (player: TPlayer, payload: string | Buffer) => void;
   lastProcessedInputSeqForPlayer: (player: TPlayer) => number;
   lastProcessedInputTickForPlayer: (player: TPlayer) => number;
   cloneStatusMovementModifier: (modifier: unknown) => unknown;
@@ -106,6 +107,35 @@ interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity ext
  * live handle rather than a plain property.
  */
 const PLAYER_VISIBILITY_GATE_OFF = process.env.SERVER_VISIBILITY === '0';
+
+/**
+ * BINARY WORLD_DELTA — DEFAULT OFF, AND WHY THAT IS NOT A TUNING KNOB.
+ *
+ * `encodeSnapshotBinary` is a working encoder with **no working consumer**:
+ *
+ *   · The client's `MultiplayerClient.onmessage` does `String(event.data)` +
+ *     `JSON.parse`. A binary frame arrives as a Blob → `[object Blob]` →
+ *     parse error → the WORLD_DELTA never reaches `_handleLegacyWorldDelta`,
+ *     and the player sees a frozen world while every server-side subsystem
+ *     reports green.
+ *   · Even with a decoder, the format is LOSSY for the fields the client
+ *     actually reads: it encodes position/rotation/health/name but NOT
+ *     `type` (`entity.type === 'player'` decides which entities are players)
+ *     and NOT `velocity` (client interpolation reads `entity.velocity`).
+ *     Decoding it as-is would silently drop both.
+ *
+ * So "binary first, fall back to JSON" was a correct answer to a question
+ * nobody asked: the fallback only triggers on ENCODING failure, and encoding
+ * essentially never fails — meaning production always took the branch no
+ * client can read.
+ *
+ * Gate it on both sides instead: this flag (server) and a client decoder that
+ * round-trips `type`/`velocity` (still to be written) before anyone sets
+ * `SNAPSHOT_BINARY=1`. Read once at module load for the same reason
+ * `SNAPSHOT_ENTITY_DELTA` and `SERVER_VISIBILITY` are: `process.env` is a live
+ * handle, and the answer cannot differ between two players in one tick.
+ */
+const BINARY_SNAPSHOTS_ON = process.env.SNAPSHOT_BINARY === '1' || process.env.SNAPSHOT_BINARY === 'true';
 
 export function createInitialSnapshotDiagnostics(): SnapshotDiagnostics {
   return {
@@ -437,23 +467,50 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
         : undefined,
     };
     
-    const encoded = JSON.stringify(message);
-    
-    // ─ PAYLOAD VALIDATION: Check serialized snapshot ─
-    const parsed = JSON.parse(encoded);
-    if (!parsed.entities || parsed.entities.length === 0) {
-      console.error('[SERVER_PAYLOAD_VALIDATION_FAILED] Serialized snapshot has zero entities', {
-        playerId: player.id,
-        tick: options.tick,
-        preSerializedCount: message.entities.length,
-        postSerializedCount: parsed.entities?.length ?? 0,
-        timestamp: Date.now(),
-      });
-      continue;
+    // ─ BINARY ENCODING: opt-in via SNAPSHOT_BINARY=1 ─
+    // OFF by default: the client has no binary decoder yet (see
+    // BINARY_SNAPSHOTS_ON above). JSON is the only format both sides speak.
+    const binaryEncoded = BINARY_SNAPSHOTS_ON ? encodeSnapshotBinary(message) : null;
+    let encoded: string | Buffer;
+    let isBinary: boolean;
+
+    if (binaryEncoded) {
+      encoded = binaryEncoded;
+      isBinary = true;
+    } else {
+      encoded = JSON.stringify(message);
+      isBinary = false;
     }
+
+    // ─ PAYLOAD VALIDATION: Check serialized snapshot ─
+    if (isBinary) {
+      // Binary validation: check magic byte
+      if (binaryEncoded!.length < 18 || binaryEncoded!.readUInt16LE(0) !== 0x5744) {
+        console.error('[SERVER_PAYLOAD_VALIDATION_FAILED] Binary snapshot invalid', {
+          playerId: player.id,
+          tick: options.tick,
+          byteLength: binaryEncoded!.length,
+          timestamp: Date.now(),
+        });
+        continue;
+      }
+    } else {
+      const parsed = JSON.parse(encoded as string);
+      if (!parsed.entities || parsed.entities.length === 0) {
+        console.error('[SERVER_PAYLOAD_VALIDATION_FAILED] Serialized snapshot has zero entities', {
+          playerId: player.id,
+          tick: options.tick,
+          preSerializedCount: message.entities.length,
+          postSerializedCount: parsed.entities?.length ?? 0,
+          timestamp: Date.now(),
+        });
+        continue;
+      }
+    }
+
     options.sendToPlayer(player, encoded);
 
-    const bytes = Buffer.byteLength(encoded, 'utf8');
+    const bytes = isBinary ? (encoded as Buffer).length : Buffer.byteLength(encoded as string, 'utf8');
     tickSnapshotBytes += bytes;
     tickDeltaEntities += payloadEntities.length;
     snapshotsSent += 1;
@@ -572,6 +629,7 @@ export function computeDelta<TEntity extends SnapshotEntity>(
     'moveSpeed',
     'level',
     'exp',
+    'skillCredits',
     'ping',
     'equipment',
     'activeWeaponId',
@@ -598,7 +656,32 @@ export function computeDelta<TEntity extends SnapshotEntity>(
     changed = true;
   }
 
+  // Skill ranks travel as a fresh object per snapshot, so reference comparison would resend
+  // every tick. Compare by content: same keys, same ranks.
+  if (!skillMapsEqual(curr.skills, prev.skills)) {
+    delta.skills = curr.skills;
+    changed = true;
+  }
+
   return changed ? delta : null;
+}
+
+/** Content equality for spent-rank maps. Unknown shapes count as different (resend, safely). */
+export function skillMapsEqual(
+  currentValue: unknown,
+  previousValue: unknown,
+): boolean {
+  if (currentValue === previousValue) return true;
+  if (typeof currentValue !== 'object' || currentValue === null) return false;
+  if (typeof previousValue !== 'object' || previousValue === null) return false;
+  const curr = currentValue as Record<string, unknown>;
+  const prev = previousValue as Record<string, unknown>;
+  const currKeys = Object.keys(curr);
+  if (currKeys.length !== Object.keys(prev).length) return false;
+  for (const key of currKeys) {
+    if (curr[key] !== prev[key]) return false;
+  }
+  return true;
 }
 
 export function arraysEqual(currentValue: unknown, previousValue: unknown): boolean {

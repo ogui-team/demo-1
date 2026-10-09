@@ -3016,6 +3016,11 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
       if (entry.remaining <= 0) this.groupCooldowns.delete(key);
     }
 
+    // -- Mana regen -----------------------------------------------------------
+    // The income to the costs enforced above. Without this tick every mana ability is a
+    // countdown to an empty pool with no gameplay lever except "stop casting".
+    this.attributes.tickManaRegen(safeDt);
+
     // -- Projectiles --------------------------------------------------------
     //
     // Staggered burst shots are released BEFORE the loop, so a shot whose

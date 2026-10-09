@@ -22,6 +22,15 @@ export const PHYSICS_CONSTANTS = {
   PLAYER_JUMP_IMPULSE: 3.8, // units/sec - jump velocity applied
   PLAYER_JUMP_BUFFER_SECONDS: 0.12, // 120ms - grace window for buffered jumps
   PLAYER_COYOTE_TIME_SECONDS: 0.09, // 90ms - grace time after leaving ground
+  /**
+   * Air jumps granted per airborne spell. 1 = double jump (one extra jump mid-air).
+   *
+   * Read by BOTH client prediction and server authority — a predicted body must be two
+   * reads of one definition, and a jump the server does not know is a correction waiting
+   * to happen. THE HOOK FOR EMERGENT SYNERGIES: future buffs (air-dash resetting the
+   * count, +1 jump boots) modify the RUNTIME counter, never this constant.
+   */
+  PLAYER_AIR_JUMPS_MAX: 1,
   
   // ─ PLAYER PHYSICS PROPERTIES ─
   PLAYER_COLLISION_RADIUS: 0.8, // units - collision sphere radius
@@ -68,6 +77,17 @@ export const PHYSICS_CONSTANTS = {
   // ─ GROUND DETECTION ─
   GROUND_DETECTION_THRESHOLD: 0.01, // units - epsilon for ground raycast
   
+  // ─ CONTINUOUS COLLISION DETECTION ─
+  // Longest distance a body may travel in one collision sub-step. Derived from
+  // the thinnest blocker the engine must catch: at 0.35 m a projectile moving
+  // at PLAYER_MOVE_SPEED (6 m/s) crosses 0.06 m per 60 Hz frame — well under
+  // the step — while a body at terminal velocity (42 m/s) still gets 7 sub-steps
+  // per frame. The minecraft_slice solver used this exact value against 1 m
+  // voxels; the main path never subdivided, so a fast body's single full step
+  // carried it clean through a thin wall and `isPositionValid` at the far side
+  // returned true. See audit gap #24.
+  CCD_MAX_SUB_STEP: 0.35, // units - per-sub-step movement ceiling
+
   // ─ CLIENT-SIDE RECONCILIATION ─
   // These are client-only for prediction smoothing (not gameplay-critical)
   CLIENT_POSITION_ERROR_DECAY_MS: 100, // milliseconds - decay window

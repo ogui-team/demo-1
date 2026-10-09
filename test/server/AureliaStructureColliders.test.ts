@@ -136,11 +136,18 @@ describe('Aurelia structure colliders', () => {
   });
 
   it('keeps every building inside the playable world', () => {
+    // Bound: the PLAYABLE half of the 10 km map, not the old 512 — that
+    // literal predated the map's growth to 10 km and would reject every
+    // building outside the original 1024 m island, which is where four
+    // corridors of content now lives (the coast windmill at x -2020, the
+    // monastery at z -3715). `AURELIA_PLAYABLE_HALF` is the same constant
+    // the boundary walls the builder raises are measured from, so a building
+    // inside this bound is inside the wall.
     for (const entry of BOXES) {
       const reachX = Math.abs(entry.position.x) + entry.halfExtents.x;
       const reachZ = Math.abs(entry.position.z) + entry.halfExtents.z;
-      expect(reachX).toBeLessThan(512);
-      expect(reachZ).toBeLessThan(512);
+      expect(reachX).toBeLessThan(AURELIA_PLAYABLE_HALF);
+      expect(reachZ).toBeLessThan(AURELIA_PLAYABLE_HALF);
     }
   });
 });

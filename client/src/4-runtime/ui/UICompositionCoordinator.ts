@@ -172,6 +172,9 @@ interface UICompositionCoordinatorConfig {
     getGameModes: () => GameModeMenuEntry[];
     activateGameMode: (modeId: string) => void;
     getIdentityPanel: () => HTMLElement | null;
+    getMenuIdentitySystem: () => import('./MenuIdentitySystem').MenuIdentitySystem | null;
+    fetchServerCharacters: () => Promise<import('../../2-systems/gameplay/systems/frontier/FrontierContracts').ServerCharacterEntry[]>;
+    deleteServerCharacter: (characterId: string) => Promise<boolean>;
     log: (message: string) => void;
   };
   serverBrowser: {
@@ -832,6 +835,9 @@ export class UICompositionCoordinator {
     menu.setGameModeProvider(this.config.mainMenu.getGameModes);
     menu.setGameModeActivate(this.config.mainMenu.activateGameMode);
     menu.setIdentityPanel(this.config.mainMenu.getIdentityPanel());
+    menu.setMenuIdentitySystem(this.config.mainMenu.getMenuIdentitySystem());
+    menu.setCharacterServerProvider(this.config.mainMenu.fetchServerCharacters);
+    menu.setCharacterDeleteProvider(this.config.mainMenu.deleteServerCharacter);
   }
 
   /**

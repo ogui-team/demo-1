@@ -261,4 +261,23 @@ export class EntityAttributeStore {
     for (const [id, container] of this.store) out[id] = { ...container.snapshot() };
     return out;
   }
+
+  /**
+   * Restore mana on every tracked entity toward its max.
+   *
+   * Called once per frame from `AbilitySystem.update`, alongside the cooldown tick, for the
+   * same reason: mana is the ability system's resource, and a pool with costs but no income
+   * is a countdown to an empty bar. Skips full pools without touching them, so the common
+   * case (nothing spent) costs one snapshot read per entity and no writes.
+   */
+  tickManaRegen(dt: number): void {
+    if (!(dt > 0)) return;
+    for (const container of this.store.values()) {
+      const snap = container.snapshot();
+      if (snap.Mana >= snap.MaxMana) continue;
+      const rate = snap.ManaRegen;
+      if (!(rate > 0)) continue;
+      container.applyManaDelta(rate * dt);
+    }
+  }
 }
