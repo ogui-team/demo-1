@@ -2,6 +2,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { Entity, Transform, Vector3 } from '@engine/1-kernel/core/public-api';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
+import type { RenderCompositePart } from './components/RenderComponent';
 
 type PhysicsSystemAdapter = {
   addBody(entityId: string, config: { shape: 'aabb' | 'sphere'; radius?: number; halfExtents?: Vector3; layer?: string; isStatic?: boolean; isTrigger?: boolean; isSensor?: boolean }): void;
@@ -32,6 +33,25 @@ const SERVER_DROP_KIND = 'loot_drop';
  * that quietly resolves to nothing.
  */
 const SERVER_DROP_ENTITY_TYPE = 'WorldItem';
+
+/**
+ * The kernel entity type a prefab-less server actor is created as.
+ *
+ * Free-form like `WorldItem`: the entity manager needs no registration for it,
+ * and `EntityRenderer.syncEntity` builds the mesh from the `render` component
+ * this path attaches — the same mechanism the drop branch relies on.
+ */
+const SERVER_ACTOR_ENTITY_TYPE = 'ServerActor';
+
+/**
+ * Wire mesh types the actor fallback may render.
+ *
+ * The same four primitives `sanitizeCompositeParts` accepts, plus `composite`
+ * (which `buildDropRenderData` validates part by part). Anything else has no
+ * case in the renderer, so it stays on the stale path rather than becoming a
+ * silently different mesh.
+ */
+const REMOTE_ACTOR_MESH_TYPES = new Set(['box', 'sphere', 'cylinder', 'cone', 'composite']);
 
 /**
  * Largest quantity a remote drop may claim.
@@ -75,14 +95,117 @@ const MAX_REMOTE_TESSELLATION = 32;
 const TESSELLATION_KEYS = ['segments', 'radialSegments', 'widthSegments', 'heightSegments'] as const;
 
 /**
- * Render data for a remote object, with tessellation counts bounded.
+ * Largest number of composite parts a remote drop may carry.
  *
- * Everything else is passed through: the server owns colour and shape, and a drop
- * is a box either way. Only the numbers that multiply into an allocation are
- * touched — a non-numeric or absent value is dropped rather than defaulted, so
- * `EntityRenderer`'s own default applies instead of our guess.
+ * Every part is a Mesh with its own geometry and material, and
+ * `createWorldObjectFromRequest` copies `geometry` verbatim from whichever
+ * client authored the place — so `compositeParts: [ …×10^6 ]` is one packet
+ * that allocates a million meshes on every client in the session. The server's
+ * own chest has four parts; this is headroom, not a budget, and it exists for
+ * the same reason `MAX_REMOTE_TESSELLATION` does.
  */
-function buildDropRenderData(renderData: WorldObjectData['renderData']): WorldObjectData['renderData'] {
+const MAX_REMOTE_COMPOSITE_PARTS = 24;
+
+const COMPOSITE_PART_TYPES = ['box', 'sphere', 'cylinder', 'cone'];
+
+/**
+ * Read a finite `[x, y, z]` out of remote data, or null.
+ *
+ * `null` rather than a defaulted triple: a part whose scale or position we
+ * GUESSED is a mesh standing somewhere we chose, and a NaN reaching
+ * `mesh.position.set(...)` poisons the object's matrix quietly — invisible
+ * geometry with no error anywhere.
+ */
+function readPartVector3(value: unknown): readonly [number, number, number] | null {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const [x, y, z] = value as unknown[];
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number') return null;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+  return [x, y, z];
+}
+
+/**
+ * Validate ONE remote composite part, or return null.
+ *
+ * The residual is `null` and never a coerced part: an unknown `type` has no
+ * case in `partGeometry`, an unknown `color` is a `new THREE.Color` console
+ * warning per part, and a malformed vector is a NaN matrix. Rejecting the
+ * entry keeps the valid parts around it — the failure stays observable as
+ * "this part was thrown away" instead of becoming a silently different chest.
+ */
+function readCompositePart(value: unknown): RenderCompositePart | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  const { type, color, scale, position, animation } = raw;
+  if (typeof type !== 'string' || !COMPOSITE_PART_TYPES.includes(type)) return null;
+  if (typeof color !== 'string') return null;
+  const scaleVector = readPartVector3(scale);
+  const positionVector = readPartVector3(position);
+  if (scaleVector === null || positionVector === null) return null;
+  const part: RenderCompositePart = {
+    type: type as RenderCompositePart['type'],
+    color,
+    scale: scaleVector,
+    position: positionVector,
+  };
+  if (animation === 'wiggle' || animation === 'float') part.animation = animation;
+  return part;
+}
+
+/**
+ * Validate a remote `compositeParts` array; null when none of it survives.
+ *
+ * Rejections are counted and reported ONCE per drop, and only when some part
+ * still made it through: the payload this guards against is client-authored,
+ * so the log volume must not be something a hostile packet gets to choose.
+ * The total-failure case is reported by the caller, which is the branch that
+ * actually decides what the drop looks like instead.
+ */
+function sanitizeCompositeParts(value: unknown): RenderCompositePart[] | null {
+  if (!Array.isArray(value)) return null;
+  const parts: RenderCompositePart[] = [];
+  let scanned = 0;
+  let rejected = 0;
+  for (const raw of value) {
+    if (parts.length >= MAX_REMOTE_COMPOSITE_PARTS) break;
+    scanned += 1;
+    const part = readCompositePart(raw);
+    if (part === null) rejected += 1;
+    else parts.push(part);
+  }
+  const overCap = value.length - scanned;
+  if (parts.length > 0 && rejected + overCap > 0) {
+    console.warn('[WorldObjectAuthorityService] Dropped unusable remote composite parts', {
+      rejected,
+      overCap,
+      kept: parts.length,
+    });
+  }
+  return parts.length > 0 ? parts : null;
+}
+
+/**
+ * Render data for a remote object, with the values that multiply into an
+ * allocation bounded.
+ *
+ * Everything else is passed through: the server owns colour and shape. Two
+ * kinds of value are touched rather than trusted:
+ *
+ * - Tessellation counts are clamped, and a non-numeric or absent one is
+ *   dropped rather than defaulted, so `EntityRenderer`'s own default applies
+ *   instead of our guess.
+ * - Composite parts are VALIDATED and LIFTED from `geometry` to the top
+ *   level. The wire nests them in `geometry` (`buildLootChestRenderData`,
+ *   `RenderDataPreview`); `createCompositeObject` reads
+ *   `data.compositeParts` at the top. Without the lift, a drop that asked for
+ *   a composite gets `buildCompositeObject(undefined)` — the grey 1×1 fallback
+ *   cube, which is worse than the plain box this whole path used to render.
+ *
+ * A composite with nothing usable left after validation downgrades to a `box`
+ * on the server's own bounds rather than degrading to that cube: a
+ * chest-sized, chest-coloured box still reads as loot.
+ */
+function buildDropRenderData(renderData: WorldObjectData['renderData']): DropRenderData {
   const source = renderData.geometry;
   const geometry: Record<string, unknown> = {};
   if (source && typeof source === 'object') {
@@ -98,7 +221,29 @@ function buildDropRenderData(renderData: WorldObjectData['renderData']): WorldOb
     }
     geometry[key] = Math.min(MAX_REMOTE_TESSELLATION, Math.max(1, Math.trunc(value)));
   }
-  return { meshType: renderData.meshType, color: renderData.color, geometry };
+
+  const result: DropRenderData = {
+    meshType: renderData.meshType,
+    color: renderData.color,
+    geometry,
+  };
+  if (renderData.meshType === 'composite') {
+    const rawParts = geometry.compositeParts;
+    const parts = sanitizeCompositeParts(rawParts);
+    if (parts === null) {
+      // `sanitizeCompositeParts` stays silent when it returns null — every
+      // entry rejected is still a "no usable parts" outcome from here, and
+      // this is the branch that decides what the drop looks like instead.
+      console.warn('[WorldObjectAuthorityService] Composite drop has no usable parts; rendering a box instead', {
+        received: Array.isArray(rawParts) ? `array(${rawParts.length})` : typeof rawParts,
+      });
+      result.meshType = 'box';
+    } else {
+      geometry.compositeParts = parts;
+      result.compositeParts = parts;
+    }
+  }
+  return result;
 }
 
 interface WorldObjectData {
@@ -144,6 +289,22 @@ interface WorldObjectData {
   velocity?: Vector3;
 }
 
+/**
+ * What a drop's render component is built from: the wire shape, passed
+ * through, plus the composite parts lifted where `EntityRenderer` reads them.
+ *
+ * An intersection rather than a fresh interface because the first half IS
+ * `WorldObjectData['renderData']` — this function's whole job besides the
+ * lift is to NOT re-decide that payload — and the top-level `compositeParts`
+ * is the only field it adds. The parts remain in `geometry` as well: that is
+ * where the wire put them, `RenderDataPreview` reads them there, and dropping
+ * them would make the preview lie about a payload the rest of the session
+ * still holds in the nested form.
+ */
+type DropRenderData = WorldObjectData['renderData'] & {
+  compositeParts?: RenderCompositePart[];
+};
+
 interface EntityManagerAdapter {
   createEntity(type: string, transform?: Partial<Transform>): Entity;
   destroyEntity(idOrEntity: string | Entity): boolean;
@@ -164,6 +325,14 @@ interface PrefabSystemAdapter {
     position: Vector3,
     overrides: { rotation: Vector3; networked: boolean; networkEntityId?: string },
   ): Entity | null | undefined;
+  /**
+   * Prefab lookup without side effects. Optional so existing test doubles keep
+   * working: when absent, the service calls `createByEntityType` directly as
+   * before. When present, a miss routes to the actor fallback BEFORE
+   * `createByEntityType` can log its `[DANGER] Dropping stale entity` — which
+   * would otherwise fire for every server mob even though nothing is dropped.
+   */
+  findPrefabNameByEntityType?(entityType: string): string | null;
 }
 
 interface CollisionAuthorityAdapter {
@@ -530,6 +699,16 @@ export class WorldObjectAuthorityService {
     const serverDrop = this.spawnServerDrop(obj);
     if (serverDrop) return serverDrop;
 
+    // No prefab carries this entityType: ask without side effects first, so the
+    // miss reaches the actor fallback instead of `createByEntityType`'s
+    // `[DANGER] Dropping stale entity` log — which would otherwise fire for
+    // every server mob even though nothing is dropped. Without a finder (older
+    // doubles), the direct call below keeps its previous behaviour.
+    const finder = this.getPrefabSystem().findPrefabNameByEntityType;
+    if (finder && !finder.call(this.getPrefabSystem(), obj.entityType)) {
+      return this.spawnServerActorFallback(obj) ?? this.dropStaleRemoteObject(obj);
+    }
+
     const prefabEntity = this.getPrefabSystem().createByEntityType(obj.entityType, obj.position, {
       rotation: obj.rotation,
       networked: false,
@@ -554,6 +733,63 @@ export class WorldObjectAuthorityService {
       return { localEntityId: prefabEntity.id, spawned: true };
     }
 
+    return this.dropStaleRemoteObject(obj);
+  }
+
+  /**
+   * Spawn a server-driven actor that has no client prefab — the Phase 2
+   * frontier mob (`entityType: 'prop'`, `server/src/actor/FrontierServerMob.ts:186`).
+   *
+   * WHY THIS EXISTS: the mob replicates as a world object and carries complete
+   * renderData (box + colour + bounds), but no prefab in
+   * `client/src/assets/prefabs` registers `entityType 'prop'` (all are
+   * `Prefab_*`). So the PLACE fell into `dropped_remote_stale_prefab`, no
+   * mapping was ever installed, and every per-tick UPDATE landed in
+   * `applyRemoteUpdate`'s "no mapping" warning — a server-live,
+   * client-invisible mob spamming the console at tick rate.
+   *
+   * Unlike a drop, the actor KEEPS its movement collider: the server registers
+   * one for it on every actor write, and `applyRemoteUpdate` would add one on
+   * the first update anyway. Withholding it here would leave a window where the
+   * player walks through a mob the server already blocks on.
+   *
+   * Returns null — leaving the stale path to the caller — when the payload
+   * cannot be rendered honestly: legacy grunt types (deliberately never
+   * rendered; the grunt filter owns that decision), an unknown meshType, or a
+   * non-finite colour.
+   */
+  private spawnServerActorFallback(obj: WorldObjectData): { localEntityId: string; spawned: boolean } | null {
+    if (obj.entityType.toLowerCase().includes('grunt')) return null;
+    if (!REMOTE_ACTOR_MESH_TYPES.has(obj.renderData?.meshType)) return null;
+    if (typeof obj.renderData?.color !== 'number' || !Number.isFinite(obj.renderData.color)) return null;
+
+    const entity = this.getEntityManager().createEntity(SERVER_ACTOR_ENTITY_TYPE, {
+      position: obj.position,
+      rotation: obj.rotation,
+    });
+    // The shared wire-geometry sanitiser: tessellation clamp and composite
+    // validation, the same pass drops get. It is named for drops for history,
+    // not for scope — its whole job besides the lift is to NOT re-decide the payload.
+    entity.addComponent({ name: 'render', data: buildDropRenderData(obj.renderData) });
+    this.applySyncedComponents(entity, obj.components);
+    this.entityRenderer.syncEntity(entity);
+    this.authorityToLocalEntity.set(obj.id, entity.id);
+    this.localToAuthorityEntity.set(entity.id, obj.id);
+    if (obj.metadata?.cleanupLayer) {
+      this.cleanupLayerByAuthorityId.set(obj.id, obj.metadata.cleanupLayer);
+    }
+    this.syncDynamicCollider(obj.id, entity.id);
+    this.recordOperation('spawned_remote_actor_fallback');
+    gameBus.emit('worldObjectAuthority', {
+      action: 'spawned_remote_actor_fallback',
+      authorityId: obj.id,
+      entityId: entity.id,
+      entityType: obj.entityType,
+    });
+    return { localEntityId: entity.id, spawned: true };
+  }
+
+  private dropStaleRemoteObject(obj: WorldObjectData): null {
     this.recordOperation('dropped_remote_stale_prefab');
     gameBus.emit('worldObjectAuthority', {
       action: 'dropped_remote_stale_prefab',
@@ -595,8 +831,9 @@ export class WorldObjectAuthorityService {
    *
    * NO COLLIDER, and the guarantee is enforced rather than assumed. The prefab
    * path registers a dynamic collider for whatever it spawns; a dropped item is
-   * something the player walks over and stands next to, and a 35 cm box they
-   * cannot step out of is a trap, not a prop.
+   * something the player walks over and stands next to, and a movement blocker
+   * at the drop's own footprint — one the player is already standing inside —
+   * is a trap, not a prop.
    *
    * It used to be written as "drops are never movable, so no update can add one",
    * which was false: `WorldObjectStore.claim` checks only the holder and the

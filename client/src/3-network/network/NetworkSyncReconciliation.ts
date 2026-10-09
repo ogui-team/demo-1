@@ -24,11 +24,32 @@ const CORRECTION_THRESHOLD = PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD;
  *
  * See the adoption block below for why this exists and why it is not
  * CORRECTION_THRESHOLD. It is a local constant rather than a shared-contract one because it
- * is a CLIENT-SIDE POLICY about when to stop trusting prediction � the server has no
+ * is a CLIENT-SIDE POLICY about when to stop trusting prediction � the server has no
  * opinion about it, and putting it in the contract would imply there is one.
  */
 const HARD_ADOPT_DISTANCE = 100;
 const POSITION_ERROR_DECAY_MS = PHYSICS_CONSTANTS.CLIENT_POSITION_ERROR_DECAY_MS;
+
+/**
+ * Split a correction into its planar and vertical shares.
+ *
+ * Pure so the two reconciliation logs can report WHICH axis disagrees without
+ * duplicating the math — and so the split itself is unit-testable. A 0.11 m
+ * correction that is all Y (ground disagreement, snapped instantly) is a
+ * different bug from one that is all XZ (prediction drift, decayed over
+ * 100 ms), and `correctionDistance` alone cannot tell them apart.
+ */
+export function splitCorrectionDelta(dx: number, dy: number, dz: number): {
+  distance: number;
+  planar: number;
+  vertical: number;
+} {
+  return {
+    distance: Math.hypot(dx, dy, dz),
+    planar: Math.hypot(dx, dz),
+    vertical: dy,
+  };
+}
 
 /**
  * The movement speed a snapshot says this player has.
@@ -389,6 +410,11 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
 
       if (requiresPositionCorrection && authoritative.transform) {
         const authoritativePos = authoritative.transform.position;
+        const split = splitCorrectionDelta(
+          authoritativePos.x - after.x,
+          authoritativePos.y - after.y,
+          authoritativePos.z - after.z,
+        );
         runtime.positionError = {
           x: authoritativePos.x - after.x,
           // Never decay vertical reconciliation over time. A delayed Y
@@ -409,6 +435,15 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         console.log('[INPUT_REPLAY] Correction Applied', {
           playerId: localBinding.playerId,
           correctionDistance,
+          // Axis split: `planar` vs `vertical` decides between a prediction
+          // drift (decayed, usually harmless) and a ground disagreement
+          // (snapped instantly, felt as a drop). `vertical` keeps its sign —
+          // negative means the server holds the player LOWER than prediction.
+          planar: split.planar,
+          vertical: split.vertical,
+          clientY: after.y,
+          serverY: authoritativePos.y,
+          airborne: runtime.isAirborne,
           errorVector: {
             x: runtime.positionError.x.toFixed(4),
             y: runtime.positionError.y.toFixed(4),

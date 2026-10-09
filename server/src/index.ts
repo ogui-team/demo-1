@@ -9,7 +9,7 @@ import { type RoomCreateOptions } from './sessionContracts';
 import { CollisionAuthoritySystem } from './collision/CollisionAuthoritySystem';
 import { inventoryManager } from './system/InventoryManager';
 import { SNAPSHOT_SCHEMA_VERSION } from './snapshot/SnapshotContract';
-import { createWorldObjectFromRequest } from './world/WorldObjects';
+import { createWorldObjectFromRequest, readRequestedWorldObjectId } from './world/WorldObjects';
 import { ITEM_CATALOG } from './data/itemCatalog';
 import { getLatestRuntimeMetrics, saveRuntimeMetrics, type RuntimeMetricsSample } from './system/RuntimeMetricsStore';
 import { generateDeterministicPlayerId } from './utils/DeterministicIdHash';  // ─ TIER 0D: Deterministic IDs ─
@@ -840,6 +840,21 @@ wss.on('connection', (ws: WebSocket, req) => {
           }
 
           if (action === 'WORLD_OBJECT_PLACE') {
+            // `createWorldObjectFromRequest` honors a validated client-
+            // requested id (so the placer's own echo matches its local
+            // entity — see `readRequestedWorldObjectId`). The session path
+            // gates that through `canClientMutateWorldObject` before the
+            // request reaches the creator; the lobby has no ownership model
+            // yet, so its gate is existence alone. Without this, naming a
+            // staged id would REPLACE another player's prop.
+            const requestedId = readRequestedWorldObjectId(messageData.id);
+            if (requestedId && room.stagedWorldObjects.has(requestedId)) {
+              console.warn('[Lobby] Refused staged world-object place that reuses an existing id', {
+                objectId: requestedId,
+                playerId,
+              });
+              break;
+            }
             const object = createWorldObjectFromRequest(
               messageData,
               playerId,

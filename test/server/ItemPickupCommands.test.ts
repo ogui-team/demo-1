@@ -8,6 +8,12 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import {
+  buildLootChestParts,
+  buildLootChestRenderData,
+  LOOT_CHEST_BOUNDS,
+  LOOT_CHEST_COLOR,
+} from '@shared/contracts'
+import {
   buildDropWorldObject,
   InMemoryDropPickupStore,
   PICKUP_RANGE_METERS,
@@ -190,9 +196,27 @@ describe('buildDropWorldObject', () => {
     })
   })
 
-  it('uses a small render box so drops read as items, not as mobs', () => {
+  it('renders as the shared composite chest, not a placeholder box', () => {
+    // THE regression this locks: the server emitted a plain 0.35 m gold box
+    // while the client's singleplayer chest had been a four-part composite for
+    // months — one mapping, two copies, each side's fix invisible to the
+    // other. The deep-equal against the SHARED builder is the single-source
+    // assertion: this payload must be exactly what both ends agreed on, so a
+    // revert to an inline box (or to any other shape) fails here.
     const drop = buildDropWorldObject('drop_1', 'gold_small', 1, { x: 0, y: 0, z: 0 }, 0)
-    expect(drop.renderData.geometry).toMatchObject({ width: 0.35, height: 0.35, depth: 0.35 })
+
+    expect(drop.renderData.meshType).toBe('composite')
+    expect(drop.renderData.color).toBe(LOOT_CHEST_COLOR)
+    expect(drop.renderData.geometry).toMatchObject({
+      width: LOOT_CHEST_BOUNDS.width,
+      height: LOOT_CHEST_BOUNDS.height,
+      depth: LOOT_CHEST_BOUNDS.depth,
+    })
+    expect(drop.renderData.geometry.compositeParts).toEqual(buildLootChestParts())
+
+    // And the payload is the shared builder's payload byte for byte — not a
+    // reconstruction of it that could drift while looking identical here.
+    expect(drop.renderData).toEqual(buildLootChestRenderData())
   })
 })
 

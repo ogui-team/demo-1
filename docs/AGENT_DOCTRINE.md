@@ -299,6 +299,69 @@ code teaches readers to skip it. The guards are the two test files above; this
 entry is what makes the next person adding a height offset ask which end of the
 capsule it is measured from.
 
+### The half-height that was the radius (2026-10-09)
+
+**Symptom:** on `aurelia_frontier`, standing still on the spawn meadow, the
+character visibly sinks into the ground every couple of seconds;
+`[INPUT_REPLAY] Correction Applied` fires at that same cadence with
+`correctionDistance ≈ 0.11…0.2` against a 0.05 threshold. The live log carried
+the proof the whole time: `DOD_STATUS … Pos: 181.000,3.900,128.000` — `3.9` is
+the SERVER's stance (`surface 2.9 + PLAYER_STANDING_HALF_HEIGHT 1.0`).
+
+**Mechanism — the fourth Y of the same family:** the server clamps the
+authoritative position to `surface + PLAYER_STANDING_HALF_HEIGHT` every tick
+(`GameSession.sampleGroundHeight` → `MovementRuntime`), the avatar draws its
+feet at `entity.y − PLAYER_STANDING_HALF_HEIGHT`, the camera subtracts the same
+constant, and spawn ground-correction adds it. Client prediction alone passed a
+literal total height of `1.6` (`height: crouchRequested ? 0.9 : 1.6`), which the
+collision authority halves to **0.8**. So at rest the entity settled at
+`surface + 0.8`: the drawn feet stood 0.2 m *inside* the terrain, every
+reconciliation correction snapped the entity back to `3.9`, gravity sank it
+again — a 0.2 m sawtooth whose period is the correction cadence. Crouch was
+worse: the literal `0.9` was used as a total (half 0.45) against the server's
+crouch half-height of `0.9`.
+
+**Why it hid for years:**
+
+- `PLAYER_COLLISION_RADIUS` (0.8) equals `1.6 / 2` **to the digit**. The client
+  was internally self-consistent — radius-as-half-height and literal-total
+  agreed with each other — and wrong only against the server. Two wrongs that
+  agree numerically cover for each other; a coincidence of digits is not an
+  invariant.
+- The constant's docblock *asserted* the wrongness was deliberate: "It is the
+  collision radius … the server carries its own copy in `MovementRuntimeConfig`,
+  which is a separate number on purpose." It is not separate — both sides read
+  the same `PHYSICS_CONSTANTS`, and a parity test (`test/core/PhysicsConstants.test.ts`)
+  compares the key sets. The docblock was the guard, and it lied.
+- `PhysicsConstants` promised that `isPositionValid` defaults its
+  `playerHalfHeight` to `PLAYER_STANDING_HALF_HEIGHT`; the code said
+  `(options.height ?? 1.6) * 0.5`. The promise is now code.
+- `test/client/engine/runtime/EditorGravity.test.ts` pinned the bug outright:
+  `expect(position.y).toBeCloseTo(0.8, 5)` — a regression test that can only
+  fail if the *wrong* thing changes.
+
+**Rules:**
+
+- **A predicted body must be derived from the authority's constants, not
+  re-specified.** Client prediction and server resolution must be two reads of
+  one definition (`CLIENT_STANDING_CAPSULE_HEIGHT = PLAYER_STANDING_HALF_HEIGHT
+  * 2`), or the gap between them is a standing desync waiting for gravity.
+- **When two independently wrong numbers agree, neither can catch the other.**
+  Check a capsule dimension against the SHARED constant, not against the other
+  local number it happens to match.
+- **"Separate on purpose" is a claim that must name the reason.** If a docblock
+  says two copies of a number diverge deliberately, the next reader is entitled
+  to ask where the parity lives; here it did not exist.
+
+**Mutation-checked:** reintroducing `height: crouchRequested ? 0.9 : 1.6` fails
+3 of 3 tests in `test/network/StandingCapsuleParity.test.ts` (settle at exactly
+`surface + 0.8`, difference 0.2 every time) and 1 of 1 in `EditorGravity.test.ts`.
+
+**Not a validator rule, deliberately** — same reason as the entry above: which
+half-height a literal encodes is not visible in the syntax. The guard is the
+parity test, which pins BOTH ends of the contract — what prediction passes down
+and where it settles.
+
 ---
 
 ### The answer that arrived late (2026-10-06)

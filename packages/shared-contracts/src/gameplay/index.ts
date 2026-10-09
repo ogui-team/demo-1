@@ -20,6 +20,12 @@ export * from './frontier-loot';
 // prices a player correctly while their HUD reads zero. See the header.
 export * from './frontier-gold';
 export * from './frontier-pack';
+// The loot chest, as ONE mapping: the server builds every drop on the wire and
+// the client builds the same chest for singleplayer loot, and two copies is how
+// multiplayer drops spent months rendering a box singleplayer had already
+// replaced. See the header of `loot-drop-render.ts` for why the parts live here
+// rather than on either side.
+export * from './loot-drop-render';
 // Quests became server-authoritative on 2026-10-02, so the shapes and the
 // authored content moved here for the same reason the zone table did: the server
 // has to READ them, and a second copy of the definitions on each side is how the

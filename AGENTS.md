@@ -237,6 +237,29 @@ time. Deliberately not a validator rule — `position.y +` fires on correct code
 in the same tree, and which end of a capsule a number sits on is not visible in
 the syntax. Long form: `docs/AGENT_DOCTRINE.md` §1, "Three Y's, one player".
 
+And a fourth from 2026-10-09, same family — but here the two wrongs agreed
+with *each other*, so neither could catch the other:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| On `aurelia_frontier` the character sinks into the ground every couple of seconds while standing still; `[INPUT_REPLAY] Correction Applied` fires at the same cadence with `correctionDistance ≈ 0.11…0.2`; the live log itself carried `Pos: 181.000,3.900,128.000` — the SERVER's stance | Client prediction was internally consistent: it passed a literal total `height: 1.6` whose half (0.8) equals `PLAYER_COLLISION_RADIUS` to the digit, and the docblock on `CLIENT_CAPSULE_HALF_HEIGHT` asserted the divergence was deliberate — "the server carries its own copy … on purpose" | Server, avatar, camera and spawn ground-correction all stand at `surface + PLAYER_STANDING_HALF_HEIGHT` (1.0); prediction alone seated the capsule at `surface + 0.8`. The drawn feet stood 0.2 m *inside* the terrain, each reconciliation correction snapped the entity back up, gravity sank it again — a sawtooth whose period is the correction cadence. The "separate copy on purpose" is false: both sides read the same `PHYSICS_CONSTANTS`, with a parity test to prove it. Crouch was worse — the literal `0.9` used as a total (half 0.45) against the server's crouch half-height `0.9` |
+
+Two rules:
+
+- **A predicted body must be two reads of one definition.**
+  `CLIENT_STANDING_CAPSULE_HEIGHT = PLAYER_STANDING_HALF_HEIGHT * 2`; a capsule
+  re-specified in prediction is a standing desync waiting for gravity.
+- **Two independently wrong numbers that agree catch neither.**
+  `radius == height / 2` is a coincidence of digits, not an invariant — and
+  "separate on purpose" is a claim that owes the reader where the parity lives.
+
+Guards: `test/network/StandingCapsuleParity.test.ts` (3 tests pinning both
+ends — the height prediction passes down, and where it settles against the real
+shared terrain function), mutation-checked: restoring `? 0.9 : 1.6` fails all 3
+with "difference is 0.2"; `EditorGravity.test.ts` had pinned the bug itself at
+`toBeCloseTo(0.8)` and now asserts the shared constant. Long form:
+`docs/AGENT_DOCTRINE.md` §1, "The half-height that was the radius".
+
 And one found 2026-10-06 from a console tell rather than a broken value — the
 correct answer existed the whole time and was installed *after* the only
 consumer had asked:

@@ -763,7 +763,12 @@ export class CollisionAuthoritySystem {
     // A previous version passed the full height directly, doubling the vertical span and
     // making the floor box under the player's feet "collide" horizontally — freezing all
     // grounded movement while airborne movement (above the doubled span) stayed free.
-    const playerHalfHeight = (options.height ?? 1.6) * 0.5;
+    //
+    // The default is the SHARED standing capsule (half-height 1 → total 2), which is
+    // the number `PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT`'s docblock promises
+    // this function defaults to. Callers that omit `height` (spawn walkability, gate
+    // repulsion) resolve against the same body the server resolves against.
+    const playerHalfHeight = (options.height ?? PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT * 2) * 0.5;
     // Vertical skin: a capsule whose feet rest exactly on a box top is NOT colliding
     // with that box (standing on it). Shrink the vertical span slightly so the
     // feet-on-floor resting position is always horizontally valid.
@@ -1037,7 +1042,9 @@ export class CollisionAuthoritySystem {
       y: currentPosition.y,
       z: currentPosition.z + desiredMovement.z,
     };
-    const halfH = (options.height ?? 1.6) * 0.5;
+    // Shared standing capsule as the default (see `isPositionValid`): a caller
+    // without an explicit `height` must seat the body the way the server does.
+    const halfH = (options.height ?? PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT * 2) * 0.5;
     const feetY = currentPosition.y - halfH;
 
     // ── Heightfield resolution ───────────────────────────────────────────────

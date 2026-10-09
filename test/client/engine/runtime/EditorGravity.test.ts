@@ -1,6 +1,7 @@
 import { it, expect, vi } from 'vitest'
 import { applyInput, createMovementRuntimeState, type ApplyInputParams } from '@engine/3-network/network/NetworkMovementPrediction'
 import { CollisionAuthoritySystem } from '@engine/3-network/network/CollisionAuthoritySystem'
+import { PHYSICS_CONSTANTS } from '@engine/PhysicsConstants'
 import type { Entity } from '@engine/1-kernel/core/Entity'
 
 it('falls from a possessed spawn, lands on geometry, and falls again off a ledge', () => {
@@ -33,7 +34,12 @@ it('falls from a possessed spawn, lands on geometry, and falls again off a ledge
   applyInput(params)
   expect(position.y).toBeLessThan(8)
   for (let i = 0; i < 180; i++) applyInput(params)
-  expect(position.y).toBeCloseTo(0.8, 5)
+  // Floor top y 0 + the SHARED standing half-height (1.0) = capsule centre 1.0.
+  // This asserted 0.8 for years because the prediction passed a literal height
+  // of 1.6 (half 0.8) while server/camera/avatar all stand at +1.0 — the test
+  // froze the standing desync it was written next to. See
+  // `NetworkMovementPrediction.CLIENT_CAPSULE_HALF_HEIGHT`.
+  expect(position.y).toBeCloseTo(PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT, 5)
   expect(runtime.isAirborne).toBe(false)
   position.x = 5
   for (let i = 0; i < 30; i++) applyInput(params)

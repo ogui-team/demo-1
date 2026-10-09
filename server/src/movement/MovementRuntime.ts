@@ -289,10 +289,15 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
 }
 
 export function applyHorizontalDeceleration(vector: Vec3, deceleration: number, friction: number, step: number): Vec3 {
-  const planarSpeed = Math.sqrt(vector.x * vector.x + vector.z * vector.z);
-  if (planarSpeed <= 0.00001) {
+  // Squared zero-check first: avoids the sqrt for a stopped vector, and the
+  // single sqrt below is intentionally Math.sqrt(magSq) — Math.hypot(x, z) is
+  // ~1.5-2x slower here (measured on Node 24) and buys overflow safety this
+  // range (velocities ~ tens of m/s) never needs.
+  const magnitudeSquared = vector.x * vector.x + vector.z * vector.z;
+  if (magnitudeSquared <= 0.00001 * 0.00001) {
     return { x: 0, y: vector.y, z: 0 };
   }
+  const planarSpeed = Math.sqrt(magnitudeSquared);
 
   const speedDrop = Math.min(planarSpeed, (deceleration + planarSpeed * friction) * step);
   const nextSpeed = Math.max(0, planarSpeed - speedDrop);
@@ -305,10 +310,15 @@ export function applyHorizontalDeceleration(vector: Vec3, deceleration: number, 
 }
 
 export function clampHorizontalMagnitude(vector: Vec3, maxMagnitude: number): Vec3 {
-  const magnitude = Math.sqrt(vector.x * vector.x + vector.z * vector.z);
-  if (magnitude <= maxMagnitude || magnitude <= 0.00001) {
+  // Hot path: called 3x per player per tick. The common case is "within the
+  // limit", which needs NO root at all — compare squares and return before the
+  // sqrt. Only the rare over-limit case pays for one sqrt. Math.hypot would be
+  // slower here, not faster (measured ~1.5-2x vs sqrt on Node 24).
+  const magnitudeSquared = vector.x * vector.x + vector.z * vector.z;
+  if (magnitudeSquared <= maxMagnitude * maxMagnitude || magnitudeSquared <= 0.00001 * 0.00001) {
     return { ...vector };
   }
+  const magnitude = Math.sqrt(magnitudeSquared);
   const scale = maxMagnitude / magnitude;
   return { x: vector.x * scale, y: vector.y, z: vector.z * scale };
 }

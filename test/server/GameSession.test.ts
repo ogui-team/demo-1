@@ -546,6 +546,69 @@ describe('GameSession', () => {
     expect(broadcastOthersSpy).toHaveBeenCalledWith('player-1', expect.objectContaining({ type: 'WORLD_OBJECT_REMOVE', id: objectId }), expect.anything())
   })
 
+  it('keeps the client-requested placement id so the placer\'s own echo matches its local entity', () => {
+    const broadcastAllSpy = vi.spyOn(broadcastRuntime, 'broadcastAll')
+    gameSession.addPlayer(mockWs, 'player-1', 'Alice')
+    vi.runAllTimers()
+    broadcastAllSpy.mockClear()
+
+    const requestedId = 'entity_9_1760000000000'
+    gameSession.handleAction(mockWs, 'WORLD_OBJECT_PLACE', {
+      id: requestedId,
+      entityType: 'static_collider',
+      position: { x: 1, y: 2, z: 3 },
+      rotation: { x: 0, y: 0, z: 0 },
+      renderData: { meshType: 'box', color: 123, geometry: { width: 2, height: 2, depth: 2 } },
+    })
+
+    // The whole fix in one assertion: the echo broadcast back to the PLACER
+    // carries the id the placer already spawned its entity under. The server
+    // minting a fresh id here is what used to send every echo into
+    // `spawnOrUpdateRemoteObject`'s "new remote object" branch — a second
+    // copy on the placer's screen (the double), while the sender's later
+    // UPDATE/REMOVE named an id the server never stored (the ghost).
+    expect(broadcastAllSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'WORLD_OBJECT_PLACE',
+        object: expect.objectContaining({ id: requestedId }),
+      }),
+      expect.anything(),
+    )
+    expect(gameSession['worldObjects'].has(requestedId)).toBe(true)
+    expect(gameSession['worldObjects'].get(requestedId)?.position).toEqual({ x: 1, y: 2, z: 3 })
+  })
+
+  it('refuses a placement that reuses an id another player owns', () => {
+    // Honoring a client-chosen id is otherwise a write primitive: name
+    // someone else's id and REPLACE their prop. The gate is
+    // `canClientMutateWorldObject` in `handleAction` — an existing id whose
+    // placement owner is someone else is refused BEFORE the request reaches
+    // `createWorldObjectFromRequest`.
+    const secondWs = createMockWs()
+    gameSession.addPlayer(mockWs, 'player-1', 'Alice')
+    gameSession.addPlayer(secondWs, 'player-2', 'Bob')
+    vi.runAllTimers()
+
+    const objectId = 'entity_9_1760000000000'
+    gameSession.handleAction(mockWs, 'WORLD_OBJECT_PLACE', {
+      id: objectId,
+      entityType: 'static_collider',
+      position: { x: 1, y: 2, z: 3 },
+      rotation: { x: 0, y: 0, z: 0 },
+      renderData: { meshType: 'box', color: 123, geometry: { width: 2, height: 2, depth: 2 } },
+    })
+    gameSession.handleAction(secondWs, 'WORLD_OBJECT_PLACE', {
+      id: objectId,
+      entityType: 'static_collider',
+      position: { x: 9, y: 9, z: 9 },
+      rotation: { x: 0, y: 0, z: 0 },
+      renderData: { meshType: 'box', color: 456, geometry: { width: 9, height: 9, depth: 9 } },
+    })
+
+    expect(gameSession['worldObjects'].size).toBe(1)
+    expect(gameSession['worldObjects'].get(objectId)?.position).toEqual({ x: 1, y: 2, z: 3 })
+  })
+
   it('handles legacy WORLD_OBJECT_UPDATE and PLAYER_MODE_CHANGE actions', () => {
     const broadcastOthersSpy = vi.spyOn(broadcastRuntime, 'broadcastOthers')
     const broadcastAllSpy = vi.spyOn(broadcastRuntime, 'broadcastAll')

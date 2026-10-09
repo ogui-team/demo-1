@@ -50,7 +50,7 @@ export function createWorldObjectFromRequest(
   }
 
   return {
-    id: nextWorldObjectId(actorId),
+    id: readRequestedWorldObjectId(data.id) ?? nextWorldObjectId(actorId),
     entityType,
     position: readWorldObjectVector(data.position, { x: 0, y: 1, z: 0 }, readFiniteNumber),
     rotation: readWorldObjectVector(data.rotation, { x: 0, y: 0, z: 0 }, readFiniteNumber),
@@ -60,6 +60,47 @@ export function createWorldObjectFromRequest(
       ? { ...(data.metadata as Record<string, unknown>) }
       : undefined,
   };
+}
+
+/** Longest id a client may ask its own placement to carry. */
+const MAX_REQUESTED_WORLD_OBJECT_ID_LENGTH = 128;
+
+/**
+ * The id a client asked its OWN placement to carry, or null to mint one.
+ *
+ * WHY THIS IS ACCEPTED AT ALL — THE DOUBLE-SPAWN ROOT
+ * ---------------------------------------------------
+ * Every client edge spawns the entity FIRST, at its local id
+ * (`EntityManager`: `entity_<n>_<epoch>`), and then sends
+ * `WORLD_OBJECT_PLACE` with that id — `PrefabPlacementSystem.finalizePlacedEntity`,
+ * `ObjectCreatorSystem.spawn`, and `EditorAuthorityCoordinator` all do. The
+ * server used to ignore it and mint `world_object_<session>_<actor>_<seq>`,
+ * then `broadcastAll` the result back to the sender. The sender's own echo
+ * therefore carried an id no local entity matched, so
+ * `spawnOrUpdateRemoteObject` took its "new remote object" branch and built a
+ * SECOND copy beside the one already on screen — the editor's double spawn.
+ * The same mismatch silently broke everything that followed: the sender's
+ * later `WORLD_OBJECT_UPDATE` / `_REMOVE` name the local id the server never
+ * stored, so moves never replicated and removes never removed — ghosts.
+ *
+ * Honoring the requested id closes the loop: echo id == local id == the id in
+ * every subsequent message the sender produces, so the echo lands in
+ * `applyRemoteUpdate` instead of the spawn branch. The id is a KEY, not
+ * state: the object's content is still built and validated by
+ * `createWorldObjectFromRequest`, and the write is still gated by
+ * `canClientMutateWorldObject` at the call site, which refuses an id that
+ * exists and belongs to someone else. The lobby path — which has no
+ * ownership model yet — gates on existence alone before creating.
+ *
+ * Validated like every other remote read in this file: a bounded string in a
+ * boring charset, or null and fall back to the mint.
+ */
+export function readRequestedWorldObjectId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const id = value.trim();
+  if (id.length === 0 || id.length > MAX_REQUESTED_WORLD_OBJECT_ID_LENGTH) return null;
+  if (!/^[A-Za-z0-9_.:-]+$/.test(id)) return null;
+  return id;
 }
 
 function readWorldObjectComponents(value: unknown): Record<string, Record<string, unknown>> | undefined {

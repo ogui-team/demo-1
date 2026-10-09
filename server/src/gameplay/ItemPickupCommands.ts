@@ -24,6 +24,7 @@
  * window.
  */
 
+import { buildLootChestRenderData } from '@shared/contracts';
 import { type WorldObjectState } from '../world/WorldObjects';
 import { type Vec3 } from '../sessionContracts';
 
@@ -237,11 +238,12 @@ export function buildDropWorldObject(
     entityType: 'pickup',
     position: { ...position },
     rotation: { x: 0, y: 0, z: 0 },
-    renderData: {
-      meshType: 'box',
-      color: 0xd8b048,
-      geometry: { width: 0.35, height: 0.35, depth: 0.35 },
-    },
+    // The shared chest, not a placeholder box. `buildLootChestRenderData` is
+    // the ONE definition this payload and the client's singleplayer chest
+    // (`FrontierGroundDropSystem.buildChestDef`) are both built from — see
+    // `loot-drop-render.ts` for how the two copies drifted apart. The bounds
+    // ride along so `getWorldObjectHalfExtents` never has to default them to 1.
+    renderData: buildLootChestRenderData(),
     metadata: {
       kind: 'loot_drop',
       itemId,

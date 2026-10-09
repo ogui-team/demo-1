@@ -37,6 +37,7 @@
  * picked up and leaves a ghost behind that can never be collected again.
  */
 
+import { LOOT_CHEST_COLOR, buildLootChestParts } from '@shared/contracts';
 import { createRenderComponent } from '../../game/components/RenderComponent';
 import { createInteractableComponent } from '../components/InteractableComponent';
 import type { Component, SpawnDef } from '../../game/ObjectCreatorSystem';
@@ -82,7 +83,11 @@ const BEAM_RADIUS_BOTTOM = 0.11;
 const GOLD_COLOR = 0xd8a531;
 const BEAM_GOLD = 0xffd873;
 const BEAM_ITEM = 0x9fd8ff;
-const CHEST_COLOR = 0x6b4a2a;
+// The chest's colour and parts are the SHARED definition
+// (`LOOT_CHEST_COLOR` / `buildLootChestParts`), not a copy of it: the server
+// builds multiplayer drops from the same data, and two copies is how
+// multiplayer spent months rendering a box while singleplayer rendered a
+// chest. See `shared-contracts/src/gameplay/loot-drop-render.ts`.
 
 // ── Loot spill kinematics ─────────────────────────────────────────────────────
 
@@ -1266,7 +1271,7 @@ function buildChestDef(pending: FrontierLootPending, position: Vec3): SpawnDef {
       entityType: 'WorldItem',
       networked: false,
       transform: baseTransform(position),
-      components: [createRenderComponent('box', CHEST_COLOR, { width: 0.7, height: 0.5, depth: 0.5 })],
+      components: [createRenderComponent('box', LOOT_CHEST_COLOR, { width: 0.7, height: 0.5, depth: 0.5 })],
     };
   }
   return {
@@ -1275,13 +1280,11 @@ function buildChestDef(pending: FrontierLootPending, position: Vec3): SpawnDef {
     networked: false,
     transform: baseTransform(position),
     components: [
-      createRenderComponent('composite', CHEST_COLOR, {}, {
-        compositeParts: [
-          { type: 'box', color: '#5c3f22', scale: [0.70, 0.44, 0.52], position: [0, 0.22, 0] },
-          { type: 'box', color: '#7a5430', scale: [0.76, 0.16, 0.58], position: [0, 0.50, 0] },
-          { type: 'box', color: '#c9a227', scale: [0.10, 0.20, 0.06], position: [0, 0.34, -0.27], animation: 'float' },
-          { type: 'box', color: '#8a8f96', scale: [0.08, 0.10, 0.05], position: [0, 0.34, -0.27] },
-        ],
+      createRenderComponent('composite', LOOT_CHEST_COLOR, {}, {
+        // The shared parts, not a second copy of them — this is the same
+        // chest the server puts on the wire for multiplayer drops, and the
+        // reason both ends can be fixed in one place.
+        compositeParts: buildLootChestParts(),
       }),
       asComponent(createInteractableComponent({
         interactionType: 'item',

@@ -449,21 +449,25 @@ describe('visual correction converges the armed position error', () => {
 
   it('converges through a wall — the real collision resolver never reverts a correction', () => {
     // `freeplay_test` ships a north wall spanning z 13.5–14.5 on a floor whose
-    // top is y 0 (see `CollisionAuthoritySystem.test.ts`). Stand the client at
-    // z 13.0 and put the server at z 16.0, so the correction has to walk the
-    // body through 1 m of solid masonry.
+    // top is y 0 (see `CollisionAuthoritySystem.test.ts`). A standing capsule
+    // rests at CENTRE y 1.0 (floor top + `PLAYER_STANDING_HALF_HEIGHT` — the
+    // same stance server, camera and avatar use; this scenario stood at 0.8,
+    // the old prediction-only half-height). Stand the client at z 13.0 and put
+    // the server at z 16.0, so the correction has to walk the body through
+    // 1 m of solid masonry.
     const collision = new CollisionAuthoritySystem()
-    const client = { x: 2, y: 0.8, z: 13 }
-    const server = { x: 2, y: 0.8, z: 16 }
+    const STANDING_CAPSULE_HEIGHT = PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT * 2
+    const client = { x: 2, y: 1, z: 13 }
+    const server = { x: 2, y: 1, z: 16 }
 
     // The wall really is between them, and the client really is clear of it.
-    expect(collision.isPositionValid(client, 0.4, { height: 1.6 })).toBe(true)
-    expect(collision.isPositionValid({ ...client, z: 14 }, 0.4, { height: 1.6 })).toBe(false)
+    expect(collision.isPositionValid(client, 0.4, { height: STANDING_CAPSULE_HEIGHT })).toBe(true)
+    expect(collision.isPositionValid({ ...client, z: 14 }, 0.4, { height: STANDING_CAPSULE_HEIGHT })).toBe(false)
     // The resolver REFUSES the step rather than sliding past or pushing the
     // body back out: `resolveMovement` has no path that moves a body against
     // the direction it was asked to go.
     expect(
-      collision.resolveMovement(client, { x: 0, y: 0, z: 0.6 }, 0.4, { height: 1.6 }).z,
+      collision.resolveMovement(client, { x: 0, y: 0, z: 0.6 }, 0.4, { height: STANDING_CAPSULE_HEIGHT }).z,
     ).toBe(0)
 
     const harness = createHarness({

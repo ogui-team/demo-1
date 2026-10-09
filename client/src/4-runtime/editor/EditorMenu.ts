@@ -14,7 +14,7 @@ import { editorError, editorInfo, editorLog, editorWarn } from './EditorLogger';
 
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
-import { Entity, initializeEntityAttributes, getEntityAttributes, setHitbox, setScriptGate, setInvisible, EntityAttributes as EntityAttributesType } from '@engine/1-kernel/core/public-api';
+import { Entity, initializeEntityAttributes, getEntityAttributes, setHitbox, setScriptGate, setInvisible, EntityAttributes as EntityAttributesType, setContext, getContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { createClosablePanel } from '../ui/ClosablePanel';
 import { saveLevelToStorage } from '../ui/LevelPersistence';
@@ -27,6 +27,14 @@ export interface EditorMenuConfig {
   hotkey?: string;
   enableLogging?: boolean;
 }
+
+/**
+ * The physgun's inventory id, spelled exactly as the catalog spells it
+ * (`InventoryGridManager`'s definition, `ToolbarSystem.PHYSGUN_ITEM`,
+ * `DriftBombLocalController`'s offline seeds). No shared constant exists to
+ * import — the id itself is the contract.
+ */
+const PHYSGUN_TOOL_ITEM_ID = 'physgun_tool';
 
 export interface EditorSpawnEntry extends SpawnLibraryMetadata {
   spawn: (position: { x: number; y: number; z: number }) => Entity | null;
@@ -71,6 +79,13 @@ export class EditorMenu {
   private previewAnimationHandle: number | null = null;
   /** Spawn entry whose preview is currently hovered (animated); null = none. */
   private hoveredSpawnEntryId: string | null = null;
+  /**
+   * True when `open()` took the input context away from `'game'` and `close()`
+   * therefore owes it a restore. Set ONLY in that case: opening over an
+   * overlay that already owns a non-`'game'` context must not steal that
+   * context, and closing must not hand `'game'` to a session that never had it.
+   */
+  private pendingContextRestore = false;
   private readonly spawnButtonStyle = `
     padding:12px;cursor:pointer;text-align:left;
     font-family:'Courier New',Courier,monospace;font-size:11px;
@@ -223,12 +238,36 @@ export class EditorMenu {
    */
   open(): void {
     if (this.menuElement) {
+      // ─ POINTER LOCK: release the cursor while the panel is up ────────────
+      //
+      // `setContext` is the release — NOT a bare `document.exitPointerLock()`.
+      // `InputRouter.syncPointerLockForContext` drops the lock for any
+      // non-'game' context, and decisively: `InputContextManager`'s
+      // click-to-relock fallback only fires while the context IS 'game'. A raw
+      // exit (the DebugMenu pattern) is undone by the very next click — the
+      // cursor re-captures while this panel is still open, which is the bug
+      // this replaced.
+      //
+      // 'editor' rather than 'ui': in editor mode this is a no-op (the context
+      // is already 'editor' and the gizmo keeps working exactly as before); in
+      // play mode it hands canvas events to the editor tools this panel drives
+      // — the GIZMO hint below is 'editor'-context behavior — while routing
+      // physgun, combat and movement away, so a click on the panel cannot fire
+      // a weapon. 'ui' would freeze the gizmo alongside them.
+      if (getContext() === 'game') {
+        this.pendingContextRestore = true;
+        setContext('editor');
+      }
       this.menuElement.style.display = 'flex';
       this.isOpen = true;
       // Preview canvases were torn down on close; rebuild + re-arm the
       // (visibility-gated) preview loop for the newly visible panel.
       this.renderSpawnCatalog();
       this.startPreviewLoop();
+      // Inventory may have changed since the last open (loot, vendors, another
+      // grant) — the TOOLS strip must answer from the live grid, not its
+      // construction-time state.
+      this.refreshToolsStatus();
 
       if (this.config.enableLogging) {
         editorLog('[EditorMenu] Opened');
@@ -247,6 +286,17 @@ export class EditorMenu {
       // Hard teardown: the preview loop must never cost frames while the
       // panel is closed (this was the original always-on RAF leak).
       this.disposePreviewRenderers();
+
+      // ─ Restore normal in-game input — the half `open()` took ─────────────
+      // The authoritative context answers 'game' during a play session and
+      // 'editor' otherwise, so a menu opened in editor mode changes nothing.
+      // Back in 'game' the lock FSM is IN_GAME_PENDING_CLICK (the lock went
+      // with the context at open), so the next click on the view re-captures
+      // the pointer — the standard click-to-look gesture.
+      if (this.pendingContextRestore) {
+        this.pendingContextRestore = false;
+        setContext(Engine.getAuthoritativeInputContext());
+      }
 
       if (this.config.enableLogging) {
         editorLog('[EditorMenu] Closed');
@@ -334,6 +384,7 @@ export class EditorMenu {
       text-transform:uppercase;
     `;
     const dangerBtn = `${btnBase}background:rgba(200,50,50,0.07);color:#e87070;border:1px solid rgba(200,50,50,0.32);`;
+    const toolBtn = `${btnBase}background:rgba(70,110,150,0.12);color:#9dc3e8;border:1px solid rgba(70,110,150,0.45);`;
     const closeBtn = `padding:5px 12px;cursor:pointer;font-family:'Courier New',Courier,monospace;font-size:12px;letter-spacing:1px;background:transparent;color:#727272;border:1px solid rgba(80,80,80,0.4);transition:color 0.12s,border-color 0.12s;`;
 
     this.menuElement.innerHTML = `
@@ -367,8 +418,10 @@ export class EditorMenu {
         </div>
       </div>
 
-      <!-- gizmo hint -->
-      <div style="
+      <!-- interaction hint: ONE strip. The hotkey and resize facts already
+           live in the header above — a second box repeating them was pure
+           duplication, and two stacked boxes pushed the library down. -->
+      <div id="editor-hints" style="
         margin:12px 14px 0;padding:8px 12px;
         background:rgba(40,40,40,0.5);
         border:1px solid rgba(60,60,60,0.5);
@@ -379,17 +432,9 @@ export class EditorMenu {
         &nbsp;·&nbsp; Click object to select
         &nbsp;·&nbsp; Drag axis arrows to transform
         &nbsp;·&nbsp; Click gizmo to cycle MOVE / ROTATE / SCALE
-      </div>
-      <div style="
-        margin:10px 14px 0;padding:8px 12px;
-        background:rgba(40,40,40,0.5);
-        border:1px solid rgba(60,60,60,0.5);
-        border-left:2px solid rgba(100,100,100,0.6);
-        font-size:10px;line-height:1.8;color:#606060;letter-spacing:0.5px;
-      ">
-        <span style="color:#a0a0a0;letter-spacing:1px;">EDITOR</span>
-        &nbsp;·&nbsp; Press <strong>${(this.config.hotkey ?? 'm').toUpperCase()}</strong> to toggle editor menu
-        &nbsp;·&nbsp; Drag right edge to resize
+        <span style="color:#484848;">&nbsp;|&nbsp;</span>
+        <span style="color:#a0a0a0;letter-spacing:1px;">MOUSE</span>
+        &nbsp;·&nbsp; Free while this panel is open — click the view after closing to recapture
       </div>
 
       <!-- spawn section -->
@@ -415,6 +460,19 @@ export class EditorMenu {
               </div>
             </div>
           </div>
+      </div>
+
+      <!-- tools section -->
+      <div id="editor-tools" style="margin:0;padding:12px 14px 14px;border-bottom:1px solid rgba(60,60,60,0.5);">
+        <div style="font-size:9px;letter-spacing:3px;color:#606060;margin-bottom:8px;">TOOLS</div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <button id="editor-physgun-btn" style="${toolBtn}">GIVE PHYSGUN</button>
+          <div id="editor-physgun-status" style="font-size:10px;color:#626262;letter-spacing:0.5px;line-height:1.5;flex:1 1 180px;">
+            Adds physgun_tool to your inventory and readies it for use.
+          </div>
+        </div>
+      </div>
+
       <div id="editor-entity-list" style="margin:0;padding:12px 14px 14px;border-bottom:1px solid rgba(60,60,60,0.5);">
         <div style="font-size:9px;letter-spacing:3px;color:#606060;margin-bottom:8px;">SCENE ENTITIES</div>
         <div id="editor-entity-items" style="
@@ -457,12 +515,17 @@ export class EditorMenu {
       });
     };
     addHover('#editor-delete-btn,#editor-clear-all-btn', 'rgba(200,50,50,0.18)', 'rgba(200,50,50,0.07)');
+    addHover('#editor-physgun-btn', 'rgba(90,140,190,0.26)', 'rgba(70,110,150,0.12)');
     const cb = this.menuElement.querySelector<HTMLElement>('#editor-close-btn');
     cb?.addEventListener('mouseenter', () => { if(cb){ cb.style.color='#c0c0c0'; cb.style.borderColor='rgba(120,120,120,0.5)'; } });
     cb?.addEventListener('mouseleave', () => { if(cb){ cb.style.color='#727272'; cb.style.borderColor='rgba(80,80,80,0.4)'; } });
 
     this.containerElement.appendChild(this.menuElement);
-    this.closePanelDispose = createClosablePanel(this.menuElement);
+    // The panel has FOUR close paths (this ✕, the ClosablePanel's button,
+    // Escape, backdrop click) — all four must run `close()`, because hiding
+    // without the input-context restore leaves the cursor captured behind a
+    // panel that is no longer there.
+    this.closePanelDispose = createClosablePanel(this.menuElement, () => this.close());
     this.attachEventListeners();
     this.renderSpawnCatalog();
     this.refreshEntityList();
@@ -541,6 +604,69 @@ export class EditorMenu {
         this.clearAll();
       }
     });
+
+    // TOOLS: physgun grant
+    const physgunBtn = this.menuElement!.querySelector('#editor-physgun-btn');
+    physgunBtn?.addEventListener('click', () => this.grantPhysgun());
+  }
+
+  /**
+   * Grant the physgun from the editor — all three parts of possession, because
+   * each one alone is inert:
+   *
+   * 1. The inventory entry. The toolbar deliberately does NOT slot it (see
+   *    `ToolbarSystem.isEligibleToolbarItem` — the physgun is not a keybind),
+   *    but the item is what "held" means everywhere else (loot, vendor, seeds).
+   * 2. `setPhysGunModeAvailable(true)` — the reversible mode policy. A launch
+   *    mode that did not offer the tool must be able to gain it here, which is
+   *    the exact reversibility `PhysGunSystem.setModeAvailable` documents.
+   * 3. `activate()` — ready to use immediately. It self-enables outside a play
+   *    session and checks the policy set just above.
+   *
+   * Re-clicking is idempotent: the item is only added when absent (mirroring
+   * `ToolbarSystem.grantStartingTools`), and activation just re-asserts.
+   */
+  private grantPhysgun(): void {
+    const inventory = Engine.getInventoryGridManager();
+    if (!inventory) {
+      editorWarn('[EditorMenu] Physgun not granted: this session has no inventory');
+      this.refreshToolsStatus();
+      return;
+    }
+    const held = (inventory.getInventory()?.items ?? []).some((item) => item.itemId === PHYSGUN_TOOL_ITEM_ID);
+    if (!held) {
+      const leftover = inventory.addItemLocal(PHYSGUN_TOOL_ITEM_ID, 1);
+      if (leftover > 0) {
+        editorWarn('[EditorMenu] Physgun not granted: inventory is full');
+        this.refreshToolsStatus();
+        return;
+      }
+    }
+    Engine.setPhysGunModeAvailable(true);
+    Engine.getPhysGunSystem()?.activate();
+    editorInfo('[EditorMenu] Physgun ready — Shift+G toggles grab mode, click to grab, wheel to reach.');
+    this.refreshToolsStatus();
+  }
+
+  /**
+   * Reflect live inventory state in the TOOLS strip. Called on every open as
+   * well as after a grant: the grid can change while the panel is closed
+   * (loot, vendors, another grant path), and a status line computed once at
+   * construction would drift into a lie.
+   */
+  private refreshToolsStatus(): void {
+    const statusEl = this.menuElement?.querySelector<HTMLElement>('#editor-physgun-status');
+    const btn = this.menuElement?.querySelector<HTMLElement>('#editor-physgun-btn');
+    if (!statusEl || !btn) return;
+    const items = Engine.getInventoryGridManager()?.getInventory()?.items ?? [];
+    const held = items.some((item) => item.itemId === PHYSGUN_TOOL_ITEM_ID);
+    if (held) {
+      btn.textContent = 'PHYSGUN READY';
+      statusEl.textContent = 'In your inventory — Shift+G toggles grab mode, click to grab, wheel to reach.';
+    } else {
+      btn.textContent = 'GIVE PHYSGUN';
+      statusEl.textContent = 'Adds physgun_tool to your inventory and readies it for use.';
+    }
   }
 
   private initializeBuiltinSpawnEntries(): void {
@@ -891,10 +1017,23 @@ export class EditorMenu {
     canvas.style.display = 'none';
     document.body.appendChild(canvas);
 
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    renderer.setClearColor(0x090909, 1);
-    renderer.setSize(canvas.width, canvas.height, false);
-    renderer.setPixelRatio(window.devicePixelRatio ?? 1);
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+      renderer.setClearColor(0x090909, 1);
+      renderer.setSize(canvas.width, canvas.height, false);
+      renderer.setPixelRatio(window.devicePixelRatio ?? 1);
+    } catch (err) {
+      // No WebGL context — headless test environment, blocked GPU, browser
+      // policy. 3D previews are decoration on a DOM panel: failing to build
+      // them must not stop the menu from opening (the exception used to
+      // propagate straight out of `open()` and take the whole panel with it).
+      // Orphan the canvas already attached above and report the degradation
+      // rather than swallowing it silently.
+      canvas.remove();
+      editorWarn(`[EditorMenu] 3D previews disabled: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
 
     this.previewRendererCanvas = canvas;
     this.previewRenderer = renderer;

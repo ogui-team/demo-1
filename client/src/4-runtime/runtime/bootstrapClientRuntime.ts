@@ -144,6 +144,9 @@ import {
 import { LifecycleOrchestrator } from '../debug/LifecycleOrchestrator';
 import { KernelMovementIntegration } from './bootstrap/KernelMovementIntegration';
 import { InventoryHudSyncHub } from './bootstrap/InventoryHudSyncHub';
+import { parseGameplayDebugAutostart } from './bootstrap/runtimeAutostart';
+import { wireAbilityVfxBindings } from './bootstrap/runtimeVfxBindings';
+import { wireInitialMapSync } from './bootstrap/runtimeContentSync';
 import { DODStateBridge } from './bootstrap/DODStateBridge';
 import { TitanBenchmarkOverlay } from '../diagnostics/debug/TitanBenchmarkOverlay';
 import { createEditorAuthorityCoordinator, createRuntimeDiagnosticsCoordinator } from './bootstrap/coordinatorFactories';
@@ -351,25 +354,7 @@ async function installMinecraftSliceWhenReady(attempts = 150): Promise<boolean> 
   return false;
 }
 
-function parseGameplayDebugAutostart(): {
-  enabled: boolean;
-  backend: 'legacy' | 'rapier' | null;
-  seed: string | null;
-} {
-  try {
-    const query = new URLSearchParams(window.location.search);
-    const autostart = query.get('autostart');
-    const enabled = autostart === 'driftbomb' || autostart === 'driftbomb_debug';
-    const backendRaw = (query.get('physicsBackend') ?? '').toLowerCase();
-    const backend = backendRaw === 'rapier' || backendRaw === 'legacy'
-      ? backendRaw
-      : null;
-    const seed = query.get('seed');
-    return { enabled, backend, seed };
-  } catch {
-    return { enabled: false, backend: null, seed: null };
-  }
-}
+
 
 export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // Only initialize once
@@ -950,6 +935,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     entityRenderer: Engine.getEntityRenderer()!,
     prefabSystem: {
       createByEntityType: (...args) => prefabSystem.createByEntityType(...args),
+      findPrefabNameByEntityType: (entityType) => prefabSystem.findPrefabNameByEntityType(entityType),
     },
     collisionAuthority: collisionAuthoritySystem,
     stateStore: stateManager,
@@ -1439,58 +1425,9 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     Engine.registerRuntimeSystem('titanContentPipeline', titanContentPipeline, 'phase5');
   }
 
-  const onInitialMapSync = ({ mapData }: { mapData: any }) => {
-    if (!mapData || typeof mapData !== 'object') {
-      console.error('[bootstrapClientRuntime] Ignoring invalid initial map sync payload', { mapData });
-      return;
-    }
-    console.info('[bootstrapClientRuntime] Applying initial map sync', {
-      entityCount: Array.isArray(mapData.entities) ? mapData.entities.length : null,
-      hasScene: !!mapData.scene,
-      hasSceneRoot: !!mapData.sceneRoot,
-    });
-    const productionResult = titanContentPipeline?.applyNetworkProductionSync(mapData.productionSync ?? null);
-    if (productionResult && !productionResult.accepted) {
-      console.error('[bootstrapClientRuntime] Rejected world production sync', productionResult.reason);
-      return;
-    }
-    try {
-      sceneSerializationSystem?.deserializeScene(mapData, {
-        authority: 'replicated',
-        skipAuthoritySync: true,
-      });
-    } catch (error) {
-      console.error('[bootstrapClientRuntime] Initial map sync failed', error);
-    }
-  };
-  mpClient.on('initial_map_sync', onInitialMapSync);
-  runtimeTeardownRegistry.register(() => {
-    mpClient.off('initial_map_sync', onInitialMapSync);
-  });
 
-  runtimeTeardownRegistry.register(gameBus.on('ABILITY_PROJECTILE_SPAWNED', (payload: { abilityId?: string; position?: { x: number; y: number; z: number } }) => {
-    if (payload.abilityId !== 'ability_fireball' || !payload.position) {
-      return;
-    }
-
-    vfxSystem.playPreset('spawnBurst', payload.position);
-  }));
-
-  runtimeTeardownRegistry.register(gameBus.on('ABILITY_PROJECTILE_IMPACT', (payload: { abilityId?: string; position?: { x: number; y: number; z: number } }) => {
-    if (payload.abilityId !== 'ability_fireball' || !payload.position) {
-      return;
-    }
-
-    vfxSystem.playPreset('fireballImpactBurst', payload.position);
-    audioSystem.playOneShotAt('fireball_impact', payload.position, {
-      category: 'weapon',
-      volume: 0.18,
-      maxDist: 28,
-      toneHz: 220,
-      toneDurationMs: 220,
-      waveform: 'sawtooth',
-    });
-  }));
+  runtimeTeardownRegistry.register(wireInitialMapSync(mpClient, titanContentPipeline, sceneSerializationSystem));
+  runtimeTeardownRegistry.register(wireAbilityVfxBindings(vfxSystem, audioSystem));
 
   const runtimeOverlayCoordinator = new RuntimeOverlayCoordinator({
     debugManager,

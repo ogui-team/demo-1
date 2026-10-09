@@ -2385,11 +2385,11 @@ export class GameSession {
     //
     // `upsertDynamicCollider` feeds `CollisionAuthoritySystem.getMovementBlockingBoxes`,
     // and `isPositionValid` computes dx = dz = 0 for any candidate position inside
-    // the box, so a 0.35 m box at the actor's own feet (which is where
-    // `_handleInventoryDrop` places it — the position is the server's decision) makes
-    // every nearby candidate invalid: the player drops an item and cannot walk away
-    // until they pick it back up. A corpse's drop did the same to anyone within
-    // `PLAYER_COLLISION_RADIUS`.
+    // the box, so a drop-sized collider at the actor's own position (which is
+    // where `_handleInventoryDrop` places it — the position is the server's
+    // decision) makes every nearby candidate invalid: the player drops an item
+    // and cannot walk away until they pick it back up. A corpse's drop did the
+    // same to anyone within `PLAYER_COLLISION_RADIUS`.
     //
     // Nothing needs the collider: the pickup range check compares the actor to the
     // drop's POSITION, and the client creates the drop without a collider too — a

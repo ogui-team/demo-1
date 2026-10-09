@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { buildLootChestParts, buildLootChestRenderData, LOOT_CHEST_COLOR } from '@shared/contracts'
 import { WorldObjectAuthorityService } from '@engine/gameplay/game/WorldObjectAuthorityService'
 
 /**
@@ -132,14 +133,20 @@ function makeHarness(): Harness {
   return { service, entities, synced, prefabLookups, droppedEvents, colliders }
 }
 
-/** Exactly the shape `buildDropWorldObject` puts on the wire. */
+/**
+ * Exactly the shape `buildDropWorldObject` puts on the wire — built from the
+ * SHARED chest definition rather than restated here, so these tests can never
+ * drift away from the payload the server actually sends: the server test pins
+ * `buildDropWorldObject` to `buildLootChestRenderData()`, and this fixture IS
+ * `buildLootChestRenderData()`.
+ */
 function serverDrop(overrides: Record<string, unknown> = {}) {
   return {
     id: 'drop-7',
     entityType: 'pickup',
     position: { x: 12, y: 0.2, z: -4 },
     rotation: { x: 0, y: 0, z: 0 },
-    renderData: { meshType: 'box', color: 0xd8b048, geometry: { width: 0.35, height: 0.35, depth: 0.35 } },
+    renderData: buildLootChestRenderData(),
     metadata: { kind: 'loot_drop', itemId: 'weapon_pistol', quantity: 2, availableAt: 0 },
     ...overrides,
   }
@@ -180,7 +187,7 @@ describe('WorldObjectAuthorityService — server-placed drops', () => {
     // The render component is what `EntityRenderer.syncEntity` builds a mesh from,
     // so the drop has to carry the server's own renderData — not a default box.
     const render = entity.getComponent('render')?.data as Record<string, unknown>
-    expect(render.color).toBe(0xd8b048)
+    expect(render.color).toBe(LOOT_CHEST_COLOR)
   })
 
   it('maps the local entity to the SERVER drop id, so `dropIdFor` can address it', () => {
@@ -334,6 +341,131 @@ describe('WorldObjectAuthorityService — server-placed drops', () => {
     // Absent, so `EntityRenderer`'s own default applies — not our idea of one.
     expect('segments' in geometry).toBe(false);
     expect('radialSegments' in geometry).toBe(false);
+  })
+
+  it('lifts composite parts to the top level, where EntityRenderer reads them', () => {
+    const { service, entities } = makeHarness()
+
+    const result = service.spawnOrUpdateRemoteObject(serverDrop() as never)!
+    const render = entities.get(result.localEntityId)!.getComponent('render')!.data as {
+      meshType: string;
+      compositeParts?: unknown[];
+      geometry: Record<string, unknown>;
+    };
+
+    // THE convention seam, and the reason this fix is more than a data swap.
+    // The wire nests the parts in `geometry` (`buildLootChestRenderData`,
+    // `RenderDataPreview`); `createCompositeObject` reads
+    // `data.compositeParts` at the TOP. Without the lift the renderer gets
+    // `buildCompositeObject(undefined)` — the grey 1×1 fallback cube, which is
+    // worse than the plain box this path used to render. Mutation-checked:
+    // delete the lift and this fails while every other test stays green.
+    expect(render.meshType).toBe('composite');
+    expect(render.compositeParts).toEqual(buildLootChestParts());
+    // Kept in `geometry` as well: that is where the wire put it and where the
+    // preview path looks, so the hoist must not take it away from them.
+    expect(render.geometry.compositeParts).toEqual(buildLootChestParts());
+  })
+
+  it('downgrades a composite with no usable parts to a box on the server bounds', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { service, entities } = makeHarness()
+
+    const result = service.spawnOrUpdateRemoteObject(serverDrop({
+      renderData: {
+        meshType: 'composite',
+        color: LOOT_CHEST_COLOR,
+        geometry: { width: 0.76, height: 0.58, depth: 0.59, compositeParts: 'not-an-array' },
+      },
+    }) as never)!
+    const render = entities.get(result.localEntityId)!.getComponent('render')!.data as {
+      meshType: string;
+      compositeParts?: unknown[];
+      geometry: Record<string, unknown>;
+    };
+
+    // `buildCompositeObject(undefined)` would be the grey cube; a box on the
+    // server's own bounds is chest-sized and chest-coloured instead. And the
+    // refusal is said out loud — a payload this wrong must stay observable.
+    expect(render.meshType).toBe('box');
+    expect(render.compositeParts).toBeUndefined();
+    expect(render.geometry.width).toBe(0.76);
+    expect(warn).toHaveBeenCalledWith(
+      '[WorldObjectAuthorityService] Composite drop has no usable parts; rendering a box instead',
+      { received: 'string' },
+    );
+  })
+
+  it('rejects malformed composite parts and keeps the valid ones', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { service, entities } = makeHarness()
+
+    const result = service.spawnOrUpdateRemoteObject(serverDrop({
+      renderData: {
+        meshType: 'composite',
+        color: LOOT_CHEST_COLOR,
+        geometry: {
+          compositeParts: [
+            { type: 'box', color: '#5c3f22', scale: [0.7, 0.44, 0.52], position: [0, 0.22, 0] },
+            { type: 'monkey', color: '#ffffff', scale: [1, 1, 1], position: [0, 0, 0] },
+            { type: 'box', color: 0xffffff, scale: [1, 1, 1], position: [0, 0, 0] },
+            { type: 'box', color: '#fff', scale: [Number.NaN], position: null },
+            'garbage',
+          ],
+        },
+      },
+    }) as never)!
+    const render = entities.get(result.localEntityId)!.getComponent('render')!.data as {
+      meshType: string;
+      compositeParts?: Array<{ position: readonly [number, number, number] }>;
+    };
+
+    // Four different ways to be wrong — unknown type, non-string colour,
+    // malformed vector, not an object at all — and each costs only ITS OWN
+    // part. A NaN reaching `mesh.position.set` would poison the matrix with
+    // no error anywhere, which is why the residual is "throw this entry away"
+    // and never a coerced triple.
+    expect(render.meshType).toBe('composite');
+    expect(render.compositeParts).toHaveLength(1);
+    expect(render.compositeParts![0].position).toEqual([0, 0.22, 0]);
+    expect(warn).toHaveBeenCalledWith(
+      '[WorldObjectAuthorityService] Dropped unusable remote composite parts',
+      { rejected: 4, overCap: 0, kept: 1 },
+    );
+  })
+
+  it('caps the part count so one packet cannot allocate a mesh storm', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { service, entities } = makeHarness()
+
+    // `createWorldObjectFromRequest` copies `geometry` verbatim from whichever
+    // client authored the place, and every part below would become a Mesh with
+    // its own geometry and material — on every client in the session, from one
+    // packet. Same threat model as the tessellation clamp above it.
+    const result = service.spawnOrUpdateRemoteObject(serverDrop({
+      renderData: {
+        meshType: 'composite',
+        color: LOOT_CHEST_COLOR,
+        geometry: {
+          compositeParts: Array.from({ length: 500 }, (_, i) => ({
+            type: 'box',
+            color: '#5c3f22',
+            scale: [0.1, 0.1, 0.1],
+            position: [i * 0.1, 0, 0],
+          })),
+        },
+      },
+    }) as never)!
+    const render = entities.get(result.localEntityId)!.getComponent('render')!.data as {
+      compositeParts?: unknown[];
+    };
+
+    expect(render.compositeParts!.length).toBeLessThanOrEqual(24);
+    expect(render.compositeParts!.length).toBeGreaterThan(0);
+    expect(warn).toHaveBeenCalledWith(
+      '[WorldObjectAuthorityService] Dropped unusable remote composite parts',
+      { rejected: 0, overCap: 476, kept: 24 },
+    );
   })
 
   it('caps a quantity that would become a per-unit allocation loop', () => {

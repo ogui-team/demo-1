@@ -259,8 +259,8 @@ export class WorldObjectStore {
       return { accepted: true, object, clamped: false };
     }
 
-    const distance = distanceBetween(holderPosition, object.position);
-    if (distance > WORLD_OBJECT_GRAB_RANGE_METERS) {
+    const distanceSquared = distanceSquaredBetween(holderPosition, object.position);
+    if (distanceSquared > WORLD_OBJECT_GRAB_RANGE_METERS * WORLD_OBJECT_GRAB_RANGE_METERS) {
       return { accepted: false, reason: 'out_of_range' };
     }
 
@@ -450,10 +450,20 @@ export function objectHalfExtents(object: WorldObjectState): Vec3 {
 }
 
 function distanceBetween(a: Vec3, b: Vec3): number {
+  return Math.sqrt(distanceSquaredBetween(a, b));
+}
+
+/**
+ * Squared distance, for pure range comparisons (`dist > RANGE` becomes
+ * `distSq > RANGE * RANGE` with no root at all). Used by `claim()`; kept as a
+ * separate function so the un-squared helper above stays available to callers
+ * that need a true distance.
+ */
+function distanceSquaredBetween(a: Vec3, b: Vec3): number {
   const dx = a.x - b.x;
   const dy = a.y - b.y;
   const dz = a.z - b.z;
-  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+  return dx * dx + dy * dy + dz * dz;
 }
 
 function clamp(value: number, min: number, max: number): number {

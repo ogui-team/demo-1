@@ -14,14 +14,42 @@ import { assertFiniteVec3Dev } from './SimulationGuards';
  * The player capsule's half-height on the client, i.e. how far the capsule
  * centre sits above the feet.
  *
- * The client collision authority derives the feet the same way
- * (`feetY = position.y - CLIENT_CAPSULE_HALF_HEIGHT`), so a recovery that
- * re-seats the capsule centre on the ground must add exactly this back. It is
- * the collision radius because the client capsule is a sphere-plus-capsule
- * hybrid sized off the player radius; the server carries its own copy in
- * `MovementRuntimeConfig`, which is a separate number on purpose.
+ * IT IS `PLAYER_STANDING_HALF_HEIGHT`, NOT THE COLLISION RADIUS.
+ *
+ * This constant was `PLAYER_COLLISION_RADIUS` (0.8) with a docblock claiming
+ * that was deliberate — "the server carries its own copy … on purpose". It is
+ * not: both sides read the SAME `PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT`
+ * (1.0), and the server clamps the authoritative position to
+ * `surface + PLAYER_STANDING_HALF_HEIGHT` every tick
+ * (`GameSession.sampleGroundHeight` → `MovementRuntime`). The avatar mesh
+ * (`AvatarBuilder.AVATAR_ROOT_OFFSET_Y`), the camera
+ * (`syncCameraToLocalPlayerEntity`) and the spawn ground-correction all use
+ * the same half-height too. This file was the only consumer that did not.
+ *
+ * Why nobody caught it: 0.8 == 1.6 / 2, so the radius-based half-height and
+ * the literal capsule height agreed with each other to the digit — the client
+ * was internally consistent and wrong ONLY against the server. Standing still
+ * therefore held prediction 0.2 m below the authoritative Y: the avatar
+ * rendered sunken into the ground, every reconciliation correction snapped it
+ * back up, and gravity sank it again. "Character sinks into the ground every
+ * couple of seconds."
+ *
+ * A recovery that re-seats the capsule centre on the ground must add exactly
+ * this back — and `MovementCollisionContext.height` is a TOTAL height (the
+ * collision authority halves it), which is what the two `*_CAPSULE_HEIGHT`
+ * constants below express.
  */
-const CLIENT_CAPSULE_HALF_HEIGHT = PHYSICS_CONSTANTS.PLAYER_COLLISION_RADIUS;
+const CLIENT_CAPSULE_HALF_HEIGHT = PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+
+/**
+ * Total capsule heights to hand the collision authority (`height` is halved
+ * there: `(options.height ?? …) * 0.5`). Derived from the same shared halves
+ * the SERVER passes as halves to its `resolveMovement`, so prediction and
+ * authority resolve against an identical body — including the crouch state,
+ * where the old literals (0.9 vs half-height 0.9) disagreed by a full 0.45 m.
+ */
+const CLIENT_STANDING_CAPSULE_HEIGHT = PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT * 2;
+const CLIENT_CROUCH_CAPSULE_HEIGHT = PHYSICS_CONSTANTS.PLAYER_CROUCH_HALF_HEIGHT * 2;
 
 export interface MovementRuntimeState {
   velocity: Vector3;
@@ -484,7 +512,7 @@ export function applyInput(params: ApplyInputParams): void {
         input,
         dt: safeDt,
         radius: binding.collisionRadius ?? 0.8,
-        height: crouchRequested ? 0.9 : 1.6,
+        height: crouchRequested ? CLIENT_CROUCH_CAPSULE_HEIGHT : CLIENT_STANDING_CAPSULE_HEIGHT,
       }).y > -supportProbe + 0.000001
     : currentPosition.y <= runtime.groundHeight + PHYSICS_CONSTANTS.GROUND_DETECTION_THRESHOLD
       && runtime.velocity.y <= 0;
@@ -631,7 +659,7 @@ export function applyInput(params: ApplyInputParams): void {
       input,
       dt: safeDt,
       radius: binding.collisionRadius ?? 0.8,
-      height: crouchRequested ? 0.9 : 1.6,
+      height: crouchRequested ? CLIENT_CROUCH_CAPSULE_HEIGHT : CLIENT_STANDING_CAPSULE_HEIGHT,
     });
     runtime.velocity = safeDt > 0
       ? { x: movement.x / safeDt, y: movement.y / safeDt, z: movement.z / safeDt }

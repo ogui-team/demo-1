@@ -10,8 +10,15 @@ import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUI
  * announced as what it does.
  *
  * Escape and a click on the backdrop both close the panel, as before.
+ *
+ * `handleClose`, when given, OWNS the close: it runs instead of the default
+ * `display = 'none'` and must hide the panel itself. Passing it is not
+ * optional polish for a panel with teardown beyond hiding — EditorMenu owes
+ * its caller an input-context restore, and Escape, the backdrop and this
+ * button are three of its close paths. A callback that only hid the panel
+ * would leave the cursor captured behind a panel nobody can see.
  */
-export function createClosablePanel(rootElement: HTMLElement): () => void {
+export function createClosablePanel(rootElement: HTMLElement, handleClose?: () => void): () => void {
   if (!rootElement.style.position || rootElement.style.position === 'static') {
     rootElement.style.position = 'relative';
   }
@@ -44,12 +51,16 @@ export function createClosablePanel(rootElement: HTMLElement): () => void {
     transition:color ${OGUI_MOTION.fast} ${OGUI_MOTION.ease}, border-color ${OGUI_MOTION.fast} ${OGUI_MOTION.ease};
   `;
 
-  const onClose = (): void => {
+  const hide = (): void => {
+    if (handleClose) {
+      handleClose();
+      return;
+    }
     rootElement.style.display = 'none';
   };
 
   const closeButtonClickHandler = (): void => {
-    onClose();
+    hide();
   };
 
   const overlayClickHandler = (event: MouseEvent): void => {
@@ -60,14 +71,14 @@ export function createClosablePanel(rootElement: HTMLElement): () => void {
     // and is what this used to use.
     if (event.target === rootElement) {
       event.preventDefault();
-      onClose();
+      hide();
     }
   };
 
   const escHandler = (event: KeyboardEvent): void => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      onClose();
+      hide();
     }
   };
 
