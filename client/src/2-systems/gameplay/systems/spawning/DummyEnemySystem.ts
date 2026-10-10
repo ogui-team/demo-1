@@ -3313,6 +3313,48 @@ let fired = false;
       const basePos = denseIndex * 3;
       const baseVel = denseIndex * 3;
 
+      // SUPER ARMOUR. This is the only write site for it in the game.
+      //
+      // `PoiseStorage.setSuperArmor` shipped with a single caller, and that caller
+      // was a test. `applyDamagePoise` could already return 'ignored' for an
+      // armoured row, but nothing in production ever set the flag, so the branch
+      // was unreachable and every mob in the game was interruptible mid-swing.
+      // A guard that can never be raised is not a guard.
+      //
+      // WHY ONE DERIVATION PER FRAME RATHER THAN A SETTER PER TRANSITION
+      // -----------------------------------------------------------------
+      // The attack and cast cycles below have eight exits between them
+      // (wind-up to impact, wind-up to recovery, recovery to idle, both cast
+      // exits, the packet-driven cast exit, and the reset on death). A setter
+      // placed at each entry is a setter someone eventually forgets at one exit,
+      // and the failure is not a crash: the mob keeps its armour forever, can
+      // never be staggered again, and the only symptom is a player reporting that
+      // a particular enemy is unkillable. Deriving the flag from the phase each
+      // frame makes it structurally impossible to be wrong on the frame after an
+      // exit, which is the only place the stale version would show.
+      //
+      // WIND-UP ONLY -- not impact, not recovery. The docblock on
+      // `setSuperArmor` is the specification: "the swing it is winding up must not
+      // be cancelled by a jab". Armour held through recovery would also cover the
+      // window the player earned by surviving the swing, so the punish would be
+      // impossible and the telegraph would be pure downside. The telegraph exists
+      // so the stagger can be timed for the frame after it.
+      //
+      // Both cycles, because they are two independent state machines sharing one
+      // record. `PoiseTaxonomy` already refuses to let a caster be knocked out of
+      // its cast by ordinary damage; without this line the refusal lasted only
+      // until the cast actually started, which is the moment it mattered.
+      //
+      // Written BEFORE the spatial-tier branches, so a parked or reduced mob has a
+      // correct flag when it wakes. This also makes dense-slot reuse safe:
+      // `setPoise` does not clear `superArmorBuffer`, so a row inherited from a
+      // mob that died mid-wind-up would otherwise outlive its tenant. Every live
+      // dummy is rewritten here on its first frame back.
+      this.kernel.poise.setSuperArmor(
+        denseIndex,
+        dummy.attackPhase === ATTACK_WIND_UP || dummy.castPhase === CAST_WIND_UP,
+      );
+
       const spatialTier = dummy.spatialTier ?? 'active';
       if (spatialTier === 'dormant') {
         // A parked flier is held at its LAST FLIGHT ALTITUDE, not on the

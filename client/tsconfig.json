@@ -50,5 +50,5 @@
     }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts"],
-  "exclude": ["node_modules", "dist", "src/workers/**", "src/0-foundation/gpu/**"]
+  "exclude": ["node_modules", "dist", "src/workers/**"]
 }

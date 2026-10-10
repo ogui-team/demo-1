@@ -411,6 +411,63 @@ const now = monotonicNowMs() / 1000;
         this.ensurePoiseBudget(dummy, denseIndex);
         const basePos = denseIndex * 3;
 
+        // HITSTOP — the reader the freeze was always waiting for.
+        //
+        // `FeelCoordinator` requests freeze ticks on every heavy hit and calls
+        // `hitstop.tick()` to decay them, but until this line NOTHING read the
+        // result: `HitstopStorage.isFrozen` had no production caller anywhere, so
+        // the counter was written, decremented and thrown away. Requesting a freeze
+        // nobody checks is the same defect as `removeWeapon` with zero call sites —
+        // correct code answering a question nobody asked. Half a wiring is worse
+        // than none, because it reads as done.
+        //
+        // WHY HERE (presentation) AND NOT IN `DummyEnemySystem.update`
+        // ------------------------------------------------------------
+        // This loop is the only LIVE writer of a mob's rendered transform and pose,
+        // it already derives `denseIndex`, and it is client-only — `server/tsconfig.json`
+        // includes `src/**` alone, so the server has no copy of this file. Gating the
+        // simulation instead would turn hitstop into a gameplay change: single player
+        // would genuinely stop moving and attacking for six ticks, and under server
+        // mob authority the kernel row is not integrated locally at all, so the same
+        // code would silently do nothing there. Holding the PRESENTATION is what
+        // `HitstopStorage.tick()`'s own docblock asks for — "it must skip the frame
+        // advance for those entities while the world, particles and camera keep
+        // running" — and it is correct in both authority modes.
+        //
+        // WHAT THIS COSTS, STATED RATHER THAN HIDDEN: the kernel position keeps
+        // advancing while the hold lasts, so the mob snaps to it on the frame the
+        // freeze expires — roughly 0.15–0.3 m for a 3–6 tick freeze at walking
+        // speed — and one speed window reads high afterwards, because `lastVisX` is
+        // not sampled while held and the resumed difference spans the hold. Both are
+        // bounded, and both are the freeze doing its job. A freeze that also froze
+        // the simulation would have no snap and would desync instead.
+        //
+        // The lean spring is REGISTERED while held but not advanced.
+        // `pruneLeanBank` forgets any mob absent from `leanSeen` this frame, and a
+        // forgotten spring re-inits to zero when the hold ends — which would snap a
+        // mob out of a corner lean on the exact frame it unfreezes. Tracked but idle
+        // is the only state that survives the hold.
+        // Fail-OPEN, deliberately, and by optional chain rather than by a guard.
+        //
+        // `hitstops` is a store every real kernel has (`SimulationKernel` declares
+        // it), so `?.` is not "defensive programming" — it is a statement about
+        // what an ABSENT freeze feature must cost. This line sits inside the
+        // per-mob `try`, and that `catch` swallows everything: a store that was
+        // not attached would throw here, and the catch would then skip the ENTIRE
+        // frame advance — transform, pose, physics body, the lot — for every mob,
+        // forever, with no error anywhere. The visually correct failure of a
+        // cosmetic gate is "no hitstop"; the visually wrong one is "nothing moves
+        // again", and only the first is what a missing attachment means.
+        //
+        // The reverse direction — a store attached but its ticks never decayed —
+        // is the failure that WOULD be visible, and it is what the wiring guard
+        // test checks instead: see `attachHitstop` in the bootstrap.
+        if (this.kernel.hitstops?.isFrozen(denseIndex) === true) {
+          const heldLeanKey = dummy.visualEntityId;
+          if (heldLeanKey) this.leanSeen.add(heldLeanKey);
+          continue;
+        }
+
 const transform = dummy.visualEntity.getTransform();
       if (transform && transform.position) {
         // Read the transform's CURRENT value before this method overwrites it below.

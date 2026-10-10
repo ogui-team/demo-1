@@ -1166,7 +1166,7 @@ export class AureliaFrontierRuntimeDirector {
 
     const readDiscoveredZones = (): string[] | null => {
       const ids = this.zoneRegistry.getDiscoveredZoneIds();
-      return Array.isArray(ids) && ids.length > 0 ? ids : [];
+      return Array.isArray(ids) && ids.length > 0 ? ids : null;
     };
 
     const readDiscoveredWaypoints = (): string[] | null => {

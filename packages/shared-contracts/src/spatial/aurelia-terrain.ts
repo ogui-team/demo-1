@@ -431,6 +431,13 @@ export const AURELIA_LANDFORMS: readonly AureliaLandform[] = [
   // ring's own kerb (25) plus the walk around it, which is what keeps the stones
   // on level ground instead of stepping down the falloff.
   { id: 'downs-menhir-hill', x: 200, z: 2700, radius: 46, feather: 88, height: 20 },
+
+  // ── The Verdant Temple hill ──────────────────────────────────────────────
+  // A hill east of Verdant Hollow, outside its 300 m spawn disc. The temple
+  // landmark stands on its summit — a stepped pyramid visible from the road.
+  // Placed at (850, 600) to clear briar-hill (760, 330) by ~15 m outer-edge
+  // to outer-edge, which the landforms overlap test enforces.
+  { id: 'verdant-temple-hill', x: 850, z: 600, radius: 50, feather: 90, height: 20 },
 ];
 
 /**
@@ -733,7 +740,7 @@ function landformLift(config: TerrainFormulaConfig, x: number, z: number): numbe
 /**
  * The floating island cap at (x, z), or null when there is none.
  *
- * Inside the cap's radius the answer is the authored `y` and nothing else � not
+ * Inside the cap's radius the answer is the authored `y` and nothing else � not
  * blended, not feathered. Outside it the answer is null, which means "the
  * ordinary terrain applies": an island must not drag a rim of influence behind
  * it, or the ground around the island would dip with every step away from it.

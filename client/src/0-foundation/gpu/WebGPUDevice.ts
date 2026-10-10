@@ -1,25 +1,21 @@
 ﻿export class WebGPUDevice {
+  /**
+   * Requests an adapter and a device, or resolves null when WebGPU is absent
+   * (no `navigator.gpu`) or no adapter can be obtained. Never throws — callers
+   * fall back to the WebGL path.
+   */
   static async create(): Promise<GPUDevice | null> {
-    if (typeof navigator === 'undefined') {
+    if (typeof navigator === 'undefined' || !navigator.gpu) {
       return null
     }
-    const nav = navigator as Navigator & { gpu?: GPU }
-    if (!nav.gpu) {
-      return null
-    }
-    const adapter = await nav.gpu.requestAdapter()
+    const adapter = await navigator.gpu.requestAdapter()
     if (!adapter) {
       return null
     }
-    const device = await adapter.requestDevice()
-    return device
+    return adapter.requestDevice()
   }
 
   static isSupported(): boolean {
-    if (typeof navigator === 'undefined') {
-      return false
-    }
-    const nav = navigator as Navigator & { gpu?: GPU }
-    return !!nav.gpu
+    return typeof navigator !== 'undefined' && !!navigator.gpu
   }
 }

@@ -47,6 +47,7 @@ export type HealthImpactSink = (
   sourceId: string | undefined,
   effectiveDamage: number,
   isKill: boolean,
+  isCrit: boolean,
 ) => void;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -351,7 +352,24 @@ export class HealthSystem {
    */
   applyDamage(
     targetId: string,
-    opts: { amount: number; type?: DamageType; sourceId?: string },
+    opts: {
+      amount: number;
+      type?: DamageType;
+      sourceId?: string;
+      /**
+       * Whether the CALLER already rolled a critical for this hit.
+       *
+       * Optional because most callers have nothing to say: `HealthSystem` does
+       * not roll crits and must not — the multiplier has to be decided by
+       * whoever owns the damage, because a crit that changes the number is a
+       * balance fact and a balance fact the client invents on its own is a
+       * desync. What travels here is a REPORT of a roll that already happened
+       * upstream (`AbilitySystem._applyCrit`), so the combat-feel layer can
+       * classify the impact. Absent means false, which is what every caller
+       * that rolls no crit passes by passing nothing.
+       */
+      isCrit?: boolean;
+    },
   ): number {
     const comp = this.components.get(targetId);
     if (!comp || comp.isDead) return 0;
@@ -402,7 +420,7 @@ export class HealthSystem {
     // method, so neither can reach here — which is what stops a shielded or
     // invulnerable target from shaking the camera for a hit that never existed.
     if (dealt > 0) {
-      this.impactSink?.(targetId, opts.sourceId, dealt, killed);
+      this.impactSink?.(targetId, opts.sourceId, dealt, killed, opts.isCrit === true);
     }
 
     return dealt;

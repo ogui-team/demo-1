@@ -258,7 +258,75 @@ Frontier-Pack-Kanal (12,5–13,7 KB/s, von beiden Flags unberührt)
 ist Punkt 7 Gebiet mit seinem eigenen Skript. Die
 Gesamt-Bandbreite eines Clients sinkt von ~50 auf ~21 KB/s.
 
-## Nachtrag — 2026-10-10, spätabends: World-Build-Profil — wo die Sekunde bleibt
+## Nachtrag — 2026-10-10, Icon-Abdeckung gebaut ( beide Spielmodi)
+
+Frage eines Verifikations-Durchgangs: haben die neu integrierten Items
+eigentlich Inventar-Sprites, und funktioniert Droppen online?
+
+**Drops online: ja.** Der autoritative Pfad ist vollständig:
+Client (optimistischer Splice, bewusst KEIN lokal-Spawn) →
+`ACTION inventory_drop { instanceId }` → Server
+`GameSession._handleInventoryDrop` liest die Row VOR dem Konsum
+(inkl. Smith-Roll-Metadaten), konsumiert, platziert an der
+**Actor-Position** (nicht dem Client-Ziel — Anti-Teleport) und
+broadcastet `WORLD_OBJECT_PLACE` an alle. Refusal →
+`INVENTORY_ERROR` + `INVENTORY_SYNC` stellen wieder her, ohne die
+Drop-Committed-Notification zu feuern. REST-Fallback bleibt 409,
+solange eine Live-Session das Inventory hält.
+
+**Icons: nein — und zwar weiter, als die erste Zählung zeigte.**
+`ItemIconAtlas.resolveFrameId` fällt für alles außerhalb einer
+fixen 30-Frame-Liste auf EIN `unknown_item`-Frame zurück. Der
+erste Audit-Zähler fand 22 ungemappte Ids (16 Frontier-Katalog +
+6 Archetype-Waffen); der Guard, der daraus gebaut wurde, fand
+danach noch **55 weitere** im Client-Katalog — die
+Tropen/Mount-Welle (31 Waffen, Munition, Rüstungsteile, Schmuck,
+11 Mount-Gear-Ids). Zusammen: 77 Ids renderten denselben grauen
+Kasten.
+
+Gebaut:
+- **Alias-Map** für 8 Prefix-Mismatches (`pistol` →
+  `weapon_pistol`, `weapon_rifle_ar` → `weapon_rifle`, …) — Wiederverwendung
+  existierender Frames statt Doppelzeichnung.
+- **71 neue Frames** (16 Frontier + 55 Welle-2), gezeichnet über
+  Familien-Dispatch: `drawCharm`/`drawMaterial`/`drawRune` für die
+  Frontier-Items, neue Zweige in `drawWeapon` (Schwert, Bogen,
+  Stab, Haftwaffen, schwere Schusswaffen), `drawAmmo` (Pfeile,
+  Batterie, 12ga/556) und `drawSupport` (Mount-Tack, Schmuck,
+  Verbrauchsgüter, Rüstungsteile). Paletten pro Familie mit
+  per-item Overrides, wo die Farbe die Identität trägt.
+- **`SpriteAtlasSystem`-Overlay repariert:** das Debug-Panel
+  zeichnete das GESAMTE Atlas in ein fixes 256×128-Canvas — bei
+  101 Frames (256×1664) wurde jede Ikone sub-pixel. Jetzt 1:1 die
+  ersten zwei Reihen (8 Frames), mit echter Pixel-Geometrie.
+
+Zwei Guards, beide mutationsgeprüft:
+- `test/client/engine/render/ItemIconCoverage.test.ts` — keine
+  Katalog-Id darf auf den Fallback-Frame zeigen (prüft alle drei
+  Kataloge + dass jedes Alias-Ziel ein echter Frame ist; Frame-
+  Extraktion asserted Nicht-Leere, damit der Scan nicht vacuös
+  werden kann). Mutation (eine Id entfernt) → 2 Suites rot.
+- `test/client/engine/render/ItemIconAtlasBuild.test.ts` — ein
+  Recording-Canvas-Stub baut das Atlas und zeichnet ALLE 101
+  Frames: ~600 Zeilen Shape-Code hatten bisher null
+  Ausführungs-Abdeckung. Mutation (undefinierte Variable in
+  `drawCharm`) → 2 Tests rot.
+
+Nebenbefund: `FrontierColliderFingerprint` war rot, weil der
+Landforms-Agent drei shared-contracts-Dateien bearbeitet hatte
+(`aurelia-terrain`, `-landmarks`, `-structures`) ohne
+dist-Rebuild. Rebuild (`npm run dev:contracts`) hat es geklärt;
+der Geometry-Guard zeigt, dass der neue Verdant-Temple-Hügel die
+Server/Client-Collider-Parität hält.
+
+Belege: 362/362 Dateien, 2 977/2 977 Tests grün, `type-check`
+sauber, Doctrine-Gate 0 Fehler. Icons laufen für Single- UND
+Multiplayer durch denselben Pfad (`InventoryGridUI` +
+`ToolbarSystem` → `getGeneratedItemIconUrl`).
+
+---
+
+## Nachschrift — 2026-10-10, spätabends: World-Build-Profil — wo die Sekunde bleibt
 
 `test/client/engine/world/FrontierWorldBuildProfile.test.ts` baut die
 Frontier-Welt echt und misst jede Phase (der Builder reportet seine

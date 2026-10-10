@@ -123,6 +123,11 @@ function groundStandingBoxIds(site: LandmarkSite): (id: string) => boolean {
       // tier below, and `_gate_h` is the lintel over the opening. Both are the
       // fortress's own stacked geometry, exactly like the monastery's.
       return (id) => !/_tower_[wnes]{2}_[1-9]$/.test(id) && !id.endsWith('_gate_h');
+    case 'temple':
+      // The pillars and tier 1 stand on the ground. Tiers 2+ stack on the tier
+      // below, and the altar sits on the summit — both are the temple's own
+      // stacked geometry, exactly like the monastery's.
+      return (id) => id.includes('_pillar') || id.endsWith('_tier1');
     default:
       throw new Error(`unknown landmark kind: ${(site as LandmarkSite).kind}`);
   }
@@ -150,6 +155,8 @@ function siteFootprintHalf(site: LandmarkSite): number {
       return site.params.kerbRadius;
     case 'fortress':
       return site.params.wallSpan * 0.5;
+    case 'temple':
+      return site.params.baseSpan * 0.5;
     default:
       throw new Error(`unknown landmark kind: ${(site as LandmarkSite).kind}`);
   }

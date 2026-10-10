@@ -38,6 +38,7 @@
  */
 
 import { LOOT_CHEST_COLOR, buildLootChestParts } from '@shared/contracts';
+import { gameBus } from '@engine/1-kernel/core/public-api';
 import { createRenderComponent } from '../../game/components/RenderComponent';
 import { createInteractableComponent } from '../components/InteractableComponent';
 import type { Component, SpawnDef } from '../../game/ObjectCreatorSystem';
@@ -940,6 +941,13 @@ export class FrontierGroundDropSystem {
       const ground = this.groundHeightAt(drop.x, drop.z, drop.flatY);
 
       if (drop.y <= ground) {
+        // Captured before anything below mutates the velocity. This is the speed
+        // the item actually ARRIVED with, and it is what the landing cue's
+        // loudness is scaled by. Reading it afterwards would always yield zero:
+        // `restDrop` zeroes all three velocity components, so a post-hoc read
+        // would make every landing equally quiet and the cue meaningless.
+        const impactSpeed = Math.abs(drop.vy);
+
         drop.y = ground;
         drop.bounceCount += 1;
 
@@ -948,7 +956,23 @@ export class FrontierGroundDropSystem {
         // worth a visible hop. The second is not a shortcut — a restitution of
         // 0.35 on a dying velocity yields an endless tail of millimetre bounces,
         // each one a transform write for movement under a pixel.
-        if (drop.bounceCount >= LOOT_SPILL_BOUNCE_LIMIT || rebound < LOOT_SPILL_MIN_BOUNCE_SPEED) {
+        const resting = drop.bounceCount >= LOOT_SPILL_BOUNCE_LIMIT
+          || rebound < LOOT_SPILL_MIN_BOUNCE_SPEED;
+
+        // Announced HERE rather than from inside `restDrop`, which is the whole
+        // reason this event exists. `restDrop` is reached from three places —
+        // this contact, the NaN guard, and the lifetime timeout — and only the
+        // first is a collision. Emitting there would have made a broken terrain
+        // sample and a four-second timeout both clatter, and would have silenced
+        // every genuine bounce that did not happen to be the resting one.
+        gameBus.emit('LOOT_DROP_IMPACT', {
+          position: { x: drop.x, y: ground, z: drop.z },
+          speed: impactSpeed,
+          contact: drop.bounceCount,
+          resting,
+        });
+
+        if (resting) {
           this.restDrop(drop, ground);
           continue;
         }

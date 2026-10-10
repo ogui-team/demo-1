@@ -57,6 +57,19 @@ const WINDOW_SETTLE = WINDOW_FRAMES * 2
 
 function makeHarness(handle = 1) {
   const readBuffer = new Float32Array([KERNEL_FROZEN.x, KERNEL_FROZEN.y, KERNEL_FROZEN.z])
+  // REQUIRED, and controllable, because `sync()` now reads
+  // `kernel.hitstops.isFrozen(denseIndex)` as its hitstop gate before the
+  // frame advance.
+  //
+  // Production optional-chains this store so an ABSENT one fails open — no gate,
+  // mob animates — but a harness that merely omits it would then never exercise
+  // the gate at all, and this file is the only place a `DummyEnemyVisualSync`
+  // gets built, so it is where the gate's effect on the frame advance has to be
+  // observable. `frozen` starts false: every walk-cycle assertion below runs
+  // ungated, exactly as the game runs with no hitstop pending. The hitstop block
+  // flips it.
+  const hitstopStub = { frozen: false, isFrozen: (): boolean => hitstopStub.frozen }
+
   const kernel = {
     positions: { getReadBuffer: () => readBuffer },
     entities: { getDenseIndex: () => 0 },
@@ -66,6 +79,7 @@ function makeHarness(handle = 1) {
     // file is about. That catch is the documented design, and it also means a stub one
     // method short yields a test that passes for the wrong reason.
     poise: { setPoise: vi.fn() },
+    hitstops: hitstopStub,
   } as never
 
   const position = new THREE.Vector3(KERNEL_FROZEN.x, KERNEL_FROZEN.y, KERNEL_FROZEN.z)
@@ -102,7 +116,18 @@ function makeHarness(handle = 1) {
   const dummy = {
     handle,
     isDead: false,
-    visualEntity: { getTransform: () => ({ position }) } as never,
+    // `setTransform` is REQUIRED, and its absence was invisible until something
+    // looked at the mesh. The stub used to expose `getTransform` only, so line 604
+    // of `sync()` threw a TypeError on every frame, the per-mob `catch` swallowed
+    // it, and everything AFTER that line never once executed in this file: the
+    // mesh write, `applyHitFeedback`, `poseArms`, `poseLegs`. Every assertion
+    // about speed still passed — they read fields written earlier in the body —
+    // which is the file's own "a stub one method short yields a test that passes
+    // for the wrong reason" warning, one line later in the object than it expected.
+    //
+    // The no-op is honest: production writes the transform into the ECS, and this
+    // harness reads the shared `position` object directly instead.
+    visualEntity: { getTransform: () => ({ position }), setTransform: () => {} } as never,
     visualMesh,
     visualEntityId: `mob-${handle}`,
     enemyType: 'zombie',
@@ -117,7 +142,7 @@ function makeHarness(handle = 1) {
     speedWindowSeconds: 0,
   } as never
 
-  return { sync, dummy, position, legL, legR }
+  return { sync, dummy, position, legL, legR, hitstopStub }
 }
 
 /** Advance `frames` frames, returning the published speed after each one. */
@@ -263,5 +288,84 @@ describe('walk-cycle speed source', () => {
 
     // Same millisecond: an honest 0, which the census prints as `0.00000`.
     expect((dummy as { lastLeanDt?: number }).lastLeanDt).toBe(0)
+  })
+})
+
+/**
+ * The hitstop gate — the reader `HitstopStorage` never had.
+ *
+ * `FeelCoordinator` has always requested freeze ticks on a heavy hit and decayed
+ * them with `hitstop.tick()`, but until this gate `isFrozen` had no production
+ * caller ANYWHERE: the counter was written, decremented and discarded, and every
+ * Crit/heavy branch that sizes a freeze was dead. A freeze nobody consults is a
+ * counter, not a freeze — so what has to be pinned is the observation itself,
+ * not the arithmetic.
+ *
+ * Both cases below read the SAME two places the game reads: `transform.position`
+ * (which `sync` snaps back to the kernel buffer every frame, line ~501) and
+ * `visualMesh.position` (what is actually drawn, ~609). Holding the first is the
+ * frame advance being skipped; holding the second is why the player can see it.
+ */
+describe('hitstop gate', () => {
+  it('holds both the transform and the drawn mesh while the mob is frozen', () => {
+    const { sync, dummy, position, hitstopStub } = makeHarness()
+
+    // Control, ungated: the snap to the kernel buffer IS the frame advance, and
+    // asserting it first means "held" below is measured against "moves" rather
+    // than against nothing.
+    tick()
+    sync.sync([dummy], null)
+    expect(position.x).toBe(KERNEL_FROZEN.x)
+    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh.position.x).toBe(KERNEL_FROZEN.x)
+
+    hitstopStub.frozen = true
+
+    // An authoritative position the sync would snap straight back to the buffer.
+    // While the gate is closed it must not be touched at all — and neither must
+    // the mesh, which is written from the transform further down the same body.
+    authority(position, 400, 0.5)
+    const held = position.x
+    expect(held).not.toBe(KERNEL_FROZEN.x)
+
+    tick()
+    sync.sync([dummy], null)
+
+    expect(position.x).toBe(held)
+    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh.position.x).toBe(KERNEL_FROZEN.x)
+  })
+
+  it('resumes the advance on the first frame after the freeze expires', () => {
+    const { sync, dummy, position, hitstopStub } = makeHarness()
+
+    hitstopStub.frozen = true
+    authority(position, 400, 0.5)
+    tick(); sync.sync([dummy], null)
+    expect(position.x).toBe(KERNEL_FROZEN.x + 400 * 0.5)
+
+    // Expiry is a single frame: `hitstop.tick()` decrements the per-entity store
+    // and the very next `sync` must write normally again. A gate that stayed shut
+    // would strand the mob at its frozen pose, which is a far more visible defect
+    // than never having hitstop at all.
+    hitstopStub.frozen = false
+    tick(); sync.sync([dummy], null)
+
+    expect(position.x).toBe(KERNEL_FROZEN.x)
+    expect((dummy as { visualMesh?: { position: THREE.Vector3 } }).visualMesh.position.x).toBe(KERNEL_FROZEN.x)
+  })
+
+  it('is consulted from the store every frame, not sampled once', () => {
+    const { sync, dummy, position, hitstopStub } = makeHarness()
+    const isFrozen = vi.spyOn(hitstopStub, 'isFrozen')
+
+    for (let frame = 0; frame < 3; frame += 1) {
+      tick()
+      sync.sync([dummy], null)
+    }
+
+    // Called once per mob per frame. A gate that read the flag once and cached
+    // it would be invisible here — the mob would either freeze forever or never,
+    // and both still look like a working hitstop in the two cases above.
+    expect(isFrozen).toHaveBeenCalledTimes(3)
+    expect(isFrozen).toHaveBeenCalledWith(0)
   })
 })

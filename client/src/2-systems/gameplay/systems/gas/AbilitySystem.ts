@@ -98,7 +98,14 @@ interface PhysicsSystemAdapter {
 }
 
 interface HealthSystemAdapter {
-  applyDamage(targetId: string, opts: { amount: number; type?: string; sourceId?: string }): number;
+  /**
+   * `isCrit` is the report of a crit roll the CALLER already made — see
+   * `_applyCrit`, which is the only thing in this file that can produce one.
+   * Optional here for the same reason it is optional on the concrete system:
+   * a mount that predates crit reporting passes nothing, and absent means
+   * "not a crit" rather than "unknown".
+   */
+  applyDamage(targetId: string, opts: { amount: number; type?: string; sourceId?: string; isCrit?: boolean }): number;
   get?(targetId: string): { hp: number; maxHp: number; isDead?: boolean } | undefined;
 }
 
@@ -1547,9 +1554,9 @@ export class AbilitySystem {
       const body = this.physics.getBody(targetId);
       if ((body as { isStatic?: boolean } | undefined)?.isStatic === true) continue;
       const mods = this._resolveDamageModifiers(targetId, ability.reactions);
-      const finalDamage = this._applyCrit(mods.multiplier * damage, casterId, mods.extraCrit);
+      const { damage: finalDamage, isCrit } = this._applyCrit(mods.multiplier * damage, casterId, mods.extraCrit);
       const applied = this.health.applyDamage(targetId, {
-        amount: finalDamage, type: damageType, sourceId: casterId,
+        amount: finalDamage, type: damageType, sourceId: casterId, isCrit,
       });
       this.emitEntityDamageEvents(targetId, casterId, abilityId, applied, impact);
       for (const effectId of ability.onHitEffectIds ?? []) {
@@ -2047,25 +2054,42 @@ export class AbilitySystem {
   private _markMultiplier(): number { return 1.25; }
 
   /**
-   * Rolls a crit and returns the damage the hit is actually worth.
+   * Rolls a crit and reports BOTH what the hit is worth and WHETHER it crit.
    *
    * A SEPARATE METHOD rather than a line inside `_resolveDamageModifiers`,
    * because that function is called per hit and a random draw is not free: this
    * keeps "what does the number become" in one place and makes the reaction that
    * grants bonus crit (`critBonus`) visibly distinct from the attribute that
    * always applies.
+   *
+   * WHY A PAIR RATHER THAN A NUMBER
+   * -------------------------------
+   * It returned only `base * CritDamage`, so a caller could not tell a crit from
+   * a non-crit by the result: with a non-positive chance both branches handed
+   * back the identical `base`, and with a positive one the caller would have to
+   * remember the pre-roll number to notice any difference. The boolean was
+   * therefore computed and thrown away on every ability hit in the game — which
+   * is why the whole Crit half of `FeelCoordinator.classify`, the killing-crit
+   * bullet time, the non-killing hit splat, the 5-tick hitstop and the 34-point
+   * poise cost, was unreachable while the DAMAGE had been multiplied all along.
+   * A return type that cannot distinguish its own outcome from its sibling's is
+   * the wrong type, and losing to it is completely silent.
    */
-  private _applyCrit(base: number, casterId: string, extraCrit: number): number {
+  private _applyCrit(
+    base: number,
+    casterId: string,
+    extraCrit: number,
+  ): { damage: number; isCrit: boolean } {
     const snapshot = this.attributes.ensure(casterId).snapshot();
     const chance = snapshot.CritChance + extraCrit;
-    if (chance <= 0) return base;
+    if (chance <= 0) return { damage: base, isCrit: false };
     // `engineRandom` is the NAMESPACE (`{ next, nextInt, nextFloat }`), not a
     // function. Calling it directly is a TypeError on the first crit roll, and it
     // would be thrown from inside the damage path of every ability that has a
     // chance above zero — including a caster whose own CritChance is the
     // default 0.05, which is all of them.
-    if (engineRandom.next() >= chance) return base;
-    return base * snapshot.CritDamage;
+    if (engineRandom.next() >= chance) return { damage: base, isCrit: false };
+    return { damage: base * snapshot.CritDamage, isCrit: true };
   }
 
   /**
@@ -3377,11 +3401,12 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         // spent cannot be changed. This is the one reaction that is not a
         // post-hit side effect, and the reason is arithmetic rather than taste.
         const mods = this._resolveDamageModifiers(hit.entityId, ability.reactions);
-        const finalDamage = this._applyCrit(mods.multiplier * damage, casterId, mods.extraCrit);
+        const { damage: finalDamage, isCrit } = this._applyCrit(mods.multiplier * damage, casterId, mods.extraCrit);
         const appliedDamage = this.health.applyDamage(hit.entityId, {
           amount:   finalDamage,
           type:     ability.damageType as any,
           sourceId: casterId,
+          isCrit,
         });
         this.emitEntityDamageEvents(hit.entityId, casterId, abilityId, appliedDamage, hit.point);
         for (const effectId of ability.onHitEffectIds ?? []) {
@@ -4455,8 +4480,8 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         // per-target fact, and reading it once from the primary target would let
         // a splash finish a wounded boss the primary shot did not.
         const mods = this._resolveDamageModifiers(tid, reactions);
-        const finalDamage = this._applyCrit(mods.multiplier * dmg, proj.casterId, mods.extraCrit);
-        const appliedDamage = this.health.applyDamage(tid, { amount: finalDamage, type: proj.damageType as any, sourceId: proj.casterId });
+        const { damage: finalDamage, isCrit } = this._applyCrit(mods.multiplier * dmg, proj.casterId, mods.extraCrit);
+        const appliedDamage = this.health.applyDamage(tid, { amount: finalDamage, type: proj.damageType as any, sourceId: proj.casterId, isCrit });
         // Summed, not last-wins: a splash that hits five things must shake for
         // the TOTAL it dealt, not for whichever victim happened to be last in
         // the broadphase's array. An order-dependent shake reads as "this feels
@@ -4487,11 +4512,12 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
     if ((primaryBody as any)?.isStatic) return 0;
 
     const mods = this._resolveDamageModifiers(primaryTargetId, reactions);
-    const finalDamage = this._applyCrit(mods.multiplier * proj.damage, proj.casterId, mods.extraCrit);
+    const { damage: finalDamage, isCrit } = this._applyCrit(mods.multiplier * proj.damage, proj.casterId, mods.extraCrit);
     const appliedDamage = this.health.applyDamage(primaryTargetId, {
       amount:   finalDamage,
       type:     proj.damageType as any,
       sourceId: proj.casterId,
+      isCrit,
     });
     this.emitEntityDamageEvents(primaryTargetId, proj.casterId, proj.abilityId, appliedDamage, proj.position);
     for (const effectId of onHitEffectIds) {

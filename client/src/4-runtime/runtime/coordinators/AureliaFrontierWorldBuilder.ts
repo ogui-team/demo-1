@@ -46,6 +46,7 @@ import {
   getAureliaForestDensity,
   getAureliaTerrainHeight,
   isAureliaOcean,
+  isAureliaDeepForest,
   isAureliaWalkable,
   isInsideFlatZone,
   isOutsideAureliaBounds,
@@ -921,6 +922,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       if (boxId.includes('_stair') || boxId.includes('_gate_')) return stoneDarkMaterial;
       if (boxId.includes('_reliquary')) return roofMaterial;
       if (boxId.includes('_shrine')) return foundationMaterial;
+      if (boxId.includes('_altar')) return roofMaterial;
       if (site.kind === 'windmill') return site.params.ruined ? woodMaterial : stoneMaterial;
       return stoneMaterial;
     };
@@ -980,6 +982,24 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         addPlank(Math.PI / 2, plankLength);
       }
       landmarkRoot.add(sails);
+    } else if (site.kind === 'temple') {
+      // Temple flourishes: a golden cap on the altar and a glow ring at the
+      // summit — the two details that make the pyramid read as a TEMPLE
+      // rather than a stepped mound. The cap sits on the altar box the
+      // shared table declares, so it cannot drift from the geometry.
+      const altar = landmarkBoxes.find((entry) => entry.id === `${site.id}_altar`);
+      if (altar) {
+        const cap = new THREE.Mesh(unitConeGeometry, roofMaterial);
+        cap.scale.set(3.2, 2.4, 3.2);
+        cap.position.set(
+          altar.position.x,
+          altar.position.y + altar.halfExtents.y + 1.2,
+          altar.position.z,
+        );
+        cap.castShadow = true;
+        setRaycastLayers(cap, ['world', 'noninteractive']);
+        landmarkRoot.add(cap);
+      }
     } else {
       // Abbey flourishes: a roof slab over the chapel and a spire on the
       // bell tower — the two silhouettes that make the summit read as
@@ -1638,7 +1658,22 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     // The trade is stated rather than hidden: tall trees stay solid, short ones
     // become passable, and a player who notices a specific tree is walk-through
     // now has a lever to raise this.
-    if (height > 16) addBlocker(x, y + 3, z, 1.3, 6, 1.3);
+    // IN THE DEEP FOREST THERE IS NO TRADE, because the forest is already
+    // impassable: isAureliaWalkable rejects isAureliaDeepForest, so a cell
+    // in the Verdant Deep is blocked whether or not a tree stands on it. The
+    // blocker is a duplicate stamp of an answer the terrain gate already gave.
+    //
+    // That redundancy became expensive the moment forest density was raised.
+    // Tall trees need high density, so the change that took the map from 3,187
+    // to 7,304 trees also raised per-tree height, and the >16 gate went from
+    // roughly 580 blockers to 3,496 — 6x, concentrated exactly where the
+    // thicket already said no. The nav rebuild stamps every one.
+    //
+    // Skipped, not thresholded: raising the cut to 20 restores the old count
+    // but makes the whole forest walk-through, the opposite of the gate's
+    // intent. This drops the redundant ones and keeps every blocker the
+    // player can actually reach.
+    if (height > 16 && !isAureliaDeepForest(x, z)) addBlocker(x, y + 3, z, 1.3, 6, 1.3);
     // Yield periodically: a 20,000-iteration loop with several instanced adds per
     // tree is long enough to stall the frame and freeze the loading overlay.
     if ((index + 1) % 3000 === 0) {

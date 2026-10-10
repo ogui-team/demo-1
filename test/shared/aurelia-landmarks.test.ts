@@ -78,6 +78,12 @@ function fortressFootprint(site: Extract<LandmarkSite, { kind: 'fortress' }>): {
   return { x: site.x, z: site.z, half: wallSpan * 0.5 }
 }
 
+/** Shape of a temple footprint. */
+function templeFootprint(site: Extract<LandmarkSite, { kind: 'temple' }>): { x: number; z: number; half: number } {
+  const { baseSpan, pillarRadius, pillarWidth } = site.params
+  return { x: site.x, z: site.z, half: Math.max(baseSpan * 0.5, pillarRadius + pillarWidth * 0.5) }
+}
+
 /** The site's ground footprint as a centre + half-span square. */
 function siteFootprint(site: LandmarkSite): { x: number; z: number; half: number } {
   switch (site.kind) {
@@ -86,6 +92,7 @@ function siteFootprint(site: LandmarkSite): { x: number; z: number; half: number
     case 'necropolis': return necropolisFootprint(site as Extract<LandmarkSite, { kind: 'necropolis' }>)
     case 'stone-circle': return { x: site.x, z: site.z, half: site.params.kerbRadius }
     case 'fortress': return fortressFootprint(site as Extract<LandmarkSite, { kind: 'fortress' }>)
+    case 'temple': return templeFootprint(site as Extract<LandmarkSite, { kind: 'temple' }>)
     default: throw new Error(`unknown landmark kind: ${site.kind}`)
   }
 }

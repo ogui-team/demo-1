@@ -145,7 +145,7 @@ import { LifecycleOrchestrator } from '../debug/LifecycleOrchestrator';
 import { KernelMovementIntegration } from './bootstrap/KernelMovementIntegration';
 import { InventoryHudSyncHub } from './bootstrap/InventoryHudSyncHub';
 import { parseGameplayDebugAutostart } from './bootstrap/runtimeAutostart';
-import { wireAbilityVfxBindings } from './bootstrap/runtimeVfxBindings';
+import { wireAbilityVfxBindings, wireLootDropAudioBinding } from './bootstrap/runtimeVfxBindings';
 import { wireInitialMapSync } from './bootstrap/runtimeContentSync';
 import { DODStateBridge } from './bootstrap/DODStateBridge';
 import { TitanBenchmarkOverlay } from '../diagnostics/debug/TitanBenchmarkOverlay';
@@ -1428,6 +1428,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   runtimeTeardownRegistry.register(wireInitialMapSync(mpClient, titanContentPipeline, sceneSerializationSystem));
   runtimeTeardownRegistry.register(wireAbilityVfxBindings(vfxSystem, audioSystem));
+  // Loot landing cue. Kept as its own binding rather than folded into the
+  // ability one above: that function is named for abilities, takes a VFXSystem
+  // it would not use here, and the two teardown independently — so a VFX change
+  // cannot take a sound effect down with it.
+  runtimeTeardownRegistry.register(wireLootDropAudioBinding(audioSystem));
 
   const runtimeOverlayCoordinator = new RuntimeOverlayCoordinator({
     debugManager,

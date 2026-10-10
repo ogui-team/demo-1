@@ -792,12 +792,96 @@ function pushMonastery(
   );
 }
 
+/**
+ * A stepped pyramid temple: three square tiers, a ring of pillars around the
+ * base, and an altar at the summit.
+ *
+ * The tiers stack exactly — tier n's top IS tier n+1's bottom — so the
+ * pyramid reads as one solid mass. The pillars stand on the ground around
+ * the base, not on the tiers, so they read as a colonnade approach. The
+ * altar is a small box at the summit, the one piece of geometry that is
+ * deliberately NOT a tier: it is what the pilgrim has climbed to reach.
+ */
+function pushTemple(
+  site: Extract<LandmarkSite, { kind: 'temple' }>,
+  out: AureliaStructureBox[],
+): void {
+  const { baseSpan, midSpan, topSpan, tierHeights, pillarCount, pillarRadius, pillarWidth, pillarHeight } = site.params;
+  const tiers = tierHeights.length;
+
+  // Three spans for three tiers: base, mid, top.
+  const spans = [baseSpan, midSpan, topSpan];
+
+  // The pyramid stands on the HIGHEST ground under its base — same reasoning
+  // as the monastery: seated on the highest sample it stands clear of the
+  // terrain everywhere in its footprint.
+  const padHighest = highestGroundUnder(site.x, site.z, baseSpan * 0.5, baseSpan * 0.5);
+  const levels: number[] = [padHighest];
+  for (let tier = 0; tier < tiers; tier += 1) {
+    levels.push(levels[tier] + tierHeights[tier]);
+  }
+
+  // Tier 1 sinks 2 m (slope insurance); the rest stack exactly.
+  out.push(box(
+    `${site.id}_tier1`,
+    site.x,
+    padHighest + (tierHeights[0] - 2) * 0.5,
+    site.z,
+    spans[0],
+    tierHeights[0] + 2,
+    spans[0],
+  ));
+  for (let tier = 1; tier < tiers; tier += 1) {
+    out.push(box(
+      `${site.id}_tier${tier + 1}`,
+      site.x,
+      levels[tier] + tierHeights[tier] * 0.5,
+      site.z,
+      spans[tier],
+      tierHeights[tier],
+      spans[tier],
+    ));
+  }
+  const summit = levels[tiers];
+
+  // The altar: a small box at the summit, the goal of the climb.
+  out.push(box(
+    `${site.id}_altar`,
+    site.x,
+    summit + 1,
+    site.z,
+    4,
+    2,
+    4,
+  ));
+
+  // The pillar ring: pillars stand on the ground around the base, not on
+  // the tiers. Each is grounded so a pillar on the slope of the hill does
+  // not float over the falloff.
+  for (let index = 0; index < pillarCount; index += 1) {
+    const angle = (index / pillarCount) * Math.PI * 2;
+    const px = site.x + Math.cos(angle) * pillarRadius;
+    const pz = site.z + Math.sin(angle) * pillarRadius;
+    groundedBox(
+      `${site.id}_pillar${String(index).padStart(2, '0')}`,
+      px,
+      pz,
+      pillarWidth,
+      pillarHeight,
+      pillarWidth,
+      1,
+      out,
+    );
+  }
+}
+
 function pushLandmark(site: LandmarkSite, out: AureliaStructureBox[]): void {
   if (site.kind === 'windmill') pushWindmill(site, out);
   else if (site.kind === 'mountain-monastery') pushMonastery(site, out);
   else if (site.kind === 'necropolis') pushNecropolis(site, out);
   else if (site.kind === 'fortress') pushFortress(site, out);
   else if (site.kind === 'stone-circle') pushStoneCircle(site, out);
+  else if (site.kind === 'temple') pushTemple(site, out);
 }
 
 /**

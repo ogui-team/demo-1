@@ -254,7 +254,28 @@ export class AureliaInstancedProps {
       // `${regionId}:${name}:${geometry.uuid}:${material.uuid}`, so the human
       // readable part we care about is segment 1.
       mesh.userData.staticLevelCategory = classifyPropBatch(key);
-      mesh.castShadow = true;
+      // GROUND COVER DOES NOT CAST SHADOWS.
+      //
+      // castShadow was true for every batch, and the shadow pass paid for all of
+      // it. A grass card is a flat quad lying on the floor: its shadow is a dark
+      // line on itself, invisible, and it costs a full shadow-map pass. A bush blob
+      // is a 1 m rock at the base of a tree whose shadow already covers it.
+      //
+      // WHY THIS IS NOT JUST A DISTANCE CULL
+      // ------------------------------------
+      // The per-light frustum test is what stops far objects entering the shadow
+      // map, and it works — see CullingSystem, which stopped clearing
+      // it - see CullingSystem, which stopped clearing rustumCulled.
+      // per SECTOR, so its bounding sphere spans the whole sector: if any corner
+      // of the sector is in the light's frustum the entire batch is submitted.
+      // On a 10 km map with 3x3 sectors the shadow frustum covers most of it, so
+      // the distance test barely culls these. The PROP NAME is the lever that does.
+      //
+      // Trees keep theirs: a canopy shadow on the ground is one of the few things
+      // that makes an open field read as a place. So does every structural batch,
+      // because a building with no shadow reads as a decal.
+      const propName = key.split(':')[1] ?? '';
+      mesh.castShadow = !(propName.endsWith('-card') || propName === 'bush-blob');
       mesh.receiveShadow = true;
       mesh.frustumCulled = true;
       mesh.instanceMatrix.needsUpdate = true;

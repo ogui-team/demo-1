@@ -354,6 +354,42 @@ export const FRONTIER_PACK = {
    */
   wanderSpeedScale: 0.22,
   /**
+   * PATROL — the deliberate counterpart to the random walk.
+   *
+   * `idleStepSeconds`' own docblock ends on exactly this gap: "a mob still
+   * random-walks rather than patrolling, which is a separate decision from the
+   * leash it is bounded by." This is that decision.
+   *
+   * A pack member on PASSIVE_WANDER walks an explicit circuit of `patrolPoints`
+   * legs around its anchor instead of shuffling to a hashed target, and the
+   * cursor is owned by the PACK so every member answers to the same waypoint.
+   * That is the whole difference between a patrol and several mobs that happen
+   * to be leaving at the same time: the group moves as a body and arrives
+   * together. It cannot read as intent any other way.
+   */
+  patrolEnabled: true,
+  /** Legs in the circuit. 6 at 60 degrees is a hexagon — recognisably a route. */
+  patrolPoints: 6,
+  /**
+   * Circuit radius as a fraction of the LEASH radius. It MUST stay below 1.
+   *
+   * `applyLeash` clamps a move into the leash circle and CANCELS the path when
+   * it clamps, so a waypoint on or past the boundary would be fought every
+   * sweep and the mob would grind on the edge instead of patrolling. Scaling
+   * off the leash rather than fixing an absolute distance also means every
+   * pack is safe at whatever leash it was created with, including the narrowed
+   * ones the spawner hands out.
+   */
+  patrolRadiusScale: 0.6,
+  /** Metres from the waypoint that counts as arriving at it. */
+  patrolArrivalRadius: 1.8,
+  /**
+   * Patrol speed as a fraction of chase speed — above `wanderSpeedScale` (0.22)
+   * and `stepSpeedScale` (0.42) on purpose. A patrol is continuous and has a
+   * direction; at ambling speed it reads as drifting rather than walking a beat.
+   */
+  patrolSpeedScale: 0.5,
+  /**
    * Speed scale for a mob in ALERTING, as a fraction of chase speed.
    *
    * An alerting mob must be kept OUT of the chase branch entirely, or it spends

@@ -101,3 +101,5 @@ export * from './ecs'
 // GPUBufferUsage) that are not installed. A barrel export defeats `exclude` —
 // an imported file is always compiled. See foundation/gpu/StagingRingBuffer.ts
 // for the repo's structural-declaration pattern instead of ambient WebGPU types.
+
+export * from './math'

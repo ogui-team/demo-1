@@ -1,2 +1,0 @@
-getAureliaSurfaceHeight: 2.302 us/call
-100k calls: 230.2 ms

@@ -895,6 +895,32 @@ export interface GameEvents {
     position: { x: number; y: number; z: number };
   };
 
+  /**
+   * A spilled loot item struck the ground — a bounce, or the contact that
+   * stopped it.
+   *
+   * Emitted by `FrontierGroundDropSystem.stepSpills` at the exact line the
+   * height test succeeds, because that is the ONLY place the collision is
+   * known: the bounce is an analytic arc against a terrain sample, not a
+   * physics engine, so there is no contact event to listen for and the sound
+   * has to be announced from inside the integration.
+   *
+   * A presentation cue rather than a gameplay fact, which is why it rides the
+   * bus instead of the system's injected ports: the ports exist so the system
+   * reaches for nothing in the WORLD (spawn, terrain, gold). Nobody needs to
+   * *answer* this — it is a broadcast, and the audio binding that consumes it
+   * may not even be loaded.
+   */
+  LOOT_DROP_IMPACT: {
+    position: { x: number; y: number; z: number };
+    /** Closing speed at contact in m/s. Drives loudness. */
+    speed: number;
+    /** 1-based: which contact this is. Drives pitch, so a settling item falls. */
+    contact: number;
+    /** True when THIS contact is the one that put the item at rest. */
+    resting: boolean;
+  };
+
   /** Cooldown timer started for an ability on an entity. */
   cooldownStarted: {
     entityId:  EntityID;

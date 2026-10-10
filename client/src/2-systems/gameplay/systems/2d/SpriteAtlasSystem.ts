@@ -120,25 +120,38 @@ export class SpriteAtlasSystem {
     const ctx = canvas.getContext('2d');
     if (atlas && ctx) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // The panel is exactly 4x2 icon frames. With a 4-column atlas of any
+      // height, the FIRST TWO ROWS are what fits, and drawing the whole atlas
+      // squashed into the panel would render each frame sub-pixel — the debug
+      // view is then worse than no view. Draw the top-left block 1:1 instead.
+      // (The atlas grew from 30 to 101 frames on 2026-10-10, which is when the
+      // squash stopped being harmless.)
+      const firstFrame = Object.values(atlas.frames)[0];
+      const iconSize = firstFrame?.width ?? 64;
+      const framesWide = 4;
+      const framesTall = 2;
+      const blockWidth = Math.min(framesWide * iconSize, atlas.width);
+      const blockHeight = Math.min(framesTall * iconSize, atlas.height);
       if (atlas.image) {
-        ctx.drawImage(atlas.image, 0, 0, canvas.width, canvas.height);
+        ctx.drawImage(
+          atlas.image,
+          0, 0, Math.min(blockWidth, atlas.image.width), Math.min(blockHeight, atlas.image.height),
+          0, 0, Math.min(blockWidth, atlas.image.width), Math.min(blockHeight, atlas.image.height),
+        );
       }
       ctx.strokeStyle = '#44d4ff';
       ctx.lineWidth = 1;
-      Object.values(atlas.frames).slice(0, 8).forEach((frame) => {
-        ctx.strokeRect(
-          (frame.x / atlas.width) * canvas.width,
-          (frame.y / atlas.height) * canvas.height,
-          (frame.width / atlas.width) * canvas.width,
-          (frame.height / atlas.height) * canvas.height,
-        );
+      // Outlines in TRUE source pixels now, not normalised against the full
+      // atlas height: the first eight frames are the first two rows.
+      Object.values(atlas.frames).slice(0, framesWide * framesTall).forEach((frame) => {
+        ctx.strokeRect(frame.x, frame.y, frame.width, frame.height);
       });
     }
 
     const info = document.createElement('div');
     info.style.cssText = 'font-size:11px;color:#9ea7ad;line-height:1.5;';
     info.textContent = atlas
-      ? `Frames: ${Object.keys(atlas.frames).length} | Usage: ${this.usage.get(atlas.id) ?? 0}`
+      ? `Frames: ${Object.keys(atlas.frames).length} | Usage: ${this.usage.get(atlas.id) ?? 0} | showing the first 8`
       : 'No atlas selected';
     body.appendChild(info);
 

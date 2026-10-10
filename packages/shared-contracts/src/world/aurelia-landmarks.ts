@@ -47,7 +47,8 @@ export type LandmarkKind =
   | 'stone-circle'
 
   | 'necropolis'
-  | 'fortress';
+  | 'fortress'
+  | 'temple';
 
 /** Shape of a windmill. `ruined` is VISUAL ONLY — the collider is the tower either way. */
 export interface WindmillParams {
@@ -121,6 +122,26 @@ export interface StoneCircleParams {
 
 
 
+/** Shape of the temple: a stepped pyramid with a pillar ring and summit altar. */
+export interface TempleParams {
+  /** Footprint of the lowest tier, in metres. */
+  readonly baseSpan: number;
+  /** Footprint of the middle tier, in metres. */
+  readonly midSpan: number;
+  /** Footprint of the summit tier, in metres. */
+  readonly topSpan: number;
+  /** One rise per tier, ground to summit. `[8, 7, 6]` stacks to 21 m. */
+  readonly tierHeights: readonly number[];
+  /** How many pillars stand around the base. */
+  readonly pillarCount: number;
+  /** Metres from the centre to each pillar's centre. */
+  readonly pillarRadius: number;
+  /** Width and depth of one pillar. */
+  readonly pillarWidth: number;
+  /** Height of a pillar. */
+  readonly pillarHeight: number;
+}
+
 /** One monument, as authored. Discriminated on `kind`. */
 export type LandmarkSite =
   | {
@@ -162,6 +183,14 @@ export type LandmarkSite =
       readonly x: number;
       readonly z: number;
       readonly params: { readonly wallSpan: number; readonly gateX: number; readonly gateZ: number; readonly towerCount: number; readonly wallHeight: number };
+    }
+  | {
+      readonly id: string;
+      readonly label: string;
+      readonly kind: 'temple';
+      readonly x: number;
+      readonly z: number;
+      readonly params: TempleParams;
     };
 
 /**
@@ -313,6 +342,29 @@ export const LANDMARK_SITES: readonly LandmarkSite[] = [
       stoneHeight: 9.5,
       altarLift: 3.5,
       kerbRadius: 19,
+    },
+  },
+
+  // ── The Verdant Temple ──────────────────────────────────────────────────
+  // A stepped pyramid on a hill east of Verdant Hollow. The hill landform
+  // (`verdant-temple-hill`) raises the ground 20 m; the temple's three
+  // tiers stack another 21 m on top, so the summit altar stands ~41 m above
+  // the surrounding terrain — visible from the road to Verdant Hollow.
+  {
+    id: 'verdant-temple',
+    label: 'The Verdant Temple',
+    kind: 'temple',
+    x: 850,
+    z: 600,
+    params: {
+      baseSpan: 36,
+      midSpan: 24,
+      topSpan: 14,
+      tierHeights: [8, 7, 6],
+      pillarCount: 8,
+      pillarRadius: 24,
+      pillarWidth: 2.5,
+      pillarHeight: 6,
     },
   },
 ];

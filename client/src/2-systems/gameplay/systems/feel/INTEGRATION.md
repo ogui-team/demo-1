@@ -3,10 +3,18 @@
  *
  * WHAT THIS IS
  * ------------
- * Four modules in this directory are complete and unit-tested but have no caller
- * yet, because wiring each one means editing a file I could not read end to end
- * before the deadline. This file records, for each, the exact call site that was
- * read and verified, what to add, and what breaks if it is wrong.
+ * Several modules in this directory were complete and unit-tested with no
+ * caller at all, because wiring each one meant editing a file that could not be
+ * read end to end before the deadline. This file records, for each, the exact
+ * call site that was read and verified, what to add, and what breaks if it is
+ * wrong.
+ *
+ * RESINTEGRATED 2026-10-10 — poise (`attachPoise`), hitstop (`attachHitstop`
+ * plus its missing `isFrozen` reader), the crit flag that fed `classify`, and
+ * the loot landing cue are wired now. The guards that keep them wired are
+ * `test/client/gameplay/PoiseWiring.guard.test.ts` and
+ * `test/client/gameplay/DeadWiring.guard.test.ts`; where a chain could still
+ * be severed silently, the reason it must not be is written below next to it.
  *
  * Nothing here is speculative except where marked. The line numbers were read
  * directly; re-check them before applying, since the file has been edited
@@ -158,8 +166,14 @@
 *   Audio ducking  `systemRegistration.ts` → `setAudioProvider` (retries, so the
 *                            construction order of Phase 3 and the audio system
 *                            does not matter)
-*   Hitstop        `FeelCoordinator.attachHitstop` — CALLER STILL MISSING,
-*                  and meaningless until the DOD kernel serves the melee path
+*   Hitstop        `FeelCoordinator.attachHitstop` — WIRED on both the live
+*                  boot path and the phase-3 hot-reload branch, and now READ:
+*                  `DummyEnemyVisualSync.sync` holds a mob’s frame advance for
+*                  as long as `hitstops.isFrozen(denseIndex)` is true. The
+*                  storage had been requested and decayed by every heavy hit
+*                  with no production caller for `isFrozen` at all — a freeze
+*                  nobody consults is a counter, not a hitstop. Locked by
+*                  `test/client/gameplay/DeadWiring.guard.test.ts`.
 *
 * ── WALL SPLAT — what it is and is not ───────────────────────────────────────
 *   `PhysicsSystem.tryWallSplat` fires on a DYNAMIC body hitting STATIC geometry
@@ -199,44 +213,49 @@
  *                            animation flag. `ActionStateStorage.canCancelNow()`
  *                            now exists and is the answer; nothing asks it yet
  *
- * ── CRIT IS STRUCTURALLY UNREACHABLE — verified 2026-10-03 ───────────────────
+ * ── CRIT — WAS structurally unreachable, now reachable through abilities ──
  *
- * `ImpactKind.Crit` cannot occur in the live game. This is NOT a missing wire-up;
- * there is nothing to wire up TO.
+ * Verified 2026-10-03 as unreachable, re-verified as REACHED on 2026-10-10.
+ * What was actually wrong is narrower than this section originally claimed:
+ * there WAS something to wire up to, it was simply not being passed.
  *
- * Where it is decided: `phase3-gameplay.ts:320` calls
- * `FeelCoordinator.classify(effective, false, isKill)` and `:327` passes `isCrit`
- * as a literal `false`. So `classify` can only ever return Light, Heavy or
- * Finisher.
+ * `AbilitySystem._applyCrit` has always rolled `CritChance` through the
+ * `engineRandom` determinism shim and applied `CritDamage` to the number it
+ * hands `health.applyDamage`. The damage was multiplied on every ability hit;
+ * the BOOLEAN that said so was computed and discarded, because the function
+ * returned a bare `number` and no caller can recover a fact from a product
+ * (below a positive chance both branches return the identical `base`).
  *
- * Why the `false` is not simply an unfinished default: `HealthImpactSink`
- * (HealthSystem.ts:45-50) carries `(targetId, sourceId, effectiveDamage, isKill)`
- * and has no crit field, and neither does anything upstream of it.
+ * It now returns `{ damage, isCrit }`, all four damage sites forward the flag
+ * into `applyDamage`, `HealthImpactSink` carries it as a fifth parameter, and
+ * `phase3-gameplay.ts` passes it to `classify` instead of a literal `false`.
+ * No new randomness and no new multiplier was introduced — this is a report of
+ * a draw that already happened, so neither balance nor authority moved.
+ *
+ * WHAT THAT UNBLOCKS — all four were permanently dead before:
+ *   - `bulletTime` / `triggerBulletTime()` — gated on `isCrit && isKill`, so a
+ *     crit that ends the mob now fires the slow motion.
+ *   - `spawnHitSplat()` — gated on `isCrit`, so a non-killing crit leaves a mark.
+ *   - hitstop 5 ticks (`ticksForImpactKind(Crit)`) — now reachable.
+ *   - poise cost 34 (`POISE_COST_PER_KIND[2]`) — now reachable, so the
+ *     "100 poise ... folds to a crit" sentence in FeelCoordinator describes
+ *     behaviour rather than aspiration.
+ *
+ * WHAT IS STILL NOT WIRED, and why it is deliberately left open: WEAPONS.
  * `WeaponDefinition` (packages/shared-contracts/src/gameplay/weapons.ts:36-77)
  * has no `critChance` and no `critMultiplier` across all 30 presets — damage is
- * flat `definition.damage * pellets`. `WeaponSystem.HitEvent` has no `isCrit`
- * either. There is no crit roll anywhere in the weapon layer to forward.
+ * flat `definition.damage * pellets` — and `WeaponSystem.HitEvent` has no
+ * `isCrit` either, so a bullet reaching this sink is never a crit while an
+ * ability sometimes is. That asymmetry already existed in the DAMAGE and now
+ * shows in the feel to match it.
  *
- * WHAT THAT COSTS, concretely — every Crit-gated branch is permanently dead:
- *   - `bulletTime` / `triggerBulletTime()` — gated on `isCrit && isKill`, so the
- *     killing-crit slow motion never fires.
- *   - `spawnHitSplat()` — gated on `isCrit`, so a non-killing crit leaves no
- *     mark. Only `spawnKillSplat` can run.
- *   - hitstop 5 ticks (`ticksForImpactKind(Crit)`) — unreachable. Only Heavy=3
- *     and Finisher=6 exist.
- *   - poise cost 34 (`POISE_COST_PER_KIND[2]`) — unreachable. The highest poise
- *     cost the game can actually charge is Heavy=12.
- *   - The `POISE_COST_PER_KIND` comment in FeelCoordinator.ts ("a mob with 100
- *     poise ... folds to a crit") describes a tier the game cannot produce. That
- *     sentence is now marked as aspirational rather than describing behaviour.
- *
- * FIXING IT IS A GAMEPLAY DECISION, not a wiring fix, and it is deliberately NOT
- * made here. Adding a crit roll means deciding the base chance, the multiplier,
- * whether it is per-weapon or per-player, and — this is the part that actually
- * bites — whether the SERVER rolls it. `getAuthoritativeWeaponRule()` is what the
- * server range/damage-tests against and it carries a flat `damage`; a client-side
- * crit would desync every authoritative hit in multiplayer. That is a design and
- * netcode decision, not a line to add to a bootstrap file.
+ * Closing the weapon half is still a gameplay and netcode decision: it means
+ * deciding the base chance, the multiplier, and whether the SERVER rolls it.
+ * `getAuthoritativeWeaponRule()` is what the server range/damage-tests against
+ * and it carries a flat `damage`; a client-side roll that changes the NUMBER
+ * would desync every authoritative hit in multiplayer. Rolling it on the client
+ * for FEEL ONLY is safe — presentation no other peer sees — but a crit that does
+ * not actually crit is worse than no crit at all, so the decision stands.
  *
 * ── NOT STARTED ─────────────────────────────────────────────────────────────
 *   5  weapon trails   `WeaponTrail` is complete and tested, but needs a weapon

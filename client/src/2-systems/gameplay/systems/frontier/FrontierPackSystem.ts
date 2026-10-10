@@ -519,6 +519,17 @@ export class FrontierPackSystem {
   private readonly packTokenAccumulator = new Float32Array(MAX_PACKS);
   private readonly packSentinelsAssigned = new Uint8Array(MAX_PACKS);
   private readonly packInUse = new Uint8Array(MAX_PACKS);
+  //
+  // PATROL: one shared waypoint cursor per PACK, deliberately not per mob.
+  // A per-mob cursor would make every member walk its own circuit and the
+  // group would fan out, which is the exact opposite of what makes a patrol
+  // readable. See `patrolWaypointXZ`.
+  private readonly packPatrolIndex = new Uint8Array(MAX_PACKS);
+  /** Angular offset so two packs at the same radius are not in lockstep. */
+  private readonly packPatrolPhase = new Float32Array(MAX_PACKS);
+  /** Tick that last advanced this pack's cursor; see the sweep stamp below. */
+  private readonly packPatrolStamp = new Int32Array(MAX_PACKS);
+  private readonly patrolWpScratch = { x: 0, z: 0 };
 
   // ── Slot bookkeeping ──────────────────────────────────────────────────
   /** The only heap structure on the tick path: a string cannot be typed. */
@@ -899,6 +910,16 @@ export class FrontierPackSystem {
     this.packTokens[packId] = FRONTIER_PACK.aggroTokenCapacity;
     this.packTokenAccumulator[packId] = 0;
     this.packSentinelsAssigned[packId] = 0;
+    //
+    // Patrol cursor. A RECYCLED pack slot is a NEW pack, so the circuit starts
+    // at its first leg and the stamp is set where no tick can equal it —
+    // otherwise a first sweep landing on tick 0 would be mistaken for "already
+    // advanced" and the cursor would never move. The phase is derived from the
+    // id, which is assigned deterministically by `allocatePackSlot`, so two
+    // peers holding the same pack table agree on every waypoint.
+    this.packPatrolIndex[packId] = 0;
+    this.packPatrolPhase[packId] = packHash01(packId, 0x9e37) * Math.PI * 2;
+    this.packPatrolStamp[packId] = -1;
     return packId;
   }
 
@@ -936,6 +957,13 @@ export class FrontierPackSystem {
     this.packTokens[packId] = 0;
     this.packTokenAccumulator[packId] = 0;
     this.packSentinelsAssigned[packId] = 0;
+    //
+    // Reset WITH the rest of the pack's bookkeeping, for the same reason the
+    // mobs are detached below: `releasePack` hands this slot to the next
+    // `createPack`. A cursor left behind would start the successor mid-circuit,
+    // which is the stale-anchor hazard the docblock above names, one field over.
+    this.packPatrolIndex[packId] = 0;
+    this.packPatrolStamp[packId] = -1;
 
     let detached = 0;
     for (let slot = 0; slot < this.entityIdOfSlot.length; slot += 1) {
@@ -1392,6 +1420,27 @@ export class FrontierPackSystem {
    *
    * @returns false when the mob should run its normal chase logic.
    */
+  /**
+   * The patrol waypoint `index` steps of a pack's circuit, written into `out`.
+   *
+   * PURE: a function of the anchor, the leash radius and the index alone — no
+   * clock, no accumulator, no allocation. Two peers holding the same pack state
+   * therefore compute the same point, and a member desynced for a second
+   * rejoins on its next sweep instead of drifting further off.
+   *
+   * The radius is the LEASH radius scaled by `patrolRadiusScale`, which is below
+   * 1 by construction, so a waypoint is always strictly inside the circle
+   * `applyLeash` clamps to. A waypoint on the boundary would be cancelled by the
+   * very clamp that keeps the mob inside its territory.
+   */
+  private patrolWaypointXZ(packId: number, index: number, out: { x: number; z: number }): void {
+    const points = FRONTIER_PACK.patrolPoints;
+    const angle = ((index % points) / points) * Math.PI * 2 + this.packPatrolPhase[packId];
+    const radius = this.packLeashRadius[packId] * FRONTIER_PACK.patrolRadiusScale;
+    out.x = this.packAnchorX[packId] + Math.cos(angle) * radius;
+    out.z = this.packAnchorZ[packId] + Math.sin(angle) * radius;
+  }
+
   getWanderVelocity(entityId: string, scratch: { x: number; z: number }): boolean {
     const slot = this.slotOfEntity.get(entityId);
     if (slot === undefined) return false;
@@ -1435,6 +1484,53 @@ export class FrontierPackSystem {
     if (this.mobPackId[slot] === NO_PACK) return false;
 
     if (state === FrontierAiState.PASSIVE_WANDER || state === FrontierAiState.SENTINEL_WATCH) {
+      // PATROL. See `FRONTIER_PACK.patrolEnabled`.
+      //
+      // PASSIVE_WANDER ONLY, never SENTINEL_WATCH — the two share this branch
+      // only because they share "not aggro". A sentinel is watching, and a beat
+      // would contradict the state's entire reason to exist.
+      //
+      // The cursor lives on the PACK, so every member steers at the same leg and
+      // the group arrives as a body. A per-mob cursor would fan the pack out and
+      // leave the patrol unreadable, which is the one thing it exists to be.
+      if (state === FrontierAiState.PASSIVE_WANDER && this.mobPackId[slot] !== NO_PACK) {
+        const patrolPackId = this.mobPackId[slot];
+        this.patrolWaypointXZ(patrolPackId, this.packPatrolIndex[patrolPackId], this.patrolWpScratch);
+        let pdx = this.patrolWpScratch.x - this.mobSlotX[slot];
+        let pdz = this.patrolWpScratch.z - this.mobSlotZ[slot];
+        let pDistSq = pdx * pdx + pdz * pdz;
+        const arrivalSq = FRONTIER_PACK.patrolArrivalRadius * FRONTIER_PACK.patrolArrivalRadius;
+
+        // Advance the SHARED cursor, AT MOST ONCE PER SWEEP.
+        //
+        // The stamp is what stops a pack collapsed on its own waypoint from
+        // re-advancing every sweep and spinning through the whole circuit in a
+        // second. It also makes a mob that spawns on a waypoint skip that leg
+        // exactly once rather than standing on it until the next retarget.
+        if (pDistSq < arrivalSq && this.packPatrolStamp[patrolPackId] !== this.tick) {
+          this.packPatrolStamp[patrolPackId] = this.tick;
+          const next = (this.packPatrolIndex[patrolPackId] + 1) % FRONTIER_PACK.patrolPoints;
+          this.packPatrolIndex[patrolPackId] = next;
+          this.patrolWaypointXZ(patrolPackId, next, this.patrolWpScratch);
+          pdx = this.patrolWpScratch.x - this.mobSlotX[slot];
+          pdz = this.patrolWpScratch.z - this.mobSlotZ[slot];
+          pDistSq = pdx * pdx + pdz * pdz;
+        }
+
+        // On the waypoint with no further leg reachable: stand. Not a fault —
+        // it is the one frame a pack is legitimately motionless.
+        if (pDistSq < 1e-6) {
+          scratch.x = 0;
+          scratch.z = 0;
+          return true;
+        }
+        const patrolSpeed = this.roleSpeed(slot) * FRONTIER_PACK.patrolSpeedScale;
+        const patrolInv = 1 / Math.sqrt(pDistSq);
+        scratch.x = pdx * patrolInv * patrolSpeed;
+        scratch.z = pdz * patrolInv * patrolSpeed;
+        return writeFinite(scratch);
+      }
+
       // Standing still is the common case and must be EXACTLY zero. Not
       // "small": any non-zero floor velocity here is the slide.
       if (this.mobIdlePhase[slot] !== PHASE_STEP) {

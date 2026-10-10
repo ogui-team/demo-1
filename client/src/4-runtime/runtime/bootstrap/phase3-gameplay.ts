@@ -303,18 +303,29 @@ export function Phase3_GameplayRuntime(
    * `_spawnImpactVFX` had (`Physical .35` … `Explosion .85`), so the curve below
    * is damage-magnitude based only.
    *
-   * ⚠ AND IT COSTS MORE THAN THAT — `isCrit` is a literal `false` below, and
-   * that is STRUCTURAL, not a placeholder. `HealthImpactSink` has no crit field
-   * and neither does anything upstream of it: `WeaponDefinition` carries no
-   * `critChance` on any of its presets. So `classify` can only ever return
-   * Light, Heavy or Finisher, and every Crit-gated branch in `FeelCoordinator` —
-   * the killing-crit bullet time, the non-killing hit splat, the 5-tick hitstop
-   * and the 34-point poise cost — is dead in the live game. Supplying a real crit
-   * means deciding the chance, the multiplier and whether the SERVER rolls it
-   * (`getAuthoritativeWeaponRule` carries a flat `damage`, so a client-side roll
-   * would desync every authoritative hit). That is a gameplay and netcode
-   * decision, not a bootstrap edit. Full analysis in the feel layer's
-   * INTEGRATION.md.
+   * ⚠ AND IT COSTS MORE THAN THAT — the flag that used to be a literal `false`
+   * below now comes from upstream, and it reports a crit that was ALREADY being
+   * rolled: `AbilitySystem._applyCrit` draws `CritChance` through the
+   * `engineRandom` determinism shim and applies `CritDamage` to the very number
+   * it then hands `applyDamage`. The damage was multiplied; the BOOLEAN that
+   * said so was computed and thrown away, which is why `classify` could only
+   * ever return Light, Heavy or Finisher and every Crit-gated branch in
+   * `FeelCoordinator` — the killing-crit bullet time, the non-killing hit splat,
+   * the 5-tick hitstop and the 34-point poise cost — was dead in the live game.
+   * It is threaded through now. No new randomness and no new multiplier was
+   * introduced, so neither balance nor authority moved: this is a report of a
+   * draw that already happened, not a new draw.
+   *
+   * WHAT IS STILL NOT WIRED, deliberately: weapon hits. `WeaponSystem` applies
+   * `stats.damage` flat and `WeaponDefinition` carries no `critChance` on any
+   * preset, so a bullet reaching this sink is never a crit while an ability
+   * sometimes is. That asymmetry already existed in the DAMAGE — abilities have
+   * always multiplied, weapons have never — and it now shows in the feel to
+   * match. Closing it means deciding the chance, the multiplier, and whether the
+   * SERVER rolls it, because `getAuthoritativeWeaponRule` returns a flat
+   * `damage` and a client-side roll that changes the number would desync every
+   * authoritative hit. That is a gameplay and netcode decision, not a bootstrap
+   * edit. Full analysis in the feel layer's INTEGRATION.md.
    *
    * Magnitude is `sqrt(damage / 60)` clamped to 1, not linear. A linear scale
    * makes a shotgun blast slam the trauma to its ceiling while a pistol tap
@@ -322,7 +333,7 @@ export function Phase3_GameplayRuntime(
    * middle where it belongs.
    */
   const feelZero = { x: 0, y: 0, z: 0 };
-  healthSystem.setImpactSink((targetId, sourceId, effective, isKill) => {
+  healthSystem.setImpactSink((targetId, sourceId, effective, isKill, isCrit) => {
     const entityManager = Engine.getEntityManager();
 
     // Read through the PUBLIC `getPosition()`, not `transform`.
@@ -351,14 +362,14 @@ export function Phase3_GameplayRuntime(
     const to = toVec(targetId);
 
     feelCoordinator.publishImpact(
-      FeelCoordinator.classify(effective, false, isKill),
+      FeelCoordinator.classify(effective, isCrit, isKill),
       sourceId ?? '',
       targetId,
       '',
       from.x, from.y, from.z,
       to.x, to.y, to.z,
       effective,
-      false,
+      isCrit,
       isKill,
     );
   });
