@@ -262,9 +262,43 @@ export const FRONTIER_DAILY: readonly QuestDefinition[] = [
 ];
 
 /** Everything the frontier offers, in board order. */
+/**
+ * The floating-island proof of concept: climb to the Skyclasp waypoint.
+ *
+ * A isit objective against the island's own obelisk rather than a kill,
+ * because what is being proved is that a player can REACH a place the height
+ * function puts in the air. A kill count would pass whether or not the island
+ * was reachable, which is the one property this quest exists to demonstrate.
+ *
+ * chains: false and 	ier: 0 keep it out of the ladder: it is a one-off, and
+ * gating it behind a rung would hide the very thing it proves.
+ */
+export const FRONTIER_ISLAND_PROBE: readonly QuestDefinition[] = [
+  {
+    id: 'quest_skyclasp_ascent',
+    title: 'The Sunspire Ascent',
+    summary:
+      'A rock hangs above the eastern downs with an obelisk on its back. '
+      + 'Find a way up, and stand where it stands.',
+    giverNpcId: 'skyclasp_warden',
+    cadence: 'once',
+    chains: false,
+    tier: 0,
+    objectives: [{ kind: 'visit', npcId: 'skyclasp_obelisk', required: 1 }],
+    rewards: {
+      gold: 120,
+      items: [{ itemId: 'charm_ancient_sigil', count: 1 }],
+      weaponPlusTierSteps: 0,
+      xp: 250,
+    },
+  },
+];
+
+/** Everything the frontier offers, in board order. */
 export const FRONTIER_QUESTS: readonly QuestDefinition[] = [
   ...FRONTIER_KILL_LADDER,
   ...FRONTIER_DAILY,
+  ...FRONTIER_ISLAND_PROBE,
 ];
 
 /**

@@ -1,12 +1,12 @@
-﻿/**
- * The landmark table â€” WHERE the map's monuments stand and WHAT they are.
+/**
+ * The landmark table — WHERE the map's monuments stand and WHAT they are.
  *
  * WHY A SEPARATE FILE, AND WHY DATA ONLY
  * --------------------------------------
  * This repo answers "one file per zone?" with a single resounding no: the
  * geometry handshake expects ONE structures table, one builder, and a guard
  * that forces the two copies together. What it does have is one table per
- * DOMAIN â€” zones, anchors, NPCs, roads â€” and this is the landmark domain's.
+ * DOMAIN — zones, anchors, NPCs, roads — and this is the landmark domain's.
  *
  * The split is deliberately at the data/code line:
  *
@@ -16,13 +16,13 @@
  *   - `aurelia-structures.ts` turns sites into collider boxes (it owns the
  *     placement helpers both sides must share), and the client world builder
  *     draws the same boxes from the same numbers. The transcription cannot
- *     drift for landmarks because there is only ONE transcription â€” the
+ *     drift for landmarks because there is only ONE transcription — the
  *     builder draws what `buildLandmarkBoxes()` declares rather than
  *     re-deriving it.
  *
  * Every site is a `kind` plus `params`. Adding a landmark of an EXISTING
  * kind is a data row; a new kind is a push function in the structures table
- * plus a flourish branch in the builder â€” never a new file, never a second
+ * plus a flourish branch in the builder — never a new file, never a second
  * table.
  *
  * ART BIBLE: `docs/AURELIA_LANDMARKS.md` holds the full ten-site vision
@@ -33,7 +33,7 @@
  * WHY THESE NAMES DON'T SAY AURELIA
  * ---------------------------------
  * The engine's domain-leakage ratchet counts the token `Aurelia` in
- * `client/src` â€” but the landmark concept belongs to the CONTENT layer, which
+ * `client/src` — but the landmark concept belongs to the CONTENT layer, which
  * lives here. Generic exported names (`LANDMARK_SITES`, `LandmarkSite`) keep
  * the ratchet honest: importing this table into the builder adds zero domain
  * tokens to the engine layer, because nothing in the engine has to LEARN the
@@ -49,7 +49,7 @@ export type LandmarkKind =
   | 'necropolis'
   | 'fortress';
 
-/** Shape of a windmill. `ruined` is VISUAL ONLY â€” the collider is the tower either way. */
+/** Shape of a windmill. `ruined` is VISUAL ONLY — the collider is the tower either way. */
 export interface WindmillParams {
   /** Footprint width in metres (X). */
   readonly towerWidth: number;
@@ -59,7 +59,7 @@ export interface WindmillParams {
   readonly towerHeight: number;
   /**
    * A rotten skeleton: no cap cone, two broken sails at odd angles, weathered
-   * timber instead of stone. The server has no opinion about sails â€” this flag
+   * timber instead of stone. The server has no opinion about sails — this flag
    * never reaches a collider, and that is the point: ruined and intact mills
    * block identically, so a map art pass cannot move the goalposts of movement.
    */
@@ -74,19 +74,19 @@ export interface MonasteryParams {
   readonly summitSpan: number;
   /**
    * One rise per tier, ground to summit. `[24, 24, 24, 20]` stacks to 92 m of
-   * rock â€” colossal against a 22 m citadel keep, readable from a kilometre of
+   * rock — colossal against a 22 m citadel keep, readable from a kilometre of
    * corridor, and still short enough to stay inside the fog the map already
    * draws. The climb to the abbey is deliberately NOT modelled yet: walkable
    * floors are terrain (plus one slab, the Crownspire courtyard), and making
    * box tops walkable is a movement-system change, not a content edit. The
-   * stairs are drawn and collided as the monument's face â€” the pilgrimage
+   * stairs are drawn and collided as the monument's face — the pilgrimage
    * happens on the road at its foot until the slab machinery generalises.
    */
   readonly tierHeights: readonly number[];
   /**
    * Where the relic shrine stands relative to the site centre, in metres.
-   * The shrine is the WALKABLE heart of the landmark â€” the thing a player
-   * reaches on the road â€” so it lives at the foot, south of the rock, and it
+   * The shrine is the WALKABLE heart of the landmark — the thing a player
+   * reaches on the road — so it lives at the foot, south of the rock, and it
    * is part of the table because "south of the rock" is authored intent, not
    * something a builder should invent.
    */
@@ -98,7 +98,7 @@ export interface MonasteryParams {
  *
  * The tenth monument, and the one that finishes the brief the map was started
  * with: "hills and valleys where the various landmarks should be populated".
- * Every other landmark in this table is a BUILDING â€” a mill, a keep, a crypt â€”
+ * Every other landmark in this table is a BUILDING — a mill, a keep, a crypt —
  * and a stone circle is the one that is only worth standing on a hill for. It is
  * also the cheapest kind here by construction: upright boxes on a ring, so all
  * of it derives from `stones` and `ringRadius` rather than from a list of
@@ -118,6 +118,8 @@ export interface StoneCircleParams {
   /** Outer radius of the low kerb that rings the whole thing. */
   readonly kerbRadius: number;
 }
+
+
 
 /** One monument, as authored. Discriminated on `kind`. */
 export type LandmarkSite =
@@ -166,10 +168,10 @@ export type LandmarkSite =
  * The table. Placement rules a test enforces (`test/shared/aurelia-landmarks`):
  *
  *   - no landmark footprint may enter a spawn zone's disc or stand on an
- *     anchor â€” the server does NOT reject static geometry at spawn time
+ *     anchor — the server does NOT reject static geometry at spawn time
  *     (`blocksMovement: false`), so nothing may ever sample a position
  *     inside a monument;
- *   - windmills clear every road corridor by more than half a road width â€”
+ *   - windmills clear every road corridor by more than half a road width —
  *     the road is the only guaranteed path through a corridor, and a mill
  *     planted on it is a soft-lock with sails;
  *   - every site stands on dry, in-bounds ground.
@@ -177,7 +179,7 @@ export type LandmarkSite =
  * The monastery sits NORTH of the High Kirk anchor with its shrine on the
  * pilgrim road's last stretch: the zone disc (r 260 around the anchor) ends
  * 55 m short of the rock's south face, and the approach road runs from the
- * anchor to that face â€” reachable, never overlapping.
+ * anchor to that face — reachable, never overlapping.
  */
 export const LANDMARK_SITES: readonly LandmarkSite[] = [
   {
@@ -198,7 +200,7 @@ export const LANDMARK_SITES: readonly LandmarkSite[] = [
       shrineOffset: { x: 0, z: 90 },
     },
   },
-  // â”€â”€ The windmills â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── The windmills ─────────────────────────────────────────────────────
   // User's art bible: bone-and-flour mills on the processional road, resin
   // mills in the south, rotten wooden skeletons on the west coast. All five
   // stand 27-470 m clear of the road centreline and 300 m+ from any spawn
@@ -243,7 +245,7 @@ export const LANDMARK_SITES: readonly LandmarkSite[] = [
     z: 150,
     params: { towerWidth: 9, towerDepth: 9, towerHeight: 8, ruined: true },
   },
-  // â”€â”€ Das Necropolisâ€‘Ensemble â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Das Necropolis‑Ensemble ──────────────────────────────────────────
   {
     id: 'sickerwasser-ossuarium',
     label: 'Sickerwasser-Ossuarium',
@@ -260,7 +262,7 @@ export const LANDMARK_SITES: readonly LandmarkSite[] = [
     z: -200,
     params: { radius: 55, theme: 'crypt' },
   },
-  // â”€â”€ Die Festung â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Die Festung ────────────────────────────────────────────────────────
   {
     id: 'nelken-festung',
     label: 'Nelken-Fortress',
@@ -269,7 +271,7 @@ export const LANDMARK_SITES: readonly LandmarkSite[] = [
     z: -600,
     params: { wallSpan: 70, gateX: 0, gateZ: 0, towerCount: 3, wallHeight: 8 },
   },
-  // ── The standing stones ─────────────────────────────────────────────────
+  // -- The standing stones -------------------------------------------------
   // The tenth monument, and the only one that exists to be stood on a hill for.
   // Placed by measurement, not by eye: the site was chosen by sweeping the world
   // on a 100 m grid for ground that is dry, inside the playable bounds, clear of

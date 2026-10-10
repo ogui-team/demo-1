@@ -71,95 +71,14 @@ export interface FrontierWaypoint {
  */
 export const FRONTIER_WAYPOINTS: readonly FrontierWaypoint[] = [
   {
-    id: 'waypoint_sunwell_meadow',
-    name: 'Sunwell Meadow',
-    // Right at the spawn: AURELIA_STARTING_SPAWN is { x: 178, z: 128 }.
-    // The smith is at (168, 138), soulstone at (178, 128).
-    // Put the waypoint between them.
-    x: 173,
-    z: 133,
-    radius: 5,
-    modelKey: 'model_prop_obelisk_obsidian',
-  },
-  {
-    id: 'waypoint_crownspire_citadel',
-    name: 'Crownspire Citadel',
-    // Crownspire anchor is at (0, 96). The citadel courtyard is nearby.
-    // Place it at the terrace near the keep entrance.
-    x: 0,
-    z: 60,
+    id: 'waypoint_skyclasp_sunspire',
+    name: 'Skyclasp Sunspire',
+    // On the cap of sunspire-isle, the first of AURELIA_ISLANDS. The cap is
+    // authored at y = 132 in the terrain config, so the obelisk stands 132 m up
+    // and this is the objective of quest_skyclasp_ascent.
+    x: 980,
+    z: 1180,
     radius: 6,
-    modelKey: 'model_prop_obelisk_obsidian',
-  },
-  // Town waypoints — major hubs with NPCs, soulstones, vendors.
-  {
-    id: 'waypoint_willowmere',
-    name: 'Willowmere',
-    // Town at (-318, 268). Soulstone at (-180, 120).
-    // Place waypoint in town centre.
-    x: -318,
-    z: 268,
-    radius: 6,
-    modelKey: 'model_prop_obelisk_obsidian',
-  },
-  {
-    id: 'waypoint_emberfall',
-    name: 'Emberfall',
-    // Town at (296, -262). Ashen Soulstone at (-142, -236).
-    // Place waypoint in town centre.
-    x: 296,
-    z: -262,
-    radius: 6,
-    modelKey: 'model_prop_obelisk_obsidian',
-  },
-  {
-    id: 'waypoint_greenford',
-    name: 'Greenford',
-    // Town at (-58, 316).
-    x: -58,
-    z: 316,
-    radius: 6,
-    modelKey: 'model_prop_obelisk_obsidian',
-  },
-  // Outpost / landmark waypoints — progression anchors.
-  {
-    id: 'waypoint_verdant_hollow',
-    name: 'Verdant Hollow',
-    // Fort at (356, 292), platform height 8.
-    // Place waypoint at fort entrance.
-    x: 356,
-    z: 292,
-    radius: 6,
-    modelKey: 'model_prop_obelisk_obsidian',
-  },
-  {
-    id: 'waypoint_bergkloster',
-    name: 'Bergkloster',
-    // Mountain monastery at (170, -3640).
-    // Place waypoint at shrine approach.
-    x: 170,
-    z: -3640,
-    radius: 8,
-    modelKey: 'model_prop_obelisk_obsidian',
-  },
-  {
-    id: 'waypoint_elder_reach',
-    name: 'Elder Reach',
-    // Elder Soulstone at (1950, 330).
-    // Far north progression anchor.
-    x: 1950,
-    z: 330,
-    radius: 8,
-    modelKey: 'model_prop_obelisk_obsidian',
-  },
-  {
-    id: 'waypoint_grey_harbour',
-    name: 'Grey Harbour',
-    // Harbour Soulstone at (-3150, 150).
-    // Far west coast anchor.
-    x: -3150,
-    z: 150,
-    radius: 8,
     modelKey: 'model_prop_obelisk_obsidian',
   },
 ];

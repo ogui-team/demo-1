@@ -258,6 +258,58 @@ Frontier-Pack-Kanal (12,5–13,7 KB/s, von beiden Flags unberührt)
 ist Punkt 7 Gebiet mit seinem eigenen Skript. Die
 Gesamt-Bandbreite eines Clients sinkt von ~50 auf ~21 KB/s.
 
+## Nachtrag — 2026-10-10, spätabends: World-Build-Profil — wo die Sekunde bleibt
+
+`test/client/engine/world/FrontierWorldBuildProfile.test.ts` baut die
+Frontier-Welt echt und misst jede Phase (der Builder reportet seine
+Phasen selbst — die Instrumentation existierte, sie wurde nur nie
+gelesen). Ergebnis einer Run auf der aktuellen Baum:
+
+| Phase | Arbeit |
+|---|---|
+| **Raising the Stonecrag Spine** (das Heightfield-Bake) | **999 ms** |
+| Growing the Verdant Deep (4 Calls) | 291 ms |
+| Dressing the lowlands (viele Calls) | ~350 ms |
+| Placing the soulstone stations | 39 ms |
+| Ringing the landmarks | 14 ms |
+| Laying the Old Road (alle Straßen) | 14 ms |
+| Sowing/Building/… (Citadel, Hollow, Flüsse, Inseln, …) | ~30 ms |
+| **TOTAL** | **~1,4 s** |
+
+Das dominiert: **70 % des Builds ist EIN Pass** — der
+Heightfield-Bake. `TERRAIN_SEGMENTS = 512` über die volle 10-km-Welt
+= (512+1)² = 263 169 Vertices, jeder mit einer analytischen
+Höhenabfrage (~4 µs, micro-benchmarkt) + einer Wald-Dichte-FBM +
+~8 Color-Lerps — rund **1 Million Terrain-Funktionsauswertungen in
+einem synchronen Block**. Micro-Benchmarks: analytische Höhe
+4,0 µs/Sample, Walkable-Höhe 9,1 µs/Sample.
+
+Drei Konsequenzen, alle messbasiert:
+
+1. **Das Bake ist der Build.** Alles andere — Straßen, Siedlungen,
+   Wälder, Props — zusammen ~400 ms. Wer den Boot beschleunigen
+   will, greift das Heightfield an, nicht die Content-Phasen.
+2. **`TERRAIN_SEGMENTS` ist der konkrete Hebel** (Punkt 28, „die
+   Welt ist ein PlaneGeometry-Blob", jetzt mit Zahl): 512 → 256
+   wäre ein 4× schnelleres Bake bei ~39 m Pitch — der lattice
+   beeinflusst NUR die Darstellung (Kollision und Walkability
+   laufen über die analytische Funktion), es ist ein reiner
+   Auflösung-Boot-Dial.
+3. **Der Bake-Memo (`setBakeHeightMemoActive`) hat NULL Aufrufer** —
+   die 0,5-m-Zellen-Map, die genau für wiederholtes Sampling
+   gebaut wurde, wird nie aktiviert. Für DIESES Bake hilft sie
+   nicht (jeder Vertex ist ein eigener Punkt), wohl aber für
+   `lowestGroundUnder` (49 Samples pro Footprint) und das
+   Prop-Scattering. Aktivieren ist eine Zeile; der Gewinn liegt
+   bei den Dressing-Phasen, nicht beim dominanten Pass.
+
+Der Profil-Test bleibt im Baum (asserted nur, dass der Build
+komplettiert, plus die echte Invariante
+`uniqueMaterials < meshes + instanced`) und läuft mit
+`--reporter=verbose`.
+
+---
+
 ## Nachtrag — 2026-10-10, spät: die rote Restfläche geschlossen (2 927 Tests grün)
 
 Der vorige Stand ließ 20 rote Tests in fünf Dateien
@@ -1430,7 +1482,7 @@ Sperre in Singleplayer nicht hängen bleibt und dass ein System ohne Prädikat w
 | 25 | Delta-Compression | **verdrahtet + gemessen 2026-10-10** | `computeDelta` im Payload-Pfad, unveränderte Entities als `{id, position}` statt weggelassen. **Messung** (headless, zwei Sockets, aurelia_frontier, 340 Mobs): WORLD_DELTA sinkt von 47,7 auf 21,3 KB/s - **-55 %**; mit `SNAPSHOT_BINARY=1` darüber liegt der Kanal bei 12,5 KB/s (-74 %). Default off bis zum Team-Flip | `snapshot/SnapshotBroadcast.ts`, `scripts/measure-snapshot-bandwidth.mjs` |
 | 26 | Ring-Event-Bus | **erledigt 2026-10-04** | `EventBus.emit` iteriert indiziert über den Live-Bucket (Re-Entranz-sicher, `test/core/EventBus.test.ts`); `ImpactBus` + `KernelCommandQueue` zero-alloc | `foundation/EventBus.ts` |
 | 27 | OffscreenCanvas | **FEHLT, Diagnose korrigiert** | Kein OffscreenCanvas; Worker existiert und wird konstruiert — aber `requestSeed` hat null Aufrufer, weil es keine Seed-Kette gibt. Nicht "ein Aufruf vergessen", sondern die halbe Funktion dahinter fehlt | `workers/ChunkSeedWorkerPool.ts` |
-| 28 | PRNG Map-Seeds | **bewusst koordinatengeseelt (Diagnose korrigiert 2026-10-10)** | `hash2` ist seed-los **absichtlich**: `getDeterministicSurfaceHeight` ist dokumentiert PURE — „no randomness that is not seeded by the coordinates themselves … the property the whole extraction was for". Der Server (`CollisionAuthoritySystem`) importiert dieselbe Funktion; ein pro Map gesetzter Modul-Seed würde Modulzustand in jede Höhen-Abfrage bringen, den beide Seiten bei jedem Map-Load identisch setzen müssen, und es gibt genau **eine** Aurelia-Map (`AURELIA_MAP_ID = 'aurelia_frontier'`), deren Terrain sich unterscheiden könnte. „PlaneGeometry-Blob": die Welt ist ein fbm-Höhenfeld — per Definition eine verdrängte Fläche; Chunking/Streaming ist eine Skalenfrage, keine Korrektheitslücke | `spatial/aurelia-terrain.ts:476` |
+| 28 | PRNG Map-Seeds | **bewusst koordinatengeseelt (Diagnose korrigiert 2026-10-10)** | `hash2` ist seed-los **absichtlich**: `getDeterministicSurfaceHeight` ist dokumentiert PURE — „no randomness that is not seeded by the coordinates themselves … the property the whole extraction was for". Der Server (`CollisionAuthoritySystem`) importiert dieselbe Funktion; ein pro Map gesetzter Modul-Seed würde Modulzustand in jede Höhen-Abfrage bringen, den beide Seiten bei jedem Map-Load identisch setzen müssen, und es gibt genau **eine** Aurelia-Map (`AURELIA_MAP_ID = 'aurelia_frontier'`), deren Terrain sich unterscheiden könnte. „PlaneGeometry-Blob": die Welt ist ein fbm-Höhenfeld — per Definition eine verdrängte Fläche; Chunking/Streaming ist eine Skalenfrage, keine Korrektheitslücke **Build-Profil 2026-10-10:** 70 % des World-Boots ist der Heightfield-Bake ((512+1)2 Vertices, ~1 M Terrain-Auswertungen); `TERRAIN_SEGMENTS` ist der reine Auflösung-Boot-Dial - 512 auf 256 wäre 4x schneller | `spatial/aurelia-terrain.ts:476`, `AureliaFrontierWorldBuilder.ts:96` |
 | 29 | IndexedDB VFS | FEHLT | IndexedDB nur als Level-Save; Assets In-Memory-Map; kein KTX2/Draco | `runtime/LevelPersistenceService.ts` |
 | 30 | WASM SIMD | TEILWEISE | Rapier3D-compat bringt WASM-SIMD als Fremd-Dep; kein eigener Kernel, kein Rechenweg-Fallback | `physics/RapierPhysicsKernel.ts:68` |
 

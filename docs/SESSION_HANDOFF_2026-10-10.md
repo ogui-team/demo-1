@@ -85,6 +85,54 @@ them via its wildcard `paths`). Unblocked 6 suites / 300 tests.
   measurement that justifies it is recorded, and there is no `.env` in-repo to
   change.
 
+## TREE STATE AT HANDOFF — ONE TRANSIENT BREAKAGE, NOT A REGRESSION
+
+`packages/shared-contracts/src/spatial/aurelia-terrain.ts` is **mid-edit by the
+landforms agent** (git `MM`, committed + working-tree changes, file edited
+within the last hour): a floating-islands feature is half-landed — the type
+(`readonly islands: readonly AureliaIsland[]`), the function `islandHeightAt`,
+and the call site are all in place, but the call passes a **bare `islands`
+identifier** instead of `config.islands`, and `AURELIA_TERRAIN_CONFIG` has **no
+`islands` table** yet. Result: `ReferenceError: islands is not defined` at every
+height query.
+
+While that stands, four suites fail at import or assertion — **all caused by
+that one line, none by this session's work**:
+`AureliaZonePlacement` (×2), `test/shared/aurelia-zones.test.ts` (×1), and
+`playerLifecycleRuntime` (import). DO NOT "fix" the file: the missing table is
+the agent's design decision (what islands, where), and they are typing right
+now. When their table lands, the four suites return to green — they were green
+in this session's last full run (`2 929/2 929`).
+
+Also fixed this session, of the same class and now guarded: a third instance of
+the `@shared/contracts/...` sub-path import (`MountSystem.ts`) broke four
+suites through tsc-accepts / vitest-rejects. Those are green, and the class is
+now closed by a doctrine rule: `shared-contracts-subpath-import`
+(`scripts/validate-agent-doctrine.mjs`, error severity, self-tested in
+`test/runtime/AgentDoctrineValidator.test.ts` — 3 cases: sub-path flagged,
+barrel accepted, other packages untouched). Gate: 0 errors, 24 pre-existing
+warnings.
+
+### 8. World-build profile — where the build's second goes
+`test/client/engine/world/FrontierWorldBuildProfile.test.ts` (new, `--reporter=verbose`)
+builds the world for real and reports the builder's own phase timeline plus
+the scene it produces (meshes / unique geometries / unique materials /
+triangles / colliders).
+**Measured (live tree):** ~1.4 s total, of which **the Stonecrag/heightfield
+bake is 999 ms = 70 %** — (512+1)² = 263 169 vertices, each an analytic height
+plus a forest-density fbm; ~1 M terrain-function evaluations in one pass.
+Roads 14 ms, settlements ~30 ms, forests ~291 ms, lowlands ~350 ms.
+Micro-benchmarks: analytic height 4.0 µs/sample, walkable height 9.1 µs/sample.
+Actionable levers (NOT taken — the builder is the landforms agent's live file):
+`TERRAIN_SEGMENTS` 512 → 256 is a 4× faster bake at ~39 m pitch and affects
+only rendering (collision/walkability stay analytic); `setBakeHeightMemoActive`
+has ZERO callers (a 0.5 m-cell memo built for repeated sampling).
+**Mid-flight note:** while profiling, the landforms agent's floating-islands
+feature was half-landed twice (`islands` undefined in `aurelia-terrain.ts`,
+then a syntactically broken `AureliaFrontierWorldBuilder.ts` head). They landed
+it during this session; the tree is coherent again and the four suites that
+were transiently red are green.
+
 ## HOUSEKEEPING
 
 - Nothing committed. `git status` is dirty with this session's work *and* the

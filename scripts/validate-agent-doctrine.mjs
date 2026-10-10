@@ -511,6 +511,52 @@ function collectInPlaceVectorMutationFindings(relativePath, masked) {
   return findings
 }
 
+/**
+ * A sub-path import from the shared-contracts package: `from
+ * '@shared/contracts/gameplay/frontier-mounts'` instead of `from
+ * '@shared/contracts'`.
+ *
+ * WHY THIS IS A RULE AND NOT A STYLE NOTE
+ * ---------------------------------------
+ * The two tools disagree about it, and only one of them runs in CI:
+ *
+ *   · tsconfig `paths` maps `@shared/contracts/*` with a WILDCARD, so the
+ *     compiler resolves sub-paths happily, and `npm run type-check` is green.
+ *   · the vitest/vite alias maps `@shared/contracts` with an EXACT match, so
+ *     a sub-path import fails to resolve and every suite that transitively
+ *     touches the module dies at COLLECTION — no test in the file runs, and
+ *     the failure reads as a broken import rather than as a wrong specifier.
+ *
+ * That is how this cost the tree three times in one week: `ClientWorldRuntimeCoordinator`
+ * (`.../gameplay/frontier-waypoints`), the same file again, and `MountSystem`
+ * (`.../gameplay/frontier-mounts`) — each found by watching a green suite go
+ * red-for-the-wrong-reason hours after the commit landed. The wildcard exists
+ * for the build; every CONSUMER should go through the barrel, which re-exports
+ * every module by construction.
+ *
+ * error, not warn: there is no legitimate reason for a consumer to name a
+ * sub-path, and a finding always means "these suites are red right now".
+ */
+function collectSharedContractsSubpathFindings(relativePath, masked) {
+  const findings = []
+  const SUBPATH_IMPORT = /from\s+['"]@shared\/contracts\/(?![\s'"])([^'"]+)['"]/g
+  let match
+  while ((match = SUBPATH_IMPORT.exec(masked)) !== null) {
+    const before = masked.slice(0, match.index)
+    const line = before.split('\n').length
+    findings.push(
+      createFinding(
+        'shared-contracts-subpath-import',
+        'error',
+        relativePath,
+        line,
+        `imports '@shared/contracts/${match[1]}' by sub-path. tsc resolves it through its wildcard 'paths', but the vitest alias is an exact match, so every suite touching this module fails at COLLECTION. Import from '@shared/contracts' — the barrel re-exports the module.`,
+      ),
+    )
+  }
+  return findings
+}
+
 export function collectDoctrineFindings(relativePath, content) {
   const masked = maskComments(content)
   const lines = masked.split('\n')
@@ -524,6 +570,7 @@ export function collectDoctrineFindings(relativePath, content) {
     ...collectBlackHoleClassifierFindings(relativePath, lines),
     ...collectInPlaceVectorMutationFindings(relativePath, masked),
     ...collectTypeDiscriminatingElseFindings(relativePath, lines),
+    ...collectSharedContractsSubpathFindings(relativePath, masked),
   ]
 
   return findings.filter((finding) => !hasSuppression(rawLines[finding.line - 1] ?? ''))

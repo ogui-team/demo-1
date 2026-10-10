@@ -47,8 +47,8 @@ import * as THREE from 'three';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import type { MountSnapshot, MountVariantId, MountVariantStats, MountGearSlot } from '@shared/contracts/gameplay/frontier-mounts';
-import { getMountVariantStats, DEFAULT_MOUNT_VARIANT, MOUNT_SUMMON_CONFIG } from '@shared/contracts/gameplay/frontier-mounts';
+import type { MountSnapshot, MountVariantId, MountVariantStats, MountGearSlot } from '@shared/contracts';
+import { getMountVariantStats, DEFAULT_MOUNT_VARIANT, MOUNT_SUMMON_CONFIG } from '@shared/contracts';
 
 /** Adapter for entity manager operations. */
 interface EntityManagerAdapter {

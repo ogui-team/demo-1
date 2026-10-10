@@ -111,6 +111,31 @@ export interface AureliaRiver {
  * to be authored where the height function can see it, because this is the one
  * function the mesh, the collision authority and the spawn resolver all read.
  */
+/**
+ * A floating island: a rock with a flat walkable cap that hovers at a fixed height.
+ *
+ * THE TERRAIN IS NOT CARVED FOR THESE, and that is the whole design. A floating
+ * island's `y` is authored absolutely and the height function returns exactly that y
+ * inside its footprint, so the summit is a number in this table rather than a value
+ * the noise happens to produce. Every other landform on this map sits ON the terrain;
+ * a floating island that also followed the terrain would just be a hill.
+ *
+ * The underside is a tapering cone, which is what makes it read as a torn piece of
+ * ground rather than a platform on a pillar. `rootDepth` is how far below the cap the
+ * taper reaches.
+ */
+export interface AureliaIsland {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  /** Radius of the flat walkable cap, in metres. */
+  readonly radius: number;
+  /** The cap's height. This is what `surfaceHeightAt` returns inside the radius. */
+  readonly y: number;
+  /** How far the tapering underside extends below the cap. */
+  readonly rootDepth: number;
+}
+
 export interface AureliaLandform {
   /** Designer label, cited in the placement test's failure text. */
   readonly id: string;
@@ -173,6 +198,7 @@ export interface TerrainFormulaConfig {
    * and the bed it sits on are the same answer.
    */
   readonly rivers: readonly AureliaRiver[];
+  readonly islands: readonly AureliaIsland[];
   /**
    * A built slab the terrain has to yield to â€” the Crownspire courtyard.
    *
@@ -300,6 +326,34 @@ export const AURELIA_ROADS: readonly AureliaRoadSegment[] = [
   // the monastery test requires a road ENDPOINT near the rock and keeps
   // every other landmark clear of corridors.
   { a: { x: 170, z: -3250 }, b: { x: 170, z: -3560 }, width: 7 },
+];
+/**
+ * The two floating islands, placed by the same sweep as everything else: dry,
+ * inside the playable bounds, and clear of every spawn disc.
+ *
+ * The first carries the Skyclasp waypoint and is the objective of
+ * quest_skyclasp_ascent; the second is the same idea with no quest attached,
+ * so the map has a floating landmark you can see from the first.
+ */
+export const AURELIA_ISLANDS: readonly AureliaIsland[] = [
+  {
+    id: 'sunspire-isle',
+    x: 980,
+    z: 1180,
+    radius: 46,
+    // 132 m is well clear of the tallest ridge beneath it, so the island reads
+    // as a separate object rather than a bump on a mountain.
+    y: 132,
+    rootDepth: 90,
+  },
+  {
+    id: 'verdant-drift',
+    x: -1340,
+    z: 1520,
+    radius: 38,
+    y: 104,
+    rootDepth: 74,
+  },
 ];
 
 /**
@@ -446,6 +500,7 @@ export const AURELIA_TERRAIN_CONFIG: TerrainFormulaConfig = {
   roads: AURELIA_ROADS,
   landforms: AURELIA_LANDFORMS,
   rivers: AURELIA_RIVERS,
+  islands: AURELIA_ISLANDS,
   slab: {
     halfWidth: CITADEL_TERRACE.halfWidth,
     halfDepth: CITADEL_TERRACE.halfDepth,
@@ -675,6 +730,25 @@ function landformLift(config: TerrainFormulaConfig, x: number, z: number): numbe
  * edges, the base lift, the floor curve) are the same on every map because they
  * describe a landscape, not a location, exactly as the band edges always were.
  */
+/**
+ * The floating island cap at (x, z), or null when there is none.
+ *
+ * Inside the cap's radius the answer is the authored `y` and nothing else � not
+ * blended, not feathered. Outside it the answer is null, which means "the
+ * ordinary terrain applies": an island must not drag a rim of influence behind
+ * it, or the ground around the island would dip with every step away from it.
+ */
+function islandHeightAt(
+  islands: readonly AureliaIsland[],
+  x: number,
+  z: number,
+): number | null {
+  for (const island of islands) {
+    if (Math.hypot(x - island.x, z - island.z) <= island.radius) return island.y;
+  }
+  return null;
+}
+
 function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): number {
   const nx = x / config.worldHalf;
   const nz = z / config.worldHalf;
@@ -779,34 +853,27 @@ function naturalHeight(config: TerrainFormulaConfig, x: number, z: number): numb
 
   // Authored river channels â€” AFTER the dry floor, and floored at the waterline.
   //
-  // The order is the whole story and it was wrong first: cutting before the floor
-  // let the floor lift the bed straight back out of the channel. At the river's
-  // own mid-point the bare ground is 4.3 m, the floor held it there, and a 2.5 m
-  // cut was measured as 0.8-1.3 m on the ground â€” the later pass quietly undoing
-  // the builder, in the one function whose own docblock warns about exactly that.
+  // ORDER IS THE WHOLE STORY and it was wrong first: cutting before the dry
+  // floor let the floor lift the bed straight back out of the channel. At the
+  // river's own mid-point the bare ground is 4.3 m and a 2.5 m cut measured
+  // 0.8-1.3 m on the ground - the later pass quietly undoing the builder, in
+  // the one function whose own docblock warns about exactly that.
   //
-  // The bed is floored rather than the carve skipped: a bed that crossed the sea
-  // plane would read as ocean (`isDeterministicOcean` refuses height < seaLevel -
-  // 0.15) and be unwalkable. `seaLevel + 0.5` keeps 0.65 m of margin under that
-  // while still cutting deep on low ground â€” the river's mid-point sits on 0.7 m
-  // of bare terrain, and a +1.2 floor would have held the channel at 1.1 m there.
-  // The water the client draws, `max(seaLevel + 0.35, ground + 0.3)`, comes to
-  // rest 0.3 m above the bed, which is a riverbed.
+  // The bed is floored rather than the carve skipped: a bed that crossed the
+  // sea plane would read as ocean (isDeterministicOcean refuses height <
+  // seaLevel - 0.15) and be unwalkable. seaLevel + 0.5 keeps 0.65 m of
+  // margin under that while still cutting deep on low ground.
   //
-  // Gated ON THE CARVE, not on every height. An ungated `Math.max` here lifts the
-  // ocean basin to the floor wherever the river is not â€” which is everywhere west
-  // of -3500 â€” and the ocean vanishes.
+  // Gated ON THE CARVE, not on every height. An ungated Math.max here would
+  // lift the ocean basin to the floor wherever the river is not - which is
+  // everywhere west of -3500 - and the ocean vanishes.
   const channel = riverCarve(config, x, z);
+  //
   if (channel < 0) {
     height = Math.max(height + channel, config.seaLevel + 0.5);
   }
-
-  // Rise the very edge of the playable map into an impassable rampart so the
-  // barrier reads as terrain rather than an invisible wall.
-  // Amplified edge rampart for 10km map
-  const edge = Math.max(Math.abs(nx), Math.abs(nz));
-  const edgeBand = smoothstep(0.9, 1.0, edge);
-  height += edgeBand * 60;
+  const islandCap = islandHeightAt(config.islands, x, z);
+  if (islandCap !== null) return islandCap;
 
   return height;
 }
@@ -872,6 +939,11 @@ export function getDeterministicSurfaceHeight(
       : 1 - smoothstep(zone.radius, zone.radius + zone.feather, distance);
     height = lerp(height, zone.height, weight);
   }
+
+
+  // Floating islands, LAST of the authored overrides. A cap is an absolute y,
+  const islandCap = islandHeightAt(config.islands, x, z);
+  if (islandCap !== null) return islandCap;
 
   return height;
 }

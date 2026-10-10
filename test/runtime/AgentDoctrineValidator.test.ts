@@ -334,6 +334,59 @@ describe('validate-agent-doctrine', () => {
     })
   })
 
+  describe('shared-contracts-subpath-import', () => {
+    // The real trap, three times in one week: `ClientWorldRuntimeCoordinator`
+    // imported `@shared/contracts/src/gameplay/frontier-waypoints`, then the
+    // same file imported `.../gameplay/frontier-waypoints` without the `/src`,
+    // and `MountSystem` imported `.../gameplay/frontier-mounts`. tsc resolves
+    // all three through its wildcard `paths`; vitest's exact-match alias
+    // resolves none, so the suites that touched those modules died at
+    // collection — hours after each commit — with nothing in the type-check
+    // to say why.
+    const mountPath = 'client/src/2-systems/gameplay/systems/frontier/MountSystem.ts'
+
+    it('flags a sub-path import that only tsc can resolve', () => {
+      const source = [
+        "import { getMountVariantStats } from '@shared/contracts/gameplay/frontier-mounts';",
+        '',
+        'export function stats(): unknown {',
+        '  return getMountVariantStats();',
+        '}',
+      ].join('\n')
+
+      const findings = findingsFor(source, mountPath)
+      expect(findings).toHaveLength(1)
+      expect(findings[0]).toMatchObject({
+        rule: 'shared-contracts-subpath-import',
+        severity: 'error',
+        line: 1,
+      })
+      expect(findings[0].detail).toContain('barrel')
+    })
+
+    it('accepts the barrel import, which both sides resolve', () => {
+      const source = [
+        "import { getMountVariantStats } from '@shared/contracts';",
+        "import type { MountSnapshot } from '@shared/contracts';",
+        '',
+        'export function stats(): unknown {',
+        '  return getMountVariantStats();',
+        '}',
+      ].join('\n')
+
+      expect(findingsFor(source, mountPath)).toHaveLength(0)
+    })
+
+    it('leaves every other sub-path package alone', () => {
+      const source = [
+        "import { FrontierCrowdSystem } from '@engine/2-systems/gameplay/systems/frontier/FrontierCrowdSystem';",
+        "import { isAureliaWalkable } from './AureliaFrontierTerrain';",
+      ].join('\n')
+
+      expect(findingsFor(source, mountPath)).toHaveLength(0)
+    })
+  })
+
   describe('type-discriminating-catch-all-else', () => {
     // The real bug: `LightingSystem.createLightEntry` branched
     //   if (data.type === 'spot') { SpotLight } else { PointLight }

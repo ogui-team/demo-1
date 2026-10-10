@@ -34,11 +34,12 @@ import { EDITOR_OVERLAY_GROUP_NAME } from '../../editor/EditorOverlayVisibility'
 import {
   AURELIA_ANCHORS,
   AURELIA_FOREST_EDGE,
+  AURELIA_REGIONS,
   AURELIA_OCEAN_EDGE,
   AURELIA_PLAYABLE_HALF,
-  AURELIA_REGIONS,
   AURELIA_ROADS,
   AURELIA_SEA_LEVEL,
+  AURELIA_ISLANDS,
   AURELIA_WORLD_HALF,
   AURELIA_WORLD_SIZE,
   CITADEL_TERRACE,
@@ -252,6 +253,9 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const fieldBMaterial = material(0xc0a64a);
   const stoneMaterial = material(0x6d6c66);
   const stoneDarkMaterial = material(0x42443f);
+  // Floating islands: a paler, drier rock than the cliffs, so the two read as
+  // different stone at a distance.
+  const islandRockMaterial = material(0x6f7a63);
   const foundationMaterial = material(0x55534c);
   const woodMaterial = material(0x6c462a);
   const roofMaterial = material(0x792f2a);
@@ -1444,6 +1448,64 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     river.renderOrder = 1;
     setRaycastLayers(river, ['world', 'noninteractive']);
     root.add(river);
+  }
+
+  // --- Floating islands ---
+  // Two authored rocks hanging in the air, each with a flat cap the player can
+  // stand on. The cap height is an ABSOLUTE y in AURELIA_ISLANDS and the terrain
+  // height function returns exactly that y inside the footprint, so the summit,
+  // the mesh under the player, and the collision authority all agree by
+  // construction rather than by tuning.
+  //
+  // The body is a cap cylinder plus an inverted cone below it, which is what
+  // makes it read as a torn piece of ground rather than a platform on a pillar.
+  //
+  // Both caps are land by construction: isAureliaOceanAt reads the height
+  // function, and an island cap returns its authored y, so the walkability gate
+  // admits them without the noise ever getting a vote.
+  await report('Raising the floating islands', 0.735);
+  for (const island of AURELIA_ISLANDS) {
+    const { x, z, radius, y, rootDepth } = island;
+
+    const capGeometry = new THREE.CylinderGeometry(radius, radius * 0.98, 3.2, 22, 1);
+    const cap = new THREE.Mesh(capGeometry, islandRockMaterial);
+    cap.position.set(x, y + 1.6, z);
+    cap.castShadow = true;
+    cap.receiveShadow = true;
+    cap.userData.isLevelGeometry = true;
+    tagStaticLevelCategory(cap, 'Floating Islands');
+    setRaycastLayers(cap, ['world', 'noninteractive']);
+    root.add(cap);
+
+    const rootGeometry = new THREE.ConeGeometry(radius * 0.98, rootDepth, 20, 3);
+    const rootMesh = new THREE.Mesh(rootGeometry, islandRockMaterial);
+    // The cone is centred on its own origin, so its centre sits rootDepth/2 above
+    // the base; placing it at y - rootDepth/2 puts the point at y - rootDepth.
+    rootMesh.position.set(x, y - rootDepth * 0.5, z);
+    rootMesh.rotation.x = Math.PI;
+    rootMesh.castShadow = true;
+    rootMesh.userData.isLevelGeometry = true;
+    tagStaticLevelCategory(rootMesh, 'Floating Islands');
+    setRaycastLayers(rootMesh, ['world', 'noninteractive']);
+    root.add(rootMesh);
+
+    for (let stone = 0; stone < 10; stone += 1) {
+      const angle = (stone / 10) * Math.PI * 2 + random() * 0.4;
+      const distance = random() * (radius - 5);
+      instancedProps.addRock(
+        getAureliaRegionId(x, z),
+        'island-stone',
+        unitRockGeometry,
+        islandRockMaterial,
+        x + Math.cos(angle) * distance,
+        y + 3.2 + random() * 1.2,
+        z + Math.sin(angle) * distance,
+        0.7 + random() * 1.6,
+        random() * Math.PI,
+        random() * Math.PI,
+        random() * Math.PI,
+      );
+    }
   }
 
   // ── Level barrier ─────────────────────────────────────────────────────────
