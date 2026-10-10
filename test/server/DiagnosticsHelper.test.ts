@@ -14,7 +14,12 @@ describe('DiagnosticsHelper', () => {
 
     DiagnosticsHelper.dumpWorldState(12, entities, players, worldObjects, 'TEST_PREFIX')
 
-    expect(spy).toHaveBeenCalled()
+    // Silent by default: the per-tick dump is gated behind SNAPSHOT_AUDIT
+    // (default off) because at 60 Hz on a world that ticks forever it was
+    // filling the disk. The full flag matrix lives in
+    // `test/server/DiagnosticsAuditFlag.test.ts`; what is asserted here is
+    // that the call path still works with the gate closed.
+    expect(spy).not.toHaveBeenCalled()
   })
 
   it('warns when target connection is missing or disconnected', () => {

@@ -3,6 +3,41 @@ import { type RoundState, type Vec3 } from '../sessionContracts';
 import { type EntityState } from '../core/GameSession';
 import { isEntityAllowedForSnapshot } from './SnapshotFilter';
 
+/**
+ * Per-tick snapshot AUDIT logging. DEFAULT OFF — and this flag is a production
+ * guard, not a debug convenience.
+ *
+ * The three diagnostics in the broadcast path (`dumpWorldState`,
+ * `logSnapshotAudit`, and the snapshot-prepare log in GameSession) ran
+ * unconditionally, which is once per tick per session — 60 times a second.
+ * A persistent frontier OUTLIVES its population by design (see the session
+ * lifetime branch in `index.ts`), so an abandoned one ticks forever: the log
+ * reached **16 GB on a 19 GB disk in under two days** and the box went down
+ * with a full filesystem, taking the game with it. Nothing in the test suite
+ * could see it, because the cost only exists when a world is left running.
+ *
+ * `SNAPSHOT_AUDIT=1` restores the per-tick stream for a debug session.
+ *
+ * Read once at module load for the same reason the other switches are: the
+ * answer cannot differ between two ticks, and `process.env` is a live handle.
+ */
+const SNAPSHOT_AUDIT_ON =
+  process.env.SNAPSHOT_AUDIT === '1' || process.env.SNAPSHOT_AUDIT === 'true';
+
+/**
+ * The empty-world FATAL is the ONE line in this file that describes a real
+ * broken state rather than a routine one, so it stays on when the audit is
+ * off — but THROTTLED. At 60 Hz the same sentence every frame is not a
+ * diagnostic, it is the disk-filler this module just stopped being.
+ */
+const EMPTY_WORLD_LOG_INTERVAL_MS = 60_000;
+let lastEmptyWorldLogAt = 0;
+
+/** Whether per-tick audit logging is on. Called from GameSession for its own stream. */
+export function snapshotAuditEnabled(): boolean {
+  return SNAPSHOT_AUDIT_ON;
+}
+
 export class DiagnosticsHelper {
   /**
    * Dump world state for debugging/auditing
@@ -14,6 +49,7 @@ export class DiagnosticsHelper {
     worldObjects: Map<string, unknown>,
     prefix: string = 'WORLD_STATE',
   ): void {
+    if (!SNAPSHOT_AUDIT_ON) return;
     const allEntities = Array.from(entities.values());
     const playerEntities = allEntities.filter((e) => (e as any).type === 'player');
     const nonPlayerEntities = allEntities.filter((e) => (e as any).type !== 'player');
@@ -97,6 +133,11 @@ export class DiagnosticsHelper {
 
   /**
    * Log snapshot audit for consistency checking
+   *
+   * Off unless `SNAPSHOT_AUDIT=1` — see the module header for what the
+   * unconditional version cost. The empty-world case is the exception: it is
+   * a real defect signal (a snapshot with nothing in it means the registry
+   * is gone), so it reports at most once a minute even with the audit off.
    */
   static logSnapshotAudit(
     source: string,
@@ -105,18 +146,25 @@ export class DiagnosticsHelper {
     entitiesToBroadcast: Array<EntityState | (EntityState & { isPlayerControlled?: boolean })>,
     localPlayerId: string | null = null,
   ): void {
+    const now = Date.now();
+    if (allEntities.length === 0) {
+      if (now - lastEmptyWorldLogAt < EMPTY_WORLD_LOG_INTERVAL_MS) return;
+      lastEmptyWorldLogAt = now;
+      console.error('FATAL: Server WorldState is empty. Player registry missing?', {
+        source,
+        tick,
+        timestamp: now,
+        note: 'throttled to one per minute; set SNAPSHOT_AUDIT=1 for the full per-tick audit',
+      });
+      return;
+    }
+
+    if (!SNAPSHOT_AUDIT_ON) return;
+
     console.log('ServerWorldState: Total entities:', allEntities.length, {
       source,
       tick,
     });
-
-    if (allEntities.length === 0) {
-      console.error('FATAL: Server WorldState is empty. Player registry missing?', {
-        source,
-        tick,
-        timestamp: Date.now(),
-      });
-    }
 
     const playerEntities = entitiesToBroadcast.filter((entity) => entity.type === 'player');
     const npcEntities = entitiesToBroadcast.filter((entity) => entity.type !== 'player');

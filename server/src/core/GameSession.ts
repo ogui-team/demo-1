@@ -151,7 +151,7 @@ import { isEntityAllowedForSnapshot, isWorldObjectAllowedForSnapshot } from '../
 import { SpawnSystem } from '../session/SpawnSystem';
 import { activateRoundState, advanceActiveRoundClock, buildPlayerScoreSummary, completeRoundState, createScheduledRoundState, selectRoundWinner } from '../session/roundLifecycle';
 import { applyActivePlayerMovement, updateActorRuntimeForPopulations, type ActorPopulationRequest } from '../session/tickRuntime';
-import { DiagnosticsHelper } from '../session/DiagnosticsHelper';
+import { DiagnosticsHelper, snapshotAuditEnabled } from '../session/DiagnosticsHelper';
 import { CollisionHelpers } from '../session/CollisionHelpers';
 import {
   sanitizeAngle, sanitizePitch, sanitizeOptionalVec3, sanitizeOrigin, sanitizeDirection, sanitizeTimestamp,
@@ -2478,19 +2478,25 @@ export class GameSession {
     DiagnosticsHelper.dumpWorldState(this.tick, this.entities, this.players, this.worldObjects, 'PRE_BROADCAST');
 
     // ─ SERVER AUTHORITY AUDIT: Log snapshot preparation ─
+    // Gated with the rest of the per-tick audit streams (SNAPSHOT_AUDIT).
+    // At 60 Hz on a world that ticks forever, one object log per tick is
+    // 16 GB of disk in two days — the filesystem fill that took the server
+    // down. See the module header in DiagnosticsHelper.
     const playerEntities = allEntities.filter((e) => (e as any).type === 'player');
     const filteredOutEntities = allEntities.filter((entity) => !isEntityAllowedForSnapshot(entity));
 
-    console.log('[SERVER_SNAPSHOT_PREPARE]', {
-      tick: this.tick,
-      playersConnected: this.players.size,
-      playerEntitiesInState: playerEntities.length,
-      totalEntitiesInState: allEntities.length,
-      entitiesToBroadcast: entitiesToBroadcast.length,
-      filteredOutCount: filteredOutEntities.length,
-      filteredOutTypes: Array.from(new Set(filteredOutEntities.map(e => e.type))),
-      timestamp: Date.now(),
-    });
+    if (snapshotAuditEnabled()) {
+      console.log('[SERVER_SNAPSHOT_PREPARE]', {
+        tick: this.tick,
+        playersConnected: this.players.size,
+        playerEntitiesInState: playerEntities.length,
+        totalEntitiesInState: allEntities.length,
+        entitiesToBroadcast: entitiesToBroadcast.length,
+        filteredOutCount: filteredOutEntities.length,
+        filteredOutTypes: Array.from(new Set(filteredOutEntities.map(e => e.type))),
+        timestamp: Date.now(),
+      });
+    }
 
     // ─ SERVER ASSERTION: Never broadcast 0 entities when players with valid entities exist ─
     if (entitiesToBroadcast.length === 0 && playerEntities.length > 0) {
