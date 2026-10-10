@@ -222,8 +222,10 @@ export class FrontierCombatLockSystem {
       // built from overlapping boxes spaced around the circumference. The
       // boxes cannot rotate either, so the half-span is sized in both axes to
       // guarantee the seams close.
-      const groundY = this.gates.getTerrainHeightAt(zone.x, zone.z);
-      if (groundY === null || !Number.isFinite(groundY)) continue;
+      // Zone-level guard: if the sampler is not registered, the centre read is
+      // null and so is every per-segment read, so there is no ring to build.
+      const centreGroundY = this.gates.getTerrainHeightAt(zone.x, zone.z);
+      if (centreGroundY === null || !Number.isFinite(centreGroundY)) continue;
 
       const depth = Math.max(1, zone.barrierDepth);
       // One box per ~16 m of rim, floored so a small zone still closes.
@@ -232,16 +234,59 @@ export class FrontierCombatLockSystem {
       // Neighbouring boxes then overlap by ~12 m, so the annulus has no
       // walkable seam while everything inside `radius - halfSpan` stays open.
       const halfSpan = depth + zone.radius * Math.sin(Math.PI / segments);
+      // Half the opening, in radians: ~15°, which leaves a clear gap of about
+      // 35 m at both zones' radii — three segments skipped at Crownspire's 10°
+      // spacing. A gate you walk through, not a crack you squeeze past.
+      const gateHalfAngle = 0.27;
 
       for (let index = 0; index < segments; index += 1) {
         const angle = (index / segments) * Math.PI * 2;
+        // THE GATE.
+        //
+        // The ring used to be a complete circle, so the only way into either
+        // settlement was to already be inside it: a player spawning at Sunwell
+        // could never walk to the citadel at all, and the castle's own gatehouse
+        // at z=44 stood unreachable behind an invisible wall 28 m outside the
+        // curtain wall. That is what "invisible barriers so nobody can enter"
+        // was reporting, and it was exact.
+        //
+        // It does not weaken anything. Mobs are excluded at spawn time by
+        // `isInsideFrontierSafeZone` (FrontierPackSpawner SKIPS an in-zone slot
+        // rather than relocating it) and leash to their anchor, and a
+        // combat-locked player is repelled by `enforceGates` whether or not a
+        // physical box is in the way. This ring only ever needed to stop a
+        // locked player who had already run INTO a settlement, and that is
+        // handled directly.
+        const gateDelta = Math.abs(
+          Math.atan2(Math.sin(angle - zone.gateAngle), Math.cos(angle - zone.gateAngle)),
+        );
+        if (gateDelta < gateHalfAngle) continue;
+        const segmentX = zone.x + Math.cos(angle) * zone.radius;
+        const segmentZ = zone.z + Math.sin(angle) * zone.radius;
         const id = `frontier_gate_${zone.id}_${index}`;
+
+        // Height from the SEGMENT's own ground, not the zone's centre.
+        //
+        // This used to be one sample at the zone centre for every segment,
+        // which was exact while the map was flat and silently wrong the moment
+        // the terrain rolled: at Crownspire the rim now spans several metres of
+        // relief, so segments on the low side hung in the air and the ones on
+        // the high side were buried whole — an annulus that keeps creeps out in
+        // twelve arcs and is absent in twenty-four. Skipping a segment whose
+        // ground cannot be sampled would leave a hole in the ring, so the
+        // centre height is the fallback rather than a gap.
+        const segmentGround = this.gates.getTerrainHeightAt(segmentX, segmentZ);
+        const groundY = segmentGround !== null && Number.isFinite(segmentGround)
+          ? segmentGround
+          : centreGroundY;
+        if (groundY === null || !Number.isFinite(groundY)) continue;
+
         this.gates.upsertDynamicCollider(
           id,
           {
-            x: zone.x + Math.cos(angle) * zone.radius,
+            x: segmentX,
             y: groundY + 1.5,
-            z: zone.z + Math.sin(angle) * zone.radius,
+            z: segmentZ,
           },
           { x: halfSpan, y: 1.5, z: halfSpan },
           true,

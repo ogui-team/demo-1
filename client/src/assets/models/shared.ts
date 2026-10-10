@@ -24,10 +24,15 @@
  * makes every facet read as a distinct plane — the entire reason a box looks
  * like a carved object rather than a placeholder, at zero texture cost.
  *
- * Enemies are the one exception and are deliberately not unified with this:
- * `EntityRenderer.createDummyPrefabObject` uses `MeshPhongMaterial` because it
- * needs per-variant emissive driven by hit flashes at runtime, which Lambert
- * cannot do cheaply. See that file for why.
+ * Enemies are the one exception and are deliberately not unified
+ * with the Lambert helpers: enemies are `MeshPhongMaterial` (see
+ * `enemyMesh` below), because the hit-flash path
+ * (`EntityRenderer.createDummyPrefabObject`) drives per-variant
+ * emissive at runtime, which Lambert cannot do cheaply. The
+ * exception lives HERE rather than in each enemy module, so an
+ * enemy model cannot accidentally use a Lambert part — the
+ * material choice is structural, made at the import line, not a
+ * per-builder decision.
  */
 
 import * as THREE from 'three';
@@ -93,4 +98,21 @@ export function placed(source: THREE.Object3D, x: number, y: number, z: number):
   const copy = source.clone();
   copy.position.set(x, y, z);
   return copy;
+}
+
+/**
+ * An enemy surface — the one material exception to the style above.
+ *
+ * `MeshPhongMaterial` rather than Lambert, with an explicit black emissive:
+ * enemies are hit-flashed by writing per-variant emissive at runtime
+ * (`EntityRenderer.createDummyPrefabObject`), and Lambert has no emissive
+ * channel to write. Every part of an enemy body built through this helper
+ * can therefore flash without a material swap, and a builder cannot
+ * accidentally give an enemy a Lambert part that would not flash.
+ */
+export function enemyMesh(geometry: THREE.BufferGeometry, color: number): THREE.Mesh {
+  return new THREE.Mesh(
+    geometry,
+    new THREE.MeshPhongMaterial({ color, flatShading: true, emissive: 0x000000 }),
+  );
 }

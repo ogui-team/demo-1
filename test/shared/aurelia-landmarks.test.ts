@@ -56,8 +56,8 @@ function footprintDistance(
 
 /** Shape of a windmill footprint. */
 function windmillFootprint(site: Extract<LandmarkSite, { kind: 'windmill' }>): { x: number; z: number; half: number } {
-  const { half } = siteFootprint(site)
-  return { x: site.x, z: site.z, half }
+  const { towerWidth } = site.params
+  return { x: site.x, z: site.z, half: towerWidth * 0.5 }
 }
 
 /** Shape of a mountain-monastery footprint. */
@@ -84,6 +84,7 @@ function siteFootprint(site: LandmarkSite): { x: number; z: number; half: number
     case 'windmill': return windmillFootprint(site as Extract<LandmarkSite, { kind: 'windmill' }>)
     case 'mountain-monastery': return monasteryFootprint(site as Extract<LandmarkSite, { kind: 'mountain-monastery' }>)
     case 'necropolis': return necropolisFootprint(site as Extract<LandmarkSite, { kind: 'necropolis' }>)
+    case 'stone-circle': return { x: site.x, z: site.z, half: site.params.kerbRadius }
     case 'fortress': return fortressFootprint(site as Extract<LandmarkSite, { kind: 'fortress' }>)
     default: throw new Error(`unknown landmark kind: ${site.kind}`)
   }

@@ -181,7 +181,8 @@ export class FrontierPackBridge implements DummyPackAiSurface {
   // ── DummyPackAiSurface ────────────────────────────────────────────────
 
   /**
-   * The mob's separation nudge, in m/s.
+   * The mob's crowd-solver nudge, in m/s — separation plus the
+   * flocking forces, which share one clamped output channel.
    *
    * @returns false when the mob has no resolved delta this sweep, which makes
    * the caller fall back to its own all-pairs separation rather than silently

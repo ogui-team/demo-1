@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Aurelia's BUILDING layout, as authored data the server can read.
  *
  * WHY THIS FILE EXISTS
@@ -34,10 +34,10 @@
  * import `client/src/4-runtime`, so anything it must agree with the client about
  * has to live somewhere both can read.
  *
- * BARE TERRAIN, NOT THE WALKWABLE SURFACE — and this is load-bearing
+ * BARE TERRAIN, NOT THE WALKWABLE SURFACE â€” and this is load-bearing
  * ------------------------------------------------------------------
  * Placement uses `getAureliaSurfaceHeight`, because that is what the client's
- * `groundAt` resolves to (`getAureliaTerrainHeight` → `getAureliaSurfaceHeight`).
+ * `groundAt` resolves to (`getAureliaTerrainHeight` â†’ `getAureliaSurfaceHeight`).
  * It is tempting to use `getAureliaWalkableSurfaceHeightAt` here instead, since
  * that is the slab-aware variant and "walkable" sounds more correct. It is the
  * wrong function for this job: inside the Crownspire terrace rectangle it returns
@@ -46,7 +46,7 @@
  *
  * Spawns use the walkable variant (`sessionContracts.createAureliaFrontierSpawnPoints`)
  * and buildings use the bare one. Those are different jobs reading different
- * surfaces — a spawn must not land inside a foundation, a wall must not float —
+ * surfaces â€” a spawn must not land inside a foundation, a wall must not float â€”
  * and "unifying" them would break one of the two. This paragraph is the only
  * thing stopping that.
  *
@@ -56,7 +56,7 @@
  * thousand of them from one seeded LCG stream, and a server raycasting every box
  * on every bullet would pay for line-of-sight it does not need: a tree trunk does
  * not plausibly hide a player. Walls do. If sight-blocking foliage is ever wanted,
- * it belongs in a separate, budgeted pass — not smuggled in here.
+ * it belongs in a separate, budgeted pass â€” not smuggled in here.
  */
 
 import { CITADEL_TERRACE, getAureliaSurfaceHeight } from '../spatial/aurelia-terrain';
@@ -69,9 +69,39 @@ export interface AureliaStructureBox {
   readonly halfExtents: { readonly x: number; readonly y: number; readonly z: number };
 }
 
-/** Bare terrain height — the client's `groundAt`. See the file header. */
+/** Bare terrain height â€” the client's `groundAt`. See the file header. */
 function groundAt(x: number, z: number): number {
   return getAureliaSurfaceHeight(x, z);
+}
+
+/**
+ * Highest ground sample under a footprint â€” the mirror of `lowestGroundUnder`,
+ * and the right datum for something meant to RISE OUT of its ground.
+ *
+ * A building wants the lowest: resting on the lowest sample means no daylight
+ * under a wall on a slope. A ROCK wants the highest: seated on the highest
+ * sample it stands clear of the terrain everywhere in its footprint instead of
+ * being embedded in the uphill side. The monastery was using the lowest, and
+ * the Stonecrag Spine varies about 70 m across a 150 m base â€” so three of its
+ * four tiers were entirely underground and the "colossal four-tier rock" read
+ * as a small tower standing on a summit.
+ */
+function highestGroundUnder(
+  x: number,
+  z: number,
+  halfWidth: number,
+  halfDepth: number,
+  samples = 3,
+): number {
+  let highest = Number.NEGATIVE_INFINITY;
+  for (let ix = -samples; ix <= samples; ix += 1) {
+    for (let iz = -samples; iz <= samples; iz += 1) {
+      const px = x + (ix / samples) * halfWidth;
+      const pz = z + (iz / samples) * halfDepth;
+      highest = Math.max(highest, groundAt(px, pz));
+    }
+  }
+  return highest;
 }
 
 /**
@@ -79,7 +109,7 @@ function groundAt(x: number, z: number): number {
  *
  * Foundation slabs are sunk to this so a building rests on solid ground on a slope
  * instead of hovering over the low corner or burying itself in the high one. The
- * 7×7 sample grid is the client's, unchanged — a different sample count would move
+ * 7Ã—7 sample grid is the client's, unchanged â€” a different sample count would move
  * every foundation on the map.
  */
 function lowestGroundUnder(
@@ -100,9 +130,9 @@ function lowestGroundUnder(
   return lowest;
 }
 
-// ── Towns ───────────────────────────────────────────────────────────────────
+// â”€â”€ Towns â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-/** `[localX, localZ, width, depth, height]` — the client's house table. */
+/** `[localX, localZ, width, depth, height]` â€” the client's house table. */
 const TOWN_HOUSES: ReadonlyArray<readonly [number, number, number, number, number]> = [
   [-16, -14, 12, 9, 7],
   [15, -15, 14, 10, 8],
@@ -114,7 +144,7 @@ const TOWN_HOUSES: ReadonlyArray<readonly [number, number, number, number, numbe
 
 const TOWN_WALL_HEIGHT = 5;
 const TOWN_HALF_SPAN = 27;
-/** `[localX, localZ, width, depth]` — five segments leaving a gate gap north. */
+/** `[localX, localZ, width, depth]` â€” five segments leaving a gate gap north. */
 const TOWN_WALLS: ReadonlyArray<readonly [number, number, number, number]> = [
   [-TOWN_HALF_SPAN, 0, 1.4, 54],
   [TOWN_HALF_SPAN, 0, 1.4, 54],
@@ -143,9 +173,9 @@ export const AURELIA_TOWN_SITES: readonly AureliaTownSite[] = [
   { id: 'greenford', label: 'Greenford', x: -58, z: 316, rotation: 0.06 },
 ];
 
-// ── Crownspire Citadel ──────────────────────────────────────────────────────
+// â”€â”€ Crownspire Citadel â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-/** `[x, z, width, depth]` — five curtain segments with two gate gaps. */
+/** `[x, z, width, depth]` â€” five curtain segments with two gate gaps. */
 const CITADEL_CURTAIN_WALLS: ReadonlyArray<readonly [number, number, number, number]> = [
   [0, -46, 96, 2.6],
   [-48, 2, 2.6, 76],
@@ -164,7 +194,7 @@ const CITADEL_BATTLEMENT_STEP = 5;
 const CITADEL_BATTLEMENT_WIDTH = 2.4;
 const CITADEL_BATTLEMENT_HEIGHT = 1.6;
 
-// ── Verdant Hollow fort ─────────────────────────────────────────────────────
+// â”€â”€ Verdant Hollow fort â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface AureliaFortSite {
   readonly id: string;
@@ -198,7 +228,7 @@ const FORT_LONGHOUSE_HEIGHT = 7;
 const FORT_THATCH_SIZE = 14.4;
 const FORT_THATCH_DEPTH = 12.4;
 const FORT_THATCH_HEIGHT = 3.4;
-/** `[localX, localZ]` — the palisade ring; width runs along X, depth along Z. */
+/** `[localX, localZ]` â€” the palisade ring; width runs along X, depth along Z. */
 const FORT_PALISADE: ReadonlyArray<readonly [number, number]> = [
   [-23, 0], [23, 0], [0, -23], [0, 23],
 ];
@@ -207,7 +237,7 @@ const FORT_PALISADE_THICKNESS = 2.2;
 const FORT_PALISADE_HEIGHT = 6;
 const FORT_BUILD_LIFT = 0.8;
 
-// ── Outposts ────────────────────────────────────────────────────────────────
+// â”€â”€ Outposts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * How far SOUTH of the authored anchor a building is placed.
@@ -224,7 +254,7 @@ export const AURELIA_OUTPOST_BUILD_OFFSET_Z = 15;
 export interface AureliaOutpostSite {
   readonly id: string;
   readonly label: string;
-  /** The STANDING SPOT — what the spawn table and respawn anchors publish. */
+  /** The STANDING SPOT â€” what the spawn table and respawn anchors publish. */
   readonly x: number;
   readonly z: number;
   readonly towerHeight: number;
@@ -245,7 +275,7 @@ const OUTPOST_HALL_BUILD_HEIGHT = 6;
 /** Foundation padding either side, matching the client's `placeOnTerrain`. */
 const OUTPOST_PAD_MARGIN = 1.6;
 
-// ── The builder ─────────────────────────────────────────────────────────────
+// â”€â”€ The builder â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function box(
   id: string,
@@ -266,8 +296,8 @@ function box(
 /**
  * A sunk foundation pad plus the body that stands on it.
  *
- * Mirrors `placeOnTerrain` in the builder. Returns ONE collider — the padded pad,
- * which fully contains the body — rather than two, because the client's pad is the
+ * Mirrors `placeOnTerrain` in the builder. Returns ONE collider â€” the padded pad,
+ * which fully contains the body â€” rather than two, because the client's pad is the
  * larger box and two nested boxes make a raycast that stops on the inner one look
  * like it passed through the outer.
  */
@@ -330,7 +360,7 @@ function pushTown(site: AureliaTownSite, out: AureliaStructureBox[]): void {
 
   for (const [lx, lz, width, depth, height] of TOWN_HOUSES) {
     // THREE boxes per house on the client: foundation, body, roof. The roof is a
-    // real blocker — a shot at the gable of a two-storey house must not pass — so
+    // real blocker â€” a shot at the gable of a two-storey house must not pass â€” so
     // all three are reproduced rather than reduced to the body.
     local('foundation', lx, lz, width + 2, Math.max(0.6, height + 0.4), depth + 2, -height);
     local('house', lx, lz, width, height, depth, 0);
@@ -409,16 +439,21 @@ function pushCitadel(out: AureliaStructureBox[]): void {
 
   for (const [x, z, width, depth] of CITADEL_CURTAIN_WALLS) {
     citadel('curtain', x, z, width, CITADEL_CURTAIN_HEIGHT, depth, 0);
-    // The reach comes from `width` UNCONDITIONALLY — not from the longer axis.
+    // The reach comes from the LONG axis, not from `width`.
     //
-    // That looks like an oversight in the builder, and for the two north-south
-    // segments it plainly is one: `[−48, 2, 2.6, 76]` has width 2.6, so the loop
-    // runs once and a 76 m wall gets a single battlement. Reproducing the quirk is
-    // the whole point of this file. "Fixing" it here would silently make the
-    // server's citadel differ from the client's, which is the exact failure the
-    // extraction exists to prevent — and it would do so invisibly, because both
-    // sides would still look correct in isolation.
-    const reach = Math.floor(width / CITADEL_BATTLEMENT_STEP);
+    // `width` is the wall's THICKNESS on three of the five segments â€” `[-48, 2, 2.6, 76]`
+    // is a 76 m wall 2.6 m thick â€” so dividing by it produced exactly the
+    // symptom reported from the live map: the two side walls each got ONE
+    // battlement in the middle of 76 m, while the three X-running walls got
+    // battlements stepped out to `x Â± width/2`. The north wall's 96 m meant
+    // crenellations standing 47 m out in open ground, past the wall's own ends,
+    // each one a collider the server and client both drew.
+    //
+    // Both sides of the wire run this loop â€” the collider handshake compares
+    // them â€” so a fix in only one of the two files aborts the client's boot.
+    // The old comment here said reproducing the quirk was the point; a quirk
+    // that scatters 40 colliders across the courtyard is not worth reproducing.
+    const reach = Math.floor(Math.max(width, depth) * 0.5 / CITADEL_BATTLEMENT_STEP);
     for (let offset = -reach; offset <= reach; offset += 1) {
       if (width > depth) {
         citadel(
@@ -536,10 +571,10 @@ function pushOutposts(out: AureliaStructureBox[]): void {
   }
 }
 
-// ── The landmark sites ─────────────────────────────────────────────────────
+// â”€â”€ The landmark sites â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
 // Monuments, driven by the ONE table in `aurelia-landmarks.ts`. Unlike the
-// towns and the citadel — two transcriptions the geometry guard compares —
+// towns and the citadel â€” two transcriptions the geometry guard compares â€”
 // landmarks have a SINGLE transcription: the client builder draws exactly the
 // boxes `buildLandmarkBoxes()` returns, so drift is structurally impossible
 // for the colliders and the guard still proves the builder ROUTES all of them
@@ -549,7 +584,7 @@ function pushOutposts(out: AureliaStructureBox[]): void {
  * A box resting on the lowest ground under its footprint, sunk `sink` metres
  * into it. The top stays at `lowest + height` regardless of the sink, so a
  * monument never ends up shorter than authored just because it stands on a
- * slope — and the buried part is what keeps daylight from appearing under a
+ * slope â€” and the buried part is what keeps daylight from appearing under a
  * wall on broken ground.
  */
 function groundedBox(
@@ -571,7 +606,7 @@ function groundedBox(
  *
  * Deliberately NOT `placeOnTerrain`'s pad: that helper adds a 1.6 m margin on
  * every side, which is right for a hall whose visual foundation covers the
- * overhang and wrong for a lone tower — the player would bump into an
+ * overhang and wrong for a lone tower â€” the player would bump into an
  * invisible ring a metre and a half before the wall they can see. The sink
  * stands in for the foundation instead.
  */
@@ -598,7 +633,7 @@ function pushWindmill(
  *
  * Every horizontal number derives from `baseSpan`/`summitSpan` (linear
  * taper), every height from `tierHeights`, so retuning the monument in the
- * data file moves ALL of it — tiers, rings, stair runs, wall span — and the
+ * data file moves ALL of it â€” tiers, rings, stair runs, wall span â€” and the
  * stair fitting its terrace is arithmetic (run = ring depth / steps), not a
  * hand-tuned constant that goes floating the first time someone edits a
  * height.
@@ -612,21 +647,25 @@ function pushMonastery(
 
   // Five spans for four tiers: `spans[0..3]` are the tiers themselves,
   // `spans[4]` is the summit reference the abbey is dimensioned from (it
-  // never becomes a box — tier4's plateau is wider than the abbey, which is
+  // never becomes a box â€” tier4's plateau is wider than the abbey, which is
   // the terrace the curtain wall stands back from).
   const spans: number[] = [];
   for (let index = 0; index <= tiers; index += 1) {
     spans[index] = baseSpan - (index * (baseSpan - summitSpan)) / tiers;
   }
 
-  const padLowest = lowestGroundUnder(site.x, site.z, baseSpan * 0.5, baseSpan * 0.5);
+  // The rock stands on the HIGHEST ground under its base, not the lowest. See
+  // `highestGroundUnder`: with the lowest, the Spine's ~70 m of relief across a
+  // 150 m footprint buried three of the four tiers and the silhouette read as a
+  // tower on a summit rather than the colossal four-tier rock the params author.
+  const padLowest = highestGroundUnder(site.x, site.z, baseSpan * 0.5, baseSpan * 0.5);
   const levels: number[] = [padLowest];
   for (let tier = 0; tier < tiers; tier += 1) {
     levels.push(levels[tier] + tierHeights[tier]);
   }
 
   // Tier 1 sinks 3 m (slope insurance); the rest stack exactly on the tier
-  // below — coplanar interior faces, which are invisible and cost nothing.
+  // below â€” coplanar interior faces, which are invisible and cost nothing.
   out.push(box(
     `${site.id}_tier1`,
     site.x,
@@ -649,13 +688,13 @@ function pushMonastery(
   }
   const summit = levels[tiers];
 
-  // The long stair up the south face — one flight per tier TRANSITION
+  // The long stair up the south face â€” one flight per tier TRANSITION
   // (three flights: the base tier's own 24 m is a bare cliff wall, which is
   // what the valley should see anyway). Each flight stands on the exposed
   // RING of the tier below and climbs to the top of the tier above; its run
   // is exactly the ring depth, so the flight fits its terrace by arithmetic
   // rather than by a hand-tuned constant. Solid wedges: it is the monument's
-  // face, not a path — box tops are not walkable floors (floors are terrain
+  // face, not a path â€” box tops are not walkable floors (floors are terrain
   // plus the one Crownspire slab), so the pilgrimage walks the road to the
   // shrine, and the stair is what makes the ascent LEGIBLE from the valley.
   const STAIR_WIDTH = 11;
@@ -738,7 +777,7 @@ function pushMonastery(
   out.push(box(`${site.id}_bell`, site.x - 15, summit + 9, site.z - 10, 7, 18, 7));
   out.push(box(`${site.id}_reliquary`, site.x + 12, summit + 3, site.z + 12, 6, 6, 6));
 
-  // The relic shrine at the foot — the walkable heart of the landmark, on
+  // The relic shrine at the foot â€” the walkable heart of the landmark, on
   // the ground where the approach road ends, south of the rock and outside
   // every spawn zone's disc (the placement rules test enforces this).
   groundedBox(
@@ -758,12 +797,72 @@ function pushLandmark(site: LandmarkSite, out: AureliaStructureBox[]): void {
   else if (site.kind === 'mountain-monastery') pushMonastery(site, out);
   else if (site.kind === 'necropolis') pushNecropolis(site, out);
   else if (site.kind === 'fortress') pushFortress(site, out);
+  else if (site.kind === 'stone-circle') pushStoneCircle(site, out);
+}
+
+/**
+ * A ring of standing stones with an altar at its centre.
+ *
+ * Derived entirely from the params — `stones` uprights on a circle of
+ * `ringRadius`, one altar stone at the centre taller by `altarLift`, and a low
+ * kerb of `kerbRadius` — so retuning the ring is one number rather than nine
+ * positions that would go stale. Every stone is `groundedBox`, which is what
+ * keeps a ring on a hillside from having one upright floating over the falloff.
+ */
+function pushStoneCircle(
+  site: Extract<LandmarkSite, { kind: 'stone-circle' }>,
+  out: AureliaStructureBox[],
+): void {
+  const { ringRadius, stones, stoneWidth, stoneHeight, altarLift, kerbRadius } = site.params;
+
+  for (let index = 0; index < stones; index += 1) {
+    const angle = (index / stones) * Math.PI * 2;
+    groundedBox(
+      `${site.id}_stone${String(index).padStart(2, '0')}`,
+      site.x + Math.cos(angle) * ringRadius,
+      site.z + Math.sin(angle) * ringRadius,
+      stoneWidth,
+      stoneHeight,
+      stoneWidth,
+      1,
+      out,
+    );
+  }
+
+  // The altar: the one stone in the middle, taller by `altarLift`.
+  groundedBox(
+    `${site.id}_altar`,
+    site.x,
+    site.z,
+    stoneWidth + 0.8,
+    stoneHeight + altarLift,
+    stoneWidth + 0.8,
+    1,
+    out,
+  );
+
+  // The kerb: a low ring of short blocks at the outer edge, which is what makes
+  // the circle read as a PLACE rather than as nine stones dropped in a field.
+  const kerbStones = Math.max(12, Math.round((2 * Math.PI * kerbRadius) / 4));
+  for (let index = 0; index < kerbStones; index += 1) {
+    const angle = (index / kerbStones) * Math.PI * 2;
+    groundedBox(
+      `${site.id}_kerb${String(index).padStart(2, '0')}`,
+      site.x + Math.cos(angle) * kerbRadius,
+      site.z + Math.sin(angle) * kerbRadius,
+      1.6,
+      1.2,
+      1.6,
+      0.6,
+      out,
+    );
+  }
 }
 
 /**
  * The landmark boxes alone, in table order.
  *
- * The client builder calls this and draws what it gets — mesh per box, with
+ * The client builder calls this and draws what it gets â€” mesh per box, with
  * materials keyed off the box id's role suffix. That inversion is the whole
  * design: the server's blocking geometry and the client's rendered geometry
  * for landmarks are ONE list, and `FrontierBuilderGeometryGuard` proves the
@@ -791,66 +890,130 @@ function pushNecropolis(
 ): void {
   const radius = site.params.radius;
   const theme = site.params.theme;
-  const ground = lowestGroundUnder(site.x, site.z, radius * 2, radius * 2);
+  // The datum is the ground AT THE SITE, not the lowest under a 180 m square.
+  // `lowestGroundUnder(radius * 2, radius * 2)` samples +-90 m, and both
+  // ossuaries stand on an authored ridge: the sample came back 24-28 m below the
+  // site's own ground, which buried the entire complex -- chamber top, entrance
+  // floor and all -- under the hill it was authored to stand on. The later pass
+  // undoing the builder, in the one function whose header warns about it.
+  const ground = groundAt(site.x, site.z);
 
-  // Entrance hall: sits exactly on ground, width = diameter, depth into hill
-  out.push(box(`${site.id}_entrance`, site.x, ground, site.z + radius * 0.8, radius * 2, 2, radius * 1.2));
+  // Entrance hall: sits exactly on the ground it is on. Its own centre, not the
+  // site's and not the lowest under its 90 m span -- the hall reaches 63 m from
+  // the site centre, which on an authored ridge is a different height from the
+  // centre, and a slab that wide has no single level to sit on.
+  const entranceZ = site.z + radius * 0.8;
+  out.push(box(
+    `${site.id}_entrance`,
+    site.x,
+    groundAt(site.x, entranceZ) + 1,
+    entranceZ,
+    radius * 2,
+    2,
+    radius * 1.2,
+  ));
 
   // Main circular chamber: half-buried. Bottom at ground, top 45 m above,
   // so half is visible, half is the actual crypt below.
   const chamberY = ground - radius; // bottom of box = radius m underground
   out.push(box(`${site.id}_chamber`, site.x, chamberY, site.z, radius * 2, radius * 2, radius * 2));
 
-  // Burial niches around the perimeter (3 levels, spaced angularly)
+  // Burial niches around the perimeter (12, spaced angularly)
   const niches = 12;
   const nicheWidth = radius * 0.6;
   const nicheDepth = radius * 1.5;
   for (let i = 0; i < niches; i += 1) {
     const angle = (i / niches) * Math.PI * 2;
     const nicheRadius = radius * 0.7;
+    // A RING around the chamber, not a lopsided arc to one side of it.
+    //
+    // This carried a `+ radius` offset that pushed every niche 45 m to the
+    // south, which at the Sickerwasser site aimed them straight at the Grey
+    // Harbour spawn disc. Five of the twelve landed inside its 240 m radius
+    // plus the 8 m margin â€” 234.5 m from the disc centre at the closest â€”
+    // which is a soft-lock: a player or mob resolving in that box is inside
+    // stone with the session's only exit being a quit, and the server's own
+    // spawn validation cannot catch it because the collider is
+    // `blocksMovement: false`. Removing the offset also makes the ensemble read
+    // as a ring, which is what "around the perimeter" always said it was.
     const nicheX = site.x + Math.cos(angle) * nicheRadius;
-    const nicheZ = site.z + Math.sin(angle) * nicheRadius + radius;
+    const nicheZ = site.z + Math.sin(angle) * nicheRadius;
     const nicheHeight = radius; // same as chamber height above ground
-    out.push(box(`${site.id}_niche${String(i).padStart(2, '0')}`, nicheX, nicheHeight, nicheZ, nicheWidth, nicheHeight, nicheDepth));
+    // GROUNDED, like every other structure here. This used to be
+    // `y: nicheHeight` â€” the literal 45 m written as the box's CENTRE â€” which
+    // put every niche's floor at 22.5 m in the air. The ossuary's client
+    // flourish draws the same boxes, so twelve stone pillars stood on nothing
+    // across the whole ring. `groundedBox` samples the lowest ground under the
+    // footprint and sinks the box into it, which is what keeps a niche on the
+    // slope instead of hovering over its low corner.
+    groundedBox(
+      `${site.id}_niche${String(i).padStart(2, '0')}`,
+      nicheX,
+      nicheZ,
+      nicheWidth,
+      nicheHeight,
+      nicheDepth,
+      1.5,
+      out,
+    );
   }
 
   // thematischer Dekor-Overlay: nur client-seitig, keine Collider
   if (theme === 'skull') {
-    // Skull‑motif pilaster am Eingang (optisch, keine Box)
-    // wird im Builder extra gezeichnet, hier wird nur die Box‑Liste geschlossen.
+    // Skullâ€‘motif pilaster am Eingang (optisch, keine Box)
+    // wird im Builder extra gezeichnet, hier wird nur die Boxâ€‘Liste geschlossen.
   }
   if (theme === 'crypt') {
-    // Krypta‑Laternen an Nischen (ebenfalls client-seitig)
+    // Kryptaâ€‘Laternen an Nischen (ebenfalls client-seitig)
   }
 }
 
 /**
- * Eine Festung: rechteckiger Grundriss mit Ecktürmen, eines Tor an der
- * Südseite und einer Patrouille entlang der Mauern.
+ * Eine Festung: rechteckiger Grundriss mit EcktÃ¼rmen, eines Tor an der
+ * SÃ¼dseite und einer Patrouille entlang der Mauern.
  */
 function pushFortress(
   site: Extract<LandmarkSite, { kind: 'fortress' }>,
   out: AureliaStructureBox[],
 ): void {
-  const { wallSpan, gateX, gateZ, towerCount, wallHeight } = site.params;
+  const { wallSpan, gateX, towerCount, wallHeight } = site.params;
   const wallThickness = 4;
   const towerDiameter = 8;
   const halfSpan = wallSpan * 0.5;
 
-  // Hauptmauer als Rechteck
-  out.push(box(`${site.id}_wall_n`, site.x, wallHeight * 0.5, site.z - halfSpan, wallSpan, wallHeight, wallThickness));
-  out.push(box(`${site.id}_wall_e`, site.x + halfSpan, wallHeight * 0.5, site.z, wallThickness, wallHeight, wallSpan));
-  out.push(box(`${site.id}_wall_w`, site.x - halfSpan, wallHeight * 0.5, site.z, wallThickness, wallHeight, wallSpan));
-  out.push(box(`${site.id}_wall_s`, site.x, wallHeight * 0.5, site.z + halfSpan, wallSpan, wallHeight, wallThickness));
+  // THE GROUND LEVEL. Every Y below used to be a bare literal â€” walls centred
+  // at `wallHeight * 0.5`, i.e. 4 m â€” which is the WORLD ORIGIN's height, not
+  // the fortress's. `groundAt` is analytic noise around zero, so whether the
+  // walls stood on the ground or hung in the air depended on where the noise
+  // happened to put the surface under them. Sampled once across the whole
+  // footprint at the LOWEST point, which is the one choice with no gap: the
+  // low corner is flush and the high corner is buried, so daylight never
+  // appears under a wall on broken ground. The opposite datum â€” the highest â€”
+  // is what leaves a wall hanging over its low corner. Only the vertical
+  // datum moved; every relative offset is unchanged.
+  const ground = lowestGroundUnder(site.x, site.z, halfSpan, halfSpan);
 
-  // Ecktürme (im Uhrzeigersinn ab NW)
+  // Hauptmauer als Rechteck
+  out.push(box(`${site.id}_wall_n`, site.x, ground + wallHeight * 0.5, site.z - halfSpan, wallSpan, wallHeight, wallThickness));
+  out.push(box(`${site.id}_wall_e`, site.x + halfSpan, ground + wallHeight * 0.5, site.z, wallThickness, wallHeight, wallSpan));
+  out.push(box(`${site.id}_wall_w`, site.x - halfSpan, ground + wallHeight * 0.5, site.z, wallThickness, wallHeight, wallSpan));
+  out.push(box(`${site.id}_wall_s`, site.x, ground + wallHeight * 0.5, site.z + halfSpan, wallSpan, wallHeight, wallThickness));
+
+  // EcktÃ¼rme (im Uhrzeigersinn ab NW)
   for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
     const tx = site.x + sx * (halfSpan - towerDiameter * 0.5);
     const tz = site.z + sz * (halfSpan - towerDiameter * 0.5);
     for (let t = 0; t < towerCount; t += 1) {
-      const ty = wallHeight * (0.5 + t * 0.6);
+      const ty = ground + wallHeight * (0.5 + t * 0.6);
       out.push(box(
-        `${site.id}_tower_${t}`,
+        // The CORNER is part of the id. It used to be `tower_${t}` alone, which
+        // four corners Ã— three tiers shared: twelve boxes under three ids, so
+        // the collider registry keyed by id kept the last three and silently
+        // dropped nine. Both sides build this table, so nothing looked wrong â€”
+        // the citadel's own landmark test catches it with
+        // `new Set(ids).size === ids.length`, which is the only reason this is
+        // visible at all.
+        `${site.id}_tower_${sx < 0 ? 'w' : 'e'}${sz < 0 ? 'n' : 's'}_${t}`,
         tx,
         ty,
         tz,
@@ -861,29 +1024,29 @@ function pushFortress(
     }
   }
 
-  // Toranlage an der Südseite
+  // Toranlage an der SÃ¼dseite
   const gateLeftX = site.x + gateX - wallThickness * 0.5;
   const gateRightX = site.x + gateX + wallThickness * 0.5;
-  out.push(box(`${site.id}_gate_l`, gateLeftX, wallHeight * 0.5, site.z - wallThickness * 0.5, wallThickness, wallHeight, wallThickness));
-  out.push(box(`${site.id}_gate_r`, gateRightX, wallHeight * 0.5, site.z - wallThickness * 0.5, wallThickness, wallHeight, wallThickness));
-  out.push(box(`${site.id}_gate_h`, site.x - wallSpan * 0.5, wallHeight * 1.2, site.z, wallSpan, wallHeight * 0.4, wallThickness));
+  out.push(box(`${site.id}_gate_l`, gateLeftX, ground + wallHeight * 0.5, site.z - wallThickness * 0.5, wallThickness, wallHeight, wallThickness));
+  out.push(box(`${site.id}_gate_r`, gateRightX, ground + wallHeight * 0.5, site.z - wallThickness * 0.5, wallThickness, wallHeight, wallThickness));
+  out.push(box(`${site.id}_gate_h`, site.x - wallSpan * 0.5, ground + wallHeight * 1.2, site.z, wallSpan, wallHeight * 0.4, wallThickness));
 }
 
 /**
  * Every building box in Aurelia, in world space, as half-extents.
  *
- * PURE, DETERMINISTIC, HEADLESS. No Three.js, no DOM, no module state, no clock —
+ * PURE, DETERMINISTIC, HEADLESS. No Three.js, no DOM, no module state, no clock â€”
  * the same two numbers in give the same boxes out on the server and in the browser,
  * which is the property that makes the server's hit detection mean anything.
  *
  * Roughly 300 boxes. That is a deliberate budget: enough that a wall blocks a shot,
  * few enough that a server-side raycast over them is not the frame's hot spot.
- * Vegetation is excluded — see the file header.
+ * Vegetation is excluded â€” see the file header.
  *
  * MEMOISED, and that is a departure worth stating: the terrain module above refuses
  * to cache anything. This one has to, because the checksum below reads the same
  * boxes and the server already builds them once per session. Building them is not
- * free — roughly a hundred sunk foundations each take 49 terrain samples — so
+ * free â€” roughly a hundred sunk foundations each take 49 terrain samples â€” so
  * computing the list twice per handshake would double a cost that is already
  * noticeable at world load.
  *
@@ -918,7 +1081,7 @@ export function buildAureliaStructureColliders(): AureliaStructureBox[] {
  *
  * The hash must fire on a GEOMETRY change and must not fire on float noise. The
  * terrain function is deterministic by construction, so two engines should agree on
- * every bit — but a 1-ULP disagreement in a height sample would otherwise surface
+ * every bit â€” but a 1-ULP disagreement in a height sample would otherwise surface
  * as a hard boot abort over a map that is, to every measurable degree, correct.
  *
  * Millimetres is far below the smallest authored dimension here (the thinnest wall
@@ -930,7 +1093,7 @@ function quantize(value: number): number {
   return Math.round(value * CHECKSUM_QUANTUM);
 }
 
-/** FNV-1a, 32 bit — the same hash `MapCollisionData.computeChecksum` uses. */
+/** FNV-1a, 32 bit â€” the same hash `MapCollisionData.computeChecksum` uses. */
 function fnv1a(text: string): string {
   let hash = 2166136261;
   for (let index = 0; index < text.length; index += 1) {
@@ -959,7 +1122,7 @@ function fnv1a(text: string): string {
  * Comparing an ORDERED list would then abort the client over a reordering.
  *
  * So: same boxes in any order, any names, one hash. A box added, removed, moved or
- * resized still moves the hash — which is the entire requirement.
+ * resized still moves the hash â€” which is the entire requirement.
  *
  * EXPORTED so a test can prove the hash is SENSITIVE. A checksum test which only
  * asserts "the same input gives the same output" passes just as happily against a
@@ -979,7 +1142,7 @@ export function computeGeometryChecksum(boxes: readonly AureliaStructureBox[]): 
   return fnv1a(`aurelia-geometry:v1:${boxes.length}|${rows.join('|')}`);
 }
 
-/** The layout's own fingerprint — the geometry the SHARED TABLE describes. */
+/** The layout's own fingerprint â€” the geometry the SHARED TABLE describes. */
 export function getAureliaStructureColliderChecksum(): string {
   return computeGeometryChecksum(getAureliaStructureColliders());
 }

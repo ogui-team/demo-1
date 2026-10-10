@@ -17,7 +17,7 @@
  *
  * WHAT IT PROVES
  * --------------
- * These are the five failure modes that would each be a real bug rather than a
+ * These are the six failure modes that would each be a real bug rather than a
  * cosmetic one, and each has a specific way of showing up:
  *
  *   A  Coincident spawns       — a stacked spawn cancels the separation sum to
@@ -32,6 +32,10 @@
  *                                recover it.
  *   E  Allocation in the loop  — one reallocation per tick is a GC pause in
  *                                the middle of combat.
+ *   F  Flocking forces         — cohesion and alignment must steer
+ *                                non-touching actors, must not reach past
+ *                                the perception radius, and must stay inside
+ *                                the same step clamp as separation.
  *
  * The suite asserts on OBSERVABLE state (applied positions, chain audit,
  * buffer identity). It does not assert on private fields, and it introduces no
@@ -498,6 +502,161 @@ function testZeroAllocation(): Check[] {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Test F — flocking (cohesion + alignment)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * `tick` with headings staged. The flocking forces read the
+ * per-actor heading, so this variant passes it; everything else
+ * is the same documented call order.
+ */
+function tickWithHeadings(
+  system: FrontierCrowdSystem,
+  actors: ReadonlyArray<{
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    headingX: number;
+    headingZ: number;
+  }>,
+): void {
+  system.beginFrame();
+  for (const actor of actors) {
+    system.pushActor({
+      entityId: actor.id,
+      x: actor.x,
+      y: actor.y,
+      z: actor.z,
+      radius: actor.radius,
+      headingX: actor.headingX,
+      headingZ: actor.headingZ,
+    });
+  }
+  system.update();
+  system.apply();
+}
+
+function testFlockingForces(): Check[] {
+  const checks: Check[] = [];
+  const origin = { x: 0, y: 0, z: 0 };
+  // 0.3 m radii put the contact band at ((0.3 + 0.3) × 0.9)² ≈
+  // 0.29 m², so every pair below is outside CONTACT and inside
+  // or outside FLOCKING purely by distance — the two forces are
+  // isolated by construction.
+  const radius = 0.3;
+
+  // F1 — cohesion. Two actors 1.8 m apart: inside the 2 m
+  // perception radius, outside the contact band, with identical
+  // headings so alignment is exactly zero. Any movement is pure
+  // cohesion toward the midpoint.
+  {
+    const { system, recorder } = createHarness(origin);
+    tickWithHeadings(system, [
+      { id: 'cohesion_left', x: -0.9, y: 0, z: 0, radius, headingX: 1, headingZ: 0 },
+      { id: 'cohesion_right', x: 0.9, y: 0, z: 0, radius, headingX: 1, headingZ: 0 },
+    ]);
+    const left = recorder.positions.get('cohesion_left');
+    const right = recorder.positions.get('cohesion_right');
+    checks.push({
+      name: 'F1 cohesion moves non-touching actors toward their midpoint',
+      passed:
+        left !== undefined &&
+        right !== undefined &&
+        left.x > -0.9 &&
+        right.x < 0.9 &&
+        left.z === 0 &&
+        right.z === 0,
+      detail: `left.x=${left ? left.x.toFixed(6) : 'none'} right.x=${right ? right.x.toFixed(6) : 'none'}`,
+    });
+    system.dispose();
+  }
+
+  // F2 — alignment. 'a' heads +x between two neighbours that head
+  // -x. The neighbours' centroid is exactly 'a's own position, so
+  // cohesion is zero and the movement is pure alignment: 'a' must
+  // turn around.
+  {
+    const { system, recorder } = createHarness(origin);
+    tickWithHeadings(system, [
+      { id: 'align_a', x: 0, y: 0, z: 0, radius, headingX: 1, headingZ: 0 },
+      { id: 'align_b', x: -1, y: 0, z: 0, radius, headingX: -1, headingZ: 0 },
+      { id: 'align_c', x: 1, y: 0, z: 0, radius, headingX: -1, headingZ: 0 },
+    ]);
+    const a = recorder.positions.get('align_a');
+    checks.push({
+      name: 'F2 alignment turns an actor toward the average neighbour heading',
+      passed: a !== undefined && a.x < 0 && a.z === 0,
+      detail: `a.x=${a ? a.x.toFixed(6) : 'none'}`,
+    });
+    system.dispose();
+  }
+
+  // F3 — perception radius. 2.5 m apart is beyond
+  // `flockRadiusMeters` (capped at one cell so the 3×3 walk
+  // cannot miss a pair inside it) and far outside the contact
+  // band: neither force has a neighbour, so nothing is written.
+  {
+    const { system, recorder } = createHarness(origin);
+    tickWithHeadings(system, [
+      { id: 'perc_near', x: -1.25, y: 0, z: 0, radius, headingX: 1, headingZ: 0 },
+      { id: 'perc_far', x: 1.25, y: 0, z: 0, radius, headingX: 1, headingZ: 0 },
+    ]);
+    checks.push({
+      name: 'F3 a pair outside the perception radius is untouched',
+      passed: !recorder.positions.has('perc_near') && !recorder.positions.has('perc_far'),
+      detail: `wrote ids: ${JSON.stringify([...recorder.positions.keys()])}`,
+    });
+    system.dispose();
+  }
+
+  // F4 — the clamp. A coincident stack with divergent headings:
+  // separation pushes and alignment pulls act on the SAME sum,
+  // and the hard per-tick clamp must still bound the result.
+  {
+    const { system, recorder } = createHarness(origin);
+    const count = 6;
+    const actors = Array.from({ length: count }, (_, index) => {
+      const angle = (index / count) * Math.PI * 2;
+      return {
+        id: `flock_stack_${index}`,
+        x: 0,
+        y: 0,
+        z: 0,
+        radius,
+        headingX: Math.cos(angle),
+        headingZ: Math.sin(angle),
+      };
+    });
+    tickWithHeadings(system, actors);
+
+    let worst = 0;
+    let allFinite = true;
+    for (const pos of recorder.positions.values()) {
+      if (!Number.isFinite(pos.x) || !Number.isFinite(pos.z)) {
+        allFinite = false;
+        continue;
+      }
+      const displacement = Math.sqrt(pos.x * pos.x + pos.z * pos.z);
+      if (displacement > worst) worst = displacement;
+    }
+    const limit = FRONTIER_CROWD.maxSeparationMeters;
+    checks.push({
+      name: 'F4 combined separation and flocking step stays clamped',
+      passed:
+        allFinite &&
+        recorder.positions.size === count &&
+        worst <= limit + 1e-6,
+      detail: `worst=${worst.toFixed(9)} m vs limit=${limit} m, emitted=${recorder.positions.size}/${count}`,
+    });
+    system.dispose();
+  }
+
+  return checks;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Runner
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -507,6 +666,7 @@ const TESTS: ReadonlyArray<{ label: string; run: () => Check[] }> = [
   { label: 'C · Out-of-bounds drop invariant', run: testOutOfBoundsDrop },
   { label: 'D · Per-tick separation clamp', run: testStepClamp },
   { label: 'E · Zero-allocation tick', run: testZeroAllocation },
+  { label: 'F · Flocking (cohesion + alignment)', run: testFlockingForces },
 ];
 
 /**
@@ -532,7 +692,7 @@ export function runFrontierCrowdBrowserSuite(): FrontierCrowdSuiteResult {
       produced = test.run();
     } catch (error) {
       // A thrown test is itself the finding. Record it and keep going, so one
-      // broken invariant does not hide the state of the other four.
+      // broken invariant does not hide the state of the other five.
       produced = [
         {
           name: `${test.label} threw`,

@@ -125,6 +125,8 @@ import { disposeFoliageCardTextures } from '@engine/2-systems/render/world/Folia
 // construction would be the one the editor swaps out on mode change. See
 // `applyRenderOriginToLevelGroup`.
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
+import { createWaypointDiscoveryState, discoverWaypoint, getDiscoveredWaypointDefs, hasDiscoveredWaypoint } from '@shared/contracts/gameplay/frontier-waypoints';
+import type { FrontierWaypoint, WaypointDiscoveryState, FRONTIER_WAYPOINTS } from '@shared/contracts/gameplay/frontier-waypoints';
 import {
   hardResetRuntimeStateHelper,
   cleanupEditorTransitionRuntimeStateHelper,
@@ -317,6 +319,10 @@ export class ClientWorldRuntimeCoordinator {
    * parenting a light to nothing.
    */
   private weaponViewModelAnchorResolver: (() => THREE.Object3D | null) | null = null;
+
+  /** Waypoint discovery state — mirrors server authoritative ledger. */
+  private readonly waypointDiscoveryState: WaypointDiscoveryState = createWaypointDiscoveryState();
+
   // Remote-authority reconciliation is the STANDARD netcode path: without it,
   // the local player's position is never corrected from server snapshots
   // (applySnapshot preserves position, positionError is zeroed and returned),
@@ -2047,5 +2053,36 @@ export class ClientWorldRuntimeCoordinator {
 
   private tagGeneratedBoundsEntity(entity: Entity, layer: MapGeneratorCleanupLayer): void {
     tagGeneratedBoundsEntityHelper(this.mapGeneratorCleanupService, entity, layer);
+  }
+
+  // Waypoint methods — client reads discovered waypoints from the shared
+  // ledger, and teleports by sending an action to the server (multiplayer)
+  // or moving the local entity directly (singleplayer).
+  getDiscoveredWaypoints(): readonly FrontierWaypoint[] {
+    const playerId = this.getActiveRuntimePlayerId() ?? ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID;
+    return getDiscoveredWaypointDefs(this.waypointDiscoveryState, playerId);
+  }
+
+  /** Mark a waypoint as discovered for the local player. */
+  markWaypointDiscovered(waypointId: string): boolean {
+    const playerId = this.getActiveRuntimePlayerId() ?? ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID;
+    return discoverWaypoint(this.waypointDiscoveryState, playerId, waypointId);
+  }
+
+  /** Check if the local player has discovered a waypoint. */
+  hasDiscoveredWaypoint(waypointId: string): boolean {
+    const playerId = this.getActiveRuntimePlayerId() ?? ClientWorldRuntimeCoordinator.LOCAL_FREEPLAY_PLAYER_ID;
+    return hasDiscoveredWaypoint(this.waypointDiscoveryState, playerId, waypointId);
+  }
+
+teleportToWaypoint(target: FrontierWaypoint): FrontierWaypoint | null {
+    // In multiplayer, send a teleport action to the server.
+    // In singleplayer, move the local player entity directly.
+    const player = this.getLocalPlayerEntity?.();
+    if (!player) return null;
+    const { setPosition } = require('@engine/1-kernel/core/public-api') as typeof import('@engine/1-kernel/core/public-api');
+    const ground = this.collisionAuthoritySystem.getTerrainHeightAt?.(target.x, target.z) ?? 1;
+    setPosition(player, this.stateManager, { x: target.x, y: ground + 1.0, z: target.z });
+    return target;
   }
 }

@@ -163,9 +163,31 @@ export function clearActiveLevelHelper(context: ClearActiveLevelContext): THREE.
       // on a path whose entire job is freeing them.
       //
       // Keyed on the presence of a `geometry` rather than on a type list, so a
-      // new line-ish primitive is covered by construction instead of needing to
-      // be remembered here. `Scene` and `Group` have no `geometry`, so they
+      // new line-ish primitive is covered by construction instead of needing
+      // to be remembered here. `Scene` and `Group` have no `geometry`, so they
       // are excluded without a type check.
+      //
+      // Sprites are the exception that must be handled BEFORE that rule, not
+      // by it: three.js hands every Sprite the same module-level quad as its
+      // `geometry` (`_geometry` in Sprite.js), so a sprite DOES have a
+      // geometry — one this level does not own. Disposing it would release a
+      // resource shared by every sprite still alive (enemy health bars, the
+      // pickup prompt) and force their re-upload. The material is the
+      // opposite: it is built per label, and disposing a SpriteMaterial does
+      // not dispose its map. Each world label's CanvasTexture — one 512×96
+      // GPU upload per authored label — is owned by this tree and is released
+      // here; without this, the GPU copy of every label survived every
+      // editor/play cycle.
+      const sprite = object as THREE.Sprite;
+      if (sprite.isSprite) {
+        const map = sprite.material.map;
+        if (map instanceof THREE.CanvasTexture) {
+          map.dispose();
+        }
+        sprite.material.dispose();
+        return;
+      }
+
       const disposable = object as THREE.Mesh;
       if (!disposable.geometry) return;
       disposable.geometry?.dispose?.();

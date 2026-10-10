@@ -1,5 +1,5 @@
-/**
- * The weapon profile table must be COMPLETE — and the reason it needs a test is
+﻿/**
+ * The weapon profile table must be COMPLETE â€” and the reason it needs a test is
  * the reason it was broken for months.
  *
  * WHAT WENT WRONG, AND WHY NOBODY NOTICED
@@ -11,7 +11,7 @@
  * war scythe inherited the macuahuitl's recoil axes AND its three material
  * colours, and nothing anywhere said so.
  *
- * So the assertion cannot be "does every weapon look right" — that needs a human
+ * So the assertion cannot be "does every weapon look right" â€” that needs a human
  * with a mouse. It is "does every weapon have an entry", which is a property of
  * the data and belongs in CI.
  */
@@ -27,7 +27,7 @@ const read = (relative: string): string =>
  * Every weapon id the presentation system must have an opinion about.
  *
  * A LITERAL list, not derived from the presets, and that is the whole point. The
- * derived version — "every preset key" — would pass automatically and would catch
+ * derived version â€” "every preset key" â€” would pass automatically and would catch
  * nothing at all, because the failure mode is not a missing preset, it is a
  * preset the table forgot. A literal is a claim about what this game ships, and it
  * has to be updated by a person deciding that a new weapon deserves a new feel.
@@ -42,6 +42,13 @@ const WEAPON_KEYS: readonly string[] = [
   'autoShotgun', 'nailgun', 'arcProjector', 'flamethrower', 'plasmaCarbine',
   'warScythe', 'glaive', 'stoneHammer', 'karambit', 'boneCudgel',
   'spiritLantern', 'boneCaster',
+  // Downs arsenal. Twelve classes built around the tropical dark-fantasy bundle's
+  // weapon models. Damage is scaled by reach on purpose: the halberd out-ranges
+  // the dagger by more than two metres and pays for it in cadence, or every
+  // comparison between the two is settled before it starts.
+  'shortswordDawn', 'bastardSword', 'runicAxe', 'halberdEclipse', 'warHammer',
+  'jadeDagger', 'cenoteScythe', 'sunDiscGlaive', 'jungleCrossbow', 'quetzalBow',
+  'fireStaff', 'soulLanternMace',
 ];
 
 describe('WeaponVisualProfile table', () => {
@@ -70,7 +77,7 @@ describe('WeaponVisualProfile table', () => {
   });
 
   it('gives each weapon three DISTINCT material colours', () => {
-    // Not "three colours" — three DIFFERENT ones. A profile whose body, grip and
+    // Not "three colours" â€” three DIFFERENT ones. A profile whose body, grip and
     // accent are all one hex is not a material scheme, it is a shape with a
     // colour, and it reads as an untextured placeholder at a glance.
     const blocks = source.split(/\n    [a-zA-Z]+: \{/g);

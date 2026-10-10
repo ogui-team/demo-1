@@ -308,6 +308,38 @@ stack must be constructed before the inventory stack, or the pickup grant attach
 to nothing). Order and call sites are facts a regex can check; reachability is
 not.
 
+And one more from 2026-10-09 — the disposal half of the same shape. The
+teardown was real, ran every editor/play cycle, and still leaked:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Every world label's `CanvasTexture` (≈20 labels, 512×96 GPU uploads) survived every P-toggle rebuild | `clearActiveLevelHelper`'s traverse "disposes every geometry and material under" the level group — true for meshes and lines | A `Sprite` carries three.js's **module-shared** quad as its `geometry`, so the geometry-keyed branch ran for sprites too: it disposed a resource the level does not own (and forced a re-upload for every sprite still alive — health bars, pickup prompt) while never reaching what WAS level-owned: the `SpriteMaterial`'s `map`. Disposing a material does not dispose its texture. |
+
+Two rules:
+
+- **Disposal ownership runs one level deeper than the object graph.**
+  `material.dispose()` releases the material, not the `map` it
+  references. Whoever creates a GPU resource owns its `dispose()` —
+  check the references a disposed object still holds before calling a
+  teardown complete.
+- **A shared module resource is nobody's to release.** The sprite quad
+  is a singleton inside three.js itself; a traverse that keys on "has a
+  geometry" must ask whether that geometry is THIS tree's.
+
+Not a validator rule, deliberately: whether a texture is level-owned or
+cache-owned is semantic (a label `CanvasTexture` vs a
+`GltfModelCache` texture) — the "static detection lies" category §4
+excludes. The guard is
+`test/client/engine/runtime/ClientWorldRuntimeCoordinator.levelTeardown.test.ts`
+(3 tests: the label's canvas map and material are disposed, a non-canvas
+map is left to its owner, mesh/line disposal is intact, and the shared
+sprite geometry is asserted NOT to be disposed). Mutation-checked:
+deleting the sprite branch fails the first suite (texture dispose 0
+times), disposing the shared geometry fails its "not called at all"
+assertion, dropping the `instanceof THREE.CanvasTexture` guard fails
+the second. Long form: `docs/AGENT_DOCTRINE.md` §1, "The texture the
+material owned".
+
 ---
 
 ## 4b. The Floating Origin — Two Spaces In One Scene Graph

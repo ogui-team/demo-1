@@ -2060,7 +2060,9 @@ export class FrontierPackSystem {
   }
 
   /**
-   * The separation nudge resolved by the crowd pass for this mob, in m/s.
+   * The crowd solver's resolved nudge for this mob, in m/s —
+   * separation plus the flocking forces, which share one clamped
+   * output channel.
    *
    * Divided out of the crowd system's per-tick displacement clamp and scaled by
    * `separationFollowScale`, so the crowd solver's hard 0.45 m/frame cap is
@@ -3165,6 +3167,17 @@ export class FrontierPackSystem {
           * FRONTIER_PACK_ROLE.contactRadius[role]
           * this.mobScale[slot],
         separationWeight: this.roleSeparationWeight(slot),
+        // The wander heading is the mob's live facing for every state that
+        // steers on it (PASSIVE_WANDER, ALERTING, the ranged standoff
+        // phases). For the states that steer elsewhere (CHASING at the
+        // player, RETURNING at the anchor) it is the last facing — which
+        // is also what the visual layer shows until the next sweep, and
+        // what the alignment force needs: boids align the heading they
+        // actually hold. The two trig calls are the honest cost of a
+        // heading representation and run once per mob per frame, not per
+        // neighbour.
+        headingX: Math.cos(this.mobWanderHeading[slot]),
+        headingZ: Math.sin(this.mobWanderHeading[slot]),
       });
       this.mobCrowdIndex[slot] = crowdIndex;
       if (crowdIndex < 0 || crowdIndex >= MAX_MOBS) continue;

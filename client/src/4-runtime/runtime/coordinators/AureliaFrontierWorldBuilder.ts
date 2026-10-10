@@ -11,7 +11,15 @@ import { AURELIA_VENDORS } from './AureliaEconomyService';
 // proximity check and the SERVER's visit validation both read this table, so a
 // second copy here would be a third coordinate set that can disagree with the
 // one the quest logic uses.
-import { AURELIA_NPCS, SUNWELL_BOARD_NPC_ID, SUNWELL_SMITH_NPC_ID, LANDMARK_SITES, buildLandmarkBoxes } from '@shared/contracts';
+import {
+  AURELIA_NPCS,
+  SUNWELL_BOARD_NPC_ID,
+  SUNWELL_SMITH_NPC_ID,
+  LANDMARK_SITES,
+  buildLandmarkBoxes,
+  FRONTIER_SOULSTONE_STATIONS,
+  FRONTIER_WAYPOINTS,
+} from '@shared/contracts';
 import {
   createFoliageCardMaterial,
   createUnitCrossQuadGeometry,
@@ -727,7 +735,15 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     [26, 44, 44, 2.6],
   ] as Array<[number, number, number, number]>) {
     addCitadelMesh('curtain', x, z, width, 11, depth, stoneDarkMaterial);
-    for (let offset = -Math.floor(width / 5); offset <= Math.floor(width / 5); offset += 1) {
+    // Reach from the LONG axis, not from `width`. `width` is the wall's THICKNESS
+    // on the two side segments ([−48, 2, 2.6, 76] is 76 m long and 2.6 m thick), so
+    // dividing by it gave each side wall a single battlement while stepping the
+    // others out to `x ± width/2` — crenellations 47 m past the north wall's own
+    // ends, each one both drawn here AND sent as a collider. The shared structures
+    // table runs the same loop, so the two must agree or the collider handshake
+    // aborts the boot.
+    const reach = Math.floor(Math.max(width, depth) * 0.5 / 5);
+    for (let offset = -reach; offset <= reach; offset += 1) {
       if (width > depth) addCitadelMesh('battlement', x + offset * 5, z, 2.4, 1.6, depth + 1, stoneMaterial, 11);
       else addCitadelMesh('battlement', x, z + offset * 5, width + 1, 1.6, 2.4, stoneMaterial, 11);
     }
@@ -1074,6 +1090,175 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     stall.add(sign);
     // Tagged after construction so the whole stall becomes one hierarchy row.
     tagStaticLevelCategory(stall, 'Vendor Stalls');
+  }
+
+  // ── Soulstone Stations ────────────────────────────────────────────────────────
+  //
+  // One station per `FRONTIER_SOULSTONE_STATIONS` entry. The shared table is the
+  // AUTHORITATIVE position list — the server checks proximity against it, so this
+  // renderer reads the same numbers. A station is a soul-anvil: a stone pillar with
+  // a glowing core, distinct from both vendors and the smith's anvil.
+  //
+  // PARENTED INTO THE LEVEL GROUP DELIBERATELY — same lifecycle as landmarks.
+  await report('Placing the soulstone stations', 0.69);
+  const soulstonePillarMaterial = material(0x2a1a0a);
+  const soulstoneCoreMaterial = material(0x8a4a2a);
+  const soulstoneGlowMaterial = new THREE.MeshBasicMaterial({
+    color: 0xff6600,
+    transparent: true,
+    opacity: 0.9,
+  });
+
+  for (const station of FRONTIER_SOULSTONE_STATIONS) {
+    const base = groundAt(station.x, station.z);
+    const stand = new THREE.Group();
+    stand.name = station.id;
+    stand.position.set(station.x, base, station.z);
+    root.add(stand);
+
+    // Central pillar: a dark stone column.
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.6, 0.7, 2.8, 8),
+      soulstonePillarMaterial,
+    );
+    pillar.name = `${station.id}_pillar`;
+    pillar.position.set(0, 1.4, 0);
+    pillar.castShadow = true;
+    pillar.receiveShadow = true;
+    setRaycastLayers(pillar, ['world', 'noninteractive']);
+    stand.add(pillar);
+
+    // Core slot: a shallow bowl at the top.
+    const coreSlot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.7, 0.55, 0.35, 8),
+      soulstoneCoreMaterial,
+    );
+    coreSlot.name = `${station.id}_core`;
+    coreSlot.position.set(0, 2.95, 0);
+    coreSlot.castShadow = true;
+    coreSlot.receiveShadow = true;
+    setRaycastLayers(coreSlot, ['world', 'noninteractive']);
+    stand.add(coreSlot);
+
+    // Inner glow — the soulstone's light.
+    const glow = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.35, 0.5, 8),
+      soulstoneGlowMaterial,
+    );
+    glow.name = `${station.id}_glow`;
+    glow.position.set(0, 3.15, 0);
+    setRaycastLayers(glow, ['world', 'noninteractive']);
+    stand.add(glow);
+
+    // Four small rune stones around the base — visual only, no colliders.
+    for (let i = 0; i < 4; i += 1) {
+      const angle = (i / 4) * Math.PI * 2;
+      const rune = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.3, 0.5),
+        soulstoneCoreMaterial,
+      );
+      rune.name = `${station.id}_rune${i}`;
+      rune.position.set(Math.cos(angle) * 1.2, 0.15, Math.sin(angle) * 1.2);
+      rune.rotation.y = angle;
+      rune.castShadow = true;
+      setRaycastLayers(rune, ['world', 'noninteractive']);
+      stand.add(rune);
+    }
+
+    // Label above the pillar.
+    const label = createLabelSprite(station.name.toUpperCase(), '#ffaa44', 10);
+    label.position.set(0, 4.5, 0);
+    stand.add(label);
+
+    // Physical collider: smaller than interaction radius. The shared `radius`
+    // is the INTERACTION radius (for E-key proximity). The physical collider
+    // just prevents walking through the pillar (approx 1.2 m wide at base).
+    const physicalRadius = 1.2;
+    addBlocker(station.x, base + 1.5, station.z, physicalRadius, 3, physicalRadius);
+
+    // Tagged for the scene hierarchy.
+    tagStaticLevelCategory(stand, 'Soulstone Stations');
+  }
+
+  // ── Waypoints ────────────────────────────────────────────────────────────────
+  //
+  // One obelisk per `FRONTIER_WAYPOINTS` entry. The shared table is the
+  // AUTHORITATIVE position list — the server checks proximity against it, so this
+  // renderer reads the same numbers. A waypoint is an obsidian obelisk with a
+  // glowing apex that pulses when discovered.
+  //
+  // PARENTED INTO THE LEVEL GROUP DELIBERATELY — same lifecycle as landmarks.
+  await report('Raising the waypoint obelisks', 0.695);
+  const obeliskBaseMaterial = material(0x090d16);
+  const obeliskShaftMaterial = material(0x0f172a);
+  const obeliskApexMaterial = (emissiveIntensity: number) =>
+    new THREE.MeshPhongMaterial({
+      color: 0x06b6d4,
+      transparent: true,
+      opacity: 0.9,
+      emissive: 0x06b6d4,
+      emissiveIntensity,
+    });
+
+  for (const wp of FRONTIER_WAYPOINTS) {
+    const base = groundAt(wp.x, wp.z);
+    const stand = new THREE.Group();
+    stand.name = wp.id;
+    stand.position.set(wp.x, base, wp.z);
+    root.add(stand);
+
+    // Plinth base.
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.4, 0.4, 0.25, 8),
+      obeliskBaseMaterial,
+    );
+    plinth.name = `${wp.id}_plinth`;
+    plinth.position.set(0, 0.125, 0);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    setRaycastLayers(plinth, ['world', 'noninteractive']);
+    stand.add(plinth);
+
+    // Tapered shaft.
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.28, 1.8, 4),
+      obeliskShaftMaterial,
+    );
+    shaft.name = `${wp.id}_shaft`;
+    shaft.position.set(0, 1.15, 0);
+    shaft.rotation.y = THREE.MathUtils.degToRad(45);
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    setRaycastLayers(shaft, ['world', 'noninteractive']);
+    stand.add(shaft);
+
+    // Glowing apex (pyramidion) — stored for runtime pulsing.
+    const apex = new THREE.Mesh(
+      new THREE.ConeGeometry(0.25, 0.45, 4),
+      obeliskApexMaterial(0.8),
+    );
+    apex.name = `${wp.id}_apex`;
+    apex.position.set(0, 2.25, 0);
+    apex.rotation.y = THREE.MathUtils.degToRad(45);
+    apex.castShadow = false;
+    apex.userData.waypointId = wp.id;
+    apex.userData.baseEmissiveIntensity = 0.8;
+    setRaycastLayers(apex, ['world', 'noninteractive']);
+    stand.add(apex);
+
+    // Label above the obelisk.
+    const label = createLabelSprite(wp.name.toUpperCase(), '#00ffff', 10);
+    label.position.set(0, 3.2, 0);
+    stand.add(label);
+
+    // Physical collider: smaller than interaction radius. The shared `radius`
+    // is the INTERACTION radius (for E-key proximity). The physical collider
+    // just prevents walking through the obelisk base (approx 1.0 m wide).
+    const physicalRadius = 1.0;
+    addBlocker(wp.x, base + 1.5, wp.z, physicalRadius, 3, physicalRadius);
+
+    // Tagged for the scene hierarchy.
+    tagStaticLevelCategory(stand, 'Waypoints');
   }
 
   // ── Quest NPCs ───────────────────────────────────────────────────────────

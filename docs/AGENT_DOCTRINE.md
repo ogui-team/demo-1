@@ -364,6 +364,69 @@ and where it settles.
 
 ---
 
+### The texture the material owned (2026-10-09)
+
+**Symptom:** every world label on `aurelia_frontier` leaked its GPU
+texture on every editor/play cycle — ~20 authored labels, each a
+`CanvasTexture` (512×96), never released, while the rebuild after each
+P-toggle allocated a fresh set. No error, no warning: the teardown ran,
+and its comment claimed it disposed "every geometry and material under"
+the level group.
+
+**Mechanism:** `clearActiveLevelHelper`'s traverse keys on the presence
+of a `geometry` to catch line-ish primitives (`Line`/`LineLoop`/`Points`
+extend `Object3D`, not `Mesh`). A `THREE.Sprite` also has a `geometry` —
+but it is the **same module-level quad for every sprite in the process**
+(`_geometry` in three's `Sprite.js`). So per label the traverse did two
+wrong things:
+
+1. `sprite.geometry.dispose()` — released the shared quad ~20 times per
+   teardown: a resource the level does not own, forcing a re-upload for
+   every sprite still alive (enemy health bars, the pickup prompt).
+2. `sprite.material.dispose()` — released the `SpriteMaterial` but not
+   its `map`. **Disposing a material does not dispose its texture.** The
+   level-owned `CanvasTexture` survived every cycle.
+
+The fix handles sprites BEFORE the geometry-keyed rule: skip the shared
+geometry, dispose the material, and dispose the map when it is a
+`CanvasTexture` — the exact type `createLabelSprite` draws. The
+`instanceof` guard is an ownership statement, not a type detail: a
+sprite material carrying a cached `Texture` (not a label canvas drawn
+for this level) must have its material released without releasing a
+texture someone else still holds.
+
+**Why it hid:** the teardown comment was true for everything it named —
+meshes and lines WERE disposed — and the sprite case read as covered by
+the same rule ("it has a geometry"). The defect was in what the rule did
+not say: whose geometry, and what the material still referenced. Same
+family as the `frustumCulled` row: a dispose call is owned by every
+reader of the resource, and "disposed" was asserted one level short of
+the GPU resource.
+
+**Rules:**
+
+- **Disposal ownership runs one level deeper than the object graph.**
+  `material.dispose()` releases the material, not the `map`. Whoever
+  creates a GPU resource owns its `dispose()`; before calling a teardown
+  complete, check the references the disposed objects still hold.
+- **A shared module resource is nobody's to release.** A traverse that
+  keys on "has a geometry" must ask whether that geometry is THIS
+  tree's before disposing it.
+
+**Mutation-checked:** `test/client/engine/runtime/
+ClientWorldRuntimeCoordinator.levelTeardown.test.ts` — deleting the
+sprite branch fails the first suite (texture `dispose` called 0 times),
+disposing the shared geometry fails its "not called at all" assertion,
+dropping the `instanceof` guard fails the non-canvas-map case. Three
+mutations, three distinct failures.
+
+**Not a validator rule, deliberately** — whether a texture is
+level-owned or cache-owned is semantic (a label canvas vs a
+`GltfModelCache` texture), which is the "static detection lies"
+category of §2. The guard is the test above.
+
+---
+
 ### The answer that arrived late (2026-10-06)
 
 **Symptom:** two-browser playtest on `aurelia_frontier`. The join client logged

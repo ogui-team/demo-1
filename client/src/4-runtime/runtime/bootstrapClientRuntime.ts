@@ -2842,6 +2842,29 @@ const report = {
     mpClient.off('quest_notify', onQuestNotify);
   });
 
+  // Waypoint events from server
+  const onWaypointDiscovered = (payload: { playerId: string; waypointId: string }) => {
+    console.log(`[waypoint] ${payload.playerId} discovered ${payload.waypointId}`);
+    // Update local discovery state so getDiscoveredWaypoints() returns it
+    if (worldRuntime) {
+      worldRuntime.markWaypointDiscovered(payload.waypointId);
+    }
+  };
+  mpClient.on('waypoint_discovered', onWaypointDiscovered);
+  runtimeTeardownRegistry.register(() => {
+    mpClient.off('waypoint_discovered', onWaypointDiscovered);
+  });
+
+  const onWaypointTeleport = (payload: { playerId: string; targetWaypointId: string; position: { x: number; y: number; z: number } }) => {
+    console.log(`[waypoint] ${payload.playerId} teleported to ${payload.targetWaypointId}`);
+    // If this is the local player, the director's teleport callback already moved the entity
+    // If it's a remote player, the snapshot will update their position
+  };
+  mpClient.on('waypoint_teleport', onWaypointTeleport);
+  runtimeTeardownRegistry.register(() => {
+    mpClient.off('waypoint_teleport', onWaypointTeleport);
+  });
+
   installMultiplayerProbe({
     getEngineController: () => Engine.getEngineController(),
     getInventoryGridManager: () => Engine.getInventoryGridManager(),

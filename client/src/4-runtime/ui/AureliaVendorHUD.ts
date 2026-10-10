@@ -216,10 +216,55 @@ export class AureliaVendorHUD {
     root.id = 'aurelia-vendor-panel';
     root.style.cssText = STYLE.root;
 
+    // Header row with title and X close button
+    const headerRow = document.createElement('div');
+    Object.assign(headerRow.style, {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: '8px',
+    });
     const title = document.createElement('h2');
     title.textContent = vendor.name;
     title.style.cssText = STYLE.h2;
-    root.appendChild(title);
+    title.style.margin = '0';
+    headerRow.appendChild(title);
+
+    // X close button
+    const closeX = document.createElement('button');
+    Object.assign(closeX.style, {
+      width: '24px',
+      height: '24px',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: 'transparent',
+      border: 'none',
+      color: '#888',
+      fontSize: '16px',
+      lineHeight: '1',
+      cursor: 'pointer',
+      padding: '0',
+      borderRadius: '4px',
+      transition: 'background 0.1s, color 0.1s',
+    });
+    closeX.textContent = '✕';
+    closeX.title = 'Close (E)';
+    closeX.addEventListener('mouseenter', () => {
+      closeX.style.background = 'rgba(255,255,255,0.1)';
+      closeX.style.color = '#fff';
+    });
+    closeX.addEventListener('mouseleave', () => {
+      closeX.style.background = 'transparent';
+      closeX.style.color = '#888';
+    });
+    closeX.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.requestClose();
+    });
+    headerRow.appendChild(closeX);
+
+    root.appendChild(headerRow);
 
     const sub = document.createElement('p');
     sub.textContent = `${this.economy.getGold()} gold  ·  ${vendor.faction === 'verdant' ? 'Verdant Deep' : 'Crown'}`;

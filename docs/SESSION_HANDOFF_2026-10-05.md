@@ -185,3 +185,191 @@ Und: ein Test, der die neue Fähigkeit nicht benennt, ist schlimmer als keiner. 
 Recycling-Vergleich hat zwei Tests fallen lassen; die Skalierung einen; die gelöschte
 `applyDamageTint`-Zeile keinen — bis der Test so umgebaut wurde, dass er die Zwischenzustände
 beobachtet.
+
+---
+
+## 7. Nachtrag 2026-10-09 — Soulstone-Panel fertig, Model-Bundle verdrahtet
+
+Die drei OpenCode-Agenten hatten angefangen und nicht zu Ende geführt:
+
+- **`tropical_dark_fantasy_bundle.ts`** (169 unique Modelle) war im Baum, aber nirgends
+  verdrahtet und nicht compilierbar: `enemyMesh` fehlte in `shared.ts` (jetzt dort —
+  Phong + schwarzes Emissive, die Hit-Flash-Konvention von
+  `EntityRenderer.createDummyPrefabObject`), zwei Modelle waren doppelt gebaut und doppelt
+  registriert (Skull Collector, Cup-Hilt Rapier — je eine Generation entfernt), und
+  `registerAllTropicalDarkFantasyModels` hatte keinen Aufrufer. Jetzt wired in
+  `registerBuiltinModelAssets()` — table-driven, first-wins gegen die drei kollidierenden
+  Keys (`model_weapon_shotgun`, `model_tome_dark`, `model_pillar_gothic`), die index.ts
+  vorher registriert.
+- **Director Soulstone-Wiring:** `getInventory()` gibt einen `GridInventory`-Record zurück,
+  kein Array (`.items`); der Cooldown-Callback rief ein nicht-existentes
+  `getSoulstoneLedger` auf dem Coordinator. Stattdessen optionaler Config-Port
+  `soulstoneCooldownRemainingMs(playerId, stationId)` — das Use-Ledger ist Server-Zustand
+  hinter einem Endpoint, den `FrontierSoulstone.ts` als bewusst nächsten Schritt
+  dokumentiert; der Port ist sein Wiring-Punkt, bis er existiert.
+- **`SoulstoneStationUI.test.ts`:** 5/18 fielen, die UI selbst war korrekt. Drei echte
+  Test-Bugs: Fuse-Test erwartete GUARANTEED ohne Ziel-Slot-Platzierung; 
+  `not.toContain('Soulstone')` war gegen den Stationsnamen „Crownspire Soulstone" selbst
+  unerfüllbar (jetzt Slot-spezifisch); die Shard-Zeile rendert `Tempering Shard×4`, der
+  `find` matchte auf exaktem textContent und griff nie. Die zwei übrigen fielen nur durch
+  die Kaskade: ein failender Test disposiert nie, sein Panel samt `stopImmediatePropagation`-
+  KeyHandler bleibt auf `window`. 18/18 grün.
+
+**Beweis:** `tsc --noEmit` (client) EXIT 0 nach den Änderungen; 10 Dateien / 107 Tests der
+betroffenen Suiten grün (AssetRegistry, PrefabSystem, frontier-soulstones, FrontierSoulstone,
+SoulstoneStationUI, FrontierPackMobMotion/Visuals, FrontierLoadoutProjection,
+AureliaMapArrowBearing, localLootGuard).
+
+**Nicht-meine Störungen im Gesamtlauf (21/4082):** `aurelia-landmarks` (Stack-Overflow in
+den Terrain-Contracts — Parallel-Session, `aurelia-terrain.ts`/`aurelia-structures.ts`
+dirty), `AureliaStructureColliders`, `LevelSunOwnership` (liest den dirty WorldBuilder),
+`TerrainHeightProvider.shiftGuard` (588 s, Timer-Pathologie), `EntityRenderer`
+(`scene.add is not a function` — Test-Env), `FrontierColliderFingerprint` (dist≠src),
+`FrontierQuestRuntime`/`playerLifecycleRuntime` — keine dieser Dateien referenziert ein heute
+geändertes Modul.
+
+**Session-Ende rot, laufende Parallelarbeit:** ein Waypoint-System (`WaypointUI.ts`,
+Director ~964, WorldBuilder ~1173–1199, `FRONTIER_WAYPOINTS`) ist mid-edit —
+`MeshBasicMaterial` mit `emissive` (Basic hat kein Emissive) und
+`getDiscoveredWaypoints`/`teleportToWaypoint` fehlen noch auf
+`ClientWorldRuntimeCoordinator`. Gehört der Parallel-Session, nicht angefasst.
+
+---
+
+## 8. Nachtrag 2026-10-09 (2) — Punkt 11: Flow Fields
+
+Die Wurzelursache aus `SCALE_AUDIT_30_POINTS.md`: der Path-Cache ist
+`"sx,sz->ex,ez"` — Startzelle im Key. N Mobs an N Zellen, die EINER
+geteilten Zielzelle (dem Spieler) nachjagen, produzieren N Cache-Misses
+und N vollständige A*-Runs pro Repath-Tick (`EnemyAIExpansion` repatht
+alle 0,5 s).
+
+**Das Feld ist in `PathfindingSystem` gebaut, nicht als eigenes System** —
+es besitzt das Grid, und ein zweiter Owner derselben (x,z)→Kosten-Mapping
+wäre der `duplicate-mapping-ownership`-Doctrine-Trap.
+
+- `FlowField` = `{ goalGx, goalGz, cost: Float32Array, stepX/stepZ: Int8Array }`
+  — Dijkstra VOM Ziel (ein Sweep preist jede Zelle, ein zweiter faltet den
+  billigsten Nachbarn in den Abwärtsschritt). Deterministisch: DIRS-Reihenfolge,
+  Heap-Tiebreak auf Zellindex, First-Cheapest im Fold — zwei Läufe über dasselbe
+  Grid sind byte-identisch.
+- **Graduierung (`FLOW_FIELD_GRADUATION_MISSES = 2`):** ein Agent mit einem
+  einzigartigen Ziel bleibt auf A* — die Dijkstra preist das ganze Grid, A*
+  nur den Korridor zum Ziel. Der zweite Miss zum selben Ziel ist der Beweis,
+  dass das Ziel geteilt ist; das Feld wird NACH dem eigenen Pfad dieses Agent
+  gebaut, wartet also nie auf eine Dijkstra, die er nicht brauchte.
+- `flowDirection(start, end)` — O(1)-Steering-Antwort (Einheitsvektor) für
+  Crowd-Mitglieder, die keinen Wegpunkt-Listen-Polyline brauchen.
+- **Invalidierung:** `markBlocked`, `rebuildFromStaticColliders` und `destroy`
+  rufen jetzt `_invalidatePathCaches()` — Feld UND Pfade UND Nachfragezähler.
+  Ein Feld preist Zellen, die nach einem Grid-Edit nicht mehr begehbar sind.
+- Diagnostik: `flowFieldSize` / `flowFieldHits` / `flowFieldBuilds` in
+  `getStaticGridDiagnostics()`.
+
+**Test:** `test/client/engine/gameplay/systems/PathfindingSystem.flowField.test.ts`
+(9 Tests) — O(1)-Richtung, Graduierung, Pfad-Validität, Feld≡A* auf offenem
+Grid, Invalidierung-durch-Wand, unerreichbares Ziel, Determinismus über zwei
+Systeme, Cache-Bound (≤4 Felder), Cardinal-only-Schritte. **Mutationsgeprüft:**
+(1) Feld-Lesezugriff in `findPath` deaktiviert → Graduierungstest fällt;
+(2) Invalidierung aus `markBlocked` entfernt → Invalidierungstest fällt.
+Beide Mutationen wieder zurückgenommen.
+
+**Beweis:** 14/14 PathfindingSystem-Tests (alt + neu); 22 Dateien / 180 Tests
+`test/client/engine/gameplay` grün; `tsc --noEmit` (client) EXIT 0;
+`validate:architecture` 0 Violations; `validate:doctrine` 0 Fehler / 24
+Warnungen (Bestand, keine in `PathfindingSystem.ts`).
+
+---
+
+## 9. Nachtrag 2026-10-09 (3) — Punkt 10: Asset-Cache-Leck geschlossen
+
+Der Audit-Befund „Assets lecken": `GltfModelCache.cache` und
+`.reports` waren module-level `Map`s mit einem
+Voll-Clear-only-Dispose. Der Wachstumstreiber war banal:
+`createBestAvailableInstance` feuert für jeden ungeladenen Key
+ein `loadGltfModel`, und jeder Key ohne `.glb` — die meisten,
+die Bibliothek ist prozedural — schreibt einen `missing`-Report,
+den nie jemand entfernt.
+
+**Was geändert ist** (`GltfModelCache.ts`):
+
+- `BoundedCache<K,V>` (neue Klasse, dieselbe Datei, exportiert):
+  insertion order = recency, `get` re-insertet, bei Cap wird der
+  LRU evicted, `onEvict`-Hook, `evictions`-Zähler, `clear()`
+  setzt den Zähler zurück.
+- `cache` = `BoundedCache` (Cap `MAX_CACHED_MODELS = 32`) mit
+  `disposeEntry` als Eviction-Hook — exakt die Entsorgung, die
+  `clearGltfModelCache` bei Teardown macht (Geometrie, Material,
+  Texturen), jetzt auch pro Eviction. Aus dem Inline-Loop von
+  `clearGltfModelCache` extrahiert.
+- `reports` = `BoundedCache` (Cap `MAX_MODEL_REPORTS = 512`,
+  FIFO, reine Daten). `pending` war nie ein Leak (Self-Bounding:
+  Löschung beim Load-Ende).
+- `getGltfModelCacheStats()` — `cachedModels`, `pendingLoads`,
+  `reports`, `modelEvictions`.
+- **Korrektur am Audit:** `ResourceManager.soundCache` war nie
+  unbegrenzt — `unloadResource` löscht beim GC (refCount 0 +
+  `unloadDelayMs`), `dispose()` räumt auf.
+
+**Drei.js-Annahme, die die Eviction sicher macht:** `dispose()`
+einer geteilten Geometrie/Textur entfernt nur die GPU-Puffer;
+die JS-seitigen Attribute bleiben, ein live-Instanz re-uploadet
+beim nächsten Draw. Ein evicted Key fällt außerdem auf das
+prozedurale Template zurück (`createGltfInstance` → null).
+
+**Test:** `test/client/gameplay/assets/GltfModelCache.eviction.test.ts`
+(9 Fälle) — BoundedCache-Policy unitär plus Integration über den
+echten `loadGltfModel`-Pfad mit gestubtem `fetch` (die
+`historyApiFallback`-Antwort für 600 missing Keys; ein minimal
+gültiges GLB — Header + JSON-Chunk, leere Scene — für die
+Modell-Cap). **Mutationsgeprüft:** LRU-Refresh aus `get` entfernt
+→ 2 Tests rot; Eviction-Schleife aus `set` entfernt → 9/9 rot.
+
+**Beweis:** 9/9 neue Suite; FeelLayer 106/106 (die Suite, die die
+geteilte Material-Semantik von `GltfModelCache` pinnen); Asset-
+Suites 115/115; `tsc --noEmit` (client) EXIT 0;
+`validate:architecture` 0 Violations; `validate:doctrine` 0 Fehler
+/ 24 Warnungen (Bestand, keine in `GltfModelCache.ts`).
+
+**Offen (bewusst):** kein globales GPU-Budget übergreifend über
+GltfModelCache, AssetLoader und SurfaceTextureLibrary — jede
+Einzel-Map ist jetzt bounded, die Querschnitts-Summe nicht.
+
+---
+
+## 10. Nachtrag 2026-10-09 (4) — Audit-Korrekturen + Punkt-2-Lücke
+
+Drei Punkte der 30-Punkte-Liste waren überholt oder falsch
+befunden; alle drei sind jetzt korrigiert, einer mit Code:
+
+- **Punkt 24 (CCD) war schon geschlossen.**
+  `CollisionAuthoritySystem.resolveMovement()` sub-stept
+  (`PHYSICS_CONSTANTS.CCD_MAX_SUB_STEP = 0.35`, der
+  promote te Wert aus `VoxelBodyPhysics`) mit
+  Delta-Akkumulation — `_resolveSingleStep` liefert den
+  akzeptierten Delta des Chunks. Dedizierte Suite
+  `test/network/CollisionAuthoritySystem.ccd.test.ts` (8
+  Fälle) war bereits grün. Nur der Audit-Text war überholt.
+- **Punkt 2 (Spatial-Strukturen) war falsch befunden.**
+  `SpatialPartitionSystem` ist kein „totes Duplikat" von
+  `SpatialGridSystem`: es ist die Struktur MIT der räumlichen
+  Abfrage (`queryRadius`, `getRelevantEntityIds`), wird in
+  beiden Bootstraps konstruiert und von
+  `CharacterActorSystem.collectCandidateIds` konsumiert. Die
+  Verwechslung kam von den Namen: `SpatialGridSystem` ist
+  das self-describte „debug/overlay"-System.
+- **Die echte Lücke hinter Punkt 2 war die Verdrahtung:**
+  `phase3-gameplay.ts` übergibt `profiles: []`, und
+  `collectCandidateIds` antwortete darauf mit einer
+  All-Entities-Iteration — jede Entity wurde geholt und an
+  `resolveProfile` verworfen, jeden Frame. **Gefixt:**
+  Early-Out bei `profiles.length === 0`
+  (`CharacterActorSystem.ts:213`). Ein System ohne Profile
+  kostet jetzt nichts; die Profile selbst sind
+  Gameplay-Datenarbeit und bleiben offen.
+  **Beleg:** `test/client/gameplay/CharacterActorSystem.profiles.test.ts`
+  (4 Fälle), mutationsgeprüft (Early-Out weg → Test rot;
+  Partition-Query weg → Test rot). 12/12 mit
+  BootstrapPhaseContracts + SpatialPartition; `tsc --noEmit`
+  EXIT 0; `validate:architecture` 0 Violations;
+  `validate:doctrine` 0 Fehler / 24 Warnungen (Bestand).

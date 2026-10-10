@@ -210,7 +210,19 @@ export class CharacterActorSystem {
     const candidateIds = new Set<string>();
     this.lastSpatialQueries = 0;
 
-    if (playerPosition && this.spatialPartition && this.profiles.length > 0) {
+    if (this.profiles.length === 0) {
+      // No profile can match, so no candidate can be acted on:
+      // `update` discards every candidate at `resolveProfile`.
+      // The all-entities iteration below would fetch and throw
+      // away every entity in the world, every frame, for
+      // nothing — and the bootstrap wires this system with an
+      // empty profile list until character profiles are
+      // authored. That wiring must cost nothing.
+      this.lastSpatialCandidates = 0;
+      return [];
+    }
+
+    if (playerPosition && this.spatialPartition) {
       const maxDetectionRange = Math.max(...this.profiles.map((profile) => profile.detectionRange));
       for (const id of this.getSpatialPartition()!.getRelevantEntityIds(playerPosition, maxDetectionRange + 4)) {
         candidateIds.add(id);

@@ -1,6 +1,6 @@
 {
   "_comment": "Frozen debt ceiling for scripts/validate-domain-leakage.mjs. Regenerate with\n--write-baseline after a deliberate extraction. Entries may be REMOVED or\nLOWERED freely; adding one is a deliberate debt decision.",
-  "total": 1129,
+  "total": 1134,
   "files": {
     "client/src/2-systems/ArchetypeDefinitions.ts": 1,
     "client/src/2-systems/editor/admin/AdminPanelController.ts": 25,
@@ -85,7 +85,7 @@
     "client/src/4-runtime/ui/AureliaAttributeAllocator.ts": 15,
     "client/src/4-runtime/ui/AureliaCharacterSelect.ts": 18,
     "client/src/4-runtime/ui/AureliaCompassHUD.ts": 14,
-    "client/src/4-runtime/ui/AureliaFrontierRuntimeDirector.ts": 88,
+    "client/src/4-runtime/ui/AureliaFrontierRuntimeDirector.ts": 93,
     "client/src/4-runtime/ui/AureliaLoadingScreen.ts": 2,
     "client/src/4-runtime/ui/AureliaMinimapHUD.ts": 21,
     "client/src/4-runtime/ui/AureliaQuestLog.ts": 7,

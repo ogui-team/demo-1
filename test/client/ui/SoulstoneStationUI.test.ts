@@ -253,8 +253,14 @@ describe('SoulstoneStationUI', () => {
       }),
     );
     ui.open();
-    // Wardstone into the stone slot, then fuse.
+    // A weapon in the TARGET slot and the wardstone in the
+    // STONE slot, then fuse. A GUARANTEED upgrade needs both
+    // slots — the model's own rule — so the test places both
+    // before it asserts one.
     const rows = [...document.body.querySelectorAll('div')];
+    rows
+      .find((element) => element.textContent === 'Field Rifle')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     rows
       .find((element) => element.textContent === 'Wardstone')
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -280,10 +286,16 @@ describe('SoulstoneStationUI', () => {
       button.textContent?.includes('FUSE'),
     );
     fuse!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    // Refused: the wardstone is still there, and no
-    // soulstone appeared anywhere.
+    // Refused: the wardstone is still in the STONE slot, and
+    // no soulstone appeared in it. The slot is asserted
+    // directly because the station's own name contains
+    // "Soulstone" — a whole-text assertion could never pass.
     expect(document.body.textContent).toContain('Wardstone');
-    expect(document.body.textContent).not.toContain('Soulstone');
+    const stoneSlot = [...document.body.querySelectorAll('div')].find(
+      (element) => element.textContent === 'STONE',
+    )?.parentElement;
+    expect(stoneSlot?.textContent).toContain('Wardstone');
+    expect(stoneSlot?.textContent).not.toContain('Soulstone');
     ui.dispose();
   });
 
@@ -342,8 +354,10 @@ describe('SoulstoneStationUI', () => {
     rows
       .find((element) => element.textContent === 'Field Rifle')
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    // The shard row renders its quantity ('Tempering Shard×4'),
+    // so the row is matched by its label prefix.
     rows
-      .find((element) => element.textContent === 'Tempering Shard')
+      .find((element) => element.textContent?.startsWith('Tempering Shard'))
       ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(upgrades).toEqual([false]); // a shard is the normal, rolled path

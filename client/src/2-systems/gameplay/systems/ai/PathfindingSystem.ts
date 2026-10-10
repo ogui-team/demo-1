@@ -69,6 +69,38 @@ interface AStarHeapEntry {
 }
 
 /**
+ * A Dijkstra cost field rooted at one goal cell.
+ *
+ * THE SHAPE
+ * ---------
+ * `cost` is the per-cell cost-to-goal, row-major like the grid.
+ * `stepX`/`stepZ` are each cell's downhill delta — the signed byte
+ * pair of its cheapest neighbour. A cell whose step is (0, 0) is
+ * the goal itself or unreachable, which is the same "no path"
+ * answer an A* budget exhaustion gives.
+ *
+ * ONE FIELD, MANY AGENTS
+ * ----------------------
+ * N agents at N different start cells chasing one goal cell are
+ * N path-cache misses and N full A* runs — the frontier horde does
+ * exactly that every 0.5 s repath, all of it converging on the
+ * player's cell. A flow field inverts the query: one Dijkstra FROM
+ * the goal prices every cell, and every agent then reads its own
+ * cell's step in O(1). The Dijkstra is the expensive part, so a
+ * field is only built once a second agent has asked for the same
+ * goal — see `FLOW_FIELD_GRADUATION_MISSES`.
+ */
+interface FlowField {
+  readonly goalGx: number;
+  readonly goalGz: number;
+  /** Cost-to-goal per cell. Infinity = unreachable. */
+  readonly cost: Float32Array;
+  /** Downhill step per cell, as (dx, dz) cell deltas. */
+  readonly stepX: Int8Array;
+  readonly stepZ: Int8Array;
+}
+
+/**
  * Hard ceiling on how many cells a single A* query may expand. Without it an
  * unreachable or very distant goal on a large grid can monopolise the frame.
  */
@@ -116,6 +148,20 @@ function heapPop(heap: AStarHeapEntry[]): AStarHeapEntry | null {
   }
   return top;
 }
+
+/**
+ * The eight (or four) neighbour steps, shared by A* and the flow
+ * field so both search the same graph in the same order — which is
+ * what makes a field's downhill walk and an A* path agree.
+ */
+const DIRS_DIAGONAL: ReadonlyArray<readonly [number, number]> = [
+  [-1, -1], [0, -1], [1, -1],
+  [-1, 0],           [1, 0],
+  [-1, 1],  [0, 1],  [1, 1],
+];
+const DIRS_CARDINAL: ReadonlyArray<readonly [number, number]> = [
+  [0, -1], [-1, 0], [1, 0], [0, 1],
+];
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -247,6 +293,27 @@ export class PathfindingSystem {
   /** LRU path cache — key: "sx,sz->ex,ez" */
   private pathCache:   Map<string, Vector3[]> = new Map();
   private cacheMaxSize = 64;
+  /**
+   * Flow-field cache — key: "egx,egz", one field per goal cell.
+   *
+   * Bounded to a handful: the frontier horde chases one or two
+   * goals at a time (the player, a rally point), and every field
+   * is a full-grid Dijkstra — megabytes, not kilobytes. Four
+   * fields cover a chase plus a rally without the cache becoming
+   * the memory story.
+   */
+  private flowFieldCache: Map<string, FlowField> = new Map();
+  private flowFieldMaxSize = 4;
+  /**
+   * Path-cache misses per goal cell — the demand signal that
+   * graduates a goal from A* to a flow field. Cleared together
+   * with the fields it counts.
+   */
+  private goalMissCounts: Map<string, number> = new Map();
+  /** Diagnostics: paths served by a field instead of an A*. */
+  private flowFieldHits = 0;
+  /** Diagnostics: fields built. */
+  private flowFieldBuilds = 0;
   private systemContext: SystemContext | null = null;
   private readonly steerIndexRef = { value: 0 };
   private activePathJobs = 0;
@@ -411,6 +478,9 @@ export class PathfindingSystem {
       cellSize: this.cellSize,
       astarBudgetExhaustions: this.astarBudgetExhaustions,
       pathCacheSize: this.pathCache.size,
+      flowFieldSize: this.flowFieldCache.size,
+      flowFieldHits: this.flowFieldHits,
+      flowFieldBuilds: this.flowFieldBuilds,
       terrainSamplerInstalled: this.terrainSampler !== null,
       terrainMaxStep: NAV_MAX_TERRAIN_STEP,
     };
@@ -425,8 +495,7 @@ export class PathfindingSystem {
     // Drop the terrain reference: it closes over the previous world, and a
     // retained sampler would let a stale nav rebuild reintroduce the old
     // level's water and cliffs.
-    this.terrainSampler = null;
-    this.pathCache.clear();
+    this._invalidatePathCaches();
   }
 
   update(dt: number): void {
@@ -585,7 +654,7 @@ export class PathfindingSystem {
   markBlocked(gx: number, gz: number, blocked = true): void {
     if (!this._inBounds(gx, gz)) return;
     this.grid[gz * this.gridWidth + gx] = blocked ? 1 : 0;
-    this.pathCache.clear();
+    this._invalidatePathCaches();
     // A manual grid edit is authoritative for that cell; do not let a pending
     // entity-derived rebuild silently overwrite it on the next tick.
     this.staticGridDirty = false;
@@ -658,7 +727,29 @@ export class PathfindingSystem {
     if (!this.isWalkable(sgx, sgz) || !this.isWalkable(egx, egz)) return [];
     if (sgx === egx && sgz === egz) return [end];
 
-    const path = this._astar(sgx, sgz, egx, egz);
+    const goalKey = `${egx},${egz}`;
+    const field = this.flowFieldCache.get(goalKey);
+    let path: [number, number][];
+    if (field) {
+      // A shared goal: one Dijkstra already priced every
+      // cell's way down to it, so this path is a walk,
+      // not a search.
+      path = this._reconstructFieldPath(sgx, sgz, egx, egz, field);
+      this.flowFieldHits += 1;
+    } else {
+      path = this._astar(sgx, sgz, egx, egz);
+      // The demand signal: a second agent missing the path
+      // cache for this same goal is the proof that the goal
+      // is shared, and from here a field is cheaper than one
+      // A* per agent. The field is built after THIS agent's
+      // path, so no agent ever waits for a Dijkstra it did
+      // not need.
+      const misses = (this.goalMissCounts.get(goalKey) ?? 0) + 1;
+      this.goalMissCounts.set(goalKey, misses);
+      if (misses >= PathfindingSystem.FLOW_FIELD_GRADUATION_MISSES) {
+        this._flowField(egx, egz);
+      }
+    }
     const worldPath = path.map(([gx, gz]) => this._gridToWorld(gx, gz, start.y));
 
     const result = this.smooth ? this._stringPull(worldPath, start.y) : worldPath;
@@ -702,6 +793,266 @@ export class PathfindingSystem {
     return null; // reached end
   }
 
+  // ─── Flow fields ──────────────────────────────────────────────────
+
+  /**
+   * The shared-goal steering answer in O(1): the unit
+   * direction an agent at `start` must move to descend
+   * toward `end`, or null when the goal is unreachable or
+   * already reached.
+   *
+   * The steering counterpart of `findPath` for consumers
+   * that do not need the waypoint list — a crowd member
+   * chasing the player wants "which way is downhill", not a
+   * polyline. The field is built on demand: this is an
+   * explicit request, so unlike `findPath` it does not wait
+   * for a second agent to prove the goal is shared.
+   */
+  flowDirection(start: Vector3, end: Vector3): Vector3 | null {
+    const sgx = this._worldToGridX(start.x);
+    const sgz = this._worldToGridZ(start.z);
+    const egx = this._worldToGridX(end.x);
+    const egz = this._worldToGridZ(end.z);
+    if (!this.isWalkable(sgx, sgz) || !this.isWalkable(egx, egz)) return null;
+    if (sgx === egx && sgz === egz) return null;
+    const field = this._flowField(egx, egz);
+    const index = sgz * this.gridWidth + sgx;
+    const dx = field.stepX[index];
+    const dz = field.stepZ[index];
+    if (dx === 0 && dz === 0) return null;
+    const length = Math.sqrt(dx * dx + dz * dz);
+    return { x: dx / length, y: 0, z: dz / length };
+  }
+
+  /**
+   * How many path-cache misses to one goal cell prove that
+   * the goal is SHARED before a Dijkstra field is built for
+   * it.
+   *
+   * One miss is the common case — a single agent with a
+   * unique goal — and a field is strictly worse than A* for
+   * that agent: the Dijkstra prices the whole grid where
+   * A* prices only the cells toward the goal. The second
+   * miss is the proof of a shared goal, and from there one
+   * field is cheaper than one A* per agent, forever.
+   */
+  private static readonly FLOW_FIELD_GRADUATION_MISSES = 2;
+
+  /**
+   * The field for a goal cell, built on demand.
+   *
+   * The Dijkstra is the one expensive operation in this
+   * system — it prices every walkable cell from the goal —
+   * so it runs once per goal cell and is then cached for
+   * every agent that asks.
+   */
+  private _flowField(egx: number, egz: number): FlowField {
+    const key = `${egx},${egz}`;
+    const cached = this.flowFieldCache.get(key);
+    if (cached) return cached;
+
+    const field = this._computeFlowField(egx, egz);
+    if (this.flowFieldCache.size >= this.flowFieldMaxSize) {
+      const firstKey = this.flowFieldCache.keys().next().value;
+      if (firstKey) {
+        this.flowFieldCache.delete(firstKey);
+        // The demand signal dies with the field it fed: a
+        // goal whose field was evicted has to earn a new
+        // one from scratch.
+        this.goalMissCounts.delete(firstKey);
+      }
+    }
+    this.flowFieldCache.set(key, field);
+    this.flowFieldBuilds += 1;
+    return field;
+  }
+
+  /**
+   * Dijkstra FROM the goal: one pass prices every cell's
+   * cost-to-goal, then a second sweep folds each cell's
+   * cheapest neighbour into its downhill step.
+   *
+   * Deterministic by construction: the expansion order is
+   * the module DIRS order, heap ties break on cell index,
+   * and the step sweep keeps the FIRST cheapest neighbour —
+   * two runs over the same grid produce byte-identical
+   * fields, which is what makes the mob horde's movement
+   * reproducible.
+   */
+  private _computeFlowField(egx: number, egz: number): FlowField {
+    const width = this.gridWidth;
+    const height = this.gridHeight;
+    const cost = new Float32Array(width * height).fill(Infinity);
+    const stepX = new Int8Array(width * height);
+    const stepZ = new Int8Array(width * height);
+    const settled = new Uint8Array(width * height);
+    const dirs = this.diagonal ? DIRS_DIAGONAL : DIRS_CARDINAL;
+
+    const goal = egz * width + egx;
+    cost[goal] = 0;
+
+    // Binary min-heap of (cost, cell). A cell is settled
+    // once popped — its cost is then final — so a stale
+    // entry is skipped by the settled flag and the heap
+    // needs no decrease-key.
+    const heapCost: number[] = [];
+    const heapCell: number[] = [];
+    const push = (cellCost: number, cell: number): void => {
+      heapCost.push(cellCost);
+      heapCell.push(cell);
+      let index = heapCell.length - 1;
+      while (index > 0) {
+        const parentIndex = (index - 1) >> 1;
+        const ordered = heapCost[index] < heapCost[parentIndex]
+          || (heapCost[index] === heapCost[parentIndex]
+            && heapCell[index] < heapCell[parentIndex]);
+        if (!ordered) break;
+        const swapCost = heapCost[index];
+        const swapCell = heapCell[index];
+        heapCost[index] = heapCost[parentIndex];
+        heapCell[index] = heapCell[parentIndex];
+        heapCost[parentIndex] = swapCost;
+        heapCell[parentIndex] = swapCell;
+        index = parentIndex;
+      }
+    };
+    const pop = (): number => {
+      const topCell = heapCell[0];
+      const lastCost = heapCost.pop()!;
+      const lastCell = heapCell.pop()!;
+      if (heapCell.length > 0) {
+        heapCost[0] = lastCost;
+        heapCell[0] = lastCell;
+        let index = 0;
+        for (;;) {
+          const left = index * 2 + 1;
+          const right = left + 1;
+          let smallest = index;
+          if (left < heapCell.length) {
+            const ordered = heapCost[left] < heapCost[smallest]
+              || (heapCost[left] === heapCost[smallest]
+                && heapCell[left] < heapCell[smallest]);
+            if (ordered) smallest = left;
+          }
+          if (right < heapCell.length) {
+            const ordered = heapCost[right] < heapCost[smallest]
+              || (heapCost[right] === heapCost[smallest]
+                && heapCell[right] < heapCell[smallest]);
+            if (ordered) smallest = right;
+          }
+          if (smallest === index) break;
+          const swapCost = heapCost[index];
+          const swapCell = heapCell[index];
+          heapCost[index] = heapCost[smallest];
+          heapCell[index] = heapCell[smallest];
+          heapCost[smallest] = swapCost;
+          heapCell[smallest] = swapCell;
+          index = smallest;
+        }
+      }
+      return topCell;
+    };
+
+    push(0, goal);
+    while (heapCell.length > 0) {
+      const current = pop();
+      if (settled[current]) continue;
+      settled[current] = 1;
+      const currentCost = cost[current];
+      const gx = current % width;
+      const gz = (current / width) | 0;
+
+      for (const [dx, dz] of dirs) {
+        const nx = gx + dx;
+        const nz = gz + dz;
+        if (!this.isWalkable(nx, nz)) continue;
+        const neighbour = nz * width + nx;
+        if (settled[neighbour]) continue;
+        const stepCost = (dx !== 0 && dz !== 0) ? 1.414 : 1;
+        const nextCost = currentCost + stepCost;
+        if (nextCost >= cost[neighbour]) continue;
+        cost[neighbour] = nextCost;
+        push(nextCost, neighbour);
+      }
+    }
+
+    // Fold each priced cell's cheapest neighbour into its
+    // downhill step. The goal's own step stays (0, 0): no
+    // neighbour is cheaper than arriving.
+    for (let cell = 0; cell < cost.length; cell++) {
+      if (cost[cell] === Infinity) continue;
+      const gx = cell % width;
+      const gz = (cell / width) | 0;
+      let bestCost = cost[cell];
+      let bestDx = 0;
+      let bestDz = 0;
+      for (const [dx, dz] of dirs) {
+        const nx = gx + dx;
+        const nz = gz + dz;
+        if (!this.isWalkable(nx, nz)) continue;
+        const neighbourCost = cost[nz * width + nx];
+        if (neighbourCost < bestCost) {
+          bestCost = neighbourCost;
+          bestDx = dx;
+          bestDz = dz;
+        }
+      }
+      stepX[cell] = bestDx;
+      stepZ[cell] = bestDz;
+    }
+
+    return { goalGx: egx, goalGz: egz, cost, stepX, stepZ };
+  }
+
+  /**
+   * Walks a field downhill from a start cell to its goal.
+   *
+   * O(path length) — the field already knows every cell's
+   * step, so there is no search left to do. The bound is
+   * the cell count: a corrupted field (a cycle in the
+   * steps) must degrade to "no path" rather than hang the
+   * frame, and no simple path is longer than the grid.
+   */
+  private _reconstructFieldPath(
+    sgx: number,
+    sgz: number,
+    egx: number,
+    egz: number,
+    field: FlowField,
+  ): [number, number][] {
+    const width = this.gridWidth;
+    const path: [number, number][] = [];
+    let gx = sgx;
+    let gz = sgz;
+    for (let steps = 0; steps < width * this.gridHeight; steps++) {
+      path.push([gx, gz]);
+      if (gx === egx && gz === egz) return path;
+      const index = gz * width + gx;
+      const dx = field.stepX[index];
+      const dz = field.stepZ[index];
+      if (dx === 0 && dz === 0) break; // goal or unreachable from here
+      gx += dx;
+      gz += dz;
+      if (!this._inBounds(gx, gz)) break;
+    }
+    return [];
+  }
+
+  /**
+   * Drops every cached path AND every flow field.
+   *
+   * A field is a full-grid Dijkstra over the grid as it was
+   * built — after a grid edit or rebuild it prices cells
+   * that may no longer be walkable, so it is invalidated
+   * with the paths it serves, never left to answer from a
+   * stale world.
+   */
+  private _invalidatePathCaches(): void {
+    this.pathCache.clear();
+    this.flowFieldCache.clear();
+    this.goalMissCounts.clear();
+  }
+
   // ─── A* ───────────────────────────────────────────────────────────────────
 
   private _astar(sgx: number, sgz: number, egx: number, egz: number): [number, number][] {
@@ -726,9 +1077,7 @@ export class PathfindingSystem {
     open.set(key(sgx, sgz), startNode);
     heapPush(heap, { node: startNode, key: key(sgx, sgz) });
 
-    const DIRS = this.diagonal
-      ? [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]]
-      : [         [0,-1],         [-1,0],[1,0],        [0,1]];
+    const DIRS = this.diagonal ? DIRS_DIAGONAL : DIRS_CARDINAL;
 
     while (heap.length > 0) {
       const current = heapPop(heap)!.node;
@@ -931,6 +1280,10 @@ export class PathfindingSystem {
     if (!this.systemContext?.entityManager) {
       return;
     }
+
+    // A rebuilt grid prices a different world than the one
+    // every cached path and field was computed over.
+    this._invalidatePathCaches();
 
     this.grid.fill(0);
 

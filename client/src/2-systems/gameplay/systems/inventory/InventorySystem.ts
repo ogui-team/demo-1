@@ -492,6 +492,24 @@ export class InventorySystem {
     this.defineItem('weapon_pistol', { type: 'weapon', label: 'Pistol', icon: 'PST', weaponKey: 'pistol', autoEquip: true, maxStack: 1, pickupRadius: 1.8, prefabName: 'pickup_pistol' });
     this.defineItem('weapon_shortsword', { type: 'weapon', label: 'Frontier Shortsword', icon: 'SWD', weaponKey: 'shortsword', autoEquip: true, maxStack: 1 });
     this.defineItem('weapon_longsword', { type: 'weapon', label: 'Crown Longsword', icon: 'LNG', weaponKey: 'longsword', autoEquip: true, maxStack: 1 });
+
+    // -- Downs weapon classes ------------------------------------------------
+    // Twelve classes, each with the model its class is built around. The
+    // prefabName is what makes it visible: createPickup resolves the
+    // prefab and the prefab's ssetKey is the model, so a class with no
+    // prefab is an item in a list and nothing in the world.
+    this.defineItem('weapon_shortswordDawn', { type: 'weapon', label: 'Dawnbreaker Shortsword', icon: 'DSS', weaponKey: 'shortswordDawn', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_dawn_shortsword' });
+    this.defineItem('weapon_bastardSword', { type: 'weapon', label: 'Eclipse Bastard Sword', icon: 'BSS', weaponKey: 'bastardSword', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_bastard_sword' });
+    this.defineItem('weapon_runicAxe', { type: 'weapon', label: 'Runic Cleaver', icon: 'RAX', weaponKey: 'runicAxe', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_runic_axe' });
+    this.defineItem('weapon_halberd_eclipse', { type: 'weapon', label: 'Halberd of the Eclipse', icon: 'HLB', weaponKey: 'halberdEclipse', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_halberd_eclipse' });
+    this.defineItem('weapon_warHammer', { type: 'weapon', label: 'Jawbreaker War Hammer', icon: 'WHM', weaponKey: 'warHammer', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_war_hammer' });
+    this.defineItem('weapon_jadeDagger', { type: 'weapon', label: 'Wavy Jade Kris', icon: 'JKR', weaponKey: 'jadeDagger', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_jade_kris' });
+    this.defineItem('weapon_cenoteScythe', { type: 'weapon', label: 'Cenote Jade Scythe', icon: 'SCY', weaponKey: 'cenoteScythe', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_cenote_scythe' });
+    this.defineItem('weapon_sunDiscGlaive', { type: 'weapon', label: 'Sun-Disc Glaive', icon: 'GLV', weaponKey: 'sunDiscGlaive', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_glaive_sun_disc' });
+    this.defineItem('weapon_jungleCrossbow', { type: 'weapon', label: 'Jungle Repeater Crossbow', icon: 'JCB', weaponKey: 'jungleCrossbow', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_jungle_crossbow' });
+    this.defineItem('weapon_quetzalBow', { type: 'weapon', label: 'Quetzal Recurve Bow', icon: 'QTB', weaponKey: 'quetzalBow', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_quetzal_bow' });
+    this.defineItem('weapon_fireStaff', { type: 'weapon', label: 'Cenote Fire Staff', icon: 'CFS', weaponKey: 'fireStaff', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_fire_staff' });
+    this.defineItem('weapon_soulLanternMace', { type: 'weapon', label: 'Soul-Lantern Mace', icon: 'SLM', weaponKey: 'soulLanternMace', autoEquip: true, maxStack: 1, pickupRadius: 2.2, prefabName: 'pickup_weapon_soul_lantern_mace' });
     this.defineItem('weapon_rifle', { type: 'weapon', label: 'Rifle', icon: 'RF', weaponKey: 'rifle', autoEquip: true, maxStack: 1 });
   }
 

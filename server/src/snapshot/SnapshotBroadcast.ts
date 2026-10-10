@@ -1,7 +1,7 @@
 import { type Vec3 } from '../sessionContracts';
+import { encodeSnapshotBinary, isBinarySnapshot } from '@shared/contracts';
 import { calculatePositionHash, shouldIncludeDeterminismHash, type PositionHashData } from './DeterminismHash'; // MILESTONE 4
 import type { VisibilityMemory, VisibilityProbe } from './ServerVisibility';
-import { encodeSnapshotBinary, decodeSnapshotBinary, isBinarySnapshot } from './BinarySnapshotCodec';
 
 export interface SnapshotDiagnostics {
   samples: number;
@@ -111,29 +111,33 @@ const PLAYER_VISIBILITY_GATE_OFF = process.env.SERVER_VISIBILITY === '0';
 /**
  * BINARY WORLD_DELTA — DEFAULT OFF, AND WHY THAT IS NOT A TUNING KNOB.
  *
- * `encodeSnapshotBinary` is a working encoder with **no working consumer**:
+ * This flag is now gated on BOTH sides speaking the format:
  *
- *   · The client's `MultiplayerClient.onmessage` does `String(event.data)` +
- *     `JSON.parse`. A binary frame arrives as a Blob → `[object Blob]` →
- *     parse error → the WORLD_DELTA never reaches `_handleLegacyWorldDelta`,
- *     and the player sees a frozen world while every server-side subsystem
- *     reports green.
- *   · Even with a decoder, the format is LOSSY for the fields the client
- *     actually reads: it encodes position/rotation/health/name but NOT
- *     `type` (`entity.type === 'player'` decides which entities are players)
- *     and NOT `velocity` (client interpolation reads `entity.velocity`).
- *     Decoding it as-is would silently drop both.
+ *   · The encoder is `encodeSnapshotBinary` in `packages/shared-contracts`
+ *     (`@shared/contracts`), the same module the CLIENT imports — one format,
+ *     two consumers, no second implementation to drift. It is
+ *     complete-or-fallback: an entity carrying any key outside the codec's
+ *     whitelist (`equipment`, `statusMovementModifier`, …) makes it return
+ *     null and the whole message goes out as JSON.
+ *   · The client's `MultiplayerClient.onmessage` decodes binary frames
+ *     (`ws.binaryType = 'arraybuffer'` → magic check → `decodeSnapshotBinary`)
+ *     and dispatches the SAME message object the JSON path produces, so
+ *     nothing downstream can tell the two apart.
+ *   · `type` and `velocity` — the two fields that made the old server-only
+ *     spike lossy — round-trip, along with the header fields the client reads
+ *     (`localPlayerId`, `ack`, `lastProcessedInput`, `lastProcessedInputTick`,
+ *     `schemaVersion`, `deltaMode`, `positionHash`).
  *
- * So "binary first, fall back to JSON" was a correct answer to a question
- * nobody asked: the fallback only triggers on ENCODING failure, and encoding
- * essentially never fails — meaning production always took the branch no
- * client can read.
+ * So the honest expectation is MODEST: in a scene where every entity is a
+ * full record, the completeness guard falls back to JSON on every message and
+ * the binary path earns nothing; in a scene of sparse delta records (an idle
+ * world — resting packs, props) it earns everything. A two-client bandwidth
+ * measurement is still the proof that the switch is worth flipping; until
+ * then OFF is the correct default, exactly as with `SNAPSHOT_ENTITY_DELTA`.
  *
- * Gate it on both sides instead: this flag (server) and a client decoder that
- * round-trips `type`/`velocity` (still to be written) before anyone sets
- * `SNAPSHOT_BINARY=1`. Read once at module load for the same reason
- * `SNAPSHOT_ENTITY_DELTA` and `SERVER_VISIBILITY` are: `process.env` is a live
- * handle, and the answer cannot differ between two players in one tick.
+ * Read once at module load for the same reason `SNAPSHOT_ENTITY_DELTA` and
+ * `SERVER_VISIBILITY` are: `process.env` is a live handle, and the answer
+ * cannot differ between two players in one tick.
  */
 const BINARY_SNAPSHOTS_ON = process.env.SNAPSHOT_BINARY === '1' || process.env.SNAPSHOT_BINARY === 'true';
 
@@ -468,24 +472,23 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     };
     
     // ─ BINARY ENCODING: opt-in via SNAPSHOT_BINARY=1 ─
-    // OFF by default: the client has no binary decoder yet (see
-    // BINARY_SNAPSHOTS_ON above). JSON is the only format both sides speak.
+    // OFF by default: JSON is the format both sides have spoken forever,
+    // and a two-client bandwidth measurement is still outstanding (see
+    // BINARY_SNAPSHOTS_ON above).
     const binaryEncoded = BINARY_SNAPSHOTS_ON ? encodeSnapshotBinary(message) : null;
-    let encoded: string | Buffer;
-    let isBinary: boolean;
-
-    if (binaryEncoded) {
-      encoded = binaryEncoded;
-      isBinary = true;
-    } else {
-      encoded = JSON.stringify(message);
-      isBinary = false;
-    }
+    const encoded: string | Buffer = binaryEncoded
+      // A zero-copy Buffer VIEW over the codec's Uint8Array — the same
+      // memory, no per-player copy — so the transport's `string | Buffer`
+      // signature is unchanged.
+      ? Buffer.from(binaryEncoded.buffer, binaryEncoded.byteOffset, binaryEncoded.byteLength)
+      : JSON.stringify(message);
+    const isBinary = binaryEncoded !== null;
 
     // ─ PAYLOAD VALIDATION: Check serialized snapshot ─
     if (isBinary) {
-      // Binary validation: check magic byte
-      if (binaryEncoded!.length < 18 || binaryEncoded!.readUInt16LE(0) !== 0x5744) {
+      // Binary validation: magic byte present, header-sized, and the
+      // codec that produced it still recognises it.
+      if (binaryEncoded!.length < 18 || !isBinarySnapshot(binaryEncoded!)) {
         console.error('[SERVER_PAYLOAD_VALIDATION_FAILED] Binary snapshot invalid', {
           playerId: player.id,
           tick: options.tick,

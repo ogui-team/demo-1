@@ -1,5 +1,5 @@
 /**
- * FrontierCrowdSystem — flat-array broadphase and crowd separation.
+ * FrontierCrowdSystem — flat-array broadphase, crowd separation and flocking.
  *
  * THE PROBLEM
  * -----------
@@ -20,6 +20,16 @@
  * window rather than world-sized, because the vision cap is already 24 m: the
  * hashed region only ever needs to cover the authoritative envelope, and a
  * 1024 m world-sized grid would spend its time in cold cache.
+ *
+ * FLOCKING
+ * --------
+ * Separation alone is half of boids: a pack that only pushes apart never
+ * reads as a pack. Two more forces run in the same 3×3 walk, gated by
+ * `FRONTIER_CROWD.flockRadiusMeters` (cohesion toward the neighbours'
+ * centroid, alignment toward their average heading) and folded into the
+ * separation sum BEFORE the relaxation and the step clamp — so the
+ * NaN-impossibility and the hard per-frame cap apply to them unchanged.
+ * The weights live in `FRONTIER_CROWD`; 0 turns a force off.
  *
  * WHY THE NaN IS STRUCTURALLY IMPOSSIBLE
  * --------------------------------------
@@ -46,13 +56,15 @@
  *
  *   posX/posY/posZ   Float32Array(MAX_ACTORS)   4 B × 256 × 3 = 3 072 B
  *   radii           Float32Array(MAX_ACTORS)   4 B × 256     = 1 024 B
+ *   weights          Float32Array(MAX_ACTORS)   4 B × 256     = 1 024 B
  *   outX/outY/outZ   Float32Array(MAX_ACTORS)   4 B × 256 × 3 = 3 072 B
+ *   headingX/Z       Float32Array(MAX_ACTORS)   4 B × 256 × 2 = 2 048 B
  *   cellX/cellZ     Int16Array(MAX_ACTORS)     2 B × 256 × 2 = 1 024 B
  *   cellHeads       Int32Array(GRID_CELLS)     4 B × 1089    = 4 356 B
  *   cellNext        Int32Array(MAX_ACTORS)     4 B × 256     = 1 024 B
  *   active          Uint8Array(MAX_ACTORS)     1 B × 256     =   256 B
  *
- * ~13.8 KB total, fixed for process lifetime. The only heap traffic is the
+ * ~16.9 KB total, fixed for process lifetime. The only heap traffic is the
  * recycled `actorIds` string array at the ingest boundary — a string id cannot
  * live in a typed array, and the reference `FrontierVisibilitySystem` accepts
  * the same boundary cost. The per-frame loop itself is integer and float only.
@@ -131,8 +143,9 @@ export interface FrontierCrowdSystemConfig {
    */
   setPositionWriter: ((entityId: string, x: number, y: number, z: number) => void) | null;
   /**
-   * Optional observer for the resolved SEPARATION DELTA, as distinct from the
-   * absolute position the writer above receives.
+   * Optional observer for the resolved CROWD DELTA — separation plus the
+   * flocking forces — as distinct from the absolute position the writer
+   * above receives.
    *
    * This is the port the runtime actually uses. The dummies are moved by a
    * pipeline (AIControllerComponent → movement → CollisionAuthoritySystem) that
@@ -304,8 +317,11 @@ export class FrontierCrowdSystem {
         maxSeparationMeters: FRONTIER_CROWD.maxSeparationMeters,
         verticalSeparationScale: FRONTIER_CROWD.verticalSeparationScale,
         dropOutsideMeters: FRONTIER_CROWD.dropOutsideMeters,
+        cohesionWeight: FRONTIER_CROWD.cohesionWeight,
+        alignmentWeight: FRONTIER_CROWD.alignmentWeight,
+        flockRadiusMeters: FRONTIER_CROWD.flockRadiusMeters,
       },
-      bufferBytes: MAX_ACTORS * (4 * 7 + 2 * 2 + 4 + 1) + GRID_CELLS * 4,
+      bufferBytes: MAX_ACTORS * (4 * 10 + 2 * 2 + 1) + GRID_CELLS * 4,
       hasPositionWriter: this.setPositionWriter !== null,
     };
   }
@@ -704,6 +720,10 @@ export class FrontierCrowdSystem {
     const coincidentSq = FRONTIER_CROWD.coincidentEpsilonSq;
     const maxStep = FRONTIER_CROWD.maxSeparationMeters;
     const maxStepSq = maxStep * maxStep;
+    const cohesionWeight = FRONTIER_CROWD.cohesionWeight;
+    const alignmentWeight = FRONTIER_CROWD.alignmentWeight;
+    const flockRadiusSq =
+      FRONTIER_CROWD.flockRadiusMeters * FRONTIER_CROWD.flockRadiusMeters;
 
     for (let index = 0; index < this.actorCount; index += 1) {
       if (this.active[index] === 0) continue;
@@ -722,6 +742,18 @@ export class FrontierCrowdSystem {
       let sumZ = 0;
       let contacts = 0;
 
+      // Flocking accumulators. Cohesion sums neighbour POSITIONS (the
+      // centroid is the sum over the count) and alignment sums neighbour
+      // HEADINGS (the average heading is the sum over the count). Both are
+      // folded into the separation sum after the walk, so they share the
+      // relaxation, the hard step clamp and the finite check — one clamped
+      // output channel, no second scaling path to keep honest.
+      let flockSumX = 0;
+      let flockSumZ = 0;
+      let headingSumX = 0;
+      let headingSumZ = 0;
+      let flockNeighbours = 0;
+
       const baseX = this.cellX[index];
       const baseZ = this.cellZ[index];
       const minX = baseX > 0 ? baseX - 1 : 0;
@@ -738,6 +770,20 @@ export class FrontierCrowdSystem {
               const dy = ay - this.posY[other];
               const dz = az - this.posZ[other];
               const distSq = dx * dx + dy * dy + dz * dz;
+
+              // Flocking perception gate. A neighbour inside the perception
+              // radius counts for cohesion and alignment whether or not it is
+              // in contact: a mob sticks to and steers with the crowd around
+              // it, not only with the bodies it touches. The radius is capped
+              // at one cell size (see FRONTIER_CROWD.flockRadiusMeters), so
+              // the 3×3 walk cannot miss a pair inside it.
+              if (distSq < flockRadiusSq) {
+                flockNeighbours += 1;
+                flockSumX += this.posX[other];
+                flockSumZ += this.posZ[other];
+                headingSumX += this.headingX[other];
+                headingSumZ += this.headingZ[other];
+              }
 
               const sumR = ar + this.radii[other] * contactScale;
               // Deadzone, applied as a shrink of the contact radius rather than
@@ -793,11 +839,37 @@ export class FrontierCrowdSystem {
         }
       }
 
-      if (contacts === 0) {
+      // The early-out needs BOTH gates now: an actor with no contact
+      // but neighbours inside the perception radius still has a
+      // flocking step to take.
+      if (contacts === 0 && flockNeighbours === 0) {
         this.outX[index] = 0;
         this.outY[index] = 0;
         this.outZ[index] = 0;
         continue;
+      }
+
+      // Flocking. Cohesion steers toward the neighbours' centroid,
+      // alignment toward their average heading. Both are folded into
+      // the same pre-relaxation sum the separation force uses, so the
+      // relaxation, the hard step clamp and the finite check apply to
+      // them unchanged. `flockNeighbours` is at least 1 inside this
+      // gate, so the two divisions cannot produce NaN — the same
+      // no-normalisation property the separation sum was built to
+      // guarantee.
+      if (flockNeighbours > 0) {
+        if (cohesionWeight > 0) {
+          sumX += (flockSumX / flockNeighbours - ax) * cohesionWeight;
+          sumZ += (flockSumZ / flockNeighbours - az) * cohesionWeight;
+        }
+        if (alignmentWeight > 0) {
+          sumX +=
+            (headingSumX / flockNeighbours - this.headingX[index])
+            * alignmentWeight;
+          sumZ +=
+            (headingSumZ / flockNeighbours - this.headingZ[index])
+            * alignmentWeight;
+        }
       }
 
       let stepX = sumX * relaxation;

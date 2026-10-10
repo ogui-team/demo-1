@@ -322,16 +322,59 @@ export class SoulstoneStationUI {
   private render(panel: HTMLDivElement): void {
     panel.textContent = '';
 
+    const headerRow = document.createElement('div');
+    Object.assign(headerRow.style, {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: '8px',
+    });
     const header = document.createElement('div');
     Object.assign(header.style, {
       fontSize: '11px',
       letterSpacing: '2px',
       color: OGUI.textHead,
-      marginBottom: '8px',
       textTransform: 'uppercase',
     });
     header.textContent = this.config.station.name;
-    panel.appendChild(header);
+    headerRow.appendChild(header);
+
+    // X close button
+    const closeBtn = document.createElement('button');
+    Object.assign(closeBtn.style, {
+      width: '24px',
+      height: '24px',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: 'transparent',
+      border: 'none',
+      color: OGUI.textDim,
+      fontSize: '16px',
+      lineHeight: '1',
+      cursor: 'pointer',
+      padding: '0',
+      borderRadius: `${OGUI_RADIUS.sm}px`,
+      transition: 'background 0.1s, color 0.1s',
+    });
+    closeBtn.textContent = '✕';
+    closeBtn.title = 'Close (Esc)';
+    closeBtn.addEventListener('mouseenter', () => {
+      closeBtn.style.background = 'rgba(255,255,255,0.1)';
+      closeBtn.style.color = OGUI.textPri;
+    });
+    closeBtn.addEventListener('mouseleave', () => {
+      closeBtn.style.background = 'transparent';
+      closeBtn.style.color = OGUI.textDim;
+    });
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.close();
+      this.config.onClose();
+    });
+    headerRow.appendChild(closeBtn);
+
+    panel.appendChild(headerRow);
 
     const cooldown = this.config.cooldownRemainingMs();
     const ready = cooldown <= 0;

@@ -181,7 +181,7 @@ module.exports = (_env, argv = {}) => {
         '@engine/2-systems': path.resolve(__dirname, './src/2-systems'),
         '@engine/3-network': path.resolve(__dirname, './src/3-network'),
         '@engine/4-runtime': path.resolve(__dirname, './src/4-runtime'),
-        '@shared/contracts': path.resolve(__dirname, '../packages/shared-contracts/src/index.ts'),
+        '@shared/contracts': path.resolve(__dirname, '../packages/shared-contracts/src'),
       },
     },
     plugins: [

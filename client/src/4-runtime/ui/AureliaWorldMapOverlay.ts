@@ -31,6 +31,7 @@ import {
   listMapZones,
   pixelToWorld,
   worldToPixel,
+  zonePixelRadius,
   type AureliaBakedMap,
   type AureliaMapView,
 } from '../runtime/coordinators/AureliaMapProjection';
@@ -44,6 +45,7 @@ import {
   isWithinView,
   type MapMarker,
 } from '../runtime/coordinators/AureliaMapRenderer';
+import { FRONTIER_WAYPOINTS, getDiscoveredWaypointDefs } from '@shared/contracts';
 import type { MinimapFigure } from './AureliaMinimapHUD';
 
 const PANEL_SIZE = 720;
@@ -115,6 +117,7 @@ const STYLE = {
 export interface AureliaWorldMapPorts {
   getRemoteFigures?: () => MinimapFigure[] | null;
   getDiscoveredZoneIds?: () => string[] | null;
+  getDiscoveredWaypointIds?: () => string[] | null;
   /** Compass frame: `atan2(dx, -dz)`. Read from the entity, not recomputed. */
   getLocalPlayer?: () => { x: number; z: number; bearing: number } | null;
   getCurrentZoneLabel?: () => string | null;
@@ -124,6 +127,8 @@ export class AureliaWorldMapOverlay {
   private root: HTMLDivElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
+  private fogCanvas: HTMLCanvasElement | null = null;
+  private fogCtx: CanvasRenderingContext2D | null = null;
   private baked: AureliaBakedMap | null = null;
   private open = false;
   private disposed = false;
@@ -187,6 +192,8 @@ export class AureliaWorldMapOverlay {
     this.root = null;
     this.canvas = null;
     this.ctx = null;
+    this.fogCanvas = null;
+    this.fogCtx = null;
     this.baked = null;
   }
 
@@ -223,6 +230,14 @@ export class AureliaWorldMapOverlay {
     if (ctx) ctx.scale(dpr, dpr);
     this.attachDrag(canvas);
 
+    // Fog of war canvas — same size, drawn on top of terrain with dark overlay
+    const fogCanvas = document.createElement('canvas');
+    fogCanvas.width = PANEL_SIZE * dpr;
+    fogCanvas.height = PANEL_SIZE * dpr;
+    fogCanvas.style.cssText = `position:absolute;top:0;left:0;display:block;width:${PANEL_SIZE}px;height:${PANEL_SIZE}px;pointer-events:none;`;
+    const fogCtx = fogCanvas.getContext('2d');
+    if (fogCtx) fogCtx.scale(dpr, dpr);
+
     const legend = document.createElement('div');
     legend.style.cssText = STYLE.legend;
     legend.innerHTML = [
@@ -230,6 +245,7 @@ export class AureliaWorldMapOverlay {
       '<span style="color:#8fb5c8">▲ DISCOVERED</span>',
       '<span style="color:rgba(245,235,205,0.45)">○ UNFOUND</span>',
       '<span style="color:#e2603f">◆ BOT</span>',
+      '<span style="color:#06b6d4">■ WAYPOINT</span>',
     ].join('');
 
     const hint = document.createElement('div');
@@ -238,6 +254,7 @@ export class AureliaWorldMapOverlay {
 
     panel.appendChild(title);
     panel.appendChild(canvas);
+    panel.appendChild(fogCanvas);
     panel.appendChild(legend);
     panel.appendChild(hint);
     root.appendChild(panel);
@@ -323,24 +340,70 @@ export class AureliaWorldMapOverlay {
 
   private render(): void {
     const ctx = this.ctx;
-    if (!ctx || !this.baked || !this.root) return;
+    const fogCtx = this.fogCtx;
+    if (!ctx || !fogCtx || !this.baked || !this.root) return;
     const view = this.currentView();
 
+    // Clear both canvases
     ctx.clearRect(0, 0, PANEL_SIZE, PANEL_SIZE);
+    fogCtx.clearRect(0, 0, PANEL_SIZE, PANEL_SIZE);
+
+    // Draw terrain to main canvas
     drawBakedTerrain(ctx, view, this.baked, AURELIA_MAP_HALF);
     drawAureliaRoads(ctx, view, 1.6, 'rgba(156,138,99,0.9)');
+
+    // Get discovered zones and waypoints
+    const discoveredZones = this.ports.getDiscoveredZoneIds?.() ?? null;
+    const discoveredZoneSet = discoveredZones ? new Set(discoveredZones) : null;
+    const discoveredWaypoints = this.ports.getDiscoveredWaypointIds?.() ?? null;
+    const discoveredWaypointSet = discoveredWaypoints ? new Set(discoveredWaypoints) : null;
+
+    // Draw fog of war: dark overlay with holes for discovered areas
+    // Fill entire view with dark fog
+    fogCtx.fillStyle = 'rgba(8, 10, 12, 0.95)';
+    fogCtx.fillRect(0, 0, PANEL_SIZE, PANEL_SIZE);
+
+    // Cut holes for discovered zones
+    if (discoveredZoneSet !== null) {
+      fogCtx.globalCompositeOperation = 'destination-out';
+      for (const zone of listMapZones()) {
+        if (!discoveredZoneSet.has(zone.id)) continue;
+        const pixel = worldToPixel(view, zone.x, zone.z);
+        const radius = Math.max(8, zonePixelRadius(view, zone) * 1.15); // Slightly larger than zone marker
+        fogCtx.beginPath();
+        fogCtx.arc(pixel.x, pixel.y, radius, 0, Math.PI * 2);
+        fogCtx.fill();
+      }
+
+      // Cut holes for discovered waypoints
+      if (discoveredWaypointSet !== null) {
+        for (const wp of FRONTIER_WAYPOINTS) {
+          if (!discoveredWaypointSet.has(wp.id)) continue;
+          const pixel = worldToPixel(view, wp.x, wp.z);
+          const radius = Math.max(10, wp.radius / view.scale * 2.5); // Waypoint reveals larger area
+          fogCtx.beginPath();
+          fogCtx.arc(pixel.x, pixel.y, radius, 0, Math.PI * 2);
+          fogCtx.fill();
+        }
+      }
+      fogCtx.globalCompositeOperation = 'source-over';
+    } else {
+      // No discovery data — reveal everything (editor/debug)
+      fogCtx.globalCompositeOperation = 'destination-out';
+      fogCtx.beginPath();
+      fogCtx.arc(PANEL_SIZE / 2, PANEL_SIZE / 2, PANEL_SIZE, 0, Math.PI * 2);
+      fogCtx.fill();
+      fogCtx.globalCompositeOperation = 'source-over';
+    }
+
+    // Draw vignette on top of terrain (but under fog)
     drawMapVignette(ctx, view, 0.24);
 
-    const discovered = this.ports.getDiscoveredZoneIds?.() ?? null;
-    const discoveredSet = discovered ? new Set(discovered) : null;
-
+    // Draw zone markers
     this.markerScratch.length = 0;
     for (const zone of listMapZones()) {
-      // A zone the player has not found is drawn as a faint ring and NOT named.
-      // Naming it would hand over the map's own content before the player has
-      // earned it, which removes the reason to walk east at all.
-      const isKnown = discoveredSet === null ? false : discoveredSet.has(zone.id);
-      if (discoveredSet !== null && !isKnown) {
+      const isKnown = discoveredZoneSet === null ? false : discoveredZoneSet.has(zone.id);
+      if (discoveredZoneSet !== null && !isKnown) {
         this.markerScratch.push({
           id: zone.id,
           x: zone.x,
@@ -363,8 +426,40 @@ export class AureliaWorldMapOverlay {
         radiusMeters: zone.radius,
       });
     }
+
+    // Draw waypoint markers
+    for (const wp of FRONTIER_WAYPOINTS) {
+      const isDiscovered = discoveredWaypointSet === null ? false : discoveredWaypointSet.has(wp.id);
+      if (discoveredWaypointSet !== null && !isDiscovered) {
+        // Undiscovered waypoint: draw as a faint ring (player knows something is there but not what)
+        this.markerScratch.push({
+          id: wp.id,
+          x: wp.x,
+          z: wp.z,
+          shape: 'ring',
+          tone: 'muted',
+          visible: true,
+          radiusMeters: wp.radius,
+        });
+      } else {
+        // Discovered waypoint: draw as a square (distinct from zone triangles)
+        this.markerScratch.push({
+          id: wp.id,
+          x: wp.x,
+          z: wp.z,
+          shape: 'square',
+          tone: 'objective',
+          visible: true,
+          label: wp.name,
+          radiusMeters: wp.radius,
+        });
+      }
+    }
+
+    // Draw all markers
     for (const marker of this.markerScratch) drawMapMarker(ctx, view, marker, 13);
 
+    // Draw remote players/bots
     for (const figure of this.ports.getRemoteFigures?.() ?? []) {
       drawMapMarker(ctx, view, {
         id: figure.id,
@@ -376,11 +471,11 @@ export class AureliaWorldMapOverlay {
       }, 11);
     }
 
+    // Draw player marker
     const player = this.ports.getLocalPlayer?.() ?? null;
     if (player) drawPlayerMarker(ctx, view, player.x, player.z, player.bearing, 15);
 
-    // The worldmap is the one place labels reliably fit, so the collision pass
-    // runs with a real scale ceiling rather than being switched off.
+    // Draw labels
     drawMapLabels(
       ctx,
       view,
@@ -396,7 +491,7 @@ export class AureliaWorldMapOverlay {
       { fontSize: 11, minZoomScale: Number.POSITIVE_INFINITY },
     );
 
-    this.updateCounter(discoveredSet);
+    this.updateCounter(discoveredZoneSet);
   }
 
   private updateCounter(discovered: Set<string> | null): void {

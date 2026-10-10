@@ -30,7 +30,24 @@ export type GameplayCommand =
    * decides whether that is true, because a client allowed to *claim* a visit
    * could complete the daily by standing still.
    */
-  | 'quest_visit';
+  | 'quest_visit'
+  /**
+   * Phase 6: the player activates a waypoint (discovers it).
+   *
+   * An INTENT. The client reports the waypoint id; the session validates the
+   * player's position against the waypoint's interaction radius before crediting
+   * the discovery. This prevents a forged discovery from anywhere on the map.
+   */
+  | 'waypoint_discover'
+  /**
+   * Phase 6: the player teleports from one discovered waypoint to another.
+   *
+   * An INTENT. The client reports the target waypoint id; the session validates
+   * that the player is at a discovered waypoint, the target is discovered, and
+   * the player is not in combat. The actual position write is done here after
+   * validation.
+   */
+  | 'waypoint_teleport';
 
 export interface GameplayCommandActor extends StatusTrackedPlayer {
   id: string;
@@ -94,6 +111,22 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
    * forged `quest_visit` from a player standing in a field credits nothing.
    */
   visitNpc?: (playerId: string, npcId: string) => void;
+  /**
+   * Phase 6: discover a waypoint.
+   *
+   * The client reports the waypoint id; the session validates the player's
+   * position against the waypoint's interaction radius before crediting.
+   * Optional so non-frontier sessions keep working.
+   */
+  discoverWaypoint?: (playerId: string, waypointId: string, playerX: number, playerZ: number) => boolean;
+  /**
+   * Phase 6: teleport between waypoints.
+   *
+   * The client reports the target waypoint id; the session validates position,
+   * discovery state, and combat lock. The position write is done here.
+   * Optional so non-frontier sessions keep working.
+   */
+  teleportToWaypoint?: (playerId: string, targetWaypointId: string, playerX: number, playerZ: number) => { ok: boolean; message?: string };
   /**
    * Raycast the server-authoritative frontier mob population.
    *
@@ -399,6 +432,26 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       options.visitNpc?.(actor.id, npcId);
       break;
     }
+    case 'waypoint_discover': {
+      // An intent — validate position before crediting discovery.
+      // Not gated on actor.dead: a player who dies at the waypoint still discovered it.
+      const waypointId = typeof data.waypointId === 'string' ? data.waypointId.trim() : '';
+      const playerX = options.readFiniteNumber(data.x);
+      const playerZ = options.readFiniteNumber(data.z);
+      if (!waypointId || playerX === undefined || playerZ === undefined) break;
+      options.discoverWaypoint?.(actor.id, waypointId, playerX, playerZ);
+      break;
+    }
+    case 'waypoint_teleport': {
+      // An intent — validate position, discovery, and combat lock before teleporting.
+      if (actor.dead) break;
+      const targetWaypointId = typeof data.targetWaypointId === 'string' ? data.targetWaypointId.trim() : '';
+      const playerX = options.readFiniteNumber(data.x);
+      const playerZ = options.readFiniteNumber(data.z);
+      if (!targetWaypointId || playerX === undefined || playerZ === undefined) break;
+      options.teleportToWaypoint?.(actor.id, targetWaypointId, playerX, playerZ);
+      break;
+    }
     default:
       break;
   }
@@ -439,6 +492,10 @@ export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand
       return 'player_shoot';
     case 'USE_ABILITY':
       return 'use_ability';
+    case 'WAYPOINT_DISCOVER':
+      return 'waypoint_discover';
+    case 'WAYPOINT_TELEPORT':
+      return 'waypoint_teleport';
     default:
       return null;
   }

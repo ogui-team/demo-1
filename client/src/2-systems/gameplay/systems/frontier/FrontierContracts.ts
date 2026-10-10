@@ -107,6 +107,17 @@ export interface FrontierSafeZone {
   readonly radius: number;
   /** Distance from the rim at which the gate barrier starts pushing back. */
   readonly barrierDepth: number;
+  /**
+   * Where the settlement's gate is, as an atan2 angle in world radians. The
+   * barrier ring leaves an opening here wide enough to walk through.
+   *
+   * `Math.PI / 2` is south, and every settlement in the table has its gate on
+   * the south side — the towns from `TOWN_GATE_POST_X` past `TOWN_HALF_SPAN`,
+   * the citadel from `CITADEL_GATE_Z = 44`. Without this the ring was a sealed
+   * circle and nobody could walk into a settlement at all, which is what
+   * "invisible barriers so nobody can enter" was reporting.
+   */
+  readonly gateAngle: number;
 }
 
 /**
@@ -116,8 +127,8 @@ export interface FrontierSafeZone {
  * would silently change where players are allowed to uncloak.
  */
 export const FRONTIER_SAFE_ZONES: readonly FrontierSafeZone[] = [
-  { id: 'willowmere', label: 'Willowmere', x: -318, z: 268, radius: 62, barrierDepth: 6 },
-  { id: 'crownspire', label: 'Crownspire Citadel', x: 0, z: 0, radius: 92, barrierDepth: 6 },
+  { id: 'willowmere', label: 'Willowmere', x: -318, z: 268, radius: 62, barrierDepth: 6, gateAngle: Math.PI / 2 },
+  { id: 'crownspire', label: 'Crownspire Citadel', x: 0, z: 0, radius: 92, barrierDepth: 6, gateAngle: Math.PI / 2 },
 ];
 
 /**
@@ -254,6 +265,18 @@ export const FRONTIER_CROWD = {
    * their neighbours. 0 = off, 1 = full. This is the "move together" force.
    */
   alignmentWeight: 0.1,
+  /**
+   * Perception radius of the flocking forces (cohesion and alignment),
+   * in meters.
+   *
+   * Must stay at or below `cellSizeMeters`. The solve walks the 3×3 cell
+   * neighbourhood, and two actors no further apart than one cell size are
+   * always in each other's 3×3 walk — a pair any closer than that cannot
+   * straddle more than one cell boundary per axis. A radius above the cell
+   * size would silently miss pairs at the window's edge, which is the same
+   * class of hole the contact walk was sized to never have.
+   */
+  flockRadiusMeters: 2.0,
   /**
    * How much of the separation acts on the Y axis, 0..1.
    *

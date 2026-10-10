@@ -20,7 +20,7 @@
 // called at runtime by `isFrontierSessionActive`, and a type-only import of a
 // function is erased — the call site then reads `isAureliaFrontierMap is not
 // defined` with nothing in any log to say the import had been dropped.
-import { isAureliaFrontierMap } from '@shared/contracts';
+import { isAureliaFrontierMap, decodeSnapshotBinary, isBinarySnapshot } from '@shared/contracts';
 export type { Vector3 as Vec3 } from '@shared/contracts';
 type Vec3 = Vector3;
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -483,6 +483,8 @@ type EventMap = {
    * only reliable way a departed peer stops being drawn.
    */
   entity_destroyed: { entityId: string | null; timestamp: number };
+  waypoint_discovered: { playerId: string; waypointId: string };
+  waypoint_teleport: { playerId: string; targetWaypointId: string; position: { x: number; y: number; z: number } };
 };
 
 type EventCallback<K extends keyof EventMap> = (data: EventMap[K]) => void;
@@ -1041,6 +1043,27 @@ sendItemPickupIntent(dropId: string): boolean {
     this._send({ type: 'GAMEPLAY_COMMAND', command: 'quest_visit', data: { npcId } });
   }
 
+  /**
+   * Report that the player activated a waypoint (discovery intent).
+   *
+   * An INTENT. The server validates the player's position against the waypoint's
+   * interaction radius before crediting. Includes current position so the server
+   * can verify without reading stale state.
+   */
+  sendWaypointDiscover(waypointId: string, x: number, z: number): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'waypoint_discover', data: { waypointId, x, z } });
+  }
+
+  /**
+   * Request a teleport to another discovered waypoint.
+   *
+   * An INTENT. The server validates position, discovery state, and combat lock.
+   * Includes current position so the server can verify the source waypoint.
+   */
+  sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'waypoint_teleport', data: { targetWaypointId, x, z } });
+  }
+
   get playerId(): string { return this._playerId; }
   get roomId(): string { return this._roomId; }
   get connected(): boolean { return this._connected; }
@@ -1582,6 +1605,11 @@ private _validateServerProtocol(
       return;
     }
 
+    // Binary frames arrive as ArrayBuffer rather than Blob. Without this the
+    // server's `SNAPSHOT_BINARY=1` frames arrive undecodable — the browser
+    // default is 'blob', and a Blob cannot be read synchronously here.
+    this.ws.binaryType = 'arraybuffer';
+
     this.ws.onopen = () => {
       this._connected = true;
       this._reconnectAttempts = 0;
@@ -1620,7 +1648,40 @@ private _validateServerProtocol(
     };
 
     this.ws.onmessage = (event: MessageEvent) => {
-      this._handleMessage(String(event.data));
+      // Frames arrive in one of two encodings. The server sends JSON text
+      // for everything, and BINARY for WORLD_DELTA when `SNAPSHOT_BINARY=1`
+      // is set on the server. `String(event.data)` on an ArrayBuffer is
+      // `"[object ArrayBuffer]"`, which JSON.parse rejects as a parse
+      // error — so the old single path ate binary frames silently while
+      // every server-side subsystem reported them sent. The client sees a
+      // frozen world and nothing names the cause.
+      //
+      // Both paths end in the SAME dispatcher with the SAME message shape,
+      // so no consumer downstream can tell the two encodings apart.
+      if (event.data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(event.data);
+        if (!isBinarySnapshot(bytes)) {
+          this._recordIncoming('[binary]', 'unknown', false);
+          return;
+        }
+        const decoded = decodeSnapshotBinary(bytes);
+        if (decoded === null) {
+          this._recordIncoming('[binary]', 'parse_error', false);
+          return;
+        }
+        this._incomingPacketTimes.push(Date.now());
+        this._recordIncoming('[binary]', decoded.type, true);
+        this._dispatchMessage(decoded);
+        return;
+      }
+      if (typeof event.data === 'string') {
+        this._handleMessage(event.data);
+        return;
+      }
+      // A Blob (a runtime that ignored `binaryType = 'arraybuffer'`) or
+      // anything else this client cannot read synchronously. Recorded and
+      // dropped, never coerced into a string.
+      this._recordIncoming('[binary]', 'unknown', false);
     };
 
     this.ws.onclose = (event: CloseEvent) => {
@@ -1676,6 +1737,18 @@ private _validateServerProtocol(
     }
 
     this._recordIncoming(raw, typeof msg?.type === 'string' ? msg.type : 'unknown', true);
+    this._dispatchMessage(msg);
+  }
+
+  /**
+   * The one dispatch path for BOTH encodings.
+   *
+   * The JSON path parses text into a message object; the binary path hands
+   * over the object `decodeSnapshotBinary` produced. Everything below this
+   * line is encoding-agnostic, which is the property that keeps a format
+   * change from being a behaviour change.
+   */
+  private _dispatchMessage(msg: any): void {
 
     switch (msg.type) {
       case 'AUTH_CONTEXT': {
@@ -2046,6 +2119,19 @@ private _validateServerProtocol(
       case 'QUEST_NOTIFY':
         this.emit('quest_notify', {
           message: (msg.message as string) ?? '',
+        });
+        break;
+      case 'WAYPOINT_DISCOVERED':
+        this.emit('waypoint_discovered', {
+          playerId: (msg.playerId as string) ?? '',
+          waypointId: (msg.waypointId as string) ?? '',
+        });
+        break;
+      case 'WAYPOINT_TELEPORT':
+        this.emit('waypoint_teleport', {
+          playerId: (msg.playerId as string) ?? '',
+          targetWaypointId: (msg.targetWaypointId as string) ?? '',
+          position: (msg.position as { x: number; y: number; z: number }) ?? { x: 0, y: 0, z: 0 },
         });
         break;
       case 'ABILITY_STATE_SYNC':

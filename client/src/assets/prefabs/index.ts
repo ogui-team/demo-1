@@ -1,4 +1,4 @@
-import barrelRust from './barrel_rust.json';
+﻿import barrelRust from './barrel_rust.json';
 import crateSupply from './crate_supply.json';
 import hangingLight from './hanging_light.json';
 import lockerRust from './locker_rust.json';
@@ -55,6 +55,24 @@ import pillarIndustrialBeam from './pillar_industrial_beam.json';
 import rockRubblePile from './rock_rubble_pile.json';
 import { TROPICAL_HORROR_PREFABS } from './tropical_horror_prefabs';
 
+// ── Downs weapon classes ──────────────────────────────────────────────────
+// Twelve pickups, one per weapon class, each pointing at the model the
+// class is built around. Generated as a block rather than twelve scattered
+// lines because a weapon that exists as a preset with no prefab is invisible
+// and a prefab with no preset cannot be picked up: the pair has to land together.
+import pickupWeaponDawnShortsword from './pickup_weapon_dawn_shortsword.json';
+import pickupWeaponBastardSword from './pickup_weapon_bastard_sword.json';
+import pickupWeaponRunicAxe from './pickup_weapon_runic_axe.json';
+import pickupWeaponHalberdEclipse from './pickup_weapon_halberd_eclipse.json';
+import pickupWeaponWarHammer from './pickup_weapon_war_hammer.json';
+import pickupWeaponJadeKris from './pickup_weapon_jade_kris.json';
+import pickupWeaponCenoteScythe from './pickup_weapon_cenote_scythe.json';
+import pickupWeaponGlaiveSunDisc from './pickup_weapon_glaive_sun_disc.json';
+import pickupWeaponJungleCrossbow from './pickup_weapon_jungle_crossbow.json';
+import pickupWeaponQuetzalBow from './pickup_weapon_quetzal_bow.json';
+import pickupWeaponFireStaff from './pickup_weapon_fire_staff.json';
+import pickupWeaponSoulLanternMace from './pickup_weapon_soul_lantern_mace.json';
+
 export const BUILTIN_PREFABS = {
   barrel_rust: barrelRust,
   crate_supply: crateSupply,
@@ -70,6 +88,18 @@ export const BUILTIN_PREFABS = {
   pickup_sniper_rifle: pickupSniperRifle,
   pickup_incinerator_gauntlet: pickupIncineratorGauntlet,
   pickup_tome_necromancy: pickupTomeNecromancy,
+  pickup_weapon_dawn_shortsword: pickupWeaponDawnShortsword,
+  pickup_weapon_bastard_sword: pickupWeaponBastardSword,
+  pickup_weapon_runic_axe: pickupWeaponRunicAxe,
+  pickup_weapon_halberd_eclipse: pickupWeaponHalberdEclipse,
+  pickup_weapon_war_hammer: pickupWeaponWarHammer,
+  pickup_weapon_jade_kris: pickupWeaponJadeKris,
+  pickup_weapon_cenote_scythe: pickupWeaponCenoteScythe,
+  pickup_weapon_glaive_sun_disc: pickupWeaponGlaiveSunDisc,
+  pickup_weapon_jungle_crossbow: pickupWeaponJungleCrossbow,
+  pickup_weapon_quetzal_bow: pickupWeaponQuetzalBow,
+  pickup_weapon_fire_staff: pickupWeaponFireStaff,
+  pickup_weapon_soul_lantern_mace: pickupWeaponSoulLanternMace,
   pickup_offhand_arcane: pickupOffhandArcane,
   pickup_debug_fireball: pickupDebugFireball,
   pickup_tome_ice_lance: pickupTomeIceLance,

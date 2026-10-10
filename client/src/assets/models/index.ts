@@ -6,6 +6,7 @@ import { ALTAR_MODELS } from './altars';
 import { FETISH_MODELS } from './fetish';
 import { FX_MODELS } from './fx';
 import { ENEMY_MODELS } from './enemies';
+import { registerAllTropicalDarkFantasyModels } from './tropical_dark_fantasy_bundle';
 
 function createCrate(): THREE.Group {
   const group = new THREE.Group();
@@ -503,4 +504,12 @@ export function registerBuiltinModelAssets(): void {
   for (const [key, factory] of FETISH_MODELS) registerModelTemplate(key, factory);
   for (const [key, factory] of FX_MODELS) registerModelTemplate(key, factory);
   for (const [key, factory] of ENEMY_MODELS) registerModelTemplate(key, factory);
+
+  // ── Tropical dark-fantasy bundle ──────────────────────────────────
+  // 169 models from the all-in-one pack, registered table-driven for
+  // the same reason as the families above. Three of its keys
+  // (model_weapon_shotgun, model_tome_dark, model_pillar_gothic) are
+  // registered above already; registerModelTemplate is first-wins, so
+  // those keep the versions this file authored.
+  registerAllTropicalDarkFantasyModels(registerModelTemplate);
 }

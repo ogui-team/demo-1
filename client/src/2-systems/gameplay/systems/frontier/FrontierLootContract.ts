@@ -1,5 +1,5 @@
-/**
- * FrontierLootContract — Diablo 2 style affix rolls for elite drops.
+﻿/**
+ * FrontierLootContract â€” Diablo 2 style affix rolls for elite drops.
  *
  * WHY AFFIXES LIVE IN `GridItem.metadata`
  * ---------------------------------------
@@ -19,21 +19,21 @@
  * ---------------
  * A flat, data-only list. Rolls are 1..2 affixes per the brief, chosen
  * WITHOUT replacement so an item never carries two of the same affix, and the
- * magnitude is read from the affix definition rather than re-rolled — that
+ * magnitude is read from the affix definition rather than re-rolled â€” that
  * keeps "+5 STR" meaning exactly "+5 STR" across every drop in the game.
  *
  * WHAT MOVED OUT AND WHY
  * ----------------------
  * The affix IDS and the draw moved to `shared-contracts/gameplay/frontier-loot.ts`
- * on 2026-10-04. What stays here is the effect table — which attribute each affix
- * moves and by how much — because applying attributes is client work. The split is
+ * on 2026-10-04. What stays here is the effect table â€” which attribute each affix
+ * moves and by how much â€” because applying attributes is client work. The split is
  * identity-versus-meaning: the ids have to be shared so a server-side roll and this
  * table cannot disagree about what an affix is, and nothing else did.
  */
 
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // D2 attribute affixes
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type FrontierLootAffixId =
   | 'of_the_ox'        // +5 Strength
@@ -83,7 +83,7 @@ export const FRONTIER_LOOT_MAX_AFFIXES = 2;
 
 /** One row of a weighted drop table. */
 export interface FrontierLootEntry {
-  /** GRID item id — resolved against `FALLBACK_ITEM_CATALOG`, not the presets. */
+  /** GRID item id â€” resolved against `FALLBACK_ITEM_CATALOG`, not the presets. */
   itemId: string;
   /**
    * Relative likelihood. NOT a percentage and not normalised: 10 means "twice as
@@ -107,26 +107,26 @@ export interface FrontierLootEntry {
  * the grid uses. Confusing the two is not caught by the type checker.
  *
  * EVERY ID BELOW IS VERIFIED AGAINST THE CATALOG. The five melee entries used to
- * be bare preset keys and all five were broken — an elite rolled them, granted
+ * be bare preset keys and all five were broken â€” an elite rolled them, granted
  * nothing, and reported success.
  *
  * WHY WEIGHTS. A flat table over 26 entries makes every weapon equally likely,
  * including the stone hammer and the plasma carbine, and a pool where the best
- * item is as likely as the worst one is not a pool — it is a lottery that
+ * item is as likely as the worst one is not a pool â€” it is a lottery that
  * ignores the player's choices. The tiers below are the shape of the fantasy:
  * the frontier's ordinary junk shows up often, the specialist answers show up
  * rarely, and the two that are strictly better than anything else in their class
  * are rare enough that finding one is an event.
  */
 export const FRONTIER_ELITE_DROP_TABLE: readonly FrontierLootEntry[] = [
-  // ── Common. The things an elite can be relied on to hand over. ────────────
+  // â”€â”€ Common. The things an elite can be relied on to hand over. â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   { itemId: 'weapon_pistol',         weight: 10 },
   { itemId: 'weapon_shotgun',        weight: 10 },
   { itemId: 'weapon_smg',            weight: 10 },
   { itemId: 'weapon_repeater',       weight: 10 },
   { itemId: 'weapon_boneCudgel',     weight:  9 },
 
-  // ── Uncommon. Noticeably better than the starter, not a tier break. ───────
+  // â”€â”€ Uncommon. Noticeably better than the starter, not a tier break. â”€â”€â”€â”€â”€â”€â”€
   { itemId: 'weapon_shortsword',     weight:  7 },
   { itemId: 'weapon_rifle_ar',       weight:  6 },
   { itemId: 'weapon_scatterGun',     weight:  6 },
@@ -139,7 +139,26 @@ export const FRONTIER_ELITE_DROP_TABLE: readonly FrontierLootEntry[] = [
   { itemId: 'weapon_macuahuitl',     weight:  3 },
   { itemId: 'weapon_spiritSwarmStaff', weight: 3 },
 
-  // ── Rare. Answers to specific problems. ───────────────────────────────────
+  // ── The Downs arsenal. Twelve classes built on the bundle's weapon models,
+  //    tiered by REACH the way the rest of the table is tiered by power: the
+  //    dagger that closes fast and the halberd that wins at four metres are not
+  //    the same kind of good, and a flat weight would make them equally likely,
+  //    which is the lottery this table exists to avoid. The two heavies and the
+  //    fire staff are weight 1 because each is the best answer in its class.
+  { itemId: 'weapon_shortswordDawn',    weight:  4 },
+  { itemId: 'weapon_jadeDagger',        weight:  3 },
+  { itemId: 'weapon_bastardSword',      weight:  2 },
+  { itemId: 'weapon_runicAxe',          weight:  2 },
+  { itemId: 'weapon_cenoteScythe',      weight:  2 },
+  { itemId: 'weapon_sunDiscGlaive',     weight:  2 },
+  { itemId: 'weapon_jungleCrossbow',    weight:  2 },
+  { itemId: 'weapon_quetzalBow',        weight:  2 },
+  { itemId: 'weapon_soulLanternMace',   weight:  1 },
+  { itemId: 'weapon_warHammer',         weight:  1 },
+  { itemId: 'weapon_halberdEclipse',    weight:  1 },
+  { itemId: 'weapon_fireStaff',         weight:  1 },
+
+  // â”€â”€ Rare. Answers to specific problems. â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   { itemId: 'weapon_revolver',       weight:  3 },
   { itemId: 'weapon_autoShotgun',    weight:  3 },
   { itemId: 'weapon_nailgun',        weight:  3 },
@@ -148,8 +167,8 @@ export const FRONTIER_ELITE_DROP_TABLE: readonly FrontierLootEntry[] = [
   { itemId: 'weapon_marksmanRifle',  weight:  2 },
   { itemId: 'weapon_karambit',       weight:  2 },
 
-  // ── Very rare. Each one is the best in its class, and the reason to keep
-  //    farming an elite instead of taking the guaranteed pistol. ─────────────
+  // â”€â”€ Very rare. Each one is the best in its class, and the reason to keep
+  //    farming an elite instead of taking the guaranteed pistol. â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   { itemId: 'weapon_flamethrower',   weight:  1 },
   { itemId: 'weapon_plasmaCarbine',  weight:  1 },
   { itemId: 'weapon_stoneHammer',    weight:  1 },
@@ -159,7 +178,7 @@ export const FRONTIER_ELITE_DROP_TABLE: readonly FrontierLootEntry[] = [
  * Just the ids, for diagnostics and any consumer that counts the pool.
  *
  * Derived rather than maintained, because a hand-kept parallel list is a second
- * place for the two to disagree — which is the exact failure this file keeps
+ * place for the two to disagree â€” which is the exact failure this file keeps
  * having to defend against.
  */
 export const FRONTIER_ELITE_DROP_TABLE_IDS: readonly string[] =
@@ -176,7 +195,7 @@ export const FRONTIER_ELITE_GOLD_MAX = 130;
  * rifles every few kills would flatten the whole archetype economy, and the
  * reason to fight a husk pack is loot, not the specific thing in it. What an
  * ordinary kill SHOULD feel like is worth something, and that is what this
- * table is for — a bandage, a bigger bottle, a box of the right caliber.
+ * table is for â€” a bandage, a bigger bottle, a box of the right caliber.
  *
  * Every id here is verified to exist in `FALLBACK_ITEM_CATALOG`. That check has
  * already caught one: `shotgun_shells` was listed and does NOT exist in the
@@ -209,8 +228,8 @@ export const FRONTIER_CONSUMABLE_DROP_TABLE_IDS: readonly string[] =
  *
  * Below a third on purpose: a guaranteed drop per mob turns a fight into a
  * shopping errand, and this is the tier the player fights in bulk. Most kills
- * should pay gold — which they already do, through
- * `AureliaEconomyService.grantKillReward` — and leave the inventory alone.
+ * should pay gold â€” which they already do, through
+ * `AureliaEconomyService.grantKillReward` â€” and leave the inventory alone.
  */
 export const FRONTIER_TRASH_DROP_CHANCE = 0.28;
 
@@ -230,7 +249,7 @@ export const FRONTIER_ELITE_CONSUMABLE_CHANCE = 0.45;
  * Walks the cumulative sum rather than pre-normalising into a second array. The
  * table has 26 rows and is rolled a handful of times per minute, so the O(n)
  * walk costs nothing, and it keeps the table itself as the single place a
- * designer edits — a normalised mirror array would be a second source of truth
+ * designer edits â€” a normalised mirror array would be a second source of truth
  * that silently goes stale.
  *
  * `rng` is the caller's, for the same reason `rollLootAffixes` takes one: this
@@ -254,7 +273,7 @@ export function rollWeightedLootEntry(
   }
   // Only reachable through floating-point exhaustion, when the accumulated
   // subtractions land a hair above zero. The last positive row is the correct
-  // answer there — a table must never return nothing because of rounding.
+  // answer there â€” a table must never return nothing because of rounding.
   for (let i = table.length - 1; i >= 0; i--) {
     if (table[i].weight > 0) return table[i];
   }
@@ -271,9 +290,9 @@ export function rollEliteDropItemId(rng: () => number): string | null {
   return rollWeightedLootEntry(FRONTIER_ELITE_DROP_TABLE, rng)?.itemId ?? null;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Rolled affix set — the SoA form stored in item metadata
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Rolled affix set â€” the SoA form stored in item metadata
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 import {
   decodeFrontierAffixMask,
@@ -306,7 +325,7 @@ export const EMPTY_LOOT_AFFIX_SET: FrontierLootAffixSet = { ids: [] };
  * shared.
  *
  * The set this returns is in BIT order rather than draw order. `ids` is documented as
- * "roll order" above, and that comment is now wrong — the order is canonical, which is
+ * "roll order" above, and that comment is now wrong â€” the order is canonical, which is
  * the better property anyway (the same affix set always renders the same way). Nothing
  * consumed the old order: `getLootDamageBonus` sums, `describeLootAffixes` joins.
  */
@@ -344,9 +363,9 @@ export function getLootDamageBonus(affixes: FrontierLootAffixSet): number {
   return bonus;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// metadata accessors — the only place that knows the storage shape
-// ─────────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// metadata accessors â€” the only place that knows the storage shape
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /** Bump when the metadata shape changes, so an old save is rejected not misread. */
 export const FRONTIER_METADATA_VERSION = 1;

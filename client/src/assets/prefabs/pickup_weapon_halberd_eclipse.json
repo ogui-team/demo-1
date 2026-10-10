@@ -1,0 +1,11 @@
+﻿{
+  "name": "pickup_weapon_halberd_eclipse",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_weapon_halberd_eclipse",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.4, "height": 0.4, "depth": 0.4 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_halberd_eclipse", "weaponName": "halberdEclipse", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_halberd_eclipse", "quantity": 1, "prompt": "HALBERD OF THE ECLIPSE" },
+  "tags": ["pickup", "weapon", "melee"]
+}

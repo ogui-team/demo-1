@@ -13,10 +13,24 @@ import { AureliaCompassHUD } from './AureliaCompassHUD';
 import { AureliaMinimapHUD, readCompassBearing, type MinimapFigure } from './AureliaMinimapHUD';
 import { AureliaWorldMapOverlay } from './AureliaWorldMapOverlay';
 import { AureliaVendorHUD, getLocalPlayerXZ } from './AureliaVendorHUD';
+import { type AureliaVendorDefinition } from '../runtime/coordinators/AureliaEconomyService';
+import { WaypointUI } from './WaypointUI';
 // Where the quest-givers stand. Shared rather than client-local because a visit
 // objective names an NPC by id and the server has to be able to check the player
 // actually walked to it.
 import { findAureliaNpcsAt } from '@shared/contracts';
+// Soulstone stations — the one-hour upgrade stations.
+import {
+  FRONTIER_SOULSTONE_STATIONS,
+  nearestSoulstoneStation,
+  type FrontierSoulstoneStation,
+} from '@shared/contracts';
+// Waypoints — the teleport network obelisks.
+import {
+  FRONTIER_WAYPOINTS,
+  nearestWaypoint,
+  type FrontierWaypoint,
+} from '@shared/contracts';
 import { AureliaEconomyService } from '../runtime/coordinators/AureliaEconomyService';
 import { applyAureliaSkillBonuses } from '../runtime/coordinators/AureliaSkillApplication';
 import { AURELIA_RESPAWN_ANCHORS, resolveAureliaAnchorPositions, type ResolvedAureliaAnchor } from '../runtime/coordinators/AureliaFrontierTerrain';
@@ -41,6 +55,8 @@ import { FrontierLootService, FRONTIER_REFINEMENT_ELIXIR_ID } from '../../2-syst
 import type { FrontierLootPending } from '../../2-systems/gameplay/systems/frontier/FrontierLootService';
 import { FrontierLootPanel } from './FrontierLootPanel';
 import type { FrontierLootPanelContents, FrontierLootPanelLine } from './FrontierLootPanel';
+import { SoulstoneStationUI } from './SoulstoneStationUI';
+import type { SoulstoneInventoryRow } from './SoulstoneStationUI';
 import { FrontierGroundDropSystem } from '../../2-systems/gameplay/systems/frontier/FrontierGroundDropSystem';
 import { runFrontierLootSuite } from '../../2-systems/gameplay/systems/frontier/__tests__/FrontierLootCatalogSuite';
 import { getBoundObjectCreator } from '../runtime/bootstrap/phase3-gameplay';
@@ -488,11 +504,11 @@ export interface AureliaInventoryGridLike {
    *
    * Structurally typed for the same reason as everything else here: the director
    * must not learn `GridInventory`. `getInventory()` on the real manager returns
-   * `GridInventory | null`, whose `items` are `GridItem[]` with `instanceId` and
-   * `itemId` — a superset of what is declared, so the manager satisfies this
-   * without the interface importing anything.
+   * `GridInventory | null`, whose `items` are `GridItem[]` with `instanceId`,
+   * `itemId`, and `quantity` — a superset of what is declared, so the manager
+   * satisfies this without the interface importing anything.
    */
-  getInventory(): { items: Array<{ instanceId: string; itemId: string }> } | null;
+  getInventory(): { items: Array<{ instanceId: string; itemId: string; quantity: number }> } | null;
 }
 
 export class AureliaFrontierRuntimeDirector {
@@ -510,6 +526,8 @@ export class AureliaFrontierRuntimeDirector {
   private readonly worldMap: AureliaWorldMapOverlay;
   private readonly economy = new AureliaEconomyService();
   private readonly vendorHud: AureliaVendorHUD;
+  private readonly soulstoneStationUI: SoulstoneStationUI;
+  private readonly waypointUI: WaypointUI;
   private readonly zoneRegistry = new AureliaZoneRegistry();
   private readonly disposers: Array<() => void> = [];
   private fade: HTMLDivElement | null = null;
@@ -630,6 +648,60 @@ export class AureliaFrontierRuntimeDirector {
    * frame.
    */
   private dismissedVendorId: string | null = null;
+
+  /**
+   * The nearest vendor in range, or null when the player is not in any vendor's
+   * interaction ring. Updated every frame by `updateVendorProximity`.
+   */
+  private nearestVendor: AureliaVendorDefinition | null = null;
+
+  /**
+   * Key handler for opening the nearest vendor with E. Installed in `setActive`
+   * when the frontier mode becomes active, removed on deactivate.
+   */
+  private vendorOpenKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+
+  /**
+   * Key handler for opening the nearest soulstone station with E. Installed in
+   * `setActive` when the frontier mode becomes active, removed on deactivate.
+   */
+  private soulstoneOpenKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+
+  /**
+   * Key handler for opening the nearest waypoint teleport panel with E. Installed
+   * in `setActive` when the frontier mode becomes active, removed on deactivate.
+   */
+  private waypointOpenKeyHandler: ((event: KeyboardEvent) => void) | null = null;
+
+  /**
+   * The soulstone station the player dismissed, or null.
+   *
+   * Same dismissal-latch pattern as vendors: closing the panel must not reopen
+   * it on the next frame just because the player is still in range.
+   */
+  private dismissedSoulstoneStationId: string | null = null;
+
+  /**
+   * The nearest soulstone station in range, or null when the player is not in
+   * any station's interaction ring. Updated every frame by
+   * `updateSoulstoneStationProximity`.
+   */
+  private currentSoulstoneStation: FrontierSoulstoneStation | null = null;
+
+  /**
+   * The waypoint the player dismissed, or null.
+   *
+   * Dismissal-latch pattern: closing the teleport panel must not reopen it
+   * on the next frame just because the player is still at the waypoint.
+   */
+  private dismissedWaypointId: string | null = null;
+
+  /**
+   * The nearest waypoint in range, or null when the player is not in any
+   * waypoint's interaction ring. Updated every frame by
+   * `updateWaypointProximity`.
+   */
+  private currentWaypoint: FrontierWaypoint | null = null;
 
   /**
    * Elite loot. Constructed eagerly (not lazily on first elite) so the
@@ -791,6 +863,10 @@ export class AureliaFrontierRuntimeDirector {
    */
   multiplayerClient?: {
     sendLobbyAction(action: string, data: Record<string, unknown>): void;
+    connected: boolean;
+    inGame: boolean;
+    sendWaypointDiscover(waypointId: string, x: number, z: number): void;
+    sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void;
   } | null;
   /**
    * The quest log panel. STRUCTURALLY TYPED, for the same reason
@@ -822,8 +898,97 @@ export class AureliaFrontierRuntimeDirector {
    * rather than to a throw in the frame loop.
    */
   questVisit?: (playerId: string, npcId: string) => void;
-  }) {
+  /**
+   * ms remaining on a soulstone station's one-hour cooldown for a
+   * player; 0 when ready.
+   *
+   * Optional because the use ledger is server state behind a soulstone
+   * endpoint that does not exist yet (`server/src/gameplay/
+   * FrontierSoulstone.ts` documents the handler as the deliberate next
+   * step). No caller can answer it today; the moment the endpoint
+   * lands, bootstrap wires this port and the panel's cooldown readout
+   * becomes true without this file changing.
+   */
+  soulstoneCooldownRemainingMs?: (playerId: string, stationId: string) => number;
+}) {
     this.vendorHud = new AureliaVendorHUD(this.economy);
+    // Soulstone station panel — constructed once with live callbacks that read
+    // the current station, inventory grid, and cooldown state when the panel renders.
+    this.soulstoneStationUI = new SoulstoneStationUI({
+      station: FRONTIER_SOULSTONE_STATIONS[0], // placeholder; station is read from currentSoulstoneStation in callbacks
+      rows: () => {
+        const grid = this.config.inventoryGrid;
+        if (!grid) return [];
+        // `getInventory` returns a `GridInventory` record whose
+        // `items` array carries the rows — not an array itself.
+        const items = grid.getInventory?.()?.items ?? [];
+        return items.map((item) => ({
+          instanceId: item.instanceId,
+          itemId: item.itemId,
+          label: grid.getCatalogItem(item.itemId)?.label ?? item.itemId,
+          quantity: item.quantity,
+        }));
+      },
+      onFuse: () => {
+        // Fusion is handled by the server endpoint; the panel just shows the result.
+        // For singleplayer, we could call the local fusion logic here.
+        return null;
+      },
+      onUpgrade: (_target, _stone, _guaranteed) => {
+        // Upgrade is handled by the server endpoint.
+        return null;
+      },
+      cooldownRemainingMs: () => {
+        const station = this.currentSoulstoneStation;
+        if (!station) return 0;
+        const playerId = this.config.worldRuntime.getActiveRuntimePlayerId?.();
+        if (!playerId) return 0;
+        // The use ledger is SERVER state behind a soulstone endpoint
+        // that does not exist yet — `FrontierSoulstone.ts` documents
+        // that handler as the deliberate next step, not a gap to fake
+        // here. The `soulstoneCooldownRemainingMs` port above is its
+        // wiring point: until a host answers it, no cooldown is known,
+        // and every panel action is refused by the host below, so no
+        // player can act on a cooldown the client cannot see.
+        return this.config.soulstoneCooldownRemainingMs?.(playerId, station.id) ?? 0;
+      },
+      onUsed: () => {
+        const station = this.currentSoulstoneStation;
+        if (station) this.dismissedSoulstoneStationId = station.id;
+        this.soulstoneStationUI.close();
+      },
+      onClose: () => {
+        const station = this.currentSoulstoneStation;
+        if (station) this.dismissedSoulstoneStationId = station.id;
+      },
+    });
+
+    // Waypoint teleport panel — constructed once with live callbacks.
+    this.waypointUI = new WaypointUI({
+      currentWaypoint: () => this.currentWaypoint,
+      discoveredWaypoints: () => this.config.worldRuntime.getDiscoveredWaypoints?.() ?? [],
+      onTeleport: (target) => {
+        // Teleport via server action or local runtime
+        const mpClient = this.config.multiplayerClient;
+        if (mpClient?.connected && mpClient?.inGame) {
+          const player = this.config.worldRuntime.getLocalPlayerEntity?.();
+          if (player) {
+            const pos = player.getPosition?.();
+            if (pos) {
+              mpClient.sendWaypointTeleport(target.id, pos.x, pos.z);
+              return target;
+            }
+          }
+        }
+        // Singleplayer fallback
+        return this.config.worldRuntime.teleportToWaypoint?.(target) ?? null;
+      },
+      onClose: () => {
+        const wp = this.currentWaypoint;
+        if (wp) this.dismissedWaypointId = wp.id;
+      },
+    });
+
     // The pack bridge needs all three systems at once, and the dummy system is
     // the concrete side of the port. Built here, attached below, and detached in
     // dispose() so no movement step keeps a reference across a mode change.
@@ -998,6 +1163,12 @@ export class AureliaFrontierRuntimeDirector {
       return Array.isArray(ids) && ids.length > 0 ? ids : [];
     };
 
+    const readDiscoveredWaypoints = (): string[] | null => {
+      const discovered = this.config.worldRuntime.getDiscoveredWaypoints?.();
+      if (!discovered || !Array.isArray(discovered)) return [];
+      return discovered.map((wp) => wp.id);
+    };
+
     const readCurrentZoneLabel = (): string | null => {
       const entities = Engine.getEntityManager()?.getEntities();
       if (!entities) return null;
@@ -1022,6 +1193,7 @@ export class AureliaFrontierRuntimeDirector {
     this.worldMap = new AureliaWorldMapOverlay({
       getRemoteFigures: readRemoteFigures,
       getDiscoveredZoneIds: readDiscoveredZones,
+      getDiscoveredWaypointIds: readDiscoveredWaypoints,
       getLocalPlayer: readLocalFigure,
       getCurrentZoneLabel: readCurrentZoneLabel,
     });
@@ -1739,6 +1911,10 @@ export class AureliaFrontierRuntimeDirector {
       this.healthBars.update();
     }
     this.updateVendorProximity();
+    // Soulstone station proximity — same pattern as vendors, different table.
+    this.updateSoulstoneStationProximity();
+    // Waypoint proximity — same dismissal-latch pattern as soulstone stations.
+    this.updateWaypointProximity();
     // Beside the vendor check deliberately: both are per-frame proximity tests,
     // and both need the player's live position. Putting this inside
     // `updateFrontierSystems()` would drop it behind that function's 10 Hz
@@ -3016,23 +3192,20 @@ export class AureliaFrontierRuntimeDirector {
   }
 
   /**
-   * Opens the nearest vendor's shop when the player walks into its ring, and
-   * closes it when they step away. Re-evaluated each frame so leaving the ring
-   * can never leave a floating shop panel behind.
+   * Tracks the nearest vendor the player is in range of. Does NOT auto-open —
+   * the player must press E. Re-evaluated each frame so leaving the ring
+   * clears the tracking.
    */
   private updateVendorProximity(): void {
     if (!this.active) return;
     const player = getLocalPlayerXZ();
     if (!player) return;
-    const nearest = this.economy.findNearestVendor(player.x, player.z, VENDOR_INTERACT_RANGE);
-    const openId = this.vendorHud.getOpenVendorId();
+    this.nearestVendor = this.economy.findNearestVendor(player.x, player.z, VENDOR_INTERACT_RANGE);
 
-    if (!nearest) {
+    if (!this.nearestVendor) {
       // Left the ring. The dismissal latch clears HERE, so walking away and coming
-      // back re-opens the shop — otherwise a player who closed it once could never
-      // open it again without leaving the area entirely.
+      // back allows the vendor to be opened again.
       this.dismissedVendorId = null;
-      if (openId) this.vendorHud.setVendor(null);
       return;
     }
 
@@ -3047,15 +3220,6 @@ export class AureliaFrontierRuntimeDirector {
     // The latch records WHICH shop the player dismissed. It is per-vendor rather
     // than a boolean because two vendors can share a ring boundary: dismissing the
     // smith must not stop the Willowmere Trader from opening a few metres away.
-    if (this.dismissedVendorId === nearest.id) return;
-
-    if (!openId) {
-      this.vendorHud.setVendor(nearest);
-      this.config.worldRuntime.logSpawnDiagnostic('Aurelia vendor opened', {
-        vendorId: nearest.id,
-        position: { x: player.x, z: player.z },
-      });
-    }
   }
 
   /**
@@ -3068,6 +3232,68 @@ export class AureliaFrontierRuntimeDirector {
   dismissVendor(vendorId: string): void {
     this.dismissedVendorId = vendorId;
     this.vendorHud.setVendor(null);
+  }
+
+  /**
+   * Tracks the nearest soulstone station the player is in range of. Does NOT
+   * auto-open — the player must press E. Re-evaluated each frame so leaving
+   * the ring clears the tracking.
+   */
+  private updateSoulstoneStationProximity(): void {
+    if (!this.active) return;
+    const player = getLocalPlayerXZ();
+    if (!player) return;
+    this.currentSoulstoneStation = nearestSoulstoneStation(player.x, player.z);
+
+    if (!this.currentSoulstoneStation) {
+      // Left the ring. The dismissal latch clears HERE, so walking away and
+      // coming back allows the station to be opened again.
+      this.dismissedSoulstoneStationId = null;
+      return;
+    }
+
+    // Dismissal latch: if the player closed THIS station, don't reopen it
+    // until they leave the ring.
+  }
+
+  /**
+   * Tracks the nearest waypoint the player is in range of. Does NOT
+   * auto-open — the player must press E. Re-evaluated each frame so leaving
+   * the ring clears the tracking.
+   */
+  private updateWaypointProximity(): void {
+    if (!this.active) return;
+    const player = getLocalPlayerXZ();
+    if (!player) return;
+    this.currentWaypoint = nearestWaypoint(player.x, player.z);
+
+    if (!this.currentWaypoint) {
+      // Left the ring. The dismissal latch clears HERE, so walking away and
+      // coming back allows the waypoint to be opened again.
+      this.dismissedWaypointId = null;
+      return;
+    }
+
+    // Dismissal latch: if the player closed THIS waypoint's panel, don't reopen it
+    // until they leave the ring.
+  }
+
+  /**
+   * The player closed a waypoint teleport panel, so stop re-opening it
+   * until they leave the ring.
+   */
+  dismissWaypoint(waypointId: string): void {
+    this.dismissedWaypointId = waypointId;
+    this.waypointUI.close();
+  }
+
+  /**
+   * The player closed a soulstone station panel, so stop re-opening it
+   * until they leave the ring.
+   */
+  dismissSoulstoneStation(stationId: string): void {
+    this.dismissedSoulstoneStationId = stationId;
+    this.soulstoneStationUI.close();
   }
 
   /**
@@ -3172,6 +3398,86 @@ export class AureliaFrontierRuntimeDirector {
     // director's state and it has to be released on mode exit — otherwise a
     // dismissal in one session would silently suppress every shop in the next.
     this.vendorHud.onCloseRequested = (vendorId) => this.dismissVendor(vendorId);
+    // E-key to open nearest vendor (smith, traders) when in range.
+    if (active) {
+      this.vendorOpenKeyHandler = (event: KeyboardEvent) => {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key !== 'e' && event.key !== 'E') return;
+        if (!this.nearestVendor || this.dismissedVendorId === this.nearestVendor.id) return;
+        if (this.vendorHud.getOpenVendorId()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.vendorHud.setVendor(this.nearestVendor);
+        this.config.worldRuntime.logSpawnDiagnostic('Aurelia vendor opened (E-key)', {
+          vendorId: this.nearestVendor.id,
+        });
+      };
+      window.addEventListener('keydown', this.vendorOpenKeyHandler, true);
+      // E-key to open nearest soulstone station when in range.
+      this.soulstoneOpenKeyHandler = (event: KeyboardEvent) => {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key !== 'e' && event.key !== 'E') return;
+        if (!this.currentSoulstoneStation || this.dismissedSoulstoneStationId === this.currentSoulstoneStation.id) return;
+        if (this.soulstoneStationUI.isOpen()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.soulstoneStationUI.open();
+        this.config.worldRuntime.logSpawnDiagnostic('Aurelia soulstone station opened (E-key)', {
+          stationId: this.currentSoulstoneStation.id,
+        });
+      };
+      window.addEventListener('keydown', this.soulstoneOpenKeyHandler, true);
+      // E-key to open nearest waypoint teleport panel when in range.
+      this.waypointOpenKeyHandler = (event: KeyboardEvent) => {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key !== 'e' && event.key !== 'E') return;
+        if (!this.currentWaypoint || this.dismissedWaypointId === this.currentWaypoint.id) return;
+        
+        // Check if this waypoint is already discovered
+        const discovered = this.config.worldRuntime.getDiscoveredWaypoints?.() ?? [];
+        const isDiscovered = discovered.some((wp: any) => wp.id === this.currentWaypoint!.id);
+        
+        // If not discovered, send discovery intent instead of opening panel
+        if (!isDiscovered) {
+          const player = this.config.worldRuntime.getLocalPlayerEntity?.();
+          if (player) {
+            const pos = player.getPosition?.();
+            if (pos) {
+              const mpClient = this.config.multiplayerClient;
+              if (mpClient?.connected && mpClient?.inGame) {
+                mpClient.sendWaypointDiscover(this.currentWaypoint.id, pos.x, pos.z);
+              }
+            }
+          }
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+        
+        // Already discovered - open teleport panel
+        if (this.waypointUI.isOpen()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.waypointUI.open();
+        this.config.worldRuntime.logSpawnDiagnostic('Aurelia waypoint opened (E-key)', {
+          waypointId: this.currentWaypoint.id,
+        });
+      };
+      window.addEventListener('keydown', this.waypointOpenKeyHandler, true);
+    } else {
+      if (this.vendorOpenKeyHandler) {
+        window.removeEventListener('keydown', this.vendorOpenKeyHandler, true);
+        this.vendorOpenKeyHandler = null;
+      }
+      if (this.soulstoneOpenKeyHandler) {
+        window.removeEventListener('keydown', this.soulstoneOpenKeyHandler, true);
+        this.soulstoneOpenKeyHandler = null;
+      }
+      if (this.waypointOpenKeyHandler) {
+        window.removeEventListener('keydown', this.waypointOpenKeyHandler, true);
+        this.waypointOpenKeyHandler = null;
+      }
+    }
     // The quest tracker, same scope and same reason: it is mounted at boot so its
     // transport listeners are installed before the server's join push arrives,
     // which means it exists before any mode does. Without this it would sit on
@@ -3191,6 +3497,9 @@ export class AureliaFrontierRuntimeDirector {
       // the starting meadow awake, no matter how many P-cycles preceded it.
       this.zoneRegistry.reset();
       this.bindFrontierSystems();
+      // Auto-discover the starting waypoint (Sunwell Meadow) on mode entry.
+      // This waypoint is the player's home anchor and should be available immediately.
+      this.config.worldRuntime.markWaypointDiscovered?.('waypoint_sunwell_meadow');
     }
     if (!active) {
       this.respawning = false;

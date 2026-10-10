@@ -77,14 +77,125 @@ interface CacheEntry {
   readonly originNormalized: boolean;
 }
 
-/** Loaded `.glb`s, by asset key. Holds GPU buffers for the session's lifetime. */
-const cache = new Map<string, CacheEntry>();
+/**
+ * A bounded map whose insertion order is recency.
+ *
+ * The eviction policy the asset caches need: a read re-inserts the
+ * entry, so eviction drops the LEAST recently used. `onEvict` is the
+ * hook that makes eviction more than a `Map.delete` — for the model
+ * cache it disposes the GPU resources the evicted entry owns, which is
+ * the exact work `clearGltfModelCache` performs at teardown.
+ *
+ * `undefined` is not a storable value; use `has` to probe for a key
+ * that may hold one.
+ */
+export class BoundedCache<K, V> {
+  private readonly entries = new Map<K, V>();
+  private evictionCount = 0;
 
-/** In-flight loads, so N entities asking for the same key issue one request. */
+  constructor(
+    private readonly maxEntries: number,
+    private readonly onEvict?: (key: K, value: V) => void,
+  ) {}
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  /** How many entries have been evicted — the leak, made observable. */
+  get evictions(): number {
+    return this.evictionCount;
+  }
+
+  get(key: K): V | undefined {
+    const value = this.entries.get(key);
+    if (value === undefined) return undefined;
+    // Re-insert to mark as most recently used.
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+
+  has(key: K): boolean {
+    return this.entries.has(key);
+  }
+
+  set(key: K, value: V): void {
+    // Re-setting an existing key is a refresh, not growth.
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    while (this.entries.size > this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestValue = this.entries.get(oldestKey);
+      this.entries.delete(oldestKey);
+      this.evictionCount += 1;
+      if (oldestValue !== undefined && this.onEvict) {
+        this.onEvict(oldestKey, oldestValue);
+      }
+    }
+  }
+
+  delete(key: K): boolean {
+    return this.entries.delete(key);
+  }
+
+  /**
+   * Empties the cache and resets the eviction count: a cleared
+   * cache is a fresh one, and the count describes the window
+   * since the last clear, not the process lifetime. Callers that
+   * want the lifetime number snapshot it before clearing.
+   */
+  clear(): void {
+    this.entries.clear();
+    this.evictionCount = 0;
+  }
+
+  keys(): IterableIterator<K> {
+    return this.entries.keys();
+  }
+
+  values(): IterableIterator<V> {
+    return this.entries.values();
+  }
+}
+
+/**
+ * How many loaded authored models stay resident.
+ *
+ * The authored layer is an override for a procedural library — the
+ * common session holds zero or a handful of keys. The bound exists
+ * for the authoring session that places one model per brush for
+ * hours: without it, every distinct key ever loaded stays on the GPU
+ * for the session's lifetime, which is the leak this cache had.
+ */
+export const MAX_CACHED_MODELS = 32;
+
+/**
+ * How many load reports stay resident.
+ *
+ * Reports are pure data (a few strings), but they are written for
+ * EVERY key ever asked about — including every procedural key whose
+ * `.glb` is absent, which is most keys — so an unbounded map grows
+ * with the level's key count, not with the authored set.
+ */
+export const MAX_MODEL_REPORTS = 512;
+
+/** Loaded `.glb`s, by asset key. Evicts the least recently used at `MAX_CACHED_MODELS`. */
+const cache = new BoundedCache<string, CacheEntry>(
+  MAX_CACHED_MODELS,
+  (_key, entry) => disposeEntry(entry),
+);
+
+/** In-flight loads, so N entities asking for the same key issue one request.
+ *
+ * Self-bounding: a key is deleted the moment its load settles, so
+ * this map's size is the count of concurrent distinct loads, not the
+ * count of keys ever seen. */
 const pending = new Map<string, Promise<CacheEntry | null>>();
 
-/** Last report per key, for the model browser and boot diagnostics. */
-const reports = new Map<string, GltfModelReport>();
+/** Last report per key, for the model browser and boot diagnostics. FIFO-bounded at `MAX_MODEL_REPORTS`. */
+const reports = new BoundedCache<string, GltfModelReport>(MAX_MODEL_REPORTS);
 
 /**
  * The slice of `GLTFLoader` this module uses.
@@ -476,6 +587,37 @@ export function listLoadedGltfModelKeys(): string[] {
 }
 
 /**
+ * Disposes the GPU resources one cached entry owns: geometry,
+ * and every material together with its textures.
+ *
+ * Shared by teardown (`clearGltfModelCache`) and eviction:
+ * eviction is the same operation at a smaller scale — the
+ * entry leaves the map and its buffers leave the GPU.
+ *
+ * Instances already handed out are clones that SHARE these
+ * buffers, so a renderer still holding one will re-upload from
+ * the surviving JS-side attributes on its next draw — the same
+ * contract `clearGltfModelCache` documents. Callers that want
+ * no re-upload must clear their meshes first.
+ */
+function disposeEntry(entry: CacheEntry): void {
+  entry.prototype.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.geometry?.dispose();
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      if (!material) continue;
+      // Textures are cloned per key alongside the material; walk the maps so
+      // a texture-heavy GLB does not keep its bitmaps resident.
+      for (const value of Object.values(material as unknown as Record<string, unknown>)) {
+        if (value instanceof THREE.Texture) value.dispose();
+      }
+      material.dispose();
+    }
+  });
+}
+
+/**
  * Releases every cached model.
  *
  * Required before a GPU-context reset and at teardown. Does not touch
@@ -485,22 +627,31 @@ export function listLoadedGltfModelKeys(): string[] {
  */
 export function clearGltfModelCache(): void {
   for (const entry of cache.values()) {
-    entry.prototype.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.geometry?.dispose();
-      const materials = Array.isArray(object.material) ? object.material : [object.material];
-      for (const material of materials) {
-        if (!material) continue;
-        // Textures are cloned per key alongside the material; walk the maps so
-        // a texture-heavy GLB does not keep its bitmaps resident.
-        for (const value of Object.values(material as unknown as Record<string, unknown>)) {
-          if (value instanceof THREE.Texture) value.dispose();
-        }
-        material.dispose();
-      }
-    });
+    disposeEntry(entry);
   }
   cache.clear();
   pending.clear();
   reports.clear();
+}
+
+/**
+ * The cache's own numbers — the leak, made observable.
+ *
+ * `cachedModels` approaching `MAX_CACHED_MODELS` with a climbing
+ * `modelEvictions` is the authored-content churn this bound exists
+ * to cap; `reports` approaching `MAX_MODEL_REPORTS` is a level
+ * touching more distinct keys than the report history holds.
+ */
+export function getGltfModelCacheStats(): {
+  cachedModels: number;
+  pendingLoads: number;
+  reports: number;
+  modelEvictions: number;
+} {
+  return {
+    cachedModels: cache.size,
+    pendingLoads: pending.size,
+    reports: reports.size,
+    modelEvictions: cache.evictions,
+  };
 }

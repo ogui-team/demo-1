@@ -32,6 +32,9 @@ export * from './frontier-zone-loot';
 // thing you travel for. Station positions are world content, so they live
 // here with the zone table rather than in a client UI.
 export * from './frontier-soulstones';
+// The waypoint teleport network — Diablo-2-style obelisks you discover
+// by walking to them, then teleport between discovered ones.
+export * from './frontier-waypoints';
 // Gold is a VOCABULARY, and the vocabulary was written out on both sides with a
 // comment on each promising they were kept in step. Nothing was. It is here now
 // so that `itemCatalog` and `AureliaEconomyService` import one list instead of

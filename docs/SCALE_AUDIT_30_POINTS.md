@@ -1,4 +1,4 @@
-# SCALE AUDIT — 30-Punkte-Bibel gegen die AURELIA-Engine
+﻿# SCALE AUDIT — 30-Punkte-Bibel gegen die AURELIA-Engine
 
 **Datum:** 2026-10-03
 **Methode:** Datei-Audit (grep + read), kein Terminal. Keine Live-Messung, keine Performance-Profiling-Zahlen.
@@ -22,6 +22,195 @@ datierter Ausgangspunkt stehen. **Stand 2026-10-05:** GUT 7 · TEILWEISE 14 · F
 
 > **Punkt 17 war der einzige dieser drei, der das Spiel verändert hat.** Alles andere auf dieser
 > Liste ist Framerate, Bandbreite oder Politur. Er war auch der einzige, der ein Exploit war.
+
+## Nachtrag — 2026-10-09: Punkt 12, Dispose-Seite geschlossen
+
+Der Level-Teardown (`clearActiveLevelHelper`) behauptete, alles
+unter der Level-Gruppe zu entladen — und tat es für Meshes und
+Linien. Bei **Sprites** griff dieselbe Regel zweimal falsch:
+
+1. `THREE.Sprite` trägt als `geometry` das **modulweit geteilte**
+   Quad von three.js (`_geometry` in `Sprite.js`). Die Traverse
+   hat es pro Label (~20) `dispose()`t — eine Shared Resource, die
+   keinem Level gehört, und jeder noch lebende Sprite (Health-Bar,
+   Pickup-Prompt) wird zum Re-Upload gezwungen.
+2. `material.dispose()` entlässt **nicht** die `map`. Die
+   `CanvasTexture` pro Label (512×96, GPU-Upload) überlebte
+   jeden P-Toggle-Rebuild.
+
+Behoben: Sprite-Zweig **vor** der geometry-Keyed-Regel in
+`ClientWorldRuntimeCoordinatorHelpers.ts` — Shared-Geometry
+wird übersprungen, Material und `CanvasTexture`-Map werden
+entlassen (`instanceof THREE.CanvasTexture` als
+Eigentums-Guard: eine gecachte `Texture` gehört nicht dem
+Level). Die Atlas-Hälfte des Punktes bleibt offen.
+
+Beleg: `test/client/engine/runtime/
+ClientWorldRuntimeCoordinator.levelTeardown.test.ts` (3 Tests,
+mutationsgeprüft — Zweig entfernt → Texture-Dispose 0×;
+Shared-Geometry-Dispose → rot; Guard entfernt → Nicht-Canvas-Map
+wird entlassen). Doctrine: `docs/AGENT_DOCTRINE.md` §1,
+„The texture the material owned".
+
+## Nachtrag — 2026-10-10: Punkt 14 (Boids/Flocking) geschlossen
+
+Der Audit-Befund „Nur Separation, kein Flocking" war zur
+Hälfte ein Datenmodell-Problem: die Infrastruktur existierte,
+aber nichts las sie.
+
+- `FrontierCrowdActor.headingX/Z` wurden in `pushActor`
+  entgegengenommen und im SoA gespeichert — mit Docblock
+  „Used for alignment (boids)" — aber der Solve las sie nie.
+- `FRONTIER_CROWD.cohesionWeight` (0.15) und
+  `alignmentWeight` (0.1) standen im Vertrag, mit Docblocks
+  „stick together" / „move together" — aber kein Code las sie.
+- Der Producer (`FrontierPackSystem.fillCrowdFrame`) fütterte
+  keine Headings; ohne echte Headings würde Alignment alle
+  Mobs nach Osten ziehen (der Default ist (1, 0)) — der
+  Producer war also nicht „zu ergänzen", sondern **musste**
+  ergänzt werden, bevor der Solve sicher eingeschaltet werden
+  kann.
+
+Behoben: beides. Der Solve läuft im selben 3×3-Walk, gated
+durch `FRONTIER_CROWD.flockRadiusMeters` (2.0 = eine Zelle —
+der Radius ist auf eine Zelle gekappt, weil der 3×3-Walk sonst
+Paare am Fensterrand verfehlen würde), und die Kräfte werden in
+die **pre-Relaxation-Summe** gefaltet: Relaxation, harter
+Schritt-Clamp und die NaN-Unmöglichkeit gelten unverändert.
+`fillCrowdFrame` füttert `cos/sin(mobWanderHeading[slot])` —
+die echte Facing-Richtung für jeden Zustand, der auf dem
+Wander-Heading steuert, und die letzte Facing für die Zustände,
+die anders steuern (Chase/Return), wo der Alignment-Nudge
+(≈0,03 m/Frame) weit unter der Chase-Geschwindigkeit liegt.
+
+Der Nudge-Kanal ist derselbe wie bei der Separation:
+`apply()` → `onResolved` (Versatz, Clamp 0,45 m) →
+`captureSeparation(dt)` skaliert zu m/s →
+`getSeparationVelocity` → Bridge → Velocity-Nudge — die
+CollisionAuthority läuft danach auf dem kombinierten Schritt,
+also bleibt die Autorität bei der Kollision.
+
+Belege: `test/client/engine/gameplay/
+FrontierCrowdSystem.flocking.test.ts` (7 Tests: Kohesion,
+Alignment, Radius-Grenze, Isolat, Clamp, Determinismus,
+Debug-State — mutationsgeprüft: Gate weg → 2 rot; Early-Out
+zurück → 2 rot) und die In-Browser-Suite Check F (F1–F4,
+`?test=crowd`). 89 Frontier-Tests am Client grün,
+`validate:architecture` 0 Fehler.
+
+## Nachtrag — 2026-10-10: Punkte 15, 19, 28 — Diagnosen korrigiert
+
+Drei Punkte blieben nach dem Durchgang der offenen Liste
+als „Lücken" stehen, bei denen die Lücke nicht dort ist,
+wo der Audit sie sah. Kein Code wurde für diese drei
+geändert — die Korrektur ist die Arbeit.
+
+**Punkt 28 (PRNG Map-Seeds).** `hash2` ist seed-los,
+aber nicht vergessen: die Koordinaten-Seele IST die
+Designentscheidung. `getDeterministicSurfaceHeight` ist
+dokumentiert PURE, weil der Server
+(`CollisionAuthoritySystem`) und die Client-Vorhersage
+dieselbe Höhe aus denselben Argumenten brauchen — ein
+Modul-Seed, den beide Seiten bei jedem Map-Load identisch
+setzen müssen, würde genau die Eigenschaft einbüßen, für
+die die Funktion in `packages/shared-contracts` lebt. Und
+es gibt genau eine Aurelia-Map, deren Terrain sich
+überhaupt unterscheiden könnte. Ein pro-Map-Seed ist nur
+dann ein echter Gewinn, wenn eine zweite Aurelia-Map
+existiert — bis dahin ist der „Fehler" das korrekte
+Verhalten. (Dasselbe Muster wie Punkt 21: die Diagnose
+war statisch richtig und kontextuell falsch.)
+
+**Punkt 19 (FBO Blood-Splatting).** Das Faden ist kein
+Bug, sondern die dokumentierte Trade-off-Entscheidung im
+Header von `BloodSplatField.ts`: Persistenz kostet ein
+Ping-Pong-FBO, einen Fade-Pass und ein manuelles Clear
+bei jedem Moduswechsel — gegen einen 16-Splat-Pool mit
+14 s Lebensdauer. Die Technik des Punktes (deferred
+Depth-Reconstruction) existiert und ist exakt.
+
+**Punkt 15 (Deferred Decals).** Die Mechanik ist bereits
+generisch (`radius`/`lifetime`/`seed` pro Splat; das
+Pixel-Shading malt überall, wo die rekonstruierte
+Weltposition liegt). Was fehlt, ist ein **Verbraucher** —
+ein Spielsystem, das Bodenzonen malt. Keines existiert
+(drift_bomb ist eine Scoreboard-Mechanik ohne Zonen).
+Eine AoE-Decal-API ohne Aufrufer zu bauen wäre das
+Unwired-Primitive-Muster, das dieser Audit selbst bei
+Punkt 21 als bewusste Nicht-Entscheidung dokumentiert hat.
+
+**Damit ist die offene Liste vollständig triagiert:**
+jeder verbleibende Punkt ist entweder bewusst nicht gebaut
+(4, 8, 15, 19, 21, 27, 28), default-off-Verdrahtung (7),
+oder ein großer Strukturbau (1 SoA-vs-OOP, 6
+Binärprotokoll, 20 WebRTC, 22 Fixpunkt-Arithmetik, 29
+IndexedDB-VFS, 30 WASM-SIMD), der eine eigene
+Designentscheidung und einen eigenen Termin braucht.
+
+## Nachtrag — 2026-10-10: Punkt 6 (Binäres Netzprotokoll) — Codec gebaut, default off
+
+Der Befund „100 % JSON" war richtig, aber die halbe
+Gegenseite existierte schon: `encodeSnapshotBinary` im
+Server (`server/src/snapshot/BinarySnapshotCodec.ts`) war
+ein funktionierender Encoder **ohne Verbraucher** — der
+Client konnte die Frames nicht lesen, und `SNAPSHOT_BINARY=1`
+hat Frames ausgeliefert, die in `JSON.parse` starben. Das
+Repo wusste das und hatte die Bedingung selbst dokumentiert:
+„a client decoder that round-trips type/velocity (still to be
+written)".
+
+Geliefert:
+
+- Das Format wohnt jetzt in `packages/shared-contracts`
+  (`snapshot/BinarySnapshotCodec.ts`) — EINE Quelle der
+  Wahrheit für beide Seiten. Der Server-import zeigt
+  dorthin; der Node-Buffer-Spike ist gelöscht. Kein
+  `Buffer`, sondern `Uint8Array`/`DataView`: dieselben Bytes
+  in Browser und Node.
+- Der Decoder round-trippt alles, was der Client liest:
+  `type` und `velocity` (die Felder des Gates), außerdem
+  alle Header-Identity-Felder (`localPlayerId`, `ack`,
+  `lastProcessedInput`, `lastProcessedInputTick`,
+  `schemaVersion`, `deltaMode`, `positionHash`).
+- **Completeness-Guard**: trägt ein Entity einen Key
+  außerhalb der Whitelist (`equipment`,
+  `statusMovementModifier`, …), liefert der Encoder null und
+  die GANZE Nachricht geht als JSON raus. Kein stiller
+  Feldverlust ist das Designziel, nicht ein Review-Schritt.
+- Der Client empfängt Binär (`binaryType = 'arraybuffer'`,
+  Magic-Check, `decodeSnapshotBinary`) und geht durch
+  **denselben** Dispatcher wie Text — die Downstream-Pipeline
+  ist encodings-agnostisch.
+- Default OFF (`SNAPSHOT_BINARY=1`), genau wie
+  `SNAPSHOT_ENTITY_DELTA` — der Flag entscheidet nur, was der
+  SERVER schickt; der CLIENT decodiert Binär bedingungslos,
+  sobald es ankommt (das ist die Sicherheit, die den Flag
+  überhaupt abschaltbar macht). Die binäre Variante liefert
+  ihren Beweis erst in einer Zwei-Browser-Messung. Ehrliche
+  Reichweite: der Gewinn liegt auf den Sparse-Delta-Records
+  (`{id, position}`), weil Voll-Records per Guard nach JSON
+  zurückfallen.
+
+**Punkt 22 NICHT in den Codec gezwungen**: die Idee lag
+nahe, die Positionsquantisierung als ersten
+Fixed-Point-Konsumenten mitzubauen. Sie ist abgelehnt: der
+bestehende Pfad trägt float64-Positionen bis zur
+Kollisionsautorität, und ein Quantisierungsschritt an der
+Leitung wäre eine stille Präzisionsänderung an einem
+Authority-Pfad — genau die Klasse von Nebenwirkung, die
+dieses Audit an anderer Stelle teuer bezahlt hat. `Fixed`
+bleibt ungenutzt, bis ein Simulationskonsument es braucht.
+
+Belege: `test/client/network/SnapshotBinaryCodec.test.ts`
+(13 Tests: Voll-Round-Trip, Per-Feld-Presence-Canary,
+Sparse-Record, Completeness-Fallback, Header-Layout,
+Hostile-Input-Abweis, Determinismus,
+Binär-kleiner-als-JSON, Leer-Heartbeat —
+mutationsgeprüft: Guard weg → 1 rot, Versionscheck weg →
+1 rot, Presence-Bit weg → 3 rot). 64/64 Server-Snapshot- und
+Netzwerk-Tests, 31/31 Client-MultiplayerClient-Tests,
+`npm run type-check` sauber (Server + Client), Doctrine-Gate
+0 Fehler.
 
 ---
 
@@ -163,10 +352,11 @@ Der beste Punkt der Engine.
 - **Frustum:** `VisibilitySystem` mit `Frustum` + `Matrix4` pro Zelle.
 - **Vision-Cap:** `FrontierVisibilitySystem` — `candidateIds: Uint32Array(1024)`.
 
-**Die Schwachstellen:**
+**Die Schwachstellen (2026-10-09 korrigiert — zwei Befunde waren falsch):**
 - Drei parallele Spatial-Strukturen. `SpatialGridSystem` ist `Map<string, SpatialCell>` mit `Set<string>` und `THREE.Box3` pro Zelle, `update()` iteriert **alle** Entities mit String-Hash-Vergleich → O(n) global. Dessen Dateikopf sagt selbst: *"a debug/overlay structure, not a hot-path one"*.
-- `SpatialPartitionSystem` (`cellSize = 16`, `syncInterval = 0.1`) ist ein totes Duplikat zu `SpatialGridSystem` (`cellSize = 64`).
-- `SpatialGridSystem` hat **keine `queryRadius`-Methode** — alle Konsumenten laufen über Zell-Iteration.
+- ~~`SpatialPartitionSystem` (`cellSize = 16`, `syncInterval = 0.1`) ist ein totes Duplikat zu `SpatialGridSystem` (`cellSize = 64`).~~ **Falsch.** `SpatialPartitionSystem` ist kein Duplikat und nicht tot: es ist die Struktur **mit** der räumlichen Abfrage (`queryRadius`, `getRelevantEntityIds`, `updateEntry`, `markUsed`), wird in **beiden** Bootstraps konstruiert (`EngineBootstrapper.ts:331`, `EngineBootstrapCore.ts:307`, je `new SpatialPartitionSystem(16)`), über `EngineRuntimeApi.getSpatialPartitionSystem()` exportiert und von `CharacterActorSystem.collectCandidateIds` konsumiert (`game/CharacterActorSystem.ts:213` — die räumliche Kandidatenauswahl gegen `detectionRange + 4` statt der Volliteration). Die räumliche Branch ist in der Bootstrap-Verdrahtung dormant, weil `phase3-gameplay.ts:161` `profiles: []` übergibt — verdrahtet, aber ohne Profile inaktiv, was anderes ist als tot. Die Audit-Verwechslung kam von den ähnlichen Namen: das „debug/overlay"-System ist `SpatialGridSystem`, das Abfrage-System ist `SpatialPartitionSystem`.
+- ~~`SpatialGridSystem` hat **keine `queryRadius`-Methode** — alle Konsumenten laufen über Zell-Iteration.~~ **Falsch zugeordnet.** Kein `queryRadius` auf `SpatialGridSystem` stimmt, aber der Konsument (`CharacterActorSystem`) läuft eben NICHT über Zell-Iteration — er läuft über `SpatialPartitionSystem.getRelevantEntityIds`, wenn Profile existieren. `SpatialGridSystem` ist die Overlay-Struktur, deren Fehlen einer Abfrage-Methode niemand vermisst, solange er nicht den Hot-Path bedient.
+- ~~**Was tatsächlich bleibt:** `phase3-gameplay.ts` übergibt `profiles: []`, also läuft die Kandidatenauswahl für Character-Actors im gebooteten Spiel über die All-Entities-Fallback (`CharacterActorSystem.ts:220`) — die `O(n)`-Iteration, die die räumliche Struktur vermeiden sollte.~~ **Geschlossen 2026-10-09** — die Profile selbst sind noch nicht authored (Gameplay-Datenarbeit, keine Code-Lücke), aber der *Kosten* der leeren Verdrahtung ist weg: `collectCandidateIds` kehrt bei `profiles.length === 0` sofort zurück (`CharacterActorSystem.ts:213`), statt jede Entity zu holen und an `resolveProfile` zu verwerfen. **Beleg:** `test/client/gameplay/CharacterActorSystem.profiles.test.ts` (4 Fälle), mutationsgeprüft: Early-Out entfernt → die Fallback-Iteration läuft wieder (Test rot); Partition-Query deaktiviert → Test rot.
 
 ---
 
@@ -327,21 +517,84 @@ Kein Worker für Physik, Pathfinding oder AI. **`Atomics.*` kommt im Repo nicht 
 - `TerrainChunkStore.dispose()` — *"Every mesh is disposed, not merely hidden: a hidden `Mesh` still holds its geometry and material on the GPU"*. Geometrie disposed, Material **nie** (das ist geteilt). Alle `dispose()` idempotent mit Flag.
 - `TerrainChunkPool.selftest.ts` prüft `pool: dispose is idempotent`; `TerrainResidencyPolicy.selftest.ts` hat >50 Fälle inkl. *"stale copy of the packing evicts the wrong chunks"*.
 
-**Das Leck:** Der LRU existiert nur für Pathfinding.
+**Das Leck (2026-10-09 geschlossen):** Der LRU existiert nur für Pathfinding —
+und die Asset-Caches waren unbeschränkt.
 - `PathfindingSystem.ts` — echter LRU via Insertion-Order (`pathCache.delete(this.pathCache.keys().next().value)`), korrekt, plus `clear()` an 4 Stellen.
-- `GltfModelCache.ts` — **kein LRU**. `Map<string, CacheEntry>` mit dem Kommentar *"Holds GPU buffers for the session's lifetime"*. Kein Eviction, kein `maxEntries`. `reports` und `pending` ebenfalls unbegrenzt. Es gibt eine `dispose`-Helferfunktion (Geometrie + Texturen + Material) — die wird aber **nicht** für Cache-Eviction verwendet.
-- `ResourceManager.ts` — `soundCache: Map<string, ArrayBuffer>`, ebenfalls unbegrenzt.
-- Kein globales Budget über alle GPU-Ressourcen.
+
+> **Nachtrag 2026-10-09 — die Asset-Seite ist geschlossen.** Das Leck
+> war real, und der Wachstumstreiber war banal:
+> `createBestAvailableInstance` feuert für jeden ungeladenen Key ein
+> `loadGltfModel` an, und jeder Key ohne `.glb` — also die meisten, die
+> Bibliothek ist prozedural — schreibt einen `missing`-Report, den nie
+> jemand entfernt. Über eine lange Session wachsen die Maps mit der
+> Key-Zahl des Levels, nicht mit dem authored-Set.
+>
+> - `GltfModelCache.ts` — `cache` und `reports` sind jetzt
+>   `BoundedCache`-Instanzen (eigene Klasse in derselben Datei):
+>   insertion order = recency, ein Read re-insertet, bei Cap wird der
+>   LRU evicted. `cache` evicted mit `disposeEntry` — exakt die
+>   Geometrie-/Material-/Textur-Entsorgung, die
+>   `clearGltfModelCache` bei Teardown macht, jetzt auch pro Eviction
+>   (Cap 32). `reports` ist FIFO-bounded bei 512 (reine Daten, kein
+>   GPU-Risiko). `pending` war nie ein Leak: ein Key wird im Moment
+>   des Load-Endes gelöscht, die Map-Größe ist die Zahl der
+>   gleichzeitigen Loads, nicht der jemals gesehenen Keys.
+> - `ResourceManager.ts` — **Korrektur des Audits:** `soundCache` war
+>   nie unbegrenzt. `unloadResource` löscht den Eintrag beim GC
+>   (refCount 0 + `unloadDelayMs` abgelaufen, alle 0,5 s), `dispose()`
+>   räumt auf. Der Audit-Befund „ebenfalls unbegrenzt" ist überholt.
+> - Diagnostik: `getGltfModelCacheStats()` — `cachedModels`,
+>   `pendingLoads`, `reports`, `modelEvictions`. Ein steigender
+>   `modelEvictions`-Zähler bei vollem Cache ist der churn, den die
+>   Grenze kappt.
+> - **Beleg:** `test/client/gameplay/assets/GltfModelCache.eviction.test.ts`
+>   (9 Fälle): BoundedCache-Policy (Cap, LRU-Refresh, Refresh-per-set,
+>   onEvict-nach-Entfernung, Eviction-Zähler) plus Integration über den
+>   echten `loadGltfModel`-Pfad mit gestubtem `fetch` — die
+>   `historyApiFallback`-Antwort für 600 missing Keys (Reports ≤ 512,
+>   ältester evicted) und ein minimal gültiges GLB für die Modell-Cap
+>   (32 gehalten, 5 Evictions, evicted Keys fallen zurück auf das
+>   prozedurale Template). **Mutationsgeprüft:** LRU-Refresh entfernt →
+>   2 Tests rot; Eviction-Schleife entfernt → 9/9 rot.
+>
+> **Was bleibt:** kein globales GPU-Budget über alle Ressourcen hinweg
+> (GltfModelCache, AssetLoader, SurfaceTextureLibrary …). Jede einzelne
+> Map ist jetzt bounded; die Querschnitts-Summe ist weiterhin offen.
 
 ---
 
 ## TEIL 2 — Gameplay-Systeme
 
-### 11. Vector Flow Fields — FEHLT
+### 11. Vector Flow Fields — ~~FEHLT~~ · **Geschlossen 2026-10-09**
 
-Null Treffer für `flowField`, `FlowField`, `vectorField`, `flow_field`.
+> **Nachtrag 2026-10-09:** gebaut, in `PathfindingSystem` selbst (das Grid
+> gehört ihr; ein zweiter Owner desselben (x,z)→Kosten-Mappings wäre ein
+> `duplicate-mapping-ownership`-Verstoß) — langform in
+> `docs/SESSION_HANDOFF_2026-10-05.md` §8. Kurzform:
+>
+> - **Dijkstra vom Ziel** (`_computeFlowField`): ein Sweep preist jede Zelle,
+>   ein zweiter faltet den billigsten Nachbarn in den Abwärtsschritt
+>   (`stepX/stepZ: Int8Array`). Deterministisch: DIRS-Reihenfolge,
+>   Heap-Tiebreak auf Zellindex, First-Cheapest im Fold.
+> - **Graduierung** (`FLOW_FIELD_GRADUATION_MISSES = 2`): ein Agent mit
+>   einzigartigem Ziel bleibt auf A* — die Dijkstra preist das ganze Grid,
+>   A* nur den Korridor. Der zweite Cache-Miss zum selben Ziel ist der
+>   Beweis, dass das Ziel geteilt ist (N Mobs → ein Feld statt N A*-Runs
+>   pro Repath-Tick). Das Feld wird **nach** dem eigenen Pfad des Agenten
+>   gebaut, der die Graduierung auslöst.
+> - `flowDirection(start, end)` — O(1)-Steering-Antwort für Crowd-Mitglieder
+>   ohne Wegpunkt-Liste.
+> - **Invalidierung** zusammen mit dem Pfad-Cache (`markBlocked`,
+>   `rebuildFromStaticColliders`, `destroy`) — ein Feld preist Zellen, die
+>   nach einem Grid-Edit nicht mehr begehbar sind.
+> - Diagnostik: `flowFieldSize/Hits/Builds` in `getStaticGridDiagnostics()`.
+>
+> **Beleg:** `test/client/engine/gameplay/systems/PathfindingSystem.flowField.test.ts`
+> (9 Fälle), mutationsgeprüft: Feld-Lesezugriff deaktiviert → Graduierungstest
+> rot; Invalidierung entfernt → Invalidierungstest rot. 180/180 Gameplay-Tests
+> grün.
 
-Was da ist, ist **A\* pro Entity** mit Cache:
+Was da war, ist **A\* pro Entity** mit Cache:
 - `PathfindingSystem.findPath()` — echter A\* (`_astar`), LRU-Cache auf `sgx,sgz->egx,egz`, String-Pulling.
 - `DummyEnemySystem` refresht A* pro Entity, im `reduced`-Tier alle 0.9–1.3 s.
 
@@ -701,19 +954,42 @@ Für pixelgenauen Lockstep braucht es einen echten `Fixed`-Typ mit `fpMul`/`fpDi
 
 ---
 
-### 24. Continuous Collision Detection (CCD) — TEILWEISE (echter Sweep existiert, aber in einer Spielslice)
+### 24. Continuous Collision Detection (CCD) — **Geschlossen** (Hauptpfad sub-stepped; Audit war überholt)
+
+> **Nachtrag 2026-10-09:** Der Audit-Befund „Im Hauptpfad ist die
+> Lücke real" ist überholt. `CollisionAuthoritySystem.resolveMovement()`
+> sub-stept jetzt: die Bewegung wird in Chunks von höchstens
+> `PHYSICS_CONSTANTS.CCD_MAX_SUB_STEP = 0.35` aufgeteilt
+> (`steps = ceil(travel / maxStep)`) und jeder Chunk läuft die volle
+> Leiter (Heightfield, Y-Floor, Position, Axis-Slide, Dynamic-Escape,
+> Origin) als `_resolveSingleStep`. Die Akkumulation ist die
+> load-bearing Hälfte: `_resolveSingleStep` liefert den **akzeptierten
+> Delta** des Chunks, nicht eine Position — ein Chunk, der an einer
+> Wand stoppt, kürzt die restliche Strecke, statt sie am Ziel vorbei
+> zu teleportieren. Derselbe 0.35-Wert wie `VoxelBodyPhysics`'
+> `MAX_SUB_STEP`: der Slice-Solver wurde in die geteilten Konstanten
+> promoted, genau wie der Audit es forderte.
+>
+> Ein 90-m/s-Projektil macht jetzt 5 Sub-Steps pro Frame statt einen
+> 1,5-m-Sprung — die Body-Klasse, die einen 1–2 m dünnen Collider
+> durchdringt, ist weg.
+>
+> **Beleg:** `test/network/CollisionAuthoritySystem.ccd.test.ts`
+> (dedizierte Suite, 8 Fälle, grün) + `test/network/CollisionAuthoritySystem.test.ts`.
+>
+> **Was bleibt (anders als der Audit):** `RapierPhysicsKernel` hat
+> weiter kein `setCcdEnabled` — aber Rapier ist nicht der
+> Aurelia-Hauptpfad (die Bewegung autorität ist
+> `CollisionAuthoritySystem`, siehe oben); der Rapier-Kernel ist die
+> Minecraft-Slice-Physik.
 
 Drei Systeme, unterschiedlich reif:
 
 | System | CCD? |
 |---|---|
-| `RapierPhysicsKernel.ts` | **Nein.** Erzeugt `RigidBodyDesc` + `ColliderDesc`. `setCcdEnabled` / `ccdEnabled` / `.ccd` → **0 Treffer im ganzen Repo.** `world.step()` ohne Fixed-Timestep/Substep. Raycasts punktuell. |
-| `CollisionAuthoritySystem.resolveMovement()` | **Nein.** Rechnet **einmal** auf das Ziel: `currentPosition.x + desiredMovement.x`. Keine Subdivision, kein Sweep. Broadphase ist gut (8-m-Grid über XZ mit `Uint32Array`-Scratch), aber das ist Broadphase, nicht CCD. |
-| `VoxelBodyPhysics.ts` (minecraft_slice) | **Ja.** `MAX_SUB_STEP = 0.35`, `steps = ceil(longest / MAX_SUB_STEP)`, Face-Snap. |
-
-**Der einzige echte Sweep-Solver liegt in einer Slice, die nicht der Aurelia-Hauptpfad ist.** Im Hauptpfad ist die Lücke real: ein Projektil mit 90 m/s macht bei 60 Hz 1,5 m pro Frame — genau die Body-Klasse, die einen 1–2 m dünnen Collider durchdringt.
-
-Der Sweep-Code in `VoxelBodyPhysics` zeigt, dass die Lösung im Repo schon einmal geschrieben wurde. Er ist nur nicht promoted worden.
+| `RapierPhysicsKernel.ts` | **Nein.** Erzeugt `RigidBodyDesc` + `ColliderDesc`. `setCcdEnabled` / `ccdEnabled` / `.ccd` → **0 Treffer im ganzen Repo.** `world.step()` ohne Fixed-Timestep/Substep. Raycasts punktuell. — aber nicht der Aurelia-Bewegungspfad. |
+| `CollisionAuthoritySystem.resolveMovement()` | **Ja.** Sub-stepped mit Delta-Akkumulation, `PHYSICS_CONSTANTS.CCD_MAX_SUB_STEP = 0.35`. Siehe Nachtrag oben. |
+| `VoxelBodyPhysics.ts` (minecraft_slice) | **Ja.** `MAX_SUB_STEP = 0.35`, `steps = ceil(longest / MAX_SUB_STEP)`, Face-Snap. — der Ursprung des promote ten Werts. |
 
 ---
 
@@ -888,7 +1164,7 @@ Das ist der interessanteste Fund in Teil 3: **Punkt 28 und die Terrain-Pipeline 
 | # | Thema | Status | Kernbegründung | Wichtigster Pfad |
 |---|---|---|---|---|
 | 1 | SoA statt OOP | TEILWEISE | Kernel + Frontier-SoA existieren, laufen aber neben aktivem OOP-`EntityManager`/`DummyEnemy` | `1-kernel/core/kernel/EntityRegistry.ts` |
-| 2 | Spatial Hash & Throttling | GUT | Echte SoA-Linked-List, 3-Tier-Throttling, Cell-basierter Sleep/Wake; 2 tote Duplikat-Grids | `frontier/FrontierCrowdSystem.ts` |
+| 2 | Spatial Hash & Throttling | GUT | Echte SoA-Linked-List, 3-Tier-Throttling, Cell-basierter Sleep/Wake; `SpatialPartitionSystem` ist die Abfrage-Struktur (dormant wegen `profiles: []` im Bootstrap, nicht tot); `SpatialGridSystem` die Overlay-Struktur | `frontier/FrontierCrowdSystem.ts` |
 | 3 | Hardware Instancing | TEILWEISE, **Problemursache behoben** | Instancing selbst weiter offen — bei **170 Draw Calls für die gesamte Mob-Bevölkerung** liegt der Gewinn unter der Rauschgrenze. Die Ursache des Würfelproblems war kein fehlendes Instancing, sondern ein **Datenmodell**: `renderData` hatte kein Feld für einen Prefab-Namen. Siehe Nachtrag unten | `FrontierPackPresenter.ts` |
 | 4 | Vertex Animation Textures | **vertagt, mit Auslöser** | Null Treffer bleibt. Aber: 170 Mobs gesamt, 1 Mesh pro Mob, und das Frame ist zu 99 % GPU-bound bei 1,1 fps. Die Kopplung an Punkt 3 war eine Fehlannahme über das Ziel | — (vertagt bis ein Prefab existiert) |
 
@@ -955,29 +1231,29 @@ Eingang, weil eine Wache, die man sich an jeder Aufrufstelle merken muss, an ein
 `test/client/gameplay/DummyEnemySpawnGate.test.ts` prüft auch die beiden Fehlrichtungen: dass die
 Sperre in Singleplayer nicht hängen bleibt und dass ein System ohne Prädikat weiter spawnt.
 | 5 | Floating Origin | GUT | FLOAT64-Origin, Hysterese, Re-Entranz-Guard, Self-Test, `?rebase=0`-Bisektierer | `render/world/RenderOriginShift.ts` |
-| 6 | Binäres Netzprotokoll | FEHLT | 100 % JSON bei 60 Hz; Server serialisiert + parst jeden Tick doppelt | `snapshot/SnapshotBroadcast.ts` |
+| 6 | Binäres Netzprotokoll | **Codec gebaut 2026-10-10, default off** | Beide Seiten sprechen EIN Format: `encodeSnapshotBinary`/`decodeSnapshotBinary` in `packages/shared-contracts` (Uint8Array/DataView, kein Node-Buffer — derselbe Codec im Browser und in Node). Der Client decodiert Binär-Frames in `MultiplayerClient.onmessage` (`binaryType = 'arraybuffer'` + Magic-Check) und dispatched denselben Message-Object-Shape wie der JSON-Pfad, kein Konsument kann die beiden Encodings unterscheiden. Completeness-Guard: ein Entity-Key außerhalb der Whitelist (`equipment`, `statusMovementModifier`, …) → JSON-Fallback der GANZEN Nachricht — kein stiller Feldverlust. Round-trippt `type` und `velocity` (die beiden Felder, die den alten Server-Spike lossy machten) plus alle Header-Identity-Felder (`localPlayerId`, `ack`, `lastProcessedInput(Tick)`, `schemaVersion`, `deltaMode`, `positionHash`). Default OFF (`SNAPSHOT_BINARY=1`), wie `SNAPSHOT_ENTITY_DELTA`: ohne Zwei-Browser-Messung bleibt JSON die korrekte Wahl. Ehrliche Reichweite: der Win liegt auf Sparse-Delta-Records (`{id, position}`); Voll-Records fallen per Design nach JSON zurück | `snapshot/SnapshotBroadcast.ts`, `MultiplayerClient.ts` |
 | 7 | AoI Server-Filtering | TEILWEISE | 72-m-Kugel als O(S×E)-Volliteration; Mob-Packs per `_broadcastAll` an alle | `session/SnapshotFilter.ts` |
 | 8 | Worker / SAB | FEHLT | Infra vorbildlich, aber `new Worker` existiert nirgends; `Atomics` nirgends | `workers/ChunkSeedWorker.ts` |
 | 9 | COOP/COEP | GUT | Dev + Prod (globale MW vor `static`); nur keine `<meta http-equiv>` | `server/src/index.ts:208` |
-| 10 | Chunk-Lifecycle & LRU | GUT/TEILWEISE | Terrain-Pipeline vorbildlich; `GltfModelCache` + `ResourceManager` unbegrenzt | `2-systems/gameplay/systems/assets/GltfModelCache.ts` |
-| 11 | Vector Flow Fields | FEHLT | A* pro Entity + LRU-Cache; kein Flow-Field | `ai/PathfindingSystem.ts:649` |
-| 12 | GPU Loot-Spills | TEILWEISE | Canvas-Sprite pro Text; kein Atlas, kein Ground-Loot-Label, kein Instancing | `AureliaFrontierWorldBuilder.ts:114` |
+| 10 | Chunk-Lifecycle & LRU | **GUT** (Asset-Seite geschlossen 2026-10-09) | Terrain-Pipeline vorbildlich; `GltfModelCache.cache`/`reports` jetzt `BoundedCache` mit LRU-Eviction + `disposeEntry` (Cap 32/512), `getGltfModelCacheStats()`; `ResourceManager.soundCache` war nie ein Leak (GC löscht Einträge). Offen: nur noch das globale GPU-Budget übergreifend | `2-systems/gameplay/systems/assets/GltfModelCache.ts` |
+| 11 | Vector Flow Fields | **Geschlossen 2026-10-09** | Dijkstra-vom-Ziel-Flow-Field in `PathfindingSystem`, Graduierung nach 2 geteilten Misses, O(1)-`flowDirection`, Invalidierung mit dem Pfad-Cache | `ai/PathfindingSystem.ts` |
+| 12 | GPU Loot-Spills | TEILWEISE (Dispose-Seite geschlossen 2026-10-09) | Canvas-Sprite pro Text; kein Atlas, kein Ground-Loot-Label, kein Instancing. **Leak geschlossen:** der Level-Teardown behandelte Sprites falsch — `THREE.Sprite` trägt das modulweit geteilte Quad als `geometry` (wurde mit-entladen) und `material.dispose()` entlässt nicht die `CanvasTexture`-Map (blieb pro P-Toggle-Rebuild in der GPU). Sprite-Zweig in `clearActiveLevelHelper` vor der geometry-Regel: Shared-Geometry übersprungen, Material + Canvas-Map entlassen | `AureliaFrontierWorldBuilder.ts:141`, `ClientWorldRuntimeCoordinatorHelpers.ts` |
 | 13 | Prediction & Reconciliation | **GUT** | Vollständig inkl. serverseitiger Lag-Compensation über History-Frames | `server/src/session/combatValidationRuntime.ts` |
-| 14 | Boids / Flocking | FEHLT | Nur Separation (Anti-Überlappung), kein Flocking; Doku nennt es Boid-Separation | `frontier/FrontierCrowdSystem.ts` |
-| 15 | Deferred Decals | TEILWEISE | Deferred-Splat-Technik existiert (für Blut), aber keine AoE-Flächen existieren | `render/BloodSplatField.ts` |
+| 14 | Boids / Flocking | **Geschlossen 2026-10-10** | Cohesion + Alignment laufen im selben 3×3-Grid-Walk wie die Separation, Wahrnehmungsradius `flockRadiusMeters` (auf eine Zelle gekappt, damit der Walk kein Paar innerhalb des Radius verfehlt), in die **pre-Relaxation-Summe** gefaltet — gleicher Schritt-Clamp, gleiche NaN-Unmöglichkeit. Die Hälften existierten schon: `headingX/Z` wurden in `pushActor` gespeichert und `FRONTIER_CROWD.cohesionWeight/alignmentWeight` standen im Vertrag — aber weder der Solve noch der Producer (`fillCrowdFrame`) nutzten sie. Beide geschlossen: `fillCrowdFrame` füttert `cos/sin(mobWanderHeading[slot])`. Belege: `test/client/engine/gameplay/FrontierCrowdSystem.flocking.test.ts` (7 Tests, mutationsgeprüft) + In-Browser-Suite Check F (F1–F4) | `frontier/FrontierCrowdSystem.ts`, `frontier/FrontierPackSystem.ts` |
+| 15 | Deferred Decals | TEILWEISE, **Lücke ist eine fehlende Spielmechanik, keine Engine-Lücke (korrigiert 2026-10-10)** | Die Technik ist generisch — `spawn()` nimmt beliebige `radius`/`lifetime`/`seed` pro Splat, und das Tiefen-Rekonstruktions-Shading ist flächen-unabhängig (es malt, wo die rekonstruierte Weltposition liegt). Was fehlt, ist kein Renderer, sondern ein **Verbraucher**: kein Spielsystem malt heute Bodenzonen (drift_bomb ist Scoreboard/UI ohne Zonen-Mechanik). Eine AoE-Decal-API ohne Aufrufer wäre genau das Unwired-Primitive-Muster, das Punkt 21 in `docs/UNWIRED_PRIMITIVES.md` geparkt hat | `render/BloodSplatField.ts` |
 | 16 | Bit-Packed Affixes | **AUDIT-FALSCH** | Affixes gingen nie über die Leitung. Der echte Befund war ein SP/MP-Paritätsloch: die Affix-Mechanik hängt an `DUMMY_ENEMY_KILLED` und lief im MP nie. **Geschlossen** — der Server rollt jetzt Affixes für Elite-Gear. Die Bit-Maske selbst bleibt ungenutzt | `actor/FrontierLootTable.ts:190` |
 | 17 | Server Fog of War | **Geschlossen 2026-10-05** | Sichtbarkeits-Gate auf dem Entity-Kanal: Raycast gegen die bereits vorhandene Frontier-Geometrie, plus 1500-ms-Latch gegen das Löschen-Flackern. Default AN, `SERVER_VISIBILITY=0` als Schalter. Mobs fahren auf anderem Kanal und sind nicht Teil davon | `snapshot/ServerVisibility.ts` |
 | 18 | Audio Voice-Manager | **GUT** | Nachtrag 2026-10-05: war TEILWEISE, ist gebaut. Voice-Policy-Tabelle mit Budget+Priorität pro Kategorie, Opfer-Auswahl, Telemetrie. `test/gameplay/AudioVoiceBudget.test.ts` | `audio/AudioEngine.ts:120` |
-| 19 | FBO Blood-Splatting | TEILWEISE | Deferred Depth-Reconstruction ja, aber Splats faden statt zu persistieren | `render/BloodSplatField.ts` |
+| 19 | FBO Blood-Splatting | TEILWEISE, **Fade ist dokumentierte Designentscheidung (korrigiert 2026-10-10)** | Der Header von `BloodSplatField.ts` begründet es: Persistenz braucht ein Ping-Pong-Akkumulations-FBO und einen Fade-Pass, plus manuelles Clear bei jedem Moduswechsel — Aufwand, den ein 16-Splat-Pool mit 14 s Lebensdauer (7 s Voll, 7 s Fade) im Frontierspiel nicht rechtfertigt. Die Rekonstruktion — die eigentliche Technik des Punktes — existiert und ist exakt; unter logarithmischem Tiefenpuffer wird der Pass ehrlich übersprungen statt falsch zu rechnen | `render/BloodSplatField.ts` |
 | 20 | WebRTC P2P | FEHLT | Null Treffer; alles über einen WebSocket | `3-network/network/NetworkTransport.ts` |
 | 21 | WebGPU Compute | **TEILWEISE** (2026-10-04 korrigiert, war `FEHLT`) | Im Frame-Pfad weiter WebGL2 und **null** WebGPU-Tokens im Produktivcode. Aber: vier ausgearbeitete Primitives liegen fertig und unbenutzt da — WGSL-Cull, Staging-Ring, Indirect-Draw-Plan, FrustumCuller — als Entscheidung in `docs/UNWIRED_PRIMITIVES.md` mit Tripwire. Der Blocker ist ein WebGPU-Renderer, nicht die Primitive | `2-systems/render/Renderer.ts:12` |
 | 22 | Fixed-Point Math | TEILWEISE | PCG32/Mulberry32/Hash gut; Simulation in IEEE-754, kein `Fixed`-Typ | `sdk/deterministic-utils.ts:165` |
 | 23 | Hi-Z Occlusion | erledigt, **Restbeleg veraltet** | `DriverOcclusionPass` existiert, in `EngineBootstrapCore.ts:422` verdrahtet, Default aus, per Query-Parameter aktivierbar. Der O(N)-`intersectsSphere`-Loop als *Kostenbeleg* ist überholt: keine Allokation pro Pass mehr (Scratch-Vektor, `CullingSystem.ts:96-99`) und **10 Hz** (`CullingSystem(camera, scene, 0.1)`), nicht pro Frame. Der Zähler, den dieses Audit für den Aufwand benutzt, ist die InstancedMesh-Sektorzahl — nicht die Länge dieser Schleife. | `rendering/CullingSystem.ts:424` |
-| 24 | CCD / Swept Bodies | TEILWEISE | Rapier ohne `setCcdEnabled`; echter Sweep nur in `minecraft_slice` | `physics/RapierPhysicsKernel.ts:112` |
+| 24 | CCD / Swept Bodies | **Geschlossen** (2026-10-09 als schon-geschlossen erkannt) | `resolveMovement` sub-stept mit Delta-Akkumulation (`CCD_MAX_SUB_STEP = 0.35`, promote t aus `VoxelBodyPhysics`); dedizierte Suite `CollisionAuthoritySystem.ccd.test.ts` | `3-network/network/CollisionAuthoritySystem.ts:988` |
 | 25 | Delta-Compression | **verdrahtet, default off** | `computeDelta` war unbenutzt; jetzt im Payload-Pfad, unveränderte Entities als `{id, position}` statt weggelassen. `SNAPSHOT_ENTITY_DELTA=1` | `snapshot/SnapshotBroadcast.ts:419` |
-| 26 | Ring-Event-Bus | TEILWEISE | `ImpactBus` + `KernelCommandQueue` echt zero-alloc; globaler Bus `[...bucket]` | `foundation/EventBus.ts:44` |
+| 26 | Ring-Event-Bus | **erledigt 2026-10-04** | `EventBus.emit` iteriert indiziert über den Live-Bucket (Re-Entranz-sicher, `test/core/EventBus.test.ts`); `ImpactBus` + `KernelCommandQueue` zero-alloc | `foundation/EventBus.ts` |
 | 27 | OffscreenCanvas | **FEHLT, Diagnose korrigiert** | Kein OffscreenCanvas; Worker existiert und wird konstruiert — aber `requestSeed` hat null Aufrufer, weil es keine Seed-Kette gibt. Nicht "ein Aufruf vergessen", sondern die halbe Funktion dahinter fehlt | `workers/ChunkSeedWorkerPool.ts` |
-| 28 | PRNG Map-Seeds | TEILWEISE | PCG32 stark, aber `hash2` seed-los; Welt ist ein PlaneGeometry-Blob | `spatial/aurelia-terrain.ts:226` |
+| 28 | PRNG Map-Seeds | **bewusst koordinatengeseelt (Diagnose korrigiert 2026-10-10)** | `hash2` ist seed-los **absichtlich**: `getDeterministicSurfaceHeight` ist dokumentiert PURE — „no randomness that is not seeded by the coordinates themselves … the property the whole extraction was for". Der Server (`CollisionAuthoritySystem`) importiert dieselbe Funktion; ein pro Map gesetzter Modul-Seed würde Modulzustand in jede Höhen-Abfrage bringen, den beide Seiten bei jedem Map-Load identisch setzen müssen, und es gibt genau **eine** Aurelia-Map (`AURELIA_MAP_ID = 'aurelia_frontier'`), deren Terrain sich unterscheiden könnte. „PlaneGeometry-Blob": die Welt ist ein fbm-Höhenfeld — per Definition eine verdrängte Fläche; Chunking/Streaming ist eine Skalenfrage, keine Korrektheitslücke | `spatial/aurelia-terrain.ts:476` |
 | 29 | IndexedDB VFS | FEHLT | IndexedDB nur als Level-Save; Assets In-Memory-Map; kein KTX2/Draco | `runtime/LevelPersistenceService.ts` |
 | 30 | WASM SIMD | TEILWEISE | Rapier3D-compat bringt WASM-SIMD als Fremd-Dep; kein eigener Kernel, kein Rechenweg-Fallback | `physics/RapierPhysicsKernel.ts:68` |
 

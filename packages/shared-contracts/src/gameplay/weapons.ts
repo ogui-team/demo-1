@@ -1,4 +1,4 @@
-export type WeaponDamageType = 'bullet' | 'explosion' | 'melee' | 'fire' | 'poison' | 'fall' | 'generic';
+﻿export type WeaponDamageType = 'bullet' | 'explosion' | 'melee' | 'fire' | 'poison' | 'fall' | 'generic';
 
 export type FireMode = 'hitscan' | 'projectile' | 'burst';
 
@@ -6,8 +6,8 @@ export type FireMode = 'hitscan' | 'projectile' | 'burst';
  * How the trigger behaves, ORTHOGONAL to {@link FireMode}.
  *
  * A SEPARATE AXIS, and it has to be. `FireMode` already answers two questions
- * at once — how the shot is DELIVERED (`hitscan` / `projectile`, which the
- * `type` field duplicates) and how the weapon CADENCES itself (`burst`) — and
+ * at once â€” how the shot is DELIVERED (`hitscan` / `projectile`, which the
+ * `type` field duplicates) and how the weapon CADENCES itself (`burst`) â€” and
  * `executeShot` branches on both of those meanings. Folding full-auto into that
  * union would make `fireMode: 'auto'` mean "delivered as an auto weapon", and
  * every existing `fireMode === 'projectile'` test would stop matching the
@@ -131,18 +131,18 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     // Was `'auto'`, which is not a `FireMode` and never was: the compiler has
     // been rejecting this preset since before the plus system. It compiled
     // silently into `'auto'` only because nothing type-checked the package, and
-    // it behaved exactly like `'hitscan'` — `executeShot` treats every
+    // it behaved exactly like `'hitscan'` â€” `executeShot` treats every
     // non-`'projectile'` mode as hitscan.
     //
     // So `'hitscan'` is not a downgrade, it is what the engine has always done
     // here. `'auto'` was reaching for a dimension this type does not model: a
-    // TRIGGER. Note that `fireMode` is already doing two jobs — delivery
-    // (`hitscan`/`projectile`, which `type` duplicates) and cadence (`burst`) —
+    // TRIGGER. Note that `fireMode` is already doing two jobs â€” delivery
+    // (`hitscan`/`projectile`, which `type` duplicates) and cadence (`burst`) â€”
     // and full-auto is a third thing again, namely "keeps firing while the
     // trigger is held".
     //
     // THAT THIRD AXIS NOW EXISTS as `triggerMode`, set to `auto` below. The
-    // objection recorded here — that an authored-but-never-read field is a trap —
+    // objection recorded here â€” that an authored-but-never-read field is a trap â€”
     // is what kept it out for as long as it was, and it is a real objection: the
     // weapon animation clips are the counterexample, declared and dispatched for
     // the whole project with no sink ever registered. The field is here now
@@ -350,8 +350,8 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     animation: { equipClip: 'blowgun_equip', fireClip: 'blowgun_fire', reloadClip: 'blowgun_reload' },
   },
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // LOOT EXPANSION — the second weapon generation.
+  // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+  // LOOT EXPANSION â€” the second weapon generation.
   //
   // Added so an elite kill has something to say. The original thirteen are the
   // tutorial's worth of the frontier: one gun per damage shape, one blade per
@@ -374,7 +374,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
   // `FRONTIER_ELITE_DROP_TABLE`, or it is unreachable. A preset with no catalog
   // entry is a weapon nobody can ever hold.
 
-  // ── Sidearms ──────────────────────────────────────────────────────────────
+  // â”€â”€ Sidearms â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   revolver: {
     name: 'Ironback Revolver',
     type: 'hitscan',
@@ -401,7 +401,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     name: 'Bolt Machine Pistol',
     type: 'hitscan',
     fireMode: 'hitscan',
-    // Fast enough that the trigger gate is the limit, not the fire rate — which
+    // Fast enough that the trigger gate is the limit, not the fire rate â€” which
     // makes it the most instructive semi-auto in the pool: holding the button
     // down does nothing, and the player learns that from the weapon rather than
     // from a tooltip.
@@ -421,7 +421,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     animation: { equipClip: 'pistol_equip', fireClip: 'pistol_fire', reloadClip: 'pistol_reload' },
   },
 
-  // ── Long guns ─────────────────────────────────────────────────────────────
+  // â”€â”€ Long guns â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   repeater: {
     name: 'Longbranch Repeater',
     type: 'hitscan',
@@ -532,7 +532,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     animation: { equipClip: 'smg_equip', fireClip: 'smg_fire', reloadClip: 'smg_reload' },
   },
 
-  // ── Exotic ────────────────────────────────────────────────────────────────
+  // â”€â”€ Exotic â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   arcProjector: {
     name: 'Arc Projector',
     type: 'projectile',
@@ -597,13 +597,13 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     animation: { equipClip: 'rifle_equip', fireClip: 'rifle_fire', reloadClip: 'rifle_reload' },
   },
 
-  // ── Blades ────────────────────────────────────────────────────────────────
+  // â”€â”€ Blades â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   warScythe: {
     name: 'War Scythe',
     type: 'hitscan',
     fireMode: 'hitscan',
-    // Reach beats the longsword's 3.6 m from below — it is the pool's longest
-    // melee reach — and pays for it in damage. The reach is the weapon: it
+    // Reach beats the longsword's 3.6 m from below â€” it is the pool's longest
+    // melee reach â€” and pays for it in damage. The reach is the weapon: it
     // decides which fights it can take part in.
     damage: 54,
     damageType: 'melee',
@@ -643,7 +643,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     name: 'Basalt Maul',
     type: 'hitscan',
     fireMode: 'hitscan',
-    // The heaviest single hit in the entire pool — above the crown longsword —
+    // The heaviest single hit in the entire pool â€” above the crown longsword â€”
     // at under one swing a second. The recoil is 0.5 because the fiction is
     // mass, and the trade is that anything that can close the distance is a
     // problem this does not solve.
@@ -703,7 +703,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
   },
 
-  // ── Casters ───────────────────────────────────────────────────────────────
+  // â”€â”€ Casters â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   spiritLantern: {
     name: 'Spirit Lantern',
     type: 'projectile',
@@ -740,6 +740,258 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     projectile: { speed: 18, lifetime: 2.6, radius: 0.16, splashRadius: 2.0, splashDamage: 14, gravityScale: 0.04 },
     animation: { equipClip: 'blowgun_equip', fireClip: 'blowgun_fire', reloadClip: 'blowgun_reload' },
   },
+  // ── Downs arsenal ───────────────────────────────────────────────────────
+  // Ten weapon CLASSES for the tropical dark-fantasy bundle's models, which were
+  // registered and then never instantiated by anything: the models existed, the
+  // presets did not. Each class is a preset here, a pickup prefab in
+  // `client/src/assets/prefabs/`, and a `BUILTIN_PREFABS` entry, so a class is
+  // three coordinated rows and nothing else — the shape that keeps a new weapon
+  // from being half-added and silently missing from the world.
+  //
+  // Damage is scaled by REACH, which is the number that actually decides a
+  // fight: a halberd that out-ranges a dagger by a metre and a half has to pay
+  // for it, or every comparison between the two is settled by the halberd and
+  // the rest of the table is decoration. The staff is the only projectile class,
+  // because "staff" without a cast animation and a projectile is a club.
+
+  shortswordDawn: {
+    name: 'Dawnbreaker Shortsword',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 32,
+    damageType: 'melee',
+    fireRate: 2.0,
+    recoil: 0.13,
+    range: 2.9,
+    spread: 0.02,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_dawn_shortsword',
+    animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
+  },
+  bastardSword: {
+    name: 'Eclipse Bastard Sword',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 54,
+    damageType: 'melee',
+    fireRate: 1.25,
+    recoil: 0.24,
+    range: 3.5,
+    spread: 0.03,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_bastard_sword',
+    animation: { equipClip: 'longsword_equip', fireClip: 'longsword_slash' },
+  },
+  runicAxe: {
+    name: 'Runic Cleaver',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 46,
+    damageType: 'melee',
+    fireRate: 1.5,
+    recoil: 0.2,
+    range: 3.1,
+    spread: 0.035,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_runic_axe',
+    animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
+  },
+  halberdEclipse: {
+    name: 'Halberd of the Eclipse',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 58,
+    damageType: 'melee',
+    // The longest reach on the table, and the slowest swing. Two numbers that
+    // have to move together: a fast long weapon is just a better short one.
+    fireRate: 0.95,
+    recoil: 0.3,
+    range: 4.4,
+    spread: 0.04,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_halberd_eclipse',
+    animation: { equipClip: 'longsword_equip', fireClip: 'longsword_slash' },
+  },
+  warHammer: {
+    name: 'Jawbreaker War Hammer',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 62,
+    damageType: 'melee',
+    fireRate: 0.85,
+    recoil: 0.34,
+    range: 3.2,
+    spread: 0.045,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_war_hammer',
+    animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
+  },
+  jadeDagger: {
+    name: 'Wavy Jade Kris',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // Shortest reach and fastest swing: the dagger is the only class whose
+    // answer to everything is to be inside it, so it trades range for cadence
+    // on both numbers at once.
+    damage: 22,
+    damageType: 'poison',
+    fireRate: 2.9,
+    recoil: 0.09,
+    range: 2.1,
+    spread: 0.015,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_jade_kris',
+    animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
+  },
+  cenoteScythe: {
+    name: 'Cenote Jade Scythe',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 44,
+    damageType: 'melee',
+    fireRate: 1.35,
+    recoil: 0.22,
+    range: 3.9,
+    spread: 0.05,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_cenote_scythe',
+    animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
+  },
+  sunDiscGlaive: {
+    name: 'Sun-Disc Glaive',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 50,
+    damageType: 'melee',
+    fireRate: 1.15,
+    recoil: 0.26,
+    range: 4.1,
+    spread: 0.04,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_glaive_sun_disc',
+    animation: { equipClip: 'longsword_equip', fireClip: 'longsword_slash' },
+  },
+  jungleCrossbow: {
+    name: 'Jungle Repeater Crossbow',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // A ranged weapon in a melee reach envelope, which is why it is `hitscan`
+    // with a magazine rather than a projectile: `isRangedWeapon` reads reach
+    // alone, and a 4.6 m crossbow would be classified as a club.
+    damage: 38,
+    damageType: 'bullet',
+    fireRate: 1.55,
+    recoil: 0.2,
+    range: 4.6,
+    spread: 0.02,
+    pellets: 1,
+    magazineSize: 6,
+    reserveAmmoCap: 36,
+    initialReserveAmmo: 12,
+    autoReload: true,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_jungle_crossbow',
+    animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
+  },
+  quetzalBow: {
+    name: 'Quetzal Recurve Bow',
+    type: 'projectile',
+    fireMode: 'projectile',
+    damage: 42,
+    damageType: 'bullet',
+    fireRate: 1.2,
+    recoil: 0.18,
+    range: 30,
+    spread: 0.012,
+    pellets: 1,
+    magazineSize: 1,
+    reserveAmmoCap: 40,
+    initialReserveAmmo: 15,
+    autoReload: true,
+    projectile: { speed: 46, lifetime: 2.6, radius: 0.1, gravityScale: 0.55 },
+    inventorySlot: 1,
+    pickupPrefab: 'pickup_weapon_quetzal_bow',
+    animation: { equipClip: 'staff_equip', fireClip: 'staff_cast' },
+  },
+  fireStaff: {
+    name: 'Cenote Fire Staff',
+    type: 'projectile',
+    fireMode: 'projectile',
+    damage: 30,
+    damageType: 'fire',
+    fireRate: 1.45,
+    recoil: 0.1,
+    range: 26,
+    spread: 0.02,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    projectile: { speed: 22, lifetime: 3.0, radius: 0.16, splashRadius: 2.2, splashDamage: 16, gravityScale: 0.05 },
+    inventorySlot: 1,
+    pickupPrefab: 'pickup_weapon_fire_staff',
+    animation: { equipClip: 'staff_equip', fireClip: 'staff_cast' },
+  },
+  soulLanternMace: {
+    name: 'Soul-Lantern Mace',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 48,
+    damageType: 'melee',
+    fireRate: 1.4,
+    recoil: 0.23,
+    range: 3.3,
+    spread: 0.03,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_soul_lantern_mace',
+    animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
+  },
 };
 
 const DEFAULT_WEAPON_ID = 'pistol';
@@ -750,7 +1002,7 @@ const DEFAULT_WEAPON_ID = 'pistol';
  * The grid inventory names every weapon `weapon_<id>`, and two legacy catalog
  * entries carry an id that is not a preset key. Without a mapping the item
  * reaches the toolbar but never registers as a weapon, so it cannot be fired
- * and cannot be smithed — and the failure is silent, because "unknown item" is
+ * and cannot be smithed â€” and the failure is silent, because "unknown item" is
  * a normal return value everywhere on this path.
  */
 const COMBAT_ITEM_ID_ALIASES: Readonly<Record<string, string>> = {
@@ -792,14 +1044,14 @@ export function sanitizeWeaponId(value: unknown, fallback: string): string {
  * loadout builder (to decide what a player spawns holding) and
  * `getAuthoritativeWeaponRule` (to tell the server how far a shot counts).
  *
- * A PROJECTILE weapon has no `range` field — its reach is however far the
+ * A PROJECTILE weapon has no `range` field â€” its reach is however far the
  * projectile travels before it expires, which is `speed * lifetime`. The staff
  * is 13 m/s for 3.4 s, so 44.2 m. It used to report `0`, which made a
  * spellcaster's authoritative weapon range ZERO: any server-side range test
  * treated the Spirit-Swarm Staff as a melee weapon.
  *
  * `lifetime` is the right term and not some invented `maxTravel`, because a
- * projectile running out of life is the only thing that stops it — gravity and
+ * projectile running out of life is the only thing that stops it â€” gravity and
  * wall hits only stop it sooner. So this is an UPPER BOUND on reach, which is
  * the conservative direction for a range test.
  */

@@ -45,3 +45,7 @@ export * from './world/aurelia-anchors';
 // Both already load the same `mapColliders.json`, so this is the last piece of
 // the floor that was still maintained twice.
 export * from './world/map-floor';
+// The binary WORLD_DELTA codec. One format for both sides: the server
+// encodes behind `SNAPSHOT_BINARY=1` (default off) and the client decodes
+// the same bytes, so the flag cannot ever ship a frame no client can read.
+export * from './snapshot/index';

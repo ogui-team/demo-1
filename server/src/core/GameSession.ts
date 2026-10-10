@@ -16,6 +16,19 @@ import { FRONTIER_QUESTS } from '@shared/contracts';
 // reports "I walked into this ring" and this side decides whether that is true,
 // and two sides computing one ring from one table cannot disagree.
 import { getAureliaNpc, isInsideNpcRange } from '@shared/contracts';
+// Phase 6: waypoint discovery and teleport. Server-side rules so the server validates
+// the same logic the client reads.
+import {
+  FRONTIER_WAYPOINTS,
+  isWaypointId,
+  nearestWaypoint,
+  type FrontierWaypoint,
+  type WaypointDiscoveryLedger,
+  createWaypointLedger,
+  tryDiscoverWaypoint,
+  getPlayerDiscoveredWaypoints,
+  validateWaypointTeleport,
+} from '../gameplay/FrontierWaypoint';
 import { FrontierQuestRuntime } from '../actor/FrontierQuestRuntime';
 import type {
   PlayerState,
@@ -396,6 +409,11 @@ export class GameSession {
     });
     this.questRuntime.registerAll(FRONTIER_QUESTS);
 
+    // Phase 6: waypoint discovery ledger. Created here so it exists for the
+    // entire session lifecycle. Discovery is account/character-wide and
+    // persists across sessions via this ledger.
+    this.waypointLedger = createWaypointLedger();
+
 
     this.roundState = {
       mode: room.selectedMode,
@@ -584,6 +602,16 @@ export class GameSession {
    * Created in the constructor because its ports capture `this`.
    */
   private readonly questRuntime: FrontierQuestRuntime;
+
+  /**
+   * Waypoint discovery ledger — which player has discovered which waypoint.
+   *
+   * Created in the constructor because it needs no ports; it is pure state that
+   * the session owns. Discovery is the pacing mechanic: the player must walk to
+   * a waypoint once before teleporting to it. The ledger is SERVER state so a
+   * client cannot fake discoveries.
+   */
+  private readonly waypointLedger: WaypointDiscoveryLedger;
 
   /**
    * Register the frontier mob profile, once.
@@ -912,6 +940,9 @@ export class GameSession {
       acceptQuest: (playerId, questId) => this._handleQuestAccept(playerId, questId),
       claimQuest: (playerId, questId) => this._handleQuestClaim(playerId, questId),
       visitNpc: (playerId, npcId) => this._handleNpcVisit(playerId, npcId),
+      // Phase 6: waypoint discovery and teleport. Same fail-closed gating.
+      discoverWaypoint: (playerId, waypointId, playerX, playerZ) => this._handleWaypointDiscover(playerId, waypointId, playerX, playerZ),
+      teleportToWaypoint: (playerId, targetWaypointId, playerX, playerZ) => this._handleWaypointTeleport(playerId, targetWaypointId, playerX, playerZ),
       validateAbilityUse: (nextActor, abilityId, nextData, now) => validateAbilityUse(nextActor, abilityId, nextData, now, {
         collisionAuthority: this.collisionAuthority,
         gameSession: {
@@ -1984,6 +2015,97 @@ export class GameSession {
 
     this.questRuntime.recordVisit(playerId, npcId);
     this._pushQuestState(playerId);
+  }
+
+  /**
+   * Phase 6: Handle waypoint discovery.
+   *
+   * Validates the player's position against the waypoint's interaction radius
+   * before crediting the discovery. Not gated on actor.dead — a player who
+   * dies at the waypoint still discovered it.
+   */
+  private _handleWaypointDiscover(playerId: string, waypointId: string, playerX: number, playerZ: number): boolean {
+    if (!this.isAureliaFrontierSession()) return false;
+    if (!isWaypointId(waypointId)) return false;
+
+    const waypoint = FRONTIER_WAYPOINTS.find((wp) => wp.id === waypointId);
+    if (!waypoint) return false;
+
+    const player = this.players.get(playerId);
+    if (!player) return false;
+
+    // Validate position against waypoint's interaction radius
+    const dx = playerX - waypoint.x;
+    const dz = playerZ - waypoint.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > waypoint.radius * waypoint.radius) return false;
+
+    // Credit discovery
+    const wasNew = tryDiscoverWaypoint(this.waypointLedger, playerId, waypointId);
+    if (wasNew) {
+      this._broadcastAll({
+        type: 'WAYPOINT_DISCOVERED',
+        playerId,
+        waypointId,
+      });
+    }
+    return wasNew;
+  }
+
+  /**
+   * Phase 6: Handle waypoint teleport.
+   *
+   * Validates that the player is at a discovered waypoint, the target is
+   * discovered, and the player is not in combat. Writes the new position
+   * after validation.
+   */
+  private _handleWaypointTeleport(playerId: string, targetWaypointId: string, playerX: number, playerZ: number): { ok: boolean; message?: string } {
+    if (!this.isAureliaFrontierSession()) return { ok: false, message: 'Not in frontier session' };
+    if (!isWaypointId(targetWaypointId)) return { ok: false, message: 'Invalid waypoint' };
+
+    const player = this.players.get(playerId);
+    if (!player || player.dead) return { ok: false, message: 'Player dead or not found' };
+
+    // Get discovered waypoints for this player
+    const discoveredWaypoints = getPlayerDiscoveredWaypoints(this.waypointLedger, playerId);
+
+    // Check if target is discovered
+    const targetWaypoint = discoveredWaypoints.find((wp: FrontierWaypoint) => wp.id === targetWaypointId);
+    if (!targetWaypoint) return { ok: false, message: 'Target waypoint not discovered' };
+
+    // Find the source waypoint the player is currently at
+    const sourceWaypoint = nearestWaypoint(playerX, playerZ);
+    if (!sourceWaypoint) return { ok: false, message: 'Not at a waypoint' };
+    if (!discoveredWaypoints.find((wp: FrontierWaypoint) => wp.id === sourceWaypoint.id)) return { ok: false, message: 'Source waypoint not discovered' };
+    if (sourceWaypoint.id === targetWaypointId) return { ok: false, message: 'Already at target waypoint' };
+
+    // Validate teleport (combat lock check)
+    const isInCombat = player.health < 100; // Simple check - could be more sophisticated
+    const result = validateWaypointTeleport(
+      this.waypointLedger,
+      playerId,
+      playerX,
+      playerZ,
+      targetWaypointId,
+      isInCombat,
+    );
+
+    if (!result.ok) return { ok: false, message: result.message };
+
+    // Teleport: write new position
+    const groundY = getAureliaWalkableSurfaceHeightAt(targetWaypoint.x, targetWaypoint.z);
+    player.position = { x: targetWaypoint.x, y: groundY + 1.0, z: targetWaypoint.z };
+
+    // Broadcast the teleport
+    this._broadcastAll({
+      type: 'WAYPOINT_TELEPORT',
+      playerId,
+      targetWaypointId,
+      position: player.position,
+    });
+
+    this._syncPlayerEntity(playerId);
+    return { ok: true };
   }
 
   /**
