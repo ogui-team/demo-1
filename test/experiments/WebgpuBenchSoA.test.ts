@@ -30,7 +30,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  ENTITY_COUNT,
+  BYTES_PER_REGION,
+  DEFAULT_ENTITY_COUNT as ENTITY_COUNT,
   OFF_COL,
   OFF_POS,
   OFF_VEL,
@@ -40,8 +41,6 @@ import {
 } from '../../experiments/webgpu-bench/src/buffers';
 import { GUARD_HEAD, GUARD_TAIL } from '../../experiments/webgpu-bench/src/metrics';
 import { updateEntities } from '../../experiments/webgpu-bench/src/update';
-
-const BYTES_PER_REGION = ENTITY_COUNT * 16;
 
 describe('WebGPU bench SoA: guard words land where the layout says', () => {
   it('places a head guard immediately before each region', () => {

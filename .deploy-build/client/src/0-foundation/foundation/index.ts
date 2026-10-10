@@ -1,5 +1,0 @@
-// Barrel file for foundation domain
-export * from './EngineGlobals';
-export * from './EventBus';
-export * from './TeardownRegistry';
-export * from './Utils';

@@ -2139,7 +2139,7 @@ export class GameSession {
    * Creates a mount entity with the variant's stats, attaches it to the player,
    * and broadcasts the mount state.
    */
-  private _handleMountSummon(playerId: string, variantId: string, position: { x: number; y: number; z: number }): { ok: boolean; mountId?: string; cooldownMs?: number; reason?: string } {
+  private _handleMountSummon(playerId: string, variantId: string, claimedPosition: { x: number; y: number; z: number }): { ok: boolean; mountId?: string; cooldownMs?: number; reason?: string } {
     if (!this.isAureliaFrontierSession()) return { ok: false, reason: 'Not in frontier session' };
 
     // Validate variant
@@ -2177,12 +2177,20 @@ export class GameSession {
     const variantStats = getMountVariantStats(variantId as MountVariantId)!;
     const mountId = `mount_${playerId}_${now}`;
 
-    // Store mount state on player
-    if (!this.playerMountStates) this.playerMountStates = new Map();
+    // The mount spawns where the SERVER says the player is.
+    //
+    // `claimedPosition` is the client's own x/y/z from the summon message, and
+    // it is an intent hint — as with every other client-reported position, the
+    // authoritative PlayerState is the placement source. Trusting the claim
+    // would let a client summon a mount into another district; the mount is a
+    // real object whose state is broadcast to every client, so its position is
+    // the server's to choose. (The client sends its position anyway, because
+    // the command protocol reports where the player believes it stands.)
+    void claimedPosition;
     const mountState = {
       instanceId: mountId,
       variantId: variantId as MountVariantId,
-      position: { ...position },
+      position: { ...player.position },
       rotation: player.rotation.y,
       stamina: variantStats.maxStamina,
       isGalloping: false,

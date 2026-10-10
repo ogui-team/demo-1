@@ -777,23 +777,22 @@ export const FRONTIER_PACK_FLY = {
    * mask is visibly overhead; the ceiling is low enough that it still reads as
    * part of the pack rather than as ambient sky decoration.
    */
-  hoverMinHeight: 2.5,
-  hoverMaxHeight: 3.5,
+  hoverMinHeight: 1.2,
+  hoverMaxHeight: 1.8,
   /** Midline of the hover band, precomputed so the tick avoids a divide. */
-  hoverMidHeight: 3.0,
+  hoverMidHeight: 1.5,
   /** Half the band, precomputed. */
-  hoverHalfRange: 0.5,
+  hoverHalfRange: 0.3,
   /** Horizontal orbit radius around the pack anchor, in meters. */
-  orbitRadius: 4.5,
+  orbitRadius: 2.8,
   /**
-   * Hover orbit speed, rad/s. 0.55 is a ~11 s circuit: slow enough to read as
-   * drifting, fast enough that two masks are never stacked on one heading.
+   * Hover orbit speed, rad/s. Slower, tighter orbit to stay in view.
    */
-  orbitSpeed: 0.55,
+  orbitSpeed: 0.32,
   /** Vertical bob rate, rad/s. Deliberately a different value from the orbit. */
   bobSpeed: 1.7,
   /** Vertical bob amplitude, in meters. Applied on top of the hover band. */
-  bobAmplitude: 0.35,
+  bobAmplitude: 0.15,
   /** Speed while steering toward the telegraph point, as a fraction of chase. */
   telegraphSpeedScale: 0.9,
   /** Speed of the dive itself, as a multiple of chase speed. */

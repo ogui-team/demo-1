@@ -79,3 +79,11 @@ vitest-empty-world.json
 # Local by definition: a frame-time number from one machine is not evidence about
 # the next one, so committing it would only invite it to be cited as a baseline.
 .artifacts/
+
+# Deploy staging — scratch trees for building a release artefact. They are a
+# build byproduct (a git archive extract plus a junction to node_modules), so
+# they must never be tracked: one was swept into a release commit by git add -A
+# and shipped 1 945 junk files to the repo AND the production box.
+.deploy-build/
+.pkg/
+.deploy-src.tar.gz

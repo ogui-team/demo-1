@@ -274,9 +274,58 @@ export const ALIVE_MOB_DAMAGE: { readonly died: false } = Object.freeze({ died: 
  * it into the other every tick would allocate exactly what the SoA layout
  * exists to avoid.
  */
+/**
+ * PATROL — the deliberate counterpart to the orbit this replaces.
+ *
+ * A member used to advance its own `wanderPhase` by `dt * 0.35`. That is a
+ * CLOCK, not a destination: `isPositionUsable` can hold a mob on a collider
+ * while the clock keeps running, so its phase and its position drift apart and
+ * it ends up somewhere arbitrary relative to its own goal — and every member
+ * of a zone was on its own circle regardless. From the player's side that
+ * reads as a zone of independently spinning props, which is the same gap the
+ * client's pack system already closed.
+ *
+ * A patrol needs a destination the group SHARES, and it may only advance once
+ * the group has actually arrived. Both are decisions, not tuning values.
+ */
+const PATROL_POINTS = 6;
+/** Metres from a member's own leg that counts as arriving at it. */
+const PATROL_ARRIVAL_RADIUS_METERS = 1.6;
+/**
+ * How far a member may sit from its zone's shared leg ANGLE, in radians.
+ *
+ * The RADIUS stays per-mob (`wanderRadius`), so members are already spread
+ * outward from the centre and cannot stack on one point; this only staggers
+ * the rank so the formation does not read as a perfect radial line of props.
+ */
+const PATROL_SPREAD_RADIANS = 0.22;
+/** Fallback centre for a mob whose zone has already been removed. */
+const ORIGIN_XZ: Vec3 = { x: 0, y: 0, z: 0 };
+
 export class FrontierPackRuntime {
   private readonly ports: FrontierPackRuntimePorts;
   private readonly zones: PackZone[] = [];
+  /**
+   * One shared patrol cursor per ZONE, deliberately not per mob.
+   *
+   * A per-mob cursor is the orbit this replaced. The anchor is the zone's own
+   * `center`, which is authored into the world and fixed for the session, so
+ * the route is the same for every peer holding the same zones and the
+   * determinism hash sees the same walk.
+   */
+  private readonly zonePatrol = new Map<string, { index: number; stamp: number; phase: number }>();
+  /**
+   * Monotonic sweep counter for the patrol.
+   *
+   * Deliberately NOT the clock: `tick` can be called at any cadence, and the
+   * stamp only has to answer "has this zone already stepped this sweep".
+   */
+  private patrolTick = 0;
+  /**
+ * The widest `wanderRadius` currently alive in each zone, recomputed every
+   * sweep. The outermost member sets the beat — see the advance guard below.
+   */
+  private readonly zoneOuterRadius = new Map<string, number>();
 
   /** Stable index -> mob. The authoritative identity map. */
   private readonly mobs = new Map<number, FrontierPackMob>();
@@ -378,11 +427,43 @@ export class FrontierPackRuntime {
    */
   setZones(zones: readonly PackZone[]): void {
     this.zones.length = 0;
+    // The cursor is keyed by zone id, so a replaced zone list must replace the
+    // cursors with it — one left behind would steer a zone that no longer
+    // exists, and its `stamp` would be compared against a sweep the new zone
+    // has never taken part in.
+    this.zonePatrol.clear();
     for (const zone of zones) this.zones.push({ ...zone, center: { ...zone.center } });
   }
 
   getZones(): readonly PackZone[] {
     return this.zones;
+  }
+
+  /**
+   * The zone's own centre, by id.
+   *
+   * `setZones` releases the mobs of a removed zone, so a miss should not
+   * happen — but a NaN goal would go out on the wire if it ever did, so this
+   * returns a finite fallback rather than `undefined`.
+   */
+  private zoneCenterFor(zoneId: string): Vec3 {
+    const zone = this.zones.find((z) => z.id === zoneId);
+    return zone ? zone.center : ORIGIN_XZ;
+  }
+
+  /**
+   * The zone's shared patrol cursor, created on first use.
+   *
+   * The phase is derived from the zone's own centre so two zones at the same
+   * radius do not visibly march in lockstep, and so it is stable across a
+   * save/restore rather than depending on the order zones were first touched.
+   */
+  private patrolCursorFor(zoneId: string, centre: Vec3): { index: number; stamp: number; phase: number } {
+    const existing = this.zonePatrol.get(zoneId);
+    if (existing) return existing;
+    const created = { index: 0, stamp: -1, phase: Math.atan2(centre.z, centre.x) };
+    this.zonePatrol.set(zoneId, created);
+    return created;
   }
 
   getMobCount(): number {
@@ -415,6 +496,14 @@ export class FrontierPackRuntime {
    * implementations honest about it.
    */
   tick(dt: number): void {
+    this.patrolTick += 1;
+    // One pass, in the patrol's own sweep counter, so the outermost member is
+    // known before any wander goal is resolved.
+    this.zoneOuterRadius.clear();
+    for (const mob of this.mobs.values()) {
+      const widest = this.zoneOuterRadius.get(mob.zoneId) ?? 0;
+      if (mob.wanderRadius > widest) this.zoneOuterRadius.set(mob.zoneId, mob.wanderRadius);
+    }
     if (this.zones.length === 0) {
       // A world with no zones has no mobs — but they still have to be RELEASED.
       //
@@ -948,15 +1037,56 @@ export class FrontierPackRuntime {
         stopRange = 1.0;
         break;
       default: {
-        // Wander on a slow deterministic orbit around the spawn point, so the
-        // pack breathes instead of standing in a grid.
-        mob.wanderPhase += dt * 0.35;
-        goal = {
-          x: mob.spawnPosition.x + Math.cos(mob.wanderPhase) * mob.wanderRadius,
-          y: mob.spawnPosition.y,
-          z: mob.spawnPosition.z + Math.sin(mob.wanderPhase) * mob.wanderRadius,
-        };
-        stopRange = 1.2;
+        // PATROL. See `PATROL_POINTS` above.
+        //
+        // The destination is the ZONE centre offset by this mob's own
+        // `wanderRadius`, so every member keeps the distance from the centre it
+        // was authored at and nothing is dragged out of its spawn ring — while
+        // the ANGLE is shared by the whole zone. That is the entire feature:
+        // the group turns together and walks the same leg, at different
+        // distances out. A rank, instead of a zone of spinning props.
+        const centre = this.zoneCenterFor(mob.zoneId);
+        const cursor = this.patrolCursorFor(mob.zoneId, centre);
+        // `wanderPhase` is the mob's authored golden-angle spread. It now
+        // STAGGERS the rank and is no longer advanced here — advancing it is
+        // what made the old orbit a clock rather than a route.
+        const legAngle =
+          (cursor.index / PATROL_POINTS) * Math.PI * 2 +
+          cursor.phase +
+          Math.cos(mob.wanderPhase) * PATROL_SPREAD_RADIANS;
+        const targetX = centre.x + Math.cos(legAngle) * mob.wanderRadius;
+        const targetZ = centre.z + Math.sin(legAngle) * mob.wanderRadius;
+
+        // Advance the SHARED cursor, AT MOST ONCE PER ZONE PER SWEEP.
+        //
+        // The stamp is what stops a zone collapsed on its leg from advancing
+        // once per member and tearing through the circuit in a frame. It is
+        // also why the advance is no longer `+= dt * 0.35`: a clock keeps
+        // running while `isPositionUsable` holds a mob on a collider, so the
+        // rank could only ever stay in step if every member happened to be
+        // free. Arriving first means the beat waits for the rank.
+        const arrivedSq =
+          (targetX - mob.position.x) * (targetX - mob.position.x) +
+          (targetZ - mob.position.z) * (targetZ - mob.position.z);
+        // The OUTERMEST member sets the beat.
+        //
+        // Advancing on ANY arrival let an inner member — which reaches its leg
+        // in a third of the time — turn the leg over three times for every one
+        // the outer ring completes, and the rank tore apart with the inner
+        // members perpetually chasing a goal that had already moved on. Only
+        // the widest member may step the cursor, so the group advances at the
+        // pace of whoever has the farthest to walk: the only cadence that
+        // leaves nobody behind.
+        const outerRadius = this.zoneOuterRadius.get(mob.zoneId) ?? mob.wanderRadius;
+        if (arrivedSq < PATROL_ARRIVAL_RADIUS_METERS * PATROL_ARRIVAL_RADIUS_METERS &&
+            mob.wanderRadius >= outerRadius - 1e-4 &&
+            cursor.stamp !== this.patrolTick) {
+          cursor.stamp = this.patrolTick;
+          cursor.index = (cursor.index + 1) % PATROL_POINTS;
+        }
+
+        goal = { x: targetX, y: mob.position.y, z: targetZ };
+        stopRange = PATROL_ARRIVAL_RADIUS_METERS;
         break;
       }
     }

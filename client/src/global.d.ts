@@ -7,6 +7,21 @@
  * The actual implementation is attached to globalThis in Engine.ts.
  */
 
+// WebGPU ambient globals (GPUDevice, GPUBuffer, GPUBufferUsage, navigator.gpu,
+// ...). The directive adds the declaration package to the whole client
+// program, so every file under src/ can name those types.
+//
+// This must stay in global.d.ts: it is the ONLY .d.ts path not matched by
+// `.gitignore`'s `client/src/**/*.d.ts` rule, so a reference placed anywhere
+// else under src/ would be ignored, never committed, and the first fresh clone
+// would fail type-check with "Cannot find name 'GPUDevice'".
+//
+// Note what this does NOT give us: `@webgpu/types` ships types only. The runtime
+// objects `GPUBufferUsage` and `GPUMapMode` exist solely in a browser with
+// WebGPU, so the numeric bitflags used by the gpu primitives are written out in
+// client/src/0-foundation/gpu/GpuConstants.ts instead of read from the global.
+/// <reference types="@webgpu/types" />
+
 interface EngineTimeApi {
   now(): number;
   seconds(): number;

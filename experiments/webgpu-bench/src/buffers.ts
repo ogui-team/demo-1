@@ -9,39 +9,56 @@
  *   [guard HEAD][col: N x vec4f][guard TAIL]
  *
  * The backing store is a SharedArrayBuffer, which means a worker or a stray
- * `Float32Array` view can write past a region without faulting. `EntityBuffer`
+ * `Float32Array` view can write past a region without faulting. `createBuffers`
  * is the only thing that knows where each region starts; every consumer goes
  * through it, so an out-of-range write shows up as a corrupt canary rather than
  * as a wrong colour.
  *
  * The length invariant is what makes the non-null assertions in the update and
- * upload loops honest: `EntityBuffer` refuses a buffer that is not exactly
- * `TOTAL_BYTES`, and every index used against these views is derived from
- * `ENTITY_COUNT`, so `0 <= index < 4 * ENTITY_COUNT` holds by construction.
- * Indexing therefore never returns `undefined` in practice — but TypeScript
- * cannot see that, so the call sites assert the invariant explicitly instead of
+ * upload loops honest: `createBuffers` refuses a buffer that is not exactly
+ * `totalBytes(count)`, and every index used against these views is derived from
+ * the same `count`, so `0 <= index < 4 * count` holds by construction. Indexing
+ * therefore never returns `undefined` in practice — but TypeScript cannot see
+ * that, so the call sites assert the invariant explicitly instead of
  * substituting a default value that would render a black quad and call it fine.
+ *
+ * `count` is a parameter, not a module constant, because the scale this bench
+ * exists to measure is a variable. The offsets are per-allocation constants
+ * derived from it; the entity count is not a fact about the program.
  */
 import {
-  GUARD_WORDS_PER_REGION,
+  GUARD_BYTES_PER_REGION,
+  GUARD_HEAD_BYTES,
+  GUARD_TAIL_BYTES,
   writeRegionGuards,
   assertRegionCanaryValid,
 } from './metrics';
 
-export const ENTITY_COUNT = 1_000;
+export const DEFAULT_ENTITY_COUNT = 1_000;
 
 export const BYTES_PER_VEC4F = 4 * 4;
-export const BYTES_PER_REGION = ENTITY_COUNT * BYTES_PER_VEC4F;
 
-/** One head guard + one tail guard, 4 bytes each, around every region. */
-const GUARD_BYTES_PER_REGION = GUARD_WORDS_PER_REGION * 4;
-
-const OFF_POS = 4; // first guard word occupies bytes 0..3
-const OFF_VEL = OFF_POS + BYTES_PER_REGION + GUARD_BYTES_PER_REGION;
-const OFF_COL = OFF_VEL + BYTES_PER_REGION + GUARD_BYTES_PER_REGION;
-
-/** 3 regions of data + 2 guards (head+tail) around each. */
-export const TOTAL_BYTES = OFF_COL + BYTES_PER_REGION + 4;
+/** The layout for a given count. Pure, so a caller can assert on it. */
+export function soaLayout(count: number): {
+  bytesPerRegion: number;
+  offPos: number;
+  offVel: number;
+  offCol: number;
+  totalBytes: number;
+} {
+  const bytesPerRegion = count * BYTES_PER_VEC4F;
+  // The head guard before `pos` owns bytes 0..3, so `pos` starts at 4.
+  const offPos = GUARD_HEAD_BYTES;
+  const offVel = offPos + bytesPerRegion + GUARD_BYTES_PER_REGION;
+  const offCol = offVel + bytesPerRegion + GUARD_BYTES_PER_REGION;
+  return {
+    bytesPerRegion,
+    offPos,
+    offVel,
+    offCol,
+    totalBytes: offCol + bytesPerRegion + GUARD_TAIL_BYTES,
+  };
+}
 
 export function isSharedArrayBufferSupported(): boolean {
   return typeof SharedArrayBuffer !== 'undefined';
@@ -51,11 +68,14 @@ export function isSharedArrayBufferSupported(): boolean {
  * Allocates the SoA schema and writes the initial canary words.
  *
  * Passing an existing `SharedArrayBuffer` is the multi-worker path: every
- * caller must hand back a buffer of exactly `TOTAL_BYTES`, because the region
- * offsets are constants and a short buffer would make the tail guard read land
- * in a different object's memory.
+ * caller must hand back a buffer of exactly `totalBytes(count)`, because region
+ * offsets are derived from `count` and a short buffer would make the tail guard
+ * read land in a different object's memory.
  */
-export function createBuffers(sab?: SharedArrayBuffer): {
+export function createBuffers(
+  count: number = DEFAULT_ENTITY_COUNT,
+  sab?: SharedArrayBuffer
+): {
   sab: SharedArrayBuffer;
   /** Whole buffer as uint32, for the canary audit only. */
   guards: Uint32Array;
@@ -75,35 +95,44 @@ export function createBuffers(sab?: SharedArrayBuffer): {
     );
   }
 
-  const buf = sab ?? new SharedArrayBuffer(TOTAL_BYTES);
-  if (buf.byteLength !== TOTAL_BYTES) {
+  const layout = soaLayout(count);
+  const buf = sab ?? new SharedArrayBuffer(layout.totalBytes);
+  if (buf.byteLength !== layout.totalBytes) {
     throw new RangeError(
-      `SoA buffer must be exactly ${TOTAL_BYTES} bytes, got ${buf.byteLength}`
+      `SoA buffer for ${count} entities must be exactly ${layout.totalBytes} bytes, ` +
+        `got ${buf.byteLength}`
     );
   }
 
   const guards = new Uint32Array(buf);
-  const pos = new Float32Array(buf, OFF_POS, ENTITY_COUNT * 4);
-  const vel = new Float32Array(buf, OFF_VEL, ENTITY_COUNT * 4);
-  const col = new Float32Array(buf, OFF_COL, ENTITY_COUNT * 4);
+  const pos = new Float32Array(buf, layout.offPos, count * 4);
+  const vel = new Float32Array(buf, layout.offVel, count * 4);
+  const col = new Float32Array(buf, layout.offCol, count * 4);
 
-  const posWords = OFF_POS / 4;
-  const velWords = OFF_VEL / 4;
-  const colWords = OFF_COL / 4;
-  const regionWords = BYTES_PER_REGION / 4;
-
-  writeRegionGuards(guards, posWords, regionWords);
-  writeRegionGuards(guards, velWords, regionWords);
-  writeRegionGuards(guards, colWords, regionWords);
+  const regionWords = layout.bytesPerRegion / 4;
+  writeRegionGuards(guards, layout.offPos / 4, regionWords);
+  writeRegionGuards(guards, layout.offVel / 4, regionWords);
+  writeRegionGuards(guards, layout.offCol / 4, regionWords);
 
   const audit = (): void => {
-    assertRegionCanaryValid(guards, posWords, regionWords, 'pos');
-    assertRegionCanaryValid(guards, velWords, regionWords, 'vel');
-    assertRegionCanaryValid(guards, colWords, regionWords, 'col');
+    assertRegionCanaryValid(guards, layout.offPos / 4, regionWords, 'pos');
+    assertRegionCanaryValid(guards, layout.offVel / 4, regionWords, 'vel');
+    assertRegionCanaryValid(guards, layout.offCol / 4, regionWords, 'col');
   };
 
   return { sab: buf, guards, pos, vel, col, audit };
 }
 
-export { OFF_POS, OFF_VEL, OFF_COL };
-export { GUARD_HEAD as GUARD_WORD_HEAD, GUARD_TAIL as GUARD_WORD_TAIL } from './metrics';
+/**
+ * The layout constants for the default population, exported as numbers for the
+ * callers that want to assert against them. They are derived, not authored: the
+ * general function above is the source, and these are its values at
+ * `DEFAULT_ENTITY_COUNT`.
+ */
+const DEFAULT_LAYOUT = soaLayout(DEFAULT_ENTITY_COUNT);
+
+export const TOTAL_BYTES = DEFAULT_LAYOUT.totalBytes;
+export const BYTES_PER_REGION = DEFAULT_LAYOUT.bytesPerRegion;
+export const OFF_POS = DEFAULT_LAYOUT.offPos;
+export const OFF_VEL = DEFAULT_LAYOUT.offVel;
+export const OFF_COL = DEFAULT_LAYOUT.offCol;

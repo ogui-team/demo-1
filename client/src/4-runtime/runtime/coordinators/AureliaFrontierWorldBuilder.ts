@@ -104,11 +104,16 @@ interface Blocker {
  * sub-meshes (EntityRenderer.ts:554), none instanced, so that is ~7,700 draw calls
  * before the pack population, the mob meshes, or anything else draws.
  *
- * 192 is 2 per spawner: half the draw calls, every zone still populated. The real
+ * MEASURED, NOT ASSERTED. Running the real builder with this at 96 and summing the
+ * 96 spawners' resulting maxAlive gives 167 rigs (values 1-7), i.e. ~3,340 sub-mesh
+ * draw calls against the old ~384 rigs / ~7,700. It lands above 96 because
+ * Math.max(1, floor(...)) cannot go below one, so a zone whose proportional share
+ * is under one spawner still gets one - the floor is what makes every zone populate
+ * at all, and the inflation is the price of that.
  * fix is batching the rigs, which lives in files other agents currently own - this
  * is the mitigation the builder can make on its own.
  */
-export const AURELIA_MAX_LIVE_ENEMY_RIGS = 192;
+export const AURELIA_MAX_LIVE_ENEMY_RIGS = 96;
 const TERRAIN_SEGMENTS = 512;
 
 const PROP_COLOR = {

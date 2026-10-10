@@ -15,6 +15,18 @@ export const GUARD_TAIL = 0xbeefdead;
 /** Number of uint32 guard words: one head + one tail per region. */
 export const GUARD_WORDS_PER_REGION = 2;
 
+/** Bytes of one uint32 guard word. */
+export const GUARD_WORD_BYTES = 4;
+
+/** Bytes reserved around one region: head + tail. */
+export const GUARD_BYTES_PER_REGION = GUARD_WORDS_PER_REGION * GUARD_WORD_BYTES;
+
+/** The guard that precedes a region. */
+export const GUARD_HEAD_BYTES = GUARD_WORD_BYTES;
+
+/** The guard that follows a region. */
+export const GUARD_TAIL_BYTES = GUARD_WORD_BYTES;
+
 /**
  * Writes both guard words for the region that starts at `regionWordOffset`.
  *

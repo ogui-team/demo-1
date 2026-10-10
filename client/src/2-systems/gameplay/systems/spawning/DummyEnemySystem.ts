@@ -30,9 +30,10 @@ import { BinaryEntityTemplate } from '@engine/2-systems/gameplay/systems/spawnin
 import { dismemberLimb, resolveLimbAtHit, setDismembermentGround, updateDismemberments } from '@engine/2-systems/render/Dismemberment';
 // `PHYSICS_CONSTANTS` for the player's collision radius, used to derive the mob
 // contact floor. Value import from the shared barrel, which is the one place a
-// 2-systems file may take content from — see the same note in
+// 2-systems file may take content from â€” see the same note in
 // `DummyEnemySpawnerEvaluator`.
 import { PHYSICS_CONSTANTS, type Vector3 as Vec3 } from '@shared/contracts';
+import { FlyingMaskBehavior } from './FlyingMaskBehavior';
 // Variant stats and level curves live in their own module so balancing the
 // roster does not require reading (or editing) the simulation.
 import {
@@ -58,7 +59,7 @@ export type { DummyEnemyVariantId } from './DummyEnemyVariants';
 /**
  * The swing cycle, per mob, on the frame clock.
  *
- * Separate from `FrontierAiState` on purpose — see {@link DummyEnemy.attackPhase}.
+ * Separate from `FrontierAiState` on purpose ï¿½ see {@link DummyEnemy.attackPhase}.
  * These are deliberately NOT an enum: they are module constants compared with
  * `===` on a field read once per mob per frame, and the alternative would be a
  * union type and a compiler-generated table for four integers.
@@ -91,7 +92,7 @@ const CAST_RECOVERY = 3;
  * no pack system still has a finite, readable telegraph rather than dividing by
  * zero on an undefined duration.
  *
- * That asymmetry — content overrides, constants fall back — is why the two are
+ * That asymmetry ï¿½ content overrides, constants fall back ï¿½ is why the two are
  * written as fallbacks and not removed. A single source of truth is the goal; a
  * second number that silently wins when the first is missing is not a fallback,
  * it is a race.
@@ -100,7 +101,7 @@ const CAST_WIND_UP_SECONDS = 0.55;
 const CAST_RECOVERY_SECONDS = 0.4;
 
 /**
- * Squared reach TOLERANCE for a cast whose mob moved during the wind-up: 1.1².
+ * Squared reach TOLERANCE for a cast whose mob moved during the wind-up: 1.1ï¿½.
  *
  * A multiplier on the latched range rather than an absolute number, so the
  * check tightens for a point-blank cast and loosens for a long one. See
@@ -115,7 +116,7 @@ const CAST_REACH_TOLERANCE_SQUARED = 1.1 * 1.1;
  * `status_rooted` and `status_electrocuted` both carry `Crowd Control`, and the
  * stun additionally carries `Stunned`. Matching on the shared tag rather than on
  * the effect ids means a new crowd-control effect is covered by being TAGGED
- * correctly, not by being added to this list — and misses here when a new effect
+ * correctly, not by being added to this list ï¿½ and misses here when a new effect
  * is authored, which is the failure this avoids.
  */
 const CAST_BLOCKING_TAGS: readonly string[] = ['Stunned', 'Rooted', 'Crowd Control'];
@@ -124,7 +125,7 @@ const CAST_BLOCKING_TAGS: readonly string[] = ['Stunned', 'Rooted', 'Crowd Contr
  * Wind-up, in seconds. The reaction window the player is given.
  *
  * 420 ms reads as "a swing is coming" rather than "a swing is coming", and it is
- * long enough to back out of a 2.4 m reach at a normal strafe speed — which is
+ * long enough to back out of a 2.4 m reach at a normal strafe speed ï¿½ which is
  * the acceptance test. Shorter and it stops being a dodge and becomes a tax.
  */
 const ATTACK_WIND_UP_SECONDS = 0.42;
@@ -158,8 +159,8 @@ const ATTACK_CONE_COS_HALF_ANGLE = Math.cos(Math.PI / 3);
  * This is an ATTACK budget and it is not the same thing as the pack's wake-up
  * tokens, which cost aggro and not damage. Those keep a horde from noticing you
  * all at once; this keeps a horde from landing all its hits in one frame. They
- * fail in opposite directions — an empty wake-up bucket makes the game too
- * forgiving, an empty swing budget makes it toothless — so they must never be
+ * fail in opposite directions ï¿½ an empty wake-up bucket makes the game too
+ * forgiving, an empty swing budget makes it toothless ï¿½ so they must never be
  * the same counter.
  *
  * Two, not one: enough that a mob in a pack still feels like it participates,
@@ -182,7 +183,7 @@ const MELEE_COOLDOWN_SECONDS = 1.2;
  *
  * 0.15 rather than 0. A mob that stops dead in a crowd of fifty reads as a
  * simulation hiccup; one that visibly leans into the swing reads as weight. The
- * number is also what makes the whiff possible — the mob has to be slow enough
+ * number is also what makes the whiff possible ï¿½ the mob has to be slow enough
  * that a backstep genuinely outlasts the 420 ms.
  */
 const SWING_WIND_UP_DAMPING = 0.15;
@@ -194,7 +195,7 @@ const SWING_RECOVERY_DAMPING = 0.35;
  * How long a mob denied a swing slot holds off, in seconds.
  *
  * Long enough to make room, short enough that it is visibly waiting rather than
- * sulking. A denial does NOT consume the cooldown — the mob has to stay
+ * sulking. A denial does NOT consume the cooldown ï¿½ the mob has to stay
  * available for the next slot, or a large pack spends its tail in a queue.
  */
 const SWING_HOLD_SECONDS = 0.35;
@@ -249,7 +250,7 @@ export interface DummyEnemyEntityManagerLike {
   /**
    * Allocation-free single-entity lookup. Preferred over
    * `getEntities().find(...)`, which materialises an array of every live entity
-   * on each call — see `EntityManager.findActiveByComponent`.
+   * on each call ï¿½ see `EntityManager.findActiveByComponent`.
    *
    * Optional because this is a structural interface: a test double or an editor
    * shim may not implement it. Every call site falls back to the allocating
@@ -263,7 +264,7 @@ export interface DummyEnemyEntityManagerLike {
    * dummies: the enemy transform is written straight onto the Three.js mesh
    * every frame by {@link DummyEnemyVisualSync}, so the entity never needs the
    * StateManager/SceneGraph mirror that makes `createEntity` cost ~50ms each.
-   * Absent on older kernels — callers must fall back to `createEntity`.
+   * Absent on older kernels ï¿½ callers must fall back to `createEntity`.
    */
   createDetachedEntity?(type: string, transform?: unknown): any;
 }
@@ -319,7 +320,7 @@ export interface DummyPackAiSurface {
    * Yaw the mob should face, or null to keep the default player-facing.
    *
    * Without this, the visual layer faces the local player unconditionally and a
-   * mob that has not noticed you still stares straight at you — which makes a
+   * mob that has not noticed you still stares straight at you ï¿½ which makes a
    * dormant pack read as fifty statues rather than fifty sleepers.
    */
   resolveFacingYaw?(entityId: string): number | null;
@@ -340,7 +341,7 @@ export interface DummyPackAiSurface {
    * This is a question the movement code cannot answer for itself, and it is not
    * the same question as "is this mob moving toward the player". Melee damage is
    * applied on distance alone, in the main integration path, so a mob that
-   * stands perfectly still next to you still hits once per cooldown — a support
+   * stands perfectly still next to you still hits once per cooldown ï¿½ a support
    * shaman that refuses to charge would still reach out and swing. The role owns
    * the answer, and the role lives on the other side of this port.
    */
@@ -349,8 +350,8 @@ export interface DummyPackAiSurface {
    * "Has this mob noticed the player", as the owner of the AI state sees it.
    *
    * Distinct from `dealsMeleeDamage`, which asks whether a STRIKE is allowed. A
-   * mob can be aggroed and unable to swing — a shaman that has noticed you and
-   * is kiting — and it can also be neither, which is the interesting case: a
+   * mob can be aggroed and unable to swing ï¿½ a shaman that has noticed you and
+   * is kiting ï¿½ and it can also be neither, which is the interesting case: a
    * dormant mob that has not woken, and the walk home of one that lost the player
    * and is heading back to its anchor. Neither is answerable from movement code,
    * so the role owns it, and the role lives on the other side of this port.
@@ -365,7 +366,7 @@ export interface DummyPackAiSurface {
    * The flying unit's motion for this frame.
    *
    * SIGNATURE CONTRACT: `out.x` / `out.z` are VELOCITIES in m/s, while `out.y`
-   * is an ABSOLUTE world Y. The asymmetry is deliberate — a flier's altitude is
+   * is an ABSOLUTE world Y. The asymmetry is deliberate ï¿½ a flier's altitude is
    * a position the pack system owns outright, so it can hold a fixed height
    * above the terrain it is actually flying over. Handing back a vertical
    * velocity instead would force a second integration here, and the two would
@@ -403,7 +404,7 @@ export interface DummyPackAiSurface {
    * of them is now quietly wrong without saying which.
    *
    * `out.y` is a height ABOVE THE MOB'S OWN GROUND LINE, matching
-   * `resolveRangedFire` — a caster on a slope must aim at a chest, not a hill.
+   * `resolveRangedFire` ï¿½ a caster on a slope must aim at a chest, not a hill.
    *
    * `out.rangeSq` is the latched distance, squared, so the caller can re-check
    * "is this mob still in range" after the wind-up without a sqrt in the 60 Hz
@@ -464,8 +465,8 @@ export interface DummyPackAiSurface {
  * It is `ignoringCost` because a mob has no mana pool: `executeAbility` would
  * check `attrs.Mana` against a defaulted container, refuse, and the cast would
  * silently never fire with nothing in the log. The COOLDOWN gate is still
- * enforced inside it — that is the whole reason the method exists rather than a
- * bare `executeAbility` — so a mob cannot be stun-locked into a faster cadence
+ * enforced inside it ï¿½ that is the whole reason the method exists rather than a
+ * bare `executeAbility` ï¿½ so a mob cannot be stun-locked into a faster cadence
  * by a player landing hits as fast as the weapon fires.
  */
 export interface DummyAbilityCastPort {
@@ -477,7 +478,7 @@ export interface DummyAbilityCastPort {
    *   system key, so using anything else would put the ability on a cooldown
    *   nothing reads and the `status_chilled` on an entity with no attributes.
    *
-   * @returns false when GAS refused — cooldown still running, a required tag
+   * @returns false when GAS refused ï¿½ cooldown still running, a required tag
    *   missing, or the ability is not in the registry. A false return is the
    *   signal the caller uses to count a refused cast, and it is NORMAL, not an
    *   error: it is exactly what a stun landing during the wind-up looks like.
@@ -534,7 +535,7 @@ interface DummyPathfindingAdapter {
    * injected is a concrete `PathfindingSystem`, which implements it.
    *
    * The movement step needs this because `isWalkableWorld` conflates "outside
-   * the grid" with "blocked" — and an agent that reads out-of-bounds as
+   * the grid" with "blocked" ï¿½ and an agent that reads out-of-bounds as
    * "boxed in" freezes at the edge of the world permanently. Absent, callers
    * must assume every position is in bounds, which is exactly the behaviour
    * before this member existed.
@@ -596,7 +597,7 @@ export interface AureliaSpawnZoneLike {
  * The blob spawn itself is genuinely O(1) per enemy, but the surrounding
  * per-enemy bookkeeping is not: each dummy gets a scene-graph node, four
  * components, a Rapier body and a terrain sample. At stress-test scale that
- * bookkeeping — not the blob — is what takes seconds. These flags let a
+ * bookkeeping ï¿½ not the blob ï¿½ is what takes seconds. These flags let a
  * benchmark measure the simulation in isolation, and let a content pass pay
  * the visual cost only for the enemies it actually needs to see.
  */
@@ -605,7 +606,7 @@ export interface DummyEnemySpawnArmyOptions {
    * Skip the entire per-enemy scene-graph / component / combat / physics
    * backfill. The kernel entities, health and positions are still real, so
    * the AI update loop, health checks and the admin panel's enemy monitor
-   * all still work — the enemies are simply not drawn and cannot be shot.
+   * all still work ï¿½ the enemies are simply not drawn and cannot be shot.
    * This is the "how many agents does the sim hold" benchmark.
    */
   skipVisuals?: boolean;
@@ -628,7 +629,7 @@ export interface DummyEnemySpawnArmyOptions {
  * `DummyEnemyVisualSync.sync()` skips dead records outright. Nothing writes to the
  * mesh except `updateDeathFeedback`, which means this struct's integrator owns that
  * mesh completely for the whole death and does not have to fight anyone for it.
- * That is why this is a plain object on the record and not a kernel buffer — there
+ * That is why this is a plain object on the record and not a kernel buffer ï¿½ there
  * is no horde walk reading it, and only the dying mob has one.
  */
 interface DeathFlight {
@@ -639,7 +640,7 @@ interface DeathFlight {
   vy: number;
   /**
    * Current topple angle about the forward axis, radians. Driven toward
-   * `pronePitch` rather than integrated at a constant rate — see
+   * `pronePitch` rather than integrated at a constant rate ï¿½ see
    * `DEATH_FLIGHT_PITCH_STIFFNESS`.
    */
   pitch: number;
@@ -689,7 +690,7 @@ const DEATH_LAUNCH_UP = 1.9;
  */
 const DEATH_LAUNCH_MAX = 6;
 
-/** Gravity for the corpse, m/s². Kept below Earth's 9.81 so the arc reads as weightless debris. */
+/** Gravity for the corpse, m/sï¿½. Kept below Earth's 9.81 so the arc reads as weightless debris. */
 const DEATH_FLIGHT_GRAVITY = 7.4;
 
 /** Bounce on landing. Low: a body that lands and pings reads as a rubber toy. */
@@ -717,8 +718,8 @@ const DEATH_FLIGHT_SPIN_MAX = 7.5;
  *
  * A PROPORTIONAL controller, not a constant angular velocity, and that is the whole
  * design. The body starts at zero pitch and has to arrive at a right angle, so a
- * constant rate has to be guessed and then either overshoots — a corpse spinning
- * past flat and wiggling back, which looks like a bug — or arrives so slowly that
+ * constant rate has to be guessed and then either overshoots ï¿½ a corpse spinning
+ * past flat and wiggling back, which looks like a bug ï¿½ or arrives so slowly that
  * the mob appears to kneel. Driving the rate off the remaining error gets both ends
  * for free: hard off the mark, easing in as it goes over, and it cannot overshoot
  * because the error itself goes to zero.
@@ -765,7 +766,7 @@ export interface DummyEnemy {
   /**
    * Ballistic state for the corpse, created by `updateDeathFeedback` on the first
    * frame of the death and integrated there for the rest of it. Absent while the
-   * mob lives — the field is the record saying "this body is in flight", so its
+   * mob lives ï¿½ the field is the record saying "this body is in flight", so its
    * absence is the answer to "is it still a mob?".
    */
   deathFlight?: DeathFlight;
@@ -775,9 +776,9 @@ export interface DummyEnemy {
    *
    * A separate flag from {@link corpseBlockerTimer} because the two answer
    * different questions and expire at different times. The blocker is a
-   * SIMULATION question — "is this body still in the way of living mobs" — and
-   * it outlives the visual. The reservation is a SPAWN question — "would a new
-   * mob standing here look like this one standing back up" — and it only has to
+   * SIMULATION question ï¿½ "is this body still in the way of living mobs" ï¿½ and
+   * it outlives the visual. The reservation is a SPAWN question ï¿½ "would a new
+   * mob standing here look like this one standing back up" ï¿½ and it only has to
    * outlive the body the player can SEE.
    *
    * Collapses to false the moment the death animation releases the visual, so
@@ -803,7 +804,7 @@ export interface DummyEnemy {
    * shaman in one shipped template and the flying harasser in another. What it
    * is is a spawn-time decision; what it does is the pack system's.
    *
-   * Undefined for a zone spawn, which the pack system reads as SWARMER — the
+   * Undefined for a zone spawn, which the pack system reads as SWARMER ï¿½ the
    * behaviour every Aurelia zone had before templates existed.
    */
   packRole?: number;
@@ -858,7 +859,7 @@ export interface DummyEnemy {
    * A finite difference is the only honest way to get a mob's speed here: the
    * authoritative buffer is a snapshot per frame, there is no velocity field on a
    * dummy, and an AI target velocity would be what the mob INTENDS to do rather
-   * than what it is doing — which would march a mob stuck against a wall.
+   * than what it is doing ï¿½ which would march a mob stuck against a wall.
    */
   lastVisX?: number;
   lastVisZ?: number;
@@ -868,7 +869,7 @@ export interface DummyEnemy {
    *
    * `DummyEnemyVisualSync` accumulates DISTANCE and SECONDS here and publishes one
    * average per `LEG_SPEED_WINDOW` instead of a per-frame reading that is then
-   * smoothed, because a staircase cannot be corrected after the fact — the spike has
+   * smoothed, because a staircase cannot be corrected after the fact ï¿½ the spike has
    * to be averaged into the sum, not filtered out of the result.
    *
    * Both are optional and read as `?? 0` at every use, so a record that never enters
@@ -892,7 +893,7 @@ export interface DummyEnemy {
    *
    * This is the number that answers "is the clock running". `planarSpeed: 0` with
    * `planarSamples: 0` means the sample never opened, and the only two things that
-   * can stop it are a missing baseline or a zero delta — so without this, a frozen
+   * can stop it are a missing baseline or a zero delta ï¿½ so without this, a frozen
    * clock and an unobserved mob are the same observation.
    */
   lastLeanDt?: number;
@@ -917,8 +918,8 @@ export interface DummyEnemy {
   /**
    * The swing micro-cycle: idle -> wind-up -> impact -> recovery -> idle.
    *
-   * NOT a `FrontierAiState`. That enum is the pack's MACRO intent — committed,
-   * broken off, holding a standoff ring — and it ticks at 10 Hz on the sweep.
+   * NOT a `FrontierAiState`. That enum is the pack's MACRO intent ï¿½ committed,
+   * broken off, holding a standoff ring ï¿½ and it ticks at 10 Hz on the sweep.
    * A swing needs frame-exact timing, because the whole point of the wind-up is
    * a reaction window, and a 400 ms window quantised to a 100 ms grid is a
    * 400 +/- 100 ms window. Adding a ninth member to that enum would also have
@@ -954,7 +955,7 @@ export interface DummyEnemy {
    *
    * A SEPARATE phase from {@link attackPhase}, and the separation is the whole
    * design. The melee swing owns `MAX_CONCURRENT_SWINGS` and a global budget;
-   * a GAS cast owns neither, because a cast is not a body swinging a fist — it
+   * a GAS cast owns neither, because a cast is not a body swinging a fist ï¿½ it
    * is a projectile, and throttling projectiles by the melee budget would mean a
    * pack in a fight has fewer ice shards because a tank happened to be in
    * recovery. Sharing the field would also make the two mutually exclusive: a
@@ -981,7 +982,7 @@ export interface DummyEnemy {
    *
    * The mob fires at where the player WAS, not where the player is. This is the
    * same contract as `attackOriginX/Z` on the melee side and for the same
-   * reason — a telegraph the player cannot beat is a delivery delay.
+   * reason ï¿½ a telegraph the player cannot beat is a delivery delay.
    */
   castTargetX?: number;
   castTargetZ?: number;
@@ -1004,7 +1005,7 @@ export interface DummyEnemy {
   castRecovery?: number;
   /**
    * Seconds of "hold at the edge of reach" left, set when a swing slot was
-   * denied. Separate from the cooldown on purpose — the cooldown says "not yet",
+   * denied. Separate from the cooldown on purpose ï¿½ the cooldown says "not yet",
    * this says "make room", and a mob needing the second must not have to serve
    * the first.
    */
@@ -1016,7 +1017,7 @@ export interface DummyEnemy {
    * Built here rather than through `FrontierPackSystem`'s `steeringDelegate`
    * seam, and the reason is worth recording: the delegate is documented as the
    * extension point for exactly this, and its contract implies the tick consults
-   * it — but that was not verified, and a steering override that is never
+   * it ï¿½ but that was not verified, and a steering override that is never
    * consulted produces an archetype that does nothing while every test of it
    * "passes", because there is nothing to observe. This is the one place the
    * velocity is demonstrably written, so the archetype lives here until the seam
@@ -1059,7 +1060,7 @@ export interface DummyEnemy {
    * The gate's "genuinely boxed in" verdict used to be terminal: `moveVel` was
    * zeroed and nothing ever put it back, so one mob that clipped a blocked cell
    * corner stopped moving for the rest of the session while still facing the
-   * player. The timer turns that soft-lock into a bounded one — see the
+   * player. The timer turns that soft-lock into a bounded one ï¿½ see the
    * `UNSTICK_ESCAPE_SECONDS` branch in `update`.
    */
   stuckTimer?: number;
@@ -1092,8 +1093,8 @@ export interface DummyEnemy {
    * `DummyEnemyVisualSync.ensurePoiseBudget`.
    *
    * Declared HERE, on the gameplay type, even though the synchroniser owns it.
-   * Two of its siblings already are — `__eyeMatSearched`, `__armPivotsSearched`,
-   * `__legPivotsSearched` — so this follows the established precedent rather than
+   * Two of its siblings already are ï¿½ `__eyeMatSearched`, `__armPivotsSearched`,
+   * `__legPivotsSearched` ï¿½ so this follows the established precedent rather than
    * inventing one.
    *
    * It was previously attached from OUTSIDE the object literal, by a
@@ -1114,15 +1115,15 @@ export interface DummyEnemy {
  * -------------------
  * There were three. `spawnDummy`, `spawnArmy` and `spawnArmyCircle` each built
  * their own object literal, and the two blob paths wrote a **shorter** shape than
- * the single-spawn path — no `packRole`, `visualScale`, `meleeCooldown`, `path`,
+ * the single-spawn path ï¿½ no `packRole`, `visualScale`, `meleeCooldown`, `path`,
  * `pathIndex`, `pathRefreshTimer`. So one `Map` held at least two maps, and
  * `DummyEnemyVisualSync.ensurePoiseBudget` attached `__poiseInitFor` from
  * outside the literal, adding a third after construction.
  *
- * Every field read on the per-frame paths — `dummy.isDead`, `dummy.denseIndex`,
+ * Every field read on the per-frame paths ï¿½ `dummy.isDead`, `dummy.denseIndex`,
  * `dummy.position`, `dummy.hitFlashTimer`, `dummy.staggerTimer`, `dummy.leash`,
  * `dummy.spatialTier`,
- * the arm and leg pivots, `dummy.visualMesh` — is a property access on a
+ * the arm and leg pivots, `dummy.visualMesh` ï¿½ is a property access on a
  * megamorphic receiver. V8 cannot inline the accessor, cannot use a monomorphic
  * inline cache, and emits a generic load. That is paid twice per mob per frame.
  *
@@ -1137,12 +1138,12 @@ export interface DummyEnemy {
  * is what makes this refactor provably behaviour-preserving, and two fields prove
  * it:
  *
- *   `meleeCooldown` — read as `if (dummy.meleeCooldown !== 0) return;`. With the
+ *   `meleeCooldown` ï¿½ read as `if (dummy.meleeCooldown !== 0) return;`. With the
  *   field absent, `undefined !== 0` is **true**, so the swing does not apply.
  *   Defaulting it to `0` would make `0 !== 0` false and let the hit land: a real
  *   gameplay change hiding inside a "cleanup".
  *
- *   `lastVisX` / `lastVisZ` — read as
+ *   `lastVisX` / `lastVisZ` ï¿½ read as
  *   `if (dummy.lastVisX !== undefined && dummy.lastVisZ !== undefined)`. Those
  *   `!== undefined` comparisons are the "has this mob been seen before?" test.
  *   Defaulting them to `0` would make the guard true on the mob's FIRST frame,
@@ -1198,7 +1199,7 @@ export function createDummyRecord(init: {
     packRole: init.packRole,
     leash: init.leash ?? null,
     // A cache-line-visible distinction from `undefined`: every read site writes
-    // `?? 1`, so 1 and undefined behave identically — and having it present means
+    // `?? 1`, so 1 and undefined behave identically ï¿½ and having it present means
     // the field cannot be forgotten by a future shape change.
     visualScale: init.visualScale ?? 1,
     orbitPhase: init.orbitPhase,
@@ -1233,7 +1234,7 @@ export function createDummyRecord(init: {
     __armPivotsSearched: false,
     __legPivotsSearched: false,
     // -1 rather than 0: `ensurePoiseBudget` compares against a dense index, and
-    // 0 is a real dense index — the first mob in the world would arrive already
+    // 0 is a real dense index ï¿½ the first mob in the world would arrive already
     // budgeted and skip its first grant.
     __poiseInitFor: -1,
     shotEffectEntityId: null,
@@ -1296,7 +1297,7 @@ export function createDummyRecord(init: {
     pendingCleanup: undefined,
 
     // Death. Absent means "not in flight", which is the answer to "is this body
-    // still a mob?" — see the interface.
+    // still a mob?" ï¿½ see the interface.
     deathFlight: undefined,
   };
 }
@@ -1416,8 +1417,8 @@ export class DummyEnemySystem {
   private idleBobActive: boolean = false; // Enable/disable bobbing
   private readonly IDLE_BOB_FREQUENCY = 2.0; // Hz (cycles per second)
   private readonly IDLE_BOB_AMPLITUDE = 0.5; // World units vertical bob
-  private readonly FLYING_MASK_ORBIT_SPEED = Math.PI * 0.28; // radians per second (one orbit ~22 s)
-  private readonly FLYING_MASK_BASE_HEIGHT = 2.15; // above player
+  private readonly FLYING_MASK_ORBIT_SPEED = Math.PI * 0.16; // radians per second (slower, easier to track)
+  private readonly FLYING_MASK_BASE_HEIGHT = 0.9; // closer to eye level, easier to hit
   private readonly FLYING_MASK_SHOOT_INTERVAL_MIN = 1.4;
   private readonly FLYING_MASK_SHOOT_INTERVAL_MAX = 2.0;
   private readonly FLYING_MASK_DAMAGE = 14;
@@ -1432,7 +1433,7 @@ export class DummyEnemySystem {
    * Speed multiplier at the instant of impact, during a flinch.
    *
    * 0.25 rather than 0: a total stop for the whole window reads as the game
-   * eating input — bullets land, nothing moves, and the mob appears to be
+   * eating input ï¿½ bullets land, nothing moves, and the mob appears to be
    * ignoring damage. A hard quarter-speed reads as a stagger the player caused.
    */
   private static readonly FLINCH_SPEED_SCALE = 0.25;
@@ -1464,7 +1465,7 @@ export class DummyEnemySystem {
    *
    * Not zero and not forever. A mob that is genuinely walled in should wait for
    * the player, and a mob standing on a cell the grid closed should walk out of
-   * it — but "genuinely walled in" is a verdict about DERIVED state, and a level
+   * it ï¿½ but "genuinely walled in" is a verdict about DERIVED state, and a level
    * change or a nav rebuild can invalidate that verdict under a mob that never
    * moved. One second of held position is long enough that a real wall still
    * reads as a wall, and short enough that no mob can be stuck for the rest of
@@ -1475,7 +1476,7 @@ export class DummyEnemySystem {
    * A waypoint this close counts as reached, and the index moves to the next.
    *
    * Must stay BELOW {@link WAYPOINT_STOP_METERS}. The two used to bracket the
-   * movement threshold — advance at `< 0.6`, move only beyond `1.0` — which left
+   * movement threshold ï¿½ advance at `< 0.6`, move only beyond `1.0` ï¿½ which left
    * a 0.4 m band in which a waypoint was neither reached nor worth walking to.
    * A mob standing in that band, targeting its own cell, held position forever.
    */
@@ -1483,7 +1484,7 @@ export class DummyEnemySystem {
   /**
    * A waypoint this close is not worth walking to; the mob targets the player.
    *
-   * Above {@link WAYPOINT_REACH_METERS}, by construction — the gap between them
+   * Above {@link WAYPOINT_REACH_METERS}, by construction ï¿½ the gap between them
    * is the dead band that froze the horde, and the two conditions are now
    * complementary rather than overlapping, so every waypoint either advances or
    * stops being a target.
@@ -1495,7 +1496,7 @@ export class DummyEnemySystem {
    *
    * Inside one reach the separation is gone entirely; between one and this it
    * ramps linearly. The band exists so the ring keeps its shape on approach
-   * instead of the whole crowd arriving as one overlapping point — but it has to
+   * instead of the whole crowd arriving as one overlapping point ï¿½ but it has to
    * end *below* the collision floor of `playerRadius + enemyHalfWidth`, or the
    * fade is invisible and the standoff survives it.
    */
@@ -1506,7 +1507,7 @@ export class DummyEnemySystem {
    *
    * THE EXIT SCALE HAS A FLOOR OF 1.0, and it is not a taste question. At 1.0 the
    * mob stops exactly on the threshold where the melee test flips, so it parks
-   * there with the swing on cooldown and no visible gap to react to — the recoil
+   * there with the swing on cooldown and no visible gap to react to ï¿½ the recoil
    * becomes a pause instead of an opening. 1.15 is the tightest gap that still
    * reads from the outside, and the recoil cannot be halved from there: half of
    * the original 1.35 would be 0.675, which is INSIDE the reach, where the mob
@@ -1529,7 +1530,7 @@ export class DummyEnemySystem {
    *
    * Its presence is what switches this system off its built-in all-pairs
    * separation. The fallback is retained rather than deleted so a non-Aurelia
-   * mode — or any build without the pack system — behaves exactly as before.
+   * mode ï¿½ or any build without the pack system ï¿½ behaves exactly as before.
    */
   private packAiSurface: DummyPackAiSurface | null = null;
   /**
@@ -1574,7 +1575,7 @@ export class DummyEnemySystem {
    *
    * `started` and `refused` are the pair that matters. If `refused` climbs
    * alongside `started`, GAS is rejecting every cast and the seam is dead while
-   * the wind-ups keep playing — the one failure mode where the prototype still
+   * the wind-ups keep playing ï¿½ the one failure mode where the prototype still
    * LOOKS like it works, because the telegraph is this system's contribution and
    * it is unaffected by whether the payload ever fires.
    */
@@ -1620,7 +1621,7 @@ export class DummyEnemySystem {
    * A separation spatial hash used to live here (`rebuildSeparationHash` +
    * `nearbySeparationPeers`, over a `Map<number, number[]>`). It was written,
    * commented as "this replaced an all-pairs scan", and then never called from
-   * anywhere — the all-pairs `liveDummyPositions` loop stayed the live path.
+   * anywhere ï¿½ the all-pairs `liveDummyPositions` loop stayed the live path.
    *
    * It is removed rather than left in place because the next reader would
    * reasonably assume the hash was the active implementation, and a
@@ -1646,8 +1647,8 @@ export class DummyEnemySystem {
    * Its own field rather than a second use of `spawnerCooldowns`, which is in
    * SECONDS and charged only on a successful spawn. This one is a wall-clock
    * deadline written only when a placement was REJECTED, and it exists because a
-   * rejected placement otherwise re-ran the full policy — including the corpse
-   * scan over every live dummy — every frame, for a point that could not be
+   * rejected placement otherwise re-ran the full policy ï¿½ including the corpse
+   * scan over every live dummy ï¿½ every frame, for a point that could not be
    * anywhere but the spot it had just rejected.
    */
   private readonly spawnPointRetryAt = new Map<string, number>();
@@ -1660,7 +1661,7 @@ export class DummyEnemySystem {
    *
    * Instance fields rather than closure captures: the callback used to be a fresh
    * arrow per mob per frame, which allocated a function object *and* gave
-   * `Object3D.traverse` a new callee identity every call — so V8 kept no stable
+   * `Object3D.traverse` a new callee identity every call ï¿½ so V8 kept no stable
    * feedback for the hottest loop in the visual sync.
    */
   private hitFeedbackFlashAlpha = 0;
@@ -1671,7 +1672,7 @@ export class DummyEnemySystem {
    *
    * Reused every frame and grown on demand. Two `Float32Array`s rather than an
    * `Array<[number, number]>` because the tuple version allocated one array per
-   * live mob per frame — see the build site for the full argument.
+   * live mob per frame ï¿½ see the build site for the full argument.
    *
    * `Float32Array` also matches the precision of the positions it copies out of,
    * which the tuple version did not: storing an X coordinate in a JS number kept
@@ -1737,9 +1738,9 @@ export class DummyEnemySystem {
       getPhysicsSystem: () => this.physicsSystem,
       applyHitFeedback: (dummy) => this.applyHitFeedback(dummy),
       // Read through a CLOSURE, not the field. `setPackAiSurface` is called on
-      // every mode change — the surface must NOT be bound permanently, because
+      // every mode change ï¿½ the surface must NOT be bound permanently, because
       // binding it switches this system off its built-in separation in every
-      // mode — so a captured reference would keep a detached surface alive and
+      // mode ï¿½ so a captured reference would keep a detached surface alive and
       // read stale state after the frontier closed.
       //
       // This is also what stops fifty sleepers from staring at the player. With
@@ -1752,7 +1753,7 @@ export class DummyEnemySystem {
       // answer from a pack system that no longer owns this mob.
       //
       // `null` is not "not aggro". It is "nobody knows", which sends the visual
-      // layer to its proximity fallback rather than to a hard-coded answer — the
+      // layer to its proximity fallback rather than to a hard-coded answer ï¿½ the
       // distinction that keeps a mode with no pack AI from rendering a sleeping
       // pack as permanently dormant.
       resolveAggro: (entityId) => this.packAiSurface?.resolveAggro?.(entityId) ?? null,
@@ -1838,7 +1839,7 @@ export class DummyEnemySystem {
     for (const dummy of this.dummies.values()) {
       if (!dummy.visualEntity) {
         // Resolved live, not from the cache. A dense index is not a stable
-        // identifier — releasing an entity compacts the array — so a value
+        // identifier ï¿½ releasing an entity compacts the array ï¿½ so a value
         // cached before a compaction names a different entity by the time this
         // runs. Harmless while `createVisualEntity` ignores the argument, which
         // is exactly why it must not stay that way by accident.
@@ -1887,7 +1888,7 @@ export class DummyEnemySystem {
     // The ground severed limbs bounce off, handed to the dismemberment module as a
     // plain sampler. Bound HERE, at the injection point, rather than at the hit
     // site: the authority arrives after construction, so a call made from
-    // `onEntityHit` would read a null field for the first session — which is exactly
+    // `onEntityHit` would read a null field for the first session ï¿½ which is exactly
     // when a player shoots their first mob in the arm and concludes the feature is
     // broken.
     //
@@ -1910,13 +1911,13 @@ export class DummyEnemySystem {
 
   /**
    * Hands over the question "does anybody else own the mob population right
-   * now?" — a function, not a boolean.
+   * now?" ï¿½ a function, not a boolean.
    *
    * A function because the answer changes while the page stays open: a client
    * connects, disconnects and reconnects without any of it constructing a new
    * `DummyEnemySystem`. A `boolean` parameter would have been read once and then
    * disagree with the session for the rest of the page's life, and the failure
-   * is silent in the worst direction — a stale `true` leaves a frontier session
+   * is silent in the worst direction ï¿½ a stale `true` leaves a frontier session
    * with no mobs at all, and nothing in the log says the gate is why.
    *
    * Pass `null` to hand ownership back to this system.
@@ -1931,13 +1932,13 @@ export class DummyEnemySystem {
    * Exists because the answer is needed in two places and only one of them was
    * able to ask. The spawner evaluator reads the predicate privately to stop
    * zone/spawn-point evaluation, but the frontier pack spawner sits on the other
-   * side of the spawning layer and had no way to find out — so it kept creating
+   * side of the spawning layer and had no way to find out ï¿½ so it kept creating
    * local `dummyPrefab` mobs inside a session the server was already simulating.
    * Two lethal populations in one world, neither able to see the other.
    *
    * The predicate is re-invoked per call rather than cached: it closes over live
    * session state, and a cached answer would disagree with the session from the
-   * frame it was taken. Never throws — a port that cannot answer reports
+   * frame it was taken. Never throws ï¿½ a port that cannot answer reports
    * `false`, which is the pre-multiplayer behaviour and therefore the safe
    * direction to fail in.
    */
@@ -1995,7 +1996,7 @@ export class DummyEnemySystem {
    *
    * Set through {@link setArmPoseOverride}. Read by the visual synchroniser
    * through a getter so the two classes never have to hold references to each
-   * other — the synchroniser is extracted precisely so the cycle between them
+   * other ï¿½ the synchroniser is extracted precisely so the cycle between them
    * stays type-only.
    */
   private armPoseOverride: number | null = null;
@@ -2018,7 +2019,7 @@ export class DummyEnemySystem {
    * Runs one mob's swing cycle for this frame.
    *
    * REPLACES the old `meleeCooldown === 0` gate, which applied the hit on the
-   * frame the mob entered range and gave the player no window at all — every
+   * frame the mob entered range and gave the player no window at all ï¿½ every
    * mob in reach landed simultaneously, and the log line the player could see
    * ("Melee hit -> target: local_freeplay_player") was repeating with nothing
    * between the repetitions to react to.
@@ -2027,7 +2028,7 @@ export class DummyEnemySystem {
    * pass for the damage to be applied are new.
    *
    * @param mobX / mobZ the mob's position after integration this frame, used for
-   *   nothing but the idle entry test — the impact test deliberately uses the
+   *   nothing but the idle entry test ï¿½ the impact test deliberately uses the
    *   latched origin instead.
    * @returns true if the swing landed this frame.
    */
@@ -2116,7 +2117,7 @@ export class DummyEnemySystem {
    *
    * Distance AND cone, both measured from the position and facing the mob
    * COMMITTED to when it started winding up. A player who backs off or sidesteps
-   * during the wind-up is outside one or both, and takes nothing — a visible
+   * during the wind-up is outside one or both, and takes nothing ï¿½ a visible
    * miss, which is what makes the wind-up read as a threat rather than as a
    * delay before the same unavoidable hit.
    */
@@ -2203,7 +2204,7 @@ export class DummyEnemySystem {
    * Marks a mob as no longer winding up.
    *
    * Only clears the flag. The COUNT is derived by {@link advanceSwingCounters},
-   * which recomputes it from the mob states every frame — see the comment there
+   * which recomputes it from the mob states every frame ï¿½ see the comment there
    * for why a maintained counter is the wrong shape for this number.
    */
   private releaseSwingSlot(dummy: DummyEnemy): void {
@@ -2233,7 +2234,7 @@ export class DummyEnemySystem {
    * `started` vs `fired` is the number that decides whether the seam works, and
    * it is deliberately the loudest field here. The wind-up is this system's
    * contribution and it plays perfectly whether or not the payload ever fires, so
-   * a prototype whose GAS half is dead still LOOKS correct on screen — the only
+   * a prototype whose GAS half is dead still LOOKS correct on screen ï¿½ the only
    * evidence is `started` climbing while `fired` does not.
    *
    * `refused` is expected and is not an error: it is what an interrupt looks
@@ -2256,7 +2257,7 @@ export class DummyEnemySystem {
        * Both numbers, because the question is not "is the muzzle above zero" but
        * "is the muzzle above the TERRAIN". `baseY + aimChestMeters` reads as a
        * safe height in isolation and is only meaningful against the ground it
-       * was derived from — and if `baseY` is a stale default instead of a sampled
+       * was derived from ï¿½ and if `baseY` is a stale default instead of a sampled
        * height, the shot spawns underground, the environment query kills it on
        * frame zero, and every other counter here reads as healthy.
        */
@@ -2286,13 +2287,13 @@ export class DummyEnemySystem {
    * THE MIDDLE LAYER. The pack system (10 Hz) has already decided this mob may
    * cast and latched where it would aim; this runs the visible telegraph on the
    * frame clock and hands the payload to GAS exactly once, on impact. Nothing
-   * here decides WHETHER to cast and nothing here decides WHAT the cast does —
+   * here decides WHETHER to cast and nothing here decides WHAT the cast does ï¿½
    * both of those belong to the layers on either side, which is what keeps the
    * three of them from disagreeing.
    *
    * Note what is NOT here: a second place that DECIDES a cast length, an ability
    * lookup, a damage number, or an effect id. The phase durations are read but
-   * not chosen — they arrive in the latch from the frontier content table, and
+   * not chosen ï¿½ they arrive in the latch from the frontier content table, and
    * the local `CAST_WIND_UP_SECONDS` / `CAST_RECOVERY_SECONDS` exist only as
    * fallbacks for a mode with no pack bound. The ability is carried as an id that
    * GAS resolves. What makes "the mob's lance does 12 and the player's does 55"
@@ -2311,7 +2312,7 @@ export class DummyEnemySystem {
       // CAST_WIND_UP forever: the state machine below is the only thing that
       // advances it, and the only thing that advances it needs the port. The
       // two are bound and cleared together, so this is the mode-change race and
-      // not a normal state — but "clear the port" is exactly the moment a
+      // not a normal state ï¿½ but "clear the port" is exactly the moment a
       // half-finished cast is most likely, and a mob frozen mid-telegraph is
       // visible on screen for as long as the mode lasts.
       //
@@ -2332,7 +2333,7 @@ export class DummyEnemySystem {
       // The interrupt check, and the reason this cycle reads the status port on
       // every frame rather than only at the impact. Cancelling AT the impact
       // would mean the player watched a full telegraph, reacted correctly, and
-      // still ate the shard — which does not read as being interrupted, it
+      // still ate the shard ï¿½ which does not read as being interrupted, it
       // reads as the dodge being ignored. This is the one branch in the system
       // that has to be cheap, because it is the one that runs for every caster
       // for the whole 0.55 s.
@@ -2366,7 +2367,7 @@ export class DummyEnemySystem {
       // mob's `resolveAbilityCast` call in the same loop iteration.
       //
       // `?? 0` rather than a truthiness test, so an author who writes a
-      // deliberate 0.4 is not distinguishable from one who wrote nothing — and
+      // deliberate 0.4 is not distinguishable from one who wrote nothing ï¿½ and
       // `NaN`, which survives a truthiness test and would leave this timer `NaN`
       // and the cast cycle permanently stuck, fails the comparison here and
       // falls back to the constant.
@@ -2398,8 +2399,8 @@ export class DummyEnemySystem {
     // pack that is not casting, this is one port call that returns false on the
     // first field read.
     if (!this.packAiSurface?.resolveAbilityCast?.(entityId, this.castScratch)) return;
-    // A mob that has been asked to cast and cannot — because its status just
-    // changed, or the pack port was unbound between the latch and this frame —
+    // A mob that has been asked to cast and cannot ï¿½ because its status just
+    // changed, or the pack port was unbound between the latch and this frame ï¿½
     // must not sit on the latch. Draining it here through the ended-callback is
     // what stops a caster from freezing in wind-up forever on a dead port.
     if (this.isCastBlocked(dummy, port)) {
@@ -2413,7 +2414,7 @@ export class DummyEnemySystem {
     // falls back to the constant instead of being honoured.
     //
     // The reason is that a caster with no wind-up fires on the frame it latches,
-    // which is the SAME frame the pack sweep runs on — so one sweep would produce
+    // which is the SAME frame the pack sweep runs on ï¿½ so one sweep would produce
     // a full volley with no telegraph at all, and the pack's own cast budget would
     // have nothing to stagger. Reading an absent value as "instant" is also the
     // reading that makes a typo silently remove a reaction window rather than
@@ -2434,7 +2435,7 @@ export class DummyEnemySystem {
     this.castsStarted += 1;
     // The muzzle, recorded so the probe can compare it against the terrain.
     //
-    // `baseY + aimChestMeters` is an ASSUMPTION about what `baseY` is — it is the
+    // `baseY + aimChestMeters` is an ASSUMPTION about what `baseY` is ï¿½ it is the
     // mob's ground line, and the whole ability rests on that being true. If it is
     // a stale default rather than a sampled height, the shot spawns underground
     // and the environment query kills it on frame zero, and every other counter in
@@ -2449,7 +2450,7 @@ export class DummyEnemySystem {
    * Fires the payload through GAS, once, on the impact frame.
    *
    * The direction is computed from the LATCHED aim point to the mob's CURRENT
-   * position — not to the player. That is what makes a sidestep during the
+   * position ï¿½ not to the player. That is what makes a sidestep during the
    * wind-up a genuine dodge: the shard is aimed at where the player was, and
    * the player's body is simply not on that line any more. Recomputing the
    * target here would silently convert every telegraph into a homing shot and
@@ -2460,7 +2461,7 @@ export class DummyEnemySystem {
    * and for the same reason: it is the one rule both casters in the codebase
    * agree on, so "why does the husk throw differently from the spitter" has no
    * answer. It also means a caster on a slope throws over the player's head
-   * rather than into the hillside, which is a real and visible limitation —
+   * rather than into the hillside, which is a real and visible limitation ï¿½
    * accepted here rather than fixed, because fixing it means inventing a
    * terrain-aware aim rule that the spitter would then also need.
    */
@@ -2500,7 +2501,7 @@ let fired = false;
     try {
       fired = port.castIgnoringCost(casterId, abilityId, origin, direction);
     } catch (error) {
-      // A port that throws must not take the mob loop down with it — but it must
+      // A port that throws must not take the mob loop down with it ï¿½ but it must
       // LEAVE A MARK either.
       //
       // This catch used to be bare, and a bare catch here is indistinguishable
@@ -2559,11 +2560,11 @@ let fired = false;
    * The tolerance is a MARGIN ON THE LATCHED RANGE, not an absolute distance.
    * An absolute ceiling would let a caster that latched at 4 m walk out to 19 m
    * and still throw, which is the case the check exists to catch. A margin of
-   * `1.1²` absorbs the couple of steps a mob takes during a 0.55 s wind-up
+   * `1.1ï¿½` absorbs the couple of steps a mob takes during a 0.55 s wind-up
    * without turning a legitimately long throw into a cancelled one.
    *
-   * A mob with no latched range — a cast started before this field existed, or
-   * through a port that did not supply it — is allowed through. Refusing on
+   * A mob with no latched range ï¿½ a cast started before this field existed, or
+   * through a port that did not supply it ï¿½ is allowed through. Refusing on
    * missing data would make the check a hard dependency on a field the port
    * interface only recently grew.
    */
@@ -2611,7 +2612,7 @@ let fired = false;
    * reservation timer. This system only knows what happened to the cast.
    */
   private finishCast(dummy: DummyEnemy, nextPhase: number, interrupted: boolean): void {
-    // A cast that never started cannot be "interrupted" — nothing was in flight
+    // A cast that never started cannot be "interrupted" ï¿½ nothing was in flight
     // to cancel. Counting one would make `interrupted` on this side mean "any
     // early exit" while the pack side counts the same event as a spent cooldown,
     // and the two numbers are meant to be compared against each other when
@@ -2636,7 +2637,7 @@ let fired = false;
     // The budget counter is RECOMPUTED here rather than maintained by
     // increment/decrement. An incrementally-maintained counter leaks the moment
     // one mob dies or despawns mid-wind-up, and the symptom of that leak is not
-    // a wrong number in a debug panel — it is a permanently shrunken attack
+    // a wrong number in a debug panel ï¿½ it is a permanently shrunken attack
     // budget for the rest of the session, with nothing on screen to explain why
     // the horde went quiet. Recomputing once per frame over a map that is
     // already being walked cannot drift.
@@ -2653,7 +2654,7 @@ let fired = false;
     this.statsRecovery = inRecovery;
 
     // Peak concurrency over the last second, sampled once a second. The MEAN is
-    // useless here — a pack that swings one at a time and a pack that swings six
+    // useless here ï¿½ a pack that swings one at a time and a pack that swings six
     // at once both average about one, and they are the difference between a fight
     // and a wall.
     this.swingHistogramAccumulator += 1;
@@ -2674,7 +2675,7 @@ let fired = false;
    * `peakConcurrent` is the number the sprint actually needs. The mean is close
    * to useless here: a pack that swings one at a time and a pack that swings six
    * at once average about the same, and they are the difference between a fight
-   * and a wall. `slotsDenied` is the counter-pressure — if it climbs while the
+   * and a wall. `slotsDenied` is the counter-pressure ï¿½ if it climbs while the
    * peak stays at the budget, the choreography is working and the pack is
    * simply larger than the budget; if the peak ever exceeds the budget, the
    * accounting above is wrong and the budget is not being enforced at all.
@@ -2690,7 +2691,7 @@ let fired = false;
       landed: this.swingsLanded,
       whiffed: this.swingsWhiffed,
       slotsDenied: this.swingSlotsDenied,
-      // Null while nothing has swung yet, rather than 0 — a dodge rate of 0 and
+      // Null while nothing has swung yet, rather than 0 ï¿½ a dodge rate of 0 and
       // a dodge rate nobody has measured yet are different states and should not
       // print the same.
       whiffRate: started === 0 ? null : Math.round((this.swingsWhiffed / started) * 100) / 100,
@@ -2753,9 +2754,9 @@ let fired = false;
    *
    * Reports the numbers that decide both pose features in one call: whether the
    * pivot reference was ever resolved, the blended arm pose, what the aggro source
-   * answered, and — for the walk cycle — the measured planar speed and the spatial
+   * answered, and ï¿½ for the walk cycle ï¿½ the measured planar speed and the spatial
    * tier the mob is in. A row with `pivotL: false` is a mob whose mesh never exposed
-   * `leftArmPivot` — a different bug entirely, and one this table makes impossible
+   * `leftArmPivot` ï¿½ a different bug entirely, and one this table makes impossible
    * to confuse with "the pose is just always 1".
    *
    * The four leg columns exist because "the zombies glide at me" has three
@@ -2865,13 +2866,13 @@ let fired = false;
     packRole?: number,
     scaleMultiplier: number = 1,
   ): EntityHandle | null {
-    // LOCAL SPAWNING IS SUPPRESSED — checked HERE, at the single choke point.
+    // LOCAL SPAWNING IS SUPPRESSED ï¿½ checked HERE, at the single choke point.
     //
     // The gate also lives in `DummyEnemySpawnerEvaluator`, which is where a
     // gameplay-driven spawner decides whether to spawn. That is the wrong place to
     // put it alone: `spawnFlyingMask`, `spawnRandomDummy` and any direct caller
     // bypass the evaluator entirely, so a connected frontier session could grow a
-    // SECOND mob population next to the server-authoritative pack — the local one
+    // SECOND mob population next to the server-authoritative pack ï¿½ the local one
     // drawn as an articulated zombie, the server's as a box, both lethal, and the
     // player unable to tell which is real.
     //
@@ -2880,7 +2881,7 @@ let fired = false;
     // The evaluator's copy stays: it also suppresses MARKER visibility, which this
     // cannot, and skipping the walk is cheaper than creating and dropping.
     //
-    // Singleplayer is unaffected — `setLocalSpawningSuppressed` is only wired in
+    // Singleplayer is unaffected ï¿½ `setLocalSpawningSuppressed` is only wired in
     // multiplayer, and the predicate answers false there.
     if (this.localSpawningSuppressed?.() === true) {
       return null;
@@ -2965,7 +2966,7 @@ let fired = false;
     // The payload is ADDITIVE: existing listeners destructure only `handle`
     // and `position` and are unaffected. The extra fields exist so a
     // post-spawn subscriber (Aurelia's elite modifier system) can make a
-    // DETERMINISTIC roll without re-reading mutable state — `handle` and
+    // DETERMINISTIC roll without re-reading mutable state ï¿½ `handle` and
     // `level` together are a stable seed for a given spawn, whereas
     // `createdAt` or the position would drift between replays.
     (gameBus as any).emit('DUMMY_SPAWNED', {
@@ -3059,7 +3060,7 @@ let fired = false;
     // Routed through the same vitals sync the damage path uses, which writes
     // the kernel record AND the visual `health` component AND the external
     // health-system adapter. Doing only the kernel would heal a mob whose
-    // health bar stayed down — a tank that looks untouched and behaves
+    // health bar stayed down ï¿½ a tank that looks untouched and behaves
     // undying, which reads as the heal being broken rather than as a bar bug.
     this.syncDummyVitals(dummy, healed, max);
     this.healthSystem?.syncVitals?.(entityId, { hp: healed, maxHp: max });
@@ -3106,7 +3107,7 @@ let fired = false;
    * Reads the kernel record rather than the visual `health` component: the kernel
    * is written first and is the authority the damage path uses, so a bar driven
    * from it can never show more health than the mob actually has. Returns 1 for a
-   * mob whose record is gone, which draws a full bar rather than an empty one —
+   * mob whose record is gone, which draws a full bar rather than an empty one ï¿½
    * a mob that is being torn down should not flash a health bar at zero.
    */
   getDummyHealthRatio(dummy: DummyEnemy): number {
@@ -3123,7 +3124,7 @@ let fired = false;
    * `dummy.denseIndex` is a cache refreshed once per `update`, which is fine for
    * the frame path but wrong for anything called from outside it: the shaman
    * heal port, the health-bar overlay, a post-spawn subscriber. A dense index
-   * is not a stable identifier — releasing an entity compacts the array and
+   * is not a stable identifier ï¿½ releasing an entity compacts the array and
    * moves whoever held the last slot, so a cached index is not merely stale but
    * now resolves to a DIFFERENT entity's row.
    */
@@ -3145,14 +3146,14 @@ let fired = false;
    * the frontier layer having to import this system's private enemy record.
    *
    * The bar anchors to this rather than to a constant, so a 4.4 m brute gets its
-   * bar above its own head instead of buried in its shoulders — a bar inside the
+   * bar above its own head instead of buried in its shoulders ï¿½ a bar inside the
    * silhouette is worse than no bar, because it reads as damage to the mob rather
    * than as a readout.
    */
   getDummyHeight(target: { visualScale?: number; variantId?: DummyEnemyVariantId }): number {
     // From the VARIANT, not from a constant. The bar anchors above the body the
     // player can actually see, and the renderer builds that body from
-    // `variant.geometry.height` — so a constant here put the bar a metre above a
+    // `variant.geometry.height` ï¿½ so a constant here put the bar a metre above a
     // 1 m husk and slightly too low on a tall brute. Falls back to the standard
     // 2.04 m body for a target with no variant (hand-built callers, the editor).
     const variant = target.variantId ? getDummyEnemyVariant(target.variantId) : null;
@@ -3199,7 +3200,7 @@ let fired = false;
     // kernel-buffer work below, which is guarded by a dummies.size === 0 check.
     this.processPrefabSpawners(dt);
 
-// Severed limbs, ticked HERE — above the `dummies.size === 0` guard, not inside the
+// Severed limbs, ticked HERE ï¿½ above the `dummies.size === 0` guard, not inside the
     // visual synchroniser below.
     //
     // It was here once, then in `visualSync.sync()`, then gone, and it is here again
@@ -3246,9 +3247,9 @@ let fired = false;
     // replaces the only consumer, and the cost here is quadratic in the mob count.
     //
     // TWO `Float32Array`s, NOT AN ARRAY OF TUPLES. The original pushed one
-    // `[x, z]` array per live mob per frame — at 500 mobs that is 500 allocations
-    // a second of pure garbage — and then read them back through a destructuring
-    // `for (const [ox, oz] of …)`, which allocates an iterator and a two-element
+    // `[x, z]` array per live mob per frame ï¿½ at 500 mobs that is 500 allocations
+    // a second of pure garbage ï¿½ and then read them back through a destructuring
+    // `for (const [ox, oz] of ï¿½)`, which allocates an iterator and a two-element
     // binding per step on top. Struct-of-arrays is also the layout the inner loop
     // wants: two linear streams instead of N two-element objects.
     //
@@ -3265,7 +3266,7 @@ let fired = false;
     // and frame-exact determinism replay would stop matching. That is a worse
     // failure than a slow frame, and it is the trade the determinism-trace
     // validator exists to protect. It wants its own pass, with a determinism
-    // check attached — not a quiet change to a physics summation order.
+    // check attached ï¿½ not a quiet change to a physics summation order.
     this.ensureSeparationCapacity(this.dummies.size);
     let separationCount = 0;
     if (!this.packAiSurface) {
@@ -3292,7 +3293,7 @@ let fired = false;
     // Reused across frames: `length = 0` keeps the array's backing store, and the
     // entries themselves come from {@link casEntrySlot}. This used to build an
     // entry object plus a `position` and a `halfExtents` literal per mob per
-    // frame — three allocations each, unguarded, on the main update loop. At 50
+    // frame ï¿½ three allocations each, unguarded, on the main update loop. At 50
     // mobs that is 9000 objects a second to hand three numbers to a callee that
     // copies all three anyway.
     casEntries.length = 0;
@@ -3442,7 +3443,7 @@ let fired = false;
               const rStandingLegally = this.pathfindingSystem.isWalkableWorld(
                 { x: curRX, y: dummy.baseY, z: curRZ },
               );
-              // Inside the grid only — see the active tier for why out-of-bounds
+              // Inside the grid only ï¿½ see the active tier for why out-of-bounds
               // must not be treated as "trapped and free to move".
               const rInBounds = this.pathfindingSystem.isInBoundsWorld
                 ? this.pathfindingSystem.isInBoundsWorld({ x: curRX, y: dummy.baseY, z: curRZ })
@@ -3451,7 +3452,7 @@ let fired = false;
                 rVelX = 0;
                 rVelZ = 0;
                 // Boxed in for real: the route is useless, throw it away.
-                // An escaping mob keeps its timer — see the active tier for why
+                // An escaping mob keeps its timer ï¿½ see the active tier for why
                 // zeroing it every frame would cost an A* query per mob per
                 // frame, and why a mob that is moving does not need one.
                 dummy.pathRefreshTimer = 0;
@@ -3517,7 +3518,7 @@ let fired = false;
 
         // -- Pack gate ---------------------------------------------------
         // A mob the pack system has classified as milling must NOT run any of
-        // the chase below — no A* query, no target, no pursuit. It gets a
+        // the chase below ï¿½ no A* query, no target, no pursuit. It gets a
         // wander velocity instead, and nothing in this branch is evaluated.
         //
         // This is the branch that turns a fifty-mob zone into a pack instead of
@@ -3552,7 +3553,7 @@ let fired = false;
           // to zero as a mob closes, and that removed the FIRST version of this
           // bug: a mob that sprinted at full speed until it was literally on top
           // of the player and was then held off by separation. But the ramp
-          // reaches zero only AT the player — at the melee reach it is still
+          // reaches zero only AT the player ï¿½ at the melee reach it is still
           // around 70 % of full charge, and there is a floor under it for as
           // long as the mob is not touching the player.
           //
@@ -3563,7 +3564,7 @@ let fired = false;
           // can out-run its remaining charge, and the two balance somewhere
           // BETWEEN the melee reach and the arrival radius: a visible ring of
           // enemies circling just out of the player's reach, unable to swing
-          // and — because nothing is ever in reach — impossible to fight.
+          // and ï¿½ because nothing is ever in reach ï¿½ impossible to fight.
           //
           // Zeroing the intent here deletes the equilibrium instead of
           // out-tuning it. Inside the reach there is no inward force left for
@@ -3587,8 +3588,8 @@ let fired = false;
             chaseVelX = 0;
             chaseVelZ = 0;
             // Promoted here as well, for the same reason the A* branch below
-            // promotes. A committed mob never reaches that branch — the pack
-            // port answers first — so before this, ATTACKING was only ever
+            // promotes. A committed mob never reaches that branch ï¿½ the pack
+            // port answers first ï¿½ so before this, ATTACKING was only ever
             // entered by pathfinding chasers, and `countAttacking` read zero
             // while an entire pack was swinging at the player.
             this.packAiSurface?.markAttacking?.(entityId);
@@ -3604,7 +3605,7 @@ let fired = false;
             // `path[0]` IS THE CELL THE MOB IS STANDING IN, never a destination.
             //
             // `PathfindingSystem._gridToWorld` returns cell CENTRES, so the first
-            // element is up to 1.41 m away on a 2 m grid — it is where the mob
+            // element is up to 1.41 m away on a 2 m grid ï¿½ it is where the mob
             // roughly is, not where it is going. Starting the index at 0 made
             // that cell the movement target, and the two thresholds below then
             // bracketed each other with a dead band between them: the waypoint
@@ -3646,7 +3647,7 @@ let fired = false;
             dummy.pathIndex = index;
             // Only follow a waypoint that is genuinely somewhere to go. A
             // waypoint the mob is already on is not a target, and adopting it as
-            // one is what froze the horde — so when the last waypoint is reached,
+            // one is what froze the horde ï¿½ so when the last waypoint is reached,
             // fall through to the player rather than standing on it.
             //
             // Between the two there is no distance band in which the mob declines
@@ -3663,7 +3664,7 @@ let fired = false;
           const dist = Math.sqrt(toX * toX + toZ * toZ);
           // The waypoint stop distance, by its own name. It used to be a bare
           // `1.0` with the comment "stop within melee range", which is what it
-          // never was — see the contact floor below.
+          // never was ï¿½ see the contact floor below.
           if (dist > DummyEnemySystem.WAYPOINT_STOP_METERS) {
             const spd = variant.moveSpeed * levelSpeedMultiplier(dummy.level);
             chaseVelX = (toX / dist) * spd;
@@ -3680,7 +3681,7 @@ let fired = false;
           //
           // Moved OUT of the movement branch above, which is what that comment
           // already claimed it did. Nested inside it, a mob that had stopped
-          // advancing was by definition never promoted — and stopping is
+          // advancing was by definition never promoted ï¿½ and stopping is
           // exactly what happens at the contact floor, so the one mob closest
           // enough to swing was the one mob that could not register as
           // attacking.
@@ -3698,7 +3699,7 @@ let fired = false;
           // `1.0` was the only stop distance in this file below the contact
           // floor. A 1x mob contributes a collision half-width of
           // `0.595 * 0.88 = 0.5236 m` and the player a radius of `0.8 m`, so
-          // their centres cannot come closer than `1.3236 m` — the player is
+          // their centres cannot come closer than `1.3236 m` ï¿½ the player is
           // blocked by the mob, because the mob is registered as a dynamic
           // collider. A chaser that stopped at `1.0 m` therefore drove its own
           // torso 32 cm inside the player and stood there, one-sided: the
@@ -3715,14 +3716,14 @@ let fired = false;
           // above, because that branch's distance is measured to a waypoint
           // when a waypoint is active and to the player otherwise. Raising it
           // to the contact floor unconditionally would stall a mob 1.32 m
-          // short of its waypoint forever — the waypoint is then further than
+          // short of its waypoint forever ï¿½ the waypoint is then further than
           // `WAYPOINT_STOP_METERS`, so it keeps being the target, and it is
           // never reached. Overriding only when the PLAYER is the one being
           // overlapped keeps waypoint following intact.
           //
-          // And it pushes OUTWARD. A mob that starts inside the floor —
+          // And it pushes OUTWARD. A mob that starts inside the floor ï¿½
           // spawned overlapping, shoved in by separation, or left there by an
-          // earlier frame — must walk back out. Zeroing the velocity instead
+          // earlier frame ï¿½ must walk back out. Zeroing the velocity instead
           // would freeze it inside the player permanently, because the chase
           // branch would keep re-asserting itself the moment the mob drifted a
           // centimetre clear.
@@ -3736,7 +3737,7 @@ let fired = false;
               moveVelZ = -(playerDz / playerDistance) * spd;
               // `chaseVel` is the walkability gate's no-separation fallback.
               // Leaving it pointing at the player while `moveVel` points away
-              // makes the two disagree, and the gate prefers `chaseVel` — which
+              // makes the two disagree, and the gate prefers `chaseVel` ï¿½ which
               // is how a mob walks itself back in.
               chaseVelX = moveVelX;
               chaseVelZ = moveVelZ;
@@ -3798,8 +3799,8 @@ let fired = false;
       //  - It scales the mob's OWN intent (wander or chase, whether that came
       //    from the pack port or from A* waypoints), so BOTH chase paths are
       //    covered by one hook. Scaling inside the A* branch alone would have
-      //    left the pack-port sprint — the path that actually runs in the
-      //    frontier — completely unaffected.
+      //    left the pack-port sprint ï¿½ the path that actually runs in the
+      //    frontier ï¿½ completely unaffected.
       //  - It does NOT scale separation, because separation is added below.
       //    A staggered mob still gets pushed out of an overlap, otherwise a
       //    flinch would let a hit freeze a mob inside a crowd it is standing in.
@@ -3831,7 +3832,7 @@ let fired = false;
       // Without this the mob is glued to the player permanently. The mob's own
       // collider (0.524 m half-width) plus the player's radius (0.8 m) mean their
       // centres can never come closer than 1.324 m, and the melee reach is 1.8 m
-      // — so "in range" and "in contact" are the same state forever. The mob
+      // ï¿½ so "in range" and "in contact" are the same state forever. The mob
       // never creates space, never recovers from the swing, and the player never
       // gets a moment in which stepping away actually buys anything. Every
       // encounter degenerates into a shoving match at contact range.
@@ -3871,7 +3872,7 @@ let fired = false;
           // `chaseVel` too, not just `moveVel`. It is the no-separation fallback
           // the walkability gate falls back to, and leaving it loaded with the
           // INWARD charge would cancel the recoil exactly when the retreating mob
-          // is pressed against a wall — which is the one moment the retreat has to
+          // is pressed against a wall ï¿½ which is the one moment the retreat has to
           // work.
           chaseVelX = moveVelX;
           chaseVelZ = moveVelZ;
@@ -3917,7 +3918,7 @@ let fired = false;
       // A mob that has committed to a swing is PLANTED. Without this it keeps
       // charging during its own wind-up, so a player who backsteps the full
       // 420 ms is still run over by the mob that was visibly winding up beside
-      // them — the telegraph reads as a lie, and the whiff test below can never
+      // them ï¿½ the telegraph reads as a lie, and the whiff test below can never
       // pass because the reach closes before the impact frame arrives.
       //
       // Damping rather than a freeze. A hard zero makes the mob stop dead, which
@@ -3940,7 +3941,7 @@ let fired = false;
       // of reach for a moment instead of continuing to press into the player.
       //
       // This is the difference between "the pack is taking turns" and "the pack
-      // is standing in your face waiting for its turn" — a queue of twenty mobs
+      // is standing in your face waiting for its turn" ï¿½ a queue of twenty mobs
       // all at contact range is still a wall, because the space they occupy is
       // the space the player needs to move out of.
       if (localPlayerPosition && (dummy.holdTimer ?? 0) > 0) {
@@ -3993,13 +3994,13 @@ let fired = false;
         // The numbers make this unavoidable rather than a tuning choice. A 1x mob
         // contributes a collision half-width of 0.524 m and the player a radius of
         // 0.8 m, so the collision resolver will not let their centres come closer
-        // than 1.324 m — whatever the mob's own intent says. The melee reach is
+        // than 1.324 m ï¿½ whatever the mob's own intent says. The melee reach is
         // 1.8 m. That leaves 0.48 m of margin between "physically as close as it
         // can possibly get" and "able to swing", and separation spends it.
         //
         // A mob on the front of the ring is pushed outward by every neighbour
         // behind and beside it, so the ring settles wherever the outward sum
-        // balances the inward chase — past the reach. The mob then presses in
+        // balances the inward chase ï¿½ past the reach. The mob then presses in
         // forever against a collision box it can never pass, while the melee test
         // says it is out of range. From the player's side that is an invisible
         // wall with enemies behind it, and walking up to one is the only way to
@@ -4007,7 +4008,7 @@ let fired = false;
         //
         // Inside the reach, contact IS the goal and the player's own collider is
         // the boundary that enforces it, so separation has nothing useful to
-        // contribute there — it only holds the mob at exactly the one distance
+        // contribute there ï¿½ it only holds the mob at exactly the one distance
         // where it cannot hit. Faded rather than switched off, so the ring still
         // keeps its shape while it approaches.
         //
@@ -4103,7 +4104,7 @@ let fired = false;
             // THE PROBE LENGTH IS THE WHOLE POINT.
             //
             // It used to be `chaseVel / speed * dt`, which works out to roughly
-            // `dt` — about 1.6 cm at 60 fps. A 1.6 cm probe is the same cell as
+            // `dt` ï¿½ about 1.6 cm at 60 fps. A 1.6 cm probe is the same cell as
             // the mob standing in it, so the test answered "is my own cell
             // walkable", which is a question the block below already asks, and
             // the perpendicular escape could essentially never fail. The real
@@ -4157,14 +4158,14 @@ let fired = false;
               dummy.stuckTimer = 0;
             } else {
               // Nothing next to this mob is walkable. Before concluding it is
-              // boxed in, ask whether IT is standing somewhere legal — because if
+              // boxed in, ask whether IT is standing somewhere legal ï¿½ because if
               // it is not, "every candidate is blocked" is not a wall around it
               // but a statement that its own cell does not exist, and freezing
               // there is permanent and absolute.
               //
               // The nav grid blocks a cell when the terrain steps more than
               // 0.9 m across a 2 m cell, and a blocked terrain SAMPLE expands to
-              // a whole 2x2 block — so a mob that walks a few metres up a ramp
+              // a whole 2x2 block ï¿½ so a mob that walks a few metres up a ramp
               // can end up standing inside a region the grid has declared
               // un navigable. From there every candidate is blocked, the
               // perpendicular slides are blocked too, and the mob is stuck for
@@ -4173,8 +4174,8 @@ let fired = false;
               // check because the freeze short-circuits upstream of it.
               //
               // A mob whose own cell IS walkable, on the other hand, is really
-              // boxed in by geometry. Freezing it is correct — the player has to
-              // come to it — and letting it drift would walk it through walls.
+              // boxed in by geometry. Freezing it is correct ï¿½ the player has to
+              // come to it ï¿½ and letting it drift would walk it through walls.
               const standingLegally = this.pathfindingSystem.isWalkableWorld(
                 { x: curX, y: dummy.baseY, z: curZ },
               );
@@ -4183,7 +4184,7 @@ let fired = false;
               // report `isWalkableWorld === false`, but they need opposite
               // answers: a closed cell means "walk out of it", whereas outside
               // the grid there is no navigation data at all, and unfreezing the
-              // mob there would let it move with no geometry test whatsoever —
+              // mob there would let it move with no geometry test whatsoever ï¿½
               // bounded only by its leash and the collider.
               //
               // That case is reachable rather than theoretical: a district leash
@@ -4196,7 +4197,7 @@ let fired = false;
                 : true;
               // A genuinely boxed-in mob still gets a bounded escape. The verdict
               // is a judgement about the GRID, and the grid is derived state
-              // that a level change can invalidate under a standing mob — so
+              // that a level change can invalidate under a standing mob ï¿½ so
               // treating it as permanent converts one stale cell into a session
               // long soft-lock. After the timeout the mob walks out on its own
               // steering, exactly as the invalid-cell case does, and the gate
@@ -4219,7 +4220,7 @@ let fired = false;
               // and the gate resumes the moment it is somewhere legal again.
               //
               // `pathRefreshTimer` is deliberately NOT reset in this branch. The
-              // escaping mob is moving, so its route is not what is guiding it —
+              // escaping mob is moving, so its route is not what is guiding it ï¿½
               // and zeroing the timer here would issue an A* query EVERY frame
               // for EVERY escaping mob. A frozen mob was free; the fix must not
               // quietly trade a visible stall for a graph query per mob per
@@ -4257,8 +4258,8 @@ let fired = false;
       dummy.meleeCooldown = Math.max(0, (dummy.meleeCooldown ?? 0) - dt);
       // The walkability gate is not holding this mob, so the unstick escape timer
       // restarts. It is cleared here rather than in each of the gate's own exits
-      // so that every way out of the gate — the plain step, the chase-only
-      // fallback, the edge slide, the no-gate-at-all case, the pack port — resets
+      // so that every way out of the gate ï¿½ the plain step, the chase-only
+      // fallback, the edge slide, the no-gate-at-all case, the pack port ï¿½ resets
       // it, and the timer can therefore only accumulate across consecutive frames
       // the gate genuinely refused.
       if (!gateHeldMob) {
@@ -4270,7 +4271,7 @@ let fired = false;
         const box = enemyCollisionBox(dummy.visualScale ?? 1);
         // The CAS treats `position` as the box CENTRE, so the body centre is
         // computed explicitly. The previous call passed the FEET and a symmetric
-        // 1.53 half-extent, which buried half the box under the floor — harmless
+        // 1.53 half-extent, which buried half the box under the floor ï¿½ harmless
         // for one mob, and the reason a scaled-up brute ended up with 3.4 m of
         // invisible solid below the ground.
         const casEntry = casEntrySlot(casEntries.length);
@@ -4307,8 +4308,8 @@ let fired = false;
       // actually ended up this frame rather than from where it started.
       //
       // The rate is owned by the pack system, which latches the intent on its
-      // 10 Hz sweep and lets this consume it. The alternative — a cooldown
-      // checked here — would be evaluated once per RENDERED frame and turn a
+      // 10 Hz sweep and lets this consume it. The alternative ï¿½ a cooldown
+      // checked here ï¿½ would be evaluated once per RENDERED frame and turn a
       // 1.6 s spitter into a 60-round-per-second minigun.
       //
       // `resolveRangedFire` returns false for every non-ranged mob, so a pack of
@@ -4364,7 +4365,7 @@ let fired = false;
   }
 
   /**
-   * Refresh each mob's spatial tier — `active` / `reduced` / `dormant` — from
+   * Refresh each mob's spatial tier ï¿½ `active` / `reduced` / `dormant` ï¿½ from
    * its distance to the player.
    *
    * THROTTLED, AND THE ACCUMULATOR IS FED WITH `dt`
@@ -4376,8 +4377,8 @@ let fired = false;
    * whole `dummies` Map and doing three typed-array reads per mob, every frame,
    * in every mode with dormancy on.
    *
-   * The bug was invisible because the function is correct when it runs — it is
-   * the frequency that was wrong, and a correct answer arriving 15× too often
+   * The bug was invisible because the function is correct when it runs ï¿½ it is
+   * the frequency that was wrong, and a correct answer arriving 15ï¿½ too often
    * looks exactly like a system that is simply working hard.
    *
    * @param dt the frame delta in seconds. Feeds the throttle.
@@ -4389,7 +4390,7 @@ let fired = false;
     this.spatialUpdateAccumulator += dt;
     if (this.spatialUpdateAccumulator < DummyEnemySystem.SPATIAL_REFRESH_INTERVAL) return;
     // Subtract rather than zero, so a long frame does not shift every subsequent
-    // refresh by its own duration — the drift accumulates otherwise and the
+    // refresh by its own duration ï¿½ the drift accumulates otherwise and the
     // refresh rate slowly diverges from the configured interval.
     this.spatialUpdateAccumulator -= DummyEnemySystem.SPATIAL_REFRESH_INTERVAL;
     const readBuffer = this.kernel.positions.getReadBuffer();
@@ -4407,7 +4408,7 @@ let fired = false;
       // The dormant cut is the DIAMETER of the district this mob is leashed
       // to, not a flat 100m. Aurelia's districts are 110-160m across, so a
       // mob standing in the middle of its own district was being hidden and
-      // frozen whenever the player was on the far side of it — and it kept
+      // frozen whenever the player was on the far side of it ï¿½ and it kept
       // counting against the district's population cap, which is what made a
       // district look empty while being full.
       //
@@ -4484,8 +4485,8 @@ let fired = false;
    * The marker pass runs from `processPrefabSpawners`, which is itself skipped
    * whenever there is no local player, so the beacons were still on screen the
    * moment a frontier world loaded. This writes `mesh.visible` and the
-   * `userData.forceHidden` flag directly — the same two properties
-   * `setDummyMeshVisible` uses — so it does not depend on play mode, on the
+   * `userData.forceHidden` flag directly ï¿½ the same two properties
+   * `setDummyMeshVisible` uses ï¿½ so it does not depend on play mode, on the
    * state manager, or on the entity-manager walk order.
    *
    * The marker set matches the evaluator's own criterion exactly: an entity
@@ -4595,7 +4596,7 @@ let fired = false;
    *     this.resolveEntityManager()?.getEntities()
    *       .find((entity) => entity.hasComponent('localPlayer'))
    *
-   * `getEntities()` is `Array.from(this.activeEntities.values())` — it
+   * `getEntities()` is `Array.from(this.activeEntities.values())` ï¿½ it
    * materialises an array of **every live entity**. One of these ran from
    * `update()` itself and a second from `processPrefabSpawners`, which `update()`
    * calls *above* the `dummies.size === 0` early return. So an **empty world**
@@ -4656,7 +4657,7 @@ let fired = false;
    /**
    * Clamp `nextX`/`nextZ` into the mob's leash circle.
    *
-   * Returns {@link leashResultScratch}, shared across calls — read `x`, `z` and
+   * Returns {@link leashResultScratch}, shared across calls ï¿½ read `x`, `z` and
    * `clamped` before calling again. See that declaration for why.
    *
    * A pure clamp is not enough on its own. An enemy pinned against the boundary
@@ -4788,7 +4789,7 @@ let fired = false;
    * A hit landed. Flash the mob, and take the limb the shot actually found.
    *
    * THIS IS THE CALL THAT USED NOT EXIST. The body detaches nothing in the death
-   * path — a corpse leaves whole, flies, and fades — so this is the only place in
+   * path ï¿½ a corpse leaves whole, flies, and fades ï¿½ so this is the only place in
    * the codebase where a part leaves a living mob, and it is the whole feature.
    *
    * `payload.position` used to be read and thrown away. It is the impact point in
@@ -4829,22 +4830,22 @@ let fired = false;
 
     // A LETHAL BLOW MUST NOT TAKE A LIMB WITH IT.
     //
-    // The design is that "the body detaches nothing in the death path — a corpse
+    // The design is that "the body detaches nothing in the death path ï¿½ a corpse
     // leaves whole, flies, and fades" (see this method's header). The killing shot,
     // though, arrives through this same handler, and it very often hits the head. So
     // the head came off a living mob, and one frame later the corpse flew away
-    // whole — leaving a severed head lying where the mob had been standing, which is
+    // whole ï¿½ leaving a severed head lying where the mob had been standing, which is
     // what the player reported and, reasonably, did not want.
     //
     // Reading `dummy.isDead` is not enough, because that flag is set by
     // `killDummy`, which is reached from `ENTITY_TOOK_DAMAGE` / `healthChanged`. Those
     // are different bus events from `ENTITY_HIT`, and for the horde's kernel-owned
-    // mobs the damage never goes through the path that emits them — so on the killing
+    // mobs the damage never goes through the path that emits them ï¿½ so on the killing
     // shot `isDead` is still false and the guard above waves the detaching hand
     // straight through.
     //
-    // Hence the kernel read. It asks the question that actually matters — "is this
-    // mob's health already spent?" — and health is written by every damage route
+    // Hence the kernel read. It asks the question that actually matters ï¿½ "is this
+    // mob's health already spent?" ï¿½ and health is written by every damage route
     // before the hit that caused it is announced, so it is true for the hitscan path,
     // the projectile path and the ability path alike. Deliberately NOT cached on the
     // dummy: a stale copy of "alive" is the bug being fixed here.
@@ -4903,7 +4904,7 @@ let fired = false;
     //
     // The payload has no shooter position. It does have the impact point, and that
     // is better: the point is ON the surface the bullet reached, so the direction
-    // from the body's centre to that point is the side the shot came from — which
+    // from the body's centre to that point is the side the shot came from ï¿½ which
     // is the local normal of the hit, for free, without asking the raycast for a
     // normal it was never asked to produce. The limb is knocked the other way,
     // which `dismemberLimb` applies, so what is passed here is the INCOMING side.
@@ -4956,7 +4957,7 @@ let fired = false;
     dummy.corpseBlockerTimer = DEATH_TOTAL_SECONDS;
     // Set here, released in `updateDeathFeedback` when the death animation
     // hands the body back. Until then the spawner refuses to place a new mob
-    // within `CORPSE_RESERVATION_RADIUS_SQ` of this position — that is the
+    // within `CORPSE_RESERVATION_RADIUS_SQ` of this position ï¿½ that is the
     // whole difference between "the corpse clears and the district refills" and
     // "a replacement stands up off the body while it is still falling".
     dummy.corpseReserved = true;
@@ -4967,13 +4968,13 @@ let fired = false;
     // `DEATH_TOTAL_SECONDS` flight, and a mob that had been winding up a cast would
     // complete that wind-up out of the death animation and fire a shard at a player
     // who just killed it. The window got longer when the collapse became a flight,
-    // which makes the abort more necessary rather than less — a cast that survived
+    // which makes the abort more necessary rather than less ï¿½ a cast that survived
     // 0.42 s of animation used to be merely wrong, and one that survives 1.7 s of a
     // body tumbling across the floor is a shard landing after the kill.
     //
     // The pack is NOT told. `onAbilityCastEnded` rearms a reservation timer, and
     // arming a cooldown on a slot the pack is about to recycle in `endMobSync`
-    // is pointless work — the recycle resets it on the way out anyway. Reporting
+    // is pointless work ï¿½ the recycle resets it on the way out anyway. Reporting
     // the abort is what matters, and the counter that a designer reads is
     // `castsStarted` vs `castsFired`, both of which already reflect this.
     dummy.castPhase = CAST_IDLE;
@@ -5043,7 +5044,7 @@ let fired = false;
    * purpose. A corpse's kernel entity is destroyed the moment its death
    * animation ends, so a position-buffer scan would find nothing exactly when
    * the answer matters, and `dummy.position` is the last place the body was
-   * standing — which is the place a replacement would land on top of.
+   * standing ï¿½ which is the place a replacement would land on top of.
    *
    * The reservation flag is what narrows this, not `isDead`: a dead mob stops
    * counting against its district's population cap the instant it dies, so it
@@ -5067,7 +5068,7 @@ let fired = false;
    * had no `playerZ`, the computed `offsetX` was added to `playerX` and then the
    * Z argument was passed the bare offset. So every call dropped the mob into a
    * 10 m band around the WORLD ORIGIN on the Z axis no matter where the player
-   * was standing — which is invisible in a test arena centred on the origin and
+   * was standing ï¿½ which is invisible in a test arena centred on the origin and
    * very much not invisible anywhere else. Both the missing parameter and the
    * unused offset are fixed here rather than left for the next reader, because
    * the computed value was the thing that made the call look correct.
@@ -5127,7 +5128,7 @@ let fired = false;
       if (denseIndex >= 0) {
         const [spawnX, kernelY, spawnZ] = this.getKernelPosition(denseIndex, origin.y);
         // The blob path writes a FLAT Y, so on sloped or elevated terrain the
-        // whole grid floats or sinks — visibly "legs in the ground". spawnDummy
+        // whole grid floats or sinks ï¿½ visibly "legs in the ground". spawnDummy
         // already samples the terrain per enemy; do the same here so batch and
         // single spawn agree on ground placement.
         const groundY = this.collisionAuthoritySystem?.getTerrainHeightAt?.(spawnX, spawnZ);
@@ -5195,8 +5196,8 @@ let fired = false;
   ): void {
     // -- Pack-driven flight ---------------------------------------------
     // Consulted FIRST and given priority over the legacy player-orbit. The
-    // pack system owns the mask's whole behaviour in a template — it hovers
-    // over its own pack anchor and dives at the player — and the legacy orbit
+    // pack system owns the mask's whole behaviour in a template ï¿½ it hovers
+    // over its own pack anchor and dives at the player ï¿½ and the legacy orbit
     // centres on the PLAYER, which would drag a coven's masks off their horde
     // the moment the player moved.
     //
@@ -5270,10 +5271,10 @@ let fired = false;
     // This path places the mask absolutely, by orbit maths, so the entity is
     // genuinely moving while reporting "stationary". The pack-driven path above
     // already does it correctly, and the reduced tier had the same bug reported
-    // and fixed once already — this copy was left behind.
+    // and fixed once already ï¿½ this copy was left behind.
     //
     // It matters beyond tidiness: anything reading the velocity buffer rather
-    // than the position — replication, interpolation, a physics consumer — sees
+    // than the position ï¿½ replication, interpolation, a physics consumer ï¿½ sees
     // a motionless mask that visibly circles the player. Derived BEFORE
     // `dummy.position` is overwritten below, which is what supplies the previous
     // frame's value.
@@ -5513,7 +5514,7 @@ let fired = false;
       // The pack role, passed to the render layer as a plain number.
       //
       // The renderer's body table mirrors this numbering rather than importing
-      // `PackRole`, so the two enums are joined HERE — the one place that holds
+      // `PackRole`, so the two enums are joined HERE ï¿½ the one place that holds
       // both sides. That is deliberate, not an oversight: the dev server runs
       // ts-loader with `transpileOnly`, so a const-enum import across the layer
       // boundary would survive into the bundle as a real runtime dependency from
@@ -5536,7 +5537,7 @@ let fired = false;
           // in its pack and is chosen per spawn; this says what it is, and comes
           // from the zone's content. The render layer uses it to pick a
           // silhouette, which is the only cue that survives distance
-          // desaturation — the three variants differ by only a few percent of
+          // desaturation ï¿½ the three variants differ by only a few percent of
           // height and were otherwise near-indistinguishable at 30 m.
           //
           // Forwarded as the plain id, not as the `DummyEnemyVariantId` type,
@@ -5548,7 +5549,7 @@ let fired = false;
           enemyVariant: dummy.variantId,
           // Authored-model override, when the variant declares one. Absent for
           // every roster entry today, so this is `undefined` and the renderer
-          // takes its normal procedural path — unchanged behaviour until a
+          // takes its normal procedural path ï¿½ unchanged behaviour until a
           // `.glb` is actually authored. See `GltfModelCache` for the two
           // contracts the file must honour and the fallback order.
           authoredAssetKey: variant.authoredModel,
@@ -5559,7 +5560,7 @@ let fired = false;
           },
           // The body height the renderer builds the silhouette from. It is the
           // same number the collider below and `getDummyHeight()` use, which is
-          // what keeps the mesh, the hitbox and the health bar agreeing — the
+          // what keeps the mesh, the hitbox and the health bar agreeing ï¿½ the
           // renderer used to discard this field and build a fixed 0.98 m body
           // against a 2.04 m collider, so every mob was half the size of its own
           // hitbox.
@@ -5623,8 +5624,8 @@ let fired = false;
       dummy.visualEntity = visualEntity;
       dummy.visualEntityId = visualEntity.id;
       // Reverse index for the heal port, which resolves a grid target straight
-      // to its dummy. Registered here — the only place a visual id is ever
-      // minted — and cleared in `destroyDummy`, so it cannot outlive the entity.
+      // to its dummy. Registered here ï¿½ the only place a visual id is ever
+      // minted ï¿½ and cleared in `destroyDummy`, so it cannot outlive the entity.
       this.dummyByVisualEntityId.set(visualEntity.id, dummy);
       this.registerDummyCombatState(dummy);
       this.ensureDummyPhysicsBody(dummy);
@@ -5636,7 +5637,7 @@ let fired = false;
         dummy.armL = data?.leftArmPivot ?? null;
         dummy.armR = data?.rightArmPivot ?? null;
         // Legs, same lookup. `null` rather than absent when the prefab has no leg
-        // pivots — an authored `.glb` has none, and the walk cycle has to leave
+        // pivots ï¿½ an authored `.glb` has none, and the walk cycle has to leave
         // such a mesh alone rather than assume a pivot it was never given.
         dummy.legL = data?.leftLegPivot ?? null;
         dummy.legR = data?.rightLegPivot ?? null;
@@ -5768,8 +5769,8 @@ let fired = false;
  * hit: `onEntityHit` and `onHealthChanged` both call this, and a shotgun blast
  * that connects with six mobs in one frame did six full-Map traversals.
  *
- * The reverse `Map` already existed and was already maintained — `getEnemyHealthRatio`
- * and `healEnemyByVisualEntityId` were already using it — so the codebase had two
+ * The reverse `Map` already existed and was already maintained ï¿½ `getEnemyHealthRatio`
+ * and `healEnemyByVisualEntityId` were already using it ï¿½ so the codebase had two
  * implementations of one lookup and the slower one happened to be on the combat
  * path.
  *
@@ -5843,7 +5844,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
 
     // The traverse callback reads these from instance fields rather than closing
     // over locals. The callback was a fresh arrow per mob per frame, which is both
-    // an allocation and a fresh function object — so `traverse` saw a different
+    // an allocation and a fresh function object ï¿½ so `traverse` saw a different
     // callee identity every call and V8 could keep no feedback for it.
     this.hitFeedbackFlashAlpha = flashAlpha;
     this.hitFeedbackHitFlash = variant.hitFlash;
@@ -5873,7 +5874,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
 
     let materials: readonly unknown[];
     if (Array.isArray(material)) {
-      // Already an array — iterate it directly. Wrapping it would allocate a
+      // Already an array ï¿½ iterate it directly. Wrapping it would allocate a
       // second array to hold one array.
       materials = material;
     } else {
@@ -5907,19 +5908,19 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
    * a bug.
    *
    * The colour: the pool head is `0x8c7a63` with no emissive, because the mob's own
-   * `headMaterial` is `perEntityMaterial` and dies with the mob — a detached head
+   * `headMaterial` is `perEntityMaterial` and dies with the mob ï¿½ a detached head
    * holding it renders with a disposed material. So the pool was given its own
    * material, and the price of that fix is that the head lying on the floor is a
    * different colour from the body it came off. That is not a shading bug; it is
    * the documented consequence of the ownership rule.
    *
    * The feature itself. Cutting the head off on every kill, whether or not the
-   * player hit it there, was never what was asked for — and the leftover is the one
+   * player hit it there, was never what was asked for ï¿½ and the leftover is the one
    * thing left on screen after the body has gone, so it is the only part of the
    * death anyone sees. A player reads it as "the model is broken", not as gore.
    *
    * So the death detaches NOTHING. The head now comes off when a shot resolves to
-   * the head, along with the arms and legs, in `onEntityHit` — which is the version
+   * the head, along with the arms and legs, in `onEntityHit` ï¿½ which is the version
    * of this that answers a question the player asked.
    *
    * WHY A FLIGHT AND NOT JUST A SHRINK
@@ -5927,12 +5928,12 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
    * Scaling to zero from a standing start reads as a deletion, and the player is
    * looking straight at the mob they just killed. The mob has a physics body and a
    * collider that `killDummy` has already removed, and the visual synchroniser skips
-   * dead records, so nothing else is writing this mesh — the integrator below owns
+   * dead records, so nothing else is writing this mesh ï¿½ the integrator below owns
    * it outright and does not have to fight the ECS transform for it.
    *
    * The launch direction is away from the local player, taken from the mesh's own
    * world position, which is the position the body is actually drawn at. With no
-   * player — an editor preview, a spectator session — it falls back to the body's
+   * player ï¿½ an editor preview, a spectator session ï¿½ it falls back to the body's
    * own facing rather than inventing a random one.
    *
    * The rotation pivot is the prefab origin, which sits at the SOLE. That is not
@@ -5948,7 +5949,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
     // ONE delta for the whole death, and it is clamped.
     //
     // The clamp existed only on the flight integrator at first, while the two timers
-    // ran on the raw frame delta. After a hitch — a tab switch, a long GC — the
+    // ran on the raw frame delta. After a hitch ï¿½ a tab switch, a long GC ï¿½ the
     // timers would have advanced by the full hitch while the body had integrated a
     // tenth of it, so the corpse would be picked up mid-fade while still in the
     // air. Clamping both means the timer and the animation stay in lockstep and the
@@ -5968,7 +5969,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
         this.stepDeathFlight(dummy, mesh, step, localPlayerPosition);
 
         // The fade is the LAST `DEATH_FADE_SECONDS` of the timer and runs on the
-        // root, so the head — a child of it — shrinks with the body instead of
+        // root, so the head ï¿½ a child of it ï¿½ shrinks with the body instead of
         // outliving it. Scale is read from `baseScale` because the prefab is built
         // at the mob's visual scale and a bare `1 - t` would snap a scaled mob to
         // full size on its last frame.
@@ -5998,7 +5999,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
 
     if (dummy.pendingCleanup) {
       // The body is still a separation blocker, but its KERNEL entity is already
-      // gone and its visual is released — so this record is now pure bookkeeping
+      // gone and its visual is released ï¿½ so this record is now pure bookkeeping
       // that nobody will ever read again.
       //
       // The guard used to be permanently false, and corpses accumulated in this map
@@ -6006,7 +6007,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
       // `corpseBlockerTimer` was 0.75, so the flush popped the handle on the frame
       // the collapse finished while the blocker still had a third of a second to
       // run, `flushPendingKernelCleanupHandles` deleted only on
-      // `corpseBlockerTimer <= 0`, and the record stayed in `this.dummies` forever —
+      // `corpseBlockerTimer <= 0`, and the record stayed in `this.dummies` forever ï¿½
       // dead, inert, and still counted by `getDummyCounts()`. A player killing
       // things in a horde watched the dead tally climb and never fall.
       //
@@ -6033,7 +6034,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
    * SEMI-IMPLICIT EULER, in this order: velocity is integrated against gravity
    * BEFORE it moves the position. The explicit form would evaluate the fall against
    * the position the body has already left, which makes the height of the first
-   * bounce a function of where in the frame the integration happens — the same
+   * bounce a function of where in the frame the integration happens ï¿½ the same
    * argument `FrontierGroundDropSystem` uses for the same reason.
    *
    * The planar velocity is taken from the direction only, never accumulated from
@@ -6043,7 +6044,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
    *
    * POSITION AND ROTATION DECIDE SEPARATELY, and they must. Position is a
    * simulation that ends when the body stops moving. Rotation is a controller
-   * running to a target — the prone angle — and it keeps running after the position
+   * running to a target ï¿½ the prone angle ï¿½ and it keeps running after the position
    * integrator has retired. Tying them together was the obvious first cut and it is
    * wrong: a body whose sliding stopped first would freeze mid-topple and stand in
    * the arena at forty degrees, which is the one image this whole feature must not
@@ -6055,7 +6056,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
     dt: number,
     localPlayerPosition: { x: number; y: number; z: number } | null,
   ): void {
-    // Already clamped by `updateDeathFeedback` — the clamp lives at the top of the
+    // Already clamped by `updateDeathFeedback` ï¿½ the clamp lives at the top of the
     // death so that the timers and this integrator cannot disagree about how much
     // time a frame was worth.
     const step = dt;
@@ -6072,7 +6073,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
       return;
     }
 
-    // Gravity first, then the move — see the method header.
+    // Gravity first, then the move ï¿½ see the method header.
     flight.vy -= DEATH_FLIGHT_GRAVITY * step;
 
     mesh.position.x += flight.vx * step;
@@ -6099,7 +6100,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
 
     // A NaN that reaches the mesh is not recoverable by continuing: the body has no
     // position any more, so the integrator has nothing left to integrate from. It is
-    // recoverable by REPAIRING, which is what this does — park the corpse back on
+    // recoverable by REPAIRING, which is what this does ï¿½ park the corpse back on
     // the ground it already knows about and stop.
     //
     // The first version of this handler did `dummy.deathFlight = undefined`, on the
@@ -6124,10 +6125,10 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
    * target, each rate capped so the start of the fall is fast and the end of it
    * decelerates.
    *
-   * Why the pitch target is ±90° and not 180°: the prefab's origin is at the sole,
+   * Why the pitch target is ï¿½90ï¿½ and not 180ï¿½: the prefab's origin is at the sole,
    * so a quarter turn about the forward axis lays the body face down along the
    * ground with its feet still at the pivot. A half turn would put the feet at head
-   * height and the head where the feet were — a body standing on its head, which is
+   * height and the head where the feet were ï¿½ a body standing on its head, which is
    * a different and much less restful image.
    *
    * `mesh.rotation.order` is 'YXZ' so this composes in the body's own frame: the
@@ -6162,7 +6163,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
    * The ground is the collision authority when one is bound and the body's own Y
    * when one is not. That is two sources rather than three on purpose. The severed
    * head module also consulted `TerrainHeightProvider`, but the split there was
-   * needed because a head flies far from where its body was — it can cross a height
+   * needed because a head flies far from where its body was ï¿½ it can cross a height
    * cell boundary and needs the terrain under the point it is over, not the point it
    * left from. A corpse stays where it fell: over the spot it was standing, where the
    * authority answer and its own feet agree. The mode that has terrain is the mode
@@ -6205,7 +6206,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
     const speed = Math.min(DEATH_LAUNCH_MAX, (variant.moveSpeed || 2) * DEATH_LAUNCH_SCALE);
 
     // Which way it goes over. The sign is the handle's parity rather than a random
-    // number, so a wave dying on the same frame does not fall as one organism —
+    // number, so a wave dying on the same frame does not fall as one organism ï¿½
     // which is the same reason the arm swing and the walk cycle both scatter their
     // phase off the handle. Half fall forward and half fall backward, and both land
     // flat, because the roll axis brings the sideways axis back to level on its own.
@@ -6271,20 +6272,20 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
       //
       // The `if (!dummy) continue` that used to sit above this line meant that a
       // handle whose record had already been removed never reached
-      // `destroyEntity` — and the kernel dense slot leaked for the rest of the
+      // `destroyEntity` ï¿½ and the kernel dense slot leaked for the rest of the
       // session. `despawnDummiesBySource` removes the record on its way out and
       // then queues the handle, so that is not a hypothetical branch: it is the
       // zone-change path, and it leaked one kernel entity per mob, per zone
       // change, for the entire life of the system.
       //
       // The two lifetimes are genuinely different and were conflated into one
-      // guard. The kernel slot is a hard, bounded resource — a leak there is
-      // unrecoverable — while the dummy record is a convenience map that the
+      // guard. The kernel slot is a hard, bounded resource ï¿½ a leak there is
+      // unrecoverable ï¿½ while the dummy record is a convenience map that the
       // corpse-blocker window is entitled to keep for a while.
       //
       // That window is no longer the hazard it used to be. `deathTimer` was 0.42
       // and `corpseBlockerTimer` was 0.75, so the handle was queued on the frame the
-      // collapse finished while the blocker still had a third of a second left — a
+      // collapse finished while the blocker still had a third of a second left ï¿½ a
       // guard reading `corpseBlockerTimer <= 0` was false on the only frame this
       // code ever runs for that handle. `killDummy` now derives both from
       // `DEATH_TOTAL_SECONDS`, so they expire together and the record is collected
@@ -6300,7 +6301,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
         // The record is deleted by `updateDeathFeedback` once the corpse-blocker
         // window closes, NOT here. This flush runs on the frame the death
         // animation ends (0.42 s) and the blocker runs to 0.75 s, so a guard here
-        // is false on the only frame this code ever executes for that handle —
+        // is false on the only frame this code ever executes for that handle ï¿½
         // which is how corpses piled up in `this.dummies` for the entire life of
         // the system. The handle is popped from the pending list above regardless,
         // so there is no second chance at it here.
@@ -6360,13 +6361,13 @@ const TORSO_HEIGHT_FRACTION = 0.5;
  * instead of returned.
  *
  * `applyLeash` returns on three paths, and all three were object literals. It is
- * called twice per mob per frame — once on the reduced tier, once on the active
- * tier — so that was one to two allocations per mob per frame, which at 50 mobs
+ * called twice per mob per frame ï¿½ once on the reduced tier, once on the active
+ * tier ï¿½ so that was one to two allocations per mob per frame, which at 50 mobs
  * is up to 6000 a second for a three-number result.
  *
  * Same trade as `enemyCollisionBox` below: the caller reads `x`, `z` and
  * `clamped` before the next call, so one shared object is sufficient. Both call
- * sites already consume the value immediately — see `:2986` and `:3746`.
+ * sites already consume the value immediately ï¿½ see `:2986` and `:3746`.
  */
 const leashResultScratch: { x: number; z: number; clamped: boolean } = {
   x: 0,
@@ -6379,7 +6380,7 @@ const leashResultScratch: { x: number; z: number; clamped: boolean } = {
  *
  * Grows on demand and never shrinks: the population peaks at some frame and then
  * fluctuates, so a shrink-and-regrow would allocate exactly when the peak is
- * being sustained. A `Vec3` here is a plain `{ x, y, z }` triple — the callee
+ * being sustained. A `Vec3` here is a plain `{ x, y, z }` triple ï¿½ the callee
  * spreads both fields into its own persistent Map value, so it never retains
  * these objects and reuse cannot alias.
  */
@@ -6409,7 +6410,7 @@ const UNIT_SCALE: Readonly<{ x: number; y: number; z: number }> = Object.freeze(
  *
  * `THREE.Object3D.material` is `Material | Material[]`, so the single-material
  * case has to be turned into something iterable. Wrapping it in a fresh
- * `[material]` allocated **one array per child node per mob per frame** — and a
+ * `[material]` allocated **one array per child node per mob per frame** ï¿½ and a
  * dummy prefab is a procedurally assembled group of roughly ten nodes, so 50
  * mobs is ~500 arrays a frame, 30 000 a second, to iterate exactly one element.
  */
@@ -6444,7 +6445,7 @@ function casEntrySlot(index: number): { id: string; position: Vec3; halfExtents:
  * `Math.hypot` is **variadic**: it accepts any number of arguments and is
  * specified to be overflow- and underflow-safe, which it achieves by scaling its
  * inputs by the largest magnitude before squaring and unscaling afterwards. That
- * is genuinely more work than the arithmetic it replaces — it is a builtin call
+ * is genuinely more work than the arithmetic it replaces ï¿½ it is a builtin call
  * with a loop and two divisions in it, not a multiply-add and a square root.
  *
  * The engine called it 13 times, several of them per mob per frame on the chase,
@@ -6457,7 +6458,7 @@ function casEntrySlot(index: number): { id: string; position: Vec3; halfExtents:
  * `Math.sqrt(x * x + y * y)` is `Infinity` where `hypot` is `1e308`. Squaring
  * overflows above roughly `1e154`.
  *
- * Every argument at all 13 sites is a planar world offset or a velocity delta —
+ * Every argument at all 13 sites is a planar world offset or a velocity delta ï¿½
  * metres, in a world a few kilometres across. The largest conceivable magnitude is
  * orders of magnitude below `1e154`, so the overflow case is unreachable and the
  * underflow case (values below `1e-162`) is equally unreachable. Paying for

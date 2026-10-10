@@ -30,7 +30,7 @@ export class SoAStore {
     byteLength: number,
     build: (buf: ArrayBuffer, capacity: number) => T
   ): SoABase & T {
-    if (byteLength < 0) {
+    if (byteLength < capacity * 4) {
       throw new Error(
         `SoAStore.createSoA: byteLength ${byteLength} cannot hold ${capacity} ids (${capacity * 4} bytes)`
       )

@@ -1,14 +1,17 @@
-﻿import { ENTITY_COUNT } from './buffers';
-
-/**
+﻿/**
  * Integrates the `pos` region by `dt` and reflects velocity at the bounds.
  *
  * The non-null assertions record an invariant established once by
- * `createBuffers()` (the backing buffer is exactly `TOTAL_BYTES`) rather than
- * paper over an out-of-range index: a `?? 0` here would turn an OOB write into
- * an invisible black quad, which is the failure mode this experiment exists to
- * avoid. Every index is derived from `ENTITY_COUNT`, so none of them can be out
- * of range in practice.
+ * `createBuffers()` (the backing buffer is exactly `totalBytes(count)`) rather
+ * than paper over an out-of-range index: a `?? 0` here would turn an OOB write
+ * into an invisible black quad, which is the failure mode this experiment exists
+ * to avoid.
+ *
+ * The entity count comes from the view's own length, not from an imported
+ * constant. Two owners for "how many entities are there" is a desync waiting:
+ * the offset table in `soaLayout` and the loop bound here would drift apart on
+ * the day one of them changed, and the shorter one would silently stop updating
+ * half the population with nothing to compare against.
  *
  * Two correctness points, both of which the previous version got wrong:
  *  - The reflection tests the *post*-integration position. It used to test the
@@ -23,7 +26,8 @@ export function updateEntities(
   dt: number,
   bounds = 1.0
 ): void {
-  for (let i = 0; i < ENTITY_COUNT; i++) {
+  const count = Math.floor(pos.length / 4);
+  for (let i = 0; i < count; i++) {
     const b = i * 4;
 
     pos[b]! += vel[b]! * dt;
@@ -34,7 +38,7 @@ export function updateEntities(
       vel[b]! = -v;
       pos[b]! = pos[b]! > bounds ? bounds : -bounds;
     }
-    if (pos[b + 1]! < -bounds || pos[b + 1]! > bounds) {
+    if (pos[b + 1]! < -bounds || pos[b + 1]! > 1.0) {
       const v = vel[b + 1]!;
       vel[b + 1]! = -v;
       pos[b + 1]! = pos[b + 1]! > bounds ? bounds : -bounds;

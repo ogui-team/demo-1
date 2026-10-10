@@ -499,9 +499,17 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       if (actor.dead) break;
       const variantId = typeof data.variantId === 'string' ? data.variantId.trim() : '';
       if (!variantId) break;
-      const position = data.position as { x: number; y: number; z: number } | undefined;
-      if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) break;
-      options.summonMount?.(actor.id, variantId, position);
+      // FLAT x/y/z — the shape `MultiplayerClient.sendMountSummon` actually
+      // posts (`{ variantId, x, y, z }`), the same one `waypoint_teleport`
+      // reads above. This case used to read a nested `data.position`, which
+      // the client never sends: the guard broke and every summon was silently
+      // refused server-side while the client waited for a MOUNT_STATE that
+      // could never arrive — mounts appeared dead in multiplayer only.
+      const summonX = options.readFiniteNumber(data.x);
+      const summonY = options.readFiniteNumber(data.y);
+      const summonZ = options.readFiniteNumber(data.z);
+      if (summonX === undefined || summonY === undefined || summonZ === undefined) break;
+      options.summonMount?.(actor.id, variantId, { x: summonX, y: summonY, z: summonZ });
       break;
     }
     case 'mount_dismiss': {

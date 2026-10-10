@@ -30,7 +30,11 @@ const createDefaultOptions = () => ({
   validateAbilityUse: () => ({ accepted: true, cooldownSec: 0, manaCost: 0 }),
   buildAbilityMovementIntent: () => undefined,
   applyAbilityMovementStatuses: vi.fn(),
-  readFiniteNumber: (value: unknown) => (typeof value === 'number' ? value : undefined),
+  // Mirrors the production helper exactly (`playerValidationRuntime.readFiniteNumber`):
+  // a number AND finite. The weaker `typeof`-only version this used to be made
+  // every NaN guard in this file untestable — a stub that under-promises its
+  // contract is a docblock that lies.
+  readFiniteNumber: (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined),
   clamp01: (value: number) => Math.max(0, Math.min(1, value)),
   allowDebugStatusHooks: false,
 })
@@ -476,5 +480,63 @@ describe('GameplayCommands', () => {
     expect(options.pushGameplayEvent).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'weapon_reload' }),
     )
+  })
+})
+
+describe('GameplayCommands — mount summon wire shape', () => {
+  /**
+   * `MultiplayerClient.sendMountSummon` posts
+   * `{ type: 'GAMEPLAY_COMMAND', command: 'mount_summon', data: { variantId, x, y, z } }`
+   * — flat coordinates, the same shape `waypoint_teleport` reads. The handler
+   * used to read a nested `data.position`, which the client never sends, so
+   * every summon was refused at the guard and the client waited forever for a
+   * MOUNT_STATE. Mounts appeared dead in multiplayer only, which is the kind of
+   * mismatch a unit test on either half alone cannot see: both halves are
+   * correct against their own expectation.
+   */
+  const mountOptions = () => {
+    const options = createDefaultOptions()
+    options.command = 'mount_summon'
+    options.summonMount = vi.fn(() => ({ ok: true }))
+    return options
+  }
+
+  it('routes the flat payload the client actually sends', () => {
+    const options = mountOptions()
+    options.data = { variantId: 'frontier-strider', x: 12.5, y: 1.75, z: -8.25 }
+
+    executeGameplayCommand(options)
+
+    expect(options.summonMount).toHaveBeenCalledWith('player-1', 'frontier-strider', {
+      x: 12.5,
+      y: 1.75,
+      z: -8.25,
+    })
+  })
+
+  it('refuses a summon whose coordinates are missing or non-finite', () => {
+    for (const data of [
+      { variantId: 'frontier-strider' },
+      { variantId: 'frontier-strider', x: Number.NaN, y: 1, z: 1 },
+      { variantId: 'frontier-strider', x: 1, y: 'two' as unknown as number, z: 1 },
+      { variantId: '', x: 1, y: 1, z: 1 },
+    ]) {
+      const options = mountOptions()
+      options.data = data
+      executeGameplayCommand(options)
+      expect(options.summonMount, JSON.stringify(data)).not.toHaveBeenCalled()
+    }
+  })
+
+  it('does not resurrect the nested shape — a claim-only payload reaches nothing', () => {
+    // Documents the bug's shape as a REJECTED one: if someone reintroduces a
+    // nested reader, the flat test above fails; this one pins that the nested
+    // payload alone is not a contract anyone promised.
+    const options = mountOptions()
+    options.data = { variantId: 'frontier-strider', position: { x: 1, y: 2, z: 3 } }
+
+    executeGameplayCommand(options)
+
+    expect(options.summonMount).not.toHaveBeenCalled()
   })
 })
