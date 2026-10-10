@@ -170,6 +170,31 @@ HTTP+WS on 0.0.0.0:8080, served from `/opt/game-server/client/dist`).
    round-trips to `MOUNT_STATE`, dismiss to `MOUNT_DISMISSED` (green against the
    production box).
 
+### The public domain is a SECOND, separate serving path (fixed 2026-10-10)
+
+`https://ogui.duckdns.org/` is Caddy (`ogui.duckdns.org` site, systemd unit
+`caddy`), not the game server. Its rules:
+
+- WebSocket (`header Upgrade websocket`) → `reverse_proxy localhost:8080` ✓
+- static file that EXISTS → `file_server` straight from disk
+- everything else (`/status`, `/news`, `/auth/*`) → `reverse_proxy localhost:8080`
+
+The bug that made the domain show the old build for three days: Caddy's root was
+`/opt/game-server/client` while every deploy writes the client to
+`/opt/game-server/client/dist` — so `file_server` answered from the Oct 4–7
+tree and the fresh build was never requested. `http://IP:8080/` looked right
+(the server serves `client/dist` itself) while the public domain silently
+served the stale one. **Fixed: root is now `/opt/game-server/client/dist`**
+(`systemctl reload caddy` after the edit; backup at
+`/etc/caddy/Caddyfile.bak-20261010`). Verified: the domain now serves the same
+431 KB bundle with the same `Last-Modified`, `/news` works through it, and the
+mount smoke test passes over `wss://ogui.duckdns.org/`.
+
+**If you touch the deploy again: the client must land in
+`/opt/game-server/client/dist/`, and Caddy's root must point there.** The
+superseded Oct-7 root files are archived at
+`/opt/game-server/client-stale-20261007.tar.gz`.
+
 ### Housekeeping found during these deploys
 - A release commit's `git add -A` swept the local `.deploy-build/` staging tree
   (1 945 files) into the repo AND the deployed commit. Removed, and
