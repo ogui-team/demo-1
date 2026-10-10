@@ -133,25 +133,68 @@ then a syntactically broken `AureliaFrontierWorldBuilder.ts` head). They landed
 it during this session; the tree is coherent again and the four suites that
 were transiently red are green.
 
-## DEPLOYED TO HETZNER — 2026-10-10 (commit 05a8369)
+## DEPLOYED TO HETZNER — 2026-10-10
 
 Live: `167.233.238.54`, systemd unit `game-server` (root, `/opt/game-server`,
 HTTP+WS on 0.0.0.0:8080, served from `/opt/game-server/client/dist`).
-Deployed content = **commit `05a8369`** (pushed to `origin/main`), which is the
-verified suite state plus two fixes made during the deploy:
+
+| When (UTC) | Commit | Content |
+|---|---|---|
+| Oct 10 18:25 | `05a8369` | icon coverage + the disk-fill fix (snapshot audit off by default) |
+| Oct 10 ~20:40 | `20939c4` | mount wire-shape fix, enemy-rig tuning (192→96), FlyingMaskBehavior, webgpu-bench harness |
+| Oct 10 ~21:10 | `86e7daa` | + `scripts/verify-mounts.mjs` |
+
+### The two fixes made during these deploys
 
 1. `f2399bf` — dropped an unused `EnemyVariantId` import in `frontier-mounts.ts`
    that broke the CLIENT build (TS6133 under noUnusedLocals).
 2. `05a8369` — **the disk-filler.** Three diagnostics logged once per tick per
    session (60 Hz): `DiagnosticsHelper.dumpWorldState`, `logSnapshotAudit`, and
    the `[SERVER_SNAPSHOT_PREPARE]` log in GameSession. A persistent frontier
-   outlives its population by design, so an abandoned one ticks forever. All
-   three are now behind `SNAPSHOT_AUDIT=1` (default off, module-load read); the
-   empty-world FATAL stays on but throttled to one per minute. Guard:
+   outlives its population by design, so an abandoned one ticks forever: the
+   production box's `/var/log/syslog` reached **16 GB of a 19 GB disk in under
+   two days** and the server went down with a full filesystem. All three are now
+   behind `SNAPSHOT_AUDIT=1` (default off, module-load read); the empty-world
+   FATAL stays on but throttled to one per minute. Guard:
    `test/server/DiagnosticsAuditFlag.test.ts` (3 cases, mutation-checked).
+3. `20939c4` — **mounts were dead online.** The client posts
+   `GAMEPLAY_COMMAND mount_summon` with FLAT coordinates (`{ variantId, x, y, z}`,
+   the shape `waypoint_teleport` reads) while the server read a NESTED
+   `data.position` the client never sends — every summon hit the guard and broke,
+   and the client waited forever for a `MOUNT_STATE` that could never arrive.
+   Both halves were correct against their own expectation, so neither half's
+   review caught it. The mount now also spawns at the session's own player
+   position rather than the client's claim. Guard: `test/server/GameplayCommands.test.ts`
+   (3 wire-shape cases, mutation-checked). Live proof:
+   `node scripts/verify-mounts.mjs --url ws://167.233.238.54:8080/` → summon
+   round-trips to `MOUNT_STATE`, dismiss to `MOUNT_DISMISSED` (green against the
+   production box).
 
-**Rollback:** on the box, `/opt/game-server/dist-bundle.bak-20261010-182316`
-and `client.bak-20261010-182316` hold the previous install.
+### Housekeeping found during these deploys
+- A release commit's `git add -A` swept the local `.deploy-build/` staging tree
+  (1 945 files) into the repo AND the deployed commit. Removed, and
+  `.deploy-build/`, `.pkg/`, `.deploy-src.tar.gz` are now gitignored.
+- `/var/log/syslog` stays quiet in production (185 KB) — the audit fix holds.
+- **Rollback:** deploy #1's install is on the box as
+  `dist-bundle.bak-20261010-182316` / `client.bak-20261010-182316`; deploy #2's
+  rollback is commit `05a8369` in git.
+
+### Two remaining box issues (NOT fixed — configuration, not code)
+1. **UFW/kernel noise.** The box logs ~10 bytes/s of `[UFW BLOCK]` entries and
+   AppArmor denials — it is being port-scanned heavily. A scan burst could eat
+   the disk again. Fix: `ufw logging off` (or an rsyslog filter) and consider
+   fail2ban.
+2. **Two junk files in /opt/game-server** named after sentence fragments
+   ("can be applied immediately.", "hop gives developers fast, composable…") —
+   debris from a heredoc accident. Harmless; deletable.
+
+### Security
+The Hetzner root password was shared in chat for these deploys. **Rotate it** —
+it is in the transcript now.
+
+Rebuild recipe: `npm run dev:contracts && npm --prefix server run build:prod &&
+npm --prefix client run build`, then package `dist-bundle/` + `client/dist/`
+(the server's `DataPaths` keeps world saves on the box — never ship `data/`).
 
 ### Two remaining server-side issues (NOT fixed — they are box configuration, not code)
 
