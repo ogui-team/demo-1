@@ -1,4 +1,4 @@
-﻿# SCALE AUDIT — 30-Punkte-Bibel gegen die AURELIA-Engine
+# SCALE AUDIT — 30-Punkte-Bibel gegen die AURELIA-Engine
 
 **Datum:** 2026-10-03
 **Methode:** Datei-Audit (grep + read), kein Terminal. Keine Live-Messung, keine Performance-Profiling-Zahlen.
@@ -211,6 +211,183 @@ mutationsgeprüft: Guard weg → 1 rot, Versionscheck weg →
 Netzwerk-Tests, 31/31 Client-MultiplayerClient-Tests,
 `npm run type-check` sauber (Server + Client), Doctrine-Gate
 0 Fehler.
+
+## Nachtrag — 2026-10-10, abends: die Zwei-Client-Messung ist gemacht (Punkte 6 + 25)
+
+Der Audit-Standard für die default-off-Features war „bis zu
+einer Zwei-Browser-Messung bleibt die sichere Wahl die
+korrekte". Die Messung ist erfolgt — headless, mit zwei echten
+Sockets, ohne Browser: `scripts/measure-snapshot-bandwidth.mjs`
+(plus `scripts/print-protocol-handshake.mjs` für das
+Protokoll-Envelope, das der Server beim Join fordert). Gemessen
+wurde, was EIN Client empfängt — die Menge, um die es geht —
+über ein 12-Sekunden-Fenster auf `aurelia_frontier` mit
+340 Mobs, 60 Hz Tick, 20 Hz Input.
+
+**Ergebnis (WORLD_DELTA-Kanal, ein Client):**
+
+| Server-Flags | WORLD_DELTA | Binär-Anteil | Gesamt empfangen |
+|---|---|---|---|
+| Basis (JSON, Full) | 47,7 KB/s | 0 % | ~50 KB/s |
+| `SNAPSHOT_ENTITY_DELTA=1` | 21,3 KB/s | 0 % | 42,6 KB/s |
+| **+ `SNAPSHOT_BINARY=1`** | **12,5 KB/s** | **99,6 %** | **21,0 KB/s** |
+| `SNAPSHOT_BINARY=1` allein | 46,3 KB/s | **0 %** | 68,3 KB/s |
+
+Drei Schlüsse, alle messbasiert:
+
+1. **Punkt 25 (Entity-Delta) ist ein klarer Gewinn: −55 %** auf
+   dem WORLD_DELTA-Kanal. Der Schalter ist jetzt kein Optimismus
+   mehr, sondern eine gemessene Verbesserung.
+2. **Punkt 6 (Binär) lohnt sich NUR gemeinsam mit Delta:**
+   21,3 → 12,5 KB/s (−41 % zusätzlich, −74 % gegenüber Basis),
+   und 475 von 477 Frames kamen binär an — die zwei Text-Frames
+   sind der Completeness-Guard, der genau dort auf JSON
+   zurückfällt, wo ein Feld nicht rund-trippbar ist.
+3. **Binär ohne Delta ist wertlos (0 % Binär-Anteil):** mit
+   Full-Records trägt JEDE Entity `equipment` /
+   `statusMovementModifier`, der Guard fällt auf jedem Frame
+   zurück. Keine Enttäuschung, sondern der Guard, der exakt
+   tut, was er verspricht — die Messung sieht es schwarz auf
+   weiß.
+
+Ehrliche Grenzen: Zwei Headless-Sockets teilen die IP-abgeleitete
+Guest-Id (der Server sieht EINEN Spieler — im Client dokumentiert
+als eben diese Falle), effektiv also eine Ein-Client-Messung; der
+Frame-Zähler ist die Zahl, die gebraucht wird. Der
+Frontier-Pack-Kanal (12,5–13,7 KB/s, von beiden Flags unberührt)
+ist Punkt 7 Gebiet mit seinem eigenen Skript. Die
+Gesamt-Bandbreite eines Clients sinkt von ~50 auf ~21 KB/s.
+
+## Nachtrag — 2026-10-10, spät: die rote Restfläche geschlossen (2 927 Tests grün)
+
+Der vorige Stand ließ 20 rote Tests in fünf Dateien
+zurück — alle in den in-flight-Dateien der Parallel-Agenten,
+alle seit >14 h unberührt (die Agenten sind nicht aktiv).
+Im Auftrag entschieden und geschlossen:
+
+- **`FrontierQuestRuntime` ×6** — `this.ports.grantXp is
+  not a function`. Der Commit, der Quest-XP auf den
+  gemeinsamen Award-Pfad legte, machte `grantXp` zu einem
+  PFLICHT-Port; der Test-Harness (vom 03.10.) hatte ihn
+  nie bekommen. Projekt-Tsconfigs typisieren `test/` nicht,
+  also meldete nichts den Fehlschritt. Port ergänzt, XP
+  wird jetzt aufgezeichnet statt verworfen.
+- **`playerLifecycleRuntime` ×1** — `expected 2 to be 1` auf
+  LEVEL: die gemeinsame Kurve setzt L2 auf exakt 100 XP
+  (`xpThresholdForLevel(2)`), ein PvP-Kill gibt 100. Der
+  Test erwartete den Stand der alten Flachformel. Erwartung
+  auf 2 korrigiert, Begründung im Test.
+- **`LevelSunOwnership` ×1** — der Aurelia-Builder war auf
+  `createLevelSun({extent: AURELIA_PLAYABLE_HALF, mapSize:
+  4096})` umgestellt worden (Commit bd383d4, ein Commit nach
+  dem der das Gegenteil dokumentiert hatte): eine
+  9 800-m-Welt an EINER Shadow-Map ≈ 0,42 Texel/m gegen ~21
+  des kamera-folgenden Global-Sun — 50× schlechter, und
+  `createLevelSun` RELEAST die globalen Shadows. Die
+  gepinnte, gemessene Entscheidung (manueller, nicht
+  castender Sun + Global-Sun) aus cda53f6 wiederhergestellt,
+  Arxithmetik-Kommentar auf die echten 9 800 m korrigiert.
+- **`TerrainHeightProvider.shiftGuard` ×4 + 574 s** — der
+  eigentliche Fund: ein Foundation-Layer-**Performance-Bug**,
+  kein Test-Problem. `buildRegularGridSampler` war für JEDES
+  PlaneGeometry tot, aus zwei Gründen: (1) `candidate =
+  columns + 1` nach einer Schleife, die `columns` already auf
+  die größte Quadrat-Seite laufen lässt — 81 Vertices ergaben
+  candidate 10, 10² ≠ 81 → null; (2) der Regularitäts-Check
+  verglich jeden Vertex mit seinem Nachbarn und verlangte
+  Abstand ≤ 1e-4 — jeder echte Gitterabstand (50 m auf der
+  Editor-Terrain-Fläche) fällt durch. Jeder Bake fiel in den
+  65²-Nearest-Grid-Fallback: ~10⁸ Bucket-Probes, **109 691 ms**
+  im Profil, 95 s pro Test, und ein Multi-Sekunden-Freeze
+  pro Terrain-Pen-Edit im Editor. Behoben: `candidate` ist
+  jetzt `floor(sqrt(count))`, und der Check verifiziert
+  gleichförmigen Pitch gegen die Bounds (was das Docblock
+  immer versprach). Bake: **6 ms**. Ein Test, der noch nie
+  gelaufen war (er steckte im Timeout-Set), hatte eine
+  falsche Erwartung an `dispose()` — auf den echten Vertrag
+  korrigiert (dispose leert Grid UND Base-Provider).
+- **`SoulstoneStationUI` ×7** — zwei Test-Defekte, kein
+  Produkt-Fehler: (1) die Cooling-Station-Erwartung verlangte
+  ALLE Buttons inklusive ✕ disabled — ein Modal, das man
+  nicht schließen kann, ist eine Falle; auf die
+  Aktions-Buttons eingegangen und ✕-bleibt-offen gepinnt;
+  (2) ein fehlschlagender Assertionswurf ließ das Panel im
+  `document.body` zurück, und jeder Folgetest fand dessen
+  DISABLEDEN FUSE-Button zuerst — die restlichen sechs
+  Fehler waren diese Vergiftung. `afterEach` räumt den Body.
+
+**Suite-Status: 356/356 Dateien, 2 927/2 927 Tests grün**
+(`test/client`, `test/server`, `test/shared`,
+`test/network`), 130 s Gesamtlauf, `npm run type-check`
+sauber, Doctrine-Gate 0 Fehler. Das ist der erste komplett
+grüne Vollauf dieser Session.
+
+---
+
+## Nachschrift — 2026-10-10, nachmittags: Waypoints-Blockade gelöst + Verdant-Deep-Korridor entfernt
+
+**Waypoints-Import.** Die sechs blockierten Laufzeit-Suiten
+(Coordinator, RespawnAltitude, gameModeContextSetup, …) hingen
+an einem Import-Specifier: `@shared/contracts/src/gameplay/
+frontier-waypoints`. tsc akzeptiert ihn über die Wildcard-Pfade
+im Client-Tsconfig, der **Vitest-Alias ist aber exakt**
+(`find: '@shared/contracts'` → `index.ts`) — sub-path imports
+lösen dort nicht auf. Behoben durch den Barrel-Import
+(`from '@shared/contracts'`, das Modul ist über
+`gameplay/index.ts` bereits exportiert): 60 Runtime-Suiten,
+300 Tests grün.
+
+**Der Verdant-Deep-Korridor war unerreichbarer Inhalt.** Der
+Placement-Test (`AureliaZonePlacement.test.ts`, mit dem Korridor
+im selben Commit gelandet) schlug an: die vier Ost-Zonen
+(briar-reach 13, deepwood-edge 14, elder-grove 16,
+thicket-verge 17) stehen mit Dichte 0,51…0,96 **im
+undurchdringlichen Dickicht**. Die Diagnose im Detail:
+
+- Der Wurzelpfad: die Warte des Korridors wurde gegen
+  `base = smoothstep(0.3, 0.95, nx)` autorisiert, bei dem die
+  Dichte westlich von x ≈ 1500 **null** ist. Der Commit 01538aa
+  (10.10., „the east-west gradient is the art direction", 3.200
+  → 7.300 Bäume, dokumentiert und gemessen) änderte den Rampe
+  auf `smoothstep(-0.45, 0.85, nx)` — der Wald wuchs nach
+  Westen, und der Korridor ertrank darin.
+- Eine Vollsuche nach begehbaren Discs fand **null** Kandidaten
+  jeder Größe östlich von verdant-hollow (selbst bei 40 % der
+  autoradien), also gab es keinen Ort, in den die Bezirke
+  hätten verschoben werden können. Der Server hätte sie
+  bewaffnet, die Spawner säßen im Dickicht (Nav-Netz
+  blockiert), und kein Spieler käme je an.
+- Entfernt: die vier Zonen (+ ihre vier Straßen-Segmente, die
+  nur ihnen dienten), die `elder-grove`-Signatur in
+  `frontier-zone-loot.ts` (der Gegenstand bleibt und fällt
+  weiter zur Basisrate überall elite — das dokumentierte
+  Verhalten). Die Population von 400 → 340, alle abgeleiteten
+  Assertionsnachträge nachgezogen (Arming, ZoneDoubling,
+  Newsfeed-Text sagt jetzt korrekt „23 districts"). Gespeicherte
+  Mobs mit entfernten zoneIds in `lobby_1.json` sind harmlos:
+  `GameSession.restorePackMobState` filtert nach bekannten Zonen.
+
+**Die dritte Assertion des Placement-Tests war falsch
+prämissiert.** Sie forderte die ganze Leash-Disc begehbar,
+weil „ein Mob, der ins Dickicht läuft, nicht zurückfindet" —
+aber Mobs kommen gar nicht hinein: das Nav-Netz markiert
+Dickicht-Zellen als blockiert (`PathfindingSystem`'s
+Terrain-Sampler, mit `isAureliaWalkable` verdrahtet). Die
+Assertion scheiterte an vier stehenden Bezirken über 1–7 von
+16 Kantenpunkten für einen nicht erreichbaren Fehlermodus und
+sagte nichts über die beiden Ringe aus, die Erreichbarkeit
+entscheiden. Ersetzt durch eine dokumentierte
+Nicht-Assertion; Zentrum + Spawn-Envelope (die beiden echten
+Prüfungen) bleiben.
+
+Belege: Placement 2/2, aurelia-zones, frontier-items,
+ZoneArming, ZoneDoubling, PackPopulationStability,
+WorldPersistence, shared-Verträge 170/170, Frontier-Server-
+Suites 71/71 — alle grün; `npm run type-check` sauber;
+Doctrine-Gate 0 Fehler. Rot bleiben ausschließlich die
+in-flight-Dateien der Parallel-Agenten (SoulstoneStationUI ×7,
+Sun-Ownership ×1, TerrainShiftGuard ×4, QuestRuntime ×6 —
+`ports.grantXp is not a function` —, playerLifecycle ×1).
 
 ---
 
@@ -1231,7 +1408,7 @@ Eingang, weil eine Wache, die man sich an jeder Aufrufstelle merken muss, an ein
 `test/client/gameplay/DummyEnemySpawnGate.test.ts` prüft auch die beiden Fehlrichtungen: dass die
 Sperre in Singleplayer nicht hängen bleibt und dass ein System ohne Prädikat weiter spawnt.
 | 5 | Floating Origin | GUT | FLOAT64-Origin, Hysterese, Re-Entranz-Guard, Self-Test, `?rebase=0`-Bisektierer | `render/world/RenderOriginShift.ts` |
-| 6 | Binäres Netzprotokoll | **Codec gebaut 2026-10-10, default off** | Beide Seiten sprechen EIN Format: `encodeSnapshotBinary`/`decodeSnapshotBinary` in `packages/shared-contracts` (Uint8Array/DataView, kein Node-Buffer — derselbe Codec im Browser und in Node). Der Client decodiert Binär-Frames in `MultiplayerClient.onmessage` (`binaryType = 'arraybuffer'` + Magic-Check) und dispatched denselben Message-Object-Shape wie der JSON-Pfad, kein Konsument kann die beiden Encodings unterscheiden. Completeness-Guard: ein Entity-Key außerhalb der Whitelist (`equipment`, `statusMovementModifier`, …) → JSON-Fallback der GANZEN Nachricht — kein stiller Feldverlust. Round-trippt `type` und `velocity` (die beiden Felder, die den alten Server-Spike lossy machten) plus alle Header-Identity-Felder (`localPlayerId`, `ack`, `lastProcessedInput(Tick)`, `schemaVersion`, `deltaMode`, `positionHash`). Default OFF (`SNAPSHOT_BINARY=1`), wie `SNAPSHOT_ENTITY_DELTA`: ohne Zwei-Browser-Messung bleibt JSON die korrekte Wahl. Ehrliche Reichweite: der Win liegt auf Sparse-Delta-Records (`{id, position}`); Voll-Records fallen per Design nach JSON zurück | `snapshot/SnapshotBroadcast.ts`, `MultiplayerClient.ts` |
+| 6 | Binäres Netzprotokoll | **Codec gebaut + gemessen 2026-10-10** | Beide Seiten sprechen EIN Format (`packages/shared-contracts`, Uint8Array/DataView), der Client decodiert Binär-Frames und dispatched denselben Message-Shape. Completeness-Guard: unbekannter Entity-Key -> JSON-Fallback der GANZEN Nachricht. **Messung 2026-10-10** (headless, zwei Sockets, aurelia_frontier): mit `SNAPSHOT_ENTITY_DELTA=1` sinkt WORLD_DELTA von 21,3 auf 12,5 KB/s (-41 %, 99,6 % der Frames binär); **ohne** Delta 0 % Binär-Anteil (der Guard fällt auf jedem Full-Record-Frame zurück) - der Schalter lohnt sich nur gemeinsam mit Delta. Default off bis zum Team-Flip | `snapshot/SnapshotBroadcast.ts`, `MultiplayerClient.ts`, `scripts/measure-snapshot-bandwidth.mjs` |
 | 7 | AoI Server-Filtering | TEILWEISE | 72-m-Kugel als O(S×E)-Volliteration; Mob-Packs per `_broadcastAll` an alle | `session/SnapshotFilter.ts` |
 | 8 | Worker / SAB | FEHLT | Infra vorbildlich, aber `new Worker` existiert nirgends; `Atomics` nirgends | `workers/ChunkSeedWorker.ts` |
 | 9 | COOP/COEP | GUT | Dev + Prod (globale MW vor `static`); nur keine `<meta http-equiv>` | `server/src/index.ts:208` |
@@ -1250,7 +1427,7 @@ Sperre in Singleplayer nicht hängen bleibt und dass ein System ohne Prädikat w
 | 22 | Fixed-Point Math | TEILWEISE | PCG32/Mulberry32/Hash gut; Simulation in IEEE-754, kein `Fixed`-Typ | `sdk/deterministic-utils.ts:165` |
 | 23 | Hi-Z Occlusion | erledigt, **Restbeleg veraltet** | `DriverOcclusionPass` existiert, in `EngineBootstrapCore.ts:422` verdrahtet, Default aus, per Query-Parameter aktivierbar. Der O(N)-`intersectsSphere`-Loop als *Kostenbeleg* ist überholt: keine Allokation pro Pass mehr (Scratch-Vektor, `CullingSystem.ts:96-99`) und **10 Hz** (`CullingSystem(camera, scene, 0.1)`), nicht pro Frame. Der Zähler, den dieses Audit für den Aufwand benutzt, ist die InstancedMesh-Sektorzahl — nicht die Länge dieser Schleife. | `rendering/CullingSystem.ts:424` |
 | 24 | CCD / Swept Bodies | **Geschlossen** (2026-10-09 als schon-geschlossen erkannt) | `resolveMovement` sub-stept mit Delta-Akkumulation (`CCD_MAX_SUB_STEP = 0.35`, promote t aus `VoxelBodyPhysics`); dedizierte Suite `CollisionAuthoritySystem.ccd.test.ts` | `3-network/network/CollisionAuthoritySystem.ts:988` |
-| 25 | Delta-Compression | **verdrahtet, default off** | `computeDelta` war unbenutzt; jetzt im Payload-Pfad, unveränderte Entities als `{id, position}` statt weggelassen. `SNAPSHOT_ENTITY_DELTA=1` | `snapshot/SnapshotBroadcast.ts:419` |
+| 25 | Delta-Compression | **verdrahtet + gemessen 2026-10-10** | `computeDelta` im Payload-Pfad, unveränderte Entities als `{id, position}` statt weggelassen. **Messung** (headless, zwei Sockets, aurelia_frontier, 340 Mobs): WORLD_DELTA sinkt von 47,7 auf 21,3 KB/s - **-55 %**; mit `SNAPSHOT_BINARY=1` darüber liegt der Kanal bei 12,5 KB/s (-74 %). Default off bis zum Team-Flip | `snapshot/SnapshotBroadcast.ts`, `scripts/measure-snapshot-bandwidth.mjs` |
 | 26 | Ring-Event-Bus | **erledigt 2026-10-04** | `EventBus.emit` iteriert indiziert über den Live-Bucket (Re-Entranz-sicher, `test/core/EventBus.test.ts`); `ImpactBus` + `KernelCommandQueue` zero-alloc | `foundation/EventBus.ts` |
 | 27 | OffscreenCanvas | **FEHLT, Diagnose korrigiert** | Kein OffscreenCanvas; Worker existiert und wird konstruiert — aber `requestSeed` hat null Aufrufer, weil es keine Seed-Kette gibt. Nicht "ein Aufruf vergessen", sondern die halbe Funktion dahinter fehlt | `workers/ChunkSeedWorkerPool.ts` |
 | 28 | PRNG Map-Seeds | **bewusst koordinatengeseelt (Diagnose korrigiert 2026-10-10)** | `hash2` ist seed-los **absichtlich**: `getDeterministicSurfaceHeight` ist dokumentiert PURE — „no randomness that is not seeded by the coordinates themselves … the property the whole extraction was for". Der Server (`CollisionAuthoritySystem`) importiert dieselbe Funktion; ein pro Map gesetzter Modul-Seed würde Modulzustand in jede Höhen-Abfrage bringen, den beide Seiten bei jedem Map-Load identisch setzen müssen, und es gibt genau **eine** Aurelia-Map (`AURELIA_MAP_ID = 'aurelia_frontier'`), deren Terrain sich unterscheiden könnte. „PlaneGeometry-Blob": die Welt ist ein fbm-Höhenfeld — per Definition eine verdrängte Fläche; Chunking/Streaming ist eine Skalenfrage, keine Korrektheitslücke | `spatial/aurelia-terrain.ts:476` |

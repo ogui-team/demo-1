@@ -35,6 +35,7 @@ import { FrontierEliteModifierSystem } from '../../../2-systems/gameplay/systems
 import { FrontierAlchemySystem } from '../../../2-systems/gameplay/systems/frontier/FrontierAlchemySystem';
 import { FrontierCrowdSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierCrowdSystem';
 import { FrontierPackSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierPackSystem';
+import { MountSystem } from '../../../2-systems/gameplay/systems/frontier/MountSystem';
 import { isInsideFrontierSafeZone } from '../../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { FeelCoordinator } from '../../../2-systems/gameplay/systems/feel/FeelCoordinator';
 import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
@@ -250,6 +251,23 @@ export function Phase3_GameplayRuntime(
     getPlayer: () => null,
   });
 
+  // ── Frontier: Mount system ──────────────────────────────────────
+  // Constructed INERT. The multiplayer client, entity manager, prefab system,
+  // player model system, and combat lock do not exist at bootstrap time.
+  // The runtime director binds these ports when the frontier world
+  // is actually built, and `dispose()` here tears it down.
+  const mountSystem = new MountSystem({
+    multiplayerClient: undefined,
+    entityManager: undefined,
+    entityRenderer: undefined,
+    physicsSystem: undefined,
+    prefabSystem: undefined,
+    playerModelSystem: undefined,
+    combatLock: undefined,
+    updateLoop: undefined,
+    isEnabled: () => false,
+  });
+
   // ── Combat feel: hitstop, trauma shake, FOV impulse, audio ducking ───────
   //
   // Constructed here, wired to the ability system in ONE line, because
@@ -382,6 +400,7 @@ export function Phase3_GameplayRuntime(
     frontierAlchemy: frontierAlchemySystem,
     frontierCrowd: frontierCrowdSystem,
     frontierPack: frontierPackSystem,
+    mount: mountSystem,
   };
 
   // Collect all systems with stable IDs

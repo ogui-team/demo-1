@@ -150,8 +150,10 @@ describe('levels own their shadows', () => {
     // would be testing the terrain system.
     //
     // The assertion is the one that matters for Aurelia: its sun must NOT cast,
-    // because a 992 m world at one shadow map cannot be covered at usable
-    // resolution (2048/992 ≈ 2 texels per metre, against the global sun's ~21).
+    // because a 9 800 m world at one shadow map cannot be covered at usable
+    // resolution (4096/9800 ≈ 0.42 texels per metre, against the global sun's
+    // ~21). The builder carries the full arithmetic; this is the source-level
+    // half because the real build is async terrain work.
     const source = fs.readFileSync(
       path.resolve(process.cwd(), 'client/src/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder.ts'),
       'utf8',

@@ -25,7 +25,6 @@ import {
   createUnitCrossQuadGeometry,
 } from '@engine/2-systems/render/world/FoliageCards3D';
 import { getTiledSurfaceTexture } from '@engine/2-systems/render/textures/SurfaceTextureLibrary';
-import { createLevelSun } from '@engine/2-systems/render/Lights';
 import { AURELIA_SPAWN_ZONES } from '../../content/AureliaSpawnZones';
 // The built-geometry record `addCollider` fills, and the shape the collision
 // authority fingerprints. Shared so the record cannot drift from the type the
@@ -2062,17 +2061,32 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   hemisphere.name = 'aurelia_hemisphere_light';
   root.add(hemisphere);
 
-  const { light: sun, target: sunTarget } = createLevelSun({
-    color: 0xffe6b0,
-    intensity: 1.2,
-    position: { x: -260, y: 420, z: 210 },
-    extent: AURELIA_PLAYABLE_HALF,
-    mapSize: 4096,
-    far: AURELIA_PLAYABLE_HALF * 2.5,
-  });
+  const sun = new THREE.DirectionalLight(0xffe6b0, 1.2);
   sun.name = 'aurelia_sun';
+  sun.position.set(-260, 420, 210);
+  // FALSE, DELIBERATELY, and it is the one level that does NOT hand its shadows to
+  // its own sun. The arithmetic:
+  //
+  //   AURELIA_PLAYABLE_HALF is 4900, so the world is 9 800 m across. A single
+  //   directional shadow map covering that at 4096^2 (the size a `createLevelSun`
+  //   here used) is ~0.42 texels per metre — shadow edges more than two metres
+  //   wide. The global sun is 2048^2 over a box that follows the player, which is
+  //   ~21 texels per metre: fifty times the resolution, on the only instrument
+  //   that can cover distance at all.
+  //
+  // So Aurelia's shadows come from the camera-following global sun. A one-cascade
+  // `createLevelSun` here would be strictly worse: it would look correct in a
+  // still and fall apart while walking — and `createLevelSun` would also
+  // RELEASE the global sun's shadows, leaving the world with that one coarse map
+  // as its only caster.
+  //
+  // The previous value was `true`, which was neither of these things — it was a 10 m
+  // box at the origin (three's default ortho) costing a full-scene pass per frame
+  // and darkening the spawn patch a second time on top of the real shadow.
+  //
+  // If Aurelia ever gets real cascades, this line is where that changes.
+  sun.castShadow = false;
   root.add(sun);
-  root.add(sunTarget);
 
   scene.background = new THREE.Color(0x8fb5c8);
   (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x77939d, 0.0026);

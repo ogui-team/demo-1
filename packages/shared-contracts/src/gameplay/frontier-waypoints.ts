@@ -49,11 +49,22 @@ export interface FrontierWaypoint {
 /**
  * The waypoint network.
  *
- * Two waypoints for the demo:
+ * Core waypoints:
  *   1. Sunwell Meadow — right next to the smith + soulstone station.
  *      Starts DISCOVERED so the player has a home anchor immediately.
  *   2. Crownspire Citadel — in the castle courtyard.
  *      Must be discovered by walking there.
+ *
+ * Town waypoints (major hubs with NPCs, soulstones, vendors):
+ *   3. Willowmere — northern town, near Willowmere Soulstone.
+ *   4. Emberfall — eastern town, near Ashen Soulstone.
+ *   5. Greenford — north-central town.
+ *
+ * Outpost / landmark waypoints (progression anchors):
+ *   6. Verdant Hollow — fort outpost, dungeon entrance.
+ *   7. Bergkloster — iconic mountain monastery, far north.
+ *   8. Elder Reach — far north, near Elder Soulstone.
+ *   9. Grey Harbour — far west coast, near Harbour Soulstone.
  *
  * Coordinates use the same convention as `AURELIA_SPAWN_ZONES` (flat x,z).
  * Y will be resolved from terrain at build time.
@@ -78,6 +89,77 @@ export const FRONTIER_WAYPOINTS: readonly FrontierWaypoint[] = [
     x: 0,
     z: 60,
     radius: 6,
+    modelKey: 'model_prop_obelisk_obsidian',
+  },
+  // Town waypoints — major hubs with NPCs, soulstones, vendors.
+  {
+    id: 'waypoint_willowmere',
+    name: 'Willowmere',
+    // Town at (-318, 268). Soulstone at (-180, 120).
+    // Place waypoint in town centre.
+    x: -318,
+    z: 268,
+    radius: 6,
+    modelKey: 'model_prop_obelisk_obsidian',
+  },
+  {
+    id: 'waypoint_emberfall',
+    name: 'Emberfall',
+    // Town at (296, -262). Ashen Soulstone at (-142, -236).
+    // Place waypoint in town centre.
+    x: 296,
+    z: -262,
+    radius: 6,
+    modelKey: 'model_prop_obelisk_obsidian',
+  },
+  {
+    id: 'waypoint_greenford',
+    name: 'Greenford',
+    // Town at (-58, 316).
+    x: -58,
+    z: 316,
+    radius: 6,
+    modelKey: 'model_prop_obelisk_obsidian',
+  },
+  // Outpost / landmark waypoints — progression anchors.
+  {
+    id: 'waypoint_verdant_hollow',
+    name: 'Verdant Hollow',
+    // Fort at (356, 292), platform height 8.
+    // Place waypoint at fort entrance.
+    x: 356,
+    z: 292,
+    radius: 6,
+    modelKey: 'model_prop_obelisk_obsidian',
+  },
+  {
+    id: 'waypoint_bergkloster',
+    name: 'Bergkloster',
+    // Mountain monastery at (170, -3640).
+    // Place waypoint at shrine approach.
+    x: 170,
+    z: -3640,
+    radius: 8,
+    modelKey: 'model_prop_obelisk_obsidian',
+  },
+  {
+    id: 'waypoint_elder_reach',
+    name: 'Elder Reach',
+    // Elder Soulstone at (1950, 330).
+    // Far north progression anchor.
+    x: 1950,
+    z: 330,
+    radius: 8,
+    modelKey: 'model_prop_obelisk_obsidian',
+  },
+  {
+    id: 'waypoint_grey_harbour',
+    name: 'Grey Harbour',
+    // Harbour Soulstone at (-3150, 150).
+    // Far west coast anchor.
+    x: -3150,
+    z: 150,
+    radius: 8,
     modelKey: 'model_prop_obelisk_obsidian',
   },
 ];

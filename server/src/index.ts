@@ -13,6 +13,7 @@ import { SNAPSHOT_SCHEMA_VERSION } from './snapshot/SnapshotContract';
 import { createWorldObjectFromRequest, readRequestedWorldObjectId } from './world/WorldObjects';
 import { ITEM_CATALOG } from './data/itemCatalog';
 import { getLatestRuntimeMetrics, saveRuntimeMetrics, type RuntimeMetricsSample } from './system/RuntimeMetricsStore';
+import { loadNewsFeed } from './news/NewsFeedStore';
 import { generateDeterministicPlayerId } from './utils/DeterministicIdHash';  // ─ TIER 0D: Deterministic IDs ─
 import { sessionMiddleware } from './auth/session-middleware';
 import { requireAdminApi } from './auth/admin-guard';
@@ -1204,6 +1205,22 @@ app.post('/inventory/give-instance', requireAdminApi, (req, res) => {
   } else {
     res.status(409).json({ error: result.reason, inventory: result.inventory });
   }
+});
+
+/**
+ * Main menu news feed — served from `server/data/news.json`.
+ *
+ * Editable while the server runs: save the file, reload the menu. No rebuild,
+ * no deploy, no restart. Read per request on purpose (see `NewsFeedStore`), and
+ * `no-store` so a browser that cached yesterday's news is not showing it
+ * tomorrow.
+ *
+ * Public on purpose — this is the first thing a joining player reads, and it
+ * carries no player state, so it is not behind the session middleware.
+ */
+app.get('/news', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(loadNewsFeed());
 });
 
 app.get('/status', (_req, res) => {

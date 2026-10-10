@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Aurelia Frontier terrain elevation â€” HEADLESS.
  *
  * WHY THIS FILE IS IN shared-contracts AND NOT IN THE CLIENT
@@ -276,11 +276,11 @@ export const AURELIA_ROADS: readonly AureliaRoadSegment[] = [
   { a: { x: -60, z: -780 }, b: { x: -140, z: -1500 }, width: 8 },
   { a: { x: -140, z: -1500 }, b: { x: -40, z: -2350 }, width: 7 },
   { a: { x: -40, z: -2350 }, b: { x: 170, z: -3250 }, width: 6 },
-  // EAST â€” Verdant Deep: the fort â†’ briar â†’ edge â†’ grove â†’ verge.
-  { a: { x: 356, z: 292 }, b: { x: 760, z: 330 }, width: 8 },
-  { a: { x: 760, z: 330 }, b: { x: 1350, z: 420 }, width: 8 },
-  { a: { x: 1350, z: 420 }, b: { x: 1950, z: 330 }, width: 7 },
-  { a: { x: 1950, z: 330 }, b: { x: 2450, z: 480 }, width: 6 },
+  // EAST - Verdant Deep: removed 2026-10-10 together with the four districts it served (see the roadmap note in aurelia-zones.ts).
+  // EAST - Verdant Deep: removed 2026-10-10 with the four districts it
+  // served. Under the measured forest gradient the east is closed canopy
+  // thicket, so a ribbon into it is a road no player can walk; the
+  // corridor's zones are gone from `aurelia-zones.ts` (removal note there).
   // SOUTH â€” Sunward Downs: greenford â†’ crossing â†’ folds â†’ fold â†’ abbey â†’ vigil.
   { a: { x: -58, z: 316 }, b: { x: -70, z: 820 }, width: 8 },
   { a: { x: -70, z: 820 }, b: { x: -330, z: 1450 }, width: 7 },

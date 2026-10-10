@@ -123,6 +123,21 @@ const TIER_DEFAULT_AXES: Readonly<Record<FrontierZoneTier, Omit<FrontierZoneLoot
       { family: 'decay-husk', itemId: 'material_tempering_shard', chance: 0.08 },
       { family: 'canopy-stalker', itemId: 'charm_hunters_tooth', chance: 0.04 },
       { family: 'rot-mask', itemId: 'rune_shard', chance: 0.04 },
+      { family: 'bog-witch', itemId: 'material_catalyst', chance: 0.03 },
+      { family: 'rootscourge', itemId: 'material_wardstone', chance: 0.03 },
+      { family: 'nightmare-raptor', itemId: 'charm_hunters_tooth', chance: 0.03 },
+      { family: 'bog-fiend', itemId: 'material_tempering_shard', chance: 0.03 },
+      { family: 'ash-covenant', itemId: 'rune_shard', chance: 0.03 },
+      { family: 'drowned-court', itemId: 'material_wardstone', chance: 0.03 },
+      { family: 'obsidian-choir', itemId: 'material_catalyst', chance: 0.03 },
+      { family: 'harpy-clutch', itemId: 'charm_hunters_tooth', chance: 0.03 },
+      { family: 'sun-adept', itemId: 'charm_pilgrims_mark', chance: 0.03 },
+      { family: 'caiman-warden', itemId: 'material_wardstone', chance: 0.03 },
+      { family: 'drake-ascendant', itemId: 'charm_ancient_sigil', chance: 0.03 },
+      { family: 'kraken-tide', itemId: 'charm_ashen_heart', chance: 0.03 },
+      { family: 'jungle-titan', itemId: 'material_wardstone', chance: 0.03 },
+      { family: 'blood-monarch', itemId: 'charm_fortune_seal', chance: 0.03 },
+      { family: 'abyssal-lords', itemId: 'material_soulstone', chance: 0.03 },
     ],
   },
   mid: {
@@ -143,6 +158,21 @@ const TIER_DEFAULT_AXES: Readonly<Record<FrontierZoneTier, Omit<FrontierZoneLoot
       { family: 'decay-husk', itemId: 'material_tempering_shard', chance: 0.07 },
       { family: 'canopy-stalker', itemId: 'charm_hunters_tooth', chance: 0.05 },
       { family: 'rot-mask', itemId: 'rune_shard', chance: 0.05 },
+      { family: 'bog-witch', itemId: 'material_catalyst', chance: 0.04 },
+      { family: 'rootscourge', itemId: 'material_wardstone', chance: 0.04 },
+      { family: 'nightmare-raptor', itemId: 'charm_fortune_seal', chance: 0.04 },
+      { family: 'bog-fiend', itemId: 'material_tempering_shard', chance: 0.04 },
+      { family: 'ash-covenant', itemId: 'rune_shard', chance: 0.04 },
+      { family: 'drowned-court', itemId: 'material_wardstone', chance: 0.04 },
+      { family: 'obsidian-choir', itemId: 'material_catalyst', chance: 0.04 },
+      { family: 'harpy-clutch', itemId: 'charm_hunters_tooth', chance: 0.04 },
+      { family: 'sun-adept', itemId: 'charm_pilgrims_mark', chance: 0.04 },
+      { family: 'caiman-warden', itemId: 'material_wardstone', chance: 0.04 },
+      { family: 'drake-ascendant', itemId: 'charm_ancient_sigil', chance: 0.04 },
+      { family: 'kraken-tide', itemId: 'charm_ashen_heart', chance: 0.04 },
+      { family: 'jungle-titan', itemId: 'material_wardstone', chance: 0.04 },
+      { family: 'blood-monarch', itemId: 'charm_fortune_seal', chance: 0.04 },
+      { family: 'abyssal-lords', itemId: 'material_soulstone', chance: 0.04 },
     ],
   },
   high: {
@@ -163,6 +193,21 @@ const TIER_DEFAULT_AXES: Readonly<Record<FrontierZoneTier, Omit<FrontierZoneLoot
       { family: 'decay-husk', itemId: 'material_tempering_shard', chance: 0.06 },
       { family: 'canopy-stalker', itemId: 'charm_hunters_tooth', chance: 0.06 },
       { family: 'rot-mask', itemId: 'rune_shard', chance: 0.06 },
+      { family: 'bog-witch', itemId: 'material_catalyst', chance: 0.05 },
+      { family: 'rootscourge', itemId: 'material_wardstone', chance: 0.05 },
+      { family: 'nightmare-raptor', itemId: 'charm_ashen_heart', chance: 0.05 },
+      { family: 'bog-fiend', itemId: 'material_tempering_shard', chance: 0.05 },
+      { family: 'ash-covenant', itemId: 'rune_shard', chance: 0.05 },
+      { family: 'drowned-court', itemId: 'material_wardstone', chance: 0.05 },
+      { family: 'obsidian-choir', itemId: 'material_catalyst', chance: 0.05 },
+      { family: 'harpy-clutch', itemId: 'charm_hunters_tooth', chance: 0.05 },
+      { family: 'sun-adept', itemId: 'charm_pilgrims_mark', chance: 0.05 },
+      { family: 'caiman-warden', itemId: 'material_wardstone', chance: 0.05 },
+      { family: 'drake-ascendant', itemId: 'charm_ancient_sigil', chance: 0.05 },
+      { family: 'kraken-tide', itemId: 'charm_ashen_heart', chance: 0.05 },
+      { family: 'jungle-titan', itemId: 'material_wardstone', chance: 0.05 },
+      { family: 'blood-monarch', itemId: 'charm_fortune_seal', chance: 0.05 },
+      { family: 'abyssal-lords', itemId: 'material_soulstone', chance: 0.05 },
     ],
   },
   elite: {
@@ -182,19 +227,32 @@ const TIER_DEFAULT_AXES: Readonly<Record<FrontierZoneTier, Omit<FrontierZoneLoot
       { family: 'decay-husk', itemId: 'material_tempering_shard', chance: 0.06 },
       { family: 'canopy-stalker', itemId: 'charm_hunters_tooth', chance: 0.06 },
       { family: 'rot-mask', itemId: 'rune_shard', chance: 0.06 },
+      { family: 'bog-witch', itemId: 'material_catalyst', chance: 0.05 },
+      { family: 'rootscourge', itemId: 'material_wardstone', chance: 0.05 },
+      { family: 'nightmare-raptor', itemId: 'charm_ashen_heart', chance: 0.05 },
+      { family: 'bog-fiend', itemId: 'material_tempering_shard', chance: 0.05 },
+      { family: 'ash-covenant', itemId: 'rune_shard', chance: 0.05 },
+      { family: 'drowned-court', itemId: 'material_wardstone', chance: 0.05 },
+      { family: 'obsidian-choir', itemId: 'material_catalyst', chance: 0.05 },
+      { family: 'harpy-clutch', itemId: 'charm_hunters_tooth', chance: 0.05 },
+      { family: 'sun-adept', itemId: 'charm_pilgrims_mark', chance: 0.05 },
+      { family: 'caiman-warden', itemId: 'material_wardstone', chance: 0.05 },
+      { family: 'drake-ascendant', itemId: 'charm_ancient_sigil', chance: 0.05 },
+      { family: 'kraken-tide', itemId: 'charm_ashen_heart', chance: 0.05 },
+      { family: 'jungle-titan', itemId: 'material_wardstone', chance: 0.05 },
+      { family: 'blood-monarch', itemId: 'charm_fortune_seal', chance: 0.05 },
+      { family: 'abyssal-lords', itemId: 'material_soulstone', chance: 0.05 },
     ],
   },
 };
 
 /**
- * The nine signature zones.
+ * The signature zones.
  *
  * Each entry is the reason an old district stays on the map: the
  * signature item's weight is ADDED to its tier pool entry, so the
  * zone drops it concentrated while every other zone of the same tier
- * still finds it at the base rate. `elder-grove`'s Ancient Sigil is
- * the endgame answer — a level-16 district whose unique charm is
- * the reason to walk back into the deep wood.
+ * still finds it at the base rate.
  *
  * Every signature item must already exist in its tier's pool; the
  * builder below enforces that rather than silently appending, because
@@ -210,7 +268,6 @@ const ZONE_SIGNATURES: ReadonlyMap<string, { readonly itemId: string; readonly b
     ['harvest-folds', { itemId: 'charm_fortune_seal', bonusWeight: 25 }],
     ['high-kirk', { itemId: 'charm_martyrs_token', bonusWeight: 25 }],
     ['tide-wrack', { itemId: 'charm_hollow_eye', bonusWeight: 25 }],
-    ['elder-grove', { itemId: 'charm_ancient_sigil', bonusWeight: 12 }],
     ['grey-harbour', { itemId: 'material_purification_seal', bonusWeight: 20 }],
   ]);
 

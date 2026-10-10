@@ -126,17 +126,15 @@ export type AureliaZoneId =
   | 'saltgate-shore'
   | 'emberfall-approach'
   // ── Four corridors, 2026-10-09 ──────────────────────────────────────────
-  // North: Stonecrag. East: Verdant Deep. South: Sunward Downs. West: coast.
+  // North: Stonecrag. East: Verdant Deep (removed 2026-10-10 — unreachable
+  // under the measured forest gradient; see the removal note in the table).
+  // South: Sunward Downs. West: coast.
   // ids are stable content keys — quests, spawns and persistence reference
   // them by string, so renaming one is a migration, not an edit.
   | 'stonecrag-verge'
   | 'windfold-pass'
   | 'stonecrag-spine'
   | 'high-kirk'
-  | 'briar-reach'
-  | 'deepwood-edge'
-  | 'elder-grove'
-  | 'thicket-verge'
   | 'southdown-cross'
   | 'harvest-folds'
   | 'wayfarers-fold'
@@ -343,6 +341,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
     roster: [
       { enemyType: 'default', variantId: 'decay-husk', weight: 4 },
       { enemyType: 'default', variantId: 'canopy-stalker', weight: 1 },
+      { enemyType: 'default', variantId: 'harpy-clutch', weight: 2 },
+      { enemyType: 'default', variantId: 'sun-adept', weight: 2 },
+      { enemyType: 'default', variantId: 'obsidian-choir', weight: 1 },
     ],
     // Known from the start: this is the starting zone.
     discoveryRadius: 0,
@@ -369,6 +370,7 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       // often enough to teach the pattern, rare enough that the orchard is
       // still mostly husks.
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
+      { enemyType: 'default', variantId: 'rootscourge', weight: 2 },
     ],
     discoveryRadius: 90,
     locked: true,
@@ -512,6 +514,10 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'canopy-stalker', weight: 4 },
       { enemyType: 'default', variantId: 'decay-husk', weight: 2 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
+      { enemyType: 'default', variantId: 'bog-witch', weight: 3 },
+      { enemyType: 'default', variantId: 'nightmare-raptor', weight: 2 },
+      { enemyType: 'default', variantId: 'bog-fiend', weight: 3 },
+      { enemyType: 'default', variantId: 'drowned-court', weight: 2 },
     ],
     discoveryRadius: 80,
     locked: true,
@@ -533,6 +539,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'decay-husk', weight: 4 },
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+      { enemyType: 'default', variantId: 'bog-witch', weight: 2 },
+      { enemyType: 'default', variantId: 'bog-fiend', weight: 2 },
+      { enemyType: 'default', variantId: 'harpy-clutch', weight: 2 },
     ],
     discoveryRadius: 85,
     locked: true,
@@ -560,6 +569,12 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 2 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
       { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
+    
+      { enemyType: 'default', variantId: 'rootscourge', weight: 3 },
+      { enemyType: 'default', variantId: 'nightmare-raptor', weight: 2 },
+      { enemyType: 'default', variantId: 'jungle-titan', weight: 3 },
+      { enemyType: 'default', variantId: 'caiman-warden', weight: 2 },
+      { enemyType: 'default', variantId: 'blood-monarch', weight: 2 },
     ],
     discoveryRadius: 110,
     locked: true,
@@ -585,11 +600,13 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
    * lowlands and climb outward; the east corridor is the steepest (13 → 17)
    * because it runs into the old-growth, which is the map's hardest ground.
    *
-   * CAPS: these seventeen sum to 230 on top of the original 170 = 400, inside
+   * CAPS: these thirteen sum to 170 on top of the original 170 = 340, inside
    * `MAX_FRONTIER_PACK_ACTORS` (512). The sum is asserted, not eyeballed —
    * `test/shared/aurelia-zones.test.ts` fails if a future edit pushes it over,
    * because the failure mode (table-order tail zones never spawning) is
-   * silent at runtime.
+   * silent at runtime. (Four Verdant Deep districts were removed 2026-10-10
+   * as unreachable content — see the removal note in the table — which took
+   * the corridor sum from 230 to 170.)
    *
    * PLACEMENT RULES, verified by `test/client/AureliaZonePlacement.test.ts`
    * against the REAL `isAureliaWalkable`:
@@ -618,6 +635,10 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'decay-husk', weight: 5 },
       { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+      { enemyType: 'default', variantId: 'rootscourge', weight: 1 },
+      { enemyType: 'default', variantId: 'jungle-titan', weight: 2 },
+      { enemyType: 'default', variantId: 'drake-ascendant', weight: 2 },
+      { enemyType: 'default', variantId: 'obsidian-choir', weight: 2 },
     ],
     discoveryRadius: 90,
     locked: true,
@@ -692,100 +713,21 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
     discoveryLine: 'The High Kirk. Its bells have not stopped, and no one climbs to silence them.',
   },
 
-  // ── EAST: Verdant Deep corridor ─────────────────────────────────────────
-  // The steepest ramp in the world. Verdant Hollow (12) is the doorway;
-  // everything past it goes deeper, not easier, and the last zone sits on the
-  // lip of the impassable thicket.
-  {
-    id: 'briar-reach',
-    label: 'Briar Reach',
-    biome: 'deepwood',
-    x: 760,
-    z: 330,
-    radius: 260,
-    level: 13,
-    levelVariance: 3,
-    spawnerCount: 4,
-    populationCap: 14,
-    spawnRadius: 26,
-    roster: [
-      { enemyType: 'default', variantId: 'canopy-stalker', weight: 5 },
-      { enemyType: 'default', variantId: 'decay-husk', weight: 2 },
-      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
-      { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
-    ],
-    discoveryRadius: 100,
-    locked: true,
-    discoveryLine: 'Briar Reach. The hedge remembers every pilgrim it has taken.',
-  },
-  {
-    id: 'deepwood-edge',
-    label: 'The Deepwood Edge',
-    biome: 'deepwood',
-    x: 1350,
-    z: 420,
-    radius: 280,
-    level: 14,
-    levelVariance: 3,
-    spawnerCount: 5,
-    populationCap: 16,
-    spawnRadius: 28,
-    roster: [
-      { enemyType: 'default', variantId: 'canopy-stalker', weight: 5 },
-      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2, packRole: 4 },
-      { enemyType: 'default', variantId: 'decay-husk', weight: 3 },
-      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
-      { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
-    ],
-    discoveryRadius: 105,
-    locked: true,
-    discoveryLine: 'The Deepwood Edge. Name the tree you pass, or lose the name instead.',
-  },
-  {
-    id: 'elder-grove',
-    label: 'The Elder Grove',
-    biome: 'deepwood',
-    x: 1950,
-    z: 330,
-    radius: 280,
-    level: 16,
-    levelVariance: 3,
-    spawnerCount: 5,
-    populationCap: 16,
-    spawnRadius: 28,
-    roster: [
-      { enemyType: 'default', variantId: 'canopy-stalker', weight: 5 },
-      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3, packRole: 4 },
-      { enemyType: 'default', variantId: 'decay-husk', weight: 3, packRole: 1 },
-      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 2 },
-      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
-    ],
-    discoveryRadius: 110,
-    locked: true,
-    discoveryLine: 'The Elder Grove. The old growth keeps its own hours.',
-  },
-  {
-    id: 'thicket-verge',
-    label: 'Thicket Verge',
-    biome: 'deepwood',
-    x: 2450,
-    z: 480,
-    radius: 240,
-    level: 17,
-    levelVariance: 3,
-    spawnerCount: 4,
-    populationCap: 14,
-    spawnRadius: 26,
-    roster: [
-      { enemyType: 'default', variantId: 'canopy-stalker', weight: 5 },
-      { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3, packRole: 4 },
-      { enemyType: 'default', variantId: 'decay-husk', weight: 3, packRole: 1 },
-      { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
-    ],
-    discoveryRadius: 110,
-    locked: true,
-    discoveryLine: 'Thicket Verge. Beyond this line the path is a matter of faith.',
-  },
+  // ── EAST: removed 2026-10-10 ─────────────────────────────────────────────
+  // The Verdant Deep corridor (briar-reach 13, deepwood-edge 14, elder-grove
+  // 16, thicket-verge 17) was removed as UNREACHABLE CONTENT. Under the
+  // measured forest gradient — `base = smoothstep(-0.45, 0.85, nx)`, the
+  // deliberate art direction that took the map from ~3,200 to ~7,300 trees —
+  // everything east of verdant-hollow is closed-canopy thicket
+  // (density 0.51…0.96 at those four centres, > the 0.35 impassable
+  // threshold). A census of walkable discs found ZERO homes of any size
+  // east of x ≈ 380, even at 40 % of the authored radii, so there was no
+  // position the districts could be moved TO: the server would have armed
+  // them, the spawners would have sat inside thicket cells the nav grid
+  // blocks, and no player could ever arrive — the "spawns but nobody can
+  // reach it" class this file's placement test exists to catch. The level
+  // 13-17 content is re-authorable from git history once the map's forest
+  // design has walkable ground for it.
 
   // ── SOUTH: Sunward Downs corridor ───────────────────────────────────────
   {
@@ -804,6 +746,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'decay-husk', weight: 5 },
       { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
+      { enemyType: 'default', variantId: 'bog-witch', weight: 2 },
+      { enemyType: 'default', variantId: 'ash-covenant', weight: 3 },
+      { enemyType: 'default', variantId: 'abyssal-lords', weight: 1 },
     ],
     discoveryRadius: 90,
     locked: true,
@@ -938,6 +883,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'canopy-stalker', weight: 3 },
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
+      { enemyType: 'default', variantId: 'nightmare-raptor', weight: 2 },
+      { enemyType: 'default', variantId: 'drowned-court', weight: 2 },
+      { enemyType: 'default', variantId: 'kraken-tide', weight: 2 },
     ],
     discoveryRadius: 95,
     locked: true,

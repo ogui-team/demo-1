@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import type { TropicalHorrorArchetypeId, FrontierArchetypeId } from '@shared/contracts';
-import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp } from '@shared/contracts';
+import { cloneTropicalHorrorArchetypeAppearance, DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID, PHYSICS_CONSTANTS, SNAPSHOT_ALLOWED_ENTITY_TYPES, SNAPSHOT_RELEVANCE_RADIUS, mobXpForArchetype, levelForXp, type MountVariantId, type MountGearSlot, MOUNT_VARIANTS, MOUNT_GEAR, MOUNT_SUMMON_CONFIG, getMountVariantStats, getMountGear } from '@shared/contracts';
 import { characterStore } from '../auth/character-store';
 // Phase 3: the authored zone table. This is the only reason `_armFrontierPackZones`
 // can use real tiers and real population caps instead of the hard-coded tier 1
@@ -306,6 +306,20 @@ export class GameSession {
   private pendingGameplayEvents: GameplayEvent[] = [];
   private abilityCooldowns: Map<string, Map<string, number>> = new Map();
   private activeSummons: Map<string, Array<{ abilityId: string; expiresAt: number }>> = new Map();
+  /** Player mount states keyed by playerId. */
+  private playerMountStates: Map<string, {
+    instanceId: string;
+    variantId: MountVariantId;
+    position: { x: number; y: number; z: number };
+    rotation: number;
+    stamina: number;
+    isGalloping: boolean;
+    gear: Partial<Record<MountGearSlot, string>>;
+    ownerId: string;
+    summonCooldownMs: number;
+  }> = new Map();
+  /** Player mount cooldowns keyed by cooldownKey. */
+  private playerMountCooldowns: Map<string, number> = new Map();
   private worldObjectSequence = 0;
   /** Counters surfaced by the diagnostics dump; see `getDiagnostics()`. */
   private readonly worldObjectCommandStats = { accepted: 0, rejected: 0, clamped: 0 };
@@ -943,6 +957,12 @@ export class GameSession {
       // Phase 6: waypoint discovery and teleport. Same fail-closed gating.
       discoverWaypoint: (playerId, waypointId, playerX, playerZ) => this._handleWaypointDiscover(playerId, waypointId, playerX, playerZ),
       teleportToWaypoint: (playerId, targetWaypointId, playerX, playerZ) => this._handleWaypointTeleport(playerId, targetWaypointId, playerX, playerZ),
+      // Mount handlers. Same fail-closed gating: only wired in frontier sessions.
+      summonMount: (playerId, variantId, position) => this._handleMountSummon(playerId, variantId, position),
+      dismissMount: (playerId) => this._handleMountDismiss(playerId),
+      equipMountGear: (playerId, slot, gearId) => this._handleMountGearEquip(playerId, slot, gearId),
+      unequipMountGear: (playerId, slot) => this._handleMountGearUnequip(playerId, slot),
+      getMountState: (playerId) => this._handleGetMountState(playerId),
       validateAbilityUse: (nextActor, abilityId, nextData, now) => validateAbilityUse(nextActor, abilityId, nextData, now, {
         collisionAuthority: this.collisionAuthority,
         gameSession: {
@@ -2106,6 +2126,206 @@ export class GameSession {
 
     this._syncPlayerEntity(playerId);
     return { ok: true };
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // MOUNT HANDLERS
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /**
+   * Mount: summon a mount for the player.
+   *
+   * Validates: not in combat, cooldown ready, valid variant.
+   * Creates a mount entity with the variant's stats, attaches it to the player,
+   * and broadcasts the mount state.
+   */
+  private _handleMountSummon(playerId: string, variantId: string, position: { x: number; y: number; z: number }): { ok: boolean; mountId?: string; cooldownMs?: number; reason?: string } {
+    if (!this.isAureliaFrontierSession()) return { ok: false, reason: 'Not in frontier session' };
+
+    // Validate variant
+    if (!getMountVariantStats(variantId as MountVariantId)) {
+      return { ok: false, reason: 'invalid-variant' };
+    }
+
+    const player = this.players.get(playerId);
+    if (!player || player.dead) return { ok: false, reason: 'Player dead or not found' };
+
+    // Check combat lock - cannot summon in combat
+    // Using health < 100 as a proxy for "in combat" (same as waypoint teleport)
+    if (player.health < 100) {
+      return { ok: false, reason: 'in-combat', cooldownMs: 0 };
+    }
+
+    // Check summon cooldown (stored on player)
+    const now = Date.now();
+    const cooldownKey = `mount_summon_${playerId}`;
+    const lastSummon = this.playerMountCooldowns?.get(cooldownKey) ?? 0;
+    if (now - lastSummon < MOUNT_SUMMON_CONFIG.dismissCooldownSeconds * 1000) {
+      const remaining = MOUNT_SUMMON_CONFIG.dismissCooldownSeconds * 1000 - (now - lastSummon);
+      return { ok: false, reason: 'on-cooldown', cooldownMs: remaining };
+    }
+
+    // Check forced dismount cooldown
+    const forcedCooldownKey = `mount_forced_${playerId}`;
+    const lastForced = this.playerMountCooldowns?.get(forcedCooldownKey) ?? 0;
+    if (now - lastForced < MOUNT_SUMMON_CONFIG.forcedDismountCooldownSeconds * 1000) {
+      const remaining = MOUNT_SUMMON_CONFIG.forcedDismountCooldownSeconds * 1000 - (now - lastForced);
+      return { ok: false, reason: 'forced-dismount-cooldown', cooldownMs: remaining };
+    }
+
+    // Create mount instance
+    const variantStats = getMountVariantStats(variantId as MountVariantId)!;
+    const mountId = `mount_${playerId}_${now}`;
+
+    // Store mount state on player
+    if (!this.playerMountStates) this.playerMountStates = new Map();
+    const mountState = {
+      instanceId: mountId,
+      variantId: variantId as MountVariantId,
+      position: { ...position },
+      rotation: player.rotation.y,
+      stamina: variantStats.maxStamina,
+      isGalloping: false,
+      gear: {} as Partial<Record<MountGearSlot, string>>,
+      ownerId: playerId,
+      summonCooldownMs: 0,
+    };
+    this.playerMountStates.set(playerId, mountState);
+
+    // Record summon time for cooldown
+    if (!this.playerMountCooldowns) this.playerMountCooldowns = new Map();
+    this.playerMountCooldowns.set(cooldownKey, now);
+
+    // Broadcast mount state to all clients
+    this._broadcastAll({
+      type: 'MOUNT_STATE',
+      playerId,
+      mount: mountState,
+    });
+
+    return { ok: true, mountId };
+  }
+
+  /**
+   * Mount: dismiss the player's current mount.
+   */
+  private _handleMountDismiss(playerId: string): { ok: boolean; cooldownMs?: number; reason?: string } {
+    if (!this.isAureliaFrontierSession()) return { ok: false, reason: 'Not in frontier session' };
+
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Player not found' };
+
+    const mountState = this.playerMountStates?.get(playerId);
+    if (!mountState) return { ok: false, reason: 'no-mount' };
+
+    // Clear mount state
+    this.playerMountStates?.delete(playerId);
+
+    // Set dismiss cooldown
+    const now = Date.now();
+    if (!this.playerMountCooldowns) this.playerMountCooldowns = new Map();
+    const cooldownKey = `mount_summon_${playerId}`;
+    this.playerMountCooldowns.set(cooldownKey, now);
+
+    // Broadcast dismissal
+    this._broadcastAll({
+      type: 'MOUNT_DISMISSED',
+      playerId,
+    });
+
+    return { ok: true, cooldownMs: MOUNT_SUMMON_CONFIG.dismissCooldownSeconds * 1000 };
+  }
+
+  /**
+   * Mount: equip gear in a slot.
+   */
+  private _handleMountGearEquip(playerId: string, slot: string, gearId: string): { ok: boolean; reason?: string } {
+    if (!this.isAureliaFrontierSession()) return { ok: false, reason: 'Not in frontier session' };
+
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Player not found' };
+
+    const mountState = this.playerMountStates?.get(playerId);
+    if (!mountState) return { ok: false, reason: 'no-mount' };
+
+    // Validate slot
+    const validSlots: MountGearSlot[] = ['saddle', 'barding', 'saddlebags'];
+    if (!validSlots.includes(slot as MountGearSlot)) {
+      return { ok: false, reason: 'invalid-slot' };
+    }
+
+    // Validate gear
+    const gear = getMountGear(gearId);
+    if (!gear) return { ok: false, reason: 'invalid-gear' };
+    if (gear.slot !== slot) return { ok: false, reason: 'slot-mismatch' };
+
+    // Check if player owns the gear (inventory check would go here)
+    // For now, assume they have it if they're trying to equip
+
+    // Equip gear
+    mountState.gear[slot as MountGearSlot] = gearId;
+
+    // Broadcast updated mount state
+    this._broadcastAll({
+      type: 'MOUNT_STATE',
+      playerId,
+      mount: mountState,
+    });
+
+    return { ok: true };
+  }
+
+  /**
+   * Mount: unequip gear from a slot.
+   */
+  private _handleMountGearUnequip(playerId: string, slot: string): { ok: boolean; reason?: string } {
+    if (!this.isAureliaFrontierSession()) return { ok: false, reason: 'Not in frontier session' };
+
+    const player = this.players.get(playerId);
+    if (!player) return { ok: false, reason: 'Player not found' };
+
+    const mountState = this.playerMountStates?.get(playerId);
+    if (!mountState) return { ok: false, reason: 'no-mount' };
+
+    // Validate slot
+    const validSlots: MountGearSlot[] = ['saddle', 'barding', 'saddlebags'];
+    if (!validSlots.includes(slot as MountGearSlot)) {
+      return { ok: false, reason: 'invalid-slot' };
+    }
+
+    // Unequip gear
+    delete mountState.gear[slot as MountGearSlot];
+
+    // Broadcast updated mount state
+    this._broadcastAll({
+      type: 'MOUNT_STATE',
+      playerId,
+      mount: mountState,
+    });
+
+    return { ok: true };
+  }
+
+  /**
+   * Mount: get the player's current mount state.
+   */
+  private _handleGetMountState(playerId: string): { instanceId: string; variantId: string; position: { x: number; y: number; z: number }; rotation: number; stamina: number; isGalloping: boolean; gear: Record<string, string>; ownerId: string; summonCooldownMs: number } | null {
+    if (!this.isAureliaFrontierSession()) return null;
+
+    const mountState = this.playerMountStates?.get(playerId);
+    if (!mountState) return null;
+
+    return {
+      instanceId: mountState.instanceId,
+      variantId: mountState.variantId,
+      position: mountState.position,
+      rotation: mountState.rotation,
+      stamina: mountState.stamina,
+      isGalloping: mountState.isGalloping,
+      gear: mountState.gear as Record<string, string>,
+      ownerId: mountState.ownerId,
+      summonCooldownMs: mountState.summonCooldownMs,
+    };
   }
 
   /**

@@ -92,3 +92,12 @@ export interface SystemCapabilities {
   hasState?: boolean;
   [key: string]: unknown;
 }
+
+// Carmack-level GPU/Memory/ECS primitives
+export * from './memory'
+export * from './ecs'
+// './gpu' is deliberately NOT exported: it is excluded in tsconfig.json
+// ("src/0-foundation/gpu/**") and uses raw WebGPU ambient types (GPUDevice,
+// GPUBufferUsage) that are not installed. A barrel export defeats `exclude` —
+// an imported file is always compiled. See foundation/gpu/StagingRingBuffer.ts
+// for the repo's structural-declaration pattern instead of ambient WebGPU types.

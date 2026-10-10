@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { Entity, Vector3 } from '../../../../1-kernel/core/Entity';
 import { SceneGraph } from '@engine/1-kernel/core/SceneGraph';
 import { gameBus } from '@engine/1-kernel/core/EventBus';
@@ -117,9 +117,9 @@ function humanizePrefabId(value: string): string {
  * This is the SOURCE OF TRUTH for the library's category field, and
  * `GridSpawnLibrary.normalizeCategory` consumes it. The two lists drifted apart
  * for a long time: the source produced twelve categories (`Enemies`, `FX`,
- * `Spawns`, `Navigation`, …) while the consumer only knew five, so everything
+ * `Spawns`, `Navigation`, â€¦) while the consumer only knew five, so everything
  * unrecognised landed in its `return 'whitebox'` catch-all. That filed all 24
- * enemies and all 23 FX prefabs under "whitebox" — a category a level designer
+ * enemies and all 23 FX prefabs under "whitebox" â€” a category a level designer
  * reads as throwaway blockout. Adding a category here therefore means adding an
  * arm in the consumer too.
  */
@@ -154,11 +154,11 @@ function deriveCatalogCategory(prefab: PrefabDefinition): PrefabCatalogCategory 
   if (tags.has('fx') || id.startsWith('fx_') || id.includes('torch') || id.includes('light')) return 'FX';
   if (id.includes('spawn')) return 'Spawns';
 
-  // ── Id PREFIX rules ───────────────────────────────────────────────────────
+  // â”€â”€ Id PREFIX rules â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   //
   // The prefix is the strongest signal available and this block used to not
   // exist at all, which is why 88 well-structured prefabs collapsed into a
-  // single `'Prefabs'` bucket. They were never uncategorised — they were simply
+  // single `'Prefabs'` bucket. They were never uncategorised â€” they were simply
   // never looked at.
   //
   // LONGEST prefix first. `prop_altar_` must be tested before `prop_`, or every
@@ -193,20 +193,20 @@ function deriveCatalogGlyph(prefab: PrefabDefinition): string {
   const explicit = prefab.metadata?.editorMetadata?.iconKey?.trim();
   if (explicit) return explicit;
   const category = deriveCatalogCategory(prefab).toLowerCase();
-  if (category.includes('pickup')) return '◇';
-  if (category.includes('foliage')) return '🌿';
-  if (category.includes('fx')) return '✦';
-  if (category.includes('enemy')) return '☠';
-  if (category.includes('spawn')) return '◉';
+  if (category.includes('pickup')) return 'â—‡';
+  if (category.includes('foliage')) return 'ðŸŒ¿';
+  if (category.includes('fx')) return 'âœ¦';
+  if (category.includes('enemy')) return 'â˜ ';
+  if (category.includes('spawn')) return 'â—‰';
   // Ordered BEFORE the generic structure/prop checks below, because the split
   // between a placeable SET PIECE and a small decoration is exactly what the
   // glyph is for. Without these two the 22 altars and 11 castle pieces all drew
-  // the same `◼` as a swamp fern, which is what made the library unreadable
+  // the same `â—¼` as a swamp fern, which is what made the library unreadable
   // before the categories were split apart.
-  if (category.includes('set') || category.includes('landmark')) return '⌂';
-  if (category.includes('structure')) return '▣';
-  if (category.includes('prop') || category.includes('dressing')) return '☘';
-  return '◼';
+  if (category.includes('set') || category.includes('landmark')) return 'âŒ‚';
+  if (category.includes('structure')) return 'â–£';
+  if (category.includes('prop') || category.includes('dressing')) return 'â˜˜';
+  return 'â—¼';
 }
 
 function normalizeTags(tags: unknown): string[] {
@@ -272,7 +272,7 @@ const PREFAB_SURFACE_TINTS: Record<SurfaceTextureFamily, PrefabSurface> = {
  * leaving the user to infer it from pixels.
  */
 export function resolvePrefabSurface(prefab: Pick<PrefabDefinition, 'name' | 'metadata'>): PrefabSurface {
-  // An explicit material affinity in metadata wins over the name heuristic —
+  // An explicit material affinity in metadata wins over the name heuristic â€”
   // it is an authored statement, whereas the name is a guess.
   const declared = prefab.metadata?.runtimeMetadata?.materialAffinity?.[0];
   const family: SurfaceTextureFamily = declared && declared in PREFAB_SURFACE_TINTS
@@ -670,7 +670,7 @@ export class PrefabSystem {
         description: prefab.metadata?.editorMetadata?.description?.trim() || `Prefab: ${prefab.entityType}`,
         glyph: deriveCatalogGlyph(prefab),
         // The list swatch used to be `prefab.color ?? 0x8a8a8a`, so every
-        // colourless prefab showed the same grey chip — the list looked broken
+        // colourless prefab showed the same grey chip â€” the list looked broken
         // even where the 3D prop now renders fine. Falls back to the resolved
         // MATERIAL's swatch rather than to the material's tint (which is white
         // by design, being the neutral map multiplier), or every chip would be
@@ -1166,7 +1166,23 @@ export class PrefabSystem {
       : null;
 
     if (!twoDResult?.skipDefaultRender) {
-      if (prefab.compositeMesh?.length) {
+      // A prefab that NAMES a resolvable model renders that model, even when it
+      // also carries `compositeMesh`.
+      //
+      // The order used to be composite-first, which was right while the two were
+      // alternatives and wrong the moment they became a pair. The twelve enemy
+      // prefabs carry both, so `compositeMesh` won, the `assetKey` was inert, and
+      // the ~30 enemy models registered in the tropical dark-fantasy bundle had
+      // NO reachable render path at all: the altars took the asset path only
+      // because they declare `assetKey` and no composite, so the enemies lost to
+      // theirs while looking exactly as designed.
+      //
+      // Gated on `hasAsset` rather than on the key's presence, because an
+      // unresolvable key would render the grey wireframe fallback instead of the
+      // composite silhouette that was already there — one broken export
+      // degrading a whole ensemble rather than one model.
+      const assetPreferred = prefab.assetKey !== undefined && hasAsset(prefab.assetKey);
+      if (!assetPreferred && prefab.compositeMesh?.length) {
         components.push(createRenderComponent(
           'composite',
           prefab.color ?? 0xffffff,
@@ -1178,7 +1194,7 @@ export class PrefabSystem {
         //
         // These two lines used to be a bare `prefab.color ?? 0xffffff` and
         // `?? 0xaaaaaa`. Any prefab whose JSON omitted `color` therefore
-        // rendered as a white (or flat grey) box — which is exactly what
+        // rendered as a white (or flat grey) box â€” which is exactly what
         // happened to a large share of the catalog and read as "the bot got
         // the colours wrong". Nothing was wrong with the colours; the prefabs
         // simply had no colour to read, and the fallback was a placeholder
@@ -1190,7 +1206,7 @@ export class PrefabSystem {
         // that material. The `color` fallback is still needed as a tint, but it
         // now multiplies a textured map instead of BEING the whole appearance.
         //
-        // Prefabs that already declare `color` keep it — this only supplies the
+        // Prefabs that already declare `color` keep it â€” this only supplies the
         // pattern, never overrides an author's explicit choice.
         const surface = resolvePrefabSurface(prefab);
         components.push(createRenderComponent(

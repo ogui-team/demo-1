@@ -29,11 +29,44 @@
  */
 
 /** Which procedural body a frontier enemy is drawn with. */
-export type EnemyVariantId = 'decay-husk' | 'canopy-stalker' | 'rot-mask';
+export type EnemyVariantId =
+  | 'decay-husk'
+  | 'canopy-stalker'
+  | 'rot-mask'
+  | 'bog-witch'
+  | 'rootscourge'
+  | 'nightmare-raptor'
+  | 'bog-fiend'
+  | 'ash-covenant'
+  | 'drowned-court'
+  | 'obsidian-choir'
+  | 'harpy-clutch'
+  | 'sun-adept'
+  | 'caiman-warden'
+  | 'drake-ascendant'
+  | 'kraken-tide'
+  | 'jungle-titan'
+  | 'blood-monarch'
+  | 'abyssal-lords';
 
 /** The member list, for weighted rolls and exhaustiveness checks at runtime. */
 export const ENEMY_VARIANT_IDS: readonly EnemyVariantId[] = [
   'decay-husk',
   'canopy-stalker',
   'rot-mask',
+  'bog-witch',
+  'rootscourge',
+  'nightmare-raptor',
+  'bog-fiend',
+  'ash-covenant',
+  'drowned-court',
+  'obsidian-choir',
+  'harpy-clutch',
+  'sun-adept',
+  'caiman-warden',
+  'drake-ascendant',
+  'kraken-tide',
+  'jungle-titan',
+  'blood-monarch',
+  'abyssal-lords',
 ];

@@ -51,8 +51,15 @@ function makeHarness(options: { gold?: number; canAfford?: boolean } = {}) {
   let refuseItems = false;
   let refuseWeapon = false;
   const credited: Array<{ itemId: string; count: number }> = [];
+
   const notified: string[] = [];
 
+  // XP grants, recorded so the claim path's consequence is observable.
+  // `grantXp` became a REQUIRED port when quest XP moved onto the shared
+  // award path (2026-10-09); this harness predated that and called
+  // `this.ports.grantXp` on a missing function at every claim. Recorded here
+  // rather than stubbed to a no-op, so a claim that forgets its XP is visible.
+  const xpGranted: Array<{ playerId: string; amount: number }> = [];
   const ports: FrontierQuestRuntimePorts = {
     now: () => now,
     canAfford: (_playerId, amount) => options.canAfford ?? gold >= amount,
@@ -67,6 +74,9 @@ function makeHarness(options: { gold?: number; canAfford?: boolean } = {}) {
       return true;
     },
     grantPlusTierSteps: () => !refuseWeapon,
+    grantXp: (_playerId, amount) => {
+      xpGranted.push({ playerId: _playerId, amount });
+    },
     notify: (_playerId, message) => {
       notified.push(message);
     },
@@ -79,6 +89,7 @@ function makeHarness(options: { gold?: number; canAfford?: boolean } = {}) {
     runtime,
     credited,
     notified,
+    xpGranted,
     get gold() {
       return gold;
     },

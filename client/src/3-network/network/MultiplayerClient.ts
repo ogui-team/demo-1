@@ -15,6 +15,9 @@
   // come from shared-contracts so the server's resolution and the client's display
   // of it cannot describe different structures.
   QuestView,
+  // Mount system (Phase 6)
+  MountSnapshot,
+  MountActionType,
 } from '@shared/contracts';
 // A VALUE import, deliberately outside the `import type` block above: it is
 // called at runtime by `isFrontierSessionActive`, and a type-only import of a
@@ -429,6 +432,21 @@ type EventMap = {
       verticalImpulse?: number;
     };
   };
+  // Phase 6: Mount system
+  /**
+   * Mount state update from the server.
+   *
+   * Authoritative snapshot of the local player's mount (summoned, dismissed,
+   * stamina, gear). The client renders and predicts from this.
+   */
+  mount_state: { snapshot: MountSnapshot };
+  /**
+   * Mount action was refused by the server.
+   *
+   * Includes the reason so the client can show feedback (combat lock, cooldown,
+   * invalid variant, etc.).
+   */
+  mount_error: { action: MountActionType; reason: string; cooldownMs?: number };
   ammo_state_sync: {
     playerId: string;
     weaponId: string;
@@ -1062,6 +1080,44 @@ sendItemPickupIntent(dropId: string): boolean {
    */
   sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void {
     this._send({ type: 'GAMEPLAY_COMMAND', command: 'waypoint_teleport', data: { targetWaypointId, x, z } });
+  }
+
+  // ─── Phase 6: Mount system ─────────────────────────────────────────────────
+  /**
+   * Request to summon the player's mount.
+   *
+   * An INTENT. The server validates combat lock, cooldown, and variant ownership.
+   * Includes current position so the server spawns the mount at the right place.
+   */
+  sendMountSummon(variantId: string, x: number, y: number, z: number): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_summon', data: { variantId, x, y, z } });
+  }
+
+  /**
+   * Request to dismiss the player's mount.
+   *
+   * An INTENT. The server validates ownership and applies the dismiss cooldown.
+   */
+  sendMountDismiss(): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_dismiss', data: {} });
+  }
+
+  /**
+   * Request to equip mount gear.
+   *
+   * An INTENT. The server validates ownership, slot compatibility, and inventory.
+   */
+  sendMountGearEquip(gearId: string, slot: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_gear_equip', data: { gearId, slot } });
+  }
+
+  /**
+   * Request to unequip mount gear.
+   *
+   * An INTENT. The server validates ownership and slot.
+   */
+  sendMountGearUnequip(slot: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_gear_unequip', data: { slot } });
   }
 
   get playerId(): string { return this._playerId; }
@@ -2132,6 +2188,18 @@ private _validateServerProtocol(
           playerId: (msg.playerId as string) ?? '',
           targetWaypointId: (msg.targetWaypointId as string) ?? '',
           position: (msg.position as { x: number; y: number; z: number }) ?? { x: 0, y: 0, z: 0 },
+        });
+        break;
+      case 'MOUNT_STATE':
+        this.emit('mount_state', {
+          snapshot: msg.snapshot as MountSnapshot,
+        });
+        break;
+      case 'MOUNT_ERROR':
+        this.emit('mount_error', {
+          action: msg.action as MountActionType,
+          reason: (msg.reason as string) ?? 'Unknown error',
+          cooldownMs: typeof msg.cooldownMs === 'number' ? msg.cooldownMs : undefined,
         });
         break;
       case 'ABILITY_STATE_SYNC':

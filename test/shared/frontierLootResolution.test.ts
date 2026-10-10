@@ -30,11 +30,11 @@ const INVENTORY_SOURCE = read(
   '../../client/src/2-systems/gameplay/systems/inventory/InventoryGridManager.ts',
 );
 
-/** Every `defineItem('id', ...)` in the catalog's source (InventoryGridManager). */
 const DEFINED_ITEM_IDS = new Set(
   // Matched on the id:/label: pair, not on id: alone -- the catalog also
   // carries id: inside stats and the affix tables.
   [...INVENTORY_SOURCE.matchAll(/id:\s*'([^']+)',\s*\n\s*label:/g)].map((match) => match[1]),
+);
 
 describe('the elite drop table resolves', () => {
   it('declares every id the inventory knows', () => {

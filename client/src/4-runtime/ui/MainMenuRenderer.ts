@@ -4,7 +4,10 @@
  * Zero GPU-readback overhead, no backdrop-filter blur thrashing on Three.js canvas.
  */
 
+import { DEFAULT_NEWS_FEED, type NewsEntry, type NewsFeed } from '@shared/contracts';
+
 import { OGUI, injectOGUIStylesheet } from '@engine/2-systems/render/ui/OGUITheme';
+import { fetchNewsFeed } from './NewsFeedClient';
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -30,6 +33,31 @@ const MENU_SCRIM = 'rgba(6,11,22,0.93)';
 /** Behind the screens that DO have the monolith: the vista is the content, so a gradient. */
 const VISTA_SCRIM = 'linear-gradient(100deg, rgba(6,11,22,0.94) 0%, rgba(6,11,22,0.90) 38%, rgba(6,11,22,0.62) 68%, rgba(6,11,22,0.46) 100%)';
 
+// ─── News tags ───────────────────────────────────────────────────────
+
+/**
+ * Colours for the known category chips on the updates panel.
+ *
+ * OWNED HERE AND NOWHERE ELSE: `NewsEntry.tag` is a free-form string (see
+ * `news-feed.ts` — an operator editing JSON on a box is not a compiler), so
+ * this map is a colour scheme and not a validation list. A tag that is not in
+ * it renders as a NEUTRAL chip carrying the raw text — visible, spelled
+ * correctly, just uncoloured. Dropping it, or guessing a colour, would make a
+ * typo invisible, which is the `black-hole-classifier` shape wearing a chip.
+ */
+const NEWS_TAG_COLORS: Readonly<Record<string, string>> = {
+  zones: '#7fd18b',
+  weapons: '#ff9d6b',
+  multiplayer: '#7fb2ff',
+  quests: '#c79bff',
+  fix: '#e0c67a',
+  performance: '#6fd3c8',
+  editor: '#8ea1be',
+};
+
+/** Fallback chip colour — readable, deliberately not one of the accents. */
+const NEWS_TAG_FALLBACK_COLOR = '#8ea1be';
+
 // ─── MainMenuRenderer ─────────────────────────────────────────────────
 
 export class MainMenuRenderer {
@@ -49,6 +77,9 @@ export class MainMenuRenderer {
   onClick: ((index: number) => void) | null = null;
 
   private _currentItems: SubMenuItemDef[] = [];
+
+  /** Set by `destroy()`. A fetch that resolves late must not write into a dead panel. */
+  private _destroyed = false;
 
   constructor() {
     injectOGUIStylesheet();
@@ -125,14 +156,27 @@ export class MainMenuRenderer {
       }
     });
 
-    this.renderUpdateNotes([
-      'Zero-allocation 60 FPS main menu renderer engaged.',
-      'Removed GPU-expensive backdrop filters and layout thrashing.',
-      'Optimized multiplayer snapshot synchronizer pipeline.',
-    ]);
+    // The panel opens on the BUNDLED feed, so it is correct even with no
+    // server behind it, and the live feed replaces it in place the moment it
+    // lands. FIRED, not awaited: a menu accessory must not hold the boot
+    // sequence — or the first frame — hostage to a round trip.
+    this.renderNewsFeed(DEFAULT_NEWS_FEED);
+    void this.refreshNewsFeed();
 
     document.body.appendChild(this.root);
     this.hide();
+  }
+
+  /**
+   * Ask the server for the live feed and re-render the panel in place.
+   *
+   * Never rejects (`fetchNewsFeed` resolves on every path), so `void` is
+   * honest here rather than a swallowed promise.
+   */
+  private async refreshNewsFeed(): Promise<void> {
+    const feed = await fetchNewsFeed();
+    if (this._destroyed) return;
+    this.renderNewsFeed(feed);
   }
 
   // ─── Public API ──────────────────────────────────────────────────────
@@ -262,6 +306,7 @@ export class MainMenuRenderer {
   }
 
   destroy(): void {
+    this._destroyed = true;
     this.root.remove();
   }
 
@@ -431,13 +476,25 @@ export class MainMenuRenderer {
     const s = this.updatesPanel.style;
     s.display = 'none';
     s.gap = '8px';
-    s.width = 'min(300px, 26vw)';
-    s.padding = '16px';
+    // Full width of the accessory column rather than a 300 px sliver of it: the
+    // panel is the whole content of the root screen's right-hand column, and
+    // the old width left a third of the column empty around a box of text.
+    s.width = '100%';
+    s.maxWidth = '460px';
+    s.padding = '16px 18px';
     s.marginTop = '14px';
     s.background = 'rgba(12, 22, 40, 0.92)';
     s.border = '1px solid rgba(255, 255, 255, 0.08)';
     s.borderRadius = '14px';
     s.color = '#d6e2ff';
+    s.alignContent = 'start';
+    // Scrollable, and bounded by the WINDOW rather than by the entry count.
+    // Entries come from an operator-editable file, so the feed is not a fixed
+    // height by construction — without this the panel grows until the
+    // accessory host clips it (`overflow: hidden`) and the last release's
+    // notes simply never appear.
+    s.overflowY = 'auto';
+    s.maxHeight = 'calc(100vh - 240px)';
   }
 
   private applyVersionStyle(): void {
@@ -450,28 +507,130 @@ export class MainMenuRenderer {
     s.letterSpacing = '1px';
   }
 
-  private renderUpdateNotes(notes: string[]): void {
+  /**
+   * Render the updates panel from a feed.
+   *
+   * Public because `MainMenuRenderer` owns the fetch too: the panel is rebuilt
+   * in place when the live feed arrives, so nothing else in the menu has to
+   * know the content is asynchronous.
+   */
+  renderNewsFeed(feed: NewsFeed): void {
     this.updatesPanel.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.style.display = 'flex';
+    header.style.alignItems = 'baseline';
+    header.style.justifyContent = 'space-between';
+    header.style.gap = '10px';
+    header.style.marginBottom = '4px';
+
     const title = document.createElement('div');
-    title.textContent = 'Latest Updates';
-    title.style.fontSize = '12px';
+    title.textContent = feed.title;
+    title.style.fontSize = '13px';
     title.style.fontWeight = '700';
+    title.style.letterSpacing = '1px';
+    title.style.textTransform = 'uppercase';
     title.style.color = '#ffffff';
-    title.style.marginBottom = '6px';
-    this.updatesPanel.appendChild(title);
+    header.appendChild(title);
+
+    if (feed.build !== undefined) {
+      const build = document.createElement('div');
+      build.textContent = feed.build;
+      build.style.fontSize = '11px';
+      build.style.fontWeight = '700';
+      build.style.color = '#7fb2ff';
+      header.appendChild(build);
+    }
+    this.updatesPanel.appendChild(header);
+
+    if (feed.updatedAt !== undefined) {
+      const stamp = document.createElement('div');
+      stamp.textContent = `Updated ${feed.updatedAt}`;
+      stamp.style.fontSize = '10px';
+      stamp.style.color = '#7387a2';
+      stamp.style.marginBottom = '12px';
+      this.updatesPanel.appendChild(stamp);
+    }
+
+    if (feed.entries.length === 0) {
+      // A cleared feed is a REAL answer, not a failure: `parseNewsFeed` accepts
+      // an empty `entries` array, so this is the render half of that decision.
+      // Falling back to the bundled notes here would show players updates the
+      // operator deliberately removed.
+      const empty = document.createElement('div');
+      empty.textContent = 'No updates posted yet.';
+      empty.style.fontSize = '11px';
+      empty.style.color = '#8ea1be';
+      this.updatesPanel.appendChild(empty);
+      return;
+    }
+
+    // Every served entry, NOT a slice. The server already caps the feed at
+    // `NEWS_MAX_ENTRIES`, and this panel scrolls — a second cap here, in the
+    // view, would hide releases with no way to reach them.
+    for (const entry of feed.entries) {
+      this.updatesPanel.appendChild(this.buildNewsEntryElement(entry));
+    }
+  }
+
+  /** One release entry: meta line, headline, bullets. */
+  private buildNewsEntryElement(entry: NewsEntry): HTMLDivElement {
+    const el = document.createElement('div');
+    el.style.paddingBottom = '10px';
+    el.style.marginBottom = '10px';
+    // Every entry, including the last, carries a rule. It reads as a closing
+    // border under the feed, and adding a "skip it on the last child" pass over
+    // a live DOM would be a second render rule for one pixel.
+    el.style.borderBottom = '1px solid rgba(255, 255, 255, 0.06)';
+
+    const meta = document.createElement('div');
+    meta.style.display = 'flex';
+    meta.style.alignItems = 'center';
+    meta.style.gap = '6px';
+    meta.style.marginBottom = '3px';
+
+    const when = document.createElement('span');
+    when.textContent = `${entry.date} · ${entry.version}`;
+    when.style.fontSize = '10px';
+    when.style.color = '#7387a2';
+    meta.appendChild(when);
+
+    if (entry.tag !== undefined) {
+      const chip = document.createElement('span');
+      chip.textContent = entry.tag.toUpperCase();
+      chip.style.fontSize = '9px';
+      chip.style.fontWeight = '700';
+      chip.style.letterSpacing = '1px';
+      chip.style.padding = '1px 6px';
+      chip.style.borderRadius = '6px';
+      chip.style.color = NEWS_TAG_COLORS[entry.tag] ?? NEWS_TAG_FALLBACK_COLOR;
+      chip.style.background = 'rgba(255, 255, 255, 0.06)';
+      meta.appendChild(chip);
+    }
+    el.appendChild(meta);
+
+    const headline = document.createElement('div');
+    headline.textContent = entry.title;
+    headline.style.fontSize = '12px';
+    headline.style.fontWeight = '700';
+    headline.style.color = '#e4edff';
+    el.appendChild(headline);
 
     const list = document.createElement('ul');
-    list.style.margin = '6px 0 0';
+    list.style.margin = '4px 0 0';
     list.style.paddingLeft = '16px';
     list.style.color = '#b0c5e6';
     list.style.fontSize = '11px';
-    notes.forEach((note) => {
-      const item = document.createElement('li');
-      item.textContent = note;
-      item.style.marginBottom = '4px';
-      list.appendChild(item);
-    });
-    this.updatesPanel.appendChild(list);
+    list.style.lineHeight = '1.35';
+    for (const item of entry.items) {
+      const li = document.createElement('li');
+      li.textContent = item;
+      li.style.marginBottom = '3px';
+      list.appendChild(li);
+    }
+    el.appendChild(list);
+
+    return el;
   }
 
   private applyRowStyle(el: HTMLDivElement, item: SubMenuItemDef): void {

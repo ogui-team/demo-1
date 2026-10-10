@@ -546,6 +546,65 @@ export const ITEM_CATALOG: CatalogItem[] = [
     stats: { damage: 80, blastRadius: 4 },
     color: '#1a1a10', symbol: 'GRN',
   },
+
+  // ── Mount Gear ──────────────────────────────────────────────────────────────
+  // Saddles
+  {
+    id: 'mount_gear_saddle_leather', label: 'Leather Saddle', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Leather Saddle. +5% speed, +10 max stamina.',
+    color: '#5d4e37', symbol: 'SDL',
+  },
+  {
+    id: 'mount_gear_saddle_reinforced', label: 'Reinforced Saddle', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Reinforced Saddle. +10% speed, +25 max stamina, +2 stamina regen.',
+    color: '#6b5b47', symbol: 'SD2',
+  },
+  {
+    id: 'mount_gear_saddle_masterwork', label: 'Masterwork Saddle', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Masterwork Saddle. +15% speed, +40 max stamina, +5 stamina regen.',
+    color: '#8b7b57', symbol: 'SD3',
+  },
+  // Barding
+  {
+    id: 'mount_gear_barding_leather', label: 'Leather Barding', type: 'misc',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Leather Barding. +8 armour, -5% speed.',
+    color: '#4a4030', symbol: 'BRL',
+  },
+  {
+    id: 'mount_gear_barding_chain', label: 'Chain Barding', type: 'misc',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Chain Barding. +18 armour, -10% speed.',
+    color: '#6a6050', symbol: 'BR2',
+  },
+  {
+    id: 'mount_gear_barding_plate', label: 'Plate Barding', type: 'misc',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Plate Barding. +35 armour, -18% speed.',
+    color: '#8a8070', symbol: 'BR3',
+  },
+  // Saddlebags
+  {
+    id: 'mount_gear_bags_simple', label: 'Simple Saddlebags', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Simple Saddlebags. +4 inventory slots.',
+    color: '#5a4a3a', symbol: 'SBG',
+  },
+  {
+    id: 'mount_gear_bags_reinforced', label: 'Reinforced Saddlebags', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Reinforced Saddlebags. +8 inventory slots, +15 max stamina.',
+    color: '#6a5a4a', symbol: 'SB2',
+  },
+  {
+    id: 'mount_gear_bags_expedition', label: 'Expedition Saddlebags', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Expedition Saddlebags. +12 inventory slots, +25 max stamina, +3 stamina regen.',
+    color: '#7a6a5a', symbol: 'SB3',
+  },
 ];
 
 /** Index of catalog by id for O(1) lookup. */

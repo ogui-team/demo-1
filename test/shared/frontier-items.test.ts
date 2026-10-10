@@ -282,15 +282,18 @@ describe('zone loot axes', () => {
   });
 
   it('boosts a signature item inside its tier pool rather than appending a second entry', () => {
-    const withSignature = AURELIA_SPAWN_ZONES.find((zone) => zone.id === 'elder-grove');
+    // high-kirk replaced elder-grove here when the Verdant Deep corridor was
+    // removed (2026-10-10): both were elite-pool districts, and the assertion
+    // is about the boost mechanics, not about which district carries it.
+    const withSignature = AURELIA_SPAWN_ZONES.find((zone) => zone.id === 'high-kirk');
     expect(withSignature).toBeDefined();
     const axes = zoneLootAxesFor(withSignature!);
-    expect(axes.signatureItemId).toBe('charm_ancient_sigil');
-    const entries = axes.bonusPool.filter((entry) => entry.itemId === 'charm_ancient_sigil');
+    expect(axes.signatureItemId).toBe('charm_martyrs_token');
+    const entries = axes.bonusPool.filter((entry) => entry.itemId === 'charm_martyrs_token');
     // Exactly one entry — the boosted base row, not a duplicate.
     expect(entries.length).toBe(1);
-    // And the boost is visible: the base elite weight is 3.
-    expect(entries[0].weight).toBeGreaterThan(3);
+    // And the boost is visible: the base high-tier weight is 10.
+    expect(entries[0].weight).toBeGreaterThan(10);
   });
 
   it('is deterministic: the same zone always derives the same axes', () => {

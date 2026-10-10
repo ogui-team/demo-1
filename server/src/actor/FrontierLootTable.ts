@@ -133,8 +133,10 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'charm_hollow_eye', weight: 4, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'charm_martyrs_token', weight: 3, minQuantity: 1, maxQuantity: 1 },
       // One in a hundred elite kills, roughly. The grand charm is
-      // a build-defining event, and its home zone (elder-grove)
-      // is where it concentrates.
+      // a build-defining event. It had a signature home in
+      // `elder-grove` until that district was removed (2026-10-10,
+      // unreachable under the measured forest gradient); it now drops
+      // at this base rate everywhere elite.
       { itemId: 'charm_ancient_sigil', weight: 1, minQuantity: 1, maxQuantity: 1 },
     ],
   },

@@ -143,6 +143,201 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     projectileEmissive: 0x7ea84b,
     rangedDamage: 14,
   },
+  'bog-witch': {
+    maxHealth: 66,
+    moveSpeed: 1.90,
+    renderColor: 0x6b4a7a,
+    emissive: 0x2a1f3a,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 0.98, y: 1.00, z: 0.98 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 7,
+  },
+  'rootscourge': {
+    maxHealth: 130,
+    moveSpeed: 1.50,
+    renderColor: 0x5a4a32,
+    emissive: 0x241c10,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.16, y: 1.06, z: 1.16 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 14,
+  },
+  'nightmare-raptor': {
+    maxHealth: 54,
+    moveSpeed: 3.60,
+    renderColor: 0x3a2f4a,
+    emissive: 0x181425,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 0.90, y: 0.98, z: 0.82 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 6,
+  },
+  'bog-fiend': {
+    maxHealth: 84,
+    moveSpeed: 2.05,
+    renderColor: 0x3f5a3a,
+    emissive: 0x1a2a1a,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.02, y: 1.00, z: 1.00 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 9,
+  },
+  'ash-covenant': {
+    maxHealth: 70,
+    moveSpeed: 2.30,
+    renderColor: 0x6a6055,
+    emissive: 0x241f18,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.00, y: 1.00, z: 0.98 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 7,
+  },
+  'drowned-court': {
+    maxHealth: 96,
+    moveSpeed: 2.15,
+    renderColor: 0x3a5a6a,
+    emissive: 0x14242e,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.06, y: 1.04, z: 1.04 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 10,
+  },
+  'obsidian-choir': {
+    maxHealth: 120,
+    moveSpeed: 1.95,
+    renderColor: 0x2f2f38,
+    emissive: 0x16161e,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.12, y: 1.02, z: 1.12 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 13,
+  },
+  'harpy-clutch': {
+    maxHealth: 74,
+    moveSpeed: 3.05,
+    renderColor: 0x5a4a3a,
+    emissive: 0x1e1812,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 0.90, y: 0.98, z: 0.90 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 8,
+  },
+  'sun-adept': {
+    maxHealth: 108,
+    moveSpeed: 2.60,
+    renderColor: 0x8a7a3a,
+    emissive: 0x2e2410,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.04, y: 1.04, z: 1.00 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 12,
+  },
+  'caiman-warden': {
+    maxHealth: 128,
+    moveSpeed: 2.20,
+    renderColor: 0x3a4a2a,
+    emissive: 0x141e12,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.18, y: 1.00, z: 1.12 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 14,
+  },
+  'drake-ascendant': {
+    maxHealth: 88,
+    moveSpeed: 2.85,
+    renderColor: 0x4a2f5a,
+    emissive: 0x1a1224,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.00, y: 1.06, z: 0.94 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 9,
+  },
+  'kraken-tide': {
+    maxHealth: 140,
+    moveSpeed: 1.85,
+    renderColor: 0x2a3a5a,
+    emissive: 0x101828,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.20, y: 1.00, z: 1.14 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 15,
+  },
+  'jungle-titan': {
+    maxHealth: 150,
+    moveSpeed: 1.70,
+    renderColor: 0x4a5a2a,
+    emissive: 0x1a2410,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.24, y: 1.02, z: 1.18 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 16,
+  },
+  'blood-monarch': {
+    maxHealth: 112,
+    moveSpeed: 2.50,
+    renderColor: 0x5a1f28,
+    emissive: 0x240e12,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.08, y: 1.06, z: 1.04 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 12,
+  },
+  'abyssal-lords': {
+    maxHealth: 160,
+    moveSpeed: 1.95,
+    renderColor: 0x2a1a3a,
+    emissive: 0x140e20,
+    emissiveIntensity: 0.72,
+    hitFlash: 0xd8e8c8,
+    scale: { x: 1.22, y: 1.04, z: 1.16 },
+    // Collider envelope is the mid band's 2 x halfExtents, so the
+    // body and the hitbox cannot drift apart.
+    geometry: { width: 1.2, height: 2, depth: 1.2 },
+    meleeDamage: 17,
+  },
 };
 
 const FALLBACK_VARIANT = DUMMY_ENEMY_VARIANTS['decay-husk'];

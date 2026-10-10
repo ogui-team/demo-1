@@ -229,6 +229,7 @@ C:\Projekte\demo\server\data\
 ├── auth-sessions.json    who is signed in
 ├── characters.json       who you are, your class, your points
 ├── user-identities.json  accounts
+├── news.json             the main menu's "Latest Updates" panel — EDITABLE, see docs/NEWS_FEED.md
 └── runtime_metrics\      disposable, ignore
 ```
 

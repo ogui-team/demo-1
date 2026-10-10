@@ -15,6 +15,7 @@ import type { MultiplayerRuntimeCoordinator } from '../coordinators/MultiplayerR
 import type { SessionLifecycleCoordinator } from '../../../2-systems/gameplay/game/SessionLifecycleCoordinator';
 import type { WorldObjectAuthorityService } from '../../../2-systems/gameplay/game/WorldObjectAuthorityService';
 import type { KernelMovementIntegration } from './KernelMovementIntegration';
+import { getBoundFeelCoordinator } from './phase3-gameplay';
 import { wireRuntimeAssemblies } from './wireRuntimeAssemblies';
 import {
   type BootstrapPhaseContext,
@@ -76,6 +77,63 @@ export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiring
     },
   };
 
+  /**
+   * Late-bind hitstop and poise onto whatever the CURRENT feel coordinator is.
+   *
+   * A FUNCTION rather than a block of statements, for one reason that is the
+   * whole reason it exists: the coordinator is replaceable.
+   * `__reloadPhase('phase3')` below disposes the gameplay phase and builds a new
+   * one, and `getBoundFeelCoordinator()` then answers with a DIFFERENT object.
+   * A binding written once as a statement is therefore silently lost the first
+   * time a developer hot-reloads phase 3 — no error, no warning, poise simply
+   * stops being spent and every mob goes back to being interruptible on every
+   * hit. That is §3 of AGENTS.md in its purest form. Called from both the live
+   * path and the reload path so the re-attached coordinator gets its storage
+   * back.
+   *
+   * Both attached HERE, and together, for three further reasons:
+   *
+   *  1. TIMING. The coordinator is constructed in Phase 3 (line ~775 of
+   *     `bootstrapClientRuntime`), and the kernel does not exist until
+   *     `KernelMovementIntegration` is created afterwards (~1045). Neither
+   *     storage can be handed to the constructor, so both are late-bound —
+   *     exactly like the audio ducking bound in `systemRegistration`.
+   *
+   *  2. ONE RESOLVER, TWO CONSUMERS. `attachPoise` deliberately takes no
+   *     resolver: it reuses the one `attachHitstop` installs, and
+   *     `FeelCoordinator.publishImpact` gates the whole poise branch on
+   *     `this.poise && this.resolveDenseIndex`. Attaching poise alone is
+   *     therefore a no-op that LOOKS wired — which is why the two calls are
+   *     adjacent here rather than discovered independently by two features.
+   *
+   *  3. THE RESOLVER IS WHY THE CALLER WAS MISSING. `DenseIndexResolver` maps
+   *     an entity ID to a dense kernel index, and the engine has no live
+   *     id→handle table to build one from (`EntityLifetimeRegistry.entityIdToHandle`
+   *     exists and has never been instantiated). The lookup that DOES exist on
+   *     the live route is `DummyEnemySystem.getHandleForVisualEntityId`, and it
+   *     resolves exactly the set `DummyEnemySystem.onEntityHit` acts on — it is
+   *     the same `findDummyByVisualEntityId` under the hood. That identity is
+   *     load-bearing: the tier written here is consumed there, so both ends have
+   *     to agree on the index or the stagger fires on the wrong mob.
+   *
+   * Without this call `PoiseStorage` is populated by `DummyEnemyVisualSync` and
+   * never spent — a budget with no spender. `test/client/gameplay/PoiseWiring.guard.test.ts`
+   * scans for both attachments and fails if either goes missing.
+   */
+  const bindCombatPosture = (): void => {
+    const feelCoordinator = getBoundFeelCoordinator();
+    if (!feelCoordinator) {
+      return;
+    }
+    const kernel = options.kernelMovementIntegration.getKernel();
+    const dummyEnemySystem = options.kernelMovementIntegration.getDummyEnemySystem();
+    feelCoordinator.attachHitstop(kernel.hitstops, (entityId: string) => {
+      const handle = dummyEnemySystem.getHandleForVisualEntityId(entityId);
+      return handle === null ? -1 : kernel.entities.getDenseIndex(handle);
+    });
+    feelCoordinator.attachPoise(kernel.poise);
+  };
+
   // Expose hot reload for idempotency validation.
   (window as any).__reloadPhase = async function(phaseId: string) {
     try {
@@ -118,6 +176,11 @@ export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiring
         state.systems.healthSystem = newResult.systems.health;
         state.systems.weaponSystem = newResult.systems.weapon;
         state.systems.prefabSystem = newResult.systems.prefab;
+        // A NEW FeelCoordinator is now bound. Re-attach hitstop and poise to it,
+        // or the reloaded phase owns a poise budget nobody spends — poise stops
+        // interrupting anything and the only symptom is that combat feels
+        // floatier than it did five seconds ago.
+        bindCombatPosture();
       }
 
       if (phaseId === 'phase4' && newResult.systems) {
@@ -137,6 +200,10 @@ export function completePhase6CoordinatorWiring(options: Phase6CoordinatorWiring
   };
 
   console.log('[Titan Engine] __reloadPhase exposed to window');
+
+  // Live path: attach to the coordinator Phase 3 bound. The reload path above
+  // calls the same function, so the two can never drift apart.
+  bindCombatPosture();
 
   wireRuntimeAssemblies({
     multiplayerRuntime: options.multiplayerRuntime,

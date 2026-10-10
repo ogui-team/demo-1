@@ -49,3 +49,10 @@ export * from './world/map-floor';
 // encodes behind `SNAPSHOT_BINARY=1` (default off) and the client decodes
 // the same bytes, so the flag cannot ever ship a frame no client can read.
 export * from './snapshot/index';
+// The main menu's "Latest Updates" feed: schema, untrusted-payload parser, and
+// the seed/fallback content. Three readers have to agree on one shape — the
+// server that serves `server/data/news.json`, the client that renders it, and
+// the bundled default that is BOTH the server's seed and the client's answer
+// when there is no server. See `news/news-feed.ts` for why an operator editing
+// a JSON file on a box is exactly the threat model the parser exists for.
+export * from './news/news-feed';

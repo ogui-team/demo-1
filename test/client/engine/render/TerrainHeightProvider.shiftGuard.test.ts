@@ -133,11 +133,17 @@ describe('TerrainHeightProvider.setActiveMesh', () => {
     expect(TerrainHeightProvider.hasActiveMesh()).toBe(false);
   });
 
-  it('answers via the base provider once disposed, rather than a stale grid', () => {
+  it('answers via the fallback once disposed, rather than a stale grid', () => {
     TerrainHeightProvider.setActiveMesh(terrainMesh());
-    TerrainHeightProvider.setBaseProvider(() => 5);
     TerrainHeightProvider.dispose();
 
-    expect(TerrainHeightProvider.getHeightAt(120, -80, -1)).toBe(5);
+    // The property under test: no stale grid. The baked mesh would answer 7
+    // at (120, -80); anything else proves the grid did not survive dispose.
+    // The answer is the caller's fallback because `dispose` clears BOTH the
+    // mesh grid and the base provider — installing one afterwards is the
+    // live-runtime order, and the fallback is what dispose's contract
+    // promises.
+    expect(TerrainHeightProvider.getHeightAt(120, -80, -1)).toBe(-1);
+    expect(TerrainHeightProvider.hasActiveMesh()).toBe(false);
   });
 });

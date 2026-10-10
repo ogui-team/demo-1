@@ -200,21 +200,44 @@ function buildRegularGridSampler(
   const count = worldHeights.length;
   if (count < 4) return null;
 
-  let columns = 0;
-  while ((columns + 1) * (columns + 1) <= count) columns += 1;
-  const candidate = columns + 1;
+  // The lattice side is the largest n with n² ≤ count — for a perfect square
+  // count, which every PlaneGeometry has, that is exactly sqrt(count).
+  //
+  // This used to be a `while ((columns + 1) * (columns + 1) <= count) columns += 1`
+  // loop followed by `candidate = columns + 1`, which made candidate = side + 1
+  // for every perfect square: 81 vertices gave candidate 10, 10² ≠ 81, null.
+  // The fast path was therefore DEAD for every regular lattice and each bake
+  // fell through to the 65² nearest-grid fallback — ~10⁸ ring-bucket probes for
+  // a 400 m mesh, 95 seconds in the test suite and a multi-second freeze per
+  // terrain-pen edit in the editor.
+  const candidate = Math.floor(Math.sqrt(count));
   if (candidate * candidate !== count) return null;
 
   const stride = candidate;
+  const resolution = candidate - 1;
+  // The lattice is usable when every vertex sits exactly where the uniform
+  // grid implied by its bounds says it must: x a function of the COLUMN
+  // alone, z a function of the ROW alone, both at the constant pitch the
+  // sample() closure below indexes with.
+  //
+  // This used to compare each vertex with its right/down neighbour and
+  // demand the distance be under 1e-4 — which every real lattice fails,
+  // because neighbours are a pitch (50 m on the editor's terrain plane)
+  // apart. The fast path was therefore dead for every PlaneGeometry and
+  // every bake fell through to the 65² nearest-grid fallback: ~10⁸ bucket
+  // probes, 95+ seconds in the suite, a multi-second freeze per
+  // terrain-pen edit.
+  const pitchX = sizeX / resolution;
+  const pitchZ = sizeZ / resolution;
+  const latticeEpsilon = 0.001;
   let regular = true;
   for (let row = 0; row < candidate && regular; row += 1) {
     for (let column = 0; column < candidate; column += 1) {
       const index = row * stride + column;
-      const rightIndex = row * stride + Math.min(column + 1, candidate - 1);
-      const downIndex = Math.min(row + 1, candidate - 1) * stride + column;
-      const dx = Math.abs(worldPositions[rightIndex * 2] - worldPositions[index * 2]);
-      const dz = Math.abs(worldPositions[downIndex * 2 + 1] - worldPositions[index * 2 + 1]);
-      if (dx > 0.0001 || dz > 0.0001) {
+      const px = worldPositions[index * 2];
+      const pz = worldPositions[index * 2 + 1];
+      if (Math.abs(px - (minX + column * pitchX)) > latticeEpsilon
+        || Math.abs(pz - (minZ + row * pitchZ)) > latticeEpsilon) {
         regular = false;
         break;
       }
@@ -222,7 +245,6 @@ function buildRegularGridSampler(
   }
   if (!regular) return null;
 
-  const resolution = candidate - 1;
   const heights = new Float32Array(count);
   heights.set(worldHeights);
   const xScale = resolution / sizeX;

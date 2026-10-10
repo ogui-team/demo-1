@@ -5,6 +5,7 @@ import * as THREE from 'three';
 // never disagree about which camera is live.
 import { getCamera } from '../../2-systems/render/Camera';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { onUpdate as gameLoopOnUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 import type { HealthSystem } from '../../2-systems/gameplay/systems/HealthSystem';
 import type { GameModeSystem } from '../../2-systems/gameplay/game/GameModeSystem';
 import type { DummyEnemySystem } from '../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
@@ -48,6 +49,7 @@ import type { FrontierEliteModifierSystem } from '../../2-systems/gameplay/syste
 import type { FrontierAlchemySystem, FrontierPlusOutcome } from '../../2-systems/gameplay/systems/frontier/FrontierAlchemySystem';
 import type { FrontierCrowdSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCrowdSystem';
 import type { FrontierPackSystem } from '../../2-systems/gameplay/systems/frontier/FrontierPackSystem';
+import type { MountSystem } from '../../2-systems/gameplay/systems/frontier/MountSystem';
 import { FrontierPackBridge, type FrontierPackDummySource } from '../../2-systems/gameplay/systems/frontier/FrontierPackBridge';
 import { FrontierPackSpawner, type FrontierPackSpawnResult, type FrontierPackSpawnPort } from '../../2-systems/gameplay/systems/frontier/FrontierPackSpawner';
 import { describePackTemplates, type PackTemplateDescriptor } from '../../2-systems/gameplay/systems/frontier/FrontierPackManifest';
@@ -764,6 +766,10 @@ export class AureliaFrontierRuntimeDirector {
      * frontier systems.
      */
     frontierPack?: FrontierPackSystem | null;
+    /**
+     * Mount system from phase 3. Handles summoning, dismissing, stamina, and gear.
+     */
+    mountSystem?: MountSystem | null;
     /**
      * Concrete `DummyEnemySystem`. Structural rather than the concrete type so
      * the director still constructs in a test with a two-line double.
@@ -3637,12 +3643,83 @@ export class AureliaFrontierRuntimeDirector {
     this.bindEliteAndAlchemy();
     this.bindMobAbilityCast();
     this.bindGrantedAbilities();
+    this.bindMountSystem();
     // The loot service was reset by the previous mode exit; revive it so a
     // second entry into the frontier still drops elite loot.
     this.loot.revive();
     this.bindLootPanel();
     this.bindEquippedArmor();
     this.exposeLootProbe();
+  }
+
+  /**
+   * Bind the MountSystem ports when the frontier world is built.
+   *
+   * The MountSystem is constructed inert in phase 3 and needs the real
+   * multiplayer client, entity manager, prefab system, player model system,
+   * and combat lock to function. All of these only exist once the frontier
+   * world is actually built.
+   */
+  private bindMountSystem(): void {
+    const mountSystem = this.config.mountSystem;
+    if (!mountSystem) return;
+
+    const worldRuntime = this.config.worldRuntime;
+    const mpClient = this.config.multiplayerClient;
+    const combatLock = this.config.frontierCombatLock;
+
+    if (!mpClient || !combatLock) {
+      console.warn('[MountSystem] Missing dependencies for binding, skipping');
+      return;
+    }
+
+    // Create adapters using Engine and worldRuntime
+    const entityManager = {
+      getEntity: (id: string) => Engine.getEntityManager()?.getEntity(id),
+      createEntity: () => Engine.getEntityManager()?.createEntity('Mount'),
+      removeEntity: (id: string) => Engine.getEntityManager()?.destroyEntity(id),
+    };
+    const entityRenderer = {
+      getMeshForEntity: (entityId: string) => Engine.getEntityRenderer()?.getMeshForEntity(entityId) ?? null,
+      syncEntity: (entity: any) => Engine.getEntityRenderer()?.syncEntity(entity),
+    };
+    // Physics adapter - minimal implementation
+    const physicsSystem = {
+      setKinematic: (_entityId: string, _kinematic: boolean) => {
+        // No-op: physics handled by CharacterActorSystem
+      },
+      setPosition: (_entityId: string, _position: { x: number; y: number; z: number }) => {
+        // No-op: position handled by CharacterActorSystem
+      },
+      getPosition: (_entityId: string) => null,
+    };
+    // Access private properties via type assertion
+    const rt = worldRuntime as any;
+    const prefabSystem = {
+      create: (prefabKey: string, position: { x: number; y: number; z: number }, rotation?: number) => rt.prefabSystem?.create?.(prefabKey, position, rotation) ?? Promise.resolve(null),
+    };
+    const playerModelSystem = {
+      getLocalPlayerEntity: () => rt.playerModelSystem?.getLocalPlayerEntity?.() ?? null,
+      getLocalPlayerPosition: () => rt.playerModelSystem?.getLocalPlayerPosition?.() ?? null,
+      getLocalPlayerRotation: () => rt.playerModelSystem?.getLocalPlayerRotation?.() ?? 0,
+    };
+
+    // Re-bind the mount system with real ports
+    if (typeof (mountSystem as any).bindPorts === 'function') {
+      (mountSystem as any).bindPorts({
+        multiplayerClient: mpClient,
+        entityManager,
+        entityRenderer,
+        physicsSystem,
+        prefabSystem,
+        playerModelSystem,
+        combatLock,
+        updateLoop: {
+          onUpdate: gameLoopOnUpdate,
+        },
+        isEnabled: () => this.active,
+      });
+    }
   }
 
   /**
@@ -4333,6 +4410,9 @@ export class AureliaFrontierRuntimeDirector {
     // and leave champion-glowing mobs in the scene on every P-cycle.
     this.config.frontierElite?.resetSession();
     this.config.frontierAlchemy?.resetSession();
+
+    // Mount system cleanup
+    this.config.mountSystem?.dispose();
 
     abilitySystem?.setProjectileTravelCap(Number.POSITIVE_INFINITY);
     frontierVisibility?.setOcclusionSource(null);

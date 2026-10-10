@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-07T12:58:58.492Z",
+  "generatedAt": "2026-10-10T12:59:39.588Z",
   "reports": [
     {
       "file": "ENGINE_CAPABILITY_LATEST.json",
@@ -8,7 +8,7 @@
         "generatedAt",
         "reports"
       ],
-      "sizeBytes": 1966
+      "sizeBytes": 2064
     },
     {
       "file": "baseline-crc32-gate-1a.json",

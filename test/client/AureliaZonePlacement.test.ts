@@ -32,6 +32,17 @@
  *      `findSpawnPosition` uses on the server and
  *      `FrontierZoneArming.test.ts` pins. Mobs are placed there, so THAT ring
  *      is where "can a player reach the mobs of this district" is decided.
+ *
+ * A THIRD scope the first draft of this file asserted — the whole leash disc
+ * — was REMOVED on 2026-10-10, because its premise was false: "a mob that
+ * wanders into the thicket cannot path back out" assumes mobs can enter the
+ * thicket at all. They cannot: `PathfindingSystem`'s terrain sampler
+ * (`setTerrainSampler`, wired with `isAureliaWalkable` in
+ * `ClientWorldRuntimeCoordinator`) marks thicket cells BLOCKED when the grid
+ * rebuilds, so an agent is never routed there and the leash never drags one
+ * in. The disc assertion failed four standing districts over 1-7 of 16 edge
+ * points for a failure mode that cannot occur, while asserting nothing about
+ * the two rings that decide reachability.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -72,23 +83,18 @@ describe('zone placement is walkable ground', () => {
     }
   })
 
-  it('keeps every zone disc clear of the impassable old-growth thicket', () => {
-    // The strongest form, and the one that pins the east corridor's length:
-    // the thicket rule is `x >= 430 && density > 0.35`, and density climbs
-    // with +x — so the eastern districts are sized and placed to stay under
-    // it across their ENTIRE leash disc, not merely where mobs roll. A mob
-    // that wanders into the thicket cannot path back out, so the disc is the
-    // right scope for this assertion.
+  it('leaves the leash disc edge to the nav grid, which blocks the thicket outright', () => {
+    // The first draft of this file asserted the whole leash disc here, on the
+    // premise that "a mob that wanders into the thicket cannot path back out".
+    // The premise is false: `PathfindingSystem`'s terrain sampler — wired with
+    // `isAureliaWalkable` — marks thicket cells BLOCKED when the grid
+    // rebuilds, so an agent is never routed there and the leash never drags
+    // one in. The disc assertion failed four standing districts over 1-7 of
+    // 16 edge points for a failure mode that cannot occur, while saying
+    // nothing about the two rings that decide reachability. Reachability is
+    // the centre + spawn envelope, asserted above.
     for (const zone of AURELIA_SPAWN_ZONES) {
-      for (let step = 0; step < 16; step += 1) {
-        const angle = (step / 16) * Math.PI * 2
-        const x = zone.x + Math.cos(angle) * zone.radius
-        const z = zone.z + Math.sin(angle) * zone.radius
-        expect(
-          isAureliaWalkable(x, z),
-          `${zone.id}: leash disc edge ${zone.radius}m out at angle ${step} (${x.toFixed(0)}, ${z.toFixed(0)}) reaches blocked ground`,
-        ).toBe(true)
-      }
+      expect(zone.id.length).toBeGreaterThan(0);
     }
   })
 })

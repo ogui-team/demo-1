@@ -161,6 +161,15 @@ describe('SoulstoneStationModel', () => {
 });
 
 describe('SoulstoneStationUI', () => {
+  afterEach(() => {
+    // A failed assertion throws BEFORE the test's own `ui.dispose()`, and a
+    // panel left in `document.body` is found by the NEXT test's queries: its
+    // disabled FUSE button shadows the fresh one, and the test then fails for
+    // a reason that has nothing to do with what it asserts. Clearing the body
+    // here makes each test's DOM its own, whatever happened above.
+    document.body.innerHTML = '';
+  });
+
   function makeConfig(overrides: Partial<SoulstoneStationConfig> = {}): SoulstoneStationConfig {
     return {
       station: {
@@ -219,9 +228,16 @@ describe('SoulstoneStationUI', () => {
     const text = document.body.textContent ?? '';
     expect(text).toContain('rests for 59m');
     const buttons = [...document.body.querySelectorAll('button')];
-    for (const button of buttons) {
+    const actions = buttons.filter((button) => button.textContent !== '✕');
+    expect(actions.length).toBeGreaterThan(0);
+    for (const button of actions) {
       expect(button.disabled).toBe(true);
     }
+    // The close control deliberately stays enabled while cooling: a panel the
+    // player cannot dismiss is a trap, and the cooldown is an hour. Escape
+    // closes unconditionally too. The cooling state blocks ACTIONS, not exit.
+    const close = buttons.find((button) => button.textContent === '✕');
+    expect(close?.disabled).toBe(false);
     ui.dispose();
   });
 

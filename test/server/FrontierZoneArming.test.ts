@@ -146,7 +146,12 @@ describe('runtime mob placement', () => {
     // `MAX_FRONTIER_PACK_ACTORS` went 256 → 512 in the same change; the sum
     // and the cap are pinned by `test/shared/aurelia-zones.test.ts` so the
     // two cannot drift apart the next time content is added.
+    //
+    // 340, not 400: the four Verdant Deep districts (60 caps) were removed
+    // on 2026-10-10 as unreachable content — the whole east is closed-canopy
+    // thicket under the measured forest gradient. See the removal note in
+    // the zone table.
     const total = AURELIA_SPAWN_ZONES.reduce((sum, zone) => sum + zone.populationCap, 0)
-    expect(total).toBe(400)
+    expect(total).toBe(340)
   })
 })

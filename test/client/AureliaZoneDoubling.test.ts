@@ -101,11 +101,16 @@ describe('zone doubling', () => {
   })
 
   it('doubles the total mob budget without exceeding the session cap', () => {
-    // 85 -> 170 for the original ten. The corridor zones add 230 on top, so
-    // the whole table now sums to 400 against a raised ceiling of 512 — both
+    // 85 -> 170 for the original ten. The corridor zones add 170 on top, so
+    // the whole table now sums to 340 against a raised ceiling of 512 — both
     // halves asserted, because a total nobody checks is how a table quietly
     // outgrows its pool and the tail zones stop spawning (see the cap's own
     // docblock in `frontier-pack.ts`).
+    //
+    // 170 on top, not 230: the four Verdant Deep districts (60 caps) were
+    // removed on 2026-10-10 as unreachable content — the east is closed-canopy
+    // thicket under the measured forest gradient. See the removal note in the
+    // zone table.
     const originalTen = AURELIA_SPAWN_ZONES
       .filter((zone) => ['sunwell-meadow', 'willowmere-orchard', 'greenford-fields', 'old-road',
         'crownspire-approach', 'emberfall-approach', 'ash-wastes', 'riverwatch-bend',
@@ -114,7 +119,7 @@ describe('zone doubling', () => {
     expect(originalTen).toBe(170)
 
     const total = AURELIA_SPAWN_ZONES.reduce((sum, zone) => sum + zone.populationCap, 0)
-    expect(total).toBe(originalTen + 230)
+    expect(total).toBe(originalTen + 170)
     expect(total).toBeLessThanOrEqual(MAX_FRONTIER_PACK_ACTORS)
   })
 

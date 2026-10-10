@@ -20,6 +20,10 @@ import type * as THREE from 'three';
 import { time as engineTime, random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
 import { gameBus, setInvisible } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle, SimulationKernel } from '@engine/1-kernel/core/public-api';
+// Value import, not `import type`: `FlinchTier.HardStumble` is compared at runtime
+// in `onEntityHit`. The enum is already in this bundle through `SimulationKernel`,
+// so this adds no module-graph edge that did not exist.
+import { FlinchTier } from '@engine/1-kernel/core/kernel/PoiseStorage';
 import { createAIControllerComponent } from '../../game/components/AIControllerComponent';
 import { createBoxCollider } from '../../game/components/ColliderComponent';
 import { BinaryEntityTemplate } from '@engine/2-systems/gameplay/systems/spawning/BinaryEntityTemplate';
@@ -739,6 +743,24 @@ export interface DummyEnemy {
   isDead: boolean;
   createdAt: number;
   hitFlashTimer: number;
+  /**
+   * Seconds left in the movement STAGGER -- the speed penalty, not the flash.
+   *
+   * SPLIT FROM {@link DummyEnemy.hitFlashTimer} on purpose, and the split is the
+   * whole of poise. The two used to be one timer, which meant every hit both
+   * flashed AND slowed the mob to `FLINCH_SPEED_SCALE`, and a player could hold a
+   * mob at quarter speed by clicking -- precisely the "trivial stun-lock garbage"
+   * `PoiseStorage` exists to prevent. The FLASH still belongs on every hit (a hit
+   * that lands must be seen to land), but the SLOWDOWN is only ever raised by a
+   * poise BREAK, read through `PoiseStorage.consumeFlinchTier` in `onEntityHit`.
+   *
+   * Zero is the state of a mob whose posture held, and also of one whose hit
+   * never reached the poise system. Those two are indistinguishable from here and
+   * must both mean "no stagger" -- a fallback that slowed the mob anyway would
+   * quietly reinstate the bug this field removes. `PoiseWiring.guard.test.ts` is
+   * what stops that going unnoticed.
+   */
+  staggerTimer: number;
   deathTimer: number;
   /**
    * Ballistic state for the corpse, created by `updateDeathFeedback` on the first
@@ -1098,7 +1120,8 @@ export interface DummyEnemy {
  * outside the literal, adding a third after construction.
  *
  * Every field read on the per-frame paths — `dummy.isDead`, `dummy.denseIndex`,
- * `dummy.position`, `dummy.hitFlashTimer`, `dummy.leash`, `dummy.spatialTier`,
+ * `dummy.position`, `dummy.hitFlashTimer`, `dummy.staggerTimer`, `dummy.leash`,
+ * `dummy.spatialTier`,
  * the arm and leg pivots, `dummy.visualMesh` — is a property access on a
  * megamorphic receiver. V8 cannot inline the accessor, cannot use a monomorphic
  * inline cache, and emits a generic load. That is paid twice per mob per frame.
@@ -1159,6 +1182,7 @@ export function createDummyRecord(init: {
     level: init.level,
     isDead: false,
     hitFlashTimer: 0,
+    staggerTimer: 0,
     deathTimer: 0,
     // Explicit, not omitted. A live mob reserves nothing; `killDummy` sets this
     // and `updateDeathFeedback` clears it. A record that never carried the field
@@ -1413,11 +1437,14 @@ export class DummyEnemySystem {
    */
   private static readonly FLINCH_SPEED_SCALE = 0.25;
   /**
-   * Length of the flinch, in seconds.
+   * Length of the STAGGER -- the speed penalty -- in seconds.
    *
-   * Matches the `hitFlashTimer` a hit sets (0.16 s), so one timer drives both
-   * the visual flash and the slowdown and they cannot drift apart. A second
-   * constant here would invite exactly that desync.
+   * Equal to the `hitFlashTimer` a hit sets (0.16 s) so the two start and end
+   * together and there is one number to retune rather than two that can drift.
+   * They are no longer the same timer, though: the flash is raised by every hit,
+   * the stagger only by a poise break (`onEntityHit`). Matching the durations is
+   * what keeps a break reading as "the hit that got through" rather than as a
+   * slower or faster event than the flash that announced it.
    */
   private static readonly FLINCH_FLASH_SECONDS = 0.16;
   /**
@@ -3719,8 +3746,8 @@ let fired = false;
       }
 
       // -- Flinch ---------------------------------------------------------
-      // A hit staggers the mob: it decelerates hard, then recovers over the
-      // remaining flash window. Without it a mob walks through fire at full
+      // A poise BREAK staggers the mob: it decelerates hard, then recovers over
+      // the stagger window. Without it a mob walks through fire at full
       // sprint speed and reads as bulletproof, because the only feedback a
       // player gets is a colour change on a model moving at constant velocity.
       //
@@ -3738,11 +3765,16 @@ let fired = false;
       // `chaseVel` is scaled too: it is the fallback used when the separated
       // step is blocked, and leaving it at full speed would cancel the flinch
       // exactly when the mob is pressed against geometry.
-      if (dummy.hitFlashTimer > 0) {
-        // Ramps from FLINCH_SPEED_SCALE at the moment of impact back to 1 as
+      // DRIVEN BY `staggerTimer`, NOT `hitFlashTimer`: the flash belongs on every
+      // hit, the slowdown only on a poise break. `onEntityHit` is the one place
+      // that raises it, from `PoiseStorage.consumeFlinchTier`, so the cost table
+      // in `FeelCoordinator` decides whether a click stalls a mob and this block
+      // never has to know what a hit cost.
+      if (dummy.staggerTimer > 0) {
+        // Ramps from FLINCH_SPEED_SCALE at the moment of the break back to 1 as
         // the timer decays, so the stagger eases off instead of snapping back
         // to full speed at a fixed instant.
-        const recover = Math.min(1, dummy.hitFlashTimer / DummyEnemySystem.FLINCH_FLASH_SECONDS);
+        const recover = Math.min(1, dummy.staggerTimer / DummyEnemySystem.FLINCH_FLASH_SECONDS);
         const flinchScale = DummyEnemySystem.FLINCH_SPEED_SCALE
           + (1 - DummyEnemySystem.FLINCH_SPEED_SCALE) * recover;
         moveVelX *= flinchScale;
@@ -4179,6 +4211,7 @@ let fired = false;
       dummy.position[1] = nextY;
       dummy.position[2] = clampedNextZ;
       dummy.hitFlashTimer = Math.max(0, dummy.hitFlashTimer - dt);
+      dummy.staggerTimer = Math.max(0, dummy.staggerTimer - dt);
       dummy.meleeCooldown = Math.max(0, (dummy.meleeCooldown ?? 0) - dt);
       // The walkability gate is not holding this mob, so the unstick escape timer
       // restarts. It is cleared here rather than in each of the gate's own exits
@@ -4782,7 +4815,32 @@ let fired = false;
       return;
     }
 
+    // THE FLASH AND THE SLOWDOWN ARE NOT THE SAME EVENT.
+    //
+    // The flash is unconditional: a shot that landed has to be seen to land, it
+    // is pure presentation, and it costs the target nothing. What it must NOT do
+    // any more is carry the movement stagger with it -- see `staggerTimer`.
     dummy.hitFlashTimer = 0.16;
+
+    // POISE ANSWERS "IS THIS HIT ALLOWED TO INTERRUPT?".
+    //
+    // The ordering that makes this the current hit rather than a stale one:
+    // `WeaponSystem` and `AbilitySystem` call `HealthSystem.applyDamage` FIRST,
+    // which fires the impact sink -> `FeelCoordinator.publishImpact` ->
+    // `applyDamagePoise`, and only afterwards emit `ENTITY_HIT` into this
+    // handler. So by the time we read, the hit being reacted to has already
+    // spent from the budget and, if it broke, written its tier.
+    //
+    // `consumeFlinchTier` clears as it reads, which is what stops a break being
+    // replayed every frame -- and it also means an out-of-range index, an
+    // unbudgeted mob, super armour and a held posture all report `None`. Every
+    // one of those must yield NO stagger. A fallback that slowed the mob anyway
+    // would reinstate the exact bug this wiring removes, and quietly, because
+    // the flash would still say the hit landed.
+    const tier = this.kernel.poise.consumeFlinchTier(denseIndex);
+    if (tier >= FlinchTier.HardStumble) {
+      dummy.staggerTimer = DummyEnemySystem.FLINCH_FLASH_SECONDS;
+    }
 
     const mesh = dummy.visualMesh ?? (
       dummy.visualEntityId
@@ -5136,6 +5194,7 @@ let fired = false;
       // FLYING_HARASSER and shoots on its own clock below, so the two cannot
       // double up and lay a stream of projectiles from one entity.
       dummy.hitFlashTimer = Math.max(0, dummy.hitFlashTimer - dt);
+      dummy.staggerTimer = Math.max(0, dummy.staggerTimer - dt);
       if (dummy.shootTimer !== undefined) {
         dummy.shootTimer -= dt;
         if (dummy.shootTimer <= 0 && localPlayerPosition) {
@@ -5186,6 +5245,7 @@ let fired = false;
     dummy.position[2] = orbitZ;
     dummy.hoverY = orbitY;
     dummy.hitFlashTimer = Math.max(0, dummy.hitFlashTimer - dt);
+    dummy.staggerTimer = Math.max(0, dummy.staggerTimer - dt);
 
     if (dummy.shootTimer !== undefined) {
       dummy.shootTimer -= dt;
@@ -5856,6 +5916,7 @@ private findDummyByVisualEntityId(entityId: string): DummyEnemy | null {
     const step = Math.min(dt, 0.1);
 
     dummy.hitFlashTimer = Math.max(0, dummy.hitFlashTimer - step);
+    dummy.staggerTimer = Math.max(0, dummy.staggerTimer - step);
     dummy.deathTimer -= step;
     dummy.corpseBlockerTimer = Math.max(0, (dummy.corpseBlockerTimer ?? 0) - step);
 

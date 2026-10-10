@@ -137,7 +137,11 @@ describe('playerLifecycleRuntime', () => {
 
     expect(killer.kills).toBe(1)
     expect(killer.exp).toBe(100)
-    expect(killer.level).toBe(1)
+    // Level 2, not 1: the shared curve puts L2 at exactly 100 XP
+    // (`xpThresholdForLevel(2) = floor(100 * 1 ^ 1.6)`), and a PvP kill awards
+    // 100. Under the old flat formula one kill sat a point short of the
+    // threshold; the curve moved the line onto it.
+    expect(killer.level).toBe(2)
     expect(onKillLimitReached).toHaveBeenCalled()
     expect(broadcastAll).toHaveBeenCalledWith(expect.objectContaining({ type: 'PLAYER_KILLED', killerId: 'killer', targetId: 'target' }))
   })

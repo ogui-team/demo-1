@@ -47,7 +47,23 @@ export type GameplayCommand =
    * the player is not in combat. The actual position write is done here after
    * validation.
    */
-  | 'waypoint_teleport';
+  | 'waypoint_teleport'
+  /**
+   * Mount: summon a mount (2s cast, cooldown after dismiss).
+   */
+  | 'mount_summon'
+  /**
+   * Mount: dismiss the current mount.
+   */
+  | 'mount_dismiss'
+  /**
+   * Mount: equip gear in a slot (saddle, barding, saddlebags).
+   */
+  | 'mount_gear_equip'
+  /**
+   * Mount: unequip gear from a slot.
+   */
+  | 'mount_gear_unequip';
 
 export interface GameplayCommandActor extends StatusTrackedPlayer {
   id: string;
@@ -119,11 +135,11 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
    * Optional so non-frontier sessions keep working.
    */
   discoverWaypoint?: (playerId: string, waypointId: string, playerX: number, playerZ: number) => boolean;
-  /**
+/**
    * Phase 6: teleport between waypoints.
    *
    * The client reports the target waypoint id; the session validates position,
-   * discovery state, and combat lock. The position write is done here.
+   * discovery, and combat lock. The position write is done here.
    * Optional so non-frontier sessions keep working.
    */
   teleportToWaypoint?: (playerId: string, targetWaypointId: string, playerX: number, playerZ: number) => { ok: boolean; message?: string };
@@ -152,6 +168,31 @@ interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
   readFiniteNumber: (value: unknown) => number | undefined;
   clamp01: (value: number) => number;
   allowDebugStatusHooks: boolean;
+  /**
+   * Mount: summon a mount for the player.
+   * Optional — only wired in frontier sessions.
+   */
+  summonMount?: (playerId: string, variantId: string, position: { x: number; y: number; z: number }) => { ok: boolean; mountId?: string; cooldownMs?: number; reason?: string };
+  /**
+   * Mount: dismiss the player's current mount.
+   * Optional — only wired in frontier sessions.
+   */
+  dismissMount?: (playerId: string) => { ok: boolean; cooldownMs?: number; reason?: string };
+  /**
+   * Mount: equip gear in a slot.
+   * Optional — only wired in frontier sessions.
+   */
+  equipMountGear?: (playerId: string, slot: string, gearId: string) => { ok: boolean; reason?: string };
+  /**
+   * Mount: unequip gear from a slot.
+   * Optional — only wired in frontier sessions.
+   */
+  unequipMountGear?: (playerId: string, slot: string) => { ok: boolean; reason?: string };
+  /**
+   * Mount: get the player's current mount state (for sync).
+   * Optional — only wired in frontier sessions.
+   */
+  getMountState?: (playerId: string) => { instanceId: string; variantId: string; position: { x: number; y: number; z: number }; rotation: number; stamina: number; isGalloping: boolean; gear: Record<string, string>; ownerId: string; summonCooldownMs: number } | null;
 }
 
 export function executeGameplayCommand<TActor extends GameplayCommandActor>(options: GameplayCommandExecutionOptions<TActor>): void {
@@ -450,6 +491,40 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
       const playerZ = options.readFiniteNumber(data.z);
       if (!targetWaypointId || playerX === undefined || playerZ === undefined) break;
       options.teleportToWaypoint?.(actor.id, targetWaypointId, playerX, playerZ);
+      break;
+    }
+    case 'mount_summon': {
+      // Mount summon: player requests to summon a mount.
+      // The session validates combat lock, cooldown, and spawns the mount.
+      if (actor.dead) break;
+      const variantId = typeof data.variantId === 'string' ? data.variantId.trim() : '';
+      if (!variantId) break;
+      const position = data.position as { x: number; y: number; z: number } | undefined;
+      if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) break;
+      options.summonMount?.(actor.id, variantId, position);
+      break;
+    }
+    case 'mount_dismiss': {
+      // Mount dismiss: player requests to dismiss their current mount.
+      if (actor.dead) break;
+      options.dismissMount?.(actor.id);
+      break;
+    }
+    case 'mount_gear_equip': {
+      // Mount gear equip: player equips gear in a slot (saddle, barding, saddlebags).
+      if (actor.dead) break;
+      const slot = typeof data.slot === 'string' ? data.slot.trim() : '';
+      const gearId = typeof data.gearId === 'string' ? data.gearId.trim() : '';
+      if (!slot || !gearId) break;
+      options.equipMountGear?.(actor.id, slot, gearId);
+      break;
+    }
+    case 'mount_gear_unequip': {
+      // Mount gear unequip: player removes gear from a slot.
+      if (actor.dead) break;
+      const slot = typeof data.slot === 'string' ? data.slot.trim() : '';
+      if (!slot) break;
+      options.unequipMountGear?.(actor.id, slot);
       break;
     }
     default:

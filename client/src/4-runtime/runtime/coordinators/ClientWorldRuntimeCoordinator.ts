@@ -125,8 +125,8 @@ import { disposeFoliageCardTextures } from '@engine/2-systems/render/world/Folia
 // construction would be the one the editor swaps out on mode change. See
 // `applyRenderOriginToLevelGroup`.
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
-import { createWaypointDiscoveryState, discoverWaypoint, getDiscoveredWaypointDefs, hasDiscoveredWaypoint } from '@shared/contracts/gameplay/frontier-waypoints';
-import type { FrontierWaypoint, WaypointDiscoveryState, FRONTIER_WAYPOINTS } from '@shared/contracts/gameplay/frontier-waypoints';
+import { createWaypointDiscoveryState, discoverWaypoint, getDiscoveredWaypointDefs, hasDiscoveredWaypoint } from '@shared/contracts';
+import type { FrontierWaypoint, WaypointDiscoveryState, FRONTIER_WAYPOINTS } from '@shared/contracts';
 import {
   hardResetRuntimeStateHelper,
   cleanupEditorTransitionRuntimeStateHelper,

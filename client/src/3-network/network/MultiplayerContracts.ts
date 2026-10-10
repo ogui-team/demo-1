@@ -1,4 +1,4 @@
-import type { TropicalHorrorArchetypeId, Vector3 as Vec3 } from '@shared/contracts';
+import type { TropicalHorrorArchetypeId, Vector3 as Vec3, MountSnapshot, MountActionType } from '@shared/contracts';
 import type { PlayerRuntimeState, RoundState } from '../../2-systems/gameplay/game/PlayerState';
 import type { StatusMovementModifier } from './MovementModifierContracts';
 
@@ -164,6 +164,20 @@ export interface MultiplayerEventMap {
    * shot, hit feedback listens only to this.
    */
   frontier_pack_hit: { shotId: string; mobIndex: number; mobGeneration: number; mobDistance: number; damage: number };
+  /**
+   * Mount state update from the server.
+   *
+   * Authoritative snapshot of the local player's mount (summoned, dismissed,
+   * stamina, gear). The client renders and predicts from this.
+   */
+  mount_state: { snapshot: MountSnapshot };
+  /**
+   * Mount action was refused by the server.
+   *
+   * Includes the reason so the client can show feedback (combat lock, cooldown,
+   * invalid variant, etc.).
+   */
+  mount_error: { action: MountActionType; reason: string; cooldownMs?: number };
 }
 
 /**
