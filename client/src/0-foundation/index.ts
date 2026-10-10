@@ -93,13 +93,16 @@ export interface SystemCapabilities {
   [key: string]: unknown;
 }
 
-// Carmack-level GPU/Memory/ECS primitives
+// Carmack-level primitives: memory arena, SoA entity storage, symplectic
+// integration and the WebGPU-driven rendering building blocks.
+//
+// `./gpu` needs no special handling any more: `client/src/0-foundation/gpu/webgpu.d.ts`
+// carries `/// <reference types="@webgpu/types" />`, which puts the WebGPU ambient
+// globals (GPUDevice, GPUBuffer, ...) into the whole client program, and
+// `src/0-foundation/gpu/**` is type-checked like everything else. The runtime
+// bitflags live in ./gpu/GpuConstants because @webgpu/types ships types only —
+// GPUBufferUsage is undefined outside a browser with WebGPU.
 export * from './memory'
 export * from './ecs'
-// './gpu' is deliberately NOT exported: it is excluded in tsconfig.json
-// ("src/0-foundation/gpu/**") and uses raw WebGPU ambient types (GPUDevice,
-// GPUBufferUsage) that are not installed. A barrel export defeats `exclude` —
-// an imported file is always compiled. See foundation/gpu/StagingRingBuffer.ts
-// for the repo's structural-declaration pattern instead of ambient WebGPU types.
-
+export * from './gpu'
 export * from './math'

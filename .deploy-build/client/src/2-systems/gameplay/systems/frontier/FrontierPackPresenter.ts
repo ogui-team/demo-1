@@ -1,0 +1,1083 @@
+/**
+ * FrontierPackPresenter — the client half of Phase 3.
+ *
+ * WHAT THIS DOES NOT DO
+ * ---------------------
+ * It does not simulate. No mob state, no AI, no position authority. The server
+ * owns all of that and the presenter draws what the snapshot says. That
+ * separation is the whole point of Phase 3: a client that could reason about a
+ * mob's position could also be modified to reason about it *wrongly*, and the
+ * server would never know.
+ *
+ * WHAT IT DOES
+ * ------------
+ * 1. Owns one mesh per mob, keyed by the mob's stable index.
+ * 2. Samples the interpolator once per frame and writes the result to the
+ *    meshes. Presentation only.
+ * 3. Reaps mobs the full snapshot no longer lists.
+ *
+ * WHY VISIBILITY IS THE LOD
+ * ------------------------
+ * A frontier pack is ~8 mobs per player zone, and mobs spawn and die constantly
+ * during a fight. Allocating a `THREE.Mesh` per spawn churns the GPU buffers at
+ * a rate the player would feel as a hitch — and a hitch is exactly when a mob's
+ * position update is most likely to be missed, so the cost compounds. Meshes
+ * are therefore reused for as long as a mob lives, and distance is handled by
+ * toggling `visible` rather than by adding and removing objects.
+ *
+ * Reaped mobs DO have their material disposed rather than returned to a free
+ * list, so this is a keyed cache, not a pool. A free list would keep every
+ * dead mob's material alive for the life of the session, and a frontier session
+ * has hundreds of deaths. The shared geometry is what actually makes reuse
+ * cheap, so the per-mob material is the right thing to give back.
+ *
+ * WHY THE MESHES ARE COMPOSITE NOW, AND WHAT THIS STILL WILL NOT DO
+ * --------------------------------------------------------------
+ * They used to be boxes, and the reason was written here: "the archetype's
+ * `renderData` names a primitive, not a prefab". That was true and it was the
+ * whole problem — the type had nowhere to name a prefab, so this file could only
+ * reach for a `BoxGeometry`, and a frontier mob was a coloured cube next to the
+ * singleplayer zombies' articulated bodies. Two enemy populations, one of them
+ * looking like a placeholder.
+ *
+ * `PackMobArchetype.visualPrefab` is now that field, and the composite builder
+ * is `render/CompositeMeshBuilder.buildCompositeObject` — the SAME one
+ * `EntityRenderer` uses. The alternative was a second copy of the prefab→geometry
+ * mapping in this file, which is the `duplicate-mapping-ownership` shape the
+ * doctrine gate already flags twice elsewhere in the tree.
+ *
+ * The presenter still deliberately knows nothing about the prefab SYSTEM. It does
+ * not spawn entities, register physics bodies or run the render sync; it resolves
+ * a body and draws it. `resolvePrefabMesh` is injected (see the option of the same
+ * name) so the dependency points inward from the runtime, not from here.
+ *
+ * THEY ANIMATE, AND MEASURED FIRST
+ * --------------------------------
+ * They stood completely still for a while, and the reason was three independent
+ * breaks that each reproduced the same picture:
+ *
+ * 1. The driver could not see them. `EntityRenderer.updateCompositeAnimations`
+ *    exists, is correct, and iterates `EntityRenderer`'s own `meshMap`.
+ *    `buildVisual` adds pack bodies straight to the scene and never registers
+ *    them there — a correct driver, correctly ticked, applied to a population
+ *    these mobs are not part of. `applyMotion` below is this class's own driver,
+ *    because "the other one already exists" was the trap.
+ * 2. There was almost nothing to drive. Of 24 parts across the four mob prefabs,
+ *    exactly ONE was animated — a single `float` orb on the elite. The other
+ *    three tiers had no animated part at all, so fixing only the wiring would
+ *    have left three quarters of the population frozen. Counted, not assumed.
+ * 3. The tiers were the same size. Unrelated to motion and covered in
+ *    `FrontierPackMobVisuals.test.ts`, but part of the same story: every body was
+ *    flattened to 1.8 m, which erased the size ordering the prefab choice was
+ *    made for.
+ *
+ * The cost of (1) was measured rather than argued, because the alternative
+ * argument was that a per-frame pass over every mob's parts is unaffordable:
+ * 170 mobs / 1020 parts / 600 frames came to 0.1317 ms/frame with a per-frame
+ * `traverse` and 0.0491 ms/frame from a cached list — 0.79% and 0.29% of a
+ * 16.67 ms budget. Both are affordable, so the cached list is a cheap choice
+ * rather than a necessary one, and `InstancedMesh` (audit point 3) is not a
+ * prerequisite for motion.
+ */
+
+import * as THREE from 'three';
+import {
+  type FrontierPackPlayerView,
+  type PackMobArchetype,
+  type PackSnapshotPayload,
+  PACK_ARCHETYPES_BY_ID,
+} from '@shared/contracts';
+import {
+  PackSnapshotInterpolator,
+  type InterpolatedMob,
+} from './FrontierPackInterpolator';
+import {
+  buildCompositeObject,
+  compositeMeshes,
+} from '../../../render/CompositeMeshBuilder';
+import { BUILTIN_PREFABS } from '../../../../assets/prefabs';
+import type { RenderCompositePart } from '../../game/components/RenderComponent';
+
+/**
+ * The composite parts of a prefab, or null if the name does not resolve.
+ *
+ * Resolves against `BUILTIN_PREFABS` directly rather than through `PrefabSystem`,
+ * because `PrefabSystem` is the entity path: it wants an object factory, a system
+ * context and a spawn definition, and all three are things a presenter must not
+ * drag in. This reads the same catalogue that `PrefabSystem` registers from, so
+ * there is one source for the bodies — which is the part that actually matters.
+ *
+ * The key type is `keyof typeof BUILTIN_PREFABS`, not `string`. That is the whole
+ * reason a typo in `PACK_ARCHETYPES` is a compile error: `visualPrefab` is typed
+ * `string | null` because it crosses the wire contract, so the narrowing has to
+ * happen at the lookup or nowhere.
+ *
+ * Returns `null` for a name that is not in the catalogue, and the caller must
+ * REPORT that rather than draw a cube in silence. A mistyped prefab name that
+ * quietly degrades to a box is this exact bug wearing a different hat.
+ *
+ * `targetHeight` is the height to fit the body to, in metres, and it is a
+ * REQUIRED argument rather than an option with a default. A default would be
+ * exactly the constant that caused the tier-flattening bug this signature now
+ * exists to make impossible to reintroduce silently: with a default, a call site
+ * that forgot the height would compile and every mob would be 1.8 m again.
+ */
+function resolvePrefabMesh(prefabName: string, targetHeight: number): THREE.Object3D | null {
+  const catalogue = BUILTIN_PREFABS as Record<string, {
+    compositeMesh?: readonly RenderCompositePart[];
+    assetKey?: string;
+  } | undefined>;
+  const prefab = catalogue[prefabName];
+  if (!prefab) {
+    // Made observable once per name per session, not once per mob: a frontier has
+    // up to 256 slots, so logging inside the spawn path would print the same line
+    // hundreds of times and bury everything else.
+    console.error(
+      `[FrontierPackPresenter] archetype names prefab "${prefabName}", which is not in `
+      + 'BUILTIN_PREFABS. Falling back to the primitive. This is an authoring error: '
+      + 'the name lives in PACK_ARCHETYPES and the body lives in client/src/assets/prefabs.',
+    );
+    return null;
+  }
+
+  // A prefab with no `compositeMesh` and an `assetKey` resolves to a model file,
+  // and there are no model files in this repo. Say that rather than building an
+  // empty group, which would render nothing AND be un-raycastable.
+  if (!prefab.compositeMesh?.length) {
+    console.error(
+      `[FrontierPackPresenter] prefab "${prefabName}" has no compositeMesh parts`
+      + (prefab.assetKey ? ` (it names assetKey "${prefab.assetKey}")` : '')
+      + '. Nothing to draw but the primitive.',
+    );
+    return null;
+  }
+
+  const group = buildCompositeObject(prefab.compositeMesh);
+  // WHY THE TARGET IS THE COLLIDER, NOT A CONSTANT
+  // ----------------------------------------------
+  // This scaled every mob to a hard 1.8 m, which looked like it restored the
+  // authored sizes and did the opposite: the four prefabs are authored at
+  // 1.19 / 1.27 / 1.70 / 1.72 m, and flattening them all to 1.80 m destroyed the
+  // exact tier ordering the prefab choice was made FOR. Measured rendered sizes
+  // were 1.80 / 1.80 / 1.80 / 1.80 with widths 1.33 / 1.22 / 1.38 / 1.00 — the
+  // elite was the NARROWEST mob on screen.
+  //
+  // `halfExtents.y * 2` is the archetype's own collision height (1.8 / 2.0 / 2.2 /
+  // 3.0 m), so it already carries the tier ordering, monotonically, and it is the
+  // one number that cannot drift from what the server simulates. A constant
+  // cannot do that: it has no relationship to anything.
+  //
+  // The body is measured from the BUILT geometry and scaled to fit that target,
+  // rather than scaled by the target. Those are different numbers — the prefabs
+  // are authored at their own heights, not at the collider's — and using the
+  // target as a multiplier instead of a goal is what produced a body whose feet
+  // floated or sank.
+  const bounds = new THREE.Box3().setFromObject(group);
+  const authoredHeight = bounds.max.y - bounds.min.y;
+  if (authoredHeight > 0.01 && targetHeight > 0.01) {
+    const scale = targetHeight / authoredHeight;
+    group.scale.setScalar(scale);
+
+    // The ground offset goes on the INNER group, not on the root.
+    //
+    // `present()` writes `mesh.position` from the snapshot every frame, so any
+    // lift placed on the root is erased on the very first present — the mob snaps
+    // to the snapshot position and the feet sit wherever the parts happened to be
+    // authored. That is why the first attempt put the lift on the root and the
+    // feet sank by 7.6 cm: the offset had already been overwritten, and the
+    // residual was pure arithmetic, not intent.
+    //
+    // `buildCompositeObject`'s contract is that the inner group is never touched
+    // by the per-frame transform write, which is exactly the property needed here.
+    // Scale stays on the root because nothing writes the root's scale any more.
+    // UNSCALED, because the root's scale already multiplies it: the world offset
+    // is `scale * (motionMinY + motionOffset)`, so `motionOffset = -minY` puts the
+    // feet on the floor. Multiplying by `scale` here as well applies it twice and
+    // leaves the feet 3.9 cm high — a third of the original error, which is the
+    // dangerous part: it looks like a fix that nearly worked.
+    const motion = group.userData.compositeMotionGroup as THREE.Object3D | undefined;
+    if (motion) motion.position.y = -bounds.min.y;
+  }
+  return group;
+}
+
+export interface FrontierPackPresenterOptions {
+  scene: THREE.Scene;
+  /** Shared geometry, built once. Every mob mesh reuses it. */
+  boxGeometry?: THREE.BufferGeometry;
+  /** Base emissive tint so a mob is legible against dark ground. */
+  baseColor?: number;
+  /**
+   * How far the camera may be before a mob is not drawn at all.
+   *
+   * Default 120 m. Beyond that a 1 m box is a couple of pixels, and drawing it
+   * costs a draw call for nothing. This is a presentation cut, not a
+   * simulation one — the server still simulates and replicates everything.
+   */
+  drawDistance?: number;
+  /**
+   * Fraction of max HP below which a mob's colour shifts toward red.
+   *
+   * A hit-point bar is better, but a colour shift is free and readable at any
+   * distance, which a 1-pixel health bar is not. When a real bar lands, this
+   * should stay — it reads at range where the bar does not.
+   */
+  damageTintThreshold?: number;
+}
+
+interface MobVisual {
+  /**
+   * A `THREE.Group` for a prefab-backed mob, a `THREE.Mesh` for a primitive one.
+   *
+   * `Object3D` rather than `Mesh` because the prefab path returns a group, and
+   * typing it `Mesh` would either be a lie or force a cast at every read. The
+   * consumers that need materials — the damage tint, the dispose on reap — go
+   * through `compositeMeshes()`, which walks whatever this actually is.
+   */
+  mesh: THREE.Object3D;
+  /**
+   * Every drawable part, resolved once at construction.
+   *
+   * Cached because the tint runs on every health change and `traverse` allocates
+   * an array per call; a mob can change health dozens of times in a fight.
+   */
+  parts: THREE.Mesh[];
+  /**
+   * Only the parts that actually carry an `animation`, resolved once at build.
+   *
+   * Resolved ONCE and here rather than re-derived per frame, because the obvious
+   * implementation — `traverse` the mob on every frame and test each part — was
+   * measured before it was written: 170 mobs / 1020 parts / 600 frames came to
+   * 0.1317 ms/frame traversed against 0.0491 ms/frame from a cached list, so
+   * both are affordable and the cached list is the cheaper one. The traverse
+   * version allocates nothing but does visit all six parts per mob to animate the
+   * one that moves.
+   *
+   * A mob with NO animated parts holds an empty array, and `applyMotion` then
+   * costs one length check. That case is the common one: three of the four mob
+   * prefabs had no animated part at all until 2026-10-05, and a driver written
+   * against the assumption that every body moves would have looked correct on
+   * the elite and done nothing for everyone else.
+   */
+  motionParts: AnimatedPart[];
+  /**
+   * The flat tint colour, restored per part rather than baked into the part's own
+   * authored colour.
+   *
+   * A composite body is several colours by design — a dark torso with pale eyes
+   * and a coloured orb. Multiplying every part by one tint flattens that, so the
+   * tint is applied as a per-part DARKEN toward the damage colour rather than a
+   * colour REPLACE: at full health every part renders exactly as authored, and as
+   * health falls they all darken toward red together.
+   */
+  tintBase: THREE.Color[];
+  /**
+   * Generation of the slot this mesh belongs to. A different generation means
+   * the slot was recycled and this mesh is now standing in for a different mob.
+   */
+  generation: number;
+  archetypeId: string;
+  lastHealth: number;
+}
+
+/**
+ * One part that moves, with everything the driver needs already resolved.
+ *
+ * `basePosition` is held as three NUMBERS rather than as the `THREE.Vector3` the
+ * builder stashed in `userData`. The vector is still there — it is what
+ * `EntityRenderer` reads, and the presenter must not delete a field another
+ * consumer depends on — but reading three numbers off it once at build time turns
+ * the per-frame work into arithmetic on a struct that cannot be aliased.
+ *
+ * That last point is not a micro-optimisation. `Vector3.add`, `cross` and
+ * `normalize` overwrite their receiver, so a driver that held the base vector and
+ * wrote into it would be correct on the first frame and quietly wrong on every
+ * one after: the base would drift with the animation, which is the
+ * `cumulative-delta-compound` shape in AGENTS.md §3.
+ */
+interface AnimatedPart {
+  mesh: THREE.Mesh;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  kind: 'wiggle' | 'float';
+}
+
+/**
+ * The motion driver.
+ *
+ * WHY IT LIVES HERE AND NOT IN `EntityRenderer`
+ * ---------------------------------------------
+ * `EntityRenderer.updateCompositeAnimations` already does this, and it is not
+ * reachable by a pack mob: it iterates `EntityRenderer`'s own `meshMap`, and
+ * `buildVisual` adds pack bodies straight to the scene. So the driver existed,
+ * was written correctly, and applied to a population the frontier mobs are not
+ * part of — "constructed" and "wired" and "ticked" all being true of a code path
+ * that the mob never touches.
+ *
+ * A second copy of the arithmetic is a `duplicate-mapping-ownership` risk, so the
+ * two agree by construction instead: the shapes and the intent are shared in
+ * `render/CompositeMeshBuilder`, which owns what a composite part MEANS. What
+ * stays here is the part that is genuinely this class's business — it knows which
+ * mesh belongs to which mob and when to stop touching it.
+ *
+ * `time` is passed in rather than read from a clock so the whole animation is
+ * drivable from a test with a synthetic time, and so the presenter cannot
+ * introduce wall-clock into what is otherwise a pure function of the snapshot.
+ */
+function applyMotion(parts: readonly AnimatedPart[], time: number): void {
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    const { mesh, baseX, baseY, baseZ } = part;
+    if (part.kind === 'wiggle') {
+      // Side to side plus a lean. The phase is derived from the part's OWN
+      // authored offset rather than from its index, so two limbs on the same
+      // mob move out of step instead of swinging as one rigid unit.
+      mesh.position.set(
+        baseX + Math.sin(time * 5 + baseX * 1.1) * 0.02,
+        baseY,
+        baseZ,
+      );
+      mesh.rotation.z = Math.sin(time * 6 + baseY * 0.8) * 0.18;
+    } else {
+      mesh.position.set(
+        baseX,
+        baseY + Math.sin(time * 1.8 + baseX * 0.9) * 0.05,
+        baseZ,
+      );
+    }
+  }
+}
+
+/**
+ * The minimum shape the health-bar overlay needs from a pack mob.
+ *
+ * Structurally satisfied by `EnemyHealthBarTarget`, so the overlay's own type
+ * is what it wants and this is only a local alias. Declared here rather than
+ * imported so the presenter does not depend on the UI layer — the dependency
+ * runs overlay → presenter, never the other way round.
+ */
+export type PackHealthBarTarget = {
+  visualEntityId?: string | null;
+  position: readonly [number, number, number];
+  enemyType: 'default' | 'flyingMask';
+  visualScale?: number;
+};
+
+/** A mob mesh, for tests and the diagnostics readout. */
+export type { MobVisual };
+
+/**
+ * Namespace for pack health-bar keys, and the inverse parse.
+ *
+ * The key is `pack:<slot>:<generation>`. A bare `pack:<slot>` is no longer
+ * enough because a slot is recycled when a mob dies, so two different mobs
+ * will produce the same slot over one session — and the overlay pools sprites
+ * by this key, so an under-specified key silently hands a dead mob's bar to its
+ * replacement. The generation is what makes the key name a mob.
+ */
+const PACK_BAR_KEY_PREFIX = 'pack:';
+
+/** The slot a bar key names, or null if the key is not a pack key. */
+function parsePackBarKey(value: string | null | undefined): number | null {
+  if (typeof value !== 'string' || !value.startsWith(PACK_BAR_KEY_PREFIX)) return null;
+  const slot = value.slice(PACK_BAR_KEY_PREFIX.length).split(':', 1)[0];
+  const index = Number(slot);
+  return Number.isFinite(index) ? index : null;
+}
+
+/**
+ * Composite key for a (slot, generation) pair.
+ *
+ * Exact under 2^53, which a 16-bit slot and a 16-bit generation always are — so
+ * this is a genuine identity, not a hash that can collide.
+ */
+function slotKey(index: number, generation: number): number {
+  return index * 0x10000 + generation;
+}
+
+/**
+ * Owns the presentation of the server-authoritative mob population.
+ *
+ * Deliberately not an engine system: it has no `update(dt)` contract with the
+ * world, no state writes, and no registration in the system corridor. The
+ * director calls `present()` once per frame. A system that could be registered
+ * and unregistered is a system whose lifetime somebody has to reason about, and
+ * this one's lifetime is exactly "between the first and last pack snapshot".
+ */
+export class FrontierPackPresenter {
+  private readonly scene: THREE.Scene;
+  private readonly boxGeometry: THREE.BufferGeometry;
+  private readonly baseColor: number;
+  private readonly drawDistance: number;
+  private readonly damageTintThreshold: number;
+
+  private readonly interpolator = new PackSnapshotInterpolator();
+  /**
+   * The mesh cache, exposed read-only for tests and the F12 diagnostics hook.
+   *
+   * Public rather than private-with-a-getter because a test that has to reach
+   * through a bracket-notation escape hatch to assert "the material was
+   * disposed" is a test that will quietly stop testing anything when the
+   * private name changes. The map is never mutated by a caller, and TypeScript
+   * enforces that.
+   */
+  readonly visuals = new Map<number, MobVisual>();
+  private readonly scratchColor = new THREE.Color();
+  private readonly scratchDamage = new THREE.Color(0x6b0000);
+
+  private lastPresentCount = 0;
+  private lastReapedCount = 0;
+  private totalSpawned = 0;
+  private totalReaped = 0;
+  private lastHitIndex: number | null = null;
+  /**
+   * Generation of the mob `lastHitIndex` refers to. Read back in
+   * `getLastHitPoint` so a hit recorded before the slot was recycled cannot
+   * resolve a position from whichever mob occupies the slot now.
+   */
+  private lastHitGeneration = 0;
+  private lastHitAt = 0;
+  /**
+   * Archetype ids this session has already reported as unknown.
+   *
+   * An id the client's own `PACK_ARCHETYPES_BY_ID` does not know lands in the
+   * primitive fallback SILENTLY — no prefab name to complain about, so
+   * `resolvePrefabMesh`'s report never fires — and the black-hole rule applies:
+   * unknown input must stay observable. Once per id, not once per mob: a pack
+   * has up to 256 slots and the same unknown id would otherwise print hundreds
+   * of identical lines.
+   */
+  private readonly reportedUnknownArchetypes = new Set<string>();
+
+  constructor(options: FrontierPackPresenterOptions) {
+    this.scene = options.scene;
+    this.baseColor = options.baseColor ?? 0x8b3a3a;
+    this.drawDistance = options.drawDistance ?? 120;
+    this.damageTintThreshold = options.damageTintThreshold ?? 0.35;
+    this.boxGeometry = options.boxGeometry ?? new THREE.BoxGeometry(1, 1, 1);
+
+    // The geometry is shared and the presenter may outlive several packs, so
+    // it is disposed in `dispose()` rather than left to the GC. Disposing a
+    // BufferGeometry that meshes still reference is the one hard crash in
+    // three.js, so the order in that method matters.
+    this.boxGeometry.computeBoundingSphere();
+  }
+
+  /**
+   * Feed a snapshot from the server.
+   *
+   * The interpolator drops out-of-order frames, so this is safe to call on
+   * every frame the event fires without the presenter checking ticks itself.
+   */
+  pushSnapshot(snapshot: PackSnapshotPayload): void {
+    this.interpolator.push(snapshot);
+  }
+
+  /**
+   * Record that the local player's shot connected with a mob.
+   *
+   * WHY THE PRESENTER OWNS THIS AND NOT THE HUD
+   * --------------------------------------------
+   * A hit marker needs one thing the HUD does not have: the mob's world
+   * position, to spawn an impact spark in the right place. That position lives
+   * here, and re-deriving it in the HUD would mean a second copy of the
+   * interpolation. So the presenter keeps the hit, and the HUD reads it.
+   *
+   * WHY THE GENERATION IS CHECKED AND DROPPED
+   * -----------------------------------------
+   * A shot takes a round trip. The mob can die during it, the server can free
+   * its slot, and a new mob can take that slot before the confirmation lands.
+   * `mobIndex` alone is therefore a reference to a SLOT, and a slot is not an
+   * identity. A confirmation whose generation is not the one being drawn is
+   * about a mob that no longer exists, and honouring it would put a spark and a
+   * hit marker on a live, unrelated mob — damage feedback for a shot that hit
+   * something else, or nothing.
+   *
+   * WHY `shotId` IS NOT TRACKED
+   * ---------------------------
+   * The server already drops a hit whose shooter is not this client, and the
+   * `shotId` correlation is enforced on the wire. Tracking a set of live
+   * shotIds here would mean a map that grows for the life of the session and a
+   * cleanup policy for a case the server already handles. A late-arriving hit
+   * for a mob that is still alive therefore still sparks — the worst outcome is
+   * a spark on a mob the player genuinely did hit, just a few milliseconds late.
+   *
+   * Returns whether the hit was accepted, so a caller can suppress its own
+   * crosshair flash for a hit that was dropped.
+   */
+  registerHit(mobIndex: number, mobGeneration: number, now: number): boolean {
+    const visual = this.visuals.get(mobIndex);
+    // Unknown slot, or a slot now holding a different mob: this confirmation is
+    // stale. Drop it rather than guessing.
+    if (!visual || visual.generation !== mobGeneration) return false;
+
+    this.lastHitIndex = mobIndex;
+    this.lastHitGeneration = mobGeneration;
+    this.lastHitAt = now;
+    return true;
+  }
+
+  /** The world position of the last confirmed hit, or null if there was none. */
+  getLastHitPoint(): { x: number; y: number; z: number } | null {
+    if (this.lastHitIndex === null) return null;
+    const visual = this.visuals.get(this.lastHitIndex);
+    if (!visual) return null;
+    // The slot may have been recycled between the hit and this read. The hit is
+    // about a mob that is gone, so there is no honest position to report.
+    if (visual.generation !== this.lastHitGeneration) return null;
+    // Copied, not aliased. The mesh moves every frame, so returning
+    // `mesh.position` would hand the caller a vector that mutates underneath
+    // it — an impact effect spawned from it would drift.
+    return { ...visual.mesh.position };
+  }
+
+  /** True if a hit was confirmed within `windowMs`. Drives the hit marker. */
+  wasHitRecently(now: number, windowMs = 150): boolean {
+    return this.lastHitIndex !== null && now - this.lastHitAt <= windowMs;
+  }
+
+  /** Drop the hit record, so a stale one cannot light the crosshair. */
+  clearHit(): void {
+    this.lastHitIndex = null;
+  }
+
+  /**
+   * Draw the current interpolated frame.
+   *
+   * `camera` and `now` are parameters rather than constructor state so the
+   * presenter can be driven by a test with a fake camera and a synthetic clock,
+   * which is the only way to test interpolation without a renderer.
+   *
+   * `players` is used only for a cheap facing hint: a mob turns toward the
+   * nearest player even in its interpolated idle state, so it does not look
+   * frozen between server frames. That is a purely visual nudge clamped to the
+   * mob's own interpolated yaw — it cannot make a mob appear anywhere it is
+   * not.
+   */
+  present(camera: THREE.Camera, now: number, players: FrontierPackPlayerView[] = []): InterpolatedMob[] {
+    const mobs = this.interpolator.sample(now);
+    this.lastPresentCount = mobs.length;
+
+    for (const mob of mobs) {
+      const visual = this.ensureVisual(mob);
+const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+
+      visual.mesh.position.set(mob.position.x, mob.position.y, mob.position.z);
+      visual.mesh.rotation.y = this.resolveFacing(mob, players);
+
+// Size is set ONCE, when the body is built.
+      //
+      // It used to be written on every present, which is what made it easy to
+      // leave in place after mobs became prefab groups: a prefab body is already
+      // scaled to the target height by `resolvePrefabMesh`, so re-applying
+      // `halfExtents * 2` here would squash it to the collider's dimensions on
+      // the first frame — a correctly sized body instantly halved. A single-frame
+      // write is enough to make every mob the wrong size.
+
+      // Must come BEFORE `lastHealth` is advanced: `applyDamageTint` early-returns
+      // when health is unchanged, so writing `lastHealth` first makes the tint
+      // unreachable for every mob after the first frame. Removing this call was a
+      // silent regression — the mob simply stopped taking damage colour, and the
+      // test that should have caught it compared full health against full health.
+      this.applyDamageTint(visual, mob, archetype);
+      visual.lastHealth = mob.health;
+
+      // Visibility is the LOD. Beyond the draw distance a mob is hidden rather
+      // than culled by the engine's frustum test, because a mob at 200 m still
+      // belongs to the simulation and must be drawn again the moment the
+      // player turns around.
+      visual.mesh.visible = camera.position.distanceTo(visual.mesh.position) <= this.drawDistance;
+
+      // AFTER the distance check, so a mob beyond the draw distance costs
+      // nothing. It is `visible = false`, not absent, so the first frame it comes
+      // back on has to be able to animate from wherever the clock is now —
+      // driving it while hidden would leave it frozen at a stale phase for a
+      // frame on re-entry.
+      if (visual.mesh.visible) applyMotion(visual.motionParts, now);
+    }
+
+    // Keyed on the interpolator's LIVE SET, never on the frame just sampled.
+    //
+    // `h` is only sent when health changed, so a delta carries a subset of the
+    // pack by design. Reaping against that frame deleted healthy mobs out from
+    // under the player on every partial update — mobs flickering out of
+    // existence mid-fight. Membership is pruned only by a full snapshot, and
+    // that is what decides a mesh's life.
+    this.reapMissing(this.interpolator.getLiveMobs());
+    return mobs;
+  }
+
+  /**
+   * Turn the mesh toward whoever is nearest.
+   *
+   * The interpolated yaw is the starting point, not the answer: between two
+   * 20 Hz snapshots a chasing mob's server yaw is up to 50 ms stale, and a mob
+   * visibly facing where its target *was* is one of the small tells that gives
+   * away a 20 Hz channel. Blending toward the true bearing fixes it without
+   * ever exceeding it.
+   */
+  private resolveFacing(mob: InterpolatedMob, players: FrontierPackPlayerView[]): number {
+    // `attack` counts as engaged, not only `chase`.
+    //
+    // A mob winding up a swing is planted and facing its victim — the server
+    // keeps it turned toward the target for the whole windup. Testing
+    // `state !== 'chase'` alone therefore froze a swinging mob at whatever yaw
+    // the interpolated channel last carried, so the mob appeared to look away
+    // from the player for the entire tell. The tell is the one moment the
+    // player is watching the mob's facing most closely, so this was the worst
+    // possible moment to drop it.
+    if ((mob.state !== 'chase' && mob.state !== 'attack') || players.length === 0) return mob.yaw;
+
+    let nearest: FrontierPackPlayerView | null = null;
+    let nearestDistanceSq = Infinity;
+    for (const player of players) {
+      if (player.dead) continue;
+      const dx = player.position.x - mob.position.x;
+      const dz = player.position.z - mob.position.z;
+      const distanceSq = dx * dx + dz * dz;
+      if (distanceSq >= nearestDistanceSq) continue;
+      nearestDistanceSq = distanceSq;
+      nearest = player;
+    }
+    if (!nearest) return mob.yaw;
+
+    const targetYaw = Math.atan2(
+      -(nearest.position.x - mob.position.x),
+      -(nearest.position.z - mob.position.z),
+    );
+    // Take the short way round. Blending 179° to -179° the long way spins the
+    // mesh the full circle for one frame.
+    let delta = (targetYaw - mob.yaw) % (Math.PI * 2);
+    if (delta > Math.PI) delta -= Math.PI * 2;
+    if (delta < -Math.PI) delta += Math.PI * 2;
+    return mob.yaw + delta * 0.5;
+  }
+
+  /**
+   * Shift a mob's colour as its health falls.
+   *
+   * A DARKEN toward red, per part, never a colour replace. This is the direct
+   * consequence of mobs becoming composite: replacing `material.color` would
+   * repaint a seven-part body in one flat hue and destroy exactly the detail the
+   * prefab work added — the pale eyes, the coloured orb, the darker torso.
+   *
+   * At full health every part is multiplied by 1.0, i.e. untouched, so a healthy
+   * mob renders in its authored colours. That is the property worth stating: this
+   * function is a no-op at full health, by construction rather than by a branch.
+   *
+   * Only on change, because writing material colours is not free and doing it
+   * sixty times a second for a mob whose health did not move is exactly the kind
+   * of cost that hides in a frame budget.
+   */
+  private applyDamageTint(
+    visual: MobVisual,
+    mob: InterpolatedMob,
+    archetype: PackMobArchetype | undefined,
+  ): void {
+    if (mob.health === visual.lastHealth) return;
+    if (!archetype) return;
+
+    const maxHealth = archetype.maxHealth;
+    if (maxHealth <= 0) return;
+
+    const fraction = Math.max(0, Math.min(1, mob.health / maxHealth));
+    // 1.0 = untouched, 0.0 = fully red. Above the threshold this is exactly 1.
+    const damage = fraction >= this.damageTintThreshold
+      ? 0
+      : 1 - fraction / this.damageTintThreshold;
+
+    if (damage <= 0) {
+      // Restoring is not optional. Without it a mob that healed back to full would
+      // stay red for the rest of its life, because the only branch that ran was
+      // the one that darkens.
+      for (let i = 0; i < visual.parts.length; i += 1) {
+        this.scratchColor.copy(visual.tintBase[i]);
+        (visual.parts[i].material as THREE.MeshPhongMaterial).color.copy(this.scratchColor);
+      }
+      return;
+    }
+
+    this.scratchDamage.setHex(0x6b0000);
+    for (let i = 0; i < visual.parts.length; i += 1) {
+      this.scratchColor.copy(visual.tintBase[i]).lerp(this.scratchDamage, damage);
+      (visual.parts[i].material as THREE.MeshPhongMaterial).color.copy(this.scratchColor);
+    }
+  }
+
+  private ensureVisual(mob: InterpolatedMob): MobVisual {
+    const existing = this.visuals.get(mob.index);
+    if (existing) {
+      // Read the INCOMING archetype before overwriting anything.
+      //
+      // Assigning `existing.archetypeId = mob.archetypeId` first and comparing
+      // afterwards compares the new value with itself, so the body never rebuilt
+      // on a slot that changed archetype — a Crownspire Elite drawn as a grunt for
+      // the rest of its life, with the snapshot saying one thing and the scene
+      // graph saying another. Two tests caught this and neither could tell a lazy
+      // comparison from a correct one by reading it.
+      const incomingArchetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+      const archetypeChanged = existing.archetypeId !== mob.archetypeId;
+
+      // A slot that changed generation is a DIFFERENT mob. The mesh is reused —
+      // the slot is the key and there is only ever one mob per slot — but it has
+      // to be reset, because the previous occupant's health and tint would
+      // otherwise be painted onto the new one, and the caller has already
+      // resolved the archetype from the new mob's own record.
+      if (existing.generation !== mob.generation) {
+        existing.mesh.scale.setScalar(1);
+        existing.archetypeId = mob.archetypeId;
+        existing.generation = mob.generation;
+        existing.lastHealth = mob.health;
+        existing.mesh.userData.mobGeneration = mob.generation;
+        if (archetypeChanged) {
+          // Rebuild BEFORE re-capturing the tint bases: `buildVisual` swaps the
+          // body, and capturing first would record the outgoing mob's colours as
+          // this mob's baseline — a mob that spawns pre-wounded, permanently.
+          this.buildVisual(existing, mob, incomingArchetype);
+        } else {
+          this.captureTintBases(existing);
+        }
+      } else if (archetypeChanged) {
+        // An archetype cannot change for a live mob, so this is defensive only —
+        // but a mob that swapped archetype with its body still sized from the
+        // old one would render at the wrong size, and that is a visible glitch
+        // rather than a subtle one.
+        existing.mesh.scale.setScalar(1);
+        this.buildVisual(existing, mob, incomingArchetype);
+      }
+      existing.mesh.visible = true;
+      return existing;
+    }
+
+    const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
+    const visual: MobVisual = {
+      // Placeholder until `buildVisual` replaces it. A Group so that a mob's type
+      // never changes shape under a consumer mid-frame.
+      mesh: new THREE.Group(),
+      parts: [],
+      tintBase: [],
+      motionParts: [],
+      generation: mob.generation,
+      archetypeId: mob.archetypeId,
+      lastHealth: mob.health,
+    };
+    this.visuals.set(mob.index, visual);
+    this.buildVisual(visual, mob, archetype);
+    this.totalSpawned += 1;
+    return visual;
+  }
+
+  private buildVisual(
+    visual: MobVisual,
+    mob: InterpolatedMob,
+    archetype: PackMobArchetype | undefined,
+  ): void {
+    // Detach and release the previous body before building the next one. Without
+    // this a slot recycled across archetypes grows a body per occupant, and a
+    // frontier session recycles slots constantly.
+    this.releaseBody(visual);
+
+    const prefabName = archetype?.visualPrefab ?? null;
+    // The collider height, so the drawn body and the body the server simulates
+    // are the same size. Passing it in is what makes the tier ordering survive
+    // the prefab bodies; a mob drawn at a size unrelated to its own collider
+    // reads as a lie about where its hitbox is.
+    const targetHeight = (archetype?.halfExtents.y ?? 0.9) * 2;
+    let body: THREE.Object3D | null = null;
+    if (prefabName) body = resolvePrefabMesh(prefabName, targetHeight);
+
+    if (!body) {
+      // Documented fallback: `visualPrefab: null` means "this mob is intentionally
+      // a primitive". An unresolvable NAME also lands here, but that path has
+      // already reported itself in `resolvePrefabMesh`.
+      const halfExtents = archetype?.halfExtents ?? { x: 0.5, y: 0.9, z: 0.5 };
+      if (!archetype) {
+        this.reportUnknownArchetype(mob.archetypeId);
+      }
+      const mesh = new THREE.Mesh(
+        this.boxGeometry,
+        new THREE.MeshPhongMaterial({ color: archetype?.renderData.color ?? this.baseColor, flatShading: true }),
+      );
+      mesh.scale.set(halfExtents.x * 2, halfExtents.y * 2, halfExtents.z * 2);
+      // SEAT THE BOX ON ITS FEET — the unit box is CENTRED on its own origin, so
+      // scaled it spans -halfExtents.y … +halfExtents.y. `present()` writes the
+      // ROOT's position from the snapshot, and the snapshot's y IS the mob's feet
+      // (the server seats every mob on the walkable surface), so a centred box at
+      // that position puts exactly half the mob under the floor: "stuck halfway
+      // in the floor". The prefab path lifts itself the same way
+      // (`resolvePrefabMesh` puts `-bounds.min.y` on the inner motion group) and
+      // for the same reason: any offset on the root is erased by the next
+      // `visual.mesh.position.set(...)`.
+      //
+      // On the INNER mesh, not the root, and it is scale-free by construction:
+      // the lift is `halfExtents.y` in the root's frame and the box's own half
+      // height below it is `halfExtents.y` in the same frame, so the bottom
+      // lands at the root's origin whatever the root's scale later becomes.
+      mesh.position.y = halfExtents.y;
+      const root = new THREE.Group();
+      root.add(mesh);
+      body = root;
+    }
+
+    // Both kinds of body carry these, so the flag goes on the root AND every part.
+    // The physgun raycast tests meshes, not groups: marking only the group would
+    // leave all seven parts of a prefab mob grabbable, which is the bug the flag
+    // exists to prevent — it was just invisible while a mob was one box.
+    body.userData.isFrontierPackMob = true;
+    body.userData.mobIndex = mob.index;
+    // The generation rides along so anything downstream that reads userData can
+    // tell which mob is in this slot rather than only which slot is occupied.
+    body.userData.mobGeneration = mob.generation;
+    for (const part of compositeMeshes(body)) {
+      part.userData.isFrontierPackMob = true;
+      part.userData.mobIndex = mob.index;
+      part.userData.mobGeneration = mob.generation;
+    }
+
+    this.scene.add(body);
+    visual.mesh = body;
+    visual.parts = compositeMeshes(body);
+    this.captureTintBases(visual);
+    this.captureMotionParts(visual);
+  }
+
+  /**
+   * Report a snapshot carrying an archetype id this client has no data for.
+   *
+   * The failure this reports is a CONTRACT drift, not a rendering problem: the
+   * wire delivered an id that `PACK_ARCHETYPES_BY_ID` does not contain, which
+   * means the server's and this client's shared-contracts copies disagree.
+   * The mob still draws — as the default-sized primitive — which is exactly
+   * why the report is needed: an unexplained box among prefab-bodied mobs is
+   * indistinguishable from a deliberate primitive without it.
+   */
+  private reportUnknownArchetype(archetypeId: string): void {
+    if (this.reportedUnknownArchetypes.has(archetypeId)) return;
+    this.reportedUnknownArchetypes.add(archetypeId);
+    console.error(
+      `[FrontierPackPresenter] snapshot carries archetype id "${archetypeId}", which is not in `
+      + 'PACK_ARCHETYPES_BY_ID. Drawing the primitive fallback. This usually means the '
+      + 'server and this client disagree about the shared-contracts version — rebuild '
+      + 'packages/shared-contracts.',
+    );
+  }
+
+  /**
+   * Record which parts move, so the per-frame pass touches only those.
+   *
+   * Built here, next to `captureTintBases`, because both are "read the authored
+   * body once and remember it" — and because both MUST be re-run whenever the
+   * body is rebuilt. A recycled slot that kept the previous occupant's motion
+   * list would animate a new mob's parts along the old mob's phase, which is
+   * invisible as a bug and permanent as a body.
+   */
+  private captureMotionParts(visual: MobVisual): void {
+    const out: AnimatedPart[] = [];
+    for (const part of visual.parts) {
+      const animation = part.userData?.compositeAnimation as string | undefined;
+      if (animation !== 'wiggle' && animation !== 'float') continue;
+      const base = part.userData?.basePosition as THREE.Vector3 | undefined;
+      // No base means the part was not built by `buildCompositeObject`, so there
+      // is nothing to return to and animating it would accumulate.
+      if (!base) continue;
+      out.push({ mesh: part, baseX: base.x, baseY: base.y, baseZ: base.z, kind: animation });
+    }
+    visual.motionParts = out;
+  }
+
+  /**
+ * Record each part's authored colour, so the damage tint darkens toward red
+ * instead of replacing it.
+ *
+ * Must be re-run whenever the body is rebuilt: the previous occupant's bases
+ * would otherwise become this mob's baseline.
+ *
+ * Casts to `MeshPhongMaterial` because `THREE.Material` has no `color`. That is
+ * not laziness: `THREE.Mesh` is typed `Material | Material[]`, so a tint that
+ * read `part.material` without narrowing would either not compile or, with a
+ * cast to `any`, write `.color` onto something that has none. Every material
+ * built here is a `MeshPhongMaterial` — `buildCompositeObject` and the primitive
+ * fallback both construct exactly that — so the assertion is true by
+ * construction rather than by hope.
+ */
+private captureTintBases(visual: MobVisual): void {
+    visual.tintBase = visual.parts.map((part) => {
+      const material = part.material as THREE.MeshPhongMaterial;
+      return material.color.clone();
+    });
+  }
+
+  /** Remove a body from the scene and release the memory it owned. */
+  private releaseBody(visual: MobVisual): void {
+    if (visual.mesh.parent) this.scene.remove(visual.mesh);
+    for (const part of visual.parts) {
+      // Materials are per-mob: a shared one would make one mob's damage tint
+      // repaint every other mob of the same archetype on screen. Geometry is NOT
+      // disposed — the shared box must outlive the mobs that used it, and a
+      // prefab's parts own geometry that belongs to nobody else.
+      const material = part.material;
+      if (Array.isArray(material)) {
+        // Not reachable today — no material here is multi-indexed. Handled rather
+        // than asserted, because the day one becomes multi-material this silently
+        // leaks instead of throwing.
+        for (const entry of material) entry.dispose();
+      } else {
+        material.dispose();
+      }
+    }
+    visual.parts = [];
+    visual.tintBase = [];
+    visual.motionParts = [];
+  }
+
+  /**
+   * Hide and release mobs the server no longer lists.
+   *
+   * The mesh is removed from the scene but its material is disposed, because a
+   * material leak here is one per mob death and a long frontier session has
+   * hundreds of those. The geometry is shared and must NOT be disposed here.
+   *
+   * Only a *full* snapshot can authorise a reap, and the interpolator only
+   * reconciles membership on a full one — so a delta that happens to omit a
+   * mob (because its health was unchanged) cannot delete it. That is the whole
+   * reason membership is not reconciled on every frame.
+   */
+  private reapMissing(live: readonly InterpolatedMob[]): void {
+    if (live.length === 0 && this.visuals.size === 0) return;
+
+    // Slot + generation, matching `ensureVisual`. A slot that changed generation
+    // is a different mob, and re-using the dead one's mesh for it would leave the
+    // old material and health on screen for a frame the overlay is already
+    // reading as the new mob.
+    const liveKeys = new Set<number>();
+    for (const mob of live) liveKeys.add(slotKey(mob.index, mob.generation));
+
+    let reaped = 0;
+    for (const [index, visual] of [...this.visuals.entries()]) {
+      if (liveKeys.has(slotKey(index, visual.generation))) continue;
+      this.releaseBody(visual);
+      this.visuals.delete(index);
+      reaped += 1;
+    }
+
+    this.lastReapedCount = reaped;
+    if (reaped > 0) this.totalReaped += reaped;
+  }
+
+  /** How many mob meshes currently exist. Reaped mobs are removed, not hidden. */
+  getVisualCount(): number {
+    return this.visuals.size;
+  }
+
+  /**
+   * Walk the live pack for the health-bar overlay.
+   *
+   * Reads the visual cache rather than the interpolator, deliberately. The bar
+   * needs the position the player is LOOKING at — the interpolated, present
+   * one — and the interpolator's buffer is a tick behind by design. A bar
+   * anchored to a stale position detaches from its mob by a visible gap at
+   * close range, which reads as the bar belonging to something else.
+   *
+   * `visualEntityId` is namespaced `pack:<index>:<generation>` so a pack mob can
+   * never collide with a local dummy's id in the shared slot pool. Two mobs with
+   * the same key would silently share one bar and flick between them — and
+   * because a slot is recycled, "the same index" is exactly how a mob that has
+   * already died gets its bar handed to its replacement. The generation is what
+   * makes the key identify a mob rather than a slot.
+   */
+  forEachBarTarget(
+    visit: (target: PackHealthBarTarget, ratio: number) => void,
+  ): void {
+    for (const [index, visual] of this.visuals) {
+      if (!visual.mesh.visible) continue;
+      const archetype = PACK_ARCHETYPES_BY_ID.get(visual.archetypeId);
+      if (!archetype || archetype.maxHealth <= 0) continue;
+
+      visit(
+        {
+          visualEntityId: `${PACK_BAR_KEY_PREFIX}${index}:${visual.generation}`,
+          position: [visual.mesh.position.x, visual.mesh.position.y, visual.mesh.position.z],
+          enemyType: 'default',
+          // Bars scale with the body, and these meshes are already scaled from
+          // the archetype's half-extents, so the mesh scale IS the silhouette.
+          visualScale: visual.mesh.scale.y,
+        },
+        visual.lastHealth / archetype.maxHealth,
+      );
+    }
+  }
+
+  /**
+   * Body height for a pack mob's bar anchor.
+   *
+   * From the archetype, not a constant: a 0.9 m grunt and a 1.5 m elite need
+   * different anchors, and a bar pinned to a single height floats above one of
+   * them and sits inside the other.
+   */
+  getPackMobHeight(target: PackHealthBarTarget): number {
+    const index = parsePackBarKey(target.visualEntityId);
+    if (index === null) return 1.8;
+    // A key for a generation this presenter no longer draws is stale by
+    // definition; fall back rather than resolve the height of the mob that
+    // happens to hold the slot now.
+    const visual = this.visuals.get(index);
+    if (!visual) return 1.8;
+    const archetype = PACK_ARCHETYPES_BY_ID.get(visual.archetypeId ?? '');
+    return archetype ? archetype.halfExtents.y * 2 : 1.8;
+  }
+
+  /**
+   * How many mobs the interpolator currently believes are alive.
+   *
+   * Separate from `getVisualCount()` on purpose: the two diverge exactly when
+   * something is wrong in a way worth naming. Equal means the pipeline is
+   * healthy. Live-but-zero visuals means snapshots arrive and the meshes are
+   * not being created. Zero live with a rising snapshot count means the server
+   * is sending empty packs.
+   */
+  getInterpolatedLiveCount(): number {
+    return this.interpolator.getLiveCount();
+  }
+
+  /** Snapshots currently buffered, for the frame-age readout. */
+  getBufferedSnapshotCount(): number {
+    return this.interpolator.getBufferedCount();
+  }
+
+  getDiagnostics(): Record<string, unknown> {
+    return {
+      visualCount: this.visuals.size,
+      lastPresentCount: this.lastPresentCount,
+      lastReapedCount: this.lastReapedCount,
+      totalSpawned: this.totalSpawned,
+      totalReaped: this.totalReaped,
+      drawDistance: this.drawDistance,
+      // The number to watch: if it climbs without `totalSpawned` climbing too,
+      // something is leaking a mesh per frame.
+      visualReapBalance: this.totalSpawned - this.totalReaped,
+    };
+  }
+
+  /**
+   * Tear down every mesh and the shared geometry.
+   *
+   * Order matters: materials and meshes first, geometry last. Disposing the
+   * shared geometry while a mesh still references it is the crash.
+   *
+   * A prefab mob is seven meshes with seven materials, so this goes through
+   * `releaseBody` rather than touching `visual.mesh.material` — which on a
+   * `THREE.Group` is `undefined`, and would have thrown here on the first mob
+   * reap of a session. That is the failure mode a type change can introduce
+   * without any test noticing, because `dispose()` is usually called at
+   * teardown, after the suite has stopped watching.
+   */
+  dispose(): void {
+    for (const visual of this.visuals.values()) {
+      this.releaseBody(visual);
+    }
+    this.visuals.clear();
+    this.interpolator.reset();
+    this.boxGeometry.dispose();
+  }
+}

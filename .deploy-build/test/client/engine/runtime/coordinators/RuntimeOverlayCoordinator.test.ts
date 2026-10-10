@@ -1,0 +1,160 @@
+import { describe, expect, it, vi } from 'vitest'
+import { RuntimeOverlayCoordinator } from '../../../../../client/src/4-runtime/runtime/coordinators/RuntimeOverlayCoordinator'
+
+describe('RuntimeOverlayCoordinator', () => {
+  const makeCoordinator = () => {
+    const config = {
+      debugManager: {},
+      engineController: { registerSystems: vi.fn(), is: vi.fn(() => false) },
+      modeManager: null,
+      mpClient: { getDebugStats: vi.fn(() => ({ ping: 0 })) },
+      runtimeDiagnosticsCoordinator: {},
+      liveCullingSystem: { getDiagnostics: vi.fn(() => ({})), isEnabled: vi.fn(() => false), setEnabled: vi.fn() },
+      gameHUD: {},
+      audioManager: {},
+      gameModeManager: { on: vi.fn(), off: vi.fn() },
+      engineGameModes: {},
+      runtimeMetricsReporterRef: vi.fn(() => null),
+      buildRuntimeIssueSnapshot: vi.fn(() => ({ issue: 'snapshot' })),
+      physicsSystem: { getBodyIds: vi.fn(() => []) },
+      getActiveRuntimePlayerId: vi.fn(() => null),
+      syncLocalPlayerToAuthoritativeSpawn: vi.fn(),
+      worldObjectAuthorityService: {},
+      spawnSystem: {},
+      inventorySystem: {},
+      weaponSystem: {},
+      undoRedoSystem: {},
+      prefabSystem: {},
+      saveLoadManager: null,
+      replaySystem: {},
+      editorMenu: null,
+      syncEditorPrefabLibrary: vi.fn(),
+      setLastEditorSnapshot: vi.fn(),
+      search: '',
+      serverHttpUrl: 'http://localhost',
+      serverWsUrl: 'ws://localhost',
+      launchActions: {
+        startLocalFreeplay: vi.fn(),
+        startEngineShowcase: vi.fn(),
+        startScriptedLevel: vi.fn(),
+        hostMultiplayer: vi.fn(),
+        joinMultiplayer: vi.fn(),
+      },
+      createUiCompositionCoordinator: vi.fn(async () => ({
+        setInGameMode: vi.fn(),
+        attachInGameModePanelClient: vi.fn(),
+        showServerBrowser: vi.fn(),
+        reopenServerBrowserToList: vi.fn(),
+        prewarmPersistedServerBrowser: vi.fn(),
+        startRuntimeUi: vi.fn(),
+      })),
+      auxiliaryAssemblyRef: vi.fn(() => ({
+        getAutoHealthChannelSync: vi.fn(),
+        setAutoHealthChannelSync: vi.fn(),
+        syncHealthChannels: vi.fn(),
+        getStatusMovementDebugState: vi.fn(),
+        setStatusMovementDebugConfig: vi.fn(),
+        resetStatusMovementDebugConfig: vi.fn(),
+      })),
+      worldRuntime: {
+        getHealthChannelHpSummary: vi.fn(),
+        getHealthChannelShieldSummary: vi.fn(),
+        getHealthChannelGasSummary: vi.fn(),
+      },
+    }
+    return new RuntimeOverlayCoordinator(config as any)
+  }
+
+  it('builds runtime issue snapshots using config callback', () => {
+    const coordinator = makeCoordinator()
+    expect(coordinator.buildRuntimeIssueSnapshot()).toEqual({ issue: 'snapshot' })
+  })
+
+  it('routes UI actions through the UI composition coordinator', async () => {
+    const coordinator = makeCoordinator()
+    const ui = {
+      setInGameMode: vi.fn(),
+      attachInGameModePanelClient: vi.fn(),
+      showServerBrowser: vi.fn(),
+      reopenServerBrowserToList: vi.fn(),
+      prewarmPersistedServerBrowser: vi.fn(),
+      startRuntimeUi: vi.fn(),
+    }
+
+    ;(coordinator as any).ensureUiCompositionCoordinator = vi.fn(async () => ui)
+    ;(coordinator as any).ensureScoreboard = vi.fn(async () => ({ hide: vi.fn() }))
+
+    coordinator.setInGameMode('play')
+    coordinator.attachInGameModePanelClient(true)
+    coordinator.showServerBrowser()
+    coordinator.reopenServerBrowserToList('list')
+    coordinator.prewarmPersistedServerBrowser()
+    await coordinator.startRuntimeUi()
+
+    expect(ui.setInGameMode).toHaveBeenCalledWith('play')
+    expect(ui.attachInGameModePanelClient).toHaveBeenCalledWith(true)
+    expect(ui.showServerBrowser).toHaveBeenCalled()
+    expect(ui.reopenServerBrowserToList).toHaveBeenCalledWith('list')
+    expect(ui.prewarmPersistedServerBrowser).toHaveBeenCalled()
+    expect(ui.startRuntimeUi).toHaveBeenCalledWith('', {
+      ...(coordinator as any).config.launchActions,
+      openEditor: expect.any(Function),
+    })
+  })
+
+  describe('round phase banner', () => {
+    // Fires the REAL handler that production registers on the game mode
+    // manager, so these cases exercise `installRoundPhaseBanner` end to end
+    // rather than a copy of its condition.
+    const fireRoundPhase = (coordinator: ReturnType<typeof makeCoordinator>, payload: unknown) => {
+      const gmm = (coordinator as any).config.gameModeManager as { on: ReturnType<typeof vi.fn> }
+      ;(coordinator as any).installRoundPhaseBanner()
+      const call = gmm.on.mock.calls.find((args: unknown[]) => args[0] === 'round_phase_changed')
+      expect(call, 'round_phase_changed handler must be registered').toBeDefined()
+      ;(call![1] as (p: unknown) => void)(payload)
+      return (coordinator as any).roundPhaseBannerEl as HTMLDivElement
+    }
+
+    it('stays hidden when a persistent world starts its inert round', () => {
+      const banner = fireRoundPhase(makeCoordinator(), {
+        round: { persistent: true, phase: 'starting', roundNumber: 1 },
+        previousPhase: 'waiting',
+        nextPhase: 'starting',
+      })
+      // Hosting an Aurelia Frontier session must not flash "GAME START" at the
+      // player: the server runs a round there only as lifecycle scaffolding.
+      expect(banner.textContent).toBe('')
+      expect(banner.style.opacity).toBe('0')
+    })
+
+    it('stays hidden when a persistent round reports its end', () => {
+      const banner = fireRoundPhase(makeCoordinator(), {
+        round: { persistent: true, phase: 'round_end', roundNumber: 1 },
+        previousPhase: 'in_round',
+        nextPhase: 'round_end',
+      })
+      expect(banner.textContent).toBe('')
+      expect(banner.style.opacity).toBe('0')
+    })
+
+    it('announces GAME START for a real arena round', () => {
+      const banner = fireRoundPhase(makeCoordinator(), {
+        round: { phase: 'starting', roundNumber: 1 },
+        previousPhase: 'waiting',
+        nextPhase: 'starting',
+      })
+      expect(banner.textContent).toBe('GAME START')
+      expect(banner.style.opacity).toBe('1')
+    })
+
+    it('announces ROUND OVER when a real arena round ends', () => {
+      const banner = fireRoundPhase(makeCoordinator(), {
+        round: { phase: 'round_end', roundNumber: 1 },
+        previousPhase: 'in_round',
+        nextPhase: 'round_end',
+      })
+      expect(banner.textContent).toBe('ROUND OVER')
+      expect(banner.style.opacity).toBe('1')
+    })
+  })
+})

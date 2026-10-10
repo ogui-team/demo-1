@@ -1,29 +1,43 @@
-﻿export function updateEntities(
+﻿import { ENTITY_COUNT } from './buffers';
+
+/**
+ * Integrates the `pos` region by `dt` and reflects velocity at the bounds.
+ *
+ * The non-null assertions record an invariant established once by
+ * `createBuffers()` (the backing buffer is exactly `TOTAL_BYTES`) rather than
+ * paper over an out-of-range index: a `?? 0` here would turn an OOB write into
+ * an invisible black quad, which is the failure mode this experiment exists to
+ * avoid. Every index is derived from `ENTITY_COUNT`, so none of them can be out
+ * of range in practice.
+ *
+ * Two correctness points, both of which the previous version got wrong:
+ *  - The reflection tests the *post*-integration position. It used to test the
+ *    pre-integration value after the new one was already written, so a particle
+ *    that left the bounds kept travelling outward for a full frame.
+ *  - The position is clamped into the bounds in the same step, so an escape is
+ *    impossible rather than corrected one frame late.
+ */
+export function updateEntities(
   pos: Float32Array,
   vel: Float32Array,
   dt: number,
   bounds = 1.0
 ): void {
-  const n = Math.floor(pos.length / 4);
-  for (let i = 0; i < n; i++) {
-    const base = i * 4;
-    const px = pos[base + 0];
-    const py = pos[base + 1];
-    const pz = pos[base + 2];
-    const vx = vel[base + 0];
-    const vy = vel[base + 1];
-    const vz = vel[base + 2];
-    if (px !== undefined) pos[base + 0] = px + (vx ?? 0) * dt;
-    if (py !== undefined) pos[base + 1] = py + (vy ?? 0) * dt;
-    if (pz !== undefined) pos[base + 2] = pz + (vz ?? 0) * dt;
-    if (px !== undefined && vx !== undefined) {
-      if (px < -bounds || px > bounds) vel[base + 0] = -vx;
+  for (let i = 0; i < ENTITY_COUNT; i++) {
+    const b = i * 4;
+
+    pos[b]! += vel[b]! * dt;
+    pos[b + 1]! += vel[b + 1]! * dt;
+
+    if (pos[b]! < -bounds || pos[b]! > bounds) {
+      const v = vel[b]!;
+      vel[b]! = -v;
+      pos[b]! = pos[b]! > bounds ? bounds : -bounds;
     }
-    if (py !== undefined && vy !== undefined) {
-      if (py < -bounds || py > bounds) vel[base + 1] = -vy;
-    }
-    if (pz !== undefined && vz !== undefined) {
-      if (pz < -bounds || pz > bounds) vel[base + 2] = -vz;
+    if (pos[b + 1]! < -bounds || pos[b + 1]! > bounds) {
+      const v = vel[b + 1]!;
+      vel[b + 1]! = -v;
+      pos[b + 1]! = pos[b + 1]! > bounds ? bounds : -bounds;
     }
   }
 }

@@ -1,0 +1,11 @@
+{
+  "name": "pickup_weapon_bastard_sword",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_sword_bastard",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.4, "height": 0.4, "depth": 0.4 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_bastardSword", "weaponName": "bastardSword", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_bastardSword", "quantity": 1, "prompt": "BASTARD SWORD" },
+  "tags": ["pickup", "weapon", "melee"]
+}

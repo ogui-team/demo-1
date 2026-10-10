@@ -1,0 +1,11 @@
+{
+  "name": "pickup_weapon_soul_lantern_mace",
+  "entityType": "Prefab_PickupWeapon",
+  "assetKey": "model_weapon_mace_soul_lantern",
+  "color": 16777215,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.4, "height": 0.4, "depth": 0.4 } },
+  "pickup": { "pickupKind": "weapon", "itemId": "weapon_soulLanternMace", "weaponName": "soulLanternMace", "autoEquip": true, "autoPickup": true },
+  "interactable": { "interactionType": "item", "pickupable": true, "highlightable": true, "itemId": "weapon_soulLanternMace", "quantity": 1, "prompt": "SOUL-LANTERN MACE" },
+  "tags": ["pickup", "weapon", "melee"]
+}

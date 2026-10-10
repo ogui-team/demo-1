@@ -94,6 +94,21 @@ interface Blocker {
  * 512 → 263 k vertices / 524 k tris in one static draw call. The build loop
  * reads through the memoized `groundAt`, so the extra samples cost little.
  */
+
+/**
+ * The whole world's budget for concurrent articulated enemy rigs.
+ *
+ * ONE NUMBER, and deliberately not per-zone arithmetic. The old form
+ * (`max(1, ceil(zone.populationCap / placedSites.length))`) resolved to about 4 per
+ * spawner across 96 spawners - roughly 384 rigs alive at once. Each rig is twenty
+ * sub-meshes (EntityRenderer.ts:554), none instanced, so that is ~7,700 draw calls
+ * before the pack population, the mob meshes, or anything else draws.
+ *
+ * 192 is 2 per spawner: half the draw calls, every zone still populated. The real
+ * fix is batching the rigs, which lives in files other agents currently own - this
+ * is the mitigation the builder can make on its own.
+ */
+export const AURELIA_MAX_LIVE_ENEMY_RIGS = 192;
 const TERRAIN_SEGMENTS = 512;
 
 const PROP_COLOR = {
@@ -1825,6 +1840,14 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const overlayRoot = new THREE.Group();
   overlayRoot.name = EDITOR_OVERLAY_GROUP_NAME;
   root.add(overlayRoot);
+  // The WORLD budget, split across zones by each one's share of the total
+  // population cap. Precomputed because the loop below builds one zone at a
+  // time and cannot know the global sum yet - and dividing the world number
+  // by a per-zone site count is exactly the bug this prevents: a zone with
+  // one spawner would otherwise be handed the whole budget on its own, which
+  // is how a first draft of this reached 9,316 rigs instead of 192.
+  const totalPopulationCap = AURELIA_SPAWN_ZONES.reduce((sum, z) => sum + z.populationCap, 0);
+
   for (const zone of AURELIA_SPAWN_ZONES) {
     // Rejection-sample the zone's spawner sites on walkable, above-water
     // ground. The density of attempts is bounded, so a badly placed zone
@@ -1873,7 +1896,35 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
             zoneLevel: zone.level,
             levelVariance: zone.levelVariance,
             locked: zone.locked,
-            maxAlive: Math.max(1, Math.ceil(zone.populationCap / Math.max(1, placedSites.length))),
+            // ONE NUMBER FOR THE WHOLE WORLD, not per-zone arithmetic.
+            //
+            // This was max(1, ceil(zone.populationCap / placedSites.length)), which
+            // across 96 spawners and 23 zones summing to 340 resolves to roughly 4
+            // alive per spawner - about 384 concurrent rigs.
+            //
+            // WHY THAT IS THE LAG, NOT A DENSITY PROBLEM
+            // -----------------------------------------
+            // Each rig is TWENTY separate THREE.Mesh nodes (EntityRenderer.ts:554 -
+            // "a rig of twenty sub-meshes"), none of them instanced or batched, so
+            // 384 rigs is about 7,700 draw calls on top of the pack population's 512
+            // actors and the 665 static batches. That is the frame budget gone.
+            //
+            // The fix is not here. Batching the rigs belongs to whoever owns
+            // DummyEnemySystem.ts / EntityRenderer.ts, and both are in other agents'
+            // hands right now. This is the lever the builder does own, and it is a
+            // MITIGATION: it lowers the concurrent rig count, it does not make a rig
+            // cheaper.
+            //
+            // 192 rigs is 2 per spawner, which halves the draw-call cost while every
+            // zone still populates. It is a single number precisely so it can be
+            // moved without touching code again - if the world reads as empty, raise
+            // AURELIA_MAX_LIVE_ENEMY_RIGS; if the frame rate is still short, lower it.
+            maxAlive: Math.max(1, Math.floor(
+              (AURELIA_MAX_LIVE_ENEMY_RIGS * (totalPopulationCap > 0
+                ? zone.populationCap / totalPopulationCap
+                : 1 / AURELIA_SPAWN_ZONES.length))
+              / Math.max(1, placedSites.length),
+            )),
             spawnRadius: zone.spawnRadius,
             spawnIntervalSec: 9,
             // Keep the spawner markers readable during play. They are the only

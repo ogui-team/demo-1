@@ -1,0 +1,142 @@
+# Session Handoff — 2026-10-10 (abends)
+
+Paste everything below the line into a new session.
+
+---
+
+## WHAT THIS SESSION CHANGED — AND HOW TO VERIFY EACH ITEM
+
+Everything below is **tested green** (`356/356 Dateien, 2 927/2 927 Tests`,
+`npm run type-check` clean, `validate:architecture` 0 errors). The
+session's work is **uncommitted** — verify first, then commit. Six parallel
+agents were editing the tree concurrently; nothing of theirs was touched.
+
+### 1. Punkt 12 — Level-Teardown leaked every label's CanvasTexture
+`client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorHelpers.ts`
+now handles sprites *before* the geometry-keyed dispose rule: the module-shared
+sprite quad is no longer disposed, the per-label `CanvasTexture` and
+`SpriteMaterial` are.
+**Verify:** `npx vitest run --config test/vitest.config.ts test/client/engine/runtime/ClientWorldRuntimeCoordinator.levelTeardown.test.ts`
+(3 tests; mutation-checked: branch off → texture dispose 0×).
+
+### 2. Punkt 14 — Flocking (cohesion + alignment) built
+`client/src/2-systems/gameplay/systems/frontier/FrontierCrowdSystem.ts` runs both
+forces in the same 3×3 grid walk, gated by the new
+`FRONTIER_CROWD.flockRadiusMeters` (2.0 = one cell, the walk-completeness
+invariant), folded into the pre-relaxation sum (same clamp, same
+NaN-impossibility). `FrontierPackSystem.fillCrowdFrame` now feeds real headings
+(`cos/sin(mobWanderHeading)`). **Live check:** `?test=crowd` → suite F (F1–F4).
+**Verify:** `npx vitest run --config test/vitest.config.ts test/client/engine/gameplay/FrontierCrowdSystem.flocking.test.ts` (7).
+
+### 3. Punkt 6 + 25 — binary codec built, then MEASURED
+Codec in `packages/shared-contracts/src/snapshot/BinarySnapshotCodec.ts`
+(Uint8Array/DataView, one format both sides), client decode in
+`MultiplayerClient.onmessage` (`binaryType = 'arraybuffer'`).
+**Measured** (see the audit Nachtrag for the table): delta ON −55 %,
+delta+binary −74 %, binary-alone 0 % binary (the completeness guard refuses
+every full-record frame). Flags are **operator env vars**, default off, and
+worth flipping *together*: `SNAPSHOT_ENTITY_DELTA=1 SNAPSHOT_BINARY=1`.
+**Verify:** `npx vitest run --config test/vitest.config.ts test/client/network/SnapshotBinaryCodec.test.ts` (13, mutation-checked ×3).
+**Re-measure:** start a server (`$env:PORT="3999"; npm --prefix server run dev`),
+then `node scripts/measure-snapshot-bandwidth.mjs --url ws://127.0.0.1:3999/ --statusUrl http://127.0.0.1:3999/status --seconds 20 --label "run-name"`.
+Two headless sockets share the IP-derived guest id → one effective client; that
+is documented in the script.
+
+### 4. Verdant Deep corridor removed (unreachable content)
+The four east districts sat in closed-canopy thicket (density 0.51–0.96) under
+the other agent's deliberate forest-gradient change; a full-map search found
+**zero** walkable homes east of verdant-hollow. Zones + their road segments +
+the `elder-grove` loot signature removed; population 400 → 340; save-file mobs
+with dead zone ids are filtered by `GameSession.restorePackMobState` (by design).
+The placement test's disc assertion was replaced by a documented non-assertion
+(thicket is nav-blocked — mobs cannot path there).
+**Verify:** `npx vitest run --config test/vitest.config.ts test/client/AureliaZonePlacement.test.ts test/shared/aurelia-zones.test.ts test/server/FrontierZoneArming.test.ts test/client/AureliaZoneDoubling.test.ts`.
+
+### 5. TerrainHeightProvider fast path revived (real perf bug)
+`buildRegularGridSampler` was dead for every PlaneGeometry (off-by-one
+`candidate` + a regularity check that rejected every real lattice), so each bake
+took the 65² nearest-grid fallback: **109 691 ms → 6 ms** (~18 000×). Editor
+terrain-pen edits were the visible cost.
+**Verify:** `npx vitest run --config test/vitest.config.ts test/client/engine/render/TerrainHeightProvider.shiftGuard.test.ts` (7, ~1 s; was 574 s + 4 timeouts).
+
+### 6. Sun ownership restored + quest/lifecycle/soulstone tails closed
+Aurelia's sun went back to the manual non-casting form (the pinned, measured
+decision: ~21 texels/m camera-following global sun vs ~0.42 at world size).
+`FrontierQuestRuntime` tests: the harness lacked the (now required) `grantXp`
+port. `playerLifecycleRuntime`: level 1 → 2 under the shared curve.
+`SoulstoneStationUI`: a wrong expectation (✕ must stay enabled while cooling)
+plus a missing `afterEach` that let a failed test's panel poison the next.
+**Verify:** `npx vitest run --config test/vitest.config.ts test/client/gameplay/LevelSunOwnership.test.ts test/server/FrontierQuestRuntime.test.ts test/server/playerLifecycleRuntime.test.ts test/client/ui/SoulstoneStationUI.test.ts`.
+
+### 7. Waypoints import fix
+`@shared/contracts/gameplay/frontier-waypoints` → the barrel import: the vitest
+alias is exact-match, so sub-paths didn't resolve in any test (tsc accepted
+them via its wildcard `paths`). Unblocked 6 suites / 300 tests.
+
+## WHAT IS DELIBERATELY NOT DONE
+
+- **Punkte 1 (SoA-vs-OOP), 20 (WebRTC), 29 (IndexedDB VFS), 30 (WASM SIMD):**
+  multi-session structural builds, each needing a design decision first. The
+  audit doc's closing Nachtrag states what each one is waiting for.
+- **Punkte 4, 8, 15, 19, 21, 27, 28:** deliberate non-builds / corrected
+  diagnoses (see the dated Nachträge at the top of
+  `docs/SCALE_AUDIT_30_POINTS.md`).
+- **The flag flip itself** (item 3): an operator/deployment decision; the
+  measurement that justifies it is recorded, and there is no `.env` in-repo to
+  change.
+
+## TREE STATE AT HANDOFF — ONE TRANSIENT BREAKAGE, NOT A REGRESSION
+
+`packages/shared-contracts/src/spatial/aurelia-terrain.ts` is **mid-edit by the
+landforms agent** (git `MM`, committed + working-tree changes, file edited
+within the last hour): a floating-islands feature is half-landed — the type
+(`readonly islands: readonly AureliaIsland[]`), the function `islandHeightAt`,
+and the call site are all in place, but the call passes a **bare `islands`
+identifier** instead of `config.islands`, and `AURELIA_TERRAIN_CONFIG` has **no
+`islands` table** yet. Result: `ReferenceError: islands is not defined` at every
+height query.
+
+While that stands, four suites fail at import or assertion — **all caused by
+that one line, none by this session's work**:
+`AureliaZonePlacement` (×2), `test/shared/aurelia-zones.test.ts` (×1), and
+`playerLifecycleRuntime` (import). DO NOT "fix" the file: the missing table is
+the agent's design decision (what islands, where), and they are typing right
+now. When their table lands, the four suites return to green — they were green
+in this session's last full run (`2 929/2 929`).
+
+Also fixed this session, of the same class and now guarded: a third instance of
+the `@shared/contracts/...` sub-path import (`MountSystem.ts`) broke four
+suites through tsc-accepts / vitest-rejects. Those are green, and the class is
+now closed by a doctrine rule: `shared-contracts-subpath-import`
+(`scripts/validate-agent-doctrine.mjs`, error severity, self-tested in
+`test/runtime/AgentDoctrineValidator.test.ts` — 3 cases: sub-path flagged,
+barrel accepted, other packages untouched). Gate: 0 errors, 24 pre-existing
+warnings.
+
+### 8. World-build profile — where the build's second goes
+`test/client/engine/world/FrontierWorldBuildProfile.test.ts` (new, `--reporter=verbose`)
+builds the world for real and reports the builder's own phase timeline plus
+the scene it produces (meshes / unique geometries / unique materials /
+triangles / colliders).
+**Measured (live tree):** ~1.4 s total, of which **the Stonecrag/heightfield
+bake is 999 ms = 70 %** — (512+1)² = 263 169 vertices, each an analytic height
+plus a forest-density fbm; ~1 M terrain-function evaluations in one pass.
+Roads 14 ms, settlements ~30 ms, forests ~291 ms, lowlands ~350 ms.
+Micro-benchmarks: analytic height 4.0 µs/sample, walkable height 9.1 µs/sample.
+Actionable levers (NOT taken — the builder is the landforms agent's live file):
+`TERRAIN_SEGMENTS` 512 → 256 is a 4× faster bake at ~39 m pitch and affects
+only rendering (collision/walkability stay analytic); `setBakeHeightMemoActive`
+has ZERO callers (a 0.5 m-cell memo built for repeated sampling).
+**Mid-flight note:** while profiling, the landforms agent's floating-islands
+feature was half-landed twice (`islands` undefined in `aurelia-terrain.ts`,
+then a syntactically broken `AureliaFrontierWorldBuilder.ts` head). They landed
+it during this session; the tree is coherent again and the four suites that
+were transiently red are green.
+
+## HOUSEKEEPING
+
+- Nothing committed. `git status` is dirty with this session's work *and* the
+  six agents' concurrent edits — stage only this session's files if committing.
+- The audit's own record lives in `docs/SCALE_AUDIT_30_POINTS.md`; every fix
+  above has a dated Nachtrag there with its proof.
+- Full-suite command: `npx vitest run --config test/vitest.config.ts test/client test/server test/shared test/network`.

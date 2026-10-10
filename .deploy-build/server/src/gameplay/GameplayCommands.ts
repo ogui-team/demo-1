@@ -1,0 +1,577 @@
+import { ABILITY_VALIDATION_PROFILES, type PlayerDebugStatusOverride } from '../rules/AbilityRules';
+import { type GameplayEvent, type PlayerMovementIntent } from './GameplayTypes';
+import { type Vec3 } from '../sessionContracts';
+import { buildDebugStatusOverride, refreshPlayerStatusMovementModifier, type StatusTrackedPlayer } from './StatusRuntime';
+import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
+import { activateWeaponState, ensureWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
+
+export type GameplayCommand =
+  | 'weapon_equip'
+  | 'weapon_reload'
+  | 'player_shoot'
+  | 'use_ability'
+  | 'debug_set_status_movement'
+  /**
+   * Phase 5: accept a quest.
+   *
+   * Separate from `debug_set_status_movement` in the practical sense that this one
+   * is a normal gameplay command a client sends without special permission, and
+   * it inherits the 30/s `GAMEPLAY_COMMAND` rate-limit bucket automatically —
+   * rate limiting is keyed off the MESSAGE TYPE in `index.ts`, not off the command
+   * string.
+   */
+  | 'quest_accept'
+  /** Phase 5: hand a finished quest in and take the reward. */
+  | 'quest_claim'
+  /**
+   * Phase 5: the player entered an NPC's ring, advancing a `visit` objective.
+   *
+   * An INTENT, not an assertion. The client reports where it walked; the session
+   * decides whether that is true, because a client allowed to *claim* a visit
+   * could complete the daily by standing still.
+   */
+  | 'quest_visit'
+  /**
+   * Phase 6: the player activates a waypoint (discovers it).
+   *
+   * An INTENT. The client reports the waypoint id; the session validates the
+   * player's position against the waypoint's interaction radius before crediting
+   * the discovery. This prevents a forged discovery from anywhere on the map.
+   */
+  | 'waypoint_discover'
+  /**
+   * Phase 6: the player teleports from one discovered waypoint to another.
+   *
+   * An INTENT. The client reports the target waypoint id; the session validates
+   * that the player is at a discovered waypoint, the target is discovered, and
+   * the player is not in combat. The actual position write is done here after
+   * validation.
+   */
+  | 'waypoint_teleport'
+  /**
+   * Mount: summon a mount (2s cast, cooldown after dismiss).
+   */
+  | 'mount_summon'
+  /**
+   * Mount: dismiss the current mount.
+   */
+  | 'mount_dismiss'
+  /**
+   * Mount: equip gear in a slot (saddle, barding, saddlebags).
+   */
+  | 'mount_gear_equip'
+  /**
+   * Mount: unequip gear from a slot.
+   */
+  | 'mount_gear_unequip';
+
+export interface GameplayCommandActor extends StatusTrackedPlayer {
+  id: string;
+  dead: boolean;
+  equipment: string[];
+  mana: number;
+  attackSpeed: number;
+  /**
+   * The attacker's outgoing damage scale.
+   *
+   * Declared here, non-optional, because BOTH damage paths in this file depend
+   * on it: the player path via `applyDamage`, and the mob path directly. It was
+   * previously reachable only through the `PlayerState` the session happens to
+   * pass, so the mob path could not read it without the generic constraint
+   * admitting to it — the exact shape of bug where a narrow interface hides a
+   * rule the implementation needs.
+   *
+   * Non-optional matches `PlayerState`, which always populates it from the
+   * archetype. A `?? 1` here would silently paper over a future actor that
+   * forgot to set it.
+   */
+  damageMultiplier: number;
+  pendingMovementIntent?: PlayerMovementIntent | null;
+}
+
+interface GameplayCommandExecutionOptions<TActor extends GameplayCommandActor> {
+  actor: TActor;
+  command: GameplayCommand;
+  data: Record<string, unknown>;
+  weaponStates: Map<string, WeaponRuntimeState>;
+  canUseWeapons: (actor: TActor) => boolean;
+  syncPlayerEntity: (playerId: string) => void;
+  pushGameplayEvent: (event: GameplayEvent) => void;
+  dispatchGameplayCommand: (command: GameplayCommand, data: Record<string, unknown>) => void;
+  sanitizeOrigin: (actor: TActor, raw: unknown) => Vec3;
+  sanitizeDirection: (raw: unknown) => Vec3;
+  sanitizeTimestamp: (raw: unknown) => number;
+  validateHitscan: (playerId: string, weaponId: string, origin: Vec3, direction: Vec3, timestamp: number) => string | null;
+  applyDamage: (targetId: string, amount: number, sourceId: string) => void;
+  /**
+   * Phase 5: accept / turn in a quest.
+   *
+   * Optional for the same reason `resolveMobHit` is — this file must not depend on
+   * the quest runtime, so a PvP session that wires neither keeps working and
+   * simply has no quests. Each port is also the place where the MAP gate lives:
+   * the session answers "not a frontier session" by not wiring them, rather than
+   * this file learning what a map is.
+   *
+   * Both take the player id from `actor`, never from `data`. A command that let a
+   * client name whose quest to accept would be a command any player could use on
+   * anyone else's log.
+   */
+  acceptQuest?: (playerId: string, questId: string) => void;
+  claimQuest?: (playerId: string, questId: string) => void;
+  /**
+   * The player entered an NPC's ring.
+   *
+   * Takes the npc id from the wire and the player id from `actor`, never the
+   * other way round. The port is NOT expected to trust the id: the session checks
+   * the player's own position against `AURELIA_NPCS` before crediting, so a
+   * forged `quest_visit` from a player standing in a field credits nothing.
+   */
+  visitNpc?: (playerId: string, npcId: string) => void;
+  /**
+   * Phase 6: discover a waypoint.
+   *
+   * The client reports the waypoint id; the session validates the player's
+   * position against the waypoint's interaction radius before crediting.
+   * Optional so non-frontier sessions keep working.
+   */
+  discoverWaypoint?: (playerId: string, waypointId: string, playerX: number, playerZ: number) => boolean;
+/**
+   * Phase 6: teleport between waypoints.
+   *
+   * The client reports the target waypoint id; the session validates position,
+   * discovery, and combat lock. The position write is done here.
+   * Optional so non-frontier sessions keep working.
+   */
+  teleportToWaypoint?: (playerId: string, targetWaypointId: string, playerX: number, playerZ: number) => { ok: boolean; message?: string };
+  /**
+   * Raycast the server-authoritative frontier mob population.
+   *
+   * Optional, so this file has no dependency on the pack runtime and every
+   * existing caller and test double keeps working unchanged. When absent, mobs
+   * simply are not shootable — which is the pre-Phase-3 behaviour, and the
+   * right failure direction: a missing hook means "you cannot kill a mob", not
+   * "you can kill anything".
+   */
+  resolveMobHit?: (request: {
+    playerId: string;
+    origin: Vec3;
+    direction: Vec3;
+    weaponId: string;
+    range: number;
+    timestamp: number;
+  }) => { mobIndex: number; mobGeneration: number; mobDistance: number } | null;
+  damageFrontierMob?: (mobIndex: number, amount: number, sourcePlayerId: string) => void;
+  validateAbilityUse: (actor: TActor, abilityId: string, data: Record<string, unknown>, now: number) => { accepted: boolean; cooldownSec: number; manaCost: number };
+  resolveAbilityProjectileTarget: (playerId: string, origin: Vec3, direction: Vec3, range: number, timestamp: number) => string | null;
+  buildAbilityMovementIntent: (actor: TActor, abilityId: string, data: Record<string, unknown>) => PlayerMovementIntent | undefined;
+  applyAbilityMovementStatuses: (actor: TActor, abilityId: string, data: Record<string, unknown>, now: number) => void;
+  readFiniteNumber: (value: unknown) => number | undefined;
+  clamp01: (value: number) => number;
+  allowDebugStatusHooks: boolean;
+  /**
+   * Mount: summon a mount for the player.
+   * Optional — only wired in frontier sessions.
+   */
+  summonMount?: (playerId: string, variantId: string, position: { x: number; y: number; z: number }) => { ok: boolean; mountId?: string; cooldownMs?: number; reason?: string };
+  /**
+   * Mount: dismiss the player's current mount.
+   * Optional — only wired in frontier sessions.
+   */
+  dismissMount?: (playerId: string) => { ok: boolean; cooldownMs?: number; reason?: string };
+  /**
+   * Mount: equip gear in a slot.
+   * Optional — only wired in frontier sessions.
+   */
+  equipMountGear?: (playerId: string, slot: string, gearId: string) => { ok: boolean; reason?: string };
+  /**
+   * Mount: unequip gear from a slot.
+   * Optional — only wired in frontier sessions.
+   */
+  unequipMountGear?: (playerId: string, slot: string) => { ok: boolean; reason?: string };
+  /**
+   * Mount: get the player's current mount state (for sync).
+   * Optional — only wired in frontier sessions.
+   */
+  getMountState?: (playerId: string) => { instanceId: string; variantId: string; position: { x: number; y: number; z: number }; rotation: number; stamina: number; isGalloping: boolean; gear: Record<string, string>; ownerId: string; summonCooldownMs: number } | null;
+}
+
+export function executeGameplayCommand<TActor extends GameplayCommandActor>(options: GameplayCommandExecutionOptions<TActor>): void {
+  const { actor, command, data } = options;
+
+  switch (command) {
+    case 'weapon_equip': {
+      if (actor.dead) break;
+      const weaponId = sanitizeWeaponId(data.weaponId, actor.equipment[0] ?? 'pistol');
+      const weaponState = ensureWeaponState(options.weaponStates, actor.id, weaponId);
+      // Cancel an in-progress reload BEFORE the switch so the OUTGOING
+      // weapon's stashed record doesn't inherit a reload this equip just
+      // cancelled; then swap. `activateWeaponState` stashes the outgoing
+      // weapon's flat numbers and loads the incoming weapon's own — rule
+      // defaults on first use, `-1/-1` for melee, which is exactly what the
+      // HUD's `∞` branch reads. The old code relabelled `equippedWeaponId`
+      // over the shared block, which is how the Frontier Shortsword ended up
+      // displaying the pistol's 12/96.
+      weaponState.isReloading = false;
+      weaponState.reloadEndsAt = 0;
+      activateWeaponState(weaponState, weaponId);
+      actor.equipment = [weaponId, ...actor.equipment.filter((item) => item !== weaponId)];
+      options.syncPlayerEntity(actor.id);
+      options.pushGameplayEvent({
+        type: 'weapon_equip',
+        playerId: actor.id,
+        weaponId,
+        equipment: [...actor.equipment],
+        timestamp: Date.now(),
+      });
+      break;
+    }
+    case 'weapon_reload': {
+      if (!options.canUseWeapons(actor)) break;
+      const weaponId = sanitizeWeaponId(data.weaponId, actor.equipment[0] ?? 'pistol');
+      const weaponState = ensureWeaponState(options.weaponStates, actor.id, weaponId);
+      // The gates below must read the REQUESTED weapon's ammo rather than
+      // whatever the shared block was last labelled with. No-op when the
+      // weapon is already active (the normal case).
+      activateWeaponState(weaponState, weaponId);
+      const rule = getWeaponRule(weaponId);
+      const now = Date.now();
+      if (weaponState.isReloading && weaponState.reloadEndsAt > now) break;
+      // Melee (`magazineSize === -1`) also lands here: `currentAmmo >=
+      // magazineSize` is `-1 >= -1`, so a sword never starts a reload.
+      if (weaponState.currentAmmo >= rule.magazineSize || weaponState.reserveAmmo <= 0) break;
+
+      weaponState.isReloading = true;
+      weaponState.reloadEndsAt = now + Math.round(rule.reloadTime * 1000);
+      options.syncPlayerEntity(actor.id);
+      options.pushGameplayEvent({
+        type: 'weapon_reload',
+        playerId: actor.id,
+        weaponId,
+        timestamp: now,
+      });
+      break;
+    }
+    case 'player_shoot': {
+      if (!options.canUseWeapons(actor)) break;
+      const weaponId = sanitizeWeaponId(data.weapon, actor.equipment[0] ?? 'pistol');
+      const weaponState = ensureWeaponState(options.weaponStates, actor.id, weaponId);
+      activateWeaponState(weaponState, weaponId);
+      const rule = getWeaponRule(weaponId);
+      const now = Date.now();
+      if (weaponState.isReloading && weaponState.reloadEndsAt > now) break;
+
+      const effectiveFireRate = Math.max(0.01, rule.fireRate * Math.max(0.1, actor.attackSpeed || 1));
+      const minIntervalMs = Math.max(40, Math.round((1000 / effectiveFireRate) * 0.85));
+      if (now - weaponState.lastShotAt < minIntervalMs) break;
+
+      // `magazineSize === -1` is the melee/no-magazine sentinel: infinite
+      // use, nothing to drain. The old shared block never took this branch
+      // for a sword — it read the PISTOL's 12 and decremented the pistol on
+      // every swing; and with a melee-first spawn it read `-1` and refused
+      // the attack outright. Both are the same bug from two directions.
+      // `magazineSize === -1` is the melee/no-magazine sentinel: infinite
+      // use, nothing to drain. The old shared block never took this branch
+      // for a sword — it read the PISTOL's 12 and decremented the pistol on
+      // every swing; and with a melee-first spawn it read `-1` and refused
+      // the attack outright. Both are the same bug from two directions.
+      const hasMagazine = rule.magazineSize !== -1;
+      if (hasMagazine && weaponState.currentAmmo <= 0) {
+        if (weaponState.reserveAmmo > 0) {
+          options.dispatchGameplayCommand('weapon_reload', { weaponId });
+        }
+        break;
+      }
+
+      const origin = options.sanitizeOrigin(actor, data.origin);
+      const direction = options.sanitizeDirection(data.direction);
+      const timestamp = options.sanitizeTimestamp(data.timestamp);
+      const shotId = typeof data.shotId === 'string' && data.shotId.trim() ? data.shotId : `shot_${actor.id}_${now}`;
+
+      weaponState.lastShotAt = now;
+      weaponState.isReloading = false;
+      weaponState.reloadEndsAt = 0;
+      if (hasMagazine) {
+        weaponState.currentAmmo = Math.max(0, weaponState.currentAmmo - 1);
+      }
+
+      const hitId = options.validateHitscan(actor.id, weaponId, origin, direction, timestamp);
+      if (hitId) {
+        options.applyDamage(hitId, rule.damage, actor.id);
+      }
+      // Phase 3: server-authoritative frontier mobs are NOT in the collision
+      // authority — deliberately, since putting them there would let them block
+      // player movement, a balance decision nobody has made. That means the
+      // hitscan above cannot see them and returns no hit.
+      //
+      // So the shooting path needs a second raycast. It is a port rather than an
+      // extension, and it is the missing half of "a player can kill a mob".
+      // `resolveMobHit` is injected so this file keeps no knowledge of the pack
+      // runtime; the session supplies the implementation.
+      const mobHit = options.resolveMobHit?.({
+        playerId: actor.id,
+        origin,
+        direction,
+        weaponId,
+        range: rule.range,
+        timestamp,
+      });
+      // Scaled by the same multiplier the PLAYER damage path applies, which
+      // `GameSession.applyDamage` does and the pack path did not.
+      //
+      // This is an asymmetry, not a rounding difference: `applyDamage` looks
+      // up the attacker and multiplies, then `damageFrontierMob` bypasses it
+      // entirely by calling the pack runtime directly. So a player with any
+      // damage buff hit players for more and mobs for less, from the same
+      // trigger pull.
+      //
+      // The multiplier is applied HERE, at the one place both damage paths
+      // pass through, rather than inside `damageFrontierMob` — that port is
+      // also used by the dev/test paths, and duplicating a balance rule into
+      // it would create a second place to forget it.
+      //
+      // Rounded to 2 decimals and clamped at zero, EXACTLY as
+      // `GameSession.applyDamage` does for players. "The same multiplier" is
+      // not the same as "the rule": both numbers come off one trigger pull and
+      // must be on identical footing at the MULTIPLIER stage.
+      //
+      // That stage is where parity is claimed, and only there. The stages
+      // after it are still not symmetric: `applyPlayerDamage` applies
+      // `damageReduction` and consumes armor, and a mob has neither. That is a
+      // deliberate consequence of mobs living outside the collision authority,
+      // and closing it is a balance decision, not a copy-paste — so it is named
+      // here rather than papered over by claiming full equivalence.
+      //
+      // NOT applied here: the client's `enhancementLevel` and
+      // `skillDamageBonus`. Those live in the client's recomputed stat block,
+      // and accepting them from the wire would mean trusting the client with
+      // its own damage numbers. The server owns the weapon table until it
+      // mirrors the smith and skill systems; that gap is a real one and is
+      // recorded rather than papered over by trusting the shooter.
+      //
+      // Hoisted ABOVE the `if`, because the hit-feedback event below reports the
+      // same figure. Declaring it inside the block and reading it in the event
+      // spread is a block-scope error: a compile failure, and at runtime a
+      // `ReferenceError` on every single mob hit.
+      const scaledDamage = Math.max(0, Math.round(rule.damage * actor.damageMultiplier * 100) / 100);
+      if (mobHit) {
+        options.damageFrontierMob?.(mobHit.mobIndex, scaledDamage, actor.id);
+      }
+
+      options.syncPlayerEntity(actor.id);
+      options.pushGameplayEvent({
+        type: 'player_shoot',
+        shooterId: actor.id,
+        weaponId,
+        origin,
+        direction,
+        hitId,
+        shotId,
+        timestamp,
+        // Phase 3: the mob result travels back on the shot that caused it.
+        //
+        // A separate `mob_hit` event would be cleaner in isolation, but it
+        // costs a second packet per trigger pull and — worse — it can arrive
+        // after the *next* shot, so a fast weapon pairs the wrong hit with the
+        // wrong shot. The shotId is already the correlation key; reusing it means
+        // the client can drop a hit that arrives after its shot was superseded.
+        //
+        // Only the SHOOTER is told. Broadcasting a hit confirmation for every
+        // bullet in a firefight is noise; the mob's HP reaches everyone through
+        // the snapshot, which is the only thing they act on.
+        //
+        // The generation rides along so the client can recognise a confirmation
+        // for a mob that died mid-flight and whose slot has since been refilled.
+        ...(mobHit
+          ? {
+              mobHit: {
+                mobIndex: mobHit.mobIndex,
+                mobGeneration: mobHit.mobGeneration,
+                mobDistance: mobHit.mobDistance,
+                // The SAME number that was applied above, not the raw weapon
+                // table value. Reporting the pre-multiplier figure meant a
+                // buffed shooter's hit marker read lower than the damage the
+                // mob actually took — the client was told one thing and the
+                // mob's HP bar did another, from one trigger pull.
+                damage: scaledDamage,
+              },
+            }
+          : {}),
+      });
+      break;
+    }
+    case 'use_ability': {
+      if (actor.dead) break;
+      const abilityId = typeof data.abilityId === 'string' ? data.abilityId.trim() : '';
+      if (!abilityId) break;
+
+      const now = Date.now();
+      const validation = options.validateAbilityUse(actor, abilityId, data, now);
+      if (!validation.accepted) break;
+
+      actor.mana = Math.max(0, actor.mana - validation.manaCost);
+      const movementIntent = options.buildAbilityMovementIntent(actor, abilityId, data);
+      if (movementIntent) {
+        actor.pendingMovementIntent = movementIntent;
+      }
+
+      const profile = ABILITY_VALIDATION_PROFILES[abilityId];
+      let hitId: string | null = null;
+      if (profile?.delivery === 'Projectile') {
+        const origin = options.sanitizeOrigin(actor, data.origin);
+        const direction = options.sanitizeDirection(data.direction);
+        const range = profile.maxRange ?? 0;
+        hitId = options.resolveAbilityProjectileTarget(actor.id, origin, direction, range, now);
+        if (hitId) {
+          options.applyDamage(hitId, 25, actor.id);
+        }
+      }
+
+      options.applyAbilityMovementStatuses(actor, abilityId, data, now);
+      options.syncPlayerEntity(actor.id);
+      options.pushGameplayEvent({
+        type: 'use_ability',
+        playerId: actor.id,
+        abilityId,
+        cooldown: validation.cooldownSec,
+        movementIntent,
+        hitId,
+        timestamp: now,
+      });
+      break;
+    }
+    case 'debug_set_status_movement': {
+      if (!options.allowDebugStatusHooks) break;
+      actor.debugStatusOverride = buildDebugStatusOverride(data, options.readFiniteNumber, options.clamp01);
+      refreshPlayerStatusMovementModifier(actor, Date.now());
+      options.syncPlayerEntity(actor.id);
+      break;
+    }
+    case 'quest_accept': {
+      // A dead player cannot walk to a bounty board, so acceptance is refused.
+      // NOT refused on the claim side as well: a player who is killed by the
+      // finishing blow arrives here dead with a completed quest, and refusing
+      // that turn-in would mean the reward is only collectable by not dying —
+      // which is a strange tax on a quest that was already earned.
+      if (actor.dead) break;
+      const questId = sanitizeQuestId(data.questId);
+      if (!questId) break;
+      options.acceptQuest?.(actor.id, questId);
+      break;
+    }
+    case 'quest_claim': {
+      const questId = sanitizeQuestId(data.questId);
+      if (!questId) break;
+      options.claimQuest?.(actor.id, questId);
+      break;
+    }
+    case 'quest_visit': {
+      // NOT gated on `actor.dead`. A visit is "this player was standing here",
+      // and a player who got killed by the walk to the smith still walked to the
+      // smith. Gating it would make the daily require surviving the approach.
+      const npcId = sanitizeQuestId(data.npcId);
+      if (!npcId) break;
+      options.visitNpc?.(actor.id, npcId);
+      break;
+    }
+    case 'waypoint_discover': {
+      // An intent — validate position before crediting discovery.
+      // Not gated on actor.dead: a player who dies at the waypoint still discovered it.
+      const waypointId = typeof data.waypointId === 'string' ? data.waypointId.trim() : '';
+      const playerX = options.readFiniteNumber(data.x);
+      const playerZ = options.readFiniteNumber(data.z);
+      if (!waypointId || playerX === undefined || playerZ === undefined) break;
+      options.discoverWaypoint?.(actor.id, waypointId, playerX, playerZ);
+      break;
+    }
+    case 'waypoint_teleport': {
+      // An intent — validate position, discovery, and combat lock before teleporting.
+      if (actor.dead) break;
+      const targetWaypointId = typeof data.targetWaypointId === 'string' ? data.targetWaypointId.trim() : '';
+      const playerX = options.readFiniteNumber(data.x);
+      const playerZ = options.readFiniteNumber(data.z);
+      if (!targetWaypointId || playerX === undefined || playerZ === undefined) break;
+      options.teleportToWaypoint?.(actor.id, targetWaypointId, playerX, playerZ);
+      break;
+    }
+    case 'mount_summon': {
+      // Mount summon: player requests to summon a mount.
+      // The session validates combat lock, cooldown, and spawns the mount.
+      if (actor.dead) break;
+      const variantId = typeof data.variantId === 'string' ? data.variantId.trim() : '';
+      if (!variantId) break;
+      const position = data.position as { x: number; y: number; z: number } | undefined;
+      if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) break;
+      options.summonMount?.(actor.id, variantId, position);
+      break;
+    }
+    case 'mount_dismiss': {
+      // Mount dismiss: player requests to dismiss their current mount.
+      if (actor.dead) break;
+      options.dismissMount?.(actor.id);
+      break;
+    }
+    case 'mount_gear_equip': {
+      // Mount gear equip: player equips gear in a slot (saddle, barding, saddlebags).
+      if (actor.dead) break;
+      const slot = typeof data.slot === 'string' ? data.slot.trim() : '';
+      const gearId = typeof data.gearId === 'string' ? data.gearId.trim() : '';
+      if (!slot || !gearId) break;
+      options.equipMountGear?.(actor.id, slot, gearId);
+      break;
+    }
+    case 'mount_gear_unequip': {
+      // Mount gear unequip: player removes gear from a slot.
+      if (actor.dead) break;
+      const slot = typeof data.slot === 'string' ? data.slot.trim() : '';
+      if (!slot) break;
+      options.unequipMountGear?.(actor.id, slot);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/**
+ * A quest id off the wire.
+ *
+ * CLIENT-SUPPLIED AND USED AS A MAP KEY, so it gets the same treatment as a
+ * weapon id: trimmed, and length-bounded. `recordKill` and `getState` iterate
+ * `definitions`, not the wire string, so a long id cannot blow anything up on its
+ * own — but an unbounded string becomes a Map key, an object key in a broadcast
+ * payload, and a string in a log line, once per attempt. An empty result REFUSES
+ * rather than passing `''` on, because `''` is a real key and "the client sent
+ * nothing" and "the client named a quest the empty string" should not be the same
+ * code path.
+ *
+ * This does NOT validate that the id exists. `acceptQuest`/`claimQuest` own that,
+ * because they are the ones that can answer `unknown-quest` meaningfully — and a
+ * refusal here could not be told apart from a game that simply has no quests.
+ */
+function sanitizeQuestId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  // 64 is far above any authored id (`frontier_kill_canopy…` was 31) and far
+  // below anything a player would notice being truncated.
+  if (trimmed.length === 0 || trimmed.length > 64) return null;
+  return trimmed;
+}
+
+export function mapLegacyGameplayAction(action: string): Exclude<GameplayCommand, 'debug_set_status_movement'> | null {
+  switch (action) {
+    case 'WEAPON_EQUIP':
+      return 'weapon_equip';
+    case 'WEAPON_RELOAD':
+      return 'weapon_reload';
+    case 'PLAYER_SHOOT':
+      return 'player_shoot';
+    case 'USE_ABILITY':
+      return 'use_ability';
+    case 'WAYPOINT_DISCOVER':
+      return 'waypoint_discover';
+    case 'WAYPOINT_TELEPORT':
+      return 'waypoint_teleport';
+    default:
+      return null;
+  }
+}

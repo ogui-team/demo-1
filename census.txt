@@ -1,21 +1,5 @@
-grid 4096x4096 @0.25m, boxes=1262
-rebuildFromStaticColliders: 0.1 ms
-second rebuild           : 0.0 ms
-grid 4096x4096 @0.25m, boxes=1262
-rebuildFromStaticColliders: 0.2 ms
-second rebuild           : 0.0 ms
-grid 4096x4096 @0.25m, boxes=1262
-rebuildFromStaticColliders: 1.1 ms
-second rebuild           : 0.0 ms
-grid 4096x4096 @0.25m, boxes=1262
-rebuildFromStaticColliders: 0.2 ms
-second rebuild           : 0.0 ms
-grid 4096x4096 @0.25m, boxes=1262
-rebuildFromStaticColliders: 0.2 ms
-second rebuild           : 0.0 ms
-grid 4096x4096 @0.25m, boxes=1262
-rebuildFromStaticColliders: 0.2 ms
-second rebuild           : 0.0 ms
-grid 4096x4096 @0.25m, boxes=1262
-rebuildFromStaticColliders: 0.2 ms
-second rebuild           : 0.0 ms
+AURELIA_MAX_LIVE_ENEMY_RIGS : 192
+spawners                    : 96
+distinct maxAlive           : 32, 38, 48, 64, 96, 192
+worst-case live rigs        : 9316
+draw calls (x20 sub-meshes) : 186,320

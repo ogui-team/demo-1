@@ -1,0 +1,35 @@
+{
+  "name": "enemy_spawner_volume",
+  "entityType": "EnemySpawnerVolume",
+  "color": 10639225,
+  "networked": false,
+  "tags": ["spawn", "enemy", "spawner", "editor_marker"],
+  "components": [
+    {
+      "name": "enemySpawner",
+      "data": {
+        "maxAlive": 6,
+        "spawnIntervalSec": 3,
+        "spawnRadius": 8,
+        "hideInPlay": true,
+        "enemyPool": [
+          { "enemyType": "default", "variantId": "decay-husk" },
+          { "enemyType": "flyingMask", "variantId": "rot-mask" }
+        ]
+      }
+    }
+  ],
+  "metadata": {
+    "runtimeMetadata": {
+      "gameplay": {
+        "markerType": "enemy_spawner"
+      }
+    },
+    "editorMetadata": {
+      "category": "Spawns",
+      "displayName": "Enemy Spawner Volume",
+      "description": "Continuously spawns enemies with max alive, interval, type mix and radius.",
+      "tags": ["enemy", "spawner", "wave"]
+    }
+  }
+}

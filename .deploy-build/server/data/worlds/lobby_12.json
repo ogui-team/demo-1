@@ -1,0 +1,4858 @@
+{
+  "schema": "aurelia.frontier.world",
+  "version": 1,
+  "savedAtMs": 1791295083782,
+  "roomId": "lobby_12",
+  "state": {
+    "slotGeneration": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "mobs": [
+      {
+        "index": 0,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "sunwell-meadow",
+        "position": {
+          "x": 202.89863684475273,
+          "y": 2.589957998171383,
+          "z": 146.4690125744145
+        },
+        "spawnPosition": {
+          "x": 200.44060064692252,
+          "y": 2.845542416611273,
+          "z": 144.74910456168016
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.533979240745463,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.59583333333464,
+        "wanderRadius": 4
+      },
+      {
+        "index": 1,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "sunwell-meadow",
+        "position": {
+          "x": 209.5154511857768,
+          "y": 2.510080637872486,
+          "z": 125.26715227410524
+        },
+        "spawnPosition": {
+          "x": 208.39720356628547,
+          "y": 2.598626603458435,
+          "z": 122.48225118607617
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.955151126242611,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 132.71666666666442,
+        "wanderPhase": 52.420796333334884,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 2,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "sunwell-meadow",
+        "position": {
+          "x": 217.72539425696567,
+          "y": 1.1742147906090281,
+          "z": 131.1352337693027
+        },
+        "spawnPosition": {
+          "x": 218.88154811967323,
+          "y": 0.9307955737933098,
+          "z": 133.9035097835176
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.172248794384899,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 132.6499999999977,
+        "wanderPhase": 55.67825933333588,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 3,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "sunwell-meadow",
+        "position": {
+          "x": 206.2895235316108,
+          "y": 2.816365245746119,
+          "z": 124.66023627121416
+        },
+        "spawnPosition": {
+          "x": 208.47447662689586,
+          "y": 2.6438361957059273,
+          "z": 128.83810325810427
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.6815563166317797,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 131.01666666666307,
+        "wanderPhase": 49.85837035948784,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 4,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "sunwell-meadow",
+        "position": {
+          "x": 217.55290781506145,
+          "y": 0.6705901116474771,
+          "z": 145.06191128334876
+        },
+        "spawnPosition": {
+          "x": 220.44412278348366,
+          "y": 0.30436892098258694,
+          "z": 145.86137165314844
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.266754994274058,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.91250002615606,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 6,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "sunwell-meadow",
+        "position": {
+          "x": 202.7521478111116,
+          "y": 2.7636257084619764,
+          "z": 143.53591946944857
+        },
+        "spawnPosition": {
+          "x": 203.6490046105109,
+          "y": 2.522963710743313,
+          "z": 146.39638029521404
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.2639164267849992,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 127.0333333333274,
+        "wanderPhase": 49.701740718974875,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 7,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "sunwell-meadow",
+        "position": {
+          "x": 207.86321934413243,
+          "y": 2.3692805828716827,
+          "z": 114.70966702972348
+        },
+        "spawnPosition": {
+          "x": 210.755048579465,
+          "y": 1.9034353233831673,
+          "z": 113.91132550223864
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.27227552185204734,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 130.916666666663,
+        "wanderPhase": 53.85753705230948,
+        "wanderRadius": 4
+      },
+      {
+        "index": 8,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -244.2158797569028,
+          "y": 0.8309992777873662,
+          "z": 266.934451422327
+        },
+        "spawnPosition": {
+          "x": -246.48252154261033,
+          "y": 0.8990581974120172,
+          "z": 264.9691625045923
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.4302004542016524,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.945981411795984,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 9,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -259.55946447782003,
+          "y": 1.3258741289021363,
+          "z": 269.8306638412982
+        },
+        "spawnPosition": {
+          "x": -256.59643368706713,
+          "y": 1.2515272317418802,
+          "z": 269.3611500788709
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.1600675115400656,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.345944411796715,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 10,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -276.425650354394,
+          "y": 1.4,
+          "z": 249.50085122715217
+        },
+        "spawnPosition": {
+          "x": -278.093908722456,
+          "y": 1.4,
+          "z": 251.994152655474
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.1575485721923813,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.74590741179745,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 11,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -284.87129889853236,
+          "y": 1.4,
+          "z": 264.8011204635882
+        },
+        "spawnPosition": {
+          "x": -285.2374992857216,
+          "y": 1.4,
+          "z": 260.81792720040966
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.6653925642341743,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.86268510461668,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 12,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -273.40235393838327,
+          "y": 1.4,
+          "z": 269.0401413814064
+        },
+        "spawnPosition": {
+          "x": -269.8644095363027,
+          "y": 1.4,
+          "z": 272.7385517130553
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.7938812856798759,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.26264810461741,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 13,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -261.3753375551822,
+          "y": 1.3394276815081705,
+          "z": 285.8910369992258
+        },
+        "spawnPosition": {
+          "x": -264.0493487731328,
+          "y": 1.370874390236654,
+          "z": 286.6540864456481
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.922218011518487,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.66261110461814,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 14,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -243.40059216121531,
+          "y": 0.7654794184170798,
+          "z": 254.93167195841323
+        },
+        "spawnPosition": {
+          "x": -240.57991436321163,
+          "y": 0.6746893787113463,
+          "z": 253.91000553500555
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.35042377672172187,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.77938879743737,
+        "wanderRadius": 4
+      },
+      {
+        "index": 15,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -254.44789346672027,
+          "y": 1.1629094195703196,
+          "z": 257.33757604174025
+        },
+        "spawnPosition": {
+          "x": -255.1472702168572,
+          "y": 1.1954515025593841,
+          "z": 260.2549203265739
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.803169931440369,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.17935179743811,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 16,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -257.74515446738104,
+          "y": 1.1972867658358644,
+          "z": 247.90214228413274
+        },
+        "spawnPosition": {
+          "x": -259.5099466091729,
+          "y": 1.2119718321390685,
+          "z": 244.31249688124032
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.030645521945945,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.296129490257336,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 17,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -265.6655709330124,
+          "y": 1.3997657901896652,
+          "z": 266.93080097706815
+        },
+        "spawnPosition": {
+          "x": -262.8340090546245,
+          "y": 1.3810123012887467,
+          "z": 267.42546208897613
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.08925600833926398,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.69609249025807,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 18,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -238.9635435087526,
+          "y": 0.6727403350883894,
+          "z": 266.08354571389566
+        },
+        "spawnPosition": {
+          "x": -241.2803686878799,
+          "y": 0.7482290185360639,
+          "z": 267.9889543225329
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.45031045837676,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.0960554902588,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 19,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -264.4217975011576,
+          "y": 1.3902030490495552,
+          "z": 277.5755028593528
+        },
+        "spawnPosition": {
+          "x": -263.36732073253705,
+          "y": 1.3847887293067849,
+          "z": 273.4268256253656
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.34525344848296,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.212833183078025,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 20,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -259.2357640463144,
+          "y": 1.3060010685129044,
+          "z": 285.60809316989423
+        },
+        "spawnPosition": {
+          "x": -257.62573414437117,
+          "y": 1.2775822178938872,
+          "z": 287.78677104260146
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.8660186463002355,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.61279618307876,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 21,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "willowmere-orchard",
+        "position": {
+          "x": -268.9661731919652,
+          "y": 1.4,
+          "z": 275.65492930176964
+        },
+        "spawnPosition": {
+          "x": -271.17292293434605,
+          "y": 1.4,
+          "z": 273.6226200006607
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.4002386982609476,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.729573875897984,
+        "wanderRadius": 4
+      },
+      {
+        "index": 22,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 33.96583276949718,
+          "y": 0.6070022198215623,
+          "z": 311.29963568452104
+        },
+        "spawnPosition": {
+          "x": 36.87717186548927,
+          "y": 0.5838417278486155,
+          "z": 310.57566732676503
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.2466449900990089,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.129536875898715,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 23,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 3.407234767835175,
+          "y": 1.3059672748940383,
+          "z": 335.6927896116513
+        },
+        "spawnPosition": {
+          "x": 1.0350198679374998,
+          "y": 1.363810374070118,
+          "z": 338.913448223013
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.2027248636961287,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.529499875899454,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 24,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": -8.9980600089917,
+          "y": 1.7482021912998431,
+          "z": 319.3158790280545
+        },
+        "spawnPosition": {
+          "x": -9.89812794856326,
+          "y": 1.765014456847671,
+          "z": 315.41845457117813
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.800673081944108,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.64627756871869,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 25,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 4.815521298110577,
+          "y": 1.2729559082203847,
+          "z": 331.35121456371365
+        },
+        "spawnPosition": {
+          "x": 7.574316069101945,
+          "y": 1.175457411968511,
+          "z": 332.52905678067555
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.40049553683738115,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.04624056871942,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 26,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 33.48791347855515,
+          "y": 0.6976040513983027,
+          "z": 321.4855876731792
+        },
+        "spawnPosition": {
+          "x": 29.047018185382107,
+          "y": 0.7255258033386657,
+          "z": 322.2535852419912
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.9111286413276685,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.44620356872015,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 27,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 16.72621215632544,
+          "y": 0.7054018152656985,
+          "z": 301.3658718056354
+        },
+        "spawnPosition": {
+          "x": 18.660250125522996,
+          "y": 0.6197330563652411,
+          "z": 297.8648253311499
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.069080482864901,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.56298126153938,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 28,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 16.201966800939307,
+          "y": 0.9692693352993695,
+          "z": 337.2912846837543
+        },
+        "spawnPosition": {
+          "x": 15.415508217558076,
+          "y": 1.000391080765221,
+          "z": 340.18636817434606
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.8331316873811054,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.96294426154011,
+        "wanderRadius": 4
+      },
+      {
+        "index": 29,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 26.465481374628116,
+          "y": 0.7693088593122754,
+          "z": 325.42680978347965
+        },
+        "spawnPosition": {
+          "x": 24.762997826374686,
+          "y": 0.7546554676329217,
+          "z": 323.5422059794334
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.400897333186501,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.07972195435934,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 30,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 20.235484031210156,
+          "y": 0.9089746750755158,
+          "z": 335.4318946476235
+        },
+        "spawnPosition": {
+          "x": 24.187023966785976,
+          "y": 0.9087267042820146,
+          "z": 336.0526825017141
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.15290994215678835,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.47968495436007,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 31,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": -1.670221936101158,
+          "y": 1.5295747877932995,
+          "z": 324.886307304834
+        },
+        "spawnPosition": {
+          "x": -4.7141333391855476,
+          "y": 1.6182041674226482,
+          "z": 327.4814263893999
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.4326973036980633,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.879647954360806,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 32,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 8.2376616107173,
+          "y": 0.8841061377674184,
+          "z": 294.8311512679273
+        },
+        "spawnPosition": {
+          "x": 8.011383136273116,
+          "y": 0.8210592979908257,
+          "z": 291.83998779387343
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.6493193847019336,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.99642564718003,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 33,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "greenford-fields",
+        "position": {
+          "x": 36.776575359973705,
+          "y": 0.737688873631109,
+          "z": 326.1999805537216
+        },
+        "spawnPosition": {
+          "x": 39.04813552221068,
+          "y": 0.753256738194231,
+          "z": 328.15831760334277
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.708185615024842,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.396388647180764,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 34,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 39.003995108551514,
+          "y": 0.3,
+          "z": 38.98478834910584
+        },
+        "spawnPosition": {
+          "x": 35.00556882663332,
+          "y": 0.3,
+          "z": 38.88207267758595
+        },
+        "rotation": {
+          "x": 0,
+          "y": 3.118893899626152,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.796351647181496,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 35,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "old-road",
+        "position": {
+          "x": 51.4048530584505,
+          "y": 0.3,
+          "z": 25.910483209106992
+        },
+        "spawnPosition": {
+          "x": 54.336573617000255,
+          "y": 0.3,
+          "z": 25.274055611145428
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.21668323415831373,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.91312934000072,
+        "wanderRadius": 4
+      },
+      {
+        "index": 36,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "old-road",
+        "position": {
+          "x": 90.5625059019681,
+          "y": 0.12465711252129369,
+          "z": 38.37423298044963
+        },
+        "spawnPosition": {
+          "x": 89.30004967487493,
+          "y": 0.12890537205121,
+          "z": 41.73193809006364
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.069790683695609,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.313092340001454,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 37,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "old-road",
+        "position": {
+          "x": 84.77004437402192,
+          "y": 0.2191765441445932,
+          "z": 55.941769564156296
+        },
+        "spawnPosition": {
+          "x": 83.32537820611567,
+          "y": 0.1778055608501048,
+          "z": 53.31252360697312
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.076141890516129,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.42987003282069,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 38,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 44.280385380447434,
+          "y": 0,
+          "z": 61.41698431077943
+        },
+        "spawnPosition": {
+          "x": 47.98638230455504,
+          "y": 0.0007358309179156253,
+          "z": 62.922184128547954
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.38288238215866915,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.82983303282141,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 39,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "old-road",
+        "position": {
+          "x": 72.91298430708834,
+          "y": 0,
+          "z": 21.10224479214847
+        },
+        "spawnPosition": {
+          "x": 69.71273478048968,
+          "y": 0,
+          "z": 22.755702412266718
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.654204206803188,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.22979603282215,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 40,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 74.3366138744375,
+          "y": 0.0007881070319135652,
+          "z": 27.64344777394161
+        },
+        "spawnPosition": {
+          "x": 76.16076956211658,
+          "y": 0.0013585882192564958,
+          "z": 23.630199488429426
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.1987112259024102,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.34657372564138,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 41,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 56.23466422511432,
+          "y": 0.002886289574647316,
+          "z": 57.19383922311296
+        },
+        "spawnPosition": {
+          "x": 57.46750478137244,
+          "y": 0.015535486384986696,
+          "z": 60.26350433737727
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.0499995032378182,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.74653672564211,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 42,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "old-road",
+        "position": {
+          "x": 46.823861712402476,
+          "y": 0.3,
+          "z": 41.235508467019855
+        },
+        "spawnPosition": {
+          "x": 44.90781072816553,
+          "y": 0.3,
+          "z": 38.92709469417175
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.2664981556977066,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.86331441846134,
+        "wanderRadius": 4
+      },
+      {
+        "index": 43,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 29.58891990612274,
+          "y": 0.3,
+          "z": 38.34570584885037
+        },
+        "spawnPosition": {
+          "x": 33.54778761545221,
+          "y": 0.3,
+          "z": 38.91790496669823
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.14062533293949514,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.26327741846207,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 44,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 64.07576317535565,
+          "y": 0.08690232815565951,
+          "z": 65.14155143806948
+        },
+        "spawnPosition": {
+          "x": 60.807809272467175,
+          "y": 0.08084484422376675,
+          "z": 67.645265193287
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.351530605755666,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.6632404184628,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 45,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 81.6912984523453,
+          "y": 0.2566812786956605,
+          "z": 63.91721319043312
+        },
+        "spawnPosition": {
+          "x": 81.31895924595196,
+          "y": 0.21721393674712597,
+          "z": 59.93457547049324
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.6669325393807084,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.78001811128203,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 46,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 52.34047020308254,
+          "y": 0,
+          "z": 51.89400527468284
+        },
+        "spawnPosition": {
+          "x": 55.51309117619225,
+          "y": 0,
+          "z": 54.33006920167521
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.6519034424319126,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.17998111128276,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 47,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "old-road",
+        "position": {
+          "x": 60.529479104240565,
+          "y": 0.06694105175299048,
+          "z": 66.09475517718768
+        },
+        "spawnPosition": {
+          "x": 59.150796517947384,
+          "y": 0.06330062197966457,
+          "z": 66.91799654496253
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.7538549842959936,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.579944111283496,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 48,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 66.16573478231044,
+          "y": 0,
+          "z": 30.08058182793
+        },
+        "spawnPosition": {
+          "x": 68.2441125367427,
+          "y": 0,
+          "z": 26.681744275201083
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.9380231889270333,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.69672180410274,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 49,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "old-road",
+        "position": {
+          "x": 60.44087244879122,
+          "y": 0.03377954528918148,
+          "z": 61.086377948972114
+        },
+        "spawnPosition": {
+          "x": 57.666527422141385,
+          "y": 0.033235347814118965,
+          "z": 63.70575876988515
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.384714605742162,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.09668480410347,
+        "wanderRadius": 4
+      },
+      {
+        "index": 50,
+        "generation": 1,
+        "archetypeId": "pack_common_low",
+        "zoneId": "old-road",
+        "position": {
+          "x": 64.66260212945875,
+          "y": 0,
+          "z": 28.79118111079918
+        },
+        "spawnPosition": {
+          "x": 63.15287682126994,
+          "y": 0,
+          "z": 26.482601443974243
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.218455078964907,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.213462496922695,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 51,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "old-road",
+        "position": {
+          "x": 88.54485532311061,
+          "y": 0.10927673585573189,
+          "z": 38.631904520120216
+        },
+        "spawnPosition": {
+          "x": 92.56855062340378,
+          "y": 0.14376268901045872,
+          "z": 39.04221016172244
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.2825688702875499,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.613425496923426,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 52,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 50.57252229413056,
+          "y": 0.148010643530457,
+          "z": 86.86343650979782
+        },
+        "spawnPosition": {
+          "x": 46.139589911042066,
+          "y": 0.1054072835647237,
+          "z": 88.09006778045823
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.637576567538002,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.01338849692416,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 53,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 50.487418695615744,
+          "y": 0.11864049470920776,
+          "z": 101.80722031390684
+        },
+        "spawnPosition": {
+          "x": 52.26027558763867,
+          "y": 0.1473430348754171,
+          "z": 97.11205228667532
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.2719615812472167,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.13016618974339,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 54,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 51.23955174237321,
+          "y": 0.10326998937732293,
+          "z": 107.79653243672522
+        },
+        "spawnPosition": {
+          "x": 53.88519909562799,
+          "y": 0.09264604420694877,
+          "z": 112.13687335017397
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.0572808633079118,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.530129189744116,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 55,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 45.500934336183384,
+          "y": 0.052219000786678904,
+          "z": 76.44508208355792
+        },
+        "spawnPosition": {
+          "x": 40.799854606667566,
+          "y": 0.02612293539693633,
+          "z": 75.51708515571335
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.913050691913381,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.646906882563336,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 56,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 12.564540610257884,
+          "y": 0.010699675805913626,
+          "z": 104.97738863322532
+        },
+        "spawnPosition": {
+          "x": 16.164747076008172,
+          "y": -0.0015293178322678721,
+          "z": 106.23111413463899
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.332186788509438,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.04686988256408,
+        "wanderRadius": 4
+      },
+      {
+        "index": 57,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 34.04310351895781,
+          "y": 0.03726866826051917,
+          "z": 86.09994510461843
+        },
+        "spawnPosition": {
+          "x": 31.21951655288443,
+          "y": 0.03839626848851216,
+          "z": 89.10634409096534
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.3599880005408957,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.4468328825648,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 58,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 52.92297640052826,
+          "y": 0.11678059285487914,
+          "z": 106.49704844630163
+        },
+        "spawnPosition": {
+          "x": 52.10011144735134,
+          "y": 0.12508026611298406,
+          "z": 102.62030157877686
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.7702054826278595,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.56361057538404,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 59,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 47.34162910167436,
+          "y": 0.11661456452570351,
+          "z": 88.06077314952225
+        },
+        "spawnPosition": {
+          "x": 50.568137699597756,
+          "y": 0.15109051191973516,
+          "z": 89.99036631582919
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.48075372292918,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.96357357538476,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 60,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 24.09382869845735,
+          "y": 0.009175161905044804,
+          "z": 81.41395215045392
+        },
+        "spawnPosition": {
+          "x": 19.61372324576697,
+          "y": 0.007928237905737323,
+          "z": 82.54644245409601
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.9118127162896474,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.3635365753855,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 61,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 40.169108004697335,
+          "y": 0.07238629439625778,
+          "z": 102.22451358215947
+        },
+        "spawnPosition": {
+          "x": 43.62358999388551,
+          "y": 0.0905325556579646,
+          "z": 97.92089956954726
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.9449519854530775,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.48031426820472,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 62,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 34.77176941393413,
+          "y": 0.05478030705977345,
+          "z": 101.39436277880056
+        },
+        "spawnPosition": {
+          "x": 36.034707191090014,
+          "y": 0.050021674603725495,
+          "z": 105.18693511833973
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.2480004002753147,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.88027726820546,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 63,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 59.748461307941724,
+          "y": 0.22756858478276146,
+          "z": 99.91289334422363
+        },
+        "spawnPosition": {
+          "x": 59.20171151727171,
+          "y": 0.25024611493195814,
+          "z": 96.14004575979516
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.717628133029919,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.99705496102468,
+        "wanderRadius": 4
+      },
+      {
+        "index": 64,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 16.036744224280106,
+          "y": -0.006894661473834374,
+          "z": 107.46937528351987
+        },
+        "spawnPosition": {
+          "x": 20.12828251268645,
+          "y": -0.009531602245191367,
+          "z": 109.50832915193519
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.4593974945842009,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.397017961025426,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 65,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 61.84973573703512,
+          "y": 0.2837567761519809,
+          "z": 89.49164342636817
+        },
+        "spawnPosition": {
+          "x": 58.39757528213528,
+          "y": 0.251263827419709,
+          "z": 91.90978824633677
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.5116538207372114,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.79698096102617,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 66,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 22.3958621460771,
+          "y": 0.010119457509455976,
+          "z": 82.5964939946375
+        },
+        "spawnPosition": {
+          "x": 23.005561716692192,
+          "y": 0.0024764220997179898,
+          "z": 77.99478154869175
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.4360441395966375,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.913758653845385,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 67,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 33.63059039437797,
+          "y": 0.021531871018902277,
+          "z": 80.73898274060103
+        },
+        "spawnPosition": {
+          "x": 35.7027071143998,
+          "y": 0.03491369915062684,
+          "z": 83.51979692626881
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.7127692863749175,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.31372165384613,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 68,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 51.597199949133206,
+          "y": 0.14870752157775058,
+          "z": 95.30088252452796
+        },
+        "spawnPosition": {
+          "x": 47.170872012903494,
+          "y": 0.10688031883481718,
+          "z": 95.68745615785868
+        },
+        "rotation": {
+          "x": 0,
+          "y": 3.1135342028390425,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.71368465384685,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 69,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 34.42505473456949,
+          "y": 0.04655710631121168,
+          "z": 89.20339289218418
+        },
+        "spawnPosition": {
+          "x": 37.9103651314802,
+          "y": 0.052976295358634046,
+          "z": 87.76056536565896
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.8576649047801663,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.830462346666096,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 70,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 54.56425646120967,
+          "y": 0.16216403242328864,
+          "z": 82.5346238509771
+        },
+        "spawnPosition": {
+          "x": 51.46805298417152,
+          "y": 0.14929712985845667,
+          "z": 84.75877317979968
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.5157424689327845,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.230425346666806,
+        "wanderRadius": 4
+      },
+      {
+        "index": 71,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "crownspire-approach",
+        "position": {
+          "x": 48.37780104052258,
+          "y": 0.0186055819803771,
+          "z": 119.96078749860537
+        },
+        "spawnPosition": {
+          "x": 47.54594445585127,
+          "y": 0.04122788036089575,
+          "z": 116.07305548665789
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.7823978366783468,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.347203039486054,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 72,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 362.1910830307318,
+          "y": 1.850795613578628,
+          "z": -274.62292279471416
+        },
+        "spawnPosition": {
+          "x": 366.49975370608445,
+          "y": 1.728065914604931,
+          "z": -274.13899436826193
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.4403418986441268,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.74716603948677,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 73,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 345.0768359456723,
+          "y": 2.2,
+          "z": -277.53890756614146
+        },
+        "spawnPosition": {
+          "x": 340.78622402313596,
+          "y": 2.2,
+          "z": -275.9613563461456
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.7863425588743973,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.14712903948752,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 74,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 370.21172918463805,
+          "y": 1.734049449098249,
+          "z": -259.08556499120493
+        },
+        "spawnPosition": {
+          "x": 372.46227124804153,
+          "y": 1.673455868793515,
+          "z": -263.70986113695534
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.120779848184617,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.26390673230673,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 75,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 369.61189748442456,
+          "y": 1.7617394478795503,
+          "z": -254.61063189433068
+        },
+        "spawnPosition": {
+          "x": 371.4717683719688,
+          "y": 1.749355645418449,
+          "z": -249.81585201901112
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.1978521357165866,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.663869732307475,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 76,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 368.27160406457284,
+          "y": 1.6618664908356038,
+          "z": -276.33178979349833
+        },
+        "spawnPosition": {
+          "x": 363.96975914650386,
+          "y": 1.7658884805404196,
+          "z": -277.8782623642892
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.7994112869696437,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.78064742512669,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 77,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 347.93605381851813,
+          "y": 2.118301594071446,
+          "z": -288.48302339936555
+        },
+        "spawnPosition": {
+          "x": 351.33693611748555,
+          "y": 2.055893140391778,
+          "z": -286.76043412229
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.46592733107285095,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.18061042512744,
+        "wanderRadius": 4
+      },
+      {
+        "index": 78,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 352.680105286789,
+          "y": 2.1546339792209226,
+          "z": -256.1150924386763
+        },
+        "spawnPosition": {
+          "x": 348.6352423165028,
+          "y": 2.197096457375449,
+          "z": -254.1926175987899
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.6020483017802105,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.58057342512815,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 79,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 344.85289386719967,
+          "y": 2.2,
+          "z": -258.74176938565165
+        },
+        "spawnPosition": {
+          "x": 344.46392972899366,
+          "y": 2.2,
+          "z": -262.9980151520484
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.5790394563566006,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.6973511179474,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 80,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 332.6221101488723,
+          "y": 2.2,
+          "z": -269.0039257424913
+        },
+        "spawnPosition": {
+          "x": 335.9394040030142,
+          "y": 2.2,
+          "z": -264.72180724940006
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.8742977011987833,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.097314117948116,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 81,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 364.05347660554173,
+          "y": 1.8145734948416319,
+          "z": -271.95475380500443
+        },
+        "spawnPosition": {
+          "x": 360.07745589227807,
+          "y": 1.9532470630379817,
+          "z": -268.8253687350827
+        },
+        "rotation": {
+          "x": 0,
+          "y": -3.011652987328708,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.49727711794886,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 82,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 365.0527553252951,
+          "y": 1.8352711681555225,
+          "z": -262.6202448265974
+        },
+        "spawnPosition": {
+          "x": 367.85161139336026,
+          "y": 1.74567771517372,
+          "z": -266.4763379407178
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.8934293160148911,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.614054810768074,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 83,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 372.5913234911791,
+          "y": 1.7381945279648399,
+          "z": -249.209537097002
+        },
+        "spawnPosition": {
+          "x": 373.33037742471333,
+          "y": 1.7452676457154435,
+          "z": -245.27865809163086
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.381958091420951,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.01401781076882,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 84,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 341.99877265886585,
+          "y": 2.2,
+          "z": -253.47753388972174
+        },
+        "spawnPosition": {
+          "x": 341.9625256407009,
+          "y": 2.2,
+          "z": -257.22569869780403
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.6371828705547413,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.13079550358804,
+        "wanderRadius": 4
+      },
+      {
+        "index": 85,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 344.29006624786706,
+          "y": 2.2,
+          "z": -250.161498301568
+        },
+        "spawnPosition": {
+          "x": 347.63148372255,
+          "y": 2.193320402280487,
+          "z": -246.3006108422
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.8522544738565148,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.530758503588785,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 86,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 343.7267024296951,
+          "y": 2.2,
+          "z": -257.0907794850945
+        },
+        "spawnPosition": {
+          "x": 339.8505640161189,
+          "y": 2.2,
+          "z": -255.37150574368758
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.6481567668843002,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.930721503589496,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 87,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 372.03106233308927,
+          "y": 1.7757845458377157,
+          "z": -240.39214223968065
+        },
+        "spawnPosition": {
+          "x": 373.2081699221126,
+          "y": 1.7481042530617104,
+          "z": -244.80943056872673
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.3132872852823922,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.047499196408744,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 88,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 349.9104046988272,
+          "y": 2.191375314643327,
+          "z": -257.9087072205932
+        },
+        "spawnPosition": {
+          "x": 352.32634653612723,
+          "y": 2.158514517115671,
+          "z": -254.7207404936801
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.9193841580468902,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.44746219640946,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 89,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "emberfall-approach",
+        "position": {
+          "x": 374.2128363411688,
+          "y": 1.649736808839578,
+          "z": -263.97450048852215
+        },
+        "spawnPosition": {
+          "x": 370.2286055135794,
+          "y": 1.7059804322286218,
+          "z": -264.53527010276827
+        },
+        "rotation": {
+          "x": 0,
+          "y": 3.0204559836477958,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.84742519641021,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 90,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -103.98015893521814,
+          "y": 0.8555781337031771,
+          "z": -219.0310022018903
+        },
+        "spawnPosition": {
+          "x": -100.24094579678405,
+          "y": 0.38190568408940295,
+          "z": -221.66075331641323
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.6158572477902275,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.96420288922942,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 91,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -115.03786442871217,
+          "y": 3.178207410547844,
+          "z": -248.27683725898038
+        },
+        "spawnPosition": {
+          "x": -118.40299173012298,
+          "y": 3.4,
+          "z": -246.4854041865421
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.6494827928585236,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.364165889230165,
+        "wanderRadius": 4
+      },
+      {
+        "index": 92,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -110.72868524403586,
+          "y": 2.679407396453473,
+          "z": -246.21510442470995
+        },
+        "spawnPosition": {
+          "x": -110.98728640894667,
+          "y": 2.442952080701656,
+          "z": -250.20012830992252
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.6436366796085975,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.480943582049385,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 93,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -73.98599536650387,
+          "y": -0.199200290880722,
+          "z": -244.05848835036142
+        },
+        "spawnPosition": {
+          "x": -70.18139150621869,
+          "y": -0.1974001042182354,
+          "z": -241.86987688753146
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.6257889910407829,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.88090658205013,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 94,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -93.3290647037297,
+          "y": -0.16170101991145192,
+          "z": -223.87523612785455
+        },
+        "spawnPosition": {
+          "x": -97.14474884084723,
+          "y": 0.01947599133848163,
+          "z": -222.67498854562191
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.833918931388101,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.28086958205084,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 95,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -65.21125757114989,
+          "y": -0.19191654927356155,
+          "z": -235.6052345223128
+        },
+        "spawnPosition": {
+          "x": -62.36419861247765,
+          "y": -0.19468585218857948,
+          "z": -239.88814360183727
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.9870392996640222,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.39764727487009,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 96,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -78.96381247730457,
+          "y": -0.15171664573059612,
+          "z": -212.73690520651644
+        },
+        "spawnPosition": {
+          "x": -77.75989666103523,
+          "y": -0.1359945624941593,
+          "z": -207.7369431588167
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.331592678279918,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.797610274870834,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 97,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -110.76181644520135,
+          "y": 2.7479268701545463,
+          "z": -226.6973902462436
+        },
+        "spawnPosition": {
+          "x": -114.81901238202079,
+          "y": 3.323601484002909,
+          "z": -228.8036816692244
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.6656722065154055,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.91438796769005,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 98,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -92.72163717536303,
+          "y": -0.17172557713150632,
+          "z": -230.37691982415552
+        },
+        "spawnPosition": {
+          "x": -89.58081842185804,
+          "y": -0.1745752454790076,
+          "z": -228.21623202418516
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.599667871710799,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.31435096769079,
+        "wanderRadius": 4
+      },
+      {
+        "index": 99,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -90.34311960117611,
+          "y": -0.1866758629661628,
+          "z": -237.6995466292458
+        },
+        "spawnPosition": {
+          "x": -94.61891353036987,
+          "y": -0.06317304628239881,
+          "z": -236.08090971395123
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.7768725894996975,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.71431396769151,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 100,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -116.12578464007245,
+          "y": 3.3269188966389565,
+          "z": -225.04602594234308
+        },
+        "spawnPosition": {
+          "x": -115.25311868876867,
+          "y": 3.3600561198190437,
+          "z": -229.53339405521
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.3816387468630065,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.83109166051076,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 101,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -110.56862228948036,
+          "y": 2.39542699104898,
+          "z": -249.84219176720148
+        },
+        "spawnPosition": {
+          "x": -107.66788127808027,
+          "y": 2.0192373932648455,
+          "z": -247.231502539575
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.7694804013894436,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.231054660511475,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 102,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -108.90573691255778,
+          "y": 1.7612834616412605,
+          "z": -253.11087095853276
+        },
+        "spawnPosition": {
+          "x": -113.84232103229793,
+          "y": 2.648521458093847,
+          "z": -253.29287799399918
+        },
+        "rotation": {
+          "x": 0,
+          "y": 3.0637561712013093,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.631017660512214,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 103,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -98.42772176418595,
+          "y": -0.2228213291067691,
+          "z": -260.6588819935458
+        },
+        "spawnPosition": {
+          "x": -95.16727118874658,
+          "y": -0.22832963404706696,
+          "z": -263.8631501790908
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.779625303462731,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.74779535333143,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 104,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -108.23814232095937,
+          "y": 1.7310949194713958,
+          "z": -219.28678666505388
+        },
+        "spawnPosition": {
+          "x": -108.23735854867805,
+          "y": 1.2892945138512308,
+          "z": -214.7154296231382
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.567698216312516,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.14775835333218,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 105,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -72.44756512599753,
+          "y": -0.1929422728434415,
+          "z": -235.28526087789797
+        },
+        "spawnPosition": {
+          "x": -71.97648746019051,
+          "y": -0.19568779181193496,
+          "z": -239.07810662173063
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.442038953882103,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.26453604615139,
+        "wanderRadius": 4
+      },
+      {
+        "index": 106,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -84.17051955011671,
+          "y": -0.19937526182288162,
+          "z": -246.52687957633208
+        },
+        "spawnPosition": {
+          "x": -81.41583517290587,
+          "y": -0.19660608014475822,
+          "z": -242.2057904069424
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.9993048558696431,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.66449904615214,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 107,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -68.57683497103342,
+          "y": -0.20300824601012762,
+          "z": -249.73225169889602
+        },
+        "spawnPosition": {
+          "x": -73.12926393187513,
+          "y": -0.20263420720158593,
+          "z": -248.55156799256213
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.879729477244104,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.064462046152855,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 108,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -76.24358106298979,
+          "y": -0.20793184385176378,
+          "z": -253.7213762287408
+        },
+        "spawnPosition": {
+          "x": -74.55100851959986,
+          "y": -0.21324774962427778,
+          "z": -257.8181339333007
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.2010917809915767,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.1812397389721,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 109,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -80.03065985027764,
+          "y": -0.17331554281539463,
+          "z": -221.63937312136966
+        },
+        "spawnPosition": {
+          "x": -78.06477401693041,
+          "y": -0.16574498089615108,
+          "z": -217.5122313108859
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.1233459619037798,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.58120273897285,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 110,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -66.92898077580588,
+          "y": -0.19121711015552406,
+          "z": -234.1066488142479
+        },
+        "spawnPosition": {
+          "x": -70.5468482319982,
+          "y": -0.19227145428888126,
+          "z": -234.56830826451906
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.9265804036715672,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.69798043179203,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 111,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "ash-wastes",
+        "position": {
+          "x": -112.75701833309877,
+          "y": 2.995481711367778,
+          "z": -246.31156170972946
+        },
+        "spawnPosition": {
+          "x": -108.51591368921052,
+          "y": 2.113870296182371,
+          "z": -248.33648575061565
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.47042179969509784,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.09794343179278,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 112,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 248.34317932776486,
+          "y": -0.323546130679231,
+          "z": -93.93677813546465
+        },
+        "spawnPosition": {
+          "x": 244.76922878326212,
+          "y": -0.4358297164514491,
+          "z": -92.61005595867937
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.7832233377388995,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.497906431793524,
+        "wanderRadius": 4
+      },
+      {
+        "index": 113,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 241.48304120694382,
+          "y": 0.030625640111767632,
+          "z": -100.67675099612153
+        },
+        "spawnPosition": {
+          "x": 244.09005036633394,
+          "y": 0.007884627705862804,
+          "z": -105.10091335382045
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.0424949467551778,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.614684124612765,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 114,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 263.13894797737186,
+          "y": 0.5863149070815935,
+          "z": -117.66030855625442
+        },
+        "spawnPosition": {
+          "x": 266.3080099671179,
+          "y": 0.5546239204490473,
+          "z": -114.36560605858493
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.8019167172411413,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.014647124613454,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 115,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 242.06615368193707,
+          "y": 0.22705413283140005,
+          "z": -120.78453498057551
+        },
+        "spawnPosition": {
+          "x": 237.61800343548512,
+          "y": 0.44737288730568264,
+          "z": -118.62393016926639
+        },
+        "rotation": {
+          "x": 0,
+          "y": -3.059795691109184,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.4146101246142,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 116,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 232.47778832935631,
+          "y": 1.4009831077559134,
+          "z": -103.12690808305547
+        },
+        "spawnPosition": {
+          "x": 234.6599126058649,
+          "y": 1.0556466124610822,
+          "z": -106.47926023300639
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.996689851417403,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.53138781743345,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 117,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 254.06655195189214,
+          "y": 0.4392857607613458,
+          "z": -117.39206968845332
+        },
+        "spawnPosition": {
+          "x": 254.9533867608362,
+          "y": 0.382186660365909,
+          "z": -113.49173115249732
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.3442923666209836,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.93135081743419,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 118,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 267.2879009870931,
+          "y": -0.13971648373788437,
+          "z": -93.00669587768861
+        },
+        "spawnPosition": {
+          "x": 263.3826412214519,
+          "y": -0.059813406805333424,
+          "z": -95.43983508394965
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.5298138684216207,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.04812851025338,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 119,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 240.2536511240331,
+          "y": 0.2320382150508974,
+          "z": -125.04428942300694
+        },
+        "spawnPosition": {
+          "x": 243.36605958938532,
+          "y": 0.28358568045251614,
+          "z": -123.34835553911802
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.5560138605169974,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.44809151025412,
+        "wanderRadius": 4
+      },
+      {
+        "index": 120,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 250.3553569437447,
+          "y": -0.46577589450069545,
+          "z": -84.45458608796808
+        },
+        "spawnPosition": {
+          "x": 245.90247891575027,
+          "y": -0.4519366091310383,
+          "z": -83.42022845599242
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.910434043813691,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.84805451025487,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 121,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 261.53822066120466,
+          "y": 0.6290752196065791,
+          "z": -121.50890528337682
+        },
+        "spawnPosition": {
+          "x": 263.0014493201888,
+          "y": 0.7080356753670353,
+          "z": -125.8398382468996
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.2478982042982512,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.96483220307411,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 122,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 253.4915583835362,
+          "y": -0.48500415253572704,
+          "z": -86.40520587481694
+        },
+        "spawnPosition": {
+          "x": 255.91241909523308,
+          "y": -0.46363751421053334,
+          "z": -83.2209517239252
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.9178445779015748,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.3647952030748,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 123,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 257.448618134214,
+          "y": 0.4359157767680699,
+          "z": -114.01159559464129
+        },
+        "spawnPosition": {
+          "x": 252.9417167678627,
+          "y": 0.3696654922822805,
+          "z": -114.77700424526999
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.9762838303619894,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.764758203075544,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 124,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 262.37679229189126,
+          "y": 0.05492835839840071,
+          "z": -98.48100387865327
+        },
+        "spawnPosition": {
+          "x": 265.08904155488244,
+          "y": 0.19774823110913942,
+          "z": -101.68985881339958
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.6915120265331025,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.88153589589479,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 125,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "riverwatch-bend",
+        "position": {
+          "x": 254.70338700035316,
+          "y": 0.15875544808104547,
+          "z": -104.64227490981294
+        },
+        "spawnPosition": {
+          "x": 253.96834806267572,
+          "y": 0.0075141499953070845,
+          "z": -100.27568956947289
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.6877990282758581,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.28149889589554,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 126,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 82.01701908483547,
+          "y": -0.3118625875034048,
+          "z": -149.45303792361142
+        },
+        "spawnPosition": {
+          "x": 82.9871497957567,
+          "y": -0.3252858315116065,
+          "z": -153.1397926798506
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.3164065053399676,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.39827658871472,
+        "wanderRadius": 4
+      },
+      {
+        "index": 127,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 41.98097683737611,
+          "y": 1.1,
+          "z": -133.1601522255798
+        },
+        "spawnPosition": {
+          "x": 44.93870721501774,
+          "y": 1.1,
+          "z": -129.80720629744533
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.8238597934235329,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.79823958871547,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 128,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 83.3703874578241,
+          "y": -0.18996156654054697,
+          "z": -119.97198976199347
+        },
+        "spawnPosition": {
+          "x": 79.7601724360139,
+          "y": -0.17349988429553515,
+          "z": -119.02271638441022
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.8200651014859694,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.198202588716214,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 129,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 49.188682875771875,
+          "y": 0.8952861596649752,
+          "z": -115.14721700886929
+        },
+        "spawnPosition": {
+          "x": 51.94761315776683,
+          "y": 0.8177325401163908,
+          "z": -119.27148378918979
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.9837859504326326,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.314980281535455,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 130,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 59.43432534847046,
+          "y": -0.14755725918766494,
+          "z": -151.08540534989925
+        },
+        "spawnPosition": {
+          "x": 60.64491998082499,
+          "y": -0.09822982260288553,
+          "z": -146.08705411585564
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.3302567010448565,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.7149432815362,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 131,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 86.43325653546553,
+          "y": -0.13863969699565903,
+          "z": -110.97354799647624
+        },
+        "spawnPosition": {
+          "x": 82.73245875819732,
+          "y": -0.13994770118497968,
+          "z": -112.49126894000169
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.755334070572822,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.83172097435539,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 132,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 65.56523136254428,
+          "y": -0.04518095513088388,
+          "z": -106.34593755399577
+        },
+        "spawnPosition": {
+          "x": 69.86652794562659,
+          "y": -0.07052149888044475,
+          "z": -107.89388894965899
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.3483761626635251,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.23168397435614,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 133,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 54.4707302145149,
+          "y": 0.7093652006814242,
+          "z": -129.23332916010213
+        },
+        "spawnPosition": {
+          "x": 50.76627060556138,
+          "y": 0.9616476218747989,
+          "z": -128.39841693499838
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.904565103486578,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.63164697435688,
+        "wanderRadius": 4
+      },
+      {
+        "index": 134,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 44.57471319300056,
+          "y": 1.1,
+          "z": -129.37815391232485
+        },
+        "spawnPosition": {
+          "x": 44.64149923717737,
+          "y": 1.1,
+          "z": -132.44023773147032
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.614840949061638,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.748424667176124,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 135,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 46.189628780249166,
+          "y": 1.0979190067938622,
+          "z": -123.76638765770966
+        },
+        "spawnPosition": {
+          "x": 48.917493296796636,
+          "y": 1.0010135252595271,
+          "z": -120.1024105895351
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.934916997986298,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.14838766717681,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 136,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 52.393459721008036,
+          "y": 0.86148506621772,
+          "z": -126.18822782500568
+        },
+        "spawnPosition": {
+          "x": 48.39600038708953,
+          "y": 1.0614969698609265,
+          "z": -126.43421139142752
+        },
+        "rotation": {
+          "x": 0,
+          "y": -3.098958422565229,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.54835066717756,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 137,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 79.86429154619695,
+          "y": -0.2716282135719955,
+          "z": -139.11203161881565
+        },
+        "spawnPosition": {
+          "x": 83.08248470153575,
+          "y": -0.2936484945450492,
+          "z": -142.3587591171635
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.7927284170722754,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.66512835999681,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 138,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 79.33852743754784,
+          "y": -0.23008316757215064,
+          "z": -129.47112308067415
+        },
+        "spawnPosition": {
+          "x": 79.36599258161681,
+          "y": -0.20726715121428713,
+          "z": -125.03181536086319
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.5233550744730244,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.065091359997545,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 139,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 73.22019880271772,
+          "y": -0.08362813707915834,
+          "z": -108.09718129245634
+        },
+        "spawnPosition": {
+          "x": 69.86396896648304,
+          "y": -0.08978129165081258,
+          "z": -111.20089311950161
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.3981910842029124,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.18186905281674,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 140,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 59.147845230474005,
+          "y": 0.3048094972861224,
+          "z": -131.10780449880113
+        },
+        "spawnPosition": {
+          "x": 61.60589943598392,
+          "y": 0.12677090369521216,
+          "z": -128.19382375903976
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.8671489587628505,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.58183205281748,
+        "wanderRadius": 4
+      },
+      {
+        "index": 141,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "saltgate-shore",
+        "position": {
+          "x": 98.1703043129382,
+          "y": -0.27645375266708905,
+          "z": -133.75275708182042
+        },
+        "spawnPosition": {
+          "x": 93.61926670724914,
+          "y": -0.2740165002119894,
+          "z": -133.32139278725603
+        },
+        "rotation": {
+          "x": 0,
+          "y": -3.0441745863770073,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.98179505281823,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 142,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 371.1106843269607,
+          "y": 6.5,
+          "z": 305.8394887237472
+        },
+        "spawnPosition": {
+          "x": 373.13834259373857,
+          "y": 6.5,
+          "z": 301.742340886999
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.1141576617348365,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.09857274563747,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 143,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 387.6240055876153,
+          "y": 6.5,
+          "z": 297.2453872824573
+        },
+        "spawnPosition": {
+          "x": 389.9703328907559,
+          "y": 6.5,
+          "z": 300.2303599574207
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.0184607209799548,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.49853574563816,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 144,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 414.7613214136633,
+          "y": 6.5,
+          "z": 285.06891797271186
+        },
+        "spawnPosition": {
+          "x": 409.77413731869797,
+          "y": 6.5,
+          "z": 284.4061786254349
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.7983904121625676,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.6153134384574,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 145,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 373.73924649552913,
+          "y": 6.5,
+          "z": 290.2884420072446
+        },
+        "spawnPosition": {
+          "x": 377.73371289415627,
+          "y": 6.5,
+          "z": 288.39851453900155
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.5300022417502357,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.01527643845815,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 146,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 399.7946171847763,
+          "y": 6.5,
+          "z": 292.0662637840087
+        },
+        "spawnPosition": {
+          "x": 398.17471477087616,
+          "y": 6.5,
+          "z": 296.9472931895042
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.8883280641268543,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.41523943845889,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 147,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 422.1866920696338,
+          "y": 6.365507815309908,
+          "z": 286.6252439738796
+        },
+        "spawnPosition": {
+          "x": 423.6397299147152,
+          "y": 6.2379754952909705,
+          "z": 283.1008436660636
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.1827312924570943,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.53201713127808,
+        "wanderRadius": 4
+      },
+      {
+        "index": 148,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 386.53969874331517,
+          "y": 6.5,
+          "z": 302.8513981652642
+        },
+        "spawnPosition": {
+          "x": 389.9794170645537,
+          "y": 6.5,
+          "z": 305.82770973630056
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.9433675428389964,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.93198013127883,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 149,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 396.8273306368629,
+          "y": 6.5,
+          "z": 280.86596231622457
+        },
+        "spawnPosition": {
+          "x": 392.2567614288886,
+          "y": 6.5,
+          "z": 280.9549317415096
+        },
+        "rotation": {
+          "x": 0,
+          "y": -3.119212723919139,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.33194313127957,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 150,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 388.04912886081604,
+          "y": 6.5,
+          "z": 320.8363036645119
+        },
+        "spawnPosition": {
+          "x": 390.8578980898176,
+          "y": 6.5,
+          "z": 317.2295275468122
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.9120656561171071,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.448720824098814,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 151,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 375.56225656097973,
+          "y": 6.5,
+          "z": 298.64913904989123
+        },
+        "spawnPosition": {
+          "x": 376.4286324124082,
+          "y": 6.5,
+          "z": 303.1496812201296
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.3922616947785424,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.8486838240995,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 152,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 394.6213207345546,
+          "y": 6.5,
+          "z": 316.6100606642945
+        },
+        "spawnPosition": {
+          "x": 390.73402824843237,
+          "y": 6.5,
+          "z": 313.7571989175128
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.5354812937083397,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.96546151691875,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 153,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 405.18938804169414,
+          "y": 6.5,
+          "z": 305.329140504777
+        },
+        "spawnPosition": {
+          "x": 409.0509266729198,
+          "y": 6.5,
+          "z": 304.2866873961702
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.26663315378559577,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.3654245169195,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 154,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 414.2343374171961,
+          "y": 6.5,
+          "z": 301.9165032914818
+        },
+        "spawnPosition": {
+          "x": 410.436821016811,
+          "y": 6.5,
+          "z": 302.25144122264624
+        },
+        "rotation": {
+          "x": 0,
+          "y": -3.050704422865784,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.765387516920235,
+        "wanderRadius": 4
+      },
+      {
+        "index": 155,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 396.56427671057145,
+          "y": 6.5,
+          "z": 272.4590063340343
+        },
+        "spawnPosition": {
+          "x": 397.90730076763225,
+          "y": 6.5,
+          "z": 268.6084538928185
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.2179177746511471,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.882165209739426,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 156,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 387.6580011855947,
+          "y": 6.5,
+          "z": 285.8832058805704
+        },
+        "spawnPosition": {
+          "x": 389.4560460845899,
+          "y": 6.5,
+          "z": 290.8091795715369
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.222481362126128,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.28212820974017,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 157,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 428.3589370685109,
+          "y": 5.767491020781667,
+          "z": 284.5537765227778
+        },
+        "spawnPosition": {
+          "x": 423.5053813774094,
+          "y": 6.249305159032976,
+          "z": 283.1673967130435
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.8860512936633294,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.68209120974092,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 158,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 388.4758690193839,
+          "y": 6.5,
+          "z": 302.52117302924654
+        },
+        "spawnPosition": {
+          "x": 390.96835788223024,
+          "y": 6.5,
+          "z": 299.74046802264127
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.7623765530211366,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.79886890256016,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 159,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 389.1544479628667,
+          "y": 6.5,
+          "z": 309.2330472439712
+        },
+        "spawnPosition": {
+          "x": 388.4665173265441,
+          "y": 6.5,
+          "z": 312.42263645589964
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.5262295756701407,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.19883190256085,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 160,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 396.0947862698968,
+          "y": 6.5,
+          "z": 305.6969382264049
+        },
+        "spawnPosition": {
+          "x": 393.0914192233498,
+          "y": 6.5,
+          "z": 301.3246528164689
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.1961626811913835,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.315609595380096,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 161,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 414.30203527159637,
+          "y": 6.5,
+          "z": 280.06882289282936
+        },
+        "spawnPosition": {
+          "x": 416.8765633549891,
+          "y": 6.5,
+          "z": 282.48558293181105
+        },
+        "rotation": {
+          "x": 0,
+          "y": -0.8158526366727823,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.71557259538084,
+        "wanderRadius": 4
+      },
+      {
+        "index": 162,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 392.67382821288555,
+          "y": 6.5,
+          "z": 316.25502682036887
+        },
+        "spawnPosition": {
+          "x": 389.3878561194137,
+          "y": 6.5,
+          "z": 317.2458369062073
+        },
+        "rotation": {
+          "x": 0,
+          "y": -2.842031253690857,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 57.11553559538158,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 163,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 391.5075583164795,
+          "y": 6.5,
+          "z": 270.74778749198055
+        },
+        "spawnPosition": {
+          "x": 394.8755560709585,
+          "y": 6.5,
+          "z": 266.93178093614824
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.8650631881281339,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 53.23231328820083,
+        "wanderRadius": 6.6
+      },
+      {
+        "index": 164,
+        "generation": 1,
+        "archetypeId": "pack_elite",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 372.48171419075425,
+          "y": 6.5,
+          "z": 277.83201835876247
+        },
+        "spawnPosition": {
+          "x": 373.3622046458763,
+          "y": 6.5,
+          "z": 282.8075487511344
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.3474150615539062,
+          "z": 0
+        },
+        "health": 900,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.63227628820152,
+        "wanderRadius": 7.9
+      },
+      {
+        "index": 165,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 401.4387353942245,
+          "y": 6.5,
+          "z": 278.71768545776797
+        },
+        "spawnPosition": {
+          "x": 397.2944009844285,
+          "y": 6.5,
+          "z": 276.78830759602675
+        },
+        "rotation": {
+          "x": 0,
+          "y": 2.708802796048334,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 51.74905398102076,
+        "wanderRadius": 9.2
+      },
+      {
+        "index": 166,
+        "generation": 1,
+        "archetypeId": "pack_common_mid",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 378.6905082922674,
+          "y": 6.5,
+          "z": 299.18831405494853
+        },
+        "spawnPosition": {
+          "x": 382.64884051211044,
+          "y": 6.5,
+          "z": 298.29807262623956
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0.4423036591721716,
+          "z": 0
+        },
+        "health": 120,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 54.149016981021504,
+        "wanderRadius": 10.5
+      },
+      {
+        "index": 167,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 389.16350514913864,
+          "y": 6.5,
+          "z": 283.95364715710707
+        },
+        "spawnPosition": {
+          "x": 386.77614577041123,
+          "y": 6.5,
+          "z": 287.9995001509249
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.9770828321804261,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 56.54897998102225,
+        "wanderRadius": 11.8
+      },
+      {
+        "index": 168,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 383.3568864040292,
+          "y": 6.5,
+          "z": 297.05545317914823
+        },
+        "spawnPosition": {
+          "x": 385.18264935830547,
+          "y": 6.5,
+          "z": 293.93563413875984
+        },
+        "rotation": {
+          "x": 0,
+          "y": 1.214311924289489,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 52.66575767384144,
+        "wanderRadius": 4
+      },
+      {
+        "index": 169,
+        "generation": 1,
+        "archetypeId": "pack_common_high",
+        "zoneId": "verdant-hollow",
+        "position": {
+          "x": 412.0079896195626,
+          "y": 6.5,
+          "z": 286.89013512137933
+        },
+        "spawnPosition": {
+          "x": 413.9462544745594,
+          "y": 6.5,
+          "z": 291.0327800857919
+        },
+        "rotation": {
+          "x": 0,
+          "y": -1.1289227708247607,
+          "z": 0
+        },
+        "health": 210,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 147.41666666667612,
+        "wanderPhase": 55.065720673842186,
+        "wanderRadius": 5.3
+      },
+      {
+        "index": 5,
+        "generation": 2,
+        "archetypeId": "pack_common_low",
+        "zoneId": "sunwell-meadow",
+        "position": {
+          "x": 195.2799294161356,
+          "y": 2.9,
+          "z": 113.63968026744209
+        },
+        "spawnPosition": {
+          "x": 192.28312597867404,
+          "y": 2.9,
+          "z": 113.72447202739559
+        },
+        "rotation": {
+          "x": 0,
+          "y": -3.1089940112525754,
+          "z": 0
+        },
+        "health": 60,
+        "state": "wander",
+        "targetPlayerId": null,
+        "stateSeconds": 128.14999999999412,
+        "wanderPhase": 51.51412969282167,
+        "wanderRadius": 10.5
+      }
+    ]
+  }
+}

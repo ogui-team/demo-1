@@ -1,0 +1,396 @@
+/**
+ * Phase 5: UI Runtime
+ * 
+ * Creates UI systems with full idempotency guarantee:
+ * - HUDSystem (in-game heads-up display)
+ * - InventorySystem (player inventory management)
+ * 
+ * All event listeners tracked and removable.
+ * All DOM nodes owned and removable.
+ * 
+ * Returns PhaseResult with all systems + dispose
+ */
+
+import * as THREE from 'three';
+import type { BootstrapPhaseContext } from './phase1-core';
+import type { PhaseResult } from './phase3-gameplay';
+import { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
+import { InventorySystem } from '../../../2-systems/gameplay/systems/inventory/InventorySystem';
+import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
+import type { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
+import type { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import * as Engine from '../../../4-runtime/runtime/foundation/Engine';
+import {
+  AdminPanelController,
+  type EngineSceneLike,
+} from '../../../2-systems/editor/admin/AdminPanelController';
+import { AdminVisualizer } from '../../../2-systems/editor/admin/AdminVisualizer';
+import { AdminPanelUI } from '../../ui/admin/AdminPanelUI';
+import { SkillPanel } from '../../ui/SkillPanel';
+import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
+import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobals';
+import { onUpdate, onRender } from '../../../4-runtime/runtime/foundation/GameLoop';
+
+/**
+ * Reused THREE.Vector3 for the camera-forward query. Kept module-scoped so the
+ * per-frame telemetry path allocates nothing.
+ */
+const _cameraScratch = new THREE.Vector3();
+
+export function Phase5_UIRuntime(
+  ctx: BootstrapPhaseContext,
+  healthSystem: HealthSystem,
+  weaponSystem: WeaponSystem,
+  prefabSystem: PrefabSystem,
+): PhaseResult {
+  const { stateManager } = ctx;
+  const listeners: Array<() => void> = [];
+  const roots: HTMLElement[] = [];
+
+  // Helper: track all event listeners for cleanup
+  function trackListener(target: EventTarget, event: string, handler: EventListener) {
+    target.addEventListener(event, handler);
+    listeners.push(() => target.removeEventListener(event, handler));
+  }
+
+  // Helper: track DOM root ownership
+  function trackRoot(el: HTMLElement): HTMLElement {
+    roots.push(el);
+    return el;
+  }
+
+  // Create HUD system
+  const gameHUD = new HUDSystem({ stateManager });
+  gameHUD.mount();
+
+  // Create Inventory system
+  const inventorySystem = new InventorySystem({
+    health: healthSystem,
+    weapons: weaponSystem,
+    state: stateManager,
+    prefabSystem,
+    enableLogging: false,
+  });
+  inventorySystem.defineDefaults();
+
+  // Track UI containers if they exist in DOM
+  const hudContainer = document.querySelector('[data-hud-root]') as HTMLElement | null;
+  if (hudContainer) trackRoot(hudContainer);
+
+  const inventoryContainer = document.querySelector('[data-inventory-root]') as HTMLElement | null;
+  if (inventoryContainer) trackRoot(inventoryContainer);
+
+  const systems: Record<string, any> = {
+    hud: gameHUD,
+    inventory: inventorySystem,
+  };
+
+  // ── Unified Admin & Debug Panel ──────────────────────────────────────────
+  // Every dependency is resolved through the Engine facade / system registry.
+  // The panel contains zero window.* / globalThis.* access, and all timestamps
+  // come from the engine time shim.
+  let adminPanelUI: AdminPanelUI | null = null;
+  const engineUnsubscribe: Array<() => void> = [];
+
+  /**
+   * Standing-capsule dimensions used for the player hitbox overlay when the
+   * session registered no physics body. These match the default collider the
+   * kernel integration creates, so the drawn volume lines up with where the
+   * character actually stands rather than being an arbitrary placeholder.
+   */
+  const PLAYER_HITBOX_RADIUS = 0.4;
+  const PLAYER_HITBOX_HALF_EXTENTS = { x: 0.4, y: 0.9, z: 0.4 };
+
+  const registry = Engine.getSystemRegistry();
+  if (!registry) {
+    console.warn('[Phase 5] Admin panel skipped: system registry unavailable');
+  } else {
+    const findLocalPlayer = () => Engine.getEntityManager()
+      ?.getEntities()
+      .find((entity) => entity.hasComponent('localPlayer'));
+
+    // ── Player collider for the RENDER tab's hitbox overlay ────────────────
+    // Used to inspect the third-person camera rig (shoulder offset, pitch,
+    // head height, ground contact).
+    //
+    // Two sources, in order of fidelity:
+    //  1. The physics body, when the session registered one.
+    //  2. The `localPlayer` entity's transform with a standard standing-capsule
+    //     size. Local play frequently registers no body at all, and that must
+    //     NOT disable the overlay — the camera relationship is still perfectly
+    //     readable from the transform, which is the thing you want to inspect.
+    //
+    // Shared by the visualizer (which draws it) and the controller (which only
+    // needs to know whether drawing is possible) so the two cannot disagree.
+    const resolvePlayerHitbox = (): {
+      position: { x: number; y: number; z: number };
+      radius?: number;
+      halfExtents?: { x: number; y: number; z: number };
+    } | null => {
+      const playerId = Engine.getRuntimePlayerId();
+      const physics = registry.getSystem<{
+        getBody?: (id: string) => {
+          position: { x: number; y: number; z: number };
+          shape: { shape: 'aabb' | 'sphere'; radius?: number; halfExtents?: { x: number; y: number; z: number } };
+        } | undefined;
+      }>('physicsSystem');
+      const body = playerId ? physics?.getBody?.(playerId) : undefined;
+      if (body) {
+        return body.shape.shape === 'sphere'
+          ? { position: body.position, radius: body.shape.radius ?? 0.5 }
+          : { position: body.position, halfExtents: body.shape.halfExtents };
+      }
+      const position = findLocalPlayer()?.getPosition?.();
+      if (!position) return null;
+      return { position, radius: PLAYER_HITBOX_RADIUS, halfExtents: PLAYER_HITBOX_HALF_EXTENTS };
+    };
+
+    // The visualizer owns real Three geometry for the RENDER tab. Built here so
+    // it shares the same scene/camera handles as the controller.
+    const visualizer = new AdminVisualizer({
+      getScene: () => Engine.getEngineScene(),
+      // The overlay describes LEVEL geometry, so it is parented to the level group —
+      // the node the floating origin offsets. Parented to the scene instead, it sat a
+      // whole origin away from the geometry it annotates, and the collision wireframe
+      // (`depthTest: false`, `renderOrder: 999`) then drew over the real world, which
+      // read as invisible geometry and as mobs vanishing.
+      getMapRootNode: () => {
+        const worldRuntime = registry.getSystem<{
+          getMapRootNode?: () => THREE.Object3D | null;
+        }>('worldRuntime');
+        return worldRuntime?.getMapRootNode?.() ?? null;
+      },
+      getCamera: () => Engine.getEngineCamera(),
+      getCollisionBoxes: () => {
+        const collision = registry.getSystem<{
+          getCombinedCollisionBoxes?: () => unknown[];
+        }>('collisionAuthoritySystem');
+        return (collision?.getCombinedCollisionBoxes?.() ?? []) as never[];
+      },
+      getNavGrid: () => {
+        const pathfinding = registry.getSystem<{
+          getStaticGridDiagnostics?: () => Record<string, unknown>;
+          isWalkable?: (gx: number, gz: number) => boolean;
+        }>('pathfindingSystem');
+        const diagnostics = pathfinding?.getStaticGridDiagnostics?.();
+        if (!diagnostics) return null;
+        const width = Number(diagnostics.gridWidth);
+        const height = Number(diagnostics.gridHeight);
+        const cellSize = Number(diagnostics.cellSize);
+        if (!width || !height || !cellSize) return null;
+        return {
+          width, height, cellSize,
+          originX: -(width * cellSize) / 2,
+          originZ: -(height * cellSize) / 2,
+          // The nav system exposes per-CELL walkability, not a bulk blocked
+          // read, so the overlay asks per cell while building instances.
+          isBlocked: (gx: number, gz: number) => !pathfinding?.isWalkable?.(gx, gz),
+        };
+      },
+      getSpatialGridInfo: () => {
+        const collision = registry.getSystem<{
+          getBounds?: () => { halfWidth: number; halfDepth: number } | null;
+        }>('collisionAuthoritySystem');
+        const bounds = collision?.getBounds?.();
+        if (!bounds) return null;
+        return {
+          cellSize: 64,
+          min: { x: -bounds.halfWidth, z: -bounds.halfDepth },
+          max: { x: bounds.halfWidth, z: bounds.halfDepth },
+        };
+      },
+      // Drapes the NAVMESH / SPATIAL GRID overlays over the heightfield. Reads
+      // the same provider the movement floor uses, so a walkable cell shown as
+      // green really is reachable by the player. On a flat world this returns
+      // 0 and the overlays behave exactly as before.
+      getGroundHeight: (x: number, z: number) => TerrainHeightProvider.getHeightAt(x, z, 0),
+      getPlayerHitbox: () => resolvePlayerHitbox(),
+    });
+
+    const controller = new AdminPanelController({
+      registry: {
+        getSystem: <T = unknown>(id: string): T | null => registry.getSystem<T>(id),
+      },
+      now: () => engineTime.now(),
+      getLocalPlayerId: () => Engine.getRuntimePlayerId(),
+      getLocalPlayerPosition: () => findLocalPlayer()?.getPosition() ?? null,
+      // The controller only needs to know whether the overlay CAN draw, so it
+      // shares the visualizer's resolver rather than re-deriving the body.
+      getPlayerHitbox: () => resolvePlayerHitbox(),
+      getCamera: () => {
+        const camera = Engine.getEngineCamera();
+        if (!camera) return null;
+        return {
+          position: camera.position,
+          getWorldDirection: (target) => {
+            // Three requires a THREE.Vector3 out-param; copy into the plain
+            // vector the controller handed us so no THREE type leaks upward.
+            camera.getWorldDirection(_cameraScratch);
+            target.x = _cameraScratch.x;
+            target.y = _cameraScratch.y;
+            target.z = _cameraScratch.z;
+            return target;
+          },
+        };
+      },
+      getScene: () => Engine.getEngineScene() as unknown as EngineSceneLike | null,
+      getConsole: () => Engine.getConsole() as never,
+      getPlayController: () => Engine.getPlayController() as never,
+      setTimeScale: (scale) => Engine.setEngineTimeScale(scale),
+      requestFrameStep: (frames) => Engine.requestEngineFrameStep(frames),
+      setFogDensity: (density) => Engine.setEngineFogDensity(density),
+      getFogDensity: () => {
+        const fog = Engine.getEngineFogConfig();
+        return typeof fog?.density === 'number' ? fog.density : null;
+      },
+      setSunAngles: (azimuth, elevation) => Engine.setEngineSunAngles(azimuth, elevation),
+      setSunIntensity: (intensity) => Engine.setEngineSunIntensity(intensity),
+      setAmbientIntensity: (intensity) => Engine.setEngineAmbientIntensity(intensity),
+      // Aurelia builds its own lights and its own FogExp2, so the global
+      // setters above cannot darken the world the player is looking at. Route
+      // the Darkness/Visibility sliders to the world environment controller,
+      // which owns those objects. Resolved through the system registry like
+      // every other dependency in this file, so the panel stays free of
+      // direct coordinator references.
+      setWorldEnvironment: (darkness, visibilityMeters) => {
+        registry.getSystem<{
+          setWorldEnvironment?: (darkness: number, visibilityMeters: number) => void;
+        }>('worldRuntime')?.setWorldEnvironment?.(darkness, visibilityMeters);
+      },
+      teleport: (position) => {
+        const player = findLocalPlayer();
+        if (player) {
+          player.setPosition(position);
+          return;
+        }
+        // No player entity yet: move the camera so the teleport is observable.
+        Engine.getEngineCamera()?.position.set(position.x, position.y, position.z);
+      },
+      notify: (message) => gameHUD.showNotification(message, 1.6),
+    }, visualizer);
+
+    const ui = new AdminPanelUI({
+      controller,
+      // Ctrl+Shift+D is the only combo not already owned by another overlay:
+      // F1=DebugManager, F2=DebugOverlay/FeatureMenuUI, F3=inspector, F4=DOD,
+      // F6=legacy DebugMenu, Digit0=GameConsole. See ADMIN_HOTKEYS.
+      hotkey: 'ctrl+shift+d',
+      notify: (message) => gameHUD.showNotification(message, 1.6),
+    });
+
+    adminPanelUI = ui;
+    systems.adminPanelController = controller;
+    systems.adminPanel = ui;
+    // force=true: a phase5 hot reload re-enters this function, and without it
+    // the registry logs a warning and keeps the STALE controller (and its
+    // dead console subscription) alive.
+    Engine.replaceRuntimeSystem('adminPanelController', controller, 'phase5');
+
+    // Per-frame maintenance driven by the engine loop, not a private rAF, so
+    // the panel stays in lockstep with simulation time.
+    engineUnsubscribe.push(onUpdate(() => {
+      controller.syncGodMode();
+    }));
+    engineUnsubscribe.push(onRender(() => {
+      // Visualizers refresh every frame regardless of panel visibility: a
+      // gizmo that stops updating the moment the window is closed looks
+      // broken when you re-open it.
+      controller.updateVisualizers();
+      if (!ui.isOpen()) return;
+      ui.refresh();
+      const pending = Engine.getGameLoopStats().pendingStepFrames;
+      controller.acknowledgeSteppedFrames(
+        Math.max(0, controller.simulation.stepQueue - pending),
+      );
+    }));
+  }
+
+  console.log(`[Phase 5] ✓ UI runtime created (${Object.keys(systems).length} systems)`);
+
+  // ── Skill tree panel (T key) ─────────────────────────────────────────────
+  // Resolved lazily through the Engine facade and the system registry: the panel must not
+  // hold a multiplayer client that does not exist yet (singleplayer, editor), so every
+  // dependency is a provider called at open/spend time rather than a captured reference.
+  // A captured client from bootstrap would be the pre-connect instance — and a panel wired
+  // to a stale client spends against nothing.
+  let skillPanel: SkillPanel | null = null;
+  if (registry) {
+    skillPanel = new SkillPanel({
+      getHttpUrl: () => {
+        const mpClient = registry.getSystem<{
+          getServerHttpBaseUrl?: () => string | null;
+        }>('multiplayerClient');
+        try {
+          return mpClient?.getServerHttpBaseUrl?.() ?? null;
+        } catch {
+          return null;
+        }
+      },
+      getLocalPlayerId: () => Engine.getRuntimePlayerId(),
+      getAttributeStore: () => Engine.getGasAttributeStore(),
+      onLevelUp: (callback) => {
+        const mpClient = registry.getSystem<{
+          on?: (event: string, callback: (data: never) => void) => void;
+          off?: (event: string, callback: (data: never) => void) => void;
+        }>('multiplayerClient');
+        const handler = (data: never): void => {
+          callback(data as unknown as {
+            playerId: string; level: number; levelsGained: number; creditsEarned: number; skillCredits: number;
+          });
+        };
+        try {
+          mpClient?.on?.('player_leveled_up', handler);
+        } catch {
+          return () => {};
+        }
+        return () => {
+          try {
+            mpClient?.off?.('player_leveled_up', handler);
+          } catch {
+            // Teardown must not throw: a panel outliving its client is normal on world reset.
+          }
+        };
+      },
+    });
+    systems['skillPanel'] = skillPanel;
+  }
+
+  return {
+    systems,
+    dispose: () => {
+      console.log('[Phase 5] Disposing UI runtime');
+
+      // 1. Remove all event listeners
+      listeners.forEach(remove => remove());
+
+      // 2. Tear down the admin panel (DOM nodes, AbortSignal-bound hotkey and
+      //    drag handlers); the controller also undoes any active cheats.
+      adminPanelUI?.dispose();
+      adminPanelUI = null;
+      // Skill panel: key handler, level-up subscription, DOM root.
+      skillPanel?.destroy();
+      skillPanel = null;
+      engineUnsubscribe.forEach(unsubscribe => unsubscribe());
+      engineUnsubscribe.length = 0;
+      // 3. Remove all DOM nodes
+      roots.forEach(el => {
+        try {
+          el.remove();
+        } catch (e) {
+          // Element might already be removed
+        }
+      });
+
+      // 3. Dispose all systems
+      Object.values(systems).forEach(sys => {
+        (sys as any).dispose?.();
+      });
+
+      // 4. Clear arrays
+      listeners.length = 0;
+      roots.length = 0;
+
+      console.log('[Phase 5] disposed cleanly');
+    }
+  };
+}

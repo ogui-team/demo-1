@@ -1,0 +1,66 @@
+# Render Blueprint — Aurelia Frontier (server + client in one web service)
+#
+# One service serves BOTH sides: `server/src/index.ts` mounts
+# `express.static(CLIENT_DIST_DIR)` and answers `/` with the built
+# `client/dist/index.html`, and the WebSocket server is attached to the same
+# `http.Server` (no `path`, so the client connects to the same origin root).
+# The client finds that origin through `window.location`, with the
+# SERVER_*_URL values below baked in at BUILD time by
+# `webpack.EnvironmentPlugin` (client/webpack.config.js).
+#
+# ── Why there is no `prisma` step here ────────────────────────────────────────
+# `prisma/schema.prisma` exists (User / UserIdentity / Session / PlayerProfile),
+# but nothing reads it. There is no `@prisma/client` dependency in any
+# package.json, no `prisma` CLI, and no `prisma/migrations/` folder. The auth
+# layer is interfaces plus in-memory stores — `repositories/BaseRepository.ts`
+# is a three-method interface, `user-identity-store.ts` says so in its own
+# comment, and `DATABASE_URL` appears nowhere in `server/src`.
+#
+# `npx prisma migrate deploy` was therefore guaranteed to fail: `npx` would have
+# fetched the CLI from the registry at container start, then found no
+# migrations to apply. That is a start command that can never succeed, so the
+# deploy reads as broken even though the server itself boots fine.
+#
+# Adding a real database means, in one commit: add `prisma` + `@prisma/client`
+# to the root package.json, create `prisma/migrations/` against a real
+# `DATABASE_URL`, implement the four repositories against Prisma, and move the
+# inventory store off `dist/` (where every build `rmSync`s it). Until that
+# exists, the steps below would be theatre.
+services:
+  - type: web
+    name: demo
+    env: node
+    plan: free
+    rootDir: .
+    buildCommand: npm ci && npm run build:server:prod && npm run build:client:prod
+    startCommand: npm --prefix server run start
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 20.19.0
+      - key: NODE_ENV
+        value: production
+      - key: SERVER_HTTP_URL
+        value: https://demo-lzj1.onrender.com
+      - key: SERVER_WS_URL
+        value: wss://demo-lzj1.onrender.com
+      # ── Set these in the Render dashboard → Environment tab ──────────────
+      # GAME_API_JWT_SECRET is the name the code actually reads
+      # (`server/src/auth/request-auth.ts:7`). The previous `SESSION_SECRET`
+      # was read by nothing, so every deploy ran on the literal fallback
+      # 'dev-insecure-secret-change-me' — and it looked configured.
+      # generate: node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+      - key: GAME_API_JWT_SECRET
+        sync: false
+      # Google/Discord are OPTIONAL. With neither set, every request resolves
+      # to a guest identity (`buildGuestSnapshot`, request-auth.ts:57) and the
+      # WebSocket handshake accepts it — a playtest needs no OAuth at all.
+      # Set them only when you want a stable playerId across sessions.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_CLIENT_SECRET
+        sync: false

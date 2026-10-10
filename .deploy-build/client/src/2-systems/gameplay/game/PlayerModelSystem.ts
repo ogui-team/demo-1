@@ -1,0 +1,1328 @@
+/**
+ * PlayerModelSystem (NEXUS ENGINE - Hardened)
+ *
+ * Spawns and synchronises low-poly PS1-style player models for all players.
+ */
+
+import * as THREE from 'three';
+import { Entity, Vector3 } from '../../../1-kernel/core/Entity';
+import { setRaycastLayersRecursive } from '../../../1-kernel/core/RaycastLayers';
+import { gameBus } from '../../../1-kernel/core/EventBus';
+import type { SystemCapabilities, SystemContext } from '../../../1-kernel/core/types';
+import {
+  AVATAR_ROOT_OFFSET_Y,
+  AvatarAppearance,
+  AvatarRig,
+  createAvatarGroup,
+  disposeAvatarGroup,
+  normalizeAvatarAppearance,
+  setAvatarEquippedItem,
+} from './AvatarBuilder';
+import { ReplicatedPlayerState } from './ReplicatedPlayerState';
+
+type CharacterDashboardPanel = { sync(): void; getElement(): HTMLElement; destroy(): void };
+type CharacterDashboardSource = any;
+type StatusMovementModifier = any;
+
+interface PlayerModelEntityManagerAdapter {
+  createEntity(type: string, initialData?: { position?: Vector3; rotation?: Vector3 }): Entity;
+  destroyEntity(entity: Entity): void;
+  markPlayerPhaseReady?: (playerId: string, phase: import('../../../1-kernel/core/EntityManager').PlayerInitPhase) => void;
+}
+
+interface PlayerModelRendererAdapter {
+  syncEntity(entity: Entity): void;
+  getMeshForEntity?(entityId: string): THREE.Object3D | undefined;
+}
+
+interface PlayerModelStateStoreAdapter {
+  set(path: string, value: unknown): void;
+  get(path: string): unknown;
+  subscribe(path: string, callback: (next: unknown, prev: unknown) => void): () => void;
+}
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export interface NetworkPlayerPayload {
+  id?: string;
+  type?: string;
+  prefabId?: string;
+  archetype?: string;
+  position?: Vector3;
+  rotation?: Vector3;
+  velocity?: Vector3;
+  isCrouching?: boolean;
+  isAirborne?: boolean;
+  health?: number;
+  dead?: boolean;
+  name?: string;
+  statusMovementModifier?: StatusMovementModifier;
+  /**
+   * Authoritative equipment. Previously absent from this interface entirely,
+   * which is why no remote avatar ever showed a weapon: the field was on the
+   * wire, `MultiplayerClient` read it for `inventory_state_sync`, and the array
+   * stopped there.
+   */
+  equipment?: string[];
+  /** The server's notion of which slot is active. Wins over `equipment[0]`. */
+  activeWeaponId?: string;
+}
+
+function vectorDistance(left: Vector3, right: Vector3): number {
+  return Math.hypot(left.x - right.x, left.y - right.y, left.z - right.z);
+}
+
+function rotationDistance(left: Vector3, right: Vector3): number {
+  return Math.max(
+    Math.abs(left.x - right.x),
+    Math.abs(left.y - right.y),
+    Math.abs(left.z - right.z),
+  );
+}
+
+interface BufferedRemoteSnapshot {
+  position: Vector3;
+  rotation: Vector3;
+  dead: boolean;
+  /**
+   * The SERVER's stamp for this snapshot.
+   *
+   * Kept for diagnostics and for ordering-of-record on the wire. It is NOT a
+   * deadline, and using it as one is what froze every remote avatar: the server
+   * stamps `Date.now()` on its own machine (real epoch, ~1.79e12), while this
+   * client's `Engine.time.now()` and `Date.now()` are both pinned to 0 by the
+   * determinism shim, so `snapshotTimestamp <= now - 50` could never hold for a
+   * single snapshot that ever arrived. The buffer filled to its cap of 8, lost
+   * the oldest entry of every burst, and never drained — the wire moved, the
+   * rendered avatar did not.
+   */
+  timestamp: number;
+  /**
+   * Local arrival time, on a clock that ADVANCES and belongs to THIS machine.
+   *
+   * The interpolation delay is a statement about local time — "hold each
+   * snapshot for 50 ms before rendering it" — so it must be measured from
+   * arrival rather than compared against a remote clock. Two machines' wall
+   * clocks are never something this buffer can safely subtract, and the shimmed
+   * one here is not a wall clock at all.
+   */
+  arrivedAtMs: number;
+  /**
+   * Local push counter, strictly increasing, so the "never queue an older
+   * snapshot after a newer one" guard cannot depend on either clock.
+   */
+  seq: number;
+}
+
+/**
+ * A monotonic, machine-local clock in milliseconds.
+ *
+ * `Engine.time.now()` is the deterministic SIM clock and, with the shim
+ * installed as it is, is pinned to 0; `Date.now()` is patched to the same
+ * value. Neither can measure elapsed wall time. `performance.now()` is neither
+ * patched nor epoch-based, and is monotonic across NTP steps and suspend — which
+ * is exactly the property an interpolation delay needs. Used only for timing
+ * this buffer; never in a simulation path.
+ */
+function localMonotonicMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+/** Strictly increasing id for buffered snapshots — the ordering key of the queue. */
+let bufferedSnapshotSeq = 0;
+
+type PlayerModelBindingState = 'pending' | 'initializing' | 'bound';
+
+interface EntityRegistryEntry {
+  playerId: string;
+  entityId: string;
+  state: PlayerModelBindingState;
+  lastSeenAt: number;
+}
+
+interface PlayerRecord {
+  entity: Entity;
+  prevPos: Vector3;
+  prevRot: Vector3;
+  targetPos: Vector3;
+  targetRot: Vector3;
+  alpha: number;
+  dead: boolean;
+  lastVisualX: number;
+  lastVisualZ: number;
+  animationTime: number;
+  statusMovementModifier: StatusMovementModifier | null;
+  isCrouching: boolean;
+  isAirborne: boolean;
+  pendingSnapshots: BufferedRemoteSnapshot[];
+  /**
+   * `seq` of the last buffered snapshot handed to the interpolator.
+   *
+   * A local counter, deliberately. This guard was previously the server's stamp
+   * against the last server stamp, which was sound while the server's clock was
+   * monotonic — but it is a clock this client does not own, its value starts at
+   * 0, and a server restart would send it backwards and stall every avatar in
+   * the room from then on with no error. A counter is monotonic by construction
+   * and belongs to the reader.
+   */
+  lastQueuedSnapshotSeq: number;
+  lastSeenSnapshotTimestamp: number;
+  /**
+   * The `replicatedInstance` handed to `NetworkSyncSystem.bindRemotePlayer`.
+   *
+   * Owned by this record, created once at spawn, and handed over rather than
+   * registered from here: `PlayerModelSystem` is in 2-systems and the binding
+   * lives in 3-network, so the call goes out through `syncRemotePlayerBindings`
+   * with a narrow callback rather than this system importing the network layer.
+   *
+   * `applyReplicatedState` writes into it; `PlayerModelSystem` reads it to
+   * decide when the held-item mesh needs rebuilding.
+   */
+  replicatedState: ReplicatedPlayerState;
+  /** Equipment signature the mesh was last built for, so we rebuild on change only. */
+  renderedEquipmentId: string;
+}
+
+const DEAD_COLOR           = 0x555555;
+const WALK_SPEED_THRESHOLD = 0.08;
+const WALK_SPEED_NORMALIZER = 3.5;
+const LIMB_SWING_FREQUENCY = 8;
+const ARM_SWING_AMPLITUDE = 0.55;
+const LEG_SWING_AMPLITUDE = 0.7;
+const LIMB_RESET_SPEED = 10;
+const CROUCH_BLEND_SPEED = 12;
+const CROUCH_TORSO_DROP = 0.22;
+const CROUCH_HEAD_DROP = 0.28;
+const CROUCH_ARM_DROP = 0.14;
+const CROUCH_LEG_BEND = 0.45;
+const CROUCH_ARM_BEND = 0.18;
+const AIRBORNE_BLEND_SPEED = 10;
+const AIRBORNE_ARM_RAISE = 0.35;
+const AIRBORNE_LEG_TUCK = 0.28;
+const LOBBY_LOCAL_APPEARANCE_PATH = 'lobby.localPlayer.appearance';
+const LEGACY_LOCAL_APPEARANCE_PATH = 'player.local.appearance';
+const REMOTE_POSITION_DEADBAND = 0.035;
+const REMOTE_ROTATION_DEADBAND = 0.02;
+const REMOTE_IDLE_VELOCITY_EPSILON = 0.05;
+const REMOTE_STALE_PRUNE_MS = 2000;
+
+// ─── PlayerModelSystem ───────────────────────────────────────────────────────
+
+export class PlayerModelSystem implements CharacterDashboardSource {
+  private scene:          THREE.Object3D;
+  private entityManager:  PlayerModelEntityManagerAdapter;
+  private entityRenderer: PlayerModelRendererAdapter;
+  private stateManager:   PlayerModelStateStoreAdapter;
+  private systemContext:  SystemContext | null = null;
+
+  private localPlayerId:  string = '';
+  private localPlayerEntity: Entity | null = null;
+  private localAvatarGroup: THREE.Group | null = null;
+  private localAvatarVisible = false;
+  private localAppearance: AvatarAppearance = normalizeAvatarAppearance();
+  private characterDashboardPanel: CharacterDashboardPanel | null = null;
+  private players:        Map<string, PlayerRecord> = new Map();
+  private playerGroups:   Map<string, THREE.Group>  = new Map();
+  private readonly entityRegistry: Map<string, EntityRegistryEntry> = new Map();
+  private appearanceUnsubs: Map<string, () => void> = new Map();
+  private localAppearanceUnsub: (() => void) | null = null;
+  private localAvatarAnimationTime = 0;
+  private localAvatarLastX = 0;
+  private localAvatarLastZ = 0;
+  private localAvatarMotionInitialized = false;
+  private localPresentationMovementState = { isCrouching: false, isAirborne: false };
+  /**
+   * Players pruned since the last `releaseRemotePlayerBindings` call.
+   *
+   * The network layer's binding map is keyed by player id and outlives this
+   * system's records, so a prune has to be reported upward or the sync system
+   * keeps a destroyed entity alive as a replication target. Collected during
+   * the prune loop and drained by the coordinator.
+   */
+  private readonly staleBindingPlayerIds: Set<string> = new Set();
+  private lastUpdateDt = 1 / 60;
+  private snapshotInterpolationDelayMs = 50;
+  private expectedSnapshotIntervalMs = 1000 / 60;
+  private readonly INTERP_SPEED = 8;
+
+  constructor(
+    scene: THREE.Object3D,
+    entityManager: PlayerModelEntityManagerAdapter,
+    entityRenderer: PlayerModelRendererAdapter,
+    stateManager: PlayerModelStateStoreAdapter,
+    entityRoot?: THREE.Group,
+  ) {
+    this.scene          = entityRoot ?? scene;
+    this.entityManager  = entityManager;
+    this.entityRenderer  = entityRenderer;
+    this.stateManager   = stateManager;
+    this.localAppearance = this.readPendingLocalAppearance();
+    this.bindLocalAppearanceSubscription();
+  }
+
+  init(ctx: SystemContext): void {
+    this.systemContext = ctx;
+  }
+
+  setSystemContext(ctx: SystemContext): void {
+    this.init(ctx);
+  }
+
+  getCapabilities(): SystemCapabilities {
+    return {
+      usesEventBus: true,
+      usesReplication: true,
+      exposesDebug: true,
+      hasDebugIntegration: true,
+      deterministic: false,
+      usesSystemContext: this.systemContext !== null,
+      usesNetworkFacade: false,
+    };
+  }
+
+  getDebugState(): Record<string, unknown> {
+    return {
+      status: 'ok',
+      active: true,
+      metrics: {
+        trackedPlayers: this.players.size,
+        activeModels: this.playerGroups.size,
+        // Groups that are actually in the scene graph AND not flagged hidden.
+        // `activeModels` counts the same groups and is therefore NOT a
+        // visibility number — reading it as one is what made the multiplayer
+        // diagnosis subtract a phantom local avatar from it.
+        visibleModels: this.countVisibleGroups(),
+        localPlayerId: this.localPlayerId || null,
+        localPlayerEntityId: this.localPlayerEntity?.id ?? null,
+        localAvatarVisible: this.localAvatarVisible,
+        hasSystemContext: this.systemContext !== null,
+        entityRegistrySize: this.entityRegistry.size,
+        samplePlayerIds: [...this.players.keys()].slice(0, 12),
+        // World position per tracked player, so the diagnosis can say HOW FAR
+        // the partner is instead of only that nothing is drawn.
+        samplePlayerPositions: this.collectPlayerPositions(),
+      },
+      localAppearance: this.localAppearance,
+      localPresentationMovementState: { ...this.localPresentationMovementState },
+    };
+  }
+
+  /**
+   * Remote avatar groups that are in the scene AND not hidden.
+   *
+   * Deliberately counts `playerGroups` and nothing else. The local avatar lives
+   * in its own group outside this map, so a caller that wants to know "how many
+   * partners are on screen" must not subtract one: doing so turned a healthy
+   * two-player session into a permanent "0 of 1 remote avatars visible".
+   */
+  private countVisibleGroups(): number {
+    let visible = 0;
+    for (const group of this.playerGroups.values()) {
+      if (group.visible && group.parent === this.scene) visible += 1;
+    }
+    return visible;
+  }
+
+  private collectPlayerPositions(): Record<string, { x: number; y: number; z: number }> {
+    const result: Record<string, { x: number; y: number; z: number }> = {};
+    for (const [playerId, record] of this.players.entries()) {
+      const position = record.entity.getPosition();
+      result[playerId] = { x: position.x, y: position.y, z: position.z };
+    }
+    return result;
+  }
+
+  getMovementDebugStates(): Array<any> {
+    return [...this.players.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([playerId, record]) => ({
+        playerId,
+        entityId: record.entity.id,
+        networkEntityId: playerId,
+        currentPosition: record.entity.getPosition(),
+        movementIntent: null,
+        isCrouching: record.isCrouching,
+        isAirborne: record.isAirborne,
+        animationState: {
+          crouching: record.isCrouching,
+          airborne: record.isAirborne,
+        },
+        statusMovementModifier: record.statusMovementModifier,
+        derivedStatusMovementModifier: null,
+        debugStatusMovementModifier: null,
+        effectiveStatusMovementModifier: record.statusMovementModifier,
+      }));
+  }
+
+  getLocalPresentationMovementState(): { isCrouching: boolean; isAirborne: boolean } {
+    return { ...this.localPresentationMovementState };
+  }
+
+  setLocalPlayerId(id: string): void {
+    if (id && this.players.has(id)) {
+      this.removePlayer(id);
+    }
+    this.localPlayerId = id;
+    this.localAppearance = this.readPendingLocalAppearance();
+    this.bindLocalAppearanceSubscription();
+    this.persistLocalAppearance();
+    this.characterDashboardPanel?.sync();
+  }
+
+  bindLocalPlayerEntity(entity: Entity | null): void {
+    this.localPlayerEntity = entity;
+    if (!entity) {
+      this.disposeLocalAvatarGroup();
+      this.localAvatarMotionInitialized = false;
+      this.characterDashboardPanel?.sync();
+      return;
+    }
+
+    if (entity.hasComponent('render')) {
+      entity.removeComponent('render');
+      this.entityRenderer.syncEntity(entity);
+    }
+
+    this.rebuildLocalAvatarGroup();
+    if (this.localPlayerId) {
+      this.entityManager.markPlayerPhaseReady?.(this.localPlayerId, 'avatar');
+    }
+    this.characterDashboardPanel?.sync();
+  }
+
+  setLocalAvatarVisible(visible: boolean): void {
+    this.localAvatarVisible = visible;
+    if (this.localAvatarGroup) {
+      this.localAvatarGroup.visible = visible;
+    }
+    this.characterDashboardPanel?.sync();
+  }
+
+  syncVisualTransformsNow(): void {
+    for (const [playerId, record] of this.players.entries()) {
+      const group = this.playerGroups.get(playerId);
+      if (!group) continue;
+
+      const position = record.entity.getPosition();
+      const rotation = record.entity.getRotation();
+      record.prevPos = { ...position };
+      record.targetPos = { ...position };
+      record.prevRot = { ...rotation };
+      record.targetRot = { ...rotation };
+      record.alpha = 1;
+      record.lastVisualX = position.x;
+      record.lastVisualZ = position.z;
+
+      group.position.set(position.x, this.toVisualGroundY(position.y), position.z);
+      group.rotation.set(0, rotation.y, 0);
+    }
+
+    this.syncLocalAvatarTransform();
+  }
+
+  setLocalPresentationMovementState(state: { isCrouching: boolean; isAirborne: boolean } | null): void {
+    this.localPresentationMovementState = state
+      ? {
+          isCrouching: state.isCrouching === true,
+          isAirborne: state.isAirborne === true,
+        }
+      : { isCrouching: false, isAirborne: false };
+  }
+
+  setSnapshotInterpolationDelayMs(delayMs: number): void {
+    this.snapshotInterpolationDelayMs = Math.max(0, Number.isFinite(delayMs) ? delayMs : 0);
+  }
+
+  onServerTickSync(tickRate: number): void {
+    if (tickRate > 0 && Number.isFinite(tickRate)) {
+      this.expectedSnapshotIntervalMs = 1000 / tickRate;
+    }
+  }
+
+  getLocalAppearance(): AvatarAppearance {
+    return { ...this.localAppearance };
+  }
+
+  setLocalAppearance(next: Partial<AvatarAppearance>): void {
+    this.localAppearance = normalizeAvatarAppearance({ ...this.localAppearance, ...next });
+    this.persistLocalAppearance();
+    this.rebuildLocalAvatarGroup();
+    this.characterDashboardPanel?.sync();
+    gameBus.emit('PLAYER_APPEARANCE_CHANGED', {
+      playerId: this.localPlayerId || 'local',
+      appearance: { ...this.localAppearance },
+    });
+  }
+
+  getLocalBindingSummary(): { playerId: string | null; entityId: string | null; liveAvatarVisible: boolean; bound: boolean } {
+    return {
+      playerId: this.localPlayerId || null,
+      entityId: this.localPlayerEntity?.id ?? null,
+      liveAvatarVisible: this.localAvatarVisible,
+      bound: this.localPlayerEntity !== null,
+    };
+  }
+
+  getLocalAvatarMesh(): THREE.Mesh | null {
+    if (!this.localAvatarGroup) return null;
+    let nestedMesh: THREE.Mesh | null = null;
+    this.localAvatarGroup.traverse((child) => {
+      if (!nestedMesh && child instanceof THREE.Mesh) {
+        nestedMesh = child;
+      }
+    });
+    return nestedMesh;
+  }
+
+  getPlayerWorldPosition(playerId: string): Vector3 | null {
+    if (!playerId) return null;
+    if (playerId === this.localPlayerId) {
+      const localEntity = this.localPlayerEntity;
+      return localEntity ? { ...localEntity.getPosition() } : null;
+    }
+    const record = this.players.get(playerId);
+    return record ? { ...record.entity.getPosition() } : null;
+  }
+
+  getDebugPanel(requestRefresh: () => void): HTMLElement | null {
+    if (!this.characterDashboardPanel) {
+      return null;
+    }
+    this.characterDashboardPanel.sync();
+    return this.characterDashboardPanel.getElement();
+  }
+
+  // ─── Spawn ─────────────────────────────────────────────────────────────────
+
+  isEntityRegistryEmpty(): boolean {
+    return this.entityRegistry.size === 0;
+  }
+
+  isEntityRegistryReady(playerId: string | null | undefined): boolean {
+    if (!playerId) return false;
+    const entry = this.entityRegistry.get(playerId);
+    return !!entry && entry.state === 'bound';
+  }
+
+  private upsertEntityRegistryEntry(playerId: string, entityId: string, state: PlayerModelBindingState): EntityRegistryEntry {
+    const now = Engine.time.now();
+    const existing = this.entityRegistry.get(playerId);
+    const next: EntityRegistryEntry = {
+      playerId,
+      entityId,
+      state,
+      lastSeenAt: now,
+    };
+    if (existing && existing.state === 'bound' && state !== 'bound') {
+      next.state = 'bound';
+      next.entityId = existing.entityId;
+    }
+    this.entityRegistry.set(playerId, next);
+    return next;
+  }
+
+  private deriveManifestEntityId(payload: NetworkPlayerPayload): string | null {
+    return (typeof payload.id === 'string' && payload.id.length > 0) ? payload.id : null;
+  }
+
+  private refreshEntityRegistryFromSnapshot(entities: NetworkPlayerPayload[], snapshotTimestamp: number): void {
+    for (const payload of entities) {
+      if (payload.type && payload.type !== 'player') continue;
+      const playerId = typeof payload.id === 'string' ? payload.id : null;
+      if (!playerId || playerId === this.localPlayerId) continue;
+      const manifestEntityId = this.deriveManifestEntityId(payload);
+      if (!manifestEntityId) continue;
+      const state: PlayerModelBindingState = this.players.has(playerId) ? 'bound' : 'pending';
+      const entry = this.upsertEntityRegistryEntry(playerId, manifestEntityId, state);
+      entry.lastSeenAt = snapshotTimestamp;
+      this.entityRegistry.set(playerId, entry);
+    }
+  }
+
+  /**
+   * Spawn a fully assembled low-poly character model for a remote player.
+   */
+  spawnPlayer(playerId: string, position: Vector3, rotation: Vector3): void {
+    if (playerId === this.localPlayerId) return;
+    if (this.players.has(playerId)) return;
+
+    // A respawn, a zone re-entry or a hard reset can bring back a player whose
+    // binding was queued for release. Drop the pending release: the coordinator
+    // drains this set right AFTER it binds every live record, so a stale id
+    // that has since become live again would unbind a healthy player one
+    // statement after binding it — and the mirror would go silent until the
+    // next full resync, with nothing in the logs to say why.
+    this.staleBindingPlayerIds.delete(playerId);
+
+    let registryEntry = this.entityRegistry.get(playerId);
+    if (!registryEntry) {
+      registryEntry = this.upsertEntityRegistryEntry(playerId, playerId, 'initializing');
+    }
+
+    const entity = this.entityManager.createEntity('RemotePlayer', {
+      position,
+      rotation,
+    });
+
+    // Remove any default placeholder render component
+    if (entity.hasComponent('render')) {
+      entity.removeComponent('render');
+    }
+    this.entityRenderer.syncEntity(entity);
+
+    // Fallback safely to normalized appearance if not yet set in state
+    const savedAppearance = this.stateManager.get(`player.${playerId}.appearance`);
+    const spawnAppearance: Partial<AvatarAppearance> = (savedAppearance && typeof savedAppearance === 'object')
+      ? (savedAppearance as Partial<AvatarAppearance>)
+      : normalizeAvatarAppearance();
+
+    const group = createAvatarGroup(spawnAppearance);
+    group.position.set(position.x, this.toVisualGroundY(position.y), position.z);
+    group.rotation.set(0, rotation.y, 0);
+    group.userData.playerId = playerId;
+    group.userData.isPlayerModel = true;
+    setRaycastLayersRecursive(group, 'player');
+    this.scene.add(group);
+    this.playerGroups.set(playerId, group);
+
+    const record: PlayerRecord = {
+      entity,
+      prevPos:   { ...position },
+      prevRot:   { ...rotation },
+      targetPos: { ...position },
+      targetRot: { ...rotation },
+      alpha:     1,
+      dead:      false,
+      lastVisualX: position.x,
+      lastVisualZ: position.z,
+      animationTime: 0,
+      statusMovementModifier: null,
+      isCrouching: false,
+      isAirborne: false,
+      pendingSnapshots: [],
+      lastQueuedSnapshotSeq: 0,
+      // Engine clock, not the server clock. Every writer of
+      // `lastSeenSnapshotTimestamp` is compared against
+      // `Math.max(snapshotTimestamp, Engine.time.now())`, and the engine value
+      // is the floor of that pair, so seeding a server-clock value here would
+      // let a record that the server already stopped sending survive the
+      // prune for as long as the two clocks differ.
+      lastSeenSnapshotTimestamp: Engine.time.now(),
+      // One mirror per remote player, created here and handed to the network
+      // layer on the next `syncRemotePlayerBindings`. Allocated at spawn, not
+      // per snapshot — the snapshot path reuses this exact instance.
+      replicatedState: new ReplicatedPlayerState(),
+      renderedEquipmentId: '',
+    };
+    this.players.set(playerId, record);
+    this.upsertEntityRegistryEntry(playerId, registryEntry.entityId, 'bound');
+
+    this.stateManager.set(`players.${playerId}.entityId`, entity.id);
+    this.stateManager.set(`players.${playerId}.type`, 'remote');
+
+    const unsub = this.stateManager.subscribe(
+      `player.${playerId}.appearance`,
+      (next) => {
+        if (next && typeof next === 'object') {
+          this._applyAppearanceToRemoteGroup(playerId, next as Partial<AvatarAppearance>);
+        }
+      },
+    );
+    this.appearanceUnsubs.set(playerId, unsub);
+
+    gameBus.emit('playerModelSpawned', {
+      playerId,
+      entityId: entity.id,
+      position: { ...position },
+    });
+
+    console.log(`[PlayerModelSystem] Spawned PS1 character model for remote player: ${playerId}`);
+  }
+
+  // ─── Sync / update from network ────────────────────────────────────────────
+
+  /**
+   * Hand each live remote player's `replicatedInstance` to the network layer.
+   *
+   * Called after `syncFromPayload` from the runtime coordinator, in the same
+   * frame the records were created or refreshed. Registering the binding is
+   * idempotent (`bindRemotePlayer` short-circuits on an unchanged instance), so
+   * this is safe at snapshot rate.
+   *
+   * The indirection through a callback is a layer boundary, not indirection for
+   * its own sake: this system is 2-systems, `NetworkSyncSystem` is 3-network, and
+   * a 2 → 3 import is the direction the architecture forbids. The coordinator in
+   * 4-runtime owns the wiring for both sides.
+   */
+  syncRemotePlayerBindings(
+    bind: (playerId: string, entity: Entity, replicatedInstance: ReplicatedPlayerState) => void,
+  ): void {
+    for (const [playerId, record] of this.players.entries()) {
+      bind(playerId, record.entity, record.replicatedState);
+    }
+  }
+
+  /**
+   * Release the network-layer binding for players that no longer exist here.
+   *
+   * The sync system's delta baseline and binding map are keyed by player id and
+   * would otherwise keep a destroyed entity alive as a replication target.
+   */
+  releaseRemotePlayerBindings(
+    unbind: (playerId: string) => void,
+  ): void {
+    if (this.staleBindingPlayerIds.size === 0) return;
+    for (const playerId of this.staleBindingPlayerIds) {
+      // Second guard, behind the one in `spawnPlayer`. This runs immediately
+      // after the coordinator has bound every live record, so unbinding an id
+      // that has a record again would tear down a binding that was just
+      // established. Cheap, and it makes the invariant local instead of
+      // depending on the caller's ordering.
+      if (this.players.has(playerId)) continue;
+      unbind(playerId);
+    }
+    this.staleBindingPlayerIds.clear();
+  }
+
+  /**
+   * Apply authoritative equipment to the avatar's held-item mesh.
+   *
+   * Only rebuilds when the visible item actually changed. The server re-sends
+   * the full `equipment` array on every snapshot, and a naive implementation
+   * would construct and discard a mesh 60 times a second per player for an
+   * unchanged weapon. `ReplicatedPlayerState.hasEquipmentChanged` does the
+   * element-wise compare; the `renderedEquipmentId` guard is the second line of
+   * defence for the `activeWeaponId`-only case.
+   */
+  private syncEquipmentMesh(playerId: string, record: PlayerRecord, equipment: readonly string[] | undefined, activeWeaponId: string | undefined): void {
+    if (equipment !== undefined) {
+      record.replicatedState.equipment = Array.isArray(equipment) ? equipment : [];
+    }
+    if (activeWeaponId !== undefined) {
+      record.replicatedState.activeWeaponId = typeof activeWeaponId === 'string' ? activeWeaponId : '';
+    }
+
+    const visibleItemId = record.replicatedState.getVisibleItemId();
+    if (visibleItemId === record.renderedEquipmentId) return;
+    record.renderedEquipmentId = visibleItemId;
+
+    const group = this.playerGroups.get(playerId);
+    if (!group) return;
+    setAvatarEquippedItem(group, visibleItemId);
+  }
+
+  syncFromPayload(entities: NetworkPlayerPayload[], snapshotTimestamp = Engine.time.now()): void {
+    this.refreshEntityRegistryFromSnapshot(entities, snapshotTimestamp);
+    const seenRemotePlayerIds = new Set<string>();
+
+    for (const we of entities) {
+      try {
+        if (!we.id) continue;
+        if (we.id === this.localPlayerId) continue;
+
+        const existing = this.players.get(we.id);
+        if (!existing) {
+          if (!we.position || !we.rotation) continue;
+          this.spawnPlayer(we.id, we.position, we.rotation);
+          const created = this.players.get(we.id);
+          seenRemotePlayerIds.add(we.id);
+          if (created) {
+            if (we.statusMovementModifier) created.statusMovementModifier = we.statusMovementModifier;
+            if (we.isCrouching !== undefined) created.isCrouching = we.isCrouching;
+            if (we.isAirborne !== undefined) created.isAirborne = we.isAirborne;
+            created.lastSeenSnapshotTimestamp = snapshotTimestamp;
+            // Equipment is applied BEFORE `syncRemotePlayerBindings` runs, so the
+            // first mesh the peer sees is already the right one rather than a
+            // bare-handed avatar that fills in a frame later.
+            this.syncEquipmentMesh(we.id, created, we.equipment, we.activeWeaponId);
+          }
+        } else {
+          seenRemotePlayerIds.add(we.id);
+          existing.lastSeenSnapshotTimestamp = snapshotTimestamp;
+          if (we.statusMovementModifier !== undefined) existing.statusMovementModifier = we.statusMovementModifier;
+          if (we.isCrouching !== undefined) existing.isCrouching = we.isCrouching;
+          if (we.isAirborne !== undefined) existing.isAirborne = we.isAirborne;
+          if (we.health !== undefined && Number.isFinite(we.health)) {
+            existing.replicatedState.health = we.health;
+          }
+          this.syncEquipmentMesh(we.id, existing, we.equipment, we.activeWeaponId);
+
+          const currentGroup = this.playerGroups.get(we.id);
+          const pos: Vector3 = we.position
+            ?? existing.targetPos
+            ?? (currentGroup ? { x: currentGroup.position.x, y: this.fromVisualGroundY(currentGroup.position.y), z: currentGroup.position.z } : { x: 0, y: 0, z: 0 });
+          const rot: Vector3 = we.rotation
+            ?? existing.targetRot
+            ?? (currentGroup ? { x: currentGroup.rotation.x, y: currentGroup.rotation.y, z: currentGroup.rotation.z } : { x: 0, y: 0, z: 0 });
+
+          this.queueDelayedTransformUpdate(we.id, pos, rot, we.dead ?? false, snapshotTimestamp);
+        }
+      } catch (error) {
+        console.error(`[PlayerModelSystem] Skipping snapshot sync for "${we.id ?? 'unknown'}"`, error);
+      }
+    }
+
+    // Prune unconditionally.
+    //
+    // This block used to be gated on `seenRemotePlayerIds.size > 0`, which is
+    // the one condition under which the prune has nothing to do. The set is
+    // populated only from the loop above, and the loop skips the local player —
+    // so in a room containing exactly one partner who has walked out of the
+    // server's relevance radius, the snapshot carries the local player alone,
+    // the set is EMPTY, and the whole prune is skipped. The guard that exists
+    // to detect "the peer set shrank" was therefore gated on "the peer set is
+    // non-empty", and could never observe the transition it was written for.
+    //
+    // The bug only reproduced botless. Bots are force-included server-side
+    // (SnapshotBroadcast), so a bot id kept the set non-empty on every tick and
+    // the prune ran — which is exactly why the two-human test looked fine
+    // whenever a bot was present and leaked a permanent ghost avatar without
+    // one: the departed partner froze at their last interpolated position,
+    // kept their walk pose, stayed lit and hittable, and was never removed.
+    //
+    // The debounce below is what makes running this on an empty set safe: a
+    // single dropped snapshot cannot evict anyone, so a transient gap in the
+    // stream does not make avatars blink.
+    const pruneNow = Math.max(snapshotTimestamp, Engine.time.now());
+    for (const [playerId, record] of this.players.entries()) {
+      if (seenRemotePlayerIds.has(playerId)) continue;
+      if (pruneNow - record.lastSeenSnapshotTimestamp < REMOTE_STALE_PRUNE_MS) continue;
+      this.removePlayer(playerId);
+    }
+  }
+
+  private queueDelayedTransformUpdate(
+    playerId: string,
+    position: Vector3,
+    rotation: Vector3,
+    dead: boolean,
+    snapshotTimestamp: number,
+  ): void {
+    const rec = this.players.get(playerId);
+    if (!rec) return;
+
+    if (this.snapshotInterpolationDelayMs <= 0) {
+      this._queueTransformUpdate(playerId, position, rotation, dead);
+      return;
+    }
+
+    rec.pendingSnapshots.push({
+      position: { ...position },
+      rotation: { ...rotation },
+      dead,
+      timestamp: snapshotTimestamp,
+      // Stamped HERE, on arrival, so the delay measures time this machine has
+      // actually waited — see the field docs for why neither clock above can.
+      arrivedAtMs: localMonotonicMs(),
+      seq: ++bufferedSnapshotSeq,
+    });
+
+    while (rec.pendingSnapshots.length > 8) {
+      rec.pendingSnapshots.shift();
+    }
+  }
+
+  /**
+   * Drain the interpolation queue once per frame.
+   *
+   * `now` is a LOCAL monotonic timestamp (`performance.now()`), never
+   * `Engine.time.now()` — the deterministic sim clock, which the determinism
+   * shim pins to 0 — and never a server stamp. Passing it in rather than
+   * reading it here keeps the deadline injectable, which is what makes the
+   * regression test able to freeze a clock and prove the buffer still drains.
+   */
+  private flushDelayedSnapshot(playerId: string, rec: PlayerRecord, now: number): void {
+    if (rec.pendingSnapshots.length === 0) return;
+    const deadline = now - this.snapshotInterpolationDelayMs;
+    let selected: BufferedRemoteSnapshot | null = null;
+
+    // FIFO by arrival, so the last one popped is the newest one that has aged
+    // past the delay.
+    while (rec.pendingSnapshots.length > 0 && (rec.pendingSnapshots[0] as BufferedRemoteSnapshot).arrivedAtMs <= deadline) {
+      selected = rec.pendingSnapshots.shift() ?? null;
+    }
+
+    if (!selected || selected.seq <= rec.lastQueuedSnapshotSeq) return;
+    rec.lastQueuedSnapshotSeq = selected.seq;
+    this._queueTransformUpdate(playerId, selected.position, selected.rotation, selected.dead);
+  }
+
+  private _queueTransformUpdate(
+    playerId: string,
+    position: Vector3,
+    rotation: Vector3,
+    dead: boolean,
+  ): void {
+    const rec = this.players.get(playerId);
+    if (!rec) return;
+
+    const currentGroup = this.playerGroups.get(playerId);
+    if (currentGroup) {
+      rec.prevPos = {
+        x: currentGroup.position.x,
+        y: this.fromVisualGroundY(currentGroup.position.y),
+        z: currentGroup.position.z,
+      };
+      rec.prevRot = { x: currentGroup.rotation.x, y: currentGroup.rotation.y, z: currentGroup.rotation.z };
+    } else {
+      rec.prevPos = { ...rec.targetPos };
+      rec.prevRot = { ...rec.targetRot };
+    }
+    rec.targetPos = { ...position };
+    rec.targetRot = { ...rotation };
+    rec.alpha = 0;
+
+    if (dead !== rec.dead) {
+      rec.dead = dead;
+      this._applyDeadState(playerId, dead);
+    }
+  }
+
+  update(deltaTime: number): void {
+    const dt = Math.min(deltaTime, 0.1);
+    // Local monotonic clock, NOT `Engine.time.now()` — see `flushDelayedSnapshot`.
+    const now = localMonotonicMs();
+    this.lastUpdateDt = Math.max(dt, 1 / 240);
+
+    for (const [playerId, rec] of this.players.entries()) {
+      try {
+        const group = this.playerGroups.get(playerId);
+        if (!group) continue;
+
+        this.flushDelayedSnapshot(playerId, rec, now);
+
+        rec.alpha = Math.min(1, rec.alpha + dt * this.INTERP_SPEED);
+        const t = rec.alpha;
+
+        const ix = rec.prevPos.x + (rec.targetPos.x - rec.prevPos.x) * t;
+        const iy = rec.prevPos.y + (rec.targetPos.y - rec.prevPos.y) * t;
+        const iz = rec.prevPos.z + (rec.targetPos.z - rec.prevPos.z) * t;
+
+        const iry = rec.prevRot.y + (rec.targetRot.y - rec.prevRot.y) * t;
+        const planarDistance = Math.hypot(ix - rec.lastVisualX, iz - rec.lastVisualZ);
+        const planarSpeed = dt > 0 ? planarDistance / dt : 0;
+        rec.lastVisualX = ix;
+        rec.lastVisualZ = iz;
+
+        group.position.set(ix, this.toVisualGroundY(iy), iz);
+        group.rotation.y = iry;
+        this.applyProceduralAnimation(group, rec, planarSpeed, dt);
+
+        rec.entity.setPosition({ x: ix, y: iy, z: iz });
+        rec.entity.setRotation({ x: 0, y: iry, z: 0 });
+      } catch (error) {
+        console.error(`[PlayerModelSystem] Skipping remote player update for "${playerId}"`, error);
+      }
+    }
+
+    try {
+      this.syncLocalAvatarTransform();
+    } catch (error) {
+      console.error('[PlayerModelSystem] Failed to sync local avatar transform', error);
+    }
+  }
+
+  removePlayer(playerId: string): void {
+    const rec = this.players.get(playerId);
+    const removedEntityId = rec?.entity?.id ?? null;
+    if (rec) {
+      this.entityManager.destroyEntity(rec.entity);
+      this.players.delete(playerId);
+      // Tell the network layer its binding is orphaned. The sync system holds
+      // the entity reference and would keep applying snapshots to a destroyed
+      // entity for as long as the id stayed in its map.
+      this.staleBindingPlayerIds.add(playerId);
+    }
+
+    this.appearanceUnsubs.get(playerId)?.();
+    this.appearanceUnsubs.delete(playerId);
+
+    const group = this.playerGroups.get(playerId);
+    if (group) {
+      this.scene.remove(group);
+      this._disposeGroup(group);
+      this.playerGroups.delete(playerId);
+    }
+
+    this.stateManager.set(`players.${playerId}`, undefined as any);
+    this.entityRegistry.delete(playerId);
+    gameBus.emit('playerModelRemoved', {
+      playerId,
+      entityId: removedEntityId,
+    });
+  }
+
+  clearAll(): void {
+    for (const playerId of [...this.players.keys()]) {
+      this.removePlayer(playerId);
+    }
+    this.disposeLocalAvatarGroup();
+  }
+
+  handleRespawn(playerId: string, position: Vector3, rotation: Vector3 = { x: 0, y: 0, z: 0 }): void {
+    if (!this.players.has(playerId)) {
+      this.upsertEntityRegistryEntry(playerId, playerId, 'initializing');
+      this.spawnPlayer(playerId, position, rotation);
+      return;
+    }
+
+    const record = this.players.get(playerId);
+    const group = this.playerGroups.get(playerId);
+    if (!record || !group) return;
+
+    record.prevPos = { ...position };
+    record.targetPos = { ...position };
+    record.prevRot = { ...rotation };
+    record.targetRot = { ...rotation };
+    record.alpha = 1;
+    record.dead = false;
+    record.lastVisualX = position.x;
+    record.lastVisualZ = position.z;
+    record.animationTime = 0;
+    record.isCrouching = false;
+    record.isAirborne = false;
+
+    group.position.set(position.x, this.toVisualGroundY(position.y), position.z);
+    group.rotation.set(0, rotation.y, 0);
+    this.applyIdlePose(group, 0);
+    this.applyAirbornePose(group, false, 0);
+    this.applyCrouchPose(group, false, 0);
+
+    record.entity.setPosition({ ...position });
+    record.entity.setRotation({ ...rotation });
+    this._applyDeadState(playerId, false);
+  }
+
+  hasPlayer(playerId: string): boolean { return this.players.has(playerId); }
+  getPlayerIds(): string[] { return [...this.players.keys()]; }
+  getEntity(playerId: string): Entity | undefined { return this.players.get(playerId)?.entity; }
+  getGroup(playerId: string): THREE.Group | undefined { return this.playerGroups.get(playerId); }
+  getPlayerCount(): number { return this.players.size; }
+
+  getHitbox(playerId: string): THREE.Mesh | null {
+    const group = this.playerGroups.get(playerId);
+    if (!group) return null;
+    let hitbox: THREE.Mesh | null = null;
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.userData.isHitbox) hitbox = obj;
+    });
+    return hitbox;
+  }
+
+  getAllHitboxes(): THREE.Mesh[] {
+    const result: THREE.Mesh[] = [];
+    for (const playerId of this.players.keys()) {
+      const hb = this.getHitbox(playerId);
+      if (hb) result.push(hb);
+    }
+    return result;
+  }
+
+  private _applyDeadState(playerId: string, dead: boolean): void {
+    const group = this.playerGroups.get(playerId);
+    if (!group) return;
+
+    group.traverse((obj) => {
+      if (obj.userData.isHitbox) return;
+      if (obj instanceof THREE.Mesh) {
+        const mat = obj.material as THREE.MeshLambertMaterial;
+        if (dead) {
+          mat.color.setHex(DEAD_COLOR);
+        } else {
+          if (typeof obj.userData._baseColor === 'number') {
+            mat.color.setHex(obj.userData._baseColor);
+          }
+        }
+      }
+    });
+
+    group.rotation.z = dead ? Math.PI / 2 : 0;
+  }
+
+  private _disposeGroup(group: THREE.Group): void {
+    disposeAvatarGroup(group);
+  }
+
+  destroy(): void {
+    this.clearAll();
+    this.localAppearanceUnsub?.();
+    this.localAppearanceUnsub = null;
+    this.characterDashboardPanel?.destroy();
+    this.characterDashboardPanel = null;
+  }
+
+  private rebuildLocalAvatarGroup(): void {
+    this.disposeLocalAvatarGroup();
+    if (!this.localPlayerEntity) return;
+
+    this.localAvatarGroup = createAvatarGroup(this.localAppearance, { includeHitbox: false });
+    this.localAvatarGroup.userData.playerId = this.localPlayerId || 'local';
+    this.localAvatarGroup.userData.isLocalPlayerAvatar = true;
+    this.localAvatarGroup.visible = this.localAvatarVisible;
+    this.scene.add(this.localAvatarGroup);
+    const transform = this.localPlayerEntity.getTransform();
+    this.localAvatarLastX = transform.position.x;
+    this.localAvatarLastZ = transform.position.z;
+    this.localAvatarAnimationTime = 0;
+    this.localAvatarMotionInitialized = true;
+    this.applyIdlePose(this.localAvatarGroup, 0);
+    this.syncLocalAvatarTransform();
+  }
+
+  private disposeLocalAvatarGroup(): void {
+    if (!this.localAvatarGroup) return;
+    this.scene.remove(this.localAvatarGroup);
+    this._disposeGroup(this.localAvatarGroup);
+    this.localAvatarGroup = null;
+  }
+
+  private syncLocalAvatarTransform(): void {
+    if (!this.localAvatarGroup || !this.localPlayerEntity) return;
+    const transform = this.localPlayerEntity.getTransform();
+    const dx = transform.position.x - this.localAvatarLastX;
+    const dz = transform.position.z - this.localAvatarLastZ;
+    const planarSpeed = this.localAvatarMotionInitialized ? Math.hypot(dx, dz) / this.lastUpdateDt : 0;
+    this.localAvatarGroup.position.set(
+      transform.position.x,
+      this.toVisualGroundY(transform.position.y),
+      transform.position.z,
+    );
+    this.localAvatarGroup.rotation.set(0, transform.rotation.y, 0);
+    this.localAvatarGroup.visible = this.localAvatarVisible;
+    this.applyLocalAvatarAnimation(planarSpeed, this.lastUpdateDt);
+    this.localAvatarLastX = transform.position.x;
+    this.localAvatarLastZ = transform.position.z;
+    this.localAvatarMotionInitialized = true;
+  }
+
+  private toVisualGroundY(worldY: number): number {
+    return worldY - AVATAR_ROOT_OFFSET_Y;
+  }
+
+  private fromVisualGroundY(visualY: number): number {
+    return visualY + AVATAR_ROOT_OFFSET_Y;
+  }
+
+  private applyLocalAvatarAnimation(planarSpeed: number, dt: number): void {
+    if (!this.localAvatarGroup) return;
+    const { isCrouching, isAirborne } = this.localPresentationMovementState;
+    if (!this.localAvatarVisible) {
+      this.applyIdlePose(this.localAvatarGroup, dt);
+      this.applyAirbornePose(this.localAvatarGroup, isAirborne, dt);
+      this.applyCrouchPose(this.localAvatarGroup, isCrouching && !isAirborne, dt);
+      return;
+    }
+
+    if (isAirborne) {
+      this.applyIdlePose(this.localAvatarGroup, dt);
+      this.applyAirbornePose(this.localAvatarGroup, true, dt);
+      this.applyCrouchPose(this.localAvatarGroup, false, dt);
+      return;
+    }
+
+    const speedFactor = Math.min(1, planarSpeed / WALK_SPEED_NORMALIZER);
+    if (speedFactor <= WALK_SPEED_THRESHOLD) {
+      this.applyIdlePose(this.localAvatarGroup, dt);
+      this.applyAirbornePose(this.localAvatarGroup, false, dt);
+      this.applyCrouchPose(this.localAvatarGroup, isCrouching, dt);
+      return;
+    }
+
+    this.localAvatarAnimationTime += dt * (0.4 + speedFactor * LIMB_SWING_FREQUENCY);
+    this.applyWalkPose(this.localAvatarGroup, this.localAvatarAnimationTime, speedFactor);
+    this.applyAirbornePose(this.localAvatarGroup, false, dt);
+    this.applyCrouchPose(this.localAvatarGroup, isCrouching, dt);
+  }
+
+  private applyProceduralAnimation(group: THREE.Group, record: PlayerRecord, planarSpeed: number, dt: number): void {
+    if (record.dead) {
+      this.applyIdlePose(group, dt);
+      this.applyAirbornePose(group, false, dt);
+      this.applyCrouchPose(group, false, dt);
+      return;
+    }
+
+    if (record.isAirborne) {
+      this.applyIdlePose(group, dt);
+      this.applyAirbornePose(group, true, dt);
+      this.applyCrouchPose(group, false, dt);
+      return;
+    }
+
+    const speedFactor = Math.min(1, planarSpeed / WALK_SPEED_NORMALIZER);
+    if (speedFactor <= WALK_SPEED_THRESHOLD) {
+      this.applyIdlePose(group, dt);
+      this.applyAirbornePose(group, false, dt);
+      this.applyCrouchPose(group, record.isCrouching, dt);
+      return;
+    }
+
+    record.animationTime += dt * (0.4 + speedFactor * LIMB_SWING_FREQUENCY);
+    this.applyWalkPose(group, record.animationTime, speedFactor);
+    this.applyAirbornePose(group, false, dt);
+    this.applyCrouchPose(group, record.isCrouching, dt);
+  }
+
+  private applyWalkPose(group: THREE.Group, animationTime: number, speedFactor: number): void {
+    const rig = this.getAvatarRig(group);
+    if (!rig) return;
+
+    const swing = Math.sin(animationTime);
+    rig.leftArm.rotation.x = swing * ARM_SWING_AMPLITUDE * speedFactor;
+    rig.rightArm.rotation.x = -swing * ARM_SWING_AMPLITUDE * speedFactor;
+    rig.leftLeg.rotation.x = -swing * LEG_SWING_AMPLITUDE * speedFactor;
+    rig.rightLeg.rotation.x = swing * LEG_SWING_AMPLITUDE * speedFactor;
+  }
+
+  private applyIdlePose(group: THREE.Group, dt: number): void {
+    const rig = this.getAvatarRig(group);
+    if (!rig) return;
+    const resetFactor = Math.min(1, Math.max(0, dt) * LIMB_RESET_SPEED);
+    rig.leftArm.rotation.x += (0 - rig.leftArm.rotation.x) * resetFactor;
+    rig.rightArm.rotation.x += (0 - rig.rightArm.rotation.x) * resetFactor;
+    rig.leftLeg.rotation.x += (0 - rig.leftLeg.rotation.x) * resetFactor;
+    rig.rightLeg.rotation.x += (0 - rig.rightLeg.rotation.x) * resetFactor;
+  }
+
+  private getAvatarRig(group: THREE.Group): AvatarRig | null {
+    return (group.userData.avatarRig as AvatarRig | undefined) ?? null;
+  }
+
+  private applyCrouchPose(group: THREE.Group, isCrouching: boolean, dt: number): void {
+    const rig = this.getAvatarRig(group);
+    const restPose = group.userData.avatarRestPose as {
+      torsoY: number;
+      headY: number;
+      leftArmY: number;
+      rightArmY: number;
+      leftLegY: number;
+      rightLegY: number;
+    } | undefined;
+    if (!rig || !restPose) return;
+
+    const targetBlend = isCrouching ? 1 : 0;
+    const currentBlend = typeof group.userData.crouchBlend === 'number' ? group.userData.crouchBlend : 0;
+    const blend = currentBlend + (targetBlend - currentBlend) * Math.min(1, Math.max(0, dt) * CROUCH_BLEND_SPEED);
+    const blendDelta = blend - currentBlend;
+    group.userData.crouchBlend = blend;
+
+    rig.torso.position.y = restPose.torsoY - CROUCH_TORSO_DROP * blend;
+    rig.head.position.y = restPose.headY - CROUCH_HEAD_DROP * blend;
+    rig.leftArm.position.y = restPose.leftArmY - CROUCH_ARM_DROP * blend;
+    rig.rightArm.position.y = restPose.rightArmY - CROUCH_ARM_DROP * blend;
+    rig.leftLeg.position.y = restPose.leftLegY;
+    rig.rightLeg.position.y = restPose.rightLegY;
+    rig.leftLeg.rotation.x += CROUCH_LEG_BEND * blendDelta;
+    rig.rightLeg.rotation.x += CROUCH_LEG_BEND * blendDelta;
+    rig.leftArm.rotation.x += CROUCH_ARM_BEND * blendDelta;
+    rig.rightArm.rotation.x += CROUCH_ARM_BEND * blendDelta;
+  }
+
+  private applyAirbornePose(group: THREE.Group, isAirborne: boolean, dt: number): void {
+    const rig = this.getAvatarRig(group);
+    if (!rig) return;
+
+    const targetBlend = isAirborne ? 1 : 0;
+    const currentBlend = typeof group.userData.airborneBlend === 'number' ? group.userData.airborneBlend : 0;
+    const factor = Math.min(1, Math.max(0, dt) * AIRBORNE_BLEND_SPEED);
+    const blend = currentBlend + (targetBlend - currentBlend) * factor;
+    group.userData.airborneBlend = blend;
+
+    const targetArmRotation = -AIRBORNE_ARM_RAISE * blend;
+    const targetLegRotation = AIRBORNE_LEG_TUCK * blend;
+    rig.leftArm.rotation.x += (targetArmRotation - rig.leftArm.rotation.x) * factor;
+    rig.rightArm.rotation.x += (targetArmRotation - rig.rightArm.rotation.x) * factor;
+    rig.leftLeg.rotation.x += (targetLegRotation - rig.leftLeg.rotation.x) * factor;
+    rig.rightLeg.rotation.x += (targetLegRotation - rig.rightLeg.rotation.x) * factor;
+  }
+
+  private _onLocalAppearanceStateChange(next: unknown): void {
+    if (!next || typeof next !== 'object') return;
+    this.localAppearance = normalizeAvatarAppearance({
+      ...this.localAppearance,
+      ...(next as Partial<AvatarAppearance>),
+    });
+    this.rebuildLocalAvatarGroup();
+    this.characterDashboardPanel?.sync();
+    gameBus.emit('PLAYER_APPEARANCE_CHANGED', {
+      playerId: this.localPlayerId || 'local',
+      appearance: { ...this.localAppearance },
+    });
+  }
+
+  private persistLocalAppearance(): void {
+    this.stateManager.set(LOBBY_LOCAL_APPEARANCE_PATH, { ...this.localAppearance });
+    if (this.localPlayerId) {
+      this.stateManager.set(`player.${this.localPlayerId}.appearance`, { ...this.localAppearance });
+    }
+  }
+
+  private readPendingLocalAppearance(): AvatarAppearance {
+    const runtimeAppearance = this.localPlayerId
+      ? this.stateManager.get(`player.${this.localPlayerId}.appearance`)
+      : undefined;
+    const lobbyAppearance = this.stateManager.get(LOBBY_LOCAL_APPEARANCE_PATH);
+    const legacyAppearance = this.stateManager.get(LEGACY_LOCAL_APPEARANCE_PATH);
+    const source = runtimeAppearance ?? lobbyAppearance ?? legacyAppearance;
+    if (!source || typeof source !== 'object') {
+      return normalizeAvatarAppearance();
+    }
+    return normalizeAvatarAppearance(source as Partial<AvatarAppearance>);
+  }
+
+  private bindLocalAppearanceSubscription(): void {
+    this.localAppearanceUnsub?.();
+    const statePath = this.localPlayerId
+      ? `player.${this.localPlayerId}.appearance`
+      : LOBBY_LOCAL_APPEARANCE_PATH;
+    this.localAppearanceUnsub = this.stateManager.subscribe(
+      statePath,
+      (next) => this._onLocalAppearanceStateChange(next),
+    );
+  }
+
+  private _applyAppearanceToRemoteGroup(
+    playerId: string,
+    appearance: Partial<AvatarAppearance>,
+  ): void {
+    const group = this.playerGroups.get(playerId);
+    if (!group) return;
+    const normalized = normalizeAvatarAppearance(appearance);
+
+    group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (obj.userData.isHitbox) return;
+      // Equipment meshes are excluded on purpose. The recolour below works by
+      // comparing each mesh's `_baseColor` against the current body/leg/skin
+      // colour, and an equipment mesh carries its own `_baseColor` from
+      // `EQUIPMENT_PROFILES`. A player whose leg colour happens to equal a
+      // weapon colour would otherwise have their weapon silently recoloured to
+      // match their trousers on every appearance update.
+      if (obj.userData.isEquipmentMesh) return;
+      const mat = obj.material as THREE.MeshLambertMaterial;
+      const base = obj.userData._baseColor as number | undefined;
+      if (base === undefined) return;
+
+      const currentBody = group.userData.avatarAppearance?.bodyColor as number | undefined;
+      const currentLeg  = group.userData.avatarAppearance?.legColor  as number | undefined;
+      const currentSkin = group.userData.avatarAppearance?.skinColor  as number | undefined;
+
+      if (base === currentBody) {
+        mat.color.setHex(normalized.bodyColor);
+        obj.userData._baseColor = normalized.bodyColor;
+      } else if (base === currentLeg) {
+        mat.color.setHex(normalized.legColor);
+        obj.userData._baseColor = normalized.legColor;
+      } else if (base === currentSkin) {
+        mat.color.setHex(normalized.skinColor);
+        obj.userData._baseColor = normalized.skinColor;
+      }
+      mat.needsUpdate = true;
+    });
+
+    group.scale.set(normalized.scaleX, normalized.scaleY, normalized.scaleZ);
+    group.userData.avatarAppearance = normalized;
+  }
+}

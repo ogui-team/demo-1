@@ -1,0 +1,75 @@
+import * as THREE from 'three';
+
+/**
+ * Scene module
+ * Handles scene initialization and management
+ */
+
+let scene: THREE.Scene | null = null;
+
+export function initScene(): THREE.Scene {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x909090);
+  return scene;
+}
+
+export function getScene(): THREE.Scene | null {
+  return scene;
+}
+
+function cloneSceneObject(object: THREE.Object3D): THREE.Object3D {
+  const clone = object.clone(true);
+  clone.traverse((child) => {
+    // Custom culling registrations point at the original objects, not clones.
+    // Never persist a frame's visibility result into the next play/editor world.
+    if (typeof child.userData.cullingRegistrationId === 'string') {
+      delete child.userData.cullingRegistrationId;
+      child.visible = child.userData.forceHidden !== true;
+      child.frustumCulled = true;
+    }
+  });
+  return clone;
+}
+
+export function snapshotSceneRoot(filter?: (object: THREE.Object3D) => boolean): THREE.Group | null {
+  if (!scene) return null;
+
+  const root = new THREE.Group();
+  root.name = scene.name || 'engine-scene-root';
+
+  for (const child of scene.children) {
+    if (filter && !filter(child)) {
+      continue;
+    }
+    root.add(cloneSceneObject(child));
+  }
+
+  return root;
+}
+
+export function replaceSceneRoot(root: THREE.Object3D): void {
+  if (!scene) return;
+  while (scene.children.length > 0) {
+    scene.remove(scene.children[0]);
+  }
+  for (const child of [...root.children]) {
+    scene.add(cloneSceneObject(child));
+  }
+}
+
+export function addToScene(object: THREE.Object3D): void {
+  if (!scene) return;
+  scene.add(object);
+}
+
+export function removeFromScene(object: THREE.Object3D): void {
+  if (!scene) return;
+  scene.remove(object);
+}
+
+export function clearScene(): void {
+  if (!scene) return;
+  while (scene.children.length > 0) {
+    scene.remove(scene.children[0]);
+  }
+}

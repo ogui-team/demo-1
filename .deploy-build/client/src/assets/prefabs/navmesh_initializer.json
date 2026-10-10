@@ -1,0 +1,30 @@
+{
+  "name": "navmesh_initializer",
+  "entityType": "NavMeshInitializer",
+  "color": 4437184,
+  "networked": false,
+  "tags": ["navmesh", "pathfinding", "editor_marker"],
+  "components": [
+    {
+      "name": "navMeshInit",
+      "data": {
+        "rebuildOnLoad": true,
+        "once": true,
+        "hideInPlay": true
+      }
+    }
+  ],
+  "metadata": {
+    "runtimeMetadata": {
+      "gameplay": {
+        "markerType": "navmesh_initializer"
+      }
+    },
+    "editorMetadata": {
+      "category": "Navigation",
+      "displayName": "NavMesh Initializer",
+      "description": "Triggers navmesh rebuild when this prefab is present in the scene.",
+      "tags": ["navmesh", "pathfinding", "init"]
+    }
+  }
+}

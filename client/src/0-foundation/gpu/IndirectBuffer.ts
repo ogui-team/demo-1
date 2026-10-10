@@ -1,9 +1,11 @@
-﻿/**
+/**
  * WebGPU `drawIndexedIndirect` argument layout: five consecutive u32 values
  * (indexCount, instanceCount, firstIndex, baseVertex, firstInstance).
  * A compute shader writes these in VRAM and the CPU issues exactly one draw.
  */
 export const DRAW_ARGS_STRIDE = 20
+
+import { BufferUsage } from './GpuConstants'
 
 export interface IndirectDrawArgs {
   indexCount: number
@@ -23,7 +25,7 @@ export class IndirectBuffer {
     this.capacity = capacity
     this.buffer = device.createBuffer({
       size: capacity * DRAW_ARGS_STRIDE,
-      usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      usage: BufferUsage.INDIRECT | BufferUsage.STORAGE | BufferUsage.COPY_DST,
       mappedAtCreation: false,
     })
   }
@@ -47,3 +49,5 @@ export class IndirectBuffer {
     this.buffer.destroy()
   }
 }
+
+

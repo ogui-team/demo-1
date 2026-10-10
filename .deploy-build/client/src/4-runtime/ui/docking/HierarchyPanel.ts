@@ -1,0 +1,701 @@
+import { EditorSelectionStore } from './EditorSelectionStore';
+
+interface HierarchyEntity {
+  id: string;
+  type: string;
+  label?: string;
+  visible?: boolean;
+  transformLocked?: boolean;
+  isFolder?: boolean;
+}
+
+interface EntityManagerAdapter {
+  getEntities(): HierarchyEntity[];
+  onEntityCreated(cb: (entity: HierarchyEntity) => void): () => void;
+  onEntityUpdated?(cb: (entity: HierarchyEntity) => void): () => void;
+  onEntityDestroyed(cb: (entity: { id: string; type: string }) => void): () => void;
+}
+
+interface GameBusAdapter {
+  emit(event: string, data?: any): void;
+}
+
+interface SceneGraphAdapter {
+  getChildren(entityId: string): string[];
+  getParent(entityId: string): string | undefined;
+  onHierarchyChanged(cb: () => void): () => void;
+}
+
+interface HierarchyPanelOptions {
+  selectionStore: EditorSelectionStore;
+  entityManager: EntityManagerAdapter;
+  gameBus?: GameBusAdapter;
+  sceneGraph?: SceneGraphAdapter;
+  groupSelected?: (entityIds: string[]) => string | null;
+  reparentEntity?: (entityId: string, parentId: string | null) => boolean;
+  ungroupEntity?: (entityId: string) => boolean;
+  createFolder?: (parentId: string | null) => string | null;
+  setVisibility?: (entityId: string, visible: boolean, recursive: boolean) => boolean;
+  setTransformLocked?: (entityId: string, locked: boolean, recursive: boolean) => boolean;
+  renameEntity?: (entityId: string, newName: string) => boolean;
+}
+
+export class HierarchyPanel {
+  private readonly selectionStore: EditorSelectionStore;
+  private readonly entityManager: EntityManagerAdapter;
+  private readonly gameBus?: GameBusAdapter;
+  private readonly sceneGraph?: SceneGraphAdapter;
+  private readonly groupSelected?: (entityIds: string[]) => string | null;
+  private readonly reparentEntity?: (entityId: string, parentId: string | null) => boolean;
+  private readonly ungroupEntity?: (entityId: string) => boolean;
+  private readonly createFolder?: (parentId: string | null) => string | null;
+  private readonly setVisibility?: (entityId: string, visible: boolean, recursive: boolean) => boolean;
+  private readonly setTransformLocked?: (entityId: string, locked: boolean, recursive: boolean) => boolean;
+  private readonly renameEntity?: (entityId: string, newName: string) => boolean;
+  private readonly root: HTMLDivElement;
+  private readonly list: HTMLDivElement;
+  private readonly rowMap = new Map<string, HTMLButtonElement>();
+  private readonly collapsedIds: Set<string> = new Set();
+  private selectedIds: Set<string> = new Set();
+  private readonly contextMenu: HTMLDivElement;
+  private contextTargetId: string | null = null;
+  private renameInput: HTMLInputElement | null = null;
+  private draggedEntityId: string | null = null;
+  private readonly destroyFns: Array<() => void> = [];
+
+  constructor(options: HierarchyPanelOptions) {
+    this.selectionStore = options.selectionStore;
+    this.entityManager = options.entityManager;
+    this.gameBus = options.gameBus;
+    this.sceneGraph = options.sceneGraph;
+    this.groupSelected = options.groupSelected;
+    this.reparentEntity = options.reparentEntity;
+    this.ungroupEntity = options.ungroupEntity;
+    this.createFolder = options.createFolder;
+    this.setVisibility = options.setVisibility;
+    this.setTransformLocked = options.setTransformLocked;
+    this.renameEntity = options.renameEntity;
+
+    this.root = document.createElement('div');
+    this.root.dataset.uiInteractive = 'true';
+    this.root.dataset.pointerBarrier = 'true';
+    this.root.style.cssText = [
+      'height:100%',
+      'display:flex',
+      'flex-direction:column',
+      'min-height:0',
+      'background:transparent',
+      'font-size:12px',
+      'color:var(--suite-fg-0)',
+    ].join(';');
+
+    const header = document.createElement('div');
+    header.style.cssText = [
+      'padding:8px 10px',
+      'border-bottom:1px solid var(--suite-border-soft)',
+      'display:flex',
+      'align-items:center',
+      'gap:8px',
+      'font-size:10px',
+      'letter-spacing:0.08em',
+      'text-transform:uppercase',
+      'color:var(--suite-fg-2)',
+    ].join(';');
+    const headerTitle = document.createElement('span');
+    headerTitle.textContent = 'Scene Hierarchy';
+    headerTitle.style.cssText = 'flex:1;';
+    const createFolderButton = document.createElement('button');
+    createFolderButton.type = 'button';
+    createFolderButton.textContent = 'Create Folder';
+    createFolderButton.title = 'Create a logical, non-rendering folder';
+    createFolderButton.style.cssText = 'height:22px;padding:0 7px;border:1px solid var(--suite-border);background:var(--suite-bg-2);color:var(--suite-fg-1);font-size:9px;cursor:pointer;';
+    createFolderButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const selectedId = this.selectionStore.getState().nodeId;
+      const selected = selectedId ? this.entityManager.getEntities().find((entity) => entity.id === selectedId) : null;
+      const parentId = selected?.isFolder ? selected.id : null;
+      this.createFolder?.(parentId);
+    });
+    header.append(headerTitle, createFolderButton);
+
+    this.list = document.createElement('div');
+    this.list.dataset.uiInteractive = 'true';
+    this.list.dataset.pointerBarrier = 'true';
+    this.list.style.cssText = [
+      'flex:1 1 auto',
+      'min-height:0',
+      'overflow:auto',
+      'padding:4px 0',
+    ].join(';');
+
+    this.root.append(header, this.list);
+    this.contextMenu = this.createContextMenu();
+    document.body.appendChild(this.contextMenu);
+
+    this.renderRows();
+    this.destroyFns.push(this.entityManager.onEntityCreated(() => this.renderRows()));
+    if (typeof this.entityManager.onEntityUpdated === 'function') {
+      this.destroyFns.push(this.entityManager.onEntityUpdated((entity) => this.updateRow(entity.id, entity.label ?? entity.type)));
+    }
+    this.destroyFns.push(this.entityManager.onEntityDestroyed(() => this.renderRows()));
+    if (this.sceneGraph) {
+      this.destroyFns.push(this.sceneGraph.onHierarchyChanged(() => this.renderRows()));
+    }
+    this.destroyFns.push(this.selectionStore.subscribe((state) => {
+      this.setSelected(new Set(state.selectedIds ?? (state.nodeId ? [state.nodeId] : [])));
+    }));
+  }
+
+  getElement(): HTMLElement {
+    return this.root;
+  }
+
+  destroy(): void {
+    while (this.destroyFns.length > 0) {
+      this.destroyFns.pop()?.();
+    }
+    this.contextMenu.remove();
+    this.root.remove();
+  }
+
+  renderRows(): void {
+    this.list.replaceChildren();
+    this.rowMap.clear();
+
+    const entities = this.entityManager.getEntities().slice();
+    if (!this.sceneGraph) {
+      for (const entity of this.sortEntities(entities)) {
+        this.addRow(
+          entity.id,
+          entity.label ?? entity.type,
+          0,
+          false,
+          false,
+          {
+            visible: entity.visible !== false,
+            locked: entity.transformLocked === true,
+            isFolder: entity.isFolder === true,
+          },
+        );
+      }
+      this.setSelected(this.selectedIds);
+      return;
+    }
+
+    const entityMap = new Map(entities.map((entity) => [entity.id, entity]));
+    const visited = new Set<string>();
+    const renderEntity = (entity: HierarchyEntity, depth: number): void => {
+      if (visited.has(entity.id)) {
+        return;
+      }
+      visited.add(entity.id);
+      const visibleChildren = this.sortEntities(
+        this.sceneGraph!
+          .getChildren(entity.id)
+          .map((childId) => entityMap.get(childId))
+          .filter((child): child is HierarchyEntity => !!child),
+      );
+      const isCollapsed = this.collapsedIds.has(entity.id);
+      this.addRow(
+        entity.id,
+        entity.label ?? entity.type,
+        depth,
+        visibleChildren.length > 0,
+        isCollapsed,
+        {
+          visible: entity.visible !== false,
+          locked: entity.transformLocked === true,
+          isFolder: entity.isFolder === true,
+        },
+      );
+      if (!isCollapsed) {
+        for (const child of visibleChildren) {
+          renderEntity(child, depth + 1);
+        }
+      }
+    };
+
+    const roots = this.sortEntities(
+      entities.filter((entity) => {
+        const parentId = this.sceneGraph?.getParent(entity.id);
+        return !parentId || !entityMap.has(parentId);
+      }),
+    );
+
+    const isUnderCollapsedParent = (entityId: string): boolean => {
+      let currentId = this.sceneGraph?.getParent(entityId);
+      while (currentId) {
+        if (this.collapsedIds.has(currentId)) {
+          return true;
+        }
+        currentId = this.sceneGraph?.getParent(currentId);
+      }
+      return false;
+    };
+
+    for (const rootEntity of roots) {
+      renderEntity(rootEntity, 0);
+    }
+
+    for (const entity of this.sortEntities(entities)) {
+      if (!visited.has(entity.id) && !isUnderCollapsedParent(entity.id)) {
+        renderEntity(entity, 0);
+      }
+    }
+
+    this.setSelected(this.selectedIds);
+  }
+
+  private sortEntities<T extends HierarchyEntity>(entities: T[]): T[] {
+    return entities.slice().sort((left, right) => {
+      const leftLabel = left.label?.toLowerCase() ?? left.type.toLowerCase();
+      const rightLabel = right.label?.toLowerCase() ?? right.type.toLowerCase();
+      if (leftLabel < rightLabel) return -1;
+      if (leftLabel > rightLabel) return 1;
+      return left.id.localeCompare(right.id);
+    });
+  }
+
+  private addRow(
+    entityId: string,
+    label: string,
+    depth = 0,
+    hasChildren = false,
+    isCollapsed = false,
+    state: { visible: boolean; locked: boolean; isFolder: boolean } = { visible: true, locked: false, isFolder: false },
+  ): void {
+    if (this.rowMap.has(entityId)) {
+      return;
+    }
+
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.style.cssText = [
+      'display:flex',
+      'align-items:center',
+      'height:24px',
+      'width:100%',
+      'border:0',
+      'background:transparent',
+      'color:inherit',
+      'text-align:left',
+      'cursor:pointer',
+      `padding:0 8px 0 ${8 + (depth * 16)}px`,
+      'box-sizing:border-box',
+      'font-size:12px',
+      hasChildren ? 'font-weight:600' : 'font-weight:400',
+    ].join(';');
+    row.dataset.nodeId = entityId;
+    row.dataset.label = label;
+    row.dataset.visible = String(state.visible);
+    row.dataset.locked = String(state.locked);
+    row.dataset.folder = String(state.isFolder);
+    row.dataset.uiInteractive = 'true';
+    row.dataset.pointerBarrier = 'true';
+    row.draggable = true;
+    row.style.opacity = state.visible ? '1' : '0.45';
+
+    if (hasChildren) {
+      const arrow = document.createElement('span');
+      arrow.textContent = isCollapsed ? '▶' : '▼';
+      arrow.title = isCollapsed ? 'Expand children' : 'Collapse children';
+      arrow.style.cssText = [
+        'display:inline-flex',
+        'align-items:center',
+        'justify-content:center',
+        'width:16px',
+        'height:16px',
+        'margin-right:6px',
+        'font-size:10px',
+        'color:var(--suite-fg-2)',
+      ].join(';');
+      arrow.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.toggleCollapsed(entityId);
+      });
+      arrow.addEventListener('dblclick', (event) => {
+        event.stopPropagation();
+      });
+      row.appendChild(arrow);
+    } else {
+      const spacer = document.createElement('span');
+      spacer.style.cssText = 'display:inline-block;width:22px;';
+      row.appendChild(spacer);
+    }
+
+    const labelNode = document.createTextNode(state.isFolder ? `📁 ${label}` : label);
+    row.appendChild(labelNode);
+    const visibilityButton = this.createRowToggle('👁', 'Toggle visibility', state.visible, (event) => {
+      event.stopPropagation();
+      const nextVisible = !(row.dataset.visible === 'true');
+      row.dataset.visible = String(nextVisible);
+      visibilityButton.setAttribute('aria-pressed', String(nextVisible));
+      row.style.opacity = nextVisible ? '1' : '0.45';
+      this.setVisibility?.(entityId, nextVisible, state.isFolder);
+      if (state.isFolder) this.updateRowStateRecursive(entityId, nextVisible, null);
+    });
+    visibilityButton.dataset.action = 'visibility';
+    const lockButton = this.createRowToggle(state.locked ? '🔒' : '🔓', 'Toggle transform lock', state.locked, (event) => {
+      event.stopPropagation();
+      const nextLocked = !(row.dataset.locked === 'true');
+      row.dataset.locked = String(nextLocked);
+      lockButton.textContent = nextLocked ? '🔒' : '🔓';
+      lockButton.setAttribute('aria-pressed', String(nextLocked));
+      this.setTransformLocked?.(entityId, nextLocked, state.isFolder);
+      if (state.isFolder) this.updateRowStateRecursive(entityId, null, nextLocked);
+    });
+    lockButton.dataset.action = 'transform-lock';
+    row.append(visibilityButton, lockButton);
+
+    row.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (event.shiftKey || event.ctrlKey || event.metaKey) {
+        this.selectionStore.toggleEntity(entityId, label);
+      } else {
+        this.selectionStore.selectEntity(entityId, label);
+      }
+    });
+
+    row.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      this.openRenameOverlay(entityId, label, row.getBoundingClientRect());
+    });
+
+    row.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.contextTargetId = entityId;
+      this.openContextMenu(event.clientX, event.clientY);
+    });
+
+    row.addEventListener('dragstart', (event) => {
+      this.draggedEntityId = entityId;
+      event.dataTransfer?.setData('text/x-engine-entity-id', entityId);
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+    });
+    row.addEventListener('dragover', (event) => {
+      if (!this.draggedEntityId || this.draggedEntityId === entityId) return;
+      if (row.dataset.folder !== 'true' && !hasChildren) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      row.style.borderTop = '1px solid var(--suite-accent)';
+    });
+    row.addEventListener('dragleave', () => {
+      row.style.borderTop = '0';
+    });
+    row.addEventListener('drop', (event) => {
+      row.style.borderTop = '0';
+      if (!this.draggedEntityId || this.draggedEntityId === entityId) return;
+      if (row.dataset.folder !== 'true' && !hasChildren) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.reparentEntity?.(this.draggedEntityId, entityId)) {
+        this.draggedEntityId = null;
+      }
+    });
+    row.addEventListener('dragend', () => {
+      this.draggedEntityId = null;
+      row.style.borderTop = '0';
+    });
+
+    row.addEventListener('mouseenter', () => {
+      if (this.selectedIds.has(entityId)) return;
+      row.style.background = 'var(--suite-accent-soft)';
+    });
+
+    row.addEventListener('mouseleave', () => {
+      if (this.selectedIds.has(entityId)) return;
+      row.style.background = 'transparent';
+    });
+
+    this.rowMap.set(entityId, row);
+    this.list.appendChild(row);
+  }
+
+  private updateRowStateRecursive(entityId: string, visible: boolean | null, locked: boolean | null): void {
+    for (const childId of this.sceneGraph?.getChildren(entityId) ?? []) {
+      const row = this.rowMap.get(childId);
+      if (row) {
+        if (visible !== null) {
+          row.dataset.visible = String(visible);
+          row.style.opacity = visible ? '1' : '0.45';
+          row.querySelector<HTMLElement>('[data-action="visibility"]')
+            ?.setAttribute('aria-pressed', String(visible));
+        }
+        if (locked !== null && row.dataset.folder !== 'true') {
+          row.dataset.locked = String(locked);
+          const lockButton = row.querySelector<HTMLElement>('[data-action="transform-lock"]');
+          if (lockButton) {
+            lockButton.textContent = locked ? '🔒' : '🔓';
+            lockButton.setAttribute('aria-pressed', String(locked));
+          }
+        }
+      }
+      this.updateRowStateRecursive(childId, visible, locked);
+    }
+  }
+
+  private createRowToggle(
+    icon: string,
+    title: string,
+    active: boolean,
+    onToggle: (event: MouseEvent) => void,
+  ): HTMLSpanElement {
+    const toggle = document.createElement('span');
+    toggle.role = 'button';
+    toggle.tabIndex = 0;
+    toggle.title = title;
+    toggle.setAttribute('aria-label', title);
+    toggle.setAttribute('aria-pressed', String(active));
+    toggle.textContent = icon;
+    toggle.style.cssText = [
+      'display:inline-flex',
+      'align-items:center',
+      'justify-content:center',
+      'min-width:20px',
+      'height:20px',
+      'padding:0 3px',
+      'box-sizing:border-box',
+      'font-size:11px',
+      'cursor:pointer',
+      'user-select:none',
+    ].join(';');
+    toggle.addEventListener('click', onToggle);
+    toggle.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      onToggle(new MouseEvent('click'));
+    });
+    return toggle;
+  }
+
+  private removeRow(entityId: string): void {
+    const row = this.rowMap.get(entityId);
+    if (!row) return;
+    row.remove();
+    this.rowMap.delete(entityId);
+    this.selectedIds.delete(entityId);
+    this.collapsedIds.delete(entityId);
+  }
+
+  private toggleCollapsed(entityId: string): void {
+    if (this.collapsedIds.has(entityId)) {
+      this.collapsedIds.delete(entityId);
+    } else {
+      this.collapsedIds.add(entityId);
+    }
+    this.renderRows();
+  }
+
+  private openRenameOverlay(entityId: string, currentLabel: string, anchorRect: DOMRect): void {
+    this.removeRenameOverlay();
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = currentLabel;
+    input.dataset.uiInteractive = 'true';
+    input.dataset.pointerBarrier = 'true';
+    input.style.cssText = [
+      'position:fixed',
+      'min-width:180px',
+      'max-width:320px',
+      'height:24px',
+      'padding:0 8px',
+      'border:1px solid var(--suite-border)',
+      'background:var(--suite-bg-0)',
+      'color:var(--suite-fg-0)',
+      'box-shadow:var(--suite-shadow)',
+      'outline:none',
+      'z-index:10000',
+      'font:inherit',
+      'box-sizing:border-box',
+    ].join(';');
+    const left = Math.min(window.innerWidth - 340, Math.max(8, anchorRect.left + 8));
+    const top = Math.min(window.innerHeight - 40, Math.max(8, anchorRect.top));
+    input.style.left = `${left}px`;
+    input.style.top = `${top}px`;
+
+    const submitRename = (): void => {
+      const newName = input.value.trim();
+      if (newName && newName !== currentLabel) {
+        const callbackAccepted = this.renameEntity?.(entityId, newName) ?? false;
+        if (!callbackAccepted) {
+          this.gameBus?.emit('EDITOR_RENAME_ENTITY_REQUESTED', { entityId, newName });
+        }
+        this.updateRow(entityId, newName);
+      }
+      this.removeRenameOverlay();
+    };
+
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitRename();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        this.removeRenameOverlay();
+      }
+    });
+
+    input.addEventListener('blur', () => {
+      if (this.renameInput === input) {
+        this.removeRenameOverlay();
+      }
+    });
+    input.addEventListener('click', (event) => event.stopPropagation());
+
+    document.body.appendChild(input);
+    input.focus();
+    input.select();
+    this.renameInput = input;
+  }
+
+  private removeRenameOverlay(): void {
+    if (!this.renameInput) return;
+    if (this.renameInput.parentElement) {
+      this.renameInput.parentElement.removeChild(this.renameInput);
+    }
+    this.renameInput = null;
+  }
+
+  updateRow(entityId: string, label: string): void {
+    const row = this.rowMap.get(entityId);
+    if (!row) {
+      this.renderRows();
+      return;
+    }
+    row.dataset.label = label;
+    // Row state icons are children too; a full render keeps their current
+    // pressed/folder state while refreshing the authoritative entity adapter.
+    this.renderRows();
+  }
+
+  private setSelected(selectedIds: Set<string>): void {
+    const nextSelectedIds = new Set(selectedIds);
+    const selectionChanged = nextSelectedIds.size !== this.selectedIds.size
+      || [...nextSelectedIds].some((id) => !this.selectedIds.has(id));
+    this.selectedIds = nextSelectedIds;
+    for (const [id, row] of this.rowMap.entries()) {
+      if (this.selectedIds.has(id)) {
+        row.style.background = 'var(--suite-accent-soft)';
+        row.style.color = 'var(--suite-fg-0)';
+      } else {
+        row.style.background = 'transparent';
+        row.style.color = 'var(--suite-fg-0)';
+      }
+    }
+
+    // Keep the primary selection visible when the selection originated in the
+    // viewport (or another dock), without scrolling on every hierarchy rerender.
+    if (selectionChanged) {
+      const primaryId = nextSelectedIds.values().next().value as string | undefined;
+      const primaryRow = primaryId ? this.rowMap.get(primaryId) : undefined;
+      // scrollIntoView is missing in some headless DOM implementations; the
+      // optional call keeps hierarchy rendering safe in those environments.
+      primaryRow?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
+
+  private createContextMenu(): HTMLDivElement {
+    const menu = document.createElement('div');
+    menu.dataset.uiInteractive = 'true';
+    menu.dataset.pointerBarrier = 'true';
+    menu.style.cssText = [
+      'position:fixed',
+      'display:none',
+      'min-width:140px',
+      'border:1px solid var(--suite-border)',
+      'background:color-mix(in srgb, var(--suite-bg-0) 95%, transparent)',
+      'box-shadow:var(--suite-shadow)',
+      'z-index:9999',
+      'padding:4px',
+      'box-sizing:border-box',
+    ].join(';');
+
+    menu.addEventListener('click', (event) => {
+      event.stopPropagation();
+    });
+
+    window.addEventListener('click', () => this.hideContextMenu());
+    window.addEventListener('blur', () => this.hideContextMenu());
+    return menu;
+  }
+
+  private renderContextMenu(): void {
+    this.contextMenu.replaceChildren();
+
+    const target = this.contextTargetId;
+    const hasChildren = !!(target && this.sceneGraph && this.sceneGraph.getChildren(target).length > 0);
+    const isCollapsed = !!(target && this.collapsedIds.has(target));
+    const actions: Array<{ id: string; label: string; enabled: boolean }> = [
+      { id: 'toggle', label: hasChildren ? (isCollapsed ? 'Expand children' : 'Collapse children') : 'Collapse/Expand', enabled: hasChildren },
+      { id: 'group', label: 'Group selected', enabled: this.selectedIds.size > 1 && !!this.groupSelected },
+      { id: 'folder', label: 'Create child folder', enabled: !!target && !!this.createFolder },
+      { id: 'ungroup', label: 'Ungroup', enabled: !!target && !!this.ungroupEntity },
+      { id: 'rename', label: 'Rename', enabled: !!target },
+      { id: 'duplicate', label: 'Duplicate', enabled: !!target },
+      { id: 'delete', label: 'Delete', enabled: !!target },
+    ];
+
+    for (const action of actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = action.label;
+      button.disabled = !action.enabled;
+      button.style.cssText = [
+        'display:block',
+        'width:100%',
+        'height:26px',
+        'border:0',
+        'background:transparent',
+        'color:var(--suite-fg-0)',
+        'opacity:' + (action.enabled ? '1' : '0.45'),
+        'text-align:left',
+        'padding:0 8px',
+        'cursor:' + (action.enabled ? 'pointer' : 'default'),
+        'font-size:12px',
+      ].join(';');
+      button.addEventListener('click', () => {
+        const targetId = this.contextTargetId;
+        if (!targetId) {
+          this.hideContextMenu();
+          return;
+        }
+        if (action.id === 'delete') {
+          this.gameBus?.emit('EDITOR_DELETE_ENTITY_REQUESTED', { entityId: targetId });
+        } else if (action.id === 'group') {
+          const groupId = this.groupSelected?.([...this.selectedIds]) ?? null;
+          if (groupId) {
+            this.selectionStore.selectEntity(groupId, 'Group');
+          }
+        } else if (action.id === 'ungroup') {
+          this.ungroupEntity?.(targetId);
+        } else if (action.id === 'folder') {
+          const folderId = this.createFolder?.(targetId);
+          if (folderId) this.selectionStore.selectEntity(folderId, 'Folder');
+        } else if (action.id === 'rename') {
+          const row = this.rowMap.get(targetId);
+          if (row) {
+            this.openRenameOverlay(targetId, row.dataset.label ?? '', row.getBoundingClientRect());
+          }
+        } else if (action.id === 'duplicate') {
+          this.gameBus?.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: targetId });
+        } else if (action.id === 'toggle' && hasChildren) {
+          this.toggleCollapsed(targetId);
+        }
+        this.hideContextMenu();
+      });
+      this.contextMenu.appendChild(button);
+    }
+  }
+
+  private openContextMenu(x: number, y: number): void {
+    this.renderContextMenu();
+    this.contextMenu.style.display = 'block';
+    this.contextMenu.style.left = `${x}px`;
+    this.contextMenu.style.top = `${y}px`;
+  }
+
+  private hideContextMenu(): void {
+    this.contextMenu.style.display = 'none';
+  }
+}

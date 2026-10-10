@@ -1,0 +1,99 @@
+# Continuous integration.
+#
+# There was none of this before, so the npm chain (`npm run validate:hardening`,
+# which `npm test` runs) was the only gate that existed. That chain is what runs
+# here — adding a parallel definition of "the checks" in two places is how the two
+# drift apart within a month.
+#
+# THE NODE PIN IS LOAD-BEARING
+# ---------------------------
+# `validate:jit` reads `%GetOptimizationStatus` and asks which optimisation TIER a
+# function reached. Which tier V8 picks — and whether Maglev is on by default at
+# all — changes between Node releases. On an unverified major the script downgrades
+# that one gate to an explicit SKIP rather than reporting a PASS it did not earn,
+# so a version bump here degrades the report instead of breaking the build. The
+# deoptimisation gate is version-independent and always applies.
+#
+# `engines.node` in package.json says `20.x`, which does not match what the JIT
+# scorecard is verified against. That mismatch is pre-existing and left alone
+# rather than "fixed" here: the server and client may genuinely target 20, and
+# narrowing this workflow's pin is a decision for whoever owns that.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push supersedes an in-flight run for the same ref. The gate is a few
+# minutes; queueing every commit behind the slowest one wastes more time than it
+# saves on a project this size.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Must match VERIFIED_NODE_MAJOR in scripts/v8-jit-scorecard.mjs.
+          node-version: '24'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build shared contracts
+        # The client's type-check resolves `@shared/contracts` from `dist/`, so
+        # this has to run before any type-check or test step.
+        run: npm --prefix packages/shared-contracts run build
+
+      - name: Type-check
+        run: npm run type-check
+
+      - name: Architecture — layer boundaries
+        run: node scripts/validate-layer-boundaries.mjs
+
+      - name: Architecture — template literals
+        run: node scripts/validate-template-literals.mjs
+
+      - name: Architecture — domain leakage ratchet
+        # BLOCKING, as of 2026-10-04. It was `continue-on-error` because the guard
+        # was failing, and the comment that explained why has been deleted along
+        # with the flag.
+        #
+        # What actually unblocked it is worth knowing, because it was not debt
+        # paydown. The guard had been red since the commit that introduced it:
+        # `022fdb1` added the validator, the baseline, and all 1069 domain tokens
+        # in one 703-file squash, with a baseline claiming 854. The ceiling
+        # described no committed tree, so the guard reported 27 violations on its
+        # first run and had prevented nothing since.
+        #
+        # The baseline is now armed at the true measured count with that provenance
+        # recorded in `scripts/domain-leakage-baseline.json`. That is what makes
+        # this step meaningful: a new file carrying tokens fails, a file growing
+        # past its entry fails, and the total growing fails. Both were verified to
+        # fail by breaking them on purpose.
+        #
+        # The count is expected to FALL as world data moves into shared-contracts.
+        # Do NOT raise the ceiling to make this step green — that converts the
+        # check back into decoration. See `docs/AGENT_DOCTRINE.md` §2.
+        run: node scripts/validate-domain-leakage.mjs
+
+      - name: Test suite
+        run: vitest run --config test/vitest.config.ts
+
+      - name: V8 JIT scorecard
+        # Kept as its own step rather than folded into `validate:hardening` so a
+        # failure names the thing that failed. It is ALSO in the `validate:jit`
+        # script, so a local `npm test` runs the same check.
+        run: npm run validate:jit

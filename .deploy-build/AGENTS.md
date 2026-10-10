@@ -1,0 +1,531 @@
+# AGENTS.md — Binding Constitution
+
+This file is loaded automatically into every Kilo session in this repository. It
+is the shortest path to being *inside* this engine instead of guessing at it.
+`docs/AGENT_DOCTRINE.md` is the long-form version; this file is the contract.
+
+---
+
+## 1. What This Is
+
+A browser 3D game engine (three.js r0.152, webpack 5 + ts-loader, TypeScript
+strict) with a multiplayer server and a shared contracts package. Version
+v0.3.1. Everything procedural: **there are no model files**, every model is a
+built `THREE.Group`.
+
+Read before your first non-trivial change:
+
+1. `ENGINE_OVERVIEW.md` — the single root overview.
+2. `docs/AGENT_DOCTRINE.md` — the failure modes that already cost us sessions.
+3. The handover at the top of `docs/SESSION_HANDOFF_*.md` if one exists newer
+   than the above.
+
+---
+
+## 2. Layer Order Is Law
+
+```
+0-foundation  <  1-kernel  <  2-systems  <  3-network  <  4-runtime
+```
+
+`client/src/assets/` is layer-null. Imports use the `@engine/*` aliases. The
+order is machine-enforced:
+
+```
+npm run validate:architecture   # boundaries + domain leakage + template literals + doctrine
+```
+
+Never widen a layer's imports to make something work. If a low layer needs a
+capability, the capability belongs in a lower layer or in
+`packages/shared-contracts`.
+
+Single sources of truth — if you find a second one, that is a bug:
+
+| Concern | Owner |
+|---|---|
+| System context creation | `EngineBootstrapCore.createSystemContext()` |
+| System metadata/health | `SystemContractStore` (via `SystemContract`, not the `SystemHealthCorridor` shim) |
+| System inventory + categories | `client/src/4-runtime/runtime/bootstrap/systemRegistration.ts` |
+| Prefab → renderData mapping | `PrefabSystem.toSpawnDef` / `PrefabSystem.create()` |
+| Public plugin surface | `packages/shared-contracts/src/sdk/`, `PublicSystemRegistry`, `PublicEventBus` |
+
+There are no system-access globals. If you need a system, take it from the
+context you were handed.
+
+---
+
+## 3. The Recurring Bug Shape — Recognise It
+
+Most expensive bugs in this repo have one shape:
+
+> **A builder did the right thing, and a later pass silently undid it. No
+> error, no warning, no type complaint.**
+
+Three real instances, all in the editor/render path:
+
+| Bug | Builder was right | Later pass collapsed it |
+|---|---|---|
+| Composite prefab colours | `createCompositeObject` authored 6 part colours | `applyMaterialSettings` stamped the top-level swatch on every mesh → 6 colours became 1 |
+| Selection outline frozen | selection tracked the object | `BoxHelper.update()` is a no-op in this three build (`helper.box` is undefined) → outline silently stopped following |
+| Rotate gizmo drifting off-object | drag produced a cumulative angle | the cumulative delta was `premultiply`-ed onto the live quaternion every frame → compounded rotation, handle slipped |
+
+And the fourth, found 2026-10-04 by following the tell from the third:
+
+| Symptom | What was right | What broke it |
+|---|---|---|
+| Object turned in place, but the gizmo arrows stretched and shrank while rotating | the drag axis was a unit `THREE.Vector3` | `Vector3.cross()` mutates its receiver, so reading the rotation SIGN with `axisDir.cross(worldDelta)` rewrote `axisDir` into the cross product — a 0.5-length vector. `setFromAxisAngle` then built a quaternion with `lengthSq() = 0.8276`, and three.js turns a non-unit quaternion on a node into an implicit scale of `\|q\|²`. |
+
+**The diagnostic tell:** entity/component data is provably **correct** while the
+scene graph is uniformly **wrong**. If you are staring at correct data and a
+wrong result, stop debugging the data. Find the later pass.
+
+Three.js-specific corollary: **the vector API is half in-place.** `cross()`,
+`add()`, `normalize()` and friends overwrite their receiver; `crossVectors()`,
+`addVectors()` and `clone()` do not. A `const` vector can therefore be silently
+rewritten through an operator while reading as immutable at every call site.
+
+Two corollaries that also cost real time:
+
+- A `catch-all return` in a classifier is a **black hole**, not a fallback.
+  `GridSpawnLibrary.normalizeCategory` returned `'whitebox'` for everything it
+  did not recognise, filing 24 enemies and 23 FX assets as throwaway blockout.
+  Unknown input must stay observable.
+- A field whose docblock asserts a guarantee the code never provides is worse
+  than no field. `rotationBase` claimed "rotation delta is stable across all
+  frames" while never being read — it read as evidence during review.
+
+And three found on 2026-10-04, all in the auth/identity path rather than the
+scene graph. None of them is a later pass undoing a builder; they are the same
+shape wearing a different hat — **a correct answer to a question nobody asked.**
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Every player came back to an empty inventory after each deploy | the inventory write was correct, and the build succeeded | `usr_…` ids were minted into a `Map` and read back from the same `Map`. The data was written correctly **somewhere the server then forgot**. Same class as the `dist/` deletion, from the other end: "written somewhere that gets deleted" vs "written correctly and not read back". |
+| Signed-in players locked out after exactly fifteen minutes | TTL 900s, one rejection code, clean reconnect logic | `verifyGameApiJwt` returned `null` for **every** failure, so `expired` and `bad_signature` produced the same hard socket close, and the reconnect loop re-sent the same dead token five times. Distinct failures collapsed into one opaque value are the same defect as a black-hole classifier: the caller cannot respond differently, so it does not try. |
+| A green security test that asserted nothing | `PlayerIdAuthority.test.ts` passed a 4th argument asserting a spoofed id was ignored | the parameter had been **removed from the signature**. Vitest does not type-check, so the extra argument was silently discarded and the test spent its life asserting that a function which can no longer see one ignores it. |
+
+Two rules fall out of that third row, and both are about tests:
+
+- **A parameter kept after the trust was removed is a hole, not a transition.**
+  "Retained in the signature only, so the change is visible in the diff" was
+  correct while callers were migrating and wrong the moment they had. Anyone
+  reading the signature has to open the implementation to learn the obvious
+  argument is dead.
+- **A test can only fail if the thing it names can change.** If you remove the
+  capability, the test that guards it must be rewritten to assert the capability
+  is *gone* — `resolvePlayerIdForConnection.length === 3` is worth more than
+  seven cases passing a fourth argument. And assert the scope of a negative
+  check: a source-scanning test whose region extraction silently matched nothing
+  passes on any input whatsoever, including the bug.
+
+And one found 2026-10-05, the purest instance of the shape yet — because the code
+was *correct*, and every test written about it passed.
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| E does not pick anything up. Drop and inventory work. | `InteractionManager` and `PickupSystem` are complete, and `PickupSystem.grant.test.ts` passes | Three independent breaks, each reproducing the identical symptom. (1) `bootstrapCoreEngine` binds `interactionManager: null, pickupSystem: null`; the only construction was in `EngineBootstrapper`, reachable solely via `Engine.init()`, which has no call site. (2) Neither `update()` had a call site *anywhere* — a proximity target is a per-frame answer, and a system nobody ticks has none. (3) `InputRouter.interactionSystem` was constructor-ONLY, so the live route could not fill it and the `physGun → interactionSystem → …` chain short-circuited on `undefined`. |
+| Drop the last weapon; it stays in the viewport and is still shootable | `resolveHeldModelKey` reads the toolbar, which is the documented source of truth for the held item | It read `?.getActiveSlot()?.itemId` and fell through to `weaponSystem.getEquipped()` on a *falsy* result — which cannot tell "no toolbar" from "empty slot". And the stale store had an answer, because nothing ever told `WeaponSystem` the weapon was gone: `_notify()` reaches the toolbar, `ToolbarSystem._activateSlot` **refuses an empty slot**, so `activeSlotCallbacks` never fired. `removeWeapon` existed for exactly this, with zero call sites. |
+
+Four rules, and the first two are new:
+
+- **A correct answer to a question nobody asked is still a dead feature.** The
+  `||`-chain in `handleKeyDown` was right; the handler was not in it. Walk the
+  chain to its leaf and prove a handler is actually bound at the end — do not
+  read the dispatch logic and infer it works.
+- **"Constructed" is not "wired", and "wired" is not "ticked".** Three separate
+  pieces of evidence, each of which can be present alone and mean nothing.
+- **An optimistic local removal is not a fact.** `dropItem` removes the item and
+  only then asks the server; on refusal it restores and calls `_notify()`. So
+  `onChange` fires for a drop that did not happen, and any consumer that acts on
+  it destructively has nothing to restore from. That is why the fix introduced
+  `onDropCommitted`, fired only from the branches that *accept* the removal —
+  never from the two revert branches. If you wire a listener to `onChange`, ask
+  whether a revert can happen after it fires.
+- **`const`-only is not a synonym for read-only, and `if (x)` is not a
+  distinction.** The fourth row's resolver collapsed "absent" and "present but
+  empty" into one branch. When two different states read the same way through a
+  chain of optional accesses, the chain is the bug.
+
+And two found on 2026-10-05 while chasing a frame-rate ceiling, both of which are
+the *silent* half of this list again — no error, no dropped-frame warning, and in
+one case the per-system profiles were all green because the cost was not in a
+system at all.
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| ~15 FPS; every per-system profile healthy | `CullingSystem.registerForCulling` sets `frustumCulled = false` "because we handle culling" — and it did, for the distance limit a frustum cannot express | three.js reads that SAME flag in `WebGLShadowMap.renderObject`, where it guards a **different** frustum against a **different** camera: `! object.frustumCulled \|\| _frustum.intersectsObject( object )`. Clearing it therefore switched off per-**light** shadow rejection. Every adopted mesh entered every shadow map regardless of whether the light could see it, so shadow cost scaled with *total* scene size (~31k instanced props plus every mob's ~15 meshes) instead of visible geometry. A `PointLight` shadow is six cube faces, so the second row's bug multiplied it by six. |
+| A sun authored as a sun cost six full-scene depth passes per frame | `createLightEntry` was `if (data.type === 'spot') { … } else { PointLight }`, and `LightComponentType` was `'point' \| 'spot'` — so the `else` looked exhaustive | Component data is not validated on the way in, and `WorldBuildService` wrote `type: 'directional'`, a value the union did not contain. The unrecognised string fell into the catch-all and became an **infinite-range shadow-casting `PointLight`** (six cube faces at 1024², 500 m far plane). A sun, six face-renders deep. |
+
+Three rules, and all three are about *what a flag or a branch is actually read by*:
+
+- **A flag is owned by every reader of it, not by the writer.** `frustumCulled`
+  looked like a private toggle between "three.js culls" and "we cull". It is read
+  by two subsystems, one of which the writer had never heard of. Before clearing a
+  boolean that hands control of something to your system, grep for the read — and
+  grep *outside your own layer*. The shadow pass is a second consumer of the render
+  graph that no amount of profiling the systems will ever show you.
+- **Clearing a flag you were assigned is only free if you re-implement every
+  reader's job.** `CullingSystem` kept running its own frustum test and writing
+  `visible`, so nothing looked different in the main pass — which is precisely why
+  the regression is invisible from the code that made it. Compare against the
+  reader, not against your own intent.
+- **`else` on a `type` field is not exhaustiveness.** The union says two members;
+  the data is JSON. A branch that discriminates on `type`/`kind`/`tag` and falls
+  through to a *different constructed type* is a black hole wearing a type
+  signature — see `black-hole-classifier-default` in §4 for the `default:` variant.
+  Enumerate every kind, and make the residual return `null` and log.
+
+The flag shape is now guarded by a rule and by a test; the classifier shape by the
+other one:
+
+- `type-discriminating-catch-all-else` in `scripts/validate-agent-doctrine.mjs`,
+  with its failure case and four legitimate cases (same-type `else`, an `else` that
+  already throws, a non-discriminating `if`, and the fixed `switch`) in
+  `test/runtime/AgentDoctrineValidator.test.ts`. It fires once on the real tree, at
+  `VisualStyle.ts:306` — whose `_applyFog` has the identical shape, on a class
+  that turns out to have no construction site outside its own file.
+- `test/client/gameplay/CullingSystem.selftest.test.ts` runs
+  `CullingSystem.selftest.ts` under vitest. That self-test is a **boot-path**
+  instrument and was never wired into the runner, so every one of its cases could
+  be wrong and the suite stayed green — the `PlayerIdAuthority` trap with the sign
+  flipped. Rewriting a self-test that CI never executes is how a self-test rots.
+- `test/client/gameplay/LightingSystem.lightType.test.ts` for the classifier.
+  Both suites were mutation-checked: reintroducing each bug fails 3 and 5 tests
+  respectively. A regression test that cannot fail is worse than no test, because it
+  buys the reading.
+
+One more lesson from the second row, which is about the *type* rather than the
+value: `LightMapEntry` was `{ light: THREE.Light; target?: Object3D }`, and
+assigning a target meant casting to `THREE.SpotLight`. That cast was sound only
+while `spot` was the single target-bearing kind. Adding a second one made it a lie
+the compiler could not catch, so the entry became a **discriminated union** and
+`entry.type` is now the thing that narrows `entry.light`. When a field is load-
+bearing for narrowing, it has to be in the type system, not in a comment.
+
+One more from 2026-10-06, the same shape wearing a third hat — the data is
+right, the convention is unstated, and two independent readers chose opposite
+ends of the capsule:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Every character hovers exactly 1.00 m above the ground, and the camera floats with them ("the camera doesn't know where to actually stand") | `player.position.y` is correct at every stop along the way — server authority, client prediction, the wire and the terrain all agree — and `PLAYER_STANDING_HALF_HEIGHT` documents the value as 1 | Three Y conventions meet on one player and no type says which one a number is. The entity position is the capsule **centre** (arena spawn `y = 1` on a slab whose top is `y = 0`; Aurelia spawn `surface(2.9) + 1.0`), the shared height function is the **surface**, and the avatar model root is the model's **feet** (legs span y ≈ 0.005…0.555). Two consumers each added a "height above the feet" to the centre: `AVATAR_ROOT_OFFSET_Y` was `0.925` and became `0` in commit `c5d1ca7`, whose entire commit message is "yes"; `syncCameraToLocalPlayerEntity` added the 1.65 eye height and the 1.8 boom to the centre under a docblock asserting "the player entity's origin is at the feet" |
+
+Three rules, and all three are about *conventions* rather than values:
+
+- **A convention is part of the data.** "Centre, feet, or surface?" has to be
+  answered where the number is *created*. Every reader that guesses it will
+  guess differently, and the scene graph disagrees with itself while every
+  individual subsystem reports success.
+- **The unit conversion belongs at the boundary, derived from the shared
+  constant.** `AVATAR_ROOT_OFFSET_Y` is now
+  `PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT`, and the camera subtracts the
+  same constant once before adding an eye height. Derive it; do not re-tune it
+  against whichever model or rig happens to be in front of you.
+- **A docblock that names the convention is load-bearing.** The camera's comment
+  claimed the origin was at the feet, read as evidence during review, and stopped
+  anyone checking. When a comment states which convention a number is in, it is
+  part of the type system — and when it lies, every consumer inherits the lie
+  with no complaint anywhere.
+
+Guards: `test/client/AvatarGrounding.test.ts` (5 tests: the constant equals the
+half-height, the built model's origin really is at its feet, and the real
+conversion lands every spawn point of every map on the ground it stands on) and
+`test/client/CameraEyeHeight.test.ts` (6 tests over the real
+`syncCameraToLocalPlayerEntity` in all four branches). Both mutation-checked:
+restoring the bug fails 4 and 5 of them respectively, "difference is 1" every
+time. Deliberately not a validator rule — `position.y +` fires on correct code
+in the same tree, and which end of a capsule a number sits on is not visible in
+the syntax. Long form: `docs/AGENT_DOCTRINE.md` §1, "Three Y's, one player".
+
+And a fourth from 2026-10-09, same family — but here the two wrongs agreed
+with *each other*, so neither could catch the other:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| On `aurelia_frontier` the character sinks into the ground every couple of seconds while standing still; `[INPUT_REPLAY] Correction Applied` fires at the same cadence with `correctionDistance ≈ 0.11…0.2`; the live log itself carried `Pos: 181.000,3.900,128.000` — the SERVER's stance | Client prediction was internally consistent: it passed a literal total `height: 1.6` whose half (0.8) equals `PLAYER_COLLISION_RADIUS` to the digit, and the docblock on `CLIENT_CAPSULE_HALF_HEIGHT` asserted the divergence was deliberate — "the server carries its own copy … on purpose" | Server, avatar, camera and spawn ground-correction all stand at `surface + PLAYER_STANDING_HALF_HEIGHT` (1.0); prediction alone seated the capsule at `surface + 0.8`. The drawn feet stood 0.2 m *inside* the terrain, each reconciliation correction snapped the entity back up, gravity sank it again — a sawtooth whose period is the correction cadence. The "separate copy on purpose" is false: both sides read the same `PHYSICS_CONSTANTS`, with a parity test to prove it. Crouch was worse — the literal `0.9` used as a total (half 0.45) against the server's crouch half-height `0.9` |
+
+Two rules:
+
+- **A predicted body must be two reads of one definition.**
+  `CLIENT_STANDING_CAPSULE_HEIGHT = PLAYER_STANDING_HALF_HEIGHT * 2`; a capsule
+  re-specified in prediction is a standing desync waiting for gravity.
+- **Two independently wrong numbers that agree catch neither.**
+  `radius == height / 2` is a coincidence of digits, not an invariant — and
+  "separate on purpose" is a claim that owes the reader where the parity lives.
+
+Guards: `test/network/StandingCapsuleParity.test.ts` (3 tests pinning both
+ends — the height prediction passes down, and where it settles against the real
+shared terrain function), mutation-checked: restoring `? 0.9 : 1.6` fails all 3
+with "difference is 0.2"; `EditorGravity.test.ts` had pinned the bug itself at
+`toBeCloseTo(0.8)` and now asserts the shared constant. Long form:
+`docs/AGENT_DOCTRINE.md` §1, "The half-height that was the radius".
+
+And one found 2026-10-06 from a console tell rather than a broken value — the
+correct answer existed the whole time and was installed *after* the only
+consumer had asked:
+
+| Symptom | What looked right | What was wrong |
+|---|---|---|
+| Two-client playtest on `aurelia_frontier`: `DESYNC_CRITICAL correctionDistance: 221.01` three times in the first minute, `SpawnSystem … falling back to the world origin`, player standing inside the Crownspire keep | `registerAureliaSpawnPoints` is complete and correct — it registers the meadow point AND installs the resolver, and its docblock says "one call, invoked from every Aurelia launch path" | No Aurelia launch path made that call *synchronously on the multiplayer route*. `buildMatchLevel('aurelia_frontier')` returns a placeholder and starts the real world as a floating promise, and `handleMultiplayerGameStart` calls `ensureLocalPlayerEntity()` the moment it returns — before the promise can install anything. `findSpawnPosition` then sees no preferred position, no registered point and a null resolver, falls through its whole chain to `{x:0,y:1,z:0}` — the centre of the keep — and the server corrects the player 220 m out to the Sunwell ring on every reconciliation. The answer was never wrong; it was one world-build late. |
+
+Three rules:
+
+- **An async-placeholder branch owes its synchronous callers the *answer*, not
+  just the artifact.** "The real group arrives via the promise" describes the
+  GEOMETRY. Whatever a caller reads the moment the function returns — spawn
+  resolver, spawn points, collision layout, map id — must be installed before
+  the promise starts, or the caller takes the fallback. Worse, the fallback
+  remembers itself: `lastKnownPlayerPosition` deliberately survives a clear, so
+  once the origin has been used it re-enters the base chain on later spawns.
+- **`correctionDistance` ≈ the distance from the world origin to the map's
+  spawn ring is a spawn bug wearing a netcode hat.** 221.01 on
+  `aurelia_frontier` is `|Sunwell ring − (0,1,0)|`. When a physics-desync
+  report's magnitude equals a known landmark's distance, it is telling you
+  *where the client thinks it is* — the origin — and no amount of
+  reconciliation tuning will help.
+- **Pure data must not be gated behind an async build.** The spawn answer is
+  `AURELIA_STARTING_SPAWN` plus the analytic surface height, a pure function of
+  (x, z) that does not read the terrain being generated. Anything with that
+  property belongs at the moment the map id becomes known, not at the moment
+  the geometry lands.
+
+Guard: `test/client/engine/runtime/ClientWorldRuntimeCoordinator.frontierSpawnAnswer.test.ts`
+— 3 tests over the real `buildMatchLevel` with a `buildAureliaFrontierAsync`
+whose promise NEVER settles, so every assertion is made inside the exact window
+where production was wrong. Mutation-checked: deleting the
+`registerAureliaSpawnPoints()` call from the branch fails all three.
+
+**This shape is guarded by a test, not a validator rule, and that was the
+hard part.** Two candidate `validate-agent-doctrine.mjs` rules were written and
+both were wrong: "a routed slot with no setter is unreachable" fires on four
+slots that are legitimately bound from the constructor config
+(`InputRouter.ts:128-131`), and "a routed slot no `new InputRouter({…})` passes"
+has to answer *is that call site reachable* — which is the very question that
+caused the bug. The guard is
+`test/client/gameplay/InteractionWiring.guard.test.ts`, which asserts against the
+actual live bootstrap call sites **and their relative order** (the interaction
+stack must be constructed before the inventory stack, or the pickup grant attaches
+to nothing). Order and call sites are facts a regex can check; reachability is
+not.
+
+And one more from 2026-10-09 — the disposal half of the same shape. The
+teardown was real, ran every editor/play cycle, and still leaked:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Every world label's `CanvasTexture` (≈20 labels, 512×96 GPU uploads) survived every P-toggle rebuild | `clearActiveLevelHelper`'s traverse "disposes every geometry and material under" the level group — true for meshes and lines | A `Sprite` carries three.js's **module-shared** quad as its `geometry`, so the geometry-keyed branch ran for sprites too: it disposed a resource the level does not own (and forced a re-upload for every sprite still alive — health bars, pickup prompt) while never reaching what WAS level-owned: the `SpriteMaterial`'s `map`. Disposing a material does not dispose its texture. |
+
+Two rules:
+
+- **Disposal ownership runs one level deeper than the object graph.**
+  `material.dispose()` releases the material, not the `map` it
+  references. Whoever creates a GPU resource owns its `dispose()` —
+  check the references a disposed object still holds before calling a
+  teardown complete.
+- **A shared module resource is nobody's to release.** The sprite quad
+  is a singleton inside three.js itself; a traverse that keys on "has a
+  geometry" must ask whether that geometry is THIS tree's.
+
+Not a validator rule, deliberately: whether a texture is level-owned or
+cache-owned is semantic (a label `CanvasTexture` vs a
+`GltfModelCache` texture) — the "static detection lies" category §4
+excludes. The guard is
+`test/client/engine/runtime/ClientWorldRuntimeCoordinator.levelTeardown.test.ts`
+(3 tests: the label's canvas map and material are disposed, a non-canvas
+map is left to its owner, mesh/line disposal is intact, and the shared
+sprite geometry is asserted NOT to be disposed). Mutation-checked:
+deleting the sprite branch fails the first suite (texture dispose 0
+times), disposing the shared geometry fails its "not called at all"
+assertion, dropping the `instanceof THREE.CanvasTexture` guard fails
+the second. Long form: `docs/AGENT_DOCTRINE.md` §1, "The texture the
+material owned".
+
+---
+
+## 4b. The Floating Origin — Two Spaces In One Scene Graph
+
+`RenderOriginShift` moves the active level group by `-origin` and walks every
+`userData.cullCenter` by the same delta, so **level geometry reports
+`matrixWorld` in RENDER space while entity meshes report WORLD space**. Both are
+correct. They are not the same, and before 2026-10-05 almost nothing downstream
+knew which one it was holding.
+
+Because the origin is snapped to the CAMERA, the two spaces **coincide at spawn
+and diverge as you walk** — so every consumer of this data is correct in a fresh
+session and wrong after a 256 m walk. That is the whole reason this took four
+separate reports to pin down.
+
+| Consumer | Symptom when it assumed one space |
+|---|---|
+| `CullingSystem._updateFrustumCulling` | level geometry vanishes as you walk out; binary, because the frustum test is binary and turning around puts the whole level behind the camera |
+| `GameLaunchCoordinator.validateSpawnAgainstGround` | respawn **below the ground** on elevated terrain, so inside the citadel |
+| `AdminVisualizer.ensureRoot` | debug overlay drawn a whole origin from the geometry it annotates — and with `depthTest: false` it covered the real world, which read as *invisible geometry* and *mobs vanishing* |
+| `PlayerPossessionService.getGroundHeightAtWorldPosition` | editor→play handoff silently misses the terrain and spawns in mid-air |
+
+The rules:
+
+- **Declare the space where it is known, not where it is used.** `CullingSystem`
+  entries carry `space: 'world' | 'render'`, set by the registrar that *knows*
+  (`registerStaticLevelGeometryForCulling` knows its meshes are under the shifted
+  group). A consumer cannot infer this.
+- **Numeric world-space data is NOT affected by the shift.** Colliders are
+  `(x,y,z,halfExtents)` tuples, not objects, and the nav grid is a `Uint8Array`
+  anchored on the world origin. `PathfindingSystem`, `CollisionAuthoritySystem`,
+  `findNearestWalkablePosition` and the mob spawner are therefore all correct and
+  need no compensation — checking this before "fixing" them would have been four
+  bugs invented. **Only `THREE.Object3D` transforms are in render space.**
+- **A raycast against level geometry is a render-space operation.** The ray origin
+  is in the target's space. Step in, cast, step back, and make the round trip
+  visible in the code.
+- **Debug overlays must be parented to what they annotate.** Parent to the level
+  group and the overlay tracks every future rebase for free. Subtracting the origin
+  per frame instead means being wrong the moment the parent changes.
+- **`origin.y` is the reason this hid for so long.** On flat ground it is 0, so the
+  vertical axis is shared and the bug is *accidentally* correct. It only appears
+  somewhere elevated — which is exactly where players respawn.
+
+Guards: `CullingSystem.originSpace.test.ts`,
+`test/client/engine/runtime/RespawnAltitude.test.ts`,
+`test/client/engine/editor/AdminVisualizer.overlaySpace.test.ts`. All three are
+mutation-checked; reintroducing each bug fails 5, 3 and 3 tests respectively.
+
+Two lessons from writing them, both of which cost real time:
+
+- **A test whose fixture cannot reproduce the failure is worse than no test.** My
+  first "after a rebase the probe misses" case used a 4000 m ground plane — wide
+  enough that the world-space ray landed on it anyway, so the case passed against the
+  bug. It also encoded a *wrong mechanism*: the X/Z is fine (the origin is the
+  camera, so world−origin ≈ the right render column) and only the vertical round trip
+  is broken. Pinning the real mechanism is what made the case discriminate.
+- **An accidental pass is indistinguishable from a fix until you mutate.** Every one
+  of these suites was re-run with the defect reintroduced. Three of my cases did not
+  fail and were rewritten — including one FOV-shaped hole where the displaced mesh
+  landed 44° off-axis, inside the 51° half-FOV.
+
+---
+
+## 4. The Doctrine Gate
+
+The doctrine is executable, not aspirational:
+
+```
+npm run validate:doctrine          # errors block, warnings report
+npm run validate:doctrine:strict   # warnings block too
+```
+
+`scripts/validate-agent-doctrine.mjs` encodes the shapes above as rules
+(`child-appearance-collapse`, `cumulative-delta-compound`,
+`silent-noop-helper-refresh`, `in-place-vector-mutation`,
+`duplicate-mapping-ownership`, `black-hole-classifier-default`). Its own
+self-test, `test/runtime/AgentDoctrineValidator.test.ts`, feeds each rule a
+reduced version of the real bug — if a rule is ever refactored into uselessness,
+that test fails first.
+
+Suppress a finding with `// doctrine-allow` **plus a reason** on the line, or a
+standing entry in `scripts/agent-doctrine-allow.json`. An unexplained
+suppression is a regression with extra paperwork.
+
+Two doctrines are deliberately **not** automated, because static detection
+lies and a gate that cries wolf gets ignored:
+
+- *Fields that lie.* A field whose comment claims a guarantee must be shown to
+  be read, or deleted. Check by hand: a `Map`/`Set` field used only through
+  `.get()`/`.set()` is indistinguishable from a dead field, so no honest static
+  rule exists.
+- *Docblock guarantees.* Only review catches a comment that asserts something
+  the code does not do.
+
+---
+
+## 5. Non-Negotiables
+
+- **Authority.** Server owns authoritative state. Client reads snapshots and
+  sends intents. Never let a client write authoritative state, and never
+  duplicate a mapping that an owner already owns.
+- **Disposal.** Every runtime-owned component registers its teardown. A new
+  listener, node, subscription or DOM root must be removed on shutdown.
+- **Determinism.** Preserve bootstrap phase order and idempotency. Do not
+  introduce wall-clock or unseeded randomness into simulation paths; use the
+  determinism shim.
+- **Input context.** `InputContext = 'editor' | 'game' | 'ui'`. Reads go
+  through `InputContextManager` / `InputRouter`.
+- **Material style.** `MeshLambertMaterial` + `flatShading` for structural
+  geometry (`client/src/assets/models/shared.ts`). Enemies are the deliberate
+  exception (`MeshPhongMaterial`) because hit-flash needs per-variant emissive.
+- **Public API first.** Plugin-facing behaviour goes through
+  `PublicSystemRegistry` / `PublicEventBus`. No internal leakage.
+- **Docs.** Root keeps exactly one overview markdown file (`ENGINE_OVERVIEW.md`).
+  New detail goes to `docs/`.
+
+---
+
+## 6. Verify Before You Claim
+
+Do not report a fix as working on the strength of a clean type-check. A
+type-check cannot see a duplicate `const`, a bundler parse error, or a wrong
+scene graph.
+
+```
+npm run type-check                        # server + client
+npm run validate:architecture             # includes the doctrine gate
+npm run validate:authority                # authority enforcement rules
+npx vitest run --config test/vitest.config.ts test/path/to/File.test.ts
+npm run audit:engine                      # engine capability audit
+npm run dev:client                        # webpack dev server for live checks
+```
+
+Standards:
+
+- A change is done when a test or a live measurement proves it, and the
+  evidence is stated (command + result).
+- Prefer a regression test over a prose promise. If you fixed a bug from
+  §3, the test that locks it is part of the fix.
+- When you measure in the live editor, re-select and re-place inside the SAME
+  evaluation block as the measurement — the page hot-reloads and clears scene
+  state, so a split probe measures nothing and reads as "the fix failed".
+- Never measure a saturated frame loop with `requestAnimationFrame`; it stops
+  firing and the probe times out, which reads as a hang. Call the update
+  function directly in a loop.
+
+---
+
+## 7. Working Here With Others
+
+This repo is worked on by several agents at once, often in worktrees.
+
+- `.kilo/worktrees/*` are other agents' copies. Scope every search to
+  `client/src/**` or you will read their stale duplicates and reach the wrong
+  conclusion.
+- If a handover or another agent claims ownership of a file, do not edit it.
+  Work around it; do not "fix" it.
+- The tree is often dirty with unrelated in-flight work. Stage only your files.
+- `historyApiFallback: true` — any unknown path returns `index.html` with HTTP
+  200. Gate `fetch().json()` on `content-type.includes('application/json')` and
+  do not swallow parse errors in a bare `catch {}`.
+- Canvas-rendered menus ignore synthetic clicks; only real pointer input on a
+  measured box works.
+- **A reviewer's finding is a hypothesis, not a diff.** Verify the cited code
+  before editing it. A finding on `WorldObjectStore` claimed `claim()` "checks
+  only holder and range, never `serverAuthoritative`" — it does, at
+  `WorldObjectStore.ts:252`, with a test already pinning it, because a
+  concurrent session had added both while the review was still running.
+  Applying that "fix" would have added a redundant guard to a file another agent
+  was mid-edit on. Open the cited function, then decide.
+
+---
+
+## 8. Adding To The Doctrine
+
+When you fix a bug whose failure mode is silent, make the lesson outlive the
+session:
+
+1. Add a rule to `scripts/validate-agent-doctrine.mjs` with the real file and
+   line as provenance in the finding text.
+2. Add a reduced reproduction of the bug to
+   `test/runtime/AgentDoctrineValidator.test.ts` — the failure case **and** the
+   legitimate case that must stay clean.
+3. Add the shape to §3 of this file and to `docs/AGENT_DOCTRINE.md`.
+4. If it is a whole subsystem's worth of traps, add or update the matching role
+   in `.kilo/agents/`.
+
+A lesson that lives only in a chat transcript has already been lost once.

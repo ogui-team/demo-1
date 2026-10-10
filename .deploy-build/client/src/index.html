@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!--
+    COOP/COEP — cross-origin isolation, declared twice on purpose.
+
+    The HTTP headers are the real mechanism and both deploy paths already set
+    them: `client/webpack.config.js` `devServer.headers`, and `server/src/index.ts`
+    as a global middleware registered BEFORE `express.static`, so the header is
+    present on index.html and not only on the API routes.
+
+    These meta tags are the fallback for a static host that serves the client
+    WITHOUT the Express server in front of it (S3, GitHub Pages, a CDN, a preview
+    bucket). There is no nginx/vercel config in this repo, so on such a host the
+    headers simply do not exist, `crossOriginIsolated` silently drops to false,
+    and the SharedArrayBuffer path degrades to its ArrayBuffer fallback without
+    anything logging why.
+
+    These meta tags CANNOT grant isolation on their own — isolation is decided
+    by the response headers — but declaring both the header form and the meta
+    form keeps the two paths from drifting apart, and makes the requirement
+    visible to anyone reading this file.
+  -->
+  <meta http-equiv="Cross-Origin-Opener-Policy" content="same-origin" />
+  <meta http-equiv="Cross-Origin-Embedder-Policy" content="require-corp" />
+
+  <title>NEXUS Engine</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Courier New', monospace;
+      background: linear-gradient(135deg, #0a0e27 0%, #1a1f3a 50%, #0a0e27 100%);
+      color: #00d9ff;
+      overflow: hidden;
+    }
+
+    #canvas {
+      display: block;
+      width: 100%;
+      height: 100vh;
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 1;
+    }
+
+    /* DOM-Overlay Layer: Interactive UI on top of WebGL canvas */
+    #editor-ui-container {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    /* By default, pointer events don't reach through the overlay */
+    #editor-ui-container > * {
+      pointer-events: auto;
+    }
+
+    /* Bootloader UI layer (highest priority for loading messages) */
+    #ui {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      z-index: 1000;
+      pointer-events: none;
+    }
+
+    #ui p {
+      text-align: center;
+      text-shadow: 0 0 20px #00d9ff, 0 0 40px rgba(0, 217, 255, 0.5);
+      letter-spacing: 3px;
+      font-weight: bold;
+      animation: glow 2s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body>
+  <!-- WebGL 3D Viewport (z-index: 1) -->
+  <canvas id="canvas"></canvas>
+
+  <!-- DOM-Overlay Layer for Editor UI (z-index: 2) -->
+  <div id="editor-ui-container"></div>
+
+  <!-- Bootloader UI (z-index: 1000) - loading messages, errors -->
+  <div id="ui"></div>
+
+  <!-- 
+    PHASE 3: Bootloader Entry Point
+    Webpack HtmlPlugin will auto-inject bootloader.js script.
+    Dev server serves from root, not /dist/
+  -->
+</body>
+</html>

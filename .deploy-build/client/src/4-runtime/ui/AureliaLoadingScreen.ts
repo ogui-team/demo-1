@@ -1,0 +1,215 @@
+/**
+ * Full-screen loading overlay for long-running world generation.
+ *
+ * World building runs in staged chunks so the browser can paint between them.
+ * A spinner alone would not help: a single synchronous block freezes the main
+ * thread, so the overlay would never render. The progress bar here is driven by
+ * real completed stages rather than a timer, so it never lies about progress.
+ */
+export interface LoadingStage {
+  label: string;
+  /** 0..1 */
+  progress: number;
+}
+
+let overlay: HTMLDivElement | null = null;
+let barFill: HTMLDivElement | null = null;
+let labelElement: HTMLDivElement | null = null;
+let percentElement: HTMLDivElement | null = null;
+let hideTimer: ReturnType<typeof setTimeout> | null = null;
+
+function ensureOverlay(): HTMLDivElement | null {
+  if (typeof document === 'undefined') return null;
+  if (overlay) return overlay;
+
+  overlay = document.createElement('div');
+  overlay.id = 'aurelia-loading-overlay';
+  overlay.style.cssText = [
+    'position:fixed',
+    'inset:0',
+    'z-index:12000',
+    'display:none',
+    'align-items:center',
+    'justify-content:center',
+    'background:radial-gradient(circle at 50% 40%,#151a20 0%,#08090c 70%)',
+    'font-family:Georgia,serif',
+    'color:#efe4c8',
+  ].join(';');
+
+  const panel = document.createElement('div');
+  panel.style.cssText = [
+    'display:flex', 'flex-direction:column', 'align-items:center', 'gap:18px',
+    'padding:34px 46px', 'min-width:min(460px,84vw)',
+    'background:rgba(14,13,11,0.92)',
+    'border:1px solid #8a6a32', 'border-radius:10px',
+    'box-shadow:0 24px 80px rgba(0,0,0,0.75)',
+  ].join(';');
+
+  const title = document.createElement('div');
+  title.textContent = 'AURELIA FRONTIER';
+  title.style.cssText = 'font-size:26px;letter-spacing:5px;color:#f2d06b;';
+  panel.appendChild(title);
+
+  const subtitle = document.createElement('div');
+  subtitle.textContent = 'Surveying the old roads';
+  subtitle.style.cssText = 'font-size:13px;color:#a99c80;letter-spacing:1px;';
+  panel.appendChild(subtitle);
+
+  const track = document.createElement('div');
+  track.style.cssText = [
+    'position:relative', 'width:100%', 'height:8px', 'border-radius:4px',
+    'background:rgba(255,255,255,0.08)', 'overflow:hidden',
+  ].join(';');
+
+  barFill = document.createElement('div');
+  barFill.style.cssText = [
+    'position:absolute', 'left:0', 'top:0', 'height:100%', 'width:0%',
+    'background:linear-gradient(90deg,#8a6a32,#f2d06b)',
+    'transition:width 180ms ease',
+  ].join(';');
+  track.appendChild(barFill);
+  panel.appendChild(track);
+
+  const row = document.createElement('div');
+  row.style.cssText = [
+    'display:flex',
+    'justify-content:space-between',
+    'width:100%',
+    'font-size:12px',
+    'color:#a99c80',
+    // The percentage ticks up as stages complete and is right-aligned in a
+    // flex row. Without tabular figures its width changes on every update, so
+    // the label on the left is nudged sideways each time the number grows a
+    // digit — the row appears to twitch for the whole load.
+    'font-variant-numeric:tabular-nums',
+  ].join(';');
+  labelElement = document.createElement('div');
+  labelElement.textContent = 'Preparing…';
+  percentElement = document.createElement('div');
+  percentElement.textContent = '0%';
+  row.appendChild(labelElement);
+  row.appendChild(percentElement);
+  panel.appendChild(row);
+
+  const tip = document.createElement('div');
+  tip.style.cssText = 'font-size:11px;color:#6f6a5c;font-style:italic;';
+  tip.textContent = 'The frontier is generated locally — no download required.';
+  panel.appendChild(tip);
+
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+  return overlay;
+}
+
+/** Shows the overlay and resets it to 0%. */
+export function showLoadingScreen(): void {
+  const element = ensureOverlay();
+  if (!element) return;
+  if (hideTimer) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
+  }
+  // Reset the bar while the overlay is still `display: none`, then reveal it.
+  // The other order paints a full bar for one frame and then snaps it to zero,
+  // which on a second load — entering a zone after one already generated —
+  // reads as the progress running backwards.
+  setLoadingProgress({ label: 'Preparing…', progress: 0 });
+  element.style.display = 'flex';
+}
+
+/** Updates the bar and caption from a real completed-stage value. */
+export function setLoadingProgress(stage: LoadingStage): void {
+  const element = ensureOverlay();
+  if (!element) return;
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(stage.progress) ? stage.progress : 0));
+  if (barFill) barFill.style.width = `${Math.round(clamped * 100)}%`;
+  if (labelElement) labelElement.textContent = stage.label;
+  if (percentElement) percentElement.textContent = `${Math.round(clamped * 100)}%`;
+}
+
+/** Hides the overlay immediately. */
+export function hideLoadingScreen(): void {
+  if (hideTimer) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
+  }
+  if (overlay) overlay.style.display = 'none';
+}
+
+/**
+ * Hides the overlay after a short delay so the final frame is not hidden by a
+ * flash of black right after generation finishes.
+ */
+export function hideLoadingScreenAfterDelay(delayMs = 220): void {
+  if (hideTimer) clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    hideLoadingScreen();
+    hideTimer = null;
+  }, delayMs);
+}
+
+/**
+ * Yields to the browser so the overlay can actually paint between stages.
+ *
+ * TWO frames, not one.
+ *
+ * The whole point of the staged world build is that the overlay becomes visible
+ * between stages. A single `requestAnimationFrame` only guarantees that a
+ * frame is *scheduled* — its callback runs at the start of the next frame,
+ * before that frame is painted, and the work the caller does next still lands
+ * in the same rendering opportunity. Chain four stages through that and the
+ * entire sequence can complete before the first paint, which is precisely the
+ * freeze this file exists to avoid: the overlay appears only after generation
+ * has already finished.
+ *
+ * The second frame is what actually corresponds to the commit the browser did
+ * in the first, so a caller that returns after this has seen its progress.
+ *
+ * THE TIMEOUT FALLBACK IS LOAD-BEARING, NOT DEFENSIVE DRESSING
+ * -----------------------------------------------------------
+ * `requestAnimationFrame` does not fire in a HIDDEN tab. The browser throttles
+ * it to zero, and in some states suspends it entirely. This function is awaited
+ * between every stage of a multi-second world build, so a hidden tab does not
+ * merely render the overlay badly — it parks the build on stage one and the
+ * frontier never finishes generating. There is no error, no rejection, and no
+ * log line: the progress bar simply stops at whatever stage it reached.
+ *
+ * That is exactly the "stuck at 5%, Carving the coastline, forever" signature.
+ * It is reproducible by switching tabs during the load, or by opening the game
+ * in a background tab.
+ *
+ * So the frames are requested, but a timer guarantees resolution. The timer is
+ * deliberately LONGER than two frames at any plausible frame rate (2 frames is
+ * ~33 ms at 60 Hz) so that on a visible tab the real frames always win and the
+ * paint semantics described above are preserved exactly. The timeout only ever
+ * decides the outcome when the browser has told us it will not paint at all.
+ */
+export function yieldToFrame(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame !== 'function') {
+      setTimeout(resolve, 0);
+      return;
+    }
+
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      resolve();
+    };
+
+    // 250 ms is ~15 frames at 60 Hz. Generous enough that no visible tab ever
+    // reaches it, small enough that a backgrounded tab still advances.
+    const guard = setTimeout(finish, 250);
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(finish);
+    });
+  });
+}
+
+/** True while the overlay is mounted and visible. */
+export function isLoadingScreenVisible(): boolean {
+  return overlay?.style.display === 'flex';
+}

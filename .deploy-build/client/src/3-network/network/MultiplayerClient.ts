@@ -1,0 +1,2906 @@
+﻿import type {
+  TropicalHorrorArchetypeId,
+  FrontierArchetypeId,
+  Vector3,
+  WorldProductionSyncPayload,
+  GameModeId,
+  RoundState,
+  ClientToServerMessage,
+  CombatEvent,
+  EquipmentSlot,
+  PlayerFireCommand,
+  PlayerReloadCommand,
+  WeaponSwitchCommand,
+  // Phase 5: the client renders quest state, it does not compute it. The shapes
+  // come from shared-contracts so the server's resolution and the client's display
+  // of it cannot describe different structures.
+  QuestView,
+  // Mount system (Phase 6)
+  MountSnapshot,
+  MountActionType,
+} from '@shared/contracts';
+// A VALUE import, deliberately outside the `import type` block above: it is
+// called at runtime by `isFrontierSessionActive`, and a type-only import of a
+// function is erased — the call site then reads `isAureliaFrontierMap is not
+// defined` with nothing in any log to say the import had been dropped.
+import { isAureliaFrontierMap, decodeSnapshotBinary, isBinarySnapshot } from '@shared/contracts';
+export type { Vector3 as Vec3 } from '@shared/contracts';
+type Vec3 = Vector3;
+import { gameBus } from '@engine/1-kernel/core/public-api';
+import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { logEvent } from '@engine/1-kernel/core/public-api';
+import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION, isSupportedSnapshotSchema } from './SnapshotContract';
+import { networkTrafficDebugger } from './NetworkTrafficDebugger';
+import type { FrontierPackSnapshotPayload } from './MultiplayerContracts';
+
+/**
+ * Where the game API JWT lives in `localStorage`.
+ *
+ * NAMED HERE because `AuthPlugin` writes the same key, and two writers on one credential is
+ * the failure mode this whole change exists to remove: a refresh landing in one of them while
+ * the other re-presents the old token would be indistinguishable, from the outside, from the
+ * lockout it is meant to fix. One key, one name, two writers who both mean it.
+ */
+const JWT_STORAGE_KEY = 'sdk.auth.jwt';
+
+/**
+ * The slice of the collision authority this file needs.
+ *
+ * The fingerprint methods are REQUIRED, not optional. An optional method would let
+ * a test double — or a future refactor that renames one — silently skip the
+ * comparison, and a protocol check that quietly stops running is indistinguishable
+ * from a protocol check that passes. A missing method is a compile error instead,
+ * which is the useful kind.
+ */
+interface CollisionAuthorityAdapter {
+  getHandshake(): { version: number; checksum: string };
+  /**
+   * FNV-1a over the boxes this client expects to collide with.
+   *
+   * THE ARGUMENTS ARE LOAD-BEARING. The fingerprint describes ONE layout — the
+   * frontier table, the builder's boxes, or an arena's `mapColliders.json` set
+   * plus its session-seeded crates — so a claim about "the geometry" is only
+   * meaningful once the MAP is named. With no arguments it answers the frontier
+   * question (the builder's boxes if it has run, the shared table if not),
+   * which is what every pre-map caller wants.
+   *
+   * `sessionId` matters only for maps that seed geometry from it (`map_default`,
+   * `forest_arena`): both sides run the same RNG over the same string, so the
+   * hash matches only when the string does.
+   */
+  getLocalColliderChecksum(mapId?: string, sessionId?: string): string;
+  /**
+   * False while the fingerprint is the shared table compared against itself,
+   * which is all that is available before the world builder has run.
+   */
+  isStructureFingerprintAuthoritative(): boolean;
+  /**
+   * Hand the server's advertised fingerprint to the collision authority so the
+   * POST-BUILD comparison can use it.
+   *
+   * The protocol-time check below cannot do that job: it runs before the world
+   * builder exists, so its local side is still the shared table compared against
+   * itself. This is how the real comparison — builder's boxes vs the server's —
+   * gets its remote half.
+   */
+  noteRemoteColliderChecksum(checksum: string, mapId: string): void;
+}
+
+export interface ServerInfo {
+  id: string;
+  name: string;
+  map: string;
+  mode: string;
+  players: number;
+  maxPlayers: number;
+  status: string;
+  killLimit: number;
+  roundDurationSec: number;
+  ping: number;
+  backendFingerprint?: string;
+}
+
+export interface LobbyPlayer {
+  id: string;
+  name: string;
+  ping: number;
+  ready: boolean;
+  isHost: boolean;
+  isBot?: boolean;
+  archetypeId?: TropicalHorrorArchetypeId;
+  /**
+   * The frontier sheet class ('vanguard' | 'ranger' | 'arcanist'), seeded from the
+   * player's staged character at join. Distinct axis from `archetypeId` above —
+   * that one is the tropical-horror ALTAR pick and decides avatar APPEARANCE, this
+   * one decides the stats the server spawns. The server broadcasts both; a roster
+   * that renders only the altar half shows every frontier player as RAVAGER.
+   */
+  frontierArchetypeId?: FrontierArchetypeId | string | null;
+  team?: 'attacker' | 'defender' | 'vampire' | 'human';
+}
+
+export interface LobbyState {
+  roomId?: string;
+  roomName?: string;
+  backendFingerprint?: string;
+  players: LobbyPlayer[];
+  selectedMap: string;
+  selectedMode: string;
+  status?: 'waiting' | 'countdown' | 'in_game';
+  countdown: number;
+  killLimit?: number;
+  roundDurationSec?: number;
+  maxPlayers?: number;
+  /** See `HostedRoomConfig.persistent`. */
+  persistent?: boolean;
+}
+
+export interface WorldEntity {
+  id: string;
+  type?: string;
+  name?: string;
+  position?: Vec3;
+  rotation?: Vec3;
+  velocity?: Vec3;
+  isCrouching?: boolean;
+  isGrounded?: boolean;
+  isAirborne?: boolean;
+  health?: number;
+  maxHealth?: number;
+  shield?: number;
+  maxShield?: number;
+  mana?: number;
+  maxMana?: number;
+  /**
+   * Authoritative combat scalars, carried since `GameSession._toEntityState`
+   * began naming them. The transport is a cast (`msg.entities as WorldEntity[]`,
+   * see `_normalizeSnapshotPayload`), so these keys reached the client at
+   * runtime long before they were declared here — the type, not the pipeline,
+   * was the only thing keeping them invisible, and they were dropped one level
+   * up in the snapshot whitelists.
+   *
+   * UNIT CONTRACT: `damageReduction` is a FRACTION [0, 0.95] and multiplies
+   * incoming damage. `shield`/`maxShield` are the ABSOLUTE absorb POOL in hit
+   * points. The two are separate concepts that once shared a name on the wire.
+   */
+  moveSpeed?: number;
+  damageReduction?: number;
+  damageMultiplier?: number;
+  attackSpeed?: number;
+  state?: string;
+  dead?: boolean;
+  kills?: number;
+  deaths?: number;
+  level?: number;
+  exp?: number;
+  ping?: number;
+  equipment?: string[];
+  activeWeaponId?: string;
+  currentAmmo?: number;
+  reserveAmmo?: number;
+  isReloading?: boolean;
+  isBot?: boolean;
+  isPlayerControlled?: boolean;
+}
+
+export interface AuthoritativeGameplayEvent {
+  type: 'weapon_equip' | 'weapon_reload' | 'player_shoot' | 'use_ability';
+  playerId?: string;
+  shooterId?: string;
+  weaponId?: string;
+  equipment?: string[];
+  origin?: Vec3;
+  direction?: Vec3;
+  hitId?: string | null;
+  shotId?: string;
+  abilityId?: string;
+  cooldown?: number;
+  movementIntent?: {
+    horizontalImpulse: number;
+    direction: Vec3;
+    jump?: boolean;
+    crouch?: boolean;
+    verticalImpulse?: number;
+  };
+  timestamp?: number;
+  /**
+   * Phase 3: present only when this shot connected with a server-authoritative
+   * pack mob.
+   *
+   * Typed structurally rather than imported from the shared contract, because
+   * this is the network boundary and what the *wire* carries is not always what
+   * the pack runtime means by the same field names. The one thing both sides
+   * must agree on is `shotId`, which is the correlation key.
+   */
+  mobHit?: { mobIndex: number; mobGeneration: number; mobDistance: number; damage: number };
+}
+
+export interface AuthoritativeSnapshotPayload {
+  tick: number;
+  ack: number;
+  lastProcessedInput?: number;
+  lastProcessedInputTick?: number;
+  localPlayerId?: string;
+  entities: WorldEntity[];
+  round?: RoundState;
+  events: AuthoritativeGameplayEvent[];
+  timestamp?: number;
+}
+
+interface SnapshotEnvelope {
+  schemaVersion?: number;
+  deltaMode?: string;
+  tick?: number;
+  ack?: number;
+  lastProcessedInput?: number;
+  lastProcessedInputTick?: number;
+  localPlayerId?: string;
+  entities?: unknown;
+  round?: unknown;
+  events?: unknown;
+  timestamp?: number;
+}
+
+export interface WorldObjectData {
+  id: string;
+  entityType: string;
+  position: Vec3;
+  rotation: Vec3;
+  renderData: { meshType: string; color: number; geometry: Record<string, unknown> };
+  components?: Record<string, Record<string, unknown>>;
+}
+
+export interface InitialMapSyncPayload {
+  version: 'editor-scene-v1';
+  savedAt: number;
+  entityCount: number;
+  entities: Array<{
+    sourceEntityId: string;
+    kind: 'prefab' | 'triggerVolume' | 'light' | 'entity';
+    entityType: string;
+    prefabId?: string | null;
+    authority: 'local' | 'replicated';
+    transform: {
+      position: Vec3;
+      rotation: Vec3;
+      scale: Vec3;
+    };
+    components: Record<string, Record<string, unknown>>;
+  }>;
+  productionSync?: WorldProductionSyncPayload | null;
+}
+
+export interface InputState {
+  forward: boolean;
+  backward: boolean;
+  left: boolean;
+  right: boolean;
+  jump?: boolean;
+  sprint?: boolean;
+  crouch?: boolean;
+  movementIntent?: {
+    jump?: boolean;
+    crouch?: boolean;
+  };
+  airControl?: boolean;
+  yaw: number;
+  pitch?: number;
+  predictedPos?: Vec3;
+}
+
+export type MultiplayerModeId = GameModeId;
+export type { RoundState };
+
+export interface HostedRoomConfig {
+  name: string;
+  map: string;
+  mode: MultiplayerModeId;
+  killLimit: number;
+  roundDurationSec: number;
+  maxPlayers: number;
+  botCount?: number;
+  /**
+   * A world rather than a match — no round clock, no kill limit, no teardown when the
+   * room empties.
+   *
+   * NOT expressible as `killLimit: 0`. The server clamps with
+   * `Math.max(1, Math.min(100, killLimit))`, so a zero becomes 1 and a `roundDurationSec`
+   * of zero becomes 30: the client would ask for "never ends" and get an arena that ends
+   * on the first kill. See `RoundState.persistent` in `@shared/contracts`.
+   */
+  persistent?: boolean;
+}
+
+export interface InventorySyncPayload {
+  inventory: Record<string, unknown>;
+}
+
+export interface MultiplayerDebugStats {
+  pingMs: number;
+  packetsInPerSec: number;
+  packetsOutPerSec: number;
+  latencySimulation: string;
+  interpolationDelayMs: number;
+}
+
+export interface MultiplayerProtocolDiagnostics {
+  recentIncoming: Array<{
+    receivedAt: number;
+    type: string;
+    parseOk: boolean;
+    rawPreview: string;
+  }>;
+}
+
+type EventMap = {
+  auth_context: {
+    identitySnapshot: { userId: string; isGuest: boolean; permissions: string[] };
+    sessionId: string | null;
+  };
+  connected: { playerId: string; roomId: string; hosted?: boolean };
+  disconnected: { reason: string };
+  connection_lost: { reason: string; code?: number; wasClean?: boolean };
+  lobby_update: LobbyState;
+  game_start: { map: string; mode: string; sessionId: string; late?: boolean };
+  sync_required: { map: string; mode: string; sessionId: string; late?: boolean };
+  authoritative_snapshot: AuthoritativeSnapshotPayload;
+  full_sync_data: {
+    playerId: string | null;
+    tick: number;
+    ack: number;
+    entityCount: number;
+    timestamp: number;
+    entities: WorldEntity[];
+    localPlayerId?: string;
+  };
+  entity_spawned: { entityId: string; playerId: string | null; position?: Vec3; isPlayerControlled?: boolean; timestamp: number };
+  player_leave: { playerId: string };
+  player_killed: { killerId: string; targetId: string; stats?: unknown };
+  player_leveled_up: { playerId: string; level: number; levelsGained: number; creditsEarned: number; skillCredits: number };
+  player_died: { playerId: string; killedBy: string };
+  player_respawn: { playerId: string; position: Vec3 };
+  player_shoot: { shooterId: string; origin: Vec3; direction: Vec3; hitId: string | null; weapon: string; shotId?: string };
+  player_reload: { playerId: string; weaponId: string };
+  player_equip: { playerId: string; weaponId: string; equipment: string[] };
+  round_start: { round: RoundState };
+  round_end: { round: RoundState; winner?: { id?: string } | null };
+  score_update: { players: any[] };
+  horde_start_confirmed: { playerId: string; timestamp: number };
+  HORDE_START_CONFIRMED: { playerId: string; timestamp: number };
+  inventory_sync: InventorySyncPayload;
+  inventory_error: { reason: string };
+  damage_taken: { amount: number; sourceId: string; health: number; armor: number };
+  pong: { rtt: number };
+  error: { message: string; code?: string };
+  world_object_place: { object: WorldObjectData };
+  world_object_remove: { id: string };
+  world_object_update: { object: WorldObjectData };
+  // Phase 1. Present in `MultiplayerContracts`'s map since the holder lock
+  // landed, but never added to THIS one — so the `emit` below has been
+  // failing to typecheck since, and no consumer ever heard about a grant or a
+  // revoke. Two maps for the same wire format is the actual bug; this entry
+  // papers over the symptom. The two maps should be one.
+  world_object_holder_changed: { objectId: string; holderPlayerId: string | null };
+  frontier_pack_snapshot: { snapshot: FrontierPackSnapshotPayload };
+  /**
+   * Phase 3: this player's shot connected with a pack mob.
+   *
+   * Only ever emitted for the LOCAL shooter — see the emit site. A hit
+   * confirmation for someone else's bullet would flash a crosshair the player
+   * did not earn.
+   */
+  frontier_pack_hit: { shotId: string; mobIndex: number; mobGeneration: number; mobDistance: number; damage: number };
+  item_pickup_confirmed: { dropId: string; itemId: string; quantity: number };
+  item_pickup_rejected: { dropId: string; reason: string; availableAt: number | null };
+  /**
+   * Phase 5: this player's quest state, resolved by the server.
+   *
+   * An AUTHORITY, not a hint. In a connected session the client computes nothing
+   * about a quest — no chain state, no daily rollover, no counters — and renders
+   * whatever arrives here. That is the point of the server authority: two clients
+   * cannot disagree about a quest log when only one of them is allowed to have
+   * an opinion.
+   *
+   * Pushed after every accept, claim and credited kill, because a kill can
+   * complete a quest and a panel that read state only on open would sit at 49/50
+   * until the player reopened it.
+   */
+  quest_state: { quests: QuestView[]; millisUntilDailyReset: number };
+  /**
+   * A quest action was refused, with the reason.
+   *
+   * Separate from an empty `quest_state` because the client cannot derive WHY: it
+   * has no copy of the chain state, so a refusal that only said "nothing changed"
+   * would read as a bug in the bounty board rather than as a locked ladder rung.
+   */
+  quest_refused: { questId: string; reason: string; message: string };
+  /** Short player-facing quest message, e.g. "ready to turn in". */
+  quest_notify: { message: string };
+  world_state: { objects: WorldObjectData[] };
+  initial_map_sync: { mapData: InitialMapSyncPayload; timestamp: number };
+  action_sent: { action: string; data: Record<string, unknown> };
+  ability_state_sync: {
+    playerId: string;
+    abilityId: string;
+    cooldown?: number;
+    tags?: string[];
+    movementIntent?: {
+      horizontalImpulse: number;
+      direction: Vec3;
+      jump?: boolean;
+      crouch?: boolean;
+      verticalImpulse?: number;
+    };
+  };
+  // Phase 6: Mount system
+  /**
+   * Mount state update from the server.
+   *
+   * Authoritative snapshot of the local player's mount (summoned, dismissed,
+   * stamina, gear). The client renders and predicts from this.
+   */
+  mount_state: { snapshot: MountSnapshot };
+  /**
+   * Mount action was refused by the server.
+   *
+   * Includes the reason so the client can show feedback (combat lock, cooldown,
+   * invalid variant, etc.).
+   */
+  mount_error: { action: MountActionType; reason: string; cooldownMs?: number };
+  ammo_state_sync: {
+    playerId: string;
+    weaponId: string;
+    current?: number;
+    max?: number;
+    reserve?: number;
+    isReloading?: boolean;
+  };
+  inventory_state_sync: { playerId: string; equipped?: string[]; activeSlot?: string };
+  attribute_state_sync: {
+    playerId: string;
+    health?: number;
+    maxHealth?: number;
+    shield?: number;
+    maxShield?: number;
+    mana?: number;
+    maxMana?: number;
+  };
+  /** â”€ AUTHORITY-BASED BINDING: Server confirmed authority mapping for local player */
+  spawn_authority: {
+    playerId: string;
+    entityId: string;
+    authority: string;
+    timestamp: number;
+  };
+  /** Emitted when a remote player broadcasts their AvatarAppearance. */
+  player_appearance: {
+    playerId: string;
+    appearance: {
+      modelVariant?: string;
+      textureStyle?: string;
+      bodyColor?: number;
+      accentColor?: number;
+      skinColor?: number;
+      legColor?: number;
+      scaleX?: number;
+      scaleY?: number;
+      scaleZ?: number;
+      heightScale?: number;
+      widthScale?: number;
+    };
+  };
+  tick_sync: { tick: number; timestamp: number; tickRate: number };
+  combat_event: { shooterId: string; serverTick: number; sequence: number; weaponId: string; origin: [number, number, number]; target: [number, number, number] | null; hitEntityId: string | null };
+  entity_registry_teardown: { timestamp: number };
+  /**
+   * The server dropped a replicated object and said so.
+   *
+   * The server has always sent this; the client had no case for it, so the
+   * message was parsed and dropped. Consumers remove the object on receipt —
+   * for a player id that means `PlayerModelSystem.removePlayer`, which is the
+   * only reliable way a departed peer stops being drawn.
+   */
+  entity_destroyed: { entityId: string | null; timestamp: number };
+  waypoint_discovered: { playerId: string; waypointId: string };
+  waypoint_teleport: { playerId: string; targetWaypointId: string; position: { x: number; y: number; z: number } };
+};
+
+type EventCallback<K extends keyof EventMap> = (data: EventMap[K]) => void;
+
+export class MultiplayerClient {
+  private ws: WebSocket | null = null;
+  private listeners: Map<string, Set<Function>> = new Map();
+
+  /** Optional hook to the client world runtime coordinator (set at bootstrap). */
+  private _clientWorldRuntimeCoordinator: { cleanupRemotePlayers?: () => void } | null = null;
+
+  private _playerId = '';
+  private _roomId = '';
+  private _connected = false;
+  private _inGame = false;
+  private _rtt = 0;
+  private _lastPingTs = 0;
+
+  private _serverUrl = '';
+  private _playerName = '';
+  private _pendingJoinRoomId: string | undefined;
+  private _pendingAllowLateJoin = false;
+  private _pendingHostConfig: HostedRoomConfig | null = null;
+  private _reconnectAttempts = 0;
+  private readonly _maxReconnectAttempts = 5;
+  private _reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private _pingInterval: ReturnType<typeof setInterval> | null = null;
+  private _collisionAuthoritySystem: CollisionAuthorityAdapter | null = null;
+  private _reconnectSuspended = false;
+  private systemContext: SystemContext | null = null;
+
+  private _incomingPacketTimes: number[] = [];
+  private _outgoingPacketTimes: number[] = [];
+  private _lastWorldDeltaAt = 0;
+  private _interpolationDelayMs = 0;
+  private _latencySimulationLabel = 'off';
+  private _entitySyncCache: Map<string, Partial<WorldEntity>> = new Map();
+  private _spawnDiagnosticsSeenPlayers = new Set<string>();
+  private _lastLobbyState: LobbyState | null = null;
+  /**
+   * The map the server put us in, as carried by `GAME_START`.
+   *
+   * A late joiner never receives `JOIN_ACK` or `LOBBY_UPDATE` — the server sends
+   * `GAME_START` the moment the room is found in-game — so `_lastLobbyState` is
+   * null for exactly the player who most needs to know which world he is in.
+   * Every consumer that resolves "which map is this session" has to fall back to
+   * this field, or it answers `null` for a late joiner and the frontier map id
+   * for the host of the same session.
+   */
+  private _lastGameStartMap: string | null = null;
+  private _lastRoundState: RoundState | null = null;
+  private _lastAuthoritativeSnapshot: AuthoritativeSnapshotPayload | null = null;
+  private _lastAuthoritativeSnapshotAt = 0;
+  private _lastValidSnapshotTick: number | null = null;
+  private _lastEmptySnapshotRecoveryAt = 0;
+  private _pendingEmptySnapshotRecovery = false;
+  private _recentIncoming: Array<{ receivedAt: number; type: string; parseOk: boolean; rawPreview: string }> = [];
+  private _pendingJoinAppearance: Record<string, unknown> | null = null;
+  private _pendingJoinArchetypeId: TropicalHorrorArchetypeId | null = null;
+  private _pendingCharacterId: string | null = null;
+  private _identitySnapshot: { userId: string; isGuest: boolean; permissions: string[] } | null = null;
+  /** Set while a `POST /auth/refresh` is outstanding. Guards against a second one. */
+  private _jwtRefreshInFlight = false;
+  /** Set while a connect is parked behind that refresh, so it happens once. */
+  private _connectAfterRefreshScheduled = false;
+
+  on<K extends keyof EventMap>(event: K, callback: EventCallback<K>): void {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    this.listeners.get(event)?.add(callback);
+  }
+
+  off<K extends keyof EventMap>(event: K, callback: EventCallback<K>): void {
+    this.listeners.get(event)?.delete(callback);
+  }
+
+  private emit<K extends keyof EventMap>(event: K, data: EventMap[K]): void {
+    const callbacks = this.listeners.get(event);
+    if (!callbacks) return;
+    for (const callback of callbacks) {
+      (callback as EventCallback<K>)(data);
+    }
+  }
+
+  async fetchServers(httpUrl: string): Promise<ServerInfo[]> {
+    try {
+      const baseUrl = httpUrl.replace(/\/$/, '');
+      const response = await fetch(`${baseUrl}/servers`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      // `response.ok` is NOT sufficient here. When `httpUrl` accidentally points
+      // at the webpack dev server, `historyApiFallback` answers every unknown
+      // path with index.html and HTTP 200 — so `ok` is true and `res.json()`
+      // throws on `<!doctype html>`. The catch below would swallow that and
+      // report "0 servers" for a backend that is actually running. Gating on
+      // the content type turns the mistake into an honest, readable error.
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(`Expected JSON, got "${contentType || 'no content-type'}" — is ${baseUrl} the API port?`);
+      }
+      const json = await response.json();
+      return (json.servers ?? []) as ServerInfo[];
+    } catch (error) {
+      console.error('[MultiplayerClient] Failed to fetch servers', { httpUrl, error });
+      return [];
+    }
+  }
+
+  joinRoom(wsUrl: string, playerName: string, roomId?: string, allowLateJoin = false): void {
+    this._pendingHostConfig = null;
+    this._pendingJoinRoomId = roomId;
+    this._pendingAllowLateJoin = allowLateJoin;
+    gameBus.emit('networkLifecycle', {
+      source: 'MultiplayerClient',
+      state: 'join_requested',
+      detail: wsUrl,
+      playerId: this._playerId,
+      roomId: roomId ?? null,
+    });
+    this._connect(wsUrl, playerName, allowLateJoin);
+  }
+
+  setPendingJoinAppearance(appearance: Record<string, unknown> | null): void {
+    this._pendingJoinAppearance = appearance ? { ...appearance } : null;
+  }
+
+  setPendingJoinArchetypeId(archetypeId: TropicalHorrorArchetypeId | null): void {
+    this._pendingJoinArchetypeId = archetypeId;
+  }
+
+  /**
+   * Stage WHICH CHARACTER the next HOST_GAME / PLAYER_JOIN payload claims to be.
+   *
+   * AN ID, not a sheet. This used to take `frontierArchetypeId` + `allocation` and put them on
+   * the wire, which made the character per-browser: the same account had a different one on
+   * another machine, the server stored nothing, and a server restart lost the sheet along with
+   * the `usr_` id it was filed under. The sheet is now the server's, fetched from
+   * `POST /characters`.
+   *
+   * The server does not believe this string — it looks the sheet up by the identity its own
+   * handshake resolved — so this is an assertion it checks and reports on, not an input. Which
+   * is why it is still worth sending: a mismatch is the only signal that a client and a server
+   * disagree about who somebody is.
+   */
+  setPendingCharacterId(characterId: string | null): void {
+    this._pendingCharacterId = characterId;
+  }
+
+  init(ctx: SystemContext): void {
+    this.systemContext = ctx;
+    if (!this._collisionAuthoritySystem) {
+      this._collisionAuthoritySystem = (ctx.systems.collisionAuthoritySystem as CollisionAuthorityAdapter | null | undefined) ?? null;
+    }
+  }
+
+  setSystemContext(ctx: SystemContext): void {
+    this.init(ctx);
+  }
+
+  getCapabilities(): SystemCapabilities {
+    return {
+      usesEventBus: true,
+      usesReplication: false,
+      exposesDebug: true,
+      hasDebugIntegration: true,
+      deterministic: false,
+      usesSystemContext: this.systemContext !== null,
+      usesNetworkFacade: false,
+    };
+  }
+
+  getDebugState(): Record<string, unknown> {
+    return {
+      status: this._connected ? 'connected' : 'idle',
+      active: this._connected,
+      metrics: {
+        playerId: this._playerId,
+        roomId: this._roomId,
+        inGame: this._inGame,
+        reconnectAttempts: this._reconnectAttempts,
+        hasCollisionAuthority: this._collisionAuthoritySystem !== null,
+        hasSystemContext: this.systemContext !== null,
+        ...this.getDebugStats(),
+      },
+    };
+  }
+
+  setCollisionAuthoritySystem(system: CollisionAuthorityAdapter | null): void {
+    this._collisionAuthoritySystem = system;
+  }
+
+  hostRoom(wsUrl: string, playerName: string, config: HostedRoomConfig): void {
+    this._pendingJoinRoomId = undefined;
+    this._pendingAllowLateJoin = false;
+    this._pendingHostConfig = config;
+    gameBus.emit('networkLifecycle', {
+      source: 'MultiplayerClient',
+      state: 'host_requested',
+      detail: wsUrl,
+      playerId: this._playerId,
+    });
+    this._connect(wsUrl, playerName);
+  }
+
+  disconnect(): void {
+    if (this._reconnectTimer) {
+      Engine.timer.clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    this._stopPing();
+    this._reconnectAttempts = this._maxReconnectAttempts;
+    this._reconnectSuspended = true;
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.close();
+      this.ws = null;
+    }
+    this._connected = false;
+    this._inGame = false;
+    this._resetSessionCaches();
+    this.emit('disconnected', { reason: 'disconnected_by_client' });
+    gameBus.emit('networkLifecycle', {
+      source: 'MultiplayerClient',
+      state: 'disconnected',
+      playerId: this._playerId,
+      roomId: this._roomId,
+    });
+  }
+
+  dispose(): void {
+    this.disconnect();
+    this.listeners.clear();
+    this._entitySyncCache.clear();
+    this._spawnDiagnosticsSeenPlayers.clear();
+    this._incomingPacketTimes.length = 0;
+    this._outgoingPacketTimes.length = 0;
+    this._recentIncoming.length = 0;
+    this._pendingHostConfig = null;
+    this._pendingJoinRoomId = undefined;
+    this._pendingJoinAppearance = null;
+    this._pendingJoinArchetypeId = null;
+    // The staged character must be cleared alongside the appearance archetype: it is consumed
+    // by the next join payload, so leaving it set would let a second join attempt replay the
+    // PREVIOUS player's character.
+    this._pendingCharacterId = null;
+    this.systemContext = null;
+    this._collisionAuthoritySystem = null;
+  }
+
+  sendMovementCommand(command: { seq: number; ts: number; input: InputState }): void {
+    if (!this._connected || !this._inGame) {
+      return;
+    }
+    this._send({
+      type: 'PLAYER_INPUT',
+      seq: command.seq,
+      ts: command.ts,
+      input: command.input,
+    });
+  }
+
+  setReady(ready: boolean): void {
+    this._send({ type: 'ACTION', action: 'LOBBY_READY', data: { ready } });
+  }
+
+  sendLobbyTeam(team: 'attacker' | 'defender' | 'vampire' | 'human'): void {
+    this.emit('action_sent', { action: 'LOBBY_TEAM', data: { team } });
+    this._send({ type: 'ACTION', action: 'LOBBY_TEAM', data: { team } });
+  }
+
+  sendLobbyAction(action: string, data: Record<string, unknown>): void {
+    this.emit('action_sent', { action, data });
+    this._send({ type: 'ACTION', action, data });
+  }
+
+  sendGameplayCommand(command: string, data: Record<string, unknown>): void {
+    this.emit('action_sent', { action: `gameplay:${command}`, data });
+    
+    // Track outgoing command for network sync debugging
+    networkTrafficDebugger.trackOutgoing(
+      'GAMEPLAY_COMMAND',
+      data,
+      command,
+      this._playerId,
+      (data.entityId as string | undefined) || undefined,
+    );
+    
+    this._send({ type: 'GAMEPLAY_COMMAND', command, data });
+  }
+
+  /**
+   * Broadcast local player avatar appearance to all peers in the room.
+   * The server must handle ACTION: PLAYER_APPEARANCE and forward it as
+   * PLAYER_APPEARANCE to all other clients.
+   */
+  sendAppearance(appearance: {
+    modelVariant?: string;
+    textureStyle?: string;
+    bodyColor?: number;
+    accentColor?: number;
+    skinColor?: number;
+    legColor?: number;
+    scaleX?: number;
+    scaleY?: number;
+    scaleZ?: number;
+    heightScale?: number;
+    widthScale?: number;
+  }): void {
+    this._send({ type: 'ACTION', action: 'PLAYER_APPEARANCE', data: { appearance } });
+  }
+
+  /**
+   * Additive sync hook for ability runtime state (cooldowns/tags/current cast).
+   */
+  sendAbilityStateSync(data: {
+    abilityId: string;
+    cooldown?: number;
+    tags?: string[];
+  }): void {
+    this.sendLobbyAction('ABILITY_STATE_SYNC', {
+      playerId: this._playerId,
+      ...data,
+    });
+  }
+
+  /**
+   * Additive sync hook for inventory/equipment snapshots.
+   */
+  sendInventoryStateSync(data: {
+    equipped?: string[];
+    activeSlot?: string;
+  }): void {
+    this.sendLobbyAction('INVENTORY_STATE_SYNC', {
+      playerId: this._playerId,
+      ...data,
+    });
+  }
+
+  /**
+   * Additive sync hook for vitals channels (health/shield/mana).
+   */
+  sendAttributeStateSync(data: {
+    health?: number;
+    maxHealth?: number;
+    shield?: number;
+    maxShield?: number;
+    mana?: number;
+    maxMana?: number;
+  }): void {
+    this.sendLobbyAction('ATTRIBUTE_STATE_SYNC', {
+      playerId: this._playerId,
+      ...data,
+    });
+  }
+
+  setMap(mapId: string): void {
+    this._send({ type: 'ACTION', action: 'LOBBY_MAP', data: { mapId } });
+  }
+
+  setMode(mode: MultiplayerModeId): void {
+    this._send({ type: 'ACTION', action: 'LOBBY_MODE', data: { mode } });
+  }
+
+  updateSettings(settings: Partial<HostedRoomConfig>): void {
+    this._send({ type: 'ACTION', action: 'LOBBY_SETTINGS', data: settings });
+  }
+
+  sendDamage(targetId: string, amount = 25): void {
+    this._send({ type: 'ACTION', action: 'PLAYER_DAMAGE', data: { targetId, amount } });
+  }
+
+  requestRespawn(): void {
+    this._send({ type: 'ACTION', action: 'RESPAWN_REQUEST', data: {} });
+  }
+
+  requestFullSync(): void {
+    this._send({ type: 'FULL_SYNC_REQ' });
+  }
+
+  markGameplayReady(): void {
+    this._inGame = true;
+  }
+
+  sendWorldObjectPlace(obj: WorldObjectData): void {
+    this._send({ type: 'ACTION', action: 'WORLD_OBJECT_PLACE', data: obj });
+  }
+
+  sendWorldObjectRemove(id: string): void {
+    this._send({ type: 'ACTION', action: 'WORLD_OBJECT_REMOVE', data: { id } });
+  }
+
+  sendWorldObjectUpdate(obj: WorldObjectData): void {
+    this._send({ type: 'ACTION', action: 'WORLD_OBJECT_UPDATE', data: obj });
+  }
+
+  sendWorldObjectGrab(id: string): void {
+    this._send({ type: 'ACTION', action: 'world_object_grab', data: { id } });
+  }
+
+  sendWorldObjectMoveIntent(id: string, position: Vec3): void {
+    this._send({ type: 'ACTION', action: 'world_object_move', data: { id, position } });
+  }
+
+  sendWorldObjectRelease(id: string): void {
+    this._send({ type: 'ACTION', action: 'world_object_release', data: { id } });
+  }
+
+  /**
+ * Ask the server to accept a pickup of `dropId`.
+ *
+ * Returns whether the message actually left, like the inventory sends. A caller
+ * that cannot tell "sent" from "silently dropped into a closed socket" has no way
+ * to distinguish "the server is thinking about it" from "the server never heard of
+ * this drop", and those need opposite answers about whether the item is still on
+ * the ground.
+ */
+sendItemPickupIntent(dropId: string): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'ACTION', action: 'item_pickup_intent', data: { id: dropId } });
+    return true;
+  }
+
+  /**
+   * True when a message would actually leave this client.
+   *
+   * Exists because `_send` drops silently when the socket is not open, and every
+   * inventory mutation is request/response: the client applies its optimistic
+   * change, sends, and waits for the server's `INVENTORY_SYNC`. A dropped send is
+   * therefore not a no-op, it is a permanent divergence — the item moved on this
+   * machine and not on the server's. Callers check this and fall back to the REST
+   * path rather than waiting forever for an answer that is not coming.
+   */
+  isSocketOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /**
+   * Inventory mutations over the socket.
+   *
+   * WHY THESE EXIST AND WHY THE SERVER ALREADY HANDLED THEM
+   * =======================================================
+   * `server/src/index.ts` has handled `INVENTORY_REQUEST`, `INVENTORY_MOVE`,
+   * `INVENTORY_EQUIP` and `INVENTORY_DROP` from the start, and derives the player id
+   * from the CONNECTION. No client ever sent one: the inventory went over HTTP
+   * `POST /inventory/:playerId/move|equip|drop` instead, where `:playerId` is
+   * whatever the caller put in the path and nothing checks it. Any anonymous caller
+   * could move, equip or drop any player's inventory by id.
+   *
+   * So this is not a new protocol. It is the existing one, connected to the client
+   * that was missing from it — and it retires the IDOR as a side effect rather
+   * than as a separate patch.
+   *
+   * All four return whether the message went out, for the reason above.
+   */
+  sendInventoryRequest(): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'INVENTORY_REQUEST' });
+    return true;
+  }
+
+  sendInventoryMove(instanceId: string, toX: number, toY: number): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'INVENTORY_MOVE', instanceId, toX, toY });
+    return true;
+  }
+
+  /**
+   * Toggles an item into or out of an equipment slot.
+   *
+   * Typed as `EquipmentSlot` rather than `string` even though the server validates
+   * with `isEquipmentSlot` and substitutes `weapon` for anything else. The server
+   * check is the security boundary; this type is the compile-time half, and letting
+   * a bare `string` through here would mean the only thing keeping a nonsense slot
+   * off the wire was a runtime guard on the other machine.
+   */
+  sendInventoryEquip(instanceId: string, slot: EquipmentSlot): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'INVENTORY_EQUIP', instanceId, slot });
+    return true;
+  }
+
+  /**
+ * Ask the server to drop an item, which means: consume it AND put it in the world.
+ *
+ * SENT AS A SESSION ACTION, NOT AS THE TOP-LEVEL `INVENTORY_DROP` MESSAGE.
+ * The top-level message is handled by the connection layer, which has no world and
+ * could only ever delete the row — so a "confirmed" drop through that path removed
+ * the item and placed nothing anywhere. `GameSession._handleInventoryDrop` consumes
+ * and places in one authoritative step, at the actor's own position rather than at
+ * a position the client supplies, and broadcasts `WORLD_OBJECT_PLACE` so the item
+ * appears for everyone.
+ *
+ * The top-level `INVENTORY_DROP` handler has been removed for that reason: two drop
+ * paths where one deletes and one places is exactly the split this transport work
+ * exists to end.
+ */
+  sendInventoryDrop(instanceId: string): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'ACTION', action: 'inventory_drop', data: { instanceId } });
+    return true;
+  }
+
+  /**
+   * Tell the server the player's toolbar pin arrangement, as a session action.
+   *
+   * The WHOLE map, not a delta. The client owns the arrangement while the player is
+   * dragging it and knows the complete state, and "unpin everything" has no
+   * expression as a single-pin message — which is why there is no `instanceId: null`
+   * verb here and no separate unpin path on the server.
+   *
+   * Returns whether the message left, like every other inventory send. A pin set
+   * that never reaches the server is not a cosmetic loss: it is a hotbar that
+   * reverts on the next reload, and the caller has to be able to say so.
+   */
+  sendToolbarPins(pins: Record<string, string>): boolean {
+    if (!this.isSocketOpen()) return false;
+    this._send({ type: 'ACTION', action: 'inventory_toolbar_pins', data: { pins } });
+    return true;
+  }
+
+  /**
+   * Ask the server to accept a quest.
+   *
+   * A REQUEST, never a local accept. The client used to be able to open a quest
+   * on its own, which is what made a quest log diverge between two players in the
+   * same session; this is the whole point of the server authority, so there is
+   * deliberately no local counterpart that could apply optimistically. The server
+   * answers with `QUEST_STATE` or `QUEST_REFUSED`.
+   */
+  sendQuestAccept(questId: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'quest_accept', data: { questId } });
+  }
+
+  /**
+   * Ask the server to turn a finished quest in.
+   *
+   * The reward is paid by the server, into the server inventory, and the client
+   * learns about it through the resulting `INVENTORY_SYNC`. So this is never
+   * followed by a local grant: a client-side grant here would mint a second copy
+   * of every reward item.
+   */
+  sendQuestClaim(questId: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'quest_claim', data: { questId } });
+  }
+
+  /**
+   * Report that the player entered an NPC's ring.
+   *
+   * An INTENT. The server checks the player's own position against the shared
+   * `AURELIA_NPCS` table before crediting, so this cannot be used to complete the
+   * daily from a field — a client allowed to *assert* a visit would make the whole
+   * server authority decorative.
+   *
+   * Sent once per entry, not per frame: the director edge-latches on the NPC set,
+   * so standing in a ring produces one message rather than sixty a second.
+   */
+  sendQuestVisit(npcId: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'quest_visit', data: { npcId } });
+  }
+
+  /**
+   * Report that the player activated a waypoint (discovery intent).
+   *
+   * An INTENT. The server validates the player's position against the waypoint's
+   * interaction radius before crediting. Includes current position so the server
+   * can verify without reading stale state.
+   */
+  sendWaypointDiscover(waypointId: string, x: number, z: number): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'waypoint_discover', data: { waypointId, x, z } });
+  }
+
+  /**
+   * Request a teleport to another discovered waypoint.
+   *
+   * An INTENT. The server validates position, discovery state, and combat lock.
+   * Includes current position so the server can verify the source waypoint.
+   */
+  sendWaypointTeleport(targetWaypointId: string, x: number, z: number): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'waypoint_teleport', data: { targetWaypointId, x, z } });
+  }
+
+  // ─── Phase 6: Mount system ─────────────────────────────────────────────────
+  /**
+   * Request to summon the player's mount.
+   *
+   * An INTENT. The server validates combat lock, cooldown, and variant ownership.
+   * Includes current position so the server spawns the mount at the right place.
+   */
+  sendMountSummon(variantId: string, x: number, y: number, z: number): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_summon', data: { variantId, x, y, z } });
+  }
+
+  /**
+   * Request to dismiss the player's mount.
+   *
+   * An INTENT. The server validates ownership and applies the dismiss cooldown.
+   */
+  sendMountDismiss(): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_dismiss', data: {} });
+  }
+
+  /**
+   * Request to equip mount gear.
+   *
+   * An INTENT. The server validates ownership, slot compatibility, and inventory.
+   */
+  sendMountGearEquip(gearId: string, slot: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_gear_equip', data: { gearId, slot } });
+  }
+
+  /**
+   * Request to unequip mount gear.
+   *
+   * An INTENT. The server validates ownership and slot.
+   */
+  sendMountGearUnequip(slot: string): void {
+    this._send({ type: 'GAMEPLAY_COMMAND', command: 'mount_gear_unequip', data: { slot } });
+  }
+
+  get playerId(): string { return this._playerId; }
+  get roomId(): string { return this._roomId; }
+  get connected(): boolean { return this._connected; }
+  get inGame(): boolean { return this._inGame; }
+  get rtt(): number { return this._rtt; }
+  get identitySnapshot(): { userId: string; isGuest: boolean; permissions: string[] } | null {
+    return this._identitySnapshot
+      ? {
+          userId: this._identitySnapshot.userId,
+          isGuest: this._identitySnapshot.isGuest,
+          permissions: [...this._identitySnapshot.permissions],
+        }
+      : null;
+  }
+  getLastLobbyState(): LobbyState | null { return this._lastLobbyState ? { ...this._lastLobbyState, players: [...this._lastLobbyState.players] } : null; }
+  /**
+   * The map of the session this socket is in, or null before any `GAME_START`.
+   *
+   * Prefer `getLastLobbyState()?.selectedMap` when it exists — it is the
+   * server's room state mirrored back, and it is the field the rest of the
+   * client already reads. This is the fallback for the one arrival path that
+   * has no lobby state at all.
+   */
+  getSessionMap(): string | null {
+    return this._lastLobbyState?.selectedMap ?? this._lastGameStartMap ?? null;
+  }
+  /**
+   * Whether the server currently owns the mob population.
+   *
+   * Mirrors `GameSession.isAureliaFrontierSession()` on the server, which reads
+   * `room.selectedMap`. The client has two ways to know that map and must use
+   * both: gating on the lobby state alone left a late joiner — who has none —
+   * running the singleplayer spawner inside a session the server was already
+   * simulating, so he fought a local zombie population the host never saw.
+   */
+  isFrontierSessionActive(): boolean {
+    if (!this._connected) return false;
+    return isAureliaFrontierMap(this.getSessionMap());
+  }
+  getLastRoundState(): RoundState | null { return this._lastRoundState ? { ...this._lastRoundState } : null; }
+  getLastAuthoritativeSnapshot(): AuthoritativeSnapshotPayload | null {
+    return this._lastAuthoritativeSnapshot
+      ? {
+          ...this._lastAuthoritativeSnapshot,
+          entities: this._lastAuthoritativeSnapshot.entities.map((entity) => ({ ...entity })),
+          events: this._lastAuthoritativeSnapshot.events.map((event) => ({ ...event })),
+          round: this._lastAuthoritativeSnapshot.round ? { ...this._lastAuthoritativeSnapshot.round } : undefined,
+        }
+      : null;
+  }
+  getLastAuthoritativeSnapshotAgeMs(): number | null {
+    return this._lastAuthoritativeSnapshotAt > 0 ? Engine.time.now() - this._lastAuthoritativeSnapshotAt : null;
+  }
+  getLastValidSnapshotTick(): number | null {
+    return this._lastValidSnapshotTick;
+  }
+
+  getServerHttpBaseUrl(): string | null {
+    if (!this._serverUrl) return null;
+    try {
+      const parsed = new URL(this._serverUrl, window.location.href);
+      parsed.protocol = parsed.protocol === 'wss:' ? 'https:' : 'http:';
+      parsed.pathname = '';
+      parsed.search = '';
+      parsed.hash = '';
+      return parsed.toString().replace(/\/$/, '');
+    } catch {
+      return null;
+    }
+  }
+
+  getProtocolDiagnostics(): MultiplayerProtocolDiagnostics {
+    return {
+      recentIncoming: this._recentIncoming.map((entry) => ({ ...entry })),
+    };
+  }
+
+  setLatencySimulationLabel(label: string): void {
+    this._latencySimulationLabel = label;
+  }
+
+  getDebugStats(): MultiplayerDebugStats {
+    // Packet-rate windows use WALL time: the deterministic simulation clock
+    // does not advance 1:1 with real time, which collapsed the 1s window and
+    // made packetsInPerSec read 0 despite live traffic (harness gate m6).
+    const now = Date.now();
+    this._incomingPacketTimes = this._incomingPacketTimes.filter((ts) => now - ts <= 1000);
+    this._outgoingPacketTimes = this._outgoingPacketTimes.filter((ts) => now - ts <= 1000);
+    if (this._lastWorldDeltaAt > 0) {
+      this._interpolationDelayMs = now - this._lastWorldDeltaAt;
+    }
+
+    return {
+      pingMs: this._rtt,
+      packetsInPerSec: this._incomingPacketTimes.length,
+      packetsOutPerSec: this._outgoingPacketTimes.length,
+      latencySimulation: this._latencySimulationLabel,
+      interpolationDelayMs: this._interpolationDelayMs,
+    };
+  }
+
+  private _connect(wsUrl: string, playerName: string, allowLateJoin = false): void {
+    if (this.ws) this.disconnect();
+
+    this._serverUrl = wsUrl;
+    this._playerName = playerName;
+    // Player identity MUST come from real (non-deterministic) entropy.
+    // The previous generation used Engine.time.now() + Engine.random (the
+    // deterministic simulation clock + seeded RNG): two fresh clients booting
+    // the same build produced IDENTICAL ids, so a join overwrote the host in
+    // every playerId-keyed map on the server (one ghost player, host
+    // GAME_START lost). Use Web Crypto / Math.random (non-seeded) instead.
+    this._playerId = `player_${Date.now()}_${(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 6))}`;
+    this._reconnectAttempts = 0;
+    this._reconnectSuspended = false;
+    this._doConnect(allowLateJoin);
+  }
+
+  private _getProtocolHandshake(): Record<string, unknown> {
+    const collisionHandshake = this._collisionAuthoritySystem?.getHandshake();
+    return {
+      collisionAuthority: collisionHandshake
+        ? {
+            version: collisionHandshake.version,
+            checksum: collisionHandshake.checksum,
+          }
+        : undefined,
+      snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    };
+  }
+
+  private _handleProtocolMismatch(message: string, code = 'PROTOCOL_MISMATCH'): void {
+    this._reconnectSuspended = true;
+    this._reconnectAttempts = this._maxReconnectAttempts;
+    this.emit('error', { message, code });
+    gameBus.emit('networkLifecycle', {
+      source: 'MultiplayerClient',
+      state: 'protocol_mismatch',
+      detail: message,
+      playerId: this._playerId,
+      roomId: this._roomId,
+    });
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.close();
+    }
+  }
+
+  /**
+ * @param protocol   The server's handshake envelope.
+ * @param mapId      The map this handshake is for, when the caller knows it.
+   JOIN_ACK carries no map, so it arrives `undefined` and the value is corrected by
+   the GAME_START call that follows — which is also the one that matters, because the
+   world builder runs after that.
+ * @param sessionId  The room id the server seeded the map's geometry with. Required
+   alongside `mapId` for maps that seed crates from it; when either is missing there
+   is no layout on this side that can be hashed, so the GEOMETRY check is deferred to
+   the call that does have both rather than refused.
+ */
+private _validateServerProtocol(
+    protocol: Record<string, unknown> | undefined,
+    mapId?: string,
+    sessionId?: string,
+  ): boolean {
+    if (!protocol) return true;
+    const snapshotSchemaVersion = typeof protocol.snapshotSchemaVersion === 'number'
+      ? protocol.snapshotSchemaVersion
+      : undefined;
+    if (!isSupportedSnapshotSchema(snapshotSchemaVersion)) {
+      this._handleProtocolMismatch(`Unsupported snapshot schema version: ${String(snapshotSchemaVersion)}`);
+      return false;
+    }
+
+    const expectedCollision = this._collisionAuthoritySystem?.getHandshake();
+    const serverCollision = protocol.collisionAuthority as Record<string, unknown> | undefined;
+    if (expectedCollision && serverCollision) {
+      const serverVersion = typeof serverCollision.version === 'number' ? serverCollision.version : undefined;
+      const serverChecksum = typeof serverCollision.checksum === 'string' ? serverCollision.checksum : undefined;
+      if (serverVersion !== expectedCollision.version || serverChecksum !== expectedCollision.checksum) {
+        this._handleProtocolMismatch('Collision authority checksum mismatch');
+        return false;
+      }
+
+      // The GEOMETRY check, and a different question from the one above.
+      //
+      // `checksum` hashes `mapColliders.json`, which contains no Aurelia buildings
+      // at all — those are computed — so two builds whose frontier walls disagree
+      // still report the same `checksum`. `colliderChecksum` hashes the boxes
+      // themselves and is the only field that describes what the server will
+      // actually block shots with.
+      //
+      // THIS STAGE PROVES VERSION PARITY ONLY. It runs at protocol time, before the
+      // world builder has registered anything, so the local side is still the shared
+      // table compared against itself. Catching the builder drifting away from that
+      // table needs the post-build comparison in
+      // `CollisionAuthoritySystem.verifyRemoteColliderChecksum`, which has the
+      // builder's own boxes to compare. Both are needed: this one is the only one
+      // that runs early enough to stop a stale bundle entering the session at all.
+      //
+      // AND IT IS A CLAIM ABOUT ONE MAP. `colliderChecksum` hashes the boxes of the
+      // map THIS room is running: the frontier's 219 buildings, an arena's authored
+      // boxes plus its session-seeded crates, or the synthesized floor of an
+      // unrecognised map id. Comparing it against the frontier table unconditionally
+      // — which is what this did — made every non-frontier room fail its own
+      // handshake and drop the player back to the server browser, because the table
+      // describes a map the server is not running. So the local claim is now built
+      // from the same `mapId` + `sessionId` the server hashed, and the check is
+      // skipped while either is unknown rather than answered with the wrong map's
+      // boxes.
+      const serverColliderChecksum = typeof serverCollision.colliderChecksum === 'string'
+        ? serverCollision.colliderChecksum
+        : undefined;
+      if (serverColliderChecksum === undefined) {
+        // Absent, not mismatched. A server too old to send it cannot be checked, and
+        // refusing here would lock out every un-updated peer rather than letting this
+        // one client proceed — so it is reported and not fatal.
+        this.emit('error', {
+          message: 'Server did not advertise a collider geometry checksum; frontier line-of-sight '
+            + 'cannot be verified for this session.',
+          code: 'COLLIDER_CHECKSUM_UNAVAILABLE',
+        });
+      } else if (mapId === undefined || sessionId === undefined) {
+        // Unknown, not mismatched — and logged rather than dropped, because a check
+        // that silently stops running is indistinguishable from one that passes.
+        // JOIN_ACK carries `roomId` but no map, so this is the normal path there;
+        // GAME_START carries both and runs the real comparison below, still before
+        // the world builder touches anything.
+        console.info('[MultiplayerClient] Deferring collider geometry check until the map is known', {
+          mapId: mapId ?? null,
+          sessionId: sessionId ?? null,
+        });
+      } else if (this._collisionAuthoritySystem) {
+        const localChecksum = this._collisionAuthoritySystem.getLocalColliderChecksum(mapId, sessionId);
+        if (serverColliderChecksum !== localChecksum) {
+          // Routed through the EXISTING mismatch path rather than a bare `throw`.
+          // That path suspends reconnect, emits `error`, and closes the socket — so
+          // the session does not stay half-alive in a state where hits are judged
+          // against walls this client cannot render. `MultiplayerRuntimeCoordinator`
+          // already turns that `error` event into a HUD notification, so the player
+          // finds out. A throw here would be louder but survivable, which is the
+          // worse outcome: a visible, ignored exception instead of a closed socket.
+          this._handleProtocolMismatch(
+            `ERR_COLLIDER_SCHEMA_MISMATCH: server geometry for map '${mapId}' `
+            + `(${serverColliderChecksum}) does not match this client's ${localChecksum}.`,
+            'ERR_COLLIDER_SCHEMA_MISMATCH',
+          );
+          return false;
+        }
+
+        // Hand the remote fingerprint over for the comparison that CANNOT happen
+        // here. This runs before the world builder, so the check above only proved
+        // version parity; the builder's own boxes arrive later and are compared
+        // against this value once the world is built.
+        this._collisionAuthoritySystem.noteRemoteColliderChecksum(serverColliderChecksum, mapId);
+      }
+    }
+
+    return true;
+  }
+
+  private _buildWebSocketUrl(): string {
+    const jwt = this._readStoredJwt();
+    if (!jwt) {
+      return this._serverUrl;
+    }
+
+    try {
+      const parsed = new URL(this._serverUrl, window.location.href);
+      parsed.searchParams.set('token', jwt);
+      return parsed.toString();
+    } catch {
+      return this._serverUrl;
+    }
+  }
+
+  private _readStoredJwt(): string | null {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return null;
+    }
+
+    try {
+      return window.localStorage.getItem(JWT_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Persist a token the server just issued.
+   *
+   * Same key `AuthPlugin` writes, so the two cannot end up holding different tokens — two
+   * writers on one credential would mean a refresh landing in one and the other re-presenting
+   * the old one, which is the bug this is fixing.
+   */
+  private _storeJwt(token: string): void {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(JWT_STORAGE_KEY, token);
+    } catch {
+      // A full or disabled localStorage costs the player a refresh, not their session: the
+      // cookie path still authenticates the handshake. Not worth failing a connection over.
+    }
+  }
+
+  /**
+   * Forget the stored token.
+   *
+   * EXISTS FOR ONE SITUATION, and it is the one that locked people out: the refresh
+   * failed, so there is no way back to that identity.
+   *
+   * A guest never had a way back. `/auth/refresh` mints from a 7-day server-side
+   * session delivered as an HttpOnly cookie, and a guest has no session — the
+   * endpoint answers 401 by design, because a caller it cannot authenticate must
+   * not be handed a `guest_` identity *there*. So a guest whose 15-minute token
+   * expired sat on a dead credential forever: every handshake re-presented it, every
+   * handshake was refused with `AUTH_EXPIRED`, and the only way out was clearing
+   * localStorage by hand. Fifteen minutes of playing, then a lockout, for someone
+   * who never signed in.
+   *
+   * The dead token is worth nothing — an expired token is exactly the thing that
+   * proves nothing, which is why `/auth/refresh` refuses to revive one. Sending it
+   * again can only fail. Dropping it means the next handshake carries no token, and
+   * `resolveAuthFromRequest` mints a guest identity from the connection.
+   *
+   * THE COST, stated plainly: a new guest id is a new player, so anything keyed to
+   * the old one — the guest's inventory above all — is not carried over. That is a
+   * real loss, and it is strictly smaller than being locked out of the client
+   * entirely. A signed-in player with a live session never reaches this: their
+   * refresh succeeds.
+   */
+  private _clearStoredJwt(): void {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    try {
+      window.localStorage.removeItem(JWT_STORAGE_KEY);
+    } catch {
+      // Nothing to do: the next handshake simply presents whatever is still there,
+      // which is the behaviour this method exists to improve, not to guarantee.
+    }
+  }
+
+  /**
+   * Has this token already run out?
+   *
+   * Read from the token's OWN `exp` claim rather than from a separately stored expiry, so the
+   * question cannot be answered by a stale copy. A token whose payload will not decode is
+   * treated as expired: sending a token we cannot read is how the original lockout happened,
+   * and the refresh costs one request.
+   */
+  private _isStoredJwtExpired(token: string): boolean {
+    const parts = token.split('.');
+    if (parts.length !== 3) return true;
+    try {
+      const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: unknown };
+      if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return true;
+      // 30s of slack, so a token does not expire in the gap between this check and the socket
+      // opening. Without it, a connection started one second before expiry is refused one
+      // second after — which is exactly the retry loop this is meant to end.
+      return payload.exp - 30 <= Math.floor(Date.now() / 1000);
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Ask the server for a fresh token, using the session cookie.
+   *
+   * The cookie is the credential here and the expired token is not — which is why this
+   * endpoint exists at all, and why the session store has to outlive the process.
+   *
+   * `credentials: 'include'` is not optional. Without it the browser omits the cookie on a
+   * cross-origin request, the server answers 401, and the client is exactly where it started.
+   * One retry, then give up and say so: a silent failure here would look like a network fault.
+   */
+  private async _refreshJwt(httpOrigin: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const response = await fetch(`${httpOrigin}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+          return false;
+        }
+        const body = await response.json() as { gameApiJwt?: unknown };
+        if (typeof body.gameApiJwt !== 'string' || body.gameApiJwt.length === 0) {
+          return false;
+        }
+        this._storeJwt(body.gameApiJwt);
+        return true;
+      } catch {
+        // Fall through to the retry. A `fetch` rejection is a transport problem and is
+        // frequently transient; a 401 is not, and returns above rather than looping.
+      }
+    }
+    return false;
+  }
+
+  /** The http origin for a `ws(s)://` server URL, for the one endpoint that needs HTTP. */
+  private _httpOriginFor(wsUrl: string): string | null {
+    try {
+      return new URL(wsUrl, window.location.href).origin.replace(/^ws/, 'http');
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Make sure this browser has a guest id cookie, and return it.
+   *
+   * Sixteen random bytes, base64url — which is 22 characters and inside the server's
+   * `[A-Za-z0-9_-]{16,64}` without any encoding of ours. Generating it here rather
+   * than asking the server for one is what makes it per-BROWSER: two profiles on one
+   * machine each generate their own, which is the whole point.
+   *
+   * `crypto.randomUUID` is deliberately not used: it contains hyphens, which the
+   * server's pattern happens to allow, but a 36-char uuid would sit at the top of the
+   * accepted range and this is a label, not an identity document. `getRandomValues` is
+   * used directly because a missing `crypto` must not take the connection down — the
+   * server's IP fallback exists for exactly that case.
+   */
+  private _ensureGuestIdentityCookie(): string | null {
+    if (typeof document === 'undefined') return null;
+    const existing = /(?:^|;\s*)guest_id=([A-Za-z0-9_-]{16,64})(?:;|$)/.exec(document.cookie)?.[1];
+    if (existing) return existing;
+
+    try {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      const id = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      // SameSite=Lax rather than Strict: this cookie rides a cross-origin WebSocket
+      // handshake from the dev server on another port, and Strict would withhold it.
+      // Lax still excludes cross-site requests, which is what a label needs.
+      document.cookie = `guest_id=${id}; path=/; max-age=31536000; SameSite=Lax`;
+      return id;
+    } catch (error) {
+      // No `crypto`, or cookies disabled. The server falls back to its network
+      // fingerprint, which is the old behaviour — degraded, not broken.
+      console.warn('[MultiplayerClient] Could not claim a guest identity cookie', error);
+      return null;
+    }
+  }
+
+  private _doConnect(allowLateJoin = this._pendingAllowLateJoin): void {
+    // Claim a guest identity BEFORE the socket opens.
+    //
+    // A guest used to be identified by the server from the request's IP address, which
+    // made the identity a property of the NETWORK: two browsers on one machine were
+    // one player — a hosted room logged the same `playerId` for host and joiner, and
+    // the lobby showed one person because the second person was the first — and every
+    // device behind one router shared one `userId`, which is the inventory filename, so
+    // a household shared one save.
+    //
+    // A cookie is per browser profile, which is the granularity a player reasons about,
+    // and it survives a reload so the identity is stable within a browser. It is a
+    // LABEL and not a credential: a guest has no session and no authority, and the
+    // server validates the shape before using it.
+    this._ensureGuestIdentityCookie();
+    // Refresh BEFORE opening the socket, not after it is refused.
+    //
+    // The alternative is what this used to do: connect, get `AUTH_EXPIRED`, reconnect, get it
+    // again. Each attempt costs a round trip and the reconnect budget is five, so a player who
+    // had been away for a while burned the whole budget on a token the server had already told
+    // them how to replace. Checking `exp` locally is free and the refresh is one request.
+    if (!this._ensureFreshJwtBeforeConnect()) {
+      this._connectNow(allowLateJoin);
+      return;
+    }
+    this._connectWhenJwtReady(allowLateJoin);
+  }
+
+  /**
+   * Returns true when a refresh is in flight and the caller must WAIT rather than connect.
+   *
+   * A boolean rather than a callback because the two outcomes are not symmetric: "connect now"
+   * and "connect after the refresh resolves, if it worked" are different paths, and returning
+   * a promise to be ignored would silently take the first one.
+   */
+  private _ensureFreshJwtBeforeConnect(): boolean {
+    if (this._jwtRefreshInFlight) return true;
+
+    const token = this._readStoredJwt();
+    if (!token || !this._isStoredJwtExpired(token)) return false;
+
+    const httpOrigin = this._httpOriginFor(this._serverUrl);
+    if (!httpOrigin) return false;
+
+    this._jwtRefreshInFlight = true;
+    void this._refreshJwt(httpOrigin).then((refreshed) => {
+      this._jwtRefreshInFlight = false;
+      if (!refreshed) {
+        // NO WAY BACK TO THIS IDENTITY, so stop pretending the token is worth
+        // anything. It used to emit an error and stop, which for a guest was a
+        // permanent lockout: `/auth/refresh` needs a session cookie, a guest has
+        // no session, and the endpoint answers 401 by design. Every reconnect then
+        // re-presented the same dead credential.
+        //
+        // Dropping it reconnects as a guest, which is what this client already does
+        // for someone with no token at all. The notice says THAT, rather than
+        // "sign in again" — which is advice a guest cannot follow and which sends
+        // them looking for a login they never used.
+        this._clearStoredJwt();
+        this.emit('error', {
+          message: 'Sign-in expired and could not be refreshed — reconnecting as a guest.',
+          code: 'AUTH_REFRESH_FAILED',
+        });
+        console.warn('[MultiplayerClient] Token refresh failed; continuing as a guest with a new identity');
+      }
+      this._connectWhenJwtReady(this._pendingAllowLateJoin);
+    });
+    return true;
+  }
+
+  private _connectWhenJwtReady(allowLateJoin: boolean): void {
+    // A second call means a connect was requested while the refresh was running. The refresh's
+    // own `.then` will connect, so this one is dropped rather than opening two sockets.
+    if (this._connectAfterRefreshScheduled) return;
+    this._connectAfterRefreshScheduled = true;
+    Promise.resolve().then(() => {
+      this._connectAfterRefreshScheduled = false;
+      if (!this._jwtRefreshInFlight && this.ws?.readyState !== WebSocket.OPEN) {
+        this._connectNow(allowLateJoin);
+      }
+    });
+  }
+
+  private _connectNow(allowLateJoin: boolean): void {
+    try {
+      this.ws = new WebSocket(this._buildWebSocketUrl());
+    } catch (error) {
+      this.emit('error', { message: `Connection failed: ${String(error)}` });
+      return;
+    }
+
+    // Binary frames arrive as ArrayBuffer rather than Blob. Without this the
+    // server's `SNAPSHOT_BINARY=1` frames arrive undecodable — the browser
+    // default is 'blob', and a Blob cannot be read synchronously here.
+    this.ws.binaryType = 'arraybuffer';
+
+    this.ws.onopen = () => {
+      this._connected = true;
+      this._reconnectAttempts = 0;
+      logEvent('network', 'WebSocket connected');
+      gameBus.emit('networkLifecycle', {
+        source: 'MultiplayerClient',
+        state: 'connected',
+        playerId: this._playerId,
+        roomId: this._roomId,
+      });
+      if (this._pendingHostConfig) {
+        this._send({
+          type: 'HOST_GAME',
+          playerId: this._playerId,
+          name: this._playerName,
+          settings: this._pendingHostConfig,
+          appearance: this._pendingJoinAppearance,
+          archetypeId: this._pendingJoinArchetypeId,
+          characterId: this._pendingCharacterId,
+          protocol: this._getProtocolHandshake(),
+        });
+      } else {
+        this._send({
+          type: 'PLAYER_JOIN',
+          playerId: this._playerId,
+          name: this._playerName,
+          roomId: this._pendingJoinRoomId,
+          allowLateJoin,
+          appearance: this._pendingJoinAppearance,
+          archetypeId: this._pendingJoinArchetypeId,
+          characterId: this._pendingCharacterId,
+          protocol: this._getProtocolHandshake(),
+        });
+      }
+      this._startPing();
+    };
+
+    this.ws.onmessage = (event: MessageEvent) => {
+      // Frames arrive in one of two encodings. The server sends JSON text
+      // for everything, and BINARY for WORLD_DELTA when `SNAPSHOT_BINARY=1`
+      // is set on the server. `String(event.data)` on an ArrayBuffer is
+      // `"[object ArrayBuffer]"`, which JSON.parse rejects as a parse
+      // error — so the old single path ate binary frames silently while
+      // every server-side subsystem reported them sent. The client sees a
+      // frozen world and nothing names the cause.
+      //
+      // Both paths end in the SAME dispatcher with the SAME message shape,
+      // so no consumer downstream can tell the two encodings apart.
+      if (event.data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(event.data);
+        if (!isBinarySnapshot(bytes)) {
+          this._recordIncoming('[binary]', 'unknown', false);
+          return;
+        }
+        const decoded = decodeSnapshotBinary(bytes);
+        if (decoded === null) {
+          this._recordIncoming('[binary]', 'parse_error', false);
+          return;
+        }
+        this._incomingPacketTimes.push(Date.now());
+        this._recordIncoming('[binary]', decoded.type, true);
+        this._dispatchMessage(decoded);
+        return;
+      }
+      if (typeof event.data === 'string') {
+        this._handleMessage(event.data);
+        return;
+      }
+      // A Blob (a runtime that ignored `binaryType = 'arraybuffer'`) or
+      // anything else this client cannot read synchronously. Recorded and
+      // dropped, never coerced into a string.
+      this._recordIncoming('[binary]', 'unknown', false);
+    };
+
+    this.ws.onclose = (event: CloseEvent) => {
+      this._connected = false;
+      this._inGame = false;
+      this._stopPing();
+      this.teardownEntityRegistry();
+      const closeReason = event.reason || 'connection_closed';
+      const closeCode = event.code ?? 0;
+      logEvent('network', 'WebSocket disconnected', { closeCode, closeReason });
+      const expectedClose = this._reconnectSuspended || closeCode === 1000 || closeCode === 1001;
+      (expectedClose ? console.info : console.warn)('[MultiplayerClient] WebSocket closed', {
+        closeCode,
+        closeReason,
+        wasClean: event.wasClean,
+        expected: expectedClose,
+      });
+      const payload = { reason: closeReason, code: closeCode, wasClean: event.wasClean };
+      const willReconnect = !this._reconnectSuspended && this._reconnectAttempts < this._maxReconnectAttempts;
+      if (willReconnect) {
+        this.emit('connection_lost', payload);
+      } else {
+        this.emit('disconnected', { reason: closeReason });
+      }
+      gameBus.emit('networkLifecycle', {
+        source: 'MultiplayerClient',
+        state: 'connection_closed',
+        playerId: this._playerId,
+        roomId: this._roomId,
+        closeCode,
+        closeReason,
+        wasClean: event.wasClean,
+      });
+      if (!this._reconnectSuspended && this.ws?.readyState !== WebSocket.OPEN) {
+        this._tryReconnect();
+      }
+    };
+
+    this.ws.onerror = () => {
+      logEvent('network', 'WebSocket error');
+      this.emit('error', { message: 'WebSocket error' });
+    };
+  }
+
+  private _handleMessage(raw: string): void {
+    this._incomingPacketTimes.push(Date.now());
+    let msg: any;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      this._recordIncoming(raw, 'parse_error', false);
+      return;
+    }
+
+    this._recordIncoming(raw, typeof msg?.type === 'string' ? msg.type : 'unknown', true);
+    this._dispatchMessage(msg);
+  }
+
+  /**
+   * The one dispatch path for BOTH encodings.
+   *
+   * The JSON path parses text into a message object; the binary path hands
+   * over the object `decodeSnapshotBinary` produced. Everything below this
+   * line is encoding-agnostic, which is the property that keeps a format
+   * change from being a behaviour change.
+   */
+  private _dispatchMessage(msg: any): void {
+
+    switch (msg.type) {
+      case 'AUTH_CONTEXT': {
+        const identitySnapshot = this._normalizeIdentitySnapshot(msg.identitySnapshot);
+        if (!identitySnapshot) {
+          break;
+        }
+        this._identitySnapshot = identitySnapshot;
+        (window as any).__serverIdentitySnapshot = identitySnapshot;
+        if (typeof (window as any).__applyServerIdentitySnapshot === 'function') {
+          (window as any).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
+        }
+        // THE SERVER REFRESHES THE TOKEN ON EVERY HANDSHAKE, AND THIS IS WHERE IT IS KEPT.
+        //
+        // `resolveAuthFromRequest` mints a new `gameApiJwt` for whichever identity it resolved
+        // and the server now ships it in `AUTH_CONTEXT`. Before that it was minted and
+        // discarded, so the client went on presenting the token from sign-in until its 900s TTL
+        // ran out — at which point the socket was refused and the player was locked out until
+        // they repeated the whole OAuth flow. Storing it makes the credential age from the last
+        // connection instead of from the login.
+        //
+        // Only a STRING is stored. `AUTH_CONTEXT` also carries `expiresAtSeconds`, and writing
+        // that next to the token would be a second copy of the same fact that could disagree
+        // with the token's own `exp` claim — and the disagreement would be invisible.
+        if (typeof msg.gameApiJwt === 'string' && msg.gameApiJwt.length > 0) {
+          this._storeJwt(msg.gameApiJwt);
+        }
+        this.emit('auth_context', {
+          identitySnapshot,
+          sessionId: typeof msg.sessionId === 'string' ? msg.sessionId : null,
+        });
+        break;
+      }
+      case 'LOBBY_UPDATE':
+        this._lastLobbyState = msg.lobby as LobbyState;
+        this.emit('lobby_update', msg.lobby as LobbyState);
+        break;
+      case 'JOIN_ACK':
+        if (!this._validateServerProtocol(msg.protocol as Record<string, unknown> | undefined)) break;
+        if (this._pendingJoinRoomId && msg.roomId !== this._pendingJoinRoomId) {
+          console.warn('[MultiplayerClient] JOIN_ACK room mismatch; rejecting stale/foreign lobby ack', {
+            expectedRoomId: this._pendingJoinRoomId,
+            receivedRoomId: msg.roomId,
+            playerId: msg.playerId,
+          });
+          this.emit('error', {
+            message: 'Join acknowledgement did not match the requested room',
+            code: 'JOIN_ROOM_MISMATCH',
+          });
+          this.disconnect();
+          break;
+        }
+        this._applyIdentitySnapshot(msg.identitySnapshot);
+        this._playerId = msg.playerId;
+        this._roomId = msg.roomId;
+        this._pendingJoinRoomId = msg.roomId;
+        if (!this._connected) {
+          this._connected = true;
+        }
+        logEvent('network', `JOIN_ACK ${this._roomId}`);
+        console.log('[MultiplayerClient] JOIN_ACK', {
+          playerId: this._playerId,
+          roomId: this._roomId,
+          hosted: msg.hosted,
+          identitySnapshot: msg.identitySnapshot,
+          protocol: msg.protocol,
+        });
+        this.emit('connected', { playerId: this._playerId, roomId: this._roomId, hosted: msg.hosted });
+        break;
+      case 'GAME_START':
+        if (!this._validateServerProtocol(
+          msg.protocol as Record<string, unknown> | undefined,
+          typeof msg.map === 'string' ? msg.map : undefined,
+          // The room id the server seeded the map's geometry with — `room.id` on
+          // the server side, `msg.sessionId` here. Absent means the caller cannot
+          // name the layout, which defers the check instead of hashing with the
+          // wrong seed; the session-mismatch guard below then rejects it anyway.
+          typeof msg.sessionId === 'string' ? msg.sessionId : undefined,
+        )) break;
+        if (!msg.late) {
+          const gameSessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
+          const expectedSessionId = this._roomId || this._pendingJoinRoomId || '';
+          if (!expectedSessionId || gameSessionId !== expectedSessionId) {
+            console.warn('[MultiplayerClient] Ignoring GAME_START due to session mismatch', {
+              expectedSessionId,
+              receivedSessionId: gameSessionId,
+              late: !!msg.late,
+              playerId: this._playerId,
+            });
+            this.emit('error', {
+              message: 'Ignored GAME_START for mismatched or unknown room session',
+              code: 'GAME_START_SESSION_MISMATCH',
+            });
+            break;
+          }
+          if (!this._playerId) {
+            console.warn('[MultiplayerClient] Ignoring GAME_START because local player identity is not bound yet');
+            this.emit('error', {
+              message: 'Ignored GAME_START before JOIN_ACK identity binding completed',
+              code: 'GAME_START_BEFORE_JOIN_ACK',
+            });
+            break;
+          }
+        }
+        this._applyIdentitySnapshot(msg.identitySnapshot);
+        this._inGame = false;
+        this._entitySyncCache.clear();
+        // Recorded on EVERY game start, not only the late one: the normal path
+        // has a lobby state to agree with it, and the two must not be able to
+        // disagree about which world the session is in.
+        this._lastGameStartMap = typeof msg.map === 'string' && msg.map.length > 0 ? msg.map : null;
+        logEvent('network', `GAME_START ${msg.map ?? 'unknown'}`);
+        console.log('[MultiplayerClient] GAME_START', {
+          map: msg.map,
+          mode: msg.mode,
+          sessionId: msg.sessionId,
+          late: !!msg.late,
+          playerId: msg.playerId,
+          identitySnapshot: msg.identitySnapshot,
+          protocol: msg.protocol,
+        });
+        // Late join: server sends playerId + roomId directly in GAME_START
+        if (msg.late) {
+          this._playerId = msg.playerId ?? this._playerId;
+          this._roomId   = msg.sessionId;
+          this._pendingJoinRoomId = msg.sessionId;
+          this._connected = true;
+          this.emit('connected', { playerId: this._playerId, roomId: this._roomId, hosted: false });
+        }
+        this.emit('sync_required', { map: msg.map, mode: msg.mode, sessionId: msg.sessionId, late: !!msg.late });
+        this.emit('game_start', { map: msg.map, mode: msg.mode, sessionId: msg.sessionId, late: !!msg.late });
+        break;
+      case 'AUTHORITATIVE_SNAPSHOT':
+        this._handleAuthoritativeSnapshot(msg);
+        break;
+      case 'FULL_SYNC_DATA': {
+        const payload = this._normalizeSnapshotPayload(msg);
+        console.log('[MultiplayerClient] FULL_SYNC_DATA', {
+          localPlayerId: payload.localPlayerId,
+          connectedPlayerId: this._playerId,
+          roomId: this._roomId,
+          tick: payload.tick,
+          entityCount: payload.entities.length,
+          hasRound: !!payload.round,
+        });
+        const shouldEmitAsAuthoritative = this._lastValidSnapshotTick == null
+          || payload.tick > this._lastValidSnapshotTick;
+        if (shouldEmitAsAuthoritative) {
+          this._emitSnapshotPayload(payload);
+        }
+        const snapshotLocalPlayerId = typeof payload.localPlayerId === 'string' ? payload.localPlayerId : null;
+        if (snapshotLocalPlayerId && !this._playerId) {
+          console.log('[MultiplayerClient] Resolved local player id from full sync payload', {
+            snapshotLocalPlayerId,
+          });
+          this._playerId = snapshotLocalPlayerId;
+        }
+        const resolvedLocalPlayerId = snapshotLocalPlayerId ?? (this._playerId || null);
+        const eventPayload = {
+          playerId: resolvedLocalPlayerId,
+          tick: payload.tick,
+          ack: payload.ack,
+          entityCount: payload.entities.length,
+          timestamp: payload.timestamp ?? Engine.time.now(),
+          entities: payload.entities.map((entity) => ({ ...entity })),
+          localPlayerId: snapshotLocalPlayerId ?? undefined,
+        };
+        this.emit('full_sync_data', eventPayload);
+        gameBus.emit('FULL_SYNC_DATA', {
+          playerId: resolvedLocalPlayerId,
+          tick: eventPayload.tick,
+          entityCount: eventPayload.entityCount,
+          timestamp: eventPayload.timestamp,
+          entities: eventPayload.entities.map((entity) => ({ ...entity })),
+          localPlayerId: eventPayload.localPlayerId ?? resolvedLocalPlayerId,
+        });
+        gameBus.emit('FULL_SYNC_READY', {
+          tick: eventPayload.tick,
+          entityCount: eventPayload.entityCount,
+          timestamp: eventPayload.timestamp,
+        });
+        gameBus.emit('FORCE_SNAPSHOT', {
+          source: 'full_sync_data',
+          timestamp: eventPayload.timestamp,
+          snapshot: this._toForcedNetworkSnapshot(payload),
+        });
+        break;
+      }
+      case 'INITIAL_MAP_SYNC': {
+        const payload = {
+          mapData: msg.mapData as InitialMapSyncPayload,
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
+        };
+        this.emit('initial_map_sync', payload);
+        gameBus.emit('INITIAL_MAP_SYNC', payload);
+        break;
+      }
+      case 'ENTITY_SPAWNED': {
+        const spawnEvent = {
+          entityId: String(msg.entityId ?? ''),
+          playerId: typeof msg.playerId === 'string' ? msg.playerId : null,
+          position: msg.position as Vec3 | undefined,
+          isPlayerControlled: typeof msg.isPlayerControlled === 'boolean' ? msg.isPlayerControlled : undefined,
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
+        };
+        this.emit('entity_spawned', spawnEvent);
+        gameBus.emit('ENTITY_SPAWNED', {
+          ...spawnEvent,
+          source: 'server_entity_spawned',
+        });
+        break;
+      }
+      case 'WORLD_DELTA':
+        this._handleLegacyWorldDelta(msg);
+        break;
+      case 'PLAYER_LEAVE':
+        this.emit('player_leave', { playerId: msg.playerId });
+        break;
+      // The server emits this from `purgeDisallowedReplicatedObjects` for every
+      // replicated object it drops (GameSession), and it had NO case here, so it
+      // fell through to `default: break` and vanished. A destroyed player
+      // avatar therefore stayed on screen until the next full sync or teardown.
+      case 'ENTITY_DESTROY':
+        this.emit('entity_destroyed', {
+          entityId: typeof msg.entityId === 'string' ? msg.entityId : null,
+          timestamp: Date.now(),
+        });
+        break;
+      case 'PLAYER_KILLED':
+        this.emit('player_killed', { killerId: msg.killerId, targetId: msg.targetId, stats: msg.stats });
+        break;
+      case 'PLAYER_LEVELED_UP':
+        this.emit('player_leveled_up', {
+          playerId: msg.playerId,
+          level: msg.level,
+          levelsGained: msg.levelsGained,
+          creditsEarned: msg.creditsEarned,
+          skillCredits: msg.skillCredits,
+        });
+        break;
+      case 'PLAYER_DIED':
+        this.emit('player_died', { playerId: msg.playerId, killedBy: msg.killedBy });
+        break;
+      case 'PLAYER_RESPAWN':
+        this.emit('player_respawn', { playerId: msg.playerId, position: msg.position });
+        break;
+      case 'PLAYER_SHOOT':
+        this.emit('player_shoot', {
+          shooterId: msg.shooterId,
+          origin: msg.origin as Vec3,
+          direction: msg.direction as Vec3,
+          hitId: msg.hitId ?? null,
+          weapon: msg.weapon ?? 'pistol',
+        });
+        break;
+      case 'COMBAT_EVENT':
+        this.emit('combat_event', msg as CombatEvent);
+        gameBus.emit('COMBAT_EVENT', msg);
+        break;
+      case 'HORDE_START_CONFIRMED':
+        this.emit('horde_start_confirmed', {
+          playerId: msg.playerId as string,
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
+        });
+        gameBus.emit('horde_start_confirmed', {
+          playerId: msg.playerId as string,
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
+        });
+        gameBus.emit('HORDE_START_CONFIRMED', {
+          playerId: msg.playerId as string,
+          timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Engine.time.now(),
+        });
+        break;
+      case 'PLAYER_RELOAD':
+        this.emit('player_reload', {
+          playerId: msg.playerId as string,
+          weaponId: (msg.weaponId as string) ?? 'pistol',
+        });
+        break;
+      case 'PLAYER_EQUIP':
+        this.emit('player_equip', {
+          playerId: msg.playerId as string,
+          weaponId: (msg.weaponId as string) ?? 'pistol',
+          equipment: Array.isArray(msg.equipment) ? msg.equipment as string[] : [],
+        });
+        break;
+      case 'ROUND_START':
+        this._lastRoundState = msg.round as RoundState;
+        this.emit('round_start', { round: msg.round as RoundState });
+        break;
+      case 'ROUND_END':
+        this._lastRoundState = msg.round as RoundState;
+        this.emit('round_end', { round: msg.round as RoundState, winner: msg.winner ?? null });
+        break;
+      case 'SCORE_UPDATE':
+        this.emit('score_update', { players: msg.players ?? [] });
+        break;
+      case 'INVENTORY_SYNC':
+        const inventorySyncPayload = { inventory: (msg.inventory ?? {}) as Record<string, unknown> };
+        this.emit('inventory_sync', inventorySyncPayload);
+        // BRIDGE to gameBus: Enable all domains (InventorySystem, UI, diagnostics, etc) to hear this event
+        gameBus.emit('networkInventorySyncReceived', {
+          inventory: inventorySyncPayload.inventory,
+          timestamp: Engine.time.now(),
+        });
+        break;
+      case 'INVENTORY_ERROR':
+        const inventoryErrorPayload = { reason: (msg.reason as string) ?? 'unknown' };
+        this.emit('inventory_error', inventoryErrorPayload);
+        gameBus.emit('networkInventoryError', {
+          reason: inventoryErrorPayload.reason,
+          timestamp: Engine.time.now(),
+        });
+        break;
+      case 'DAMAGE_TAKEN':
+        this.emit('damage_taken', { amount: msg.amount, sourceId: msg.sourceId, health: msg.health, armor: msg.armor });
+        break;
+      case 'WORLD_OBJECT_PLACE':
+        this.emit('world_object_place', { object: msg.object as WorldObjectData });
+        break;
+      case 'WORLD_OBJECT_REMOVE':
+        this.emit('world_object_remove', { id: msg.id as string });
+        break;
+      case 'WORLD_OBJECT_UPDATE':
+        this.emit('world_object_update', { object: msg.object as WorldObjectData });
+        // The holder is announced separately from the transform so listeners
+        // can react to ownership changes without diffing positions. Fired
+        // after the update, so a listener reading the object map sees the
+        // matching transform rather than the previous one.
+        this.emit('world_object_holder_changed', {
+          objectId: (msg.object as { id?: string } | undefined)?.id ?? '',
+          holderPlayerId: ((msg.object as { holderPlayerId?: string | null } | undefined)?.holderPlayerId) ?? null,
+        });
+        break;
+      case 'WORLD_STATE':
+        this.emit('world_state', { objects: (msg.objects ?? []) as WorldObjectData[] });
+        break;
+      case 'FRONTIER_PACK_SNAPSHOT':
+        this.emit('frontier_pack_snapshot', { snapshot: msg.snapshot as FrontierPackSnapshotPayload });
+        break;
+      case 'ITEM_PICKUP_CONFIRMED':
+        this.emit('item_pickup_confirmed', {
+          dropId: msg.dropId as string,
+          itemId: msg.itemId as string,
+          quantity: (typeof msg.quantity === 'number' ? msg.quantity : 0),
+        });
+        break;
+      case 'ITEM_PICKUP_REJECTED':
+        this.emit('item_pickup_rejected', {
+          dropId: msg.dropId as string,
+          reason: (msg.reason as string) ?? 'unknown',
+          availableAt: (typeof msg.availableAt === 'number' ? msg.availableAt : null),
+        });
+        break;
+      case 'QUEST_STATE':
+        this.emit('quest_state', {
+          quests: (msg.quests as QuestView[]) ?? [],
+          millisUntilDailyReset: (typeof msg.millisUntilDailyReset === 'number' ? msg.millisUntilDailyReset : 0),
+        });
+        break;
+      case 'QUEST_REFUSED':
+        this.emit('quest_refused', {
+          questId: (msg.questId as string) ?? '',
+          reason: (msg.reason as string) ?? 'unknown',
+          message: (msg.message as string) ?? '',
+        });
+        break;
+      case 'QUEST_NOTIFY':
+        this.emit('quest_notify', {
+          message: (msg.message as string) ?? '',
+        });
+        break;
+      case 'WAYPOINT_DISCOVERED':
+        this.emit('waypoint_discovered', {
+          playerId: (msg.playerId as string) ?? '',
+          waypointId: (msg.waypointId as string) ?? '',
+        });
+        break;
+      case 'WAYPOINT_TELEPORT':
+        this.emit('waypoint_teleport', {
+          playerId: (msg.playerId as string) ?? '',
+          targetWaypointId: (msg.targetWaypointId as string) ?? '',
+          position: (msg.position as { x: number; y: number; z: number }) ?? { x: 0, y: 0, z: 0 },
+        });
+        break;
+      case 'MOUNT_STATE':
+        this.emit('mount_state', {
+          snapshot: msg.snapshot as MountSnapshot,
+        });
+        break;
+      case 'MOUNT_ERROR':
+        this.emit('mount_error', {
+          action: msg.action as MountActionType,
+          reason: (msg.reason as string) ?? 'Unknown error',
+          cooldownMs: typeof msg.cooldownMs === 'number' ? msg.cooldownMs : undefined,
+        });
+        break;
+      case 'ABILITY_STATE_SYNC':
+        this.emit('ability_state_sync', {
+          playerId: msg.playerId as string,
+          abilityId: msg.abilityId as string,
+          cooldown: typeof msg.cooldown === 'number' ? msg.cooldown : undefined,
+          tags: Array.isArray(msg.tags) ? msg.tags as string[] : undefined,
+          movementIntent: this.parseMovementIntent(msg.movementIntent),
+        });
+        break;
+      case 'AMMO_STATE_SYNC':
+        this.emit('ammo_state_sync', {
+          playerId: msg.playerId as string,
+          weaponId: msg.weaponId as string,
+          current: typeof msg.current === 'number' ? msg.current : undefined,
+          max: typeof msg.max === 'number' ? msg.max : undefined,
+          reserve: typeof msg.reserve === 'number' ? msg.reserve : undefined,
+          isReloading: typeof msg.isReloading === 'boolean' ? msg.isReloading : undefined,
+        });
+        break;
+      case 'INVENTORY_STATE_SYNC':
+        this.emit('inventory_state_sync', {
+          playerId: msg.playerId as string,
+          equipped: Array.isArray(msg.equipped) ? msg.equipped as string[] : undefined,
+          activeSlot: typeof msg.activeSlot === 'string' ? msg.activeSlot : undefined,
+        });
+        // BRIDGE to gameBus: Notify all domains of inventory state changes
+        gameBus.emit('networkInventorySyncReceived', {
+          inventory: {
+            playerId: msg.playerId,
+            equipped: msg.equipped,
+            activeSlot: msg.activeSlot,
+          },
+          timestamp: Engine.time.now(),
+        });
+        break;
+      case 'ATTRIBUTE_STATE_SYNC':
+        this.emit('attribute_state_sync', {
+          playerId: msg.playerId as string,
+          health: typeof msg.health === 'number' ? msg.health : undefined,
+          maxHealth: typeof msg.maxHealth === 'number' ? msg.maxHealth : undefined,
+          shield: typeof msg.shield === 'number' ? msg.shield : undefined,
+          maxShield: typeof msg.maxShield === 'number' ? msg.maxShield : undefined,
+          mana: typeof msg.mana === 'number' ? msg.mana : undefined,
+          maxMana: typeof msg.maxMana === 'number' ? msg.maxMana : undefined,
+        });
+        break;
+      case 'PLAYER_APPEARANCE':
+        // Broadcast from server when a peer changes their avatar appearance.
+        if (typeof msg.playerId === 'string' && msg.appearance && typeof msg.appearance === 'object') {
+          this.emit('player_appearance', {
+            playerId: msg.playerId as string,
+            appearance: msg.appearance as Record<string, unknown>,
+          });
+        }
+        break;
+
+      case 'SPAWN_AUTHORITY':
+        // â”€ AUTHORITY-BASED BINDING: Server confirms which entity belongs to which player
+        if (typeof msg.playerId === 'string') {
+          console.log('[MultiplayerClient] SPAWN_AUTHORITY received', {
+            playerId: msg.playerId,
+            entityId: msg.entityId,
+            authority: msg.authority,
+            timestamp: msg.timestamp,
+            localPlayerId: this._playerId,
+          });
+
+          // â”€ CRITICAL VALIDATION: Only accept SPAWN_AUTHORITY if playerId matches our local player ID.
+          // In rare races, the authority packet may arrive before the JOIN_ACK has finished processing.
+          if (msg.playerId === this._playerId || !this._playerId) {
+            if (!this._playerId) {
+              console.warn('[MultiplayerClient] SPAWN_AUTHORITY accepted before JOIN_ACK; assigning local playerId from authority packet', {
+                receivedPlayerId: msg.playerId,
+              });
+              this._playerId = msg.playerId;
+            }
+
+            this.emit('spawn_authority', {
+              playerId: msg.playerId,
+              entityId: msg.entityId as string,
+              authority: msg.authority,
+              timestamp: msg.timestamp,
+            });
+            gameBus.emit('SPAWN_AUTHORITY_VALIDATED', {
+              playerId: msg.playerId,
+              entityId: msg.entityId,
+              authority: msg.authority,
+            });
+          } else {
+            console.warn('[MultiplayerClient] SPAWN_AUTHORITY rejected: playerId mismatch', {
+              expectedPlayerId: this._playerId,
+              receivedPlayerId: msg.playerId,
+            });
+          }
+        }
+        break;
+
+      case 'COMMAND_AUTHORIZED':
+        // Server validates and broadcasts back the authorized command to all clients
+        // This ensures clients see their commands executed by the authoritative server
+        networkTrafficDebugger.trackIncoming(
+          'COMMAND_AUTHORIZED',
+          msg.data ?? {},
+          msg.command,
+          msg.playerId,
+          (msg.data?.entityId as string | undefined) || undefined,
+        );
+        gameBus.emit('networkLifecycle', {
+          source: 'MultiplayerClient',
+          state: 'command_authorized',
+          detail: msg.command,
+          playerId: msg.playerId,
+        });
+        break;
+
+      case 'PONG': {
+        const rtt = Engine.time.now() - Number(msg.clientTs ?? this._lastPingTs);
+        this._rtt = rtt;
+        this.emit('pong', { rtt });
+        break;
+      }
+      case 'TICK_SYNC': {
+        // Server broadcast: tells us current server tick and rate
+        // We use this to keep interpolation timing in sync
+        const serverTick = typeof msg.tick === 'number' ? msg.tick : null;
+        const serverTimestamp = typeof msg.timestamp === 'number' ? msg.timestamp : null;
+        const serverTickRate = typeof msg.targetTickRate === 'number' ? msg.targetTickRate : 60;
+        if (serverTick !== null && serverTimestamp !== null) {
+          this.emit('tick_sync', { tick: serverTick, timestamp: serverTimestamp, tickRate: serverTickRate });
+        }
+        break;
+      }
+      case 'ERROR':
+        if (msg.code === 'PROTOCOL_MISMATCH') {
+          this._handleProtocolMismatch(msg.message ?? 'Protocol mismatch', 'PROTOCOL_MISMATCH');
+          break;
+        }
+        if (msg.code === 'AUTH_EXPIRED') {
+          // THE SERVER NAMED A RECOVERABLE FAILURE, AND UNTIL NOW NOTHING READ IT.
+          //
+          // `socketRejectionFor` (`server/src/auth/request-auth.ts`) splits this from
+          // `AUTH_INVALID` for exactly one reason, stated in its own docblock: "the client's
+          // response depends on it — AUTH_EXPIRED means fetch a new token and try once more,
+          // AUTH_INVALID means stop." The `ERROR` case below implemented neither. It fell
+          // through to the generic `emit('error')`, leaving the credential the server had just
+          // refused sitting in localStorage — and the reconnect loop then re-presented it on
+          // every attempt until the five-attempt budget ran out. Five round trips to be told
+          // the same thing five times, which is what the split was built to prevent.
+          //
+          // Discarding is the documented behaviour (`_clearStoredJwt`), and it is the only
+          // move left: the server has already inspected this token and refused it, so
+          // re-sending it can only fail again. `rejectSocket` also closes the socket right
+          // after this frame, so `onclose` fires and reconnects — now with no token, which
+          // `resolveAuthFromRequest` mints a guest from.
+          //
+          // A guest's inventory does not follow a new guest id. That cost is unchanged from
+          // the pre-connect path and is the smaller loss next to being locked out.
+          this._clearStoredJwt();
+          this.emit('error', {
+            message: 'Auth token expired. The client will discard it and continue as a guest.',
+            code: 'AUTH_EXPIRED',
+          });
+          break;
+        }
+        if (msg.code === 'ROOM_UNAVAILABLE' || msg.code === 'NO_ROOMS_AVAILABLE') {
+          // Ensure failed lobby joins do not linger on a half-open socket.
+          this._reconnectSuspended = true;
+          if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+            this.ws.close();
+          }
+        }
+        this.emit('error', { message: msg.message ?? 'Unknown server error', code: typeof msg.code === 'string' ? msg.code : undefined });
+        break;
+      default:
+        break;
+    }
+  }
+
+  private _normalizeIdentitySnapshot(value: unknown): { userId: string; isGuest: boolean; permissions: string[] } | null {
+    if (!value || typeof value !== 'object') {
+      return null;
+    }
+
+    const candidate = value as { userId?: unknown; isGuest?: unknown; permissions?: unknown };
+    if (typeof candidate.userId !== 'string') {
+      return null;
+    }
+
+    return {
+      userId: candidate.userId,
+      isGuest: Boolean(candidate.isGuest),
+      permissions: Array.isArray(candidate.permissions)
+        ? candidate.permissions.filter((permission): permission is string => typeof permission === 'string')
+        : [],
+    };
+  }
+
+  private _applyIdentitySnapshot(value: unknown): void {
+    const identitySnapshot = this._normalizeIdentitySnapshot(value);
+    if (!identitySnapshot) {
+      return;
+    }
+
+    this._identitySnapshot = identitySnapshot;
+    (window as any).__serverIdentitySnapshot = identitySnapshot;
+    if (typeof (window as any).__applyServerIdentitySnapshot === 'function') {
+      (window as any).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
+    }
+  }
+
+  private _recordIncoming(raw: string, type: string, parseOk: boolean): void {
+    this._recentIncoming.push({
+      receivedAt: Engine.time.now(),
+      type,
+      parseOk,
+      rawPreview: raw.slice(0, 160),
+    });
+    while (this._recentIncoming.length > 20) {
+      this._recentIncoming.shift();
+    }
+  }
+
+  private _handleAuthoritativeSnapshot(msg: SnapshotEnvelope): void {
+    if (!isSupportedSnapshotSchema(typeof msg.schemaVersion === 'number' ? msg.schemaVersion : undefined)) {
+      this._handleProtocolMismatch(`Unsupported snapshot schema version: ${String(msg.schemaVersion)}`);
+      return;
+    }
+    if (msg.deltaMode !== SNAPSHOT_DELTA_MODE) {
+      this._handleProtocolMismatch(`Unsupported snapshot delta mode: ${String(msg.deltaMode)}`);
+      return;
+    }
+    const payload = this._normalizeSnapshotPayload(msg);
+    const snapshotLocalPlayerId = typeof payload.localPlayerId === 'string' ? payload.localPlayerId : null;
+    if (snapshotLocalPlayerId && !this._playerId) {
+      console.log('[MultiplayerClient] Resolved local player id from authoritative snapshot', {
+        snapshotLocalPlayerId,
+      });
+      this._playerId = snapshotLocalPlayerId;
+    }
+    this._emitSnapshotPayload(payload);
+  }
+
+  private _handleLegacyWorldDelta(msg: SnapshotEnvelope): void {
+    this._emitSnapshotPayload(this._normalizeSnapshotPayload(msg));
+  }
+
+  private _normalizeSnapshotPayload(msg: SnapshotEnvelope): AuthoritativeSnapshotPayload {
+    const entities = Array.isArray(msg.entities) ? msg.entities as WorldEntity[] : [];
+    const round = msg.round && typeof msg.round === 'object' ? msg.round as RoundState : undefined;
+    const events = Array.isArray(msg.events) ? msg.events as AuthoritativeGameplayEvent[] : [];
+
+    return {
+      tick: typeof msg.tick === 'number' ? msg.tick : 0,
+      ack: typeof msg.ack === 'number' ? msg.ack : 0,
+      lastProcessedInput: typeof (msg as { lastProcessedInput?: unknown }).lastProcessedInput === 'number'
+        ? (msg as { lastProcessedInput: number }).lastProcessedInput
+        : undefined,
+      lastProcessedInputTick: typeof msg.lastProcessedInputTick === 'number' ? msg.lastProcessedInputTick : undefined,
+      localPlayerId: typeof msg.localPlayerId === 'string' ? msg.localPlayerId : undefined,
+      entities,
+      round,
+      events,
+      timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : undefined,
+    };
+  }
+
+  private _emitSnapshotPayload(payload: AuthoritativeSnapshotPayload): void {
+    if (payload.entities.length === 0) {
+      this._lastWorldDeltaAt = Date.now();
+      this._shouldRecoverFromEmptySnapshot(payload);
+      return;
+    }
+
+    this._pendingEmptySnapshotRecovery = false;
+    this._lastWorldDeltaAt = Date.now();
+    this._lastAuthoritativeSnapshot = {
+      ...payload,
+      entities: payload.entities.map((entity) => ({ ...entity })),
+      events: payload.events.map((event) => ({ ...event })),
+      round: payload.round ? { ...payload.round } : undefined,
+    };
+    this._lastAuthoritativeSnapshotAt = this._lastWorldDeltaAt;
+    this._lastValidSnapshotTick = payload.tick;
+
+    const playerEntities = payload.entities.filter((entity) => entity.type === 'player');
+    for (const entity of playerEntities) {
+      if (this._spawnDiagnosticsSeenPlayers.has(entity.id)) continue;
+      this._spawnDiagnosticsSeenPlayers.add(entity.id);
+      console.log('[SpawnDiagnostics] PLAYER SPAWN REQUEST', {
+        source: 'multiplayer_client_snapshot',
+        playerId: entity.id,
+        type: entity.type,
+        hasPosition: !!entity.position,
+        hasRotation: !!entity.rotation,
+        equipment: entity.equipment ?? [],
+        activeWeaponId: entity.activeWeaponId ?? null,
+      });
+    }
+
+    if (payload.round) {
+      this._lastRoundState = payload.round;
+    }
+
+    this.emit('authoritative_snapshot', payload);
+
+    for (const entity of payload.entities) {
+      this._emitDerivedEntitySyncEvents(entity);
+    }
+    for (const event of payload.events) {
+      this._emitAuthoritativeGameplayEvent(event);
+    }
+  }
+
+  private _shouldRecoverFromEmptySnapshot(payload: AuthoritativeSnapshotPayload): void {
+    if (payload.entities.length > 0) {
+      this._pendingEmptySnapshotRecovery = false;
+      return;
+    }
+
+    const lifecyclePhase = typeof window !== 'undefined'
+      ? (window as any).lifecycleOrchestrator?.getPhase?.() ?? null
+      : null;
+    const snapshotLocalPlayerId = typeof payload.localPlayerId === 'string' ? payload.localPlayerId : null;
+    const effectiveLocalPlayerId = snapshotLocalPlayerId ?? (this._playerId || null);
+    const lastSnapshotHadLocalPlayer = !!effectiveLocalPlayerId && !!this._lastAuthoritativeSnapshot?.entities.some(
+      (entity) => entity.id === effectiveLocalPlayerId || entity.isPlayerControlled === true,
+    );
+    const hasCommittedNonEmptySnapshot = (this._lastAuthoritativeSnapshot?.entities.length ?? 0) > 0;
+    const entityMapDiverged = this._inGame
+      && !!effectiveLocalPlayerId
+      && (
+        snapshotLocalPlayerId === this._playerId
+        || snapshotLocalPlayerId === null
+        || lastSnapshotHadLocalPlayer
+        || this._entitySyncCache.size > 0
+      );
+    const now = Engine.time.now();
+
+    if (hasCommittedNonEmptySnapshot) {
+      return;
+    }
+
+    if (
+      entityMapDiverged
+      && !this._pendingEmptySnapshotRecovery
+      && now - this._lastEmptySnapshotRecoveryAt >= 750
+    ) {
+      this._lastEmptySnapshotRecoveryAt = now;
+      this._pendingEmptySnapshotRecovery = true;
+      console.warn('[SnapshotReconciliation] Empty snapshot diverged from local entity map; requesting FULL_SYNC_REQ', {
+        tick: payload.tick,
+        ack: payload.ack,
+        lifecyclePhase,
+        playerId: this._playerId || null,
+        snapshotLocalPlayerId,
+        lastSnapshotHadLocalPlayer,
+        cachedEntityCount: this._entitySyncCache.size,
+        timestamp: now,
+      });
+      this.requestFullSync();
+      return;
+    }
+
+    console.info('[SnapshotReconciliation] Empty snapshot received, maintaining current world state', {
+      tick: payload.tick,
+      ack: payload.ack,
+      lifecyclePhase,
+      playerId: this._playerId || null,
+      snapshotLocalPlayerId,
+      entityMapDiverged,
+      timestamp: now,
+      reason: entityMapDiverged
+        ? 'Full sync request already throttled; preserving current state until reply arrives'
+        : 'Empty snapshot is normal; server entity relevance filtering at work',
+    });
+  }
+
+  /**
+   * Per-entity `equipment` signature already forwarded, keyed by entity id.
+   *
+   * Delta suppression only. `equipment` is re-sent as a fresh array on every
+   * full snapshot, and `ReplicationSystem.hasDelta` compares replicated values
+   * with `Object.is`, which is never true for two distinct arrays. Forwarding it
+   * unconditionally would mark every player changed on every tick. The server
+   * does the element-wise compare in `computeDelta` (SnapshotBroadcast.ts:463);
+   * this is the same guard on the receiving side of a full-sync path that has
+   * no server delta stage in front of it.
+   */
+  private readonly _forcedSnapshotEquipmentSignatures = new Map<string, string>();
+
+  private _toForcedNetworkSnapshot(payload: AuthoritativeSnapshotPayload): {
+    tick: number;
+    timestamp: number;
+    ackInputSeq: number;
+    lastProcessedInput?: number;
+    lastProcessedInputTick?: number;
+    entities: Array<{
+      entityId: string;
+      tick: number;
+      transform?: {
+        position: Vec3;
+        rotation?: Vec3;
+      };
+      velocity?: Vec3;
+      replicated?: Record<string, unknown>;
+    }>;
+  } {
+    return {
+      tick: payload.tick,
+      timestamp: payload.timestamp ?? Engine.time.now(),
+      ackInputSeq: payload.ack,
+      ...(typeof payload.lastProcessedInput === 'number' && { lastProcessedInput: payload.lastProcessedInput }),
+      ...(typeof payload.lastProcessedInputTick === 'number' && { lastProcessedInputTick: payload.lastProcessedInputTick }),
+      entities: payload.entities
+        // `position && rotation` was the bug the coordinator's copy already
+        // documents: a partial delta that moved a player but did not turn him
+        // carries no rotation, and the filter threw the whole entity away — the
+        // receiver kept the last position it had. Position alone is the minimum
+        // required for a transform update; absent rotation stays absent so
+        // `ReplicationSystem.applySnapshot` preserves the last-known value
+        // instead of coercing it to zero yaw.
+        .filter((entity) => entity.position)
+        .map((entity) => {
+          const replicated: Record<string, unknown> = {
+            movementState: {
+              ...(entity.isCrouching !== undefined && { isCrouching: entity.isCrouching === true }),
+              ...(entity.isGrounded !== undefined && { isGrounded: entity.isGrounded === true }),
+              ...(entity.isAirborne !== undefined && { isAirborne: entity.isAirborne === true }),
+            },
+          };
+
+          if (entity.isPlayerControlled !== undefined) replicated.isPlayerControlled = entity.isPlayerControlled;
+          if (entity.isBot !== undefined) replicated.isBot = entity.isBot;
+
+          // Authoritative scalars. Presence tests, never defaults: this path
+          // feeds `applyReplicatedState`, which keys off `hasOwnProperty`, so a
+          // forwarded default would overwrite a live value on every full sync.
+          if (entity.health !== undefined) replicated.health = entity.health;
+          if (entity.maxHealth !== undefined) replicated.maxHealth = entity.maxHealth;
+          if (entity.shield !== undefined) replicated.shield = entity.shield;
+          if (entity.maxShield !== undefined) replicated.maxShield = entity.maxShield;
+          if (entity.mana !== undefined) replicated.mana = entity.mana;
+          if (entity.maxMana !== undefined) replicated.maxMana = entity.maxMana;
+          if (entity.moveSpeed !== undefined) replicated.moveSpeed = entity.moveSpeed;
+          if (entity.damageReduction !== undefined) replicated.damageReduction = entity.damageReduction;
+          if (entity.damageMultiplier !== undefined) replicated.damageMultiplier = entity.damageMultiplier;
+          if (entity.attackSpeed !== undefined) replicated.attackSpeed = entity.attackSpeed;
+          if (entity.level !== undefined) replicated.level = entity.level;
+          if (entity.name !== undefined) replicated.name = entity.name;
+          if (entity.dead !== undefined) replicated.dead = entity.dead === true;
+          if (entity.activeWeaponId !== undefined) replicated.activeWeaponId = entity.activeWeaponId;
+
+          if (Array.isArray(entity.equipment)) {
+            const signature = entity.equipment.join(' ');
+            if (this._forcedSnapshotEquipmentSignatures.get(entity.id) !== signature) {
+              this._forcedSnapshotEquipmentSignatures.set(entity.id, signature);
+              replicated.equipment = entity.equipment;
+            }
+          }
+
+          return {
+            entityId: entity.id,
+            tick: payload.tick,
+            transform: {
+              position: entity.position!,
+              rotation: entity.rotation,
+            },
+            velocity: entity.velocity,
+            replicated,
+          };
+        }),
+    };
+  }
+
+  private _emitDerivedEntitySyncEvents(entity: WorldEntity): void {
+    const previous: Partial<WorldEntity> = this._entitySyncCache.get(entity.id) ?? {};
+    const merged: WorldEntity = { ...previous, ...entity };
+    this._entitySyncCache.set(entity.id, merged);
+
+    const equipmentChanged = JSON.stringify(merged.equipment ?? []) !== JSON.stringify(previous.equipment ?? []);
+    const activeWeaponChanged = merged.activeWeaponId !== previous.activeWeaponId;
+    if ((equipmentChanged || activeWeaponChanged) && merged.activeWeaponId) {
+      this.emit('inventory_state_sync', {
+        playerId: entity.id,
+        equipped: merged.equipment,
+        activeSlot: merged.activeWeaponId,
+      });
+    }
+
+    const ammoChanged = merged.currentAmmo !== previous.currentAmmo
+      || merged.reserveAmmo !== previous.reserveAmmo
+      || merged.isReloading !== previous.isReloading
+      || merged.activeWeaponId !== previous.activeWeaponId;
+    if (ammoChanged && merged.activeWeaponId) {
+      this.emit('ammo_state_sync', {
+        playerId: entity.id,
+        weaponId: merged.activeWeaponId,
+        current: merged.currentAmmo,
+        reserve: merged.reserveAmmo,
+        isReloading: merged.isReloading,
+      });
+    }
+
+    const vitalsChanged = merged.health !== previous.health
+      || merged.maxHealth !== previous.maxHealth
+      || merged.shield !== previous.shield
+      || merged.maxShield !== previous.maxShield
+      || merged.mana !== previous.mana
+      || merged.maxMana !== previous.maxMana;
+    if (vitalsChanged) {
+      this.emit('attribute_state_sync', {
+        playerId: entity.id,
+        health: merged.health,
+        maxHealth: merged.maxHealth,
+        shield: merged.shield,
+        maxShield: merged.maxShield,
+        mana: merged.mana,
+        maxMana: merged.maxMana,
+      });
+    }
+  }
+
+  private _emitAuthoritativeGameplayEvent(event: AuthoritativeGameplayEvent): void {
+    switch (event.type) {
+      case 'weapon_equip':
+        this.emit('player_equip', {
+          playerId: event.playerId ?? '',
+          weaponId: event.weaponId ?? 'pistol',
+          equipment: event.equipment ?? [],
+        });
+        break;
+      case 'weapon_reload':
+        this.emit('player_reload', {
+          playerId: event.playerId ?? '',
+          weaponId: event.weaponId ?? 'pistol',
+        });
+        break;
+      case 'player_shoot':
+        this.emit('player_shoot', {
+          shooterId: event.shooterId ?? event.playerId ?? '',
+          origin: event.origin ?? { x: 0, y: 0, z: 0 },
+          direction: event.direction ?? { x: 0, y: 0, z: -1 },
+          hitId: event.hitId ?? null,
+          weapon: event.weaponId ?? 'pistol',
+          shotId: event.shotId,
+        });
+        // Phase 3: the mob result is re-emitted on its own channel so hit
+        // feedback does not have to know that it shares a message with every
+        // shot in the firefight. Guarded on `shooterId` because a hit
+        // confirmation for someone else's bullet would put a crosshair flash
+        // on this client that the player did not earn.
+        if (event.mobHit && event.shotId && (event.shooterId ?? event.playerId) === this._playerId) {
+          this.emit('frontier_pack_hit', {
+            shotId: event.shotId,
+            mobIndex: event.mobHit.mobIndex,
+            mobGeneration: event.mobHit.mobGeneration,
+            mobDistance: event.mobHit.mobDistance,
+            damage: event.mobHit.damage,
+          });
+        }
+        break;
+      case 'use_ability':
+        if (!event.playerId || !event.abilityId) break;
+        this.emit('ability_state_sync', {
+          playerId: event.playerId,
+          abilityId: event.abilityId,
+          cooldown: event.cooldown,
+          movementIntent: event.movementIntent,
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  private _tryReconnect(): void {
+    if (this._reconnectAttempts >= this._maxReconnectAttempts) return;
+    this._reconnectAttempts += 1;
+    const delay = Math.min(1000 * Math.pow(2, this._reconnectAttempts - 1), 10000);
+    this._reconnectTimer = Engine.timer.setTimeout(() => {
+      gameBus.emit('networkLifecycle', {
+        source: 'MultiplayerClient',
+        state: 'reconnect_attempt',
+        detail: String(this._reconnectAttempts),
+        playerId: this._playerId,
+        roomId: this._roomId,
+      });
+      this._doConnect();
+    }, delay);
+  }
+
+  private _resetSessionCaches(): void {
+    this._entitySyncCache.clear();
+    // Same reason as `_entitySyncCache`: a stale signature suppresses the first
+    // real equipment change after a reconnect, so the remote avatar would keep
+    // rendering the dead session's gear until the player changed weapons twice.
+    this._forcedSnapshotEquipmentSignatures.clear();
+    this._lastLobbyState = null;
+    this._lastGameStartMap = null;
+    this._lastRoundState = null;
+    this._lastAuthoritativeSnapshot = null;
+    this._lastAuthoritativeSnapshotAt = 0;
+    this._lastValidSnapshotTick = null;
+    this._lastEmptySnapshotRecoveryAt = 0;
+    this._pendingEmptySnapshotRecovery = false;
+    this._recentIncoming = [];
+    this._incomingPacketTimes = [];
+    this._outgoingPacketTimes = [];
+    this._lastWorldDeltaAt = 0;
+    this._interpolationDelayMs = 0;
+  }
+
+  private _startPing(): void {
+    this._stopPing();
+    this._pingInterval = Engine.timer.setInterval(() => {
+      this._lastPingTs = Engine.time.now();
+      // `ts` is in THIS client's clock domain — and that domain is not stable:
+      // `Engine.time.now()` is the deterministic sim clock once the determinism
+      // shim is installed, and `Date.now()` before that. The server cannot
+      // subtract either from its own epoch (doing so displayed the raw epoch as
+      // "ping" for any shimmed client), so the RTT the server reports is the one
+      // WE measured from the last PONG echo — a same-domain subtraction — sent
+      // along as a number the server does not have to interpret.
+      this._send({ type: 'PING', ts: this._lastPingTs, rtt: this._rtt });
+    }, 2000);
+  }
+
+  private _stopPing(): void {
+    if (this._pingInterval) {
+      Engine.timer.clearInterval(this._pingInterval);
+      this._pingInterval = null;
+    }
+  }
+
+  private parseMovementIntent(raw: unknown): { horizontalImpulse: number; direction: Vec3 } | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const candidate = raw as {
+      horizontalImpulse?: unknown;
+      direction?: Partial<Vec3>;
+    };
+    if (typeof candidate.horizontalImpulse !== 'number') return undefined;
+    const direction = candidate.direction;
+    if (!direction || typeof direction.x !== 'number' || typeof direction.y !== 'number' || typeof direction.z !== 'number') {
+      return undefined;
+    }
+    return {
+      horizontalImpulse: candidate.horizontalImpulse,
+      direction: { x: direction.x, y: direction.y, z: direction.z },
+    };
+  }
+
+  /** Register the world runtime coordinator so teardown can clean up remote players. */
+  public setClientWorldRuntimeCoordinator(coordinator: { cleanupRemotePlayers?: () => void } | null): void {
+    this._clientWorldRuntimeCoordinator = coordinator;
+  }
+
+  public teardownEntityRegistry(): void {
+    if (this._clientWorldRuntimeCoordinator) {
+      try {
+        (this._clientWorldRuntimeCoordinator as any).cleanupRemotePlayers?.();
+      } catch (err) {
+        console.error('[MultiplayerClient] Error in cleanupRemotePlayers', err);
+      }
+    }
+    this._resetSessionCaches();
+    this.emit('entity_registry_teardown', { timestamp: Engine.time.now() });
+    gameBus.emit('networkLifecycle', {
+      source: 'MultiplayerClient',
+      state: 'entity_registry_teardown',
+      playerId: this._playerId,
+      roomId: this._roomId,
+    });
+  }
+
+  public sendPlayerFire(command: Omit<PlayerFireCommand, 'type'>): void {
+    this._send({
+      type: 'PLAYER_FIRE',
+      ...command,
+    });
+  }
+
+  public sendPlayerReload(command: Omit<PlayerReloadCommand, 'type'>): void {
+    this._send({
+      type: 'PLAYER_RELOAD',
+      ...command,
+    });
+  }
+
+  public sendWeaponSwitch(command: Omit<WeaponSwitchCommand, 'type'>): void {
+    this._send({
+      type: 'WEAPON_SWITCH',
+      ...command,
+    });
+  }
+
+  private _send(message: ClientToServerMessage): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this._outgoingPacketTimes.push(Date.now());
+      this.ws.send(JSON.stringify(message));
+    }
+  }
+}
