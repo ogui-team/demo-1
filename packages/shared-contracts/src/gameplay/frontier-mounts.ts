@@ -38,8 +38,6 @@
  * Both sides need the same stat definitions and gear tables.
  */
 
-import type { EnemyVariantId } from './enemy-variants';
-
 /** Mount variant — which creature the player rides. */
 export type MountVariantId =
   | 'frontier-strider'      // Ostrich-like, balanced
