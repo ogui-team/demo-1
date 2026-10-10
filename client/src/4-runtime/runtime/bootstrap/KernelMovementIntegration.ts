@@ -335,10 +335,6 @@ export class KernelMovementIntegration {
     };
   }
 
-  bindMesh(handle: EntityHandle, mesh: THREE.Mesh): void {
-    this.meshBindingTable.bind(`kernel_handle_${handle}`, handle, mesh);
-  }
-
   bindEntityMesh(entityId: string, handle: EntityHandle, mesh: THREE.Mesh): void {
     this.meshBindingTable.bind(entityId, handle, mesh);
   }
