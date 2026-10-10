@@ -133,6 +133,48 @@ then a syntactically broken `AureliaFrontierWorldBuilder.ts` head). They landed
 it during this session; the tree is coherent again and the four suites that
 were transiently red are green.
 
+## DEPLOYED TO HETZNER — 2026-10-10 (commit 05a8369)
+
+Live: `167.233.238.54`, systemd unit `game-server` (root, `/opt/game-server`,
+HTTP+WS on 0.0.0.0:8080, served from `/opt/game-server/client/dist`).
+Deployed content = **commit `05a8369`** (pushed to `origin/main`), which is the
+verified suite state plus two fixes made during the deploy:
+
+1. `f2399bf` — dropped an unused `EnemyVariantId` import in `frontier-mounts.ts`
+   that broke the CLIENT build (TS6133 under noUnusedLocals).
+2. `05a8369` — **the disk-filler.** Three diagnostics logged once per tick per
+   session (60 Hz): `DiagnosticsHelper.dumpWorldState`, `logSnapshotAudit`, and
+   the `[SERVER_SNAPSHOT_PREPARE]` log in GameSession. A persistent frontier
+   outlives its population by design, so an abandoned one ticks forever. All
+   three are now behind `SNAPSHOT_AUDIT=1` (default off, module-load read); the
+   empty-world FATAL stays on but throttled to one per minute. Guard:
+   `test/server/DiagnosticsAuditFlag.test.ts` (3 cases, mutation-checked).
+
+**Rollback:** on the box, `/opt/game-server/dist-bundle.bak-20261010-182316`
+and `client.bak-20261010-182316` hold the previous install.
+
+### Two remaining server-side issues (NOT fixed — they are box configuration, not code)
+
+1. **UFW/kernel noise.** After the deploy the box still logs ~10 bytes/s from
+   `[UFW BLOCK]` entries and AppArmor denials — the box is being port-scanned
+   heavily. At the old rate that alone is ~1 GB/day; today's 16 GB fill was the
+   GAME SPAM (fixed), but a scan burst would eat the disk again. Fix on the box:
+   `ufw limit` / disable logging of blocked packets (`/etc/rsyslog.d` filter, or
+   `ufw logging off`), and consider fail2ban. Verified growth after the fix:
+   **271 bytes in 25 s** (was ~30 KB/s).
+2. **Two junk files in /opt/game-server** named after sentence fragments
+   ("can be applied immediately.", "hop gives developers fast, composable…") —
+   debris from a heredoc accident in an earlier session. Harmless; deletable.
+
+### Security
+The Hetzner root password was shared in chat for this deploy. **Rotate it** —
+it is in the transcript now.
+
+Local re-upload artifact: `game-server-deploy-new.tar.gz` (untracked, 3 MB).
+Rebuild with: `npm run dev:contracts && npm --prefix server run build:prod &&
+npm --prefix client run build`, then package `dist-bundle/` + `client/dist/`
+(the server's `DataPaths` keeps world saves on the box — never ship `data/`).
+
 ## HOUSEKEEPING
 
 - Nothing committed. `git status` is dirty with this session's work *and* the
