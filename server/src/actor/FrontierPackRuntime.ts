@@ -278,30 +278,74 @@ export const ALIVE_MOB_DAMAGE: { readonly died: false } = Object.freeze({ died: 
  * exists to avoid.
  */
 /**
- * PATROL — the deliberate counterpart to the orbit this replaces.
+/**
+ * HERD — the deliberate counterpart to the orbit this replaces.
  *
  * A member used to advance its own `wanderPhase` by `dt * 0.35`. That is a
  * CLOCK, not a destination: `isPositionUsable` can hold a mob on a collider
- * while the clock keeps running, so its phase and its position drift apart and
- * it ends up somewhere arbitrary relative to its own goal — and every member
- * of a zone was on its own circle regardless. From the player's side that
- * reads as a zone of independently spinning props, which is the same gap the
- * client's pack system already closed.
+ * while the clock keeps running, so its phase and its position drift apart
+ * and it ends up somewhere arbitrary relative to its own goal — and every
+ * member of a zone was on its own circle regardless. From the player's side
+ * that reads as a zone of independently spinning props, which is the same
+ * gap the client's pack system already closed.
  *
- * A patrol needs a destination the group SHARES, and it may only advance once
- * the group has actually arrived. Both are decisions, not tuning values.
+ * The replacement keeps the two things that were right about that fix — the
+ * destination is SHARED, and it may only advance once the group has actually
+ * arrived — and drops the shape, which was never a decision and reads as a
+ * robot on rails: a fixed radius plus an angle advancing in order is a
+ * circle BY CONSTRUCTION, and it was reported as exactly that in playtest.
+ * Here the shared point is drawn at random inside the zone and the radius
+ * varies with the draw, so the walk from one point to the next is a chord
+ * across the zone rather than an arc around it. The group grazes; it does
+ * not orbit.
  */
-const PATROL_POINTS = 6;
-/** Metres from a member's own leg that counts as arriving at it. */
-const PATROL_ARRIVAL_RADIUS_METERS = 1.6;
+/** Metres from a member's own place in the herd that counts as arrived. */
+const PATROL_ARRIVAL_RADIUS_METERS = 2.5;
 /**
- * How far a member may sit from its zone's shared leg ANGLE, in radians.
+ * How much of the zone's radius a herd point may sit from its centre.
  *
- * The RADIUS stays per-mob (`wanderRadius`), so members are already spread
- * outward from the centre and cannot stack on one point; this only staggers
- * the rank so the formation does not read as a perfect radial line of props.
+ * An annulus, not the full disc. A point at the centre is reachable from
+ * every direction at once and collapses the formation onto one coordinate;
+ * a point on the boundary invites the group to press into the leash. The
+ * band leaves the herd room to stand around the point in every case, and
+ * it is what keeps the walk legible — a point that never varies its
+ * distance from the centre is a circle again.
  */
-const PATROL_SPREAD_RADIANS = 0.22;
+const PATROL_TARGET_INNER_FRACTION = 0.35;
+const PATROL_TARGET_OUTER_FRACTION = 0.8;
+/**
+ * How far the point may move in one step, in metres.
+ *
+ * This is the knob that decides whether the herd can ever assemble. A point
+ * drawn anywhere in the zone is a leg of up to 60 m, and a member covers
+ * roughly 1.05 m per second at wander speed — about a minute, during which
+ * the leg timeout has already fired twice. Measured, not estimated.
+ *
+ * 14 m is a little over ten seconds of walking for the farthest member, so a
+ * normal leg finishes well inside the timeout and the timeout stays what it
+ * was written to be: a floor for a herd that can never assemble, not the
+ * normal cadence.
+ */
+const PATROL_STEP_INNER_METERS = 6;
+const PATROL_STEP_OUTER_METERS = 14;
+/**
+ * Longest the herd may hold one point before moving on anyway.
+ *
+ * The advance otherwise waits for every member, and a member pinned on a
+ * collider never arrives — `isPositionUsable` is exactly what does that
+ * pinning — so without this the whole zone would stand still behind one
+ * stuck body for the rest of the session. A floor on the wait, not the
+ * normal cadence: an unobstructed herd leaves on arrival.
+ */
+const PATROL_LEG_TIMEOUT_SECONDS = 40;
+/**
+ * One zone's shared herd point, and how long it has been held.
+ *
+ * Per ZONE and deliberately not per mob: a per-mob point is the independent
+ * wander this replaced, which reads as a field of props each going
+ * somewhere else.
+ */
+type HerdPoint = { x: number; z: number; waited: number };
 /** Fallback centre for a mob whose zone has already been removed. */
 const ORIGIN_XZ: Vec3 = { x: 0, y: 0, z: 0 };
 
@@ -309,26 +353,18 @@ export class FrontierPackRuntime {
   private readonly ports: FrontierPackRuntimePorts;
   private readonly zones: PackZone[] = [];
   /**
-   * One shared patrol cursor per ZONE, deliberately not per mob.
-   *
-   * A per-mob cursor is the orbit this replaced. The anchor is the zone's own
-   * `center`, which is authored into the world and fixed for the session, so
- * the route is the same for every peer holding the same zones and the
-   * determinism hash sees the same walk.
-   */
-  private readonly zonePatrol = new Map<string, { index: number; stamp: number; phase: number }>();
   /**
-   * Monotonic sweep counter for the patrol.
+   * One shared herd point per ZONE, deliberately not per mob.
    *
-   * Deliberately NOT the clock: `tick` can be called at any cadence, and the
-   * stamp only has to answer "has this zone already stepped this sweep".
+   * Drawn from `ports.random` — the injected SEEDED rng, never `Math.random`,
+   * which this module forbids — so two peers holding the same zones and the
+   * same stream walk the same route and the determinism hash agrees. The
+   * anchor for the draw is the zone's own `center`, authored into the world
+   * and fixed for the session.
    */
-  private patrolTick = 0;
+  private readonly zonePatrol = new Map<string, HerdPoint>();
   /**
- * The widest `wanderRadius` currently alive in each zone, recomputed every
-   * sweep. The outermost member sets the beat — see the advance guard below.
-   */
-  private readonly zoneOuterRadius = new Map<string, number>();
+  /**
 
   /** Stable index -> mob. The authoritative identity map. */
   private readonly mobs = new Map<number, FrontierPackMob>();
@@ -455,19 +491,131 @@ export class FrontierPackRuntime {
   }
 
   /**
-   * The zone's shared patrol cursor, created on first use.
+  /**
+   * The zone's shared herd point, created on first use.
    *
-   * The phase is derived from the zone's own centre so two zones at the same
-   * radius do not visibly march in lockstep, and so it is stable across a
-   * save/restore rather than depending on the order zones were first touched.
+   * The first point is drawn straight into the annulus (see `pickHerdPoint`),
+   * so a zone never starts its herd at the centre — the one place a grazing
+   * herd is never kept — and every later point steps from the current one.
    */
-  private patrolCursorFor(zoneId: string, centre: Vec3): { index: number; stamp: number; phase: number } {
+  private herdPointFor(zoneId: string, centre: Vec3, zoneRadius: number): HerdPoint {
     const existing = this.zonePatrol.get(zoneId);
     if (existing) return existing;
-    const created = { index: 0, stamp: -1, phase: Math.atan2(centre.z, centre.x) };
+    const created: HerdPoint = { x: centre.x, z: centre.z, waited: 0 };
+    // Placed here rather than left at the centre: the centre is outside the
+    // annulus every later point is kept inside, and a member walking to the
+    // centre is a member walking to the one place the herd never grazes.
+    this.pickHerdPoint(created, centre, zoneRadius, true);
     this.zonePatrol.set(zoneId, created);
     return created;
   }
+
+  /**
+   * Read-only view of the point a zone is currently walking to.
+   *
+   * Exposed because it is DERIVED state and otherwise unobservable from
+   * outside the runtime: the mob snapshots carry positions only, and no
+   * authored field names a destination.
+   */
+  getHerdPoint(zoneId: string): { x: number; z: number } | undefined {
+    const herd = this.zonePatrol.get(zoneId);
+    return herd ? { x: herd.x, z: herd.z } : undefined;
+  }
+
+  /**
+   * Redraw this zone's herd point: a random angle and a random radius inside
+   * the zone's annulus, both from the injected seeded RNG.
+   *
+   * A candidate is redrawn while `isPositionUsable` rejects it, because a
+   * point inside a collider is a goal no member can reach — which is the
+   * stuck herd the leg timeout exists to cover, avoided at the source
+   * instead. If every draw is refused the old point is held: it is known to
+   * be reachable, and a fallback coordinate is not.
+   */
+  private pickHerdPoint(
+    herd: HerdPoint,
+    centre: Vec3,
+    zoneRadius: number,
+    first: boolean,
+  ): void {
+    const inner = PATROL_TARGET_INNER_FRACTION * zoneRadius;
+    const outer = PATROL_TARGET_OUTER_FRACTION * zoneRadius;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const angle = this.ports.random() * Math.PI * 2;
+      // The FIRST point may land anywhere in the annulus — it has no history
+      // to step from. Every later point steps from the one the herd is at,
+      // because a herd that teleports its grazing target across the zone
+      // leaves the slowest member permanently behind.
+      const magnitude = first
+        ? inner + this.ports.random() * (outer - inner)
+        : PATROL_STEP_INNER_METERS +
+          this.ports.random() * (PATROL_STEP_OUTER_METERS - PATROL_STEP_INNER_METERS);
+      const x = (first ? centre.x : herd.x) + Math.cos(angle) * magnitude;
+      const z = (first ? centre.z : herd.z) + Math.sin(angle) * magnitude;
+      // Rejected rather than clamped: a point pulled back inside the annulus
+      // would pile steps up on the boundary and herd the group against it.
+      const r = Math.hypot(x - centre.x, z - centre.z);
+      if (r < inner || r > outer) continue;
+      if (this.ports.isPositionUsable({ x, y: centre.y, z }, 1)) {
+        herd.x = x;
+        herd.z = z;
+        return;
+      }
+    }
+    // Every candidate was refused. Holding the old point is the safe answer:
+    // it is known to be reachable, whereas a fallback coordinate is not.
+  }
+
+  /**
+   * Redraw a zone's herd point once MOST of the zone has arrived — or once the
+   * leg timeout fires.
+   *
+   * A separate pass rather than a check inside the wander goal, and that is
+   * load-bearing: a check in the goal runs once per MEMBER, so the first
+   * member of a sweep would see `members === 1`, count itself as arrived, and
+   * move the goal out from under the rest of the zone every single tick.
+   * Counting the zone first and then deciding is the only order in which
+   * "everyone is here" is a statement about the zone at all.
+   */
+  private advanceHerds(dtSeconds: number): void {
+    const arrivalSq = PATROL_ARRIVAL_RADIUS_METERS * PATROL_ARRIVAL_RADIUS_METERS;
+    for (const zone of this.zones) {
+      const herd = this.zonePatrol.get(zone.id);
+      if (!herd) continue;
+
+      let members = 0;
+      let arrived = 0;
+      for (const mob of this.mobs.values()) {
+        if (mob.zoneId !== zone.id || mob.state !== 'wander') continue;
+        members += 1;
+        // Each member's own place in the herd, NOT the point itself: a member
+        // stands around the point, so measuring it against the point would
+        // call the outer ring arrived while it is still walking in.
+        const dx = herd.x + Math.cos(mob.wanderPhase) * mob.wanderRadius - mob.position.x;
+        const dz = herd.z + Math.sin(mob.wanderPhase) * mob.wanderRadius - mob.position.z;
+        // <= and not <: integrate stops a member at distance <= stopRange,
+        // and stopRange IS the arrival radius, so every member settles at
+        // EXACTLY this distance. With a strict comparison nobody in the whole
+        // zone ever counted as arrived and the herd only ever moved on the leg
+        // timeout — measured at two moves in fifty seconds, which is standing
+        // still. The boundary case is the normal case here.
+        if (dx * dx + dz * dz <= arrivalSq) arrived += 1;
+      }
+
+      // Nobody is wandering here. Hold the point: an empty zone should not
+      // burn RNG on a destination nobody is walking to.
+      if (members === 0) continue;
+
+      herd.waited += dtSeconds;
+      // Most of the herd, not all of it: see the block header for why.
+      const assembled = arrived * 4 >= members * 3;
+      if (!assembled && herd.waited < PATROL_LEG_TIMEOUT_SECONDS) continue;
+
+      this.pickHerdPoint(herd, zone.center, zone.radius, false);
+      herd.waited = 0;
+    }
+  }
+
 
   getMobCount(): number {
     return this.mobs.size;
@@ -499,14 +647,6 @@ export class FrontierPackRuntime {
    * implementations honest about it.
    */
   tick(dt: number): void {
-    this.patrolTick += 1;
-    // One pass, in the patrol's own sweep counter, so the outermost member is
-    // known before any wander goal is resolved.
-    this.zoneOuterRadius.clear();
-    for (const mob of this.mobs.values()) {
-      const widest = this.zoneOuterRadius.get(mob.zoneId) ?? 0;
-      if (mob.wanderRadius > widest) this.zoneOuterRadius.set(mob.zoneId, mob.wanderRadius);
-    }
     if (this.zones.length === 0) {
       // A world with no zones has no mobs — but they still have to be RELEASED.
       //
@@ -525,6 +665,11 @@ export class FrontierPackRuntime {
     for (const mob of this.mobs.values()) {
       this.decideState(mob, players, dt);
     }
+
+    // After `decideState`, so it counts the members that are actually
+    // wandering this tick, and before integration, so the point a member
+    // walks to this tick is the one just decided on.
+    this.advanceHerds(dt);
 
     this.resolveSeparation();
 
@@ -687,7 +832,17 @@ export class FrontierPackRuntime {
       // 5.3 m) at 8.19 m, nearly 2 m out. Widening the step lets a member satisfy
       // the floor WITHOUT leaving its ring — which is exactly what the radius test
       // measures. The two changes are pinned by two different tests.
-      wanderRadius: 4 + ((index % 7) * 2.2),
+      // How far this member stands FROM THE HERD POINT, not from the zone
+      // How far this member stands FROM THE HERD POINT, not from the zone
+      // centre. The point itself moves inside the zone; this only decides the
+      // size of the ring the group forms around it, and `wanderPhase` decides
+      // where in that ring.
+      //
+      // The floor of 4 m is derived, not tuned: eight members share the golden
+      // angle, so at 4 m the arc between neighbours is 2*PI/8 * 4 = 3.1 m —
+      // exactly the separation floor. Below that the inner ring is pushed off
+      // its own place and the herd never counts as arrived.
+      wanderRadius: 4 + ((index % 5) * 1.3),
       // Resolved here, once, because a mob's behaviour is a property of the
       // mob and not of the tick that happens to be looking at it.
       skillId: getPackSkillForArchetype(archetype.id),
@@ -1155,53 +1310,24 @@ export class FrontierPackRuntime {
         stopRange = 1.0;
         break;
       default: {
-        // PATROL. See `PATROL_POINTS` above.
+        // HERD. See the PATROL block at the top of the file.
         //
-        // The destination is the ZONE centre offset by this mob's own
-        // `wanderRadius`, so every member keeps the distance from the centre it
-        // was authored at and nothing is dragged out of its spawn ring — while
-        // the ANGLE is shared by the whole zone. That is the entire feature:
-        // the group turns together and walks the same leg, at different
-        // distances out. A rank, instead of a zone of spinning props.
-        const centre = this.zoneCenterFor(mob.zoneId);
-        const cursor = this.patrolCursorFor(mob.zoneId, centre);
-        // `wanderPhase` is the mob's authored golden-angle spread. It now
-        // STAGGERS the rank and is no longer advanced here — advancing it is
-        // what made the old orbit a clock rather than a route.
-        const legAngle =
-          (cursor.index / PATROL_POINTS) * Math.PI * 2 +
-          cursor.phase +
-          Math.cos(mob.wanderPhase) * PATROL_SPREAD_RADIANS;
-        const targetX = centre.x + Math.cos(legAngle) * mob.wanderRadius;
-        const targetZ = centre.z + Math.sin(legAngle) * mob.wanderRadius;
-
-        // Advance the SHARED cursor, AT MOST ONCE PER ZONE PER SWEEP.
+        // The destination is the zone's SHARED point, offset by this member's
+        // own authored place in the herd. The offset is what stops the group
+        // collapsing onto one coordinate: every member has a different
+        // `wanderPhase` (the golden-angle spread, never advanced here —
+        // advancing it is what made the old orbit a clock rather than a route),
+        // so they arrive as a ring around the point instead of a stack on it.
         //
-        // The stamp is what stops a zone collapsed on its leg from advancing
-        // once per member and tearing through the circuit in a frame. It is
-        // also why the advance is no longer `+= dt * 0.35`: a clock keeps
-        // running while `isPositionUsable` holds a mob on a collider, so the
-        // rank could only ever stay in step if every member happened to be
-        // free. Arriving first means the beat waits for the rank.
-        const arrivedSq =
-          (targetX - mob.position.x) * (targetX - mob.position.x) +
-          (targetZ - mob.position.z) * (targetZ - mob.position.z);
-        // The OUTERMEST member sets the beat.
-        //
-        // Advancing on ANY arrival let an inner member — which reaches its leg
-        // in a third of the time — turn the leg over three times for every one
-        // the outer ring completes, and the rank tore apart with the inner
-        // members perpetually chasing a goal that had already moved on. Only
-        // the widest member may step the cursor, so the group advances at the
-        // pace of whoever has the farthest to walk: the only cadence that
-        // leaves nobody behind.
-        const outerRadius = this.zoneOuterRadius.get(mob.zoneId) ?? mob.wanderRadius;
-        if (arrivedSq < PATROL_ARRIVAL_RADIUS_METERS * PATROL_ARRIVAL_RADIUS_METERS &&
-            mob.wanderRadius >= outerRadius - 1e-4 &&
-            cursor.stamp !== this.patrolTick) {
-          cursor.stamp = this.patrolTick;
-          cursor.index = (cursor.index + 1) % PATROL_POINTS;
-        }
+        // No advance logic here on purpose: see `advanceHerds` for why.
+        const zoneInfo = this.zones.find((z) => z.id === mob.zoneId);
+        const herd = this.herdPointFor(
+          mob.zoneId,
+          this.zoneCenterFor(mob.zoneId),
+          zoneInfo ? zoneInfo.radius : 0,
+        );
+        const targetX = herd.x + Math.cos(mob.wanderPhase) * mob.wanderRadius;
+        const targetZ = herd.z + Math.sin(mob.wanderPhase) * mob.wanderRadius;
 
         goal = { x: targetX, y: mob.position.y, z: targetZ };
         stopRange = PATROL_ARRIVAL_RADIUS_METERS;

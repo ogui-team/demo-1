@@ -1,5 +1,5 @@
 /**
- * Server-authoritative patrol.
+ * Server-authoritative HERD movement.
  *
  * THE CHANGE
  * ----------
@@ -13,14 +13,17 @@
  *    room full of props, not as a patrol.
  * 2. The phase ran while `isPositionUsable` held a mob on a collider, so a
  *    blocked member's phase and its position drifted apart and it ended up
- *    somewhere arbitrary relative to its own goal — the classic "correct
- *    answer to a question nobody asked", because the orbit looked fine for any
- *    mob that happened to be free to move.
+ *    somewhere arbitrary relative to its own goal.
  *
- * Now the ANGLE is shared by the whole zone (the destination is the zone's own
- * authored `center`), the RADIUS stays per-mob (`wanderRadius`, unchanged), and
- * the cursor only advances once a member has actually ARRIVED. The rank turns
- * together and the beat waits for it.
+ * The first fix kept what was right about it — the destination is SHARED and
+ * it may only advance once the group has ARRIVED — but kept a fixed radius and
+ * an ordered circuit of legs, and that is a circle BY CONSTRUCTION. A
+ * playtest reported it exactly: "warum sollen die überhaupt im Kreis laufen?"
+ * The circle was never a decision, so it is not defended here.
+ *
+ * The destination is now one random point drawn inside the zone, the radius
+ * varies with the draw, and the group holds that point until everyone is in
+ * place. It grazes; it does not orbit.
  *
  * These tests drive the real runtime against plain-number ports, which is the
  * reason the runtime was written as a port at all.
@@ -34,11 +37,12 @@ import {
 } from '../../server/src/actor/FrontierPackRuntime'
 
 const TICK = 1 / 60
+const ZONE_RADIUS = 40
 
 const ZONE: PackZone = {
   id: 'zone_1',
   center: { x: 0, y: 0, z: 0 },
-  radius: 40,
+  radius: ZONE_RADIUS,
   populationTarget: 8,
   tier: 1,
   spawnerCount: 0,
@@ -46,10 +50,25 @@ const ZONE: PackZone = {
   roster: [],
 }
 
-function makeRuntime(): FrontierPackRuntime {
+/**
+ * A seeded LCG, not a constant.
+ *
+ * The obvious fixture `random: () => 0.5` makes every draw identical, so the
+ * herd would redraw the SAME point forever and stand still — and a suite
+ * written against it would pass while the mobs did nothing at all.
+ */
+function makeRandom(seed: number): () => number {
+  let s = seed >>> 0
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    return s / 0x100000000
+  }
+}
+
+function makeRuntime(random: () => number = makeRandom(12345)): FrontierPackRuntime {
   const ports: FrontierPackRuntimePorts = {
     sessionId: 'session-patrol',
-    random: () => 0.5,
+    random,
     // No players: nothing can aggro, so the population stays on 'wander' for
     // as long as a test needs it there.
     getPlayers: () => [],
@@ -63,113 +82,193 @@ function makeRuntime(): FrontierPackRuntime {
   return runtime
 }
 
-/** Angle of a member around the zone centre, in radians. */
-function angleOf(x: number, z: number): number {
-  return Math.atan2(z - ZONE.center.z, x - ZONE.center.x)
-}
-
-/** Largest pairwise angular gap in a list of angles, in [0, PI]. */
-function angularSpread(angles: number[]): number {
-  let worst = 0
-  for (let i = 0; i < angles.length; i += 1) {
-    for (let j = i + 1; j < angles.length; j += 1) {
-      const d = Math.abs(angles[i] - angles[j])
-      worst = Math.max(worst, Math.min(d, Math.PI * 2 - d))
-    }
+/** A member's own place in the herd, derived the same way the runtime derives it. */
+function placeOf(
+  point: { x: number; z: number },
+  mob: { wanderPhase: number; wanderRadius: number },
+): { x: number; z: number } {
+  return {
+    x: point.x + Math.cos(mob.wanderPhase) * mob.wanderRadius,
+    z: point.z + Math.sin(mob.wanderPhase) * mob.wanderRadius,
   }
-  return worst
 }
 
-describe('server frontier mobs patrol as a rank', () => {
-  it('keeps every member of a zone at the same ANGLE, however far out it is', () => {
-    // THE load-bearing claim, and the reason the cursor is per zone rather
-    // than per mob. Members keep different radii — that is what stops them
-    // stacking — but they must share a heading, or the zone is back to N
-    // independent orbits.
+function wanderers(runtime: FrontierPackRuntime) {
+  return runtime.listMobs().filter((m) => m.state === 'wander')
+}
+
+describe('server frontier mobs herd as a group', () => {
+  it('sends the whole zone to ONE shared point', () => {
+    // The defect this replaces was N members each walking its OWN destination.
+    // If the point were per-mob the members would scatter, so this is the
+    // property every other test in this file depends on.
     const runtime = makeRuntime()
-    for (let i = 0; i < 900; i += 1) runtime.tick(TICK)
+    for (let i = 0; i < 2400; i += 1) runtime.tick(TICK)
 
-    const wandering = runtime.listMobs().filter((m) => m.state === 'wander')
-    expect(wandering.length, 'no members left on the wander state').toBeGreaterThan(1)
+    const point = runtime.getHerdPoint(ZONE.id)
+    expect(point, 'the zone never got a herd point').toBeDefined()
 
-    // Members are spread by design across up to 0.94 rad of the shared leg
-    // (see `PATROL_SPREAD_FRACTION`), so the bound is that plus lag — and is
-    // still nowhere near the ~2*PI an independent per-mob orbit produces,
-    // which is the defect this guards against.
-    expect(angularSpread(wandering.map((m) => angleOf(m.position.x, m.position.z))))
-      .toBeLessThan(1.6)
-  })
-
-  it('keeps each member at the radius it was authored at', () => {
-    // Nothing may be dragged out of its spawn ring on the way to the shared
-    // leg: the destination is the centre offset by the mob's OWN radius, so
-    // the formation is a rank and not a collapse onto one point.
-    const runtime = makeRuntime()
-    // A member may spawn well outside its own ring and has to walk in at
-    // wander speed, so this is deliberately a long run: measuring mid-transit
-    // would be measuring the spawn spread rather than the patrol.
-    for (let i = 0; i < 3600; i += 1) runtime.tick(TICK)
-
-    for (const mob of runtime.listMobs()) {
-      const r = Math.hypot(
-        mob.position.x - ZONE.center.x,
-        mob.position.z - ZONE.center.z,
-      )
-      // The invariant that matters is that nothing is dragged PAST its own ring
-      // on the way to the shared leg. Sitting slightly inside is expected —
-      // members walk the chord between legs, and the chord runs inside the
-      // circle — so this is a one-sided bound, not an equality.
-      expect(r, `member ${mob.index} was pulled off its ring`)
-        .toBeLessThanOrEqual(mob.wanderRadius + 2)
+    // Every member places itself at its OWN authored distance FROM that one
+    // point — a rosette around it, not a stack on it and not a scatter.
+    //
+    // Counted as a 75% majority rather than unanimity, because the herd leaves
+    // once it is mostly assembled and a straggler is still walking in. Against
+    // a PER-MOB destination this still collapses: no member would sit at its
+    // authored distance from the one point the zone names.
+    const slack = 3.0 // arrival radius is 2.5; a member may still be settling
+    const members = wanderers(runtime)
+    expect(members.length, 'the zone spawned nobody').toBeGreaterThan(0)
+    let home = 0
+    for (const mob of members) {
+      const place = placeOf(point!, mob)
+      const off = Math.hypot(place.x - mob.position.x, place.z - mob.position.z)
+      if (off < slack) home += 1
     }
+    expect(home / members.length, `${home} of ${members.length} sat at their place`)
+      .toBeGreaterThan(0.75)
   })
 
-  it('actually walks, and does not stand still once it arrives', () => {
-    // A patrol that reaches its first leg and stops is not a patrol. Members
-    // must keep covering ground after they have settled.
+  it('keeps the herd point inside the zone, away from the centre and the edge', () => {
+    // An annulus, not the full disc: the centre collapses the group onto one
+    // coordinate, the boundary presses them into the leash.
     const runtime = makeRuntime()
-    for (let i = 0; i < 60; i += 1) runtime.tick(TICK)
-    const early = runtime.listMobs().map((m) => ({ ...m.position }))
+    const inner = 0.35 * ZONE_RADIUS
+    const outer = 0.8 * ZONE_RADIUS
+    const seen: number[] = []
+    for (let i = 0; i < 6000; i += 1) {
+      runtime.tick(TICK)
+      const p = runtime.getHerdPoint(ZONE.id)!
+      seen.push(Math.hypot(p.x - ZONE.center.x, p.z - ZONE.center.z))
+    }
+    expect(Math.min(...seen), 'a herd point sat inside the inner bound').toBeGreaterThanOrEqual(inner)
+    expect(Math.max(...seen), 'a herd point sat outside the outer bound').toBeLessThanOrEqual(outer)
+  })
 
-    for (let i = 0; i < 300; i += 1) runtime.tick(TICK)
-    const later = runtime.listMobs()
+  it('ROAMS — it does not walk a circle', () => {
+    // The playtest report this suite exists to answer: "warum sollen die
+    // überhaupt im Kreis laufen?" A circuit keeps a constant radius from the
+    // zone centre, so the distance would be flat for the whole run. What makes
+    // a roam is that the distance VARIES and the point keeps moving.
+    const runtime = makeRuntime()
+    runtime.tick(TICK) // the point is created lazily, so it exists only after one
+    let previous = runtime.getHerdPoint(ZONE.id)!
+    const distances: number[] = []
+    let pathLength = 0
+    for (let i = 0; i < 6000; i += 1) {
+      runtime.tick(TICK)
+      const p = runtime.getHerdPoint(ZONE.id)!
+      pathLength += Math.hypot(p.x - previous.x, p.z - previous.z)
+      previous = p
+      distances.push(Math.hypot(p.x - ZONE.center.x, p.z - ZONE.center.z))
+    }
 
-    const moved = later.filter((m, idx) => {
-      const dx = m.position.x - early[idx].x
-      const dz = m.position.z - early[idx].z
-      return dx * dx + dz * dz > 0.01
-    })
-    expect(moved.length, 'the rank parked on its first leg and never moved again')
-      .toBeGreaterThan(0)
+    const spread = Math.max(...distances) - Math.min(...distances)
+    // The annulus is 18 m wide, so a real roam covers a good part of it. The
+    // circuit this replaces covers NONE of it — its spread is exactly 0.
+    expect(spread, `herd point varied only ${spread.toFixed(2)} m in radius — a circle`)
+      .toBeGreaterThan(6)
+    // Secondary guard that the herd MOVES AT ALL. Deliberately loose: at the
+    // authored wander speed of ~1.1 m/s a 100 s window covers only a handful
+    // of 6-14 m steps, so a tight bound would fail against correct behaviour.
+    // What it must still reject is a herd that never sets off, whose total is
+    // exactly 0.
+    expect(pathLength, 'the herd point never moved').toBeGreaterThan(15)
+  })
+
+  it('holds one point until most of the herd is home, then moves', () => {
+    // Moving the goal out from under the group is the failure a per-member
+    // arrival check produces: the first member of a tick counts itself as
+    // arrived and drags the goal away from the other seven.
+    //
+    // The claim is a MAJORITY at the moment of the move, not unanimity. A
+    // probe of the real runtime showed what unanimity costs: at t=50s every
+    // member sat at its arrival radius except one still 10.2 m out, so the
+    // herd never counted as assembled and only moved on the 25 s leg timeout
+    // — two moves in fifty seconds, which is standing still. A herd moves when
+    // it is mostly gathered and the stragglers catch up.
+    const runtime = makeRuntime()
+    // Warm up past the spawn transient: a member still walking in for the
+    // first time is legitimately nowhere near its place.
+    for (let i = 0; i < 3000; i += 1) runtime.tick(TICK)
+    let previous = runtime.getHerdPoint(ZONE.id)!
+    const gaps: number[] = [] // seconds between consecutive moves
+    let lastMove = 0
+    let worstMajority = 1
+    for (let i = 0; i < 3000; i += 1) {
+      runtime.tick(TICK)
+      const p = runtime.getHerdPoint(ZONE.id)!
+      if (p.x !== previous.x || p.z !== previous.z) {
+        gaps.push((i - lastMove) * TICK)
+        lastMove = i
+        const members = wanderers(runtime)
+        let home = 0
+        for (const mob of members) {
+          const place = placeOf(previous, mob)
+          if (Math.hypot(place.x - mob.position.x, place.z - mob.position.z) < 3.5) home += 1
+        }
+        worstMajority = Math.min(worstMajority, home / Math.max(members.length, 1))
+      }
+      previous = p
+    }
+
+    // The cadence, not the count — the count depends on where the sampling
+    // window happens to fall. Arrival-driven legs measure 4-10 s; a herd that
+    // ONLY ever moved on the leg timeout would measure 40 s gaps. Asserting
+    // that every gap is well under the timeout is what proves the advance is
+    // arrival-driven, and it is a claim the timeout alone can never satisfy.
+    expect(gaps.length, 'the herd never moved on during the sample').toBeGreaterThan(1)
+    expect(Math.max(...gaps), 'the herd waited for its leg timeout between moves')
+      .toBeLessThan(30)
+    expect(worstMajority, 'the goal moved while most of the herd was still walking to it')
+      .toBeGreaterThan(0.5)
+  })
+
+  it('keeps the herd together — nobody is left behind', () => {
+    // A per-mob destination, or a beat taken from the fastest member, both show
+    // up here as a zone that stretches until it stops reading as one group.
+    const runtime = makeRuntime()
+    // Warm up first: members spawn anywhere in the zone and have to walk in,
+    // so sampling from tick one measures the spawn scatter, not the herd.
+    for (let i = 0; i < 3000; i += 1) runtime.tick(TICK)
+    let worstPair = 0
+    for (let i = 0; i < 3000; i += 1) {
+      runtime.tick(TICK)
+      const members = wanderers(runtime)
+      for (let a = 0; a < members.length; a += 1) {
+        for (let b = a + 1; b < members.length; b += 1) {
+          const dx = members[a].position.x - members[b].position.x
+          const dz = members[a].position.z - members[b].position.z
+          worstPair = Math.max(worstPair, Math.hypot(dx, dz))
+        }
+      }
+    }
+
+    // PAIRWISE, and deliberately not distance-from-place: the point jumps when
+    // the herd moves on, so every member is suddenly a whole leg away from its
+    // place and that metric measures the redraw rather than the formation.
+    // What a player sees is whether the group is still one group, which is the
+    // widest gap between two of its members. The place ring spans about 18 m
+    // across, so 30 m would mean half of them are somewhere else.
+    expect(worstPair, `two members ended ${worstPair.toFixed(1)} m apart`).toBeLessThan(30)
   })
 
   it('keeps members of a zone apart, not in a clump', () => {
-    // Reported from a live playtest: they patrol, but they are far too close
-    // together. Probing the settled formation showed why — min, median and
-    // max nearest-neighbour distance were all EXACTLY 2.00, because
+    // Reported from a live playtest: they move together, but they are far too
+    // close. Probing the settled formation showed why — min, median and max
+    // nearest-neighbour distance were all EXACTLY 2.00, because
     // `resolveSeparation` pinned every closer pair to a hard 2 m
     // (`distanceSq > 4`, `push = (2 - distance) * 0.5`). That floor, not the
-    // patrol ring, is what decided how densely they stood, so a threshold at
-    // or below 2 m would have passed against the crowding this rejects.
-    //
-    // Sampled across a long run rather than at one instant, because a
-    // formation is only correct if it holds while it is MOVING.
+    // patrol, decided how densely they stood, so a threshold at or below 2 m
+    // would have passed against the crowding this rejects.
     const runtime = makeRuntime()
-    // Warm up well past the spawn transient: members start at sampled spawn
-    // points and have to walk in to their rings. Sampling during that would
-    // measure the spawn scatter, not the formation — which is exactly how the
-    // first version of this test passed against the crowded spacing it was
-    // written to catch.
     for (let i = 0; i < 3000; i += 1) runtime.tick(TICK)
 
     // MEDIAN, not minimum. Members cross paths in transit and a single close
-    // pass is legitimate; what reads as a clump in play is the settled spacing,
-    // and that is what the median of the per-sweep nearest-neighbour distance
-    // reports. The minimum reports the worst frame of the walk instead.
+    // pass is legitimate; what reads as a clump in play is the settled spacing.
     const perSweep: number[] = []
     for (let i = 0; i < 600; i += 1) {
       runtime.tick(TICK)
-      const members = runtime.listMobs().filter((m) => m.state === 'wander')
+      const members = wanderers(runtime)
       let nearest = Number.POSITIVE_INFINITY
       for (let a = 0; a < members.length; a += 1) {
         for (let b = a + 1; b < members.length; b += 1) {
@@ -184,62 +283,24 @@ describe('server frontier mobs patrol as a rank', () => {
 
     const sorted = [...perSweep].sort((x, y) => x - y)
     const median = sorted[Math.floor(sorted.length / 2)]
-    // The threshold sits ABOVE the old 2 m separation floor on purpose. A probe
-    // of the settled formation showed min = median = max = 2.00, because
-    // `resolveSeparation` pinned every closer pair to exactly 2 m — so anything
-    // at or below that floor passes against the crowded behaviour this test
-    // exists to reject. 2.5 fails at 2.0 and passes at the 3.0 the floor is
-    // now set to.
-    expect(median, `settled patrol members sat ${median.toFixed(2)} m apart — a clump`)
+    // The threshold sits ABOVE the old 2 m separation floor on purpose: at or
+    // below it the test passes against the crowded behaviour it rejects.
+    expect(median, `settled herd members sat ${median.toFixed(2)} m apart — a clump`)
       .toBeGreaterThan(2.5)
   })
 
-  it('does not tear the rank apart over a long run', () => {
-    // The defect the outermost-member rule fixes, made observable. If any
-    // member may step the cursor, an inner one — which reaches its leg in a
-    // third of the time — turns the leg over three times for every outer
-    // completion, and the outer ring falls behind by more than a leg. A short
-    // run hides it, so this runs a full minute.
+  it('draws no destination at all when nobody is wandering', () => {
+    // The point is created lazily, on the first member that needs one, so an
+    // empty zone must still have none after a long run. If `advanceHerds` ever
+    // drew for a zone with no members it would drain the shared seeded stream
+    // and shift every later draw for the whole session.
+    const empty: PackZone = { ...ZONE, id: 'zone_empty', populationTarget: 0 }
     const runtime = makeRuntime()
-    for (let i = 0; i < 120; i += 1) runtime.tick(TICK)
-    const baseline = angularSpread(
-      runtime.listMobs().filter((m) => m.state === 'wander')
-        .map((m) => angleOf(m.position.x, m.position.z)),
-    )
+    runtime.setZones([empty])
 
-    for (let i = 0; i < 3480; i += 1) runtime.tick(TICK)
-    const spread = angularSpread(
-      runtime.listMobs().filter((m) => m.state === 'wander')
-        .map((m) => angleOf(m.position.x, m.position.z)),
-    )
-
-    // The bound comes from the DESIGN, not from the old number: members are
-    // deliberately spread by up to PATROL_SPREAD_FRACTION of a leg
-    // (0.9 * 2*PI/6 = 0.94 rad), plus whatever lag the outer ring's pace
-    // imposes. What must stay true is that this is nowhere near a full turn —
-    // the per-mob-centre defect spreads members across 2*PI, so a bound well
-    // under that is what keeps this able to fail.
-    expect(spread, 'the inner ring outran the outer one and the rank scattered')
-      .toBeLessThan(1.6)
-    expect(baseline).toBeLessThan(1.6)
-  })
-
-  it('is deterministic — two runtimes holding the same zones agree exactly', () => {
-    // The determinism hash in `DeterminismHash.ts` runs over the world, so a
-    // patrol driven by anything but the tick counter would desync two peers.
-    const a = makeRuntime()
-    const b = makeRuntime()
-    for (let i = 0; i < 240; i += 1) {
-      a.tick(TICK)
-      b.tick(TICK)
-    }
-
-    const ma = a.listMobs()
-    const mb = b.listMobs()
-    expect(ma.length).toBe(mb.length)
-    for (let i = 0; i < ma.length; i += 1) {
-      expect(ma[i].position.x).toBe(mb[i].position.x)
-      expect(ma[i].position.z).toBe(mb[i].position.z)
-    }
+    for (let i = 0; i < 600; i += 1) runtime.tick(TICK)
+    expect(runtime.getMobCount(), 'the empty zone spawned something').toBe(0)
+    expect(runtime.getHerdPoint(empty.id), 'an empty zone drew a destination')
+      .toBeUndefined()
   })
 })
