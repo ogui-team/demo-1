@@ -33,9 +33,70 @@ function makeMob(overrides: Partial<FrontierPackMob> = {}): FrontierPackMob {
     stateSeconds: 0,
     wanderPhase: 0,
     wanderRadius: 5,
+    // The zone tier, replicated as `lv`. Defaulted so every existing case keeps
+    // its shape; the level assertions override it per case.
+    level: 7,
     ...overrides,
   }
 }
+
+describe('pack snapshot lv gating', () => {
+  it('carries the zone tier when the record introduces the slot occupant', () => {
+    const snapshot = buildPackSnapshot({
+      tick: 1,
+      timestamp: 1000,
+      mobs: [makeMob({ level: 7 })],
+      healthByIndex: new Map([[0, 60]]),
+      previousHealthByIndex: new Map(),
+      forceFull: false,
+    });
+    expect(snapshot.mobs[0].lv).toBe(7);
+  });
+
+  it('does not resend the level to a client that already has this occupant', () => {
+    // The bandwidth half of the contract. A level cannot change for a living
+    // mob, so a steady-state frame that carries it is a byte per mob per tick
+    // spent on a value that cannot move — and the same omission discipline `h`
+    // already has is what keeps the record cheap.
+    const snapshot = buildPackSnapshot({
+      tick: 2,
+      timestamp: 1016,
+      mobs: [makeMob({ level: 7, health: 60 })],
+      healthByIndex: new Map([[0, 60]]),
+      previousHealthByIndex: new Map([[0, { generation: 1, health: 60 }]]),
+      forceFull: false,
+    });
+    expect('lv' in snapshot.mobs[0]).toBe(false);
+
+    // The discriminating half. Health changed for the SAME occupant, so the
+    // dirty bit is set — and the level must STILL be omitted. Gating the field
+    // on `healthChanged` instead of on the occupant passes the assertion above
+    // and fails this one, which is the whole point of writing both.
+    const damaged = buildPackSnapshot({
+      tick: 3,
+      timestamp: 1032,
+      mobs: [makeMob({ level: 7, health: 30 })],
+      healthByIndex: new Map([[0, 30]]),
+      previousHealthByIndex: new Map([[0, { generation: 1, health: 60 }]]),
+      forceFull: false,
+    });
+    expect('lv' in damaged.mobs[0]).toBe(false);
+  });
+
+  it('sends the NEW mob level when a slot is recycled', () => {
+    // The trap the generation check exists for: without it the replacement
+    // inherits its predecessor's level and the readout describes the wrong mob.
+    const snapshot = buildPackSnapshot({
+      tick: 3,
+      timestamp: 1032,
+      mobs: [makeMob({ generation: 2, level: 9 })],
+      healthByIndex: new Map([[0, 90]]),
+      previousHealthByIndex: new Map([[0, { generation: 1, health: 60 }]]),
+      forceFull: false,
+    });
+    expect(snapshot.mobs[0].lv).toBe(9);
+  });
+});
 
 describe('PackSnapshotSender.forceBuild', () => {
   // The AoI router's global force path. It must ignore the cadence gate, because a
