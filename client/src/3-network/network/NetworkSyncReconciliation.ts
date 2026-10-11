@@ -312,8 +312,44 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         });
       }
 
+      // ── THE REPLAY BASE IS THE SERVER'S POSITION ─────────────────────────
+      //
+      // This used to be `preservePosition: true` — "the client keeps its own X
+      // and Z, and only Y is corrected" — and that is the bug the live join
+      // measured. With the client's own position as the base, the un-acked
+      // inputs are replayed ON TOP of a position that already includes them
+      // (the live input is applied every fixed step in
+      // `applyLiveLocalInput`), so every snapshot pushes the player forward
+      // again by the size of the in-flight backlog. The correction then arms
+      // `positionError` from the PRE-replay position and drags them back —
+      // against the replay that just moved them. The result is a sawtooth with
+      // no exit, reported as "everywhere I move I get nudged back a few
+      // inches": three steps forward, one back, forever.
+      //
+      // Live on the deployed box, per-snapshot:
+      //   [PERF_WARNING] Physics Desync Detected {correctionDistance: 0.463,
+      //     sustainedFrames: 920, ackInputSeq: 7810}
+      //   [KernelMovementIntegration] reconciliation lock released
+      //     {tick: 155611, replayedInputCount: 2}
+      // 0.463 m ≈ the two in-flight inputs at 6 m/s, and the NUDGE — the
+      // correction that arms is measured before those two inputs are replayed,
+      // so it undoes 0.463 m of legitimate prediction on every single snapshot.
+      //
+      // A backlog of two is not an error. At 20 Hz input and 20 Hz snapshots
+      // over real RTT it is the NORMAL state, so the correction loop must not
+      // treat it as one. Taking the server's position as the replay base makes
+      // the residual vanish by construction in exactly that case: the client
+      // lands on server + the inputs the server has not simulated yet, which is
+      // the definition of a correct prediction. The residual that remains is
+      // the real one — the part prediction actually got wrong — and that is
+      // what `positionError` should carry.
+      //
+      // `preserveRotation` stays: the client KEEPS its own yaw. The server
+      // broadcasts rotation from the player's own input, so adopting it would
+      // only copy back what the client sent a round trip ago, with a visible
+      // camera snap on top of it.
       context.replicationSystem.applySnapshot(authoritative, {
-        preservePosition: true,
+        preservePosition: false,
         preserveRotation,
       });
 
@@ -335,18 +371,18 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         lastCorrectionTick: snapshot.tick,
       };
 
-      // THE ADOPTION. `preservePosition: true` above means the client keeps its own
-      // position — `ReplicationSystem.applySnapshot` reads it as
-      // `position: options.preservePosition ? current.position : snapshot…`, so the
-      // server's X and Z are DISCARDED, and only Y is corrected afterwards. That is
-      // right while prediction is working, and wrong the moment it is not: the loop
-      // then replays inputs against a position it is never allowed to reach.
+      // THE ADOPTION. Now that the replay base is the server's own position
+      // (above), a client whose prediction cannot reach the server is already
+      // placed there by the base — this branch is the guard for the case the
+      // base cannot fix: prediction itself is broken (a wrong origin, a
+      // collision disagreement), where re-simulating inputs from the wrong
+      // place never converges however long the client waits.
       //
-      // So past a hard distance the authoritative position is ADOPTED rather than
-      // preserved. Observed from play: a player stood still with velocity 0 while the
-      // log produced, every single tick, `DESYNC_CRITICAL` → `INPUT_REPLAY Starting
-      // replay` → `Correction Applied` → `reconciliation lock enabled` — forever. Over
-      // 100 m apart with the correction measured and then thrown away, which is a loop
+      // Observed from play before the spawn fix: a player stood still with
+      // velocity 0 while the log produced, every single tick,
+      // `DESYNC_CRITICAL` → `INPUT_REPLAY Starting replay` → `Correction
+      // Applied` → `reconciliation lock enabled` — forever. Over 100 m apart
+      // with the correction measured and then thrown away, which is a loop
       // with no exit: the client could not move and the warning never stopped.
       //
       // WHY A BIG NUMBER AND NOT `CORRECTION_THRESHOLD` (5 cm). Below it, snapping
@@ -408,54 +444,21 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         });
       }
 
-      if (requiresPositionCorrection && authoritative.transform) {
-        const authoritativePos = authoritative.transform.position;
-        const split = splitCorrectionDelta(
-          authoritativePos.x - after.x,
-          authoritativePos.y - after.y,
-          authoritativePos.z - after.z,
-        );
-        runtime.positionError = {
-          x: authoritativePos.x - after.x,
-          // Never decay vertical reconciliation over time. A delayed Y
-          // correction is perceived as a smooth fall/glide and fights the
-          // authoritative gravity/collision result on every snapshot.
-          y: 0,
-          z: authoritativePos.z - after.z,
-        };
-        runtime.positionErrorDecayRemaining = POSITION_ERROR_DECAY_MS;
-        runtime.lastReconciliationTime = Engine.time.now();
-        if (Math.abs(authoritativePos.y - after.y) > 0.0001) {
-          localBinding.entity.setPosition({
-            x: after.x,
-            y: authoritativePos.y,
-            z: after.z,
-          });
-        }
-        console.log('[INPUT_REPLAY] Correction Applied', {
-          playerId: localBinding.playerId,
-          correctionDistance,
-          // Axis split: `planar` vs `vertical` decides between a prediction
-          // drift (decayed, usually harmless) and a ground disagreement
-          // (snapped instantly, felt as a drop). `vertical` keeps its sign —
-          // negative means the server holds the player LOWER than prediction.
-          planar: split.planar,
-          vertical: split.vertical,
-          clientY: after.y,
-          serverY: authoritativePos.y,
-          airborne: runtime.isAirborne,
-          errorVector: {
-            x: runtime.positionError.x.toFixed(4),
-            y: runtime.positionError.y.toFixed(4),
-            z: runtime.positionError.z.toFixed(4),
-          },
-          decayMs: POSITION_ERROR_DECAY_MS,
-        });
-      } else {
-        runtime.positionError = { x: 0, y: 0, z: 0 };
-        runtime.positionErrorDecayRemaining = 0;
-      }
-
+      // ── THE ERROR IS MEASURED AFTER THE REPLAY, NOT BEFORE IT ────────────
+      //
+      // Positioning happens above (the server's position is the replay base) and
+      // the replay below re-applies the inputs the server has not acknowledged,
+      // so the client ends up where a correct prediction should be. The
+      // residual to correct is what SURVIVES that — measuring it before the
+      // replay counts the in-flight backlog as drift, and the correction
+      // against a drift that is not there is the "nudged back a few inches"
+      // the join report describes.
+      //
+      // A backlog of two un-acked inputs is not an error. At 20 Hz input and
+      // 20 Hz snapshots over real RTT it is the normal state, and until this
+      // split it was armed as `positionError` on every single snapshot —
+      // `{correctionDistance: 0.463, sustainedFrames: 920, ackInputSeq: 7810}`
+      // on the deployed box, 0.463 m ≈ the two in-flight inputs at 6 m/s.
       if (authoritative.velocity) {
         runtime.velocity = {
           x: authoritative.velocity.x,
@@ -482,14 +485,9 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
         runtime.lastJumpImpulse = 0;
       }
 
+      // Re-simulate from the authoritative base first (the replay below), then
+      // measure what survives it — see `settledDistance`.
       context.applyAuthoritativeMovementState(runtime, authoritative, after);
-      runtime.lastCorrectionDistance = correctionDistance;
-      runtime.lastCorrectionTick = snapshot.tick;
-      runtime.sustainedHighDriftFrames = correctionDistance >= LOCAL_DESYNC_WARNING_DISTANCE
-        ? runtime.sustainedHighDriftFrames + 1
-        : 0;
-
-      context.movementState.set(localBinding.playerId, runtime);
 
       if (requiresPositionCorrection) {
         gameBus.emit('SMOOTHNESS_SAMPLE', {
@@ -499,23 +497,6 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
           correctionDistance,
           lerpFactor: 0.15,
           threshold: context.reconciliationThreshold,
-        });
-      }
-
-      if (
-        runtime.sustainedHighDriftFrames >= LOCAL_DESYNC_WARNING_STREAK
-        && runtime.sustainedHighDriftFrames % LOCAL_DESYNC_WARNING_STREAK === 0
-      ) {
-        console.warn('[PERF_WARNING] Physics Desync Detected', {
-          playerId: localBinding.playerId,
-          tick: snapshot.tick,
-          correctionDistance,
-          threshold: context.reconciliationThreshold,
-          lerpFactor: 0.15,
-          ackInputSeq: resolveLastProcessedInputSequence(snapshot),
-          lastProcessedInput: resolveLastProcessedInputSequence(snapshot),
-          lastProcessedInputTick: resolveLastProcessedInputTick(snapshot),
-          sustainedFrames: runtime.sustainedHighDriftFrames,
         });
       }
 
@@ -582,6 +563,120 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
             y: posAfterReplay.y.toFixed(3),
             z: posAfterReplay.z.toFixed(3),
           },
+        });
+      }
+
+      // ── THE RESIDUAL, TARGETED AT THE RE-SIMULATED POSITION ────────────
+      //
+      // The replay above re-simulated the un-acked inputs from the server's
+      // position, so `settled` is where the client SHOULD be: the server's
+      // truth plus what the server has not simulated yet. The correction is
+      // the move from where the client actually was (`before`) to there, and
+      // measuring that — rather than the distance to the server alone — is
+      // the whole fix:
+      //
+      //   · the distance to the server includes the in-flight backlog, which
+      //     over real RTT is two inputs ≈ 0.46 m of ordinary round-trip lag,
+      //     armed as `positionError` on every snapshot and decayed back —
+      //     the "nudged back a few inches" the join report describes;
+      //   · the move to the re-simulated position is zero by construction when
+      //     prediction is working, because the client is already standing on
+      //     the result of exactly that simulation.
+      //
+      // The entity is put back to `before` so the DECAY applies the correction
+      // over `POSITION_ERROR_DECAY_MS`, exactly as before — the target changed,
+      // not the smoothness. Y is kept from the re-simulation: vertical is
+      // snapped, never decayed.
+      const settled = localBinding.entity.getPosition();
+      const correctionX = settled.x - before.x;
+      const correctionZ = settled.z - before.z;
+      const settledDistance = Math.hypot(correctionX, correctionZ);
+
+      if (settledDistance > context.reconciliationThreshold) {
+        const authoritativePos = authoritative.transform ? authoritative.transform.position : settled;
+        const split = splitCorrectionDelta(correctionX, 0, correctionZ);
+        runtime.positionError = {
+          x: correctionX,
+          // Never decay vertical reconciliation over time. A delayed Y
+          // correction is perceived as a smooth fall/glide and fights the
+          // authoritative gravity/collision result on every snapshot.
+          y: 0,
+          z: correctionZ,
+        };
+        runtime.positionErrorDecayRemaining = POSITION_ERROR_DECAY_MS;
+        runtime.lastReconciliationTime = Engine.time.now();
+        localBinding.entity.setPosition({
+          x: before.x,
+          y: settled.y,
+          z: before.z,
+        });
+        console.log('[INPUT_REPLAY] Correction Applied', {
+          playerId: localBinding.playerId,
+          // What the snapshot found the client holding — the distance to the
+          // server, in-flight backlog included. Reported for the record: this
+          // is the number the old code corrected against, and in the normal
+          // case it is round-trip lag, not an error.
+          correctionDistance,
+          // What the re-simulation left to correct, and what is actually
+          // applied by the decay below.
+          settledDistance,
+          // Axis split: `planar` vs `vertical` decides between a prediction
+          // drift (decayed, usually harmless) and a ground disagreement
+          // (snapped instantly, felt as a drop). `vertical` keeps its sign —
+          // negative means the server holds the player LOWER than prediction.
+          planar: split.planar,
+          vertical: split.vertical,
+          clientY: before.y,
+          serverY: authoritativePos.y,
+          airborne: runtime.isAirborne,
+          errorVector: {
+            x: runtime.positionError.x.toFixed(4),
+            y: runtime.positionError.y.toFixed(4),
+            z: runtime.positionError.z.toFixed(4),
+          },
+          decayMs: POSITION_ERROR_DECAY_MS,
+          replayBase: 'server_position',
+          pendingInputCount: replayCount,
+        });
+      } else {
+        runtime.positionError = { x: 0, y: 0, z: 0 };
+        runtime.positionErrorDecayRemaining = 0;
+        // Below the threshold there is nothing to correct, so the entity stays
+        // where the re-simulation put it — which is within
+        // `CLIENT_CORRECTION_THRESHOLD` of where it was.
+      }
+
+      // The warning and the streak follow the RESIDUAL, not the backlog. This
+      // is what silences the permanent `[PERF_WARNING] Physics Desync
+      // Detected` on a healthy join: the backlog is ordinary, the residual is
+      // not there.
+      runtime.lastCorrectionDistance = settledDistance;
+      runtime.lastCorrectionTick = snapshot.tick;
+      runtime.sustainedHighDriftFrames = settledDistance >= LOCAL_DESYNC_WARNING_DISTANCE
+        ? runtime.sustainedHighDriftFrames + 1
+        : 0;
+
+      context.movementState.set(localBinding.playerId, runtime);
+
+      if (
+        runtime.sustainedHighDriftFrames >= LOCAL_DESYNC_WARNING_STREAK
+        && runtime.sustainedHighDriftFrames % LOCAL_DESYNC_WARNING_STREAK === 0
+      ) {
+        console.warn('[PERF_WARNING] Physics Desync Detected', {
+          playerId: localBinding.playerId,
+          tick: snapshot.tick,
+          // What survived the replay. The backlog the snapshot arrived with is
+          // `settledDistance`'s partner, logged alongside it as
+          // `backlogBeforeReplay` below, so a real drift is still visible and
+          // normal round-trip lag still is not.
+          correctionDistance: settledDistance,
+          backlogBeforeReplay: correctionDistance,
+          threshold: context.reconciliationThreshold,
+          lerpFactor: 0.15,
+          ackInputSeq: resolveLastProcessedInputSequence(snapshot),
+          lastProcessedInput: resolveLastProcessedInputSequence(snapshot),
+          lastProcessedInputTick: resolveLastProcessedInputTick(snapshot),
+          sustainedFrames: runtime.sustainedHighDriftFrames,
         });
       }
 

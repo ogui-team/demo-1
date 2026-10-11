@@ -89,6 +89,7 @@ import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry
 import { TeardownRegistry } from '../../1-kernel/core/TeardownRegistry';
 import { CollisionAuthoritySystem } from '../../3-network/network/CollisionAuthoritySystem';
 import { AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
+import { MountSystem } from '../../2-systems/gameplay/systems/frontier/MountSystem';
 import type { FrontierJobSystem } from '../../2-systems/gameplay/systems/frontier/FrontierJobSystem';
 import type { FrontierVisibilitySystem } from '../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
 import type { FrontierCombatLockSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
@@ -819,6 +820,12 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   spawnSystem = phase3Result.systems.spawn as SpawnSystem;
   const weaponSystem = phase3Result.systems.weapon as WeaponSystem;
   const abilitySystem = phase3Result.systems.ability as AbilitySystem;
+  // The mount system drives the riding speed multiplier in the auxiliary
+  // assembly, so it is extracted here alongside the other phase-3 systems. It
+  // reaches the assembly as an OPTIONAL port: `isMounted()` is false until the
+  // frontier director binds the real ports, and a non-frontier mode never binds
+  // them at all — which reads as "not riding" rather than as an error.
+  const mountSystem = phase3Result.systems.mount as MountSystem | undefined;
   const foliageSystem = phase3Result.systems.foliage as FoliageSystem;
   const foliageEntityBridgeSystem = phase3Result.systems.foliageEntityBridge as FoliageEntityBridgeSystem;
   // Milestone-2 frontier systems. Registered in phase3 but bound to the live
@@ -922,7 +929,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   pathfindingSystem.setSystemContext(appSystemContext);
   objectBehaviorSystem.setSystemContext(appSystemContext);
   scriptedLevelSystem = new ScriptedLevelSystem({
-    scene: Engine.getEngineScene()!,
+    scene: entityRoot,
     prefabSystem,
     materialManager,
     vfxMaker,
@@ -976,7 +983,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // It will need to be finalized after worldRuntime is created
   
   const weaponPresentationSystem = new WeaponPresentationSystem({
-    scene: Engine.getEngineScene()!,
+    scene: entityRoot,
     getCamera: () => Engine.getEngineCamera(),
     getLocalPlayerId: () => worldRuntime.getActiveRuntimePlayerId(),
     weaponSystem,
@@ -1171,7 +1178,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     entityManager: Engine.getEntityManager()!,
     entityRenderer: Engine.getEntityRenderer()!,
     camera: Engine.getEngineCamera()!,
-    scene: Engine.getEngineScene()!,
+    scene: entityRoot,
     enableLogging: false,
   });
   const itemSpawnService = new ItemSpawnService({
@@ -1659,6 +1666,10 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     vfxMaker,
     vfxSystem,
     abilitySystem,
+    // The mount system, for the riding speed multiplier. Optional in the config: a
+    // non-frontier mode has no mounts, and the system is built inert in phase 3
+    // until the frontier director binds its ports.
+    mountSystem,
     hordeSystem,
     pathfindingSystem,
     objectBehaviorSystem,
@@ -2580,8 +2591,11 @@ const report = {
   // carrying pack snapshots by the time the director finishes building the
   // world, and a snapshot that arrives before the presenter exists is a mob
   // nobody ever draws.
+  const engineScene = Engine.getEngineScene()!;
+  const entityRoot = engineScene.getObjectByName('entityRoot') as THREE.Group | undefined ?? engineScene;
   const frontierPackPresenter = new FrontierPackPresenter({
-    scene: Engine.getEngineScene()!,
+    scene: entityRoot,
+    entityRoot,
   });
   runtimeTeardownRegistry.register(frontierPackPresenter);
   // `MultiplayerClient.on` returns void, so the listener has to be torn down by

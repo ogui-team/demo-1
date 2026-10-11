@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getMountedSpeedMultiplier } from '@shared/contracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
@@ -84,6 +85,7 @@ export class RuntimeAuxiliaryAssembly {
   private readonly vfxMaker: VFXMaker;
   private readonly vfxSystem: VFXSystem;
   private readonly abilitySystem: AbilitySystem;
+  private readonly mountSystem: RuntimeAuxiliaryAssemblyConfig['mountSystem'];
   private readonly hordeSystem: HordeSystem;
   private readonly pathfindingSystem: PathfindingSystem;
   private readonly objectBehaviorSystem: ObjectBehaviorRuntimeSystem;
@@ -158,6 +160,9 @@ export class RuntimeAuxiliaryAssembly {
     this.vfxMaker = config.vfxMaker;
     this.vfxSystem = config.vfxSystem;
     this.abilitySystem = config.abilitySystem;
+    // Optional: the mount system is constructed inert in phase 3 and re-bound by the
+    // frontier director, so it may be absent in a non-frontier mode.
+    this.mountSystem = config.mountSystem;
     this.hordeSystem = config.hordeSystem;
     this.pathfindingSystem = config.pathfindingSystem;
     this.objectBehaviorSystem = config.objectBehaviorSystem;
@@ -577,6 +582,24 @@ export class RuntimeAuxiliaryAssembly {
     // place where the presentation system is attached to the combat system.
     this.weaponSystem.setAnimationSink((playerId, weaponId, clip) => {
       this.weaponPresentationSystem.handleAnimationClip(playerId, weaponId, clip);
+    });
+
+    // The ABILITY animation sink, which was never set.
+    //
+    // `AbilitySystem.setAnimationSink` has existed as long as the
+    // `animationSink` field, and all 40 ability templates declare an `animClip`
+    // (`tome_cast`, `tome_summon`, `dash`, `roll`…). The sink was `null` the
+    // whole time, so `if (ability.animClip && this.animationSink)` was false on
+    // every cast and not one clip played. This is the same bug the weapon sink
+    // above documents — `emitAnimation` short-circuiting on a null sink — on the
+    // ability path, where it was never fixed because the sink was never reachable.
+    //
+    // The sink is set here, next to the weapon one, because this is the place
+    // where the presentation system is attached to the combat systems. It goes
+    // to `handleAbilityClip` rather than `handleAnimationClip` because that
+    // method filters on the equipped WEAPON and an ability has no weapon.
+    this.abilitySystem.setAnimationSink((casterId, _abilityId, clip) => {
+      this.weaponPresentationSystem.handleAbilityClip(casterId, clip);
     });
 
     this.healthSystem.onDamage((event) => {
@@ -1259,9 +1282,41 @@ export class RuntimeAuxiliaryAssembly {
   }
 
   private syncLocalDerivedStatusMovementModifier(runtimePlayerId: string): void {
+    const statusModifier = this.buildLocalStatusMovementModifier(runtimePlayerId);
+    const mountMultiplier = this.buildMountSpeedMultiplier();
+
+    // No mount: the status modifier stands on its own, exactly as before.
+    if (mountMultiplier === null) {
+      this.networkSyncSystem.setDerivedStatusMovementModifier(runtimePlayerId, statusModifier);
+      return;
+    }
+
+    // Mounted. The two are COMPOSED, not min-ed: a status is a reduction and a
+    // mount is a multiplier, and `min(0.5, 2.5)` would make a mount stop working
+    // the moment anyone chilled you. Composing them here rather than folding them
+    // into `buildLocalStatusMovementModifier` keeps that rule visible instead of
+    // buried in the status switch.
+    const combined = {
+      blockMovement: statusModifier?.blockMovement,
+      // A root is still a root: a rooted rider cannot ride out of it. The block
+      // survives the mount because the mount multiplies SPEED, not the block —
+      // which is the same rule the server composes by, and the two agreeing is
+      // what stops the prediction from drifting.
+      speedMultiplier: (statusModifier?.speedMultiplier ?? 1) * mountMultiplier,
+    };
+
+    // Publish when EITHER half changed anything, and "changed" is a band around
+    // 1 rather than a floor. A floor reads correctly for a reduction (chilled at
+    // 0.5 < 0.999 → publish) and silently drops every multiplier above 1, which
+    // is exactly what a mount is: the client would predict a strider's 2.5×
+    // speed as no modifier at all, and the server's 2.5× would read as a
+    // rubber-band. The server's `buildStatusMovementModifier` composes the same
+    // band for the same reason — the two sides had the identical bug, in
+    // opposite directions, at the same time.
+    const speedChanged = Math.abs(combined.speedMultiplier - 1) >= 0.001;
     this.networkSyncSystem.setDerivedStatusMovementModifier(
       runtimePlayerId,
-      this.buildLocalStatusMovementModifier(runtimePlayerId),
+      combined.blockMovement !== undefined || speedChanged ? combined : null,
     );
   }
 
@@ -1344,6 +1399,34 @@ export class RuntimeAuxiliaryAssembly {
       blockMovement: blockMovement || undefined,
       speedMultiplier,
     };
+  }
+
+  /**
+   * The riding speed multiplier, or null when the player is not mounted.
+   *
+   * THE SAME READ THE SERVER MAKES
+   * ------------------------------
+   * `getMountedSpeedMultiplier` is shared-contracts for exactly this: the server
+   * composes the mount's `baseSpeedMult` into its own authoritative modifier, and
+   * this is the client's prediction of the same composition. Two runtimes reading
+   * one table is the only way the two agree, and a disagreement here is a player
+   * who is rubber-banded on every step they take while mounted.
+   *
+   * Returned SEPARATELY from the status modifier rather than folded in, because
+   * the composition rule differs: a status is a reduction (`min`), a mount is a
+   * multiplier (`×`). Folding them into one loop would make a chilled strider
+   * the speed of a chilled pedestrian instead of the speed of a chilled mount.
+   */
+  private buildMountSpeedMultiplier(): number | null {
+    const mountSystem = this.mountSystem;
+    if (!mountSystem || !mountSystem.isMounted()) return null;
+
+    const multiplier = getMountedSpeedMultiplier(mountSystem.getVariant());
+    // A null multiplier means "no mount" to the caller. A mount that resolves to
+    // 1 (an unknown variant) is deliberately returned as null too: composing a ×1
+    // would change nothing and would allocate a modifier object per frame for a
+    // player riding something this build cannot describe.
+    return multiplier > 1 ? multiplier : null;
   }
 
   private buildDebugStatusMovementModifier(runtimePlayerId: string): StatusMovementModifier | null {

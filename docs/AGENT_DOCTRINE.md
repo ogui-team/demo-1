@@ -500,6 +500,92 @@ settles — the window production was wrong in, held open.
 
 ---
 
+### The sky the backdrop did not own (2026-10-11)
+
+**Symptom:** the main menu's backdrop reads as "the camera doesn't know
+what to show" — a lit, fogged valley under a **flat grey void**. Every
+subsystem reports success: the vista builds, lights, fogs and frames; the
+terrain is lit and fogged; the camera is on its documented 260 m / 95 m /
+52° pose; the pose is verified by a test that asserts the horizon lands in
+the upper third.
+
+**What was right:** all of `LoginVista.start()` — `buildWorld`,
+`buildLights`, `applyFog`, `applyPose`.
+
+**What was wrong:** `scene.background`. `initScene()` leaves it as
+`new THREE.Color(0x909098)` — a placeholder clear colour — and the vista,
+which owns fog, the camera, the lights *and* the scene graph, never claimed
+it. The sky was inherited from whichever module happened to create the
+scene first.
+
+**Why it hid:** nothing asserts on `scene.background`, and the missing
+piece is ABOVE the horizon — outside the region every measurement looks
+at. The camera was legally placed, so "fix the framing" sends you to the
+one thing that was right. Three render-specific traps stack on that:
+
+- `scene.background` and `scene.fog` are the **same class of scene
+  global**. A backdrop that saves and restores one and not the other will
+  eventually leak the other into a live match.
+- The sky's horizon stop should equal the fog colour. Anywhere else and
+  the rim shows a seam, which is the tell of a backdrop nobody finished.
+- A `CanvasTexture` used as a background is stretched, not tiled — so an
+  8×256 canvas is a complete gradient and costs one small upload, and a
+  skybox or re-centred sphere is pure ceremony.
+
+**Rules:**
+
+- **A backdrop has three halves — the geometry, the light, and the sky.**
+  Owning two of them and inheriting the third from whoever created the
+  scene is how a correct valley ends up under a grey void.
+- **Save by reference, replace on start, put back verbatim on stop** —
+  for every scene global the backdrop touches, not just the ones it was
+  first written to own.
+- **When a screenshot reads as unfinished, look at what is NOT in the
+  frame** before re-tuning what is. The camera, the fog and the framing
+  were all measured and all correct; the defect was the sky.
+
+**Mutation-checked:** `test/render/LoginVista.test.ts` — the two `sky`
+cases (restores the previous background on stop; shares one texture and
+keeps it across a composition change). Removing the `applySky()` call
+fails both; removing the `scene.background` restore fails the first.
+
+### The panel that moved because its parent changed (2026-10-11)
+
+**Symptom:** the latest-updates panel sat in a different place depending
+on how the player got to the root screen, and read as a tall slab pasted
+over the 3D scene.
+
+**What was right:** the panel's content, its fetch and every fallback in
+it — all covered and green.
+
+**What was wrong:** it was re-parented into the accessory column on every
+show, while its CSS was `position: absolute` with a `left: 50%` +
+`transform: translateX(-50%)` pair. That recipe centres an element against
+its **containing block**, so the same three lines put it in a different
+place depending on which parent it sat in at that moment.
+
+**Rules:**
+
+- **`left: 50%` + `translateX(-50%)` is a centring rule about the PARENT,
+  not the viewport.** An element that moves between parents cannot use it.
+  `position: fixed` with `left: 0; right: 0` and auto margins centres
+  against the viewport on every path.
+- **A second writer of one number is a live bug, not a tidiness
+  problem.** The menu column was 380 px and the list clamped itself to
+  `clamp(320px, 50vw, 460px)` — on a wide screen the list asked for 460
+  inside a 380 column and the 460 max silently did nothing, while the
+  item descriptions wrapped to three lines in a 356 px box.
+- **A write-only field is a dead field.** The `updatesBelowVisible`
+  boolean I introduced stored a fact nothing read; the doctrine's
+  "fields that lie" section covers comments that claim guarantees the
+  code never provides, and this is the same shape with no comment at all.
+
+**Mutation-checked:** the two `placement` cases in
+`test/client/engine/ui/MainMenuRenderer.newsFeed.test.ts` — moving the
+panel back into the accessory host fails both.
+
+---
+
 ### The sphere the renderer tested (2026-10-10)
 
 **Symptom:** the frontier mode runs at a fraction of the frame rate the rest of

@@ -809,6 +809,7 @@ export class FrontierPackRuntime {
       generation: this.slotGeneration[index],
       archetypeId: archetype.id,
       zoneId: zone.id,
+      level: zone.tier,
       position: { ...position },
       /**
        * Copied, not aliased. A mob that returns to "its spawn point" must
@@ -1870,6 +1871,7 @@ export class FrontierPackRuntime {
         generation: mob.generation,
         archetypeId: mob.archetypeId,
         zoneId: mob.zoneId,
+        level: mob.level,
         position: { ...mob.position },
         spawnPosition: { ...mob.spawnPosition },
         rotation: { ...mob.rotation },
@@ -2020,6 +2022,16 @@ export interface FrontierPackMob {
   generation: number;
   archetypeId: string;
   zoneId: string;
+  /**
+   * The zone tier this mob was spawned in, replicated for the health-bar
+   * readout as `PackMobSnapshot.lv`.
+   *
+   * Captured at spawn rather than looked up per tick from `zoneId`: the mob's
+   * zone is authoritative state the server owns, and re-deriving the level at
+   * every snapshot would put a per-mob zone lookup in the highest-frequency
+   * path in the runtime for a number that cannot change.
+   */
+  level: number;
   position: Vec3;
   /** Where this mob spawned. The return-to anchor after it loses a target. */
   spawnPosition: Vec3;

@@ -203,6 +203,7 @@ function resolvePrefabMesh(prefabName: string, targetHeight: number): THREE.Obje
 
 export interface FrontierPackPresenterOptions {
   scene: THREE.Scene;
+  entityRoot?: THREE.Group | null;
   /** Shared geometry, built once. Every mob mesh reuses it. */
   boxGeometry?: THREE.BufferGeometry;
   /** Base emissive tint so a mob is legible against dark ground. */
@@ -278,6 +279,15 @@ interface MobVisual {
   generation: number;
   archetypeId: string;
   lastHealth: number;
+  /**
+   * The mob's level, read from the snapshot's `lv` and carried for as long as
+   * this occupant holds the slot.
+   *
+   * Optional because a record is allowed to omit it; `undefined` renders as no
+   * number, which is honest — an unknown level and a level-0 mob are different
+   * things and only one of them exists.
+   */
+  level?: number;
 }
 
 /**
@@ -362,6 +372,12 @@ export type PackHealthBarTarget = {
   position: readonly [number, number, number];
   enemyType: 'default' | 'flyingMask';
   visualScale?: number;
+  /**
+   * The mob's level, drawn beside the bar. Optional so a source that has no
+   * level — a local dummy in singleplayer, whose record the server never saw —
+   * is structurally satisfied without inventing a number.
+   */
+  level?: number;
 };
 
 /** A mob mesh, for tests and the diagnostics readout. */
@@ -407,6 +423,7 @@ function slotKey(index: number, generation: number): number {
  */
 export class FrontierPackPresenter {
   private readonly scene: THREE.Scene;
+  private readonly entityRoot: THREE.Object3D;
   private readonly boxGeometry: THREE.BufferGeometry;
   private readonly baseColor: number;
   private readonly drawDistance: number;
@@ -452,6 +469,7 @@ export class FrontierPackPresenter {
 
   constructor(options: FrontierPackPresenterOptions) {
     this.scene = options.scene;
+    this.entityRoot = options.entityRoot ?? this.scene;
     this.baseColor = options.baseColor ?? 0x8b3a3a;
     this.drawDistance = options.drawDistance ?? 120;
     this.damageTintThreshold = options.damageTintThreshold ?? 0.35;
@@ -582,6 +600,10 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       // test that should have caught it compared full health against full health.
       this.applyDamageTint(visual, mob, archetype);
       visual.lastHealth = mob.health;
+      // Beside the health, not instead of a separate lookup: the level is a
+      // property of the same frame's record, and the interpolator has already
+      // carried it forward across the frames where `lv` was legitimately absent.
+      visual.level = mob.level;
 
       // Visibility is the LOD. Beyond the draw distance a mob is hidden rather
       // than culled by the engine's frustum test, because a mob at 200 m still
@@ -765,6 +787,7 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       generation: mob.generation,
       archetypeId: mob.archetypeId,
       lastHealth: mob.health,
+      level: mob.level,
     };
     this.visuals.set(mob.index, visual);
     this.buildVisual(visual, mob, archetype);
@@ -839,7 +862,7 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       part.userData.mobGeneration = mob.generation;
     }
 
-    this.scene.add(body);
+    this.entityRoot.add(body);
     visual.mesh = body;
     visual.parts = compositeMeshes(body);
     this.captureTintBases(visual);
@@ -1006,6 +1029,7 @@ private captureTintBases(visual: MobVisual): void {
           // Bars scale with the body, and these meshes are already scaled from
           // the archetype's half-extents, so the mesh scale IS the silhouette.
           visualScale: visual.mesh.scale.y,
+          level: visual.level,
         },
         visual.lastHealth / archetype.maxHealth,
       );

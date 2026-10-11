@@ -1481,12 +1481,36 @@ export class MultiplayerRuntimeCoordinator {
         cachedSnapshot.entities.map((entity) => ({ id: entity.id, isPlayerControlled: entity.isPlayerControlled })),
       );
       this.worldRuntime.updateAuthoritativeSnapshotTracking(cachedSnapshot as AuthoritativeSnapshotSummaryPayload);
+      // Which of these three positions the local player is placed at, in order:
+      //
+      //   1. the local player in THIS snapshot — the normal case for a join that
+      //      has already been streamed a full frame;
+      //   2. the last frame that DID carry the local player (sticky);
+      //   3. the client's own current transform — the fallback that used to be
+      //      reached constantly and quietly.
+      //
+      // (3) is the failure. With `SNAPSHOT_ENTITY_DELTA` on, a delta frame
+      // contains only what changed, so a player standing still at spawn is NOT in
+      // the frame — `cachedSnapshot.entities.length > 0` is true (mobs, props), the
+      // branch runs, `localEntity` is null, and the placement "adopted" whatever
+      // position the client had guessed for itself. The gate then looked like it
+      // worked: the player appeared at the guessed spawn, and the server's own
+      // answer was never read. That is how the launch's local guess survived into
+      // the live session and produced a constant 1.5 m correction residual.
+      //
+      // (2) is the removal of that trap: the bootstrap coordinator remembers the
+      // last authoritative transform it saw, so an omitted player costs nothing.
+      const stickyTransform = this.worldRuntime
+        .getLocalPlayerBootstrapCoordinator()
+        .getLastAuthoritativeLocalPlayerTransform();
       const localEntity = this.worldRuntime.findLocalAuthoritativeSnapshotEntity(cachedSnapshot.entities);
       const localTransform = this.networkSyncSystem.getLocalPlayerTransform();
-      if (localEntity?.position || localTransform?.position) {
+      const adoptedPosition = localEntity?.position ?? stickyTransform?.position ?? localTransform?.position;
+      const adoptedRotation = localEntity?.rotation ?? stickyTransform?.rotation ?? localTransform?.rotation ?? null;
+      if (adoptedPosition && adoptedRotation) {
         this.worldRuntime.syncLocalPlayerToAuthoritativeSpawn(
-          localEntity?.position ?? localTransform!.position,
-          localEntity?.rotation ?? localTransform?.rotation ?? { x: 0, y: 0, z: 0 },
+          adoptedPosition,
+          adoptedRotation,
           {
             source: 'game_start_cached_snapshot',
             tick: cachedSnapshot.tick,

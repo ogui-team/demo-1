@@ -199,4 +199,84 @@ it('puts the camera above BOTH footings, never below the ground it looks across'
     expect(getLoginVista()).toBe(vista)
     vista.dispose()
   })
+
+  /**
+   * THE SKY.
+   *
+   * This is the third failure that presented as a plausible-looking menu: the valley was
+   * lit, fogged and framed correctly, and sat under a FLAT GREY background, because
+   * `initScene()` leaves `scene.background` as a `Color(0x909090)` and nothing in the
+   * front end ever replaced it. `scene.background` is a scene global exactly like
+   * `scene.fog`, so the same save/restore shape has to cover it or the gradient outlives
+   * the menu that built it.
+   *
+   * happy-dom's `getContext('2d')` is null, so the real canvas path is exercised against a
+   * stub: the assertions are about the SCENE, not about the paint.
+   */
+  describe('sky', () => {
+    const realGetContext = HTMLCanvasElement.prototype.getContext
+
+    function stubCanvasContext(): void {
+      HTMLCanvasElement.prototype.getContext = function stub(this: HTMLCanvasElement) {
+        const stops: string[] = []
+        return {
+          createLinearGradient: () => ({ addColorStop: (_at: number, colour: string) => stops.push(colour) }),
+          fillRect: () => {},
+          set fillStyle(_value: string) {},
+        } as unknown as RenderingContext
+      } as typeof HTMLCanvasElement.prototype.getContext
+    }
+
+    beforeEach(() => {
+      stubCanvasContext()
+    })
+
+    afterEach(() => {
+      HTMLCanvasElement.prototype.getContext = realGetContext
+    })
+
+    it('puts a sky up, and puts the scene background back when it stops', () => {
+      const scene = new THREE.Scene()
+      // A sentinel, so "restored" is a fact about THIS scene and not about some other
+      // test having left `null` behind.
+      const before = new THREE.Color(0x123456)
+      scene.background = before
+
+      const vista = new LoginVista(scene, new THREE.PerspectiveCamera(60, 1, 0.1, 4000))
+      vista.attachToCameraStage()
+      setFrontEndCameraMode('vista')
+      expect(vista.isRunning).toBe(true)
+
+      // A texture, not the flat colour it replaced, and not nothing.
+      expect(scene.background).not.toBeNull()
+      expect(scene.background).not.toBe(before)
+      expect(scene.background).not.toBeInstanceOf(THREE.Color)
+
+      setFrontEndCameraMode('game')
+      expect(scene.background).toBe(before)
+      vista.dispose()
+    })
+
+    it('shares one sky texture across vistas, and keeps it across a composition change', () => {
+      const scene = new THREE.Scene()
+      const vista = new LoginVista(scene, new THREE.PerspectiveCamera(60, 1, 0.1, 4000))
+      vista.attachToCameraStage()
+      setFrontEndCameraMode('vista')
+      const sky = scene.background
+      expect(sky).not.toBeNull()
+
+      // A rebuild tears the WORLD down, not the sky: re-uploading a gradient on every
+      // screen navigation is exactly the churn the module-level texture exists to avoid.
+      vista.setComposition('mainMenu')
+      expect(scene.background).toBe(sky)
+
+      const second = new LoginVista(new THREE.Scene(), new THREE.PerspectiveCamera(60, 1, 0.1, 4000))
+      second.attachToCameraStage()
+      setFrontEndCameraMode('menu')
+      setFrontEndCameraMode('vista')
+      expect(second['scene'].background).toBe(sky)
+      second.dispose()
+      vista.dispose()
+    })
+  })
 })

@@ -293,6 +293,34 @@ export function getMountGear(gearId: string): MountGear | undefined {
   return MOUNT_GEAR.find((g) => g.id === gearId);
 }
 
+/**
+ * How fast a MOUNTED player moves, as a multiplier on the pedestrian speed.
+ *
+ * THE RULE THIS FUNCTION EXISTS FOR
+ * ---------------------------------
+ * Two runtimes must agree on exactly how fast a mounted player moves: the
+ * server integrates the authoritative position, and the client predicts it
+ * locally. When they compute it separately they compute it differently, and the
+ * difference shows up as a rubber-band on every step the player takes while
+ * mounted — the same failure the half-height bug was, one layer over.
+ *
+ * One function, one read of `MOUNT_VARIANTS[].baseSpeedMult`, called by both.
+ * There is no gallop term here ON PURPOSE: the gallop multiplier lives behind an
+ * input the server has no command for, so including it would predict a speed the
+ * server never applies. Gallop joins this function when `mount_gallop` does.
+ *
+ * `null`/unknown → 1, which is "not mounted" — the same value the unmounted
+ * path already returns, so a caller cannot forget to check.
+ */
+export function getMountedSpeedMultiplier(variantId: string | null | undefined): number {
+  if (!variantId) return 1;
+  const stats = getMountVariantStats(variantId as MountVariantId);
+  const multiplier = stats?.baseSpeedMult ?? 1;
+  // Finite and positive: a corrupt or hand-edited table must not produce a
+  // player who moves at 0 (frozen) or at Infinity (rubber-bands through walls).
+  return Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1;
+}
+
 /** Helper: get gear by slot and tier. */
 export function getMountGearBySlotTier(slot: MountGearSlot, tier: 1 | 2 | 3): MountGear | undefined {
   return MOUNT_GEAR.find((g) => g.slot === slot && g.tier === tier);

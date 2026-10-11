@@ -36,7 +36,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { FrontierPackWorldState, FrontierPackMob } from '../actor/FrontierPackRuntime';
-import { getPackSkillForArchetype } from '@shared/contracts';
+import { AURELIA_SPAWN_ZONES, getPackSkillForArchetype } from '@shared/contracts';
 import { resolveRecordFile, writeFileAtomic } from '../auth/record-store';
 
 /** Identifies the file's SHAPE. A file with another schema here is not ours to interpret. */
@@ -136,6 +136,12 @@ function parseMob(raw: unknown): FrontierPackMob | null {
     generation,
     archetypeId: value.archetypeId,
     zoneId: value.zoneId,
+    // Re-derived from the AUTHORED zone table rather than read back from the
+    // file. The level is a property of the zone, not of the mob that happened to
+    // be standing in it: restoring a saved number would let a world file hold a
+    // level that disagrees with the zone it names, and the zone is the single
+    // source both the spawner and this reader must share.
+    level: AURELIA_SPAWN_ZONES.find((z) => z.id === value.zoneId)?.level ?? 0,
     position,
     spawnPosition,
     rotation,

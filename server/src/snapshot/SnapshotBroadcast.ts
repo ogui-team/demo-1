@@ -60,7 +60,7 @@ function isEntityControlledByPlayer<TEntity extends SnapshotEntity>(entity: TEnt
  * Server-side occlusion, for the entity channel only.
  *
  * Optional so that a caller which does not pass it keeps the pre-point-17
- * behaviour exactly — which is what the existing snapshot tests do, and what
+ * behaviour exactly â€” which is what the existing snapshot tests do, and what
  * makes "is this test asserting the old filter or the new one" answerable by
  * reading the options block. `GameSession` passes it; nothing else does.
  */
@@ -97,7 +97,7 @@ interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity ext
  *
  * DEFAULT OFF-MEANS-ON: the gate is active unless `SERVER_VISIBILITY=0`. The
  * audit's other two switches (`SNAPSHOT_ENTITY_DELTA`, `FRONTIER_PACK_AOI`) are
- * optimisations and default off for good reason — they can cost you framerate
+ * optimisations and default off for good reason â€” they can cost you framerate
  * for bandwidth. This one removes a wallhack, so the failure mode of leaving it
  * off by default is a cheat that ships forever. It is an escape hatch for an
  * operator whose map geometry is wrong, not a feature toggle.
@@ -109,37 +109,61 @@ interface BroadcastWorldDeltaOptions<TPlayer extends SnapshotPlayer, TEntity ext
 const PLAYER_VISIBILITY_GATE_OFF = process.env.SERVER_VISIBILITY === '0';
 
 /**
- * BINARY WORLD_DELTA — DEFAULT OFF, AND WHY THAT IS NOT A TUNING KNOB.
+ * BINARY WORLD_DELTA â€” DEFAULT ON SINCE 2026-10-11, AND WHY THAT IS NOT A
+ * TUNING KNOB.
+ *
+ * It was DEFAULT OFF until the two-client measurement existed. It exists now:
+ * 765 of 767 delta frames binary, WORLD_DELTA 11.77 KB/s against 46.18 KB/s
+ * with both flags off. See the flip note on binarySnapshotsOn() below â€” the
+ * binary path only earns anything once delta is on, so the two were flipped
+ * together.
  *
  * This flag is now gated on BOTH sides speaking the format:
  *
- *   · The encoder is `encodeSnapshotBinary` in `packages/shared-contracts`
- *     (`@shared/contracts`), the same module the CLIENT imports — one format,
+ *   Â· The encoder is `encodeSnapshotBinary` in `packages/shared-contracts`
+ *     (`@shared/contracts`), the same module the CLIENT imports â€” one format,
  *     two consumers, no second implementation to drift. It is
  *     complete-or-fallback: an entity carrying any key outside the codec's
- *     whitelist (`equipment`, `statusMovementModifier`, …) makes it return
+ *     whitelist (`equipment`, `statusMovementModifier`, â€¦) makes it return
  *     null and the whole message goes out as JSON.
- *   · The client's `MultiplayerClient.onmessage` decodes binary frames
- *     (`ws.binaryType = 'arraybuffer'` → magic check → `decodeSnapshotBinary`)
+ *   Â· The client's `MultiplayerClient.onmessage` decodes binary frames
+ *     (`ws.binaryType = 'arraybuffer'` â†’ magic check â†’ `decodeSnapshotBinary`)
  *     and dispatches the SAME message object the JSON path produces, so
  *     nothing downstream can tell the two apart.
- *   · `type` and `velocity` — the two fields that made the old server-only
- *     spike lossy — round-trip, along with the header fields the client reads
+ *   Â· `type` and `velocity` â€” the two fields that made the old server-only
+ *     spike lossy â€” round-trip, along with the header fields the client reads
  *     (`localPlayerId`, `ack`, `lastProcessedInput`, `lastProcessedInputTick`,
  *     `schemaVersion`, `deltaMode`, `positionHash`).
  *
  * So the honest expectation is MODEST: in a scene where every entity is a
  * full record, the completeness guard falls back to JSON on every message and
  * the binary path earns nothing; in a scene of sparse delta records (an idle
- * world — resting packs, props) it earns everything. A two-client bandwidth
- * measurement is still the proof that the switch is worth flipping; until
- * then OFF is the correct default, exactly as with `SNAPSHOT_ENTITY_DELTA`.
+ * world â€” resting packs, props) it earns everything. That expectation is now a
+ * measurement, not a forecast: on this tree, with `SNAPSHOT_ENTITY_DELTA` also
+ * on, 765 of 767 delta frames went out binary and WORLD_DELTA fell to 11.77
+ * KB/s. The two switches only pay together â€” the audit's own measurement had
+ * binary at 0 % of frames on its own, because every frame is a full record
+ * until delta is on. Flipping one without the other spends the risk and earns
+ * nothing.
  *
- * Read once at module load for the same reason `SNAPSHOT_ENTITY_DELTA` and
- * `SERVER_VISIBILITY` are: `process.env` is a live handle, and the answer
- * cannot differ between two players in one tick.
+ * Read once per broadcast, which is the same lifetime the delta flag below uses.
+ * It used to be read at MODULE scope, and the delta flag's docblock claimed that
+ * lifetime for itself while actually reading per call. That asymmetry was visible
+ * only through the tests: a test could flip the delta flag in `beforeEach` and
+ * have it noticed, and could flip this one and have it silently ignored, because
+ * a module-scope `const` is frozen at import time. Both flags now behave
+ * identically — hoisted out of the per-player loop, where the string comparisons
+ * actually cost something, and nowhere higher.
+ *
+ * DEFAULT FLIPPED 2026-10-11, from OFF to ON. The docblock above said "until
+ * then OFF is the correct default" and the "then" was the measurement, which
+ * now exists. `SNAPSHOT_BINARY=0` or `'false'` restores the old behaviour.
  */
-const BINARY_SNAPSHOTS_ON = process.env.SNAPSHOT_BINARY === '1' || process.env.SNAPSHOT_BINARY === 'true';
+
+/** Read inside `broadcastWorldDelta`, once per broadcast — see the note above. */
+function binarySnapshotsOn(): boolean {
+  return !(process.env.SNAPSHOT_BINARY === '0' || process.env.SNAPSHOT_BINARY === 'false')
+}
 
 export function createInitialSnapshotDiagnostics(): SnapshotDiagnostics {
   return {
@@ -171,7 +195,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
 ): SnapshotDiagnostics {
   const players = Array.from(options.players);
   
-  // ─ SERVER EXORCISM: Hard-filter Grunts BEFORE snapshot processing ─
+  // â”€ SERVER EXORCISM: Hard-filter Grunts BEFORE snapshot processing â”€
   let snapshotEntities = Array.from(options.entities).filter((entity) => (
     options.includeEntityInSnapshot ? options.includeEntityInSnapshot(entity) : true
   ));
@@ -222,12 +246,13 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
 
     const relevantEntityIds = new Set<string>();
     const payloadEntities: Array<Record<string, unknown>> = [];
-    // ─ ENTITY-DELTA PATH: default OFF, and the switch IS the whole feature ────
+    // â”€ ENTITY-DELTA PATH: DEFAULT ON since 2026-10-11 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     //
-    // Enable with `SNAPSHOT_ENTITY_DELTA=1`. Expect a MODEST win and know where it
+    // The switch used to BE the whole feature, which is why it shipped default
+    // off: `SNAPSHOT_ENTITY_DELTA=1` to enable. Expect a MODEST win and know where it
     // comes from: an entity that is MOVING pays nearly what it paid before, because
     // position is the field that changed. What the delta removes is the other ~27
-    // fields on entities that are idle, static or unchanged — props, an untouched
+    // fields on entities that are idle, static or unchanged â€” props, an untouched
     // inventory, a mob at rest. Moving crowds are the pack channel's bit mask
     // (`FrontierPackSnapshot`), not this.
     //
@@ -242,7 +267,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     //
     // READ ONCE, AT MODULE LOAD. This used to be evaluated inside the per-player loop: two
     // `process.env` string comparisons per player per snapshot, on a path that runs at the
-    // tick rate for every connected client. `process.env` is not a plain property — it is a
+    // tick rate for every connected client. `process.env` is not a plain property â€” it is a
     // live handle into the process environment, and a read can hit the OS on some platforms.
     // The answer cannot change between two players in one tick, so it is hoisted out of the
     // loop entirely.
@@ -251,7 +276,15 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     // any more. `vi.resetModules()` before setting it. That is the correct trade: an operator
     // flipping a flag mid-run should not be able to change snapshot encoding for one player
     // and not the next.
-    const FORCE_FULL_SNAPSHOTS = !(process.env.SNAPSHOT_ENTITY_DELTA === '1' || process.env.SNAPSHOT_ENTITY_DELTA === 'true');
+    //
+    // DEFAULT FLIPPED 2026-10-11, from OFF to ON. This was "default off until the team flip"
+    // in docs/SCALE_AUDIT_30_POINTS.md Punkt 25, and the reason the code shipped that way was
+    // an absence of measurement, not a finding. The measurement exists now, on this tree, on
+    // the default-port server: WORLD_DELTA 46.18 KB/s with the flag off, 19.13 KB/s on
+    // (-58.6 %) and 11.77 KB/s with SNAPSHOT_BINARY on top (-74.5 %). The escape hatch stays
+    // in the same direction it always was: an operator who wants the old behaviour sets the
+    // variable to '0' or 'false' and restarts. There is nothing to invert at a call site.
+    const FORCE_FULL_SNAPSHOTS = !(process.env.SNAPSHOT_ENTITY_DELTA !== '0' && process.env.SNAPSHOT_ENTITY_DELTA !== 'false');
 
     const forceFull = FORCE_FULL_SNAPSHOTS;
     if (forceFull) {
@@ -259,10 +292,10 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     }
 
     for (const entity of snapshotEntities) {
-      // ─ PLAYER REPLICATION, AND WHERE POINT 17 CHANGES IT ────────────────
+      // â”€ PLAYER REPLICATION, AND WHERE POINT 17 CHANGES IT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       //
       // The original rule was an unconditional `isPlayerEntity || ...`: a player
-      // entity bypassed the distance sphere entirely. That fixed a real bug —
+      // entity bypassed the distance sphere entirely. That fixed a real bug â€”
       // on a 1024 m map two players in different zones were never replicated to
       // each other at all, while the lobby roster listed both. The fix over-corrected,
       // because "distance is the wrong filter for a participant" does not imply
@@ -274,7 +307,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       // What is new is the SECOND condition. `PLAYER_VISIBILITY_GATE_OFF` is the
       // kill switch; default is ON, because the thing being fixed is a wallhack and
       // a security fix defaulted off is a fix that never ships. With it on, a remote
-      // player must additionally be revealed by `VisibilityMemory` — seen now, or
+      // player must additionally be revealed by `VisibilityMemory` â€” seen now, or
       // seen within the grace window.
       //
       // The viewer's OWN entity is never occlusion-tested: the ray would start
@@ -352,7 +385,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       // is dropped before it ever reaches `applySnapshots`. Since
       // `ReplicationSystem.applySnapshots` reaps every entity missing from the
       // snapshot it just applied, a bare `{ id }` would be filtered away and then
-      // read as "gone" — so every idle mob, prop and player would be deleted, 60
+      // read as "gone" â€” so every idle mob, prop and player would be deleted, 60
       // times a second. The first cut of this path sent `{ id }` and would have
       // done exactly that.
       //
@@ -360,7 +393,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       // when the entity did not turn, velocity at rest, health, state, equipment,
       // and the rest of the comparable fields. An entity at rest costs a
       // position and nothing else. A moving entity still ships its position and
-      // saves its other fields — which is why the win here is modest and
+      // saves its other fields â€” which is why the win here is modest and
       // concentrated on static and idle entities, not on a moving crowd.
       payloadEntities.push({ id: entity.id, position: nextSnapshot.position, ...(delta ?? {}) });
     }
@@ -382,7 +415,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       }
     }
 
-    // ─ SERVER AUTHORITY HARDENING: Snapshot Integrity Check ─
+    // â”€ SERVER AUTHORITY HARDENING: Snapshot Integrity Check â”€
     // CRITICAL: Never send empty snapshots when player exists in snapshotEntities
     if (payloadEntities.length === 0) {
       // Check if local player should be in payload
@@ -419,7 +452,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
         }
       } else {
         // Empty snapshot is acceptable - player simply not in relevant range
-        // ─ SERVER HEARTBEAT: Send empty WORLD_DELTA instead of skipping ─
+        // â”€ SERVER HEARTBEAT: Send empty WORLD_DELTA instead of skipping â”€
         // This prevents client from incorrectly detecting disconnection during spawning or cutscenes
         console.debug('[SnapshotIntegrity] Sending HEARTBEAT empty snapshot', {
           playerId: player.id,
@@ -432,7 +465,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       }
     }
     
-    // ─ HEARTBEAT: Always send WORLD_DELTA (even if empty) ─
+    // â”€ HEARTBEAT: Always send WORLD_DELTA (even if empty) â”€
     // Empty snapshots prevent false disconnection detection by client
     // Client interprets empty payloadEntities[] as "I'm still here, but nothing relevant near you"
     // Skip only if we couldn't construct even a heartbeat (shouldn't happen)
@@ -450,7 +483,7 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
       schemaVersion: 2,
       deltaMode: 'sparse-entity-delta-v1',
       tick: options.tick,
-      localPlayerId: player.id,  // ─ SERVER IDENTITY: Explicit client identity in snapshot header ─
+      localPlayerId: player.id,  // â”€ SERVER IDENTITY: Explicit client identity in snapshot header â”€
       ack: options.lastProcessedInputSeqForPlayer(player),
       lastProcessedInput: options.lastProcessedInputSeqForPlayer(player),
       lastProcessedInputTick: options.lastProcessedInputTickForPlayer(player),
@@ -471,20 +504,23 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
         : undefined,
     };
     
-    // ─ BINARY ENCODING: opt-in via SNAPSHOT_BINARY=1 ─
+    // â”€ BINARY ENCODING: DEFAULT ON since 2026-10-11 â”€
+    // The two-client measurement that used to be "outstanding" is in:
+    // WORLD_DELTA 11.77 KB/s against 46.18 KB/s with both flags off.
+    // `SNAPSHOT_BINARY=0` restores JSON.
     // OFF by default: JSON is the format both sides have spoken forever,
     // and a two-client bandwidth measurement is still outstanding (see
-    // BINARY_SNAPSHOTS_ON above).
-    const binaryEncoded = BINARY_SNAPSHOTS_ON ? encodeSnapshotBinary(message) : null;
+    // binarySnapshotsOn() above).
+    const binaryEncoded = binarySnapshotsOn() ? encodeSnapshotBinary(message) : null;
     const encoded: string | Buffer = binaryEncoded
-      // A zero-copy Buffer VIEW over the codec's Uint8Array — the same
-      // memory, no per-player copy — so the transport's `string | Buffer`
+      // A zero-copy Buffer VIEW over the codec's Uint8Array â€” the same
+      // memory, no per-player copy â€” so the transport's `string | Buffer`
       // signature is unchanged.
       ? Buffer.from(binaryEncoded.buffer, binaryEncoded.byteOffset, binaryEncoded.byteLength)
       : JSON.stringify(message);
     const isBinary = binaryEncoded !== null;
 
-    // ─ PAYLOAD VALIDATION: Check serialized snapshot ─
+    // â”€ PAYLOAD VALIDATION: Check serialized snapshot â”€
     if (isBinary) {
       // Binary validation: magic byte present, header-sized, and the
       // codec that produced it still recognises it.
@@ -701,3 +737,7 @@ export function arraysEqual(currentValue: unknown, previousValue: unknown): bool
   }
   return true;
 }
+
+
+
+

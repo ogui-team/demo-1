@@ -1526,6 +1526,56 @@ export class WeaponPresentationSystem {
     }
   }
 
+  /**
+   * A GAS ABILITY's cast clip.
+   *
+   * WHY THIS EXISTS SEPARATELY FROM {@link handleAnimationClip}
+   * ---------------------------------------------------------
+   * `AbilitySystem` has had an `animationSink` and 40 ability templates have
+   * declared an `animClip` for as long as both have existed, and the sink was
+   * never set — so every one of those clips went nowhere. The weapon sink next
+   * door is not the same hole: it was wired, and it only handles `_equip` and
+   * `_reload`, because a weapon's `fireClip` is deliberately skipped there
+   * (the recoil kick already is the fire animation).
+   *
+   * Ability clips are `_cast`, `_summon`, `_fire`, `dash` and `roll` — mostly
+   * the FIRST TWO, which no weapon path produces. They cannot route through
+   * `handleAnimationClip`: that method filters on the equipped WEAPON id, and
+   * an ability the player learned from a book has no weapon to match.
+   *
+   * The clip drives the same viewmodel dip state as an equip or a reload, with
+   * cast-scaled values. A player who presses a spell button now watches the
+   * viewmodel answer, which is the whole point of the sink.
+   */
+  handleAbilityClip(playerId: string, clip: string): void {
+    if (playerId !== this.getLocalPlayerId()) return;
+    if (!clip) return;
+
+    // A cast is a slower, deeper dip than an equip: the arm comes down and
+    // settles, rather than snapping into place. These are presentation numbers
+    // and not ability data — the ability's TEMPLATE names the clip, and what
+    // the camera does with the clip is this layer's business.
+    if (clip.endsWith('_cast') || clip === 'tome_summon') {
+      this.clipTime = 0;
+      this.clipDuration = 0.34;
+      this.clipDip = 1;
+      this.clipDipAt = 1.5;
+      return;
+    }
+    // A dash or a roll is a snap, not a cast: quicker and shallower, or the
+    // movement ability reads as a spell.
+    if (clip === 'dash' || clip === 'roll') {
+      this.clipTime = 0;
+      this.clipDuration = 0.2;
+      this.clipDip = 1;
+      this.clipDipAt = 0.8;
+      return;
+    }
+    // `_fire` clips are skipped on purpose, exactly as
+    // `handleAnimationClip` skips a weapon's `fireClip`: the impact kick and the
+    // recoil already are the animation. Driving both doubles it.
+  }
+
   update(dt: number): void {
     this.time += dt;
     if (this.clipTime < this.clipDuration) this.clipTime += dt;

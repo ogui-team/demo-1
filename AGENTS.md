@@ -378,6 +378,40 @@ presented **twice** per frame — 0.16 ms once, 0.27 ms twice at 64 mobs,
 scaling with the server population). Long form:
 `docs/AGENT_DOCTRINE.md` §1, "The sphere the renderer tested".
 
+And two from 2026-10-11, both reported as one screenshot of a menu and both
+about what a backdrop does **not** own. No error, no warning, and in the first
+case every measurement was green — the camera was on its documented pose, the
+terrain was lit and fogged correctly, and the framing was verified by a test:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| The main-menu backdrop reads as "the camera doesn't know what to show" — a lit, fogged valley under a **flat grey void** | `LoginVista.start()` builds, lights, fogs and frames; the pose is asserted by a test that checks where the horizon lands | `scene.background`. `initScene()` leaves it as `Color(0x909090)` and the vista — which owns fog, the camera, the lights *and* the scene graph — never claimed it. The sky was inherited from whoever created the scene |
+| The latest-updates panel sat somewhere different depending on how the player reached the screen, and read as a slab pasted over the scene | the panel's fetch and every fallback, all green | it was re-parented into the accessory column on every show, while its CSS was `left: 50%` + `translateX(-50%)` — a recipe that centres against the **parent**, so the same three lines put it somewhere else per parent. Plus two writers of one number: the column was 380 px and the list clamped itself to 460 px |
+
+Three rules:
+
+- **A backdrop has three halves — the geometry, the light, and the SKY.**
+  Owning two and inheriting the third from whoever created the scene is how a
+  correct valley ends up under a grey void.
+- **`scene.background` is the same class of scene global as `scene.fog`:**
+  save by reference, replace on start, put back verbatim on stop. A backdrop
+  that saves one and not the other will eventually leak the other into a live
+  match. And the sky's horizon stop should equal the fog colour, or the rim
+  has a seam — the tell of a backdrop nobody finished.
+- **`left: 50%` + `translateX(-50%)` is a centring rule about the PARENT, not
+  the viewport.** An element that moves between parents cannot use it; use
+  `position: fixed` with `left: 0; right: 0` and auto margins. And when a
+  screenshot reads as unfinished, look at what is *not in the frame* before
+  re-tuning what is.
+
+Guards: the two `sky` cases in `test/render/LoginVista.test.ts` (removing the
+`applySky()` call fails both; removing the background restore fails the first),
+the two `placement` cases in
+`test/client/engine/ui/MainMenuRenderer.newsFeed.test.ts` (moving the panel
+back into the accessory column fails both), and the `root menu items` case in
+`test/client/engine/ui/MainMenu.test.ts`, which pins the removed TECH DEMO —
+CONTROLS entry on the **id** so it cannot come back under a relabel.
+
 ---
 
 ## 4b. The Floating Origin — Two Spaces In One Scene Graph

@@ -2656,6 +2656,19 @@ export class GameSession {
 
   private _updatePlayerStatusMovementModifiers(now: number): void {
     for (const player of this.players.values()) {
+      // THE MOUNT'S SPEED, refreshed every tick from the authoritative mount
+      // state.
+      //
+      // `playerMountStates` is the same source the `MOUNT_STATE` broadcast
+      // reads, so the player's movement and the mount's snapshot can never
+      // disagree about whether they are riding. It is refreshed here rather
+      // than set in `_handleMountSummon`/`_handleMountDismiss` because a mount
+      // that is force-dismissed by anything else (death, session end, a later
+      // reclaim) would leave a stale multiplier on a player with no mount —
+      // riding a speed they no longer have.
+      const mountState = this.playerMountStates?.get(player.id);
+      player.mountVariantId = mountState ? mountState.variantId : null;
+
       if (refreshPlayerStatusMovementModifier(player, now)) {
         this._syncPlayerEntity(player.id);
       }

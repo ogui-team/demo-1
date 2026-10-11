@@ -95,8 +95,16 @@ interface MultiplayerClientAdapter {
   sendMountGearUnequip(slot: MountGearSlot): void;
   on(event: 'mount_state', handler: (event: { snapshot: MountSnapshot }) => void): void;
   on(event: 'mount_error', handler: (event: { action: string; reason: string; cooldownMs?: number }) => void): void;
-  off(event: 'mount_state', handler: (...args: unknown[]) => void): void;
-  off(event: 'mount_error', handler: (...args: unknown[]) => void): void;
+  /**
+   * `off` takes the SAME handler the `on` took.
+   *
+   * This used to be typed `(...args: unknown[]) => void`, which no concrete
+   * handler is assignable to under `strictFunctionTypes` — so the only way to
+   * call it was with a fresh arrow, and a fresh arrow matches nothing. The
+   * signature was the reason the unbind was fake.
+   */
+  off(event: 'mount_state', handler: (event: { snapshot: MountSnapshot }) => void): void;
+  off(event: 'mount_error', handler: (event: { action: string; reason: string; cooldownMs?: number }) => void): void;
 }
 
 /** Adapter for update loop (replaces GameLoop from layer 4). */
@@ -106,7 +114,19 @@ interface UpdateLoopAdapter {
 
 /** Internal mount state. */
 interface MountState {
-  /** Mount entity ID. */
+  /**
+   * The SERVER's id for the live mount instance, or null.
+   *
+   * This is the mounted flag, and it comes from the snapshot the server sends —
+   * not from a visual. `entityId` below is the visual, and it is created
+   * ASYNCHRONOUSLY from a prefab that may fail, resolve late, or not exist at
+   * all. Reading the wrong one of the two means a player whose mount was
+   * refused by the world is still "mounted" on the client, or — the case this
+   * fixes — a player who IS mounted presses Z to dismiss and gets another
+   * summon, because the prefab had not come back yet.
+   */
+  instanceId: string | null;
+  /** Mount entity ID (the VISUAL entity, or null when there is no visual). */
   entityId: string | null;
   /** Current variant. */
   variantId: MountVariantId | null;
@@ -158,6 +178,7 @@ export interface MountSystemConfig {
 export class MountSystem {
   private config: MountSystemConfig;
   private readonly state: MountState = {
+    instanceId: null,
     entityId: null,
     variantId: null,
     snapshot: null,
@@ -172,7 +193,35 @@ export class MountSystem {
   };
   private systemContext: SystemContext | null = null;
   private staminaBarUI: StaminaBarUI | null = null;
+  /** The prediction-loop unsubscribe. */
   private updateUnsubscribe: (() => void) | null = null;
+  /**
+   * The Z-key listener's unsubscribe, tracked SEPARATELY.
+   *
+   * It used to share `updateUnsubscribe` with the loop, which meant
+   * `startUpdateLoop` overwrote it with the loop's subscription and
+   * `dispose()` only ever removed ONE of the two: the loop came off and the
+   * keydown listener stayed, so every `bindPorts` call left another Z handler
+   * on `window` for the rest of the session. Two listeners for one key is
+   * not a doubled press — both handlers run, and each one dismisses or
+   * summons on its own read of `state.instanceId`, which is how a keypress
+   * ends up both answered and ignored.
+   */
+  private inputUnsubscribe: (() => void) | null = null;
+  /**
+   * The bound network handlers, kept so `dispose` can remove THESE.
+   *
+   * `dispose` used to call `mp.off('mount_state', () => {})` — a fresh arrow
+   * that matches nothing, which is the same as not unbinding at all. An
+   * `off` that takes a different function than the `on` is a no-op that
+   * reads as cleanup.
+   *
+   * Stored as an `off` CLOSURE rather than an event/handler pair: the adapter's
+   * `off` is overloaded per event name, and a pair stored apart loses the link
+   * between the two, so the call cannot be narrowed. A closure captures the
+   * pairing at bind time, where it is still known, and `dispose` calls it.
+   */
+  private networkHandlers: Array<{ off: () => void }> = [];
   private lastServerTime = 0;
   private lastPredictionTime = 0;
 
@@ -180,29 +229,63 @@ export class MountSystem {
     this.config = config;
   }
 
-  /** Bind or re-bind the system ports with real dependencies. */
+  /**
+   * Re-bind the system ports with real dependencies.
+   *
+   * WHY THIS DOES NOT DEPEND ON A PRIOR `init`
+   * ----------------------------------------
+   * This used to read `if (this.systemContext) this.init(this.systemContext)` —
+   * and nothing ever called `init` or `setSystemContext` on the mount system.
+   * It is built inert in phase 3 (`phase3-gameplay.ts:259`), registered through
+   * the kernel system registry (`bootstrapClientRuntime.ts:782`), and that
+   * registry does not call `setSystemContext`; the corridor manifest
+   * (`systemRegistration.ts`) has no mount entry, so `CorridorOrchestrator`'s
+   * `candidate.init?.(context)` never reaches it either.
+   *
+   * The result was the whole system being constructed, registered, and then
+   * handed real ports that it threw away: `bindPorts` stored the config and
+   * returned, so the Z key handler, the prediction loop, the stamina bar and
+   * the mount_state listener were never bound. Pressing Z called nothing at
+   * all — which is exactly what "the mount doesn't work" looks like from the
+   * player's seat.
+   *
+   * The context is not what makes the mount work; the PORTS are. So the
+   * binding no longer waits for a context that was never coming, and `init`
+   * has been reduced to recording one.
+   */
   bindPorts(config: MountSystemConfig): void {
-    // If already initialized, dispose first
-    if (this.systemContext) {
-      this.dispose();
-    }
+    // If already bound, tear the previous bindings down first. Without this,
+    // re-entering the frontier adds a second listener for everything below.
+    this.dispose();
     this.config = config;
-    // Re-initialize with new config
-    if (this.systemContext) {
-      this.init(this.systemContext);
-    }
+    this.bindAll();
   }
 
   init(ctx: SystemContext): void {
     this.systemContext = ctx;
-    this.createStaminaBarUI();
-    this.bindNetworkEvents();
-    this.bindInput();
-    this.startUpdateLoop();
+    this.bindAll();
   }
 
   setSystemContext(ctx: SystemContext): void {
     this.init(ctx);
+  }
+
+  /**
+   * Bind everything that makes the mount system do its job.
+   *
+   * Called from BOTH entry points — `init` (a corridor bootstrap that has a
+   * context) and `bindPorts` (the runtime director that has ports and no
+   * context). One path, so the two cannot drift into binding different halves.
+   */
+  private bindAll(): void {
+    // A DOM-less environment (a unit test, a headless bootstrap) has nowhere to
+    // put the stamina bar. Creating it is the only part of `bindAll` that needs
+    // a document, and losing the rest of the binding to a missing one would be
+    // the same bug in a quieter place.
+    this.createStaminaBarUI();
+    this.bindNetworkEvents();
+    this.bindInput();
+    this.startUpdateLoop();
   }
 
   getCapabilities(): SystemCapabilities {
@@ -219,14 +302,14 @@ export class MountSystem {
 
   getDebugState(): Record<string, unknown> {
     return {
-      status: this.state.entityId ? 'mounted' : 'unmounted',
+      status: this.state.instanceId ? 'mounted' : 'unmounted',
       variant: this.state.variantId,
       stamina: this.state.predictedStamina,
       isGalloping: this.state.isGalloping,
       summonCooldownMs: this.state.summonCooldownMs,
       dismissCooldownMs: this.state.dismissCooldownMs,
       metrics: {
-        hasEntity: !!this.state.entityId,
+        hasEntity: !!this.state.instanceId,
         predictedPosition: this.state.predictedPosition,
         serverSnapshot: this.state.snapshot,
       },
@@ -235,6 +318,12 @@ export class MountSystem {
 
   /** Create the stamina bar UI element. */
   private createStaminaBarUI(): void {
+    // GUARDED, and the guard is the only reason `bindAll` can be called from a
+    // headless bootstrap: without it, a missing `document` throws here and takes
+    // the Z key, the prediction loop and the mount_state listener down with it —
+    // three bindings that need nothing from the DOM.
+    if (typeof document === 'undefined') return;
+    if (this.staminaBarUI) return;
     const container = document.createElement('div');
     container.style.cssText = `
       position: fixed;
@@ -288,24 +377,44 @@ export class MountSystem {
     if (!mp) return;
 
     // Mount state update from server
-    mp.on('mount_state', (event: { snapshot: MountSnapshot }) => {
+    const onState = (event: { snapshot: MountSnapshot }): void => {
       this.handleMountState(event.snapshot);
-    });
+    };
 
     // Mount action error from server
-    mp.on('mount_error', (event: { action: string; reason: string; cooldownMs?: number }) => {
+    const onError = (event: { action: string; reason: string; cooldownMs?: number }): void => {
       this.handleMountError(event.action, event.reason, event.cooldownMs);
-    });
+    };
+
+    mp.on('mount_state', onState);
+    mp.on('mount_error', onError);
+
+    // Kept so `dispose` removes THESE handlers. `off` with a different function
+    // is a no-op, so the alternative is a listener per frontier entry.
+    this.networkHandlers.push(
+      { off: () => mp.off('mount_state', onState) },
+      { off: () => mp.off('mount_error', onError) },
+    );
   }
 
   /** Bind Z-key input for summon/dismiss. */
   private bindInput(): void {
+    if (typeof window === 'undefined') return;
+    // Idempotent: rebinding without removing the previous listener is how one
+    // keypress ends up running two handlers, each reading their own view of
+    // `state.instanceId`.
+    this.inputUnsubscribe?.();
+    this.inputUnsubscribe = null;
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!this.config.isEnabled()) return;
       if (e.key !== 'z' && e.key !== 'Z') return;
 
-      // Prevent default only when we handle it
-      if (this.state.entityId) {
+      // `instanceId`, not `entityId`: the SERVER's answer decides whether a
+      // press is a summon or a dismiss. Reading the visual's id made the branch
+      // depend on a prefab resolving, so a mounted player could press Z and
+      // send a second summon.
+      if (this.state.instanceId) {
         // Dismiss if mounted
         this.requestDismiss();
       } else {
@@ -315,7 +424,7 @@ export class MountSystem {
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    this.updateUnsubscribe = () => window.removeEventListener('keydown', handleKeyDown);
+    this.inputUnsubscribe = () => window.removeEventListener('keydown', handleKeyDown);
   }
 
   /** Start the prediction update loop. */
@@ -389,7 +498,7 @@ export class MountSystem {
     this.staminaBarUI.label.textContent = `STAMINA ${Math.round(this.state.predictedStamina)}/${Math.round(maxStamina)}`;
 
     // Show/hide based on mounted state
-    this.staminaBarUI.container.style.display = this.state.entityId ? 'block' : 'none';
+    this.staminaBarUI.container.style.display = this.state.instanceId ? 'block' : 'none';
 
     // Color based on fraction
     if (fraction > 0.5) {
@@ -448,20 +557,28 @@ export class MountSystem {
     this.state.predictedStamina = snapshot.stamina;
     this.state.isGalloping = snapshot.isGalloping;
     this.state.summonCooldownMs = snapshot.summonCooldownMs;
+    // THE MOUNTED FLAG, from the server's own instance id.
+    //
+    // Set here, before any visual exists, because this is what the Z key
+    // branches on. Deriving it from `entityId` instead made the branch depend on
+    // a prefab coming back from a promise, and a mount whose prefab failed never
+    // mounted for the purposes of the key.
+    this.state.instanceId = snapshot.instanceId ?? null;
 
-    const hadEntity = !!this.state.entityId;
-    const hasEntity = !!snapshot.instanceId;
+    const hadVisual = !!this.state.entityId;
+    const hasInstance = !!snapshot.instanceId;
 
-    if (!hadEntity && hasEntity) {
+    if (hasInstance && !hadVisual) {
       // Mount summoned - create visual
       this.createMountVisual(snapshot);
-    } else if (hadEntity && !hasEntity) {
-      // Mount dismissed - remove visual
-      this.removeMountVisual();
-    } else if (hadEntity && hasEntity) {
-      // Update existing mount
-      this.updateMountVisual(snapshot);
+      return;
     }
+    if (!hasInstance) {
+      // Server says no mount: the visual goes, and it is the only thing that goes.
+      this.removeMountVisual();
+      return;
+    }
+    this.updateMountVisual(snapshot);
   }
 
   /** Create mount visual from prefab. */
@@ -534,7 +651,10 @@ export class MountSystem {
 
   /** Request mount summon from server. */
   private requestSummon(): void {
-    if (this.state.entityId) return; // Already mounted
+    // `instanceId` — the server's id — and NOT `entityId`, the visual's. Two
+    // presses inside the cast window (before the prefab resolves) used to send
+    // two summons, because the first one had not produced a visual yet.
+    if (this.state.instanceId) return;
     const combatLock = this.config.combatLock;
     if (combatLock && combatLock.isInCombat()) {
       this.config.onMountError?.('mount_summon', 'Cannot summon while in combat');
@@ -563,7 +683,7 @@ export class MountSystem {
 
   /** Request mount dismiss from server. */
   private requestDismiss(): void {
-    if (!this.state.entityId) return; // Not mounted
+    if (!this.state.instanceId) return; // Not mounted
     const multiplayerClient = this.config.multiplayerClient;
     if (!multiplayerClient) return;
     multiplayerClient.sendMountDismiss();
@@ -592,9 +712,16 @@ export class MountSystem {
     }
   }
 
-  /** Check if currently mounted. */
+  /**
+   * Check if currently mounted.
+   *
+   * `instanceId`, the server's answer — the same flag the Z key reads, and the
+   * one that is true even before the prefab has resolved. `isMounted()` used to
+   * read the visual's id, so it could report `false` for a mounted player during
+   * the cast, or forever if the visual never arrived.
+   */
   isMounted(): boolean {
-    return !!this.state.entityId;
+    return !!this.state.instanceId;
   }
 
   /** Get current mount variant. */
@@ -626,8 +753,18 @@ export class MountSystem {
 
   /** Dispose the system. */
   dispose(): void {
+    // ALL THREE subscriptions, each by its own handle. This used to remove one
+    // of them and fake the third: `updateUnsubscribe` covered the prediction
+    // loop, the Z listener had been overwritten in that same field, and the
+    // network handlers were "unbound" with fresh arrows that matched nothing.
     this.updateUnsubscribe?.();
     this.updateUnsubscribe = null;
+    this.inputUnsubscribe?.();
+    this.inputUnsubscribe = null;
+    for (const binding of this.networkHandlers) {
+      binding.off();
+    }
+    this.networkHandlers = [];
 
     this.removeMountVisual();
 
@@ -636,11 +773,9 @@ export class MountSystem {
       this.staminaBarUI = null;
     }
 
-    // Unbind network events
-    const mp = this.config.multiplayerClient;
-    if (mp) {
-      mp.off('mount_state', () => {});
-      mp.off('mount_error', () => {});
-    }
+    // Cleared, so `getCapabilities().usesSystemContext` stops claiming a context
+    // this instance no longer holds — and so a later `bindPorts` cannot read a
+    // stale one as "already initialised".
+    this.systemContext = null;
   }
 }

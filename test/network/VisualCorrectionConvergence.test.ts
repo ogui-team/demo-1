@@ -87,6 +87,7 @@ import { applyAuthoritativeMovementState } from '../../client/src/3-network/netw
 import { applyPositionErrorDecay } from '../../client/src/3-network/network/NetworkSyncVisualCorrection'
 import { applyLiveLocalInput } from '../../client/src/3-network/network/NetworkSyncRuntime'
 import {
+  applyInput,
   createMovementRuntimeState,
   parseStatusMovementModifier,
   resolveStatusMovementModifier,
@@ -254,8 +255,19 @@ function createHarness(
 /**
  * `ack` prunes nothing when it does not advance, so every queued input is
  * replayed on every snapshot — the `[INPUT_REPLAY] Starting replay` path.
+ *
+ * `velocity` is a parameter because a WALKING player's snapshot carries their
+ * velocity, and the reconciliation copies it into the movement runtime before
+ * replaying: a snapshot that says "at rest" replays the pending inputs from a
+ * standstill, which is the "server holds the player still" case and not the
+ * healthy one.
  */
-function makeSnapshot(harness: Harness, tick: number, ack?: number): NetworkSnapshot {
+function makeSnapshot(
+  harness: Harness,
+  tick: number,
+  ack?: number,
+  velocity: V3 = { x: 0, y: 0, z: 0 },
+): NetworkSnapshot {
   return {
     tick,
     timestamp: (tick * 1000) / 60,
@@ -270,7 +282,7 @@ function makeSnapshot(harness: Harness, tick: number, ack?: number): NetworkSnap
           rotation: { x: 0, y: 0, z: 0 },
           scale: { x: 1, y: 1, z: 1 },
         },
-        velocity: { x: 0, y: 0, z: 0 },
+        velocity,
         replicated: {
           isPlayerControlled: true,
           moveSpeed: 6,
@@ -500,3 +512,196 @@ describe('visual correction converges the armed position error', () => {
     )
   })
 })
+
+/**
+ * THE IN-FLIGHT BACKLOG IS NOT DRIFT.
+ *
+ * Live on the deployed box, a real client joining the shared frontier and
+ * walking:
+ *
+ *   [PERF_WARNING] Physics Desync Detected {correctionDistance: 0.463088949265323,
+ *     threshold: 0.05, ackInputSeq: 7810, sustainedFrames: 920}
+ *   [KernelMovementIntegration] reconciliation lock released
+ *     {replayedInputCount: 2, tick: 155611}
+ *
+ * …and the player's own words: "everywhere i move i get nudged back a few
+ * inches .. so when i take three steps forwards, it nudges me back one".
+ *
+ * Two un-acked inputs at 6 m/s is 0.46 m — the reported `correctionDistance`
+ * exactly. It is ordinary round-trip lag: the client has predicted two inputs
+ * the server has not simulated yet, which is the definition of prediction
+ * working. The correction was nonetheless measured against the server's
+ * position, armed as `positionError`, and decayed back — against the same two
+ * inputs being replayed in the same frame.
+ *
+ * The replay must start from the SERVER's position so that the backlog
+ * cancels out instead of being corrected, and the residual must be measured as
+ * the move to the re-simulated position. These tests pin that.
+ */
+describe('the in-flight backlog is not corrected', () => {
+  let warnSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    warnSpy = vi.spyOn(console, 'warn')
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** Forward input, yaw 0 — the same shape `MultiplayerRuntimeCoordinator` sends. */
+  const forwardInput = { forward: true, yaw: 0, pitch: 0 }
+
+  /**
+   * A client holding `inputCount` un-acked forward inputs, standing exactly
+   * where that prediction puts it: the server's position plus the movement
+   * those inputs have already produced locally.
+   *
+   * The warm-up matters: `applyInput` accelerates from rest at 40 m/s², so the
+   * first inputs move a fraction of a centimetre and a "backlog" built from
+   * them is not one. Ten inputs reach the 6 m/s walking speed; the client is
+   * then put back on the server's position and only the `inputCount` pending
+   * inputs are applied, so its standing offset IS the backlog.
+   */
+  function createBacklogHarness(inputCount: number) {
+    const harness = createHarness({ spawns: { client: SERVER_SPAWN, server: SERVER_SPAWN } })
+    for (let index = 0; index < 10; index += 1) {
+      applyInputForTest(harness, forwardInput)
+    }
+    harness.entity.setPosition({ x: SERVER_SPAWN.x, y: SERVER_SPAWN.y, z: SERVER_SPAWN.z })
+    for (let index = 0; index < inputCount; index += 1) {
+      applyInputForTest(harness, forwardInput)
+    }
+    return harness
+  }
+
+  /**
+   * Applies one input the way the fixed-step prediction loop does. Not a public
+   * helper in the harness because only this suite needs it.
+   */
+  function applyInputForTest(harness: { context: any }, input: Record<string, unknown>) {
+    const binding = harness.context.bindings.get(PLAYER_ID)
+    applyInput({
+      binding,
+      input,
+      dt: DT,
+      currentTick: 0,
+      movementState: harness.context.movementState,
+      collisionResolver: null,
+      movementFeelDebugConfigs: harness.context.movementFeelDebugConfigs,
+      resolvedMovementTuningScratch: harness.context.resolvedMovementTuningScratch,
+      pendingMovementIntent: harness.context.pendingMovementIntent,
+      resolveStatusMovementModifier: (playerId: string) => resolveStatusMovementModifier(
+        playerId,
+        harness.context.statusMovementModifiers,
+        harness.context.derivedStatusMovementModifiers,
+        harness.context.debugStatusMovementModifiers,
+      ),
+      localPlayerId: PLAYER_ID,
+      spatialPartition: harness.context.spatialPartition,
+    })
+  }
+
+  /** Queues `count` un-acked inputs so `pruneAcknowledgedInputs` keeps them all. */
+  function queuePending(harness: { context: any }, count: number, firstSeq = 1) {
+    const queue = []
+    for (let index = 0; index < count; index += 1) {
+      queue.push({
+        playerId: PLAYER_ID,
+        seq: firstSeq + index,
+        tick: 0,
+        timestamp: 0,
+        input: forwardInput,
+      })
+    }
+    harness.context.pendingInputs.set(PLAYER_ID, queue)
+  }
+
+  it('re-simulates from the server position, so a healthy backlog leaves no residual', () => {
+    const harness = createBacklogHarness(2)
+    // The client has genuinely moved — the prediction is alive.
+    const predicted = { ...harness.entity.getPosition() }
+    const predictedOffset = Math.hypot(predicted.x - SERVER_SPAWN.x, predicted.z - SERVER_SPAWN.z)
+    expect(predictedOffset).toBeGreaterThan(0.1)
+
+    // `firstSeq` starts above the snapshot's ack so BOTH inputs survive
+    // `pruneAcknowledgedInputs` — an input the server has acknowledged is not
+    // in flight, and the backlog under test is the unacknowledged pair.
+    queuePending(harness, 2, 2)
+    // The player is walking, so the server says so — and in the axis they are
+    // actually walking: `forward` at yaw 0 runs along Z, not X, and a velocity
+    // handed to the replay in the wrong axis is a velocity it replays from
+    // standing still.
+    const standing = harness.entity.getPosition()
+    const velocity: V3 = {
+      x: (standing.x - SERVER_SPAWN.x) / (2 * DT),
+      y: 0,
+      z: (standing.z - SERVER_SPAWN.z) / (2 * DT),
+    }
+    harness.context.applyAuthoritativeSnapshot(makeSnapshot(harness, 1, 1, velocity))
+
+    const runtime = harness.context.movementState.get(PLAYER_ID)
+    // The replay ran from the server's position, so the client is placed back
+    // where it was with only the real divergence left — which is nothing.
+    expect(runtime.positionError.x).toBeCloseTo(0, 6)
+    expect(runtime.positionError.z).toBeCloseTo(0, 6)
+    // No warning streak: nothing exceeded the desync distance.
+    expect(runtime.sustainedHighDriftFrames).toBe(0)
+    expect(runtime.lastCorrectionDistance).toBeLessThan(
+      PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
+    )
+    // And the entity still stands on its prediction — not dragged back to the
+    // server's older position.
+    const settled = harness.entity.getPosition()
+    expect(Math.hypot(settled.x - predicted.x, settled.z - predicted.z)).toBeLessThan(
+      PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
+    )
+    expect(perfWarnings(warnSpy).length).toBe(0)
+  })
+
+  it('still converges a genuine divergence through the backlog', () => {
+    // The same snapshot, but the client is 3 m from where its prediction says
+    // it should be — a wrong origin. The correction must still happen; it is
+    // simply measured against the re-simulated target now.
+    const harness = createBacklogHarness(2)
+    harness.entity.setPosition({ x: SERVER_SPAWN.x - 3, y: SERVER_SPAWN.y, z: SERVER_SPAWN.z })
+    queuePending(harness, 2)
+
+    harness.context.applyAuthoritativeSnapshot(makeSnapshot(harness, 1, 1))
+
+    const runtime = harness.context.movementState.get(PLAYER_ID)
+    // The armed error is the move from the wrong position to the re-simulated
+    // one — 3 m plus the in-flight prediction, not 3 m of it.
+    const armed = Math.hypot(runtime.positionError.x, runtime.positionError.z)
+    expect(armed).toBeGreaterThan(3)
+    expect(runtime.sustainedHighDriftFrames).toBeGreaterThanOrEqual(1)
+
+    // And the decay still closes it, exactly as before the change: monotone
+    // down to the threshold plateau. (`expectConvergence` cannot be reused
+    // here because it pins `distances[0]` to the bare separation, and the
+    // armed error legitimately carries the in-flight prediction on top.)
+    const distances = [armed]
+    for (let index = 1; index < SNAPSHOT_COUNT; index += 1) {
+      // Frames BETWEEN snapshots, so the decay the arming arms actually runs —
+      // production cadence (see `runCycles`).
+      for (let frame = 0; frame < SNAPSHOT_INTERVAL_FRAMES; frame += 1) {
+        updateNetworkSyncSystem(harness.context, DT)
+      }
+      harness.context.applyAuthoritativeSnapshot(makeSnapshot(harness, index + 1, index + 1))
+      const settledError = harness.context.movementState.get(PLAYER_ID).positionError
+      distances.push(Math.hypot(settledError.x, settledError.z))
+    }
+    for (let index = 1; index < distances.length; index += 1) {
+      if (distances[index - 1] >= PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD) {
+        expect(distances[index]).toBeLessThan(distances[index - 1])
+      } else {
+        expect(distances[index]).toBeCloseTo(distances[index - 1], 9)
+      }
+    }
+    expect(harness.correctionDistance()).toBeLessThan(
+      PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
+    )
+  })
+})
+

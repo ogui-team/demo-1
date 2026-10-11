@@ -107,6 +107,12 @@ export function buildPackSnapshot(options: BuildPackSnapshotOptions): PackSnapsh
       s: encodePackState(mob.state) | (healthChanged ? PackStateBits.Dirty : 0),
     };
     if (healthChanged) record.h = round(health);
+    // The level changes hands with the OCCUPANT rather than with the mob's
+    // health, so it is gated on "does this record introduce the slot's current
+    // occupant", not on the dirty bit. `!sameOccupant` covers both the mob the
+    // client has never seen and a recycled slot; `full` covers a payload the
+    // client is rebuilding from scratch, where no baseline describes anything.
+    if (!sameOccupant || full) record.lv = mob.level;
     mobs.push(record);
   }
 

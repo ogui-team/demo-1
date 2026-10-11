@@ -55,6 +55,14 @@ export interface InterpolatedMob {
   yaw: number;
   state: PackMobState;
   health: number;
+  /**
+   * The mob's level, for the health-bar readout.
+   *
+   * Optional and carried forward per occupant, because `lv` travels only when
+   * the slot changes hands. `0` means "the server has not told us", which the
+   * overlay renders as no number at all rather than as a level-0 mob.
+   */
+  level?: number;
   /** True while the mob is between two server frames rather than on one. */
   extrapolating: boolean;
 }
@@ -77,6 +85,33 @@ export class PackSnapshotInterpolator {
 
   constructor(snapshotHz: number = DEFAULT_PACK_SNAPSHOT_HZ) {
     this.snapshotIntervalMs = 1000 / Math.max(1, snapshotHz);
+  }
+
+  /**
+   * The level to draw for `record`: its own if it sent one, else the level last
+   * seen for the SAME occupant of the slot.
+   *
+   * This is the carry-forward `h` already needed, and it is the same trap: a
+   * field the server is allowed to omit must not read as "no value" downstream,
+   * or every interpolated frame of every mob loses its number and the readout
+   * blinks. The generation check is what stops a recycled slot from inheriting
+   * its predecessor's level.
+   *
+   * `0` is "unknown" and not "level zero"; there is no level-0 district.
+   */
+  private resolveLevel(
+    record: PackSnapshotPayload['mobs'][number],
+    previous?: PackSnapshotPayload['mobs'][number],
+  ): number {
+    if (record.lv !== undefined) return record.lv;
+    const known = this.liveByIndex.get(record.i);
+    if (known !== undefined && known.generation === record.g && known.level !== undefined) {
+      return known.level;
+    }
+    if (previous !== undefined && previous.g === record.g && previous.lv !== undefined) {
+      return previous.lv;
+    }
+    return 0;
   }
 
   /**
@@ -134,6 +169,7 @@ export class PackSnapshotInterpolator {
         yaw: record.r,
         state: decodePackState(record.s),
         health: record.h ?? carriedHealth,
+        level: this.resolveLevel(record),
         extrapolating: false,
       });
     }
@@ -208,6 +244,7 @@ export class PackSnapshotInterpolator {
         // knew. Falling back to 0 instead would make every undamaged mob flash
         // as newly-hit after the first frame that omitted the field.
         health: record.h ?? carriedHealth,
+        level: this.resolveLevel(record),
         extrapolating: aheadMs > 0,
       });
     }
@@ -242,6 +279,7 @@ export class PackSnapshotInterpolator {
           yaw: record.r,
           state: decodePackState(record.s),
           health: record.h ?? 0,
+          level: this.resolveLevel(record),
           extrapolating: false,
         });
         continue;
@@ -263,6 +301,7 @@ export class PackSnapshotInterpolator {
         yaw: lerpAngle(previous.r, record.r, t),
         state: decodePackState(record.s),
         health: record.h ?? previous.h ?? 0,
+        level: this.resolveLevel(record, previous),
         extrapolating: false,
       });
     }

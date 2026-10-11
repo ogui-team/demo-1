@@ -304,3 +304,157 @@ only answer "not in this file".
 - The audit's own record lives in `docs/SCALE_AUDIT_30_POINTS.md`; every fix
   above has a dated Nachtrag there with its proof.
 - Full-suite command: `npx vitest run --config test/vitest.config.ts test/client test/server test/shared test/network`.
+
+---
+
+# 2026-10-11 — the multiplayer frontier join spawn
+
+**Deployed to the box in this session** (server bundle + client, through the
+public path, verified live). Nothing committed in the repo yet.
+
+## The bug
+
+Joining the shared frontier opened with the player standing where the CLIENT
+had guessed, not where the SERVER had put them, and the disagreement took
+seconds of correction to close — the rubber-band the report described.
+
+## What was measured (live, current tree, before the fix)
+
+Two probes, both headless Chromium against the real client: one locally
+(own server on :8081) and one against the deployed box
+(`https://ogui.duckdns.org/`). `scripts/tmp-frontier-join-probe{,2,3}.mjs`,
+artefacts in `.artifacts/`.
+
+```
+[log] [GameLaunch] freeplay: spawn point is inside a blocked region
+      (x=178.0, z=128.0); relocated to (180.0, 3.9, 128.0)
+[log] [INPUT_REPLAY] Correction Applied {correctionDistance: 1.500000000000003,
+      planar: 1.5, vertical: 9.5e-8, clientY: 3.9}   ← repeated, unchanged,
+      for every snapshot of the world-build window
+[warning] [PERF_WARNING] Physics Desync Detected …     ← on its streak alongside
+```
+
+The server had the player at **`(181.000, 3.9, 128.000)`** the entire time (also
+confirmed from the box's own wire: `ENTITY_SPAWNED position {x:181, y:3.9,
+z:128}`) and had said so. The client never read it.
+
+## The chain (all four links are code, in order)
+
+1. **The launch derived its own spawn.** `runMultiplayerMatchLaunch` called
+   `this.resolveMultiplayerDefaultSpawn(data.map)` unconditionally — the meadow
+   zone centre at (178, 128) — which `nudgeSpawnToWalkableGround` then relocated
+   because the centre sits inside a blocked region. That relocated position is
+   what the player stood on for the whole join: a second source of truth for a
+   fact the server already owns. 1.5 m of disagreement, measured.
+2. **Nothing adopted the server's answer while the player stood still.**
+   `SNAPSHOT_ENTITY_DELTA` is on by default (flipped 2026-10-11), and a delta
+   frame contains only what CHANGED — a player standing still at spawn is not in
+   the frame at all.
+3. **The gate's own fallback then confirmed the guess.**
+   `handleMultiplayerGameStart` reads `getLastAuthoritativeSnapshot()`, sees
+   `entities.length > 0` (wolves, props), finds no local player, and falls back
+   to `getLocalPlayerTransform()` — the client's own position. It "promoted" on
+   the strength of the very position it was supposed to correct.
+4. **The launch overwrote the earlier adoption.** The promotion path
+   (`handleGameStart`'s cached-snapshot branch) runs BEFORE
+   `runMultiplayerMatchLaunch`'s placement, so even a correct adoption was
+   silently undone by the later pass. The recurring bug shape, wearing a netcode
+   hat.
+
+## The fix (4 files, client-side only)
+
+- `LocalPlayerBootstrapCoordinator` — `getLastAuthoritativeLocalPlayerTransform()`,
+  a STICKY record of the last frame that carried the local player. Sticky
+  because the frame that carries them may be seconds old by the time anything
+  asks, and "the last snapshot has no local player" is the normal state of a
+  player who has not moved yet.
+- `GameLaunchCoordinator.resolveMultiplayerSpawnSeed` — the server's answer
+  first, the local resolver second (with a finite/sanity bound, and NO
+  walkability re-derivation over the adopted position). Logged either way:
+  `[GameLaunch] multiplayer spawn seed {source, tick, position, map}`.
+- `MultiplayerRuntimeCoordinator.handleGameStart` — the cached-path fallback
+  order is now *this frame → sticky record → client transform*.
+- `bootstrap/createGameLaunchCoordinator` — wires the hook.
+
+Tests (all mutation-checked; each defect's removal fails them):
+
+- `test/client/gameplay/LocalPlayerBootstrapCoordinator.authoritativeTransform.test.ts` (6)
+- `test/client/engine/runtime/GameLaunchCoordinator.multiplayerSpawnSeed.test.ts` (6)
+- `test/client/engine/runtime/coordinators/MultiplayerRuntimeCoordinator.spawnAdoption.test.ts` (5)
+
+Ratchet-neutral: my comments were reworded so the domain-leakage token count
+matches HEAD exactly. The gate is still red in this tree from OTHER agents'
+work (`MapCollisionData` +7, `AureliaFrontierWorldBuilder` +8,
+`AureliaFrontierTerrain` +1, `MultiplayerRuntimeCoordinator` +3 over baseline).
+
+## The measurement after the fix (on the box, deployed bundle)
+
+```
+[log] [GameLaunch] multiplayer spawn seed {source: server_authoritative,
+      tick: 2846, position: Object, map: aurelia_frontier}
+[log] [INPUT_REPLAY] Correction Applied {correctionDistance: 0.07000000000010687,
+      planar: 0.07000000000010687, vertical: 0, clientY: 3.9}   ← first three:
+      0.07, 0.093, 0.117 — converging, and the entity starts ON the server position
+```
+
+The 1.5 m frozen offset and its desync streak are gone. `scripts/tmp-box-smoke.mjs`
+is the deploy check (domain serves the bundle, handshake holds with a browser
+Origin, a full join works, no room left behind).
+
+## What the box measurement ALSO showed — and why it is NOT the server
+
+Under the headless SwiftShader probe (4 fps) the corrections later grew to 87 m
+with the unacked-input queue pinned at its 120 cap. A raw socket on the SAME
+box, at 40 inputs/s — faster than the browser's 39/s — receives its ack in
+lockstep (`sent 265 / acked 249`, gap 3–6 in flight; verified twice, once with
+the browser's exact input shape). The server acks everything it receives; the
+shortfall is the starved client reading stale frames at 4 fps over real RTT.
+On real hardware (60 fps) that path is 15× faster and the earlier local run at
+the same 4 fps with ~0 RTT converged (pending 1–2). **Residual to check in a
+real browser on the box:** whether any correction growth remains at 60 fps. The
+box now hosts a shared persistent frontier room, so PLAY ONLINE is the late-join
+scenario from the report.
+
+---
+
+# 2026-10-11 — the worldmap that was not visible
+
+Reported as "the worldmap with M is not visible" with the clue that a fog of war
+had just been added. The fog was the cause, but not by hiding too much: it was
+**painted over the map's information layer and offset from it**.
+
+## Two defects, one root
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| Opening M showed a near-black 720 px square with a few 10 px holes | the bake, roads, triangles, labels and player arrow were all drawn, correctly | the fog canvas was the LAST canvas in the panel, so it painted over every marker, label and the player arrow. `rgba(8,10,12,0.95)` is not a dimming, it is an occultation |
+| Discovered districts never looked revealed, and the title bar looked dimmed | each hole was cut at the right WORLD coordinates | `position:absolute; top:0` resolved against the PANEL, whose first child is the title bar. The terrain canvas starts one title bar lower, so every hole was cut ~40 px above the district it revealed, the title sat under the fog, and the bottom sliver had no fog at all |
+
+A correct answer to a question nobody asked, wearing a fourth hat: the fog did
+its job on the layer it was given, and the layer it was given was the wrong one.
+Nothing errored, because painting over something is not an error.
+
+## The fix
+
+One stacking box with three canvases in a fixed order — **terrain UNDER fog
+UNDER markers**, all sharing one origin so no sibling can slide a layer against
+another. The markers, labels and player arrow moved onto a canvas ABOVE the fog;
+the fog hides the LAND, never the answer to "where am I". The reveal radius and
+the fog alpha are unchanged — this was a layering bug, not a tuning bug.
+
+`AureliaWorldMapOverlay.mount()` carries the reasoning at the stacking box.
+
+## Guard
+
+`test/client/engine/ui/AureliaWorldMapFogLayering.test.ts` — 5 cases, DOM-level
+because happy-dom cannot paint, pinning the invariants the drawing code cannot
+show: three canvases, one containing block whose first child is the terrain
+canvas, the arrow's `translate` on the marker canvas (never the terrain or fog
+one), and the reveal hole centred on the player's own pixel. Mutation-checked:
+putting the markers back under the fog fails 2 of them, moving the fog canvas
+back onto the panel fails all 5.
+
+Deliberately NOT a validator rule — "which canvas does a layer land on" is
+semantic, and the two original defects were invisible in the drawing code and
+obvious in the tree. Same category as the disposal-ownership rule: static
+detection lies.

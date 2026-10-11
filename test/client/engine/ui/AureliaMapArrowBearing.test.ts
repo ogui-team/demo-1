@@ -198,7 +198,7 @@ describe('both map feeds call the compass reader (wiring guard)', () => {
     expect(overlay.split('drawPlayerMarker(').length - 1).toBe(1)
     expect(director).not.toContain('drawPlayerMarker(')
     expect(minimap).toContain('drawPlayerMarker(ctx, view, player.x, player.z, player.bearing, 11)')
-    expect(overlay).toContain('drawPlayerMarker(ctx, view, player.x, player.z, player.bearing, 15)')
+    expect(overlay).toContain('drawPlayerMarker(markerCtx, view, player.x, player.z, player.bearing, 15)')
     // The renderer owns the drawing; the HUDs own the feeding. Keep this guard
     // honest about where the marker is drawn from.
     const renderer = read('client/src/4-runtime/runtime/coordinators/AureliaMapRenderer.ts')

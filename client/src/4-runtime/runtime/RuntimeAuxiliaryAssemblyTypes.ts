@@ -87,6 +87,21 @@ export interface RuntimeAuxiliaryAssemblyConfig {
   vfxSystem: VFXSystem;
   abilitySystem: AbilitySystem;
   hordeSystem: HordeSystem;
+  /**
+   * The mount system, for the riding speed multiplier.
+   *
+   * Constructed inert in phase 3 and re-bound by the frontier director, so it is
+   * OPTIONAL here: the assembly is built before the frontier exists, and a
+   * non-frontier mode has no mounts to ride. `buildLocalStatusMovementModifier`
+   * reads `isMounted()`/`getVariant()` and composes nothing when either is false.
+   *
+   * Only two methods are needed, and only those are declared — the assembly must
+   * not grow a reference to a system whose rest it does not use.
+   */
+  mountSystem?: {
+    isMounted(): boolean;
+    getVariant(): string | null;
+  };
   pathfindingSystem: PathfindingSystem;
   objectBehaviorSystem: ObjectBehaviorRuntimeSystem;
   spatialGridSystem: SpatialGridSystem;

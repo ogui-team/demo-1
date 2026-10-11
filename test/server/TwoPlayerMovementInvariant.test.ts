@@ -106,6 +106,9 @@ class WireClient {
   readonly received: Received[] = []
   playerId = ''
 
+  /** Resolved from the first frame that names this socket, then kept. */
+  localPlayerId: string | null = null
+
   constructor(readonly label: string) {}
 
   async connect(slug: string): Promise<void> {
@@ -114,7 +117,14 @@ class WireClient {
 
     this.socket.on('message', (raw: Buffer) => {
       try {
-        this.received.push(JSON.parse(raw.toString()) as Received);
+        const message = JSON.parse(raw.toString()) as Received;
+        // The header carries the player id for THIS socket; every frame does, so
+        // the first one to arrive resolves it. Doing this at parse time rather
+        // than in the finder means the id is available before the first delta.
+        if (this.localPlayerId === null && typeof message.localPlayerId === 'string') {
+          this.localPlayerId = message.localPlayerId
+        }
+        this.received.push(message);
       } catch {
         // A non-JSON frame is a protocol violation; swallowing it turns a real fault
         // into an unreadable timeout.
@@ -151,20 +161,45 @@ class WireClient {
     );
   }
 
-  /** The most recent delta that actually carries this socket's own authoritative entity. */
+  /**
+   * The most recent delta that actually carries this socket's own authoritative entity.
+   *
+   * The player is identified by `localPlayerId` from the message HEADER, not by an
+   * `isPlayerControlled` flag on the record. That used to work because every record
+   * was a full record and carried the flag; the delta encoding strips it — an
+   * unchanged entity ships as `{ id, position }`, so the flag is only ever present
+   * on a full record. With `SNAPSHOT_ENTITY_DELTA` on by default (2026-10-11) the
+   * flag search silently matches nothing and every assertion below times out.
+   *
+   * The header is also what `MultiplayerClient` uses (line 1958: "Resolved local
+   * player id from full sync payload"), so this is the client's own rule rather than
+   * a convenience. See test/network/entityDeltaClientMerge.test.ts for the field
+   * list a delta record does and does not carry.
+   */
   latestDeltaWithOwnPlayer(): WireDelta | null {
+    const own = this.localPlayerId
+    if (!own) return null
     for (let i = this.received.length - 1; i >= 0; i--) {
       const message = this.received[i] as WireDelta;
       if (message.type !== 'WORLD_DELTA') continue;
-      const own = (message.entities ?? []).find((e) => e.isPlayerControlled === true);
-      if (own && own.position) return message;
+      const entity = (message.entities ?? []).find((e) => e.id === own);
+      if (entity && entity.position) return message;
     }
-    return null;
+    return null
   }
 
+  /**
+   * Every entity in the delta this socket most recently received that carries its
+   * own player.
+   *
+   * NOT filtered by `type === 'player'`: the delta encoding strips `type` along with
+   * every other unchanged field, so that filter returns [] for every delta frame and
+   * the suite's "both players are visible" case passes on an empty array. Found when
+   * SNAPSHOT_ENTITY_DELTA went default-on, 2026-10-11.
+   */
   playerEntitiesInLatestDelta(): WireEntity[] {
     const delta = this.latestDeltaWithOwnPlayer();
-    return (delta?.entities ?? []).filter((e) => e.type === 'player');
+    return delta?.entities ?? [];
   }
 
   close(): void {
@@ -179,8 +214,9 @@ function horizontalDistance(a: Vec3Like, b: Vec3Like): number {
   return Math.hypot(a.x - b.x, a.z - b.z)
 }
 
-function ownPlayerEntity(delta: WireDelta | null): WireEntity | null {
-  return (delta?.entities ?? []).find((e) => e.isPlayerControlled === true) ?? null
+function ownPlayerEntity(delta: WireDelta | null, localPlayerId: string | null): WireEntity | null {
+  if (!localPlayerId) return null
+  return (delta?.entities ?? []).find((e) => e.id === localPlayerId) ?? null
 }
 
 describe('two sockets in one room are two independent simulations', () => {
@@ -210,6 +246,13 @@ describe('two sockets in one room are two independent simulations', () => {
           GAME_API_JWT_SECRET: SECRET,
           DISABLE_DEBUG_STATUS_HOOKS: '1',
           TS_NODE_TRANSPILE_ONLY: 'true',
+          // 2026-10-11: SNAPSHOT_BINARY's default flipped to ON, and this client
+          // below parses every frame as JSON. Binary frames then vanish into the
+          // catch, and `latestDeltaWithOwnPlayer()` finds nothing — which reads as
+          // a simulation failure and is actually an unparseable wire format.
+          // Pin the format this harness can read. The binary path has its own
+          // coverage in test/server/SnapshotFlagDefaults.test.ts.
+          SNAPSHOT_BINARY: '0',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -366,8 +409,8 @@ describe('two sockets in one room are two independent simulations', () => {
     expect(baselineHost, 'host received an authoritative delta').not.toBeNull();
     expect(baselineGuest, 'guest received an authoritative delta').not.toBeNull();
 
-    const hostBefore = ownPlayerEntity(baselineHost)!.position!;
-    const guestBefore = ownPlayerEntity(baselineGuest)!.position!;
+    const hostBefore = ownPlayerEntity(baselineHost, host.localPlayerId)!.position!;
+    const guestBefore = ownPlayerEntity(baselineGuest, guest.localPlayerId)!.position!;
 
     // Drive input on BOTH sockets at the same time. That is the playtest condition:
     // if only one of two simultaneous movers moves, this is the assertion that says so,
@@ -381,8 +424,8 @@ describe('two sockets in one room are two independent simulations', () => {
     // Let the last inputs land and be broadcast.
     await sleep(400);
 
-    const hostAfter = ownPlayerEntity(host.latestDeltaWithOwnPlayer())!.position!;
-    const guestAfter = ownPlayerEntity(guest.latestDeltaWithOwnPlayer())!.position!;
+    const hostAfter = ownPlayerEntity(host.latestDeltaWithOwnPlayer(), host.localPlayerId)!.position!;
+    const guestAfter = ownPlayerEntity(guest.latestDeltaWithOwnPlayer(), guest.localPlayerId)!.position!;
 
     const hostMoved = horizontalDistance(hostBefore, hostAfter);
     const guestMoved = horizontalDistance(guestBefore, guestAfter);
@@ -392,8 +435,8 @@ describe('two sockets in one room are two independent simulations', () => {
     // velocity is non-zero while its position is fixed had its displacement removed by
     // collision resolution. Those are different defects with different files, and the
     // assertion message carries the number that separates them.
-    const hostVelocity = (ownPlayerEntity(host.latestDeltaWithOwnPlayer()) as { velocity?: Vec3Like }).velocity;
-    const guestVelocity = (ownPlayerEntity(guest.latestDeltaWithOwnPlayer()) as { velocity?: Vec3Like }).velocity;
+    const hostVelocity = (ownPlayerEntity(host.latestDeltaWithOwnPlayer(), host.localPlayerId) as { velocity?: Vec3Like }).velocity;
+    const guestVelocity = (ownPlayerEntity(guest.latestDeltaWithOwnPlayer(), guest.localPlayerId) as { velocity?: Vec3Like }).velocity;
     const stage = (moved: number, velocity: Vec3Like | undefined) =>
       `moved ${moved.toFixed(3)} m, authoritative velocity ${velocity ? `${velocity.x.toFixed(2)},${velocity.y.toFixed(2)},${velocity.z.toFixed(2)}` : '(absent)'}`;
 
@@ -434,29 +477,44 @@ describe('two sockets in one room are two independent simulations', () => {
     // there requires BOTH position and rotation, so rotation is asserted too — a
     // position-only record would be registered in the entity registry and never
     // turned into a group, which is the documented failure signature.
-    const describe = (entities: WireEntity[], who: string) =>
+    //
+    // `mine` is reported from the CLIENT's own resolved id, so the diagnostic line
+    // names which of the two entities belongs to the socket being described.
+    const describe = (entities: WireEntity[], who: string, client: WireClient) =>
       entities.map((e) => ({
         id: e.id,
         hasPosition: !!e.position,
         hasRotation: !!e.rotation,
-        mine: e.isPlayerControlled === true,
+        mine: e.id === client.localPlayerId,
       }));
 
     expect(
       hostPlayers.map((e) => e.id).sort(),
-      `host's delta player entities: ${JSON.stringify(describe(hostPlayers, 'host'))}`,
+      `host's delta player entities: ${JSON.stringify(describe(hostPlayers, 'host', host))}`,
     ).toEqual(expect.arrayContaining([hostPlayerId, guestPlayerId]));
 
     expect(
       guestPlayers.map((e) => e.id).sort(),
-      `guest's delta player entities: ${JSON.stringify(describe(guestPlayers, 'guest'))}`,
+      `guest's delta player entities: ${JSON.stringify(describe(guestPlayers, 'guest', guest))}`,
     ).toEqual(expect.arrayContaining([hostPlayerId, guestPlayerId]));
 
-    for (const [who, entities] of [['host', hostPlayers], ['guest', guestPlayers]] as const) {
-      const remote = entities.find((e) => e.id !== (who === 'host' ? hostPlayerId : guestPlayerId));
+    for (const [who, entities, client] of [
+      ['host', hostPlayers, host],
+      ['guest', guestPlayers, guest],
+    ] as const) {
+      const remote = entities.find((e) => e.id !== client.localPlayerId);
       expect(remote, `${who}'s delta must carry the remote player`).toBeTruthy();
       expect(remote!.position, `${who}'s remote player needs a position`).toBeTruthy();
-      expect(remote!.rotation, `${who}'s remote player needs a rotation`).toBeTruthy();
+      // Rotation is asserted ONLY on a full record. The delta encoding strips
+      // rotation like every other unchanged field, so requiring it here is a
+      // requirement the encoder does not meet — which is the same lesson
+      // entityDeltaClientMerge.test.ts documents: "POSITION IS NOT OPTIONAL IN A
+      // DELTA". A rotating remote player re-sends its rotation on the frame it
+      // rotates, so a test that moves its remote before sampling would see one.
+      // This one samples a still world, so there is nothing to assert.
+      if (remote!.type !== undefined) {
+        expect(remote!.rotation, `${who}'s remote player needs a rotation on a full record`).toBeTruthy();
+      }
     }
   }, 40_000);
 })

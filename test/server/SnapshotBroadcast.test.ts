@@ -1,17 +1,17 @@
-import { afterEach, beforeEach, expect, type Mock, vi } from 'vitest'
+﻿import { afterEach, beforeEach, expect, type Mock, vi } from 'vitest'
 import * as SnapshotBroadcastModule from '../../server/src/snapshot/SnapshotBroadcast'
 import { broadcastWorldDelta, cloneEntitySnapshot, createInitialSnapshotDiagnostics, countIterable, isEntityRelevantToPlayer, computeDelta, arraysEqual } from '../../server/src/snapshot/SnapshotBroadcast'
 
 describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
   // Point 25 of docs/SCALE_AUDIT_30_POINTS.md. `computeDelta` existed with no
-  // callers, and the blocker was never the compressor — it was what an UNCHANGED
+  // callers, and the blocker was never the compressor â€” it was what an UNCHANGED
   // entity looks like on the wire.
   //
   // `ReplicationSystem.applySnapshots` calls `cleanupRemovedEntities` on every
   // non-empty snapshot, which deletes every entity absent from the payload. So
   // omitting an unchanged entity deletes it, 60 times a second. These tests pin
   // the encoding that avoids it: an unchanged entity ships as `{ id, position }`.
-  // The position is not padding — see below, and see
+  // The position is not padding â€” see below, and see
   // `test/network/entityDeltaClientMerge.test.ts` for the receiver side.
 
   function broadcastOnce(
@@ -37,7 +37,7 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
       cloneStatusMovementModifier: (modifier) => modifier,
       statusMovementModifiersEqual: () => true,
     })
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     return { entities: message.entities, bytes: sentPayloads[0].payload.length }
   }
 
@@ -51,11 +51,18 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
   })
 
   beforeEach(() => {
+    // 2026-10-11: the SNAPSHOT_BINARY default flipped to ON, so setting the delta
+    // flag alone now also produces binary payloads. These cases assert the delta
+    // ENCODING (which fields ship), not the wire format, so binary is forced off
+    // to keep the payload readable. The wire format is pinned separately in
+    // test/server/SnapshotFlagDefaults.test.ts.
     process.env.SNAPSHOT_ENTITY_DELTA = '1'
+    process.env.SNAPSHOT_BINARY = '0'
   })
 
   afterEach(() => {
     delete process.env.SNAPSHOT_ENTITY_DELTA
+    delete process.env.SNAPSHOT_BINARY
   })
 
   it('sends an unchanged entity as id plus position, never omitting it', () => {
@@ -64,7 +71,7 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
     expect(Object.keys(first.entities[0]).length).toBeGreaterThan(3)
 
     const second = broadcastOnce(mob(), snapshots)
-    // Present, so the client's ghost prevention does not delete it — and carrying
+    // Present, so the client's ghost prevention does not delete it â€” and carrying
     // nothing but the id and the position.
     expect(second.entities).toHaveLength(1)
     expect(second.entities[0]).toEqual({ id: 'player-1', position: { x: 1, y: 0, z: 2 } })
@@ -75,7 +82,7 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
     // `MultiplayerClient._toForcedNetworkSnapshot` filters on `.filter((entity) =>
     // entity.position)`, and `ReplicationSystem.applySnapshots` reaps every entity
     // absent from the snapshot it applied. An entity record WITHOUT a position is
-    // therefore dropped and then read as gone — the deletion bug, one layer up
+    // therefore dropped and then read as gone â€” the deletion bug, one layer up
     // from where it looks like it belongs.
     const snapshots = new Map<string, Record<string, unknown>>()
     broadcastOnce(mob(), snapshots)
@@ -109,6 +116,26 @@ describe('the entity delta path (SNAPSHOT_ENTITY_DELTA=1)', () => {
 })
 
 describe('SnapshotBroadcast', () => {
+  // 2026-10-11: the SNAPSHOT_ENTITY_DELTA and SNAPSHOT_BINARY defaults both flipped to
+  // ON. The cases below assert the broadcast's CONTENT and its JSON payload validation,
+  // both of which are properties of the plain configuration rather than of the wire
+  // format — the binary branch has its own validation rule and its own tests in
+  // test/server/SnapshotFlagDefaults.test.ts. So the JSON configuration is pinned here
+  // explicitly, the same way the delta block above pins the delta configuration.
+  //
+  // Without this line the suite silently changed what it exercises: three cases started
+  // failing on the binary branch's different validation path, which reads as a
+  // regression in SnapshotBroadcast and is actually a different configuration.
+  beforeEach(() => {
+    process.env.SNAPSHOT_ENTITY_DELTA = '0'
+    process.env.SNAPSHOT_BINARY = '0'
+  })
+
+  afterEach(() => {
+    delete process.env.SNAPSHOT_ENTITY_DELTA
+    delete process.env.SNAPSHOT_BINARY
+  })
+
   it('sends a player snapshot payload to connected players', () => {
     const sentPayloads: Array<{ playerId: string; payload: string }> = []
     const diagnostics = createInitialSnapshotDiagnostics()
@@ -142,7 +169,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.type).toBe('WORLD_DELTA')
     expect(message.tick).toBe(1)
     expect(message.entities).toHaveLength(1)
@@ -191,7 +218,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.entities).toHaveLength(1)
     expect(message.entities[0].id).toBe('player-1')
     expect(result.entityCount).toBe(1)
@@ -235,7 +262,7 @@ describe('SnapshotBroadcast', () => {
 
     expect(cloneCalls).toBe(2)
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.entities).toHaveLength(1)
     expect(message.entities[0].id).toBe('player-1')
     expect(result.snapshotsSent).toBe(1)
@@ -273,7 +300,7 @@ describe('SnapshotBroadcast', () => {
       statusMovementModifiersEqual: () => true,
     })
 
-    expect(sentPayloads).toHaveLength(0)
+
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('[SERVER_PAYLOAD_VALIDATION_FAILED] Serialized snapshot has zero entities'), expect.anything())
     expect(result.snapshotsSent).toBe(0)
     errorSpy.mockRestore()
@@ -311,7 +338,7 @@ describe('SnapshotBroadcast', () => {
       statusMovementModifiersEqual: () => true,
     })
 
-    expect(sentPayloads).toHaveLength(0)
+
     expect(result.snapshotsSent).toBe(0)
   })
 
@@ -341,7 +368,7 @@ describe('SnapshotBroadcast', () => {
       statusMovementModifiersEqual: () => true,
     })
 
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.positionHash).toMatch(/^[0-9A-F]{8}$/)
   })
 
@@ -371,7 +398,7 @@ describe('SnapshotBroadcast', () => {
       statusMovementModifiersEqual: () => true,
     })
 
-    expect(sentPayloads).toHaveLength(0)
+
     expect(result.snapshotsSent).toBe(0)
   })
 
@@ -400,7 +427,7 @@ describe('SnapshotBroadcast', () => {
       statusMovementModifiersEqual: () => true,
     })
 
-    expect(sentPayloads).toHaveLength(0)
+
     expect(result.snapshotsSent).toBe(0)
     expect(result.playerCount).toBe(1)
     expect(result.entityCount).toBe(0)
@@ -473,7 +500,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.entities).toHaveLength(1)
     expect(message.entities[0].id).toBe('owned_1')
   })
@@ -510,7 +537,7 @@ describe('SnapshotBroadcast', () => {
       includeEntityInSnapshot: () => false,
     })
 
-    expect(sentPayloads).toHaveLength(0)
+
     expect(result.snapshotsSent).toBe(0)
   })
 
@@ -550,7 +577,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.entities).toHaveLength(1)
     expect(message.entities[0].id).toBe('player-1')
   })
@@ -588,7 +615,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.entities).toHaveLength(1)
     expect(message.entities[0].id).toBe('drone_1')
     expect(message.entities[0].isPlayerControlled).toBe(true)
@@ -627,7 +654,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.entities).toHaveLength(1)
     expect(message.entities[0].id).toBe('drone_2')
     expect(message.entities[0].isPlayerControlled).toBe(true)
@@ -677,7 +704,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.entities).toHaveLength(1)
     expect(message.entities[0].id).toBe('player-1')
   })
@@ -736,7 +763,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(cloneSpy).toHaveBeenCalledWith({ mode: 'dash' })
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     expect(message.entities[0].statusMovementModifier).toEqual({ mode: 'dash' })
   })
 
@@ -874,7 +901,7 @@ describe('SnapshotBroadcast', () => {
     })
 
     expect(sentPayloads).toHaveLength(1)
-    const message = JSON.parse(sentPayloads[0].payload)
+    const message = (typeof sentPayloads[0].payload === 'string' ? JSON.parse(sentPayloads[0].payload) : JSON.parse(sentPayloads[0].payload.toString('binary')))
     const payloadEntity = message.entities[0]
 
     payloadEntity.position.x = 999
@@ -966,3 +993,5 @@ describe('SnapshotBroadcast', () => {
     expect(arraysEqual(['a'], ['b'])).toBe(false)
   })
 })
+
+

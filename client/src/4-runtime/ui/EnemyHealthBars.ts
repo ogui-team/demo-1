@@ -49,6 +49,14 @@ export interface EnemyHealthBarTarget {
   /** Silhouette multiplier, so the bar scales with the body it belongs to. */
   visualScale?: number;
   /**
+   * The mob's level, drawn as a chip beside the bar.
+   *
+   * Optional: the client's local singleplayer dummies have no zone tier, and a
+   * source with no level must be structurally satisfiable without inventing a
+   * number for it. `0` or absent renders no chip at all.
+   */
+  level?: number;
+  /**
    * Which variant body this is, so the bar can anchor to the height the player
    * can actually see rather than to a nominal 2.04 m.
    *
@@ -100,6 +108,13 @@ export interface EnemyHealthBarsConfig {
 interface BarSlot {
   background: THREE.Sprite;
   fill: THREE.Sprite;
+  /**
+   * The level chip, left of the bar. Built eagerly with the slot rather than
+   * lazily on first use: a lazily built sprite that is never wired is exactly
+   * the "constructed but not connected" failure this system cannot afford, and
+   * a hidden extra sprite costs nothing per frame.
+   */
+  level: THREE.Sprite;
   /** The entity this slot is currently drawn for, for reuse matching. */
   ownerId: string | null;
   /**
@@ -117,6 +132,69 @@ const BAR_WORLD_HEIGHT = 0.11;
 const BAR_LIFT = 0.22;
 /** Backdrop width as a multiple of the fill width, so there is a visible margin. */
 const BAR_PADDING = 1.18;
+/** Level chip width as a multiple of the bar height; the chip is a circle. */
+const LEVEL_CHIP_SCALE = 1.0;
+/** Gap between the bar's left edge and the chip, in world units. */
+const LEVEL_CHIP_GAP = 0.06;
+/** Above this the number is a data error, not a level; draw no chip. */
+const MAX_DRAWN_LEVEL = 99;
+
+/**
+ * One canvas texture per distinct LEVEL, shared by every bar on screen.
+ *
+ * Cached per level and never per mob. Levels are a small authored set — the
+ * zone table runs to 12 — while mobs churn constantly, so a texture per bar
+ * turns a static readout into a per-frame GPU upload. This is the trap the
+ * world labels already paid for once: a canvas texture is a GPU resource, and
+ * whoever creates it owns its disposal.
+ */
+const LEVEL_TEXTURE_CACHE = new Map<number, THREE.CanvasTexture>();
+
+/**
+ * Absolute colour for a level, deliberately NOT relative to the player.
+ *
+ * Grey-green in the low districts, through amber, to red at the authored top.
+ * Relative difficulty colouring is the MMORPG convention and is the right
+ * eventual answer, but it needs the player's level on this wire and a colour
+ * that recomputes when the player levels is a colour nobody learns. This one
+ * means the same thing in every district on the map.
+ */
+function levelColorHex(level: number): number {
+  if (level <= 3) return 0x9aa89a;
+  if (level <= 6) return 0xb8b060;
+  if (level <= 9) return 0xc09048;
+  if (level <= 12) return 0xb86048;
+  return 0xc04040;
+}
+
+function levelTexture(level: number): THREE.CanvasTexture {
+  const cached = LEVEL_TEXTURE_CACHE.get(level);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 64, 64);
+    // A dark plate behind the digits. Without it a pale level-1 number over a
+    // pale sky is unreadable — the bar beside it has a backdrop for exactly this
+    // reason.
+    ctx.fillStyle = 'rgba(20, 9, 10, 0.82)';
+    ctx.beginPath();
+    ctx.arc(32, 32, 29, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#' + levelColorHex(level).toString(16).padStart(6, '0');
+    ctx.font = 'bold 36px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(level), 32, 34);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  LEVEL_TEXTURE_CACHE.set(level, texture);
+  return texture;
+}
 const DEFAULT_MAX_DISTANCE = 60;
 const DEFAULT_SHOW_BELOW = 1.01;
 /**
@@ -157,6 +235,8 @@ export class EnemyHealthBars {
   /** Reused per frame. Both are mutated, never reallocated. */
   private readonly cameraScratch = new THREE.Vector3();
   private readonly anchorScratch = new THREE.Vector3();
+  /** The camera's right axis, used to place the level chip beside the bar. */
+  private readonly cameraRight = new THREE.Vector3();
   private renderedCount = 0;
   /**
    * Diagnostics for "there are no bars", which this class cannot report on its own.
@@ -325,9 +405,26 @@ export class EnemyHealthBars {
     fill.visible = false;
     fill.center.set(0, 0.5);
 
+    const levelChip = new THREE.Sprite(new THREE.SpriteMaterial({
+      transparent: true,
+      opacity: 0.95,
+      depthTest: false,
+      depthWrite: false,
+      sizeAttenuation: true,
+    }));
+    levelChip.renderOrder = 903;
+    levelChip.visible = false;
+
     group.add(background);
     group.add(fill);
-    return { background, fill, ownerId, seenGeneration: this.generation };
+    group.add(levelChip);
+    return {
+      background,
+      fill,
+      level: levelChip,
+      ownerId,
+      seenGeneration: this.generation,
+    };
   }
 
   /**
@@ -354,6 +451,11 @@ export class EnemyHealthBars {
     }
 
     camera.getWorldPosition(this.cameraScratch);
+    // Column 0 of the camera's world matrix IS its right vector, so this is a
+    // read and not a derivation. Once per frame rather than once per mob: both
+    // billboards face the camera, and an offset along WORLD X would slide the
+    // chip across the screen as the player turns.
+    this.cameraRight.setFromMatrixColumn(camera.matrixWorld, 0);
     this.generation += 1;
     this.renderedCount = 0;
     // Reset here, after the two early returns, so the tallies describe a frame
@@ -453,6 +555,32 @@ export class EnemyHealthBars {
       material.color.setHex(ratio > 0.5 ? 0x6aaa6c : ratio > 0.22 ? 0xb89040 : 0xa84848);
       slot.fill.visible = ratio < this.showBelowRatio;
 
+      // The level chip, left of the bar. Offset along the CAMERA's right axis
+      // for the same reason the bar is a billboard: a world-X offset would park
+      // the chip on top of the bar whenever the player views it side-on.
+      const level = target.level ?? 0;
+      const chipMaterial = slot.level.material as THREE.SpriteMaterial;
+      if (level > 0 && level <= MAX_DRAWN_LEVEL) {
+        chipMaterial.map = levelTexture(level);
+        chipMaterial.needsUpdate = true;
+        const chipSize = height * LEVEL_CHIP_SCALE;
+        const half = (width * BAR_PADDING) * 0.5 + LEVEL_CHIP_GAP + chipSize * 0.5;
+        slot.level.position.set(
+          anchorX - this.cameraRight.x * half,
+          anchorY - this.cameraRight.y * half,
+          anchorZ - this.cameraRight.z * half,
+        );
+        slot.level.scale.set(chipSize, chipSize, 1);
+        slot.level.visible = true;
+      } else {
+        // Cleared, not just hidden: a slot is recycled, and leaving the previous
+        // occupant's texture on it means the NEXT mob to borrow the slot shows
+        // its predecessor's level for one frame before the map is reassigned.
+        chipMaterial.map = null;
+        chipMaterial.needsUpdate = true;
+        slot.level.visible = false;
+      }
+
       this.renderedCount += 1;
     });
   }
@@ -474,6 +602,7 @@ export class EnemyHealthBars {
       if (slot.seenGeneration === this.generation) continue;
       slot.background.visible = false;
       slot.fill.visible = false;
+      slot.level.visible = false;
       slot.ownerId = null;
     }
   }
@@ -483,6 +612,7 @@ export class EnemyHealthBars {
       const slot = this.slots[i];
       slot.background.visible = false;
       slot.fill.visible = false;
+      slot.level.visible = false;
       slot.ownerId = null;
     }
   }
@@ -499,13 +629,20 @@ export class EnemyHealthBars {
       const slot = this.slots[i];
       slot.background.removeFromParent();
       slot.fill.removeFromParent();
+      slot.level.removeFromParent();
       (slot.background.material as THREE.Material).dispose();
       (slot.fill.material as THREE.Material).dispose();
+      (slot.level.material as THREE.Material).dispose();
     }
     this.slots.length = 0;
     this.group?.removeFromParent();
     this.group = null;
     this.renderedCount = 0;
+    // The level textures are MODULE-cached rather than per instance, so they are
+    // disposed here too — a mode change that skipped this would leave a canvas
+    // texture uploaded on the GPU for every level it ever showed.
+    for (const texture of LEVEL_TEXTURE_CACHE.values()) texture.dispose();
+    LEVEL_TEXTURE_CACHE.clear();
   }
 
   /**

@@ -1,4 +1,5 @@
 import { type Vec3 } from '../sessionContracts';
+import { getMountedSpeedMultiplier } from '@shared/contracts';
 import {
   type PlayerDebugStatusOverride,
   type PlayerMovementStatus,
@@ -12,6 +13,15 @@ export interface StatusTrackedPlayer {
   activeMovementStatuses?: PlayerMovementStatus[];
   statusMovementModifier?: PlayerStatusMovementModifier | null;
   debugStatusOverride?: PlayerDebugStatusOverride | null;
+  /**
+   * The mount this player is riding, or null.
+   *
+   * The variant id, not the multiplier: `getMountedSpeedMultiplier` reads the
+   * variant table, so the table can be rebalanced without a second copy of the
+   * number on the player. Set by the session each tick from the player's stored
+   * mount state, which is the same source the `MOUNT_STATE` broadcast reads.
+   */
+  mountVariantId?: string | null;
 }
 
 export function refreshPlayerStatusMovementModifier(player: StatusTrackedPlayer, now: number): boolean {
@@ -29,7 +39,7 @@ export function refreshPlayerStatusMovementModifier(player: StatusTrackedPlayer,
 }
 
 export function buildStatusMovementModifier(
-  player: Pick<StatusTrackedPlayer, 'activeMovementStatuses' | 'debugStatusOverride' | 'rotation'>,
+  player: Pick<StatusTrackedPlayer, 'activeMovementStatuses' | 'debugStatusOverride' | 'rotation' | 'mountVariantId'>,
 ): PlayerStatusMovementModifier | null {
   let blockMovement = false;
   let speedMultiplier = 1;
@@ -78,13 +88,43 @@ export function buildStatusMovementModifier(
     }
   }
 
-  if (!blockMovement && speedMultiplier >= 0.999 && !impulseOverride) {
+  // ── The mount multiplier, composed LAST ────────────────────────────────
+  //
+  // MULTIPLIED, not `min`-ed. The statuses and the debug override above are
+  // reductions and the mount is a multiplier, and the two compose differently:
+  // a chilled strider at 0.5 × 2.5 = 1.25 is faster than a chilled pedestrian
+  // and slower than a warm strider, which is what "chilled" and "riding" each
+  // mean. `min(0.5, 2.5)` would make a mount irrelevant the moment anyone
+  // chilled you.
+  //
+  // Composed AFTER the override on purpose. An earlier revision of this change
+  // composed it BEFORE the override ran, which made a mounted player immune to a
+  // debug root — a root that does not root because someone is riding a horse.
+  //
+  // Read through the shared helper so the client prediction multiplies by the
+  // same number from the same table — see `getMountedSpeedMultiplier`.
+  //
+  // NO GALLOP TERM. `mount_gallop` does not exist as a command, so predicting a
+  // gallop speed here would be a multiplier the client applies and the server
+  // does not: the classic two-numbers-that-agree bug. It joins when the command
+  // does.
+  const finalSpeedMultiplier = speedMultiplier * getMountedSpeedMultiplier(player.mountVariantId);
+
+  // "Did anything change" is now a band AROUND 1, not a floor.
+  //
+  // This was `finalSpeedMultiplier >= 0.999`, which read correctly while the
+  // only numbers this function could produce were reductions: anything close to
+  // 1 meant "no status". A mount is a multiplier ABOVE 1, so that test made every
+  // mounted player resolve to `null` — the mount contributed nothing, silently,
+  // and the client's prediction was the only thing that moved them.
+  const speedUnchanged = Math.abs(finalSpeedMultiplier - 1) < 0.001;
+  if (!blockMovement && speedUnchanged && !impulseOverride) {
     return null;
   }
 
   return {
     blockMovement: blockMovement || undefined,
-    speedMultiplier,
+    speedMultiplier: finalSpeedMultiplier,
     impulseOverride,
   };
 }

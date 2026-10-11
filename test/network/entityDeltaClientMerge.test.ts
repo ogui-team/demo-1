@@ -133,16 +133,24 @@ describe('entity delta, server encoding through to the client merge', () => {
   // assertion that an unchanged field is omitted reported a full record, which read like a
   // `computeDelta` bug and was actually the flag.
   //
-  // The flag is read once at module load (`FORCE_FULL_SNAPSHOTS` in `SnapshotBroadcast`), which
-  // is deliberate: an operator flipping it mid-run must not change encoding for one player and
-  // not the next. So it is set around the suite and restored, exactly as the server-side test
-  // does.
+  // 2026-10-11: the SNAPSHOT_BINARY default flipped to ON. Setting the delta flag
+  // alone therefore also produces binary payloads, and these assertions parse the
+  // message as JSON to reach the entity records. So binary is forced off here:
+  // this file is about the delta ENCODING round-tripping through the client merge,
+  // not about the wire format. The wire format is pinned in
+  // test/server/SnapshotFlagDefaults.test.ts.
+  //
+  // The flags are read per broadcast call, not at module load, which is what lets a
+  // `beforeEach` set them at all. That is deliberate — see the note on
+  // `binarySnapshotsOn()` in SnapshotBroadcast.ts.
   beforeEach(() => {
     process.env.SNAPSHOT_ENTITY_DELTA = '1';
+    process.env.SNAPSHOT_BINARY = '0';
   });
 
   afterEach(() => {
     delete process.env.SNAPSHOT_ENTITY_DELTA;
+    delete process.env.SNAPSHOT_BINARY;
   });
 
   it('applies a position-only delta without deleting, zeroing or un-rotating the entity', () => {

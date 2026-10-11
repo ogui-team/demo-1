@@ -32,6 +32,17 @@ type ResetPhase = 'soft' | 'full';
 const GROUND_SPAWN_CLEARANCE = 1.0;
 
 /**
+ * Sanity bound on a server-supplied spawn position before it is adopted.
+ *
+ * The server's answer is trusted over the client's derivation, but "trusted" is
+ * not "unchecked": a corrupt or pre-hydration placeholder position would place
+ * the player outside every collision volume, at the void, with no way back.
+ * The frontier's playable extent is a few km, so a position this far out is not
+ * a legitimate spawn and falls back to the local resolver.
+ */
+const MAX_AUTHORITATIVE_SPAWN_RADIUS = 10_000;
+
+/**
  * The floating origin, when there is not one.
  *
  * A frozen object rather than a fresh literal per probe: `getRenderOriginShift`
@@ -226,6 +237,28 @@ export interface GameLaunchCoordinatorConfig {
    * dropped mid-build is not mistaken for an offline run.
    */
   isMultiplayerConnected: () => boolean;
+  /**
+   * The server's last known transform for the LOCAL player, or null when no
+   * snapshot has carried one yet.
+   *
+   * The server owns where the local player stands — it mints the spawn, it
+   * holds the collision authority, it is the only side that knows the ring
+   * anchor this player was given. A multiplayer launch must therefore SEED from
+   * that answer, not from a spawn it derives locally: deriving one is a second
+   * source of truth for a fact the server already owns, and the two disagree by
+    * whatever the local resolver happens to nudge. On the frontier the measured
+    * disagreement was 1.5 m (client's walkability-nudged zone centre at
+   * (180.0, 3.9, 128) vs the server's ring point at (181.0, 3.9, 128)), which
+   * then took seconds of per-snapshot correction to close and kept the
+   * `[PERF_WARNING] Physics Desync Detected` streak alive meanwhile.
+   *
+   * Sticky at the source (see
+   * `LocalPlayerBootstrapCoordinator.getLastAuthoritativeLocalPlayerTransform`)
+   * because `SNAPSHOT_ENTITY_DELTA` omits a standing player entirely — "the
+   * last snapshot has no local player" is the normal state of a player who has
+   * not moved yet.
+   */
+  getAuthoritativeLocalPlayerTransform?: () => { position: Vector3Like; tick: number } | null;
   /**
    * True once the server has sent inventory state for this session.
    *
@@ -1033,6 +1066,81 @@ export class GameLaunchCoordinator {
     // spawn — and it is stated here rather than left implicit so that a map which is
     // NOT origin-centred has to say so in this function.
     return { x: 0, y: GROUND_SPAWN_CLEARANCE, z: 0 };
+  }
+
+  /**
+   * Where a multiplayer launch places the local player, and on whose authority.
+   *
+   * THE SERVER'S ANSWER WHEN THERE IS ONE. The server minted this player's
+   * spawn, holds the collision authority and is the only side that knows which
+   * ring anchor was assigned; a client that derives its own spawn is a second
+    * source of truth for a fact that already has an owner, and on the frontier the
+    * two disagreed by exactly 1.5 m every single join (the client's
+    * walkability-nudged zone centre at (180.0, 3.9, 128) against the server's ring
+    * point at (181.0, 3.9, 128) — measured on the wire as `planar: 1.5,
+    * vertical: 0`, repeating for the entire world-build window). The residual is
+    * not cosmetic: it is armed as `positionError` on every snapshot and the desync
+    * warning fires on its streak until it closes.
+   *
+   * The client-derived position remains the fallback for when there genuinely is
+   * no authoritative answer: a host whose first snapshot has not arrived yet, and
+   * a launch with no session at all.
+   *
+   * Returns the position to stand the player at, the source label for the trace,
+   * and the tick the authoritative position came from (null on the fallback).
+   */
+  private resolveMultiplayerSpawnSeed(map: string): {
+    position: Vector3Like;
+    source: 'server' | 'clientDefault';
+    details: Record<string, unknown>;
+  } {
+    const authoritative = (this.config.isMultiplayerConnected()
+      ? this.config.getAuthoritativeLocalPlayerTransform?.()
+      : null) ?? null;
+    const usable = authoritative !== null
+      && Number.isFinite(authoritative.position.x)
+      && Number.isFinite(authoritative.position.y)
+      && Number.isFinite(authoritative.position.z)
+      && Math.hypot(authoritative.position.x, authoritative.position.y, authoritative.position.z)
+        <= MAX_AUTHORITATIVE_SPAWN_RADIUS;
+
+    if (authoritative !== null && usable) {
+      const position = {
+        x: authoritative.position.x,
+        y: authoritative.position.y,
+        z: authoritative.position.z,
+      };
+      return {
+        position,
+        source: 'server',
+        details: {
+          source: 'server_authoritative',
+          tick: authoritative.tick,
+          position,
+          map,
+        },
+      };
+    }
+
+    // NO walkability guard and no ground probe on the local path's own result
+    // beyond what `selectSpawnPosition` already applies — and crucially, this
+    // branch never re-derives a Y for the authoritative case above: the server
+    // has already resolved the ground, the clearance and the blockage.
+    const position = this.selectSpawnPosition(this.resolveMultiplayerDefaultSpawn(map), 'freeplay');
+    return {
+      position,
+      source: 'clientDefault',
+      details: {
+        source: 'client_default',
+        tick: null,
+        position: { x: position.x, y: position.y, z: position.z },
+        map,
+        // Stated because a null here is the interesting case: it means the join
+        // ran before any snapshot carried this player, and the launch is on its
+        // own. It is not an error — it is the documented fallback.
+        authoritativeSeen: authoritative !== null,
+      },
+    };
   }
 
   private async runAureliaFrontierLaunch(launchOptions?: GameModeLaunchOptions): Promise<void> {
@@ -1904,15 +2012,28 @@ export class GameLaunchCoordinator {
       //
       // `syncOrPossessLocalPlayer` is the same call those paths use, so the walkability
       // guard and the ground probe apply here too rather than being reimplemented.
-      // The server stays authoritative — the authoritative snapshot corrects this
-      // position once it arrives (`MultiplayerRuntimeCoordinator`, the
-      // `authoritative_snapshot` handler) — but the client needs a legal starting
-      // placement to stand on until then, and "the origin" is not one.
-      const multiplayerSpawn = this.selectSpawnPosition(
-        this.resolveMultiplayerDefaultSpawn(data.map),
-        'freeplay',
-      );
-      this.syncOrPossessLocalPlayer(multiplayerSpawn, { x: 0, y: 0, z: 0 });
+      //
+      // ── AND WHERE THE POSITION COMES FROM ─────────────────────────────────
+      //
+      // THE SERVER'S ANSWER FIRST, the local derivation second. This used to be
+      // `this.resolveMultiplayerDefaultSpawn(data.map)` unconditionally, and that
+      // second-guessed a spawn the server had already minted: on the frontier the
+      // client's guess landed 1.5 m from the server's ring anchor (measured live:
+      // `[INPUT_REPLAY] Correction Applied {correctionDistance: 1.500000000000003,
+      // planar: 1.5, vertical: 0}` repeating for the whole build window), because
+      // `nudgeSpawnToWalkableGround` relocates a spawn inside a blocked region and
+      // the server never asked it to. The correction loop then spent the first
+      // seconds of every join dragging the player back, with the desync warning
+      // firing on its streak the entire time — the same rubber-band the 19–48 m
+      // report described, one magnitude smaller.
+      //
+      // The local resolver stays as the fallback for the two cases where the
+      // server genuinely has no answer yet: a host whose first snapshot has not
+      // arrived, and a launch with no session at all (offline host path).
+      const spawnSeed = this.resolveMultiplayerSpawnSeed(data.map);
+      console.log('[GameLaunch] multiplayer spawn seed', spawnSeed.details);
+      this.config.markLaunchStep?.(`multiplayer:spawnSeed:${spawnSeed.source}`);
+      this.syncOrPossessLocalPlayer(spawnSeed.position, { x: 0, y: 0, z: 0 });
 
       this.config.bindNetworkSyncLocalPlayer(playerId, 'remote');
     }

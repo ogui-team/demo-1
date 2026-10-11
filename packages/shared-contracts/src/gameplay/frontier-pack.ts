@@ -1425,6 +1425,21 @@ export interface PackMobSnapshot {
   s: number;
   /** HP. Present only when the `Dirty` bit is set. */
   h?: number;
+  /**
+   * The mob's level, for the health-bar readout.
+   *
+   * The zone tier the server spawned it in, not a derived difficulty: the tier
+   * is authored per zone in `AURELIA_SPAWN_ZONES` and is the one number that
+   * answers "what is this thing" before the player has hit it.
+   *
+   * Present only when the record introduces a NEW occupant of the slot, which
+   * is the same gating `h` gets and for the same reason. The level never changes
+   * for a given mob, so sending it on every frame would pay a byte per mob per
+   * tick for a value that cannot move; a client keeps the last level it saw for
+   * that `i` + `g` pair, exactly as it keeps the last health. Recycled slots are
+   * covered because a recycled slot IS a new occupant.
+   */
+  lv?: number;
 }
 
 export interface PackSnapshotPayload {

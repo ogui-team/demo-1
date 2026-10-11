@@ -506,12 +506,6 @@ export class MainMenu {
         action: () => this.startFlythrough(),
       },
       {
-        id: 'flythroughControls',
-        label: 'TECH DEMO — CONTROLS',
-        description: 'Every fly-through hotkey, the URL parameters that shape a run, and the keys the engine has already claimed.',
-        action: () => this.openInfoScreen(),
-      },
-      {
         id: 'exit',
         label: 'EXIT / RELOAD',
         description: 'Close active session state and reload the engine runtime.',

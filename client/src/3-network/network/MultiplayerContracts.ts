@@ -209,6 +209,14 @@ export interface FrontierPackMobSnapshot {
   s: number;
   /** HP, present only when the mob changed since the last snapshot. */
   h?: number;
+  /**
+   * Level, present only when this record introduces the slot's occupant.
+   *
+   * The client keeps the last level it saw for a given `i` + `g`, exactly as it
+   * keeps the last health — a level never changes for a living mob, so it is not
+   * worth a byte per tick.
+   */
+  lv?: number;
 }
 
 export interface FrontierPackSnapshotPayload {

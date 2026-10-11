@@ -344,5 +344,24 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
     onSceneLoadComplete: (reason) => {
       options.worldRuntime.onSceneLoadComplete(reason);
     },
+    // The server's last known transform for the local player, sticky across the
+    // delta frames that omit a standing player. Read by the multiplayer launch
+    // so the player is seeded on the server's answer rather than on a spawn the
+    // client derives for itself — the two disagree by 1.5 m on the frontier, which
+    // the whole of the residual desync the join used to open with.
+    getAuthoritativeLocalPlayerTransform: () => {
+      const authoritative = options.worldRuntime
+        .getLocalPlayerBootstrapCoordinator()
+        .getLastAuthoritativeLocalPlayerTransform();
+      if (!authoritative) return null;
+      return {
+        position: {
+          x: authoritative.position.x,
+          y: authoritative.position.y,
+          z: authoritative.position.z,
+        },
+        tick: authoritative.tick,
+      };
+    },
   });
 }

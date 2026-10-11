@@ -33,6 +33,7 @@ import type {
   ProjectileConfig,
   ProjectileMotion,
   AbilityReaction,
+  ProjectileFeedback,
 } from './CombatTypes';
 import {
   DAMAGE_TYPE_VISUALS,
@@ -4481,6 +4482,14 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
       damageType: DamageType;
       sourceItemId?: string | null;
       visual?: AbilityVisual;
+      /**
+       * The projectile's authored cues, carried through because impact is where
+       * they are played. Adding a field to this "reduced to what impact needs"
+       * shape is the pattern: an absent `ability` has no template and therefore
+       * no cues, and the damage-type burst it already gets is the honest
+       * fallback.
+       */
+      projectileFeedback?: ProjectileFeedback;
     },
   ): number {
     // Both damage paths below run the SAME two-phase reaction sequence, so one
@@ -4495,6 +4504,12 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
     // id-less fallback would compile only until `hazard` needed one, and then
     // every field of the context would have to become optional to accommodate a
     // case that is already rare.
+    //
+    // `projectileFeedback` is read from the TEMPLATE only, never from the
+    // fallback: a projectile with no template has no authored cue, and the
+    // damage-type burst it already gets is the honest answer. Reading it off the
+    // fallback would be a second place that knows what a feedback block looks
+    // like on a type that does not have one.
     const reactionAbility = ability ?? { id: proj.abilityId, damageType: proj.damageType };
 
     // The impact cue. Same deal as the spawn cue above: the template names the

@@ -15,7 +15,11 @@
     "gender": "neutral",
     "playedAt": 1791152656268,
     "createdAt": 1791152656106,
-    "updatedAt": 1791152656106
+    "updatedAt": 1791152656106,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
   },
   {
     "characterId": "chr_e1e8f7eb219142a09f5f8faa9957b4da",
@@ -33,7 +37,11 @@
     "gender": "neutral",
     "playedAt": 1791230933440,
     "createdAt": 1791206074176,
-    "updatedAt": 1791206778419
+    "updatedAt": 1791206778419,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
   },
   {
     "characterId": "chr_4fee2c19cc6e4d4e934d6f0ee6f0dd16",
@@ -51,7 +59,11 @@
     "gender": "neutral",
     "playedAt": 1791206162560,
     "createdAt": 1791206160607,
-    "updatedAt": 1791206160607
+    "updatedAt": 1791206160607,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
   },
   {
     "characterId": "chr_8082f50050624af8ad7df9fbbf515d62",
@@ -69,6 +81,34 @@
     "gender": "neutral",
     "playedAt": 1791206859389,
     "createdAt": 1791206858984,
-    "updatedAt": 1791206858984
+    "updatedAt": 1791711906688,
+    "exp": 50,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
+  },
+  {
+    "characterId": "chr_652383ac54df401ea6b9880f6b476f7f",
+    "ownerUserId": "guest_iHtF2SV9x8_r_HDRCmwg-A",
+    "name": "Ranger",
+    "archetypeId": "arcanist",
+    "allocation": {
+      "strength": 10,
+      "dexterity": 16,
+      "vitality": 14,
+      "energy": 27
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": 1791726611460,
+    "createdAt": 1791726610421,
+    "updatedAt": 1791732525979,
+    "exp": 320,
+    "level": 3,
+    "skillCredits": 0,
+    "skills": {
+      "agi_swiftness": 2
+    }
   }
 ]

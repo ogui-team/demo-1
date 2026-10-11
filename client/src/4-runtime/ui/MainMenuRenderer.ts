@@ -71,7 +71,7 @@ export class MainMenuRenderer {
   private footerEl: HTMLDivElement;
   private accessoryHost: HTMLDivElement;
   private bottomHost: HTMLDivElement;
-  private updatesPanel: HTMLDivElement;
+  private updatesBelow: HTMLDivElement;
 
   onHover: ((index: number) => void) | null = null;
   onClick: ((index: number) => void) | null = null;
@@ -130,8 +130,10 @@ export class MainMenuRenderer {
     this.applyBottomHostStyle();
     this.root.appendChild(this.bottomHost);
 
-    this.updatesPanel = document.createElement('div');
-    this.applyUpdatesPanelStyle();
+    // Latest updates, below the menu column rather than beside it.
+    this.updatesBelow = document.createElement('div');
+    this.applyUpdatesBelowStyle();
+    this.root.appendChild(this.updatesBelow);
 
     this.versionEl = document.createElement('div');
     this.applyVersionStyle();
@@ -243,21 +245,17 @@ export class MainMenuRenderer {
     this.footerEl.style.display = text ? 'block' : 'none';
   }
 
+  /**
+   * Show or hide the latest-updates feed.
+   *
+   * It is mounted on the ROOT, and it stays there. It used to be re-parented into the
+   * accessory column on every show — an element whose containing block, and therefore
+   * whose `left`/`transform`, changed with where it happened to sit at that moment. The
+   * same three declarations of CSS then put it in a different place on different
+   * navigations, which is what "the updates panel jumped around" was.
+   */
   setUpdatesPanelVisible(visible: boolean): void {
-    this.updatesPanel.style.display = visible ? 'grid' : 'none';
-    if (visible) {
-      if (this.updatesPanel.parentElement !== this.accessoryHost) {
-        this.accessoryHost.appendChild(this.updatesPanel);
-      }
-      this.accessoryHost.style.display = 'block';
-    } else {
-      if (this.updatesPanel.parentElement === this.accessoryHost) {
-        this.accessoryHost.removeChild(this.updatesPanel);
-      }
-      if (this.accessoryHost.childElementCount === 0) {
-        this.accessoryHost.style.display = 'none';
-      }
-    }
+    this.updatesBelow.style.display = visible ? 'grid' : 'none';
   }
 
   setAccessoryPanel(element: HTMLElement | null): void {
@@ -384,7 +382,12 @@ export class MainMenuRenderer {
     s.flexDirection = 'column';
     s.alignItems = 'stretch';
     s.justifyContent = 'flex-start';
-    s.flex = '0 0 380px';
+    // The ONE width the menu column has. It was 380px, which was narrower than the
+    // list's own 460px clamp and narrower still than the item descriptions below:
+    // the two-line "Choose game mode (Horde, Bomb Defusal, ...)" text wrapped to
+    // three lines in a 356px content box. 440px is the number the descriptions were
+    // already written against.
+    s.flex = '0 0 440px';
   }
 
   private applyTitleStyle(): void {
@@ -412,9 +415,11 @@ export class MainMenuRenderer {
     s.display = 'flex';
     s.flexDirection = 'column';
     s.gap = '6px';
-    s.minWidth = '320px';
-    s.maxWidth = '460px';
-    s.width = 'clamp(320px, 50vw, 460px)';
+    // Fill the column rather than clamping to its own width. The clamp was the
+    // second writer of the same number the column already owns: on a wide screen
+    // the list asked for 460px inside a 380px column, so the rows stretched to 380
+    // and the 460px max silently did nothing. One width, one place.
+    s.width = '100%';
     s.maxHeight = '72vh';
     s.overflowY = 'auto';
     s.border = '1px solid rgba(255, 255, 255, 0.1)';
@@ -472,30 +477,51 @@ export class MainMenuRenderer {
     s.pointerEvents = 'none';
   }
 
-  private applyUpdatesPanelStyle(): void {
-    const s = this.updatesPanel.style;
+
+  /**
+   * The updates panel, mounted BELOW the menu column and centred.
+   *
+   * It used to live in the right-hand accessory column, where its 460px widescreen was
+   * a tall blue slab that dominated the right of the view and covered the 3D scene.
+   * Stacked under the menu instead, centred, it reads as a news ticker and stays out
+   * of the camera's way.
+   */
+  private applyUpdatesBelowStyle(): void {
+    const s = this.updatesBelow.style;
     s.display = 'none';
+    // `fixed` + `left/right: 0` + auto margins: the one centring recipe that needs no
+    // `transform`. It was `position: absolute; left: 50%; transform: translateX(-50%)`,
+    // which is centred only while the parent stays the containing block -- and this
+    // element is re-parented between the root and the accessory column, so the same
+    // three lines put it in a different place depending on where it happened to sit.
+    // With `left: 0; right: 0` and a definite width, auto margins centre it in the
+    // viewport on every path.
+    s.position = 'fixed';
+    s.left = '0';
+    s.right = '0';
+    s.bottom = '52px';
+    s.width = 'min(520px, 92vw)';
+    s.marginLeft = 'auto';
+    s.marginRight = 'auto';
     s.gap = '8px';
-    // Full width of the accessory column rather than a 300 px sliver of it: the
-    // panel is the whole content of the root screen's right-hand column, and
-    // the old width left a third of the column empty around a box of text.
-    s.width = '100%';
-    s.maxWidth = '460px';
-    s.padding = '16px 18px';
-    s.marginTop = '14px';
-    s.background = 'rgba(12, 22, 40, 0.92)';
+    s.padding = '14px 18px';
+    // NOT the near-opaque navy it was. The panel sat over the 3D scene and a 0.92
+    // fill read as a slab pasted over the backdrop; 0.72 keeps the text legible and
+    // lets the scene show through, which is the whole point of moving it here.
+    s.background = 'rgba(8, 14, 26, 0.72)';
     s.border = '1px solid rgba(255, 255, 255, 0.08)';
     s.borderRadius = '14px';
     s.color = '#d6e2ff';
-    s.alignContent = 'start';
+    s.zIndex = String(OGUI.zMenu);
     // Scrollable, and bounded by the WINDOW rather than by the entry count.
     // Entries come from an operator-editable file, so the feed is not a fixed
-    // height by construction — without this the panel grows until the
-    // accessory host clips it (`overflow: hidden`) and the last release's
-    // notes simply never appear.
+    // height by construction -- without this the panel grows and pushes the
+    // version stamp off screen.
     s.overflowY = 'auto';
-    s.maxHeight = 'calc(100vh - 240px)';
+    s.maxHeight = '26vh';
   }
+
+
 
   private applyVersionStyle(): void {
     const s = this.versionEl.style;
@@ -515,7 +541,7 @@ export class MainMenuRenderer {
    * know the content is asynchronous.
    */
   renderNewsFeed(feed: NewsFeed): void {
-    this.updatesPanel.innerHTML = '';
+    this.updatesBelow.innerHTML = '';
 
     const header = document.createElement('div');
     header.style.display = 'flex';
@@ -541,7 +567,7 @@ export class MainMenuRenderer {
       build.style.color = '#7fb2ff';
       header.appendChild(build);
     }
-    this.updatesPanel.appendChild(header);
+    this.updatesBelow.appendChild(header);
 
     if (feed.updatedAt !== undefined) {
       const stamp = document.createElement('div');
@@ -549,7 +575,7 @@ export class MainMenuRenderer {
       stamp.style.fontSize = '10px';
       stamp.style.color = '#7387a2';
       stamp.style.marginBottom = '12px';
-      this.updatesPanel.appendChild(stamp);
+      this.updatesBelow.appendChild(stamp);
     }
 
     if (feed.entries.length === 0) {
@@ -561,7 +587,7 @@ export class MainMenuRenderer {
       empty.textContent = 'No updates posted yet.';
       empty.style.fontSize = '11px';
       empty.style.color = '#8ea1be';
-      this.updatesPanel.appendChild(empty);
+      this.updatesBelow.appendChild(empty);
       return;
     }
 
@@ -569,7 +595,7 @@ export class MainMenuRenderer {
     // `NEWS_MAX_ENTRIES`, and this panel scrolls — a second cap here, in the
     // view, would hide releases with no way to reach them.
     for (const entry of feed.entries) {
-      this.updatesPanel.appendChild(this.buildNewsEntryElement(entry));
+      this.updatesBelow.appendChild(this.buildNewsEntryElement(entry));
     }
   }
 

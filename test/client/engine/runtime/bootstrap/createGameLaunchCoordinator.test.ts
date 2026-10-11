@@ -107,7 +107,15 @@ describe('createGameLaunchCoordinator', () => {
     mpClient: { playerId: 'player_1', connected: false, disconnect: vi.fn(), getLastLobbyState: vi.fn(() => ({ roundDurationSec: 120, killLimit: 5 })), getLastRoundState: vi.fn(() => null) } as any,
     stateManager: { getRaw: vi.fn(() => null), set: vi.fn() } as any,
     worldRuntime: (() => {
-      const bootstrapCoordinator = { setLocalPlayerDead: vi.fn() }
+      // The sticky server-side transform the multiplayer launch seeds from.
+      // Present because `createGameLaunchCoordinator` now reads it on every
+      // multiplayer launch: without it the read throws inside the launch and the
+      // tail (round initialisation) never runs — the failure reads as a missing
+      // `startRound` rather than as the missing stub method it is.
+      const bootstrapCoordinator = {
+        setLocalPlayerDead: vi.fn(),
+        getLastAuthoritativeLocalPlayerTransform: vi.fn(() => null),
+      }
       return {
         setActiveMapCollisionLayout: vi.fn(),
         buildScriptedLevel: vi.fn(() => null),

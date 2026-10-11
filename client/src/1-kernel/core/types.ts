@@ -886,6 +886,16 @@ export interface GameEvents {
     projectileId: string;
     entityId: string;
     position: { x: number; y: number; z: number };
+    /**
+     * The VfxSystem preset to play here, NAMED BY THE ABILITY'S TEMPLATE
+     * (`AbilityTemplate.projectileFeedback.spawnPreset`).
+     *
+     * Absent when the ability names no cue, which is the normal case for most
+     * projectiles — the consumer plays the generic element burst from the
+     * damage-type path instead. Present here so the consumer plays the cue it is
+     * told to rather than re-testing an ability id it already received.
+     */
+    preset?: string;
   };
 
   ABILITY_PROJECTILE_IMPACT: {
@@ -893,6 +903,7 @@ export interface GameEvents {
     casterId: string;
     targetId: string;
     position: { x: number; y: number; z: number };
+    preset?: string;
   };
 
   /**

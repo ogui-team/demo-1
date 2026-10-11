@@ -194,6 +194,67 @@ const FOG_COLOR = 0x1b2740;
 const FOG_DENSITY = 0.0016;
 
 /**
+ * The zenith of the sky, and the second stop is the fog colour itself.
+ *
+ * The bottom stop IS `FOG_COLOR` on purpose: distant terrain fades to the fog colour, so
+ * a sky that ends anywhere else leaves a visible seam at the horizon — the tell of a
+ * backdrop nobody finished. Matching them makes the rim dissolve instead of stop.
+ */
+const SKY_ZENITH_COLOR = 0x070c18;
+
+/**
+ * The sky, painted once and reused for the lifetime of the page.
+ *
+ * WHY THIS EXISTS AT ALL: the scene had NO sky. `initScene()` leaves
+ * `scene.background = new THREE.Color(0x909090)` — a flat mid-grey — and the vista owns
+ * fog, the camera, the lights and the scene graph but never the background. So every
+ * menu screen was a green valley under a grey void, which reads as an unfinished
+ * benchmark rather than a place. That is the whole of the reported "the camera doesn't
+ * know what to show".
+ *
+ * A gradient rather than a skybox or a sphere: it is a full-screen quad, so it costs no
+ * geometry, has no per-frame re-centring to forget, and cannot poke through the far
+ * plane. 8x256 stretched, painted in place, exactly like the fly-through's sky.
+ */
+const SKY_TEXTURE_WIDTH = 8;
+const SKY_TEXTURE_HEIGHT = 256;
+
+let skyTexture: THREE.CanvasTexture | null = null;
+
+function getSkyTexture(): THREE.CanvasTexture | null {
+  if (skyTexture !== null) return skyTexture;
+  if (typeof document === 'undefined') return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = SKY_TEXTURE_WIDTH;
+  canvas.height = SKY_TEXTURE_HEIGHT;
+  const context = canvas.getContext('2d');
+  if (context === null) return null;
+
+  const texture = new THREE.CanvasTexture(canvas);
+  // Assigned through a structural view rather than `THREE.SRGBColorSpace` so this file
+  // keeps working against a three build whose colour-management constants are named
+  // differently — the canvas holds sRGB bytes and without this the gradient renders
+  // washed out. Same reasoning as the fly-through's own sky.
+  const colourSpaceAware = texture as unknown as { colorSpace?: string };
+  if ('colorSpace' in colourSpaceAware) {
+    colourSpaceAware.colorSpace = 'srgb';
+  }
+
+  const zenith = new THREE.Color(SKY_ZENITH_COLOR);
+  const horizon = new THREE.Color(FOG_COLOR);
+  const gradient = context.createLinearGradient(0, 0, 0, canvas.height);
+  gradient.addColorStop(0, `#${zenith.getHexString()}`);
+  gradient.addColorStop(1, `#${horizon.getHexString()}`);
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  texture.needsUpdate = true;
+
+  skyTexture = texture;
+  return texture;
+}
+
+/**
  * The constructed backdrop, or null before the bootstrap has made one.
  *
  * A module singleton for the same reason `getFlythroughCameraSystem()` exists: the menu is
@@ -252,6 +313,14 @@ export class LoginVista {
    * or narrows `Scene.fog` cannot silently desynchronise this field from it.
    */
   private savedSceneFog: THREE.Scene['fog'] = null;
+  /**
+   * The scene's background as it was before the vista put its sky up.
+   *
+   * Same reasoning as `savedSceneFog`, and typed the same way on purpose — derive it from
+   * the property so a three.js upgrade that changes what `Scene.background` accepts cannot
+   * desynchronise this field from it.
+   */
+  private savedSceneBackground: THREE.Scene['background'] = null;
   private savedFogObject = false;
   private running = false;
   private unsubscribeCameraMode: (() => void) | null = null;
@@ -351,7 +420,7 @@ export class LoginVista {
     if (getFrontEndCameraMode() === 'vista') this.start();
   }
 
-  /** Build, light, fog and take the held frame. Idempotent. */
+  /** Build, light, fog, sky and take the held frame. Idempotent. */
   start(): void {
     if (this.running) return;
     this.running = true;
@@ -360,6 +429,7 @@ export class LoginVista {
     this.buildWorld();
     this.buildLights();
     this.applyFog();
+    this.applySky();
     this.applyPose();
   }
 
@@ -477,6 +547,9 @@ export class LoginVista {
     this.buildWorld();
     this.buildLights();
     this.applyFog();
+    // Not `saveState()` again — the background is already this vista's, and re-saving
+    // would capture its own sky and "restore" that later. See `rebuild`'s docblock.
+    this.applySky();
     this.applyPose();
   }
 
@@ -695,13 +768,29 @@ export class LoginVista {
   }
 
   private applyFog(): void {
-    // `initFog` CREATES a FogExp2 and assigns it to the scene, rather than mutating
-    // the existing one. That is why the previous fog object is saved by reference and
+    // `initFog` CREATES a FogExp2 and assigns it to the scene, rather than mutating the
+    // existing one. That is why the previous fog object is saved by reference and
     // put back verbatim: mutating it in place and then "restoring" the old density
     // would leave the game's own fog object in the graph, which is not the same
     // thing and is very hard to see.
     this.savedFogObject = getFog() !== null;
     initFog({ color: FOG_COLOR, density: FOG_DENSITY });
+  }
+
+  /**
+   * Put the sky up. The scene came with a flat grey `Color` as its background, which is
+   * what a menu screenshot reads as "no sky" — the valley is lit and fogged correctly
+   * and then sits under a void.
+   *
+   * The texture is module-level and shared, so this is one assignment and not a build.
+   * It is NOT disposed here: the page keeps one canvas for its lifetime, the same deal
+   * as the fly-through's sky, and a `stop()`/`start()` cycle would otherwise re-upload
+   * a 8x256 texture on every navigation.
+   */
+  private applySky(): void {
+    const texture = getSkyTexture();
+    if (texture === null) return;
+    this.scene.background = texture;
   }
 
   // ── save / restore ───────────────────────────────────────────────────────
@@ -713,6 +802,7 @@ export class LoginVista {
       fov: this.camera.fov,
     };
     this.savedSceneFog = this.scene.fog;
+    this.savedSceneBackground = this.scene.background;
   }
 
   private restoreState(): void {
@@ -726,6 +816,12 @@ export class LoginVista {
     }
     this.scene.fog = this.savedSceneFog;
     this.savedSceneFog = null;
+    // The sky is a SHARED texture, so this is only detaching it: the canvas stays alive
+    // for the next `start()`. Leaving the sky mounted would carry a login-screen gradient
+    // into the frontier, which is the same class of leak as the landmark that used to
+    // follow the player into a match.
+    this.scene.background = this.savedSceneBackground;
+    this.savedSceneBackground = null;
     // Nothing else to undo for the fog: `setFogDensity`/`setFogColor` mutate the
     // object rather than replacing it, so replacing the object is the complete
     // restore. The flag is kept only so a future change that mutates in place knows

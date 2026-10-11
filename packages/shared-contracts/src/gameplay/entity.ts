@@ -75,6 +75,21 @@ export interface PlayerState {
   activeMovementStatuses?: any[]; // PlayerMovementStatus[] (environment-specific)
   statusMovementModifier?: any | null; // PlayerStatusMovementModifier (environment-specific)
   debugStatusOverride?: any | null; // PlayerDebugStatusOverride (environment-specific)
+  /**
+   * The mount variant this player is riding, or null.
+   *
+   * THE VARIANT ID, NOT THE MULTIPLIER, for the same reason `airJumpsRemaining`
+   * is a counter and not a speed: `getMountedSpeedMultiplier` reads the variant
+   * table, so a rebalance lands on one read rather than on a value copied onto
+   * every player. `StatusRuntime` composes it into `statusMovementModifier`, and
+   * the client predicts the same composition from its own mount snapshot.
+   *
+   * Refreshed per tick by `GameSession._updatePlayerStatusMovementModifiers`
+   * from the same `playerMountStates` the `MOUNT_STATE` broadcast reads — so the
+   * movement and the snapshot cannot disagree about whether the player is riding.
+   * Not on the wire: each side derives it from its own mount state.
+   */
+  mountVariantId?: string | null;
   health: number;
   maxHealth: number;
   armor: number;

@@ -92,7 +92,10 @@ describe('GameplayCommands', () => {
 
     executeGameplayCommand(options)
 
-    expect(options.applyDamage).toHaveBeenCalledWith('target-1', 25, 'player-1')
+    // 56, the fireball's OWN template damage — not the literal 25 this assertion
+    // used to require. `test/server/AbilityProjectileDamage.test.ts` pins the
+    // profile-to-registry parity this number comes from.
+    expect(options.applyDamage).toHaveBeenCalledWith('target-1', 56, 'player-1')
     expect(options.pushGameplayEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'use_ability', playerId: 'player-1', abilityId: 'ability_fireball', hitId: 'target-1' }),
     )

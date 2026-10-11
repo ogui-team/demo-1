@@ -256,6 +256,10 @@ describe('late join — the rejoining player is placed at his zone, and stays th
           GAME_API_JWT_SECRET: SECRET,
           DISABLE_DEBUG_STATUS_HOOKS: '1',
           TS_NODE_TRANSPILE_ONLY: 'true',
+          // 2026-10-11: SNAPSHOT_BINARY's default flipped to ON. This harness parses every
+          // frame as JSON, so binary frames are swallowed and every delta assertion below
+          // times out. Pin the format this client can read.
+          SNAPSHOT_BINARY: '0',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },

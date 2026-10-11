@@ -273,4 +273,30 @@ describe('camera ownership follows the screen', () => {
       menu = new MainMenu({ showOnCreate: false })
     })
   })
+
+  /**
+   * THE ROOT MENU'S ITEM LIST, and the one that is not in it.
+   *
+   * `TECH DEMO — CONTROLS` was removed from the root list rather than reworded or
+   * nested: it described the fly-through's hotkeys, which is reference material for a
+   * developer tool, and a main menu is a list of things a player can DO. The camera
+   * demo itself stays on F9, which is where someone who wants it will find it.
+   *
+   * A test on the list and not on the label, because the failure mode of removing a
+   * button by relabelling it is a menu that still offers the same dead end — and
+   * nothing about that looks like a bug.
+   */
+  describe('root menu items', () => {
+    it('offers the camera flythrough but not its controls screen', () => {
+      menu.show()
+      const ids = menu['items'].map(item => item.id)
+      expect(ids).toContain('flythrough')
+      expect(ids).not.toContain('flythroughControls')
+      // And the labels agree with the ids, so re-adding the item under a new id
+      // cannot quietly reintroduce the screen.
+      const labels = menu['items'].map(item => item.label).join(' | ')
+      expect(labels).toMatch(/CAMERA FLYTHROUGH/)
+      expect(labels).not.toMatch(/TECH DEMO . CONTROLS/)
+    })
+  })
 })

@@ -37,6 +37,29 @@ export interface AuthoritativeSnapshotSummary {
 
 export type LocalPlayerActualizationState = 'idle' | 'awaiting_snapshot' | 'snapshot_received' | 'actualized' | 'forced';
 
+/**
+ * The server's last known transform for the LOCAL player.
+ *
+ * STICKY across the snapshots that omit the player, and that is the whole
+ * point. `SNAPSHOT_ENTITY_DELTA` is on by default (flipped 2026-10-11, see
+ * `server/src/snapshot/SnapshotBroadcast.ts`), and a delta record carries only
+ * what CHANGED: a player who is standing still is simply not in the frame. So
+ * "the last snapshot" is not a source of truth for where the local player
+ * stands — it is a source of truth only while they are walking. Anything that
+ * needs the server's answer has to remember the last frame that DID carry it.
+ *
+ * Without this, every consumer that asks the snapshot stream for the local
+ * player's position falls back to the client's own guess exactly when the
+ * player is standing still — which is the only time a spawn placement is
+ * being decided.
+ */
+export interface AuthoritativeLocalPlayerTransform {
+  position: Vector3;
+  rotation: Vector3;
+  tick: number;
+}
+
+
 export interface LocalPlayerActualizedPayload {
   playerId: string | null;
   entityId: string | null;
@@ -94,6 +117,7 @@ export class LocalPlayerBootstrapCoordinator {
   private lastAuthoritativeSnapshotSummary: AuthoritativeSnapshotSummary | null = null;
   private localPlayerFoundInSnapshot = false;
   private lastValidSnapshotTick: number | null = null;
+  private lastAuthoritativeLocalPlayerTransform: AuthoritativeLocalPlayerTransform | null = null;
   private actualizationLatencyMs: number | null = null;
   private authoritativeSpawnRequestedAt = 0;
   private actualizationTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -134,6 +158,28 @@ export class LocalPlayerBootstrapCoordinator {
     return this.lastAuthoritativeSnapshotSummary;
   }
 
+  /**
+   * The server's last known transform for the local player, or null when no
+   * snapshot has carried one yet.
+   *
+   * Read by the multiplayer launch, which has to place the local player before
+   * it can bind them. While the world builds (tens of seconds on the frontier)
+   * the only knowledge of where this player stands that is not invented by the
+   * client is this record: the live entity position is the client's own
+   * prediction, and the launch used to place that prediction at a spawn point
+   * derived locally — 1.5 m off the server's ring point on the frontier map,
+ * measured.
+   */
+  getLastAuthoritativeLocalPlayerTransform(): AuthoritativeLocalPlayerTransform | null {
+    return this.lastAuthoritativeLocalPlayerTransform
+      ? {
+          position: { ...this.lastAuthoritativeLocalPlayerTransform.position },
+          rotation: { ...this.lastAuthoritativeLocalPlayerTransform.rotation },
+          tick: this.lastAuthoritativeLocalPlayerTransform.tick,
+        }
+      : null;
+  }
+
   reset(): void {
     this.awaitingAuthoritativeSpawn = false;
     this.localPlayerDead = false;
@@ -141,6 +187,7 @@ export class LocalPlayerBootstrapCoordinator {
     this.lastAuthoritativeSnapshotSummary = null;
     this.localPlayerFoundInSnapshot = false;
     this.lastValidSnapshotTick = null;
+    this.lastAuthoritativeLocalPlayerTransform = null;
     this.actualizationLatencyMs = null;
     this.authoritativeSpawnRequestedAt = 0;
     this.cancelActualizationFailsafe();
@@ -181,6 +228,18 @@ export class LocalPlayerBootstrapCoordinator {
     this.lastValidSnapshotTick = payload.tick;
     this.lastAuthoritativeSnapshotSummary = this.summarizeAuthoritativeSnapshot(payload);
     this.localPlayerFoundInSnapshot = !!localEntity;
+
+    // REMEMBER THE ANSWER whenever the server gives it. Read on every snapshot,
+    // not only while `awaitingAuthoritativeSpawn` is set: the value has to be
+    // current at the moment a launch or a gate decision asks for it, and the
+    // frame that carries the player may be several seconds old by then.
+    if (localEntity?.position) {
+      this.lastAuthoritativeLocalPlayerTransform = {
+        position: { ...localEntity.position },
+        rotation: localEntity.rotation ? { ...localEntity.rotation } : { x: 0, y: 0, z: 0 },
+        tick: payload.tick,
+      };
+    }
 
     if (this.localPlayerFoundInSnapshot && (!previouslyFound || this.awaitingAuthoritativeSpawn)) {
       this.config.logDiagnostic('LOCAL PLAYER FOUND', {

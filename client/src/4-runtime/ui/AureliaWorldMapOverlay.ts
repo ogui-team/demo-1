@@ -129,6 +129,9 @@ export class AureliaWorldMapOverlay {
   private ctx: CanvasRenderingContext2D | null = null;
   private fogCanvas: HTMLCanvasElement | null = null;
   private fogCtx: CanvasRenderingContext2D | null = null;
+  /** The layer ABOVE the fog: markers, labels and the player arrow. */
+  private markerCanvas: HTMLCanvasElement | null = null;
+  private markerCtx: CanvasRenderingContext2D | null = null;
   private baked: AureliaBakedMap | null = null;
   private open = false;
   private disposed = false;
@@ -194,6 +197,8 @@ export class AureliaWorldMapOverlay {
     this.ctx = null;
     this.fogCanvas = null;
     this.fogCtx = null;
+    this.markerCanvas = null;
+    this.markerCtx = null;
     this.baked = null;
   }
 
@@ -230,13 +235,47 @@ export class AureliaWorldMapOverlay {
     if (ctx) ctx.scale(dpr, dpr);
     this.attachDrag(canvas);
 
-    // Fog of war canvas — same size, drawn on top of terrain with dark overlay
+    // ONE STACKING BOX FOR ALL THREE PAINT LAYERS.
+    //
+    // The map is not one canvas, it is three, in a fixed order:
+    //
+    //   1. terrain    — baked land, roads, vignette      (static, in flow)
+    //   2. fog        — the dark overlay + its holes     (absolute, 0,0)
+    //   3. markers    — zones, waypoints, players, player arrow, labels (absolute, 0,0)
+    //
+    // Both overlays are positioned against THIS box, never against the panel.
+    // They used to be positioned against the panel, which is one title bar
+    // taller than the terrain: every fog hole was cut ~40 px above the
+    // district it was meant to reveal, the player arrow never landed inside its
+    // own reveal, the title itself sat under the fog, and the bottom sliver of
+    // the map had no fog at all.
+    //
+    // And the markers used to be drawn on the TERRAIN canvas, which put them
+    // UNDER the fog: at 0.95 alpha that left a near-black rectangle with a
+    // handful of 10 px holes in it. The map read as "not visible", which is
+    // exactly what it was. The fog hides the LAND; the answer to "where am I"
+    // must never be under the thing that hides the world.
+    const stack = document.createElement('div');
+    stack.style.cssText = `position:relative;width:${PANEL_SIZE}px;height:${PANEL_SIZE}px;line-height:0;`;
+    stack.appendChild(canvas);
+
+    // Fog of war canvas — same size, over the terrain and UNDER the markers.
     const fogCanvas = document.createElement('canvas');
     fogCanvas.width = PANEL_SIZE * dpr;
     fogCanvas.height = PANEL_SIZE * dpr;
     fogCanvas.style.cssText = `position:absolute;top:0;left:0;display:block;width:${PANEL_SIZE}px;height:${PANEL_SIZE}px;pointer-events:none;`;
     const fogCtx = fogCanvas.getContext('2d');
     if (fogCtx) fogCtx.scale(dpr, dpr);
+    stack.appendChild(fogCanvas);
+
+    // Marker canvas — the one layer that must survive the fog.
+    const markerCanvas = document.createElement('canvas');
+    markerCanvas.width = PANEL_SIZE * dpr;
+    markerCanvas.height = PANEL_SIZE * dpr;
+    markerCanvas.style.cssText = `position:absolute;top:0;left:0;display:block;width:${PANEL_SIZE}px;height:${PANEL_SIZE}px;pointer-events:none;`;
+    const markerCtx = markerCanvas.getContext('2d');
+    if (markerCtx) markerCtx.scale(dpr, dpr);
+    stack.appendChild(markerCanvas);
 
     const legend = document.createElement('div');
     legend.style.cssText = STYLE.legend;
@@ -253,8 +292,9 @@ export class AureliaWorldMapOverlay {
     hint.textContent = 'DRAG PAN · WHEEL ZOOM · M / ESC CLOSE';
 
     panel.appendChild(title);
-    panel.appendChild(canvas);
-    panel.appendChild(fogCanvas);
+    // The stack, not the individual canvases: the title must never share a
+    // containing block with a layer that has to line up with the terrain.
+    panel.appendChild(stack);
     panel.appendChild(legend);
     panel.appendChild(hint);
     root.appendChild(panel);
@@ -263,6 +303,10 @@ export class AureliaWorldMapOverlay {
     this.root = root;
     this.canvas = canvas;
     this.ctx = ctx;
+    this.fogCanvas = fogCanvas;
+    this.fogCtx = fogCtx;
+    this.markerCanvas = markerCanvas;
+    this.markerCtx = markerCtx;
     this.baked = bakeAureliaTerrainMap((size) => {
       const offscreen = document.createElement('canvas');
       offscreen.width = size;
@@ -338,32 +382,40 @@ export class AureliaWorldMapOverlay {
     };
   }
 
+  /**
+   * Three passes, three canvases, one fixed order — see the stacking box in
+   * `mount()`. The order is the whole point: terrain UNDER fog UNDER markers.
+   */
   private render(): void {
     const ctx = this.ctx;
     const fogCtx = this.fogCtx;
-    if (!ctx || !fogCtx || !this.baked || !this.root) return;
+    const markerCtx = this.markerCtx;
+    if (!ctx || !fogCtx || !markerCtx || !this.baked || !this.root) return;
     const view = this.currentView();
 
-    // Clear both canvases
+    // Clear all three canvases
     ctx.clearRect(0, 0, PANEL_SIZE, PANEL_SIZE);
     fogCtx.clearRect(0, 0, PANEL_SIZE, PANEL_SIZE);
+    markerCtx.clearRect(0, 0, PANEL_SIZE, PANEL_SIZE);
 
-    // Draw terrain to main canvas
-    drawBakedTerrain(ctx, view, this.baked, AURELIA_MAP_HALF);
-    drawAureliaRoads(ctx, view, 1.6, 'rgba(156,138,99,0.9)');
-
-    // Get discovered zones and waypoints
+    // Get discovered zones and waypoints. Read once, used by all three passes,
+    // so a port that answers differently between two reads in the same frame
+    // cannot put the fog's holes and the markers' shapes out of agreement.
     const discoveredZones = this.ports.getDiscoveredZoneIds?.() ?? null;
     const discoveredZoneSet = discoveredZones ? new Set(discoveredZones) : null;
     const discoveredWaypoints = this.ports.getDiscoveredWaypointIds?.() ?? null;
     const discoveredWaypointSet = discoveredWaypoints ? new Set(discoveredWaypoints) : null;
 
-    // Draw fog of war: dark overlay with holes for discovered areas
+    // ── Pass 1: the land ───────────────────────────────────────────────────
+    drawBakedTerrain(ctx, view, this.baked, AURELIA_MAP_HALF);
+    drawAureliaRoads(ctx, view, 1.6, 'rgba(156,138,99,0.9)');
+    drawMapVignette(ctx, view, 0.24);
+
+    // ── Pass 2: the fog, with holes for what has been found ────────────────
     // Fill entire view with dark fog
     fogCtx.fillStyle = 'rgba(8, 10, 12, 0.95)';
     fogCtx.fillRect(0, 0, PANEL_SIZE, PANEL_SIZE);
 
-    // Cut holes for discovered zones
     if (discoveredZoneSet !== null) {
       fogCtx.globalCompositeOperation = 'destination-out';
       for (const zone of listMapZones()) {
@@ -396,9 +448,7 @@ export class AureliaWorldMapOverlay {
       fogCtx.globalCompositeOperation = 'source-over';
     }
 
-    // Draw vignette on top of terrain (but under fog)
-    drawMapVignette(ctx, view, 0.24);
-
+    // ── Pass 3: the markers, ABOVE the fog ─────────────────────────────────
     // Draw zone markers
     this.markerScratch.length = 0;
     for (const zone of listMapZones()) {
@@ -457,11 +507,11 @@ export class AureliaWorldMapOverlay {
     }
 
     // Draw all markers
-    for (const marker of this.markerScratch) drawMapMarker(ctx, view, marker, 13);
+    for (const marker of this.markerScratch) drawMapMarker(markerCtx, view, marker, 13);
 
     // Draw remote players/bots
     for (const figure of this.ports.getRemoteFigures?.() ?? []) {
-      drawMapMarker(ctx, view, {
+      drawMapMarker(markerCtx, view, {
         id: figure.id,
         x: figure.x,
         z: figure.z,
@@ -473,11 +523,11 @@ export class AureliaWorldMapOverlay {
 
     // Draw player marker
     const player = this.ports.getLocalPlayer?.() ?? null;
-    if (player) drawPlayerMarker(ctx, view, player.x, player.z, player.bearing, 15);
+    if (player) drawPlayerMarker(markerCtx, view, player.x, player.z, player.bearing, 15);
 
     // Draw labels
     drawMapLabels(
-      ctx,
+      markerCtx,
       view,
       this.markerScratch
         .filter((marker) => marker.label !== undefined && isWithinView(view, marker.x, marker.z))
