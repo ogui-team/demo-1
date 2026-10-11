@@ -2,7 +2,7 @@ import collisionConfig from '../../assets/mapColliders.json';
 // The floor guarantee is shared with the server's copy of this file, on purpose:
 // two sides that disagree about where the ground is produce players who stand on
 // nothing. See `packages/shared-contracts/src/world/map-floor.ts`.
-import { ensureWalkableFloor } from '@shared/contracts';
+import { ensureWalkableFloor, isAureliaFrontierMap, getAureliaStructureColliders, AURELIA_PLAYABLE_HALF } from '@shared/contracts';
 
 export interface CollisionVector3 {
   x: number;
@@ -194,8 +194,60 @@ function buildForestArenaSeededBoxes(sessionId: string, config: any): CollisionB
   return boxes;
 }
 
+/**
+ * The Aurelia frontier's collision layout: the world boundary PLUS its
+ * buildings — the client's mirror of the server's `buildAureliaFrontierLayout`.
+ *
+ * Authorored once in `shared-contracts/world/aurelia-structures.ts`, as the same
+ * literals the client's world builder places its meshes from. One definition,
+ * two consumers — which is why this is a re-derivation and not a second list.
+ *
+ * `blocksMovement: false` is carried for parity with the server: the boxes are
+ * transcribed geometry that has never been compared against the rendered world
+ * box-for-box, and `resolveMovement` has no escape from a box a player is
+ * already inside. Sight geometry only, exactly like the server.
+ */
+function buildAureliaFrontierLayout(sessionId: string): MapCollisionLayout {
+  return {
+    mapId: AURELIA_FRONTIER_MAP_ID,
+    sessionId,
+    // The level barrier: a player at |x| > 4900 is outside the world.
+    bounds: { halfWidth: AURELIA_PLAYABLE_HALF, halfDepth: AURELIA_PLAYABLE_HALF },
+    blocksMovement: false,
+    boxes: getAureliaStructureColliders().map((structure) => ({
+      id: structure.id,
+      position: { x: structure.position.x, y: structure.position.y, z: structure.position.z },
+      halfExtents: {
+        x: structure.halfExtents.x,
+        y: structure.halfExtents.y,
+        z: structure.halfExtents.z,
+      },
+    })),
+  } as MapCollisionLayout;
+}
+
 export function getMapCollisionLayout(mapId: string, sessionId: string): MapCollisionLayout {
   const config = collisionConfig as CollisionConfig;
+
+  // AURELIA IS CHECKED FIRST, AND BY PREDICATE — mirroring the server's copy
+  // of this file, which has done it since the frontier shipped.
+  //
+  // THIS ASYMMETRY WAS THE BUG. The server's `getMapCollisionLayout` opens with
+  // `if (isAureliaFrontierMap(mapId)) return buildAureliaFrontierLayout(...)`,
+  // so a frontier session gets the real 416-box world. The client checked
+  // `config.maps[mapId]` first, and Aurelia has no entry in
+  // `mapColliders.json` by design (a 10 km procedural world is not a
+  // hand-maintained box list) — so every frontier map id fell into the
+  // "Unknown map id" branch below and the client predicted movement against a
+  // single synthesized fallback floor, while the server simulated the same
+  // player against 416 structure boxes and the world boundary. Two collision
+  // worlds for one body, decided by which side was asking.
+  //
+  // The client's comment there says the frontier's "buildings are not in
+  // mapColliders.json"; this is the branch that makes that true on the client
+  // too, rather than reading it as "unknown map".
+  if (isAureliaFrontierMap(mapId)) return buildAureliaFrontierLayout(sessionId);
+
   const mapConfig = config.maps[mapId];
   if (!mapConfig) {
     // Floored, not empty. See the shared rule: with no box top to stand on, the
