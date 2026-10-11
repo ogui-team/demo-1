@@ -90,11 +90,15 @@ send({
   type: 'HOST_GAME',
   name: 'mount-verify',
   settings: {
-    name: 'mount-room',
+    name: 'mount-verify',
     map: 'aurelia_frontier',
     mode: 'aurelia_frontier',
     maxPlayers: 1,
-    persistent: true,
+    // NON-PERSISTENT, deliberately. A persistent room outlives the client,
+    // so a smoke run used to leave a 340-mob frontier world ticking at 60 Hz
+    // forever — two of them showed up in the operator's lobby as rooms nobody
+    // had created. A non-persistent session ends with its last player.
+    persistent: false,
     botCount: 0,
   },
   appearance: {},
