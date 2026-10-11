@@ -1,4 +1,4 @@
-﻿/**
+/**
  * AbilitySystem.ts
  *
  * The GAS (Gameplay Ability System) core for the ARPG / Looter-Shooter.
@@ -54,6 +54,7 @@ import { createProjectileComponent } from '../../game/components/ProjectileCompo
 import { createSphereCollider } from '../../game/components/ColliderComponent';
 import { createAudioEmitterComponent } from '../../game/components/AudioEmitterComponent';
 import { time as engineTime, random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
+import { getAbilityMovementImpulse } from '@shared/contracts';
 
 /**
  * Runtime surface consumed by this system. Declared locally so the 2-systems
@@ -394,8 +395,23 @@ export interface AbilityMovementIntent {
 
 export type AbilityMovementIntentSink = (casterId: string, abilityId: string, intent: AbilityMovementIntent) => void;
 
-const SHIELD_DASH_HORIZONTAL_IMPULSE = 10;
-const EVASIVE_ROLL_HORIZONTAL_IMPULSE = 7.5;
+/**
+ * Horizontal impulses for movement abilities.
+ *
+ * NOT a literal here. This was `SHIELD_DASH_HORIZONTAL_IMPULSE = 10` and
+ * `EVASIVE_ROLL_HORIZONTAL_IMPULSE = 7.5` sitting next to each other while the
+ * server carried 25 for the dash alone, so the client predicted a 10-impulse
+ * dash offline and then got a 25-impulse one online — a reconciliation error on
+ * every dash. The magnitudes now live in shared-contracts
+ * (`ABILITY_MOVEMENT_IMPULSES`) where both runtimes read the same number, and
+ * `getAbilityMovementImpulse` returns 0 for an ability that does not move the
+ * caster, which is the value the `switch` below already treats as "no intent".
+ */
+const dashImpulse = (abilityId: string): number => {
+  // Imported lazily through the barrel the rest of the GAS contracts use, so
+  // the table stays a single source rather than a second copy in this layer.
+  return getAbilityMovementImpulse(abilityId);
+};
 
 export class AbilitySystem {
   private readonly registry:      DataRegistry;
@@ -1132,8 +1148,17 @@ export class AbilitySystem {
 
 
     // â”€â”€ Calculate final damage â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ONE FORMULA, TEMPLATE DAMAGE THROUGH THE ATTRIBUTE PATH.
+    //
+    // `abilityId === 'ability_fireball' ? 25 : scaledDamage` sat here, and it was
+    // the most expensive line in this file to read correctly: every other ability
+    // scaled by `DamageMultiplier` and the fireball did not, so a player who
+    // invested in damage got a stronger ice lance and the SAME fireball — with a
+    // literal in the way of noticing why. The server then carried its own 25 for
+    // the same ability, so the two literals agreed with each other and both
+    // disagreed with the template's 56. The special case is gone; what remains is
+    // what every other ability has always done.
     const scaledDamage = Math.round(ability.damage * attrs.DamageMultiplier);
-    const finalDamage = abilityId === 'ability_fireball' ? 25 : scaledDamage;
 
     // â”€â”€ Fire callbacks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const norm = v3norm(direction);
@@ -1197,16 +1222,16 @@ export class AbilitySystem {
 
     switch (ability.delivery) {
       case 'Hitscan':
-        this._executeHitscan(casterId, abilityId, stampedAbility, finalDamage, origin, norm, layerMask);
+        this._executeHitscan(casterId, abilityId, stampedAbility, scaledDamage, origin, norm, layerMask);
         break;
       case 'Projectile':
-        this._spawnProjectile(casterId, abilityId, stampedAbility, finalDamage, origin, norm);
+        this._spawnProjectile(casterId, abilityId, stampedAbility, scaledDamage, origin, norm);
         break;
       case 'AoE':
-        this._executeAoE(casterId, abilityId, stampedAbility, finalDamage, origin, norm);
+        this._executeAoE(casterId, abilityId, stampedAbility, scaledDamage, origin, norm);
         break;
       case 'Beam':
-        this._executeBeam(casterId, abilityId, stampedAbility, finalDamage, origin, norm, layerMask);
+        this._executeBeam(casterId, abilityId, stampedAbility, scaledDamage, origin, norm, layerMask);
         break;
       case 'Summon':
         this._executeSummon(casterId, abilityId, stampedAbility);
@@ -3327,11 +3352,18 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
   }
 
   private buildMovementIntent(abilityId: string, direction: Vector3): AbilityMovementIntent | null {
+    const impulse = getAbilityMovementImpulse(abilityId);
+    // An ability that does not move the caster has no intent at all. This is
+    // the branch that keeps every other ability in the registry out of the
+    // movement path, and it is the reason the switch below can be about
+    // DIRECTION only.
+    if (impulse <= 0) return null;
+
+    const planarDirection = this.normalizePlanarDirection(direction);
     switch (abilityId) {
       case 'ability_shield_dash': {
-        const planarDirection = this.normalizePlanarDirection(direction);
         return {
-          horizontalImpulse: SHIELD_DASH_HORIZONTAL_IMPULSE,
+          horizontalImpulse: impulse,
           direction: planarDirection,
         };
       }
@@ -3341,12 +3373,11 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         // camera is looking straight up or down there is no meaningful planar
         // direction, and a zero-length impulse would be a no-op ability, so we
         // fall back to the same forward planar direction the dash uses.
-        const planarDirection = this.normalizePlanarDirection(direction);
         if (planarDirection.x === 0 && planarDirection.z === 0) {
-          return { horizontalImpulse: EVASIVE_ROLL_HORIZONTAL_IMPULSE, direction: { x: 0, y: 0, z: 0 } };
+          return { horizontalImpulse: impulse, direction: { x: 0, y: 0, z: 0 } };
         }
         return {
-          horizontalImpulse: EVASIVE_ROLL_HORIZONTAL_IMPULSE,
+          horizontalImpulse: impulse,
           direction: { x: -planarDirection.x, y: 0, z: -planarDirection.z },
         };
       }
@@ -3726,25 +3757,36 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
         destroyOnImpact: true,
       }),
     });
-    if (abilityId === 'ability_fireball') {
+    // The projectile's own sound, and the spawn cue — driven by the template's
+    // `projectileFeedback` block, NOT by an ability id.
+    //
+    // This was `if (abilityId === 'ability_fireball')`, and the same condition
+    // was repeated in the VFX binding that consumed the event. Six special cases
+    // to describe one ability; the block below is the data version, so a second
+    // projectile with a sound is one row in `DataRegistry` and no code.
+    const feedback = ability.projectileFeedback;
+    if (feedback?.flySound) {
       entity.addComponent({
         name: 'audioEmitter',
-        data: createAudioEmitterComponent('fireball_cast', {
+        data: createAudioEmitterComponent(feedback.flySound.key, {
           category: 'weapon',
-          volume: 0.08,
+          volume: feedback.flySound.volume,
           loop: true,
           autoPlay: true,
-          maxDist: 24,
-          toneHz: 520,
-          waveform: 'triangle',
+          maxDist: feedback.flySound.maxDist,
+          toneHz: feedback.flySound.toneHz,
+          waveform: feedback.flySound.waveform,
         }),
       });
+    }
+    if (feedback?.spawnPreset) {
       gameBus.emit('ABILITY_PROJECTILE_SPAWNED', {
         abilityId,
         casterId,
         projectileId: id,
         entityId: entity.id,
         position: { ...spawnPosition },
+        preset: feedback.spawnPreset,
       });
     }
     this.runtime?.getEntityRenderer()?.syncEntity(entity as any);
@@ -4455,12 +4497,19 @@ getArmedAbilityId(casterId: string, slot: GameplayInputSlot): string | null {
     // case that is already rare.
     const reactionAbility = ability ?? { id: proj.abilityId, damageType: proj.damageType };
 
-    if (proj.abilityId === 'ability_fireball') {
+    // The impact cue. Same deal as the spawn cue above: the template names the
+    // preset, and the event carries it, so the VFX binding plays what it is told
+    // instead of re-testing the ability id it already received. The burst itself
+    // (`_spawnImpactVFX`) still runs from the visual/damage-type path, which is
+    // what every OTHER projectile has always had — this is the cue ON TOP.
+    const feedback = ability?.projectileFeedback;
+    if (feedback?.impactPreset) {
       gameBus.emit('ABILITY_PROJECTILE_IMPACT', {
         abilityId: proj.abilityId,
         casterId: proj.casterId,
         targetId: primaryTargetId,
         position: { ...proj.position },
+        preset: feedback.impactPreset,
       });
     }
 

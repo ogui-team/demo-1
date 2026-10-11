@@ -36,6 +36,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { FrontierPackWorldState, FrontierPackMob } from '../actor/FrontierPackRuntime';
+import { getPackSkillForArchetype } from '@shared/contracts';
 import { resolveRecordFile, writeFileAtomic } from '../auth/record-store';
 
 /** Identifies the file's SHAPE. A file with another schema here is not ours to interpret. */
@@ -144,6 +145,19 @@ function parseMob(raw: unknown): FrontierPackMob | null {
     stateSeconds,
     wanderPhase,
     wanderRadius,
+    // RE-DERIVED FROM THE ARCHETYPE, not read from the file.
+    //
+    // The save format predates skills and carries no skill fields, so reading
+    // them is not an option — but more importantly the skill is a function of
+    // the archetype, not of the world state. A mob saved last week restores
+    // with the skill its family has TODAY, which is the same rule a freshly
+    // spawned mob of that archetype follows. Persisting it would make a restore
+    // disagree with a spawn of the identical mob, and that disagreement is the
+    // drift class this module's other guards exist to refuse.
+    skillId: getPackSkillForArchetype(value.archetypeId),
+    skillCooldownSeconds: 0,
+    skillActionSeconds: 0,
+    skillHitLanded: false,
   };
 }
 

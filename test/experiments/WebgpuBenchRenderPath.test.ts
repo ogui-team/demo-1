@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @engine-free experiment verification: the WebGPU render path, with no GPU.
  *
  * WHY THIS FILE EXISTS
@@ -13,7 +13,7 @@
  * reports `navigator.gpu` present and `requestAdapter()` null, for every flag
  * combination tried. So "run it in a real browser" is unavailable, and the only
  * way to verify the wiring is to drive it with a recording double. That is what
- * this does — see helpers/benchEnv.ts for what the double is and is not.
+ * this does â€” see helpers/benchEnv.ts for what the double is and is not.
  *
  * Mutation-checked: transposing the instance upload fails 3 cases; swapping the
  * attribute offsets fails 2; dropping the vertex binding fails 1; removing the
@@ -28,8 +28,12 @@ import {
   createBench,
   type BenchHandle,
 } from '../../experiments/webgpu-bench/src/bench';
-import { BUFFER_USAGE } from '../../experiments/webgpu-bench/src/gpu-usage';
 import { QUAD_VERTEX_COUNT } from '../../experiments/webgpu-bench/src/indirect';
+// The WebGPU usage flags come from 0-foundation, not from a bench-local copy.
+// The bench used to own one; it was a verbatim duplicate of `GpuConstants`
+// (same table, same spec citation) and that is the duplication AGENTS.md Â§2
+// names as a bug.
+import { BufferUsage } from '@engine/0-foundation/gpu/GpuConstants';
 import {
   quadFragmentWgsl,
   quadVertexWgsl,
@@ -47,8 +51,8 @@ describe('WebGPU bench: buffers the device is asked for', () => {
     expect(instance[0]!.desc.size).toBe(100 * INSTANCE_FLOATS * 4);
     // 32 bytes, not the legal-but-ambiguous 28. The pad is documented in bench.ts.
     expect(INSTANCE_STRIDE).toBe(32);
-    expect(instance[0]!.desc.usage & BUFFER_USAGE.VERTEX).toBe(BUFFER_USAGE.VERTEX);
-    expect(instance[0]!.desc.usage & BUFFER_USAGE.COPY_DST).toBe(BUFFER_USAGE.COPY_DST);
+    expect(instance[0]!.desc.usage & BufferUsage.VERTEX).toBe(BufferUsage.VERTEX);
+    expect(instance[0]!.desc.usage & BufferUsage.COPY_DST).toBe(BufferUsage.COPY_DST);
   });
 
   it('creates an indirect buffer that carries the draw parameters', () => {
@@ -57,7 +61,7 @@ describe('WebGPU bench: buffers the device is asked for', () => {
 
     const indirect = recorded.buffers.filter((b) => b.desc.label === 'indirect-draw');
     expect(indirect).toHaveLength(1);
-    expect(indirect[0]!.desc.usage & BUFFER_USAGE.INDIRECT).toBe(BUFFER_USAGE.INDIRECT);
+    expect(indirect[0]!.desc.usage & BufferUsage.INDIRECT).toBe(BufferUsage.INDIRECT);
     expect(indirect[0]!.desc.mappedAtCreation).toBe(true);
     expect(indirect[0]!.desc.size).toBe(16); // 4 x uint32
 
@@ -148,9 +152,9 @@ describe('WebGPU bench: instance data matches the SoA it came from', () => {
    * entity 1's colour. Reading back the handle is the only way to see it.
    *
    * Layout, in floats, per instance:
-   *   0 1 2   → offset (vec3), matching @location(0) at byte offset 0
-   *   3 4 5 6 → colour (vec4), matching @location(1) at byte offset 12
-   *   7       → pad, for the 32-byte stride
+   *   0 1 2   â†’ offset (vec3), matching @location(0) at byte offset 0
+   *   3 4 5 6 â†’ colour (vec4), matching @location(1) at byte offset 12
+   *   7       â†’ pad, for the 32-byte stride
    */
   const uploadedFloat32 = (
     entityCount = 32
@@ -209,7 +213,7 @@ describe('WebGPU bench: instance data matches the SoA it came from', () => {
     for (let f = 0; f < 60; f++) bench.frame(16 * (f + 1));
     const stagingAfter = built.recorded.writes.at(-1)!.data;
 
-    // Same handle every frame — that is the point of hoisting it. A new
+    // Same handle every frame â€” that is the point of hoisting it. A new
     // Float32Array per frame is an allocation the benchmark would then measure
     // against itself, and the previous version did exactly that.
     expect(stagingAfter).toBe(stagingBefore);
@@ -325,3 +329,4 @@ describe('WebGPU bench: shader sources are the ones the pipeline gets', () => {
 void makeDevice;
 void makeCanvas;
 void makeCtx;
+

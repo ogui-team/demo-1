@@ -500,6 +500,90 @@ settles — the window production was wrong in, held open.
 
 ---
 
+### The sphere the renderer tested (2026-10-10)
+
+**Symptom:** the frontier mode runs at a fraction of the frame rate the rest of
+the engine manages. No error, no warning, no diagnostic. The per-system profiles
+are green because the cost is not in a system — it is in the render graph the
+systems hand to three.js.
+
+**The report was "shadows, or colliders, or something called often"** — three
+symptoms of one cause, and the one that names the cause is the instancing.
+
+**What was right:** `AureliaInstancedProps` bakes 63,342 props into 111
+`InstancedMesh` batches. One draw call per batch, a scratch matrix per instance,
+shadow casters limited by name — every one of those is correct and measured.
+
+**What was wrong:** the batch key was `${regionId}:${name}:…` over a 3×3 sector
+grid on a 10 km map, so one batch spanned **3.33 km** and its bounding sphere
+covered the whole sector. three.js tests a *sphere*, not a batch:
+
+```
+WebGLShadowMap.renderObject: !object.frustumCulled || _frustum.intersectsObject(object)
+```
+
+A sector-sized sphere intersects the sun's ±48 m ortho box no matter where the
+player stands, so the entire sector was rendered into the 2048² shadow map.
+Measured on the real build, around a player standing in the Verdant Deep:
+**15,636 tree and rock instances submitted, for a handful inside 48 m that can
+land in the map at all.** The main pass paid the same shape — the distance
+budget is `cullMaxDistance + cullRadius`, and the radius was the sector's, so
+the effective cull distance was ~3.5 km and ~30,000 instances drew per frame.
+
+**The fix:** key the batches by a 256 m spatial chunk instead of a sector, so the
+sphere the renderer tests is the sphere you can afford to submit. The `regionId`
+parameter was removed from the `add*` methods rather than left as decoration —
+the caller's opinion about where a prop is is exactly what a second owner looks
+like.
+
+| measured on the real build | sector 3,333 m | chunk 256 m |
+|---|---|---|
+| shadow instances, spawn meadow | 2,501 | **76** |
+| shadow instances, Verdant Deep | 15,636 | **167** |
+| main-pass instances, either | 30,485 / 32,982 | **5,369 / 7,882** |
+| cull entries | 665 | 8,169 |
+| `CullingSystem` pass | 0.21 ms | **1.65 ms** |
+
+The last row is the honest cost, and it is why the chunk is 256 m rather than
+160 m: 15,512 entries measured 6.4 ms a pass, over
+`PerformanceBudgets.cullPassWarnMs` (2.5). Skipping the compose for entries
+whose centre comes from `cullCenter` brought that to 2.9 ms, and 256 m brings
+the pass to 1.65 ms — inside the budget, with the shadow geometry down 97 %.
+
+**Three rules:**
+
+- **An instanced batch's bounding sphere is its culling granularity.**
+  Instancing is a draw-call optimisation whose cost is a coarser frustum test;
+  past a certain batch size it stops being one and starts being a culling
+  disable. The lever is the size of the tested thing, not the number of draw
+  calls, and three.js has no per-instance frustum test to hold on to.
+- **A sphere test is only as good as the sphere.** "The per-light frustum test
+  stops far objects entering the shadow map" was true and useless at the same
+  time: the test ran, it just always passed. Check what the test is *against*,
+  not that it exists — the §3 `frustumCulled` lesson with the sphere as the
+  reader.
+- **The fix buys CPU with GPU; spend both budgets on purpose.** Chunking moves
+  cost from the shadow map into the cull pass, so the chunk size is chosen
+  against `cullPassWarnMs` rather than against taste, and the measurement that
+  picked it is in the constant's own docblock.
+
+**Guards:** `test/client/engine/render/AureliaInstancedProps.chunking.test.ts`
+builds the real world and asserts the shadow-pass submission and the largest
+batch sphere — restoring the sector key (3,333 m) fails both cases (6,735
+instances at the meadow). `test/client/gameplay/CullingSystem.cullCenterMatrix.test.ts`
+spies on `updateWorldMatrix` per entry so the compose cannot come back silently.
+`test/client/frontier/PackPresenterSinglePerFrame.test.ts` locks the presenter to
+one presentation site — it was being presented **twice** per frame, measured at
+0.16 ms once / 0.27 ms twice at 64 mobs, scaling with the server's population.
+
+**Why tests and not a validator rule:** "this batch's bounding sphere is too big
+to cull" is a runtime property of a geometry the builder produced. A regex for a
+chunk size literal is a guard on the *choice*, and it is in the test — but the
+*bug* is only observable by building the world and testing the sphere, which is
+what the behavioural case does. §2, "static detection lies".
+
+---
+
 ## 2. What is executable, and what cannot be
 
 ```

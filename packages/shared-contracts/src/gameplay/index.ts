@@ -1,4 +1,10 @@
 export * from './archetypes';
+// Ability movement impulses. Shared because a dash is a PREDICTED movement:
+// the client must know the magnitude it will be moved by before the server
+// answers, and two literals in two languages made the prediction half the
+// truth. The ability VALIDATION tables stay duplicated in the server, which is
+// a different question — see ability-movement.ts.
+export * from './ability-movement';
 export * from './constants';
 export * from './entity';
 // Enemy VARIANT identity only — one union, one list. The zone roster, the pack

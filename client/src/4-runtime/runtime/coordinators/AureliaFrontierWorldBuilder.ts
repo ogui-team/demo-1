@@ -5,7 +5,7 @@ import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHe
 import type { Entity } from '../../../1-kernel/core/Entity';
 import type { LevelBuilderContext } from './ClientWorldRuntimeCoordinatorLevelBuilders';
 import type { TerrainHeightSampler } from '../../../3-network/network/CollisionAuthoritySystem';
-import { AureliaInstancedProps, getAureliaRegionId } from './AureliaInstancedProps';
+import { AureliaInstancedProps } from './AureliaInstancedProps';
 import { AURELIA_VENDORS } from './AureliaEconomyService';
 // The quest-giver positions. Shared rather than re-declared: the client's
 // proximity check and the SERVER's visit validation both read this table, so a
@@ -323,7 +323,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     rotationY = 0,
   ): void => {
     instancedProps.addBox(
-      getAureliaRegionId(x, z),
       name,
       unitBoxGeometry,
       boxMaterial,
@@ -1533,8 +1532,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const angle = (stone / 10) * Math.PI * 2 + random() * 0.4;
       const distance = random() * (radius - 5);
       instancedProps.addRock(
-        getAureliaRegionId(x, z),
-        'island-stone',
+          'island-stone',
         unitRockGeometry,
         islandRockMaterial,
         x + Math.cos(angle) * distance,
@@ -1561,7 +1559,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (isAureliaOcean(x, z)) continue;
     const scale = 10 + random() * 9;
     instancedProps.addRock(
-      getAureliaRegionId(x, z),
       'rampart-rock',
       unitRockGeometry,
       stoneDarkMaterial,
@@ -1605,7 +1602,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (isAureliaOcean(x, z)) continue;
     // Hoisted: the tree below recomputed both for the same candidate. One read, two users —
     // and the bush roll underneath borrows them, so it adds underbrush with zero new queries.
-    const regionId = getAureliaRegionId(x, z);
     const verdant = x > AURELIA_FOREST_EDGE - 120;
     // Underbrush rolls FIRST, on every land candidate — before the tree gate below. Bushes
     // belong in meadows too, and gating them behind `treeChance` would leave the open
@@ -1622,7 +1618,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const bushMaterial = verdant ? verdantLeafMaterial : (random() < 0.5 ? leafMaterial : leafDarkMaterial);
       const scale = 0.7 + random() * 1.4;
       instancedProps.addRock(
-        regionId,
         'bush-blob',
         unitRockGeometry,
         bushMaterial,
@@ -1639,16 +1634,15 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (random() > treeChance) continue;
     if (!isPlacementClear(x, z, 6)) continue;
 
-    // `regionId`, `verdant` and `y`'s inputs are the hoisted reads above — the tree does not
-    // recompute what the candidate already knows.
+    // `verdant` and the bush roll above reuse the candidate's own reads — the tree
+    // does not recompute what the loop already knows.
     const y = groundAt(x, z);
     const trunkMaterial = verdant ? verdantBarkMaterial : barkMaterial;
     const canopyMaterial = verdant ? verdantLeafMaterial : leafMaterial;
     const height = 8 + random() * 9 + density * 4;
-    instancedProps.addCylinder(regionId, 'tree-trunk', unitCylinderGeometry, trunkMaterial, x, y + height / 2, z, 0.55, height);
+    instancedProps.addCylinder('tree-trunk', unitCylinderGeometry, trunkMaterial, x, y + height / 2, z, 0.55, height);
     for (let layer = 0; layer < 3; layer += 1) {
       instancedProps.addCone(
-        regionId,
         layer % 2 === 0 ? 'tree-canopy-light' : 'tree-canopy-dark',
         unitConeGeometry,
         layer % 2 === 0 ? canopyMaterial : leafDarkMaterial,
@@ -1713,7 +1707,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (y < 16 && random() > 0.25) continue;
     const scale = 0.8 + random() * 2.6;
     instancedProps.addRock(
-      getAureliaRegionId(x, z),
       index % 3 === 0 ? 'rock-dark' : 'rock-light',
       unitRockGeometry,
       index % 3 === 0 ? stoneDarkMaterial : stoneMaterial,
@@ -1756,7 +1749,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const y = groundAt(x, z);
     if (y < AURELIA_SEA_LEVEL + 0.3) continue;
 
-    const regionId = getAureliaRegionId(x, z);
     // A forest floor gets ferns, open lowland gets grass, and damp river
     // bottoms get reeds, so the three card types read as distinct biomes.
     const kind = density > 0.35 ? 1 : random() < 0.12 ? 2 : 0;
@@ -1765,7 +1757,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const height = kind === 1 ? 0.8 + random() * 0.7 : 0.45 + random() * 0.55;
 
     instancedProps.addFoliageCard(
-      regionId,
       kind === 1 ? 'fern-card' : kind === 2 ? 'reed-card' : 'grass-card',
       unitCardGeometry,
       material,

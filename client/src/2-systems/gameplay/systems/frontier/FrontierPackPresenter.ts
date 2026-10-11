@@ -627,7 +627,11 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
     // from the player for the entire tell. The tell is the one moment the
     // player is watching the mob's facing most closely, so this was the worst
     // possible moment to drop it.
-    if ((mob.state !== 'chase' && mob.state !== 'attack') || players.length === 0) return mob.yaw;
+    //
+    // `casting` is in the set for the identical reason: a mob winding up a
+    // SKILL is planted by the same integration branch, and the lunge's tell is
+    // the moment the player decides whether to back away or finish the mob off.
+    if ((mob.state !== 'chase' && mob.state !== 'attack' && mob.state !== 'casting') || players.length === 0) return mob.yaw;
 
     let nearest: FrontierPackPlayerView | null = null;
     let nearestDistanceSq = Infinity;

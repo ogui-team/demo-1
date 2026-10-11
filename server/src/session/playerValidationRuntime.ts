@@ -1,5 +1,5 @@
 import { type Vec3 } from '../sessionContracts';
-import { PHYSICS_CONSTANTS } from '@shared/contracts';
+import { PHYSICS_CONSTANTS, getAbilityMovementImpulse } from '@shared/contracts';
 import { type PlayerState } from '../core/GameSession';
 import { validatePlayerRayTarget, type EntityHistoryFrame } from './combatValidationRuntime';
 import { type CollisionHistoryFrame, CollisionAuthoritySystem } from '../collision/CollisionAuthoritySystem';
@@ -307,15 +307,41 @@ export function validateAbilityUse(
 
 /**
  * Build movement intent from shield dash ability
+ *
+ * The impulse is NOT written here. It used to be a bare `25` with a comment
+ * naming a constant that lived on the client as `10`, so the client predicted a
+ * 10-impulse dash offline and the server applied a 25-impulse one online — the
+ * reconciliation moved the player 2.5× further than predicted on every dash.
+ * Both sides now read `getAbilityMovementImpulse`, and
+ * `test/server/AbilityRules.test.ts` pins that they agree.
+ *
+ * The ROLL case is new and is not a tuning change: the movement-intent sink is
+ * suppressed on the client during a live session (so the server's answer wins),
+ * and there was no server answer for a roll, so the ability simply did not move
+ * the player in multiplayer. This is the answer it was waiting for.
  */
 export function buildAbilityMovementIntent(player: PlayerState, abilityId: string, data: Record<string, unknown>): { horizontalImpulse: number; direction: Vec3; jump: boolean; crouch: boolean } | undefined {
+  const impulse = getAbilityMovementImpulse(abilityId);
+  if (impulse <= 0) return undefined;
+  const direction = sanitizeDirection(data.direction);
+  const planarDirection = normalizePlanarDirection(direction, player.rotation.y);
+
   switch (abilityId) {
     case 'ability_shield_dash': {
-      const direction = sanitizeDirection(data.direction);
-      const planarDirection = normalizePlanarDirection(direction, player.rotation.y);
       return {
-        horizontalImpulse: 25, // SHIELD_DASH_HORIZONTAL_IMPULSE
+        horizontalImpulse: impulse,
         direction: planarDirection,
+        jump: false,
+        crouch: false,
+      };
+    }
+    case 'ability_evasive_roll': {
+      // A roll is a BACKWARD dodge, matching the client's negation: rolling
+      // away from where the player is looking is the disengage, and a roll in
+      // the look direction is a dash with extra steps.
+      return {
+        horizontalImpulse: impulse,
+        direction: { x: -planarDirection.x, y: 0, z: -planarDirection.z },
         jump: false,
         crouch: false,
       };

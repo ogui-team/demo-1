@@ -1029,6 +1029,54 @@ export interface AbilityTemplate {
   description?: string;
   /** Animation clip to play on the caster when this ability fires. */
   animClip?:    string;
+
+  /**
+   * A projectile's SOUND, and which VFX presets its spawn and impact play.
+   *
+   * WHY THIS BLOCK EXISTS
+   * ---------------------
+   * The fireball was the only projectile with audio and with spawn/impact
+   * events, and all three were keyed off `abilityId === 'ability_fireball'` —
+   * in the emitter, in the VFX consumer, and again in the VFX consumer's
+   * sibling handler. Six special cases to describe one ability's feedback, and
+   * a second projectile ability had to be written into four places to get any.
+   *
+   * This is the same shape as {@link AbilityVisual}: the block exists to OVERRIDE
+   * defaults rather than to opt in, defaults are derived from `damageType`, and
+   * an author who has to remember to style an ability will not. An ability with
+   * no block still gets its element's colour and a generic impact burst.
+   *
+   * `spawnPreset` / `impactPreset` are VfxSystem preset NAMES, not clusters, so
+   * the block names a cue and the VFX layer owns what the cue is — the same
+   * division as `iconKey`.
+   */
+  projectileFeedback?: ProjectileFeedback;
+}
+
+/** Sound and VFX cues for a projectile ability. See {@link AbilityTemplate.projectileFeedback}. */
+export interface ProjectileFeedback {
+  /** VfxSystem preset played where the projectile appears. */
+  spawnPreset?: string;
+  /** VfxSystem preset played where it lands. */
+  impactPreset?: string;
+  /** Looping sound carried by the projectile entity while it flies. */
+  flySound?: {
+    key: string;
+    volume: number;
+    /** Oscillator fallback for a key with no registered buffer. */
+    toneHz: number;
+    waveform: 'sine' | 'square' | 'sawtooth' | 'triangle';
+    maxDist: number;
+  };
+  /** One-shot played at the impact position. */
+  impactSound?: {
+    key: string;
+    volume: number;
+    toneHz: number;
+    toneDurationMs: number;
+    waveform: 'sine' | 'square' | 'sawtooth' | 'triangle';
+    maxDist: number;
+  };
 }
 
 // ── Item templates ────────────────────────────────────────────────────────────

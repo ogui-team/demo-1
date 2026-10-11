@@ -2209,6 +2209,19 @@ onHitEffectIds: ['status_electrocuted'],
       splashRadius: 2.2,
       splashDamage: 56,
     },
+    // The fireball's SOUND AND CUES, as data.
+    //
+    // These five values lived inside `AbilitySystem` behind
+    // `if (abilityId === 'ability_fireball')`, and again inside the VFX binding
+    // behind the same test. They are authoring, not code: the loop tone while
+    // it flies, the burst where it lands. `textures.d.ts` declares the event
+    // payloads both sides now pass the preset name through.
+    projectileFeedback: {
+      spawnPreset:  'spawnBurst',
+      impactPreset: 'fireballImpactBurst',
+      flySound:   { key: 'fireball_cast', volume: 0.08, toneHz: 520, waveform: 'triangle', maxDist: 24 },
+      impactSound: { key: 'fireball_impact', volume: 0.18, toneHz: 220, toneDurationMs: 220, waveform: 'sawtooth', maxDist: 28 },
+    },
     animClip:    'tome_cast',
     iconKey:     'icon_fire',
     description: 'Launches a fireball that explodes on impact, scorching nearby enemies.',

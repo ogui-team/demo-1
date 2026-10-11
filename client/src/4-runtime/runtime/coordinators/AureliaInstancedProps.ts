@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AURELIA_WORLD_HALF, AURELIA_WORLD_SIZE } from './AureliaFrontierTerrain';
+import { AURELIA_WORLD_HALF } from './AureliaFrontierTerrain';
 
 interface InstanceTransform {
   x: number;
@@ -14,27 +14,84 @@ interface InstanceTransform {
 }
 
 interface BatchDefinition {
-  regionId: string;
+  chunkKey: string;
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
   transforms: InstanceTransform[];
 }
 
-const REGION_GRID_SIZE = 3;
-// Derived from the world, not a literal: this used to duplicate the old
-// 1024 m extent, which silently clamped every batch outside it into the
-// edge sectors.
-const REGION_SIZE = AURELIA_WORLD_SIZE / REGION_GRID_SIZE;
+/**
+ * PROP CHUNK SIZE, in metres.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * Batches used to be keyed by SECTOR — a 3×3 grid over the 10 km world, so one
+ * batch spanned 3.33 km and its bounding sphere covered the whole sector. Every
+ * consumer of that sphere is a FRUSTUM TEST, and a sphere that size intersects
+ * any frustum that comes near it:
+ *
+ *   · the sun's shadow camera is an ortho ±48 m box following the player
+ *     (`Lights.ts`), and three.js submits an object to a shadow map when
+ *     `!frustumCulled || _frustum.intersectsObject(object)` — a sphere test.
+ *     A sector-spanning sphere always intersects it, so the ENTIRE sector was
+ *     rendered into the 2048² map: measured on the real build, 15,636 tree and
+ *     rock instances submitted for a player standing in the Verdant Deep, of
+ *     which only the handful inside 48 m can land in the map at all.
+ *   · the main-pass cull in `CullingSystem` compares the camera against
+ *     `cullCenter` with a 1500 m budget PLUS `cullRadius` — and the radius was
+ *     the sector's, so the effective distance was ~3.5 km and whole sectors
+ *     stayed visible from across the map.
+ *
+ * three.js has no per-instance frustum test, so the only lever is the size of
+ * the thing being tested. Chunking the batches spatially makes each batch's
+ * sphere comparable to the shadow box, and both tests start rejecting distant
+ * instances instead of whole sectors.
+ *
+ * THE NUMBER
+ * ----------
+ * 256 m, chosen against both sides of the trade, measured on the real build of
+ * this map (63,342 instances in 111 batches) — not against a hunch:
+ *
+ *   sector 3,333 m |  111 entries | shadow 2,501 / 15,636 | main 30,485
+ *   chunk      320 m | 5,939 entries | shadow   121 /    180 | main  5,636
+ *   chunk      256 m | 8,169 entries | shadow    76 /    167 | main  5,369
+ *   chunk      160 m |15,512 entries | shadow    50 /     45 | main  4,959
+ *
+ * (the two numbers after "shadow" are instances submitted to the sun's shadow
+ * map from the spawn meadow and from inside the Verdant Deep.)
+ *
+ * 256 m is where the shadow-pass geometry stops paying for itself: the pass
+ * drops by 97-99 % at a cull-pass cost that still fits the
+ * `PerformanceBudgets.cullPassWarnMs` budget once `CullingSystem` stops
+ * refreshing matrices for entries whose centre comes from `cullCenter`. 160 m
+ * submits slightly less to the shadow map but costs nearly twice the entries,
+ * and 320 m barely helps. Guarded by
+ * `test/client/engine/render/AureliaInstancedProps.chunking.test.ts`.
+ */
+const PROP_CHUNK_SIZE = 256;
+
+/**
+ * The chunk an instance belongs to, from its world XZ.
+ *
+ * Indexed from the world's negative corner so the grid is stable across the
+ * whole playable extent and a chunk never changes identity because of where the
+ * origin happens to sit.
+ */
+function chunkKeyFor(x: number, z: number): string {
+  const column = Math.floor((x + AURELIA_WORLD_HALF) / PROP_CHUNK_SIZE);
+  const row = Math.floor((z + AURELIA_WORLD_HALF) / PROP_CHUNK_SIZE);
+  return `chunk_${row}_${column}`;
+}
 
 /**
  * Map an instanced batch's authored prop name onto an editor Scene Hierarchy
  * category.
  *
- * Batches are keyed `${regionId}:${name}:${geometry.uuid}:${material.uuid}`, so
- * segment 1 is the authored name. Raw names like `tree-trunk` and
- * `fern-card` are meaningless as folder names, so they are grouped into
- * readable buckets. Order matters: the first matching prefix wins, so more
- * specific patterns must come before broader ones.
+ * Batches are keyed `${name}:${chunkKey}:${geometry.uuid}:${material.uuid}`, so
+ * segment 1 is the authored name. Raw names like `tree-trunk` and `fern-card`
+ * are meaningless as folder names, so they are grouped into readable buckets.
+ * Order matters: the first matching prefix wins, so more specific patterns must
+ * come before broader ones.
  */
 function classifyPropBatch(batchKey: string): string {
   const name = batchKey.split(':')[1] ?? '';
@@ -49,16 +106,13 @@ function classifyPropBatch(batchKey: string): string {
   return 'Structures';
 }
 
-function regionForPosition(x: number, z: number): string {
-  const column = Math.max(0, Math.min(REGION_GRID_SIZE - 1, Math.floor((x + AURELIA_WORLD_HALF) / REGION_SIZE)));
-  const row = Math.max(0, Math.min(REGION_GRID_SIZE - 1, Math.floor((z + AURELIA_WORLD_HALF) / REGION_SIZE)));
-  return `sector_${row}_${column}`;
-}
-
 /**
- * Collects repeated props into four world quadrants. Each geometry/material pair
- * becomes one InstancedMesh per region, reducing thousands of renderer nodes to
- * a small fixed number of draw calls without flattening the world hierarchy.
+ * Collects repeated props into spatial chunks. Each geometry/material/chunk
+ * triple becomes one InstancedMesh, so thousands of props still cost one draw
+ * call per chunk while every culling test — the camera frustum, the per-light
+ * shadow frustum, and the distance budget — sees a sphere the size of a chunk
+ * rather than of a sector. See {@link PROP_CHUNK_SIZE} for why the sector grid
+ * was the problem.
  */
 export class AureliaInstancedProps {
   private readonly batches = new Map<string, BatchDefinition>();
@@ -75,7 +129,6 @@ export class AureliaInstancedProps {
   private built = false;
 
   addBox(
-    regionId: string,
     name: string,
     geometry: THREE.BoxGeometry,
     material: THREE.Material,
@@ -87,7 +140,7 @@ export class AureliaInstancedProps {
     depth: number,
     rotationY = 0,
   ): void {
-    this.add(regionId, `${name}:box`, geometry, material, {
+    this.add(`${name}:box`, geometry, material, {
       x,
       y,
       z,
@@ -101,7 +154,6 @@ export class AureliaInstancedProps {
   }
 
   addCylinder(
-    regionId: string,
     name: string,
     geometry: THREE.CylinderGeometry,
     material: THREE.Material,
@@ -112,7 +164,7 @@ export class AureliaInstancedProps {
     height: number,
     rotationY = 0,
   ): void {
-    this.add(regionId, `${name}:cylinder`, geometry, material, {
+    this.add(`${name}:cylinder`, geometry, material, {
       x,
       y,
       z,
@@ -126,7 +178,6 @@ export class AureliaInstancedProps {
   }
 
   addCone(
-    regionId: string,
     name: string,
     geometry: THREE.ConeGeometry,
     material: THREE.Material,
@@ -137,7 +188,7 @@ export class AureliaInstancedProps {
     height: number,
     rotationY = 0,
   ): void {
-    this.add(regionId, `${name}:cone`, geometry, material, {
+    this.add(`${name}:cone`, geometry, material, {
       x,
       y,
       z,
@@ -151,7 +202,6 @@ export class AureliaInstancedProps {
   }
 
   addRock(
-    regionId: string,
     name: string,
     geometry: THREE.IcosahedronGeometry,
     material: THREE.Material,
@@ -163,7 +213,7 @@ export class AureliaInstancedProps {
     rotationY: number,
     rotationZ: number,
   ): void {
-    this.add(regionId, `${name}:rock`, geometry, material, {
+    this.add(`${name}:rock`, geometry, material, {
       x,
       y,
       z,
@@ -181,7 +231,6 @@ export class AureliaInstancedProps {
    * prop, so thousands of grass tufts still cost one draw call per sector.
    */
   addFoliageCard(
-    regionId: string,
     name: string,
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
@@ -192,7 +241,7 @@ export class AureliaInstancedProps {
     height: number,
     rotationY = 0,
   ): void {
-    this.add(regionId, `${name}:card`, geometry, material, {
+    this.add(`${name}:card`, geometry, material, {
       x,
       y,
       z,
@@ -251,7 +300,7 @@ export class AureliaInstancedProps {
 
       mesh.name = `aurelia_instanced_${key}`;
       // Feed the editor's Scene Hierarchy. The batch key is
-      // `${regionId}:${name}:${geometry.uuid}:${material.uuid}`, so the human
+      // `${name}:${chunkKey}:${geometry.uuid}:${material.uuid}`, so the human
       // readable part we care about is segment 1.
       mesh.userData.staticLevelCategory = classifyPropBatch(key);
       // GROUND COVER DOES NOT CAST SHADOWS.
@@ -261,15 +310,17 @@ export class AureliaInstancedProps {
       // line on itself, invisible, and it costs a full shadow-map pass. A bush blob
       // is a 1 m rock at the base of a tree whose shadow already covers it.
       //
-      // WHY THIS IS NOT JUST A DISTANCE CULL
+      // WHY THIS IS NOT ONLY A DISTANCE CULL
       // ------------------------------------
       // The per-light frustum test is what stops far objects entering the shadow
-      // map, and it works — see CullingSystem, which stopped clearing
-      // it - see CullingSystem, which stopped clearing rustumCulled.
-      // per SECTOR, so its bounding sphere spans the whole sector: if any corner
-      // of the sector is in the light's frustum the entire batch is submitted.
-      // On a 10 km map with 3x3 sectors the shadow frustum covers most of it, so
-      // the distance test barely culls these. The PROP NAME is the lever that does.
+      // map, and it works PER BATCH: three.js submits an object when
+      // `!frustumCulled || _frustum.intersectsObject(object)`, a sphere test.
+      // That test used to be useless here — batches were keyed by SECTOR, so a
+      // bounding sphere spanned 3.33 km and always intersected the light's
+      // frustum, submitting the whole sector into a 2048² map for a few visible
+      // trees. Chunking (PROP_CHUNK_SIZE) is what makes the sphere test
+      // meaningful; the PROP NAME rule below is what removes the remaining
+      // ground cover, whose shadow a bigger sphere would never buy.
       //
       // Trees keep theirs: a canopy shadow on the ground is one of the few things
       // that makes an open field read as a place. So does every structural batch,
@@ -362,15 +413,19 @@ export class AureliaInstancedProps {
   }
 
   private add(
-    regionId: string,
     name: string,
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
     transform: InstanceTransform,
   ): void {
-    const key = `${regionId}:${name}:${geometry.uuid}:${material.uuid}`;
+    // The chunk is derived from the instance's own position, NOT handed in by
+    // the caller. A caller-supplied region is a second opinion about where a
+    // prop is, and the sector-sized region is exactly what made the batches
+    // too big for any frustum test to reject — see PROP_CHUNK_SIZE.
+    const chunkKey = chunkKeyFor(transform.x, transform.z);
+    const key = `${name}:${chunkKey}:${geometry.uuid}:${material.uuid}`;
     const batch = this.batches.get(key) ?? {
-      regionId,
+      chunkKey,
       geometry,
       material,
       transforms: [],
@@ -378,8 +433,4 @@ export class AureliaInstancedProps {
     batch.transforms.push({ ...transform });
     this.batches.set(key, batch);
   }
-}
-
-export function getAureliaRegionId(x: number, z: number): string {
-  return regionForPosition(x, z);
 }

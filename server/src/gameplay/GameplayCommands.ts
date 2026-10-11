@@ -422,7 +422,24 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
         const range = profile.maxRange ?? 0;
         hitId = options.resolveAbilityProjectileTarget(actor.id, origin, direction, range, now);
         if (hitId) {
-          options.applyDamage(hitId, 25, actor.id);
+          // The damage is the PROFILE's, not a literal.
+          //
+          // This was `options.applyDamage(hitId, 25, actor.id)` — one flat
+          // number for every projectile ability in the game, which happened to
+          // be the fireball's client-side literal as well. Two consequences,
+          // both invisible until measured: a grenade launcher and an ice lance
+          // dealt the same damage as each other and as the fireball, and none of
+          // them scaled by the shooter's `damageMultiplier`, which the hitscan
+          // path one case above already did.
+          //
+          // `damage` joins `cooldownSec`/`manaCost` as a field the profile
+          // carries, in the same deliberate duplication: the server must not
+          // resolve a damage figure through a module the client can ship a
+          // different version of. `test/server/AbilityRules.test.ts` pins the
+          // profile table to the client's registry so the duplication cannot
+          // drift.
+          const scaledDamage = (profile.damage ?? 0) * (actor.damageMultiplier ?? 1);
+          options.applyDamage(hitId, scaledDamage, actor.id);
         }
       }
 

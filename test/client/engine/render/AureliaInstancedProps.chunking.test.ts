@@ -1,0 +1,154 @@
+/**
+ * Instanced prop batches must be CHUNKS, not SECTORS.
+ *
+ * THE REGRESSION THIS LOCKS DOWN
+ * ------------------------------
+ * Prop batches were keyed by a 3×3 sector grid over the 10 km world, so one
+ * `InstancedMesh` spanned 3.33 km and its bounding sphere covered the whole
+ * sector. Every consumer of that sphere is a frustum test, and a sphere that
+ * size intersects any frustum that comes near it:
+ *
+ *   · three.js submits an object to a shadow map when
+ *     `!frustumCulled || _frustum.intersectsObject(object)`. The sun's shadow
+ *     camera is an ortho ±48 m box that follows the player, so on the real
+ *     build 2,501 instances were submitted for a player standing on the spawn
+ *     meadow and 15,636 for one standing in the Verdant Deep — into a 2048²
+ *     map in which only the handful inside 48 m can land at all.
+ *   · `CullingSystem` measures the camera against `cullCenter` with a 1500 m
+ *     budget plus `cullRadius`, so the sector-sized radius pushed the effective
+ *     distance to ~3.5 km and whole sectors stayed drawn from across the map.
+ *
+ * three.js has no per-instance frustum test, so the size of the batched sphere
+ * is the only lever. This test builds the real world (the same mocked
+ * environment `FrontierWorldBuildProfile.test.ts` uses — the render-only
+ * texture dependency is stubbed, the scene is a real `THREE.Scene`) and asserts
+ * the chunks are small enough that a shadow-casting sphere near the player
+ * submits a few dozen instances, not thousands.
+ *
+ * MUTATION-CHECKED: restoring the sector key (`PROP_CHUNK_SIZE = 3333`)
+ * collapses the batch count to ~111 and pushes the shadow submission back to
+ * four figures — the two assertions below fail. Setting it to anything over
+ * ~600 m also fails the batch-sphere case, because a sector-sized sphere is
+ * exactly what this file exists to prevent.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+vi.mock('@engine/2-systems/render/textures/SurfaceTextureLibrary', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@engine/2-systems/render/textures/SurfaceTextureLibrary')>();
+  return { ...actual, getTiledSurfaceTexture: () => new THREE.Texture() };
+});
+
+const ROOT = resolve(__dirname, '../../../../');
+const INSTANCED_PROPS = resolve(ROOT, 'client/src/4-runtime/runtime/coordinators/AureliaInstancedProps.ts');
+
+/**
+ * The sun's shadow box, transcribed from `Lights.ts`: ortho ±48 m around the
+ * camera. The frustum is what three.js tests each caster's sphere against.
+ */
+function sunShadowFrustum(at: THREE.Vector3): THREE.Frustum {
+  const shadowCamera = new THREE.OrthographicCamera(-48, 48, 48, -48, 1, 120);
+  shadowCamera.position.set(at.x, at.y + 100, at.z);
+  shadowCamera.lookAt(at.x, at.y, at.z);
+  shadowCamera.updateMatrixWorld(true);
+  shadowCamera.updateProjectionMatrix();
+  return new THREE.Frustum().setFromProjectionMatrix(
+    new THREE.Matrix4().multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse),
+  );
+}
+
+async function buildFrontierLevel(): Promise<THREE.Group> {
+  vi.spyOn(Engine, 'getEngineScene').mockReturnValue(new THREE.Scene());
+  const { buildAureliaFrontierWorld } = await import(
+    '@engine/4-runtime/runtime/coordinators/AureliaFrontierWorldBuilder'
+  );
+  return buildAureliaFrontierWorld(
+    {
+      collisionAuthority: {
+        batchRegisterStaticColliders: () => 0,
+        setDeclaredStructureColliders: () => undefined,
+        getLocalColliderChecksum: () => '',
+        getRemoteColliderChecksum: () => null,
+        getRemoteColliderMapId: () => 'aurelia_frontier',
+        verifyRemoteColliderChecksum: () => 'unavailable',
+        getBroadphaseDebugState: () => ({ boxes: 0, cells: 0, cellSizeMeters: 0 }),
+        upsertDynamicCollider: () => undefined,
+        removeDynamicCollider: () => undefined,
+      },
+      registerStaticLevelGeometryForCulling: () => undefined,
+      registerTerrainHeightSampler: () => undefined,
+      tagGeneratedBoundsEntity: () => undefined,
+      reportBuildProgress: () => undefined,
+    } as never,
+    'chunking-guard',
+  );
+}
+
+describe('instanced prop batching stays spatially chunked', () => {
+  it('keeps the chunk size a CHUNK — the literal cannot drift back to a sector', () => {
+    // A source scan rather than a behavioural read, exactly as
+    // `AureliaInstancedProps.cullBudget.test.ts` reads `cullMaxDistance`: the
+    // builder needs no scene or renderer, so the value cannot be observed from a
+    // built batch. `readNumber` throws rather than defaulting, and the first
+    // case below asserts the literal was actually found, so a rename fails
+    // loudly instead of going quiet.
+    const match = readFileSync(INSTANCED_PROPS, 'utf8').match(/PROP_CHUNK_SIZE = (\d+)/);
+    const raw = match?.[1];
+    expect(raw, 'PROP_CHUNK_SIZE literal moved — this guard is no longer testing anything').toBeDefined();
+    const chunk = Number(raw);
+    // A chunk is what the shadow frustum can reject. A sector (3,333 m) is what
+    // it cannot: the sphere spans 3.33 km and always intersects the light.
+    expect(chunk).toBeLessThan(600);
+    // …and it has to stay an instancing win: one draw call per few hundred
+    // metres, not one per prop.
+    expect(chunk).toBeGreaterThanOrEqual(64);
+  }, 30_000);
+
+  it('submits a chunk-sized set of casters to the sun shadow map, not a sector', async () => {
+    const root = await buildFrontierLevel();
+    root.updateMatrixWorld(true);
+
+    const vantages: Array<[string, number, number]> = [
+      ['spawn meadow', 181, 128],
+      ['Verdant Deep', 2200, 1400],
+    ];
+
+    for (const [label, x, z] of vantages) {
+      const at = new THREE.Vector3(x, 6, z);
+      const frustum = sunShadowFrustum(at);
+
+      let submittedInstances = 0;
+      let submittedBatches = 0;
+      let largestRadius = 0;
+      root.traverse((object) => {
+        const mesh = object as THREE.InstancedMesh & THREE.Mesh;
+        if (!mesh.isInstancedMesh || !mesh.castShadow) return;
+        const sphere = mesh.boundingSphere;
+        if (!sphere) return;
+        largestRadius = Math.max(largestRadius, sphere.radius);
+        if (frustum.intersectsSphere(sphere)) {
+          submittedBatches += 1;
+          submittedInstances += mesh.count;
+        }
+      });
+
+      // The whole point: a sphere test that now rejects. Under the sector
+      // keying these numbers were 2,501 and 15,636.
+      expect(
+        submittedInstances,
+        `${label}: ${submittedInstances} instances from ${submittedBatches} batches reached the sun's shadow map — the spheres are sector-sized again`,
+      ).toBeLessThan(1000);
+      // No batch may span a sector. 3,333 m / 2 half-diagonal ≈ 1,650 m plus
+      // prop height; a chunk is ~200 m. This is the invariant the shadow number
+      // above is downstream of.
+      expect(
+        largestRadius,
+        `a batch has a ${largestRadius.toFixed(0)} m bounding sphere — that is a sector, not a chunk`,
+      ).toBeLessThan(600);
+    }
+  }, 180_000);
+});

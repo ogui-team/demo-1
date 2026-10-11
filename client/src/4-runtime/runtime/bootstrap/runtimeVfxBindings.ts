@@ -6,18 +6,37 @@ export function wireAbilityVfxBindings(
   vfxSystem: VFXSystem,
   audioSystem: AudioSystem,
 ): () => void {
-  const onProjectileSpawned = (payload: { abilityId?: string; position?: { x: number; y: number; z: number } }) => {
-    if (payload.abilityId !== 'ability_fireball' || !payload.position) {
-      return;
-    }
-    vfxSystem.playPreset('spawnBurst', payload.position);
+  // The preset comes from the PAYLOAD, not from an id test.
+  //
+  // Both handlers used to open with `if (payload.abilityId !== 'ability_fireball')
+  // return`, which was the second half of a special case that already lives in
+  // the emitter (`AbilitySystem._spawnProjectile` / the impact path emit these
+  // events only for an ability whose template carries `projectileFeedback`).
+  // Testing the id here as well meant a new projectile ability needed its name
+  // typed into four places, and it meant a preset named in data was still played
+  // only for the one ability that had ever been written in.
+  //
+  // The sound keys are still name-matched, because the audio layer's one-shot
+  // table is keyed by name and an ability may name a cue the table does not
+  // have — which is the documented oscillator fallback, not a failure.
+  const onProjectileSpawned = (payload: {
+    abilityId?: string;
+    position?: { x: number; y: number; z: number };
+    preset?: string;
+  }) => {
+    if (!payload.preset || !payload.position) return;
+    vfxSystem.playPreset(payload.preset, payload.position);
   };
 
-  const onProjectileImpact = (payload: { abilityId?: string; position?: { x: number; y: number; z: number } }) => {
-    if (payload.abilityId !== 'ability_fireball' || !payload.position) {
-      return;
+  const onProjectileImpact = (payload: {
+    abilityId?: string;
+    position?: { x: number; y: number; z: number };
+    preset?: string;
+  }) => {
+    if (!payload.position) return;
+    if (payload.preset) {
+      vfxSystem.playPreset('fireballImpactBurst', payload.position);
     }
-    vfxSystem.playPreset('fireballImpactBurst', payload.position);
     audioSystem.playOneShotAt('fireball_impact', payload.position, {
       category: 'weapon',
       volume: 0.18,

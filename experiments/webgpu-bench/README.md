@@ -7,14 +7,21 @@ SharedArrayBuffer, drawn with one `drawIndirect`.
 src/buffers.ts     SoA schema + canary-guarded region layout
 src/metrics.ts     Memory Sentinel: guard words, write + assert
 src/update.ts      integrate + reflect (count derived from the view)
-src/gpu-usage.ts   WebGPU usage flags as spec literals
 src/indirect.ts    the indirect-draw buffer
 src/shaders.ts     vertex/fragment WGSL
-src/determinism.ts mulberry32 + FNV-1a state hash
 src/bench.ts       the engine: pipeline, upload, frame, probe
 src/main.ts        browser bootstrap only
 verify.mjs         browser verification (needs a WebGPU adapter)
 ```
+
+`gpu-usage.ts` was a `GpuConstants` copy and is deleted. The flags come from
+`@engine/0-foundation/gpu/GpuConstants` — see the note below.
+
+| What | Owner | Imported as |
+|---|---|---|
+| WebGPU usage flags | `GpuConstants`, 0-foundation | `@engine/0-foundation/gpu/GpuConstants` |
+| Deterministic PRNG | `Pcg32RandomImpl`, shared contracts | `../../packages/shared-contracts/src/sdk/deterministic-utils` |
+| Bit-exact state hash | `KernelStateHash`, the kernel | `@engine/1-kernel/core/kernel/KernelStateHash` (test only) |
 
 ## What is proven, and where
 
@@ -29,7 +36,7 @@ verify.mjs         browser verification (needs a WebGPU adapter)
 | Canvas sizing + adapter cap | same |
 | Sentinel runs inside the frame | same, plus a corruption case |
 | Scale 1 → 100 000 | `test/experiments/WebgpuBenchScale.test.ts` |
-| Same seed ⇒ same bits ⇒ same 64-bit state hash | same, across 100 frames |
+| Same seed ⇒ same bits, same state hash | same, 100 frames, via `KernelStateHash` |
 
 Every suite is mutation-checked: the defect each one guards has been
 reintroduced and the suite re-run.
@@ -54,6 +61,25 @@ update+upload 2.104 ms/frame (960.0 MB uploaded over 300 frames)
 ```
 
 Reported, not gated — see the note in the scale test about why.
+
+## The three things this experiment does NOT own
+
+| What | Who owns it | Imported as |
+|---|---|---|
+| WebGPU usage flags | `GpuConstants`, 0-foundation | `@engine/0-foundation/gpu/GpuConstants` |
+| Deterministic PRNG | `Pcg32RandomImpl`, shared contracts | `../../packages/shared-contracts/src/sdk/deterministic-utils` |
+| Bit-exact state hash | `KernelStateHash`, the DOD kernel | `@engine/1-kernel/core/kernel/KernelStateHash` |
+
+A first version of this experiment carried its own `gpu-usage.ts`, its own
+`mulberry32` and its own FNV-1a byte hash. All three were written without
+checking, and the repo already had all three — the first was a verbatim copy of
+`GpuConstants`, table and spec citation included. That is the duplication
+AGENTS.md §2 names as a bug, and all three are now gone.
+
+Two of the three are imported only where they are legitimate: the state hash by
+the test, not the bench. Reaching from a browser experiment into the kernel
+drags a file that does not compile under `noUncheckedIndexedAccess`, and a bench
+that needs the kernel to be measured is measuring the wrong thing.
 
 ## The GPU could not be reached here
 

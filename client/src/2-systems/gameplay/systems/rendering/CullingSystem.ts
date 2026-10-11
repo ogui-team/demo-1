@@ -517,7 +517,6 @@ export class CullingSystem {
     const frustum = this.frustum;
     for (const entry of this.cullEntries.values()) {
       const object = entry.object;
-      object.updateWorldMatrix(false, false);
       const userData = object.userData;
       const rawCenter = userData.cullCenter as { x?: number; y?: number; z?: number } | undefined;
       const centerX = rawCenter?.x;
@@ -531,6 +530,25 @@ export class CullingSystem {
       const hasCustomCenter = isFiniteNumber(centerX)
         && isFiniteNumber(centerY)
         && isFiniteNumber(centerZ);
+
+      // The matrix refresh used to be unconditional. It is now paid for only by
+      // the entries that READ `matrixWorld`, which is the `else` branch below:
+      // an entry with a valid `cullCenter` takes its centre from userData and
+      // never touches the object's transform, so the compose bought nothing.
+      //
+      // This is not a micro-optimisation in the abstract — the level's instanced
+      // prop batches are chunked spatially (see the batching in the map's
+      // runtime coordinators), which multiplied the entry count by ~23 so the
+      // per-light shadow pass stops submitting whole regions, and this loop is
+      // what the entry count buys. Measured on the real system: 15,512 entries
+      // cost 6.4 ms a pass with the compose and 2.9 ms without it, against
+      // `PerformanceBudgets.cullPassWarnMs` of 2.5.
+      //
+      // The render loop refreshes `scene.updateMatrixWorld()` every frame
+      // regardless, so nothing downstream depends on this call having run; the
+      // rebase walker moves `cullCenter` itself, and the origin correction below
+      // handles the space conversion.
+      if (!hasCustomCenter) object.updateWorldMatrix(false, false);
 
       // `typeof … === 'number'` rather than `Number(…)`. Both fields are
       // `unknown | number`, so `Number()` invoked the generic `ToNumber` builtin

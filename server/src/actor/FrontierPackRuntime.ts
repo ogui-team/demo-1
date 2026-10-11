@@ -43,10 +43,13 @@ import {
   getPackArchetypeForVariantBand,
   PACK_ATTACK_WINDUP_SECONDS,
   PACK_ATTACK_COOLDOWN_SECONDS,
+  getPackMobSkill,
+  getPackSkillForArchetype,
   type EnemyVariantId,
   type FrontierPackPlayerView,
   type PackArchetypeBand,
   type PackMobArchetype,
+  type PackMobSkillId,
   type PackMobState,
 } from '@shared/contracts';
 
@@ -678,6 +681,12 @@ export class FrontierPackRuntime {
       // Modulo, not random: reproducible for a given mob index.
       wanderPhase: ((index * 2.399963) % (Math.PI * 2)),
       wanderRadius: 4 + ((index % 7) * 1.3),
+      // Resolved here, once, because a mob's behaviour is a property of the
+      // mob and not of the tick that happens to be looking at it.
+      skillId: getPackSkillForArchetype(archetype.id),
+      skillCooldownSeconds: 0,
+      skillActionSeconds: 0,
+      skillHitLanded: false,
     };
 
     this.mobs.set(index, mob);
@@ -837,6 +846,20 @@ export class FrontierPackRuntime {
     const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
     if (!archetype) return;
     mob.stateSeconds += dt;
+    // The skill cooldown runs on the same clock as everything else, and it runs
+    // in every state — a mob that never reaches anyone still has a cooldown, and
+    // one that ticks only in combat is a mob whose first cast after a long walk
+    // is free.
+    if (mob.skillCooldownSeconds > 0) mob.skillCooldownSeconds = Math.max(0, mob.skillCooldownSeconds - dt);
+    // The action timer counts down HERE, not on hit, because a lunge that
+    // misses has to end. Leaving it running past `actionSec` would keep the
+    // dash multiplier on `integrate`'s speed line forever — a mob that ran at
+    // the player at 2.6× speed for the rest of the session, which reads as a
+    // broken mob rather than a missed one.
+    if (mob.skillActionSeconds > 0) {
+      mob.skillActionSeconds = Math.max(0, mob.skillActionSeconds - dt);
+      if (mob.skillActionSeconds === 0) mob.skillHitLanded = false;
+    }
 
     // Stickiness: a mob does not drop a target the instant the player leaves
     // range. Without this, a player running in a circle drags the whole pack
@@ -850,7 +873,11 @@ export class FrontierPackRuntime {
         // never complete — the mob would flicker into the attack pose and back
         // out forever, and `stateSeconds` would be zeroed each time so the hit
         // could never land.
-        if (mob.state !== 'chase' && mob.state !== 'attack') {
+        //
+        // `casting` is in that list for the same reason, and it is the mistake
+        // a skill author would make first: a lunge that is cancelled the tick it
+        // starts telegraphing never telegraphs anything.
+        if (mob.state !== 'chase' && mob.state !== 'attack' && mob.state !== 'casting') {
           mob.state = 'chase';
           mob.stateSeconds = 0;
         }
@@ -1010,8 +1037,66 @@ export class FrontierPackRuntime {
       case 'chase': {
         const target = this.ports.getPlayers().find((player) => player.id === mob.targetPlayerId && !player.dead);
         if (!target) return;
+        const skill = getPackMobSkill(mob.skillId);
+
+        // THE SUPPORT NEVER CLOSES.
+        //
+        // This is the server half of the singleplayer guard at
+        // `FrontierPackManifest.PackRole.SUPPORT_SHAMAN`, and it is placed here
+        // rather than in `resolveMelee` because movement and damage are two
+        // different failures: zeroing the damage without zeroing the approach
+        // walks a healer into your face and leaves it there, which is what
+        // "shoots you while standing on you" looks like.
+        //
+        // It holds the outer edge of its aura and backs off if crowded, so a
+        // player can still kill it — by going to it.
+        if (mob.skillId === 'heal_aura') {
+          const standoff = (skill.radiusM ?? 8) * 0.75;
+          let awayX = mob.position.x - target.position.x;
+          let awayZ = mob.position.z - target.position.z;
+          let distance = Math.hypot(awayX, awayZ);
+          // A DEGENERATE DIRECTION IS NOT A REASON TO STAND STILL.
+          //
+          // The player walking onto the mob's exact position produces a zero
+          // vector, and guarding the divide with `distance > epsilon` alone
+          // parks the healer on top of them forever — which is the one place a
+          // support must never be. The back-off then follows the mob's own
+          // seeded spread angle, which is deterministic for the module
+          // (`Math.random` is forbidden here) and differs per mob, so a pack of
+          // healers does not all retreat along the same line.
+          if (distance <= 1e-4) {
+            awayX = Math.cos(mob.wanderPhase);
+            awayZ = Math.sin(mob.wanderPhase);
+            distance = 1;
+          }
+          if (distance < standoff) {
+            const step = Math.min(archetype.moveSpeed * 0.5 * dt, standoff - distance);
+            const candidate: Vec3 = {
+              x: mob.position.x + (awayX / distance) * step,
+              y: mob.position.y,
+              z: mob.position.z + (awayZ / distance) * step,
+            };
+            if (this.ports.isPositionUsable(candidate, Math.max(archetype.halfExtents.x, archetype.halfExtents.z))) {
+              mob.position.x = candidate.x;
+              mob.position.z = candidate.z;
+            }
+            mob.rotation.y = Math.atan2(-(target.position.x - mob.position.x), -(target.position.z - mob.position.z));
+          }
+          return;
+        }
+
         goal = target.position;
         stopRange = archetype.meleeRange;
+
+        // THE LUNGE. Mid-dash, `stopRange` is deliberately 0: a dash that stops
+        // politely at melee range never arrives, and `resolveMelee`'s contact
+        // test is what ends it. The dash is also what a player can see coming —
+        // the `casting` telegraph precedes it — so the speed is not a cheap
+        // gap-closer, it is a readable commitment.
+        if (mob.skillId === 'charge' && mob.skillActionSeconds > 0) {
+          stopRange = 0;
+          break;
+        }
         break;
       }
       case 'attack': {
@@ -1022,6 +1107,21 @@ export class FrontierPackRuntime {
         // the tell would fire while the mob visibly walked off, and the range
         // check in `resolveMelee` would then usually abandon the swing before
         // the damage landed. A windup has to be a still, readable frame.
+        const target = this.ports.getPlayers().find((player) => player.id === mob.targetPlayerId && !player.dead);
+        if (target) {
+          const dx = target.position.x - mob.position.x;
+          const dz = target.position.z - mob.position.z;
+          if (Math.abs(dx) > 0.0001 || Math.abs(dz) > 0.0001) {
+            mob.rotation.y = Math.atan2(-dx, -dz);
+          }
+        }
+        return;
+      }
+      case 'casting': {
+        // A windup is the same still frame whether the swing is a sword or a
+        // spell: the mob has committed, and a mob that keeps walking is not
+        // committing to anything. Same handling as `attack`, deliberately, so a
+        // skill author cannot get one right and the other wrong.
         const target = this.ports.getPlayers().find((player) => player.id === mob.targetPlayerId && !player.dead);
         if (target) {
           const dx = target.position.x - mob.position.x;
@@ -1098,7 +1198,25 @@ export class FrontierPackRuntime {
 
     // Wander is slower than chase — a mob that never slows down reads as a
     // laser and gives the player no rhythm to fight against.
-    const speed = mob.state === 'wander' ? archetype.moveSpeed * 0.5 : archetype.moveSpeed;
+    //
+    // Two skills change this line rather than getting a second movement system:
+    // a lunge is a burst of speed on the chase path (`skillActionSeconds`), and
+    // a frenzied mob is a permanent multiplier below its threshold. Both are
+    // multipliers on the SAME `moveSpeed` the archetype authored, so "how fast
+    // is this mob" stays answerable as one number times one factor.
+    let speed = mob.state === 'wander' ? archetype.moveSpeed * 0.5 : archetype.moveSpeed;
+    const skill = getPackMobSkill(mob.skillId);
+    if (mob.skillId === 'charge' && mob.skillActionSeconds > 0 && skill.speedMultiplier) {
+      speed *= skill.speedMultiplier;
+    }
+    if (
+      mob.skillId === 'frenzy' &&
+      skill.healthThreshold !== undefined &&
+      mob.health < archetype.maxHealth * skill.healthThreshold &&
+      skill.speedMultiplier
+    ) {
+      speed *= skill.speedMultiplier;
+    }
     const step = Math.min(speed * dt, distance - stopRange);
     const nextX = mob.position.x + (dx / distance) * step;
     const nextZ = mob.position.z + (dz / distance) * step;
@@ -1157,15 +1275,27 @@ export class FrontierPackRuntime {
     let damageEvents = 0;
 
     for (const mob of this.mobs.values()) {
-      // A mob in `attack` is mid-swing and has already taken its damage
-      // decision for this swing; the windup branch below owns it from here.
-      if (mob.state !== 'chase' && mob.state !== 'attack') continue;
+      // A mob in `attack` or `casting` is mid-swing or mid-cast and has already
+      // taken its decision for this cycle; the windup branches below own it
+      // from here.
+      if (mob.state !== 'chase' && mob.state !== 'attack' && mob.state !== 'casting') continue;
       if (!mob.targetPlayerId) continue;
       const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       if (!archetype) continue;
 
       const target = players.find((player) => player.id === mob.targetPlayerId && !player.dead);
       if (!target) continue;
+      const skill = getPackMobSkill(mob.skillId);
+
+      // ── A support does not swing ────────────────────────────────────────
+      //
+      // The choke-point guard, and the reason `heal_aura` has `damageScale: 0`
+      // in its definition: the only thing that can make a healer harmless is
+      // refusing the cast here, in the one place every melee decision passes
+      // through. Checking "is this a healer" at each of the four call sites
+      // that lead here is how the singleplayer shaman ended up swinging for
+      // `meleeDamage` every 1.2 s — see SUPPORT_SHAMAN's note.
+      if (mob.skillId === 'heal_aura') continue;
 
       // ── Windup completion: the hit lands ────────────────────────────────
       if (mob.state === 'attack') {
@@ -1186,6 +1316,49 @@ export class FrontierPackRuntime {
         continue;
       }
 
+      // ── Lunge completion: the dash begins ───────────────────────────────
+      //
+      // The windup is a telegraph and nothing else — no damage yet, exactly as
+      // the melee cycle. What follows is a burst of movement, and the HIT is
+      // resolved by the contact test further down, the tick the mob actually
+      // arrives. Two independent timers for "the tell" and "the damage" would
+      // be the same bug the melee windup fixed, one layer up.
+      if (mob.state === 'casting') {
+        // The target walked out during the windup: abandon rather than dash at
+        // nothing, and pay the cooldown so a lunge is not free to retry.
+        if (distanceSq(mob.position, target.position) > skill.rangeM * skill.rangeM * 1.44) {
+          mob.state = 'chase';
+          mob.stateSeconds = 0;
+          continue;
+        }
+        if (mob.stateSeconds < skill.telegraphSec) continue;
+
+        mob.state = 'chase';
+        mob.stateSeconds = 0;
+        mob.skillActionSeconds = skill.actionSec ?? 0.5;
+        mob.skillHitLanded = false;
+        continue;
+      }
+
+      // ── Lunge contact: the hit lands, once ──────────────────────────────
+      if (mob.skillId === 'charge' && mob.skillActionSeconds > 0 && !mob.skillHitLanded) {
+        if (distanceSq(mob.position, target.position) <= archetype.meleeRange * archetype.meleeRange * 1.44) {
+          this.ports.applyDamageToPlayer(target.id, archetype.maxHealth * skill.damageScale, `pack:${archetype.id}:${skill.id}`);
+          damageEvents += 1;
+          mob.skillHitLanded = true;
+          // The dash ends on impact whether or not its duration has run out: a
+          // lunge that keeps going after hitting drags the mob through the
+          // player and out the other side of them.
+          mob.skillActionSeconds = 0;
+          continue;
+        }
+        // Still dashing, nothing hit yet: not a melee decision at all.
+        continue;
+      }
+
+      // A lunging mob is busy. It does not also start a basic swing.
+      if (mob.skillActionSeconds > 0) continue;
+
       // ── Windup entry ────────────────────────────────────────────────────
       if (distanceSq(mob.position, target.position) > archetype.meleeRange * archetype.meleeRange) continue;
       // One swing per cooldown, not one per tick. A 60 Hz tick rate would
@@ -1193,11 +1366,96 @@ export class FrontierPackRuntime {
       // one the client's damage numbers describe.
       if (mob.stateSeconds < PACK_ATTACK_COOLDOWN_SECONDS) continue;
 
+      // ── Skill entry: the lunge's tell ───────────────────────────────────
+      //
+      // Placed at the END, where the melee entry was, because a mob that can
+      // reach you with a sword and can also reach you with a lunge should use
+      // the skill — the basic swing is the fallback for a mob on cooldown.
+      if (mob.skillId === 'charge' && mob.skillCooldownSeconds <= 0) {
+        const inRange = distanceSq(mob.position, target.position) <= skill.rangeM * skill.rangeM;
+        if (inRange) {
+          mob.state = 'casting';
+          mob.stateSeconds = 0;
+          mob.skillCooldownSeconds = skill.cooldownSec;
+          continue;
+        }
+      }
+
       mob.state = 'attack';
       mob.stateSeconds = 0;
     }
 
     this.lastTickDamageEvents = damageEvents;
+    this.resolveSupportPulse();
+  }
+
+  /**
+   * The healer's one job, on its cooldown.
+   *
+   * WHY IT IS ITS OWN PASS
+   * ---------------------
+   * The melee loop above `continue`s past every `heal_aura` mob — that is the
+   * guard — so the pulse cannot live inside it without becoming a second kind of
+   * exception in the same loop. It runs only over mobs that actually have the
+   * skill, and only while they are engaged, because a wandering healer topping
+   * up the whole map is not a support unit, it is a difficulty bug.
+   *
+   * COST: one linear scan per healer per pulse, not per tick. With the pack
+   * capped at `MAX_FRONTIER_PACK_ACTORS` and a cooldown in seconds (not ticks),
+   * the worst case is a few thousand distance tests a second, which is far
+   * cheaper than the separation pass that already runs every tick.
+   *
+   * The heal writes `mob.health` directly and marks nothing. That is deliberate
+   * and sufficient: `buildPackSnapshot` compares each mob's health against its
+   * own last-sent baseline and sets `Dirty` when it moved, so a pulse reaches
+   * every client through the existing bandwidth path — the health bar refilling
+   * IS the telegraph, and no new wire field was needed to give one.
+   */
+  private resolveSupportPulse(): void {
+    for (const healer of this.mobs.values()) {
+      if (healer.skillId !== 'heal_aura') continue;
+      // Engaged only: a healer's pulse is combat behaviour, not a passive.
+      if (!healer.targetPlayerId) continue;
+      const skill = getPackMobSkill(healer.skillId);
+      if (healer.skillCooldownSeconds > 0) continue;
+      if (skill.healScale === undefined || skill.radiusM === undefined) continue;
+
+      const radiusSq = skill.radiusM * skill.radiusM;
+      const healScale = skill.healScale;
+      let healed = 0;
+      for (const friend of this.mobs.values()) {
+        if (friend === healer || friend.state === 'dead') continue;
+        const friendArchetype = PACK_ARCHETYPES_BY_ID.get(friend.archetypeId);
+        // An archetype this build cannot describe is skipped, not guessed at:
+        // healing an unknown body by an unknown amount is how a heal becomes a
+        // damage number.
+        if (!friendArchetype) continue;
+        if (friend.health >= friendArchetype.maxHealth) continue;
+        if (distanceSq(healer.position, friend.position) > radiusSq) continue;
+        // Never overheal. A mob whose bar goes past full reads as a bug to the
+        // player even when the arithmetic is harmless, and the clamp is one
+        // `Math.min`.
+        friend.health = Math.min(friendArchetype.maxHealth, friend.health + friendArchetype.maxHealth * healScale);
+        healed += 1;
+      }
+
+      if (healed > 0) {
+        healer.skillCooldownSeconds = skill.cooldownSec;
+        // NO state change here, and the omission is deliberate.
+        //
+        // It is tempting to put the healer into `casting` for the telegraph —
+        // it is a cast, after all. But `resolveMelee` skips every `heal_aura`
+        // mob at the choke-point guard above, so nothing in the tick would ever
+        // return it to `chase`: the healer would freeze in a windup that never
+        // completes, stop moving, stop pulsing, and be stuck for the rest of
+        // its life. A telegraph that strands the telegrapher is worse than no
+        // telegraph.
+        //
+        // The pulse does not need one: the health bars of its friends going
+        // back up IS the tell, and it reaches the client through the existing
+        // dirty-HP path with no new wire field.
+      }
+    }
   }
 
   /**
@@ -1477,6 +1735,16 @@ export class FrontierPackRuntime {
         stateSeconds: mob.stateSeconds,
         wanderPhase: mob.wanderPhase,
         wanderRadius: mob.wanderRadius,
+        // The whole record, so the saved shape and the live shape are the same
+        // shape. `parseMob` re-derives these from the archetype rather than
+        // reading them — a skill is a function of the family, not of the world
+        // state — but a field the reader chooses not to read is a version
+        // decision, whereas a field the writer declines to write is a type
+        // error one refactor away from being a missing-field bug.
+        skillId: mob.skillId,
+        skillCooldownSeconds: mob.skillCooldownSeconds,
+        skillActionSeconds: mob.skillActionSeconds,
+        skillHitLanded: mob.skillHitLanded,
       });
     }
 
@@ -1618,6 +1886,34 @@ export interface FrontierPackMob {
   stateSeconds: number;
   wanderPhase: number;
   wanderRadius: number;
+  /**
+   * The skill this mob brings to a fight, resolved ONCE at spawn.
+   *
+   * Resolved once rather than looked up per tick, and from the archetype id
+   * rather than from a role the zone table also carries: `PACK_SKILL_BY_VARIANT`
+   * is closed over the shared variant union, so an undecided variant does not
+   * compile and the runtime never has to ask "what if nobody chose".
+   *
+   * `'none'` is a real value — the melee cycle — and not a missing one.
+   */
+  skillId: PackMobSkillId;
+  /** Seconds until this skill may fire again. Counts down every tick. */
+  skillCooldownSeconds: number;
+  /**
+   * Seconds left in the current skill ACTION, for a skill that moves the mob.
+   *
+   * The lunge uses it to know it is mid-dash; a dash that ended without landing
+   * a hit must stop dashing rather than run at the player forever.
+   */
+  skillActionSeconds: number;
+  /**
+   * Whether the current action already landed its hit.
+   *
+   * A lunge that could hit twice is not a lunge, it is a machine gun. The flag
+   * is cleared when the dash starts and never reset by a tick, so the only way
+   * to land again is to cast again.
+   */
+  skillHitLanded: boolean;
 }
 
 function distanceSq(a: Vec3, b: Vec3): number {

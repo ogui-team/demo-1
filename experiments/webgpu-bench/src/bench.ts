@@ -1,12 +1,8 @@
-import {
-  createBuffers,
-  DEFAULT_ENTITY_COUNT,
-  isSharedArrayBufferSupported,
-} from "./buffers";
+﻿import { createBuffers, DEFAULT_ENTITY_COUNT, isSharedArrayBufferSupported } from "./buffers";
 import { createIndirectBuffer } from "./indirect";
 import { updateEntities } from "./update";
-import { BUFFER_USAGE, MAP_MODE } from "./gpu-usage";
-import { mulberry32, hashFloats } from "./determinism";
+import { BufferUsage, MapMode } from "@engine/0-foundation/gpu/GpuConstants";
+import { Pcg32RandomImpl } from "../../../packages/shared-contracts/src/sdk/deterministic-utils";
 
 /**
  * Instance stride is padded to 32 bytes: vec3 offset + vec4 colour + 4 pad.
@@ -61,14 +57,13 @@ export interface CanvasLike {
  * Injected rather than read from globals for one reason: a bench whose wiring
  * cannot be exercised without a GPU is a bench nobody verifies, and the wiring
  * is where every bug in this experiment actually was. Shader source is an input
- * here for the same reason — the browser fetches it, the bench receives it.
+ * here for the same reason â€” the browser fetches it, the bench receives it.
  *
  * The device and canvas context are the real WebGPU types, not a structural
  * stand-in. A hand-written `DeviceLike` that looks like `GPUDevice` is not
  * assignable from `GPUDevice` in either direction, because `beginRenderPass`'s
  * descriptor parameter is invariant and `GPUBuffer` carries a brand. The double
- * therefore casts once, at the boundary of the test, where its own knowledge
- * lives.
+ * therefore casts once, in the test, at the boundary of its own knowledge.
  */
 export interface BenchEnv {
   device: GPUDevice;
@@ -91,25 +86,30 @@ export interface BenchHandle {
   dispose(): void;
 }
 
-export function requireBenchEnvironment(): void {
-  if (!isSharedArrayBufferSupported()) {
-    throw new Error(
-      "SharedArrayBuffer unavailable — the page is not cross-origin isolated. " +
-        "vite.config.ts declares COOP/COEP; check the response headers."
-    );
-  }
-}
-
 export interface BenchOptions {
   entityCount?: number;
   /**
    * Seed for the initial population. Optional in the browser, where every
    * session is meant to differ; injectable in a test, where the same two
-   * sessions are the only way to observe determinism. A bench that cannot be
-   * seeded cannot be checked for drift, which is why this is a parameter and
-   * not a `Math.random()` behind an `if`.
+   * sessions are the only way to observe determinism.
+   *
+   * The PRNG is `Pcg32RandomImpl` from the shared contracts rather than an
+   * experiment-local one. The repo already owns a deterministic PRNG whose
+   * docblock argues for exactly these properties â€” 2^32 period, `Math.imul`
+   * wraparound, zero allocations per draw, `Math.random` forbidden in
+   * deterministic paths â€” and a second implementation in an experiment is the
+   * "second source of truth" that AGENTS.md Â§2 calls a bug.
    */
   seed?: number;
+}
+
+export function requireBenchEnvironment(): void {
+  if (!isSharedArrayBufferSupported()) {
+    throw new Error(
+      "SharedArrayBuffer unavailable â€” the page is not cross-origin isolated. " +
+        "vite.config.ts declares COOP/COEP; check the response headers."
+    );
+  }
 }
 
 /**
@@ -119,35 +119,34 @@ export interface BenchOptions {
  */
 export function createBench(env: BenchEnv, options: BenchOptions = {}): BenchHandle {
   const entityCount = options.entityCount ?? DEFAULT_ENTITY_COUNT;
-    const random = mulberry32(options.seed ?? (Date.now() ^ 0x9e3779b9));
+  const random = new Pcg32RandomImpl(options.seed ?? 0x9e3779b9);
   const { device, ctx, canvas } = env;
   ctx.configure({ device, format: env.format, alphaMode: "opaque" });
 
   // The SoA schema. `createBuffers` throws unless the buffer is exactly the
-  // expected size, so the views below are guaranteed to be in range — which is
+  // expected size, so the views below are guaranteed to be in range â€” which is
   // the invariant the update and upload loops rely on when they index without a
   // default.
   const { pos, vel, col, audit } = createBuffers(entityCount);
 
-  // Seeded positions start inside a half-height band so the first frames of a
-  // fresh session cover a spread of the viewport rather than a band along one
-  // axis; a uniform full-range seed puts half of them behind the near plane.
+  // Positions start inside a half-height band so the first frames of a fresh
+  // session cover a spread of the viewport rather than a band along one axis.
   for (let i = 0; i < entityCount; i++) {
     const b = i * 4;
-    pos[b]! = random() * 2 - 1;
-    pos[b + 1]! = random() - 0.5;
-    vel[b]! = (random() * 2 - 1) * 0.2;
-    vel[b + 1]! = (random() * 2 - 1) * 0.2;
-    col[b]! = random();
-    col[b + 1]! = random();
-    col[b + 2]! = random();
+    pos[b]! = random.nextFloat(-1, 1);
+    pos[b + 1]! = random.nextFloat(-0.5, 0.5);
+    vel[b]! = random.nextFloat(-0.2, 0.2);
+    vel[b + 1]! = random.nextFloat(-0.2, 0.2);
+    col[b]! = random.next();
+    col[b + 1]! = random.next();
+    col[b + 2]! = random.next();
     col[b + 3]! = 1.0;
   }
 
   const instanceBuffer = device.createBuffer({
     label: "instance-data",
     size: entityCount * INSTANCE_STRIDE,
-    usage: BUFFER_USAGE.VERTEX | BUFFER_USAGE.COPY_DST,
+    usage: BufferUsage.VERTEX | BufferUsage.COPY_DST,
   });
 
   const vertexModule = device.createShaderModule({
@@ -268,7 +267,7 @@ export function createBench(env: BenchEnv, options: BenchOptions = {}): BenchHan
     const readbackBuffer = device.createBuffer({
       label: "readback",
       size: bytesPerRow * h,
-      usage: BUFFER_USAGE.COPY_DST | BUFFER_USAGE.MAP_READ,
+      usage: BufferUsage.COPY_DST | BufferUsage.MAP_READ,
     });
     const encoder = device.createCommandEncoder({ label: "readback-encode" });
     encoder.copyTextureToBuffer(
@@ -277,7 +276,7 @@ export function createBench(env: BenchEnv, options: BenchOptions = {}): BenchHan
       [w, h]
     );
     device.queue.submit([encoder.finish()]);
-    await readbackBuffer.mapAsync(MAP_MODE.READ);
+    await readbackBuffer.mapAsync(MapMode.READ);
     const words = new Uint32Array(readbackBuffer.getMappedRange());
     const counts = new Map<number, number>();
     for (let y = 0; y < h; y++) {
@@ -364,5 +363,16 @@ export function createBench(env: BenchEnv, options: BenchOptions = {}): BenchHan
     return dt;
   };
 
-  return { probe, instanceBuffer, indirectBuffer, pipeline, pos, vel, col, frame, dispose };
+  return {
+    probe,
+    instanceBuffer,
+    indirectBuffer,
+    pipeline,
+    pos,
+    vel,
+    col,
+    frame,
+    dispose,
+  };
 }
+

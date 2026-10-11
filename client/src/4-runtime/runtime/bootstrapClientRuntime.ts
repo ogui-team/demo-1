@@ -3638,15 +3638,24 @@ const report = {
       inventoryHudSyncHub,
       dodStateBridge,
       aureliaFrontier: { update: () => aureliaFrontierDirector.update() },
-      // Phase 3. Runs after the director so the mob meshes are written once
-      // per frame, last, with the world's own transforms already settled.
-      frontierPack: {
-        update: () => {
-          const camera = Engine.getEngineCamera();
-          if (!camera) return;
-          frontierPackPresenter.present(camera, Engine.time.now(), collectPackPlayerViews());
-        },
-      },
+      // Phase 3 — THE PACK MESHES ARE NOT WRITTEN HERE.
+      //
+      // The pack presenter used to be presented TWICE per frame: once here, once
+      // from inside the director's own `update()` (`presentServerPack`, gated on
+      // the mode being active). Two calls a frame is not a belt-and-braces
+      // redundancy — it is every per-mob mesh write done twice: the interpolator
+      // re-sampled for the same timestamp, the poses re-applied, the tints
+      // re-written, the health bars re-staged. Measured with the real presenter
+      // at 64 mobs: 0.16 ms a frame once, 0.27 ms twice, and it scales with the
+      // server's population, so the duplicate is not a constant cost.
+      //
+      // The director's call is the one that stays. It runs per frame (100 ms
+      // between samples reads as stutter on a moving mob), it resolves the same
+      // live camera and the same player-view resolver through
+      // `setPackPresenter`, and this entry's position BEFORE `culling` is
+      // preserved — the director's own aux entry is registered above it, and
+      // culling registers below, so the decision to draw still lands after the
+      // meshes are written rather than before.
       // THE CULLING TICK, which the system being enabled in
       // `EngineBootstrapCore` makes mandatory rather than optional.
       //

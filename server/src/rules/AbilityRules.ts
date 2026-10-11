@@ -69,6 +69,22 @@ export interface AbilityValidationProfile {
   projectileSpeed?: number;
   maxLifetimeSec?: number;
   maxActiveSummons?: number;
+  /**
+   * The ability's base damage, for a delivery whose hit the SERVER resolves.
+   *
+   * Present for the projectile abilities, whose hit is decided here
+   * (`resolveAbilityProjectileTarget`) and whose damage used to be the literal
+   * `25` in `GameplayCommands` — one number for every projectile ability, equal
+   * to the fireball's client literal by coincidence rather than by design. A
+   * grenade launcher (85) and an ice lance (55) dealt the same 25 as each other.
+   *
+   * DELIBERATELY DUPLICATED from the client's `DataRegistry`, exactly as
+   * `cooldownSec` and `manaCost` are: the server must not resolve a
+   * damage figure through a module the client can ship a different version of.
+   * `test/server/AbilityRules.test.ts` pins the two tables so the duplication
+   * cannot drift unnoticed.
+   */
+  damage?: number;
 }
 
 export const ABILITY_VALIDATION_PROFILES: Readonly<Record<string, AbilityValidationProfile>> = {
@@ -77,10 +93,10 @@ export const ABILITY_VALIDATION_PROFILES: Readonly<Record<string, AbilityValidat
   ability_assault_rifle: { delivery: 'Hitscan', cooldownSec: 0.12, manaCost: 0, maxRange: 140 },
   ability_sniper_shot: { delivery: 'Hitscan', cooldownSec: 2.5, manaCost: 15, maxRange: 180 },
   ability_lightning_chain: { delivery: 'Hitscan', cooldownSec: 3.5, manaCost: 35, maxRange: 26 },
-  ability_launch_grenade: { delivery: 'Projectile', cooldownSec: 1.33, manaCost: 20, maxRange: 60, projectileSpeed: 18, maxLifetimeSec: 3 },
-  ability_fireball:       { delivery: 'Projectile', cooldownSec: 1.8, manaCost: 0,  maxRange: 90, projectileSpeed: 30, maxLifetimeSec: 3 },
-  ability_flare_shot: { delivery: 'Projectile', cooldownSec: 1.0, manaCost: 10, maxRange: 80, projectileSpeed: 24, maxLifetimeSec: 3.5 },
-  ability_ice_lance: { delivery: 'Projectile', cooldownSec: 2.2, manaCost: 18, maxRange: 70, projectileSpeed: 28, maxLifetimeSec: 2.5 },
+  ability_launch_grenade: { delivery: 'Projectile', cooldownSec: 1.33, manaCost: 20, maxRange: 60, projectileSpeed: 18, maxLifetimeSec: 3, damage: 85 },
+  ability_fireball:       { delivery: 'Projectile', cooldownSec: 1.8, manaCost: 0,  maxRange: 90, projectileSpeed: 30, maxLifetimeSec: 3, damage: 56 },
+  ability_flare_shot: { delivery: 'Projectile', cooldownSec: 1.0, manaCost: 10, maxRange: 80, projectileSpeed: 24, maxLifetimeSec: 3.5, damage: 40 },
+  ability_ice_lance: { delivery: 'Projectile', cooldownSec: 2.2, manaCost: 18, maxRange: 70, projectileSpeed: 28, maxLifetimeSec: 2.5, damage: 55 },
   ability_arcane_burst: { delivery: 'AoE', cooldownSec: 5, manaCost: 30, maxRange: 14, maxRadius: 8 },
   ability_poison_nova: { delivery: 'AoE', cooldownSec: 7, manaCost: 40, maxRange: 10, maxRadius: 10 },
   ability_shield_dash: { delivery: 'AoE', cooldownSec: 6, manaCost: 25, maxRange: 12, maxRadius: 5 },

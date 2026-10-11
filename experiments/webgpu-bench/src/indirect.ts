@@ -1,4 +1,4 @@
-import { BUFFER_USAGE } from "./gpu-usage";
+﻿import { BufferUsage } from "@engine/0-foundation/gpu/GpuConstants";
 
 /**
  * The procedural quad in quad.vert.wgsl: two triangles. It is not part of the
@@ -30,10 +30,12 @@ export function createIndirectBuffer(device: GPUDevice, instanceCount: number): 
   const buffer = device.createBuffer({
     label: "indirect-draw",
     size: data.byteLength,
-    usage: BUFFER_USAGE.INDIRECT | BUFFER_USAGE.COPY_DST,
+    usage: BufferUsage.INDIRECT | BufferUsage.COPY_DST,
     mappedAtCreation: true,
   });
   new Uint32Array(buffer.getMappedRange()).set(data);
   buffer.unmap();
   return buffer;
 }
+
+

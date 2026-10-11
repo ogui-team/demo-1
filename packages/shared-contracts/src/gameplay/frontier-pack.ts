@@ -1023,7 +1023,229 @@ export function getPackArchetypeForVariantBand(
  * runtime, so both arms of this union were fiction; `attack` did not exist at
  * all and a mob in melee range dealt damage on a bare timer with no tell.
  */
-export type PackMobState = 'idle' | 'wander' | 'chase' | 'attack' | 'return' | 'dead';
+export type PackMobState = 'idle' | 'wander' | 'chase' | 'attack' | 'return' | 'dead' | 'casting';
+
+/**
+ * Winding up a SKILL rather than a basic swing.
+ *
+ * The distinction is the telegraph. `attack` is the melee cycle the client
+ * already reads; `casting` is a pack-mob ability committing — the brute's
+ * lunge, the caster's pulse. A player who can tell the two apart can answer
+ * them differently: back out of a lunge, or kill the healer before it fires.
+ *
+ * `decodePackState` orders it with `attack` because it has the same shape —
+ * committed, stationary, incoming — and the client's facing rule treats it the
+ * same way. What the client does with the difference is a later, presentational
+ * job; the state is replicated now because a bit that arrives later cannot
+ * describe a hit the player already took.
+ */
+export type PackMobSkillId = 'none' | 'charge' | 'heal_aura' | 'frenzy';
+
+/**
+ * One pack-mob skill, as data.
+ *
+ * SHAPED AFTER THE ABILITY PIPELINE, NOT IMPORTED FROM IT
+ * ------------------------------------------------------
+ * The client's GAS (`AbilityTemplate` in
+ * `client/src/2-systems/gameplay/systems/gas/CombatTypes.ts`) is the
+ * vocabulary this mirrors: an id, a label, a cooldown, a range, a damage type,
+ * and a scale factor for what it does. It is a MIRROR and not an import,
+ * because `AbilityTemplate` lives in a client layer the server may not reach
+ * (layer order is law, and the server imports only shared-contracts). A single
+ * shared definition would be better in the abstract — one copy of every number
+ * — but the numbers are not the same numbers: the client's abilities are player
+ * casts validated against `ABILITY_VALIDATION_PROFILES`, and these are mob
+ * behaviours simulated on the server tick. Duplicating the *shape* while owning
+ * separate *values* is the honest split, exactly as
+ * `ABILITY_VALIDATION_PROFILES` duplicates the client's ability table for the
+ * same reason.
+ *
+ * `damageScale` is a fraction of the mob's OWN maxHealth, which is the unit
+ * `resolveMelee` already uses for melee (`archetype.maxHealth * 0.05`), so a
+ * skill's hit reads at a known ratio to a grunt's hit without a second damage
+ * stat to keep in sync.
+ */
+export interface PackMobSkillDefinition {
+  id: PackMobSkillId;
+  label: string;
+  /** Seconds between uses. */
+  cooldownSec: number;
+  /** How long the mob telegraphs before the skill lands, in seconds. */
+  telegraphSec: number;
+  /** Distance at which the skill may be used, in metres. */
+  rangeM: number;
+  /** Damage as a fraction of the mob's own maxHealth, per landing. */
+  damageScale: number;
+  /** Movement multiplier while the skill's action runs. */
+  speedMultiplier?: number;
+  /** How long the movement boost lasts, in seconds. */
+  actionSec?: number;
+  /** Aura radius, for the support pulse, in metres. */
+  radiusM?: number;
+  /** Heal per pulse, as a fraction of the HEALED mob's maxHealth. */
+  healScale?: number;
+  /** Health fraction below which the skill's condition holds. */
+  healthThreshold?: number;
+}
+
+/**
+ * THE SKILL TABLE.
+ *
+ * Three skills, chosen because each answers a different player behaviour and
+ * none of them needs a new wire field:
+ *
+ *   charge     the brute commits, then closes. Answers "stand still and tank":
+ *              the player must move, or eat a hit bigger than a grunt's.
+ *   heal_aura  the support keeps its friends alive and never closes itself.
+ *              Answers "focus the healer": the priority target is visible in
+ *              the health bars refilling.
+ *   frenzy     the wounded hits harder. Answers "finish what you started",
+ *              and it is the only one with no cast at all.
+ *
+ * All three are GATED BEHAVIOUR, not extra content: every value here is read
+ * by the server tick, and a skill that is not in this table does not exist on
+ * the wire either — the archetype carries only its id string, which is already
+ * on `PackMobSnapshot.a`.
+ */
+export const PACK_MOB_SKILLS: Readonly<Record<PackMobSkillId, PackMobSkillDefinition>> = {
+  none: {
+    id: 'none',
+    label: 'Melee',
+    cooldownSec: 0,
+    telegraphSec: 0,
+    rangeM: 0,
+    damageScale: 0, // melee uses PACK_ATTACK_* constants, not this
+  },
+  charge: {
+    id: 'charge',
+    label: 'Lunge',
+    cooldownSec: 6,
+    telegraphSec: 0.45,
+    rangeM: 10,
+    // Double a grunt's hit. A skill that does the same damage as the basic
+    // swing is not a skill, it is a particle effect.
+    damageScale: 0.1,
+    speedMultiplier: 2.6,
+    actionSec: 0.5,
+  },
+  heal_aura: {
+    id: 'heal_aura',
+    label: 'Mend Pulse',
+    cooldownSec: 3,
+    telegraphSec: 0.4,
+    rangeM: 0, // it never needs to reach a player to work
+    damageScale: 0, // a support that swings is not a support
+    radiusM: 8,
+    // A fraction of the healed mob's OWN maxHealth, so the pulse is worth the
+    // same on every band instead of being invisible on a high-tier body.
+    healScale: 0.08,
+  },
+  frenzy: {
+    id: 'frenzy',
+    label: 'Bloodrage',
+    cooldownSec: 0,
+    telegraphSec: 0,
+    rangeM: 0,
+    damageScale: 0,
+    speedMultiplier: 1.6,
+    healthThreshold: 0.35,
+  },
+};
+
+/** The definition for a skill id, or the melee default — never undefined. */
+export function getPackMobSkill(skillId: PackMobSkillId): PackMobSkillDefinition {
+  return PACK_MOB_SKILLS[skillId] ?? PACK_MOB_SKILLS.none;
+}
+
+/**
+ * Which skill each VARIANT FAMILY brings to a fight.
+ *
+ * WHY THE FAMILY AND NOT THE ARCHETYPE ROW
+ * ----------------------------------------
+ * A variant expresses looks, a band expresses threat
+ * (`PACK_ARCHETYPES`' matrix note), and a skill expresses behaviour. Putting
+ * the skill on the family keeps all three answers to one question each: "how
+ * hard is this district" stays a function of the band, and adding a fourth band
+ * later does not silently rename fifty-eight behaviours.
+ *
+ * A `Record` over the shared `EnemyVariantId` union rather than a partial map:
+ * a nineteenth variant cannot compile without deciding what it does. The
+ * alternative — an optional per-row field on `PackMobArchetype` — makes "no
+ * skill" and "nobody decided" the same value, which is exactly the black hole
+ * `normalizeCategory`'s catch-all was.
+ *
+ * `pack_elite` is assigned here rather than derived, because the elite roll is
+ * deliberately variant-less: a capped boss chance is a difficulty knob
+ * (`rollArchetype`), and a difficulty knob may still have a behaviour.
+ */
+export const PACK_SKILL_BY_VARIANT: Readonly<Record<EnemyVariantId, PackMobSkillId>> = {
+  // The healers. Casters and coven-kin read as support, and a player who
+  // cannot find them has no reason to hold position.
+  'bog-witch': 'heal_aura',
+  'ash-covenant': 'heal_aura',
+  'sun-adept': 'heal_aura',
+  'obsidian-choir': 'heal_aura',
+  // The brutes. Big-bodied families that close distance are the ones whose
+  // lunge is readable rather than a cheap random gap-closer.
+  'jungle-titan': 'charge',
+  'caiman-warden': 'charge',
+  'kraken-tide': 'charge',
+  // The relentless. Wounded-and-angry is the flavour of these four, and the
+  // threshold makes the tell legible: a husk that speeding up is a husk that
+  // is nearly dead, which is information the player can act on.
+  'decay-husk': 'frenzy',
+  'rootscourge': 'frenzy',
+  'blood-monarch': 'frenzy',
+  'abyssal-lords': 'frenzy',
+  // Everything else is a swarmer: the basic chase → windup → swing cycle,
+  // which is a real behaviour and not a placeholder. These families get their
+  // threat from the band, exactly as before this table existed.
+  'canopy-stalker': 'none',
+  'rot-mask': 'none',
+  'nightmare-raptor': 'none',
+  'bog-fiend': 'none',
+  'drowned-court': 'none',
+  'harpy-clutch': 'none',
+  'drake-ascendant': 'none',
+};
+
+/**
+ * (skill → archetype id) for every archetype, built ONCE.
+ *
+ * The runtime resolves a mob's skill once at spawn rather than per tick, so the
+ * per-tick path is a table lookup and a skill cannot be re-derived differently
+ * two ticks apart. Built from `PACK_ARCHETYPE_IDS_BY_VARIANT_BAND` so it cannot
+ * drift from the matrix: a new band row appears in both or neither.
+ */
+export const PACK_SKILL_BY_ARCHETYPE_ID: ReadonlyMap<string, PackMobSkillId> = (() => {
+  const table = new Map<string, PackMobSkillId>();
+  // The elite roll is variant-less and is the only archetype assigned directly.
+  table.set('pack_elite', 'charge');
+  for (const [variantId, bands] of Object.entries(PACK_ARCHETYPE_IDS_BY_VARIANT_BAND)) {
+    const skill = PACK_SKILL_BY_VARIANT[variantId as EnemyVariantId];
+    for (const archetypeId of Object.values(bands)) {
+      table.set(archetypeId, skill);
+    }
+  }
+  return table;
+})();
+
+/**
+ * The skill an archetype brings, or `'none'`.
+ *
+ * `'none'` is the band fallback bodies (`pack_common_low/mid/high`) and any id
+ * this table has not heard of. An unknown id degrades to the melee cycle, which
+ * is the behaviour those bodies had before skills existed — the failure mode is
+ * "this mob is ordinary", never "this mob is broken". It is NOT a catch-all
+ * that hides a misconfigured table: `PACK_SKILL_BY_VARIANT`'s `Record` over the
+ * union is what makes an undecided variant uncompilable, so the only ids that
+ * can reach here unknown are ones that no longer exist in the matrix at all,
+ * and `rollArchetype` cannot produce those.
+ */
+export function getPackSkillForArchetype(archetypeId: string): PackMobSkillId {
+  return PACK_SKILL_BY_ARCHETYPE_ID.get(archetypeId) ?? 'none';
+}
+
 
 export interface PackMobArchetype {
   id: string;
@@ -1095,15 +1317,33 @@ export const PackStateBits = {
    * whole reason this format was chosen.
    */
   Attack: 1 << 6,
+  /**
+   * Winding up a SKILL — the brute's lunge, the support's pulse.
+   *
+   * Same shape as `Attack` and deliberately so: a mob committed to an ability
+   * is stationary and incoming, and the client's facing rule treats it
+   * identically. It is a separate bit rather than a reuse of `Attack` because a
+   * player who can tell a lunge from a swing can answer them differently, and
+   * that difference has to be visible on the wire to exist at all.
+   *
+   * Bit 7, the top of the byte. The whole reason `PackStateBits` is a bitmask
+   * is that it widens at the top: adding a state here does not make an old
+   * client misread any value it already receives.
+   */
+  Casting: 1 << 7,
 } as const;
 
 /** Decode a state bitmask back to a state name. Shared so both agree. */
 export function decodePackState(bits: number): PackMobState {
   // Ordered by specificity: Dead must beat the live states, or a mob that died
   // on the same frame it was attacking renders as an attacker for one frame.
-  // Attack beats Chase because a winding-up mob is still chasing its target â€”
-  // it simply has committed â€” and the client needs the commit, not the pursuit.
+  // Attack beats Chase because a winding-up mob is still chasing its target —
+  // it simply has committed — and the client needs the commit, not the pursuit.
+  // Casting sits with Attack for the same reason, and beats it: a mob committing
+  // to a LUNGE is not committing to a swing, and the two telegraphs are not
+  // interchangeable to the player being hit by one.
   if (bits & PackStateBits.Dead) return 'dead';
+  if (bits & PackStateBits.Casting) return 'casting';
   if (bits & PackStateBits.Attack) return 'attack';
   if (bits & PackStateBits.Chase) return 'chase';
   if (bits & PackStateBits.Return) return 'return';
@@ -1128,6 +1368,7 @@ export function encodePackState(state: PackMobState): number {
     case 'wander': return PackStateBits.Wander;
     case 'chase': return PackStateBits.Chase;
     case 'attack': return PackStateBits.Attack;
+    case 'casting': return PackStateBits.Casting;
     case 'return': return PackStateBits.Return;
     case 'dead': return PackStateBits.Dead;
     default: return PackStateBits.Idle;

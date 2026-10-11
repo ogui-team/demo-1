@@ -1121,6 +1121,30 @@ export class RuntimeAuxiliaryAssembly {
     this.healthSystem.update(dt);
     this.weaponSystem.update(dt, entityPositions);
     this.abilitySystem.update(dt, entityPositions);
+    // THE EFFECT SYSTEM TICK.
+    //
+    // This call did not exist, and nothing else called it either. `EffectSystem`
+    // was constructed, registered, applied-to and READ from — every one of the
+    // four things that make a system look alive — while the one call that makes
+    // it do its job was never made, so every Duration effect in the game was
+    // permanent and no DoT ever dealt a tick:
+    //
+    //   · `status_burning` (−5 hp / 0.5 s / 4 s) never dealt anything. The
+    //     damage was `_fireTick`'s, and `_fireTick` runs from `update`.
+    //   · `status_rooted` rooted FOREVER. That is not a missing feature, it is a
+    //     soft-lock: `buildLocalStatusMovementModifier` reads the same effect to
+    //     decide whether the player may move, and one root effect made the player
+    //     unable to move for the rest of the session, with no error anywhere.
+    //   · `buff_shielded` (+80 shield / 10 s) was a permanent +80 shield.
+    //
+    // AFTER the ability system, not before: effects applied by THIS frame's cast
+    // should not lose a tick to it, and `expireCallbacks` reading state the cast
+    // is still writing is the other order's bug.
+    //
+    // Guarded with `?.` because the effect system is optional in the engine
+    // registry — a headless or partial bootstrap has no gas effect system, and
+    // "not present" must not take the frame down with it.
+    Engine.getGasEffectSystem()?.update(dt);
     this.updateStatusMovementAuthority(runtimePlayerId);
     this.inventorySystem.update(dt, entityPositions, playerIds);
     this.prefabSystem.update(dt);

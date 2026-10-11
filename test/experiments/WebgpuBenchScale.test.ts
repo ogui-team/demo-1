@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Scale and determinism for the WebGPU bench.
  *
  * WHY THIS FILE EXISTS
@@ -25,9 +25,19 @@ import {
   createBuffers,
   soaLayout,
 } from '../../experiments/webgpu-bench/src/buffers';
-import { formatHash, hashFloats, mulberry32 } from '../../experiments/webgpu-bench/src/determinism';
 import { updateEntities } from '../../experiments/webgpu-bench/src/update';
 import { makeEnv } from './helpers/benchEnv';
+// The shared contracts' PRNG: what the bench seeds with. Imported rather than
+// reimplemented â€” an experiment-local `mulberry32` was the duplication that got
+// deleted, and it is not coming back.
+import { Pcg32RandomImpl } from '@shared/contracts';
+// The kernel's state hash, used AS the state hash. This experiment does not
+// own one: `KernelStateHash.computeBufferHash` is CRC32 over the raw buffer,
+// written for the same purpose ("server sends hash, client validates... we know
+// the EXACT tick where multiplayer desynced"). A second implementation here
+// would compile, run, and drift silently from its owner â€” the duplication
+// AGENTS.md Â§2 names as a bug.
+import { KernelStateHash } from '@engine/1-kernel/core/kernel/KernelStateHash';
 
 /** The byte size a bench of N entities must allocate. */
 const expectedBytes = (n: number): number => soaLayout(n).totalBytes;
@@ -118,13 +128,18 @@ describe('Bench determinism: same seed, same bits', () => {
     expect(Array.from(r.ac)).toEqual(Array.from(r.bc));
   });
 
-  it('hashes the state to the same 64-bit value', () => {
+  it('hashes the state to the same value with the kernel\'s own hash', () => {
     const r = runPaired(2000, 0xc0ffee, 120);
-    const hashA = hashFloats(r.ap, r.av, r.ac);
-    const hashB = hashFloats(r.bp, r.bv, r.bc);
-    expect(hashA[0]).toBe(hashB[0]);
-    expect(hashA[1]).toBe(hashB[1]);
-    expect(formatHash(hashA)).toMatch(/^[0-9a-f]{16}$/);
+    const hashA = KernelStateHash.computeKernelHash(
+      new Uint32Array(0), r.ap, r.av, r.ac, new Int32Array(0)
+    );
+    const hashB = KernelStateHash.computeKernelHash(
+      new Uint32Array(0), r.bp, r.bv, r.bc, new Int32Array(0)
+    );
+    expect(hashA).toBe(hashB);
+    // The kernel's hash is a 32-bit CRC32, formatted for the CI log.
+    expect(hashA.toString(16).padStart(8, '0')).toMatch(/^[0-9a-f]{8}$/);
+    expect(hashA).not.toBe(0);
   });
 
   it('uploads bit-identical instance data to the GPU', () => {
@@ -141,13 +156,20 @@ describe('Bench determinism: same seed, same bits', () => {
     const benchB = createBench(b.env, { entityCount: 1500, seed: 0x5eed });
     const hashesA: string[] = [];
     const hashesB: string[] = [];
+    const hashOf = (p: Float32Array, v: Float32Array, c: Float32Array): string =>
+      KernelStateHash.computeKernelHash(new Uint32Array(0), p, v, c, new Int32Array(0))
+        .toString(16)
+        .padStart(8, '0');
     for (let f = 0; f < 100; f++) {
       benchA.frame(f * 16);
       benchB.frame(f * 16);
-      hashesA.push(formatHash(hashFloats(benchA.pos, benchA.vel, benchA.col)));
-      hashesB.push(formatHash(hashFloats(benchB.pos, benchB.vel, benchB.col)));
+      hashesA.push(hashOf(benchA.pos, benchA.vel, benchA.col));
+      hashesB.push(hashOf(benchB.pos, benchB.vel, benchB.col));
     }
     expect(hashesA).toEqual(hashesB);
+    // The hash must MOVE. A stream of identical values across frames means the
+    // bench is frozen, and a frozen bench passes every determinism test.
+    expect(new Set(hashesA).size).toBeGreaterThan(50);
   });
 
   it('diverges when the seed differs, so the hash is not a constant', () => {
@@ -159,44 +181,47 @@ describe('Bench determinism: same seed, same bits', () => {
       benchA.frame(f * 16);
       benchB.frame(f * 16);
     }
-    const hashA = hashFloats(benchA.pos, benchA.vel, benchA.col);
-    const hashB = hashFloats(benchB.pos, benchB.vel, benchB.col);
-    // Both halves must differ; a single differing half is a hash collision, not
-    // a divergence, and this test would be lying about the check's strength.
-    expect(hashA[0]).not.toBe(hashB[0]);
-    expect(hashA[1]).not.toBe(hashB[1]);
+    const hashA = KernelStateHash.computeKernelHash(
+      new Uint32Array(0), benchA.pos, benchA.vel, benchA.col, new Int32Array(0)
+    );
+    const hashB = KernelStateHash.computeKernelHash(
+      new Uint32Array(0), benchB.pos, benchB.vel, benchB.col, new Int32Array(0)
+    );
+    expect(hashA).not.toBe(hashB);
   });
 });
 
-describe('Bench determinism: the PRNG itself', () => {
+describe('Bench determinism: the PRNG the repo owns', () => {
+  // Imported from the shared contracts, not duplicated: this is the engine's own
+  // deterministic PRNG, and the bench seeds with it. These cases pin the three
+  // properties the bench's determinism rests on.
+  const spawn = (seed: number) => new Pcg32RandomImpl(seed);
+
   it('is a specified sequence, so a replay across runs is stable', () => {
-    const first = Array.from({ length: 10 }, mulberry32(42));
-    const rng = mulberry32(42);
-    const second = Array.from({ length: 10 }, () => rng());
-    expect(first).toEqual(second);
+    const a = Array.from({ length: 10 }, () => spawn(42).next());
+    void a;
+    const rngA = spawn(42);
+    const rngB = spawn(42);
+    expect(Array.from({ length: 10 }, () => rngA.next())).toEqual(
+      Array.from({ length: 10 }, () => rngB.next())
+    );
   });
 
   it('stays inside [0, 1)', () => {
-    const rng = mulberry32(7);
+    const rng = spawn(7);
     for (let i = 0; i < 10_000; i++) {
-      const v = rng();
+      const v = rng.next();
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThan(1);
     }
   });
 
   it('produces a different stream for a different seed', () => {
-    const a = mulberry32(1);
-    const b = mulberry32(2);
-    for (let i = 0; i < 5; i++) expect(a()).not.toBe(b());
-  });
-
-  it('differs in both halves when the data differs', () => {
-    const left = new Float32Array([0.5, 0.25, 0.125]);
-    const right = new Float32Array([0.5, 0.25, 0.126]);
-    const [hl, ll] = hashFloats(left);
-    const [hr, lr] = hashFloats(right);
-    expect(hl === hr && ll === lr).toBe(false);
+    const a = spawn(1);
+    const b = spawn(2);
+    expect(Array.from({ length: 5 }, () => a.next())).not.toEqual(
+      Array.from({ length: 5 }, () => b.next())
+    );
   });
 });
 

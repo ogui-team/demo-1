@@ -340,6 +340,44 @@ assertion, dropping the `instanceof THREE.CanvasTexture` guard fails
 the second. Long form: `docs/AGENT_DOCTRINE.md` §1, "The texture the
 material owned".
 
+And one from 2026-10-10 — the same shape one layer out, in the render graph
+itself. No error, no warning, per-system profiles all green:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| The frontier mode runs at a fraction of the frame rate the rest of the engine manages; "shadows, or colliders, or something called often" | `AureliaInstancedProps` bakes 63,342 props into 111 `InstancedMesh` batches — one draw call per batch, a scratch matrix per instance, shadow casters limited by name | The batch key was a SECTOR (3×3 grid on 10 km, so 3.33 km per batch) and three.js tests a **bounding sphere**, not a batch: `!frustumCulled \|\| _frustum.intersectsObject(object)`. A sector-sized sphere always intersects the sun's ±48 m shadow box, so the entire sector was rendered into the 2048² map — **15,636 instances submitted around a player in the Verdant Deep, for a handful inside 48 m**. The main pass paid the same shape: the budget is `cullMaxDistance + cullRadius`, and the radius was the sector's, so ~30,000 instances drew per frame. |
+
+Three rules:
+
+- **An instanced batch's bounding sphere is its culling granularity.**
+  Instancing is a draw-call optimisation whose cost is a *coarser sphere
+  test*; past a certain batch size it stops being a win and becomes a
+  culling disable. The lever is the size of the tested thing, and three.js
+  has no per-instance frustum test to hold on to.
+- **A sphere test is only as good as the sphere.** "The per-light frustum
+  test stops far objects entering the shadow map" was true and useless at
+  the same time — the test ran, it just always passed. Check what the test
+  is *against*, not that it exists.
+- **The fix buys CPU with GPU; spend both budgets on purpose.** Chunking
+  moves cost from the shadow map into the cull pass, so the chunk size is
+  chosen against `PerformanceBudgets.cullPassWarnMs` (665 entries → 0.21 ms;
+  15,512 → 6.4 ms, over budget; 8,169 at 256 m → 1.65 ms, inside it) and the
+  measurement that picked it lives in the constant's own docblock.
+
+Measured on the real build (shadow instances / main-pass instances / cull
+pass): sector 3,333 m → 2,501 & 15,636 / 30,485 & 32,982 / 0.21 ms; chunk
+256 m → **76 & 167 / 5,369 & 7,882 / 1.65 ms**.
+
+Guards: `test/client/engine/render/AureliaInstancedProps.chunking.test.ts`
+(builds the real world, asserts shadow submission and the largest batch
+sphere — restoring the sector key fails both with 6,735 instances),
+`test/client/gameplay/CullingSystem.cullCenterMatrix.test.ts` (per-entry
+`updateWorldMatrix` spy, so the compose cannot come back silently),
+`test/client/frontier/PackPresenterSinglePerFrame.test.ts` (the presenter was
+presented **twice** per frame — 0.16 ms once, 0.27 ms twice at 64 mobs,
+scaling with the server population). Long form:
+`docs/AGENT_DOCTRINE.md` §1, "The sphere the renderer tested".
+
 ---
 
 ## 4b. The Floating Origin — Two Spaces In One Scene Graph
