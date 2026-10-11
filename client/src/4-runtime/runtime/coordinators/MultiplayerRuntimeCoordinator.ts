@@ -43,6 +43,24 @@ import {
   loadSelectedCharacterId,
   saveSelectedCharacterId,
 } from '../../../2-systems/gameplay/systems/frontier/FrontierContracts';
+import { AURELIA_FRONTIER_MAP_ID, hostGameModeForMap } from '@shared/contracts';
+
+/**
+ * THE SHARED FRONTIER — the one world "Play Online" enters.
+ *
+ * A player joins it by MAP, because the room the first player hosted has a
+ * server-assigned id (`lobby_3`) nobody can predict; the name is what the
+ * room is called when it has to be created. Both are here, next to the flow
+ * that uses them, rather than in a second module that could drift.
+ *
+ * THE MODE IS DERIVED, NOT WRITTEN — a map that carries its own mode cannot
+ * be hosted under another map's mode (see `CHARACTER_HOST_MODE` in
+ * `UICompositionCoordinator` for what that cost).
+ */
+const SHARED_FRONTIER_MAP = AURELIA_FRONTIER_MAP_ID;
+const SHARED_FRONTIER_NAME = 'Aurelia Frontier';
+const SHARED_FRONTIER_MODE = hostGameModeForMap(SHARED_FRONTIER_MAP);
+const SHARED_FRONTIER_MAX_PLAYERS = 32;
 
 /**
  * `readyState` as a word. The numeric constants (0/1/2/3) are meaningless in a
@@ -184,6 +202,14 @@ export class MultiplayerRuntimeCoordinator {
    * a failure can name the URL that failed instead of only reporting a code.
    */
   private pendingLobbyAttempt: { kind: 'host' | 'join'; wsUrl: string } | null = null;
+
+  /**
+   * Set by `playOnline` when it had to HOST the shared world: the next JOIN_ACK
+   * answers it with `setReady(true)`, so the flow ends in the world instead of
+   * in a lobby screen nobody is shown.
+   */
+  private pendingAutoReady = false;
+
   private lobbyFailureReported = false;
   /**
    * The local player's authoritative stat mirror, one per player id, held for
@@ -627,6 +653,73 @@ export class MultiplayerRuntimeCoordinator {
     });
   }
 
+  /**
+   * PLAY ONLINE: character screen → the shared frontier, with nothing in between.
+   *
+   * The MMORPG entry, as distinct from the lobby. The old path forced the player
+   * through the server browser (host or pick a room, then press READY) before a
+   * world existed; this one joins the one shared persistent frontier directly,
+   * and hosts it only if nobody has yet. The character sheet runs first (the
+   * menu commits it before calling), so the world is entered with the character
+   * the player just chose.
+   *
+   * WHY joinRoom DIRECTLY AND NOT `joinLobby`:
+   *   · `joinLobby(roomId: null)` picks the first room in ANY state — an arena
+   *     match, a horde lobby — not the frontier. The shared world is a specific
+   *     room, so the selection has to name the map.
+   *   · `joinLobby` is what shows the server browser UI. This flow deliberately
+   *     keeps the browser constructed-but-hidden (exactly like `onHostCharacter`
+   *     does for the host path, and for the same reason: JOIN_ACK has no UI
+   *     consumer otherwise) so the room list never flashes.
+   *   · READY is sent for the player the moment JOIN_ACK lands — a flow that
+   *     ends at a character screen must not also require a press in a lobby the
+   *     player is never shown.
+   */
+  playOnline(config: {
+    wsUrl?: string;
+    httpUrl?: string;
+    backendFingerprint?: string;
+    playerName: string;
+  }): void {
+    void this.runAfterAuthLock('playOnline', async () => {
+      const wsUrl = config.wsUrl ?? this.resolveRuntimeWsUrl();
+      const httpUrl = config.httpUrl ?? this.resolveRuntimeHttpUrl();
+      this.mpClient.setPendingJoinAppearance(this.getLobbyJoinAppearance());
+      this.mpClient.setPendingJoinArchetypeId(this.getLobbyJoinArchetypeId());
+      await this.stageOwnedCharacter(httpUrl);
+      this.prepareMultiplayerLobby('play_online');
+      this.logLobbyAttempt('join', SHARED_FRONTIER_MAP, SHARED_FRONTIER_NAME, wsUrl);
+      this.transitionEngineState('lobby', 'play_online');
+
+      const servers = await this.mpClient.fetchServers(httpUrl);
+      const shared = servers.find(
+        (server) => server.id !== 'auto' && server.map === SHARED_FRONTIER_MAP,
+      );
+      if (shared) {
+        // Late-join allowed: the shared room is persistent and usually already
+        // running, which is the whole point of a shared world.
+        this.mpClient.joinRoom(wsUrl, config.playerName, shared.id, true);
+        return;
+      }
+
+      // Nobody has opened the world yet — this player hosts the one everyone
+      // else will join. The browser is constructed by the caller (the same
+      // "constructing is not showing" rule `onHostCharacter` follows), so
+      // JOIN_ACK has a UI consumer without the room list ever flashing.
+      this.pendingAutoReady = true;
+      this.mpClient.hostRoom(wsUrl, config.playerName, {
+        name: SHARED_FRONTIER_NAME,
+        map: SHARED_FRONTIER_MAP,
+        mode: SHARED_FRONTIER_MODE,
+        killLimit: 0,
+        roundDurationSec: 0,
+        maxPlayers: SHARED_FRONTIER_MAX_PLAYERS,
+        botCount: 0,
+        persistent: true,
+      });
+    });
+  }
+
   dispose(): void {
     while (this.busDisposers.length > 0) { this.busDisposers.pop()?.(); }
     while (this.mpClientDisposers.length > 0) { this.mpClientDisposers.pop()?.(); }
@@ -677,7 +770,10 @@ export class MultiplayerRuntimeCoordinator {
     });
   }
 
-  private async runAfterAuthLock(action: 'host' | 'join', callback: () => void | Promise<void>): Promise<void> {
+  private async runAfterAuthLock(
+    action: 'host' | 'join' | 'playOnline',
+    callback: () => void | Promise<void>,
+  ): Promise<void> {
     const globalAuthLock = this.getGlobalAuthLockPromise();
     if (globalAuthLock) {
       try {
@@ -876,6 +972,15 @@ export class MultiplayerRuntimeCoordinator {
         Engine.setRuntimePlayerId(data.playerId);
       }
       this.transitionEngineState('lobby', 'join_ack');
+      // The Play Online flow readies up ON THE PLAYER'S BEHALF: a flow that ends
+      // at a character screen must not also require a press in a lobby the
+      // player is never shown. Sent here rather than after `joinRoom` because
+      // `_send` needs an open socket, and JOIN_ACK is the first message that
+      // proves one exists.
+      if (this.pendingAutoReady) {
+        this.pendingAutoReady = false;
+        this.mpClient.setReady(true);
+      }
       this.sessionLifecycleCoordinator?.handleConnected(data);
     });
     // ── Server tick synchronization: calibrate interpolation timing for smooth remote player movement
@@ -927,6 +1032,11 @@ export class MultiplayerRuntimeCoordinator {
         this.reportLobbyConnectionFailure(`reason=${payload?.reason ?? '?'}`, true);
         this.pendingLobbyAttempt = null;
       }
+
+      // A failed attempt must not leave the auto-ready latch armed: the next
+      // join — maybe an ordinary one through the server browser — would then
+      // be readied up without the player asking for it.
+      this.pendingAutoReady = false;
     });
 
     // `MultiplayerClient.onerror` emits `error` with a bare

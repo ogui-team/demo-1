@@ -214,6 +214,7 @@ export class MainMenu {
   private _onOpenEditor: (() => void) | null = null;
   private _onOpenMultiplayer: (() => void) | null = null;
   private _onHostCharacter: ((profile: ICharacterProfile) => void) | null = null;
+  private _onJoinCharacter: ((profile: ICharacterProfile) => void) | null = null;
   private _onLaunchMode: ((modeId: string, options: GameModeLaunchOptions) => void) | null = null;
   private _onHorde: (() => void) | null = null;
   private _onDriftBomb: (() => void) | null = null;
@@ -344,6 +345,7 @@ export class MainMenu {
   onOpenEditor(cb: () => void): void { this._onOpenEditor = cb; }
   onOpenMultiplayer(cb: () => void): void { this._onOpenMultiplayer = cb; }
   onHostCharacter(cb: (profile: ICharacterProfile) => void): void { this._onHostCharacter = cb; }
+  onJoinCharacter(cb: (profile: ICharacterProfile) => void): void { this._onJoinCharacter = cb; }
   onLaunchMode(cb: (modeId: string, options: GameModeLaunchOptions) => void): void { this._onLaunchMode = cb; }
   onCustomize(cb: () => void): void { this._onCustomize = cb; }
   onCustomizeExit(cb: () => void): void { this._onCustomizeExit = cb; }
@@ -1098,6 +1100,12 @@ export class MainMenu {
         action: () => {},
       },
       {
+        id: 'character_join',
+        label: 'PLAY ONLINE',
+        description: 'Joins the shared frontier with this character — no lobby, no hosting.',
+        action: () => this.joinCharacterFrontier(),
+      },
+      {
         id: 'character_host',
         label: 'HOST AURELIA FRONTIER',
         description: 'Saves this character and opens a hosted frontier as its host.',
@@ -1177,6 +1185,28 @@ export class MainMenu {
    * character sheet at join time, so hosting before the write would send the PREVIOUS
    * character and leave the player in a frontier they did not pick.
    */
+  /**
+   * Commit, then join the one shared frontier.
+   *
+   * The commit is not optional bookkeeping — same contract as `hostCharacterFrontier`:
+   * the server reads the sheet at join time, so joining before the write would send
+   * the PREVIOUS character and leave the player in a frontier they did not pick.
+   *
+   * AND IT JOINS RATHER THAN HOSTS, which is the whole difference from the button
+   * below: hosting creates a room owned by this player, and the next player has to
+   * find it. `_onJoinCharacter` is wired to `playOnline`, which joins the shared
+   * world and hosts it only when nobody has yet — so the first click creates the
+   * world and every click after it walks into the same one.
+   */
+  private joinCharacterFrontier(): void {
+    const profile = this.characterSheet?.commit();
+    if (profile === undefined) return;
+    this.applyCharacterProfile(profile);
+    this.leaveCharacterScreen();
+    this.hide();
+    this._onJoinCharacter?.(profile);
+  }
+
   private hostCharacterFrontier(): void {
     const profile = this.characterSheet?.commit();
     if (profile === undefined) return;

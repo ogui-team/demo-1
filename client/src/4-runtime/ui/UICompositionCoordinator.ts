@@ -199,6 +199,12 @@ interface UICompositionCoordinatorConfig {
       backendFingerprint: string;
       allowLateJoin: boolean;
     }) => void;
+    onPlayOnline: (payload: {
+      playerName: string;
+      wsUrl: string;
+      httpUrl: string;
+      backendFingerprint: string;
+    }) => void;
   };
   dockLayout?: {
     setEditorMode: (active: boolean) => void;
@@ -803,6 +809,22 @@ export class UICompositionCoordinator {
           // The same fingerprint `ServerBrowser` builds from the two URLs it resolved. It
           // is how the client and server agree they are talking to the same deployment,
           // and leaving it out would silently host on a backend the player did not choose.
+          backendFingerprint: `${httpUrl}|${wsUrl}`,
+        });
+      })();
+    });
+    menu.onJoinCharacter((profile) => {
+      const { wsUrl, httpUrl } = this.config.serverBrowser;
+      void (async () => {
+        // Constructed, not shown — the same "constructing is not showing" rule
+        // `onHostCharacter` follows. JOIN_ACK has no UI consumer otherwise, and
+        // the room list must never flash in a flow whose whole point is that it
+        // skips the lobby.
+        await this.ensureServerBrowser();
+        this.config.serverBrowser.onPlayOnline({
+          playerName: profile.name,
+          wsUrl,
+          httpUrl,
           backendFingerprint: `${httpUrl}|${wsUrl}`,
         });
       })();
