@@ -243,6 +243,51 @@ Rebuild with: `npm run dev:contracts && npm --prefix server run build:prod &&
 npm --prefix client run build`, then package `dist-bundle/` + `client/dist/`
 (the server's `DataPaths` keeps world saves on the box — never ship `data/`).
 
+## The browser path — three errors, one root cause (2026-10-10)
+
+Reported from the public domain: `Failed to fetch` on `stageOwnedCharacter`,
+`ORIGIN_NOT_ALLOWED` on the WebSocket, and
+`ERR_COLLIDER_SCHEMA_MISMATCH` (212e789b vs 43c647f8).
+
+1. **ORIGIN_NOT_ALLOWED + Failed to fetch are ONE bug.** The server's
+   allowlist only knew localhost. The client derives its origin from the page
+   URL, so a browser on the domain or the raw IP was refused at the WS
+   handshake — and the character POST is a `Content-Type: application/json`
+   request, which forces a CORS **preflight** answered by the same allowlist,
+   so it failed too. Fixed by `ALLOWED_ORIGINS` in
+   `/etc/systemd/system/game-server.service.d/override.conf` (the drop-in
+   alone was not enough on this box; `systemctl set-environment` was needed
+   once, and the drop-in now carries the same value — a restart is verified to
+   keep 13 origins). Verified live: handshake held with a browser-like Origin
+   header on both `http://167.233.238.54:8080` and `https://ogui.duckdns.org`,
+   and the preflight returns `Access-Control-Allow-Origin`.
+2. **ERR_COLLIDER_SCHEMA_MISMATCH was the stale bundle.** Both sides hash the
+   same shared data; the browser was serving the Oct-7 client (Caddy's root
+   pointed at a stale tree, and there was no `Cache-Control`), so an old
+   structures table was compared against the new server's. Fixed by the
+   Caddy root change + `header Cache-Control no-store`.
+3. **My own stray server on port 8080 cost an hour of confusing probes**:
+   early verification ran against a leftover dev server on the dev machine,
+   not the box. Lesson: probe the public address, never 127.0.0.1, when the
+   question is "what does the browser get".
+
+**Housekeeping:** the mount smoke test hosted PERSISTENT rooms, so three runs
+left three 340-mob worlds ticking in the lobby ("2 mount rooms"). Fixed
+(`persistent: false` in `scripts/verify-mounts.mjs`), the box cleaned, and the
+world saver flagged: it writes a room's save file on its periodic sweep and
+keeps it after the room ends, so a finished session leaves stale json behind.
+
+### The "straight into the world" flow (the MMORPG ask)
+Everything needed exists; it is a UI flow, not new infrastructure:
+`?autostart=join` already skips hosting and joins an existing room (with
+`allowLateJoin` it can join one in progress), `?serverWsUrl=`/`?serverHttpUrl=`
+pin the server, and the character sheet + `/auth/characters` already persist a
+server-side character. What is missing: a main-menu "Play Online" path that
+runs character selection and then joins the shared persistent frontier room
+without opening the server browser, plus a server-side guarantee that exactly
+one persistent frontier room exists to join (today the first player must host
+once, since an empty lobby has nothing to join).
+
 ## HOUSEKEEPING
 
 - Nothing committed. `git status` is dirty with this session's work *and* the
