@@ -371,6 +371,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       // still mostly husks.
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 2 },
       { enemyType: 'default', variantId: 'rootscourge', weight: 2 },
+      // One marsh body at weight 1, so a low-level player meets the set early
+      // without the district's difficulty moving.
+      { enemyType: 'default', variantId: 'bog-fiend', weight: 1 },
     ],
     discoveryRadius: 90,
     locked: true,
@@ -395,6 +398,8 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       // player unlocks, so this is where "not everything here is trying to hit
       // me" gets introduced — one in eight spawns, and it never walks at you.
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+      // Same idea as the orchard: one early sighting, at the lowest weight.
+      { enemyType: 'default', variantId: 'bog-witch', weight: 1 },
     ],
     discoveryRadius: 100,
     locked: true,
@@ -466,6 +471,8 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'decay-husk', weight: 2 },
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 1 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+      // The approach to the ash wastes, so it carries a taste of them.
+      { enemyType: 'default', variantId: 'ash-covenant', weight: 1 },
     ],
     discoveryRadius: 95,
     locked: true,
@@ -493,6 +500,10 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       // one before Verdant Hollow stops playing fair.
       { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+      // The ash set. An ash district with no ash covenant in it was the one
+      // place on the map where the biome promised something the roster did not.
+      { enemyType: 'default', variantId: 'ash-covenant', weight: 2 },
+      { enemyType: 'default', variantId: 'abyssal-lords', weight: 1 },
     ],
     discoveryRadius: 105,
     locked: true,
@@ -684,6 +695,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
       { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+      // The upper crag. A mountain district without its drake is unfinished.
+      { enemyType: 'default', variantId: 'drake-ascendant', weight: 2 },
+      { enemyType: 'default', variantId: 'jungle-titan', weight: 1 },
     ],
     discoveryRadius: 100,
     locked: true,
@@ -707,6 +721,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2, packRole: 4 },
       { enemyType: 'default', variantId: 'decay-husk', weight: 2, packRole: 1 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+      // Apex of the mountain chain, level 14.
+      { enemyType: 'default', variantId: 'drake-ascendant', weight: 2 },
+      { enemyType: 'default', variantId: 'blood-monarch', weight: 1 },
     ],
     discoveryRadius: 110,
     locked: true,
@@ -816,6 +833,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2 },
       { enemyType: 'default', variantId: 'decay-husk', weight: 1, packRole: 1 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+      // The high downs. Apex bodies only from here up.
+      { enemyType: 'default', variantId: 'blood-monarch', weight: 1 },
+      { enemyType: 'default', variantId: 'abyssal-lords', weight: 1 },
     ],
     discoveryRadius: 100,
     locked: true,
@@ -838,6 +858,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'default', variantId: 'decay-husk', weight: 3 },
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 2, packRole: 4 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+      // The end of the downs line, level 14.
+      { enemyType: 'default', variantId: 'blood-monarch', weight: 2 },
+      { enemyType: 'default', variantId: 'abyssal-lords', weight: 1 },
     ],
     discoveryRadius: 105,
     locked: true,
@@ -908,6 +931,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3, packRole: 4 },
       { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 1, packRole: 3 },
+      // Coast at level 9: the tide set, at last.
+      { enemyType: 'default', variantId: 'kraken-tide', weight: 1 },
+      { enemyType: 'default', variantId: 'drowned-court', weight: 1 },
     ],
     discoveryRadius: 95,
     locked: true,
@@ -930,6 +956,9 @@ export const AURELIA_SPAWN_ZONES: readonly AureliaSpawnZone[] = [  {
       { enemyType: 'flyingMask', variantId: 'rot-mask', weight: 3, packRole: 4 },
       { enemyType: 'default', variantId: 'canopy-stalker', weight: 2 },
       { enemyType: 'default', variantId: 'rot-mask', weight: 2, packRole: 3 },
+      // The harbour is the deepest coast district, so it gets the deeper set.
+      { enemyType: 'default', variantId: 'kraken-tide', weight: 2 },
+      { enemyType: 'default', variantId: 'caiman-warden', weight: 1 },
     ],
     discoveryRadius: 100,
     locked: true,
