@@ -96,6 +96,13 @@ interface MultiplayerClientAdapter {
   on(event: 'mount_state', handler: (event: { snapshot: MountSnapshot }) => void): void;
   on(event: 'mount_error', handler: (event: { action: string; reason: string; cooldownMs?: number }) => void): void;
   /**
+   * Dismissal, broadcast to every client and carrying no mount state. This is
+   * the only path that clears the mounted flag — see `bindNetworkEvents`.
+   */
+  on(event: 'mount_dismissed', handler: (event: { playerId: string }) => void): void;
+  /** The local player's own id, so a broadcast meant for someone else is ignored. */
+  readonly playerId?: string;
+  /**
    * `off` takes the SAME handler the `on` took.
    *
    * This used to be typed `(...args: unknown[]) => void`, which no concrete
@@ -105,6 +112,7 @@ interface MultiplayerClientAdapter {
    */
   off(event: 'mount_state', handler: (event: { snapshot: MountSnapshot }) => void): void;
   off(event: 'mount_error', handler: (event: { action: string; reason: string; cooldownMs?: number }) => void): void;
+  off(event: 'mount_dismissed', handler: (event: { playerId: string }) => void): void;
 }
 
 /** Adapter for update loop (replaces GameLoop from layer 4). */
@@ -124,6 +132,10 @@ interface MountState {
    * refused by the world is still "mounted" on the client, or — the case this
    * fixes — a player who IS mounted presses Z to dismiss and gets another
    * summon, because the prefab had not come back yet.
+   *
+   * Written from `MOUNT_STATE` and cleared ONLY by `MOUNT_DISMISSED`. Those
+   * are two different messages and the second is the only one that can do it:
+   * the server never sends a snapshot whose instanceId is null.
    */
   instanceId: string | null;
   /** Mount entity ID (the VISUAL entity, or null when there is no visual). */
@@ -193,6 +205,17 @@ export class MountSystem {
   };
   private systemContext: SystemContext | null = null;
   private staminaBarUI: StaminaBarUI | null = null;
+  /**
+   * The last values written to `staminaBarUI`, so the 60 Hz update can skip the
+   * DOM writes when nothing they show has changed. Reset in `dispose()` along
+   * with the nodes themselves, because a fresh bar starts with no known state.
+   */
+  private staminaBarLast: {
+    percent: number;
+    label: string;
+    display: string;
+    gradient: string;
+  } | null = null;
   /** The prediction-loop unsubscribe. */
   private updateUnsubscribe: (() => void) | null = null;
   /**
@@ -386,14 +409,28 @@ export class MountSystem {
       this.handleMountError(event.action, event.reason, event.cooldownMs);
     };
 
+    // Dismissal, which arrives as its OWN message carrying no mount state.
+    //
+    // This is the clearing path for `state.instanceId`, and it has to exist:
+    // the flag is written in exactly one place (from a `MOUNT_STATE` snapshot)
+    // and the server never sends a snapshot whose instanceId is null — it sends
+    // this instead. Without this listener the flag outlives the mount, Z keeps
+    // taking the dismiss branch for the rest of the session, and every later
+    // summon is answered `no-mount`.
+    const onDismissed = (event: { playerId: string }): void => {
+      this.handleMountDismissed(event.playerId);
+    };
+
     mp.on('mount_state', onState);
     mp.on('mount_error', onError);
+    mp.on('mount_dismissed', onDismissed);
 
     // Kept so `dispose` removes THESE handlers. `off` with a different function
     // is a no-op, so the alternative is a listener per frontier entry.
     this.networkHandlers.push(
       { off: () => mp.off('mount_state', onState) },
       { off: () => mp.off('mount_error', onError) },
+      { off: () => mp.off('mount_dismissed', onDismissed) },
     );
   }
 
@@ -484,7 +521,17 @@ export class MountSystem {
     }
   }
 
-  /** Update stamina bar UI. */
+  /**
+   * Update stamina bar UI.
+   *
+   * Runs at 60 Hz off `startUpdateLoop()` for as long as the frontier is active
+   * — and its guard (`state.snapshot`) never goes false again once the first
+   * `MOUNT_STATE` lands, so this is per-frame for a whole session. Every write
+   * below is a style/textContent mutation, which invalidates layout; doing it
+   * unconditionally means paying that on all 60 frames of a second in which
+   * stamina only changed twice. Compare against the LAST values written and
+   * return early when nothing moved.
+   */
   private updateStaminaBar(): void {
     if (!this.staminaBarUI || !this.state.snapshot) return;
 
@@ -493,21 +540,34 @@ export class MountSystem {
 
     const maxStamina = variantStats.maxStamina + (this.getGearStaminaBonus() || 0);
     const fraction = maxStamina > 0 ? this.state.predictedStamina / maxStamina : 0;
+    const percent = Math.max(0, Math.min(1, fraction)) * 100;
 
-    this.staminaBarUI.fill.style.width = `${Math.max(0, Math.min(1, fraction)) * 100}%`;
-    this.staminaBarUI.label.textContent = `STAMINA ${Math.round(this.state.predictedStamina)}/${Math.round(maxStamina)}`;
+    // The gradient is bucketed rather than continuous: only the bands below are
+    // distinguishable, so a stamina change that stays inside a band is not a
+    // rewrite.
+    const gradient = fraction > 0.5
+      ? 'linear-gradient(90deg, #8a7a4a, #c4b88a)'
+      : fraction > 0.25
+        ? 'linear-gradient(90deg, #c48a4a, #c4b88a)'
+        : 'linear-gradient(90deg, #c44a4a, #c48a4a)';
+    const label = `STAMINA ${Math.round(this.state.predictedStamina)}/${Math.round(maxStamina)}`;
+    const display = this.state.instanceId ? 'block' : 'none';
 
-    // Show/hide based on mounted state
-    this.staminaBarUI.container.style.display = this.state.instanceId ? 'block' : 'none';
-
-    // Color based on fraction
-    if (fraction > 0.5) {
-      this.staminaBarUI.fill.style.background = 'linear-gradient(90deg, #8a7a4a, #c4b88a)';
-    } else if (fraction > 0.25) {
-      this.staminaBarUI.fill.style.background = 'linear-gradient(90deg, #c48a4a, #c4b88a)';
-    } else {
-      this.staminaBarUI.fill.style.background = 'linear-gradient(90deg, #c44a4a, #c48a4a)';
+    const last = this.staminaBarLast;
+    if (last
+      && last.percent === percent
+      && last.label === label
+      && last.display === display
+      && last.gradient === gradient) {
+      return;
     }
+    this.staminaBarLast = { percent, label, display, gradient };
+
+    this.staminaBarUI.fill.style.width = `${percent}%`;
+    this.staminaBarUI.label.textContent = label;
+    // Show/hide based on mounted state
+    this.staminaBarUI.container.style.display = display;
+    this.staminaBarUI.fill.style.background = gradient;
   }
 
   /** Sync the mount entity transform to predicted position. */
@@ -579,6 +639,26 @@ export class MountSystem {
       return;
     }
     this.updateMountVisual(snapshot);
+  }
+
+  /**
+   * The server's answer to a dismiss: the mount is gone, and carries no state.
+   *
+   * Called only from the `mount_dismissed` listener, which is the ONLY place
+   * `state.instanceId` is ever cleared. See the note in `bindNetworkEvents` for
+   * why this listener cannot be omitted.
+   */
+  private handleMountDismissed(playerId: string): void {
+    // The dismiss is broadcast to every client. Only the owner acts on it:
+    // clearing a flag that belongs to another player's mount would leave the
+    // owner looking unmounted while the server still has them riding.
+    const localId = this.config.multiplayerClient?.playerId;
+    if (localId && playerId && playerId !== localId) return;
+
+    this.state.instanceId = null;
+    this.state.snapshot = null;
+    this.state.isGalloping = false;
+    this.removeMountVisual();
   }
 
   /** Create mount visual from prefab. */
@@ -772,6 +852,7 @@ export class MountSystem {
       this.staminaBarUI.container.remove();
       this.staminaBarUI = null;
     }
+    this.staminaBarLast = null;
 
     // Cleared, so `getCapabilities().usesSystemContext` stops claiming a context
     // this instance no longer holds — and so a later `bindPorts` cannot read a

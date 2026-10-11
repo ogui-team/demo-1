@@ -327,4 +327,55 @@ describe('MultiplayerClient', () => {
 
     expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'FULL_SYNC_REQ' }))
   })
+
+  /**
+   * THE MOUNT WIRE, ON THE KEY THE SERVER ACTUALLY USES.
+   *
+   * `GameSession._broadcastAll` sends `{ type: 'MOUNT_STATE', playerId, mount }`
+   * and this dispatcher read `msg.snapshot` — a key the server never sends. The
+   * event therefore emitted `{ snapshot: undefined }`, and the first thing
+   * `MountSystem.handleMountState` does with that is read `snapshot.variantId`,
+   * which throws inside `ws.onmessage`, where nothing catches it. The whole
+   * mount feature was dead online and both halves looked correct.
+   */
+  it('emits mount_state from the mount payload key the server sends', () => {
+    const mountStateFn = vi.fn()
+    client.on('mount_state', mountStateFn)
+
+    ;(client as any)._handleMessage(JSON.stringify({
+      type: 'MOUNT_STATE',
+      playerId: 'player-1',
+      mount: {
+        instanceId: 'mount-1',
+        variantId: 'frontier-strider',
+        position: { x: 0, y: 1, z: 0 },
+        rotation: 0,
+        stamina: 100,
+        isGalloping: false,
+        summonCooldownMs: 0,
+      },
+    }))
+
+    expect(mountStateFn).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: expect.objectContaining({
+        instanceId: 'mount-1',
+        variantId: 'frontier-strider',
+      }),
+    }))
+  })
+
+  it('emits mount_dismissed, the message that carries no mount state', () => {
+    // Dismissal is its own message precisely BECAUSE it changes what the client
+    // knows without sending a snapshot. Dropped on the floor, it leaves the
+    // mounted flag set for the rest of the session.
+    const dismissedFn = vi.fn()
+    client.on('mount_dismissed', dismissedFn)
+
+    ;(client as any)._handleMessage(JSON.stringify({
+      type: 'MOUNT_DISMISSED',
+      playerId: 'player-1',
+    }))
+
+    expect(dismissedFn).toHaveBeenCalledWith({ playerId: 'player-1' })
+  })
 })

@@ -39,8 +39,12 @@ const GROUND_SPAWN_CLEARANCE = 1.0;
  * the player outside every collision volume, at the void, with no way back.
  * The frontier's playable extent is a few km, so a position this far out is not
  * a legitimate spawn and falls back to the local resolver.
+ *
+ * Exported because the test that pins this guard must assert against the SAME
+ * number. A test that re-types the literal passes when the bound moves — which
+ * is precisely the drift it exists to catch.
  */
-const MAX_AUTHORITATIVE_SPAWN_RADIUS = 10_000;
+export const MAX_AUTHORITATIVE_SPAWN_RADIUS = 10_000;
 
 /**
  * The floating origin, when there is not one.

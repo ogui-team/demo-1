@@ -447,6 +447,13 @@ type EventMap = {
    * invalid variant, etc.).
    */
   mount_error: { action: MountActionType; reason: string; cooldownMs?: number };
+  /**
+   * The mount was dismissed. Carries NO mount state, which is exactly why it
+   * has its own event: the dismissal changes what the client knows (no mount)
+   * without sending a snapshot that says so. A consumer that only listens for
+   * `mount_state` keeps its mounted flag forever.
+   */
+  mount_dismissed: { playerId: string };
   ammo_state_sync: {
     playerId: string;
     weaponId: string;
@@ -2191,15 +2198,32 @@ private _validateServerProtocol(
         });
         break;
       case 'MOUNT_STATE':
-        this.emit('mount_state', {
-          snapshot: msg.snapshot as MountSnapshot,
-        });
+        // `mount` is the key the server broadcasts (`GameSession._broadcastAll`
+        // sends `{ type, playerId, mount }`); `snapshot` is what this case used
+        // to read, and read nothing. Both are accepted so a server on either
+        // shape works: a payload under a different name is silently undefined
+        // here, and the first thing the consumer does with it is dereference
+        // `snapshot.variantId` — which throws inside `ws.onmessage`, where
+        // nothing catches it.
+        const mountState = (msg.mount ?? msg.snapshot) as MountSnapshot | undefined;
+        if (mountState) {
+          this.emit('mount_state', { snapshot: mountState });
+        }
         break;
       case 'MOUNT_ERROR':
         this.emit('mount_error', {
           action: msg.action as MountActionType,
           reason: (msg.reason as string) ?? 'Unknown error',
           cooldownMs: typeof msg.cooldownMs === 'number' ? msg.cooldownMs : undefined,
+        });
+        break;
+      case 'MOUNT_DISMISSED':
+        // The server broadcasts this INSTEAD of a null-instanceId
+        // `MOUNT_STATE` (see `GameSession._handleMountDismiss`). Without this
+        // case the message is dropped on the floor and the client's mounted
+        // flag is never cleared — see `MountSystem.bindNetworkEvents`.
+        this.emit('mount_dismissed', {
+          playerId: (msg.playerId as string) ?? '',
         });
         break;
       case 'ABILITY_STATE_SYNC':

@@ -13,7 +13,6 @@ import {
   disposeFlythroughCameraSystem,
 } from '@engine/4-runtime/runtime/flythrough/FlythroughCameraRuntime';
 import type { FlythroughCameraSystem } from '@engine/2-systems/render/cinematic';
-import { buildInfoPanel } from './MainMenuInfoPanel';
 import { AuthHudPanel } from './AuthHudPanel';
 import type { FrontEndBackdropComposition } from '@engine/4-runtime/runtime/login/LoginVista';
 import {
@@ -119,8 +118,7 @@ export type MenuScreen =
   | 'login'
   /** The character sheet. Reached from `login`'s CONTINUE, not from the root menu. */
   | 'character'
-  | 'settings'
-  | 'info';
+  | 'settings';
 
 // ─── Built-in presets ─────────────────────────────────────────────────
 
@@ -251,31 +249,23 @@ export class MainMenu {
   private settingsState: SettingsState;
   private settingsPanel: SettingsPanel;
   /**
-   * The controls reference panel, built once on first use.
-   *
-   * Cached because it is rendered from `FlythroughKeymap`, and rebuilding it per
-   * visit would hand `renderCurrent` a fresh node each time — the accessory
-   * panel swaps by node identity, so a rebuild mid-render leaves the previous
-   * one mounted and detached rather than replacing it.
-   */
-  private infoPanel: HTMLElement | null = null;
-  /**
    * The sign-in panel, built on first visit to the login screen.
    *
-   * Cached for the same reason `infoPanel` is: `setAccessoryPanel` replaces by node
-   * identity, so rebuilding per visit would leave the previous node mounted and
-   * detached. `AuthHudPanel` additionally starts a 1 s binding poll in its
-   * constructor, so a rebuild per visit would leak a timer per visit.
+   * Cached for the same reason `settingsPanel` is: `setAccessoryPanel` replaces
+   * by node identity, so rebuilding per visit would leave the previous node
+   * mounted and detached. `AuthHudPanel` additionally starts a 1 s binding poll
+   * in its constructor, so a rebuild per visit would leak a timer per visit.
    */
   private authPanel: AuthHudPanel | null = null;
 
   /**
    * The character sheet, built on first visit and cached.
    *
-   * Cached for the same reason as `authPanel` and `infoPanel`, and the reason is a
-   * correctness one rather than a tidiness one: `setAccessoryPanel` replaces by node
-   * identity, so rebuilding per visit leaves the old node mounted and detached — and the
-   * old node holds the name field the player has been typing into.
+   * Cached for the same reason as `settingsPanel` and `authPanel`, and the
+   * reason is a correctness one rather than a tidiness one:
+   * `setAccessoryPanel` replaces by node identity, so rebuilding per visit
+   * leaves the old node mounted and detached — and the old node holds the name
+   * field the player has been typing into.
    */
   private characterSheet: CharacterSheetPanel | null = null;
   /**
@@ -531,24 +521,6 @@ export class MainMenu {
       // were instead of leaving them staring at an empty frame.
       this.show();
     }
-  }
-
-  /**
-   * The fly-through controls reference.
-   *
-   * An ordinary screen rather than a direct panel mount, so it clears itself on
-   * ESC and gets a title and a footer like every other one. The reference itself
-   * lives in the accessory panel; the item list carries only the way back, so the
-   * list is not empty and the selection index stays valid.
-   */
-  private openInfoScreen(): void {
-    this.infoPanel ??= buildInfoPanel();
-    this.screen = 'info';
-    this.items = [
-      { id: 'back', label: '← Back', action: () => this.goRoot() },
-    ];
-    this.selectedIndex = 0;
-    this.renderCurrent();
   }
 
   private openToolsScreen(): void {
@@ -1496,7 +1468,6 @@ export class MainMenu {
       login: 'Sign In',
       character: 'Your Character',
       settings: 'Settings',
-      info: 'Controls',
     };
 
     const sub: SubMenuDef = {
@@ -1536,14 +1507,6 @@ export class MainMenu {
       this.authPanel.setWideLayout(true);
       this.renderer.setBottomPanel(this.authPanel.getElement());
       this.renderer.setAccessoryPanel(null);
-      this.renderer.setUpdatesPanelVisible(false);
-    } else if (this.screen === 'info') {
-      // Mounted HERE rather than at the call site. `renderCurrent` is the only
-      // place that decides which panel belongs to which screen, so a screen that
-      // mounts its own panel bypasses that decision: the panel survives until
-      // something else overwrites it, and every other screen's teardown path
-      // (`root`, the `else` branch) is what finally clears it.
-      this.renderer.setAccessoryPanel(this.infoPanel);
       this.renderer.setUpdatesPanelVisible(false);
     } else if (this.screen === 'root') {
       this.renderer.setAccessoryPanel(null);

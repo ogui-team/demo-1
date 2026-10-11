@@ -235,6 +235,15 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
   let forcedRefreshes = options.snapshotDiagnostics.forcedRefreshes;
   let peakBytesPerSnapshot = options.snapshotDiagnostics.peakBytesPerSnapshot;
 
+  // Read ONCE PER BROADCAST, not once per player.
+  //
+  // This used to be called inside the player loop below, which made it
+  // 2 string comparisons × players × ticks — the exact cost the docblock on
+  // `FORCE_FULL_SNAPSHOTS` calls out and avoids. The flag cannot change
+  // mid-broadcast: `process.env` is not written at runtime here, and a
+  // broadcast is one tick's fan-out.
+  const binaryEncodingOn = binarySnapshotsOn();
+
   for (const player of players) {
     if (!options.canSendToPlayer(player)) continue;
 
@@ -508,10 +517,12 @@ export function broadcastWorldDelta<TPlayer extends SnapshotPlayer, TEntity exte
     // The two-client measurement that used to be "outstanding" is in:
     // WORLD_DELTA 11.77 KB/s against 46.18 KB/s with both flags off.
     // `SNAPSHOT_BINARY=0` restores JSON.
-    // OFF by default: JSON is the format both sides have spoken forever,
-    // and a two-client bandwidth measurement is still outstanding (see
-    // binarySnapshotsOn() above).
-    const binaryEncoded = binarySnapshotsOn() ? encodeSnapshotBinary(message) : null;
+    //
+    // The three lines that used to sit here claimed this was OFF by default
+    // with the measurement still outstanding. Both were false the moment the
+    // flag was flipped, and a comment that contradicts the line directly under
+    // it is read as evidence by the next operator.
+    const binaryEncoded = binaryEncodingOn ? encodeSnapshotBinary(message) : null;
     const encoded: string | Buffer = binaryEncoded
       // A zero-copy Buffer VIEW over the codec's Uint8Array â€” the same
       // memory, no per-player copy â€” so the transport's `string | Buffer`

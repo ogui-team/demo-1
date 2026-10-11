@@ -129,8 +129,13 @@ export class AureliaWorldMapOverlay {
   private ctx: CanvasRenderingContext2D | null = null;
   private fogCanvas: HTMLCanvasElement | null = null;
   private fogCtx: CanvasRenderingContext2D | null = null;
-  /** The layer ABOVE the fog: markers, labels and the player arrow. */
-  private markerCanvas: HTMLCanvasElement | null = null;
+  /**
+   * The layer ABOVE the fog: markers, labels and the player arrow.
+   *
+   * Only the context is kept — not the element. The canvas node itself is
+   * referenced by the stack it was appended to and lives as long as the panel,
+   * so a second field holding the same node is a write with no reader.
+   */
   private markerCtx: CanvasRenderingContext2D | null = null;
   private baked: AureliaBakedMap | null = null;
   private open = false;
@@ -197,7 +202,6 @@ export class AureliaWorldMapOverlay {
     this.ctx = null;
     this.fogCanvas = null;
     this.fogCtx = null;
-    this.markerCanvas = null;
     this.markerCtx = null;
     this.baked = null;
   }
@@ -305,7 +309,8 @@ export class AureliaWorldMapOverlay {
     this.ctx = ctx;
     this.fogCanvas = fogCanvas;
     this.fogCtx = fogCtx;
-    this.markerCanvas = markerCanvas;
+    // The marker CANVAS goes into the stack like any other node; only its
+    // context outlives `mount`, and it is `render` that needs it.
     this.markerCtx = markerCtx;
     this.baked = bakeAureliaTerrainMap((size) => {
       const offscreen = document.createElement('canvas');

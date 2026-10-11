@@ -595,21 +595,33 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
       if (settledDistance > context.reconciliationThreshold) {
         const authoritativePos = authoritative.transform ? authoritative.transform.position : settled;
         const split = splitCorrectionDelta(correctionX, 0, correctionZ);
-        runtime.positionError = {
-          x: correctionX,
-          // Never decay vertical reconciliation over time. A delayed Y
-          // correction is perceived as a smooth fall/glide and fights the
-          // authoritative gravity/collision result on every snapshot.
-          y: 0,
-          z: correctionZ,
-        };
-        runtime.positionErrorDecayRemaining = POSITION_ERROR_DECAY_MS;
+        // NOTHING IS ARMED. The re-simulation above IS the correction: it
+        // placed the entity on the server's position and re-applied the inputs
+        // the server has not acknowledged, so the entity now stands where the
+        // client should be.
+        //
+        // The previous version moved the entity back to `before` here and armed
+        // this vector for the decay instead — which undid the re-simulation it
+        // had just performed, on every snapshot. The character trailed the
+        // server further and further while walking: measured live on the box,
+        // the entity advanced 0.28 m/s against the server's 2.2 m/s, and the
+        // gap grew 0 → 49 m over 25 s. The replayed inputs and the correction
+        // were both aimed at a position the entity was put back off.
+        //
+        // WHY THERE IS NO SNAP TO FEAR. `settledDistance` is not the distance
+        // to the server; it is the distance between where the client had
+        // simulated itself and where that same simulation lands when started
+        // from the server's truth. When prediction is working those are the
+        // same point, so there is nothing to feel. A non-zero value is a real
+        // divergence — a collision disagreement, a stale input, a wrong origin
+        // — and for those, placing the body on the truth is the correction the
+        // report asked for, not a cosmetic jitter.
+        //
+        // Y is not decayed here either (and never was): the authoritative
+        // transform's Y arrives with the replay base, so the ground is exact.
+        runtime.positionError = { x: 0, y: 0, z: 0 };
+        runtime.positionErrorDecayRemaining = 0;
         runtime.lastReconciliationTime = Engine.time.now();
-        localBinding.entity.setPosition({
-          x: before.x,
-          y: settled.y,
-          z: before.z,
-        });
         console.log('[INPUT_REPLAY] Correction Applied', {
           playerId: localBinding.playerId,
           // What the snapshot found the client holding — the distance to the
@@ -617,26 +629,22 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
           // is the number the old code corrected against, and in the normal
           // case it is round-trip lag, not an error.
           correctionDistance,
-          // What the re-simulation left to correct, and what is actually
-          // applied by the decay below.
+          // How far the re-simulation moved the body, and what this correction
+          // actually was. Zero while prediction is working.
           settledDistance,
           // Axis split: `planar` vs `vertical` decides between a prediction
-          // drift (decayed, usually harmless) and a ground disagreement
-          // (snapped instantly, felt as a drop). `vertical` keeps its sign —
+          // drift and a ground disagreement. `vertical` keeps its sign —
           // negative means the server holds the player LOWER than prediction.
           planar: split.planar,
           vertical: split.vertical,
-          clientY: before.y,
+          clientY: settled.y,
           serverY: authoritativePos.y,
           airborne: runtime.isAirborne,
-          errorVector: {
-            x: runtime.positionError.x.toFixed(4),
-            y: runtime.positionError.y.toFixed(4),
-            z: runtime.positionError.z.toFixed(4),
-          },
-          decayMs: POSITION_ERROR_DECAY_MS,
+          errorVector: { x: '0.0000', y: '0.0000', z: '0.0000' },
+          decayMs: 0,
           replayBase: 'server_position',
           pendingInputCount: replayCount,
+          applied: 'resimulated',
         });
       } else {
         runtime.positionError = { x: 0, y: 0, z: 0 };

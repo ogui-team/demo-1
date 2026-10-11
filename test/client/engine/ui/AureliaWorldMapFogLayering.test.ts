@@ -102,20 +102,6 @@ class RecordingContext {
   }
 }
 
-function makeFake(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
-  const recorder = new RecordingContext(canvas)
-  return new Proxy(recorder, {
-    get(target, prop, receiver) {
-      if (prop in target) return Reflect.get(target, prop, receiver)
-      return () => undefined
-    },
-    set(target, prop, value) {
-      Reflect.set(target, prop, value)
-      return true
-    },
-  }) as unknown as CanvasRenderingContext2D
-}
-
 const FOG_FILL = 'rgba(8, 10, 12, 0.95)'
 
 /** Panel size in CSS px, and the scale of the default whole-world view. */

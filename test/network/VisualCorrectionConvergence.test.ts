@@ -356,7 +356,7 @@ function perfWarnings(warnSpy: ReturnType<typeof vi.spyOn>): any[][] {
   )
 }
 
-describe('visual correction converges the armed position error', () => {
+describe('the correction is applied by re-simulating from the server position', () => {
   let warnSpy: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
@@ -370,77 +370,72 @@ describe('visual correction converges the armed position error', () => {
     vi.restoreAllMocks()
   })
 
-  it('arms the error exactly as the warning reports it', () => {
+  it('closes a 3 m disagreement on the first snapshot', () => {
     const harness = createHarness()
     expect(harness.correctionDistance()).toBeCloseTo(SEPARATION, 6)
 
     harness.context.applyAuthoritativeSnapshot(makeSnapshot(harness, 1, 1))
 
     const runtime = harness.context.movementState.get(PLAYER_ID)
-    // The residual is `authoritative - client`, horizontal only, with a live
-    // 100 ms decay window. y is deliberately zeroed by the arming code.
-    expect(runtime.positionError.x).toBeCloseTo(SEPARATION, 6)
-    expect(runtime.positionError.y).toBe(0)
+    // On the server's position, immediately — the replay base is the server's
+    // transform, so the entity is already standing on the truth.
+    expect(harness.correctionDistance()).toBeCloseTo(0, 6)
+    // Nothing is armed and no decay window is open: the correction has been
+    // applied, not scheduled.
+    expect(runtime.positionError.x).toBe(0)
     expect(runtime.positionError.z).toBe(0)
-    expect(runtime.positionErrorDecayRemaining).toBe(
-      PHYSICS_CONSTANTS.CLIENT_POSITION_ERROR_DECAY_MS,
-    )
-    // The entity is preserved, not snapped — `preservePosition: true`.
-    expect(harness.correctionDistance()).toBeCloseTo(SEPARATION, 6)
-    // And this is the state the warning is about.
-    expect(runtime.sustainedHighDriftFrames).toBeGreaterThanOrEqual(1)
+    expect(runtime.positionErrorDecayRemaining).toBe(0)
+    // The residual the snapshot reported is the distance the body actually
+    // moved, which is what the warning now logs.
     expect(runtime.lastCorrectionDistance).toBeCloseTo(SEPARATION, 6)
+    // One snapshot of drift, and that is the whole story: the next snapshot
+    // finds the body on the truth and the streak resets to zero. The warning
+    // needs a STREAK of eight (`LOCAL_DESYNC_WARNING_STREAK`), so a single
+    // corrected divergence warns about nothing — which is the point. The old
+    // mechanism warned forever because its residual never reached zero.
+    expect(runtime.sustainedHighDriftFrames).toBe(1)
+    expect(perfWarnings(warnSpy).length).toBe(0)
   })
 
-  it('collapses a 3 m residual below the correction threshold', () => {
+  it('stays closed across further snapshots', () => {
     const harness = createHarness()
     const distances = runCycles(harness, SNAPSHOT_COUNT)
 
-    expectConvergence(distances)
+    // The body is placed on the truth at the first snapshot and held there by
+    // the ones after it: the plateau is the converged state, reached at once.
+    for (const distance of distances) {
+      expect(distance).toBeLessThan(PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD)
+    }
     expect(harness.correctionDistance()).toBeLessThan(
       PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
     )
 
-    // Converged means the warning condition is over: the drift streak resets
-    // as soon as a snapshot lands inside 0.35 m.
+    // …and after the first snapshot's single streak the warning condition is
+    // over: a corrected divergence warns about nothing.
     const runtime = harness.context.movementState.get(PLAYER_ID)
     expect(runtime.sustainedHighDriftFrames).toBe(0)
     expect(runtime.positionErrorDecayRemaining).toBe(0)
-
-    // …and it really did warn on the way down, then stop. The full lifecycle,
-    // not just the half the production log showed.
-    expect(perfWarnings(warnSpy).length).toBe(1)
-    expect(warnSpy).toHaveBeenCalledWith(
-      '[PERF_WARNING] Physics Desync Detected',
-      expect.objectContaining({ threshold: PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD }),
-    )
+    expect(perfWarnings(warnSpy).length).toBe(0)
   })
 
-  it('does not converge when visual correction is off — reproduces the reported symptom', () => {
+  it('converges with visual correction OFF — the re-simulation no longer depends on the decay', () => {
+    // The old suite's counterpart to this case was the reported symptom itself:
+    // with `visualCorrectionEnabled: false` the error was armed and nothing
+    // applied it, so the residual sat at 2.2 m forever. The decay is no longer
+    // what applies the correction, so the gate cannot strand it any more.
     const harness = createHarness({ visualCorrectionEnabled: false })
-    const distances = runCycles(harness, SNAPSHOT_COUNT)
 
-    // Reconciliation still ARMED the error (it cannot know the gate is shut),
-    // so the warning still fires — the residual simply never moves. Reported
-    // symptom end to end: a constant `correctionDistance`, a repeating
-    // `[PERF_WARNING] Physics Desync Detected`, and an entity that never gets
-    // within a metre of where the server says it is.
+    harness.context.applyAuthoritativeSnapshot(makeSnapshot(harness, 1, 1))
+    expect(harness.correctionDistance()).toBeCloseTo(0, 6)
+
+    const distances = runCycles(harness, SNAPSHOT_COUNT)
+    for (const distance of distances) {
+      expect(distance).toBeLessThan(PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD)
+    }
     const runtime = harness.context.movementState.get(PLAYER_ID)
-    expect(runtime.positionErrorDecayRemaining).toBe(
-      PHYSICS_CONSTANTS.CLIENT_POSITION_ERROR_DECAY_MS,
+    expect(runtime.lastCorrectionDistance).toBeLessThan(
+      PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
     )
-    expect(runtime.sustainedHighDriftFrames).toBe(SNAPSHOT_COUNT)
-    expect(distances[0]).toBeCloseTo(SEPARATION, 6)
-    expect(harness.correctionDistance()).toBeCloseTo(SEPARATION, 6)
-    expect(warnSpy).toHaveBeenCalledWith(
-      '[PERF_WARNING] Physics Desync Detected',
-      expect.objectContaining({
-        correctionDistance: SEPARATION,
-        threshold: PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
-        sustainedFrames: 8,
-      }),
-    )
-    expect(perfWarnings(warnSpy).length).toBe(Math.floor(SNAPSHOT_COUNT / 8))
   })
 
   it('converges even when the input queue is never acked and replayed every snapshot', () => {
@@ -453,34 +448,31 @@ describe('visual correction converges the armed position error', () => {
     // The replay really ran — `pruneAcknowledgedInputs` found nothing to drop.
     expect(harness.context.pendingInputs.get(PLAYER_ID).length).toBe(TOTAL_FRAMES)
 
-    expectConvergence(distances)
-    expect(harness.correctionDistance()).toBeLessThan(
-      PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
-    )
+    // Idle inputs move nothing, so the replayed queue is a no-op and the body is
+    // still placed on the truth every snapshot.
+    for (const distance of distances) {
+      expect(distance).toBeLessThan(PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD)
+    }
   })
 
-  it('converges through a wall — the real collision resolver never reverts a correction', () => {
+  it("correction through a wall lands the body on the server's side", () => {
     // `freeplay_test` ships a north wall spanning z 13.5–14.5 on a floor whose
     // top is y 0 (see `CollisionAuthoritySystem.test.ts`). A standing capsule
     // rests at CENTRE y 1.0 (floor top + `PLAYER_STANDING_HALF_HEIGHT` — the
     // same stance server, camera and avatar use; this scenario stood at 0.8,
     // the old prediction-only half-height). Stand the client at z 13.0 and put
-    // the server at z 16.0, so the correction has to walk the body through
-    // 1 m of solid masonry.
-    const collision = new CollisionAuthoritySystem()
+    // the server at z 16.0, so the correction has to cross 1 m of solid masonry.
+
+    const client = { x: 0, y: 1, z: 13 }
+    const server = { x: 0, y: 1, z: 16 }
+    // The standing capsule, total height — the capsule the collision system
+    // is asked about, not the half height the entity stands at.
     const STANDING_CAPSULE_HEIGHT = PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT * 2
-    const client = { x: 2, y: 1, z: 13 }
-    const server = { x: 2, y: 1, z: 16 }
+    const collision = new CollisionAuthoritySystem()
 
     // The wall really is between them, and the client really is clear of it.
     expect(collision.isPositionValid(client, 0.4, { height: STANDING_CAPSULE_HEIGHT })).toBe(true)
     expect(collision.isPositionValid({ ...client, z: 14 }, 0.4, { height: STANDING_CAPSULE_HEIGHT })).toBe(false)
-    // The resolver REFUSES the step rather than sliding past or pushing the
-    // body back out: `resolveMovement` has no path that moves a body against
-    // the direction it was asked to go.
-    expect(
-      collision.resolveMovement(client, { x: 0, y: 0, z: 0.6 }, 0.4, { height: STANDING_CAPSULE_HEIGHT }).z,
-    ).toBe(0)
 
     const harness = createHarness({
       spawns: { client, server },
@@ -495,21 +487,15 @@ describe('visual correction converges the armed position error', () => {
 
     const distances = runCycles(harness, SNAPSHOT_COUNT)
 
-    // Prediction was genuinely blocked by the wall — the resolver refused the
-    // step rather than sliding or depenetrating, which is all it can do.
-    // The correction does not care: `applyPositionErrorDecay` never consults
-    // collision, so it walks the body through and closes the gap anyway.
-    expectConvergence(distances)
-
-    // It got THROUGH: past the far face of the wall (z 14.5), which is only
-    // reachable because the decay writes the entity without asking collision.
-    // It stops at the threshold rather than at the exact target — 3.8 cm short
-    // — which is the converged plateau, not a stall.
+    // The body is placed on the server's position — past the far face of the
+    // wall (z 14.5) — because the replay base is the server's transform and
+    // nothing between it and the entity asks collision whether the move was
+    // allowed. Same outcome the decay produced, one snapshot sooner.
+    for (const distance of distances) {
+      expect(distance).toBeLessThan(PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD)
+    }
     expect(harness.entity.getPosition().z).toBeGreaterThan(14.5)
-    expect(harness.entity.getPosition().z).toBeCloseTo(server.z, 1)
-    expect(harness.correctionDistance()).toBeLessThan(
-      PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
-    )
+    expect(harness.entity.getPosition().z).toBeCloseTo(server.z, 6)
   })
 })
 
@@ -660,48 +646,45 @@ describe('the in-flight backlog is not corrected', () => {
     expect(perfWarnings(warnSpy).length).toBe(0)
   })
 
-  it('still converges a genuine divergence through the backlog', () => {
+  it('corrects a genuine divergence through the backlog, on the first snapshot', () => {
     // The same snapshot, but the client is 3 m from where its prediction says
-    // it should be — a wrong origin. The correction must still happen; it is
-    // simply measured against the re-simulated target now.
+    // it should be — a wrong origin, the shape the join spawn bug had. The
+    // correction must still happen, and now it happens by the re-simulation
+    // placing the body there rather than by a decay window that never had the
+    // chance to run (20 snapshots/s at 100 ms of decay does not converge).
     const harness = createBacklogHarness(2)
     harness.entity.setPosition({ x: SERVER_SPAWN.x - 3, y: SERVER_SPAWN.y, z: SERVER_SPAWN.z })
-    queuePending(harness, 2)
+    queuePending(harness, 2, 2)
 
     harness.context.applyAuthoritativeSnapshot(makeSnapshot(harness, 1, 1))
 
     const runtime = harness.context.movementState.get(PLAYER_ID)
-    // The armed error is the move from the wrong position to the re-simulated
-    // one — 3 m plus the in-flight prediction, not 3 m of it.
-    const armed = Math.hypot(runtime.positionError.x, runtime.positionError.z)
-    expect(armed).toBeGreaterThan(3)
-    expect(runtime.sustainedHighDriftFrames).toBeGreaterThanOrEqual(1)
+    // Nothing is armed — the correction was applied, not scheduled.
+    expect(Math.hypot(runtime.positionError.x, runtime.positionError.z)).toBe(0)
+    // The residual the snapshot REPORTED is the move the body actually made:
+    // the 3 m to the server plus the two in-flight inputs it replayed.
+    expect(runtime.lastCorrectionDistance).toBeGreaterThan(3)
+    // And the body is standing where that re-simulation put it — not 3 m short
+    // of it and not dragged back to where it had been.
+    const settled = harness.entity.getPosition()
+    const offsetFromServer = Math.hypot(
+      settled.x - SERVER_SPAWN.x,
+      settled.z - SERVER_SPAWN.z,
+    )
+    // One input's worth of movement is the honest remainder: the server has not
+    // simulated one of the two inputs yet.
+    expect(offsetFromServer).toBeGreaterThan(0)
+    expect(offsetFromServer).toBeLessThan(0.4)
+    expect(runtime.sustainedHighDriftFrames).toBe(1)
 
-    // And the decay still closes it, exactly as before the change: monotone
-    // down to the threshold plateau. (`expectConvergence` cannot be reused
-    // here because it pins `distances[0]` to the bare separation, and the
-    // armed error legitimately carries the in-flight prediction on top.)
-    const distances = [armed]
-    for (let index = 1; index < SNAPSHOT_COUNT; index += 1) {
-      // Frames BETWEEN snapshots, so the decay the arming arms actually runs —
-      // production cadence (see `runCycles`).
-      for (let frame = 0; frame < SNAPSHOT_INTERVAL_FRAMES; frame += 1) {
-        updateNetworkSyncSystem(harness.context, DT)
-      }
-      harness.context.applyAuthoritativeSnapshot(makeSnapshot(harness, index + 1, index + 1))
-      const settledError = harness.context.movementState.get(PLAYER_ID).positionError
-      distances.push(Math.hypot(settledError.x, settledError.z))
-    }
-    for (let index = 1; index < distances.length; index += 1) {
-      if (distances[index - 1] >= PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD) {
-        expect(distances[index]).toBeLessThan(distances[index - 1])
-      } else {
-        expect(distances[index]).toBeCloseTo(distances[index - 1], 9)
-      }
-    }
-    expect(harness.correctionDistance()).toBeLessThan(
+    // The next snapshot, with the client now standing on its prediction, finds
+    // nothing to do.
+    harness.context.applyAuthoritativeSnapshot(makeSnapshot(harness, 2, 2))
+    const after = harness.context.movementState.get(PLAYER_ID)
+    expect(after.lastCorrectionDistance).toBeLessThan(
       PHYSICS_CONSTANTS.CLIENT_CORRECTION_THRESHOLD,
     )
+    expect(after.sustainedHighDriftFrames).toBe(0)
   })
 })
 

@@ -32,7 +32,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { buildStatusMovementModifier } from '../../server/src/gameplay/StatusRuntime';
-import { getMountedSpeedMultiplier, getMountVariantStats } from '../../packages/shared-contracts/src/gameplay/frontier-mounts';
+import { getMountedSpeedMultiplier, getMountVariantStats, MOUNT_VARIANTS } from '../../packages/shared-contracts/src/gameplay/frontier-mounts';
 
 const STRIDER = 'frontier-strider'; // baseSpeedMult 2.5
 const CHARGER = 'verdant-charger'; // baseSpeedMult 2.0
@@ -50,11 +50,20 @@ describe('the mounted speed multiplier', () => {
     // A hand-edited or future table entry must not produce a player who moves at
     // 0 (frozen, and indistinguishable from a bug in collision) or at Infinity
     // (rubber-bands through the world on the first snapshot).
-    for (const variant of getMountVariantStats(STRIDER as never) ? [] : []) {
-      void variant;
+    //
+    // This sweeps the REAL table, not a fixture: the case used to iterate a
+    // literal `[]` on both arms of a ternary, so its body could never run and
+    // the case passed on any table at all — including a corrupt one.
+    expect(MOUNT_VARIANTS.length).toBeGreaterThan(0);
+    for (const variant of MOUNT_VARIANTS) {
+      const multiplier = getMountedSpeedMultiplier(variant.variantId);
+
+      expect(Number.isFinite(multiplier), `${variant.variantId} resolved to ${multiplier}`).toBe(true);
+      expect(multiplier, `${variant.variantId} resolved to ${multiplier}`).toBeGreaterThan(0);
+      // The multiplier IS the table's number, so a rebalance cannot be answered
+      // by a different one.
+      expect(multiplier).toBe(variant.baseSpeedMult);
     }
-    expect(Number.isFinite(getMountedSpeedMultiplier(STRIDER))).toBe(true);
-    expect(getMountedSpeedMultiplier(STRIDER)).toBeGreaterThan(0);
   });
 
   it('composes as the server applies it', () => {

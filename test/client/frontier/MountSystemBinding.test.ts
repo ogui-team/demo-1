@@ -113,9 +113,9 @@ describe('MountSystem binds its ports without waiting for a context', () => {
    * Delta-measured on purpose: ambient handlers exist in this environment, and
    * the first assertion is that `bindPorts` added exactly one.
    */
-  function bind(system: MountSystem, ports: unknown, modifyPorts = false): EventListener {
+  function bind(system: MountSystem, ports: unknown): EventListener {
     const before = windowAdd.mock.calls.length;
-    system.bindPorts((modifyPorts ? ports : { ...(ports as Record<string, unknown>) }) as never);
+    system.bindPorts({ ...(ports as Record<string, unknown>) } as never);
     const added = windowAdd.mock.calls.slice(before).filter(([type]) => type === 'keydown');
     expect(added, 'bindPorts registered no keydown listener — Z does nothing').toHaveLength(1);
     return added[0]?.[1] as EventListener;
@@ -241,5 +241,94 @@ describe('MountSystem binds its ports without waiting for a context', () => {
 
     system.dispose();
     expect(system.getCapabilities().usesSystemContext).toBe(false);
+  });
+
+  /**
+   * THE MOUNTED FLAG IS CLEARED BY `MOUNT_DISMISSED`.
+   *
+   * `state.instanceId` is written in exactly one place — from a `MOUNT_STATE`
+   * snapshot — and the server never sends a snapshot whose instanceId is null.
+   * Dismissal is its own message, carrying no mount state at all, so unless
+   * something listens for it the flag outlives the mount: Z keeps taking the
+   * dismiss branch for the rest of the session, every later summon is answered
+   * `no-mount`, and the stamina bar never hides.
+   *
+   * This drives the REAL dispatch path (`mp.on('mount_dismissed', …)` →
+   * `handleMountDismissed`) rather than poking the field, because the listener
+   * itself was the missing thing.
+   */
+  it('clears the mounted flag when the server reports a dismissal', () => {
+    const system = new MountSystem(inertConfig());
+    const real = realPorts();
+    real.mp.playerId = 'player-1';
+    const pressZ = bind(system, real.ports);
+
+    const onState = real.mp.on.mock.calls.find(([event]) => event === 'mount_state')?.[1];
+    const onDismissed = real.mp.on.mock.calls.find(([event]) => event === 'mount_dismissed')?.[1];
+    expect(typeof onState).toBe('function');
+    // Without this listener the whole case is vacuous, so assert it exists first.
+    expect(typeof onDismissed).toBe('function');
+
+    // Mounted: the server's snapshot carries the instance id.
+    (onState as (event: unknown) => void)({
+      snapshot: {
+        instanceId: 'mount-1',
+        variantId: 'frontier-strider',
+        position: { x: 0, y: 1, z: 0 },
+        rotation: 0,
+        stamina: 100,
+        isGalloping: false,
+        summonCooldownMs: 0,
+      },
+    });
+
+    pressZ?.(new KeyboardEvent('keydown', { key: 'z' }));
+    expect(real.mp.sendMountDismiss).toHaveBeenCalledTimes(1);
+    expect(real.mp.sendMountSummon).not.toHaveBeenCalled();
+
+    // Dismissed — a broadcast for THIS player.
+    (onDismissed as (event: unknown) => void)({ playerId: 'player-1' });
+
+    // The flag is gone, so the same key is now a summon again.
+    real.mp.sendMountSummon.mockClear();
+    pressZ?.(new KeyboardEvent('keydown', { key: 'z' }));
+    expect(real.mp.sendMountSummon).toHaveBeenCalledTimes(1);
+    expect(real.mp.sendMountDismiss).toHaveBeenCalledTimes(1);
+
+    system.dispose();
+  });
+
+  it('ignores a dismissal broadcast for another player', () => {
+    // The dismiss is broadcast to every client. Clearing someone else's flag
+    // would leave the owner looking unmounted while the server still has them
+    // riding, so the next press summons a second mount.
+    const system = new MountSystem(inertConfig());
+    const real = realPorts();
+    real.mp.playerId = 'player-1';
+    const pressZ = bind(system, real.ports);
+
+    const onState = real.mp.on.mock.calls.find(([event]) => event === 'mount_state')?.[1];
+    const onDismissed = real.mp.on.mock.calls.find(([event]) => event === 'mount_dismissed')?.[1];
+
+    (onState as (event: unknown) => void)({
+      snapshot: {
+        instanceId: 'mount-1',
+        variantId: 'frontier-strider',
+        position: { x: 0, y: 1, z: 0 },
+        rotation: 0,
+        stamina: 100,
+        isGalloping: false,
+        summonCooldownMs: 0,
+      },
+    });
+    (onDismissed as (event: unknown) => void)({ playerId: 'someone-else' });
+
+    // Still mounted: the local flag was never touched.
+    real.mp.sendMountDismiss.mockClear();
+    pressZ?.(new KeyboardEvent('keydown', { key: 'z' }));
+    expect(real.mp.sendMountDismiss).toHaveBeenCalledTimes(1);
+    expect(real.mp.sendMountSummon).not.toHaveBeenCalled();
+
+    system.dispose();
   });
 });

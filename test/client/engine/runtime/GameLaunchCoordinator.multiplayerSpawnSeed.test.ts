@@ -24,7 +24,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { GameLaunchCoordinator } from '../../../../client/src/4-runtime/runtime/GameLaunchCoordinator'
+import { GameLaunchCoordinator, MAX_AUTHORITATIVE_SPAWN_RADIUS } from '../../../../client/src/4-runtime/runtime/GameLaunchCoordinator'
 import { AURELIA_STARTING_SPAWN } from '@shared/contracts'
 import { AURELIA_SPAWN_CLEARANCE, getAureliaTerrainHeight } from '../../../../client/src/4-runtime/runtime/coordinators/AureliaFrontierTerrain'
 
@@ -229,7 +229,10 @@ describe('the multiplayer launch seeds on the server\'s answer', () => {
 
     const position = placedPosition(result.calls)
     expect(Number.isFinite(position.x)).toBe(true)
-    expect(Math.hypot(position.x, position.y, position.z)).toBeLessThan(10_000)
+    // Asserted against the exported bound, not a re-typed 10_000: a literal here
+    // passes no matter where the real bound moves to, so the case could never
+    // observe the drift it exists to catch.
+    expect(Math.hypot(position.x, position.y, position.z)).toBeLessThan(MAX_AUTHORITATIVE_SPAWN_RADIUS)
     expect(result.calls.some((call) => call.name === 'markLaunchStep' && call.args[0] === 'multiplayer:spawnSeed:clientDefault')).toBe(true)
   })
 

@@ -307,7 +307,12 @@ describe('the ability system is WIRED, not merely constructed', () => {
  * could still disagree about how to COMBINE a mount with a status.
  */
 describe('the riding speed multiplier is composed into the movement modifier', () => {
-  /** Drive one gameplay frame and return the modifier the assembly published. */
+  /**
+   * Drive one gameplay frame and return the modifier the assembly published.
+   *
+   * Returns only the modifier: `config` and the raw `calls` array were part of
+   * the return value but no call site ever read them.
+   */
   function publishedModifier(mountVariant: string | null) {
     const config = makeConfig(mountVariant);
     const gameplayRuntime = registerGameplaySystem(config);
@@ -316,14 +321,14 @@ describe('the riding speed multiplier is composed into the movement modifier', (
     gameplayRuntime.update(1 / 60);
     const calls = (config.networkSyncSystem as { setDerivedStatusMovementModifier: ReturnType<typeof vi.fn> })
       .setDerivedStatusMovementModifier.mock.calls;
-    return { config, calls, last: calls[calls.length - 1] };
+    return calls[calls.length - 1];
   }
 
   it('publishes nothing for a player who is not riding', () => {
     // No mount and no status: the modifier must stay null, or a ×1 object gets
     // published every frame for nothing.
     effectSystem.active = [];
-    const { last } = publishedModifier(null);
+    const last = publishedModifier(null);
 
     expect(last?.[1]).toBeNull();
   });
@@ -333,7 +338,7 @@ describe('the riding speed multiplier is composed into the movement modifier', (
     // says so. Without this the server moves the player and the client does not,
     // which reads as a rubber-band on every step.
     effectSystem.active = [];
-    const { last } = publishedModifier('frontier-strider');
+    const last = publishedModifier('frontier-strider');
 
     expect(last?.[1]).not.toBeNull();
     expect((last?.[1] as { speedMultiplier: number }).speedMultiplier).toBe(2.5);
@@ -344,7 +349,7 @@ describe('the riding speed multiplier is composed into the movement modifier', (
     // The composition rule, on the predicting side. `min(0.5, 2.5)` would publish
     // 0.5 and a chilled rider would be slower than a chilled pedestrian.
     effectSystem.active = [{ templateId: 'status_chilled' }];
-    const { last } = publishedModifier('frontier-strider');
+    const last = publishedModifier('frontier-strider');
 
     expect((last?.[1] as { speedMultiplier: number }).speedMultiplier).toBeCloseTo(1.25, 5);
     effectSystem.active = [];
@@ -354,7 +359,7 @@ describe('the riding speed multiplier is composed into the movement modifier', (
     // A root roots, mounted or not — and it must still be PUBLISHED, because a
     // rider who is rooted in place is the case the server composes identically.
     effectSystem.active = [{ templateId: 'status_rooted' }];
-    const { last } = publishedModifier('frontier-strider');
+    const last = publishedModifier('frontier-strider');
 
     expect((last?.[1] as { blockMovement?: boolean }).blockMovement).toBe(true);
     expect((last?.[1] as { speedMultiplier: number }).speedMultiplier).toBe(0);
