@@ -277,16 +277,25 @@ left three 340-mob worlds ticking in the lobby ("2 mount rooms"). Fixed
 world saver flagged: it writes a room's save file on its periodic sweep and
 keeps it after the room ends, so a finished session leaves stale json behind.
 
-### The "straight into the world" flow (the MMORPG ask)
-Everything needed exists; it is a UI flow, not new infrastructure:
-`?autostart=join` already skips hosting and joins an existing room (with
-`allowLateJoin` it can join one in progress), `?serverWsUrl=`/`?serverHttpUrl=`
-pin the server, and the character sheet + `/auth/characters` already persist a
-server-side character. What is missing: a main-menu "Play Online" path that
-runs character selection and then joins the shared persistent frontier room
-without opening the server browser, plus a server-side guarantee that exactly
-one persistent frontier room exists to join (today the first player must host
-once, since an empty lobby has nothing to join).
+### The "straight into the world" flow (the MMORPG ask) — BUILT 2026-10-11
+`PLAY ONLINE` on the character screen (commit `ee48c8b`, deployed). One click
+after the character is committed: join the one shared persistent frontier room
+by **map** (not first-waiting, which would pick an arena), host it only when
+nobody has yet, and ready up on the player's behalf when it hosts — because
+the flow ends at a character screen and a lobby is never shown. The latch
+clears on failure so a later ordinary join is not readied silently.
+`MultiplayerRuntimeCoordinator.playOnline` is the entry; 4 new guard cases
+in its test file (join-by-map with a decoy arena, host fallback with
+persistent/name/mode, auto-ready on JOIN_ACK, latch-clear on disconnect).
+Mutation-checked. Deployed and verified against the live box.
+
+### Verifying a deployment — check EVERY chunk, not one file
+A string added to `MainMenu`/`MultiplayerRuntimeCoordinator` lands in
+**`runtime-systems.js`**, not `app-common.js` (the chunks are split by
+subsystem). My first check read `app-common.js`, concluded the build was
+stale, and rebuilt twice for nothing. `Get-ChildItem dist -File | % { … }`
+over every file is the honest check; a single-file grep is a probe that can
+only answer "not in this file".
 
 ## HOUSEKEEPING
 
