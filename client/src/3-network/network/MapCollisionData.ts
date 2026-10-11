@@ -207,9 +207,9 @@ function buildForestArenaSeededBoxes(sessionId: string, config: any): CollisionB
  * box-for-box, and `resolveMovement` has no escape from a box a player is
  * already inside. Sight geometry only, exactly like the server.
  */
-function buildAureliaFrontierLayout(sessionId: string): MapCollisionLayout {
+function buildAureliaFrontierLayout(mapId: string, sessionId: string): MapCollisionLayout {
   return {
-    mapId: AURELIA_FRONTIER_MAP_ID,
+    mapId,
     sessionId,
     // The level barrier: a player at |x| > 4900 is outside the world.
     bounds: { halfWidth: AURELIA_PLAYABLE_HALF, halfDepth: AURELIA_PLAYABLE_HALF },
@@ -246,7 +246,7 @@ export function getMapCollisionLayout(mapId: string, sessionId: string): MapColl
   // The client's comment there says the frontier's "buildings are not in
   // mapColliders.json"; this is the branch that makes that true on the client
   // too, rather than reading it as "unknown map".
-  if (isAureliaFrontierMap(mapId)) return buildAureliaFrontierLayout(sessionId);
+  if (isAureliaFrontierMap(mapId)) return buildAureliaFrontierLayout(mapId, sessionId);
 
   const mapConfig = config.maps[mapId];
   if (!mapConfig) {
