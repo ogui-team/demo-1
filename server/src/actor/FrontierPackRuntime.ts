@@ -680,7 +680,14 @@ export class FrontierPackRuntime {
       // Offset from the zone centre, so "wander" has somewhere to wander to.
       // Modulo, not random: reproducible for a given mob index.
       wanderPhase: ((index * 2.399963) % (Math.PI * 2)),
-      wanderRadius: 4 + ((index % 7) * 1.3),
+      // Radial ring width, and load-bearing against the separation floor rather
+      // than cosmetic. With the original 1.3 m step members sit only 1.3 m apart
+      // radially while resolveSeparation requires 3, so the pass shoves them off
+      // the very rings it is meant to protect: a probe put member 1 (authored ring
+      // 5.3 m) at 8.19 m, nearly 2 m out. Widening the step lets a member satisfy
+      // the floor WITHOUT leaving its ring — which is exactly what the radius test
+      // measures. The two changes are pinned by two different tests.
+      wanderRadius: 4 + ((index % 7) * 2.2),
       // Resolved here, once, because a mob's behaviour is a property of the
       // mob and not of the tick that happens to be looking at it.
       skillId: getPackSkillForArchetype(archetype.id),
@@ -947,6 +954,17 @@ export class FrontierPackRuntime {
   private resolveSeparation(): void {
     const list = [...this.mobs.values()];
     const MAX_NUDGE_METERS = 0.35;
+    //
+    // The floor every closer pair is pushed back out to, and the single knob
+    // that decides how densely a pack stands. It was a bare `2` in both the
+    // threshold and the push, so a patrol settled at exactly 2.00 m apart —
+    // min, median and max all identical — which reads as a clump however
+    // wide the formation underneath it is.
+    //
+    // MOB VS MOB ONLY: this pass never runs against a player, so raising it
+    // cannot stop a mob closing to `archetype.meleeRange`. It only decides
+    // how far apart the attackers stand while they do it.
+    const SEPARATION_TARGET_METERS = 3;
 
     for (let i = 0; i < list.length; i += 1) {
       const left = list[i];
@@ -957,7 +975,7 @@ export class FrontierPackRuntime {
         const dx = right.position.x - left.position.x;
         const dz = right.position.z - left.position.z;
         const distanceSq = dx * dx + dz * dz;
-        if (distanceSq > 4) continue;
+        if (distanceSq > SEPARATION_TARGET_METERS * SEPARATION_TARGET_METERS) continue;
 
         let nx: number;
         let nz: number;
@@ -972,7 +990,7 @@ export class FrontierPackRuntime {
           nz = Math.sin(angle) * MAX_NUDGE_METERS;
         } else {
           const distance = Math.sqrt(distanceSq);
-          const push = (2 - distance) * 0.5;
+          const push = (SEPARATION_TARGET_METERS - distance) * 0.5;
           if (push <= 0) continue;
 
           nx = (dx / distance) * Math.min(push, MAX_NUDGE_METERS);

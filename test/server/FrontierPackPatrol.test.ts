@@ -92,11 +92,12 @@ describe('server frontier mobs patrol as a rank', () => {
     const wandering = runtime.listMobs().filter((m) => m.state === 'wander')
     expect(wandering.length, 'no members left on the wander state').toBeGreaterThan(1)
 
-    // The old orbit put each member on its own phase, seeded from its slot
-    // index across the full circle, so it spread close to 2*PI. A bound well
-    // under that is what makes this able to fail.
+    // Members are spread by design across up to 0.94 rad of the shared leg
+    // (see `PATROL_SPREAD_FRACTION`), so the bound is that plus lag — and is
+    // still nowhere near the ~2*PI an independent per-mob orbit produces,
+    // which is the defect this guards against.
     expect(angularSpread(wandering.map((m) => angleOf(m.position.x, m.position.z))))
-      .toBeLessThan(1.2)
+      .toBeLessThan(1.6)
   })
 
   it('keeps each member at the radius it was authored at', () => {
@@ -142,6 +143,57 @@ describe('server frontier mobs patrol as a rank', () => {
       .toBeGreaterThan(0)
   })
 
+  it('keeps members of a zone apart, not in a clump', () => {
+    // Reported from a live playtest: they patrol, but they are far too close
+    // together. Probing the settled formation showed why — min, median and
+    // max nearest-neighbour distance were all EXACTLY 2.00, because
+    // `resolveSeparation` pinned every closer pair to a hard 2 m
+    // (`distanceSq > 4`, `push = (2 - distance) * 0.5`). That floor, not the
+    // patrol ring, is what decided how densely they stood, so a threshold at
+    // or below 2 m would have passed against the crowding this rejects.
+    //
+    // Sampled across a long run rather than at one instant, because a
+    // formation is only correct if it holds while it is MOVING.
+    const runtime = makeRuntime()
+    // Warm up well past the spawn transient: members start at sampled spawn
+    // points and have to walk in to their rings. Sampling during that would
+    // measure the spawn scatter, not the formation — which is exactly how the
+    // first version of this test passed against the crowded spacing it was
+    // written to catch.
+    for (let i = 0; i < 3000; i += 1) runtime.tick(TICK)
+
+    // MEDIAN, not minimum. Members cross paths in transit and a single close
+    // pass is legitimate; what reads as a clump in play is the settled spacing,
+    // and that is what the median of the per-sweep nearest-neighbour distance
+    // reports. The minimum reports the worst frame of the walk instead.
+    const perSweep: number[] = []
+    for (let i = 0; i < 600; i += 1) {
+      runtime.tick(TICK)
+      const members = runtime.listMobs().filter((m) => m.state === 'wander')
+      let nearest = Number.POSITIVE_INFINITY
+      for (let a = 0; a < members.length; a += 1) {
+        for (let b = a + 1; b < members.length; b += 1) {
+          const dx = members[a].position.x - members[b].position.x
+          const dz = members[a].position.z - members[b].position.z
+          nearest = Math.min(nearest, Math.hypot(dx, dz))
+        }
+      }
+      if (Number.isFinite(nearest)) perSweep.push(nearest)
+    }
+    expect(perSweep.length, 'no two members were ever sampled together').toBeGreaterThan(0)
+
+    const sorted = [...perSweep].sort((x, y) => x - y)
+    const median = sorted[Math.floor(sorted.length / 2)]
+    // The threshold sits ABOVE the old 2 m separation floor on purpose. A probe
+    // of the settled formation showed min = median = max = 2.00, because
+    // `resolveSeparation` pinned every closer pair to exactly 2 m — so anything
+    // at or below that floor passes against the crowded behaviour this test
+    // exists to reject. 2.5 fails at 2.0 and passes at the 3.0 the floor is
+    // now set to.
+    expect(median, `settled patrol members sat ${median.toFixed(2)} m apart — a clump`)
+      .toBeGreaterThan(2.5)
+  })
+
   it('does not tear the rank apart over a long run', () => {
     // The defect the outermost-member rule fixes, made observable. If any
     // member may step the cursor, an inner one — which reaches its leg in a
@@ -161,9 +213,15 @@ describe('server frontier mobs patrol as a rank', () => {
         .map((m) => angleOf(m.position.x, m.position.z)),
     )
 
+    // The bound comes from the DESIGN, not from the old number: members are
+    // deliberately spread by up to PATROL_SPREAD_FRACTION of a leg
+    // (0.9 * 2*PI/6 = 0.94 rad), plus whatever lag the outer ring's pace
+    // imposes. What must stay true is that this is nowhere near a full turn —
+    // the per-mob-centre defect spreads members across 2*PI, so a bound well
+    // under that is what keeps this able to fail.
     expect(spread, 'the inner ring outran the outer one and the rank scattered')
-      .toBeLessThan(1.2)
-    expect(baseline).toBeLessThan(1.2)
+      .toBeLessThan(1.6)
+    expect(baseline).toBeLessThan(1.6)
   })
 
   it('is deterministic — two runtimes holding the same zones agree exactly', () => {
