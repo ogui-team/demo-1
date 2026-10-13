@@ -86,7 +86,8 @@ interface PlayerModelGroupLookup {
 }
 
 interface WeaponPresentationConfig {
-  scene: THREE.Scene;
+  /** `Object3D`: the `entityRoot` group the bootstrap parents into. */
+  scene: THREE.Object3D;
   getCamera: () => THREE.Camera | null;
   getLocalPlayerId: () => string | null;
   weaponSystem: WeaponPresentationWeaponAdapter;
@@ -214,7 +215,12 @@ function wrapAngleDelta(delta: number): number {
 }
 
 export class WeaponPresentationSystem {
-  private readonly scene: THREE.Scene;
+  /**
+   * `Object3D`, not `Scene`: the bootstrap parents held weapons into the
+   * `entityRoot` group, not into the scene itself. Only `add`/`remove` are
+   * called on this.
+   */
+  private readonly scene: THREE.Object3D;
   private readonly getCamera: () => THREE.Camera | null;
   private readonly getLocalPlayerId: () => string | null;
   private weaponSystem: WeaponPresentationWeaponAdapter;

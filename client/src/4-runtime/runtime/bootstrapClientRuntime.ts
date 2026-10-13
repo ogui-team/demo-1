@@ -928,6 +928,29 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   audioSystem.setSystemContext(appSystemContext);
   pathfindingSystem.setSystemContext(appSystemContext);
   objectBehaviorSystem.setSystemContext(appSystemContext);
+
+  // ── THE SCENE, RESOLVED ONCE ─────────────────────────────────────────────
+  //
+  // `EngineBootstrapCore` creates a `THREE.Group` named 'entityRoot' and adds it
+  // to the scene (line 132). Everything the world parents — entities, level
+  // roots, view models — goes into that group, not into the scene directly, so
+  // a consumer that needs somewhere to `add()` takes the group.
+  //
+  // This used to live ~1600 lines further down, next to `FrontierPackPresenter`,
+  // and the four call sites above it referenced it before that declaration ran.
+  // In the bundle that compiles to `Cannot access 'Ei' before initialization` —
+  // the bootloader dies before a single frame, with no error naming the line.
+  // Resolved here, before the first use, exactly once.
+  const engineScene = Engine.getEngineScene()!;
+  const entityRootGroup = engineScene.getObjectByName("entityRoot") as THREE.Group | undefined;
+  /**
+   * Where world objects are parented. The fallback keeps this non-nullable: a
+   * caller `add()`s to it without checking. `Object3D` rather than
+   * `Group | Scene` is the honest type — both branches are Object3D, and the
+   * union existed only to satisfy the `??`.
+   */
+  const entityRoot: THREE.Object3D = entityRootGroup ?? engineScene;
+
   scriptedLevelSystem = new ScriptedLevelSystem({
     scene: entityRoot,
     prefabSystem,
@@ -2591,11 +2614,11 @@ const report = {
   // carrying pack snapshots by the time the director finishes building the
   // world, and a snapshot that arrives before the presenter exists is a mob
   // nobody ever draws.
-  const engineScene = Engine.getEngineScene()!;
-  const entityRoot = engineScene.getObjectByName('entityRoot') as THREE.Group | undefined ?? engineScene;
+  // `scene` is the scene itself and `entityRoot` is the group it parents
+  // bodies into — two different things, and the presenter declares both.
   const frontierPackPresenter = new FrontierPackPresenter({
-    scene: entityRoot,
-    entityRoot,
+    scene: engineScene,
+    entityRoot: entityRootGroup,
   });
   runtimeTeardownRegistry.register(frontierPackPresenter);
   // `MultiplayerClient.on` returns void, so the listener has to be torn down by

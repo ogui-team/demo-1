@@ -86,7 +86,12 @@ export interface PrefabPlacementSystemConfig {
   entityManager: EntityManagerAdapter;
   entityRenderer: EntityRendererAdapter;
   camera: THREE.Camera;
-  scene?: THREE.Scene;
+  /**
+   * `Object3D`, not `Scene`: the bootstrap passes the `entityRoot` group it
+   * parents placements into. `Engine.getEngineScene()` (line 535) still wins at
+   * runtime when present, so this is the fallback rather than the default.
+   */
+  scene?: THREE.Object3D;
   enableLogging?: boolean;
 }
 
@@ -165,7 +170,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   private readonly entityManager: EntityManagerAdapter;
   private readonly entityRenderer: EntityRendererAdapter;
   private readonly camera: THREE.Camera;
-  private readonly scene: THREE.Scene | null;
+  private readonly scene: THREE.Object3D | null;
   private readonly enableLogging: boolean;
   private readonly mouse = new THREE.Vector2();
   private readonly raycaster = new THREE.Raycaster();
