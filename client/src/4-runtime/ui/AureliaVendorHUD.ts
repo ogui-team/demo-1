@@ -203,8 +203,12 @@ export class AureliaVendorHUD {
     if (!this.goldHud) return;
     const snapshot = this.economy.getSnapshot();
     const learned = snapshot.learnedSkillIds.length;
+    // HUD-002: gold is an integer currency; never render its internal float. The
+    // tester read "63.141333 HP" off this counter — a raw float wearing an
+    // HP-shaped slot. Round it, and keep GOLD as the leading, unambiguous label.
+    const gold = Math.round(snapshot.gold);
     this.goldHud.textContent =
-      `GOLD ${snapshot.gold}   ·   ${snapshot.enemiesFarmed} felled`
+      `GOLD ${gold}   ·   ${snapshot.enemiesFarmed} felled`
       + (learned > 0 ? `   ·   ${learned} skill${learned === 1 ? '' : 's'}` : '');
   }
 
@@ -448,7 +452,8 @@ export class AureliaVendorHUD {
 /** Convenience export so callers can display the persistent gold readout. */
 export function getAureliaGoldHudText(economy: AureliaEconomyService): string {
   const snapshot = economy.getSnapshot();
-  return `GOLD ${snapshot.gold}`;
+  // HUD-002: integer currency, rounded for display — no raw float in the HUD.
+  return `GOLD ${Math.round(snapshot.gold)}`;
 }
 
 /** True when the local player is standing inside a vendor's interaction ring. */

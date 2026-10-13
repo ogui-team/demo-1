@@ -273,15 +273,13 @@ export class RuntimeOverlayCoordinator {
   }
 
   startRuntimeUi(): void {
-    const fullscreenParam = new URLSearchParams(this.config.search).get('fullscreen')?.toLowerCase();
-    const fullscreenDisabled = fullscreenParam === '0'
-      || fullscreenParam === 'false'
-      || fullscreenParam === 'off';
-    if (!fullscreenDisabled) {
-      this.requestBrowserFullscreen();
-    } else {
-      console.info('[RuntimeOverlayCoordinator] Browser fullscreen disabled by URL parameter');
-    }
+    // INIT-001: fullscreen is NEVER requested at startup. Automatic fullscreen
+    // is a user-gesture-only capability: the browser rejects an unsolicited
+    // request, and the old fallback that retried on the first pointerdown/keydown
+    // hijacked the player's very first interaction of the session to grab their
+    // viewport. The only path into fullscreen is now `DisplayController`'s
+    // gesture-gated `requestFullscreen()` (client/src/2-systems/render), called
+    // from whatever settings or menu control the player invokes.
     this.installRoundPhaseBanner();
     // Establish the initial app state before lazy UI loading can race debug autostart.
     if (this.config.engineController.is('boot')) {
@@ -312,29 +310,6 @@ export class RuntimeOverlayCoordinator {
       // TITAN bootloader fades out — no ESC press required on first load.
       coordinator.show();
     }, 'startRuntimeUi');
-  }
-
-  private requestBrowserFullscreen(): void {
-    if (typeof document === 'undefined' || typeof document.documentElement.requestFullscreen !== 'function') {
-      return;
-    }
-
-    const request = (): void => {
-      if (document.fullscreenElement) return;
-      void document.documentElement.requestFullscreen().catch(() => {
-        // Browsers require a user gesture for fullscreen. The gesture fallback
-        // below retries once on the first interaction without interrupting boot.
-      });
-    };
-
-    request();
-    const retry = (): void => {
-      request();
-      window.removeEventListener('pointerdown', retry);
-      window.removeEventListener('keydown', retry);
-    };
-    window.addEventListener('pointerdown', retry, { once: true, passive: true });
-    window.addEventListener('keydown', retry, { once: true });
   }
 
   registerLazyBindings(): void {

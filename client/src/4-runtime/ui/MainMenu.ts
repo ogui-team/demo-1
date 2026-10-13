@@ -403,14 +403,45 @@ export class MainMenu {
     this.deleteServerCharacter = fn;
   }
 
+  // ─── Pause-menu plumbing (UI-002) ──────────────────────────────
+  /**
+   * True when this menu was opened by Escape DURING a live match rather than at
+   * boot. A pause menu is a pure DOM overlay over a frozen frame: it takes no
+   * camera, starts no vista (the "second landscape" bug), activates no
+   * avatar-preview renderer, and tells the runtime to pause the game loop and
+   * hide the first-person viewmodel. Everything else about the menu is the same.
+   */
+  private asPauseMenu = false;
+  /** Called when a pause menu opens — the runtime pauses the loop + hides the viewmodel. */
+  private onPauseActive: (() => void) | null = null;
+  /** Called when a pause menu closes — the runtime resumes the loop. */
+  private onPauseInactive: (() => void) | null = null;
+
+  /**
+   * Injected by the runtime wiring (UICompositionCoordinator) that actually owns
+   * the game loop and the first-person viewmodel. The menu never reaches into the
+   * world itself — it just says "paused" / "resumed" and the boot layer does the
+   * work, which is the same injection contract every other menu capability uses.
+   */
+  setPauseHandlers(onPause: () => void, onResume: () => void): void {
+    this.onPauseActive = onPause;
+    this.onPauseInactive = onResume;
+  }
+
   // ─── Visibility ──────────────────────────────────────────────────
 
-  show(): void {
+  show(options?: { asPauseMenu?: boolean }): void {
     if (this._visible) return;
     this._visible = true;
     this.screen = 'root';
+    this.asPauseMenu = options?.asPauseMenu === true;
     setContext('ui');
-    getModeManager()?.setMenuPreviewActive(true);
+    // A pause menu must NOT activate the menu preview: that starts the identity
+    // system's own WebGL preview renderer, which would be a second renderer
+    // spinning up behind a pause overlay — the same class of defect as the vista.
+    if (!this.asPauseMenu) {
+      getModeManager()?.setMenuPreviewActive(true);
+    }
     this.setCustomizeActive(false);
     this.buildRootMenu();
     this.renderer.show();
@@ -419,6 +450,9 @@ export class MainMenu {
     // which is the normal case on the way back from the fly-through demo, where the
     // demo moved the camera somewhere else entirely and the mode is already `menu`.
     this.renderCurrent();
+    if (this.asPauseMenu) {
+      this.onPauseActive?.();
+    }
   }
 
   hide(options?: { preserveInputContext?: boolean }): void {
@@ -443,6 +477,12 @@ export class MainMenu {
     // loops writing one transform, only one frame wide instead of every frame. Whoever
     // takes the camera next owns putting it back.
     setFrontEndCameraMode('game');
+    // UI-002: dismissing a pause menu resumes the frozen match. Resetting the flag
+    // first makes the resume idempotent if hide() runs again before a fresh show.
+    if (this.asPauseMenu) {
+      this.asPauseMenu = false;
+      this.onPauseInactive?.();
+    }
     // The sheet is cached and reusable, so it is NOT disposed here: this runs on every
     // hide, including the ones that immediately re-show the menu, and destroying a
     // character form the player is one keypress away from returning to would throw away
@@ -1410,6 +1450,14 @@ export class MainMenu {
    * "the camera fights the menu" and never traced.
    */
   private applyScreenBackdrop(): void {
+    // UI-002: a pause menu is a pure DOM overlay and must NOT take the camera.
+    // Leaving the front-end mode at `game` keeps the frozen match exactly where
+    // the player left it — no re-pose, no new scene/camera — and crucially never
+    // sets `vista`, which is the assignment that starts LoginVista and paints the
+    // "second landscape" behind the menu on every in-game Escape.
+    if (this.asPauseMenu) {
+      return;
+    }
     // Composition BEFORE the mode, and that order is the whole point. `setFrontEndCameraMode`
     // notifies its listeners synchronously, and the vista's listener calls `start()` on the
     // frame it hears `'vista'`. So a composition set after this line would arrive one rebuild
@@ -1449,7 +1497,9 @@ export class MainMenu {
     this.renderer.clearBottomPanel();
     // The scrim matches the backdrop. A screen with the monolith behind it wants a scrim
     // thin enough to see it; every other screen has nothing behind it to protect.
-    this.renderer.setVistaBackdrop(this.wantsVistaBackdrop());
+    // A pause menu has nothing behind it but the frozen match, so it takes the flat
+    // menu scrim (UI-002) rather than the vista scrim.
+    this.renderer.setVistaBackdrop(this.asPauseMenu ? false : this.wantsVistaBackdrop());
 
     const screenTitle: Record<MenuScreen, string> = {
       root: 'NEXUS ENGINE',

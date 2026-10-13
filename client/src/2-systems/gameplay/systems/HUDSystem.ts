@@ -24,6 +24,13 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { OGUI, OGUI_SPACE, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import type { TropicalHorrorArchetypeDefinition } from '@engine/2-systems/ArchetypeDefinitions';
+import { levelForXp, xpThresholdForLevel, PROGRESSION_MAX_LEVEL } from '@shared/contracts';
+
+/**
+ * XP bar accent. Health is green, shield is blue, ammo is amber — XP is its own
+ * meter and needs its own colour, or it reads as a second health bar (HUD-003).
+ */
+const XP_BAR_FILL = '#9b6bff';
 
 interface HealthSystemAdapter {
   getHpFraction(entityId: string): number;
@@ -238,6 +245,9 @@ export class HUDSystem {
   private healthFill:       HTMLDivElement | null = null;
   private shieldBar:        HTMLDivElement | null = null;
   private shieldFill:       HTMLDivElement | null = null;
+  private xpBar:            HTMLDivElement | null = null;
+  private xpFill:           HTMLDivElement | null = null;
+  private xpText:           HTMLDivElement | null = null;
   private healthText:       HTMLDivElement | null = null;
   private healthAreaEl:     HTMLDivElement | null = null;
   private ammoEl:           HTMLDivElement | null = null;
@@ -1035,6 +1045,33 @@ export class HUDSystem {
     Object.assign(this.teamBarEl.style, { bottom: '86px', left: HUD_GUTTER });
     this.root.appendChild(this.teamBarEl);
 
+    // ── Centre-bottom: XP bar (current/max for the level, HUD-003)
+    this.xpBar = this._el('div', {
+      position: 'fixed', bottom: '148px', left: '50%',
+      transform: 'translateX(-50%)',
+      display: 'flex', flexDirection: 'column',
+      alignItems: 'center', gap: '4px',
+    });
+    this.xpText = this._el('div', {
+      color: OGUI.textSec, fontSize: '9px', letterSpacing: '1px',
+      fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+    });
+    this.xpText.textContent = '';
+    this.xpBar.appendChild(this.xpText);
+    const xpTrack = this._el('div', {
+      width: '200px', height: '4px', background: t.background,
+      border: `1px solid ${OGUI.borderDim}`, borderRadius: OGUI_RADIUS.sm,
+      overflow: 'hidden', position: 'relative',
+    });
+    this.xpFill = this._el('div', {
+      position: 'absolute', top: '0', left: '0',
+      height: '100%', width: '0%', background: XP_BAR_FILL,
+      transition: `width ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
+    });
+    xpTrack.appendChild(this.xpFill);
+    this.xpBar.appendChild(xpTrack);
+    this.root.appendChild(this.xpBar);
+
     document.body.appendChild(this.root);
 
     for (const [panelId, panel] of this.runtimePanelDefinitions.entries()) {
@@ -1190,6 +1227,40 @@ export class HUDSystem {
 
   // ─── Mode helpers ──────────────────────────────────────────────────────────
 
+  /**
+   * Centred XP bar (HUD-003). Reads the LOCAL player's `exp` + `level` from the
+   * authoritative `game.players` roster — the same roster the scoreboard reads —
+   * and turns the cumulative XP total into "progress within the current level"
+   * via the shared progression curve (`xpThresholdForLevel`), never a second copy
+   * of the numbers. `current = exp − floor(level)`, `max = floor(level+1) − floor(level)`.
+   */
+  private _updateXP(): void {
+    if (!this.xpFill || !this.xpText) return;
+    const raw = this.stateManager?.get?.('game.players');
+    // Guard the shape: this fires on EVERY `game.players` change, including the
+    // intermediate states before the roster is an array, and a throw here would
+    // take down the whole HUD rather than just leaving the bar empty.
+    const players: Array<{ id: string; level: number; exp: number }> = Array.isArray(raw) ? raw : [];
+    const me = players.find((p) => p.id === this.playerId);
+    if (!me || !Number.isFinite(me.level) || !Number.isFinite(me.exp)) {
+      this.xpText.textContent = '';
+      this.xpFill.style.width = '0%';
+      return;
+    }
+    const level = Math.max(1, Math.min(PROGRESSION_MAX_LEVEL, Math.floor(me.level)));
+    const exp = Math.max(0, Math.floor(me.exp));
+    const floor = xpThresholdForLevel(level);
+    const atCap = level >= PROGRESSION_MAX_LEVEL;
+    const ceil = xpThresholdForLevel(Math.min(level + 1, PROGRESSION_MAX_LEVEL));
+    const cur = Math.max(0, exp - floor);
+    const max = Math.max(1, ceil - floor);
+    const frac = atCap ? 1 : Math.min(1, cur / max);
+    this.xpFill.style.width = `${frac * 100}%`;
+    this.xpText.textContent = atCap
+      ? `LV ${level} · MAX`
+      : `LV ${level} · ${Math.round(cur)} / ${Math.round(max)} XP`;
+  }
+
   private _applyMode(): void {
     if (!this.root) return;
     const isPlay  = this.playerMode === 'play';
@@ -1228,6 +1299,7 @@ export class HUDSystem {
     showPlay(this.playerListEl,     isPlay || isSpec);
     showPlay(this.damageFlashEl,    isPlay || isSpec);
     showPlay(this.atmosphereEl,     isPlay || isSpec);
+    showPlay(this.xpBar,            isPlay);
 
     // The archetype badge is the one element whose visibility depends on BOTH
     // the mode and whether an archetype was ever set, so `_applyMode` owns it
@@ -1238,7 +1310,7 @@ export class HUDSystem {
 
     if (isEdit) this._updateEditorBadge();
     if (isSpec) this._updateSpectatorBanner();
-    if (isPlay) { this._updatePlayLayer(); this._updateTeamBar(); }
+    if (isPlay) { this._updatePlayLayer(); this._updateTeamBar(); this._updateXP(); }
 
     if (this.root) this.root.style.display = (isShown && this.visible) ? 'block' : 'none';
   }
@@ -1510,6 +1582,11 @@ export class HUDSystem {
     this.unsubs.push(this.stateManager.subscribe('hud.visible', (value) => {
       this._applyVisibilityState(Boolean(value));
     }));
+    // HUD-003: the XP bar reads the local player off the authoritative
+    // `game.players` roster, so it refreshes when that roster changes (level up,
+    // XP award, the roster first arriving).
+    this.unsubs.push(this.stateManager.subscribe('game.players', () => this._updateXP()));
+    this._updateXP();
 
     const currentMode = this._readStateValue('ui.hud.mode');
     if (currentMode !== undefined) {

@@ -1677,6 +1677,22 @@ export async function createRuntimeUiCompositionCoordinator(
       client: options.mpClient,
     },
     rendererRebind: options.rendererRebindService ?? undefined,
+    // UI-002: pausing the match for an in-game Escape overlay. The loop is stopped
+    // FIRST, because WeaponPresentationSystem.update() re-asserts
+    // `viewModelRoot.visible = true` every frame from the camera + held weapon — a
+    // viewmodel hide only sticks once nothing is ticking it (the "later pass undid
+    // it" trap). The anchor is then read while the resolver still returns it — it
+    // yields null once it is invisible — and hidden. Resume restarts the loop and
+    // lets update() re-evaluate visibility: a held weapon returns, an empty hand
+    // stays hidden, with no remembered "was visible" boolean to drift.
+    pauseGameplay: () => {
+      Engine.stopEngineLoop();
+      const anchor = options.worldRuntime.getWeaponViewModelAnchor();
+      if (anchor) anchor.visible = false;
+    },
+    resumeGameplay: () => {
+      Engine.startEngineLoop();
+    },
     mainMenu: {
       onLaunchMode: (modeId, launchOptions) => options.gameLaunchCoordinator.startLaunchMode(modeId, launchOptions),
       onLaunchMinecraftSlice: () => launchMinecraftSlice(),

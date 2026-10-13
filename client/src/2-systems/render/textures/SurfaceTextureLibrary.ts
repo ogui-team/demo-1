@@ -79,6 +79,19 @@ export const SURFACE_TEXTURE_FAMILIES: readonly SurfaceTextureFamily[] = [
   'water',
 ];
 
+/**
+ * Anisotropic filtering for every generated surface texture.
+ *
+ * The top of the useful 8–16x range. Generated surfaces are minified hard — the
+ * frontier ocean is a 10 km plane tiled against a 256px texture — and a hard
+ * value in this range is what keeps it from aliasing into moire at a grazing
+ * angle, after mipmaps have already done their part. WebGL clamps the value to a
+ * card's hardware maximum, so it is never rejected and never wasteful. A named
+ * constant (not an inline literal) so the range test can pin it and catch a
+ * regression back toward the moire-prone `4`.
+ */
+export const SURFACE_TEXTURE_ANISOTROPY = 16;
+
 export interface SurfaceTextureOptions {
   readonly family: SurfaceTextureFamily;
   /**
@@ -657,6 +670,16 @@ export function getSurfaceCanvas(options: SurfaceTextureOptions): HTMLCanvasElem
  * (rather than the `NearestFilter` used by the item-icon atlas) is correct
  * because a surface is viewed at an angle and minified hard, where a
  * point-sampled texture aliases badly.
+ *
+ * Anisotropy is set here too, at the top of the useful 8–16x range (16). The
+ * surfaces this library feeds are minified hard — the frontier ocean is a single
+ * 10 km plane tiled against a 256px texture, not a hand-placed decal — and that
+ * is precisely the grazing-angle case where mipmapping alone still aliases into
+ * moire. WebGL clamps the anisotropy parameter to the hardware maximum, so a
+ * value above what a card supports is clamped, never rejected and never wasteful;
+ * it does not grow past a card's limit the way it would if read from
+ * `capabilities` and clamped by hand. Keep it lower than 8 only for a reason, not
+ * for fear of the number.
  */
 export function getSurfaceTexture(options: SurfaceTextureOptions): THREE.CanvasTexture {
   const key = cacheKey(options);
@@ -669,7 +692,7 @@ export function getSurfaceTexture(options: SurfaceTextureOptions): THREE.CanvasT
   texture.wrapT = THREE.RepeatWrapping;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.anisotropy = 4;
+  texture.anisotropy = SURFACE_TEXTURE_ANISOTROPY;
   texture.needsUpdate = true;
   textureCache.set(key, texture);
   return texture;

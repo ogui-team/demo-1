@@ -157,9 +157,13 @@ export class Scoreboard {
     const round = (this.stateManager.get('game.round') as RoundState | undefined) ?? null;
 
     const seconds = round ? Math.max(0, Math.ceil(round.timeRemainingMs / 1000)) : 0;
+    // HUD-004: the mode word is read from `game.mode`, not hardcoded. A co-op
+    // frontier session used to read "FFA · …" — the free-for-all placeholder label
+    // next to a persistent world that has no kills to limit.
+    const modeLabel = Scoreboard._modeLabel(String(activeGameMode ?? ''));
     this.metaEl.textContent = round
-      ? `FFA   ·   Round ${round.roundNumber}   ·   ${String(round.status)}   ·   Kill limit ${round.killLimit}   ·   ${seconds}s`
-      : 'FFA   ·   Waiting for round data';
+      ? `${modeLabel}   ·   Round ${round.roundNumber}   ·   ${String(round.status)}   ·   Kill limit ${round.killLimit}   ·   ${seconds}s`
+      : `${modeLabel}   ·   Waiting for round data`;
 
     this.tableEl.textContent = '';
 
@@ -185,7 +189,7 @@ export class Scoreboard {
       // The leader's marker is a left rule, not a colour change on the text:
       // the text colour is already carrying the dead/alive state.
       const cells: Array<[string, 'left' | 'right']> = [
-        [`${player.name}${player.dead ? '  [dead]' : ''}`, 'left'],
+        [`${this._displayName(player)}${player.dead ? '  [dead]' : ''}`, 'left'],
         [String(player.kills), 'right'],
         [String(player.deaths), 'right'],
         [`${player.ping} ms`, 'right'],
@@ -198,6 +202,62 @@ export class Scoreboard {
       }
       this.tableEl.appendChild(row);
     });
+  }
+
+  /**
+   * A readable label for a mode id. The table once hardcoded "FFA" beside
+   * whatever mode was live, so a co-op frontier read as the free-for-all
+   * placeholder it is not (HUD-004). A known id maps to its display name; an
+   * unknown one is humanised (`split_mode` → `Split Mode`) rather than defaulted
+   * to a competitive label — a black-hole default to "FFA" is what hid the bug.
+   */
+  private static readonly MODE_LABELS: Readonly<Record<string, string>> = {
+    ffa: 'Free For All',
+    freeplay: 'Freeplay',
+    horde: 'Horde',
+    survival: 'Survival',
+    drift_bomb: 'Drift Bomb',
+    sandbox: 'Sandbox',
+  };
+
+  private static _modeLabel(mode: string): string {
+    const known = Scoreboard.MODE_LABELS[mode];
+    if (known) return known;
+    if (!mode) return 'Match';
+    return mode
+      .split(/[_\s]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+
+  /** The runtime player id of the local player; null before a session is live. */
+  private _resolveLocalId(): string | null {
+    const id = this.stateManager.get('players.local.id');
+    return typeof id === 'string' && id.length > 0 ? id : null;
+  }
+
+  /**
+   * The name shown for a row. A row whose `name` equals its own `id` carries the
+   * upstream id-fallback — a minted `guest_…` / `freeplay…` the player never
+   * typed, which is the literal "guest_xxx on the Tab scoreboard" (HUD-004). The
+   * LOCAL such row prefers the persisted session name (`players.local.name`); any
+   * other id-fallback row falls back to a stable short form of its id. A real
+   * name — from the server roster, which echoes the `profile.name` the menu sends
+   * on host/join — passes through untouched, so a signed-in co-op shows real
+   * names the moment the roster arrives.
+   */
+  private _displayName(player: PlayerRuntimeState): string {
+    const raw = typeof player.name === 'string' ? player.name.trim() : '';
+    if (raw && raw !== player.id) return raw;
+    if (player.id === this._resolveLocalId()) {
+      const session = this.stateManager.get('players.local.name');
+      if (typeof session === 'string' && session.trim() !== '' && session !== 'Player') {
+        return session.trim();
+      }
+      return 'You';
+    }
+    return player.id ? `Player ${player.id.slice(-4)}` : (raw || 'Player');
   }
 
   private renderDriftBomb(): void {
@@ -253,6 +313,15 @@ export class Scoreboard {
 
   private _attachState(): void {
     this.unsubscribeFns.push(this.stateManager.subscribe('game.players', () => {
+      if (this.visible) this.render();
+    }));
+    // The local row's name resolves from `players.local.id` / `.name`; when the
+    // session name lands after the roster does, the held scoreboard must refresh
+    // or it keeps the id it rendered first (HUD-004).
+    this.unsubscribeFns.push(this.stateManager.subscribe('players.local.id', () => {
+      if (this.visible) this.render();
+    }));
+    this.unsubscribeFns.push(this.stateManager.subscribe('players.local.name', () => {
       if (this.visible) this.render();
     }));
     this.unsubscribeFns.push(this.stateManager.subscribe('game.round', () => {

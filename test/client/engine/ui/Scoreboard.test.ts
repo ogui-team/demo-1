@@ -84,4 +84,47 @@ describe('Scoreboard', () => {
     scoreboard.destroy()
     expect(document.body.contains((scoreboard as any).root)).toBe(false)
   })
+
+  it('HUD-004: labels the meta with the live mode, not a hardcoded FFA', () => {
+    const state = new FakeStateManager({
+      'game.mode': 'aurelia_frontier_coop',
+      'game.players': [
+        { id: 'p1', name: 'Scout', kills: 0, deaths: 0, ping: 10, level: 3, health: 100, equipment: [], dead: false },
+      ],
+      'game.round': null,
+    })
+
+    const scoreboard = new Scoreboard(state as any)
+    scoreboard.show()
+    const text = document.body.textContent ?? ''
+    // The frontier co-op session must not read as the FFA competitive placeholder.
+    expect(text).not.toContain('FFA')
+    expect(text).toContain('Aurelia Frontier Coop')
+    scoreboard.destroy()
+  })
+
+  it('HUD-004: never surfaces a raw id; the local row shows the persisted session name', () => {
+    const state = new FakeStateManager({
+      'game.players': [
+        // Local player still carrying the upstream id-fallback name (name === id).
+        { id: 'guest_ab12', name: 'guest_ab12', kills: 1, deaths: 0, ping: 5, level: 2, health: 100, equipment: [], dead: false },
+        // A remote player with the same id-fallback shape.
+        { id: 'player_9999', name: 'player_9999', kills: 0, deaths: 1, ping: 40, level: 1, health: 0, equipment: [], dead: true },
+      ],
+      'players.local.id': 'guest_ab12',
+      'players.local.name': 'Rook',
+      'game.round': null,
+    })
+
+    const scoreboard = new Scoreboard(state as any)
+    scoreboard.show()
+    const table = (scoreboard as any).tableEl as HTMLElement
+    const text = table.textContent ?? ''
+    // The minted `guest_…`/`freeplay…` ids the player never typed must not appear.
+    expect(text).not.toContain('guest_ab12')
+    expect(text).not.toContain('player_9999')
+    // The LOCAL id-fallback row falls back to the persisted session name.
+    expect(text).toContain('Rook')
+    scoreboard.destroy()
+  })
 })
