@@ -1,0 +1,191 @@
+import * as THREE from 'three';
+
+/**
+ * AtmosphericSkyContract — data, uniforms, and weather presets for the Aurelia
+ * atmospheric night sky & volumetric cloud shader.
+ *
+ * This file holds NO GLSL and NO Three.js scene objects beyond the uniform
+ * carrier. It is the single vocabulary the shader and the coordinator share, so a
+ * new uniform is added in exactly one place and cannot drift from the GLSL that
+ * reads it. Everything here is PURE / deterministic — no `Math.random`, no wall
+ * clock (AGENTS.md §5); the coordinator feeds real values in from the game loop.
+ */
+
+/** Weather state identities. Each is a named, tuned starting point. */
+export type WeatherPresetId = 'clear_night' | 'overcast_mist' | 'storm_front' | 'lunar_eclipse';
+
+export interface WeatherPreset {
+  readonly id: WeatherPresetId;
+  readonly label: string;
+  /** Cloud field coverage [0..1]; drives the cloud threshold. */
+  cloudCoverage: number;
+  /** Cloud optical density [0..1]; multiplies extinction. */
+  cloudDensity: number;
+  /** Base scale of the cumulus layer in world units. */
+  cloudScale: number;
+  /** High cirrus veil amount [0..1]. */
+  cirrusAmount: number;
+  /** Persistent wind offset in the cloud plane, in world units (deterministic). */
+  wind: THREE.Vector2;
+  /** Precipitation [0..1]: darkens cloud edges and raises density. */
+  precipitation: number;
+  /** Star visibility [0..1]; a storm or eclipse dims the field. */
+  starVisibility: number;
+  /** Moon disc + corona visibility [0..1]; an eclipse dims it. */
+  moonVisibility: number;
+  /** Sky gradient + fog colours for this weather. */
+  skyTop: THREE.Color;
+  skyHorizon: THREE.Color;
+  fogColor: THREE.Color;
+  fogDensity: number;
+  /** Overall night brightness multiplier on the scattering term [0..~1]. */
+  nightAmbient: number;
+}
+
+/** Factories so each caller gets a fresh, mutable preset (no shared instances). */
+export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () => WeatherPreset>> = {
+  clear_night: () => ({
+    id: 'clear_night',
+    label: 'Clear Night',
+    cloudCoverage: 0.18,
+    cloudDensity: 0.5,
+    cloudScale: 1.0,
+    cirrusAmount: 0.15,
+    wind: new THREE.Vector2(0.6, 0.2),
+    precipitation: 0.0,
+    starVisibility: 1.0,
+    moonVisibility: 1.0,
+    skyTop: new THREE.Color(0x05060f),
+    skyHorizon: new THREE.Color(0x0a1024),
+    fogColor: new THREE.Color(0x0a1024),
+    fogDensity: 0.006,
+    nightAmbient: 1.0,
+  }),
+  overcast_mist: () => ({
+    id: 'overcast_mist',
+    label: 'Overcast Mist',
+    cloudCoverage: 0.72,
+    cloudDensity: 0.7,
+    cloudScale: 1.15,
+    cirrusAmount: 0.5,
+    wind: new THREE.Vector2(0.35, 0.5),
+    precipitation: 0.05,
+    starVisibility: 0.12,
+    moonVisibility: 0.35,
+    skyTop: new THREE.Color(0x11141c),
+    skyHorizon: new THREE.Color(0x1a1d26),
+    fogColor: new THREE.Color(0x1a1d26),
+    fogDensity: 0.014,
+    nightAmbient: 0.6,
+  }),
+  storm_front: () => ({
+    id: 'storm_front',
+    label: 'Storm Front',
+    cloudCoverage: 0.95,
+    cloudDensity: 1.0,
+    cloudScale: 0.9,
+    cirrusAmount: 0.8,
+    wind: new THREE.Vector2(1.4, 0.9),
+    precipitation: 0.9,
+    starVisibility: 0.0,
+    moonVisibility: 0.18,
+    skyTop: new THREE.Color(0x0a0a0d),
+    skyHorizon: new THREE.Color(0x14141a),
+    fogColor: new THREE.Color(0x14141a),
+    fogDensity: 0.02,
+    nightAmbient: 0.4,
+  }),
+  lunar_eclipse: () => ({
+    id: 'lunar_eclipse',
+    label: 'Lunar Eclipse',
+    cloudCoverage: 0.4,
+    cloudDensity: 0.45,
+    cloudScale: 1.05,
+    cirrusAmount: 0.3,
+    wind: new THREE.Vector2(0.3, -0.2),
+    precipitation: 0.0,
+    starVisibility: 0.85,
+    // The corona stays but the disc is masked — the phase slider drives the umbra.
+    moonVisibility: 0.9,
+    skyTop: new THREE.Color(0x070512),
+    skyHorizon: new THREE.Color(0x160a12),
+    fogColor: new THREE.Color(0x160a12),
+    fogDensity: 0.007,
+    nightAmbient: 0.9,
+  }),
+};
+
+/**
+ * The uniform names + value carriers. Declared ONCE, at material construction,
+ * and mutated afterwards via `.value`. GLSL reads exactly these identifiers — the
+ * fragment shader in `AtmosphericSkyShader` is the mirror of this list, and
+ * `AtmosphericSkyCoordinator` dispatches into it. A new value goes here, in the
+ * GLSL, and in `dispatch()` — never added to the uniforms object after
+ * construction (three uploads the keys it was built with; a later key is a silent
+ * no-op — see the note in PS1RenderingPipeline).
+ */
+export type AtmosphericSkyUniforms = Record<string, THREE.IUniform>;
+
+/** Build a fresh uniform map. Every value is deterministic / set by the coordinator. */
+export function buildAtmosphericSkyUniforms(): AtmosphericSkyUniforms {
+  return {
+    uTimeSeconds: { value: 0 },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    // Camera render-space position, updated each frame (dome is camera-anchored).
+    uCameraLocalPos: { value: new THREE.Vector3() },
+    // Unit direction vectors toward the sun + moon (from the shared celestial model).
+    uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
+    uMoonDirection: { value: new THREE.Vector3(0, -1, 0) },
+    uMoonPhase: { value: 0.5 }, // 0 new .. 0.5 full .. 1 new (north-lit crescent etc.)
+    uEclipseAmount: { value: 0 }, // 0 none .. 1 full
+    // Weather.
+    uCoverage: { value: 0.18 },
+    uDensity: { value: 0.5 },
+    uCloudScale: { value: 1.0 },
+    uCirrus: { value: 0.15 },
+    uWindOffset: { value: new THREE.Vector2(0, 0) },
+    uPrecipitation: { value: 0.0 },
+    uStarVisibility: { value: 1.0 },
+    uMoonVisibility: { value: 1.0 },
+    uNightAmbient: { value: 1.0 },
+    // Colour.
+    uSkyTop: { value: new THREE.Color(0x05060f) },
+    uSkyHorizon: { value: new THREE.Color(0x0a1024) },
+    uMoonColor: { value: new THREE.Color(0xdde6f2) },
+    uFogColor: { value: new THREE.Color(0x0a1024) },
+  };
+}
+
+/**
+ * Sun / moon direction vectors from a normalised time-of-day, in the engine's
+ * convention. PURE. The dome reads the same sun azimuth/elevation the world's
+ * directional light uses — so the sky and the shadows cannot disagree — and it
+ * creates NO light (the spec's "celestial handover"): the caller wires the shared
+ * time-of-day (server-authoritative once the global-time migration lands) in, and
+ * optionally points the actual directional light at this same vector.
+ *
+ * Convention matches `DayNightCycle.sampleDayNight`: sin(2π (t - 0.25)) elevation
+ * (sunrise 0.25 / noon 0.5 / sunset 0.75), azimuth rotates 360 over the day. The
+ * moon is the sun's antipode with a phase-progressed offset so it is up at night.
+ */
+export function computeSunMoonDirections(
+  timeOfDay: number,
+  out: { sunDirection: THREE.Vector3; moonDirection: THREE.Vector3 },
+): void {
+  const t = THREE.MathUtils.euclideanModulo(timeOfDay, 1);
+  const azimuthSun = THREE.MathUtils.degToRad(90 + t * 360);
+  const elevationSun = THREE.MathUtils.degToRad(72 * Math.sin(Math.PI * 2 * (t - 0.25)));
+  out.sunDirection.set(
+    Math.sin(azimuthSun) * Math.cos(elevationSun),
+    Math.sin(elevationSun),
+    Math.cos(azimuthSun) * Math.cos(elevationSun),
+  ).normalize();
+  // Moon is anti-solar with a slow phase rotation so the crescent advances.
+  const azimuthMoon = azimuthSun + Math.PI + t * Math.PI * 2 * 0.06;
+  const elevationMoon = -elevationSun;
+  out.moonDirection.set(
+    Math.sin(azimuthMoon) * Math.cos(elevationMoon),
+    Math.sin(elevationMoon),
+    Math.cos(azimuthMoon) * Math.cos(elevationMoon),
+  ).normalize();
+}

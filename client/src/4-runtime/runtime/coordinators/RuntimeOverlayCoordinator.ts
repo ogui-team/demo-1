@@ -28,6 +28,7 @@ import type { EditorMenu } from '../../editor/EditorMenu';
 import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
 import type { ClientWorldRuntimeCoordinator } from './ClientWorldRuntimeCoordinator';
 import { startDayNightCycle, readDayNightOptions } from './DayNightCycleRuntime';
+import { startAtmosphericSky, readAtmosphericSkyOptions } from './AtmosphericSkyRuntime';
 // Type-only, so it erases at compile time and adds no runtime edge to the
 // spawning system. Imported rather than restated: the inline copy of this shape
 // is what drifted out of sync with the implementation in the first place.
@@ -287,6 +288,10 @@ export class RuntimeOverlayCoordinator {
     // (driven by the fixed game-loop delta, not wall clock); unsubscribed on dispose
     // so a rebuilt engine does not leave a second driver running.
     this.runtimeDisposers.push(startDayNightCycle(readDayNightOptions(this.config.search)));
+    // Atmospheric night sky + volumetric clouds — OPT-IN via `?sky=1`
+    // (`?sky_weather=<id>&sky_time=<0..1>&sky_moon=<0..1>`). Off by default; the dome
+    // is camera-anchored (floating-origin safe) and its teardown runs on dispose.
+    this.runtimeDisposers.push(startAtmosphericSky(readAtmosphericSkyOptions(this.config.search)));
     // Establish the initial app state before lazy UI loading can race debug autostart.
     if (this.config.engineController.is('boot')) {
       Engine.setAppState('menu');
