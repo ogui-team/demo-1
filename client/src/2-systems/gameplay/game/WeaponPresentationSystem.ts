@@ -86,7 +86,16 @@ interface PlayerModelGroupLookup {
 }
 
 interface WeaponPresentationConfig {
-  scene: THREE.Scene;
+  /**
+   * Where a spawned viewmodel mesh is added.
+   *
+   * An `Object3D` rather than a `Scene` because this is only ever a parent for
+   * `add`/`remove` — and what it must be able to be is the `entityRoot` group,
+   * which is the thing the floating origin translates. Typing it as `Scene`
+   * forces a viewmodel onto the scene root, where it survives an origin rebase
+   * while every other object in the world moves with it.
+   */
+  scene: THREE.Object3D;
   getCamera: () => THREE.Camera | null;
   getLocalPlayerId: () => string | null;
   weaponSystem: WeaponPresentationWeaponAdapter;
@@ -214,7 +223,7 @@ function wrapAngleDelta(delta: number): number {
 }
 
 export class WeaponPresentationSystem {
-  private readonly scene: THREE.Scene;
+  private readonly scene: THREE.Object3D;
   private readonly getCamera: () => THREE.Camera | null;
   private readonly getLocalPlayerId: () => string | null;
   private weaponSystem: WeaponPresentationWeaponAdapter;

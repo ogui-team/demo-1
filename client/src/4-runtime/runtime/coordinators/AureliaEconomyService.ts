@@ -3,10 +3,11 @@
  *
  * A small, self-contained placeholder economy that reuses the existing
  * inventory stack rather than introducing a second currency system:
- *   â€¢ Gold is a real stackable inventory item (`gold_coin`).
- *   â€¢ Enemies drop gold on death through the existing loot pipeline.
- *   â€¢ Vendors buy and sell against the player's gold total.
- *   â€¢ Skills are unlockable with gold and grant passive stat modifiers.
+ *   • Gold is a COUNTER on the player, never a cell in the grid — the grid
+ *     converts any gold row it is handed into that counter and holds no gold.
+ *   • Enemies drop gold on death through the existing loot pipeline.
+ *   • Vendors buy and sell against the player's gold total.
+ *   • Skills are unlockable with gold and grant passive stat modifiers.
  *
  * Everything here is deterministic-friendly (no Date.now, no Math.random) and
  * fully disposable, so it can be torn down with the level like any other
@@ -15,10 +16,11 @@
 
 import { DAILY_WEAPON_STEP_PRICE_GOLD } from '../../../2-systems/gameplay/systems/frontier/FrontierQuestContent';
 // Imported as VALUES as well as re-exported, because this module CALLS
-// `isGoldItemId`, sums over `GOLD_ITEM_IDS`, and names `GOLD_ITEM_ID` in the drain
-// order below. A bare `export ... from` re-exports without putting a name in
-// scope â€” the same trap the terrain module's re-exports are already split around,
-// and the compiler finds it immediately.
+// `isGoldItemId` (the vendor's "cannot sell gold" guard) and names
+// `GOLD_ITEM_ID` in both gold entry points below. A bare `export ... from`
+// re-exports without putting a name in scope — the same trap the terrain
+// module's re-exports are already split around, and the compiler finds it
+// immediately.
 import { GOLD_ITEM_ID, GOLD_ITEM_IDS, isGoldItemId } from '@shared/contracts';
 
 /**
@@ -69,6 +71,14 @@ export { DAILY_WEAPON_STEP_PRICE_GOLD };
  */
 export { GOLD_ITEM_ID, GOLD_ITEM_IDS, isGoldItemId };
 
+/**
+ * Retained for the vendor and pickup paths that still price a stackable item.
+ *
+ * NOT a cap on the balance any more, and saying so is the point: gold is a
+ * counter, so there is no stack to cap. What this number still governs is the
+ * opposite direction — a row of gold arriving FROM the server is worth up to
+ * 999 coins, and the sweep floors it into the balance.
+ */
 export const GOLD_ITEM_MAX_STACK = 999;
 
 /**
@@ -76,7 +86,7 @@ export const GOLD_ITEM_MAX_STACK = 999;
  *
  * WHY THIS IS A LIST AND NOT A PREFIX TEST
  * ---------------------------------------
- * The server's `FrontierLootTable` pays ONLY the tiered ids â€” `gold_coin`
+ * The server's `FrontierLootTable` pays ONLY the tiered ids — `gold_coin`
  * appears in no drop table at all:
  *
  *   gold_small  weight 55   3-12      loot_low
@@ -87,24 +97,20 @@ export const GOLD_ITEM_MAX_STACK = 999;
  * They exist so a per-tier quantity fits in one weighted row. They are NOT four
  * currencies. The server has always summed all five (`GoldBalance.getGoldBalance`)
  * because a balance that only counted `gold_coin` would read ZERO for a player
- * holding 400 elite gold â€” and that is the most valuable money in the game.
+ * holding 400 elite gold — and that is the most valuable money in the game.
  *
- * This client read `countItem('gold_coin')` and nothing else. In singleplayer that
- * was merely harmless: no client loot table names a tiered id, so nothing could
- * ever produce one. In MULTIPLAYER it is a split brain on the same balance â€” the
- * server credits `gold_elite` into the grid and prices that player correctly,
- * while the client HUD reads `GOLD 0`, every vendor row says "Need more gold", and
- * the gold throw silently does nothing. Two numbers, never agreeing, and the
- * wrong one is the one on screen.
+ * This client now reads ONE number and the grid credits it from any of the
+ * five, so the membership test is what decides "is this money" and nothing
+ * downstream has to know which row it arrived as.
  *
  * A `startsWith('gold')` test would have "fixed" it and also admitted
  * `goldsmith_contract`, which is a quest item and not a wage. Five ids, spelled
  * out.
  *
- * MUST STAY IN STEP with `server/src/data/itemCatalog.ts` `GOLD_ITEM_IDS`. There
- * is no cross-boundary test that can enforce that â€” the two catalogs are separate
- * packages with separate build targets â€” so it is stated here as loudly as it can
- * be.
+ * MUST STAY IN STEP with `server/src/data/itemCatalog.ts` `GOLD_ITEM_IDS` — the
+ * wire form of a payout. There is no cross-boundary test that can enforce that
+ * — the two catalogs are separate packages with separate build targets — so it
+ * is stated here as loudly as it can be.
  */
 /** Vendor markup and cut, as fractions. */
 const VENDOR_BUY_RATE = 0.5;
@@ -374,8 +380,9 @@ export const EMPTY_AURELIA_MODIFIERS: AureliaEconomySnapshot['totalModifiers'] =
 
 /**
  * Owns gold totals, vendor stock, and learned skills. It deliberately does not
- * own the inventory: gold lives in the inventory stack, and this service only
- * reads and mutates it through the narrow adapter below.
+ * own the inventory: gold lives in the counter the grid keeps, and this service
+ * only reads and mutates it through the narrow adapter below. Items are the
+ * grid's business and are added and removed through the same adapter.
  */
 export class AureliaEconomyService {
   private readonly disposers: Array<() => void> = [];
@@ -419,41 +426,37 @@ export class AureliaEconomyService {
   }
 
   /**
-   * The player's balance, summed across EVERY gold denomination.
+   * The player's balance, in whole coins.
    *
-   * Not `countItem(GOLD_ITEM_ID)`: the server's loot tables pay only the tiered
-   * ids, so a multiplayer player holding `gold_elite` is genuinely rich while this
-   * method reports them as penniless. See `GOLD_ITEM_IDS`.
+   * ONE READ, not one per denomination, and that change is the point. This used
+   * to sum `getItemCount(id)` across `GOLD_ITEM_IDS` because the five ids were
+   * five rows in the grid; gold is a COUNTER now, so those five reads would be
+   * five reads of the same number and a player holding 100 gold would be billed
+   * 500 for a 120-gold skill. The denominations still exist on the wire — the
+   * server expresses a payout that way — and the grid converts each arriving
+   * row into the balance, which is why "which coin is it" is no longer a
+   * question the client needs to ask.
    *
-   * Reads the ADAPTER directly rather than going through the grid manager, because
-   * this service is bound to a narrow adapter and must not learn the concrete
-   * manager. A missing adapter is zero â€” same as an unbound grid, and the same
-   * direction as the pre-fix behaviour, so an unbound service cannot look rich.
+   * `gold_coin` is read because it is the denomination the grid credits: any of
+   * the five would answer identically, and the plain one is the honest name for
+   * "the money". A missing adapter is zero — same as an unbound grid, and the
+   * same direction as the pre-fix behaviour, so an unbound service cannot look
+   * rich.
    */
   getGold(): number {
     const adapter = this.inventoryAdapter;
     if (!adapter) return 0;
-    let total = 0;
-    for (const itemId of GOLD_ITEM_IDS) {
-      total += adapter.getItemCount(itemId);
-    }
-    return total;
+    return adapter.getItemCount(GOLD_ITEM_ID);
   }
 
   /**
    * Credit gold.
    *
-   * Always pays the DENOMINATION, never `GOLD_ITEM_ID`, because a payment made in
-   * one currency and later read across five must land in one of the five. Paying
-   * `gold_coin` here would reintroduce the split the moment the server pays out
-   * anything else.
-   *
-   * `gold_coin` first, and deliberately: it is the denomination singleplayer pays
-   * and the one a player is most likely to already be holding, so paying it first
-   * tops up (or empties) the row that already exists rather than opening a new
-   * one. All five denominations cap at 999 as of 2026-10-02, so this is a
-   * preference rather than a necessity â€” but `removeGold` drains in the same
-   * order, which is what makes a credit-then-debit round trip restore the grid.
+   * One currency, one payment. This pays `gold_coin`, which is the denomination
+   * the grid credits and the plain name for "the money"; the four tiered ids
+   * only exist so a per-tier QUANTITY fits in one weighted row on the server's
+   * drop table, and the grid converts whichever one arrives into the balance.
+   * Paying a tier here would be paying into a row that no longer exists.
    */
   private addGold(amount: number): boolean {
     if (amount <= 0) return true;
@@ -461,49 +464,28 @@ export class AureliaEconomyService {
   }
 
   /**
-   * Debit gold, drained across denominations.
+   * Debit gold, all-or-nothing.
    *
    * All-or-nothing: the balance is checked first and nothing is removed if the
-   * player is short. A partial debit that quietly charged 900 of a1,500 price
-   * would leave the player short of a charge they did not receive, and â€” because
-   * the grid would then disagree with what was charged â€” with no way to tell.
+   * player is short. A partial debit that quietly charged 900 of a 1,500 price
+   * would leave the player short of a charge they did not receive, and — because
+   * the balance would then disagree with what was charged — with no way to tell.
    *
-   * DRAIN ORDER: `gold_coin` FIRST, and that is a grid decision rather than a
-   * value one â€” `addItemLocal` tops up partial stacks before opening a new one, so
-   * emptying the denomination the player is most likely to already hold clears the
-   * most rows in the fewest removals. Mirrors `addGold`'s order, so a
-   * credit-then-debit round trip returns the grid to the shape it started in.
-   *
-   * All five denominations now cap at 999, so this order is a preference rather
-   * than a necessity. It is kept explicit because `GOLD_ITEM_IDS` expresses
-   * MEMBERSHIP and cannot express order â€” re-deriving this by sorting would
-   * silently re-decide it on the next refactor.
-   *
-   * An earlier version of this comment said "largest denomination first" and the
-   * code did something else â€” a comment/code contradiction that a test written
-   * from the comment faithfully caught. The test now pins the ORDER, not just the
-   * total, so the next reader cannot reintroduce the disagreement silently.
+   * ONE REMOVAL, AND THAT IS THE CHANGE. This used to drain five denominations
+   * in a fixed order because they were five rows: `gold_coin` first, because
+   * `addItemLocal` topped up partial stacks and emptying the row the player
+   * already held cleared the most cells. Gold is a COUNTER now, so the order
+   * was a property of a representation that no longer exists — and a loop over
+   * the five ids would have been five removals from one number, which reads as
+   * a drain schedule and is not one. The order is gone with the rows it
+   * ordered.
    */
   private removeGold(amount: number): boolean {
     if (amount <= 0) return true;
     const adapter = this.inventoryAdapter;
     if (!adapter) return false;
     if (this.getGold() < amount) return false;
-
-    let remaining = amount;
-    // Spelled out rather than derived from GOLD_ITEM_IDS: this is an ORDER that
-    // `GOLD_ITEM_IDS` (a membership list) cannot express, and re-deriving it by
-    // sorting would silently re-decide it on every refactor.
-    const order = [GOLD_ITEM_ID, 'gold_elite', 'gold_large', 'gold_medium', 'gold_small'];
-    for (const itemId of order) {
-      if (remaining <= 0) break;
-      const held = adapter.getItemCount(itemId);
-      if (held <= 0) continue;
-      const take = Math.min(held, remaining);
-      if (!adapter.removeItem(itemId, take)) return false;
-      remaining -= take;
-    }
-    return remaining <= 0;
+    return adapter.removeItem(GOLD_ITEM_ID, amount);
   }
 
   /** Credits gold for a farmed enemy. Returns the amount actually granted. */

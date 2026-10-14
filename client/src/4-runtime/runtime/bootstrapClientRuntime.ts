@@ -928,6 +928,25 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   audioSystem.setSystemContext(appSystemContext);
   pathfindingSystem.setSystemContext(appSystemContext);
   objectBehaviorSystem.setSystemContext(appSystemContext);
+  // The group every spawned thing is parented to, resolved once and read by every
+  // system below that has to add something to the scene.
+  //
+  // DECLARED HERE, at the top of the function's scene work, because it was
+  // declared 1,600 lines further down beside the only consumer that was written
+  // at the same time — and the four consumers above that line were then
+  // referencing a `const` inside its own temporal dead zone. That is a compile
+  // error rather than a runtime one, which is the good half: the other half is a
+  // system holding `undefined` as its scene and adding to nothing.
+  //
+  // A GROUP and not the scene, because this is what the floating origin moves:
+  // `RenderOriginShift` translates `entityRoot` by `-origin` every rebase, so
+  // anything parented to the scene root instead would sit a whole origin away
+  // from the geometry it is meant to stand on. Non-optional at the call sites
+  // because `EngineBootstrapCore` creates it before anything here runs — a
+  // missing group would mean the engine was never initialised, and `!` on
+  // `getEngineScene()` two lines up has already asserted that.
+  const engineScene = Engine.getEngineScene()!;
+  const entityRoot = engineScene.getObjectByName('entityRoot') as THREE.Group;
   scriptedLevelSystem = new ScriptedLevelSystem({
     scene: entityRoot,
     prefabSystem,
@@ -1178,7 +1197,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     entityManager: Engine.getEntityManager()!,
     entityRenderer: Engine.getEntityRenderer()!,
     camera: Engine.getEngineCamera()!,
-    scene: entityRoot,
+    // The engine scene, not `entityRoot`: this option is only a FALLBACK —
+    // `PrefabPlacementSystem` prefers `Engine.getEngineScene()` at both of its
+    // read sites (`activeScene`), so the constructor value is what it uses when
+    // the engine has no scene yet, and `entityRoot` is `undefined` there.
+    scene: engineScene,
     enableLogging: false,
   });
   const itemSpawnService = new ItemSpawnService({
@@ -2591,10 +2614,8 @@ const report = {
   // carrying pack snapshots by the time the director finishes building the
   // world, and a snapshot that arrives before the presenter exists is a mob
   // nobody ever draws.
-  const engineScene = Engine.getEngineScene()!;
-  const entityRoot = engineScene.getObjectByName('entityRoot') as THREE.Group | undefined ?? engineScene;
   const frontierPackPresenter = new FrontierPackPresenter({
-    scene: entityRoot,
+    scene: engineScene,
     entityRoot,
   });
   runtimeTeardownRegistry.register(frontierPackPresenter);

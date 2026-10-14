@@ -20,6 +20,7 @@
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import {
+  isGoldItemId,
   kindFitsSlot,
   normalizeEquipment,
   slotsForKind,
@@ -28,6 +29,37 @@ import {
   type EquipmentSlot,
   type ItemCategory,
 } from '@shared/contracts';
+
+// ─── Gold: a counter, not a cell ──────────────────────────────────────────────
+//
+// Gold is a NUMBER on the player, and it has been an inventory ITEM for as long
+// as this manager has existed. That was the whole bug: the frontier gold drop
+// table credits 8-26 coins per husk, every kill fires an inventory change, and a
+// currency that lives in cells spends the player's bag rows on being a wallet.
+// Nine kills filled a third of the grid with nine one-cell gold stacks, and the
+// one thing a currency must never do is compete with loot for space.
+//
+// What replaces it is a single integer balance on the manager. Every gold
+// denomination reads and writes that number, because `gold_small` and
+// `gold_elite` are one currency expressed in five row sizes — which is what the
+// server's own `GoldBalance` has always said. `countItem(gold_id)` therefore
+// returns the BALANCE for any gold id, and `addItem`/`removeItem` on a gold id
+// credit and debit it.
+//
+// THE MIGRATION IS A SWEEP, NOT A FIELD.
+// The server still credits gold as item rows, so the rows keep arriving on
+// `INVENTORY_SYNC`. `_absorbGoldIntoBalance` runs on every notify and converts
+// whatever is sitting in the grid into the balance, so the invariant holds on
+// BOTH sides: the grid never *holds* gold, and the counter never loses the gold
+// the server paid. A row that arrives is money that was just earned; a row that
+// is not there is money already moved. Neither is a loss.
+
+/** Coins a gold-denominated row is worth. Floor, always: a 0.4-coin row is a bug. */
+function goldRowCoins(item: { quantity: number }): number {
+  const quantity = Number(item.quantity);
+  if (!Number.isFinite(quantity) || quantity <= 0) return 0;
+  return Math.floor(quantity);
+}
 
 
 /**
@@ -1404,6 +1436,11 @@ export class InventoryGridManager {
   private serverBase: string;
   private systemContext: SystemContext | null = null;
   private offlineMode = false;
+  /**
+   * The player's gold, in coins. A COUNTER, never a cell — see the module
+   * header. Every denomination reads and writes this one number.
+   */
+  private goldBalance = 0;
 
   /** Guard against the double fire-and-forget in SessionLifecycleCoordinator. */
   private initInProgressForPlayer: string | null = null;
@@ -1952,6 +1989,30 @@ export class InventoryGridManager {
   }
 
   /**
+   * Drop an item's toolbar pin, so it is no longer bound to a key.
+   *
+   * The other half of a drag out of the hotbar. A toolbar slot is a PIN — an
+   * arrangement — and the item itself never leaves the grid, so "drag this back
+   * into the bag" has exactly one meaning: take the pin off. Without this the
+   * next sync re-pinned it and the item snapped back to the slot, which is what
+   * made the toolbar feel one-way.
+   *
+   * @returns true when a pin was actually removed.
+   */
+  unpinInstance(instanceId: string): boolean {
+    const inv = this.inventory;
+    if (!inv) return false;
+    let removed = false;
+    for (const [slot, pinned] of Object.entries(inv.toolbarPins)) {
+      if (pinned !== instanceId) continue;
+      delete inv.toolbarPins[slot];
+      removed = true;
+    }
+    if (removed) this._notify();
+    return removed;
+  }
+
+  /**
    * Last rejection the server reported, for a caller that wants to explain itself.
    *
    * Set by `handleMessage` on `INVENTORY_ERROR`. That message used to be emitted
@@ -2022,6 +2083,122 @@ export class InventoryGridManager {
       this._notify();
       return false;
     }
+  }
+
+  /**
+   * Exchange the grid positions of two items.
+   *
+   * WHY THIS EXISTS: `canPlace` refuses a cell another item already occupies, so
+   * dropping item A onto item B's cell did NOTHING — no swap, no move, no error.
+   * The drag looked broken in exactly the one case a player tries most often,
+   * which is rearranging a bag that is already full. A swap needs no free space
+   * at all: the two footprints exchange origins, so neither can overlap the
+   * other and neither can leave the grid.
+   *
+   * Both items keep their own size and quantity; only the origins move. The
+   * server has no swap message, so a connected session is told about it as the
+   * two moves it is made of — the same transport `moveItem` uses, and a server
+   * that refuses either one leaves the optimistic write for its next sync to
+   * repair, which is the contract every other mutation here already runs on.
+   *
+   * @returns false when either item is unknown, when they are the same item, or
+   *   when they already sit on each other's origin (a no-op is not a swap).
+   */
+  swap(sourceInstanceId: string, targetInstanceId: string): boolean {
+    const inv = this.inventory;
+    if (!inv) return false;
+    const source = inv.items.find((i) => i.instanceId === sourceInstanceId);
+    const target = inv.items.find((i) => i.instanceId === targetInstanceId);
+    if (!source || !target) return false;
+    if (source === target) return false;
+
+    const sourceX = source.gridX;
+    const sourceY = source.gridY;
+    const targetX = target.gridX;
+    const targetY = target.gridY;
+    // Same origin is a no-op, and reporting it as a successful swap would tell
+    // the caller a drag landed when nothing moved.
+    if (sourceX === targetX && sourceY === targetY) return false;
+
+    source.gridX = targetX;
+    source.gridY = targetY;
+    target.gridX = sourceX;
+    target.gridY = sourceY;
+    this._notify();
+
+    if (this.socket !== null) {
+      this.socket.sendMove(source.instanceId, source.gridX, source.gridY);
+      this.socket.sendMove(target.instanceId, target.gridX, target.gridY);
+    }
+    return true;
+  }
+
+  /**
+   * The item whose footprint covers a cell, or null when the cell is free.
+   *
+   * Read by the drop handler, which has a CELL (from the ghost's snap position)
+   * and needs to know what it is about to land on. `canPlace` answers "is this
+   * cell free" but not "who is standing there", and a swap needs the who.
+   */
+  itemAtCell(gridX: number, gridY: number): GridItem | null {
+    const inv = this.inventory;
+    if (!inv) return null;
+    for (const item of inv.items) {
+      const def = this.catalog.get(item.itemId);
+      const width = def?.gridW ?? 1;
+      const height = def?.gridH ?? 1;
+      if (gridX >= item.gridX && gridX < item.gridX + width
+        && gridY >= item.gridY && gridY < item.gridY + height) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Drop onto a CELL, swapping with whatever is there.
+   *
+   * The one call a drop handler needs, and the reason it is not two calls: the
+   * caller must not have to decide between "move" and "swap" — that decision is
+   * exactly the one that was made wrong, by refusing the move when the cell was
+   * occupied. It is made here, once, where the answer is knowable.
+   *
+   * @returns false when the source is unknown or the cell is out of bounds.
+   */
+  dropAtCell(instanceId: string, gridX: number, gridY: number): boolean {
+    const inv = this.inventory;
+    if (!inv) return false;
+    const source = inv.items.find((i) => i.instanceId === instanceId);
+    if (!source) return false;
+    const def = this.catalog.get(source.itemId);
+    if (!def) return false;
+    if (gridX < 0 || gridY < 0 || gridX + def.gridW > inv.cols || gridY + def.gridH > inv.rows) return false;
+
+    const occupant = this.itemAtCell(gridX, gridY);
+    // Occupied by the dragged item itself (its own footprint covers the cell):
+    // nothing to do, and a swap with itself is refused by `swap` anyway.
+    if (occupant && occupant.instanceId === instanceId) return false;
+    if (!occupant) {
+      // Free cell, and not the cell it already sits on.
+      if (source.gridX === gridX && source.gridY === gridY) return false;
+      return this._moveWithoutServer(source, gridX, gridY);
+    }
+    return this.swap(source.instanceId, occupant.instanceId);
+  }
+
+  /**
+   * The local half of a move, for a cell that needs no server round-trip.
+   *
+   * Split out of `moveItem` because that method is async and server-facing by
+   * design, and `dropAtCell` needs the synchronous answer for the free-cell
+   * case. Sends the same `sendMove` a connected session expects.
+   */
+  private _moveWithoutServer(item: GridItem, toX: number, toY: number): boolean {
+    item.gridX = toX;
+    item.gridY = toY;
+    this._notify();
+    this.socket?.sendMove(item.instanceId, toX, toY);
+    return true;
   }
 
   /**
@@ -2170,10 +2347,66 @@ export class InventoryGridManager {
   }
 
   /**
+   * Consume one of a stack, and say what was consumed.
+   *
+   * The inventory half of "Use" — the manager takes the item, and the EFFECT is
+   * not this file's business: it emits `INVENTORY_ITEM_USED` on the bus so
+   * whatever owns health, ammo or stamina can answer it. That split is the whole
+   * reason this method exists rather than a heal call: the grid runs in modes
+   * with no health system at all, and a `Use` that did nothing there would be
+   * the same silent no-op as the right-click menu was.
+   *
+   * WHO MAY BE USED: a consumable. `ItemInfo.type` is the category union, so
+   * this is an allowlist and not a blacklist — an unknown category cannot be
+   * accidentally consumable, which is the direction that fails safely.
+   *
+   * Returns the item id that was consumed, or null when nothing was.
+   */
+  useItem(instanceId: string): string | null {
+    const inv = this.inventory;
+    if (!inv) return null;
+    const item = inv.items.find((i) => i.instanceId === instanceId);
+    if (!item) return null;
+    const def = this.catalog.get(item.itemId);
+    if (!def || def.type !== 'consumable') return null;
+
+    // One out of the stack, and the stack leaves the grid when it empties. A
+    // `quantity: 0` row is a cell that renders nothing and can never be
+    // collected, which is worse than no row at all.
+    item.quantity -= 1;
+    if (item.quantity <= 0) {
+      inv.items = inv.items.filter((i) => i.instanceId !== instanceId);
+      pruneEquipmentToOwnedItems(inv);
+      pruneToolbarPinsToOwnedItems(inv);
+    }
+    syncEquippedFlags(inv);
+    projectLegacyFields(inv);
+    this._notify();
+
+    gameBus.emit('INVENTORY_ITEM_USED', {
+      itemId: item.itemId,
+      instanceId,
+      remaining: Math.max(0, item.quantity),
+    });
+    return item.itemId;
+  }
+
+  /**
+   * True when this item may be consumed by "Use".
+   *
+   * Read by the context menu so it can show or hide the entry, and by the same
+   * menu's guard so the two can never disagree about what a consumable is.
+   */
+  isConsumable(instanceId: string): boolean {
+    const item = this.inventory?.items.find((i) => i.instanceId === instanceId);
+    if (!item) return false;
+    return this.catalog.get(item.itemId)?.type === 'consumable';
+  }
+
+  /**
    * Remove (drop) an item entirely.
    * Applies optimistically with a server revert fallback.
    */
-
   async dropItem(instanceId: string): Promise<boolean> {
     if (!this.playerId || !this.inventory) {
       console.warn('[InventoryGridManager.dropItem] Cannot drop - no playerId or inventory');
@@ -2306,6 +2539,12 @@ export class InventoryGridManager {
    * optimistic entry is reverted.
    */
   async giveItem(itemId: string, quantity = 1): Promise<boolean> {
+    // Gold goes to the counter, and deliberately BEFORE the playerId guard: the
+    // counter is local player state with nothing to ask a server for, so a gold
+    // payout must not fail because the grid was never initialised. It is also
+    // before the `/inventory/give` round-trip below, which is admin-gated and
+    // would revert the grant.
+    if (isGoldItemId(itemId)) return this.addGold(quantity) > 0;
     if (!this.playerId) {
       console.warn('[InventoryGridManager.giveItem] playerId not set - inventory not initialized yet');
       return false;
@@ -2398,10 +2637,99 @@ export class InventoryGridManager {
 
   /** Total quantity of an item across every stack. */
   countItem(itemId: string): number {
+    // GOLD IS READ BEFORE THE NULL-INVENTORY CHECK, and the order is the fix for
+    // a bug this file introduced on its first attempt: `countItem` used to gate on
+    // `if (!this.inventory) return 0` first, so a gold balance in a session where
+    // the grid was never materialised read as ZERO. Gold is a counter and has no
+    // grid to be in, so it cannot depend on one existing — and "the player has no
+    // money yet" is the one reading a player is guaranteed to notice.
+    if (isGoldItemId(itemId)) return this.getGold();
     if (!this.inventory) return 0;
     return this.inventory.items
       .filter((item) => item.itemId === itemId)
       .reduce((total, item) => total + item.quantity, 0);
+  }
+
+  // ── Gold ───────────────────────────────────────────────────────────────────
+  //
+  // The five entry points the economy service, the pickup service, the vendor
+  // HUD and the gold-bag throw all go through. None of them touches a cell.
+
+  /** The player's gold, in whole coins. */
+  getGold(): number {
+    return this.goldBalance;
+  }
+
+  /**
+   * Credits gold. Returns the amount that actually landed, so a caller holding
+   * a bag can tell a full purse from an empty one.
+   *
+   * Floored on the way in: a roll that produces 8.6 coins is 8 coins, and the
+   * alternative is a currency that slowly accumulates a fractional remainder
+   * until a price check fails for reasons no log can explain.
+   */
+  addGold(amount: number): number {
+    if (!Number.isFinite(amount) || amount <= 0) return 0;
+    const coins = Math.floor(amount);
+    if (coins <= 0) return 0;
+    this.goldBalance += coins;
+    this._notify();
+    return coins;
+  }
+
+  /** True when the player holds at least `amount` whole coins. */
+  hasGold(amount: number): boolean {
+    if (!Number.isFinite(amount) || amount <= 0) return true;
+    return this.goldBalance >= Math.floor(amount);
+  }
+
+  /**
+   * Debits gold, all-or-nothing. Returns false and changes nothing when the
+   * player is short — a partial spend would leave the grid and the purse
+   * disagreeing about a purchase the player did not receive.
+   */
+  spendGold(amount: number): boolean {
+    if (!Number.isFinite(amount) || amount <= 0) return true;
+    const coins = Math.floor(amount);
+    if (coins <= 0) return true;
+    if (this.goldBalance < coins) return false;
+    this.goldBalance -= coins;
+    this._notify();
+    return true;
+  }
+
+  /**
+   * Converts every gold ROW in the grid into balance.
+   *
+   * Called from `_notify`, which is the single choke point every inbound
+   * inventory passes through — the initial fetch, the offline seed, an
+   * `INVENTORY_SYNC`, and every optimistic response. That is deliberate: the
+   * sweep has to run wherever gold can appear, and "wherever gold can appear"
+   * proved to be every path that assigns `this.inventory`.
+   *
+   * Idempotent by construction — with no gold rows present it does nothing at
+   * all — so a second notify costs one `Array.filter` skip rather than a second
+   * credit. THIS IS THE PART THAT MUST NOT DOUBLE-PAY: the sweep ADDS to the
+   * balance and REMOVES the rows in the same pass, so the same row can never be
+   * counted twice.
+   */
+  private _absorbGoldIntoBalance(): void {
+    const inv = this.inventory;
+    if (!inv || inv.items.length === 0) return;
+    let absorbed = 0;
+    for (const item of inv.items) {
+      if (!isGoldItemId(item.itemId)) continue;
+      absorbed += goldRowCoins(item);
+    }
+    if (absorbed === 0) return;
+    inv.items = inv.items.filter((item) => !isGoldItemId(item.itemId));
+    // A gold row can be equipped or pinned in a grid written before this sweep
+    // existed, and a stale reference is a slot that renders an item nobody owns.
+    pruneEquipmentToOwnedItems(inv);
+    pruneToolbarPinsToOwnedItems(inv);
+    syncEquippedFlags(inv);
+    projectLegacyFields(inv);
+    this.goldBalance += absorbed;
   }
 
   /**
@@ -2428,6 +2756,14 @@ export class InventoryGridManager {
    */
   addItemLocal(itemId: string, quantity = 1): number {
     if (quantity <= 0) return quantity;
+    // Gold is a counter. Credited here, at the one place every grant funnels
+    // through — the pickup service, a vendor payout, an elite's walk-over — so
+    // no caller can accidentally open a cell for it. Returns the REMAINDER, so
+    // a gold grant that lands reports zero.
+    if (isGoldItemId(itemId)) {
+      const credited = this.addGold(quantity);
+      return Math.max(0, Math.floor(quantity) - credited);
+    }
     if (!this.inventory) {
       this.inventory = this.buildOfflineInventory(this.playerId || 'local_offline', []);
       this.offlineMode = true;
@@ -2438,7 +2774,8 @@ export class InventoryGridManager {
     if (!def) return quantity;
 
     let remaining = quantity;
-    // Top up partial stacks first so gold does not sprawl across the grid.
+    // Top up partial stacks first, so a second bandage joins the first rather
+    // than opening a second cell for itself.
     for (const item of this.inventory.items) {
       if (item.itemId !== itemId || item.quantity >= def.maxStack) continue;
       const room = def.maxStack - item.quantity;
@@ -2472,7 +2809,12 @@ export class InventoryGridManager {
    * instance) from the end of the list. Returns false when there is not enough.
    */
   removeItemLocal(itemId: string, quantity = 1): boolean {
-    if (!this.inventory || quantity <= 0) return true;
+    if (quantity <= 0) return true;
+    // Gold spends from the balance, not from a stack. The all-or-nothing check
+    // lives in `spendGold`, so a short purse changes nothing — the same
+    // contract the grid path had, read from the number instead of the rows.
+    if (isGoldItemId(itemId)) return this.spendGold(quantity);
+    if (!this.inventory) return false;
     if (this.countItem(itemId) < quantity) return false;
 
     let remaining = quantity;
@@ -2700,6 +3042,10 @@ export class InventoryGridManager {
 
   private _notify(): void {
     if (!this.inventory) return;
+    // BEFORE the payload is built and before any callback runs: a subscriber
+    // that reads gold from the grid must not see a row, and a subscriber that
+    // reads the balance must already include it.
+    this._absorbGoldIntoBalance();
     gameBus.emit('stateMutation', {
       source: 'inventoryGridManager',
       path: `inventory.grid.${this.inventory.playerId}`,
