@@ -149,7 +149,8 @@ import { parseGameplayDebugAutostart } from './bootstrap/runtimeAutostart';
 import { wireAbilityVfxBindings, wireLootDropAudioBinding } from './bootstrap/runtimeVfxBindings';
 import { wireInitialMapSync } from './bootstrap/runtimeContentSync';
 import { DODStateBridge } from './bootstrap/DODStateBridge';
-import { TitanBenchmarkOverlay } from '../diagnostics/debug/TitanBenchmarkOverlay';
+// NOTE: TitanBenchmarkOverlay is NOT imported statically. It is dynamically
+// imported behind `?bench=1` below, so a normal boot never bundles it.
 import { createEditorAuthorityCoordinator, createRuntimeDiagnosticsCoordinator } from './bootstrap/coordinatorFactories';
 import { PublicSystemRegistry } from '../../1-kernel/core/PublicSystemRegistry';
 import { PublicEventBus } from '../../1-kernel/core/PublicEventBus';
@@ -3754,14 +3755,34 @@ const report = {
 
   bootstrapDebugTestEntitiesIfEnabled();
 
-  // TODO: Temporarily disabled TITAN Benchmark Overlay for Phase 5 gameplay
-  // const benchmarkOverlay = new TitanBenchmarkOverlay();
-  // const kernel = kernelMovementIntegration.getKernel();
-  // const dummyEnemySystem = kernelMovementIntegration.getDummyEnemySystem();
-  // benchmarkOverlay.setKernel(kernel);
-  // benchmarkOverlay.setDummyEnemySystem(dummyEnemySystem);
-  // kernel.setDummyEnemySystem(dummyEnemySystem);
-  // Re-enable with: window.__benchmarkOverlay = benchmarkOverlay;
+  // ── TITAN Benchmark Overlay ──────────────────────────────────────────────
+  // Opt-in via `?bench=1`, re-enabled here after being parked behind a TODO
+  // for Phase 5. The overlay is the frontier stress harness (spawn presets,
+  // BITE export, kernel tick metrics) rebuilt as touch-only controls, so a
+  // run can be driven from a tablet against a live session with no keys.
+  //
+  // The import is DYNAMIC and inside the branch for the same reason as the
+  // `?test=crowd` suite above: a normal boot must not import, construct or
+  // subscribe a benchmark overlay it will never open, and the static import
+  // that used to sit at the top of this module is gone.
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('bench') === '1') {
+    void import('../diagnostics/debug/TitanBenchmarkOverlay')
+      .then(({ TitanBenchmarkOverlay }) => {
+        const benchmarkOverlay = new TitanBenchmarkOverlay();
+        const kernel = kernelMovementIntegration.getKernel();
+        const dummyEnemySystem = kernelMovementIntegration.getDummyEnemySystem();
+        benchmarkOverlay.setKernel(kernel);
+        benchmarkOverlay.setDummyEnemySystem(dummyEnemySystem);
+        kernel.setDummyEnemySystem(dummyEnemySystem);
+        // Parked on `window` so the console can drive it (and so the F12
+        // runbook can say `__benchmarkOverlay.setStatus('wave 2')`).
+        (window as any).__benchmarkOverlay = benchmarkOverlay;
+        console.log('[TitanBenchmark] Overlay ready — ?bench=1. Collapsed to the BENCH button; tap to expand.');
+      })
+      .catch((error) => {
+        console.error('[TitanBenchmark] failed to load overlay', error);
+      });
+  }
 
   // v0.1.4 Kernel Validation Test - DOD_HealthBufferTest.ts auto-registers global __DODHealthBufferTest
   if (typeof process !== 'undefined' && process.env.NODE_ENV !== 'production') {

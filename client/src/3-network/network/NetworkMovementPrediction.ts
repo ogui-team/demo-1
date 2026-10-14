@@ -479,11 +479,21 @@ export function applyInput(params: ApplyInputParams): void {
   const sprintSpeedMultiplier = resolveSprintSpeedMultiplier(sprintRequested);
   const sprintAccelerationMultiplier = resolveSprintAccelerationMultiplier(sprintRequested);
   const crouchSpeedMultiplier = crouchRequested ? 0.5 : 1;
+  // Analog stick magnitude. Default 1 (full speed) when absent — keyboard
+  // input, an older emitter, or a replay — because "no magnitude" means "the
+  // input has no analog dimension", NOT "stand still". The server's
+  // `sanitizePlayerInput` clamps the SAME field into the same 0..1 range, so
+  // prediction and authority read one definition of it; a client that scaled
+  // speed while its authority did not would drift and reconcile forever.
+  const rawAnalogMagnitude = input.moveMagnitude;
+  const analogMagnitude = typeof rawAnalogMagnitude === 'number' && Number.isFinite(rawAnalogMagnitude)
+    ? Math.min(1, Math.max(0, rawAnalogMagnitude))
+    : 1;
   const speed = Number.isFinite(tuning.maxSpeed)
-    ? Math.max(0, tuning.maxSpeed * sprintSpeedMultiplier * crouchSpeedMultiplier)
+    ? Math.max(0, tuning.maxSpeed * sprintSpeedMultiplier * crouchSpeedMultiplier * analogMagnitude)
     : 0;
   const acceleration = Number.isFinite(tuning.acceleration)
-    ? Math.max(0, tuning.acceleration * sprintAccelerationMultiplier * crouchSpeedMultiplier)
+    ? Math.max(0, tuning.acceleration * sprintAccelerationMultiplier * crouchSpeedMultiplier * analogMagnitude)
     : 0;
   const jumpPressed = jumpRequested && !runtime.jumpRequested;
   runtime.sprintRequested = sprintRequested;

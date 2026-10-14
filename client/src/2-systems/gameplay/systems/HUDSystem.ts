@@ -153,6 +153,105 @@ type PanelAnchor = 'topLeft' | 'topCenter' | 'topRight' | 'bottomLeft' | 'bottom
 const HUD_GUTTER = '14px';
 const HUD_GUTTER_STACK = '46px';
 
+// ─── HUD auto-scale ───────────────────────────────────────────────────────────
+//
+// The HUD geometry is authored in px against a reference viewport, because a
+// HUD is the one part of a game that should NOT reflow: the health bar sits
+// where the player's thumb expects it. What it must do instead is SCALE, so a
+// phone gets the same layout at 62% while a desktop keeps the design 1:1.
+//
+// WHY THE SCALE IS BAKED INTO THE PX VALUES AND NOT A CSS `calc(var(--…))`
+// ------------------------------------------------------------------------
+// `calc(14px * var(--hud-scale, 1))` is the obvious way to write this, and it
+// is what was tried first: jsdom's `cssstyle` REJECTS `calc()` on `width`,
+// `right`, `fontSize`, `padding`, `border` and `borderRadius` (it accepts it on
+// `min-width` alone), so every geometry assertion in the HUD suites would read
+// back `''` and the whole HUD would be unverifiable under test. Baking the
+// multiplied px into the inline style keeps every value a plain px string —
+// assertable at any scale, and byte-identical to today's output at scale 1.
+//
+// WHY 1.0 IS THE CEILING AND NOT A FLOOR
+// --------------------------------------
+// A HUD scaled UP reads as a cartoon overlay; one scaled down reads as the same
+// design on a smaller screen. Upscaling also breaks the corner budgets — the
+// ADMIN button's `right: 176px` lives in `AdminPanelUI` and does not know this
+// scale exists — so the ceiling is 1.0 and the floor (0.62) is what a phone
+// needs to keep its thumb zones clear.
+
+/** Shortest viewport dimension the HUD geometry is designed against. */
+export const HUD_REFERENCE_MIN_DIM = 720;
+
+/** Smallest scale applied, so a small phone keeps readable hit areas. */
+export const HUD_SCALE_MIN = 0.62;
+
+/** Largest scale applied: the design size. Never upscaled. */
+export const HUD_SCALE_MAX = 1;
+
+/**
+ * The HUD scale for a viewport, from its SHORTEST dimension.
+ *
+ * The shortest dimension is the one that matters: landscape on a phone is
+ * 390px tall, and that height is what the health/ammo panels and the touch
+ * sticks are actually fighting over. A non-finite or zero viewport (a DOM shim,
+ * a headless harness with no layout) returns 1 rather than collapsing the HUD.
+ */
+export function computeHudScale(viewportWidth: number, viewportHeight: number): number {
+  const minDim = Math.min(viewportWidth, viewportHeight);
+  if (!Number.isFinite(minDim) || minDim <= 0) return 1;
+  const raw = minDim / HUD_REFERENCE_MIN_DIM;
+  return Math.min(HUD_SCALE_MAX, Math.max(HUD_SCALE_MIN, raw));
+}
+
+/**
+ * The style properties whose px tokens are multiplied by the HUD scale.
+ *
+ * A whitelist rather than "every value", because multi-token values exist:
+ * `border: 1px solid rgba(...)` and `boxShadow: 0 2px 10px rgba(...)` carry px
+ * that SHOULD scale, while `transform: translateX(-50%)` and
+ * `background: radial-gradient(...)` carry coordinates that must NOT (the
+ * crosshair is centred by that transform, and scaling it would move the aim
+ * point off screen centre).
+ */
+const HUD_SCALABLE_PROPS: ReadonlySet<string> = new Set([
+  'width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight',
+  'top', 'left', 'right', 'bottom', 'inset',
+  'fontSize', 'letterSpacing', 'lineHeight',
+  'padding', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+  'margin', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
+  'gap', 'rowGap', 'columnGap',
+  'border', 'borderWidth', 'borderTopWidth', 'borderRightWidth',
+  'borderBottomWidth', 'borderLeftWidth',
+  'borderRadius', 'outline', 'outlineWidth', 'outlineOffset',
+  'flexBasis', 'textIndent', 'boxShadow', 'textShadow',
+]);
+
+/**
+ * Multiply every px token in a style value by `scale`.
+ *
+ * Identity at scale 1 — the early return is the reason every existing HUD
+ * pixel assertion still passes untouched. Numbers pass through as scaled
+ * numbers (the whitelist caller only ever sends px-valued numbers, and a
+ * unitless property is not in the whitelist).
+ */
+export function scaleCssText(value: string | number, scale: number): string | number {
+  if (scale === 1) return value;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.round(value * scale) : value;
+  }
+  return value.replace(/(-?\d*\.?\d+)px/g, (_match, px: string) => `${Math.round(Number.parseFloat(px) * scale)}px`);
+}
+
+/**
+ * True when a style property carries geometry that scales with the HUD.
+ *
+ * Exported for the anchor helper below and for tests that want to assert the
+ * whitelist has not quietly grown a coordinate (a `transform` in this set would
+ * de-centre the crosshair).
+ */
+export function isHudScalableStyleProp(prop: string): boolean {
+  return HUD_SCALABLE_PROPS.has(prop);
+}
+
 /**
  * The one border the eye should follow around the HUD: a hairline plus a drop
  * that lifts the panel off the 3D scene behind it.
@@ -164,25 +263,28 @@ const HUD_GUTTER_STACK = '46px';
 const PANEL_BOX_SHADOW = '0 2px 10px rgba(0, 0, 0, 0.55)';
 
 /** Positions a panel against one edge without repeating the same string 6×. */
-function anchorPanel(el: HTMLElement, anchor: PanelAnchor): void {
+function anchorPanel(el: HTMLElement, anchor: PanelAnchor, scale: number = 1): void {
   const style = el.style;
+  const gutter = scaleCssText(HUD_GUTTER, scale) as string;
   switch (anchor) {
     case 'topLeft':
-      Object.assign(style, { top: HUD_GUTTER, left: HUD_GUTTER });
+      Object.assign(style, { top: gutter, left: gutter });
       return;
     case 'topCenter':
-      Object.assign(style, { top: HUD_GUTTER, left: '50%', transform: 'translateX(-50%)' });
+      Object.assign(style, { top: gutter, left: '50%', transform: 'translateX(-50%)' });
       return;
     case 'topRight':
-      Object.assign(style, { top: HUD_GUTTER, right: HUD_GUTTER });
+      Object.assign(style, { top: gutter, right: gutter });
       return;
     case 'bottomLeft':
-      Object.assign(style, { bottom: HUD_GUTTER, left: HUD_GUTTER });
+      Object.assign(style, { bottom: gutter, left: gutter });
       return;
     case 'bottomRight':
-      Object.assign(style, { bottom: HUD_GUTTER, right: HUD_GUTTER });
+      Object.assign(style, { bottom: gutter, right: gutter });
       return;
     case 'centerTop':
+      // A percentage, not a px offset: this one is viewport-relative by design
+      // and must NOT be multiplied by the scale.
       Object.assign(style, { top: '13%', left: '50%', transform: 'translateX(-50%)' });
       return;
   }
@@ -279,6 +381,17 @@ export class HUDSystem {
   private visible:           boolean = false;
   private mounted:           boolean = false;
 
+  /**
+   * Current HUD scale, from `computeHudScale`. Baked into every px value at
+   * element-creation time (see the auto-scale block near `HUD_GUTTER`), so a
+   * scale change is a DOM REBUILD, not a re-style.
+   */
+  private hudScale:          number = 1;
+  /** Debounce handle for the viewport-resize rebuild. */
+  private scaleRebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Scale changes smaller than this do not justify a rebuild. */
+  private readonly scaleRebuildEpsilon = 0.02;
+
   // State
   private fps:               number = 0;
   private fpsTimer:          number = 0;
@@ -348,17 +461,37 @@ export class HUDSystem {
         visible: this.visible,
         playerMode: this.playerMode,
         playerId: this.playerId,
+        hudScale: this.hudScale,
       },
     };
+  }
+
+  /** The scale the HUD geometry is currently baked at (1 = design size). */
+  getHudScale(): number {
+    return this.hudScale;
   }
 
   // ─── Lifecycle ─────────────────────────────────────────────────────────────
 
   mount(): void {
     if (this.mounted) return;
+    this.hudScale = computeHudScale(
+      typeof window !== 'undefined' ? window.innerWidth : 0,
+      typeof window !== 'undefined' ? window.innerHeight : 0,
+    );
     this._buildDOM();
     this._attachStateSubscriptions();
     this.mounted = true;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this.onViewportResize);
+      this.unsubs.push(() => {
+        window.removeEventListener('resize', this.onViewportResize);
+        if (this.scaleRebuildTimer !== null) {
+          clearTimeout(this.scaleRebuildTimer);
+          this.scaleRebuildTimer = null;
+        }
+      });
+    }
   }
 
   unmount(): void {
@@ -370,6 +503,47 @@ export class HUDSystem {
     this.runtimePanelHostEl = null;
     this.runtimePanelElements.clear();
     this.mounted = false;
+  }
+
+  /**
+   * Viewport resize → HUD scale. Debounced, because a drag-resize fires this
+   * per pixel and each scale step is a full DOM rebuild; a rotation or a
+   * windowed/phone switch fires it once and must land on the next frame.
+   *
+   * The epsilon matters as much as the debounce: without it, a 1px nudge that
+   * moves the scale by 0.001 rebuilds the HUD for no visible change, and the
+   * rebuild drops the damage-flash opacity and the notification text.
+   */
+  private onViewportResize = (): void => {
+    if (!this.mounted) return;
+    if (this.scaleRebuildTimer !== null) clearTimeout(this.scaleRebuildTimer);
+    this.scaleRebuildTimer = setTimeout(() => {
+      this.scaleRebuildTimer = null;
+      if (!this.mounted) return;
+      const next = computeHudScale(window.innerWidth, window.innerHeight);
+      if (Math.abs(next - this.hudScale) < this.scaleRebuildEpsilon) return;
+      this.hudScale = next;
+      this.rebuildScaledDom();
+    }, 120);
+  };
+
+  /**
+   * Rebuild the HUD DOM at the current scale.
+   *
+   * `_buildDOM` reassigns every element reference and ends with `_applyMode`,
+   * so mode, visibility, the external crosshair suppression and the runtime
+   * panels all come back from the fields that already own them — the rebuild
+   * deliberately holds no state of its own. Subscriptions are NOT re-attached:
+   * they live in `this.unsubs` and outlive the DOM.
+   */
+  private rebuildScaledDom(): void {
+    if (!this.mounted) return;
+    const previousRoot = this.root;
+    if (previousRoot?.parentElement) {
+      previousRoot.parentElement.removeChild(previousRoot);
+    }
+    this.root = null;
+    this._buildDOM();
   }
 
   show(): void {
@@ -734,7 +908,7 @@ export class HUDSystem {
       boxShadow: PANEL_BOX_SHADOW,
       minWidth: '168px',
     });
-    anchorPanel(healthArea, 'bottomLeft');
+    anchorPanel(healthArea, 'bottomLeft', this.hudScale);
     this.healthAreaEl = healthArea;
     healthArea.dataset['hud'] = 'health';
 
@@ -817,7 +991,7 @@ export class HUDSystem {
       boxShadow: PANEL_BOX_SHADOW,
       minWidth: '132px',
     });
-    anchorPanel(ammoArea, 'bottomRight');
+    anchorPanel(ammoArea, 'bottomRight', this.hudScale);
     this.ammoAreaEl = ammoArea;
     ammoArea.dataset['hud'] = 'ammo';
 
@@ -875,7 +1049,10 @@ export class HUDSystem {
     });
     // Sits BELOW the editor badge rather than on top of it: both are
     // top-left, and the badge is the one that must never be covered.
-    Object.assign(this.debugEl.style, { top: HUD_GUTTER_STACK, left: HUD_GUTTER });
+    Object.assign(this.debugEl.style, {
+      top: scaleCssText(HUD_GUTTER_STACK, this.hudScale) as string,
+      left: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+    });
     this.debugEl.textContent = 'FPS: --';
     this.root.appendChild(this.debugEl);
 
@@ -906,7 +1083,7 @@ export class HUDSystem {
       fontFamily: OGUI.font,
       boxShadow: PANEL_BOX_SHADOW,
     });
-    anchorPanel(this.playerListEl, 'topRight');
+    anchorPanel(this.playerListEl, 'topRight', this.hudScale);
     // Named like the other `_hud_*` anchors so the corner budget can be asserted
     // from outside — `test/client/engine/ui/HUDCornerBudget.test.ts` reads this
     // element and the ADMIN button together, because a budget only held by two
@@ -928,7 +1105,10 @@ export class HUDSystem {
       pointerEvents: 'none',
     });
     // Below the player list, which is what occupies the top-right corner.
-    Object.assign(this.runtimePanelHostEl.style, { top: HUD_GUTTER_STACK, right: HUD_GUTTER });
+    Object.assign(this.runtimePanelHostEl.style, {
+      top: scaleCssText(HUD_GUTTER_STACK, this.hudScale) as string,
+      right: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+    });
     this.root.appendChild(this.runtimePanelHostEl);
 
     // ── Centre-top: notification
@@ -952,7 +1132,7 @@ export class HUDSystem {
       pointerEvents: 'none',
       maxWidth: 'min(520px, 60vw)',
     });
-    anchorPanel(this.notificationEl, 'centerTop');
+    anchorPanel(this.notificationEl, 'centerTop', this.hudScale);
     this.root.appendChild(this.notificationEl);
 
     // ── Play layer: round timer + kills (top-centre)
@@ -961,7 +1141,7 @@ export class HUDSystem {
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       gap: '2px', pointerEvents: 'none',
     });
-    anchorPanel(this.playLayerEl, 'topCenter');
+    anchorPanel(this.playLayerEl, 'topCenter', this.hudScale);
     const timerEl = this._el('div', {
       color: t.text, fontSize: '16px', fontWeight: 'bold',
       letterSpacing: '4px',
@@ -1004,7 +1184,7 @@ export class HUDSystem {
       display: 'none',
       boxShadow: PANEL_BOX_SHADOW,
     });
-    anchorPanel(this.editorBadgeEl, 'topLeft');
+    anchorPanel(this.editorBadgeEl, 'topLeft', this.hudScale);
 
     const badgeHeading = this._el('div', { letterSpacing: '2px' });
     badgeHeading.textContent = 'Editor Mode';
@@ -1031,7 +1211,7 @@ export class HUDSystem {
       fontFamily: OGUI.font, display: 'none',
       boxShadow: PANEL_BOX_SHADOW,
     });
-    anchorPanel(this.spectatorBannerEl, 'centerTop');
+    anchorPanel(this.spectatorBannerEl, 'centerTop', this.hudScale);
     this.root.appendChild(this.spectatorBannerEl);
 
     // ── Team bar: coloured accent line above health bar
@@ -1042,7 +1222,10 @@ export class HUDSystem {
       transition: `background ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
     });
     // Directly above the health panel, matching its width and its left gutter.
-    Object.assign(this.teamBarEl.style, { bottom: '86px', left: HUD_GUTTER });
+    Object.assign(this.teamBarEl.style, {
+      bottom: scaleCssText('86px', this.hudScale) as string,
+      left: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+    });
     this.root.appendChild(this.teamBarEl);
 
     // ── Centre-bottom: XP bar (current/max for the level, HUD-003)
@@ -1653,7 +1836,15 @@ export class HUDSystem {
 
   private _el(tag: string, styles: Partial<CSSStyleDeclaration>): HTMLDivElement {
     const el = document.createElement(tag) as HTMLDivElement;
-    Object.assign(el.style, styles);
+    // Every px value passes through the scale here — one choke point, so no
+    // panel can quietly opt out of auto-scaling by being built later. The
+    // whitelist keeps coordinates (`transform`, gradients) at design size; see
+    // `HUD_SCALABLE_PROPS`.
+    const target = el.style as unknown as Record<string, unknown>;
+    for (const [prop, value] of Object.entries(styles)) {
+      if (value === undefined || value === null) continue;
+      target[prop] = HUD_SCALABLE_PROPS.has(prop) ? scaleCssText(value as string | number, this.hudScale) : value;
+    }
     return el;
   }
 

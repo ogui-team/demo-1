@@ -1131,6 +1131,17 @@ export interface GameEvents {
     jump: boolean;
     sprint: boolean;
     crouch: boolean;
+    /**
+     * Analog speed scale, 0..1 (absent = 1, full speed).
+     *
+     * The touch movement stick's deadzone-remapped magnitude. Optional and
+     * defaulted on BOTH readers deliberately: a client that predicts with a
+     * magnitude its authority ignores would drift and reconcile forever, and
+     * an older client that never sends the field must keep moving at full
+     * speed. The server sanitizes it into the same 0..1 range the client
+     * computed it in.
+     */
+    moveMagnitude?: number;
     movementIntent: {
       jump: boolean;
       crouch: boolean;
