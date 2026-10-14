@@ -55,7 +55,15 @@ export class SpawnSystem {
     // The prefab is still the FALLBACK — a player state with no equipment (a
     // test, a bot, a future caller that constructs one by hand) still gets the
     // weapon the prefab says.
-    const loadout = player.equipment.length > 0 ? [...player.equipment] : prefabLoadout;
+    //
+    // `Array.isArray`, and not `player.equipment.length > 0`: the field is
+    // OPTIONAL on the player record, and a caller that omits it is a real input
+    // — `test/server/SpawnSystem.test.ts` builds one by hand and this line
+    // crashed it on its first run. "Absent" and "present but empty" are two
+    // states of one field and they both mean "no class kit", which is why the
+    // check asks whether there IS a list rather than whether it is long.
+    const classLoadout = Array.isArray(player.equipment) ? player.equipment : [];
+    const loadout = classLoadout.length > 0 ? [...classLoadout] : prefabLoadout;
 
     player.position = cloneVec3(spawn);
     player.rotation = { x: 0, y: 0, z: 0 };
