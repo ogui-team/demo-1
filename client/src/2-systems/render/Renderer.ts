@@ -100,7 +100,13 @@ export function render(): void {
     // held weapon occlude itself correctly while the world, whose depth was just
     // cleared, still cannot swallow it. See ViewModelLayer.ts for why none of the
     // single-pass alternatives work.
-    renderViewModelLayer(renderer, activeCamera);
+    //
+    // The shift instance goes in with the call: the roots are posed in WORLD
+    // space during the update phase and this pass runs inside the window, so the
+    // layer needs the SAME origin this window used to convert them. Handing it
+    // the module instance keeps the three entry points from disagreeing about
+    // where render space begins — see ViewModelLayer.originSpace.test.ts.
+    renderViewModelLayer(renderer, activeCamera, renderOrigin);
   } finally {
     endGpuFrame();
     if (renderOrigin !== null) {

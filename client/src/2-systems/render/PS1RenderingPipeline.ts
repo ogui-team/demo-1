@@ -574,7 +574,7 @@ export class PS1RenderingPipeline {
       this.renderer.clear(true, true, true);
       this.renderExternalPasses(null, ['background'], externalPasses);
       this.renderer.render(this.scene, activeCamera);
-      renderViewModelLayer(this.renderer, activeCamera);
+      renderViewModelLayer(this.renderer, activeCamera, this.renderOrigin);
       this.renderExternalPasses(null, ['world2D', 'entities2D', 'ui2D'], externalPasses);
       return;
     }
@@ -589,7 +589,7 @@ export class PS1RenderingPipeline {
       this.renderer.clear(true, true, true);
       this.renderExternalPasses(this.renderTarget, ['background'], externalPasses);
       this.renderer.render(this.scene, activeCamera);
-      renderViewModelLayer(this.renderer, activeCamera);
+      renderViewModelLayer(this.renderer, activeCamera, this.renderOrigin);
       this.renderExternalPasses(this.renderTarget, ['world2D', 'entities2D', 'ui2D'], externalPasses);
       sourceRenderTarget = this.renderTarget;
     } else {
@@ -599,7 +599,7 @@ export class PS1RenderingPipeline {
         this.renderer.clear(true, true, true);
         this.renderExternalPasses(this.scaledRenderTarget, ['background'], externalPasses);
         this.renderer.render(this.scene, activeCamera);
-        renderViewModelLayer(this.renderer, activeCamera);
+        renderViewModelLayer(this.renderer, activeCamera, this.renderOrigin);
         this.renderExternalPasses(this.scaledRenderTarget, ['world2D', 'entities2D', 'ui2D'], externalPasses);
         sourceRenderTarget = this.scaledRenderTarget;
       } else {
@@ -608,7 +608,7 @@ export class PS1RenderingPipeline {
         this.renderer.clear(true, true, true);
         this.renderExternalPasses(null, ['background'], externalPasses);
         this.renderer.render(this.scene, activeCamera);
-        renderViewModelLayer(this.renderer, activeCamera);
+        renderViewModelLayer(this.renderer, activeCamera, this.renderOrigin);
         this.renderExternalPasses(null, ['world2D', 'entities2D', 'ui2D'], externalPasses);
         return;
       }

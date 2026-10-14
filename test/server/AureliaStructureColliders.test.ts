@@ -113,6 +113,8 @@ describe('Aurelia structure colliders', () => {
       'crownspire_inner_hall_roof',
       'verdant_platform',
       ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_tower`),
+      ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_crown`),
+      ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_roof`),
       ...AURELIA_OUTPOST_SITES.map((site) => `${site.id}_hall_pad`),
       ...AURELIA_TOWN_SITES.map((site) => `${site.id}_well`),
       ...AURELIA_TOWN_SITES.map((site) => `${site.id}_gate_arch`),
@@ -335,6 +337,135 @@ describe('the layout BLOCKS A RAY', () => {
 
     expect(obstructing.map((entry) => entry.id)).toEqual([]);
     expect(collision().raycast(corridor, direction, maxDistance)).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ENV-001: the outpost crown and roof are geometry, so they must BLOCK
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The outpost tower's top thirds, stated as geometry.
+ *
+ * The client's `addOutpost` has always drawn three pieces above the tower's
+ * base: the shaft (radius 3.2-3.6), a crown disc (radius 4.4, 1.6 tall,
+ * OVERHANGING the shaft) and a roof cone (radius 4, 4 tall) on top of that.
+ * The shared table declared the shaft and the hall and stopped there — so the
+ * two most visible pieces of every outpost existed as mesh on the client and as
+ * nothing on the server, which is the line-of-sight defect M3.1 was written for,
+ * one storey higher.
+ *
+ * The test below is deliberately stated in the CLIENT's mesh numbers — radius
+ * 4.4 over radius 3.2, cone bounding 8x4 — because a transcription that drifts
+ * from the drawn geometry is exactly the failure: a thinner crown box lets a
+ * shot clip the visible overhang, and a taller one blocks sky beside the tower.
+ */
+describe('outpost crowns and roofs (ENV-001)', () => {
+  const SUNWELL = AURELIA_OUTPOST_SITES.find((site) => site.id === 'sunwell')!;
+  const SUNWELL_BUILD_Z = SUNWELL.z + AURELIA_OUTPOST_BUILD_OFFSET_Z;
+  const SUNWELL_BASE = getAureliaSurfaceHeight(SUNWELL.x, SUNWELL_BUILD_Z);
+
+  function outpostBoxes(id: string) {
+    return {
+      tower: boxById(`${id}_tower`),
+      crown: boxById(`${id}_crown`),
+      roof: boxById(`${id}_roof`),
+    };
+  }
+
+  it('declares a crown and a roof for EVERY outpost, not just Sunwell', () => {
+    // Five outposts share one code path on both sides; a fix that reaches one
+    // site is the "transcription drift in the other direction" failure.
+    for (const site of AURELIA_OUTPOST_SITES) {
+      const { crown, roof } = outpostBoxes(site.id);
+      expect(crown.id).toBe(`${site.id}_crown`);
+      expect(roof.id).toBe(`${site.id}_roof`);
+    }
+  });
+
+  it('seats the crown and roof at the tower heights, on the same centre line', () => {
+    const { tower, crown, roof } = outpostBoxes(SUNWELL.id);
+
+    // Same XZ as the tower — an offset crown would hang off the side of the
+    // drawn mesh, which is a collider for geometry that is not there.
+    expect(crown.position.x).toBeCloseTo(tower.position.x, 6);
+    expect(crown.position.z).toBeCloseTo(tower.position.z, 6);
+    expect(roof.position.x).toBeCloseTo(tower.position.x, 6);
+    expect(roof.position.z).toBeCloseTo(tower.position.z, 6);
+
+    // The builder's mesh lifts: crown at towerHeight + 0.8, roof at
+    // towerHeight + 3.6, both from the sampled base under the build site.
+    const base = getAureliaSurfaceHeight(tower.position.x, tower.position.z);
+    expect(crown.position.y).toBeCloseTo(base + SUNWELL.towerHeight + 0.8, 6);
+    expect(roof.position.y).toBeCloseTo(base + SUNWELL.towerHeight + 3.6, 6);
+  });
+
+  it('makes the crown wider than the shaft, because the drawn disc overhangs', () => {
+    // The crown's radius is 4.4 against the shaft's 3.2-3.6. A box at the
+    // shaft's width would leave the visible overhang shootable.
+    const { tower, crown } = outpostBoxes(SUNWELL.id);
+    expect(crown.halfExtents.x).toBeCloseTo(4.4, 6);
+    expect(crown.halfExtents.x).toBeGreaterThan(tower.halfExtents.x);
+    expect(crown.halfExtents.z).toBeCloseTo(4.4, 6);
+  });
+
+  it('stacks the pieces with no slot between them, at Sunwell and everywhere', () => {
+    // The crown's bottom meets the shaft's top and the roof's bottom meets the
+    // crown's top. A gap between them is a horizontal shot slot through solid
+    // stone — invisible in the mesh, invisible in the table, deadly in play.
+    for (const site of AURELIA_OUTPOST_SITES) {
+      const { tower, crown, roof } = outpostBoxes(site.id);
+      const towerTop = tower.position.y + tower.halfExtents.y;
+      const crownBottom = crown.position.y - crown.halfExtents.y;
+      const crownTop = crown.position.y + crown.halfExtents.y;
+      const roofBottom = roof.position.y - roof.halfExtents.y;
+      const roofTop = roof.position.y + roof.halfExtents.y;
+
+      expect(crownBottom).toBeCloseTo(towerTop, 6);
+      expect(roofBottom).toBeCloseTo(crownTop, 6);
+      // And the roof actually rises above the crown, or it is not a roof.
+      expect(roofTop).toBeGreaterThan(crownTop);
+    }
+  });
+
+  it('STOPS A SHOT at the Sunwell crown, and at its roof', () => {
+    // The behavioural proof, at the site from the ticket. Before ENV-001 these
+    // rays returned null: the pieces existed on the client and in no box list.
+    const authority = new CollisionAuthoritySystem('aurelia_frontier', 'session-env001');
+    const { crown, roof } = outpostBoxes(SUNWELL.id);
+
+    // Level with the crown's middle, 40 m east, straight at it. Only the crown
+    // is in this ray's path — the shaft's top face and the roof's bottom face
+    // are both above/below it — so a hit here is the crown's own.
+    const crownHit = authority.raycast(
+      { x: crown.position.x + 40, y: crown.position.y, z: crown.position.z },
+      { x: -1, y: 0, z: 0 },
+      200,
+    );
+    expect(crownHit).not.toBeNull();
+    expect(crownHit!.distance).toBeLessThan(40);
+
+    // Same at the roof cone's middle height.
+    const roofHit = authority.raycast(
+      { x: roof.position.x + 40, y: roof.position.y, z: roof.position.z },
+      { x: -1, y: 0, z: 0 },
+      200,
+    );
+    expect(roofHit).not.toBeNull();
+    expect(roofHit!.distance).toBeLessThan(40);
+  });
+
+  it('leaves the sky ABOVE the roof open, so the roofs are not a lid', () => {
+    // The opposite guard: fat boxes must not become an invisible ceiling. A ray
+    // 3 m above the roof's top, aimed at the same column, must find nothing.
+    const authority = new CollisionAuthoritySystem('aurelia_frontier', 'session-env001-sky');
+    const { roof } = outpostBoxes(SUNWELL.id);
+    const hit = authority.raycast(
+      { x: roof.position.x + 40, y: roof.position.y + roof.halfExtents.y + 3, z: roof.position.z },
+      { x: -1, y: 0, z: 0 },
+      200,
+    );
+    expect(hit).toBeNull();
   });
 });
 

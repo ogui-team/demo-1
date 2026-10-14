@@ -28,6 +28,15 @@ import {
  * leaves the transform alone". If the weapon ever legitimately needs to move with the
  * camera, that change belongs in the system that already positions it, and this case is
  * the thing that should be argued with rather than deleted.
+ *
+ * The one thing the layer DOES now do to the roots is convert their SPACE for the
+ * duration of the pass — WORLD → RENDER by `-origin` — because the systems pose them
+ * in world space during the update phase while this pass runs inside the
+ * floating-origin window. That conversion borrows the transform and restores it
+ * verbatim; it is not placement, and every case here passes `null` for the origin,
+ * which makes it a no-op. The conversion itself is guarded, with the 2 km walk probe
+ * and the mid-band discriminator, in `ViewModelLayer.originSpace.test.ts` — the two
+ * files have to be read together.
  */
 
 /** The three members `renderViewModelLayer` touches on the renderer. */
@@ -69,7 +78,7 @@ describe('viewmodel layer draws the weapon and owns nothing else', () => {
     const renderer = fakeRenderer();
     addToViewModelLayer(weapon());
 
-    renderViewModelLayer(renderer, cameraAt(0, 0, 0));
+    renderViewModelLayer(renderer, cameraAt(0, 0, 0), null);
 
     expect(renderer.render).toHaveBeenCalledWith(viewModelScene, expect.anything());
   });
@@ -81,7 +90,7 @@ describe('viewmodel layer draws the weapon and owns nothing else', () => {
     const root = weapon();
     addToViewModelLayer(root);
 
-    renderViewModelLayer(fakeRenderer(), cameraAt(412, 18, -260));
+    renderViewModelLayer(fakeRenderer(), cameraAt(412, 18, -260), null);
 
     expect([root.position.x, root.position.y, root.position.z]).toEqual([0.4, -0.35, -1.1]);
   });
@@ -92,7 +101,7 @@ describe('viewmodel layer draws the weapon and owns nothing else', () => {
     const renderer = fakeRenderer();
 
     for (let i = 1; i <= 60; i += 1) {
-      renderViewModelLayer(renderer, cameraAt(i * 7, i, -i * 4));
+      renderViewModelLayer(renderer, cameraAt(i * 7, i, -i * 4), null);
     }
 
     expect([root.position.x, root.position.y, root.position.z]).toEqual([0.4, -0.35, -1.1]);
@@ -104,12 +113,12 @@ describe('viewmodel layer draws the weapon and owns nothing else', () => {
     const renderer = fakeRenderer();
     addToViewModelLayer(weapon());
 
-    renderViewModelLayer(renderer, cameraAt(1, 2, 3));
+    renderViewModelLayer(renderer, cameraAt(1, 2, 3), null);
     expect(renderer.clearDepth).toHaveBeenCalledTimes(1);
     expect(renderer.autoClear).toBe(true);
 
     renderer.autoClear = false;
-    renderViewModelLayer(renderer, cameraAt(1, 2, 3));
+    renderViewModelLayer(renderer, cameraAt(1, 2, 3), null);
     expect(renderer.autoClear).toBe(false);
   });
 
@@ -117,7 +126,7 @@ describe('viewmodel layer draws the weapon and owns nothing else', () => {
     const renderer = fakeRenderer();
     expect(isViewModelLayerOccupied()).toBe(false);
 
-    renderViewModelLayer(renderer, cameraAt(5, 0, 5));
+    renderViewModelLayer(renderer, cameraAt(5, 0, 5), null);
 
     expect(renderer.render).not.toHaveBeenCalled();
   });

@@ -525,7 +525,13 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
           // the composite. It has to be here rather than in `Renderer.render()`
           // because that function is not on this render loop, and after the world
           // so its cleared depth buffer is its own. See ViewModelLayer.ts.
-          renderViewModelLayer(renderer, activeCamera);
+          //
+          // The SAME shift instance this window opened is handed to the pass: the
+          // viewmodel roots are posed in world space during the update phase, and
+          // the layer converts them to render space with it. Passing the branch's
+          // own `origin` keeps the crunchy path and the two pipelines from
+          // disagreeing about where render space begins.
+          renderViewModelLayer(renderer, activeCamera, origin);
         } finally {
           if (origin !== null) origin.endRenderFrame(activeCamera);
         }
