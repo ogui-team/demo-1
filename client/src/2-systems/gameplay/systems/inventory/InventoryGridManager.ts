@@ -1,4 +1,4 @@
-﻿/**
+/**
  * InventoryGridManager (client-side)
  *
  * Manages the local copy of the player's grid inventory and provides
@@ -54,12 +54,34 @@ import {
 // the server paid. A row that arrives is money that was just earned; a row that
 // is not there is money already moved. Neither is a loss.
 
-/** Coins a gold-denominated row is worth. Floor, always: a 0.4-coin row is a bug. */
+/** Convert a gold-denominated row into coins. Floor, always: a 0.4-coin row is a bug. */
 function goldRowCoins(item: { quantity: number }): number {
   const quantity = Number(item.quantity);
   if (!Number.isFinite(quantity) || quantity <= 0) return 0;
   return Math.floor(quantity);
 }
+
+// ─── Where a dropped item leaves the player ───────────────────────────────────
+//
+// INV-003. These are the numbers the ticket specifies, named because a reader
+// needs to be able to find them and a caller needs to be able to reason about
+// them without re-deriving them from the expression they appear in.
+//
+// 1.5 m forward: about an arm's length past the hands, so the item clears the
+// player's own collision volume instead of appearing inside it. +0.5 y: half a
+// metre above the capsule's centre, which puts it above the feet and below the
+// eye, i.e. at hand height for a 1.8 m player. IMPULSE: 2.6 m/s along forward —
+// enough to travel visibly over the ~0.35 s the physics settle takes, small
+// enough that it never leaves the room.
+
+/** How far in front of the player a dropped item lands. */
+const DROP_FORWARD_DISTANCE = 1.5;
+
+/** How far above the player's origin (their capsule centre) the item lands. */
+const DROP_HEIGHT_ABOVE_ORIGIN = 0.5;
+
+/** Forward speed of a dropped item, m/s. Horizontal only — see `resolveDropImpulse`. */
+const DROP_IMPULSE_FORWARD = 2.6;
 
 
 /**
@@ -1474,13 +1496,20 @@ export class InventoryGridManager {
    * exist. Kept as an injected hook rather than imported directly because
    * `2-systems` must not reach up into `4-runtime` for the spawning services,
    * and because `InventoryDropManager` (which declares an equivalent
-   * `localSpawnFallback`) is never instantiated anywhere â€” wiring that class
+   * `localSpawnFallback`) is never instantiated anywhere — wiring that class
    * in would have meant reviving dead code to fix a live path.
    *
    * Optional: with no hook the item still leaves the bag, so this degrades to
    * the old behaviour rather than to a thrown error.
+   *
+   * The third argument is the drop IMPULSE, and it is optional for the same
+   * reason the whole hook is: an existing injection with a single `position`
+   * parameter keeps working, because TypeScript allows a caller to ignore a
+   * parameter it does not declare — and a spawner that ignores the impulse still
+   * places the item correctly, it just does not throw it. Making it required
+   * would break every existing call site for a velocity they cannot use yet.
    */
-  localDropSpawner: ((itemId: string, position: { x: number; y: number; z: number }) => void) | null = null;
+    localDropSpawner: ((itemId: string, position: { x: number; y: number; z: number }, impulse?: { x: number; y: number; z: number } | null) => void) | null = null;
 
   /**
    * Supplies the local player's eye position and forward vector for drop aiming.
@@ -1502,21 +1531,62 @@ export class InventoryGridManager {
   /**
    * Where a dropped item should land.
    *
-   * In front of the player on the ground plane, from the active camera. The
-   * camera may be absent (editor, teardown, a mode with no camera), which is
-   * why this falls back to the item's own recorded position and finally to the
-   * origin rather than throwing mid-drop.
+   * PLAYER + forward * 1.5 + (0, 0.5, 0) — from the player, not from the camera.
+   *
+   * The camera version of this was "eye position + forward * 1.6, then 1.2 back
+   * DOWN the y axis", and it produced items that spawned inside the player model.
+   * A camera is 1.65 m above the capsule's feet by the shared eye constant, so
+   * subtracting a flat 1.2 from it lands the item at hip height mid-body; add a
+   * look-downward pitch and the landing point is inside the torso, where the item
+   * appears to be clipped through the avatar and the player cannot see it.
+   *
+   * The fix is to describe the drop in the PLAYER's frame, which is the frame the
+   * ticket specifies: the player's own position (their capsule origin, at the
+   * centre), 1.5 m along the forward direction they are facing, and half a metre
+   * up so the item clears the floor and the feet. `localDropAimSource` therefore
+   * supplies a player position and a forward vector that is used as a heading —
+   * no raycast, because a raycast answers "what is in front of the camera" and
+   * the question here is "where does the item leave the player's hands".
+   *
+   * The aim source stays nullable: the editor, teardown and a mode with no player
+   * all still need a drop to fall somewhere, and the origin is wrong but
+   * recoverable, which beats throwing mid-drop.
    */
   private resolveDropPosition(instanceId: string): { x: number; y: number; z: number } {
+    void instanceId;
     const aim = this.localDropAimSource?.();
     if (!aim) return { x: 0, y: 0, z: 0 };
 
     const { position, direction } = aim;
     const length = Math.hypot(direction.x, direction.z) || 1;
     return {
-      x: position.x + (direction.x / length) * 1.6,
-      y: position.y - 1.2,
-      z: position.z + (direction.z / length) * 1.6,
+      x: position.x + (direction.x / length) * DROP_FORWARD_DISTANCE,
+      y: position.y + DROP_HEIGHT_ABOVE_ORIGIN,
+      z: position.z + (direction.z / length) * DROP_FORWARD_DISTANCE,
+    };
+  }
+
+  /**
+   * The initial velocity of a dropped item — a light forward toss.
+   *
+   * Without it the item appears exactly where the drop position says, which is
+   * 1.5 m in front of the player and half a metre up: it drops straight down from
+   * mid-air and looks like it came from nowhere. A small nudge along the forward
+   * vector makes the item travel the way a hand lets go of it.
+   *
+   * Horizontal only, and deliberately so: a vertical component would throw the
+   * item upward, and the y of the drop position is already the half-metre lift.
+   * The magnitude is a toss, not a throw — enough to read as motion across a
+   * couple of metres, not enough to send the item into the next room.
+   */
+  private resolveDropImpulse(): { x: number; y: number; z: number } {
+    const aim = this.localDropAimSource?.();
+    if (!aim) return { x: 0, y: 0, z: 0 };
+    const length = Math.hypot(aim.direction.x, aim.direction.z) || 1;
+    return {
+      x: (aim.direction.x / length) * DROP_IMPULSE_FORWARD,
+      y: 0,
+      z: (aim.direction.z / length) * DROP_IMPULSE_FORWARD,
     };
   }
 
@@ -1539,7 +1609,11 @@ export class InventoryGridManager {
    * That is precisely the bug this exists to fix, so it must not also be
    * invisible.
    */
-  private spawnLocalDropEntity(itemId: string, position: { x: number; y: number; z: number }): void {
+  private spawnLocalDropEntity(
+    itemId: string,
+    position: { x: number; y: number; z: number },
+    impulse: { x: number; y: number; z: number } | null,
+  ): void {
     if (!itemId) {
       console.warn('[InventoryGridManager.dropItem] Refusing to spawn a local drop with no item id.', { position });
       return;
@@ -1550,7 +1624,7 @@ export class InventoryGridManager {
       return;
     }
     try {
-      this.localDropSpawner(itemId, position);
+      this.localDropSpawner(itemId, position, impulse);
     } catch (error) {
       console.warn('[InventoryGridManager.dropItem] Local drop spawn failed:', error);
     }
@@ -2414,8 +2488,14 @@ export class InventoryGridManager {
     }
 
     // Resolved BEFORE the optimistic removal below, while the item is still in
-    // `inventory` â€” afterwards there is nothing left to read its id from.
+    // `inventory` — afterwards there is nothing left to read its id from.
+    //
+    // Position and impulse are resolved TOGETHER, from the same aim source: they
+    // are two halves of one drop and reading them at different moments would let
+    // the player turn their character between the two and produce an item moving
+    // sideways out of the place it appeared.
     const dropPosition = this.resolveDropPosition(instanceId);
+    const dropImpulse  = this.resolveDropImpulse();
     const droppedItemId = this.inventory.items.find((i) => i.instanceId === instanceId)?.itemId ?? instanceId;
 
     console.log(`[InventoryGridManager.dropItem] Attempting to drop item: ${instanceId}`);
@@ -2486,7 +2566,7 @@ export class InventoryGridManager {
           // player had no way to get it back.
           // `droppedItemId`, not `instanceId`: the item was spliced out of the
           // inventory above, so the spawner cannot look it up any more.
-          this.spawnLocalDropEntity(droppedItemId, dropPosition);
+          this.spawnLocalDropEntity(droppedItemId, dropPosition, dropImpulse);
           this._notifyDropCommitted(instanceId);
           return true;
         }
@@ -2514,7 +2594,7 @@ export class InventoryGridManager {
         console.log(`[InventoryGridManager.dropItem] Server unreachable (${errMsg}) - accepting offline drop`);
         // Same reason as the 404 branch above: the removal is accepted, so the
         // ground entity is this module's responsibility, not the server's.
-        this.spawnLocalDropEntity(droppedItemId, dropPosition);
+        this.spawnLocalDropEntity(droppedItemId, dropPosition, dropImpulse);
         this._notifyDropCommitted(instanceId);
         return true;
       }
