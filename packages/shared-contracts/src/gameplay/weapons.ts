@@ -682,6 +682,51 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     inventorySlot: 0,
     animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
   },
+  // ── The Combat Knife ───────────────────────────────────────────────────────
+  //
+  // This preset exists because of LOC-001: the grid catalog's Combat Knife
+  // (`weapon_knife`) resolved through `COMBAT_ITEM_ID_ALIASES` to `macuahuitl`,
+  // so the weapon HUD read "Macuahuitl" for an item the satchel called "Combat
+  // Knife". Two names for one item, and neither of them was a mistake — the
+  // alias was doing a job, it was just the WRONG job.
+  //
+  // What that job was: "a legacy melee id with no preset". Without an entry here
+  // the item reached the toolbar but never registered as a weapon, so it could
+  // not be fired and could not be smithed, and the failure was silent because
+  // "unknown item" is a normal return value everywhere on this path.
+  //
+  // A BLADE IS NOT A KNIFE. 'Macuahuitl' is an obsidian-edged club — 58 damage,
+  // 1.55 swings a second, 3.2 m reach — and the Combat Knife is 45 damage,
+  // 2.0 swings a second, 1.0 m reach. Aliasing one to the other did not just
+  // misname it, it gave the player numbers the item never had. So the fix is the
+  // PRESET, not a better alias.
+  //
+  // The alias entry is REMOVED, and that removal is the test. A mapping that
+  // only redirects to a preset that now exists under its own name is a second
+  // source of truth for the same fact, which is the shape AGENTS.md calls out:
+  // the alias would keep claiming to speak for the knife while the preset
+  // answered for it.
+  knife: {
+    name: 'Combat Knife',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // The frontier's starting blade. Faster than the club and weaker per swing,
+    // which is the melee answer to a swarm: it flinches and it does not stun.
+    damage: 45,
+    damageType: 'melee',
+    fireRate: 2.0,
+    recoil: 0.1,
+    range: 1.0,
+    spread: 0.02,
+    pellets: 1,
+    magazineSize: -1,
+    reserveAmmoCap: -1,
+    initialReserveAmmo: -1,
+    autoReload: false,
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_knife',
+    animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
+  },
   boneCudgel: {
     name: 'Bone Cudgel',
     type: 'hitscan',
@@ -1008,9 +1053,6 @@ const DEFAULT_WEAPON_ID = 'pistol';
 const COMBAT_ITEM_ID_ALIASES: Readonly<Record<string, string>> = {
   // The catalog calls the assault rifle 'rifle_ar'; the preset is 'rifle'.
   rifle_ar: 'rifle',
-  // Legacy melee id with no preset. Both resolve to the same ritual blade the
-  // view model already renders.
-  knife: 'macuahuitl',
 };
 
 /**
