@@ -96,6 +96,26 @@ export function shouldSuppressRepeatedEditorCommand(event: KeyboardEvent): boole
     && REPEATED_EDITOR_COMMAND_KEYS.has(event.key.toLowerCase());
 }
 
+/**
+ * Whether the engine hotkey strip (F1 menu / F2 control tower / F3 debug /
+ * P editor-play) is rendered.
+ *
+ * DEVELOPER BUILDS ONLY, and this is a BUILD-time fold, not a runtime switch:
+ * `process.env.NODE_ENV` is replaced textually by webpack's `mode`, so in a
+ * production bundle the predicate is the literal `false` and the entire
+ * `renderHotkeyHint()` subtree is dead-code-eliminated. A runtime flag would
+ * be the opposite of what we want — the strip is chrome that only means
+ * anything to someone working on the engine, and anything a player can flip
+ * is chrome a player will see.
+ *
+ * The hotkeys themselves keep working in every build; only the advertisement
+ * is gated. Same pattern as the diagnostics-hub gate in
+ * `bootstrapClientRuntime.ts:504`.
+ */
+export function isDevHotkeyHintEnabled(): boolean {
+  return process.env.NODE_ENV !== 'production';
+}
+
 interface UICompositionCoordinatorConfig {
   registerModeListener?: (listener: ModeListenerRegistration) => void | (() => void);
   shortcuts?: {
@@ -406,7 +426,19 @@ export class UICompositionCoordinator {
     window.addEventListener('ui:hard-reset-input-stack', this.hardResetHandler, true);
     window.addEventListener('editor:spawn-library-drag-start', this.spawnLibraryDragStartHandler as EventListener, true);
     window.addEventListener('editor:spawn-library-drag-end', this.spawnLibraryDragEndHandler as EventListener, true);
-    this.renderHotkeyHint();
+    // Dev-only, and the bare `process.env.NODE_ENV` comparison is deliberate:
+    // webpack's `mode` replaces it textually, so this branch folds to `false`
+    // in a production bundle and the strip is dead-code-eliminated rather than
+    // hidden by a runtime flag a player could flip. Same pattern as the
+    // diagnostics-hub gate in `bootstrapClientRuntime.ts:504`.
+    //
+    // The strip itself is not a debug surface's UI — it ADVERTISES three of
+    // them (F1 menu, F2 control tower, F3 debug panel) to whoever is sitting in
+    // front of a player build. It renders for developers on a dev build and
+    // for nobody on a shipped one; the keys still work in both.
+    if (isDevHotkeyHintEnabled()) {
+      this.renderHotkeyHint();
+    }
     this.rebindSpawnLibraryDragDelegates();
     const disposeModeListener = this.config.registerModeListener?.({
       onEnterPlay: () => {

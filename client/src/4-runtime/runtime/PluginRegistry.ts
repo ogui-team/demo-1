@@ -108,6 +108,21 @@ export class PluginRegistry implements IPluginRegistry, IDisposable {
       const entry = this.plugins.get(pluginId);
       if (!entry) continue;
 
+      // ALREADY LOADED: skip, do not re-initialize.
+      //
+      // There is no `initialized` guard on this method, and a second pass is
+      // reachable — a reload, or a bootstrap that runs twice. Every built-in
+      // plugin registers its services from `init()`, and
+      // `RuntimeServiceRegistry.registerService()` THROWS on a duplicate id,
+      // so re-running `init()` on a live plugin did not re-initialize it: it
+      // threw inside this try, landed in the error state below, and the plugin
+      // was left unloaded while its services were still registered. A reload
+      // therefore killed every plugin instead of being a no-op.
+      if (entry.loaded) {
+        console.log(`[SDK] Plugin already initialized, skipping: ${pluginId}`);
+        continue;
+      }
+
       try {
         // Store context reference
         entry.context = context;
@@ -153,10 +168,33 @@ export class PluginRegistry implements IPluginRegistry, IDisposable {
   }
 
   /**
-   * Unregister a plugin by ID.
+   * Unregister a plugin by ID: unload it AND remove it from the registry.
+   *
+   * This used to be `void this.unloadPlugin(id)`, which was neither: the entry
+   * stayed in `plugins`, so `getPluginCount()` kept counting an unregistered
+   * plugin and re-registering the same id threw
+   * `Plugin "<id>" is already registered` for the rest of the session. That is
+   * the reload cycle — unload the old module, register the new one — failing on
+   * its second half, and it reads from the outside as "the lifecycle-hook
+   * registration does not work".
+   *
+   * The promise is RETURNED rather than dropped. The `IPluginRegistry` contract
+   * types this as `void`, which any return type satisfies, so every existing
+   * caller keeps compiling while a caller that needs to await the teardown
+   * (or observe its errors) can.
    */
-  unregister(pluginId: string): void {
-    void this.unloadPlugin(pluginId);
+  unregister(pluginId: string): Promise<void> {
+    // Captured before the delete: `unloadPlugin` reads the entry synchronously
+    // and then works on what it captured across the awaits.
+    const unloading = this.unloadPlugin(pluginId);
+
+    // Removed whether or not the plugin was ever initialized. A plugin that
+    // registered-but-never-loaded is just as "not registered" as one that
+    // unloaded cleanly.
+    this.plugins.delete(pluginId);
+    this.initOrder = this.initOrder.filter((id) => id !== pluginId);
+
+    return unloading;
   }
 
   /**
