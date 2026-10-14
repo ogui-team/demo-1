@@ -24,7 +24,16 @@ export const ATMOSPHERIC_SKY_VERTEX_SHADER = /* glsl */ `
     // The dome is camera-anchored and never rotated/scaled on the CPU, so the
     // local vertex position IS the world-space direction from the dome centre.
     vDir = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    // Pin the dome to just inside the FAR plane. The dome radius (6000) exceeds
+    // the camera far, and the far-clip would otherwise slice a CIRCULAR HOLE
+    // through the dome wherever the player looks (the classic sky-dome artifact)
+    // - the clip happens before the depth test, so depthTest cannot save it.
+    // Forcing z to w*0.99999 puts the sky exactly at the back of the frustum:
+    // never clipped, and still occluded by nearer geometry via depthTest
+    // (renderOrder -1000 background, depthWrite false).
+    vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    clip.z = clip.w * 0.99999;
+    gl_Position = clip;
   }
 `;
 
