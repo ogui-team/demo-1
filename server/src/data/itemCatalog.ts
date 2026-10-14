@@ -117,6 +117,50 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#181828', symbol: 'SMG',
   },
 
+  // ── Frontier archetype kit ────────────────────────────────────────────────
+  //
+  // The five class start items, mirrored from the client's
+  // `FALLBACK_ITEM_CATALOG` (grid sizes and colours match; ids and labels are
+  // the contract).
+  //
+  // They were MISSING here, and that is one half of why every class spawned
+  // with pistol + knife: `makeDefaultInventory` builds the starter grid from
+  // THIS catalog, and `giveItem`/`giveInstance` refuse an id it does not
+  // resolve. An Arcanist's `spiritSwarmStaff` was therefore ungrantable
+  // server-side — the client knew the item, the server did not, and the kit the
+  // character sheet promised never reached the bag. The client already had all
+  // five rows (see `FrontierLootCatalogSuite`'s ids-in-both rule); this is the
+  // server catching up, which is the same direction the `frontier_elixir` fix
+  // took.
+  {
+    id: 'weapon_spiritSwarmStaff', label: 'Spirit-Swarm Staff', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'Hex staff that releases spiteful swarms through the canopy.',
+    stats: { damage: 28, range: 16, rateOfFire: 2 },
+    color: '#162212', symbol: 'SWS',
+  },
+  {
+    id: 'weapon_shortsword', label: 'Frontier Shortsword', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'Balanced one-handed blade. Reliable in close quarters.',
+    stats: { damage: 40, range: 3, rateOfFire: 2 },
+    color: '#2a3038', symbol: 'SWD',
+  },
+  {
+    id: 'weapon_macuahuitl', label: 'Macuahuitl', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'Volcanic-edged ritual blade for brutal close combat.',
+    stats: { damage: 55, range: 3, rateOfFire: 1 },
+    color: '#24120d', symbol: 'MAC',
+  },
+  {
+    id: 'weapon_poisonBlowgun', label: 'Poison Blowgun', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'Silent toxin launcher favored by the jungle stalkers.',
+    stats: { damage: 18, range: 18, rateOfFire: 1 },
+    color: '#102016', symbol: 'PBG',
+  },
+
   // ── Armor ─────────────────────────────────────────────────────────────────
   // `equipment` is what separates these from the coarse `type: 'armor'` the rest
   // of the catalog still uses. Two pieces share that type and occupy different

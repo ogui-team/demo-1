@@ -86,7 +86,12 @@ export interface PrefabPlacementSystemConfig {
   entityManager: EntityManagerAdapter;
   entityRenderer: EntityRendererAdapter;
   camera: THREE.Camera;
-  scene?: THREE.Scene;
+  /**
+   * Fallback scene for the raycast surface when the engine scene is not
+   * published yet. An `Object3D` because the bootstrap may hand over the
+   * `entityRoot` group; only traversal is ever performed on it.
+   */
+  scene?: THREE.Object3D;
   enableLogging?: boolean;
 }
 
@@ -165,7 +170,7 @@ export class PrefabPlacementSystem implements RoutedInputHandler {
   private readonly entityManager: EntityManagerAdapter;
   private readonly entityRenderer: EntityRendererAdapter;
   private readonly camera: THREE.Camera;
-  private readonly scene: THREE.Scene | null;
+  private readonly scene: THREE.Object3D | null;
   private readonly enableLogging: boolean;
   private readonly mouse = new THREE.Vector2();
   private readonly raycaster = new THREE.Raycaster();

@@ -54,6 +54,60 @@ interface UndoRedoConsoleAdapter {
   redo(): boolean;
 }
 
+/**
+ * The mount system, structurally.
+ *
+ * Structural rather than the concrete class because this file is in layer 4
+ * and the mount system is in layer 2 — importing the class here would be a
+ * layer-order violation for the sake of one call each to three methods. The
+ * shapes are the ones `MountSystem` actually exposes (`toggle`, `summon`,
+ * `dismiss`, `isMounted`, `getVariant`).
+ */
+interface MountConsoleAdapter {
+  toggle(): 'summon' | 'dismiss' | 'disabled' | 'refused';
+  summon(): boolean;
+  dismiss(): boolean;
+  isMounted(): boolean;
+  getVariant(): string | null;
+}
+
+/**
+ * The `/mount` handler, on its own so it can be tested without a browser.
+ *
+ * WHY IT IS SEPARATE from `register()`: the console itself needs a live
+ * `Engine.getConsole()`, a DOM and a window, none of which a unit test has.
+ * The decision this handler encodes — which verb, what to do when the system
+ * is unbound, and what it reports — is the part worth pinning, so it lives in
+ * a pure function of (adapter, args) and `register` only wires it up.
+ *
+ * INDEPENDENT OF THE KEY EVENT, on purpose. The Z key goes through the input
+ * router's context and `isEnabled`; this reaches the same guard chain through
+ * the system's own public methods, so a developer can summon a mount from the
+ * console while debugging a keybinding, and a keybinding regression cannot
+ * take the console route down with it.
+ */
+export function createMountConsoleHandler(mount: MountConsoleAdapter | null | undefined) {
+  return (args: string[]): string => {
+    if (!mount) return 'Mount system not bound (frontier world not built?)';
+    const verb = (args[0] ?? '').toLowerCase();
+    if (verb === 'summon') {
+      const summoned = mount.summon();
+      return summoned ? 'Mount summoned.' : 'Summon refused (mounted, in combat, or on cooldown).';
+    }
+    if (verb === 'dismiss') {
+      const dismissed = mount.dismiss();
+      return dismissed ? 'Mount dismissed.' : 'Nothing to dismiss.';
+    }
+    if (verb !== '') return 'Usage: mount [summon|dismiss]';
+    const action = mount.toggle();
+    if (action === 'disabled') return 'Mount system disabled outside the frontier.';
+    if (action === 'refused') return 'Refused (mounted, in combat, on cooldown, or no mount ports).';
+    return action === 'summon'
+      ? `Mount summoned (${mount.getVariant() ?? 'unknown variant'}).`
+      : 'Mount dismissed.';
+  };
+}
+
 interface PrefabConsoleAdapter {
   validateAllPrefabs(): Record<string, string[]>;
   hotReloadBuiltinPrefabs(): void;
@@ -107,6 +161,13 @@ interface RegisterDeveloperConsoleCommandsOptions {
   replaySystem: ReplayConsoleAdapter;
   getReplaySessionId(): string;
   engineGameModes: EngineGameModesConsoleAdapter;
+  /**
+   * The mount system, for `/mount`. Optional because every non-frontier mode
+   * runs without one bound, and a command that printed an error there would be
+   * noise — it prints its own "not bound" line instead of failing the whole
+   * registration.
+   */
+  mountSystem?: MountConsoleAdapter | null;
   networkSyncSystem?: unknown;
   statusMovementDebug: {
     togglePanel(): void;
@@ -153,6 +214,7 @@ export function registerDeveloperConsoleCommands(options: RegisterDeveloperConso
     getReplaySessionId,
     engineGameModes,
     statusMovementDebug,
+    mountSystem,
   } = options;
 
   devConsole.register('list_entities', 'List current ECS entities', () => {
@@ -651,6 +713,15 @@ if (row.legAngleL === null) {
     logEvent('engine', `Input context forced to ${ctx}`);
     return `Input context set to ${ctx}`;
   });
+
+  // Mount summon/dismiss from the console, INDEPENDENT of the Z key event.
+  //
+  // The keybinding goes through `InputRouter` → `MountSystem.toggle` behind the
+  // frontier director's `isEnabled`; when either half of that chain is broken
+  // there has to be a second route into the same guards, or the console is
+  // just as dead as the key and a keybinding bug is indistinguishable from a
+  // broken mount.
+  devConsole.register('mount', 'Summon or dismiss your mount: mount [summon|dismiss]', createMountConsoleHandler(mountSystem));
 
   devConsole.register('toggle_debug', 'Toggle master debug overlay', () => {
     Engine.getDebugOverlay()?.toggle();

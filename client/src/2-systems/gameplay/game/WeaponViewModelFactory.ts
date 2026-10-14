@@ -176,6 +176,14 @@ export const enum WeaponSilhouetteClass {
   BLADE = 5,
   /** Spirit-swarm staff. */
   STAFF = 6,
+  /**
+   * The longbow. A family of its own rather than a stretched long gun because a
+   * bow is a CURVE seen edge-on: limbs that sweep forward and back from a riser
+   * in the middle, a string that is not a barrel, and no stock at all. Nothing
+   * else in the table has that silhouette, and a parameter on the long-gun
+   * builder cannot produce it.
+   */
+  BOW = 9,
   /** The science-fiction tool. Always lit. */
   PHYSGUN = 7,
   /** Compact full-auto. A class of its own, because it used to be a pistol. */
@@ -278,6 +286,12 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     case 'spiritSwarmStaff':
     case 'spiritLantern':
       return WeaponSilhouetteClass.STAFF;
+    case 'quetzalBow':
+      // Was absent, which is the whole of WEAP-001's "no mesh in hand": the
+      // `default` arm is SIDEARM, so the longbow was drawn as a pistol —
+      // plausible, unmistakably wrong, and silent. A bow is not a gun with a
+      // longer barrel; it needs its own class and its own builder.
+      return WeaponSilhouetteClass.BOW;
     default:
       // A pistol is not a switch case of its own because the SIDEARM builder
       // already produces exactly the right body, and a `case 'pistol':` arm would
@@ -303,6 +317,7 @@ const SILHOUETTE_REPRESENTATIVE: readonly string[] = [
   'spiritSwarmStaff',    // STAFF
   PHYSGUN_KEY,           // PHYSGUN
   'smg',                 // SMG
+  'quetzalBow',          // BOW
 ];
 
 /**
@@ -571,6 +586,9 @@ export class WeaponViewModelFactory {
       case 'spiritSwarmStaff':
         this.buildStaff(build);
         return;
+      case 'quetzalBow':
+        this.buildBow(build);
+        return;
       case PHYSGUN_KEY:
         this.buildPhysgun(build);
         return;
@@ -652,6 +670,10 @@ export class WeaponViewModelFactory {
         return;
       case WeaponSilhouetteClass.STAFF:
         this.buildStaff(build);
+        return;
+      case WeaponSilhouetteClass.BOW:
+        // The family fallback for a future bow with no builder of its own.
+        this.buildBow(build);
         return;
       case WeaponSilhouetteClass.PHYSGUN:
         this.buildPhysgun(build);
@@ -1188,6 +1210,105 @@ export class WeaponViewModelFactory {
       );
     }
     this.glow(build, 0, 0.026, -0.24, 0.008, 0.008, 0.70);
+  }
+
+  /**
+   * BOW — the longbow.
+   *
+   * Recognisable by: a RISER in the middle with two limbs sweeping away from it,
+   * a STRING drawn between the tips, and a nocked arrow that is only there when
+   * something is drawn. There is no stock, no barrel and no receiver — the
+   * silhouette is a curve with a line across it, and it is the only one in the
+   * game that reads that way from any angle.
+   *
+   * The limbs are a stack of short boxes each rotated a little further than the
+   * last, which is what makes them read as a recurve rather than as a bent
+   * stick: the curve is real geometry, not a texture.
+   *
+   * ⚠ THE STRING IS A CHILD OF THE BUILD, NOT OF A LIMB. The presentation
+   * system pulls it back while a draw is in progress by offsetting `string` on
+   * X, and a string parented to a rotating limb would inherit that rotation and
+   * shear. The nocked arrow travels with it for the same reason.
+   */
+  private buildBow(build: WeaponViewModelBuild): void {
+    const { root, muzzleAnchor } = build;
+    const body = this.materials.body;
+    const grip = this.materials.grip;
+    const accent = this.materials.accent;
+
+    // ── Riser: the grip block in the middle. Everything else hangs off it.
+    this.box(root, grip, 0, 0.010, 0.020, 0.052, 0.030, 0.26);
+    // The arrow shelf the string sits in front of, and the sight window above.
+    this.box(root, body, 0, 0.032, -0.055, 0.046, 0.016, 0.070);
+    this.box(root, accent, 0, 0.024, -0.115, 0.014, 0.020, 0.012);
+
+    // ── Limbs: eleven boxes per side, each rotated 0.055 rad further than the
+    // last. The count is what makes the curve read as laminated horn and wood
+    // rather than as a bent strip.
+    const LIMB_SEGMENTS = 11;
+    const SEGMENT_LENGTH = 0.062;
+    const SEGMENT_STEP_ROT = 0.055;
+    for (const side of [-1, 1] as const) {
+      let angle = 0;
+      let x = 0;
+      let z = 0.15; // start at the far end of the riser
+      for (let i = 0; i < LIMB_SEGMENTS; i += 1) {
+        // Upper limbs sweep up and forward; the recurve tips curl back toward
+        // the string, which is what the sign flip halfway along is for.
+        const dir = i < LIMB_SEGMENTS / 2 ? 1 : -0.55;
+        angle += SEGMENT_STEP_ROT * side * dir;
+        x += Math.sin(angle) * SEGMENT_LENGTH * side;
+        z += Math.cos(angle) * SEGMENT_LENGTH;
+        this.box(
+          root, body,
+          x, 0.010, z,
+          0.020, 0.014, SEGMENT_LENGTH * 1.06,
+          0, 0, angle,
+        );
+      }
+      // The tip nock: a small collar where the string is tied on. It is the
+      // only part of the limb that is accent-coloured, so the eye finds the
+      // two ends of the curve.
+      this.box(root, accent, x, 0.010, z, 0.026, 0.018, 0.030, 0, 0, angle);
+    }
+
+    // ── String + nocked arrow, as ONE group so the draw moves them together.
+    //
+    // Grouped rather than individually parented because the draw animation is
+    // a single translate, and two objects that must move as one are one object.
+    const stringGroup = new THREE.Group();
+    stringGroup.name = 'bowString';
+    root.add(stringGroup);
+    const stringZ = 0.30;
+    this.tube(stringGroup, accent, 0, 0.010, stringZ, 0.004, 0.62, Math.PI / 2);
+    const arrow = new THREE.Group();
+    arrow.name = 'nockedArrow';
+    stringGroup.add(arrow);
+    this.tube(arrow, grip, 0, 0.010, stringZ - 0.30, 0.005, 0.60);
+    // Fletching: three vanes, the same triplet the staff's orbs use, because a
+    // single line reads as a dart and three read as an arrow.
+    for (let i = 0; i < 3; i += 1) {
+      const vaneAngle = (i / 3) * Math.PI * 2;
+      this.box(
+        arrow, accent,
+        Math.cos(vaneAngle) * 0.014, 0.010 + Math.sin(vaneAngle) * 0.014, stringZ + 0.045,
+        0.010, 0.010, 0.026,
+      );
+    }
+    // The head, base sunk into the shaft so the two never share a plane.
+    this.nose(arrow, accent, 0, 0.010, stringZ - 0.585, 0.012, 0.045, 0.7, 0.7);
+
+    // The muzzle anchor is the string's rest position: a tracer or a loosed
+    // arrow starts where the string is, which is where the shot comes from.
+    muzzleAnchor.position.set(0, 0.010, stringZ);
+
+    // Inlays: the riser's wrap bands and the limb laminations' glow line. Two
+    // accents, not five — the bow's read is its curve, and inlays that compete
+    // with it read as noise.
+    for (let i = 0; i < 3; i += 1) {
+      this.box(root, accent, 0, 0.010, 0.085 - i * 0.055, 0.056, 0.006, 0.010);
+    }
+    this.glow(build, 0, 0.040, 0.020, 0.030, 0.005, 0.220);
   }
 
   /**

@@ -88,7 +88,12 @@ export interface LevelSummary {
 }
 
 export class ScriptedLevelSystem {
-  private readonly scene: THREE.Scene;
+  /**
+   * The level root's PARENT, not necessarily the scene: the bootstrap hands
+   * this the `entityRoot` group when one exists, and `add`/`remove` is all a
+   * level system ever asks of it.
+   */
+  private readonly scene: THREE.Object3D;
   private prefabSystem: ScriptedLevelPrefabAdapter;
   private materialManager: ScriptedLevelMaterialAdapter;
   private readonly vfxMaker: VFXMaker;
@@ -102,7 +107,7 @@ export class ScriptedLevelSystem {
   private systemContext: SystemContext | null = null;
 
   constructor(config: {
-    scene: THREE.Scene;
+    scene: THREE.Object3D;
     prefabSystem: ScriptedLevelPrefabAdapter;
     materialManager: ScriptedLevelMaterialAdapter;
     vfxMaker: VFXMaker;

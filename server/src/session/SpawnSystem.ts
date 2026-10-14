@@ -39,7 +39,23 @@ export class SpawnSystem {
 
     const health = prefab.dodComponents?.health;
     const inventory = prefab.dodComponents?.inventory;
-    const loadout = inventory?.loadout?.length ? [...inventory.loadout] : ['pistol', 'knife'];
+    const prefabLoadout = inventory?.loadout?.length ? [...inventory.loadout] : ['pistol', 'knife'];
+
+    // THE CLASS'S OWN LOADOUT WINS over the prefab's, and this line is the
+    // whole of CLASS-001 on the server side.
+    //
+    // `player.equipment` was derived from the character sheet a moment ago —
+    // `createPlayerState`/`applyPlayerArchetypeState` fill it from
+    // `FRONTIER_ARCHETYPES[*].startItems`, so an Arcanist arrives holding their
+    // Spirit-Swarm Staff. Writing the prefab's list over it here is what made
+    // every class spawn with pistol + knife: two writers of one field, the
+    // more specific one losing to the more recent one. That is the "a later
+    // pass silently undid a builder" shape, one layer up from the scene graph.
+    //
+    // The prefab is still the FALLBACK — a player state with no equipment (a
+    // test, a bot, a future caller that constructs one by hand) still gets the
+    // weapon the prefab says.
+    const loadout = player.equipment.length > 0 ? [...player.equipment] : prefabLoadout;
 
     player.position = cloneVec3(spawn);
     player.rotation = { x: 0, y: 0, z: 0 };
@@ -57,7 +73,12 @@ export class SpawnSystem {
       health: player.health,
       maxHealth: player.maxHealth,
       equipment: [...loadout],
-      activeWeaponId: inventory?.equipped ?? loadout[0] ?? 'pistol',
+      // The prefab's own `equipped` is a FALLBACK, not an override, for the
+      // same reason as `loadout` above: it names a weapon in the generic kit,
+      // and a class player whose equipment no longer contains it would be
+      // announced as holding something they do not have. `loadout[0]` is the
+      // class's own first weapon.
+      activeWeaponId: loadout.includes(inventory?.equipped ?? '') ? (inventory?.equipped as string) : (loadout[0] ?? 'pistol'),
       isPlayerControlled: prefab.flags?.isPlayerControlled === true,
       IS_PLAYER_CONTROLLED: prefab.flags?.isPlayerControlled === true,
     };
