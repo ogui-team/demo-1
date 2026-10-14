@@ -5,6 +5,10 @@ import { getCamera, getProjectionPolicyConfig } from './Camera';
 import { beginGpuFrame, endGpuFrame } from './GpuTimer';
 import { renderViewModelLayer } from './ViewModelLayer';
 import type { RenderOriginShift } from './world/RenderOriginShift';
+import {
+  offsetEntityRootForRenderWindow,
+  restoreEntityRootAfterRenderWindow,
+} from './world/EntityRootOriginOffset';
 import type { TwoDRenderLayer, TwoDRenderPass, TwoDRenderPassProvider } from '@engine/2-systems/render/2d/TwoDTypes';
 import { createShockwaveUniforms, updateShockwaves, writeShockwaveUniforms, type ShockwaveUniforms } from './ShockwaveRegistry';
 import {
@@ -520,17 +524,15 @@ export class PS1RenderingPipeline {
     // different origin than the world it is held in front of.
     const activeCamera = getCamera() ?? this.camera;
     const origin = this.renderOrigin;
-    const entityRoot = this.scene.getObjectByName('entityRoot') as THREE.Group | undefined;
     if (origin !== null) {
       origin.beginRenderFrame(activeCamera);
-      if (entityRoot && !origin.isIdentity()) {
-        entityRoot.position.set(
-          -origin.getOriginX(),
-          -origin.getOriginY(),
-          -origin.getOriginZ(),
-        );
-      }
     }
+    // Entity meshes are world-space children of `entityRoot`, so the group
+    // takes the window's `-origin` translation alongside the camera. Shared
+    // with `Renderer.render()` and the CrunchyModern branch through
+    // `EntityRootOriginOffset` — see that module for why three hand-written
+    // copies let the third path miss it.
+    const displacedEntityRoot = offsetEntityRootForRenderWindow(this.scene, origin);
     // GPU-timer bracket. Deliberately the OUTERMOST thing here: this pipeline
     // issues several `render()` calls of its own (world, viewmodel, 2D layers,
     // then the fullscreen composite), and a query opened around only the world
@@ -543,9 +545,7 @@ export class PS1RenderingPipeline {
     } finally {
       endGpuFrame();
       if (origin !== null) {
-        if (entityRoot) {
-          entityRoot.position.set(0, 0, 0);
-        }
+        restoreEntityRootAfterRenderWindow(displacedEntityRoot);
         origin.endRenderFrame(activeCamera);
       }
     }

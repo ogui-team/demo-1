@@ -4,6 +4,10 @@ import { beginGpuFrame, disposeGpuTimer, endGpuFrame, initGpuTimer } from './Gpu
 import type { RenderOriginShift } from './world/RenderOriginShift';
 import { renderViewModelLayer } from './ViewModelLayer';
 import { EntityRenderer } from './EntityRenderer';
+import {
+  offsetEntityRootForRenderWindow,
+  restoreEntityRootAfterRenderWindow,
+} from './world/EntityRootOriginOffset';
 
 /**
  * Renderer module
@@ -67,7 +71,6 @@ export function render(): void {
   if (!renderer || !scene) return;
   const activeCamera = getCamera() ?? camera;
   if (!activeCamera) return;
-  const entityRoot = scene.getObjectByName('entityRoot') as THREE.Group | undefined;
   // Origin-rebase window, paired exactly like the one in
   // PS1RenderingPipeline.render(). Both entry points are wrapped because which
   // one the frame uses is resolved at runtime, and a shift installed in only
@@ -79,14 +82,13 @@ export function render(): void {
   // mismatch this placement prevents.
   if (renderOrigin !== null) {
     renderOrigin.beginRenderFrame(activeCamera);
-    if (entityRoot && !renderOrigin.isIdentity()) {
-      entityRoot.position.set(
-        -renderOrigin.getOriginX(),
-        -renderOrigin.getOriginY(),
-        -renderOrigin.getOriginZ(),
-      );
-    }
   }
+  // Entity meshes are world-space children of `entityRoot`, so the group takes
+  // the window's `-origin` translation alongside the camera. Shared with the
+  // PS1 pipeline and the CrunchyModern branch through
+  // `EntityRootOriginOffset` — see that module for why three hand-written
+  // copies let the third path miss it.
+  const displacedEntityRoot = offsetEntityRootForRenderWindow(scene, renderOrigin);
   // GPU-timer bracket. OUTSIDE the origin window on purpose: the timer measures
   // GPU time for everything inside, and the origin shift is two float
   // subtractions — including it would only add noise. Inside `try` so a throw
@@ -110,9 +112,7 @@ export function render(): void {
   } finally {
     endGpuFrame();
     if (renderOrigin !== null) {
-      if (entityRoot) {
-        entityRoot.position.set(0, 0, 0);
-      }
+      restoreEntityRootAfterRenderWindow(displacedEntityRoot);
       renderOrigin.endRenderFrame(activeCamera);
     }
   }

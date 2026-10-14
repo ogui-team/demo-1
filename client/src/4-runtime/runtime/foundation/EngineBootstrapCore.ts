@@ -45,6 +45,10 @@ import { updateGlobalSunlight } from '@engine/2-systems/render/Lights';
 import { updateCameraAspect } from '@engine/2-systems/render/Camera';
 import { setRendererSize } from '@engine/2-systems/render/Renderer';
 import { renderViewModelLayer } from '@engine/2-systems/render/ViewModelLayer';
+import {
+  offsetEntityRootForRenderWindow,
+  restoreEntityRootAfterRenderWindow,
+} from '@engine/2-systems/render/world/EntityRootOriginOffset';
 import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTransport';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemContext } from '@engine/1-kernel/core/public-api';
@@ -517,6 +521,16 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
         // quad and never reads a world coordinate.
         const origin = renderOriginHolder.current;
         if (origin !== null) origin.beginRenderFrame(activeCamera);
+        // Entity meshes are world-space children of `entityRoot`
+        // (`MeshBindingTable.syncFromPositionBuffer`), so the group takes the
+        // window's `-origin` translation alongside the camera. This branch used
+        // to omit it — the third hand-written copy of the window application,
+        // and the one that went missing: after a rebase the CrunchyModern mode
+        // drew the player and mobs at +origin while the terrain (rebased
+        // persistently by `applyRenderOriginToLevelGroup`) stayed correct.
+        // Shared with the other two paths through `EntityRootOriginOffset`, whose
+        // test asserts all three call sites call it.
+        const displacedEntityRoot = offsetEntityRootForRenderWindow(scene, origin);
         try {
           renderer.setRenderTarget(baseSceneRenderTarget);
           renderer.clear(true, true, true);
@@ -533,6 +547,7 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
           // disagreeing about where render space begins.
           renderViewModelLayer(renderer, activeCamera, origin);
         } finally {
+          restoreEntityRootAfterRenderWindow(displacedEntityRoot);
           if (origin !== null) origin.endRenderFrame(activeCamera);
         }
         renderer.setRenderTarget(null);
