@@ -330,12 +330,12 @@ export class UICompositionCoordinator {
         this.suppressNextEscapeKeyupOpen = true;
         return;
       }
-      if (event.key === 'Escape' && !this.isMenuVisible()) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.show();
-        return;
-      }
+      // NOTE: opening the menu on Escape is deliberately NOT done here on keydown.
+      // It lives in the window `keyup` handler below, which is pointer-lock aware.
+      // Opening on keydown forced a `preventDefault()` that suppressed the
+      // browser's own Escape→release-pointer-lock action, so the first press opened
+      // a menu the player still could not click (pointer still captured) and the
+      // second press was needed. The keyup handler opens after the lock is gone.
       if (event.key === 'F1') {
         event.preventDefault();
         this.toggleMainMenu();

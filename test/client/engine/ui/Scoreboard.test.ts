@@ -127,4 +127,20 @@ describe('Scoreboard', () => {
     expect(text).toContain('Rook')
     scoreboard.destroy()
   })
+
+  it('HUD-004: shows the local player even with an empty roster (solo/offline)', () => {
+    const state = new FakeStateManager({
+      'game.players': [],
+      'players.local.id': 'guest_solo',
+      'players.local.name': 'Wanderer',
+      'game.round': null,
+    })
+
+    const scoreboard = new Scoreboard(state as any)
+    scoreboard.show()
+    const table = (scoreboard as any).tableEl as HTMLElement
+    // Tab is never a blank frame: the local row is synthesised from the session.
+    expect(table.textContent).toContain('Wanderer')
+    scoreboard.destroy()
+  })
 })

@@ -1,5 +1,5 @@
 import { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
-import { PlayerRuntimeState, RoundState, sortPlayersForScoreboard } from '../../2-systems/gameplay/game/PlayerState';
+import { PlayerRuntimeState, RoundState, createDefaultPlayerState, sortPlayersForScoreboard } from '../../2-systems/gameplay/game/PlayerState';
 import { OGUI, OGUI_RADIUS, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 
 interface DriftBombScoreboardState {
@@ -153,7 +153,21 @@ export class Scoreboard {
       return;
     }
 
-    const players = sortPlayersForScoreboard((this.stateManager.get('game.players') as PlayerRuntimeState[] | undefined) ?? []);
+    const roster = (this.stateManager.get('game.players') as PlayerRuntimeState[] | undefined) ?? [];
+    // HUD-004: the local player must ALWAYS appear. In solo/offline no server roster
+    // populates `game.players` (it stays empty), so Tab used to show a blank board and
+    // the player saw nobody at all. Synthesise the local row from the persisted
+    // `players.local.*` session when the roster is missing them — in a real co-op the
+    // roster already carries the local player (with the real name) and this is a no-op.
+    const localId = this._resolveLocalId();
+    if (localId && !roster.some((p) => p.id === localId)) {
+      const localName = this.stateManager.get('players.local.name');
+      const resolved = typeof localName === 'string' && localName.trim() && localName !== 'Player'
+        ? localName.trim()
+        : localId;
+      roster.push(createDefaultPlayerState(localId, resolved));
+    }
+    const players = sortPlayersForScoreboard(roster);
     const round = (this.stateManager.get('game.round') as RoundState | undefined) ?? null;
 
     const seconds = round ? Math.max(0, Math.ceil(round.timeRemainingMs / 1000)) : 0;
