@@ -115,6 +115,22 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
     expect(result.entity.equipment.length).toBeGreaterThan(0);
   });
 
+  it('falls back for a player record with no equipment field at all', () => {
+    // THE REGRESSION IN BOTH SHAPES. "Absent" and "present but empty" are two
+    // states of one optional field and they mean the same thing — no class kit —
+    // but only the first one is enough to crash a naive length read, which is
+    // what happened on this line's first run: `test/server/SpawnSystem.test.ts`
+    // builds a player by hand, omits `equipment`, and took the whole suite down
+    // with a TypeError rather than a wrong answer.
+    const player = {} as { equipment?: string[] };
+    expect(player.equipment).toBeUndefined();
+
+    const result = new SpawnSystem().spawnPlayer(player as never, 'player_v1', { x: 0, y: 1, z: 0 });
+
+    expect(result.player.equipment.length).toBeGreaterThan(0);
+    expect(result.entity.equipment.length).toBeGreaterThan(0);
+  });
+
   describe('the grid the toolbar is fed from', () => {
     let existsSpy: ReturnType<typeof vi.fn>;
     let readSpy: ReturnType<typeof vi.fn>;
