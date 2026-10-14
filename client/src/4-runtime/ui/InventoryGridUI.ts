@@ -1275,6 +1275,47 @@ export class InventoryGridUI {
     this._satchel.appendChild(this._satchelGrants);
 
     body.appendChild(this._satchel);
+
+    // ── The satchel swallows its own clicks (UI-001) ─────────────────────────
+    //
+    // The inventory panel is a DOM overlay over a WebGL canvas that is running a
+    // game, so EVERY event that reaches a global listener is a game input unless
+    // somebody stops it. Three phases, because three separate things in this
+    // engine are listening for a mouse:
+    //
+    //  - `pointerdown` — engine input router and the camera
+    //  - `mousedown`   — input router / debug hotkeys / the dismiss-on-click-outside
+    //                    listener this very panel installs for its context menu
+    //  - `click`       — `Engine` click-to-select / pick
+    //
+    // Stopping one is not stopping the others: an event that is prevented at
+    // `mousedown` has already delivered its `pointerdown`, and the camera has
+    // already turned a corner toward it. The tell that this was missing at all
+    // was a RIGHT-CLICK on a satchel slot rotating the view — the same click the
+    // menu was meant to answer.
+    //
+    // ATTACHED TO THE CONTAINER, not to each tile. A listener that has to be
+    // re-attached whenever a tile is re-rendered is a listener that gets missed,
+    // and the tiles are re-rendered on every inventory change, which on the
+    // frontier is every kill.
+    //
+    // The handler is on the CONTAINER and the tiles are children, so a click on
+    // a tile bubbles to it. It stops there. The panel's own handlers run first —
+    // they are attached to the tiles and to the panel, closer to the target — so
+    // nothing the player is trying to do is prevented by this.
+    const swallowPointer = (event: Event) => { event.stopPropagation(); };
+    this._listenerRegistry.addEventListener(this._satchel, 'pointerdown', swallowPointer);
+    this._listenerRegistry.addEventListener(this._satchel, 'mousedown', swallowPointer);
+    this._listenerRegistry.addEventListener(this._satchel, 'click', swallowPointer);
+    // Pointerup as well: the camera's drag-to-look tracks the gesture, and a
+    // pointerup that escapes after a pointerdown that did not leaves the camera
+    // believing the drag is still live. It reads as a camera that keeps turning
+    // after the button is released.
+    this._listenerRegistry.addEventListener(this._satchel, 'pointerup', swallowPointer);
+    // And contextmenu: the right-click that opens this menu is a right-click the
+    // browser wants to answer with its own menu on the canvas below.
+    this._listenerRegistry.addEventListener(this._satchel, 'contextmenu', swallowPointer);
+
     win.appendChild(body);
 
     // ── The hotbar dock ─────────────────────────────────────────────────────
