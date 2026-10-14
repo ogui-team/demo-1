@@ -1877,6 +1877,43 @@ export class InventoryGridUI {
       }
     }
 
+    // Use — consumables only.
+    //
+    // The ask was "Equip for armor/weapon, Use for consumables, Drop general",
+    // and the menu only ever had the first and the third. So a medkit was
+    // right-clickable into two things it was not and one it was, with nothing
+    // for the action the player opened the menu to take. The entry appears only
+    // when the manager says the item IS consumable, which is the same predicate
+    // `useItem` enforces — if the two ever disagreed, the menu would offer an
+    // action that did nothing.
+    if (this._manager.isConsumable(item.instanceId)) {
+      const useBtn = document.createElement('div');
+      useBtn.className = 'inv-ctx-item';
+      useBtn.tabIndex = 0;
+      useBtn.setAttribute('role', 'menuitem');
+      useBtn.textContent = item.quantity > 1 ? `Use (${item.quantity})` : 'Use';
+      // Shared body, so the keyboard path is not a second implementation of the
+      // same effect. A `role=menuitem` that only answers a click promises the
+      // keyboard something it does not deliver.
+      const use = () => {
+        // False here is a real refusal, not an error: the manager refuses an
+        // item whose catalog entry is not a consumable, and a menu that stays
+        // open after a refusal would invite a second click at a silent no-op.
+        const used = this._manager.useItem(item.instanceId);
+        if (used === null) {
+          console.warn('[InventoryGridUI] Use refused for', item.itemId);
+        }
+        this._hideCtxMenu();
+      };
+      this._listenerRegistry.addEventListener(useBtn, 'click', use);
+      this._listenerRegistry.addEventListener(useBtn, 'keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        use();
+      });
+      this._ctxMenu.appendChild(useBtn);
+    }
+
     // Drop [Tier 0A: Track listener]
     const dropBtn = document.createElement('div');
     dropBtn.className = 'inv-ctx-item danger';
