@@ -2024,8 +2024,7 @@ export class InventoryGridUI {
     if (hoveredSlot) {
       this._drag.equipSlot = hoveredSlot;
       this._drag.toolbarSlotIndex = null;
-      this._drag.valid = true;
-      this._highlight && (this._highlight.style.display = 'none');
+      if (this._highlight) this._highlight.style.display = 'none';
       return;
     }
     this._drag.equipSlot = null;
@@ -2039,11 +2038,10 @@ export class InventoryGridUI {
       && toolbar.canAssignInstanceToSlot(this._drag.instanceId, hoveredToolbarSlot)
     ) {
       this._drag.toolbarSlotIndex = hoveredToolbarSlot;
-      this._drag.valid = true;
-      toolbar.setDragHoverSlot(hoveredToolbarSlot);
       if (this._highlight) {
         this._highlight.style.display = 'none';
       }
+      toolbar.setDragHoverSlot(hoveredToolbarSlot);
       return;
     }
 
@@ -2102,10 +2100,7 @@ export class InventoryGridUI {
   private _onMouseUp(_e: MouseEvent): void {
     if (!this._drag) return;
 
-    const { instanceId, snapX, snapY, toolbarSlotIndex, equipSlot, valid } = this._drag;
-    const originalItem = this._manager.getItem(instanceId);
-    const origX        = originalItem?.gridX ?? 0;
-    const origY        = originalItem?.gridY ?? 0;
+    const { instanceId, snapX, snapY, toolbarSlotIndex, equipSlot } = this._drag;
     const toolbar = Engine.getToolbarSystem();
 
     // Restore item opacity
@@ -2127,10 +2122,20 @@ export class InventoryGridUI {
       return;
     }
 
-    if (valid && (snapX !== origX || snapY !== origY)) {
-      // Async move — grid re-render triggered by manager.onChange
-      this._manager.moveItem(instanceId, snapX, snapY);
-    }
+    // ── Grid drop, and the cell decides move-or-swap ────────────────────────
+    //
+    // `canPlace` is no longer consulted here. It was a "is this cell free" check
+    // standing in for a decision the manager makes in one place, and when the
+    // answer was false the drop did NOTHING — the item stayed where it was and
+    // the player's drag silently failed. That is the exact case a full bag makes
+    // most common, so the one gesture people try most often was the broken one.
+    //
+    // `dropAtCell` swaps with whatever occupies the cell, moves to it if it is
+    // free, and refuses only when the cell is out of bounds or the item is
+    // unknown. Its return value is not examined on purpose: the manager applies
+    // the change and notifies, so the grid re-renders either way, and a refusal
+    // that reverted an optimistic write is not something this handler can undo.
+    this._manager.dropAtCell(instanceId, snapX, snapY);
 
     this._stopDrag();
   }
