@@ -14,6 +14,30 @@ interface DriftBombScoreboardState {
   defenderEconomy: number;
 }
 
+/**
+ * Apply one wheel notch to a scroll container, clamped to its scroll range.
+ *
+ * The scoreboard is `pointer-events:none` on purpose — it is held open with Tab
+ * while the player still aims — which means the browser never delivers the wheel
+ * to the `overflow-y:auto` table, so a tall co-op board was UNSCROLLABLE ("cannot
+ * scroll with mousewheel"). The runtime forwards wheel here instead. Mutates
+ * `el.scrollTop` and returns whether it actually scrolled, so the caller only
+ * `preventDefault()`s (and stops the wheel reaching the game) when the board
+ * consumed it; an empty board that cannot scroll passes the wheel straight
+ * through. Pure over a structural `{scrollTop, scrollHeight, clientHeight}`, so it
+ * is testable without layout.
+ */
+export function scoreboardWheelScroll(
+  el: { scrollTop: number; scrollHeight: number; clientHeight: number },
+  deltaY: number,
+): boolean {
+  const maxScroll = el.scrollHeight - el.clientHeight;
+  if (maxScroll <= 0) return false;
+  const next = el.scrollTop + deltaY;
+  el.scrollTop = next < 0 ? 0 : next > maxScroll ? maxScroll : next;
+  return true;
+}
+
 export class Scoreboard {
   /**
    * The one grid definition both scoreboards share.
@@ -91,6 +115,7 @@ export class Scoreboard {
   private unsubscribeFns: Array<() => void> = [];
   private keyDownHandler: ((event: KeyboardEvent) => void) | null = null;
   private keyUpHandler: ((event: KeyboardEvent) => void) | null = null;
+  private wheelHandler: ((event: WheelEvent) => void) | null = null;
 
   constructor(stateManager: StateManager) {
     this.stateManager = stateManager;
@@ -143,6 +168,7 @@ export class Scoreboard {
       // Registered in `_attachKeyboard` alongside the keyup handler.
       window.removeEventListener('blur', this.keyUpHandler as EventListener);
     }
+    if (this.wheelHandler) window.removeEventListener('wheel', this.wheelHandler);
     this.root.remove();
   }
 
@@ -374,6 +400,19 @@ export class Scoreboard {
     // Same reference, different event type: `blur` carries no `key`, which is
     // exactly the point — the keyup we are waiting for will never arrive.
     window.addEventListener('blur', this.keyUpHandler as EventListener);
+
+    // Wheel scroll, while held. The panel is `pointer-events:none` (aiming is
+    // live under a held Tab), so the browser never delivers the wheel to the
+    // scrolling table — a tall co-op board was unscrollable. Forward it here, and
+    // only consume the wheel when the table actually scrolls, so an empty board
+    // lets the wheel through untouched.
+    this.wheelHandler = (event: WheelEvent) => {
+      if (!this.visible) return;
+      if (scoreboardWheelScroll(this.tableEl, event.deltaY)) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('wheel', this.wheelHandler, { passive: false });
   }
 
   private _applyRootStyle(): void {

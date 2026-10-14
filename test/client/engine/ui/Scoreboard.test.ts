@@ -1,5 +1,31 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { Scoreboard } from '../../../../client/src/engine/ui/Scoreboard'
+import { Scoreboard, scoreboardWheelScroll } from '../../../../client/src/engine/ui/Scoreboard'
+
+describe('scoreboardWheelScroll (mousewheel over a held Tab board)', () => {
+  it('scrolls by the wheel delta when the roster overflows', () => {
+    const el = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
+    expect(scoreboardWheelScroll(el, 120)).toBe(true)
+    expect(el.scrollTop).toBe(120)
+  })
+
+  it('clamps at the bottom and never overscrolls', () => {
+    const el = { scrollTop: 780, scrollHeight: 1000, clientHeight: 200 } // maxScroll 800
+    expect(scoreboardWheelScroll(el, 120)).toBe(true)
+    expect(el.scrollTop).toBe(800)
+  })
+
+  it('clamps to zero on an upward wheel at the top', () => {
+    const el = { scrollTop: 40, scrollHeight: 1000, clientHeight: 200 }
+    scoreboardWheelScroll(el, -120)
+    expect(el.scrollTop).toBe(0)
+  })
+
+  it('reports no scroll (passes the wheel through) when the board fits', () => {
+    const el = { scrollTop: 0, scrollHeight: 200, clientHeight: 200 } // maxScroll 0
+    expect(scoreboardWheelScroll(el, 120)).toBe(false)
+    expect(el.scrollTop).toBe(0)
+  })
+})
 
 describe('Scoreboard', () => {
   let root: HTMLElement | null = null
