@@ -27,6 +27,7 @@ import type { StatusMovementDebugPanel } from '../../diagnostics/debug/StatusMov
 import type { EditorMenu } from '../../editor/EditorMenu';
 import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
 import type { ClientWorldRuntimeCoordinator } from './ClientWorldRuntimeCoordinator';
+import { startDayNightCycle, readDayNightOptions } from './DayNightCycleRuntime';
 // Type-only, so it erases at compile time and adds no runtime edge to the
 // spawning system. Imported rather than restated: the inline copy of this shape
 // is what drifted out of sync with the implementation in the first place.
@@ -281,6 +282,11 @@ export class RuntimeOverlayCoordinator {
     // gesture-gated `requestFullscreen()` (client/src/2-systems/render), called
     // from whatever settings or menu control the player invokes.
     this.installRoundPhaseBanner();
+    // Day/night cycle — OPT-IN via `?daynight=1` (and `?daynight_speed=<n>`).
+    // Off by default so no session changes unless a world asks for it; deterministic
+    // (driven by the fixed game-loop delta, not wall clock); unsubscribed on dispose
+    // so a rebuilt engine does not leave a second driver running.
+    this.runtimeDisposers.push(startDayNightCycle(readDayNightOptions(this.config.search)));
     // Establish the initial app state before lazy UI loading can race debug autostart.
     if (this.config.engineController.is('boot')) {
       Engine.setAppState('menu');
