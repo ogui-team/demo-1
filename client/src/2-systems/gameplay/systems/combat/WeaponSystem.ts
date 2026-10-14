@@ -14,7 +14,7 @@ import { triggerExplosionShockwave } from '@engine/2-systems/render/ShockwaveReg
 import { InputBuffer } from '@engine/2-systems/gameplay/systems/feel/InputBuffer';
 type GameplayCommandTransport = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { WEAPON_PRESETS, type FireMode, type WeaponDefinition } from './WeaponContracts';
+import { WEAPON_PRESETS, resolveCombatWeaponKey, type FireMode, type WeaponDefinition } from './WeaponContracts';
 import {
   computeEffectiveWeaponStats,
   createEffectiveWeaponStats,
@@ -777,8 +777,14 @@ export class WeaponSystem {
     instanceId?: string,
   ): string | null {
     const playerId = toPlayerId(player);
-    const definition = this.definitions.get(itemDefId);
-    if (!definition) return null;
+    // Resolved ONCE, here, for every caller. A grid id (`weapon_bow`) and a
+    // definition key (`quetzalBow`) now grant the same weapon, so the caller
+    // sends whatever it is holding and this is the only place that knows the
+    // difference.
+    const resolvedId = this.toDefinitionKey(itemDefId);
+    const definition = resolvedId ? this.definitions.get(resolvedId) : undefined;
+    if (!definition || !resolvedId) return null;
+    itemDefId = resolvedId;
 
     const playerState = this.ensurePlayerState(playerId);
     const resolvedInstanceId = instanceId ?? this.mintInstanceId(itemDefId);
@@ -876,12 +882,22 @@ export class WeaponSystem {
    * protocol has no instance id on the wire at all, so this stays the compat
    * entry point. Anything that HOLDS a grid instance should call
    * `equipInstance` instead.
+   *
+   * Accepts GRID vocabulary as well (`weapon_bow`) — see `toDefinitionKey`. The
+   * vendor and loot grants used to strip the prefix themselves to get here,
+   * which is four copies of the guess this class now owns.
    */
   equip(player: PlayerRef, itemDefId: string): boolean {
     const playerId = toPlayerId(player);
-    const instanceId = this.resolveInstanceId(playerId, itemDefId);
+    // A grid id equips too: the loot and vendor paths hand this method the id
+    // they were given, and the eight definition-key call sites pass a preset
+    // key that resolves to itself. One resolution at the door, so no caller has
+    // to know which of the two it is holding.
+    const resolved = this.toDefinitionKey(itemDefId);
+    if (!resolved) return false;
+    const instanceId = this.resolveInstanceId(playerId, resolved);
     if (instanceId) return this.equipInstance(playerId, instanceId, true, true);
-    return this.setEquippedWeapon(playerId, itemDefId, true, true);
+    return this.setEquippedWeapon(playerId, resolved, true, true);
   }
 
   equipWeapon(player: PlayerRef, itemDefId: string): boolean {
@@ -1923,10 +1939,37 @@ export class WeaponSystem {
     return Math.min(1, playerState.chargeTime / charge.drawTime);
   }
 
-  /** Synthetic identity for a weapon granted without a grid item behind it. */
+  /**
+   * Synthetic identity for a weapon granted without a grid item behind it. */
   private mintInstanceId(itemDefId: string): string {
     this.instanceCounter += 1;
     return `wpn_${itemDefId}_${this.instanceCounter}`;
+  }
+
+  /**
+   * Item vocabulary → definition key, or null when neither form is a weapon.
+   *
+   * THE SINGLE OWNER of that question, and the reason it lives HERE rather than
+   * at the call sites: four callers used to resolve it themselves by stripping
+   * the `weapon_` prefix and hoping the remainder was a preset key — the vendor
+   * grant, the loot grant, the skill grant and the `/giveWeapon` console
+   * command. Four copies of one guess, and the guess is wrong for exactly the
+   * ids the aliases exist for: the frontier drop table emits `weapon_bow` and
+   * `weapon_scimitar`, neither of which is a preset, so every one of those
+   * paths handed a string the definition table could not answer and returned
+   * "unknown weapon" — which is a normal return value, so the player picked up
+   * a bow that never became one.
+   *
+   * Registered definitions win first (this system may hold keys the shared
+   * presets do not, and a bare preset key must never be rewritten), so the
+   * alias table is consulted only for what this system does not already know.
+   *
+   * @see resolveCombatWeaponKey in the shared contracts for the table itself.
+   */
+  private toDefinitionKey(id: string | null | undefined): string | null {
+    if (!id) return null;
+    if (this.definitions.has(id)) return id;
+    return resolveCombatWeaponKey(id);
   }
 
   /**

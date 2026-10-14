@@ -1034,11 +1034,32 @@ const DEFAULT_WEAPON_ID = 'pistol';
 const COMBAT_ITEM_ID_ALIASES: Readonly<Record<string, string>> = {
   // The catalog calls the assault rifle 'rifle_ar'; the preset is 'rifle'.
   rifle_ar: 'rifle',
+
   // Legacy melee id with no preset. Both resolve to the same ritual blade the
   // view model already renders.
   knife: 'macuahuitl',
-};
 
+  // The frontier drop table's bow, aliased to the longbow. `weapon_bow` is the
+  // id the tables emit and the catalog carries; `quetzalBow` is the weapon that
+  // actually exists — a model, a hold-to-draw, an arrow. Without this line the
+  // drop registered nothing: `giveWeapon('bow')` found no definition, the
+  // toolbar resolved the id to null, and the player picked up a bag row that
+  // could not fire, could not draw and held no model. Two writers of one
+  // vocabulary, and the failure at every layer was "unknown item", which is a
+  // normal return value.
+  //
+  // Resolves to a preset BEFORE this table is consulted, so a real `bow` preset
+  // retires this line by simply existing.
+  bow: 'quetzalBow',
+
+  // The frontier drop table's scimitar, same situation: a catalog id with no
+  // preset, aliased to the sword the view model already renders. A scimitar
+  // with its own model and its own feel row is the art lane's call — until
+  // then the honest options are a curved sword that works or a curved sword
+  // that can never be swung, and the drop table already made its choice about
+  // which one players should meet.
+  scimitar: 'longsword',
+};
 /**
  * Resolves an inventory item id to a `WEAPON_PRESETS` key, or null.
  *

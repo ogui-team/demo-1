@@ -363,10 +363,28 @@ export const ITEM_CATALOG: CatalogItem[] = [
   },
   {
     id: 'weapon_bow', label: 'Longbow', type: 'weapon', equipment: 'weapon',
-    gridW: 2, gridH: 3, maxStack: 1,
-    description: 'Draws further than any handgun reaches.',
-    stats: { damage: 55, range: 50, rateOfFire: 1 },
-    color: '#1a2018', symbol: 'BOW',
+    gridW: 3, gridH: 1, maxStack: 1,
+    description: 'Long-range bow with high damage per shot.',
+    stats: { damage: 60, range: 40, rateOfFire: 1 },
+    color: '#3a2a1a', symbol: 'BW',
+  },
+
+  // The canonical id for that same bow, present here so the server and the
+  // client's fallback catalog agree — the client row has existed since the
+  // loot expansion, and `resolveCombatWeaponKey('weapon_quetzalBow')` resolves
+  // to the `quetzalBow` preset without an alias because the id IS the key.
+  //
+  // A drop that arrives under either id now registers the same weapon. The
+  // two rows above and this one are three names for one longbow, which is one
+  // more than a shared contract should carry; see the `bow` alias in
+  // `COMBAT_ITEM_ID_ALIASES` for why the legacy ids are kept rather than
+  // rewritten out of the drop tables.
+  {
+    id: 'weapon_quetzalBow', label: 'Quetzal Recurve Bow', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'The only thing here that answers a problem before it arrives.',
+    stats: { damage: 42, range: 30, rateOfFire: 1 },
+    color: '#4f5a3a', symbol: 'QZB',
   },
   {
     id: 'armor_leather', label: 'Leather Armour', type: 'armor', equipment: 'armor',
