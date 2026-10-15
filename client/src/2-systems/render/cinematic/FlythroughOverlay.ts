@@ -7,6 +7,14 @@
 // styles, exactly like MainMenuRenderer — no stylesheet, no bundler plugin, no
 // CSS class that could collide with a world stylesheet.
 //
+// PLUS THE ON-SCREEN CONTROL BAR
+// ------------------------------
+// Buttons for every fly-through action, rendered from the shared
+// `FLYTHROUGH_CONTROLS` table so the bar and the key map can never drift.
+// A separate free-camera pad appears while the free camera holds the lens:
+// movement buttons on the left, rotation buttons on the right, so a mobile
+// player can keep the left pad held and still aim 360° with the right pad.
+//
 // WHY THE GPU NUMBERS ARE THE POINT
 // ---------------------------------
 // A tech-demo reel is a claim about the renderer, and a claim needs numbers.
@@ -24,11 +32,19 @@
 //
 // ZERO LEAK
 // ---------
-// No listeners of its own (the camera system owns the keys) and one root node
-// removed by `dispose()`. Idempotent.
+// Pointer/touch listeners on the buttons are removed with the nodes in
+// `dispose()`, and one root node is removed. Idempotent.
 
 import { OGUI, OGUI_RADIUS, OGUI_SPACE } from '../ui/OGUITheme';
 import { FLYTHROUGH_KEYMAP } from './FlythroughKeymap';
+import {
+  FLYTHROUGH_CONTROLS,
+  FLYTHROUGH_FREE_CAMERA_CONTROLS,
+  type FlythroughControlAction,
+  type FlythroughControlButton,
+  type FlythroughControlReadout,
+  isSeparator,
+} from './FlythroughControls';
 
 /** Everything the overlay draws, pushed once per frame from the camera system. */
 export interface FlythroughOverlayState {
@@ -73,6 +89,8 @@ export interface FlythroughOverlayState {
   readonly sweep: { progress: number; label: string; rung: number; rungs: number } | null;
   /** Free-form diagnostics, e.g. a note about the terrain clamp or the origin. */
   readonly notes: readonly string[];
+  /** Live readout for button labels and toggle states. */
+  readonly controls: FlythroughControlReadout;
 }
 
 /**
@@ -96,6 +114,10 @@ function formatCount(value: number): string {
   return String(Math.round(value));
 }
 
+/** How far a tap/hold rotates the free camera per press, radians. */
+const FREE_CAM_TURN_STEP = 0.08;
+const FREE_CAM_LOOK_STEP = 0.06;
+
 export class FlythroughOverlay {
   private readonly root: HTMLDivElement;
   private readonly topBar: HTMLDivElement;
@@ -109,12 +131,25 @@ export class FlythroughOverlay {
   private readonly statsEl: HTMLDivElement;
   private readonly notesEl: HTMLDivElement;
   private readonly hintEl: HTMLDivElement;
+  private readonly progressTrack: HTMLDivElement;
+
+  /** On-screen control bar (main actions). */
+  private readonly controlBar: HTMLDivElement;
+  /** Free-camera pad, shown only while the free camera is active. */
+  private readonly freeCamPad: HTMLDivElement;
+  /** Close / exit button. */
+  private readonly closeBtn: HTMLButtonElement;
 
   private shotRows: HTMLDivElement[] = [];
   private textTimer = 0;
   private mounted = false;
   private barsVisible = true;
   private hudVisible = true;
+  private controlHandler: ((action: FlythroughControlAction) => void) | null = null;
+
+  /** Rendered button nodes, keyed by control id, for label/toggle refresh. */
+  private readonly buttonNodes = new Map<string, HTMLButtonElement>();
+  private onWindowPointerUp: (() => void) | null = null;
 
   constructor() {
     this.root = document.createElement('div');
@@ -178,6 +213,28 @@ export class FlythroughOverlay {
     });
     titleBlock.append(this.stageEl, this.shotTitleEl, this.shotSubtitleEl);
 
+    // Close / exit button in the top-right of the HUD.
+    this.closeBtn = document.createElement('button');
+    this.closeBtn.type = 'button';
+    this.closeBtn.textContent = '✕ EXIT';
+    this.closeBtn.title = 'Exit the demo';
+    Object.assign(this.closeBtn.style, {
+      marginLeft: OGUI_SPACE.md,
+      background: 'transparent',
+      color: OGUI.textWhite,
+      border: `1px solid ${OGUI.border}`,
+      borderRadius: OGUI_RADIUS.sm,
+      cursor: 'pointer',
+      fontSize: '11px',
+      fontWeight: '600',
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.md}`,
+      lineHeight: '1',
+    });
+    this.closeBtn.addEventListener('click', () => {
+      this.controlHandler?.({ kind: 'exit' });
+    });
+    titleBlock.appendChild(this.closeBtn);
+
     const statsBlock = document.createElement('div');
     Object.assign(statsBlock.style, {
       textAlign: 'right',
@@ -191,6 +248,7 @@ export class FlythroughOverlay {
       minWidth: '230px',
     });
     this.statsEl = document.createElement('div');
+    this.statsEl.dataset.flythroughHud = 'panels';
     statsBlock.appendChild(this.statsEl);
 
     topContent.append(titleBlock, statsBlock);
@@ -221,6 +279,8 @@ export class FlythroughOverlay {
       transition: 'none',
     });
     const progressTrack = document.createElement('div');
+    progressTrack.dataset.flythroughHud = 'panels';
+    this.progressTrack = progressTrack;
     Object.assign(progressTrack.style, {
       height: '2px',
       width: '100%',
@@ -232,6 +292,7 @@ export class FlythroughOverlay {
     progressTrack.appendChild(this.progressFill);
 
     this.shotListEl = document.createElement('div');
+    this.shotListEl.dataset.flythroughHud = 'panels';
     Object.assign(this.shotListEl.style, {
       marginTop: OGUI_SPACE.md,
       display: 'flex',
@@ -242,6 +303,7 @@ export class FlythroughOverlay {
     });
 
     this.notesEl = document.createElement('div');
+    this.notesEl.dataset.flythroughHud = 'panels';
     Object.assign(this.notesEl.style, {
       marginTop: OGUI_SPACE.sm,
       fontSize: '10px',
@@ -264,7 +326,51 @@ export class FlythroughOverlay {
 
     bottomContent.append(leftBlock, this.hintEl);
 
-    this.root.append(this.topBar, this.bottomBar, topContent, bottomContent);
+    // ── On-screen control bar ────────────────────────────────────────
+    this.controlBar = document.createElement('div');
+    this.controlBar.dataset.flythroughControlBar = 'true';
+    Object.assign(this.controlBar.style, {
+      position: 'absolute',
+      bottom: OGUI_SPACE.lg,
+      left: '50%',
+      transform: 'translateX(-50%)',
+      display: 'flex',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+      gap: OGUI_SPACE.sm,
+      pointerEvents: 'auto',
+      zIndex: String(OGUI.zHUD + 1),
+    });
+
+    // ── Free-camera pad ──────────────────────────────────────────────
+    this.freeCamPad = document.createElement('div');
+    this.freeCamPad.dataset.flythroughFreePad = 'true';
+    Object.assign(this.freeCamPad.style, {
+      position: 'absolute',
+      bottom: OGUI_SPACE.lg,
+      left: '0',
+      right: '0',
+      display: 'none',
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      padding: `0 ${OGUI_SPACE.xl}`,
+      gap: OGUI_SPACE.xl,
+      pointerEvents: 'auto',
+      zIndex: String(OGUI.zHUD + 1),
+    });
+
+    this.root.append(this.topBar, this.bottomBar, topContent, bottomContent, this.controlBar, this.freeCamPad);
+
+    // Releasing the pointer ANYWHERE releases every held axis — a finger that
+    // slides off a button must not leave the camera drifting forever.
+    this.onWindowPointerUp = (): void => {
+      if (!this.controlHandler) return;
+      for (const axis of ['forward', 'back', 'left', 'right', 'up', 'down', 'sprint'] as const) {
+        this.controlHandler({ kind: 'freeMove', axis, held: false });
+      }
+    };
+    window.addEventListener('pointerup', this.onWindowPointerUp);
+    window.addEventListener('pointercancel', this.onWindowPointerUp);
 
     for (const group of KEYMAP_GROUPS) {
       const heading = document.createElement('div');
@@ -279,14 +385,25 @@ export class FlythroughOverlay {
         this.hintEl.appendChild(row);
       }
     }
+
+    this.renderControlBar();
+    this.renderFreeCamPad();
+  }
+
+  /** Bind a callback that receives every button-bar action. */
+  setControlHandler(handler: (action: FlythroughControlAction) => void): void {
+    this.controlHandler = handler;
+  }
+
+  /** Toggle the keyboard-reference hint list. */
+  toggleKeys(): boolean {
+    const hidden = this.hintEl.style.display === 'none';
+    this.hintEl.style.display = hidden ? 'block' : 'none';
+    return hidden;
   }
 
   /**
    * Anchored to the top or the bottom edge.
-   *
-   * A boolean rather than a CSS property name: a computed key in an object
-   * literal widens the literal to an index signature, which is exactly the kind
-   * of thing that type-checks differently than it reads.
    */
   private applyLetterbox(element: HTMLDivElement, atTop: boolean): void {
     const style = element.style;
@@ -304,6 +421,170 @@ export class FlythroughOverlay {
     }
   }
 
+  // ─── Control bar rendering ────────────────────────────────────────
+
+  private renderControlBar(): void {
+    this.controlBar.innerHTML = '';
+    this.buttonNodes.clear();
+
+    for (const entry of FLYTHROUGH_CONTROLS) {
+      if (isSeparator(entry)) {
+        const sep = document.createElement('div');
+        Object.assign(sep.style, {
+          width: '1px',
+          height: '28px',
+          background: OGUI.borderDim,
+          margin: `${OGUI_SPACE.xs} 0`,
+        });
+        this.controlBar.appendChild(sep);
+        continue;
+      }
+      const btn = this.makeControlButton(entry);
+      this.controlBar.appendChild(btn);
+    }
+  }
+
+  private makeControlButton(entry: FlythroughControlButton): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = entry.id;
+    btn.dataset.flythroughControl = entry.id;
+    btn.textContent = entry.label;
+    btn.title = entry.hint;
+
+    Object.assign(btn.style, {
+      background: 'rgba(10, 18, 34, 0.85)',
+      color: OGUI.textPri,
+      border: `1px solid ${OGUI.border}`,
+      borderRadius: OGUI_RADIUS.md,
+      cursor: 'pointer',
+      fontSize: '11px',
+      fontWeight: '600',
+      padding: `${OGUI_SPACE.xs} ${OGUI_SPACE.md}`,
+      minWidth: '44px',
+      minHeight: '44px',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      lineHeight: '1',
+    });
+
+    const press = (): void => {
+      this.controlHandler?.(entry.action);
+    };
+    const release = (): void => {
+      if (entry.action.kind === 'freeMove') {
+        this.controlHandler?.({ kind: 'freeMove', axis: entry.action.axis, held: false });
+      }
+    };
+
+    btn.addEventListener('click', press);
+    // Touch: press activates, release anywhere deactivates held axes.
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      press();
+      if (entry.action.kind === 'freeMove') {
+        this.controlHandler?.({ kind: 'freeMove', axis: entry.action.axis, held: true });
+      }
+    });
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('pointerleave', release);
+
+    this.buttonNodes.set(entry.id, btn);
+    return btn;
+  }
+
+  private renderFreeCamPad(): void {
+    this.freeCamPad.innerHTML = '';
+
+    const movementPad = document.createElement('div');
+    Object.assign(movementPad.style, {
+      display: 'grid',
+      gridTemplateColumns: '44px 44px 44px',
+      gridTemplateRows: '44px 44px',
+      gap: OGUI_SPACE.xs,
+      pointerEvents: 'auto',
+    });
+
+    const rotationPad = document.createElement('div');
+    Object.assign(rotationPad.style, {
+      display: 'grid',
+      gridTemplateColumns: '44px 44px',
+      gridTemplateRows: '44px 44px',
+      gap: OGUI_SPACE.xs,
+      pointerEvents: 'auto',
+    });
+
+    const padLabel = (text: string): HTMLDivElement => {
+      const el = document.createElement('div');
+      el.textContent = text;
+      Object.assign(el.style, {
+        fontSize: '9px',
+        color: OGUI.textDim,
+        textAlign: 'center',
+        marginBottom: OGUI_SPACE.xxs,
+      });
+      return el;
+    };
+
+    // Movement pad: up / down / left / right + sprint
+    const up = this.makePadButton('⤒', 'MOVE UP', 'fc_up', () => this.controlHandler?.({ kind: 'freeMove', axis: 'up', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'up', held: false }));
+    const down = this.makePadButton('⤓', 'MOVE DOWN', 'fc_down', () => this.controlHandler?.({ kind: 'freeMove', axis: 'down', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'down', held: false }));
+    const left = this.makePadButton('◀', 'STRAFE LEFT', 'fc_left', () => this.controlHandler?.({ kind: 'freeMove', axis: 'left', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'left', held: false }));
+    const right = this.makePadButton('▶', 'STRAFE RIGHT', 'fc_right', () => this.controlHandler?.({ kind: 'freeMove', axis: 'right', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'right', held: false }));
+    const forward = this.makePadButton('▲', 'FORWARD', 'fc_forward', () => this.controlHandler?.({ kind: 'freeMove', axis: 'forward', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'forward', held: false }));
+    const back = this.makePadButton('▼', 'BACK', 'fc_back', () => this.controlHandler?.({ kind: 'freeMove', axis: 'back', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'back', held: false }));
+
+    movementPad.append(padLabel('MOVE'), up, left, forward, back, right, down, padLabel('SPRINT'));
+
+    const sprint = this.makePadButton('SPRINT', 'SPRINT', 'fc_sprint', () => this.controlHandler?.({ kind: 'freeMove', axis: 'sprint', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'sprint', held: false }));
+    movementPad.appendChild(sprint);
+    const slow = this.makePadButton('SLOW', 'SLOWER', 'fc_slow', () => this.controlHandler?.({ kind: 'freeSpeed', direction: -1 }), () => {});
+    const fast = this.makePadButton('FAST', 'FASTER', 'fc_fast', () => this.controlHandler?.({ kind: 'freeSpeed', direction: 1 }), () => {});
+    movementPad.appendChild(slow);
+    movementPad.appendChild(fast);
+
+    // Rotation pad: turn left/right, look up/down — independent of movement
+    const turnLeft = this.makePadButton('↺', 'TURN LEFT', 'fc_turn_left', () => this.controlHandler?.({ kind: 'freeMove', axis: 'left', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'left', held: false }));
+    const turnRight = this.makePadButton('↻', 'TURN RIGHT', 'fc_turn_right', () => this.controlHandler?.({ kind: 'freeMove', axis: 'right', held: true }), () => this.controlHandler?.({ kind: 'freeMove', axis: 'right', held: false }));
+    const lookUp = this.makePadButton('⤒', 'LOOK UP', 'fc_look_up', () => this.controlHandler?.({ kind: 'freelook', direction: -1 }), () => {});
+    const lookDown = this.makePadButton('⤓', 'LOOK DOWN', 'fc_look_down', () => this.controlHandler?.({ kind: 'freelook', direction: 1 }), () => {});
+
+    rotationPad.append(padLabel('TURN'), turnLeft, turnRight, padLabel('LOOK'), lookUp, lookDown);
+
+    this.freeCamPad.append(movementPad, rotationPad);
+  }
+
+  private makePadButton(label: string, title: string, controlId: string | null, onPress: () => void, onRelease: () => void): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    if (controlId) {
+      btn.id = controlId;
+      btn.dataset.flythroughControl = controlId;
+    }
+    btn.textContent = label;
+    btn.title = title;
+    Object.assign(btn.style, {
+      background: 'rgba(20, 34, 56, 0.9)',
+      color: OGUI.textWhite,
+      border: `1px solid ${OGUI.border}`,
+      borderRadius: OGUI_RADIUS.md,
+      cursor: 'pointer',
+      fontSize: '13px',
+      fontWeight: '700',
+      lineHeight: '1',
+    });
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      onPress();
+    });
+    btn.addEventListener('pointerup', onRelease);
+    btn.addEventListener('pointercancel', onRelease);
+    btn.addEventListener('pointerleave', onRelease);
+    return btn;
+  }
+
   mount(): void {
     if (this.mounted) return;
     document.body.appendChild(this.root);
@@ -313,11 +594,15 @@ export class FlythroughOverlay {
   dispose(): void {
     if (!this.mounted) return;
     this.mounted = false;
+    if (this.onWindowPointerUp) {
+      window.removeEventListener('pointerup', this.onWindowPointerUp);
+      window.removeEventListener('pointercancel', this.onWindowPointerUp);
+    }
     this.root.remove();
     this.shotRows = [];
     this.shotListEl.innerHTML = '';
+    this.buttonNodes.clear();
   }
-
   /** Toggle the cinematic bars only — the shot title and stats stay. */
   toggleLetterbox(): boolean {
     this.barsVisible = !this.barsVisible;
@@ -328,7 +613,16 @@ export class FlythroughOverlay {
   /** Toggle the whole overlay, for a clean screenshot key. */
   toggleHud(): boolean {
     this.hudVisible = !this.hudVisible;
-    this.root.style.display = this.hudVisible ? 'block' : 'none';
+    const panels = this.hudVisible ? 'flex' : 'none';
+    this.topBar.style.display = panels;
+    this.bottomBar.style.display = panels;
+    this.hintEl.style.display = panels;
+    this.statsEl.style.display = panels;
+    this.shotListEl.style.display = panels;
+    this.notesEl.style.display = panels;
+    this.progressTrack.style.display = panels;
+    // The control bar stays visible when the HUD is hidden — a phone has no
+    // second key to bring it back.
     return this.hudVisible;
   }
 
@@ -340,6 +634,10 @@ export class FlythroughOverlay {
 
   update(state: FlythroughOverlayState, deltaSeconds: number): void {
     if (!this.mounted || !this.hudVisible) return;
+
+    // Show / hide the free-camera pad.
+    this.freeCamPad.style.display = state.controls.freeCamera ? 'grid' : 'none';
+    this.controlBar.style.display = state.controls.freeCamera ? 'none' : 'flex';
 
     // The bar follows the shot exactly; it is a width change on a node that is
     // already composited, so there is no reason to throttle it.
@@ -353,8 +651,6 @@ export class FlythroughOverlay {
 
     const flags: string[] = [];
     if (state.paused) flags.push('PAUSED');
-    // A held camera is the same fact as paused, seen from the shot's side, and the
-    // shot label is where a user looks to ask "why is nothing moving".
     if (state.cameraHeld) flags.push('CAMERA HELD');
     if (!state.looping) flags.push('ONCE');
     if (Math.abs(state.speedMultiplier - 1) > 1e-6) flags.push(`×${state.speedMultiplier.toFixed(2)}`);
@@ -367,9 +663,6 @@ export class FlythroughOverlay {
     const budgetMs = 1000 / 60;
     this.statsEl.textContent = [
       `${state.fps.toFixed(0)} fps    frame ${state.frameMs.toFixed(2)} ms`,
-      // The load-bearing line. Everything else on this screen describes what the
-      // CPU did; this describes what the GPU did, which until recently was
-      // unmeasured anywhere in the engine.
       state.gpuMs > 0
         ? `GPU ${state.gpuMs.toFixed(2)} ms    ceiling ${state.gpuCeilingFps.toFixed(0)} fps`
         : `GPU n/a — ${state.gpuNote || 'no reading yet'}`,
@@ -401,8 +694,6 @@ export class FlythroughOverlay {
       }
     }
 
-    // Highlight the live shot every refresh — cheap, and it is the only way to
-    // read where you are in the reel while the letters are racing past.
     for (let index = 0; index < this.shotRows.length; index += 1) {
       const activeShot = index === state.shotIndex;
       const row = this.shotRows[index];
@@ -412,5 +703,19 @@ export class FlythroughOverlay {
     }
 
     this.notesEl.textContent = state.notes.join('  ·  ');
+
+    // Refresh button labels and toggle states from live readout.
+    for (const entry of FLYTHROUGH_CONTROLS) {
+      if (isSeparator(entry)) continue;
+      const btn = this.buttonNodes.get(entry.id);
+      if (!btn) continue;
+      if (entry.labelFor) btn.textContent = entry.labelFor(state.controls);
+      if (entry.toggleFor) {
+        const on = entry.toggleFor(state.controls);
+        btn.dataset.active = String(on);
+        btn.style.background = on ? OGUI.warn : 'rgba(10, 18, 34, 0.85)';
+        btn.style.color = on ? '#000000' : OGUI.textPri;
+      }
+    }
   }
 }

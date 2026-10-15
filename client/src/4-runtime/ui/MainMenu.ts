@@ -313,6 +313,7 @@ export class MainMenu {
     this.renderer = new MainMenuRenderer();
     this.renderer.onHover = (i: number) => this.hoverIndex(i);
     this.renderer.onClick = (i: number) => this.clickIndex(i);
+    this.renderer.onClose = () => this.hide();
     this.settingsState = loadSettingsState();
     this.settingsPanel = new SettingsPanel(this.settingsState);
     this.settingsPanel.onApply(() => this.applySettings());

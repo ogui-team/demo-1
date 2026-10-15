@@ -45,6 +45,7 @@ export type FlythroughControlAction =
   | { readonly kind: 'toggleFreeCamera' }
   | { readonly kind: 'freeMove'; readonly axis: FreeCameraAxis; readonly held: boolean }
   | { readonly kind: 'freeSpeed'; readonly direction: 1 | -1 }
+  | { readonly kind: 'freelook'; readonly direction: -1 | 1 }
   | { readonly kind: 'toggleHud' }
   | { readonly kind: 'toggleLetterbox' }
   | { readonly kind: 'toggleKeys' }

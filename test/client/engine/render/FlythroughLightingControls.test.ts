@@ -104,6 +104,13 @@ function createRecordingHost() {
     restoreEnvironment: () => {},
     applyEnvironment: () => {},
     setSkyGradient: (top, bottom) => { sky.push({ top, bottom }) },
+    setWaterTint: (hex: number) => {
+      scene.traverse((object) => {
+        if (object.name !== 'flythrough-showcase-water') return
+        const mesh = object as THREE.Mesh
+        ;(mesh.material as THREE.MeshLambertMaterial).color.setHex(hex)
+      })
+    },
     setShadowsEnabled: () => {},
     getCameraAuthority: () => 'game',
     setCameraAuthority: () => {},
