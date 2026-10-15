@@ -573,8 +573,9 @@ const context: EngineInternalContext = {
      debugOverlay: null,
      systemContext,
      systemRegistry,
-     renderingPipeline,
-     renderOrigin: renderOriginHolder,
+    renderingPipeline,
+    engineScope,
+    renderOrigin: renderOriginHolder,
    };
     inventoryGridManager: null,
     inventoryGridUI: null,
