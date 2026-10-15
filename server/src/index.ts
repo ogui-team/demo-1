@@ -1276,6 +1276,41 @@ app.post('/inventory/give-instance', requireAdminApi, (req, res) => {
 });
 
 /**
+ * Admin endpoint to restart all game sessions and clear all lobbies.
+ * Requires admin API token. Does not require browser reload for clients.
+ *
+ * Stops all active game sessions and clears all lobby rooms (except persistent
+ * ones which are reset to waiting state). Returns the count of stopped sessions
+ * and cleared rooms.
+ */
+app.post('/api/admin/restart_session', requireAdminApi, (req, res) => {
+  let stoppedSessions = 0;
+  for (const [sessionId, session] of sessions.entries()) {
+    session.stop();
+    stoppedSessions++;
+  }
+  sessions.clear();
+
+  let clearedRooms = 0;
+  for (const [roomId, room] of lobbyManager.rooms.entries()) {
+    if (!room.persistent) {
+      lobbyManager.rooms.delete(roomId);
+      lobbyManager.votes.delete(roomId);
+      lobbyManager.roomOwners.delete(roomId);
+      clearedRooms++;
+    } else {
+      room.status = 'waiting';
+      room.countdown = -1;
+      room.players.clear();
+      room.hostId = '';
+      lobbyManager.votes.set(roomId, new Map());
+    }
+  }
+
+  res.json({ ok: true, stoppedSessions, clearedRooms });
+});
+
+/**
  * Main menu news feed — served from `server/data/news.json`.
  *
  * Editable while the server runs: save the file, reload the menu. No rebuild,
@@ -1523,3 +1558,4 @@ if (shouldStartServer) {
     console.log(`[Server] WebSocket + HTTP server running on ${HOST}:${PORT}`);
   });
 }
+
