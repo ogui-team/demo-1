@@ -791,7 +791,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     getControlTowerSnapshot: () => controlTower?.getSnapshot() ?? null,
   });
 
-  engineController.registerSystems({
+engineController.registerSystems({
     auxiliarySystems: {
       gizmoSystem,
       editorToolCoordinator,
@@ -1481,6 +1481,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     componentInspector,
     editorToolCoordinator,
     prefabPlacementSystem,
+    prefabSystem: null,
     editorPainterSystem,
     triggerVolumeTool,
     terrainPenTool,

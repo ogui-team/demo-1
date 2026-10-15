@@ -22,6 +22,7 @@ import { PhysicsSystem } from '../../../2-systems/gameplay/systems/physics/Physi
 import { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import { WeaponSystem } from '../../../2-systems/gameplay/systems/combat/WeaponSystem';
 import { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import { bindEnginePrefabSystem } from '../foundation/EngineRuntimeApi';
 import { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import { ObjectCreatorSystem } from '../../../2-systems/gameplay/game/ObjectCreatorSystem';
 import { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
@@ -123,6 +124,17 @@ export function Phase3_GameplayRuntime(
     sceneGraph: Engine.getSceneGraph(),
     enableLogging: false,
   });
+
+  // Bind the prefab system to the engine context so it can be accessed
+  // via Engine.getPrefabSystem() (e.g. by the prefab export feature).
+  bindEnginePrefabSystem(prefabSystem);
+
+  // Pass the prefab system to the PrefabPlacementSystem so it can create
+  // prefabs when placing them in the editor.
+  const prefabPlacementSystem = Engine.getPrefabPlacementSystem();
+  if (prefabPlacementSystem) {
+    prefabPlacementSystem.setRuntimeServices({ prefabSystem });
+  }
 
   // Spawn system depends on prefabs
   const spawnSystem = new SpawnSystem(Engine.getEntityManager()!, prefabSystem);

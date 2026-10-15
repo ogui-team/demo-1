@@ -1,5 +1,5 @@
 import { EditorSelectionStore } from './EditorSelectionStore';
-import { editorInfo } from '../../4-runtime/editor/EditorLogger';
+import { editorInfo } from '../../editor/EditorLogger';
 
 interface HierarchyEntity {
   id: string;
@@ -705,7 +705,7 @@ export class HierarchyPanel {
         'cursor:' + (action.enabled ? 'pointer' : 'default'),
         'font-size:12px',
       ].join(';');
-      button.addEventListener('click', () => {
+      button.addEventListener('click', async () => {
         const targetId = this.contextTargetId;
         if (!targetId) {
           this.hideContextMenu();

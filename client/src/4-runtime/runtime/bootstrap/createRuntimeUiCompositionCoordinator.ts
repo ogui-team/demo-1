@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { Entity, FeatureManager, FeatureKey, FEATURE_META } from '@engine/1-kernel/core/public-api';
-import { gameBus, logEvent } from '@engine/1-kernel/core/public-api';
+import { gameBus, logEvent } from '@engine/1-kernel/core/public-api';import { editorWarn, editorInfo, editorError } from '../../editor/EditorLogger';import { PrefabDefinition } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import { getSavedLevelNames, loadLevelFromStorage, runWithLoading } from '../../ui/LevelPersistence';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { GameLaunchCoordinator } from '@engine/4-runtime/runtime/GameLaunchCoordinator';
@@ -691,6 +691,126 @@ export async function createRuntimeUiCompositionCoordinator(
     return true;
   };
 
+  /**
+   * Export a selection of entities as a prefab that can be placed later.
+   * Serializes the selected entities and their hierarchy, saves them as a
+   * PrefabDefinition in the PrefabSystem, and returns the new prefab name.
+   */
+  const exportSelectionAsPrefab = async (entityIds: string[], name?: string): Promise<string | null> => {
+    if (!entityManager || !sceneGraph || entityIds.length === 0) return null;
+
+    const prefabSystem = Engine.getPrefabSystem();
+    if (!prefabSystem) {
+      editorWarn('[createRuntimeUiCompositionCoordinator] PrefabSystem not available');
+      return null;
+    }
+
+    // Generate a unique name if not provided
+    const prefabName = name?.trim() || `CustomPrefab_${Date.now()}`;
+
+    // Check if name already exists
+    if (prefabSystem.getPrefabDefinition(prefabName)) {
+      editorWarn('[createRuntimeUiCompositionCoordinator] Prefab name already exists', { name: prefabName });
+      // Auto-suffix with number
+      let counter = 1;
+      while (prefabSystem.getPrefabDefinition(`${prefabName}_${counter}`)) counter++;
+      return exportSelectionAsPrefab(entityIds, `${prefabName}_${counter}`);
+    }
+
+    // Collect all entities in the selection and their descendants
+    const allEntityIds = new Set<string>();
+    for (const id of entityIds) {
+      const subtree = collectSubtree(id);
+      for (const id of subtree) allEntityIds.add(id);
+    }
+
+    // Build the prefab definition from the selected entities
+    const children: PrefabDefinition[] = [];
+    let prefabPosition = { x: 0, y: 0, z: 0 };
+    let entityCount = 0;
+
+    for (const entityId of allEntityIds) {
+      const entity = entityManager.getEntity(entityId);
+      if (!entity) continue;
+
+      const placement = entity.getComponent('editorPlacement')?.data as Record<string, unknown> | undefined;
+      if (!placement) continue;
+
+      // Get the entity's world position
+      const position = entity.getPosition();
+      const rotation = entity.getRotation();
+      const scale = entity.getScale();
+
+      // For the root entity (first one), use its position as the prefab origin
+      if (entityCount === 0) {
+        prefabPosition = { ...position };
+      }
+
+      // Calculate relative position to prefab origin
+      const relPos = {
+        x: position.x - prefabPosition.x,
+        y: position.y - prefabPosition.y,
+        z: position.z - prefabPosition.z,
+      };
+
+      const prefabData: PrefabDefinition = {
+        name: entity.type,
+        entityType: entity.type,
+        offset: relPos,
+        components: entity.getComponents().map(c => ({ name: c.name, data: c.data })),
+        children: [],
+        tags: [],
+        metadata: {
+          editorMetadata: {
+            displayName: entity.getComponent('editorPlacement')?.data?.['label'] as string || entity.type,
+            category: 'Structures',
+            tags: ['user-created'],
+          },
+        },
+      };
+
+      children.push(prefabData);
+      entityCount++;
+    }
+
+    if (entityCount === 0) {
+      editorWarn('[exportSelectionAsPrefab] No valid entities to export');
+      return null;
+    }
+
+    // Create the root prefab definition
+    const rootPrefab: PrefabDefinition = {
+      name: prefabName,
+      entityType: 'Composite',
+      children,
+      tags: ['user-created', 'structure'],
+metadata: {
+          editorMetadata: {
+            displayName: prefabName,
+            category: 'Structures_Set',
+            tags: ['user-created', 'structure'],
+          },
+        },
+    };
+
+    try {
+      // Register the prefab
+      const prefabSystem = Engine.getPrefabSystem();
+      if (!prefabSystem) {
+        editorWarn('[exportSelectionAsPrefab] PrefabSystem not available');
+        return null;
+      }
+
+      prefabSystem.registerPrefab(prefabName, rootPrefab);
+      
+      editorInfo(`[exportSelectionAsPrefab] Exported ${entityCount} entities as prefab "${prefabName}"`);
+      return prefabName;
+    } catch (error) {
+      editorError('[exportSelectionAsPrefab] Failed to export prefab:', { error: String(error) });
+      return null;
+    }
+  };
+
   const hierarchyPanel = new HierarchyPanel({
     selectionStore,
     gameBus,
@@ -705,6 +825,7 @@ export async function createRuntimeUiCompositionCoordinator(
     reparentEntity,
     ungroupEntity,
     createFolder,
+    exportSelectionAsPrefab,
     setVisibility: setHierarchyVisibility,
     setTransformLocked: setHierarchyTransformLocked,
     renameEntity: renameHierarchyEntity,

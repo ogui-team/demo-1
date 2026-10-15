@@ -84,6 +84,7 @@ import {
 } from '@engine/4-runtime/runtime/BootstrapKit';
 import { LightingSystem } from '@engine/2-systems/gameplay/systems/rendering/LightingSystem';
 import type { AbilitySystem } from '@engine/2-systems/gameplay/systems/gas/AbilitySystem';
+import { PrefabSystem } from '../../../2-systems/gameplay/systems/spawning/PrefabSystem';
 
 /**
  * The world's answer to "where does a player with no memory start".
@@ -182,6 +183,7 @@ let gizmoSystem: GizmoSystem | null = null;
 let componentInspector: ComponentInspector | null = null;
 let editorToolCoordinator: EditorToolCoordinator | null = null;
 let prefabPlacementSystem: PrefabPlacementSystem | null = null;
+let prefabSystem: PrefabSystem | null = null;
 let editorPainterSystem: EditorPainterSystem | null = null;
 let triggerVolumeTool: TriggerVolumeTool | null = null;
 let terrainPenTool: TerrainPenTool | null = null;
@@ -283,6 +285,7 @@ export function bindEngineContext(context: EngineInternalContext): void {
   componentInspector = context.componentInspector;
   editorToolCoordinator = context.editorToolCoordinator;
   prefabPlacementSystem = context.prefabPlacementSystem;
+  prefabSystem = context.prefabSystem;
   editorPainterSystem = context.editorPainterSystem;
   triggerVolumeTool = context.triggerVolumeTool;
   terrainPenTool = context.terrainPenTool;
@@ -359,6 +362,7 @@ export function clearEngineContext(): void {
   componentInspector = null;
   editorToolCoordinator = null;
   prefabPlacementSystem = null;
+  prefabSystem = null;
   editorPainterSystem = null;
   triggerVolumeTool?.destroy();
   triggerVolumeTool = null;
@@ -978,6 +982,10 @@ export function getPrefabPlacementSystem(): PrefabPlacementSystem | null {
   return prefabPlacementSystem;
 }
 
+export function getPrefabSystem(): PrefabSystem | null {
+  return prefabSystem;
+}
+
 export function getEditorPainterSystem(): EditorPainterSystem | null {
   return editorPainterSystem;
 }
@@ -1031,6 +1039,7 @@ export function bindEngineEditorStack(stack: {
   biomeSystem?: BiomeSystem | null;
   roomGroupingSystem?: RoomGroupingSystem | null;
   prefabPlacementSystem?: PrefabPlacementSystem | null;
+  prefabSystem?: PrefabSystem | null;
   selectionSystem?: SelectionSystem | null;
   gizmoSystem?: GizmoSystem | null;
 }): void {
@@ -1109,6 +1118,12 @@ export function bindEngineEditorStack(stack: {
       currentContext.prefabPlacementSystem = stack.prefabPlacementSystem;
     }
   }
+  if (stack.prefabSystem) {
+    prefabSystem = stack.prefabSystem;
+    if (currentContext) {
+      currentContext.prefabSystem = stack.prefabSystem;
+    }
+  }
   gameBus.emit('stateMutation', {
     source: 'EngineRuntimeApi',
     path: 'engine.editorStack.bound',
@@ -1123,6 +1138,7 @@ export function bindEngineEditorStack(stack: {
       stack.biomeSystem,
       stack.roomGroupingSystem,
       stack.prefabPlacementSystem,
+      stack.prefabSystem,
     ].filter(Boolean).length,
   });
 }
@@ -1131,8 +1147,18 @@ export function getBiomeSystem(): BiomeSystem | null {
   return biomeSystem;
 }
 
-export function getRoomGroupingSystem(): RoomGroupingSystem | null {
-  return roomGroupingSystem;
+/**
+ * Bind the PrefabSystem into the engine runtime API. The gameplay bootstrap
+ * phase owns construction; this performs the context-equivalent binding so
+ * Engine.getPrefabSystem() resolves a live instance.
+ */
+export function bindEnginePrefabSystem(system: PrefabSystem | null): void {
+  if (system) {
+    prefabSystem = system;
+    if (currentContext) {
+      currentContext.prefabSystem = system;
+    }
+  }
 }
 
 /**
