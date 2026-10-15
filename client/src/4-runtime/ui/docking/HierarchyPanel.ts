@@ -1,4 +1,5 @@
 import { EditorSelectionStore } from './EditorSelectionStore';
+import { editorInfo } from '../../4-runtime/editor/EditorLogger';
 
 interface HierarchyEntity {
   id: string;
@@ -35,6 +36,7 @@ interface HierarchyPanelOptions {
   reparentEntity?: (entityId: string, parentId: string | null) => boolean;
   ungroupEntity?: (entityId: string) => boolean;
   createFolder?: (parentId: string | null) => string | null;
+  exportSelectionAsPrefab?: (entityIds: string[], name?: string) => Promise<string | null>;
   setVisibility?: (entityId: string, visible: boolean, recursive: boolean) => boolean;
   setTransformLocked?: (entityId: string, locked: boolean, recursive: boolean) => boolean;
   renameEntity?: (entityId: string, newName: string) => boolean;
@@ -49,6 +51,7 @@ export class HierarchyPanel {
   private readonly reparentEntity?: (entityId: string, parentId: string | null) => boolean;
   private readonly ungroupEntity?: (entityId: string) => boolean;
   private readonly createFolder?: (parentId: string | null) => string | null;
+  private readonly exportSelectionAsPrefab?: (entityIds: string[], name?: string) => Promise<string | null>;
   private readonly setVisibility?: (entityId: string, visible: boolean, recursive: boolean) => boolean;
   private readonly setTransformLocked?: (entityId: string, locked: boolean, recursive: boolean) => boolean;
   private readonly renameEntity?: (entityId: string, newName: string) => boolean;
@@ -58,9 +61,19 @@ export class HierarchyPanel {
   private readonly collapsedIds: Set<string> = new Set();
   private selectedIds: Set<string> = new Set();
   private readonly contextMenu: HTMLDivElement;
+  private readonly contextMenuWindowHandlers: Array<{ type: 'click' | 'blur'; handler: () => void }> = [];
+  private readonly dragEndFallbackHandler = (): void => {
+    // A mid-drag rebuild can remove the source row before its own `dragend`
+    // fires, which used to leak `draggedEntityId` into the next drop. The
+    // document-level listener fires for the drag regardless of which node
+    // started it.
+    this.draggedEntityId = null;
+  };
   private contextTargetId: string | null = null;
   private renameInput: HTMLInputElement | null = null;
   private draggedEntityId: string | null = null;
+  private renderQueued = false;
+  private destroyed = false;
   private readonly destroyFns: Array<() => void> = [];
 
   constructor(options: HierarchyPanelOptions) {
@@ -72,6 +85,7 @@ export class HierarchyPanel {
     this.reparentEntity = options.reparentEntity;
     this.ungroupEntity = options.ungroupEntity;
     this.createFolder = options.createFolder;
+    this.exportSelectionAsPrefab = options.exportSelectionAsPrefab;
     this.setVisibility = options.setVisibility;
     this.setTransformLocked = options.setTransformLocked;
     this.renameEntity = options.renameEntity;
@@ -133,17 +147,24 @@ export class HierarchyPanel {
     document.body.appendChild(this.contextMenu);
 
     this.renderRows();
-    this.destroyFns.push(this.entityManager.onEntityCreated(() => this.renderRows()));
+    this.destroyFns.push(this.entityManager.onEntityCreated(() => this.scheduleRender()));
     if (typeof this.entityManager.onEntityUpdated === 'function') {
-      this.destroyFns.push(this.entityManager.onEntityUpdated((entity) => this.updateRow(entity.id, entity.label ?? entity.type)));
+      // `EntityManager.update()` fires `updateListeners` for EVERY active
+      // entity on EVERY frame. Calling `renderRows()` per event rebuilt the
+      // whole list H times per frame — O(H²) DOM churn that reset hover,
+      // dropped in-flight drags and dispatched straddled clicks nowhere.
+      // One coalesced rebuild per frame is the same information.
+      this.destroyFns.push(this.entityManager.onEntityUpdated(() => this.scheduleRender()));
     }
-    this.destroyFns.push(this.entityManager.onEntityDestroyed(() => this.renderRows()));
+    this.destroyFns.push(this.entityManager.onEntityDestroyed(() => this.scheduleRender()));
     if (this.sceneGraph) {
-      this.destroyFns.push(this.sceneGraph.onHierarchyChanged(() => this.renderRows()));
+      this.destroyFns.push(this.sceneGraph.onHierarchyChanged(() => this.scheduleRender()));
     }
     this.destroyFns.push(this.selectionStore.subscribe((state) => {
       this.setSelected(new Set(state.selectedIds ?? (state.nodeId ? [state.nodeId] : [])));
     }));
+    document.addEventListener('dragend', this.dragEndFallbackHandler);
+    this.destroyFns.push(() => document.removeEventListener('dragend', this.dragEndFallbackHandler));
   }
 
   getElement(): HTMLElement {
@@ -151,11 +172,32 @@ export class HierarchyPanel {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    this.renderQueued = false;
     while (this.destroyFns.length > 0) {
       this.destroyFns.pop()?.();
     }
+    for (const { type, handler } of this.contextMenuWindowHandlers) {
+      window.removeEventListener(type, handler);
+    }
+    this.contextMenuWindowHandlers.length = 0;
+    this.removeRenameOverlay();
     this.contextMenu.remove();
     this.root.remove();
+  }
+
+  /**
+   * One rebuild per frame, not one per entity-update event. Entity updates
+   * arrive per entity per frame, and `renderRows()` re-reads authoritative
+   * state anyway, so coalescing loses nothing and stops the O(H²) churn.
+   */
+  private scheduleRender(): void {
+    if (this.renderQueued || this.destroyed) return;
+    this.renderQueued = true;
+    queueMicrotask(() => {
+      this.renderQueued = false;
+      if (!this.destroyed) this.renderRows();
+    });
   }
 
   renderRows(): void {
@@ -325,14 +367,23 @@ export class HierarchyPanel {
 
     const labelNode = document.createTextNode(state.isFolder ? `📁 ${label}` : label);
     row.appendChild(labelNode);
+    // Folder-ness for ACTIONS is containership: any row with rendered children
+    // cascades its eye/lock to them and accepts drops. The entity-type flag
+    // alone (`EditorObject_Group` / `kind: 'group'`) missed RoomGroupingSystem
+    // rooms, which are stamped `kind: 'entity'` — the eye then wrote one
+    // meshless entity's flag and hid nothing, and the folder row refused drops.
+    const actsAsFolder = state.isFolder || hasChildren;
+    // `dataset.folder` keeps the ENTITY-TYPE meaning (a logical EditorObject_
+    // Group), which is what the lock-cascade display guard reads; actions use
+    // the `actsAsFolder` closure so containership alone is enough.
     const visibilityButton = this.createRowToggle('👁', 'Toggle visibility', state.visible, (event) => {
       event.stopPropagation();
       const nextVisible = !(row.dataset.visible === 'true');
       row.dataset.visible = String(nextVisible);
       visibilityButton.setAttribute('aria-pressed', String(nextVisible));
       row.style.opacity = nextVisible ? '1' : '0.45';
-      this.setVisibility?.(entityId, nextVisible, state.isFolder);
-      if (state.isFolder) this.updateRowStateRecursive(entityId, nextVisible, null);
+      this.setVisibility?.(entityId, nextVisible, actsAsFolder);
+      if (actsAsFolder) this.updateRowStateRecursive(entityId, nextVisible, null);
     });
     visibilityButton.dataset.action = 'visibility';
     const lockButton = this.createRowToggle(state.locked ? '🔒' : '🔓', 'Toggle transform lock', state.locked, (event) => {
@@ -341,8 +392,8 @@ export class HierarchyPanel {
       row.dataset.locked = String(nextLocked);
       lockButton.textContent = nextLocked ? '🔒' : '🔓';
       lockButton.setAttribute('aria-pressed', String(nextLocked));
-      this.setTransformLocked?.(entityId, nextLocked, state.isFolder);
-      if (state.isFolder) this.updateRowStateRecursive(entityId, null, nextLocked);
+      this.setTransformLocked?.(entityId, nextLocked, actsAsFolder);
+      if (actsAsFolder) this.updateRowStateRecursive(entityId, null, nextLocked);
     });
     lockButton.dataset.action = 'transform-lock';
     row.append(visibilityButton, lockButton);
@@ -469,22 +520,13 @@ export class HierarchyPanel {
     return toggle;
   }
 
-  private removeRow(entityId: string): void {
-    const row = this.rowMap.get(entityId);
-    if (!row) return;
-    row.remove();
-    this.rowMap.delete(entityId);
-    this.selectedIds.delete(entityId);
-    this.collapsedIds.delete(entityId);
-  }
-
   private toggleCollapsed(entityId: string): void {
     if (this.collapsedIds.has(entityId)) {
       this.collapsedIds.delete(entityId);
     } else {
       this.collapsedIds.add(entityId);
     }
-    this.renderRows();
+    this.scheduleRender();
   }
 
   private openRenameOverlay(entityId: string, currentLabel: string, anchorRect: DOMRect): void {
@@ -560,13 +602,15 @@ export class HierarchyPanel {
   updateRow(entityId: string, label: string): void {
     const row = this.rowMap.get(entityId);
     if (!row) {
-      this.renderRows();
+      this.scheduleRender();
       return;
     }
+    // The label write used to be immediately discarded by the renderRows()
+    // call that followed it. `renderRows` re-reads the authoritative entity
+    // adapter, so scheduling the rebuild IS the update; the write stayed as
+    // dead evidence that someone had thought about the fast path.
     row.dataset.label = label;
-    // Row state icons are children too; a full render keeps their current
-    // pressed/folder state while refreshing the authoritative entity adapter.
-    this.renderRows();
+    this.scheduleRender();
   }
 
   private setSelected(selectedIds: Set<string>): void {
@@ -615,8 +659,14 @@ export class HierarchyPanel {
       event.stopPropagation();
     });
 
-    window.addEventListener('click', () => this.hideContextMenu());
-    window.addEventListener('blur', () => this.hideContextMenu());
+    // Registered AND tracked: `destroy()` previously left both listeners on
+    // `window` for the page's lifetime (AGENTS.md §5 Disposal).
+    const clickHandler = (): void => this.hideContextMenu();
+    const blurHandler = (): void => this.hideContextMenu();
+    window.addEventListener('click', clickHandler);
+    window.addEventListener('blur', blurHandler);
+    this.contextMenuWindowHandlers.push({ type: 'click', handler: clickHandler });
+    this.contextMenuWindowHandlers.push({ type: 'blur', handler: blurHandler });
     return menu;
   }
 
@@ -629,6 +679,7 @@ export class HierarchyPanel {
     const actions: Array<{ id: string; label: string; enabled: boolean }> = [
       { id: 'toggle', label: hasChildren ? (isCollapsed ? 'Expand children' : 'Collapse children') : 'Collapse/Expand', enabled: hasChildren },
       { id: 'group', label: 'Group selected', enabled: this.selectedIds.size > 1 && !!this.groupSelected },
+      { id: 'exportPrefab', label: 'Export as Prefab', enabled: this.selectedIds.size > 0 && !!this.exportSelectionAsPrefab },
       { id: 'folder', label: 'Create child folder', enabled: !!target && !!this.createFolder },
       { id: 'ungroup', label: 'Ungroup', enabled: !!target && !!this.ungroupEntity },
       { id: 'rename', label: 'Rename', enabled: !!target },
@@ -666,6 +717,11 @@ export class HierarchyPanel {
           const groupId = this.groupSelected?.([...this.selectedIds]) ?? null;
           if (groupId) {
             this.selectionStore.selectEntity(groupId, 'Group');
+          }
+        } else if (action.id === 'exportPrefab') {
+          const name = await this.exportSelectionAsPrefab?.([...this.selectedIds]);
+          if (name) {
+            editorInfo?.('[HierarchyPanel] Exported selection as prefab:', { name });
           }
         } else if (action.id === 'ungroup') {
           this.ungroupEntity?.(targetId);

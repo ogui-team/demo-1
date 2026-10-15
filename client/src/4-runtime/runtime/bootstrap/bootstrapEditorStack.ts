@@ -246,7 +246,12 @@ export function bootstrapEditorDraftingStack(options: BootstrapEditorStackOption
   options.teardown.register(() => {
     wallDraftingTool.disable();
     splineDraftingTool.disable();
+    // `disable()` only ended the stroke; `destroy()` is what removes the
+    // painter's indicator Line from the scene and releases its listeners, so
+    // a teardown that left the old call behind leaked an immortal white
+    // ring into every later world.
     editorPainterSystem?.disable();
+    editorPainterSystem?.destroy();
     terrainPenTool?.setEnabled(false);
     texturePaintTool?.dispose();
     triggerVolumeTool?.destroy();

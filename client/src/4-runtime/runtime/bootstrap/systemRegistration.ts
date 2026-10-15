@@ -1,4 +1,4 @@
-ï»¿import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
+import type { MultiplayerClient } from '../../../3-network/network/MultiplayerClient';
 import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeManager';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
@@ -141,12 +141,12 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
     hordeSystem,
 } = options;
 
-  // â”€â”€ Combat-feel audio ducking â”€â”€
+  // -- Combat-feel audio ducking --
   //
   // Bound HERE, rather than from the gameplay phase, because this is the first
   // place the real `AudioSystem` is in scope. The coordinator polls the provider
   // until it yields a port, so it does not matter whether Phase 3 has already run
-  // by the time this executes â€” the binding completes whenever the audio engine
+  // by the time this executes — the binding completes whenever the audio engine
   // exists, in either order.
   //
   // Both members are checked because `FeelAudioPort` requires them. A backend
@@ -305,7 +305,110 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
       {
         id: 'weaponSystem',
         system: weaponSystem,
-        metadata: { displayName: 'Weapon System', category: 'Gameplay', order: 30 },
+        metadata: {
+          displayName: 'Weapon System',
+          category: 'Gameplay',
+          order: 30,
+          // Weapon telemetry as READABLE PARAMETERS.
+          //
+          // The entry already carried `exposesDebug: true` but no `properties`
+          // and no `getState`, so the F3 inspector rendered this row as a bare
+          // status line: nothing told you what the player was holding, whether
+          // a cooldown was running, or whether anything was in flight. The
+          // data was already there — `getDiagnostics()` and `getEquippedState()`
+          // were being called by nobody at render time.
+          //
+          // `readonly` rows, deliberately: this is telemetry to READ, and the
+          // alternative (`getState`) would put the same numbers in a second
+          // grid — two owners for one mapping is the shape
+          // `duplicate-mapping-ownership` exists to catch.
+          properties: [
+            {
+              key: 'status',
+              label: 'Status',
+              type: 'readonly',
+              description: 'Weapon system readiness.',
+              get: (system) => (system as WeaponSystem).getDebugState().status,
+            },
+            {
+              key: 'trackedPlayers',
+              label: 'Tracked players',
+              type: 'readonly',
+              description: 'Players with weapon state. 0 means nothing has been granted.',
+              get: (system) => (system as WeaponSystem).getDiagnostics().trackedPlayers,
+            },
+            {
+              key: 'equippedPlayers',
+              label: 'Equipped players',
+              type: 'readonly',
+              description: 'Players actually holding a weapon right now.',
+              get: (system) => (system as WeaponSystem).getDiagnostics().equippedPlayers,
+            },
+            {
+              key: 'registeredWeapons',
+              label: 'Registered weapon defs',
+              type: 'readonly',
+              description: 'Weapon definitions loaded from the item tables.',
+              get: (system) => (system as WeaponSystem).getDiagnostics().registeredWeapons,
+            },
+            {
+              key: 'cooldownWeapons',
+              label: 'Weapons on cooldown',
+              type: 'readonly',
+              description: 'Weapons whose fire cooldown is still running. Non-zero while the player is shooting.',
+              get: (system) => (system as WeaponSystem).getDiagnostics().coolingWeapons,
+            },
+            {
+              key: 'reloadingWeapons',
+              label: 'Weapons reloading',
+              type: 'readonly',
+              description: 'Weapons mid-reload. A reload that never clears reads here first.',
+              get: (system) => (system as WeaponSystem).getDiagnostics().reloadingWeapons,
+            },
+            {
+              key: 'burstingWeapons',
+              label: 'Weapons bursting',
+              type: 'readonly',
+              description: 'Weapons firing a burst that has not finished.',
+              get: (system) => (system as WeaponSystem).getDiagnostics().burstingWeapons,
+            },
+            {
+              key: 'activeProjectiles',
+              label: 'Active projectiles',
+              type: 'readonly',
+              description: 'Projectiles currently in flight — the only live "targets" this system has, because it is hitscan plus projectiles and holds no target list.',
+              get: (system) => (system as WeaponSystem).getDiagnostics().activeProjectiles,
+            },
+            {
+              key: 'heldWeapon',
+              label: 'Held weapon (first player)',
+              type: 'readonly',
+              description: 'What the first tracked player is holding, and its magazine.',
+              get: (system) => {
+                const weapons = system as WeaponSystem;
+                const first = weapons.getDiagnostics().players[0];
+                if (!first) return 'no tracked players';
+                const state = weapons.getEquippedState(first.playerId);
+                if (!state) return 'nothing equipped';
+                return `${state.itemDefId} — ${state.currentAmmo} / ${state.reserveAmmo}`;
+              },
+            },
+            {
+              key: 'fireCooldown',
+              label: 'Fire cooldown (first player)',
+              type: 'readonly',
+              description: 'Remaining seconds before the next shot. 0 while the weapon is ready.',
+              get: (system) => {
+                const weapons = system as WeaponSystem;
+                const first = weapons.getDiagnostics().players[0];
+                if (!first) return 'no tracked players';
+                const state = weapons.getEquippedState(first.playerId);
+                if (!state) return 'nothing equipped';
+                return `${Math.max(0, state.fireCooldown).toFixed(2)} s`;
+              },
+            },
+          ],
+        },
         capabilities: { usesEventBus: true, exposesDebug: true, usesNetworkFacade: true, deterministic: false },
       },
       {
@@ -344,7 +447,7 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
       // They are already registered by the phase 3 loop in
       // `bootstrapClientRuntime`, which calls `Engine.registerRuntimeSystem` for
       // every entry of `createdSystems`. Adding them here as well gave one
-      // object two registry ids in two different registries â€” the admin panel
+      // object two registry ids in two different registries — the admin panel
       // would have listed the crowd system twice, and the two entries could
       // disagree about debug state.
       //
@@ -459,7 +562,41 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
       {
         id: 'weaponPresentationSystem',
         system: weaponPresentationSystem,
-        metadata: { displayName: 'Weapon Presentation System', category: 'Rendering', order: 38 },
+        metadata: {
+          displayName: 'Weapon Presentation System',
+          category: 'Rendering',
+          order: 38,
+          // Readable telemetry for the viewmodel layer. "The gun is invisible"
+          // is the report that comes in; these rows answer it — `viewModelVisible`
+          // and `viewModelLayerOccupied` disagree in exactly the state where the
+          // weapon is on screen and transparent geometry paints over it.
+          properties: [
+            {
+              key: 'viewModelVisible',
+              label: 'Viewmodel visible',
+              type: 'readonly',
+              description: 'Whether the first-person weapon root is visible.',
+              get: (system) => Boolean((system as WeaponPresentationSystem).getDiagnostics().viewModelVisible),
+            },
+            {
+              key: 'viewModelLayerOccupied',
+              label: 'Viewmodel layer occupied',
+              type: 'readonly',
+              description: 'Whether anything is actually drawn on the viewmodel layer.',
+              get: (system) => Boolean((system as WeaponPresentationSystem).getDiagnostics().viewModelLayerOccupied),
+            },
+            {
+              key: 'tracers',
+              label: 'Live tracers',
+              type: 'readonly',
+              description: 'Tracers in flight, plus what the pool has free.',
+              get: (system) => {
+                const diagnostics = (system as WeaponPresentationSystem).getDiagnostics();
+                return `${diagnostics.tracers} live (pool ${diagnostics.tracerPoolActive}/${diagnostics.tracerPoolTotal})`;
+              },
+            },
+          ],
+        },
         capabilities: { exposesDebug: true, deterministic: false },
       },
       {

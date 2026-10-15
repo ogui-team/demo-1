@@ -297,7 +297,11 @@ export class CullingSystem {
     this.enabled = enabled;
     for (const entry of this.cullEntries.values()) {
       if (!enabled) {
-        entry.object.visible = entry.object.userData.forceHidden !== true;
+        // Hand back visible — but never un-hide what the editor hid. The
+        // editor-hidden flag is written by the hierarchy eye; standing down
+        // must not resurrect meshes the user turned off.
+        entry.object.visible = entry.object.userData.forceHidden !== true
+          && entry.object.userData.editorHidden !== true;
       }
     }
     if (!enabled) {
@@ -594,9 +598,17 @@ export class CullingSystem {
         || Number.isNaN(maxDistance)
         || maxDistance <= 0
         || cameraPosition.distanceTo(sphereCenter) <= maxDistance + (customRadius ?? 0);
+      // `userData.editorHidden` is the flag the editor's hierarchy eye writes
+      // (`setMarkerVisible` / `setHierarchyVisibility`). This pass used to
+      // consult only `forceHidden` and then assign `object.visible` outright,
+      // so every editor-hidden mesh was re-shown within one cull interval
+      // (0.1 s) — the eye toggle appeared to do nothing. A flag is owned by
+      // every reader of it, not by the writer: this is the second reader.
+      const editorHidden = userData.editorHidden === true;
       const visible = withinDistance
         && frustum.intersectsSphere(entry.boundingSphere)
-        && userData.forceHidden !== true;
+        && userData.forceHidden !== true
+        && !editorHidden;
       object.visible = visible;
       checks += 1;
       if (visible) visibleCount += 1;

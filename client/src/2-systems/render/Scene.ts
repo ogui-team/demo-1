@@ -24,7 +24,13 @@ function cloneSceneObject(object: THREE.Object3D): THREE.Object3D {
     // Never persist a frame's visibility result into the next play/editor world.
     if (typeof child.userData.cullingRegistrationId === 'string') {
       delete child.userData.cullingRegistrationId;
-      child.visible = child.userData.forceHidden !== true;
+      // Restore from the HIDE FLAGS, not to unconditionally visible: a mesh the
+      // editor hid (`editorHidden`) or the world force-hid must survive the
+      // snapshot/clone round trip. The frame's culling verdict is what must not
+      // persist — and `forceHidden !== true && editorHidden !== true` is that
+      // verdict's input, not its output.
+      child.visible = child.userData.forceHidden !== true
+        && child.userData.editorHidden !== true;
       child.frustumCulled = true;
     }
   });

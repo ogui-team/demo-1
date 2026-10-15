@@ -18,6 +18,7 @@ import { GameplayCommandBridge } from './GameplayCommandBridge';
 import { DamageNumberUISystem } from '../../../2-systems/gameplay/systems/combat/DamageNumberUISystem';
 import { DummyEnemySystem } from '../../../2-systems/gameplay/systems/spawning/DummyEnemySystem';
 import { exposeBaselineCapture } from '../../diagnostics/BaselineCapture';
+import { isDodStatusLogEnabled } from '../../../0-foundation/foundation/DiagnosticLogFlags';
 
 interface KernelMoveCommand {
   seq: number;
@@ -176,21 +177,28 @@ export class KernelMovementIntegration {
 
     gameBus.on('RECONCILIATION_BEGIN', ({ playerId, tick }) => {
       this.isReconciling = true;
-      console.log('[KernelMovementIntegration] reconciliation lock enabled', {
-        playerId,
-        tick,
-        timestamp: Engine.time.now(),
-      });
+      // Gated with the DOD_STATUS stream (default OFF): one pair per
+      // reconciliation, which under a correction burst is once every second or
+      // two for the whole session.
+      if (isDodStatusLogEnabled()) {
+        console.log('[KernelMovementIntegration] reconciliation lock enabled', {
+          playerId,
+          tick,
+          timestamp: Engine.time.now(),
+        });
+      }
     });
 
     gameBus.on('RECONCILIATION_END', ({ playerId, tick, replayedInputCount }) => {
       this.isReconciling = false;
-      console.log('[KernelMovementIntegration] reconciliation lock released', {
-        playerId,
-        tick,
-        replayedInputCount,
-        timestamp: Engine.time.now(),
-      });
+      if (isDodStatusLogEnabled()) {
+        console.log('[KernelMovementIntegration] reconciliation lock released', {
+          playerId,
+          tick,
+          replayedInputCount,
+          timestamp: Engine.time.now(),
+        });
+      }
     });
   }
 
@@ -374,6 +382,10 @@ export class KernelMovementIntegration {
 
       if (this.dodStatusAccumulator >= 1) {
         this.dodStatusAccumulator = 0;
+        // Gated (default OFF): an unconditional per-second line is a disk-filler
+        // in the server's case and an unreadable console in the client's. The
+        // accumulator is reset either way so the gate cannot leave it growing.
+        if (!isDodStatusLogEnabled()) continue;
         const firstPlayerHandle = this.playerHandleById.values().next().value as EntityHandle | undefined;
         if (firstPlayerHandle != null) {
           const kinematics = this.kernel.getEntityKinematics(firstPlayerHandle);

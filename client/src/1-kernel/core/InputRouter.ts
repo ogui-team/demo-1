@@ -2,6 +2,7 @@ import type { InputContext } from './InputContext';
 import { getContext, onContextChange, setContext } from './InputContext';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
+import { isInputTraceLogEnabled } from '@engine/0-foundation/foundation/DiagnosticLogFlags';
 import { getContextRaycastLayers, type RaycastLayer } from './RaycastLayers';
 
 type InputResult = boolean | void;
@@ -407,7 +408,12 @@ export class InputRouter {
     this._keyCount++;
     
     // Log every 50th keydown to see activity
-    if (this._keyCount % 50 === 0 || event.key === 'w' || event.key === 'a' || event.key === 's' || event.key === 'd') {
+    //
+    // Gated (default OFF) — this used to fire on EVERY WASD press and once per
+    // 50 keys otherwise, which is several lines a second any time the player
+    // moves and reads as a stuck key. `?inputtrace=1` (or INPUT_TRACE_LOG=1)
+    // restores the stream for a debug session.
+    if (isInputTraceLogEnabled() && (this._keyCount % 50 === 0 || event.key === 'w' || event.key === 'a' || event.key === 's' || event.key === 'd')) {
       console.log(`[InputRouter.handleKeyDown] key=${event.key}, context=${this.currentContext}, count=${this._keyCount}`);
     }
 
@@ -418,7 +424,11 @@ export class InputRouter {
     // CRITICAL FIX: In 'game' context, NEVER block input due to typing target
     // This allows WASD to work even if debug UI inputs have focus
     if (this.currentContext !== 'game' && this.isTypingTarget()) {
-      console.warn(`[InputRouter] Keyboard blocked: isTypingTarget=true for key ${event.key}, currentContext=${this.currentContext}`);
+      // Same gate, same reason: one warning per keystroke typed into any
+      // non-game input is the loudest line in the console during normal chat.
+      if (isInputTraceLogEnabled()) {
+        console.warn(`[InputRouter] Keyboard blocked: isTypingTarget=true for key ${event.key}, currentContext=${this.currentContext}`);
+      }
       this.renderDebugOverlay();
       return false;
     }

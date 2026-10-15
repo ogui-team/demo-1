@@ -57,6 +57,8 @@ export class EditorPainterSystem implements RoutedInputHandler {
   private readonly indicatorOffset = new THREE.Vector3();
 
   private paintIndicatorObject: THREE.Line | null = null;
+  /** One-shot guard so a refused stroke warns once, not once per click. */
+  private refusalLogged = false;
 
   constructor(config: EditorPainterSystemConfig) {
     this.toolCoordinator = config.toolCoordinator;
@@ -159,8 +161,19 @@ export class EditorPainterSystem implements RoutedInputHandler {
 
     event.preventDefault();
     if (!this.toolCoordinator.beginPaintStroke('pointer_down')) {
-      return true;
+      // Returning `true` here used to swallow the click with no feedback: the
+      // stroke never started AND nothing else could take the event, so a
+      // refused paint read as a dead click. Return false so the routed chain
+      // continues, and say why once.
+      if (!this.refusalLogged) {
+        this.refusalLogged = true;
+        editorWarn(
+          '[EditorPainterSystem] Paint stroke refused by the tool coordinator (a gizmo or whitebox drag is active); the click fell through to selection.',
+        );
+      }
+      return false;
     }
+    this.refusalLogged = false;
     this.isStrokeActive = true;
     this.lastPaintPoint = null;
     this.lastPaintAt = 0;

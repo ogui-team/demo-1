@@ -8,7 +8,7 @@ vi.mock('@engine/1-kernel/core/public-api', async () => {
 
 import { gameBus } from '@engine/1-kernel/core/EventBus'
 import { EditorPainterSystem } from '@engine/4-runtime/editor/tools/EditorPainterSystem'
-import { FOLIAGE_PAINT_TEST_PREFAB_IDS, resolveFoliagePaintTestPrefabs } from '@engine/4-runtime/editor/tools/FoliagePaintPrefabs'
+import { FOLIAGE_PAINT_TEST_PREFAB_IDS, isFoliagePaintPrefab, resolveFoliagePaintPrefabs } from '@engine/4-runtime/editor/tools/FoliagePaintPrefabs'
 
 describe('EditorPainterSystem', () => {
   beforeEach(() => {
@@ -84,23 +84,73 @@ describe('EditorPainterSystem', () => {
     system.destroy()
   })
 
-  it('exposes exactly the three built-in foliage paint test prefabs', () => {
+  it('offers every foliage-catalog prefab, not just the three test ones', () => {
+    // The reported bug: the dropdown was whitelisted to tree_pine +
+    // vegetation_grass_cluster + vegetation_mushroom_cluster, so the world's
+    // own foliage (dead trees, vines, biome scatter sets) was unpaintable.
     const entries = [
-      { id: 'tree_dead' },
-      { id: 'vegetation_mushroom_cluster' },
-      { id: 'vegetation_grass_cluster' },
-      { id: 'tree_pine' },
+      { id: 'tree_dead', category: 'Foliage', tags: ['foliage', 'tree'] },
+      { id: 'vegetation_vine', category: 'Foliage' },
+      { id: 'vegetation_mushroom_cluster', category: 'Foliage' },
+      { id: 'tree_pine', category: 'Foliage', tags: ['foliage', 'tree'] },
+      { id: 'vegetation_grass_cluster', category: 'Foliage' },
+      { id: 'rock_large', category: 'Rocks' },
+      { id: 'prop_barrel', category: 'Props' },
+      { id: 'enemy_grunt', category: 'Enemies' },
     ]
     expect(FOLIAGE_PAINT_TEST_PREFAB_IDS).toEqual([
       'tree_pine',
       'vegetation_grass_cluster',
       'vegetation_mushroom_cluster',
     ])
-    expect(resolveFoliagePaintTestPrefabs(entries)).toEqual([
-      { id: 'tree_pine' },
-      { id: 'vegetation_grass_cluster' },
-      { id: 'vegetation_mushroom_cluster' },
+    const resolved = resolveFoliagePaintPrefabs(entries)
+    // The three pinned test prefabs come first, then the rest of the family
+    // alphabetically; non-foliage is never offered.
+    expect(resolved.map((entry) => entry.id)).toEqual([
+      'tree_pine',
+      'vegetation_grass_cluster',
+      'vegetation_mushroom_cluster',
+      'tree_dead',
+      'vegetation_vine',
     ])
+    // Exclusive-path assertions. Every case below isolates ONE source of
+    // truth, so a mutation that drops any of the three checks fails here
+    // rather than passing on a case another check happens to cover.
+    expect(isFoliagePaintPrefab({ id: 'shrub_01', category: 'Foliage' })).toBe(true) // category only
+    expect(isFoliagePaintPrefab({ id: 'hemlock_shrub', tags: ['plant'] })).toBe(true) // tag only
+    expect(isFoliagePaintPrefab({ id: 'tree_ancient' })).toBe(true) // id prefix only
+    expect(isFoliagePaintPrefab({ id: 'crate_small', category: 'Props' })).toBe(false)
+    expect(isFoliagePaintPrefab({ id: 'enemy_grunt', category: 'Enemies' })).toBe(false)
+  })
+
+  it('lets a refused stroke fall through instead of swallowing the click', () => {
+    // beginPaintStroke fails when a gizmo/whitebox drag owns the coordinator.
+    // Returning `true` there consumed the click with zero feedback, which read
+    // as "the foliage placer does nothing".
+    const beginPaintStroke = vi.fn(() => false)
+    const system = new EditorPainterSystem({
+      toolCoordinator: {
+        getActiveTool: () => 'PAINT',
+        beginPaintStroke,
+        endPaintStroke: vi.fn(() => true),
+      },
+      placementSystem: {
+        pickGroundPointFromPointer: vi.fn(),
+        placePrefab: vi.fn(),
+      } as any,
+      scene: new THREE.Scene(),
+    })
+    gameBus.emit('EDITOR_PAINTER_CONFIG_CHANGED', {
+      selectedPrefabId: 'tree_pine',
+      spacing: 1,
+      randomRotation: 0,
+      randomScaleMin: 1,
+      randomScaleMax: 1,
+      timestamp: Date.now(),
+    })
+    const event = { button: 0, preventDefault: vi.fn() } as unknown as MouseEvent
+    expect(system.handlePointerDown(event)).toBe(false)
+    system.destroy()
   })
 
   it('offsets foliage above the surface and safely handles failed placement', () => {

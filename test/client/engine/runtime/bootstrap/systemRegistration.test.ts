@@ -91,6 +91,162 @@ describe('registerRuntimeSystems', () => {
   })
 })
 
+describe('systemRegistration — weapon telemetry in the F3 inspector', () => {
+  /**
+   * DEBUG-002: the Weapon System entry carried `exposesDebug: true` with no
+   * `properties` and no `getState`, so the F3 inspector rendered a bare status
+   * row — nothing told you what was held, whether a cooldown was running, or
+   * what was in flight. The data existed (`getDiagnostics()`,
+   * `getEquippedState()`); it simply was not registered.
+   */
+  function manifestEntry(id: string): any {
+    for (const call of mockedOrchestrateCorridorManifest.mock.calls) {
+      const entry = call[0]?.manifest?.find((candidate: { id: string }) => candidate.id === id);
+      if (entry) return entry;
+    }
+    throw new Error(`no manifest entry for ${id}`);
+  }
+
+  function baseOptions(weaponSystem: unknown, weaponPresentationSystem: unknown): any {
+    return {
+      mpClient: { connected: false },
+      gameModeManager: {},
+      stateManager: { get: vi.fn(), set: vi.fn(), update: vi.fn() },
+      systemContext: {},
+      collisionAuthoritySystem: {},
+      worldObjectAuthorityService: {},
+      characterActorSystem: {},
+      physicsSystem: {},
+      spriteAtlasSystem: {},
+      camera2DSystem: {},
+      featureManager: {},
+      gameModeSystem: {},
+      playerModelSystem: { getPlayerCount: vi.fn(() => 0), getPlayerIds: vi.fn(() => []) },
+      weaponSystem,
+      healthSystem: {},
+      physics2DSystem: {},
+      input2DAdapterSystem: {},
+      spriteAnimationSystem: {},
+      objectCreator: {},
+      prefabSystem: { listPrefabs: vi.fn(() => []) },
+      abilitySystem: { getDebugState: vi.fn(() => ({ metrics: {} })) },
+      weaponPresentationSystem,
+      spawnSystem: {},
+      undoRedoSystem: {},
+      inventorySystem: {},
+      tilemapSystem: {},
+      parallax2DSystem: {},
+      spriteRenderSystem: {},
+      ui2DSystem: {},
+      adaptiveRuntime: {},
+      materialManager: {},
+      audioManager: {},
+      debugManager: {},
+      scriptedLevelSystem: null,
+    };
+  }
+
+  it('registers readable weapon parameters', () => {
+    const weaponSystem = {
+      getDebugState: () => ({ status: 'ok', active: true }),
+      getDiagnostics: () => ({
+        registeredWeapons: 4,
+        trackedPlayers: 1,
+        equippedPlayers: 1,
+        reloadingWeapons: 0,
+        coolingWeapons: 1,
+        burstingWeapons: 0,
+        activeProjectiles: 2,
+        players: [{
+          playerId: 'player-1',
+          equippedWeaponId: 'rifle',
+          weaponCount: 2,
+          reloading: false,
+          coolingDown: true,
+          bursting: false,
+          triggerHeld: true,
+        }],
+      }),
+      getEquippedState: () => ({
+        itemDefId: 'rifle',
+        currentAmmo: 17,
+        reserveAmmo: 90,
+        fireCooldown: 0.42,
+        isReloading: false,
+      }),
+    };
+
+    vi.clearAllMocks();
+    registerRuntimeSystems(baseOptions(weaponSystem, {}));
+
+    const properties: any[] = manifestEntry('weaponSystem').metadata.properties;
+    const keys = properties.map((property) => property.key);
+    expect(keys).toEqual(expect.arrayContaining([
+      'status', 'trackedPlayers', 'equippedPlayers', 'registeredWeapons',
+      'cooldownWeapons', 'reloadingWeapons', 'burstingWeapons', 'activeProjectiles',
+      'heldWeapon', 'fireCooldown',
+    ]));
+
+    // Every row is READABLE, not writable: this is telemetry, and an inspector
+    // that can write a weapon's ammo is a cheat control wearing a debug hat.
+    for (const property of properties) {
+      expect(property.type).toBe('readonly');
+      expect(property.set).toBeUndefined();
+    }
+
+    const read = (key: string): unknown => properties.find((p) => p.key === key)!.get(weaponSystem, {} as any);
+    expect(read('status')).toBe('ok');
+    expect(read('cooldownWeapons')).toBe(1);
+    expect(read('activeProjectiles')).toBe(2);
+    expect(read('heldWeapon')).toContain('rifle');
+    expect(read('heldWeapon')).toContain('17 / 90');
+    expect(read('fireCooldown')).toBe('0.42 s');
+  });
+
+  it('degrades to a readable placeholder with no tracked players', () => {
+    const weaponSystem = {
+      getDebugState: () => ({ status: 'ok', active: true }),
+      getDiagnostics: () => ({
+        registeredWeapons: 0, trackedPlayers: 0, equippedPlayers: 0,
+        reloadingWeapons: 0, coolingWeapons: 0, burstingWeapons: 0,
+        activeProjectiles: 0, players: [],
+      }),
+      getEquippedState: () => undefined,
+    };
+
+    vi.clearAllMocks();
+    registerRuntimeSystems(baseOptions(weaponSystem, {}));
+
+    const properties: any[] = manifestEntry('weaponSystem').metadata.properties;
+    const read = (key: string): unknown => properties.find((p) => p.key === key)!.get(weaponSystem, {} as any);
+    expect(read('heldWeapon')).toBe('no tracked players');
+    expect(read('fireCooldown')).toBe('no tracked players');
+    expect(read('trackedPlayers')).toBe(0);
+  });
+
+  it('registers readable viewmodel presentation parameters', () => {
+    const weaponPresentationSystem = {
+      getDiagnostics: () => ({
+        tracers: 3,
+        tracerPoolAvailable: 12,
+        tracerPoolActive: 3,
+        tracerPoolTotal: 15,
+        viewModelVisible: true,
+        viewModelLayerOccupied: false,
+      }),
+    };
+
+    vi.clearAllMocks();
+    registerRuntimeSystems(baseOptions({}, weaponPresentationSystem));
+
+    const properties: any[] = manifestEntry('weaponPresentationSystem').metadata.properties;
+    const read = (key: string): unknown => properties.find((p) => p.key === key)!.get(weaponPresentationSystem, {} as any);
+    expect(read('viewModelVisible')).toBe(true);
+    expect(read('viewModelLayerOccupied')).toBe(false);
+    expect(read('tracers')).toBe('3 live (pool 3/15)');
+  });
+})
+
 describe('registerSaveLoadHandlers', () => {
   it('registers save/load handlers for supported systems', () => {
     const handlers: Record<string, { save: () => unknown; load: (data: unknown) => void }> = {}

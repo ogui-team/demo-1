@@ -4,7 +4,7 @@ import { getGlobalSelectionStore } from './GlobalSelectionStore';
 import { gameBus, type Entity } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { BiomeSelectorUI } from '../../../4-runtime/editor/tools/BiomeSelectorUI';
-import { resolveFoliagePaintTestPrefabs } from '../../../4-runtime/editor/tools/FoliagePaintPrefabs';
+import { resolveFoliagePaintPrefabs } from '../../../4-runtime/editor/tools/FoliagePaintPrefabs';
 import { emitGroundTexturePaintConfig, type GroundTextureKind } from '../../../4-runtime/editor/tools/TexturePaintTool';
 import {
   addPreviewGround,
@@ -2303,17 +2303,17 @@ export class InspectorPanel {
 
     const section = this.createSection('Paint Tool');
     const instruction = document.createElement('div');
-    instruction.textContent = 'Choose one of the three foliage test prefabs, then click and drag across the ground.';
+    instruction.textContent = 'Choose a foliage prefab, then click and drag across the ground. Every catalog foliage prefab is paintable.';
     instruction.style.cssText = 'font-size:11px;color:var(--suite-fg-2);margin-bottom:6px;';
     section.appendChild(instruction);
 
-    const paintablePrefabs = resolveFoliagePaintTestPrefabs(
+    const paintablePrefabs = resolveFoliagePaintPrefabs(
       Engine.getEditorMenu()?.getSpawnLibraryEntries() ?? [],
     );
 
     if (paintablePrefabs.length === 0) {
       const empty = document.createElement('div');
-      empty.textContent = 'The three foliage test prefabs are not registered yet.';
+      empty.textContent = 'No foliage prefabs are registered in the spawn library yet.';
       empty.style.cssText = 'font-size:11px;color:var(--suite-fg-2);padding:8px 0;';
       section.appendChild(empty);
       this.toolOptionsSection.appendChild(section);
