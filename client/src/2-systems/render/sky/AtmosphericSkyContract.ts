@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * AtmosphericSkyContract — data, uniforms, and weather presets for the Aurelia
+ * AtmosphericSkyContract — data, uniforms, and weather presets for the
  * atmospheric night sky & volumetric cloud shader.
  *
  * This file holds NO GLSL and NO Three.js scene objects beyond the uniform

@@ -1079,7 +1079,6 @@ const DEFAULT_WEAPON_ID = 'pistol';
 const COMBAT_ITEM_ID_ALIASES: Readonly<Record<string, string>> = {
   // The catalog calls the assault rifle 'rifle_ar'; the preset is 'rifle'.
   rifle_ar: 'rifle',
-};
 
   // The frontier drop table's bow, aliased to the longbow. `weapon_bow` is the
   // id the tables emit and the catalog carries; `quetzalBow` is the weapon that

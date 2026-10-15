@@ -113,7 +113,7 @@ export class AtmosphericSkyCoordinator {
   private nightFactor = 0;
 
   // Sky state (set by callers; the authoritative time-of-day arrives here once the
-  // global-time migration lands — see docs/AURELIA_DAY_NIGHT_GLOBAL_TIME.md).
+  // global-time migration lands — see the day/night global-time design doc).
   private timeOfDay = 0.5; // 0.25 sunrise .. 0.5 noon .. 0.75 sunset
   private moonPhase = 0.5;
   private eclipse = 0;
