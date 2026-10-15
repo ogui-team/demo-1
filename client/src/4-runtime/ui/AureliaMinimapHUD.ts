@@ -77,8 +77,29 @@ import {
   type MapMarker,
 } from '../runtime/coordinators/AureliaMapRenderer';
 
-/** Edge length of the minimap canvas in CSS pixels. */
+/** Edge length of the minimap canvas in CSS pixels, at the largest size. */
 const MAP_SIZE = 190;
+/** Smallest corner map we render, so a phone keeps legible hit areas. */
+const MINIMAP_SIZE_MIN = 112;
+/**
+ * The minimap scales with the SHORTEST viewport dimension, as a fraction, so it
+ * shrinks proportionally on a phone and stays a fixed 190 across any desktop
+ * (where the fraction already exceeds the design size). This is the same
+ * philosophy as the HUD auto-scale (HUD-005): never upscaled, so a large desktop
+ * keeps the design 1:1 and only small screens get smaller. A corner minimap that
+ * did NOT scale is what "nothing scales, especially the minimap" reported.
+ */
+const MINIMAP_VIEWPORT_FRACTION = 0.3;
+
+/**
+ * The minimap edge for a given shortest viewport dimension. Pure and the single
+ * place the fraction/min/max policy lives, so it can be unit-tested without a
+ * browser and the class cannot drift from the intent.
+ */
+export function computeMinimapSize(minViewportDimension: number): number {
+  if (!Number.isFinite(minViewportDimension) || minViewportDimension <= 0) return MAP_SIZE;
+  return Math.max(MINIMAP_SIZE_MIN, Math.min(MAP_SIZE, Math.floor(minViewportDimension * MINIMAP_VIEWPORT_FRACTION)));
+}
 
 /**
  * World half-extent shown across the minimap.
@@ -159,6 +180,8 @@ export class AureliaMinimapHUD {
   private ctx: CanvasRenderingContext2D | null = null;
   private baked: AureliaBakedMap | null = null;
   private active = false;
+  /** The rendered minimap edge this frame, from computeMinimapSize. Desktop => 190. */
+  private size = MAP_SIZE;
   private readonly disposers: Array<() => void> = [];
   /** Reused across frames — `update()` runs every frame and must not allocate. */
   private readonly markerScratch: MapMarker[] = [];
@@ -170,7 +193,33 @@ export class AureliaMinimapHUD {
     this.disposers.push(gameBus.on('gameModeEnded', ({ modeName }) => {
       if (modeName === 'aurelia_frontier') this.setActive(false);
     }));
+    // Re-fit on viewport resize while active (game mode doesn't change on resize),
+    // so a rotated phone or a shrunk window rescales the corner map. applySize is
+    // guarded on active nodes, so an inactive map (or a resize under jsdom) is a no-op.
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this.onResize);
+      this.disposers.push(() => window.removeEventListener('resize', this.onResize));
+    }
   }
+
+  /** Fit the root + canvas to the current viewport. Recomputes `this.size`. */
+  private applyMinimapSize(): void {
+    if (typeof window === 'undefined' || !this.root || !this.canvas) return;
+    const dpr = Math.min(2, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
+    this.size = computeMinimapSize(Math.min(window.innerWidth, window.innerHeight));
+    this.root.style.width = `${this.size}px`;
+    this.root.style.height = `${this.size}px`;
+    this.canvas.width = this.size * dpr;
+    this.canvas.height = this.size * dpr;
+    this.canvas.style.width = `${this.size}px`;
+    this.canvas.style.height = `${this.size}px`;
+    // setTransform (not scale) so repeated fits never compound.
+    if (this.ctx) this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  private readonly onResize = (): void => {
+    if (this.active) this.applyMinimapSize();
+  };
 
   update(): void {
     if (!this.active) return;
@@ -180,13 +229,13 @@ export class AureliaMinimapHUD {
     const player = this.readLocalPlayerPosition();
     if (!player) return;
 
-    const view = createLocalMapView(MAP_SIZE, player.x, player.z, VIEW_RADIUS_METERS);
+    const view = createLocalMapView(this.size, player.x, player.z, VIEW_RADIUS_METERS);
     const discovered = this.ports.getDiscoveredZoneIds?.() ?? null;
     const discoveredSet = discovered ? new Set(discovered) : null;
 
-    ctx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
+    ctx.clearRect(0, 0, this.size, this.size);
     drawBakedTerrain(ctx, view, this.baked, AURELIA_MAP_HALF);
-    drawAureliaRoads(ctx, view, Math.max(1, MAP_SIZE / 190 * 1.4), 'rgba(156,138,99,0.85)');
+    drawAureliaRoads(ctx, view, Math.max(1, this.size / 190 * 1.4), 'rgba(156,138,99,0.85)');
     drawMapVignette(ctx, view, 0.22);
 
     // Markers. Zones first so a figure marker always ends up on top of a disc,
@@ -250,16 +299,16 @@ export class AureliaMinimapHUD {
 
     const canvas = document.createElement('canvas');
     // Backing store at 2x so the map is not visibly soft on a HiDPI display,
-    // where a 190 px canvas at 1x would be stretched to 380 device pixels.
-    const dpr = Math.min(2, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
-    canvas.width = MAP_SIZE * dpr;
-    canvas.height = MAP_SIZE * dpr;
-    canvas.style.cssText = `display:block;width:${MAP_SIZE}px;height:${MAP_SIZE}px;`;
+    // where a 1x canvas would be stretched to twice the device pixels. The
+    // concrete size (root + canvas + context) is applied by applyMinimapSize,
+    // which sizes to the viewport rather than the fixed design constant.
     const ctx = canvas.getContext('2d');
-    if (ctx) ctx.scale(dpr, dpr);
 
     const caption = document.createElement('div');
     caption.style.cssText = STYLE.caption;
+
+    // display:block so the canvas has no inline descender gap under it.
+    canvas.style.display = 'block';
 
     root.appendChild(canvas);
     root.appendChild(caption);
@@ -269,6 +318,10 @@ export class AureliaMinimapHUD {
     this.canvas = canvas;
     this.captionEl = caption;
     this.ctx = ctx;
+
+    // Size root + canvas + context to the current viewport (190 on a desktop,
+    // proportionally smaller on a phone). Done once here, re-applied on resize.
+    this.applyMinimapSize();
 
     // The bake is 16384 height samples — a few ms — done HERE, at mode start,
     // and not lazily inside `update()`. A first-frame bake would be charged to

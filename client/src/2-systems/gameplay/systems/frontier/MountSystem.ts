@@ -47,6 +47,7 @@ import * as THREE from 'three';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type { MountSnapshot, MountVariantId, MountVariantStats, MountGearSlot } from '@shared/contracts';
 import { getMountVariantStats, DEFAULT_MOUNT_VARIANT, MOUNT_SUMMON_CONFIG } from '@shared/contracts';
 
@@ -445,44 +446,23 @@ export class MountSystem {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!this.config.isEnabled()) return;
-      if (e.key !== 'z' && e.key !== 'Z') return;
-      this.toggle();
+      if (!isActionBindingActive(e, 'mount')) return;
+
+      // `instanceId`, not `entityId`: the SERVER's answer decides whether a
+      // press is a summon or a dismiss. Reading the visual's id made the branch
+      // depend on a prefab resolving, so a mounted player could press Z and
+      // send a second summon.
+      if (this.state.instanceId) {
+        // Dismiss if mounted
+        this.requestDismiss();
+      } else {
+        // Summon if not mounted
+        this.requestSummon();
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     this.inputUnsubscribe = () => window.removeEventListener('keydown', handleKeyDown);
-  }
-
-  /**
-   * Summon or dismiss, from the SERVER's answer.
-   *
-   * ONE implementation, and both the Z key and the dev console's `/mount`
-   * command call it. The branch used to live inside `bindInput`'s closure,
-   * where no other caller could reach it — so the console command would have
-   * had to re-derive "am I mounted?" from a second reading of the state, which
-   * is how the two answers drift apart and one press ends up both answered and
-   * ignored.
-   *
-   * `instanceId`, not `entityId`: the SERVER's id decides whether a press is a
-   * summon or a dismiss. Reading the visual's id made the branch depend on a
-   * prefab resolving, so a mounted player could press Z and send a second
-   * summon.
-   *
-   * @returns which action was taken, for the caller to report.
-   */
-  /**
-   * `disabled` is the mode gate (outside the frontier); `refused` is the system
-   * up and answering no (in combat, on cooldown, no ports). They are different
-   * answers to different questions, and collapsing them into one is how the
-   * console ends up printing "disabled" for a mount the player could summon
-   * again in three seconds.
-   */
-  toggle(): 'summon' | 'dismiss' | 'disabled' | 'refused' {
-    if (!this.config.isEnabled()) return 'disabled';
-    if (this.state.instanceId) {
-      return this.requestDismiss() ? 'dismiss' : 'refused';
-    }
-    return this.requestSummon() ? 'summon' : 'refused';
   }
 
   /** Start the prediction update loop. */
@@ -750,35 +730,28 @@ export class MountSystem {
     }
   }
 
-  /**
-   * Request mount summon from server.
-   *
-   * @returns true when the request was actually SENT. A refusal (in combat, on
-   *   cooldown, no player position, no client) returns false, so a caller —
-   *   the console command in particular — cannot report a success for a summon
-   *   nobody sent.
-   */
-  private requestSummon(): boolean {
+  /** Request mount summon from server. */
+  private requestSummon(): void {
     // `instanceId` — the server's id — and NOT `entityId`, the visual's. Two
     // presses inside the cast window (before the prefab resolves) used to send
     // two summons, because the first one had not produced a visual yet.
-    if (this.state.instanceId) return false;
+    if (this.state.instanceId) return;
     const combatLock = this.config.combatLock;
     if (combatLock && combatLock.isInCombat()) {
       this.config.onMountError?.('mount_summon', 'Cannot summon while in combat');
-      return false;
+      return;
     }
     if (this.state.summonCooldownMs > 0) {
       this.config.onMountError?.('mount_summon', 'Mount on cooldown', this.state.summonCooldownMs);
-      return false;
+      return;
     }
 
     const playerModelSystem = this.config.playerModelSystem;
     const multiplayerClient = this.config.multiplayerClient;
-    if (!playerModelSystem || !multiplayerClient) return false;
+    if (!playerModelSystem || !multiplayerClient) return;
 
     const playerPos = playerModelSystem.getLocalPlayerPosition();
-    if (!playerPos) return false;
+    if (!playerPos) return;
 
     // Use default variant for now; could be selected from UI later
     const variantId = DEFAULT_MOUNT_VARIANT;
@@ -787,16 +760,14 @@ export class MountSystem {
     // Start local cast animation
     this.state.isSummoning = true;
     this.state.summonCastProgress = 0;
-    return true;
   }
 
   /** Request mount dismiss from server. */
-  private requestDismiss(): boolean {
-    if (!this.state.instanceId) return false; // Not mounted
+  private requestDismiss(): void {
+    if (!this.state.instanceId) return; // Not mounted
     const multiplayerClient = this.config.multiplayerClient;
-    if (!multiplayerClient) return false;
+    if (!multiplayerClient) return;
     multiplayerClient.sendMountDismiss();
-    return true;
   }
 
   /** Request gear equip. */
@@ -832,29 +803,6 @@ export class MountSystem {
    */
   isMounted(): boolean {
     return !!this.state.instanceId;
-  }
-
-  /**
-   * Summon explicitly. False when the system is disabled, already mounted, in
-   * combat, on cooldown, or missing the ports it needs.
-   *
-   * Public because the dev console's `/mount summon` must reach the SAME guard
-   * chain the Z key does. A console command that bypassed the combat lock would
-   * be a mount you can summon inside a fight while the key refuses to — and a
-   * caller that cannot tell "summoned" from "refused" prints a success line for
-   * a mount the server is about to reject.
-   */
-  summon(): boolean {
-    if (!this.config.isEnabled()) return false;
-    if (this.state.instanceId) return false;
-    return this.requestSummon();
-  }
-
-  /** Dismiss explicitly. False when there is nothing to dismiss. */
-  dismiss(): boolean {
-    if (!this.config.isEnabled()) return false;
-    if (!this.state.instanceId) return false;
-    return this.requestDismiss();
   }
 
   /** Get current mount variant. */

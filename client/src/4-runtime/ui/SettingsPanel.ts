@@ -1,29 +1,58 @@
 /**
  * SettingsPanel
  *
- * A modern settings submenu for touch, graphics, and audio preferences.
- * Designed to render inside MainMenuRenderer accessory panel and persist locally.
+ * The settings submenu: mouse & camera, keyboard rebinding, touch controls,
+ * visual style and audio. Rendered inside MainMenuRenderer's accessory panel
+ * and persisted locally.
+ *
+ * WHAT CHANGED IN THE REVAMP
+ * --------------------------
+ * 1. A Controls tab that actually has keyboard and mouse settings. The panel
+ *    used to be "touch, graphics, audio" for a game whose primary input is a
+ *    mouse and keyboard — the mouse had no sensitivity, no invert, and the
+ *    keyboard had no rebindable bindings at all. Bindings live in
+ *    `KeybindingStore` (the single source of truth); this panel is its editor.
+ * 2. Every change applies the moment it is made. The old panel needed a press
+ *    of Apply, and Back silently applied too — two paths, one of which the
+ *    player could not tell apart from the other.
+ * 3. Controls that never did anything were removed rather than relabelled.
+ *    `graphicsQuality`, `frameRateLimit`, `motionBlur`, `bloom` and `vSync`
+ *    were written to localStorage and read by NOTHING — a switch that changed
+ *    nothing reads as a working preference, which is worse than no switch.
+ *    What remains in the video tab is what the render pipeline really reads:
+ *    the visual style and its pixel/colour/dither tuning.
  */
+
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import {
+  KEYBINDING_ACTIONS,
+  describeBinding,
+  resetAllBindings,
+  resetBinding,
+  setBinding,
+  swapBindings,
+  type KeybindingAction,
+} from '@engine/0-foundation/foundation/KeybindingStore';
 
 export type JoystickStyle = 'Fixed' | 'Dynamic';
-export type GraphicsQuality = 'Low' | 'Medium' | 'High' | 'Ultra';
-export type FrameRateLimit = '30 FPS' | '60 FPS' | '120 FPS' | 'Uncapped';
 export type RenderPipelineMode = 'Raw' | 'Passthrough' | 'Pixelated' | 'Crunchy';
 
 export interface SettingsState {
+  // ── Mouse & camera ──
+  /** Mouse-look multiplier, 0.1–3. Consumed by PlayController's look math. */
+  mouseSensitivity: number;
+  invertMouseY: boolean;
+  invertMouseX: boolean;
+  // ── Touch ──
   invertTouchYAxis: boolean;
   touchSensitivity: number;
   joystickStyle: JoystickStyle;
-  graphicsQuality: GraphicsQuality;
-  frameRateLimit: FrameRateLimit;
-  motionBlur: boolean;
-  bloom: boolean;
-  vSync: boolean;
+  // ── Visual style ──
   renderPipelineMode: RenderPipelineMode;
   pixelSize: number;
   colorBits: number;
   ditherEnabled: boolean;
+  // ── Audio ──
   masterVolume: number;
   sfxVolume: number;
   musicVolume: number;
@@ -34,14 +63,12 @@ const STORAGE_KEY = 'nexus-settings-v1';
 const DEFAULT_RENDER_PIPELINE_MODE: RenderPipelineMode = 'Crunchy';
 
 export const DEFAULT_SETTINGS: SettingsState = {
+  mouseSensitivity: 1,
+  invertMouseY: false,
+  invertMouseX: false,
   invertTouchYAxis: false,
   touchSensitivity: 1.0,
   joystickStyle: 'Fixed',
-  graphicsQuality: 'High',
-  frameRateLimit: '60 FPS',
-  motionBlur: true,
-  bloom: true,
-  vSync: true,
   renderPipelineMode: DEFAULT_RENDER_PIPELINE_MODE,
   pixelSize: 4.0,
   colorBits: 5.0,
@@ -51,22 +78,77 @@ export const DEFAULT_SETTINGS: SettingsState = {
   musicVolume: 0.65,
 };
 
+/**
+ * The parsed settings, cached.
+ *
+ * Cached because the mouse look path reads this file's state on every pointer
+ * move and the movement path reads it every frame; parsing localStorage JSON
+ * at that rate is waste for a value that changes once a session. The cache is
+ * written by `saveSettingsState` and dropped by `invalidateSettingsCache`, so
+ * the only stale read left is one that bypasses every mutator here.
+ */
+let cachedSettings: SettingsState | null = null;
+
+/** Drop the cache. The next `loadSettingsState` re-reads localStorage. */
+export function invalidateSettingsCache(): void {
+  cachedSettings = null;
+}
+
 export function loadSettingsState(): SettingsState {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return { ...DEFAULT_SETTINGS };
+  if (cachedSettings) return { ...cachedSettings };
+
+  let state = { ...DEFAULT_SETTINGS };
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        // KEY-FILTERED merge. A plain `{ ...DEFAULT, ...parsed }` carries every
+        // unrecognised key in the stored blob into the live state, and
+        // `saveSettingsState` writes the whole object back — so a field the
+        // engine deleted (the five dead video fields) would round-trip forever
+        // instead of dying on first load. A returning player's blob should
+        // MIGRATE, not be preserved along with its own rot.
+        for (const [key, value] of Object.entries(parsed)) {
+          if (Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) {
+            (state as Record<string, unknown>)[key] = value;
+          }
+        }
+      }
+    } catch {
+      state = { ...DEFAULT_SETTINGS };
+    }
   }
 
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<SettingsState>;
-    return { ...DEFAULT_SETTINGS, ...parsed };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
+  // Clamp on the way IN, not only at the point of use. A hand-edited or
+  // truncated store is data the look math will otherwise read as truth.
+  state.mouseSensitivity = clampNumber(state.mouseSensitivity, 0.1, 3, 1);
+  state.touchSensitivity = clampNumber(state.touchSensitivity, 0.1, 3, 1);
+  state.pixelSize = clampNumber(state.pixelSize, 1, 10, 4);
+  state.colorBits = clampNumber(state.colorBits, 1, 8, 5);
+  state.masterVolume = clampNumber(state.masterVolume, 0, 1, 0.85);
+  state.sfxVolume = clampNumber(state.sfxVolume, 0, 1, 0.75);
+  state.musicVolume = clampNumber(state.musicVolume, 0, 1, 0.65);
+  state.joystickStyle = state.joystickStyle === 'Dynamic' ? 'Dynamic' : 'Fixed';
+  if (!isRenderPipelineMode(state.renderPipelineMode)) {
+    state.renderPipelineMode = DEFAULT_RENDER_PIPELINE_MODE;
   }
+
+  cachedSettings = state;
+  return { ...state };
+}
+
+function clampNumber(value: number, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function isRenderPipelineMode(value: unknown): value is RenderPipelineMode {
+  return value === 'Raw' || value === 'Passthrough' || value === 'Pixelated' || value === 'Crunchy';
 }
 
 export function saveSettingsState(state: SettingsState): void {
+  cachedSettings = state;
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -80,12 +162,10 @@ export function calculateTouchInputDelta(deltaY: number, invertYAxis: boolean): 
 }
 
 export function getGraphicsDebugLevel(mode: RenderPipelineMode): number {
-  switch (mode) {
-    case 'Raw': return 1;
-    case 'Passthrough': return 2;
-    case 'Pixelated': return 3;
-    case 'Crunchy': return 4;
-  }
+  if (mode === 'Raw') return 1;
+  if (mode === 'Passthrough') return 2;
+  if (mode === 'Pixelated') return 3;
+  return 4;
 }
 
 export function applyDebugGraphicsSettings(state: SettingsState): void {
@@ -118,13 +198,20 @@ export function applyDebugGraphicsSettings(state: SettingsState): void {
   }
 }
 
+/** A control currently on screen, able to re-read its own value from state. */
+interface LiveControl {
+  sync: (state: SettingsState) => void;
+}
+
+export type SettingsTab = 'controls' | 'video' | 'audio';
+
 export class SettingsPanel {
   public readonly element: HTMLDivElement;
-  private activeTab: 'touch' | 'video' | 'audio' = 'touch';
+  private activeTab: SettingsTab = 'controls';
   private state: SettingsState;
-  private onApplyCb: (() => void) | null = null;
   private onBackCb: (() => void) | null = null;
   private onChangeCb: ((state: SettingsState) => void) | null = null;
+  private onResetAllCb: (() => void) | null = null;
 
   /**
    * The controls currently on screen, each able to re-read its own value.
@@ -133,7 +220,20 @@ export class SettingsPanel {
    * only path that can leave a stale control behind: a control that is no
    * longer in the tree is not in this list either.
    */
-  private readonly liveControls: Array<{ sync: (state: SettingsState) => void }> = [];
+  private readonly liveControls: LiveControl[] = [];
+
+  /**
+   * The action id currently waiting for a key press, or null.
+   *
+   * One capture at a time, panel-wide: two rows listening for the same
+   * keydown would bind whichever ran first and leave the other row claiming
+   * to be listening.
+   */
+  private capturingActionId: string | null = null;
+  private captureHandler: ((event: KeyboardEvent) => void) | null = null;
+  private captureBlurHandler: (() => void) | null = null;
+  /** The code of the press being resolved, kept so the swap button can rebind it. */
+  private lastCapturedCode: string | null = null;
 
   constructor(initialState?: SettingsState) {
     this.state = initialState ? { ...initialState } : loadSettingsState();
@@ -151,10 +251,6 @@ export class SettingsPanel {
     return { ...this.state };
   }
 
-  onApply(callback: () => void): void {
-    this.onApplyCb = callback;
-  }
-
   onBack(callback: () => void): void {
     this.onBackCb = callback;
   }
@@ -163,16 +259,22 @@ export class SettingsPanel {
     this.onChangeCb = callback;
   }
 
-  private setTab(tab: 'touch' | 'video' | 'audio'): void {
+  /** Fired when the player restores every setting and binding to factory. */
+  onResetAll(callback: () => void): void {
+    this.onResetAllCb = callback;
+  }
+
+  private setTab(tab: SettingsTab): void {
+    if (this.activeTab === tab) return;
+    // Leaving a tab with a capture in flight must end the capture, or the
+    // listener stays mounted against rows that no longer exist.
+    this.cancelCapture();
     this.activeTab = tab;
     this.render();
   }
 
   /**
    * Applies a value change WITHOUT rebuilding the panel.
-   *
-   * This is the whole fix for the slider bug, and the distinction is not
-   * cosmetic.
    *
    * `updateState` used to end in `render()`, and `render()` starts with
    * `this.element.innerHTML = ''`. A range input fires `input` continuously
@@ -181,17 +283,13 @@ export class SettingsPanel {
    * was replaced mid-gesture, so the drag died, and the row under the cursor
    * became a different control than the one that was grabbed.
    *
-   * A toggle and a cycle button carry the same problem in a milder form: the
-   * button that was clicked vanished and was replaced by an identical one, so
-   * focus was silently lost after every press and a keyboard user was dumped
-   * back to the top of the document.
-   *
-   * So: a value change updates the affected control in place and leaves the
-   * DOM alone. Only a tab switch, which genuinely changes which controls exist,
-   * still rebuilds.
+   * So: a value change updates the affected control in place, persists, and
+   * leaves the DOM alone. Only a tab switch, which genuinely changes which
+   * controls exist, still rebuilds.
    */
   private updateState(patch: Partial<SettingsState>): void {
     this.state = { ...this.state, ...patch };
+    saveSettingsState(this.state);
     this.onChangeCb?.(this.getState());
     this.refreshVisibleControls();
   }
@@ -201,7 +299,24 @@ export class SettingsPanel {
     for (const control of this.liveControls) control.sync(this.state);
   }
 
+  /** Tear the panel down: cancel any capture and drop its window listeners. */
+  destroy(): void {
+    this.cancelCapture();
+    this.onBackCb = null;
+    this.onChangeCb = null;
+    this.onResetAllCb = null;
+    this.liveControls.length = 0;
+    this.element.innerHTML = '';
+  }
+
   private render(): void {
+    // Stand down any capture BEFORE the rows it listens for are rebuilt.
+    // Without this, every path that ends in a rebuild — `setState` from
+    // `MainMenu.openSettingsScreen()`, a tab switch (which cancels earlier),
+    // `resetAll` — left the window-capture listener mounted against rows that
+    // no longer exist, so the next keypress was swallowed and bound into the
+    // store after the player had already left the screen.
+    this.cancelCapture();
     this.element.innerHTML = '';
     // Drop the previous set before building the next. A control left in this
     // list after its element was removed from the DOM would keep writing into
@@ -218,7 +333,7 @@ export class SettingsPanel {
     this.element.appendChild(titleBar);
 
     const subtitle = document.createElement('div');
-    subtitle.textContent = 'Responsive settings for touch, graphics, and audio.';
+    subtitle.textContent = 'Everything applies the moment you change it.';
     subtitle.style.fontSize = '12.5px';
     subtitle.style.color = '#a9bad1';
     subtitle.style.marginBottom = '18px';
@@ -227,8 +342,8 @@ export class SettingsPanel {
 
     const tabs = document.createElement('div');
     this.applyTabRowStyle(tabs);
-    tabs.appendChild(this.createTabButton('Touch & Controls', 'touch'));
-    tabs.appendChild(this.createTabButton('Video & Graphics', 'video'));
+    tabs.appendChild(this.createTabButton('Controls', 'controls'));
+    tabs.appendChild(this.createTabButton('Visual style', 'video'));
     tabs.appendChild(this.createTabButton('Audio', 'audio'));
     this.element.appendChild(tabs);
 
@@ -236,121 +351,124 @@ export class SettingsPanel {
     this.applyPanelStyle(panel);
     this.element.appendChild(panel);
 
-    if (this.activeTab === 'touch') {
+    if (this.activeTab === 'controls') {
+      panel.appendChild(this.createSectionHeader('Mouse & camera', 'Applies to keyboard-and-mouse play.'));
+      panel.appendChild(this.createSliderRow(
+        'Mouse sensitivity',
+        this.state.mouseSensitivity,
+        0.1,
+        3,
+        0.05,
+        'How fast the camera turns with mouse movement. 1 is the default; higher is faster.',
+        (value) => this.updateState({ mouseSensitivity: value }),
+      ));
       panel.appendChild(this.createToggleRow(
-        'Invert Touchscreen Y-Axis',
+        'Invert vertical look',
+        (s) => s.invertMouseY,
+        'Moving the mouse up looks down, and the other way round.',
+        (value) => this.updateState({ invertMouseY: value }),
+      ));
+      panel.appendChild(this.createToggleRow(
+        'Invert horizontal look',
+        (s) => s.invertMouseX,
+        'Moving the mouse right looks left, and the other way round.',
+        (value) => this.updateState({ invertMouseX: value }),
+      ));
+
+      panel.appendChild(this.createSectionHeader('Keyboard', 'Click a binding, then press the key you want. Escape cancels.'));
+      this.renderKeyboardSection(panel);
+
+      panel.appendChild(this.createSectionHeader('Touch controls', 'Shown automatically on touch devices; also available on desktop with ?touch=1.'));
+      panel.appendChild(this.createToggleRow(
+        'Invert touchscreen Y-axis',
         (s) => s.invertTouchYAxis,
-        'Reverse vertical motion for touchscreen look/aim.',
+        'Reverse vertical motion for the touchscreen look stick.',
         (value) => this.updateState({ invertTouchYAxis: value }),
       ));
       panel.appendChild(this.createSliderRow(
-        'Touch Sensitivity',
+        'Touch sensitivity',
         this.state.touchSensitivity,
         0.1,
-        2.0,
+        3,
         0.05,
-        'Control touchscreen responsiveness for look and aim.',
+        'How fast the camera turns with the look stick. 1 is the default.',
         (value) => this.updateState({ touchSensitivity: value }),
       ));
       panel.appendChild(this.createCycleRow(
-        'Virtual Joystick Style',
+        'Virtual joystick style',
         (s) => s.joystickStyle,
         ['Fixed', 'Dynamic'] as JoystickStyle[],
-        'Choose a fixed or dynamic on-screen joystick layout.',
+        'Fixed keeps the sticks in place; Dynamic places them wherever your thumb lands.',
         (value) => this.updateState({ joystickStyle: value }),
       ));
     } else if (this.activeTab === 'video') {
+      panel.appendChild(this.createSectionHeader('Visual style', 'How the finished frame is processed before it reaches the screen.'));
       panel.appendChild(this.createCycleRow(
-        'Graphics Quality',
-        (s) => s.graphicsQuality,
-        ['Low', 'Medium', 'High', 'Ultra'] as GraphicsQuality[],
-        'Select the overall rendering quality preset.',
-        (value) => this.updateState({ graphicsQuality: value }),
-      ));
-      panel.appendChild(this.createCycleRow(
-        'Frame Rate Limit',
-        (s) => s.frameRateLimit,
-        ['30 FPS', '60 FPS', '120 FPS', 'Uncapped'] as FrameRateLimit[],
-        'Choose a frame rate cap for smooth performance.',
-        (value) => this.updateState({ frameRateLimit: value }),
-      ));
-      panel.appendChild(this.createToggleRow(
-        'Motion Blur',
-        (s) => s.motionBlur,
-        'Enable or disable motion blur effects.',
-        (value) => this.updateState({ motionBlur: value }),
-      ));
-      panel.appendChild(this.createToggleRow(
-        'Bloom',
-        (s) => s.bloom,
-        'Enable or disable screen bloom in post-processing.',
-        (value) => this.updateState({ bloom: value }),
-      ));
-      panel.appendChild(this.createToggleRow(
-        'V-Sync',
-        (s) => s.vSync,
-        'Toggle vertical sync to eliminate tearing.',
-        (value) => this.updateState({ vSync: value }),
-      ));
-      panel.appendChild(this.createCycleRow(
-        'Render Pipeline',
+        'Render style',
         (s) => s.renderPipelineMode,
         ['Raw', 'Passthrough', 'Pixelated', 'Crunchy'] as RenderPipelineMode[],
-        'Switch the runtime render pass between legacy, pixelation, and crunchy shader modes.',
+        this.describeRenderStyle(this.state.renderPipelineMode),
         (value) => this.updateState({ renderPipelineMode: value }),
+        (value) => this.describeRenderStyle(value),
       ));
       panel.appendChild(this.createSliderRow(
-        'Pixel Size',
+        'Pixel size',
         this.state.pixelSize,
         1,
         10,
         0.5,
-        'Set the pixelation / shader sample size for the current render pipeline.',
+        'Size of the chunky pixels. Used by the Crunchy style.',
         (value) => this.updateState({ pixelSize: value }),
+        false,
+        (s) => this.styleUsesPixels(s.renderPipelineMode),
       ));
       panel.appendChild(this.createSliderRow(
-        'Color Bits',
+        'Colour bits',
         this.state.colorBits,
         1,
         8,
         0.5,
-        'Control the color quantization level for crunchy shader rendering.',
+        'How many bits per colour channel — lower is more banded. Used by the Crunchy style.',
         (value) => this.updateState({ colorBits: value }),
+        false,
+        (s) => this.styleUsesPixels(s.renderPipelineMode),
       ));
       panel.appendChild(this.createToggleRow(
         'Dithering',
         (s) => s.ditherEnabled,
-        'Apply dithering to soften banding in the crunchy shader.',
+        'Softens the banding that colour quantisation creates. Only used by the Crunchy style.',
         (value) => this.updateState({ ditherEnabled: value }),
+        (s) => this.styleUsesPixels(s.renderPipelineMode),
       ));
     } else {
+      panel.appendChild(this.createSectionHeader('Volume', 'Independent mixer channels.'));
       panel.appendChild(this.createSliderRow(
-        'Master Volume',
+        'Master volume',
         this.state.masterVolume,
         0,
         1,
         0.01,
-        'Control the overall game audio output.',
+        'The overall game audio output.',
         (value) => this.updateState({ masterVolume: value }),
         true,
       ));
       panel.appendChild(this.createSliderRow(
-        'SFX Volume',
+        'Effects volume',
         this.state.sfxVolume,
         0,
         1,
         0.01,
-        'Adjust sound effects volume independently.',
+        'Weapons, pickups, impacts and interface sounds.',
         (value) => this.updateState({ sfxVolume: value }),
         true,
       ));
       panel.appendChild(this.createSliderRow(
-        'Music Volume',
+        'Music volume',
         this.state.musicVolume,
         0,
         1,
         0.01,
-        'Set the music mixer output level.',
+        'The music mixer output level.',
         (value) => this.updateState({ musicVolume: value }),
         true,
       ));
@@ -358,21 +476,384 @@ export class SettingsPanel {
 
     const buttonRow = document.createElement('div');
     this.applyButtonRowStyle(buttonRow);
+    const resetButton = document.createElement('button');
+    resetButton.textContent = 'Restore all defaults';
+    this.applyActionButtonStyle(resetButton, false);
+    resetButton.addEventListener('click', () => this.resetEverything());
+    buttonRow.appendChild(resetButton);
+
     const backButton = document.createElement('button');
-    backButton.textContent = 'Back';
-    this.applyActionButtonStyle(backButton, false);
+    backButton.textContent = 'Done';
+    this.applyActionButtonStyle(backButton, true);
     backButton.addEventListener('click', () => this.onBackCb?.());
     buttonRow.appendChild(backButton);
-
-    const applyButton = document.createElement('button');
-    applyButton.textContent = 'Apply';
-    this.applyActionButtonStyle(applyButton, true);
-    applyButton.addEventListener('click', () => this.onApplyCb?.());
-    buttonRow.appendChild(applyButton);
     this.element.appendChild(buttonRow);
   }
 
-  private createTabButton(label: string, tab: 'touch' | 'video' | 'audio'): HTMLButtonElement {
+  // ── Keyboard section ──────────────────────────────────────────────
+
+  /**
+   * One row per rebindable action, grouped.
+   *
+   * The row is a BUTTON, not a div with a click handler, because the whole
+   * point of the panel is that a keyboard user can drive it — and a keydown
+   * on a focused button must reach the capture listener rather than
+   * re-trigger the button.
+   */
+  private renderKeyboardSection(panel: HTMLDivElement): void {
+    const groups: Array<{ title: string; ids: string[] }> = [
+      { title: 'Movement', ids: [] },
+      { title: 'Actions & items', ids: [] },
+      { title: 'Interface', ids: [] },
+    ];
+    const groupByKind: Record<string, number> = { movement: 0, actions: 1, interface: 2 };
+    for (const action of KEYBINDING_ACTIONS) {
+      groups[groupByKind[action.group]].ids.push(action.id);
+    }
+
+    for (const group of groups) {
+      if (group.ids.length === 0) continue;
+      panel.appendChild(this.createSubHeader(group.title));
+      for (const id of group.ids) {
+        const action = KEYBINDING_ACTIONS.find((entry) => entry.id === id);
+        if (action) panel.appendChild(this.createKeybindRow(action));
+      }
+    }
+
+    const resetRow = document.createElement('div');
+    resetRow.style.display = 'flex';
+    resetRow.style.justifyContent = 'flex-end';
+    const resetKeysButton = document.createElement('button');
+    resetKeysButton.type = 'button';
+    resetKeysButton.textContent = 'Restore default keys';
+    resetKeysButton.style.padding = '10px 16px';
+    resetKeysButton.style.borderRadius = '14px';
+    resetKeysButton.style.border = `1px solid ${OGUI.border}`;
+    resetKeysButton.style.background = 'rgba(255,255,255,0.04)';
+    resetKeysButton.style.color = '#c7d4eb';
+    resetKeysButton.style.fontSize = '12px';
+    resetKeysButton.style.fontWeight = '700';
+    resetKeysButton.style.cursor = 'pointer';
+    resetKeysButton.addEventListener('click', () => {
+      resetAllBindings();
+      this.refreshVisibleControls();
+    });
+    resetRow.appendChild(resetKeysButton);
+    panel.appendChild(resetRow);
+  }
+
+  private createKeybindRow(action: KeybindingAction): HTMLDivElement {
+    const row = document.createElement('div');
+    this.applyControlRowStyle(row);
+    row.dataset.keybindRow = action.id;
+
+    const labelWrapper = document.createElement('div');
+    labelWrapper.style.display = 'flex';
+    labelWrapper.style.justifyContent = 'space-between';
+    labelWrapper.style.alignItems = 'center';
+    labelWrapper.style.gap = '12px';
+
+    const labelText = document.createElement('div');
+    labelText.textContent = action.label + (action.hold ? ' (hold)' : '');
+    labelText.style.fontSize = '14px';
+    labelText.style.fontWeight = '700';
+    labelText.style.color = '#eef4ff';
+    labelWrapper.appendChild(labelText);
+
+    const controls = document.createElement('div');
+    controls.style.display = 'flex';
+    controls.style.alignItems = 'center';
+    controls.style.gap = '8px';
+
+    const bindingButton = document.createElement('button');
+    bindingButton.type = 'button';
+    bindingButton.style.minWidth = '120px';
+    bindingButton.style.padding = '10px 14px';
+    bindingButton.style.borderRadius = '14px';
+    bindingButton.style.border = `1px solid ${OGUI.border}`;
+    bindingButton.style.background = 'rgba(255,255,255,0.04)';
+    bindingButton.style.color = '#c7d4eb';
+    bindingButton.style.cursor = 'pointer';
+    bindingButton.style.fontWeight = '700';
+    // The chip's whole visual state is these two strings, so they are also its
+    // change-detection key: `refreshVisibleControls` runs every control's sync
+    // on EVERY change, and a slider drag therefore repainted all ~33 rows per
+    // input event — describeBinding allocating a fresh array and string per row
+    // to write the text it had already written. Comparing against the last
+    // painted pair turns that into 33 string reads and zero DOM writes.
+    let lastPaintedText = '';
+    let lastCapturing = false;
+    const paintBinding = (): void => {
+      const capturing = this.capturingActionId === action.id;
+      const text = capturing ? 'Press a key…' : describeBinding(action.id);
+      if (capturing === lastCapturing && text === lastPaintedText) return;
+      lastCapturing = capturing;
+      lastPaintedText = text;
+
+      bindingButton.textContent = text;
+      if (capturing) {
+        bindingButton.style.borderColor = '#7fb2ff';
+        bindingButton.style.background = 'rgba(108, 164, 255, 0.16)';
+        bindingButton.style.color = '#ecf3ff';
+        return;
+      }
+      bindingButton.style.borderColor = OGUI.border;
+      bindingButton.style.background = 'rgba(255,255,255,0.04)';
+      bindingButton.style.color = '#c7d4eb';
+    };
+    bindingButton.addEventListener('click', () => this.startCapture(action.id));
+    controls.appendChild(bindingButton);
+
+    const resetButton = document.createElement('button');
+    resetButton.type = 'button';
+    resetButton.textContent = '↺';
+    resetButton.title = `Restore the default key for ${action.label}`;
+    resetButton.setAttribute('aria-label', `Restore the default key for ${action.label}`);
+    resetButton.style.width = '38px';
+    resetButton.style.height = '38px';
+    resetButton.style.borderRadius = '12px';
+    resetButton.style.border = `1px solid ${OGUI.border}`;
+    resetButton.style.background = 'rgba(255,255,255,0.04)';
+    resetButton.style.color = '#c7d4eb';
+    resetButton.style.cursor = 'pointer';
+    resetButton.style.fontSize = '15px';
+    resetButton.addEventListener('click', () => {
+      resetBinding(action.id);
+      this.refreshVisibleControls();
+    });
+    controls.appendChild(resetButton);
+
+    labelWrapper.appendChild(controls);
+    row.appendChild(labelWrapper);
+
+    const desc = document.createElement('div');
+    desc.textContent = action.description;
+    desc.style.fontSize = '12px';
+    desc.style.color = '#9ab2d4';
+    desc.style.marginTop = '8px';
+    row.appendChild(desc);
+
+    const message = document.createElement('div');
+    message.style.marginTop = '8px';
+    message.style.fontSize = '12px';
+    message.style.color = '#ffd9a0';
+    message.style.display = 'none';
+    // The hook the capture path finds this row's message area by. A field on
+    // the row object cannot work: the rows are rebuilt on every render, and a
+    // stale field would paint into a detached subtree.
+    message.dataset.keybindMessage = '';
+    row.appendChild(message);
+
+    this.liveControls.push({ sync: () => paintBinding() });
+    paintBinding();
+    return row;
+  }
+
+  /**
+   * Arm the one-at-a-time key capture.
+   *
+   * The listener is mounted on `window` in the CAPTURE phase and stops
+   * propagation, which is what makes the captured key inert for everyone
+   * else: without it, pressing Escape here would ALSO close the menu,
+   * pressing Space would re-trigger the focused button, and the key the
+   * player is trying to bind would fire the game behind the panel.
+   */
+  private startCapture(actionId: string): void {
+    this.cancelCapture();
+    this.capturingActionId = actionId;
+    this.refreshVisibleControls();
+
+    this.captureHandler = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (event.type === 'keyup') return;
+
+      // Escape cancels; it is deliberately NOT bindable, because every menu
+      // in the engine treats it as "go back".
+      if (event.code === 'Escape' || event.key === 'Escape') {
+        this.cancelCapture();
+        return;
+      }
+
+      this.lastCapturedCode = event.code;
+      const modifiers = { shift: event.shiftKey, ctrl: event.ctrlKey, meta: event.metaKey };
+      const outcome = setBinding(actionId, event.code, modifiers);
+      if (outcome.status === 'conflict') {
+        this.showCaptureMessage(
+          `That key is already bound to ${actionLabel(outcome.conflictActionId)}.`,
+          outcome.conflictActionId,
+          modifiers,
+        );
+        return;
+      }
+      if (outcome.status === 'invalid') {
+        this.showCaptureMessage(outcome.reason, null, modifiers);
+        return;
+      }
+      // bound or noop: either way the capture is over and the chip repaints.
+      this.cancelCapture();
+      this.refreshVisibleControls();
+    };
+
+    this.captureBlurHandler = () => this.cancelCapture();
+
+    window.addEventListener('keydown', this.captureHandler, true);
+    window.addEventListener('keyup', this.captureHandler, true);
+    window.addEventListener('blur', this.captureBlurHandler);
+  }
+
+  private showCaptureMessage(
+    text: string,
+    conflictActionId: string | null,
+    modifiers: { shift?: boolean; ctrl?: boolean; meta?: boolean },
+  ): void {
+    const actionId = this.capturingActionId;
+    const message = actionId
+      ? this.element.querySelector<HTMLDivElement>(`[data-keybind-row="${actionId}"] [data-keybind-message]`)
+      : null;
+    if (!message) return;
+    message.textContent = text;
+    message.style.display = 'block';
+
+    // Replace any previous offer buttons before adding the new pair.
+    for (const child of Array.from(message.children)) message.removeChild(child);
+    message.textContent = text;
+
+    if (conflictActionId) {
+      const swap = document.createElement('button');
+      swap.type = 'button';
+      swap.textContent = 'Swap';
+      swap.style.marginLeft = '8px';
+      swap.style.padding = '4px 12px';
+      swap.style.borderRadius = '10px';
+      swap.style.border = `1px solid ${OGUI.border}`;
+      swap.style.background = 'rgba(255,255,255,0.06)';
+      swap.style.color = '#e6efff';
+      swap.style.cursor = 'pointer';
+      swap.style.fontWeight = '700';
+      swap.addEventListener('click', () => {
+        if (actionId) swapBindings(actionId, conflictActionId, this.lastCapturedCode ?? '', modifiers);
+        this.cancelCapture();
+        this.refreshVisibleControls();
+      });
+      message.appendChild(swap);
+
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.textContent = 'Keep both';
+      cancel.style.marginLeft = '6px';
+      cancel.style.padding = '4px 12px';
+      cancel.style.borderRadius = '10px';
+      cancel.style.border = `1px solid ${OGUI.border}`;
+      cancel.style.background = 'transparent';
+      cancel.style.color = '#c7d4eb';
+      cancel.style.cursor = 'pointer';
+      cancel.addEventListener('click', () => this.cancelCapture());
+      message.appendChild(cancel);
+    }
+  }
+
+  private cancelCapture(): void {
+    if (this.captureHandler) {
+      window.removeEventListener('keydown', this.captureHandler, true);
+      window.removeEventListener('keyup', this.captureHandler, true);
+    }
+    if (this.captureBlurHandler) {
+      window.removeEventListener('blur', this.captureBlurHandler);
+    }
+    this.captureHandler = null;
+    this.captureBlurHandler = null;
+    this.capturingActionId = null;
+    this.refreshVisibleControls();
+  }
+
+  /** Restore every setting AND every key binding to the factory values. */
+  resetAll(): void {
+    this.resetEverything();
+  }
+
+  private resetEverything(): void {
+    // A capture in flight holds a window listener; rebuilding the rows under
+    // it without standing it down is how the next keypress lands in a row
+    // that no longer exists.
+    this.cancelCapture();
+    resetAllBindings();
+    this.state = { ...DEFAULT_SETTINGS };
+    saveSettingsState(this.state);
+    this.onChangeCb?.(this.getState());
+    this.onResetAllCb?.();
+    this.render();
+  }
+
+  // ── Style descriptions ────────────────────────────────────────────
+
+  /**
+   * True when the selected style actually READS the pixel/colour/dither
+   * tuning.
+   *
+   * Only `Crunchy`. The `Pixelated` stage of the render pipeline
+   * (`CrunchyModernPipeline.level3_Pixelation`) hardcodes its own pixel size
+   * and has no colour-bits or dither uniforms — only `level4_CrunchyModern`
+   * reads any of them. Enabling the rows under `Pixelated` was the exact
+   * "control that reads nothing" defect this panel was rebuilt to remove,
+   * wearing a different style name.
+   */
+  private styleUsesPixels(mode: RenderPipelineMode): boolean {
+    return mode === 'Crunchy';
+  }
+
+  /**
+   * What the current render style does, in one sentence.
+   *
+   * The old panel described the four styles as "legacy, pixelation, and
+   * crunchy shader modes" — a sentence that names the code paths, not the
+   * picture. Each option here says what the player will SEE.
+   */
+  private describeRenderStyle(mode: RenderPipelineMode): string {
+    if (mode === 'Raw') return 'Raw — the unprocessed engine frame. No post-processing at all; the reference for everything else.';
+    if (mode === 'Passthrough') return 'Passthrough — full-resolution clean image, exactly as the renderer draws it.';
+    if (mode === 'Pixelated') return 'Pixelated — chunky low-resolution pixels upscaled, for a retro-arcade look.';
+    return 'Crunchy — pixelated plus colour quantisation and dithering, for a grainy PS1-era look. Tune with the options below.';
+  }
+
+  // ─── Row factories ────────────────────────────────────────────────
+
+  private createSectionHeader(label: string, description: string): HTMLDivElement {
+    const header = document.createElement('div');
+    header.style.marginTop = '6px';
+    const title = document.createElement('div');
+    title.textContent = label;
+    title.style.fontSize = '13px';
+    title.style.fontWeight = '700';
+    title.style.color = '#8fb6ff';
+    title.style.textTransform = 'uppercase';
+    title.style.letterSpacing = '0.08em';
+    header.appendChild(title);
+    if (description) {
+      const sub = document.createElement('div');
+      sub.textContent = description;
+      sub.style.fontSize = '11.5px';
+      sub.style.color = '#7f93b3';
+      sub.style.marginTop = '2px';
+      header.appendChild(sub);
+    }
+    return header;
+  }
+
+  private createSubHeader(label: string): HTMLDivElement {
+    const header = document.createElement('div');
+    header.textContent = label;
+    header.style.fontSize = '11.5px';
+    header.style.fontWeight = '700';
+    header.style.color = '#7f93b3';
+    header.style.textTransform = 'uppercase';
+    header.style.letterSpacing = '0.06em';
+    header.style.marginTop = '4px';
+    return header;
+  }
+
+  private createTabButton(label: string, tab: SettingsTab): HTMLButtonElement {
     const button = document.createElement('button');
     button.textContent = label;
     this.applyTabButtonStyle(button, this.activeTab === tab);
@@ -386,6 +867,7 @@ export class SettingsPanel {
     get: (state: SettingsState) => boolean,
     description: string,
     set: (value: boolean) => void,
+    enabled?: (state: SettingsState) => boolean,
   ): HTMLDivElement {
     const row = document.createElement('div');
     this.applyControlRowStyle(row);
@@ -394,6 +876,7 @@ export class SettingsPanel {
     labelWrapper.style.display = 'flex';
     labelWrapper.style.justifyContent = 'space-between';
     labelWrapper.style.alignItems = 'center';
+    labelWrapper.style.gap = '12px';
 
     const labelText = document.createElement('div');
     labelText.textContent = label;
@@ -416,15 +899,21 @@ export class SettingsPanel {
     // The paint is factored out so the click path and the external state sync
     // go through the same code. Two copies of this is how a toggle ends up
     // green with `aria-pressed="false"`.
-    const paint = (enabled: boolean): void => {
-      toggle.textContent = enabled ? 'ON' : 'OFF';
-      toggle.style.border = `1px solid ${enabled ? OGUI.toggleOn : OGUI.border}`;
-      toggle.style.background = enabled ? 'rgba(112,168,112,0.18)' : 'rgba(255,255,255,0.04)';
-      toggle.style.color = enabled ? OGUI.toggleOn : '#c8d2e1';
-      toggle.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    const paint = (enabledState: boolean, active: boolean): void => {
+      toggle.textContent = enabledState ? 'ON' : 'OFF';
+      toggle.style.border = `1px solid ${enabledState ? OGUI.toggleOn : OGUI.border}`;
+      toggle.style.background = enabledState ? 'rgba(112,168,112,0.18)' : 'rgba(255,255,255,0.04)';
+      toggle.style.color = enabledState ? OGUI.toggleOn : '#c8d2e1';
+      toggle.setAttribute('aria-pressed', enabledState ? 'true' : 'false');
+      toggle.disabled = !active;
+      toggle.style.opacity = active ? '1' : '0.45';
+      toggle.style.cursor = active ? 'pointer' : 'not-allowed';
     };
 
-    toggle.addEventListener('click', () => set(!get(this.state)));
+    toggle.addEventListener('click', () => {
+      if (toggle.disabled) return;
+      set(!get(this.state));
+    });
     labelWrapper.appendChild(toggle);
     row.appendChild(labelWrapper);
 
@@ -435,8 +924,10 @@ export class SettingsPanel {
     desc.style.marginTop = '8px';
     row.appendChild(desc);
 
-    this.liveControls.push({ sync: (state) => paint(get(state)) });
-    paint(get(this.state));
+    this.liveControls.push({
+      sync: (state) => paint(get(state), enabled ? enabled(state) : true),
+    });
+    paint(get(this.state), enabled ? enabled(this.state) : true);
     return row;
   }
 
@@ -446,6 +937,7 @@ export class SettingsPanel {
     options: T[],
     description: string,
     set: (value: T) => void,
+    describe?: (value: T) => string,
   ): HTMLDivElement {
     const row = document.createElement('div');
     this.applyControlRowStyle(row);
@@ -454,6 +946,7 @@ export class SettingsPanel {
     labelWrapper.style.display = 'flex';
     labelWrapper.style.justifyContent = 'space-between';
     labelWrapper.style.alignItems = 'center';
+    labelWrapper.style.gap = '12px';
 
     const labelText = document.createElement('div');
     labelText.textContent = label;
@@ -464,7 +957,7 @@ export class SettingsPanel {
 
     const valueButton = document.createElement('button');
     valueButton.type = 'button';
-    valueButton.style.minWidth = '110px';
+    valueButton.style.minWidth = '130px';
     valueButton.style.padding = '10px 14px';
     valueButton.style.borderRadius = '18px';
     valueButton.style.border = `1px solid ${OGUI.border}`;
@@ -484,22 +977,25 @@ export class SettingsPanel {
       set(options[nextIndex]);
     });
 
+    const desc = document.createElement('div');
+    desc.textContent = description;
+    desc.style.fontSize = '12px';
+    desc.style.color = '#9ab2d4';
+    desc.style.marginTop = '8px';
+
     const paint = (current: T): void => {
       valueButton.textContent = current;
       // The option list is not visible anywhere in this panel — four graphics
       // presets are only discoverable by clicking and seeing what changes.
       // Announcing them here is what makes the button usable without a pointer.
       valueButton.setAttribute('aria-label', `${label}: ${current}. Options: ${options.join(', ')}`);
+      // A cycle button that also SAYS what the current option does is the
+      // difference between "Pixelated" and knowing what you just picked.
+      if (describe) desc.textContent = describe(current);
     };
 
     labelWrapper.appendChild(valueButton);
     row.appendChild(labelWrapper);
-
-    const desc = document.createElement('div');
-    desc.textContent = description;
-    desc.style.fontSize = '12px';
-    desc.style.color = '#9ab2d4';
-    desc.style.marginTop = '8px';
     row.appendChild(desc);
 
     this.liveControls.push({ sync: (state) => paint(get(state)) });
@@ -516,6 +1012,7 @@ export class SettingsPanel {
     description: string,
     onChange: (value: number) => void,
     showPercent = false,
+    enabled?: (state: SettingsState) => boolean,
   ): HTMLDivElement {
     const row = document.createElement('div');
     this.applyControlRowStyle(row);
@@ -524,6 +1021,7 @@ export class SettingsPanel {
     labelWrapper.style.display = 'flex';
     labelWrapper.style.justifyContent = 'space-between';
     labelWrapper.style.alignItems = 'center';
+    labelWrapper.style.gap = '12px';
 
     const labelText = document.createElement('div');
     labelText.textContent = label;
@@ -561,8 +1059,19 @@ export class SettingsPanel {
     desc.style.color = '#9ab2d4';
     desc.style.marginTop = '10px';
     row.appendChild(desc);
+
+    this.liveControls.push({
+      sync: (state) => {
+        slider.disabled = enabled ? !enabled(state) : false;
+        slider.style.opacity = slider.disabled ? '0.45' : '1';
+      },
+    });
+    slider.disabled = enabled ? !enabled(this.state) : false;
+    slider.style.opacity = slider.disabled ? '0.45' : '1';
     return row;
   }
+
+  // ─── Styles ───────────────────────────────────────────────────────
 
   private applyRootStyle(): void {
     const s = this.element.style;
@@ -649,4 +1158,10 @@ export class SettingsPanel {
     button.addEventListener('mouseenter', () => { s.transform = 'translateY(-1px)'; });
     button.addEventListener('mouseleave', () => { s.transform = 'translateY(0)'; });
   }
+}
+
+/** The registry label for an action id, or the id when unknown. */
+function actionLabel(actionId: string): string {
+  const action = KEYBINDING_ACTIONS.find((entry) => entry.id === actionId);
+  return action ? action.label : actionId;
 }

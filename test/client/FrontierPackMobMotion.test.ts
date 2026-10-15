@@ -27,13 +27,49 @@
  * point twice and compare — rather than calling a driver directly. A test that
  * invokes the driver it is testing would pass even if nothing called it, which is
  * break (1) exactly.
+ *
+ * WHY THIS SUITE FORCES THE COMPOSITE BRANCH
+ * ------------------------------------------
+ * Since 2026-10-14 the pack draws the prefab's `assetKey` MODEL, and a model has
+ * no `compositeAnimation` parts — which is correct and is why the default pack no
+ * longer animates. The motion MACHINERY is untouched, still live, and still the
+ * only thing that can move a rig, so the rig is what this suite has to drive.
+ *
+ * The consequence is stated rather than hidden: with the model branch taken,
+ * `captureMotionParts` finds nothing and the mob stands still. Adding idle
+ * animation to model bodies is its own piece of work and needs a different
+ * mechanism from per-part `animation` tags — a swappable model cannot carry them.
+ *
+ * `resolvePrefabVisualSource` is mocked for exactly that reason, and it is the
+ * seam used instead of swapping prefabs or stubbing the builder: the branch
+ * decision is the one thing being overridden.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { FrontierPackPresenter } from '@engine/gameplay/systems/frontier/FrontierPackPresenter';
 import { PACK_ARCHETYPES, PackStateBits } from '@shared/contracts';
 import { BUILTIN_PREFABS } from '../../client/src/assets/prefabs';
+
+const state = { forceComposite: true };
+
+vi.mock('@engine/gameplay/systems/assets/PrefabVisualSource', () => ({
+  resolvePrefabVisualSource: (prefab: { assetKey?: string; compositeMesh?: readonly unknown[] }) => {
+    if (state.forceComposite) {
+      if (prefab.compositeMesh && prefab.compositeMesh.length > 0) {
+        return { kind: 'composite', assetKey: null };
+      }
+      return { kind: 'primitive', assetKey: null };
+    }
+    const assetKey = prefab.assetKey;
+    if (assetKey !== undefined) return { kind: 'model', assetKey };
+    if (prefab.compositeMesh && prefab.compositeMesh.length > 0) {
+      return { kind: 'composite', assetKey: null };
+    }
+    return { kind: 'primitive', assetKey: null };
+  },
+}));
+
+const { FrontierPackPresenter } = await import('@engine/gameplay/systems/frontier/FrontierPackPresenter');
 
 const INTERVAL = 50;
 

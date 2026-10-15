@@ -562,14 +562,25 @@ export function createGltfInstance(key: string): THREE.Object3D | null {
  *
  * Prefers the authored model, falls back to the procedural template, and kicks
  * off a background load so the NEXT instance gets the real thing.
+ *
+ * A key whose load already TERMINATED without a model is not re-fetched. The
+ * guard used to be `!cache.has(key)`, which is only true while a load is
+ * outstanding: `cache` holds successes, so a 404 or a parse failure left it empty
+ * and the next caller paid for the whole round trip again — one request per
+ * caller, forever. That was invisible while the one real caller spawned a single
+ * entity at a time; the frontier pack spawns a few hundred mobs across a few
+ * dozen keys and would have fired a few hundred 404s on every pack rebuild, each
+ * one logging a network error.
  */
 export function createBestAvailableInstance(key: string): THREE.Object3D | null {
   const authored = createGltfInstance(key);
   if (authored) return authored;
 
   // Only pay for a fetch if a procedural template exists to stand in — a key
-  // with neither is already reported by AssetIntegrityValidator.
-  if (!cache.has(key)) void loadGltfModel(key);
+  // with neither is already reported by AssetIntegrityValidator. And only pay
+  // once: `reports` already records the terminal outcome of the last attempt.
+  const report = reports.get(key);
+  if (!cache.has(key) && report === undefined) void loadGltfModel(key);
   return createProceduralInstance(key);
 }
 

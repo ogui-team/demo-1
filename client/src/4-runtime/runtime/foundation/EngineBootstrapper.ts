@@ -93,6 +93,18 @@ import { initializeEditorUIOverlay } from '@engine/4-runtime/editor/ui/EditorUIO
 import { EngineConfig, EngineInstance, ContentPipelineAdapter, EngineInternalContext } from './EngineTypes';
 import { mountEngineGlobalProxy, mountGlobalDebugTools, unmountGlobalDebugTools, random } from '@engine/0-foundation/foundation/EngineGlobals';
 import { enableEditorRuntimeLifecycle, disableEditorRuntimeLifecycle, enablePlayRuntimeLifecycle, disablePlayRuntimeLifecycle, resolveInventoryPlayerId, getEngineMode } from './EngineLifecycleManager';
+import { isTorchToggleKey, isUnmodifiedKey } from './DebugKeyPredicates';
+
+/**
+ * True when a keydown carries no modifier chord.
+ *
+ * RE-EXPORTED from `DebugKeyPredicates`, which owns the definition: this
+ * module cannot be collected by a test (it pulls the whole engine at module
+ * scope — see `systemRegistration.test.ts`), so a rule defined here would be
+ * a rule nothing can pin. The torch-vs-skill-tree split it encodes lives in
+ * that file's docblock.
+ */
+export { isTorchToggleKey, isUnmodifiedKey } from './DebugKeyPredicates';
 
 export interface EngineBootstrapResult {
   instance: EngineInstance;
@@ -1184,13 +1196,17 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   if (playerCreatedUnsub) cleanupCallbacks.push(playerCreatedUnsub);
 
   const keydownHandler = (event: KeyboardEvent) => {
-    if (event.key.toLowerCase() === 'g' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    if (event.key.toLowerCase() === 'g' && isUnmodifiedKey(event)) {
       console.log('[Engine] G key pressed - toggling graphics pipeline');
       useCrunchyModernPipeline = !useCrunchyModernPipeline;
       event.preventDefault();
     }
-    if (event.key.toLowerCase() === 't' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      console.log(`[Engine] T key pressed - torch toggle requested (localPlayerEntityId: ${localPlayerEntityId})`);
+    // SHIFT+T, not plain T. Plain T is the frontier skill tree's key
+    // (`SkillPanel`), and while both handlers answered to plain T a single
+    // press opened the skill tree AND flipped the player's torch — two
+    // features, one key, no error anywhere. This is a debug binding; the
+    // skill tree is a player feature; the debug one moves.
+    if (event.shiftKey && isTorchToggleKey(event)) {
       const localPlayer = localPlayerEntityId ? entityManager.getEntity(localPlayerEntityId) : null;
       if (localPlayer) {
         const lightComp = localPlayer.getComponent('light');

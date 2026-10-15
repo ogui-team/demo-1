@@ -50,6 +50,31 @@ import type { MinimapFigure } from './AureliaMinimapHUD';
 
 const PANEL_SIZE = 720;
 
+/** Guard band between the panel edge and the viewport, as a fraction. */
+const VIEWPORT_MARGIN = 0.94;
+/** Vertical chrome (title bar + legend/hint row) deducted from the height budget. */
+const CHROME_HEIGHT = 76;
+/** Smallest map we will render, so it never collapses into an unreadable stamp. */
+const MIN_SIZE = 260;
+
+/**
+ * The map edge for a viewport: the 720 design size, capped to 94% of the
+ * viewport width and (94% of height minus the title/legend chrome), never
+ * below MIN_SIZE.
+ *
+ * EXPORTED and PURE so the fog-layering suite derives its scale from the
+ * same function the overlay used. The suite used to re-derive the scale from
+ * the 720 constant alone, which was correct exactly as long as the map was
+ * not responsive — and the moment it became viewport-derived the test
+ * disagreed with the code by the size ratio and failed on a radius. One
+ * function, two readers, no drift.
+ */
+export function computeMapEdgeSize(viewportWidth: number, viewportHeight: number): number {
+  const byWidth = Math.floor(viewportWidth * VIEWPORT_MARGIN);
+  const byHeight = Math.floor(viewportHeight * VIEWPORT_MARGIN) - CHROME_HEIGHT;
+  return Math.max(MIN_SIZE, Math.min(PANEL_SIZE, byWidth, byHeight));
+}
+
 const STYLE = {
   overlay: [
     'position:fixed',
@@ -143,6 +168,15 @@ export class AureliaWorldMapOverlay {
   /** Panning, in world metres from the world origin. */
   private centerX = 0;
   private centerZ = 0;
+  /**
+   * The map's rendered edge in CSS px, recomputed from the viewport each time it
+   * opens (and on resize while open). The panel and all three canvases are sized
+   * to this — NOT the 720 design constant. The panel used to carry
+   * `max-width:94vw` while the canvases stayed 720px, so on any window narrower
+   * than ~766 the map overflowed the panel and `overflow:hidden` cut the right
+   * side off ("cut off at the halfway mark, becoming invisible").
+   */
+  private size = PANEL_SIZE;
   /** Wheel zoom, as a scale multiplier applied to the base full-world view. */
   private zoom = 1;
   private dragging = false;
@@ -182,6 +216,10 @@ export class AureliaWorldMapOverlay {
         this.centerZ = 0;
       }
       this.zoom = 1;
+      // Re-fit to the current viewport on every open: the window may have been
+      // resized since the map last mounted, and a stale size reintroduces the clip.
+      this.size = this.computeMapSize();
+      this.syncElementSizes();
       this.render();
     }
     return this.open;
@@ -196,6 +234,7 @@ export class AureliaWorldMapOverlay {
   dispose(): void {
     this.disposed = true;
     this.open = false;
+    if (typeof window !== 'undefined') window.removeEventListener('resize', this.resizeHandler);
     this.root?.remove();
     this.root = null;
     this.canvas = null;
@@ -206,7 +245,68 @@ export class AureliaWorldMapOverlay {
     this.baked = null;
   }
 
+  /**
+   * The map edge for the current viewport: the 720 design size, capped to 94% of
+   * the viewport width and (94% of height minus the title/legend chrome), never
+   * below MIN_SIZE.
+   *
+   * Delegates to the exported pure form so the fog-layering suite can derive
+   * ITS scale from the same function rather than re-deriving it from the 720
+   * constant and silently disagreeing the moment the map became responsive.
+   */
+  private computeMapSize(): number {
+    if (typeof window === 'undefined') return PANEL_SIZE;
+    return computeMapEdgeSize(window.innerWidth, window.innerHeight);
+  }
+
+  /**
+   * While open, a viewport resize must resize the canvases too, otherwise the map
+   * keeps the size it mounted at and the right-side clip returns. Recompute,
+   * reapply, redraw.
+   */
+  private readonly resizeHandler = (): void => {
+    if (!this.open || this.disposed) return;
+    const next = this.computeMapSize();
+    if (next === this.size) return;
+    this.size = next;
+    this.syncElementSizes();
+    this.render();
+  };
+
+  /**
+   * Push `this.size` onto the panel, the stack and all three canvas layers (both
+   * the backing store and the CSS box) and their context transforms. The canvases
+   * and the view/draw math must always agree on ONE size, or the fog holes, the
+   * markers and the wheel-zoom anchor drift off the terrain again.
+   */
+  private syncElementSizes(): void {
+    const dpr = Math.min(2, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
+    const size = this.size;
+    const panel = this.root?.firstElementChild as HTMLElement | null;
+    if (panel) panel.style.width = `${size}px`;
+    const stack = this.canvas?.parentElement as HTMLElement | null;
+    if (stack) {
+      stack.style.width = `${size}px`;
+      stack.style.height = `${size}px`;
+    }
+    const layers: Array<[HTMLCanvasElement | null, CanvasRenderingContext2D | null]> = [
+      [this.canvas, this.ctx],
+      [this.fogCanvas, this.fogCtx],
+      // The marker canvas node lives in the stack; only its context is retained.
+      [(this.markerCtx?.canvas as HTMLCanvasElement | undefined) ?? null, this.markerCtx],
+    ];
+    for (const [canvas, ctx] of layers) {
+      if (!canvas) continue;
+      canvas.width = size * dpr;
+      canvas.height = size * dpr;
+      canvas.style.width = `${size}px`;
+      canvas.style.height = `${size}px`;
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+  }
+
   private mount(): void {
+    this.size = this.computeMapSize();
     const root = document.createElement('div');
     root.id = 'aurelia-worldmap-overlay';
     root.style.cssText = STYLE.overlay;
@@ -215,9 +315,13 @@ export class AureliaWorldMapOverlay {
     // the map, which is the opposite of what they meant.
     root.addEventListener('click', () => this.toggle());
     root.addEventListener('wheel', (event) => this.handleWheel(event), { passive: false });
+    // While open, a viewport resize must resize the canvases too, or the map
+    // reverts to the stale size it mounted at and the right-side clip returns.
+    window.addEventListener('resize', this.resizeHandler);
 
     const panel = document.createElement('div');
     panel.style.cssText = STYLE.panel;
+    panel.style.width = `${this.size}px`;
     panel.addEventListener('click', (event) => event.stopPropagation());
 
     const title = document.createElement('div');
@@ -232,11 +336,11 @@ export class AureliaWorldMapOverlay {
 
     const canvas = document.createElement('canvas');
     const dpr = Math.min(2, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
-    canvas.width = PANEL_SIZE * dpr;
-    canvas.height = PANEL_SIZE * dpr;
-    canvas.style.cssText = `display:block;width:${PANEL_SIZE}px;height:${PANEL_SIZE}px;cursor:grab;`;
+    canvas.width = this.size * dpr;
+    canvas.height = this.size * dpr;
+    canvas.style.cssText = `display:block;width:${this.size}px;height:${this.size}px;cursor:grab;`;
     const ctx = canvas.getContext('2d');
-    if (ctx) ctx.scale(dpr, dpr);
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.attachDrag(canvas);
 
     // ONE STACKING BOX FOR ALL THREE PAINT LAYERS.
@@ -260,25 +364,25 @@ export class AureliaWorldMapOverlay {
     // exactly what it was. The fog hides the LAND; the answer to "where am I"
     // must never be under the thing that hides the world.
     const stack = document.createElement('div');
-    stack.style.cssText = `position:relative;width:${PANEL_SIZE}px;height:${PANEL_SIZE}px;line-height:0;`;
+    stack.style.cssText = `position:relative;width:${this.size}px;height:${this.size}px;line-height:0;`;
     stack.appendChild(canvas);
 
     // Fog of war canvas — same size, over the terrain and UNDER the markers.
     const fogCanvas = document.createElement('canvas');
-    fogCanvas.width = PANEL_SIZE * dpr;
-    fogCanvas.height = PANEL_SIZE * dpr;
-    fogCanvas.style.cssText = `position:absolute;top:0;left:0;display:block;width:${PANEL_SIZE}px;height:${PANEL_SIZE}px;pointer-events:none;`;
+    fogCanvas.width = this.size * dpr;
+    fogCanvas.height = this.size * dpr;
+    fogCanvas.style.cssText = `position:absolute;top:0;left:0;display:block;width:${this.size}px;height:${this.size}px;pointer-events:none;`;
     const fogCtx = fogCanvas.getContext('2d');
-    if (fogCtx) fogCtx.scale(dpr, dpr);
+    if (fogCtx) fogCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     stack.appendChild(fogCanvas);
 
     // Marker canvas — the one layer that must survive the fog.
     const markerCanvas = document.createElement('canvas');
-    markerCanvas.width = PANEL_SIZE * dpr;
-    markerCanvas.height = PANEL_SIZE * dpr;
-    markerCanvas.style.cssText = `position:absolute;top:0;left:0;display:block;width:${PANEL_SIZE}px;height:${PANEL_SIZE}px;pointer-events:none;`;
+    markerCanvas.width = this.size * dpr;
+    markerCanvas.height = this.size * dpr;
+    markerCanvas.style.cssText = `position:absolute;top:0;left:0;display:block;width:${this.size}px;height:${this.size}px;pointer-events:none;`;
     const markerCtx = markerCanvas.getContext('2d');
-    if (markerCtx) markerCtx.scale(dpr, dpr);
+    if (markerCtx) markerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     stack.appendChild(markerCanvas);
 
     const legend = document.createElement('div');
@@ -368,7 +472,7 @@ export class AureliaWorldMapOverlay {
   }
 
   private currentView(): AureliaMapView {
-    const base = createWorldMapView(PANEL_SIZE, this.centerX, this.centerZ);
+    const base = createWorldMapView(this.size, this.centerX, this.centerZ);
     if (this.zoom === 1) return base;
     // Zoom by shrinking the scale while keeping the centre fixed, then let the
     // terrain blit and marker projection follow. Rebuilding the view rather than
@@ -399,9 +503,9 @@ export class AureliaWorldMapOverlay {
     const view = this.currentView();
 
     // Clear all three canvases
-    ctx.clearRect(0, 0, PANEL_SIZE, PANEL_SIZE);
-    fogCtx.clearRect(0, 0, PANEL_SIZE, PANEL_SIZE);
-    markerCtx.clearRect(0, 0, PANEL_SIZE, PANEL_SIZE);
+    ctx.clearRect(0, 0, this.size, this.size);
+    fogCtx.clearRect(0, 0, this.size, this.size);
+    markerCtx.clearRect(0, 0, this.size, this.size);
 
     // Get discovered zones and waypoints. Read once, used by all three passes,
     // so a port that answers differently between two reads in the same frame
@@ -419,7 +523,7 @@ export class AureliaWorldMapOverlay {
     // ── Pass 2: the fog, with holes for what has been found ────────────────
     // Fill entire view with dark fog
     fogCtx.fillStyle = 'rgba(8, 10, 12, 0.95)';
-    fogCtx.fillRect(0, 0, PANEL_SIZE, PANEL_SIZE);
+    fogCtx.fillRect(0, 0, this.size, this.size);
 
     if (discoveredZoneSet !== null) {
       fogCtx.globalCompositeOperation = 'destination-out';
@@ -448,7 +552,7 @@ export class AureliaWorldMapOverlay {
       // No discovery data — reveal everything (editor/debug)
       fogCtx.globalCompositeOperation = 'destination-out';
       fogCtx.beginPath();
-      fogCtx.arc(PANEL_SIZE / 2, PANEL_SIZE / 2, PANEL_SIZE, 0, Math.PI * 2);
+      fogCtx.arc(this.size / 2, this.size / 2, this.size, 0, Math.PI * 2);
       fogCtx.fill();
       fogCtx.globalCompositeOperation = 'source-over';
     }

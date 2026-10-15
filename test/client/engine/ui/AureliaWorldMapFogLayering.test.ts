@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AureliaWorldMapOverlay } from '@engine/4-runtime/ui/AureliaWorldMapOverlay'
+import { AureliaWorldMapOverlay, computeMapEdgeSize } from '@engine/4-runtime/ui/AureliaWorldMapOverlay'
 import { AURELIA_MAP_HALF } from '@engine/4-runtime/runtime/coordinators/AureliaMapProjection'
 import { AURELIA_SPAWN_ZONES } from '@shared/contracts'
 
@@ -38,6 +38,7 @@ class RecordingContext {
   readonly calls: string[] = []
   readonly arcs: Array<{ x: number; y: number; r: number }> = []
   readonly translates: Array<{ x: number; y: number }> = []
+  readonly transforms: number[] = []
   readonly drawImages: unknown[] = []
   readonly fillTexts: string[] = []
 
@@ -63,6 +64,21 @@ class RecordingContext {
   save(): void { this.calls.push('save') }
   restore(): void { this.calls.push('restore') }
   scale(): void { this.calls.push('scale') }
+  /**
+   * The DPR scale the responsive map overlay applies before painting
+   * (`ctx.setTransform(dpr, 0, 0, dpr, 0, 0)`).
+   *
+   * A RECORDED NO-OP rather than a bare no-op, so the contract above —
+   * "unknown members are no-ops, so nothing can throw" — is actually true:
+   * a MISSING member is not a no-op, it throws, which is how this suite
+   * went red the moment the overlay became DPR-aware while the mock did
+   * not. The horizontal scale is kept so a future case can assert the
+   * overlay really painted at device resolution.
+   */
+  setTransform(a: number): void {
+    this.calls.push('setTransform')
+    this.transforms.push(a)
+  }
   translate(x: number, y: number): void {
     this.calls.push('translate')
     this.translates.push({ x, y })
@@ -104,8 +120,13 @@ class RecordingContext {
 
 const FOG_FILL = 'rgba(8, 10, 12, 0.95)'
 
-/** Panel size in CSS px, and the scale of the default whole-world view. */
-const PANEL = 720
+/**
+ * The map is RESPONSIVE: its edge comes from the viewport, not the 720 design
+ * constant. The scale this suite asserts against is therefore derived from
+ * the overlay's own exported size function — one function, two readers — so
+ * the suite cannot silently disagree with the code by a size ratio.
+ */
+const PANEL = computeMapEdgeSize(window.innerWidth, window.innerHeight)
 const viewScale = (AURELIA_MAP_HALF * 2) / PANEL
 
 /** The starting zone: known from the start, so the fog is live on frame one. */

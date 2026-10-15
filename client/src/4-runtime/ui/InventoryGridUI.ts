@@ -51,6 +51,7 @@ import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedIt
 import { EQUIPMENT_SLOTS, isEquipmentSlot, kindFitsSlot, slotsForKind, type EquipmentSlot } from '@shared/contracts';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { InventoryCharacterView } from './InventoryCharacterView';
 import {
@@ -2247,7 +2248,7 @@ export class InventoryGridUI {
       if (!this._enabled) return;
       if (isConsoleOpen?.()) return;
 
-      if (e.key === 'i' || e.key === 'I') {
+      if (isActionBindingActive(e, 'inventory')) {
         e.preventDefault();
         this.toggle();
       }

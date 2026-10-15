@@ -1,6 +1,7 @@
 import { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
-import { PlayerRuntimeState, RoundState, sortPlayersForScoreboard } from '../../2-systems/gameplay/game/PlayerState';
+import { PlayerRuntimeState, RoundState, createDefaultPlayerState, sortPlayersForScoreboard } from '../../2-systems/gameplay/game/PlayerState';
 import { OGUI, OGUI_RADIUS, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 
 interface DriftBombScoreboardState {
   phase: string;
@@ -12,6 +13,30 @@ interface DriftBombScoreboardState {
   defendersAlive: number;
   attackerEconomy: number;
   defenderEconomy: number;
+}
+
+/**
+ * Apply one wheel notch to a scroll container, clamped to its scroll range.
+ *
+ * The scoreboard is `pointer-events:none` on purpose — it is held open with Tab
+ * while the player still aims — which means the browser never delivers the wheel
+ * to the `overflow-y:auto` table, so a tall co-op board was UNSCROLLABLE ("cannot
+ * scroll with mousewheel"). The runtime forwards wheel here instead. Mutates
+ * `el.scrollTop` and returns whether it actually scrolled, so the caller only
+ * `preventDefault()`s (and stops the wheel reaching the game) when the board
+ * consumed it; an empty board that cannot scroll passes the wheel straight
+ * through. Pure over a structural `{scrollTop, scrollHeight, clientHeight}`, so it
+ * is testable without layout.
+ */
+export function scoreboardWheelScroll(
+  el: { scrollTop: number; scrollHeight: number; clientHeight: number },
+  deltaY: number,
+): boolean {
+  const maxScroll = el.scrollHeight - el.clientHeight;
+  if (maxScroll <= 0) return false;
+  const next = el.scrollTop + deltaY;
+  el.scrollTop = next < 0 ? 0 : next > maxScroll ? maxScroll : next;
+  return true;
 }
 
 export class Scoreboard {
@@ -91,6 +116,7 @@ export class Scoreboard {
   private unsubscribeFns: Array<() => void> = [];
   private keyDownHandler: ((event: KeyboardEvent) => void) | null = null;
   private keyUpHandler: ((event: KeyboardEvent) => void) | null = null;
+  private wheelHandler: ((event: WheelEvent) => void) | null = null;
 
   constructor(stateManager: StateManager) {
     this.stateManager = stateManager;
@@ -143,6 +169,7 @@ export class Scoreboard {
       // Registered in `_attachKeyboard` alongside the keyup handler.
       window.removeEventListener('blur', this.keyUpHandler as EventListener);
     }
+    if (this.wheelHandler) window.removeEventListener('wheel', this.wheelHandler);
     this.root.remove();
   }
 
@@ -153,13 +180,31 @@ export class Scoreboard {
       return;
     }
 
-    const players = sortPlayersForScoreboard((this.stateManager.get('game.players') as PlayerRuntimeState[] | undefined) ?? []);
+    const roster = (this.stateManager.get('game.players') as PlayerRuntimeState[] | undefined) ?? [];
+    // HUD-004: the local player must ALWAYS appear. In solo/offline no server roster
+    // populates `game.players` (it stays empty), so Tab used to show a blank board and
+    // the player saw nobody at all. Synthesise the local row from the persisted
+    // `players.local.*` session when the roster is missing them — in a real co-op the
+    // roster already carries the local player (with the real name) and this is a no-op.
+    const localId = this._resolveLocalId();
+    if (localId && !roster.some((p) => p.id === localId)) {
+      const localName = this.stateManager.get('players.local.name');
+      const resolved = typeof localName === 'string' && localName.trim() && localName !== 'Player'
+        ? localName.trim()
+        : localId;
+      roster.push(createDefaultPlayerState(localId, resolved));
+    }
+    const players = sortPlayersForScoreboard(roster);
     const round = (this.stateManager.get('game.round') as RoundState | undefined) ?? null;
 
     const seconds = round ? Math.max(0, Math.ceil(round.timeRemainingMs / 1000)) : 0;
+    // HUD-004: the mode word is read from `game.mode`, not hardcoded. A co-op
+    // frontier session used to read "FFA · …" — the free-for-all placeholder label
+    // next to a persistent world that has no kills to limit.
+    const modeLabel = Scoreboard._modeLabel(String(activeGameMode ?? ''));
     this.metaEl.textContent = round
-      ? `FFA   ·   Round ${round.roundNumber}   ·   ${String(round.status)}   ·   Kill limit ${round.killLimit}   ·   ${seconds}s`
-      : 'FFA   ·   Waiting for round data';
+      ? `${modeLabel}   ·   Round ${round.roundNumber}   ·   ${String(round.status)}   ·   Kill limit ${round.killLimit}   ·   ${seconds}s`
+      : `${modeLabel}   ·   Waiting for round data`;
 
     this.tableEl.textContent = '';
 
@@ -185,7 +230,7 @@ export class Scoreboard {
       // The leader's marker is a left rule, not a colour change on the text:
       // the text colour is already carrying the dead/alive state.
       const cells: Array<[string, 'left' | 'right']> = [
-        [`${player.name}${player.dead ? '  [dead]' : ''}`, 'left'],
+        [`${this._displayName(player)}${player.dead ? '  [dead]' : ''}`, 'left'],
         [String(player.kills), 'right'],
         [String(player.deaths), 'right'],
         [`${player.ping} ms`, 'right'],
@@ -198,6 +243,62 @@ export class Scoreboard {
       }
       this.tableEl.appendChild(row);
     });
+  }
+
+  /**
+   * A readable label for a mode id. The table once hardcoded "FFA" beside
+   * whatever mode was live, so a co-op frontier read as the free-for-all
+   * placeholder it is not (HUD-004). A known id maps to its display name; an
+   * unknown one is humanised (`split_mode` → `Split Mode`) rather than defaulted
+   * to a competitive label — a black-hole default to "FFA" is what hid the bug.
+   */
+  private static readonly MODE_LABELS: Readonly<Record<string, string>> = {
+    ffa: 'Free For All',
+    freeplay: 'Freeplay',
+    horde: 'Horde',
+    survival: 'Survival',
+    drift_bomb: 'Drift Bomb',
+    sandbox: 'Sandbox',
+  };
+
+  private static _modeLabel(mode: string): string {
+    const known = Scoreboard.MODE_LABELS[mode];
+    if (known) return known;
+    if (!mode) return 'Match';
+    return mode
+      .split(/[_\s]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+
+  /** The runtime player id of the local player; null before a session is live. */
+  private _resolveLocalId(): string | null {
+    const id = this.stateManager.get('players.local.id');
+    return typeof id === 'string' && id.length > 0 ? id : null;
+  }
+
+  /**
+   * The name shown for a row. A row whose `name` equals its own `id` carries the
+   * upstream id-fallback — a minted `guest_…` / `freeplay…` the player never
+   * typed, which is the literal "guest_xxx on the Tab scoreboard" (HUD-004). The
+   * LOCAL such row prefers the persisted session name (`players.local.name`); any
+   * other id-fallback row falls back to a stable short form of its id. A real
+   * name — from the server roster, which echoes the `profile.name` the menu sends
+   * on host/join — passes through untouched, so a signed-in co-op shows real
+   * names the moment the roster arrives.
+   */
+  private _displayName(player: PlayerRuntimeState): string {
+    const raw = typeof player.name === 'string' ? player.name.trim() : '';
+    if (raw && raw !== player.id) return raw;
+    if (player.id === this._resolveLocalId()) {
+      const session = this.stateManager.get('players.local.name');
+      if (typeof session === 'string' && session.trim() !== '' && session !== 'Player') {
+        return session.trim();
+      }
+      return 'You';
+    }
+    return player.id ? `Player ${player.id.slice(-4)}` : (raw || 'Player');
   }
 
   private renderDriftBomb(): void {
@@ -255,6 +356,15 @@ export class Scoreboard {
     this.unsubscribeFns.push(this.stateManager.subscribe('game.players', () => {
       if (this.visible) this.render();
     }));
+    // The local row's name resolves from `players.local.id` / `.name`; when the
+    // session name lands after the roster does, the held scoreboard must refresh
+    // or it keeps the id it rendered first (HUD-004).
+    this.unsubscribeFns.push(this.stateManager.subscribe('players.local.id', () => {
+      if (this.visible) this.render();
+    }));
+    this.unsubscribeFns.push(this.stateManager.subscribe('players.local.name', () => {
+      if (this.visible) this.render();
+    }));
     this.unsubscribeFns.push(this.stateManager.subscribe('game.round', () => {
       if (this.visible) this.render();
     }));
@@ -272,7 +382,7 @@ export class Scoreboard {
     // would otherwise leave the overlay stuck open over a live match, so the
     // blur path clears it too.
     this.keyDownHandler = (event: KeyboardEvent) => {
-      if (event.key === 'Tab') {
+      if (isActionBindingActive(event, 'scoreboard')) {
         event.preventDefault();
         this.show();
       }
@@ -281,7 +391,7 @@ export class Scoreboard {
       }
     };
     this.keyUpHandler = (event: KeyboardEvent) => {
-      if (event.key === 'Tab') {
+      if (isActionBindingActive(event, 'scoreboard')) {
         event.preventDefault();
         this.hide();
       }
@@ -291,6 +401,19 @@ export class Scoreboard {
     // Same reference, different event type: `blur` carries no `key`, which is
     // exactly the point — the keyup we are waiting for will never arrive.
     window.addEventListener('blur', this.keyUpHandler as EventListener);
+
+    // Wheel scroll, while held. The panel is `pointer-events:none` (aiming is
+    // live under a held Tab), so the browser never delivers the wheel to the
+    // scrolling table — a tall co-op board was unscrollable. Forward it here, and
+    // only consume the wheel when the table actually scrolls, so an empty board
+    // lets the wheel through untouched.
+    this.wheelHandler = (event: WheelEvent) => {
+      if (!this.visible) return;
+      if (scoreboardWheelScroll(this.tableEl, event.deltaY)) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('wheel', this.wheelHandler, { passive: false });
   }
 
   private _applyRootStyle(): void {

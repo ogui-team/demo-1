@@ -95,6 +95,11 @@ export function initializeNetworkSyncSystem(context: any, config: NetworkSyncCon
         jump: payload.jump,
         sprint: payload.sprint,
         crouch: payload.crouch,
+        // Analog stick magnitude, forwarded verbatim. Absent (keyboard, or
+        // an older emitter) is NOT defaulted to 0 here — the readers own the
+        // default of 1, because "no magnitude" means "full speed", and
+        // defaulting here would freeze every keyboard player.
+        ...(typeof payload.moveMagnitude === 'number' ? { moveMagnitude: payload.moveMagnitude } : {}),
         movementIntent: payload.movementIntent,
         yaw: payload.yaw,
         pitch: payload.pitch,

@@ -32,6 +32,7 @@ import { FrontierJobSystem } from '../../../2-systems/gameplay/systems/frontier/
 import { FrontierVisibilitySystem } from '../../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
 import { FrontierCombatLockSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
 import { FrontierEliteModifierSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierEliteModifierSystem';
+import { FrontierBossControllerSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierBossControllerSystem';
 import { FrontierAlchemySystem } from '../../../2-systems/gameplay/systems/frontier/FrontierAlchemySystem';
 import { FrontierCrowdSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierCrowdSystem';
 import { FrontierPackSystem } from '../../../2-systems/gameplay/systems/frontier/FrontierPackSystem';
@@ -251,6 +252,24 @@ export function Phase3_GameplayRuntime(
     getPlayer: () => null,
   });
 
+  // Frontier: boss controller (Modul 8).
+  //
+  // Constructed INERT like its siblings: the enemy pool, the GAS combat port
+  // and the HUD do not exist at bootstrap time. The director binds the ports
+  // on mode start, alongside the elite system's, and `resetSession()` on exit.
+  //
+  // A post-spawn OBSERVER, not a spawner: it gates on the `boss_` variant
+  // prefix the manifests own, so authoring a boss is a manifest entry, and
+  // this system adds the phases, affixes, telegraphs and party scaling.
+  const frontierBossSystem = new FrontierBossControllerSystem({
+    enemies: null,
+    combat: null,
+    resolveEntityIdForHandle: null,
+    resolveHandleForEntityId: null,
+    applyAura: null,
+    clearAura: null,
+  });
+
   // ── Frontier: Mount system ──────────────────────────────────────
   // Constructed INERT. The multiplayer client, entity manager, prefab system,
   // player model system, and combat lock do not exist at bootstrap time.
@@ -408,6 +427,7 @@ export function Phase3_GameplayRuntime(
     frontierVisibility: frontierVisibilitySystem,
     frontierCombatLock: frontierCombatLockSystem,
     frontierElite: frontierEliteSystem,
+    frontierBoss: frontierBossSystem,
     frontierAlchemy: frontierAlchemySystem,
     frontierCrowd: frontierCrowdSystem,
     frontierPack: frontierPackSystem,

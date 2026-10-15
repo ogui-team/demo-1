@@ -20,6 +20,8 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { FrontierPackPresenter } from '../../client/src/2-systems/gameplay/systems/frontier/FrontierPackPresenter'
 import { PackStateBits, PACK_ARCHETYPES, PACK_ARCHETYPES_BY_ID, type PackSnapshotPayload } from '../../packages/shared-contracts/src/gameplay/frontier-pack'
+import { BUILTIN_PREFABS } from '../../client/src/assets/prefabs'
+import { createInstance } from '../../client/src/2-systems/gameplay/systems/assets/AssetRegistry'
 
 const SNAPSHOT_HZ = 20
 const INTERVAL = 1000 / SNAPSHOT_HZ
@@ -99,32 +101,36 @@ describe('FrontierPackPresenter', () => {
     expect(mesh).not.toBeInstanceOf(THREE.Mesh)
   })
 
-it('scales the prefab body to its OWN collider height', () => {
+  it('seats the prefab body on the ground, at its authored size', () => {
+    // This test used to be called "scales the prefab body to its OWN collider
+    // height", and it pinned the target of the size fit: `halfExtents.y * 2`.
+    // That fit belongs to the COMPOSITE branch and moved with it — a model is
+    // drawn at its authored size, because fitting the height of a 0.73 m
+    // quadruped to a 2.0 m collider stretched it to 4.4 m. The collider-height
+    // relationship across all four tiers is now asserted in
+    // `FrontierPackCompositeFallback.test.ts`, on the branch that has it.
+    //
+    // What is left is the property BOTH branches must hold, and it is the one
+    // that has produced three separate real bugs: the feet land on the root's
+    // origin, which is where `present()` writes the snapshot's y.
     const { presenter, camera } = makePresenter()
     presenter.pushSnapshot(snapshot(1, 0, [{ i: 0 }]))
     presenter.present(camera, INTERVAL + 1)
 
-    // This test used to be called "scales the prefab body to a human-ish height
-    // INSTEAD OF the collider box", and asserted that the collider dimensions are
-    // "deliberately NOT what the mesh scale should be". That was the 1.8 m
-    // flattening: every tier rendered 1.80 m tall, so the size ordering the prefab
-    // choice was made for did not exist, and the drawn body disagreed with the
-    // body the server collides against.
-    //
-    // The target is now `halfExtents.y * 2` — the archetype's own collision
-    // height. The full ordering across all four tiers is in
-    // `FrontierPackMobVisuals.test.ts`; this pins the single-mob relationship,
-    // which is the one that cannot drift from the server.
     const mesh = presenter.visuals.get(0)!.mesh
     const bounds = new THREE.Box3().setFromObject(mesh)
-    const colliderHeight = PACK_ARCHETYPES_BY_ID.get('pack_common_low')!.halfExtents.y * 2
 
-    // To one decimal, because the arms are animated: a `wiggle` part rotates
-    // about its own centre and dips below the rest floor line by
-    // `hy·cos θ + hx·|sin θ| − hy`, measured at 1.6 cm. Five millimetres would
-    // fail on the animation rather than on the placement.
-    expect(bounds.max.y - bounds.min.y).toBeCloseTo(colliderHeight, 1)
-    expect(bounds.min.y).toBeCloseTo(0, 1)
+    // One decimal, not two: a model part can be posed below its rest line by an
+    // authored animation, and the floor, not the pose, is what is being pinned.
+    expect(bounds.min.y, 'the body floats above or sinks through the ground').toBeCloseTo(0, 1)
+
+    // And no rescale: the drawn height is the model's, not the archetype's.
+    const archetype = PACK_ARCHETYPES_BY_ID.get('pack_common_low')!
+    const prefab = BUILTIN_PREFABS[archetype.visualPrefab! as keyof typeof BUILTIN_PREFABS] as
+      | { assetKey?: string }
+    const authored = new THREE.Box3().setFromObject(createInstance(prefab.assetKey!))
+      .getSize(new THREE.Vector3())
+    expect(bounds.max.y - bounds.min.y).toBeCloseTo(authored.y, 5)
   })
 
   it('hides a mob beyond the draw distance but keeps simulating it', () => {

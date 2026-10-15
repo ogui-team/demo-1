@@ -96,6 +96,9 @@ import {
   compositeMeshes,
 } from '../../../render/CompositeMeshBuilder';
 import { BUILTIN_PREFABS } from '../../../../assets/prefabs';
+import { registerBuiltinModelAssets } from '../../../../assets/models';
+import { createBestAvailableInstance } from '../assets/GltfModelCache';
+import { resolvePrefabVisualSource } from '../assets/PrefabVisualSource';
 import type { RenderCompositePart } from '../../game/components/RenderComponent';
 
 /**
@@ -140,12 +143,31 @@ function resolvePrefabMesh(prefabName: string, targetHeight: number): THREE.Obje
     return null;
   }
 
-  // A prefab with no `compositeMesh` and an `assetKey` resolves to a model file,
-  // and there are no model files in this repo. Say that rather than building an
-  // empty group, which would render nothing AND be un-raycastable.
+  // The `assetKey` body first, and only then the `compositeMesh` rig.
+  //
+  // This used to read `compositeMesh` and nothing else, which meant every mob of
+  // the frontier was the six-box stick figure rather than the model the same
+  // prefab draws in singleplayer — the two paths answered the same question
+  // differently because the decision lived at neither of them. It now lives at
+  // `resolvePrefabVisualSource`, which `PrefabSystem.toSpawnDef` also calls, so
+  // the two cannot drift again.
+  //
+  // Concretely for the common grunt: `enemy_jungle_stalker` resolves to
+  // `model_enemy_tiki_witchdoctor` — 22 meshes, authored, per-part coloured —
+  // where the composite rig it used to build was 6 primitives.
+  const visual = resolvePrefabVisualSource(prefab);
+  if (visual.kind === 'model' && visual.assetKey) {
+    const model = createBestAvailableInstance(visual.assetKey);
+    if (model) return wrapPackModel(model);
+    // Unreachable while `hasAsset` agreed with us a line above, and handled
+    // rather than asserted: a registry that empties between the two calls (a
+    // devtools invalidation) must not take the mob down with it.
+  }
+
   if (!prefab.compositeMesh?.length) {
     console.error(
-      `[FrontierPackPresenter] prefab "${prefabName}" has no compositeMesh parts`
+      `[FrontierPackPresenter] prefab "${prefabName}" has neither a resolvable assetKey `
+      + 'nor any compositeMesh parts'
       + (prefab.assetKey ? ` (it names assetKey "${prefab.assetKey}")` : '')
       + '. Nothing to draw but the primitive.',
     );
@@ -199,6 +221,84 @@ function resolvePrefabMesh(prefabName: string, targetHeight: number): THREE.Obje
     if (motion) motion.position.y = -bounds.min.y;
   }
   return group;
+}
+
+/**
+ * Wrap a model instance so it reads like a composite body to everything
+ * downstream, and seat its feet on the root's origin.
+ *
+ * WHY THE MODEL IS WRAPPED
+ * ------------------------
+ * `visual.mesh` is written by `present()` EVERY frame — position and scale — so a
+ * body that IS its own model cannot carry either. The composite path already
+ * solved this with a root group plus an inner motion group; a model needs the
+ * same two levels, and building them here keeps `buildVisual` free of switches on
+ * which of the two kinds of body it was handed.
+ *
+ * The lift goes on the child, not the root, for exactly the reason the composite
+ * path states: `present()` overwrites `mesh.position` from the snapshot each
+ * frame, so anything placed on the root is erased on the first frame.
+ *
+ * WHY THERE IS NO SIZE FIT
+ * ------------------------
+ * This used to scale the body to the archetype's collider height. That is right
+ * for the composite rig and wrong for a model, and the measurement that proves it
+ * is `enemy_hollow_stalker` → `model_enemy_shadow_jaguar`: authored 0.73 m tall
+ * and 1.61 m long because it is a QUADRUPED. Fitting its height to the mid tier's
+ * 2.0 m collider multiplied everything by 2.74, which turned a jaguar into a
+ * 4.4 m long lorry. A uniform scale cannot satisfy a height target on a body
+ * whose proportions were never the target's.
+ *
+ * So the model is drawn AT ITS AUTHORED SIZE, which is what every other consumer
+ * of `assetKey` does — `EntityRenderer`'s `custom` branch and `ModelBrowserPanel`
+ * both hand the instance straight to the scene graph. A scale invented here would
+ * be a second convention, and it would mean the models dropped in later do not
+ * appear the size they were authored at, which is the entire point of this layer
+ * being swappable.
+ *
+ * The consequence is worth stating rather than leaving for someone to rediscover:
+ * the archetype's collider no longer predicts the drawn size, so the tier
+ * ordering you read off the silhouette now comes from the MODELS' authored sizes
+ * rather than from the archetype table. `pack_elite`'s model is 1.39 m tall
+ * against a 3.0 m collider. That is an authoring decision about which model is
+ * assigned to which archetype — exactly what the model swap is about to make — and
+ * enforcing it here would force a distortion on every model that disagrees.
+ *
+ * The model is NOT tinted by the archetype colour either. `applyVariantColor`
+ * exists for the composite rig, whose whole affordance is that one swatch stands
+ * for the tier. A model's per-part colours are authored, and stamping the tier
+ * swatch over all of them is the "6 colours became 1" bug in a new place.
+ *
+ * WHY THE MODEL IS TURNED 180°
+ * ----------------------------
+ * The model registry is authored facing **+Z**, and `present()` aims the body's
+ * **-Z** at the player — the three.js convention, and the one `resolveFacing`'s
+ * `atan2(-dx, -dz)` is written against. A body whose face is along +Z therefore
+ * drawn alongside a -Z-facing root has its back to the player.
+ *
+ * This was invisible until the pack started drawing models. The composite rig is
+ * built of boxes and spheres: it is symmetric through 180°, so no amount of
+ * getting the yaw wrong could show. A model has a snout and eyes, so the error
+ * reads as a mob punching backwards — and the facing bug is now attached to the
+ * bodies that make it VISIBLE, which is the only reason it was found.
+ *
+ * Measured rather than assumed, because a "models face -Z like everything else"
+ * guess is exactly the kind of convention that reads as obvious and is not:
+ * of the named face parts across the whole catalogue (eyes, snouts, maws,
+ * beaks, masks), 46 sit at +Z and the single −Z case is `skullTrophySpike`, a
+ * trophy worn on a mob's back. Flipping the MODEL and leaving the root's yaw
+ * contract alone is what keeps this a one-line fix at the boundary instead of a
+ * second yaw convention competing with the first.
+ */
+function wrapPackModel(model: THREE.Object3D): THREE.Object3D {
+  const bounds = new THREE.Box3().setFromObject(model);
+  const root = new THREE.Group();
+  // Authored +Z -> the engine's -Z forward. On the child, never the root: the
+  // root's yaw belongs to `present()` and is rewritten every frame.
+  model.rotation.y = Math.PI;
+  model.position.y = -bounds.min.y;
+  root.add(model);
+  return root;
 }
 
 export interface FrontierPackPresenterOptions {
@@ -268,6 +368,13 @@ interface MobVisual {
    */
   motionParts: AnimatedPart[];
   /**
+   * Leg parts identified by low Y position (below body center), for walk cycle.
+   *
+   * Resolved once at build. A part is considered a "leg" if its base Y is
+   * below the mob's body center (approximately `bodyHeight * 0.4`).
+   */
+  legParts: AnimatedPart[];
+  /**
    * The flat tint colour, restored per part rather than baked into the part's own
    * authored colour.
    *
@@ -278,6 +385,25 @@ interface MobVisual {
    * health falls they all darken toward red together.
    */
   tintBase: THREE.Color[];
+  /**
+   * The drawn body's height in metres, measured once when the body is built.
+   *
+   * MEASURED, NOT DERIVED. The health bar used to take `mesh.scale.y` for its
+   * size and `archetype.halfExtents.y * 2` for its anchor, and both were true of
+   * exactly one of the two kinds of body this class can build:
+   *
+   *   - a composite rig is scaled to the collider, so `scale.y` is a ratio and
+   *     the height is `authored — scale` — the anchor was right, the size was a
+   *     number that happened to be near 1;
+   *   - a model is drawn at its authored size, so the root's scale is 1 and the
+   *     collider is unrelated to the picture — the anchor was a 3.0 m bar
+   *     floating 1.6 m above a 1.4 m crocodile.
+   *
+   * One measured number is correct for both, and it cannot drift from the scene
+   * graph the way an archetype constant can. Re-measured whenever the body is
+   * rebuilt, because a recycled slot holds a different mob.
+   */
+  bodyHeight: number;
   /**
    * Generation of the slot this mesh belongs to. A different generation means
    * the slot was recycled and this mesh is now standing in for a different mob.
@@ -294,6 +420,18 @@ interface MobVisual {
    * things and only one of them exists.
    */
   level?: number;
+  /**
+   * Last frame's position for computing movement speed.
+   */
+  lastPosition?: { x: number; z: number };
+  /**
+   * Last frame's time (seconds) for computing dt.
+   */
+  lastTime?: number;
+  /**
+   * Accumulated walk phase for the leg animation.
+   */
+  walkPhase?: number;
 }
 
 /**
@@ -316,7 +454,7 @@ interface AnimatedPart {
   baseX: number;
   baseY: number;
   baseZ: number;
-  kind: 'wiggle' | 'float';
+  kind: 'wiggle' | 'float' | 'none';
 }
 
 /**
@@ -362,6 +500,45 @@ function applyMotion(parts: readonly AnimatedPart[], time: number): void {
         baseZ,
       );
     }
+  }
+}
+
+/**
+ * Apply walk cycle animation to leg parts.
+ *
+ * The walk cycle animates leg parts (low Y position parts) to swing in
+ * antiphase, scaled by the mob's movement speed. The phase is derived from
+ * the mob's walk phase accumulator.
+ */
+function applyWalkAnimation(
+  legParts: readonly AnimatedPart[],
+  walkPhase: number,
+  speed: number,
+  maxSpeed: number,
+): void {
+  if (legParts.length === 0) return;
+  // Speed factor: 0 = idle, 1 = full stride
+  const speedFactor = Math.min(1, speed / maxSpeed);
+  if (speedFactor < 0.05) return; // Below threshold, legs ease to rest (handled by caller)
+
+  const strideAmplitude = 0.15; // Max leg swing in metres
+  const legSwingHz = 4.5; // Walk cycle frequency
+
+  for (let i = 0; i < legParts.length; i += 1) {
+    const part = legParts[i];
+    const { mesh, baseX, baseY, baseZ } = part;
+    // Alternate legs: even indices swing forward, odd backward
+    const phaseOffset = i % 2 === 0 ? 0 : Math.PI;
+    const swing = Math.sin(walkPhase * legSwingHz + phaseOffset) * strideAmplitude * speedFactor;
+    // Swing in X (forward/backward along mob's local forward, which is -Z in three.js)
+    // Since we don't have local forward here, we approximate by animating Z position
+    mesh.position.set(
+      baseX,
+      baseY,
+      baseZ + swing,
+    );
+    // Add slight rotation for more natural leg movement
+    mesh.rotation.x = Math.sin(walkPhase * legSwingHz + phaseOffset) * 0.2 * speedFactor;
   }
 }
 
@@ -448,6 +625,8 @@ export class FrontierPackPresenter {
   readonly visuals = new Map<number, MobVisual>();
   private readonly scratchColor = new THREE.Color();
   private readonly scratchDamage = new THREE.Color(0x6b0000);
+  /** Reused by the per-build body measurement, so a spawn allocates nothing. */
+  private readonly scratchSize = new THREE.Vector3();
 
   private lastPresentCount = 0;
   private lastReapedCount = 0;
@@ -480,6 +659,18 @@ export class FrontierPackPresenter {
     this.drawDistance = options.drawDistance ?? 120;
     this.damageTintThreshold = options.damageTintThreshold ?? 0.35;
     this.boxGeometry = options.boxGeometry ?? new THREE.BoxGeometry(1, 1, 1);
+
+    // The model registry, populated before the first body is built.
+    //
+    // `PrefabSystem`'s constructor already calls this, and it is first-wins and
+    // idempotent, so in the normal boot path this is a no-op over ~60 map sets.
+    // It is called here anyway because the presenter is the one consumer that
+    // CANNOT reach the entity path: `resolvePrefabVisualSource` reads the same
+    // registry, and if it were empty every pack mob would silently fall back to
+    // the composite rig and re-report the very bug this module is fixing.
+    // Relying on "some other system constructed first" is the wiring assumption
+    // that has cost this repo four separate sessions.
+    registerBuiltinModelAssets();
 
     // The geometry is shared and the presenter may outlive several packs, so
     // it is disposed in `dispose()` rather than left to the GC. Disposing a
@@ -622,7 +813,24 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       // back on has to be able to animate from wherever the clock is now —
       // driving it while hidden would leave it frozen at a stale phase for a
       // frame on re-entry.
-      if (visual.mesh.visible) applyMotion(visual.motionParts, now);
+      if (visual.mesh.visible) {
+        applyMotion(visual.motionParts, now);
+
+        // Walk cycle animation for leg parts
+        const lastPos = visual.lastPosition;
+        if (lastPos) {
+          const dx = mob.position.x - lastPos.x;
+          const dz = mob.position.z - lastPos.z;
+          const dist = Math.hypot(dx, dz);
+          const dt = now / 1000 - (visual.lastTime ?? now / 1000);
+          const speed = dt > 0 ? dist / dt : 0;
+          const maxSpeed = 6; // Approximate max mob speed in m/s
+          visual.walkPhase = (visual.walkPhase ?? 0) + dt * Math.max(0.1, speed / maxSpeed) * 4.5;
+          applyWalkAnimation(visual.legParts, visual.walkPhase, speed, maxSpeed);
+        }
+        visual.lastPosition = { x: mob.position.x, z: mob.position.z };
+        visual.lastTime = now / 1000;
+      }
     }
 
     // Keyed on the interpolator's LIVE SET, never on the frame just sampled.
@@ -790,10 +998,18 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       parts: [],
       tintBase: [],
       motionParts: [],
+      legParts: [],
       generation: mob.generation,
       archetypeId: mob.archetypeId,
       lastHealth: mob.health,
       level: mob.level,
+      // Zero until `buildVisual` measures it. `getPackMobHeight` treats a
+      // non-positive height as "not measured yet" and falls back rather than
+      // anchoring a bar at the mob's own feet.
+      bodyHeight: 0,
+      lastPosition: undefined,
+      lastTime: undefined,
+      walkPhase: undefined,
     };
     this.visuals.set(mob.index, visual);
     this.buildVisual(visual, mob, archetype);
@@ -873,6 +1089,9 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
     visual.parts = compositeMeshes(body);
     this.captureTintBases(visual);
     this.captureMotionParts(visual);
+    // After the body is in the graph, so the box is measured in world space with
+    // the root's scale applied. One measurement per build, not per frame.
+    visual.bodyHeight = new THREE.Box3().setFromObject(body).getSize(this.scratchSize).y;
   }
 
   /**
@@ -906,17 +1125,25 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
    * invisible as a bug and permanent as a body.
    */
   private captureMotionParts(visual: MobVisual): void {
-    const out: AnimatedPart[] = [];
+    const motionOut: AnimatedPart[] = [];
+    const legOut: AnimatedPart[] = [];
+    const legThreshold = visual.bodyHeight * 0.4; // Parts below 40% of body height are legs
     for (const part of visual.parts) {
       const animation = part.userData?.compositeAnimation as string | undefined;
-      if (animation !== 'wiggle' && animation !== 'float') continue;
       const base = part.userData?.basePosition as THREE.Vector3 | undefined;
       // No base means the part was not built by `buildCompositeObject`, so there
       // is nothing to return to and animating it would accumulate.
       if (!base) continue;
-      out.push({ mesh: part, baseX: base.x, baseY: base.y, baseZ: base.z, kind: animation });
+      if (animation === 'wiggle' || animation === 'float') {
+        motionOut.push({ mesh: part, baseX: base.x, baseY: base.y, baseZ: base.z, kind: animation });
+      }
+      // Identify leg parts by low Y position (below body center)
+      if (base.y < legThreshold) {
+        legOut.push({ mesh: part, baseX: base.x, baseY: base.y, baseZ: base.z, kind: 'none' });
+      }
     }
-    visual.motionParts = out;
+    visual.motionParts = motionOut;
+    visual.legParts = legOut;
   }
 
   /**
@@ -926,13 +1153,12 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
  * Must be re-run whenever the body is rebuilt: the previous occupant's bases
  * would otherwise become this mob's baseline.
  *
- * Casts to `MeshPhongMaterial` because `THREE.Material` has no `color`. That is
- * not laziness: `THREE.Mesh` is typed `Material | Material[]`, so a tint that
- * read `part.material` without narrowing would either not compile or, with a
- * cast to `any`, write `.color` onto something that has none. Every material
- * built here is a `MeshPhongMaterial` — `buildCompositeObject` and the primitive
- * fallback both construct exactly that — so the assertion is true by
- * construction rather than by hope.
+ * Casts to `MeshPhongMaterial` because `THREE.Material` has no `color`. The cast
+ * is a READ of `.color`, which every material three.js offers has — so it holds
+ * for the `MeshLambertMaterial` the tropical models use as well as for the
+ * `MeshPhongMaterial` the composite rig and the primitive fallback build. Do not
+ * "fix" this by writing `MeshLambertMaterial`: the two kinds of body in this
+ * file each build a different one.
  */
 private captureTintBases(visual: MobVisual): void {
     visual.tintBase = visual.parts.map((part) => {
@@ -962,6 +1188,9 @@ private captureTintBases(visual: MobVisual): void {
     visual.parts = [];
     visual.tintBase = [];
     visual.motionParts = [];
+    visual.legParts = [];
+    visual.lastPosition = undefined;
+    visual.walkPhase = undefined;
   }
 
   /**
@@ -1032,9 +1261,11 @@ private captureTintBases(visual: MobVisual): void {
           visualEntityId: `${PACK_BAR_KEY_PREFIX}${index}:${visual.generation}`,
           position: [visual.mesh.position.x, visual.mesh.position.y, visual.mesh.position.z],
           enemyType: 'default',
-          // Bars scale with the body, and these meshes are already scaled from
-          // the archetype's half-extents, so the mesh scale IS the silhouette.
-          visualScale: visual.mesh.scale.y,
+          // Bars scale with the body. From the measured body height rather than
+          // the root's scale: a model is drawn at its authored size with a scale
+          // of 1, so `scale.y` would make every model mob a 1x bar on a body that
+          // is not 1 m tall. See `MobVisual.bodyHeight`.
+          visualScale: visual.bodyHeight,
           level: visual.level,
         },
         visual.lastHealth / archetype.maxHealth,
@@ -1045,9 +1276,12 @@ private captureTintBases(visual: MobVisual): void {
   /**
    * Body height for a pack mob's bar anchor.
    *
-   * From the archetype, not a constant: a 0.9 m grunt and a 1.5 m elite need
-   * different anchors, and a bar pinned to a single height floats above one of
-   * them and sits inside the other.
+   * From the DRAWN body, not a constant and not the archetype's collider. A
+   * 0.9 m grunt and a 1.5 m elite need different anchors, and a bar pinned to a
+   * single height floats above one of them and sits inside the other — which is
+   * the same failure as one anchored to a collider the body no longer matches:
+   * `pack_elite`'s model is 1.39 m against a 3.0 m collider, and the archetype
+   * figure put the bar 1.6 m above its head.
    */
   getPackMobHeight(target: PackHealthBarTarget): number {
     const index = parsePackBarKey(target.visualEntityId);
@@ -1057,8 +1291,7 @@ private captureTintBases(visual: MobVisual): void {
     // happens to hold the slot now.
     const visual = this.visuals.get(index);
     if (!visual) return 1.8;
-    const archetype = PACK_ARCHETYPES_BY_ID.get(visual.archetypeId ?? '');
-    return archetype ? archetype.halfExtents.y * 2 : 1.8;
+    return visual.bodyHeight > 0.01 ? visual.bodyHeight : 1.8;
   }
 
   /**

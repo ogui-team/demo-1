@@ -67,6 +67,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0.35,
     rollsPerKill: 1,
     entries: [
+      { itemId: 'debug_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'gold_small', weight: 55, minQuantity: 3, maxQuantity: 12 },
       { itemId: 'health_small', weight: 25, minQuantity: 1, maxQuantity: 2 },
       { itemId: 'ammo_9mm', weight: 20, minQuantity: 4, maxQuantity: 16 },
@@ -81,6 +82,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0.2,
     rollsPerKill: 1,
     entries: [
+      { itemId: 'debug_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'gold_medium', weight: 45, minQuantity: 8, maxQuantity: 30 },
       { itemId: 'health_medium', weight: 25, minQuantity: 1, maxQuantity: 3 },
       { itemId: 'weapon_scimitar', weight: 12, minQuantity: 1, maxQuantity: 1 },
@@ -98,6 +100,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0.12,
     rollsPerKill: 2,
     entries: [
+      { itemId: 'debug_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'gold_large', weight: 40, minQuantity: 25, maxQuantity: 90 },
       { itemId: 'weapon_bow', weight: 15, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'armor_leather', weight: 15, minQuantity: 1, maxQuantity: 1 },
@@ -117,6 +120,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0,
     rollsPerKill: 3,
     entries: [
+      { itemId: 'debug_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'gold_elite', weight: 30, minQuantity: 100, maxQuantity: 400 },
       { itemId: 'weapon_bow', weight: 14, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'armor_chain', weight: 14, minQuantity: 1, maxQuantity: 1 },

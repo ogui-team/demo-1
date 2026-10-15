@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   getTropicalHorrorArchetype,
@@ -479,7 +480,7 @@ export class DriftBombLocalController {
       return;
     }
 
-    if (event.code !== 'KeyE') return;
+    if (!isActionBindingActive(event, 'interact')) return;
 
     const localTeam = rm.getTeam(this.localPlayerId);
     if (localTeam !== 'defender') return;

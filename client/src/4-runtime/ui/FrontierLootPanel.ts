@@ -27,6 +27,7 @@
  */
 
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { isActionBindingActive, keyCapForAction } from '@engine/0-foundation/foundation/KeybindingStore';
 
 /** One line in the panel. */
 export interface FrontierLootPanelLine {
@@ -173,7 +174,11 @@ export class FrontierLootPanel {
       letterSpacing: '1px',
       color: OGUI.textDim,
     });
-    hint.textContent = '[ E ] TAKE      [ ESC ] LEAVE IT';
+    // The key the hint line names, from the live binding via the store's
+    // single `keyCapForAction` rule — the hardcoded "[ E ]" this replaced
+    // silently started lying the moment a player rebound "pick up / interact",
+    // asking for a key that does nothing and ignoring the one that works.
+    hint.textContent = `[ ${keyCapForAction('interact')} ] TAKE      [ ESC ] LEAVE IT`;
     panel.appendChild(hint);
 
     backdrop.appendChild(panel);
@@ -187,7 +192,7 @@ export class FrontierLootPanel {
     this.keyHandler = (event: KeyboardEvent) => {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (key === 'e' || event.key === 'Enter') {
+      if (isActionBindingActive(event, 'interact') || event.key === 'Enter') {
         event.preventDefault();
         event.stopImmediatePropagation();
         this.config.onTake();

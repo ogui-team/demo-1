@@ -108,6 +108,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_jungle_stalker',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -122,6 +123,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_hollow_stalker',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -136,6 +138,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_tusked_brute',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -150,6 +153,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0xc8a030, geometry: { width: 2, height: 3, depth: 2 } },
     visualPrefab: 'enemy_oblivion_warden',
     lootTableId: 'loot_elite',
+    abilityId: 'ability_fireball',
     eliteModifierId: 'elite_aurora',
   },
 
@@ -176,6 +180,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_toxic_aspirant',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -190,6 +195,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_pilgrim_husk',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -204,6 +210,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_mud_golem_corrupted',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -218,6 +225,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_panther_shadow',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -232,6 +240,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_chittering_fiend',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -246,6 +255,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_slug_colossus',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -260,6 +270,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_ghostly_horde',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -274,6 +285,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_swamp_banshee',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -288,6 +300,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_swamp_hag',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
 
@@ -303,6 +316,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_witch_doctor',
     lootTableId: 'loot_low',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -317,6 +331,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_serpent_shadow',
     lootTableId: 'loot_mid',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -331,6 +346,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_spirit_hunter',
     lootTableId: 'loot_high',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -345,6 +361,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_rootscourge',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -359,6 +376,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_bloodspawn',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -373,6 +391,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_vinewalker',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -387,6 +406,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_nightmare_raptor',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -401,6 +421,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_cursed_hunter',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -415,6 +436,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_spider_venomous',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -429,6 +451,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_bog_fiend_low',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -443,6 +466,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_bog_fiend_mid',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -457,6 +481,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_bog_fiend_high',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -471,6 +496,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_ash_covenant_low',
     lootTableId: 'loot_low',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -485,6 +511,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_ash_covenant_mid',
     lootTableId: 'loot_mid',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -499,6 +526,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_ash_covenant_high',
     lootTableId: 'loot_high',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -513,6 +541,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_drowned_court_low',
     lootTableId: 'loot_low',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -527,6 +556,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_drowned_court_mid',
     lootTableId: 'loot_mid',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -541,6 +571,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_drowned_court_high',
     lootTableId: 'loot_high',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -555,6 +586,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_obsidian_choir_low',
     lootTableId: 'loot_low',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -569,6 +601,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_obsidian_choir_mid',
     lootTableId: 'loot_mid',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -583,6 +616,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_obsidian_choir_high',
     lootTableId: 'loot_high',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -597,6 +631,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_harpy_clutch_low',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -611,6 +646,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_harpy_clutch_mid',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -625,6 +661,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_harpy_clutch_high',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -639,6 +676,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_sun_adept_low',
     lootTableId: 'loot_low',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -653,6 +691,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_sun_adept_mid',
     lootTableId: 'loot_mid',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -667,6 +706,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_sun_adept_high',
     lootTableId: 'loot_high',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -681,6 +721,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_caiman_warden_low',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -695,6 +736,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_caiman_warden_mid',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -709,6 +751,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_caiman_warden_high',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -723,6 +766,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_drake_ascendant_low',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -737,6 +781,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_drake_ascendant_mid',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -751,6 +796,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_drake_ascendant_high',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -765,6 +811,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_kraken_tide_low',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -779,6 +826,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_kraken_tide_mid',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -793,6 +841,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_kraken_tide_high',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -807,6 +856,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_jungle_titan_low',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -821,6 +871,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_jungle_titan_mid',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -835,6 +886,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_jungle_titan_high',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -849,6 +901,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_blood_monarch_low',
     lootTableId: 'loot_low',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -863,6 +916,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_blood_monarch_mid',
     lootTableId: 'loot_mid',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -877,6 +931,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_blood_monarch_high',
     lootTableId: 'loot_high',
+    abilityId: null,
     eliteModifierId: null,
   },
   {
@@ -891,6 +946,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x7a4a3a, geometry: { width: 1, height: 1.8, depth: 1 } },
     visualPrefab: 'enemy_abyssal_lords_low',
     lootTableId: 'loot_low',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -905,6 +961,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x5a6b3a, geometry: { width: 1.2, height: 2, depth: 1.2 } },
     visualPrefab: 'enemy_abyssal_lords_mid',
     lootTableId: 'loot_mid',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
   {
@@ -919,6 +976,7 @@ export const PACK_ARCHETYPES: readonly PackMobArchetype[] = [
     renderData: { meshType: 'box', color: 0x3a5a7a, geometry: { width: 1.4, height: 2.2, depth: 1.4 } },
     visualPrefab: 'enemy_abyssal_lords_high',
     lootTableId: 'loot_high',
+    abilityId: 'ability_fireball',
     eliteModifierId: null,
   },
 ];
@@ -1287,6 +1345,21 @@ export interface PackMobArchetype {
   lootTableId: string;
   /** Elite modifier id, or null for a common mob. */
   eliteModifierId: string | null;
+  /**
+   * What this mob CAN CAST, or null for a pure melee body.
+   *
+   * A GAS ability id, resolved through `DataRegistry`, so the delivery, the
+   * damage and the status payload are the SAME data the player's own copy of
+   * the ability uses - a mob casting `ability_fireball` is not a reimplementation
+   * of a fireball, it is the fireball.
+   *
+   * Why this is here and not in the mob role: a ROLE is client AI intent
+   * (chase, kite, hover) and this is CONTENT the server is authoritative for.
+   * The cast cannot be decided by the client, because the client is the thing
+   * rendering it; putting the ability on the archetype row means the server
+   * decides who can cast and the client decides how it looks.
+   */
+  abilityId: string | null;
 }
 
 /**

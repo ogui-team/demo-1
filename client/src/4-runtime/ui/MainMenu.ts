@@ -28,7 +28,7 @@ import {
   type ServerCharacterEntry,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
-import { SettingsPanel, loadSettingsState, saveSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
+import { SettingsPanel, loadSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
 
 // Pre-allocated static vectors to prevent GC allocations during menu display
@@ -49,6 +49,16 @@ const _STATIC_PLAYER_POS = new THREE.Vector3(0, 1.35, 0);
 const MENU_CAMERA_DISTANCE_METRES = 3.8;
 const MENU_CAMERA_HEIGHT_METRES = 1.8;
 const MENU_CAMERA_LOOK_AT_HEIGHT_METRES = 1.2;
+
+/**
+ * How often the settings changes are applied OUTWARD (render pipeline, audio).
+ *
+ * One frame's worth. A slider drag fires `input` up to ~120 times a second,
+ * and each of those events used to run its own `applyDebugGraphicsSettings` —
+ * which rebuilds the debug menu's DOM when that menu is open. The first
+ * change is still applied immediately; only the coalesced remainder waits.
+ */
+const SETTINGS_APPLY_INTERVAL_MS = 16;
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -248,6 +258,9 @@ export class MainMenu {
   };
   private settingsState: SettingsState;
   private settingsPanel: SettingsPanel;
+  /** Throttle state for {@link applySettings}, see its docblock. */
+  private lastSettingsApplyAt = Number.NEGATIVE_INFINITY;
+  private settingsApplyScheduled = false;
   /**
    * The sign-in panel, built on first visit to the login screen.
    *
@@ -315,9 +328,16 @@ export class MainMenu {
     this.renderer.onClick = (i: number) => this.clickIndex(i);
     this.settingsState = loadSettingsState();
     this.settingsPanel = new SettingsPanel(this.settingsState);
-    this.settingsPanel.onApply(() => this.applySettings());
     this.settingsPanel.onBack(() => { this.applySettings(); this.goRoot(); });
-    this.settingsPanel.onChange((state) => { this.settingsState = state; });
+    this.settingsPanel.onResetAll(() => this._playUiSound?.('confirm'));
+    // Live-apply. The panel persists its own state on every change; this is
+    // where that change reaches the engine — the audio mixer and the render
+    // pipeline — rather than waiting for a press of Apply that used to sit
+    // next to a Back that did exactly the same thing.
+    this.settingsPanel.onChange((state) => {
+      this.settingsState = state;
+      this.applySettings();
+    });
     this._attachKeyboard();
     this.buildRootMenu();
     if (cfg.showOnCreate !== false) this.show();
@@ -403,14 +423,45 @@ export class MainMenu {
     this.deleteServerCharacter = fn;
   }
 
+  // ─── Pause-menu plumbing (UI-002) ──────────────────────────────
+  /**
+   * True when this menu was opened by Escape DURING a live match rather than at
+   * boot. A pause menu is a pure DOM overlay over a frozen frame: it takes no
+   * camera, starts no vista (the "second landscape" bug), activates no
+   * avatar-preview renderer, and tells the runtime to pause the game loop and
+   * hide the first-person viewmodel. Everything else about the menu is the same.
+   */
+  private asPauseMenu = false;
+  /** Called when a pause menu opens — the runtime pauses the loop + hides the viewmodel. */
+  private onPauseActive: (() => void) | null = null;
+  /** Called when a pause menu closes — the runtime resumes the loop. */
+  private onPauseInactive: (() => void) | null = null;
+
+  /**
+   * Injected by the runtime wiring (UICompositionCoordinator) that actually owns
+   * the game loop and the first-person viewmodel. The menu never reaches into the
+   * world itself — it just says "paused" / "resumed" and the boot layer does the
+   * work, which is the same injection contract every other menu capability uses.
+   */
+  setPauseHandlers(onPause: () => void, onResume: () => void): void {
+    this.onPauseActive = onPause;
+    this.onPauseInactive = onResume;
+  }
+
   // ─── Visibility ──────────────────────────────────────────────────
 
-  show(): void {
+  show(options?: { asPauseMenu?: boolean }): void {
     if (this._visible) return;
     this._visible = true;
     this.screen = 'root';
+    this.asPauseMenu = options?.asPauseMenu === true;
     setContext('ui');
-    getModeManager()?.setMenuPreviewActive(true);
+    // A pause menu must NOT activate the menu preview: that starts the identity
+    // system's own WebGL preview renderer, which would be a second renderer
+    // spinning up behind a pause overlay — the same class of defect as the vista.
+    if (!this.asPauseMenu) {
+      getModeManager()?.setMenuPreviewActive(true);
+    }
     this.setCustomizeActive(false);
     this.buildRootMenu();
     this.renderer.show();
@@ -419,6 +470,9 @@ export class MainMenu {
     // which is the normal case on the way back from the fly-through demo, where the
     // demo moved the camera somewhere else entirely and the mode is already `menu`.
     this.renderCurrent();
+    if (this.asPauseMenu) {
+      this.onPauseActive?.();
+    }
   }
 
   hide(options?: { preserveInputContext?: boolean }): void {
@@ -443,6 +497,12 @@ export class MainMenu {
     // loops writing one transform, only one frame wide instead of every frame. Whoever
     // takes the camera next owns putting it back.
     setFrontEndCameraMode('game');
+    // UI-002: dismissing a pause menu resumes the frozen match. Resetting the flag
+    // first makes the resume idempotent if hide() runs again before a fresh show.
+    if (this.asPauseMenu) {
+      this.asPauseMenu = false;
+      this.onPauseInactive?.();
+    }
     // The sheet is cached and reusable, so it is NOT disposed here: this runs on every
     // hide, including the ones that immediately re-show the menu, and destroying a
     // character form the player is one keypress away from returning to would throw away
@@ -480,7 +540,7 @@ export class MainMenu {
       {
         id: 'settings',
         label: 'SETTINGS',
-        description: 'Adjust touch, graphics presets, and audio preferences.',
+        description: 'Adjust mouse, keyboard, touch, visual style, and audio preferences.',
         action: () => this.openSettingsScreen(),
       },
       {
@@ -711,30 +771,62 @@ export class MainMenu {
     this.items = [
       {
         id: 'settings_header',
-        label: 'Touch, Graphics & Audio',
+        label: 'Controls, Visual Style & Audio',
         header: true,
         action: () => {},
       },
       {
-        id: 'settings_apply',
-        label: 'Apply & Save',
-        description: 'Save your profile and apply settings immediately.',
-        action: () => this.applySettings(),
+        id: 'settings_reset',
+        label: 'Restore all defaults',
+        description: 'Reset every setting and every key binding to the factory values.',
+        action: () => this.settingsPanel.resetAll(),
       },
       {
         id: 'settings_back',
         label: '← Back',
-        action: () => { this.applySettings(); this.goRoot(); },
+        action: () => this.goRoot(),
       },
     ];
     this.selectedIndex = 1;
     this.renderCurrent();
   }
 
+  /**
+   * Apply the current settings OUTWARD: the render pipeline and the audio
+   * mixer. Persisted already by the panel's own `updateState`, so there is no
+   * save here — the duplicate stringify+setItem this used to do was half the
+   * cost of dragging a slider, at ~120 events a second.
+   *
+   * THROTTLED, leading edge with a trailing flush: the first change applies
+   * at once (so a single click is never deferred), and the rest coalesce into
+   * one application per frame. `applyDebugGraphicsSettings` rebuilds the debug
+   * menu's DOM when that menu exists, which is not something to do 120 times
+   * between two frames.
+   *
+   * Deliberately NOT `settingsPanel.setState()` here: this runs on every
+   * change, and a rebuild tears the slider out from under the drag that is
+   * producing the changes. The panel keeps its own DOM in sync through
+   * `liveControls`; this method only writes outward.
+   */
   private applySettings(): void {
-    saveSettingsState(this.settingsState);
+    const now = performance.now();
+    if (now - this.lastSettingsApplyAt >= SETTINGS_APPLY_INTERVAL_MS) {
+      this.lastSettingsApplyAt = now;
+      this.settingsApplyScheduled = false;
+      this.runSettingsApply();
+      return;
+    }
+    if (this.settingsApplyScheduled) return;
+    this.settingsApplyScheduled = true;
+    requestAnimationFrame(() => {
+      this.settingsApplyScheduled = false;
+      this.lastSettingsApplyAt = performance.now();
+      this.runSettingsApply();
+    });
+  }
+
+  private runSettingsApply(): void {
     applyDebugGraphicsSettings(this.settingsState);
-    this.settingsPanel.setState(this.settingsState);
 
     const currentAudio = this._audioStateProvider?.();
     if (currentAudio && this._audioAdjust) {
@@ -1410,6 +1502,14 @@ export class MainMenu {
    * "the camera fights the menu" and never traced.
    */
   private applyScreenBackdrop(): void {
+    // UI-002: a pause menu is a pure DOM overlay and must NOT take the camera.
+    // Leaving the front-end mode at `game` keeps the frozen match exactly where
+    // the player left it — no re-pose, no new scene/camera — and crucially never
+    // sets `vista`, which is the assignment that starts LoginVista and paints the
+    // "second landscape" behind the menu on every in-game Escape.
+    if (this.asPauseMenu) {
+      return;
+    }
     // Composition BEFORE the mode, and that order is the whole point. `setFrontEndCameraMode`
     // notifies its listeners synchronously, and the vista's listener calls `start()` on the
     // frame it hears `'vista'`. So a composition set after this line would arrive one rebuild
@@ -1449,7 +1549,9 @@ export class MainMenu {
     this.renderer.clearBottomPanel();
     // The scrim matches the backdrop. A screen with the monolith behind it wants a scrim
     // thin enough to see it; every other screen has nothing behind it to protect.
-    this.renderer.setVistaBackdrop(this.wantsVistaBackdrop());
+    // A pause menu has nothing behind it but the frozen match, so it takes the flat
+    // menu scrim (UI-002) rather than the vista scrim.
+    this.renderer.setVistaBackdrop(this.asPauseMenu ? false : this.wantsVistaBackdrop());
 
     const screenTitle: Record<MenuScreen, string> = {
       root: 'NEXUS ENGINE',
@@ -1673,6 +1775,10 @@ export class MainMenu {
     // `setInterval` running against a torn-down runtime.
     this.authPanel?.destroy();
     this.authPanel = null;
+    // The settings panel's rebind capture listens on `window` in the capture
+    // phase; a capture armed when the menu is destroyed would keep swallowing
+    // the player's keys and could still write a binding afterwards.
+    this.settingsPanel?.destroy();
     this.renderer.destroy();
   }
 }

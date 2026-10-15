@@ -24,6 +24,13 @@ import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/pu
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { OGUI, OGUI_SPACE, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import type { TropicalHorrorArchetypeDefinition } from '@engine/2-systems/ArchetypeDefinitions';
+import { levelForXp, xpThresholdForLevel, PROGRESSION_MAX_LEVEL } from '@shared/contracts';
+
+/**
+ * XP bar accent. Health is green, shield is blue, ammo is amber — XP is its own
+ * meter and needs its own colour, or it reads as a second health bar (HUD-003).
+ */
+const XP_BAR_FILL = '#9b6bff';
 
 interface HealthSystemAdapter {
   getHpFraction(entityId: string): number;
@@ -158,6 +165,105 @@ type PanelAnchor = 'topLeft' | 'topCenter' | 'topRight' | 'bottomLeft' | 'bottom
 const HUD_GUTTER = '14px';
 const HUD_GUTTER_STACK = '46px';
 
+// ─── HUD auto-scale ───────────────────────────────────────────────────────────
+//
+// The HUD geometry is authored in px against a reference viewport, because a
+// HUD is the one part of a game that should NOT reflow: the health bar sits
+// where the player's thumb expects it. What it must do instead is SCALE, so a
+// phone gets the same layout at 62% while a desktop keeps the design 1:1.
+//
+// WHY THE SCALE IS BAKED INTO THE PX VALUES AND NOT A CSS `calc(var(--…))`
+// ------------------------------------------------------------------------
+// `calc(14px * var(--hud-scale, 1))` is the obvious way to write this, and it
+// is what was tried first: jsdom's `cssstyle` REJECTS `calc()` on `width`,
+// `right`, `fontSize`, `padding`, `border` and `borderRadius` (it accepts it on
+// `min-width` alone), so every geometry assertion in the HUD suites would read
+// back `''` and the whole HUD would be unverifiable under test. Baking the
+// multiplied px into the inline style keeps every value a plain px string —
+// assertable at any scale, and byte-identical to today's output at scale 1.
+//
+// WHY 1.0 IS THE CEILING AND NOT A FLOOR
+// --------------------------------------
+// A HUD scaled UP reads as a cartoon overlay; one scaled down reads as the same
+// design on a smaller screen. Upscaling also breaks the corner budgets — the
+// ADMIN button's `right: 176px` lives in `AdminPanelUI` and does not know this
+// scale exists — so the ceiling is 1.0 and the floor (0.62) is what a phone
+// needs to keep its thumb zones clear.
+
+/** Shortest viewport dimension the HUD geometry is designed against. */
+export const HUD_REFERENCE_MIN_DIM = 720;
+
+/** Smallest scale applied, so a small phone keeps readable hit areas. */
+export const HUD_SCALE_MIN = 0.62;
+
+/** Largest scale applied: the design size. Never upscaled. */
+export const HUD_SCALE_MAX = 1;
+
+/**
+ * The HUD scale for a viewport, from its SHORTEST dimension.
+ *
+ * The shortest dimension is the one that matters: landscape on a phone is
+ * 390px tall, and that height is what the health/ammo panels and the touch
+ * sticks are actually fighting over. A non-finite or zero viewport (a DOM shim,
+ * a headless harness with no layout) returns 1 rather than collapsing the HUD.
+ */
+export function computeHudScale(viewportWidth: number, viewportHeight: number): number {
+  const minDim = Math.min(viewportWidth, viewportHeight);
+  if (!Number.isFinite(minDim) || minDim <= 0) return 1;
+  const raw = minDim / HUD_REFERENCE_MIN_DIM;
+  return Math.min(HUD_SCALE_MAX, Math.max(HUD_SCALE_MIN, raw));
+}
+
+/**
+ * The style properties whose px tokens are multiplied by the HUD scale.
+ *
+ * A whitelist rather than "every value", because multi-token values exist:
+ * `border: 1px solid rgba(...)` and `boxShadow: 0 2px 10px rgba(...)` carry px
+ * that SHOULD scale, while `transform: translateX(-50%)` and
+ * `background: radial-gradient(...)` carry coordinates that must NOT (the
+ * crosshair is centred by that transform, and scaling it would move the aim
+ * point off screen centre).
+ */
+const HUD_SCALABLE_PROPS: ReadonlySet<string> = new Set([
+  'width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight',
+  'top', 'left', 'right', 'bottom', 'inset',
+  'fontSize', 'letterSpacing', 'lineHeight',
+  'padding', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+  'margin', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
+  'gap', 'rowGap', 'columnGap',
+  'border', 'borderWidth', 'borderTopWidth', 'borderRightWidth',
+  'borderBottomWidth', 'borderLeftWidth',
+  'borderRadius', 'outline', 'outlineWidth', 'outlineOffset',
+  'flexBasis', 'textIndent', 'boxShadow', 'textShadow',
+]);
+
+/**
+ * Multiply every px token in a style value by `scale`.
+ *
+ * Identity at scale 1 — the early return is the reason every existing HUD
+ * pixel assertion still passes untouched. Numbers pass through as scaled
+ * numbers (the whitelist caller only ever sends px-valued numbers, and a
+ * unitless property is not in the whitelist).
+ */
+export function scaleCssText(value: string | number, scale: number): string | number {
+  if (scale === 1) return value;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? Math.round(value * scale) : value;
+  }
+  return value.replace(/(-?\d*\.?\d+)px/g, (_match, px: string) => `${Math.round(Number.parseFloat(px) * scale)}px`);
+}
+
+/**
+ * True when a style property carries geometry that scales with the HUD.
+ *
+ * Exported for the anchor helper below and for tests that want to assert the
+ * whitelist has not quietly grown a coordinate (a `transform` in this set would
+ * de-centre the crosshair).
+ */
+export function isHudScalableStyleProp(prop: string): boolean {
+  return HUD_SCALABLE_PROPS.has(prop);
+}
+
 /**
  * The one border the eye should follow around the HUD: a hairline plus a drop
  * that lifts the panel off the 3D scene behind it.
@@ -169,25 +275,28 @@ const HUD_GUTTER_STACK = '46px';
 const PANEL_BOX_SHADOW = '0 2px 10px rgba(0, 0, 0, 0.55)';
 
 /** Positions a panel against one edge without repeating the same string 6×. */
-function anchorPanel(el: HTMLElement, anchor: PanelAnchor): void {
+function anchorPanel(el: HTMLElement, anchor: PanelAnchor, scale: number = 1): void {
   const style = el.style;
+  const gutter = scaleCssText(HUD_GUTTER, scale) as string;
   switch (anchor) {
     case 'topLeft':
-      Object.assign(style, { top: HUD_GUTTER, left: HUD_GUTTER });
+      Object.assign(style, { top: gutter, left: gutter });
       return;
     case 'topCenter':
-      Object.assign(style, { top: HUD_GUTTER, left: '50%', transform: 'translateX(-50%)' });
+      Object.assign(style, { top: gutter, left: '50%', transform: 'translateX(-50%)' });
       return;
     case 'topRight':
-      Object.assign(style, { top: HUD_GUTTER, right: HUD_GUTTER });
+      Object.assign(style, { top: gutter, right: gutter });
       return;
     case 'bottomLeft':
-      Object.assign(style, { bottom: HUD_GUTTER, left: HUD_GUTTER });
+      Object.assign(style, { bottom: gutter, left: gutter });
       return;
     case 'bottomRight':
-      Object.assign(style, { bottom: HUD_GUTTER, right: HUD_GUTTER });
+      Object.assign(style, { bottom: gutter, right: gutter });
       return;
     case 'centerTop':
+      // A percentage, not a px offset: this one is viewport-relative by design
+      // and must NOT be multiplied by the scale.
       Object.assign(style, { top: '13%', left: '50%', transform: 'translateX(-50%)' });
       return;
   }
@@ -250,6 +359,9 @@ export class HUDSystem {
   private healthFill:       HTMLDivElement | null = null;
   private shieldBar:        HTMLDivElement | null = null;
   private shieldFill:       HTMLDivElement | null = null;
+  private xpBar:            HTMLDivElement | null = null;
+  private xpFill:           HTMLDivElement | null = null;
+  private xpText:           HTMLDivElement | null = null;
   private healthText:       HTMLDivElement | null = null;
   private healthAreaEl:     HTMLDivElement | null = null;
   private ammoEl:           HTMLDivElement | null = null;
@@ -280,6 +392,17 @@ export class HUDSystem {
 
   private visible:           boolean = false;
   private mounted:           boolean = false;
+
+  /**
+   * Current HUD scale, from `computeHudScale`. Baked into every px value at
+   * element-creation time (see the auto-scale block near `HUD_GUTTER`), so a
+   * scale change is a DOM REBUILD, not a re-style.
+   */
+  private hudScale:          number = 1;
+  /** Debounce handle for the viewport-resize rebuild. */
+  private scaleRebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Scale changes smaller than this do not justify a rebuild. */
+  private readonly scaleRebuildEpsilon = 0.02;
 
   // State
   private fps:               number = 0;
@@ -350,17 +473,37 @@ export class HUDSystem {
         visible: this.visible,
         playerMode: this.playerMode,
         playerId: this.playerId,
+        hudScale: this.hudScale,
       },
     };
+  }
+
+  /** The scale the HUD geometry is currently baked at (1 = design size). */
+  getHudScale(): number {
+    return this.hudScale;
   }
 
   // ─── Lifecycle ─────────────────────────────────────────────────────────────
 
   mount(): void {
     if (this.mounted) return;
+    this.hudScale = computeHudScale(
+      typeof window !== 'undefined' ? window.innerWidth : 0,
+      typeof window !== 'undefined' ? window.innerHeight : 0,
+    );
     this._buildDOM();
     this._attachStateSubscriptions();
     this.mounted = true;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this.onViewportResize);
+      this.unsubs.push(() => {
+        window.removeEventListener('resize', this.onViewportResize);
+        if (this.scaleRebuildTimer !== null) {
+          clearTimeout(this.scaleRebuildTimer);
+          this.scaleRebuildTimer = null;
+        }
+      });
+    }
   }
 
   unmount(): void {
@@ -372,6 +515,47 @@ export class HUDSystem {
     this.runtimePanelHostEl = null;
     this.runtimePanelElements.clear();
     this.mounted = false;
+  }
+
+  /**
+   * Viewport resize → HUD scale. Debounced, because a drag-resize fires this
+   * per pixel and each scale step is a full DOM rebuild; a rotation or a
+   * windowed/phone switch fires it once and must land on the next frame.
+   *
+   * The epsilon matters as much as the debounce: without it, a 1px nudge that
+   * moves the scale by 0.001 rebuilds the HUD for no visible change, and the
+   * rebuild drops the damage-flash opacity and the notification text.
+   */
+  private onViewportResize = (): void => {
+    if (!this.mounted) return;
+    if (this.scaleRebuildTimer !== null) clearTimeout(this.scaleRebuildTimer);
+    this.scaleRebuildTimer = setTimeout(() => {
+      this.scaleRebuildTimer = null;
+      if (!this.mounted) return;
+      const next = computeHudScale(window.innerWidth, window.innerHeight);
+      if (Math.abs(next - this.hudScale) < this.scaleRebuildEpsilon) return;
+      this.hudScale = next;
+      this.rebuildScaledDom();
+    }, 120);
+  };
+
+  /**
+   * Rebuild the HUD DOM at the current scale.
+   *
+   * `_buildDOM` reassigns every element reference and ends with `_applyMode`,
+   * so mode, visibility, the external crosshair suppression and the runtime
+   * panels all come back from the fields that already own them — the rebuild
+   * deliberately holds no state of its own. Subscriptions are NOT re-attached:
+   * they live in `this.unsubs` and outlive the DOM.
+   */
+  private rebuildScaledDom(): void {
+    if (!this.mounted) return;
+    const previousRoot = this.root;
+    if (previousRoot?.parentElement) {
+      previousRoot.parentElement.removeChild(previousRoot);
+    }
+    this.root = null;
+    this._buildDOM();
   }
 
   show(): void {
@@ -736,7 +920,7 @@ export class HUDSystem {
       boxShadow: PANEL_BOX_SHADOW,
       minWidth: '168px',
     });
-    anchorPanel(healthArea, 'bottomLeft');
+    anchorPanel(healthArea, 'bottomLeft', this.hudScale);
     this.healthAreaEl = healthArea;
     healthArea.dataset['hud'] = 'health';
 
@@ -819,7 +1003,7 @@ export class HUDSystem {
       boxShadow: PANEL_BOX_SHADOW,
       minWidth: '132px',
     });
-    anchorPanel(ammoArea, 'bottomRight');
+    anchorPanel(ammoArea, 'bottomRight', this.hudScale);
     this.ammoAreaEl = ammoArea;
     ammoArea.dataset['hud'] = 'ammo';
 
@@ -877,7 +1061,10 @@ export class HUDSystem {
     });
     // Sits BELOW the editor badge rather than on top of it: both are
     // top-left, and the badge is the one that must never be covered.
-    Object.assign(this.debugEl.style, { top: HUD_GUTTER_STACK, left: HUD_GUTTER });
+    Object.assign(this.debugEl.style, {
+      top: scaleCssText(HUD_GUTTER_STACK, this.hudScale) as string,
+      left: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+    });
     this.debugEl.textContent = 'FPS: --';
     this.root.appendChild(this.debugEl);
 
@@ -908,7 +1095,7 @@ export class HUDSystem {
       fontFamily: OGUI.font,
       boxShadow: PANEL_BOX_SHADOW,
     });
-    anchorPanel(this.playerListEl, 'topRight');
+    anchorPanel(this.playerListEl, 'topRight', this.hudScale);
     // Named like the other `_hud_*` anchors so the corner budget can be asserted
     // from outside — `test/client/engine/ui/HUDCornerBudget.test.ts` reads this
     // element and the ADMIN button together, because a budget only held by two
@@ -930,7 +1117,10 @@ export class HUDSystem {
       pointerEvents: 'none',
     });
     // Below the player list, which is what occupies the top-right corner.
-    Object.assign(this.runtimePanelHostEl.style, { top: HUD_GUTTER_STACK, right: HUD_GUTTER });
+    Object.assign(this.runtimePanelHostEl.style, {
+      top: scaleCssText(HUD_GUTTER_STACK, this.hudScale) as string,
+      right: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+    });
     this.root.appendChild(this.runtimePanelHostEl);
 
     // ── Centre-top: notification
@@ -954,7 +1144,7 @@ export class HUDSystem {
       pointerEvents: 'none',
       maxWidth: 'min(520px, 60vw)',
     });
-    anchorPanel(this.notificationEl, 'centerTop');
+    anchorPanel(this.notificationEl, 'centerTop', this.hudScale);
     this.root.appendChild(this.notificationEl);
 
     // ── Play layer: round timer + kills (top-centre)
@@ -963,7 +1153,7 @@ export class HUDSystem {
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       gap: '2px', pointerEvents: 'none',
     });
-    anchorPanel(this.playLayerEl, 'topCenter');
+    anchorPanel(this.playLayerEl, 'topCenter', this.hudScale);
     const timerEl = this._el('div', {
       color: t.text, fontSize: '16px', fontWeight: 'bold',
       letterSpacing: '4px',
@@ -1006,7 +1196,7 @@ export class HUDSystem {
       display: 'none',
       boxShadow: PANEL_BOX_SHADOW,
     });
-    anchorPanel(this.editorBadgeEl, 'topLeft');
+    anchorPanel(this.editorBadgeEl, 'topLeft', this.hudScale);
 
     const badgeHeading = this._el('div', { letterSpacing: '2px' });
     badgeHeading.textContent = 'Editor Mode';
@@ -1033,7 +1223,7 @@ export class HUDSystem {
       fontFamily: OGUI.font, display: 'none',
       boxShadow: PANEL_BOX_SHADOW,
     });
-    anchorPanel(this.spectatorBannerEl, 'centerTop');
+    anchorPanel(this.spectatorBannerEl, 'centerTop', this.hudScale);
     this.root.appendChild(this.spectatorBannerEl);
 
     // ── Team bar: coloured accent line above health bar
@@ -1044,8 +1234,38 @@ export class HUDSystem {
       transition: `background ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
     });
     // Directly above the health panel, matching its width and its left gutter.
-    Object.assign(this.teamBarEl.style, { bottom: '86px', left: HUD_GUTTER });
+    Object.assign(this.teamBarEl.style, {
+      bottom: scaleCssText('86px', this.hudScale) as string,
+      left: scaleCssText(HUD_GUTTER, this.hudScale) as string,
+    });
     this.root.appendChild(this.teamBarEl);
+
+    // ── Centre-bottom: XP bar (current/max for the level, HUD-003)
+    this.xpBar = this._el('div', {
+      position: 'fixed', bottom: '148px', left: '50%',
+      transform: 'translateX(-50%)',
+      display: 'flex', flexDirection: 'column',
+      alignItems: 'center', gap: '4px',
+    });
+    this.xpText = this._el('div', {
+      color: OGUI.textSec, fontSize: '9px', letterSpacing: '1px',
+      fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+    });
+    this.xpText.textContent = '';
+    this.xpBar.appendChild(this.xpText);
+    const xpTrack = this._el('div', {
+      width: '200px', height: '4px', background: t.background,
+      border: `1px solid ${OGUI.borderDim}`, borderRadius: OGUI_RADIUS.sm,
+      overflow: 'hidden', position: 'relative',
+    });
+    this.xpFill = this._el('div', {
+      position: 'absolute', top: '0', left: '0',
+      height: '100%', width: '0%', background: XP_BAR_FILL,
+      transition: `width ${OGUI_MOTION.base} ${OGUI_MOTION.ease}`,
+    });
+    xpTrack.appendChild(this.xpFill);
+    this.xpBar.appendChild(xpTrack);
+    this.root.appendChild(this.xpBar);
 
     document.body.appendChild(this.root);
 
@@ -1202,6 +1422,40 @@ export class HUDSystem {
 
   // ─── Mode helpers ──────────────────────────────────────────────────────────
 
+  /**
+   * Centred XP bar (HUD-003). Reads the LOCAL player's `exp` + `level` from the
+   * authoritative `game.players` roster — the same roster the scoreboard reads —
+   * and turns the cumulative XP total into "progress within the current level"
+   * via the shared progression curve (`xpThresholdForLevel`), never a second copy
+   * of the numbers. `current = exp − floor(level)`, `max = floor(level+1) − floor(level)`.
+   */
+  private _updateXP(): void {
+    if (!this.xpFill || !this.xpText) return;
+    const raw = this.stateManager?.get?.('game.players');
+    // Guard the shape: this fires on EVERY `game.players` change, including the
+    // intermediate states before the roster is an array, and a throw here would
+    // take down the whole HUD rather than just leaving the bar empty.
+    const players: Array<{ id: string; level: number; exp: number }> = Array.isArray(raw) ? raw : [];
+    const me = players.find((p) => p.id === this.playerId);
+    if (!me || !Number.isFinite(me.level) || !Number.isFinite(me.exp)) {
+      this.xpText.textContent = '';
+      this.xpFill.style.width = '0%';
+      return;
+    }
+    const level = Math.max(1, Math.min(PROGRESSION_MAX_LEVEL, Math.floor(me.level)));
+    const exp = Math.max(0, Math.floor(me.exp));
+    const floor = xpThresholdForLevel(level);
+    const atCap = level >= PROGRESSION_MAX_LEVEL;
+    const ceil = xpThresholdForLevel(Math.min(level + 1, PROGRESSION_MAX_LEVEL));
+    const cur = Math.max(0, exp - floor);
+    const max = Math.max(1, ceil - floor);
+    const frac = atCap ? 1 : Math.min(1, cur / max);
+    this.xpFill.style.width = `${frac * 100}%`;
+    this.xpText.textContent = atCap
+      ? `LV ${level} · MAX`
+      : `LV ${level} · ${Math.round(cur)} / ${Math.round(max)} XP`;
+  }
+
   private _applyMode(): void {
     if (!this.root) return;
     const isPlay  = this.playerMode === 'play';
@@ -1240,6 +1494,7 @@ export class HUDSystem {
     showPlay(this.playerListEl,     isPlay || isSpec);
     showPlay(this.damageFlashEl,    isPlay || isSpec);
     showPlay(this.atmosphereEl,     isPlay || isSpec);
+    showPlay(this.xpBar,            isPlay);
 
     // The archetype badge is the one element whose visibility depends on BOTH
     // the mode and whether an archetype was ever set, so `_applyMode` owns it
@@ -1250,7 +1505,7 @@ export class HUDSystem {
 
     if (isEdit) this._updateEditorBadge();
     if (isSpec) this._updateSpectatorBanner();
-    if (isPlay) { this._updatePlayLayer(); this._updateTeamBar(); }
+    if (isPlay) { this._updatePlayLayer(); this._updateTeamBar(); this._updateXP(); }
 
     if (this.root) this.root.style.display = (isShown && this.visible) ? 'block' : 'none';
   }
@@ -1522,6 +1777,11 @@ export class HUDSystem {
     this.unsubs.push(this.stateManager.subscribe('hud.visible', (value) => {
       this._applyVisibilityState(Boolean(value));
     }));
+    // HUD-003: the XP bar reads the local player off the authoritative
+    // `game.players` roster, so it refreshes when that roster changes (level up,
+    // XP award, the roster first arriving).
+    this.unsubs.push(this.stateManager.subscribe('game.players', () => this._updateXP()));
+    this._updateXP();
 
     const currentMode = this._readStateValue('ui.hud.mode');
     if (currentMode !== undefined) {
@@ -1588,7 +1848,15 @@ export class HUDSystem {
 
   private _el(tag: string, styles: Partial<CSSStyleDeclaration>): HTMLDivElement {
     const el = document.createElement(tag) as HTMLDivElement;
-    Object.assign(el.style, styles);
+    // Every px value passes through the scale here — one choke point, so no
+    // panel can quietly opt out of auto-scaling by being built later. The
+    // whitelist keeps coordinates (`transform`, gradients) at design size; see
+    // `HUD_SCALABLE_PROPS`.
+    const target = el.style as unknown as Record<string, unknown>;
+    for (const [prop, value] of Object.entries(styles)) {
+      if (value === undefined || value === null) continue;
+      target[prop] = HUD_SCALABLE_PROPS.has(prop) ? scaleCssText(value as string | number, this.hudScale) : value;
+    }
     return el;
   }
 

@@ -30,6 +30,21 @@ import { poiseProfileFor } from '../feel/PoiseTaxonomy';
 // compile time, so the cycle with the system under refactor is harmless; a
 // separate `types` module would be cleaner but is not worth the churn yet.
 import type { DummyEnemy, DummyPhysicsSystemAdapter } from './DummyEnemySystem';
+import {
+  ATTACK_IDLE,
+  ATTACK_WIND_UP,
+  ATTACK_IMPACT,
+  ATTACK_RECOVERY,
+  ATTACK_WIND_UP_SECONDS,
+  ATTACK_IMPACT_SECONDS,
+  ATTACK_RECOVERY_SECONDS,
+  CAST_IDLE,
+  CAST_WIND_UP,
+  CAST_IMPACT,
+  CAST_RECOVERY,
+  CAST_WIND_UP_SECONDS,
+  CAST_RECOVERY_SECONDS,
+} from './DummyEnemySystem';
 
 /** Arm-pivot pose constants for the procedural "reaching toward the player" walk cycle. */
 const ARM_REACH_POSE = -Math.PI * 0.75;
@@ -607,6 +622,10 @@ const transform = dummy.visualEntity.getTransform();
           const visualMesh = dummy.visualMesh;
           if (visualMesh) {
             visualMesh.position.set(transform.position.x, transform.position.y, transform.position.z);
+
+            // Attack/Cast animation offsets
+            this.applyAttackAnimation(dummy, visualMesh, transform.rotation.y);
+            this.applyCastAnimation(dummy, visualMesh);
             // The lean needs a key, and a mob with no visual entity id has no mesh
             // to lean anyway.
             const leanKey = dummy.visualEntityId;
@@ -1010,5 +1029,76 @@ const transform = dummy.visualEntity.getTransform();
       }
     }
     return dummy.eyeMat ?? null;
+  }
+
+  /**
+   * Applies a forward lunge animation during melee attack wind-up and impact.
+   *
+   * The lunge peaks at the transition from wind-up to impact, giving the player
+   * a visual cue that the swing is committed. The offset is along the mob's
+   * facing direction (yaw), so it reads as the mob stepping into the swing.
+   */
+  private applyAttackAnimation(
+    dummy: DummyEnemy,
+    mesh: THREE.Object3D,
+    yaw: number,
+  ): void {
+    const phase = dummy.attackPhase ?? ATTACK_IDLE;
+    if (phase !== ATTACK_WIND_UP && phase !== ATTACK_IMPACT) return;
+
+    const timer = dummy.attackTimer ?? 0;
+    const windUpDuration = ATTACK_WIND_UP_SECONDS;
+    const impactDuration = ATTACK_IMPACT_SECONDS; // 0, instantaneous
+    const recoveryDuration = ATTACK_RECOVERY_SECONDS;
+
+    // Progress through wind-up (0 to 1), then a brief hold at impact
+    let progress: number;
+    if (phase === ATTACK_WIND_UP) {
+      // Wind-up: ease in (slow start, fast end) to sell the commitment
+      const t = 1 - timer / windUpDuration;
+      progress = t * t; // quadratic ease-in
+    } else {
+      // Impact: hold the peak briefly
+      progress = 1;
+    }
+
+    // Lunge distance: peak at ~0.35m forward, scaled by progress
+    const maxLunge = 0.35;
+    const lunge = maxLunge * progress;
+
+    // Apply along facing direction (yaw)
+    mesh.position.x += Math.sin(yaw) * lunge;
+    mesh.position.z += Math.cos(yaw) * lunge;
+  }
+
+  /**
+   * Applies an upward jump animation during ability cast wind-up and impact.
+   *
+   * The jump peaks at the transition from wind-up to impact, giving the player
+   * a visual cue that the cast is committed. The offset is purely vertical.
+   */
+  private applyCastAnimation(dummy: DummyEnemy, mesh: THREE.Object3D): void {
+    const phase = dummy.castPhase ?? CAST_IDLE;
+    if (phase !== CAST_WIND_UP && phase !== CAST_IMPACT) return;
+
+    const timer = dummy.castTimer ?? 0;
+    const windUpDuration = CAST_WIND_UP_SECONDS;
+    const impactDuration = 0.1; // brief impact frame
+
+    let progress: number;
+    if (phase === CAST_WIND_UP) {
+      // Wind-up: ease out (fast start, slow end) to sell the gather
+      const t = 1 - timer / windUpDuration;
+      progress = 1 - (1 - t) * (1 - t); // quadratic ease-out
+    } else {
+      // Impact: hold the peak briefly
+      progress = 1;
+    }
+
+    // Jump height: peak at ~0.4m up, scaled by progress
+    const maxJump = 0.4;
+    const jump = maxJump * progress;
+
+    mesh.position.y += jump;
   }
 }

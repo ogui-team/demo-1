@@ -11,6 +11,40 @@ file is updated.
 
 ---
 
+### `gpu/FrustumCuller.ts` — MEASURED, DO NOT WIRE AS THE CPU PATH
+
+Branchless SoA AABB cull with a population-count compaction, explicitly written
+as "the CPU fallback the WebGL2 path needs". That is the one part of the four
+that COULD have run today, so it was measured before being wired —
+`test/client/foundation/CullPrimitiveMeasurement.test.ts` drives the live
+`THREE.Frustum.intersectsSphere` path, the culler's `testAabb`, and the full
+`cullSoA` pass at the engine's real entry counts (665 / 8 169 / 15 512, the
+frontier figures from the 2026-10-10 chunking pass) and asserts the two
+implementations agree on every entry (they do — zero disagreements).
+
+The result (2026-10-15, Node/V8):
+
+| entries | live path | culler test | full cull pass | verdict |
+|---|---|---|---|---|
+| 665 | 0.016 ms | 0.037 ms | 0.043 ms | live ~2.2× faster |
+| 8 169 | 0.39 ms | 0.62 ms | 1.6 ms | live up to ~4× faster |
+| 15 512 | 0.82 ms | 1.40 ms | 1.18 ms | live ~1.7× faster |
+
+**The branchless shape loses to V8, not to a bug.** The theory in the module's
+docblock is that branches stop the loop vectorising; in practice V8 inlines
+`Plane.distanceToPoint` into the `intersectsSphere` call site, hoists the six
+plane reads behind inline caches, and the SoA indirection (24 indexed
+`Float32Array` loads per object through a computed `base`) costs more than the
+branch it removes. The live path is also already ~3× inside the
+`PerformanceBudgets.cullPassWarnMs` budget of 2.5 ms at every count measured.
+
+**So: do not wire it into `CullingSystem._updateFrustumCulling`.** It would
+halve the cull throughput for a frame time nobody is spending. Keep it as the
+WGSL's tested specification — that job it does well, and the parity assertion
+in the measurement is what keeps it honest.
+
+---
+
 ## Why they are not wired
 
 Each was built against a capability the repository does not have. All four were
@@ -18,7 +52,7 @@ verified against the current tree, not assumed:
 
 | module | needs | repo state |
 |---|---|---|
-| `gpu/StagingRingBuffer.ts` | a WebGPU device | **zero WebGPU.** No `navigator.gpu`, `GPUDevice`, `queue.writeBuffer`, `mapAsync` or `drawIndexedIndirect` outside this module's own tests. `three@0.152.2`, and `WebGPURenderer` landed in r167. `Renderer.ts:33` is `THREE.WebGLRenderer` unconditionally. |
+| `gpu/StagingRingBuffer.ts` | a WebGPU device | **zero WebGPU — with one probe.** No render path: `client/src/0-foundation/gpu/WebGPUDevice.ts` detects capability (`navigator.gpu` → adapter → device-or-null, never throws) and is imported by NOTHING, so no WebGPU surface exists to give the ring. No `queue.writeBuffer`, `mapAsync` or `drawIndexedIndirect` anywhere in production. `three@0.152.2`, and `WebGPURenderer` landed in r167. `Renderer.ts:33` is `THREE.WebGLRenderer` unconditionally. |
 | `gpu/IndirectDrawPlan.ts` | `drawIndexedIndirect` | same |
 | `gpu/GpuCullingWGSL.ts` | a compute pipeline + a shader loader | same, and there are **no `.wgsl`/`.glsl` files on disk at all** |
 | `CacheLine.ts` (half) | two threads writing one buffer | **zero `Atomics.` calls** outside this module. One `SharedArrayBuffer` exists (`BinaryTraceCoordinator.ts:44`) but it has a single writer and no worker. |
@@ -197,7 +231,7 @@ numbers:
 
 | claim | re-measured |
 |---|---|
-| "zero WebGPU in production" | confirmed — `navigator.gpu`, `GPUDevice`, `drawIndexedIndirect`, `mapAsync(` have **zero** hits outside this manifest's own modules |
+| "zero WebGPU in production" | confirmed — `navigator.gpu`, `GPUDevice`, `drawIndexedIndirect`, `mapAsync(` have **zero** hits outside this manifest's own modules and the capability probe, which is imported by nothing |
 | `Renderer.ts:33` is `WebGLRenderer` | confirmed, though the line moved: it is `2-systems/render/Renderer.ts:12` |
 | no `.wgsl` files on disk | confirmed — the WGSL is a string inside `GpuCullingWGSL.ts`, so the shader has no loader to be found |
 | `CullingSystem` "runs at 10 Hz" | confirmed — `EngineBootstrapCore.ts:219` and `EngineBootstrapper.ts:214` both construct `new CullingSystem(camera, scene, 0.1)` |

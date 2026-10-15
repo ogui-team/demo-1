@@ -25,6 +25,7 @@ import {
 } from '@shared/contracts';
 import type { AttributeModifier } from '../../2-systems/gameplay/systems/gas/CombatTypes';
 import type { EntityAttributeStore } from '../../2-systems/gameplay/systems/gas/AttributeContainer';
+import { isSkillTreeKey } from '../runtime/foundation/DebugKeyPredicates';
 import {
   loadSelectedCharacterId,
   type ServerCharacterEntry,
@@ -111,8 +112,16 @@ export class SkillPanel {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       // T, not K: K unlocks the mouse cursor for debug clicking, so the skill tree would fight
-      // the debugger for the same key. T is free on the frontier keymap.
-      if (event.key === 't' || event.key === 'T') {
+      // the debugger for the same key.
+      //
+      // The key itself is the player's `skill_tree` BINDING, read through
+      // `isSkillTreeKey` → the binding store. The engine's debug torch used to
+      // own the same key, so one press fired both handlers — the tree opened
+      // and the torch flipped, and no error said so. The torch took Shift+T
+      // (a debug binding, not the player's to move); the tree took the store,
+      // so a rebind moves the handler with the settings row and the touch
+      // button instead of leaving all three disagreeing.
+      if (isSkillTreeKey(event)) {
         event.preventDefault();
         this.toggle();
       } else if (event.key === 'Escape' && this.open) {

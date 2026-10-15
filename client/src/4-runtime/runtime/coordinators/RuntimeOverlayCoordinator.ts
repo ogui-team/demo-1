@@ -27,6 +27,8 @@ import type { StatusMovementDebugPanel } from '../../diagnostics/debug/StatusMov
 import type { EditorMenu } from '../../editor/EditorMenu';
 import type { RuntimeAuxiliaryAssembly } from '../RuntimeAuxiliaryAssembly';
 import type { ClientWorldRuntimeCoordinator } from './ClientWorldRuntimeCoordinator';
+import { startDayNightCycle, readDayNightOptions } from './DayNightCycleRuntime';
+import { startAtmosphericSky, readAtmosphericSkyOptions } from './AtmosphericSkyRuntime';
 // Type-only, so it erases at compile time and adds no runtime edge to the
 // spawning system. Imported rather than restated: the inline copy of this shape
 // is what drifted out of sync with the implementation in the first place.
@@ -285,16 +287,47 @@ export class RuntimeOverlayCoordinator {
   }
 
   startRuntimeUi(): void {
-    const fullscreenParam = new URLSearchParams(this.config.search).get('fullscreen')?.toLowerCase();
-    const fullscreenDisabled = fullscreenParam === '0'
-      || fullscreenParam === 'false'
-      || fullscreenParam === 'off';
-    if (!fullscreenDisabled) {
-      this.requestBrowserFullscreen();
-    } else {
-      console.info('[RuntimeOverlayCoordinator] Browser fullscreen disabled by URL parameter');
-    }
+    // INIT-001: fullscreen is NEVER requested at startup. Automatic fullscreen
+    // is a user-gesture-only capability: the browser rejects an unsolicited
+    // request, and the old fallback that retried on the first pointerdown/keydown
+    // hijacked the player's very first interaction of the session to grab their
+    // viewport. The only path into fullscreen is now `DisplayController`'s
+    // gesture-gated `requestFullscreen()` (client/src/2-systems/render), called
+    // from whatever settings or menu control the player invokes.
     this.installRoundPhaseBanner();
+    // Day/night cycle — OPT-IN via `?daynight=1` (and `?daynight_speed=<n>`).
+    // Off by default so no session changes unless a world asks for it; deterministic
+    // (driven by the fixed game-loop delta, not wall clock); unsubscribed on dispose
+    // so a rebuilt engine does not leave a second driver running.
+    //
+    // Stood down when the atmospheric sky is enabled: the sky's world tandem already
+    // drives the same sun/moon directions through the same shared model
+    // (`computeSunMoonDirections`), and TWO writers of one value is how a brighter
+    // one starts overwriting a darker one mid-frame — the "later pass silently
+    // undid it" shape in AGENTS.md §3. One writer at a time, chosen here.
+    const dayNight = readDayNightOptions(this.config.search);
+    const skyEnabled = readAtmosphericSkyOptions(this.config.search).enabled;
+    if (dayNight.enabled && skyEnabled) {
+      console.info(
+        '[RuntimeOverlayCoordinator] ?daynight=1 + ?sky=1 both set: the plain day/night driver is stood '
+        + 'down, because the sky tandem drives the same shared sun/moon model (one writer).',
+      );
+    } else if (dayNight.enabled) {
+      this.runtimeDisposers.push(startDayNightCycle(dayNight));
+    }
+    // Atmospheric night sky + volumetric clouds — OPT-IN via `?sky=1`
+    // (`?sky_weather=<id>&sky_time=<0..1>&sky_moon=<0..1>`). Off by default; the dome
+    // is camera-anchored (floating-origin safe) and its teardown runs on dispose.
+    // `startAtmosphericSky` ALSO starts the world-lighting tandem (fog, background,
+    // ambient, the world directional aimed at the shared sun/moon model) — the two
+    // halves of the atmosphere are one feature and one writer, see the docblock on
+    // `startWorldAtmosphere`.
+    this.runtimeDisposers.push(startAtmosphericSky({
+      ...readAtmosphericSkyOptions(this.config.search),
+      reportDarkness: (darkness) => {
+        this.config.worldRuntime?.getEnvironmentController()?.reportTandemDarkness(darkness);
+      },
+    }));
     // Establish the initial app state before lazy UI loading can race debug autostart.
     if (this.config.engineController.is('boot')) {
       Engine.setAppState('menu');
@@ -324,29 +357,6 @@ export class RuntimeOverlayCoordinator {
       // TITAN bootloader fades out — no ESC press required on first load.
       coordinator.show();
     }, 'startRuntimeUi');
-  }
-
-  private requestBrowserFullscreen(): void {
-    if (typeof document === 'undefined' || typeof document.documentElement.requestFullscreen !== 'function') {
-      return;
-    }
-
-    const request = (): void => {
-      if (document.fullscreenElement) return;
-      void document.documentElement.requestFullscreen().catch(() => {
-        // Browsers require a user gesture for fullscreen. The gesture fallback
-        // below retries once on the first interaction without interrupting boot.
-      });
-    };
-
-    request();
-    const retry = (): void => {
-      request();
-      window.removeEventListener('pointerdown', retry);
-      window.removeEventListener('keydown', retry);
-    };
-    window.addEventListener('pointerdown', retry, { once: true, passive: true });
-    window.addEventListener('keydown', retry, { once: true });
   }
 
   registerLazyBindings(): void {

@@ -522,13 +522,21 @@ export class MultiplayerRuntimeCoordinator {
         const kernelBridge = this.worldRuntime.getKernelBridge?.();
         const handle = kernelBridge?.getPlayerHandle(runtimePlayerId);
         if (kernelBridge && handle != null && kernelBridge.enqueueMoveCommand) {
+          // Analog magnitude scales the kernel's direction components the
+          // same way the movement solver scales speed: a half-deflected
+          // stick asks for half speed here, there, and on the server. Absent
+          // magnitude (keyboard) is 1, not 0 — see `virtualStickMath`.
+          const magnitude = typeof movementInput.moveMagnitude === 'number'
+            && Number.isFinite(movementInput.moveMagnitude)
+            ? Math.min(1, Math.max(0, movementInput.moveMagnitude))
+            : 1;
           kernelBridge.enqueueMoveCommand({
             seq: Math.floor(Engine.time.now()),
             timestamp: Engine.time.now(),
             playerId: runtimePlayerId,
-            moveX: movementInput.right ? 1 : movementInput.left ? -1 : 0,
+            moveX: (movementInput.right ? 1 : movementInput.left ? -1 : 0) * magnitude,
             moveY: movementInput.jump ? 1 : 0,
-            moveZ: movementInput.backward ? 1 : movementInput.forward ? -1 : 0,
+            moveZ: (movementInput.backward ? 1 : movementInput.forward ? -1 : 0) * magnitude,
             speed: 6,
           });
         }

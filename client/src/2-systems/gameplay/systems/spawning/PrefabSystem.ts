@@ -21,6 +21,7 @@ import { PickupComponent, createPickupComponent } from '../components/PickupComp
 import type { InteractableComponent } from '../components/InteractableComponent';
 import { createInteractableComponent } from '../components/InteractableComponent';
 import { hasAsset, invalidateAsset, listRegisteredAssets } from '@engine/2-systems/gameplay/systems/assets/AssetRegistry';
+import { resolvePrefabVisualSource } from '@engine/2-systems/gameplay/systems/assets/PrefabVisualSource';
 import {
   getSurfaceSwatch,
   resolveSurfaceFamily,
@@ -1177,11 +1178,13 @@ export class PrefabSystem {
       // because they declare `assetKey` and no composite, so the enemies lost to
       // theirs while looking exactly as designed.
       //
-      // Gated on `hasAsset` rather than on the key's presence, because an
-      // unresolvable key would render the grey wireframe fallback instead of the
-      // composite silhouette that was already there — one broken export
-      // degrading a whole ensemble rather than one model.
-      const assetPreferred = prefab.assetKey !== undefined && hasAsset(prefab.assetKey);
+      //
+      // The rule now lives in `resolvePrefabVisualSource`, which the frontier
+      // pack presenter also calls. It was written out inline here, and the
+      // presenter answered the same question differently — which is how a mob
+      // could be a detailed model in singleplayer and a six-box rig online. One
+      // rule, one place.
+      const assetPreferred = resolvePrefabVisualSource(prefab).kind === 'model';
       if (!assetPreferred && prefab.compositeMesh?.length) {
         components.push(createRenderComponent(
           'composite',

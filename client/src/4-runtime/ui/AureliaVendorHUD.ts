@@ -1,5 +1,6 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { isActionBindingActive, keyCapForAction } from '@engine/0-foundation/foundation/KeybindingStore';
 import {
   AURELIA_SKILLS,
   type AureliaEconomyService,
@@ -88,8 +89,8 @@ export class AureliaVendorHUD {
 
     // ── A CLOSE KEY, because the panel advertised one and had none ──────────
     //
-    // The panel's own button says "Close [E]" and there was no `E` handler
-    // anywhere in this class. Walking away was the ONLY way to close it — which
+// The panel's own button names the interact key and there was no handler
+// anywhere in this class. Walking away was the ONLY way to close it — which
     // became a real trap the moment the smith moved near the player spawn, since
     // you then start the game looking at a shop you cannot dismiss.
     //
@@ -100,7 +101,11 @@ export class AureliaVendorHUD {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!this.openVendor) return;
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key !== 'e' && event.key !== 'E') return;
+      // The interact binding, read from the store — the same key the director
+      // opens the shop with and the same one every frontier panel's close
+      // path answers to. A literal here closed the shop on a key the player
+      // may have unbound and refused the one they moved it to.
+      if (!isActionBindingActive(event, 'interact')) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       this.requestClose();
@@ -203,8 +208,12 @@ export class AureliaVendorHUD {
     if (!this.goldHud) return;
     const snapshot = this.economy.getSnapshot();
     const learned = snapshot.learnedSkillIds.length;
+    // HUD-002: gold is an integer currency; never render its internal float. The
+    // tester read "63.141333 HP" off this counter — a raw float wearing an
+    // HP-shaped slot. Round it, and keep GOLD as the leading, unambiguous label.
+    const gold = Math.round(snapshot.gold);
     this.goldHud.textContent =
-      `GOLD ${snapshot.gold}   ·   ${snapshot.enemiesFarmed} felled`
+      `GOLD ${gold}   ·   ${snapshot.enemiesFarmed} felled`
       + (learned > 0 ? `   ·   ${learned} skill${learned === 1 ? '' : 's'}` : '');
   }
 
@@ -249,7 +258,7 @@ export class AureliaVendorHUD {
       transition: 'background 0.1s, color 0.1s',
     });
     closeX.textContent = '✕';
-    closeX.title = 'Close (E)';
+    closeX.title = `Close (${keyCapForAction('interact')})`;
     closeX.addEventListener('mouseenter', () => {
       closeX.style.background = 'rgba(255,255,255,0.1)';
       closeX.style.color = '#fff';
@@ -293,7 +302,10 @@ export class AureliaVendorHUD {
     root.appendChild(note);
 
     const close = document.createElement('button');
-    close.textContent = 'Close  [E]';
+    // The label names the LIVE binding, so a player who moved "pick up /
+    // interact" sees the key that actually closes the shop. The literal
+    // "[E]" used to promise a key that stopped working the moment it moved.
+    close.textContent = `Close  [${keyCapForAction('interact')}]`;
     close.style.cssText = `${STYLE.buy};margin-top:14px;`;
     close.addEventListener('click', () => this.requestClose());
     root.appendChild(close);
@@ -448,7 +460,8 @@ export class AureliaVendorHUD {
 /** Convenience export so callers can display the persistent gold readout. */
 export function getAureliaGoldHudText(economy: AureliaEconomyService): string {
   const snapshot = economy.getSnapshot();
-  return `GOLD ${snapshot.gold}`;
+  // HUD-002: integer currency, rounded for display — no raw float in the HUD.
+  return `GOLD ${Math.round(snapshot.gold)}`;
 }
 
 /** True when the local player is standing inside a vendor's interaction ring. */

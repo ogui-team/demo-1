@@ -2,6 +2,7 @@ import type { Group } from 'three';
 import { AURELIA_FRONTIER_MAP_ID, hostGameModeForMap } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { InGamePlayerMode } from './InGameModePanel';
@@ -112,6 +113,14 @@ interface UICompositionCoordinatorConfig {
   rendererRebind?: {
     bindSceneRootToViewport: (sceneRootId: string, viewportId: string) => Promise<boolean>;
   };
+  /**
+   * UI-002 pause-menu hooks. Invoked when Escape opens/closes the menu DURING a
+   * live match so the runtime pauses the game loop and hides the first-person
+   * viewmodel. Implemented by the bootstrap, which owns the world runtime; the
+   * coordinator never reaches into the world itself.
+   */
+  pauseGameplay?: () => void;
+  resumeGameplay?: () => void;
   inGamePanel: {
     client: MultiplayerClient;
   };
@@ -322,21 +331,20 @@ export class UICompositionCoordinator {
         this.suppressNextEscapeKeyupOpen = true;
         return;
       }
-      if (event.key === 'Escape' && !this.isMenuVisible()) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.show();
-        return;
-      }
+      // NOTE: opening the menu on Escape is deliberately NOT done here on keydown.
+      // It lives in the window `keyup` handler below, which is pointer-lock aware.
+      // Opening on keydown forced a `preventDefault()` that suppressed the
+      // browser's own Escape→release-pointer-lock action, so the first press opened
+      // a menu the player still could not click (pointer still captured) and the
+      // second press was needed. The keyup handler opens after the lock is gone.
       if (event.key === 'F1') {
         event.preventDefault();
         this.toggleMainMenu();
       }
-      if ((event.key === 'o' || event.key === 'O') && this.config.keyboard.isInGame()) {
+      if (isActionBindingActive(event, 'mode_panel') && this.config.keyboard.isInGame()) {
         event.preventDefault();
         void this.toggleInGameModePanel();
-      }
-      if (event.key === 'p' || event.key === 'P') {
+      }      if (isActionBindingActive(event, 'editor_toggle')) {
         event.preventDefault();
         if (event.repeat) {
           return;
@@ -364,7 +372,7 @@ export class UICompositionCoordinator {
         return;
       }
       this.pendingEscapeMenuOpen = false;
-      this.show();
+      this.show({ asPauseMenu: true });
     };
 
     this.pointerLockChangeHandler = () => {
@@ -383,7 +391,7 @@ export class UICompositionCoordinator {
         return;
       }
       this.pendingEscapeMenuOpen = false;
-      this.show();
+      this.show({ asPauseMenu: true });
     };
 
     this.toggleEditorPlayHandler = () => {
@@ -466,14 +474,18 @@ export class UICompositionCoordinator {
     });
   }
 
-  show(): void {
+  show(options?: { asPauseMenu?: boolean }): void {
     // If the menu is already visible, avoid pushing a redundant show() that would
     // flash the DOM or confuse the state machine.
     if (this.mainMenu?.isVisible()) return;
     this.wantsMainMenuVisible = true;
     void this.ensureMainMenu().then((menu) => {
       if (this.wantsMainMenuVisible) {
-        menu.show();
+        // UI-002: any menu opened while gameplay is active is a pause overlay, not
+        // the front-end menu. Escape passes this explicitly; every other in-game
+        // open (F1, autostart) inherits it from the input context, and the boot
+        // menu — where `isInGame()` is false — still gets the vista backdrop.
+        menu.show({ asPauseMenu: options?.asPauseMenu ?? this.config.keyboard.isInGame() });
       }
     }).catch((error) => {
       console.error('[UICompositionCoordinator] Failed to load MainMenu', error);
@@ -708,6 +720,12 @@ export class UICompositionCoordinator {
     menu.setBackdropComposition((composition) => {
       getLoginVista()?.setComposition(composition);
     });
+    // UI-002: an in-game Escape pause delegates the loop pause + viewmodel hide to
+    // the boot layer through these handlers, keeping the menu free of world refs.
+    menu.setPauseHandlers(
+      () => this.config.pauseGameplay?.(),
+      () => this.config.resumeGameplay?.(),
+    );
     menu.onFreeplay(() => {
       this.primeGameplayPointerCapture();
       this.config.mainMenu.onFreeplay();

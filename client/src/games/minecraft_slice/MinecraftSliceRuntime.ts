@@ -26,6 +26,7 @@
 import * as THREE from 'three';
 
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import { getCamera } from '@engine/2-systems/render/Camera';
 import { getScene } from '@engine/2-systems/render/Scene';
 
@@ -546,7 +547,7 @@ export class MinecraftSliceRuntime {
       // While the craft panel is open only its own keys get through. WASD must
       // not walk the player around behind a modal screen, and Escape is left to
       // the engine so it still opens the menu.
-      const isPanelKey = event.code === 'KeyE';
+      const isPanelKey = isActionBindingActive(event, 'interact');
       if (this.craftOpen && !isPanelKey) return;
 
       this.pressed.add(event.code);
@@ -563,7 +564,7 @@ export class MinecraftSliceRuntime {
       // off the recipe list — are items that exist and do nothing, which is worse
       // than not having them.
       if (event.code === 'KeyF') { this.eatBestFood(); return; }
-      if (event.code === 'KeyE') {
+      if (isActionBindingActive(event, 'interact')) {
         this.toggleCraftPanel();
         return;
       }
