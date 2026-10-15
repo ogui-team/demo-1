@@ -446,7 +446,7 @@ export class MountSystem {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!this.config.isEnabled()) return;
-<<<<<<< HEAD
+
       if (e.key !== 'z' && e.key !== 'Z') return;
       this.toggle();
     };
