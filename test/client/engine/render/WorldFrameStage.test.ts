@@ -257,22 +257,15 @@ describe('both live entry points render through the shared stage', () => {
     expect(text).toContain('collectExternalRenderPasses()');
   });
 
-  it('renders the CrunchyModern branch through the stage, with the external passes', () => {
-    // The actual bug: the branch used to draw `scene` and nothing else. The
-    // region is extracted between the branch marker and its composite call,
-    // with the semicolon form, because the branch's own docblock mentions the
-    // un-suffixed call a paragraph earlier.
+  it('has no CrunchyModern branch left that could hand-write the sequence', () => {
+    // The branch that used to draw `scene` and nothing else — skipping the 2D
+    // layer passes and the origin window — was retired with its pipeline. This
+    // is a NEGATIVE guard on the core bootstrap: a future second render path
+    // that hand-writes its composite instead of going through the stage fails
+    // here the moment its marker reappears.
     const text = readFileSync(BOOTSTRAP, 'utf8');
-    const branchStart = text.indexOf('if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget)');
-    expect(branchStart, 'the CrunchyModern branch marker moved — this guard is no longer testing anything').toBeGreaterThan(-1);
-    const composite = text.indexOf('crunchyModernPipeline.update();', branchStart);
-    expect(composite, 'the crunchy composite call moved — this guard is no longer testing anything').toBeGreaterThan(branchStart);
-    const branch = text.slice(branchStart, composite);
-
-    expect(branch).toContain('renderWorldFrameInto({');
-    // The 2D layer passes the branch was missing.
-    expect(branch).toContain('externalPasses: collectExternalRenderPasses()');
-    // And the stage still runs inside the origin window.
-    expect(branch).toContain('offsetEntityRootForRenderWindow(scene, origin)');
+    expect(text).not.toContain('useCrunchyModernPipeline');
+    expect(text).not.toContain('crunchyModernPipeline');
+    expect(text).not.toContain('baseSceneRenderTarget');
   });
 });

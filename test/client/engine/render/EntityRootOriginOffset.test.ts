@@ -1,5 +1,5 @@
 /**
- * The entity root's render-window displacement, and the THREE call sites that
+ * The entity root's render-window displacement, and the call sites that
  * must all apply it.
  *
  * THE BUG THIS LOCKS
@@ -8,7 +8,7 @@
  * frame and the entity meshes are world-space children of `entityRoot`, so the
  * group carries the same `-origin` translation during every window.
  * `Renderer.render()` and `PS1RenderingPipeline.render()` each opened with
- * that translation, hand-written, and the THIRD entry point — the CrunchyModern
+ * that translation, hand-written, and a THIRD entry point — the CrunchyModern
  * branch in `EngineBootstrapCore` — opened the window, rendered the world and
  * never translated the root at all. Nothing type-checked it: the branch looks
  * complete, the terrain is rebased by a different mechanism
@@ -16,10 +16,10 @@
  * at spawn and appears only after the first rebase past the band, as player and
  * mobs displaced by the player's own distance from spawn.
  *
- * Three hand-written copies of one window application is the cause; the module
- * exists so there is one implementation. The behavioural cases below pin the
- * implementation; the structural cases at the bottom pin the CALL SITES, because
- * a fourth path hand-writing its own copy is how the next one goes missing.
+ * The CrunchyModern pipeline has since been deleted (one render path, the PS1
+ * pipeline), which retired the third call site rather than fixing it — so the
+ * guard below pins the removal, and the PS1 case pins the surviving call site.
+ * A fourth path hand-writing its own copy is how the next one goes missing.
  */
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
@@ -160,37 +160,15 @@ describe('all three render entry points apply the entity root offset', () => {
     expect(text).toContain('restoreEntityRootAfterRenderWindow(displacedEntityRoot)');
   });
 
-  it('calls both halves of the offset in the CrunchyModern branch', () => {
-    // The one that was missing. The region is extracted between the branch
-    // marker and its composite call so a future edit that moves the window
-    // application out of the branch cannot pass by accident.
+  it('has no third hand-written copy: the CrunchyModern branch stays deleted', () => {
+    // The branch that used to open a render window without translating the root
+    // was retired with the pipeline itself. This is a NEGATIVE guard: if a
+    // future change reintroduces a second window-opening path in the core
+    // bootstrap, it must also apply the offset — and it cannot come back
+    // silently, because this case fails the moment the marker reappears.
     const text = source(BOOTSTRAP);
-    const branchStart = text.indexOf('if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget)');
-    expect(branchStart, 'the CrunchyModern branch marker moved — this guard is no longer testing anything').toBeGreaterThan(-1);
-    // With the semicolon: the branch's own docblock mentions the un-suffixed
-    // call a paragraph earlier, and a slice that ends at the comment would
-    // measure nothing.
-    const composite = text.indexOf('crunchyModernPipeline.update();', branchStart);
-    expect(composite, 'the crunchy composite call moved — this guard is no longer testing anything').toBeGreaterThan(branchStart);
-    const branch = text.slice(branchStart, composite);
-
-    expect(branch).toContain('origin.beginRenderFrame(activeCamera)');
-    expect(branch).toContain('offsetEntityRootForRenderWindow(scene, origin)');
-    expect(branch).toContain('restoreEntityRootAfterRenderWindow(displacedEntityRoot)');
-    // And the offset is applied AFTER the window opens and BEFORE the world
-    // stage draws, which is the only ordering that is correct: before the
-    // window the origin has not been read yet, after the world render the
-    // entities have already been drawn at the wrong place. The world stage is
-    // now `renderWorldFrameInto` (see WorldFrameStage); the string is what the
-    // branch calls, not a hand-inlined sequence.
-    expect(branch.indexOf('beginRenderFrame')).toBeLessThan(branch.indexOf('offsetEntityRootForRenderWindow'));
-    expect(branch.indexOf('offsetEntityRootForRenderWindow')).toBeLessThan(branch.indexOf('renderWorldFrameInto({'));
-    // And the restore is INSIDE the window's `finally`, not after it: a restore
-    // placed after `endRenderFrame` would run against a camera already back in
-    // world space, which is harmless for the root but leaves the ordering
-    // contract undocumented and free to drift.
-    const finallyIndex = branch.lastIndexOf('} finally {');
-    expect(finallyIndex).toBeGreaterThan(-1);
-    expect(branch.slice(finallyIndex)).toContain('restoreEntityRootAfterRenderWindow(displacedEntityRoot)');
+    expect(text).not.toContain('useCrunchyModernPipeline');
+    expect(text).not.toContain('crunchyModernPipeline');
+    expect(text).not.toContain('baseSceneRenderTarget');
   });
 });

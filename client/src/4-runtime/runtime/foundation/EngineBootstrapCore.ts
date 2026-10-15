@@ -9,12 +9,6 @@ import { beginGpuFrame, endGpuFrame } from '@engine/2-systems/render/GpuTimer';
 import { PS1RenderingPipeline, registerActivePipeline, unregisterActivePipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 import { ChunkSeedWorkerPool } from '@engine/1-kernel/core/workers/ChunkSeedWorkerPool';
-import {
-  DriverOcclusionPass,
-  collectOccluderCandidates,
-  isOcclusionPassRequested,
-  type OccluderCandidate,
-} from '@engine/2-systems/gameplay/systems/render/DriverOcclusionPass';
 import { EntityManager } from '@engine/4-runtime/runtime/BootstrapKit';
 import { EditorMenu } from '@engine/4-runtime/runtime/BootstrapKit';
 import { LightingSystem } from '@engine/2-systems/gameplay/systems/rendering/LightingSystem';
@@ -433,48 +427,22 @@ const engineScope = new ResourceScope();
     if (typeof window !== 'undefined') delete (window as any).__chunkSeedPool;
   });
 
-  // ── Dither-occlusion pass ────────────────────────────────────────────────
+  // ── Dither-occlusion pass — REMOVED on purpose ────────────────────────────
   //
   // The driver `EntityRenderer.setOcclusionVisibility` never had. Both halves
   // were finished and unconnected: `applyDitherOcclusionHook` installs the
   // uniform (default 1 = solid), and `feel/DitherOcclusion` holds the curve. The
   // old `feel/INTEGRATION.md` recorded this as "HOOK INSTALLED, DRIVER MISSING".
   //
-  // Both the renderer's `enableDitherOcclusion` flag and the pass itself are
-  // driven from ONE decision here, deliberately. If the hook were installed
-  // without a driver, every material would carry a `discard` branch and a
-  // uniform that nothing ever writes — pure cost, zero effect. If the driver ran
-  // without the hook, `setOcclusionVisibility` would return early on every
-  // entity because no material has the uniform. So they must be set together.
-  //
-  // Off unless `?occlusion=1`. An occlusion pass that mis-classifies hides
-  // geometry, and that failure is not local to this file — so it is opt-in, and
-  // the default leaves every uniform at exactly 1, which is bit-identical to
-  // the renderer as it behaved before the pass existed.
-  const occlusionPassEnabled = isOcclusionPassRequested();
-  entityRenderer.enableDitherOcclusion = occlusionPassEnabled;
-
-  const occlusionPass = new DriverOcclusionPass(entityRenderer, {
-    enabled: occlusionPassEnabled,
-    playerPosition: new THREE.Vector3(),
-  });
-
-  // Reused across frames. `collectOccluderCandidates` truncates it, so it holds
-  // at most one entry per mesh and never grows across the engine's lifetime.
-  const occlusionCandidates: OccluderCandidate[] = [];
-
-  if (typeof window !== 'undefined' && occlusionPassEnabled) {
-    (window as any).__occlusionPass = occlusionPass;
-  }
-
-  // A body that was faded out and is then pooled and reused would come back
-  // invisible. Restoring every tracked entity before teardown is what keeps the
-  // failure out of the object pool, where nobody would look for it.
-cleanupCallbacks.push(() => {
-    occlusionPass.resetAll();
-    entityRenderer.enableDitherOcclusion = false;
-    if (typeof window !== 'undefined') delete (window as any).__occlusionPass;
-  });
+  // It stayed wired (opt-in via `?occlusion=1`) until the render-loop merge
+  // deleted the `onUpdate` block that held its only tick. With the hook installed
+  // and no driver, every material would carry a `discard` branch and a uniform
+  // that nothing ever writes — pure cost, zero effect, which is the exact
+  // failure the co-located comment said the single-decision wiring existed to
+  // prevent. Rather than leave a feature that is one flag away from being
+  // silently expensive, it is removed here. If a future change rebuilds a real
+  // driver, the hook and the pass can be re-wired together as they were.
+  // No construction, no helper array, no window.__occlusionPass, no teardown.
 
   const renderUnsub = onRender(() => {
     const activeCamera = getCamera() ?? camera;
@@ -588,13 +556,10 @@ const context: EngineInternalContext = {
      systemWatchdog: null,
      controlTower: null,
      debugOverlay: null,
-     systemContext,
-     systemRegistry,
-     // useCrunchyModernPipeline: false,
-     // baseSceneRenderTarget,
-     renderingPipeline,
-     // crunchyModernPipeline,
-     renderOrigin: renderOriginHolder,
+      systemContext,
+      systemRegistry,
+      renderingPipeline,
+      renderOrigin: renderOriginHolder,
    };
 
   return {

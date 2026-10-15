@@ -92,18 +92,7 @@ import { initializeEditorUIOverlay } from '@engine/4-runtime/editor/ui/EditorUIO
 import { EngineConfig, EngineInstance, ContentPipelineAdapter, EngineInternalContext } from './EngineTypes';
 import { mountEngineGlobalProxy, mountGlobalDebugTools, unmountGlobalDebugTools, random } from '@engine/0-foundation/foundation/EngineGlobals';
 import { enableEditorRuntimeLifecycle, disableEditorRuntimeLifecycle, enablePlayRuntimeLifecycle, disablePlayRuntimeLifecycle, resolveInventoryPlayerId, getEngineMode } from './EngineLifecycleManager';
-import { isTorchToggleKey, isUnmodifiedKey } from './DebugKeyPredicates';
-
-/**
- * True when a keydown carries no modifier chord.
- *
- * RE-EXPORTED from `DebugKeyPredicates`, which owns the definition: this
- * module cannot be collected by a test (it pulls the whole engine at module
- * scope — see `systemRegistration.test.ts`), so a rule defined here would be
- * a rule nothing can pin. The torch-vs-skill-tree split it encodes lives in
- * that file's docblock.
- */
-export { isTorchToggleKey, isUnmodifiedKey } from './DebugKeyPredicates';
+import { isTorchToggleKey } from './DebugKeyPredicates';
 
 export interface EngineBootstrapResult {
   instance: EngineInstance;
