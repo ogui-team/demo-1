@@ -1,5 +1,5 @@
 import { EditorSelectionStore } from './EditorSelectionStore';
-import { editorInfo } from '../../editor/EditorLogger';
+import { editorInfo, editorError } from '../../editor/EditorLogger';
 
 interface HierarchyEntity {
   id: string;
@@ -720,9 +720,17 @@ export class HierarchyPanel {
             this.selectionStore.selectEntity(groupId, 'Group');
           }
         } else if (action.id === 'exportPrefab') {
-          const name = await this.exportSelectionAsPrefab?.([...this.selectedIds]);
-          if (name) {
-            editorInfo?.('[HierarchyPanel] Exported selection as prefab:', { name });
+          // Guarded: this listener is the file's only asynchronous one, and an
+          // unguarded await here would surface an export failure as an
+          // unhandled promise rejection with no callback context — every other
+          // branch in this dispatch is synchronous and safe by construction.
+          try {
+            const name = await this.exportSelectionAsPrefab?.([...this.selectedIds]);
+            if (name) {
+              editorInfo?.('[HierarchyPanel] Exported selection as prefab:', { name });
+            }
+          } catch (error) {
+            editorError('[HierarchyPanel] Export as prefab failed:', error);
           }
         } else if (action.id === 'ungroup') {
           this.ungroupEntity?.(targetId);
