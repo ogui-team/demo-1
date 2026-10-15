@@ -220,6 +220,40 @@ const GOLD_THROW_MIN_FILL = 0.2;
 const GOLD_THROW_MAX_FILL = 1.0;
 
 /**
+ * How long the gold-bag toolbar utility takes to charge from nothing to full.
+ *
+ * TEN SECONDS, and that is the whole balance of the mechanic. A click must be a
+ * real option — it throws a 20%-full bag 6 m — and a hold must be a commitment
+ * you can feel. Ten seconds is long enough that you cannot charge one inside a
+ * firefight without deciding to, and short enough that a player who is moving
+ * around a camp after a fight will actually do it.
+ *
+ * Halfway through the charge the fill is 60% of the purse and the reach is 16 m.
+ * The curve is LINEAR because a curve has to be explained and this one does not:
+ * every second you hold is worth a tenth of the whole.
+ */
+export const GOLD_BAG_CHARGE_SECONDS = 10;
+
+/**
+ * Charge fraction from how long the button has been held.
+ *
+ * The one place hold time becomes a number, so there is exactly one curve and
+ * every caller reports the same one. The toolbar draws it, the reticle reads it
+ * and `resolveThrow` consumes it — a charge bar that disagreed with the throw
+ * would be an interface lie, and the cheapest interface lie to avoid is a shared
+ * function.
+ *
+ * Negative time is clamped to zero rather than allowed to go negative: a bobbled
+ * pointer event can deliver a release timestamp before its own press on a frame
+ * boundary, and a negative charge flowing into `resolveThrow` would throw a bag
+ * worth LESS than a click.
+ */
+export function goldBagChargeFraction(heldSeconds: number): number {
+  if (!Number.isFinite(heldSeconds) || heldSeconds <= 0) return 0;
+  return Math.max(0, Math.min(1, heldSeconds / GOLD_BAG_CHARGE_SECONDS));
+}
+
+/**
  * Vertical launch speed, m/s, for the 55° arc.
  *
  * With gravity at ~9.8 that puts the flight time near 0.85 s at full speed, which
@@ -316,7 +350,7 @@ export interface FrontierGroundDropPorts {
    * thrower's hand and simply never appears to travel, which looks like the
    * object creator ignoring the spawn rather than like a missing port.
    */
-  updateTransform?(objectId: string, position: Vec3): void;
+  updateTransform?(objectId: string, position: Vec3, extra?: { rotation?: Vec3 }): void;
   /**
    * Ground height at a point, for the spill to bounce off.
    *
@@ -330,6 +364,22 @@ export interface FrontierGroundDropPorts {
   terrainHeightAt?(x: number, z: number): number;
   /** The local player's position, or null when there is no player yet. */
   getPlayerPosition(): Vec3 | null;
+  /**
+   * Where the local player is LOOKING FROM, for the coin sprite to face.
+   *
+   * Optional, and unlike most of these ports its absence is not a degraded mode
+   * but the cheapest baseline: the coin plane is drawn at its zero yaw, which is
+   * facing world +Z. From most angles on a first-person game that is a coin seen
+   * edge-on and therefore invisible, so a mode that forgets to wire this gets a
+   * bag whose coins the player cannot see. That is a real defect and it is worth
+   * a wiring, but it is a MISSING ROTATION rather than a broken system, which is
+   * why this is optional and not required.
+   *
+   * `getPlayerPosition()` alone cannot answer it. The player's capsule centre and
+   * their eye are a different number of metres apart, and a plane aimed at the
+   * wrong point is a plane aimed at the wrong place.
+   */
+  eyeSource?: () => Vec3 | undefined;
   grantGold(amount: number): number;
   /**
    * Puts a grid item in the player's bag.
@@ -369,6 +419,8 @@ const LOOT_MENU_REACH = 3.5;
 
 export class FrontierGroundDropSystem {
   private readonly ports: FrontierGroundDropPorts;
+  /** Resolved per frame; see the port declaration. */
+  private readonly eye: () => Vec3 | undefined;
   private readonly drops: GroundDrop[] = [];
   /** Reused across frames so the despawn sweep allocates nothing. */
   private readonly expiring: GroundDrop[] = [];
@@ -395,6 +447,11 @@ export class FrontierGroundDropSystem {
 
   constructor(ports: FrontierGroundDropPorts) {
     this.ports = ports;
+    // Bound once, not per bag. The coin billboard asks for the eye on every
+    // airborne bag on every frame, and a frontier with a full pack of thrown
+    // gifts would otherwise re-resolve an optional member access per bag per
+    // frame in a system whose diagnostic contract is that it allocates nothing.
+    this.eye = ports.eyeSource ?? (() => undefined);
   }
 
   dispose(): void {
@@ -778,6 +835,32 @@ export class FrontierGroundDropSystem {
       bag.z = bag.startZ + (bag.landingZ - bag.startZ) * t;
 
       this.ports.updateTransform?.(bag.objectId, { x: bag.x, y: bag.y, z: bag.z });
+
+      // The coin sprite turns to face the player, every frame, for free.
+      //
+      // `updateTransform` already delivers a position to the renderer; handing it
+      // the yaw at the same time is the same number of calls the frame was making
+      // before, so a billboard costs nothing at the call site and one `atan2` in
+      // the loop. Compared with a camera-facing mesh three.js would have to hold a
+      // list of and rotate each frame, this is the cheapest billboard available in
+      // this engine.
+      const eye = this.eye();
+      if (eye !== undefined) {
+        const dx = eye.x - bag.x;
+        const dz = eye.z - bag.z;
+        // A zero horizontal distance means the camera is directly above or below
+        // the bag, where `atan2(x, z)` is undefined and a NaN yaw silently drops
+        // the mesh from the scene. Skipping the update in that case leaves the
+        // last good yaw in place, which faces nowhere in particular and is fully
+        // visible — the opposite of the NaN outcome.
+        if (Math.abs(dx) > 1e-6 || Math.abs(dz) > 1e-6) {
+        this.ports.updateTransform?.(
+          bag.objectId,
+          { x: bag.x, y: bag.y, z: bag.z },
+          { rotation: { x: 0, y: Math.atan2(dx, dz), z: 0 } },
+        );
+      }
+      }
 
       if (bag.y <= totalDrop) {
         bag.landed = true;
@@ -1242,6 +1325,33 @@ function buildCoinBagDef(gold: number, position: Vec3): SpawnDef {
         emissive: GOLD_COLOR,
         emissiveIntensity: 0.35,
         castShadow: false,
+      }),
+      // The COIN SPRITES that ride with the bag.
+      //
+      // 2D, BILLBOARDED, AND FREE. Three properties, and the last one is why the
+      // shape is what it is: a plane with no shadow is one quad that the renderer
+      // can defeat with the corpus it already has, whereas a sphere per coin on
+      // top of the composite above doubles the mesh count of every bag in the world
+      // and the frontier drops a LOT of gold.
+      //
+      // Faces the camera by the one route this codebase already owns:
+      // `ObjectCreatorSystem.updateTransform` takes a rotation, and `stepThrownGold`
+      // calls it every frame for the airborne bag. So the yaw is recomputed per
+      // frame from the player's eye against the bag's own position, and a zero
+      // yaw (directly in front of or behind the plane) is left untouched because
+      // `atan2` is undefined at 0 distance and a NaN rotation silently vanishes a
+      // mesh in three.js — the exact class of bug AGENTS.md §3 warns about, where
+      // correct data produces a wrong scene with no error anywhere.
+      //
+      // Plane, not `THREE.Sprite`: the render component's `MeshType` union has no
+      // sprite variant, and adding one would touch the renderer, which is another
+      // agent's surface. A plane IS a 2D sprite by every property the ticket asks
+      // for.
+      createRenderComponent('plane', GOLD_COLOR, {}, {
+        castShadow: false,
+        receiveShadow: false,
+        emissive: GOLD_COLOR,
+        emissiveIntensity: 0.45,
       }),
       // THE INTERACTABLE IS FOR AIMING, NOT FOR TAKING.
       //

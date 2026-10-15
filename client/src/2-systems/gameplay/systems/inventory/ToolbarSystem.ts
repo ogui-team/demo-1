@@ -37,6 +37,7 @@ import { gameBus, getContext, onContextChange } from '@engine/1-kernel/core/publ
 import { OGUI, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import { GOLD_ITEM_ID } from '@shared/contracts';
 import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
+import { goldBagChargeFraction } from '../frontier/FrontierGroundDropSystem';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -72,6 +73,20 @@ const PHYSGUN_ITEM = 'physgun_tool';
  * file and the hotkey strip cannot drift into overlapping.
  */
 const TOOLBAR_BOTTOM = '26px';
+
+/**
+ * The catalog id of the gold bag the player throws.
+ *
+ * This is a TOOL, not currency, and that distinction is the whole reason it can
+ * sit in a slot at all. Gold is a counter now and never enters a cell — but a
+ * gold BAG is an object a player carries, and the frontier grants it as a
+ * `misc` item that the toolbar's eligibility filter already accepts.
+ *
+ * The item is NOT the money. `GOLD_ITEM_ID` (the five coin denominations) is
+ * excluded from the toolbar by id in `isEligibleToolbarItem`, and this is a
+ * different id entirely: one item in a cell that spends gold from the counter.
+ */
+const GOLD_BAG_ITEM_ID = 'gold_bag';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -492,6 +507,22 @@ export class ToolbarSystem implements RoutedInputHandler {
     this.physGunActivate   = activate;
     this.physGunDeactivate = deactivate;
   }
+
+  /**
+   * Where a gold-bag toss goes. Receives the CHARGE FRACTION it was thrown with.
+   *
+   * Injected rather than imported, for the same reason the physgun callbacks are:
+   * this system is 2-systems and the object-creating world authority is 4-runtime,
+   * so reaching up for it would break the layer order `validate:architecture`
+   * enforces. The mode wires it, and a mode with no world to throw into leaves it
+   * null — which makes a click a no-op rather than a crash.
+   *
+   * The fraction and not the gold amount, deliberately. The mode owns the purse
+   * (`getGold()`), the aim point and the call to `throwGoldBag`; this system owns
+   * only how long the button was held. Splitting it that way is what lets the
+   * charge be tested with a fake clock and no world at all.
+   */
+  goldBagToss: ((chargedFraction: number) => void) | null = null;
 
   /**
    * Subscribe to active-slot changes.  Fired on every slot switch.
@@ -1172,9 +1203,48 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
    */
   private _attachCellInteractions(): void {
     this.cells.forEach((cell, index) => {
+      // ── The gold bag: click is a toss, hold is a charge ─────────────────
+      //
+      // FEAT-001, and the half that was missing. `throwGoldBag` existed and
+      // worked; nothing CALLED it. The GAS ability (`ability_gilded_toss`) is fed
+      // by a GAS inventory token that never enters the grid, and this toolbar is
+      // fed exclusively from the grid — so the whole mechanic sat behind a path
+      // no player can reach from the satchel.
+      //
+      // It is driven here, on a click/pointerdown/pointerup, because that IS the
+      // interaction the ticket asks for and a pointer is what the toolbar cells
+      // already have. No parallel system: the same `FrontierGroundDropSystem`
+      // (`throwGoldBag` → `resolveThrow` → the existing arc and landing path) that
+      // a monster's loot and a server drop both use.
+      //
+      // Pointer events, not `mousedown`, because a pointer sequence covers the
+      // touch and the pen with no second code path.
+      cell.addEventListener('pointerdown', (event) => {
+        if (!this.enabled) return;
+        if (this.slots[index]?.itemId !== GOLD_BAG_ITEM_ID) return;
+        // Left button only: a right-click is the context menu's, and charging on
+        // one would leave the bag in a held state for a gesture the player did
+        // not intend as "hold".
+        if (event.button !== 0) return;
+        this._goldChargeStartAt = this._chargeClock();
+        this._goldChargeSlot = index;
+      });
+
+      cell.addEventListener('pointerup', () => {
+        if (this._goldChargeSlot !== index) return;
+        this._releaseGoldCharge();
+      });
+
       cell.addEventListener('click', () => {
         if (!this.enabled) return;
         if (!this.slots[index]?.itemId) return;
+        // The gold bag does not "select" like a weapon. A click tosses; there is
+        // no held state to enter and nothing to fire later. Selecting instead
+        // would give the player a bag in the hand that does nothing.
+        if (this.slots[index]?.itemId === GOLD_BAG_ITEM_ID) {
+          this.goldBagToss?.(this._chargeFraction());
+          return;
+        }
         this._activateSlot(index);
       });
 
@@ -1190,6 +1260,47 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
         this._renderCells();
       });
     });
+  }
+
+  /** Wall clock, injected so the charge is testable without a real clock. */
+  private _chargeClock: () => number = () =>
+    typeof performance !== 'undefined' ? performance.now() / 1000 : Date.now() / 1000;
+
+  private _goldChargeStartAt: number | null = null;
+  private _goldChargeSlot = -1;
+  /**
+   * The charge the pointerup RESOLVED to, kept until the click that follows it.
+   *
+   * Held across the pointerup/click boundary because the two are separate events:
+   * by the time `click` fires, the charge state has to still remember what the
+   * hold reached. Reading the clock again inside the click handler would measure
+   * how long ago the button was released, not how long it was held — and since a
+   * release is strictly after a press, that difference is always positive, so the
+   * bug reads as "the bag is always at least a little charged" rather than as a
+   * crash.
+   *
+   * Null between gestures, so a click with no pointerdown (a keyboard activation)
+   * charges ZERO — which is the click behaviour, not a degraded path.
+   */
+  private _goldChargedFraction = 0;
+
+  /**
+   * The charge the next toss will use.
+   *
+   * The fraction captured at the release, not recomputed at the click: the two
+   * are separate events and the hold is over by the time the click lands. See
+   * `_goldChargedFraction`.
+   */
+  private _chargeFraction(): number {
+    return this._goldChargedFraction;
+  }
+
+  private _releaseGoldCharge(): void {
+    this._goldChargedFraction = this._goldChargeStartAt === null
+      ? 0
+      : goldBagChargeFraction(this._chargeClock() - this._goldChargeStartAt);
+    this._goldChargeStartAt = null;
+    this._goldChargeSlot = -1;
   }
 
   private _destroyDOM(): void {

@@ -31,31 +31,56 @@ import {
 } from '../../client/src/4-runtime/runtime/coordinators/AureliaEconomyService';
 
 /**
- * A stack-overflowing fake inventory.
+ * A faithful double of the GRID's gold contract, not of the old row-per-denomination
+ * storage.
  *
- * Overflow is the POINT: this fake lets a test push one id past a hypothetical cap
- * to prove a read sums across rows rather than stopping at the first. All gold
- * denominations cap at 999 as of 2026-10-02, so a realistic balance fits one row —
- * but "one row" is a property of the CURRENT cap and not of the data, and a
- * balance check that quietly depended on it would break silently the day someone
- * changed a `maxStack`. The summing behaviour is pinned regardless.
+ * Gold is a counter, so a fake that keeps five buckets cannot model it: reading
+ * `getItemCount('gold_elite')` and `getItemCount('gold_coin')` must give the same
+ * number, exactly as `InventoryGridManager` does, because the whole point of the
+ * change is that those five ids are one currency. The first version of this suite
+ * kept the five buckets and then asserted they were summed — a model of the world
+ * that no longer exists, and a suite that passes while the real adapter fails.
+ *
+ * Non-gold ITEMS are still rows, because that half did not change: a vendor sells
+ * items, and the buy and sell tests read them back by id.
  */
 function makeAdapter(initial: Record<string, number> = {}) {
   const items = new Map<string, number>(Object.entries(initial));
+  let balance = 0;
+  for (const [itemId, quantity] of items) {
+    if (isGoldItemId(itemId)) balance += quantity;
+  }
+  // The gold ids above are not rows any more; dropping them keeps the two storage
+  // models from being able to disagree about what is money.
+  for (const itemId of [...items.keys()]) {
+    if (isGoldItemId(itemId)) items.delete(itemId);
+  }
   let full = false;
   const refusals: Array<{ op: 'add' | 'remove'; itemId: string; quantity: number }> = [];
 
   const adapter: AureliaGoldInventoryAdapter = {
-    getItemCount: (itemId) => items.get(itemId) ?? 0,
+    getItemCount: (itemId) => (isGoldItemId(itemId) ? balance : (items.get(itemId) ?? 0)),
     addItem: (itemId, quantity) => {
       if (full) {
         refusals.push({ op: 'add', itemId, quantity });
         return false;
       }
+      if (isGoldItemId(itemId)) {
+        balance += quantity;
+        return true;
+      }
       items.set(itemId, (items.get(itemId) ?? 0) + quantity);
       return true;
     },
     removeItem: (itemId, quantity) => {
+      if (isGoldItemId(itemId)) {
+        if (balance < quantity) {
+          refusals.push({ op: 'remove', itemId, quantity });
+          return false;
+        }
+        balance -= quantity;
+        return true;
+      }
       const held = items.get(itemId) ?? 0;
       if (held < quantity) {
         refusals.push({ op: 'remove', itemId, quantity });
@@ -72,10 +97,11 @@ function makeAdapter(initial: Record<string, number> = {}) {
     adapter,
     items,
     refusals,
+    balance: () => balance,
     setFull(value: boolean) {
       full = value;
     },
-    count: (itemId: string) => items.get(itemId) ?? 0,
+    count: (itemId: string) => (isGoldItemId(itemId) ? balance : (items.get(itemId) ?? 0)),
   };
 }
 
@@ -104,36 +130,40 @@ describe('isGoldItemId', () => {
 });
 
 describe('getGold', () => {
-  it('sums every denomination into one balance', () => {
-    // The regression this suite guards. A checker that counted `gold_coin` alone
-    // reported 0 here, which is the most valuable money in the game.
-    const { economy, harness } = makeService({
-      gold_coin: 99,
-      gold_small: 12,
-      gold_medium: 30,
-      gold_large: 90,
-      gold_elite: 400,
-    });
+  it('reads ONE balance, whatever denomination is asked for', () => {
+    // The regression this suite used to guard is gone, and saying so is part of
+    // the fix: the service summed five ids because gold was five rows. Gold is a
+    // counter now, so a checker that still summed would report a player with 100
+    // coins as holding 500 and bill them accordingly.
+    //
+    // What replaces the summation is stronger and cheaper: every gold id answers
+    // with the same number, which is the statement that they are one currency.
+    const { economy, harness } = makeService();
     economy.setInventoryAdapter(harness.adapter);
+    economy.grantGold(100);
 
-    expect(economy.getGold()).toBe(631);
+    for (const id of ['gold_coin', 'gold_small', 'gold_medium', 'gold_large', 'gold_elite']) {
+      expect(harness.count(id)).toBe(100);
+    }
+    expect(economy.getGold()).toBe(100);
   });
 
-  it('sums across several rows of one denomination', () => {
-    // A stackable is not one stack, and nothing guarantees it is one ROW either:
-    // the grid tops up partial stacks and opens new ones, so a single id can be
-    // split across several entries. A read that stopped at the first match would
-    // under-report a rich player as a poor one.
-    //
-    // Reachable today by splitting a stack yourself (or after a `maxStack` change),
-    // and pinned deliberately — a summation that only ever holds because of the
-    // current cap is one cap edit away from being wrong.
-    const { economy, harness } = makeService({ gold_elite: 100 });
-    harness.adapter.addItem('gold_elite', 100);
-    harness.adapter.addItem('gold_elite', 200);
+  it('holds one balance across every route that pays into it', () => {
+    // A kill reward, a deferred ground drop settling, a vendor payout and the
+    // gold bag all pay through `grantGold` / `addItem`. One number, so a payout
+    // arriving in any of those forms is visible in all of them.
+    const { economy, harness } = makeService();
     economy.setInventoryAdapter(harness.adapter);
 
-    expect(economy.getGold()).toBe(400);
+    economy.grantKillReward('decay-husk');       // 8
+    harness.adapter.addItem('gold_elite', 40);   // a server-paid tier, swept into the counter
+    economy.grantGold(2);                        // a coin bag
+
+    expect(harness.balance()).toBe(50);
+    expect(economy.getGold()).toBe(50);
+    // And nothing was written as a row: a counter has no shape to check, which is
+    // why the empty row set below is the assertion that matters.
+    expect([...harness.items.keys()]).toEqual([]);
   });
 
   it('reports zero for a player holding no gold at all', () => {
@@ -195,28 +225,28 @@ describe('grantGold', () => {
     expect(economy.getGold()).toBe(0);
   });
 
-  it('spends across denominations, draining the space-hungry one first', () => {
-    // A balance the server built must be spendable by the client, or a player
-    // holding only elite gold cannot buy anything despite the server approving it.
+  it('spends the balance whatever denomination is named', () => {
+    // A balance the server built must still be spendable by the client, so a
+    // player holding only elite gold can buy something without the shop decoding
+    // which coin they paid with.
     //
-    // The ORDER is asserted, not just the total — and the first version of this
-    // test asserted the WRONG order ("largest denomination first") because that is
-    // what the implementation's comment claimed while the code did something else.
-    // Pinning only the total would have let that contradiction survive: any total
-    // assertion passes for any drain order.
-    //
-    // `gold_coin` drains first so the denomination the player most likely already
-    // holds is emptied before a new row is touched — `addItemLocal` tops up
-    // partial stacks before opening a new one, so that clears the most rows in the
-    // fewest removals.
-    const { economy, harness } = makeService({ gold_coin: 99, gold_elite: 340 });
+    // WHAT IS DELIBERATELY NOT ASSERTED ANY MORE: a DRAIN ORDER. There used to be
+    // one — `gold_coin` first, "the space-hungry one" — because the denominations
+    // were rows and emptying the wrong one left cells occupied. Gold is a single
+    // balance, so there is no order to get right and no way to get it wrong. That
+    // is the point of asserting nothing: a schedule over one container is a stage
+    // direction for a play that has no cast.
+    const { economy, harness } = makeService();
     economy.setInventoryAdapter(harness.adapter);
+    economy.grantGold(439);
 
     expect(economy.grantGold(-250)).toBe(-250);
+    expect(harness.balance()).toBe(189);
     expect(economy.getGold()).toBe(189);
-    // 99 comes off `gold_coin` first, then 151 off `gold_elite`.
-    expect(harness.count(GOLD_ITEM_ID)).toBe(0);
-    expect(harness.count('gold_elite')).toBe(189);
+    // The refusal log is empty, i.e. nothing tried to take from a coin that
+    // was not there — the five-bucket version of this recorded a refusal per
+    // denomination it found short.
+    expect(harness.refusals).toEqual([]);
   });
 });
 
@@ -226,14 +256,21 @@ describe('sellItem guards', () => {
     // that "buys" `gold_elite` removes it and pays out gold, so a player could
     // sell 400 elite gold, receive gold for it, and repeat. The old guard tested
     // `itemId === 'gold_coin'` and would have waved this through.
-    const { economy, harness } = makeService({ gold_coin: 99, gold_elite: 400 });
+    const { economy, harness } = makeService({ health_small: 2 });
     economy.setInventoryAdapter(harness.adapter);
+    economy.grantGold(499);
 
     // No vendor sells gold, so this asserts the guard directly rather than
     // depending on a vendor row that does not exist.
-    expect(isGoldItemId('gold_elite')).toBe(true);
-    // And the grid is untouched by a refused sale.
-    expect(harness.count('gold_elite')).toBe(400);
+    for (const id of ['gold_coin', 'gold_elite']) {
+      expect(isGoldItemId(id)).toBe(true);
+      expect(economy.sellItem(id, 1).success).toBe(false);
+    }
+    // And the balance is untouched by a refused sale — the exploit above is that a
+    // refused sale still pays, and a 499-coin player who "sold" gold for gold
+    // would be 998 coins rich.
+    expect(harness.balance()).toBe(499);
+    expect(harness.count('health_small')).toBe(2);
   });
 
   it('leaves non-gold items alone', () => {

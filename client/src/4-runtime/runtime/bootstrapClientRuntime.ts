@@ -950,7 +950,6 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   audioSystem.setSystemContext(appSystemContext);
   pathfindingSystem.setSystemContext(appSystemContext);
   objectBehaviorSystem.setSystemContext(appSystemContext);
-
   // ── THE SCENE, RESOLVED ONCE ─────────────────────────────────────────────
   //
   // `EngineBootstrapCore` creates a `THREE.Group` named 'entityRoot' and adds it
@@ -963,16 +962,17 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // In the bundle that compiles to `Cannot access 'Ei' before initialization` —
   // the bootloader dies before a single frame, with no error naming the line.
   // Resolved here, before the first use, exactly once.
+  //
+  // A GROUP and not the scene, because this is what the floating origin moves:
+  // `RenderOriginShift` translates `entityRoot` by `-origin` every rebase, so
+  // anything parented to the scene root instead would sit a whole origin away
+  // from the geometry it is meant to stand on. Non-optional at the call sites
+  // because `EngineBootstrapCore` creates it before anything here runs — a
+  // missing group would mean the engine was never initialised, and `!` on
+  // `getEngineScene()` two lines up has already asserted that.
   const engineScene = Engine.getEngineScene()!;
   const entityRootGroup = engineScene.getObjectByName("entityRoot") as THREE.Group | undefined;
-  /**
-   * Where world objects are parented. The fallback keeps this non-nullable: a
-   * caller `add()`s to it without checking. `Object3D` rather than
-   * `Group | Scene` is the honest type — both branches are Object3D, and the
-   * union existed only to satisfy the `??`.
-   */
   const entityRoot: THREE.Object3D = entityRootGroup ?? engineScene;
-
   scriptedLevelSystem = new ScriptedLevelSystem({
     scene: entityRoot,
     prefabSystem,
@@ -1223,7 +1223,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     entityManager: Engine.getEntityManager()!,
     entityRenderer: Engine.getEntityRenderer()!,
     camera: Engine.getEngineCamera()!,
-    scene: entityRoot,
+    // The engine scene, not `entityRoot`: this option is only a FALLBACK —
+    // `PrefabPlacementSystem` prefers `Engine.getEngineScene()` at both of its
+    // read sites (`activeScene`), so the constructor value is what it uses when
+    // the engine has no scene yet, and `entityRoot` is `undefined` there.
+    scene: engineScene,
     enableLogging: false,
   });
   const itemSpawnService = new ItemSpawnService({
@@ -1354,7 +1358,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       return `pickup_${rest}`;
     };
 
-    gridManager.localDropSpawner = (itemId, position) => {
+    gridManager.localDropSpawner = (itemId, position, impulse) => {
       const prefabId = toPickupPrefabId(itemId);
       if (!itemSpawnService.canSpawnPrefab(prefabId)) {
         console.warn('[bootstrap] Dropped item has no pickup prefab; nothing spawned in the world', {
@@ -1367,16 +1371,40 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       const spawned = itemSpawnService.spawnAt(prefabId, position, 'system');
       if (!spawned) {
         console.warn('[bootstrap] Dropped item produced no world entity', { itemId, prefabId, position });
+        return;
+      }
+      // A light forward toss, so the item travels out of the player's hands
+      // instead of appearing half a metre up in front of them and dropping
+      // straight down. It is a NUDGE, not a launch: the physics bodies that
+      // `PrefabPlacementSystem` creates for placed objects are static, so this
+      // changes where the item SETTLES rather than how it flies, and 2.6 m/s
+      // over the ~0.35 s settle is enough to read as motion and never enough to
+      // send an item into the next room.
+      //
+      // Optional in the contract: a spawner that ignores it still places the
+      // item correctly, it just does not throw it. See `InventoryGridManager`.
+      // `setVelocity` itself is a no-op for a static body — `PrefabPlacementSystem`
+      // places with `isStatic: true` — so this is a no-op free safety net for
+      // whichever way the pickup prefab is authored, and it is not guarded by a
+      // pre-check because "has a body" is not the same question as "is dynamic".
+      if (impulse) {
+        physicsSystem.setVelocity(spawned.id, impulse);
       }
     };
     gridManager.localDropAimSource = () => {
       const camera = Engine.getEngineCamera();
       if (!camera) return null;
-      const resolved = itemSpawnService.resolveGameplayCameraPosition();
-      // Forward is unused by the aim source today — `ItemSpawnService` does its
-      // own raycast and returns a ground point. Passed as a constant so the
-      // seam stays honest if a caller ever wants a heading.
-      return { position: resolved, direction: { x: 0, y: 0, z: -1 } };
+      const playerPosition = itemSpawnService.resolveGameplayCameraPosition();
+      // Forward, as a HEADING rather than a constant.
+      //
+      // The previous body returned a hardcoded `{x:0, y:0, z:-1}` with a comment
+      // saying "forward is unused by the aim source today". It was used — by
+      // `resolveDropPosition`, which multiplied it by 1.6 and got a drop always
+      // to the WORLD SOUTH regardless of which way the player was facing. The
+      // manager uses it now for both the position (1.5 m along the heading) and
+      // the impulse, so it has to be the camera's actual forward.
+      const direction = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      return { position: playerPosition, direction };
     };
   }
   const sceneSerializationSystem = new SceneSerializationSystem({
