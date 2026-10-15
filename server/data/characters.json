@@ -110,5 +110,27 @@
     "skills": {
       "agi_swiftness": 2
     }
+  },
+  {
+    "characterId": "chr_882d9938d4274f079f2b168ca22217e5",
+    "ownerUserId": "guest_MTI3LjAuMC4x",
+    "name": "Ranger",
+    "archetypeId": "arcanist",
+    "allocation": {
+      "strength": 6,
+      "dexterity": 12,
+      "vitality": 10,
+      "energy": 24
+    },
+    "hardcore": false,
+    "jobId": "neutral",
+    "gender": "neutral",
+    "playedAt": null,
+    "createdAt": 1792101790668,
+    "updatedAt": 1792101790668,
+    "exp": 0,
+    "level": 1,
+    "skillCredits": 0,
+    "skills": {}
   }
 ]
