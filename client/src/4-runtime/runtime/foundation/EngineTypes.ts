@@ -117,10 +117,6 @@ export interface EngineInternalContext {
   debugOverlay: DebugOverlay | null;
   systemContext: import('@engine/4-runtime/runtime/BootstrapKit').SystemContext | null;
   systemRegistry: import('@engine/1-kernel/kernel/SystemRegistry').SystemRegistry | null;
-  useCrunchyModernPipeline: boolean;
-  baseSceneRenderTarget: THREE.WebGLRenderTarget | null;
-  renderingPipeline: PS1RenderingPipeline | null;
-  crunchyModernPipeline: CrunchyModernPipeline | null;
   /**
    * Mutable holder for the floating-origin shifter, read by the render loop on
    * every frame.

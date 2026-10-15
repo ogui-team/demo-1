@@ -625,5 +625,33 @@ export function applyActivePipelineOverrides(overrides: PS1PipelineConfig): bool
 
 /** The live pipeline's effective settings, or null when there is none. */
 export function getActivePipelineConfig(): Readonly<Required<PS1PipelineConfig>> | null {
-  return activePipeline === null ? null : activePipeline.getConfig();
+  if (activePipeline === null) return null;
+  return activePipeline.getConfig();
+}
+
+/**
+ * Select the live pipeline's LOOK.
+ *
+ * This is what `setGraphicsPipeline` used to do by switching between two
+ * entire frame architectures — and what the settings panel's pipeline mode
+ * reaches now. False when no pipeline is registered, so a caller can say so
+ * rather than assume the change took.
+ */
+export function applyActivePipelineLook(look: RenderLook): boolean {
+  if (activePipeline === null) return false;
+  activePipeline.setRenderLook(look);
+  return true;
+}
+
+/** The live look, or null when there is no registered pipeline. */
+export function getActiveRenderLook(): RenderLook | null {
+  if (activePipeline === null) return null;
+  return activePipeline.getRenderLook();
+}
+
+/** Tune the crunchy look on the live pipeline. */
+export function applyActiveCrunchySettings(settings: Partial<CrunchyLookSettings>): boolean {
+  if (activePipeline === null) return false;
+  activePipeline.setCrunchySettings(settings);
+  return true;
 }
