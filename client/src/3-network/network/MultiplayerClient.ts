@@ -1,4 +1,4 @@
-import type {
+Ôªøimport type {
   TropicalHorrorArchetypeId,
   FrontierArchetypeId,
   Vector3,
@@ -21,7 +21,7 @@ import type {
 } from '@shared/contracts';
 // A VALUE import, deliberately outside the `import type` block above: it is
 // called at runtime by `isFrontierSessionActive`, and a type-only import of a
-// function is erased ó the call site then reads `isAureliaFrontierMap is not
+// function is erased ‚Äî the call site then reads `isAureliaFrontierMap is not
 // defined` with nothing in any log to say the import had been dropped.
 import { isAureliaFrontierMap, decodeSnapshotBinary, isBinarySnapshot } from '@shared/contracts';
 export type { Vector3 as Vec3 } from '@shared/contracts';
@@ -47,7 +47,7 @@ const JWT_STORAGE_KEY = 'sdk.auth.jwt';
  * The slice of the collision authority this file needs.
  *
  * The fingerprint methods are REQUIRED, not optional. An optional method would let
- * a test double ó or a future refactor that renames one ó silently skip the
+ * a test double ‚Äî or a future refactor that renames one ‚Äî silently skip the
  * comparison, and a protocol check that quietly stops running is indistinguishable
  * from a protocol check that passes. A missing method is a compile error instead,
  * which is the useful kind.
@@ -57,9 +57,9 @@ interface CollisionAuthorityAdapter {
   /**
    * FNV-1a over the boxes this client expects to collide with.
    *
-   * THE ARGUMENTS ARE LOAD-BEARING. The fingerprint describes ONE layout ó the
+   * THE ARGUMENTS ARE LOAD-BEARING. The fingerprint describes ONE layout ‚Äî the
    * frontier table, the builder's boxes, or an arena's `mapColliders.json` set
-   * plus its session-seeded crates ó so a claim about "the geometry" is only
+   * plus its session-seeded crates ‚Äî so a claim about "the geometry" is only
    * meaningful once the MAP is named. With no arguments it answers the frontier
    * question (the builder's boxes if it has run, the shared table if not),
    * which is what every pre-map caller wants.
@@ -80,7 +80,7 @@ interface CollisionAuthorityAdapter {
    *
    * The protocol-time check below cannot do that job: it runs before the world
    * builder exists, so its local side is still the shared table compared against
-   * itself. This is how the real comparison ó builder's boxes vs the server's ó
+   * itself. This is how the real comparison ‚Äî builder's boxes vs the server's ‚Äî
    * gets its remote half.
    */
   noteRemoteColliderChecksum(checksum: string, mapId: string): void;
@@ -110,7 +110,7 @@ export interface LobbyPlayer {
   archetypeId?: TropicalHorrorArchetypeId;
   /**
    * The frontier sheet class ('vanguard' | 'ranger' | 'arcanist'), seeded from the
-   * player's staged character at join. Distinct axis from `archetypeId` above ó
+   * player's staged character at join. Distinct axis from `archetypeId` above ‚Äî
    * that one is the tropical-horror ALTAR pick and decides avatar APPEARANCE, this
    * one decides the stats the server spawns. The server broadcasts both; a roster
    * that renders only the altar half shows every frontier player as RAVAGER.
@@ -155,7 +155,7 @@ export interface WorldEntity {
    * Authoritative combat scalars, carried since `GameSession._toEntityState`
    * began naming them. The transport is a cast (`msg.entities as WorldEntity[]`,
    * see `_normalizeSnapshotPayload`), so these keys reached the client at
-   * runtime long before they were declared here ó the type, not the pipeline,
+   * runtime long before they were declared here ‚Äî the type, not the pipeline,
    * was the only thing keeping them invisible, and they were dropped one level
    * up in the snapshot whitelists.
    *
@@ -300,7 +300,7 @@ export interface HostedRoomConfig {
   maxPlayers: number;
   botCount?: number;
   /**
-   * A world rather than a match ó no round clock, no kill limit, no teardown when the
+   * A world rather than a match ‚Äî no round clock, no kill limit, no teardown when the
    * room empties.
    *
    * NOT expressible as `killLimit: 0`. The server clamps with
@@ -376,7 +376,7 @@ type EventMap = {
   world_object_remove: { id: string };
   world_object_update: { object: WorldObjectData };
   // Phase 1. Present in `MultiplayerContracts`'s map since the holder lock
-  // landed, but never added to THIS one ó so the `emit` below has been
+  // landed, but never added to THIS one ‚Äî so the `emit` below has been
   // failing to typecheck since, and no consumer ever heard about a grant or a
   // revoke. Two maps for the same wire format is the actual bug; this entry
   // papers over the symptom. The two maps should be one.
@@ -385,7 +385,7 @@ type EventMap = {
   /**
    * Phase 3: this player's shot connected with a pack mob.
    *
-   * Only ever emitted for the LOCAL shooter ó see the emit site. A hit
+   * Only ever emitted for the LOCAL shooter ‚Äî see the emit site. A hit
    * confirmation for someone else's bullet would flash a crosshair the player
    * did not earn.
    */
@@ -396,7 +396,7 @@ type EventMap = {
    * Phase 5: this player's quest state, resolved by the server.
    *
    * An AUTHORITY, not a hint. In a connected session the client computes nothing
-   * about a quest ó no chain state, no daily rollover, no counters ó and renders
+   * about a quest ‚Äî no chain state, no daily rollover, no counters ‚Äî and renders
    * whatever arrives here. That is the point of the server authority: two clients
    * cannot disagree about a quest log when only one of them is allowed to have
    * an opinion.
@@ -472,7 +472,7 @@ type EventMap = {
     mana?: number;
     maxMana?: number;
   };
-  /** ‚îÄ AUTHORITY-BASED BINDING: Server confirmed authority mapping for local player */
+  /** √¢‚Äù‚Ç¨ AUTHORITY-BASED BINDING: Server confirmed authority mapping for local player */
   spawn_authority: {
     playerId: string;
     entityId: string;
@@ -497,14 +497,14 @@ type EventMap = {
     };
   };
   tick_sync: { tick: number; timestamp: number; tickRate: number };
-  environment_sync: { timeOfDay: number; sunAzimuth: number; sunElevation: number; moonAzimuth: number; moonElevation: number; moonPhase: number; timestamp: number };
+ environment_sync: { timeOfDay: number; sunAzimuth: number; sunElevation: number; moonAzimuth: number; moonElevation: number; moonPhase: number; timestamp: number };
   combat_event: { shooterId: string; serverTick: number; sequence: number; weaponId: string; origin: [number, number, number]; target: [number, number, number] | null; hitEntityId: string | null };
   entity_registry_teardown: { timestamp: number };
   /**
    * The server dropped a replicated object and said so.
    *
    * The server has always sent this; the client had no case for it, so the
-   * message was parsed and dropped. Consumers remove the object on receipt ó
+   * message was parsed and dropped. Consumers remove the object on receipt ‚Äî
    * for a player id that means `PlayerModelSystem.removePlayer`, which is the
    * only reliable way a departed peer stops being drawn.
    */
@@ -544,18 +544,6 @@ export class MultiplayerClient {
 
   private _incomingPacketTimes: number[] = [];
   private _outgoingPacketTimes: number[] = [];
-  /**
-   * The window `packetsInPerSec` / `packetsOutPerSec` are measured over.
-   *
-   * A count of arrivals inside a trailing one-second window IS a per-second
-   * rate ó but only while the window is enforced on EVERY arrival. It used to
-   * be enforced only inside `getDebugStats()`, so between reads the sample
-   * arrays grew without bound (one entry per packet, per session) and the
-   * reported number was whatever the caller's read cadence happened to leave
-   * behind. Both halves are fixed by pruning at push time: the window is real
-   * at every instant, and the buffers are bounded by it.
-   */
-  private static readonly PACKET_RATE_WINDOW_MS = 1000;
   private _lastWorldDeltaAt = 0;
   private _interpolationDelayMs = 0;
   private _latencySimulationLabel = 'off';
@@ -565,8 +553,8 @@ export class MultiplayerClient {
   /**
    * The map the server put us in, as carried by `GAME_START`.
    *
-   * A late joiner never receives `JOIN_ACK` or `LOBBY_UPDATE` ó the server sends
-   * `GAME_START` the moment the room is found in-game ó so `_lastLobbyState` is
+   * A late joiner never receives `JOIN_ACK` or `LOBBY_UPDATE` ‚Äî the server sends
+   * `GAME_START` the moment the room is found in-game ‚Äî so `_lastLobbyState` is
    * null for exactly the player who most needs to know which world he is in.
    * Every consumer that resolves "which map is this session" has to fall back to
    * this field, or it answers `null` for a late joiner and the frontier map id
@@ -613,13 +601,13 @@ export class MultiplayerClient {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       // `response.ok` is NOT sufficient here. When `httpUrl` accidentally points
       // at the webpack dev server, `historyApiFallback` answers every unknown
-      // path with index.html and HTTP 200 ó so `ok` is true and `res.json()`
+      // path with index.html and HTTP 200 ‚Äî so `ok` is true and `res.json()`
       // throws on `<!doctype html>`. The catch below would swallow that and
       // report "0 servers" for a backend that is actually running. Gating on
       // the content type turns the mistake into an honest, readable error.
       const contentType = response.headers.get('content-type') ?? '';
       if (!contentType.includes('application/json')) {
-        throw new Error(`Expected JSON, got "${contentType || 'no content-type'}" ó is ${baseUrl} the API port?`);
+        throw new Error(`Expected JSON, got "${contentType || 'no content-type'}" ‚Äî is ${baseUrl} the API port?`);
       }
       const json = await response.json();
       return (json.servers ?? []) as ServerInfo[];
@@ -660,8 +648,8 @@ export class MultiplayerClient {
    * the `usr_` id it was filed under. The sheet is now the server's, fetched from
    * `POST /characters`.
    *
-   * The server does not believe this string ó it looks the sheet up by the identity its own
-   * handshake resolved ó so this is an assertion it checks and reports on, not an input. Which
+   * The server does not believe this string ‚Äî it looks the sheet up by the identity its own
+   * handshake resolved ‚Äî so this is an assertion it checks and reports on, not an input. Which
    * is why it is still worth sending: a mismatch is the only signal that a client and a server
    * disagree about who somebody is.
    */
@@ -949,7 +937,7 @@ sendItemPickupIntent(dropId: string): boolean {
    * Exists because `_send` drops silently when the socket is not open, and every
    * inventory mutation is request/response: the client applies its optimistic
    * change, sends, and waits for the server's `INVENTORY_SYNC`. A dropped send is
-   * therefore not a no-op, it is a permanent divergence ó the item moved on this
+   * therefore not a no-op, it is a permanent divergence ‚Äî the item moved on this
    * machine and not on the server's. Callers check this and fall back to the REST
    * path rather than waiting forever for an answer that is not coming.
    */
@@ -970,7 +958,7 @@ sendItemPickupIntent(dropId: string): boolean {
    * could move, equip or drop any player's inventory by id.
    *
    * So this is not a new protocol. It is the existing one, connected to the client
-   * that was missing from it ó and it retires the IDOR as a side effect rather
+   * that was missing from it ‚Äî and it retires the IDOR as a side effect rather
    * than as a separate patch.
    *
    * All four return whether the message went out, for the reason above.
@@ -1007,7 +995,7 @@ sendItemPickupIntent(dropId: string): boolean {
  *
  * SENT AS A SESSION ACTION, NOT AS THE TOP-LEVEL `INVENTORY_DROP` MESSAGE.
  * The top-level message is handled by the connection layer, which has no world and
- * could only ever delete the row ó so a "confirmed" drop through that path removed
+ * could only ever delete the row ‚Äî so a "confirmed" drop through that path removed
  * the item and placed nothing anywhere. `GameSession._handleInventoryDrop` consumes
  * and places in one authoritative step, at the actor's own position rather than at
  * a position the client supplies, and broadcasts `WORLD_OBJECT_PLACE` so the item
@@ -1028,7 +1016,7 @@ sendItemPickupIntent(dropId: string): boolean {
    *
    * The WHOLE map, not a delta. The client owns the arrangement while the player is
    * dragging it and knows the complete state, and "unpin everything" has no
-   * expression as a single-pin message ó which is why there is no `instanceId: null`
+   * expression as a single-pin message ‚Äî which is why there is no `instanceId: null`
    * verb here and no separate unpin path on the server.
    *
    * Returns whether the message left, like every other inventory send. A pin set
@@ -1071,7 +1059,7 @@ sendItemPickupIntent(dropId: string): boolean {
    *
    * An INTENT. The server checks the player's own position against the shared
    * `AURELIA_NPCS` table before crediting, so this cannot be used to complete the
-   * daily from a field ó a client allowed to *assert* a visit would make the whole
+   * daily from a field ‚Äî a client allowed to *assert* a visit would make the whole
    * server authority decorative.
    *
    * Sent once per entry, not per frame: the director edge-latches on the NPC set,
@@ -1102,7 +1090,7 @@ sendItemPickupIntent(dropId: string): boolean {
     this._send({ type: 'GAMEPLAY_COMMAND', command: 'waypoint_teleport', data: { targetWaypointId, x, z } });
   }
 
-  // --- Phase 6: Mount system -------------------------------------------------
+  // ‚îÄ‚îÄ‚îÄ Phase 6: Mount system ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ‚îÄ
   /**
    * Request to summon the player's mount.
    *
@@ -1158,7 +1146,7 @@ sendItemPickupIntent(dropId: string): boolean {
   /**
    * The map of the session this socket is in, or null before any `GAME_START`.
    *
-   * Prefer `getLastLobbyState()?.selectedMap` when it exists ó it is the
+   * Prefer `getLastLobbyState()?.selectedMap` when it exists ‚Äî it is the
    * server's room state mirrored back, and it is the field the rest of the
    * client already reads. This is the fallback for the one arrival path that
    * has no lobby state at all.
@@ -1171,7 +1159,7 @@ sendItemPickupIntent(dropId: string): boolean {
    *
    * Mirrors `GameSession.isAureliaFrontierSession()` on the server, which reads
    * `room.selectedMap`. The client has two ways to know that map and must use
-   * both: gating on the lobby state alone left a late joiner ó who has none ó
+   * both: gating on the lobby state alone left a late joiner ‚Äî who has none ‚Äî
    * running the singleplayer spawner inside a session the server was already
    * simulating, so he fought a local zombie population the host never saw.
    */
@@ -1226,12 +1214,8 @@ sendItemPickupIntent(dropId: string): boolean {
     // does not advance 1:1 with real time, which collapsed the 1s window and
     // made packetsInPerSec read 0 despite live traffic (harness gate m6).
     const now = Date.now();
-    // Pruned on read as well as on push. Push-only pruning is not enough: when
-    // traffic stops there is no push to expire the window, and the last
-    // arrivals would be reported as a live rate until the next packet that
-    // never comes.
-    this._prunePacketSamples(this._incomingPacketTimes, now);
-    this._prunePacketSamples(this._outgoingPacketTimes, now);
+    this._incomingPacketTimes = this._incomingPacketTimes.filter((ts) => now - ts <= 1000);
+    this._outgoingPacketTimes = this._outgoingPacketTimes.filter((ts) => now - ts <= 1000);
     if (this._lastWorldDeltaAt > 0) {
       this._interpolationDelayMs = now - this._lastWorldDeltaAt;
     }
@@ -1243,37 +1227,6 @@ sendItemPickupIntent(dropId: string): boolean {
       latencySimulation: this._latencySimulationLabel,
       interpolationDelayMs: this._interpolationDelayMs,
     };
-  }
-
-  /**
-   * Drop arrivals older than the rate window.
-   *
-   * Entries are appended in nondecreasing timestamp order (every caller uses
-   * `Date.now()`), so the drop is a prefix removal ó O(entries expelled), not
-   * O(window), which matters at 60 arrivals a second.
-   */
-  private _prunePacketSamples(samples: number[], now: number): void {
-    const cutoff = now - MultiplayerClient.PACKET_RATE_WINDOW_MS;
-    let firstLive = 0;
-    while (firstLive < samples.length && samples[firstLive] < cutoff) {
-      firstLive += 1;
-    }
-    if (firstLive > 0) {
-      samples.splice(0, firstLive);
-    }
-  }
-
-  /**
-   * Record one packet arrival/departure inside the trailing `PACKET_RATE_WINDOW_MS`.
-   *
-   * Called on every frame in and out. The window is enforced HERE so it is
-   * correct at every instant and bounded no matter how rarely (or never) the
-   * stats are read ó the old shape pruned only inside `getDebugStats()`, so the
-   * buffers grew by one entry per packet for the life of the session.
-   */
-  private _recordPacketSample(samples: number[], now: number): void {
-    this._prunePacketSamples(samples, now);
-    samples.push(now);
   }
 
   private _connect(wsUrl: string, playerName: string, allowLateJoin = false): void {
@@ -1328,7 +1281,7 @@ sendItemPickupIntent(dropId: string): boolean {
  * @param protocol   The server's handshake envelope.
  * @param mapId      The map this handshake is for, when the caller knows it.
    JOIN_ACK carries no map, so it arrives `undefined` and the value is corrected by
-   the GAME_START call that follows ó which is also the one that matters, because the
+   the GAME_START call that follows ‚Äî which is also the one that matters, because the
    world builder runs after that.
  * @param sessionId  The room id the server seeded the map's geometry with. Required
    alongside `mapId` for maps that seed crates from it; when either is missing there
@@ -1362,7 +1315,7 @@ private _validateServerProtocol(
       // The GEOMETRY check, and a different question from the one above.
       //
       // `checksum` hashes `mapColliders.json`, which contains no Aurelia buildings
-      // at all ó those are computed ó so two builds whose frontier walls disagree
+      // at all ‚Äî those are computed ‚Äî so two builds whose frontier walls disagree
       // still report the same `checksum`. `colliderChecksum` hashes the boxes
       // themselves and is the only field that describes what the server will
       // actually block shots with.
@@ -1379,7 +1332,7 @@ private _validateServerProtocol(
       // map THIS room is running: the frontier's 219 buildings, an arena's authored
       // boxes plus its session-seeded crates, or the synthesized floor of an
       // unrecognised map id. Comparing it against the frontier table unconditionally
-      // ó which is what this did ó made every non-frontier room fail its own
+      // ‚Äî which is what this did ‚Äî made every non-frontier room fail its own
       // handshake and drop the player back to the server browser, because the table
       // describes a map the server is not running. So the local claim is now built
       // from the same `mapId` + `sessionId` the server hashed, and the check is
@@ -1391,14 +1344,14 @@ private _validateServerProtocol(
       if (serverColliderChecksum === undefined) {
         // Absent, not mismatched. A server too old to send it cannot be checked, and
         // refusing here would lock out every un-updated peer rather than letting this
-        // one client proceed ó so it is reported and not fatal.
+        // one client proceed ‚Äî so it is reported and not fatal.
         this.emit('error', {
           message: 'Server did not advertise a collider geometry checksum; frontier line-of-sight '
             + 'cannot be verified for this session.',
           code: 'COLLIDER_CHECKSUM_UNAVAILABLE',
         });
       } else if (mapId === undefined || sessionId === undefined) {
-        // Unknown, not mismatched ó and logged rather than dropped, because a check
+        // Unknown, not mismatched ‚Äî and logged rather than dropped, because a check
         // that silently stops running is indistinguishable from one that passes.
         // JOIN_ACK carries `roomId` but no map, so this is the normal path there;
         // GAME_START carries both and runs the real comparison below, still before
@@ -1411,7 +1364,7 @@ private _validateServerProtocol(
         const localChecksum = this._collisionAuthoritySystem.getLocalColliderChecksum(mapId, sessionId);
         if (serverColliderChecksum !== localChecksum) {
           // Routed through the EXISTING mismatch path rather than a bare `throw`.
-          // That path suspends reconnect, emits `error`, and closes the socket ó so
+          // That path suspends reconnect, emits `error`, and closes the socket ‚Äî so
           // the session does not stay half-alive in a state where hits are judged
           // against walls this client cannot render. `MultiplayerRuntimeCoordinator`
           // already turns that `error` event into a HUD notification, so the player
@@ -1466,7 +1419,7 @@ private _validateServerProtocol(
   /**
    * Persist a token the server just issued.
    *
-   * Same key `AuthPlugin` writes, so the two cannot end up holding different tokens ó two
+   * Same key `AuthPlugin` writes, so the two cannot end up holding different tokens ‚Äî two
    * writers on one credential would mean a refresh landing in one and the other re-presenting
    * the old one, which is the bug this is fixing.
    */
@@ -1489,7 +1442,7 @@ private _validateServerProtocol(
    * failed, so there is no way back to that identity.
    *
    * A guest never had a way back. `/auth/refresh` mints from a 7-day server-side
-   * session delivered as an HttpOnly cookie, and a guest has no session ó the
+   * session delivered as an HttpOnly cookie, and a guest has no session ‚Äî the
    * endpoint answers 401 by design, because a caller it cannot authenticate must
    * not be handed a `guest_` identity *there*. So a guest whose 15-minute token
    * expired sat on a dead credential forever: every handshake re-presented it, every
@@ -1497,13 +1450,13 @@ private _validateServerProtocol(
    * localStorage by hand. Fifteen minutes of playing, then a lockout, for someone
    * who never signed in.
    *
-   * The dead token is worth nothing ó an expired token is exactly the thing that
+   * The dead token is worth nothing ‚Äî an expired token is exactly the thing that
    * proves nothing, which is why `/auth/refresh` refuses to revive one. Sending it
    * again can only fail. Dropping it means the next handshake carries no token, and
    * `resolveAuthFromRequest` mints a guest identity from the connection.
    *
    * THE COST, stated plainly: a new guest id is a new player, so anything keyed to
-   * the old one ó the guest's inventory above all ó is not carried over. That is a
+   * the old one ‚Äî the guest's inventory above all ‚Äî is not carried over. That is a
    * real loss, and it is strictly smaller than being locked out of the client
    * entirely. A signed-in player with a live session never reaches this: their
    * refresh succeeds.
@@ -1536,7 +1489,7 @@ private _validateServerProtocol(
       if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return true;
       // 30s of slack, so a token does not expire in the gap between this check and the socket
       // opening. Without it, a connection started one second before expiry is refused one
-      // second after ó which is exactly the retry loop this is meant to end.
+      // second after ‚Äî which is exactly the retry loop this is meant to end.
       return payload.exp - 30 <= Math.floor(Date.now() / 1000);
     } catch {
       return true;
@@ -1546,7 +1499,7 @@ private _validateServerProtocol(
   /**
    * Ask the server for a fresh token, using the session cookie.
    *
-   * The cookie is the credential here and the expired token is not ó which is why this
+   * The cookie is the credential here and the expired token is not ‚Äî which is why this
    * endpoint exists at all, and why the session store has to outlive the process.
    *
    * `credentials: 'include'` is not optional. Without it the browser omits the cookie on a
@@ -1590,7 +1543,7 @@ private _validateServerProtocol(
   /**
    * Make sure this browser has a guest id cookie, and return it.
    *
-   * Sixteen random bytes, base64url ó which is 22 characters and inside the server's
+   * Sixteen random bytes, base64url ‚Äî which is 22 characters and inside the server's
    * `[A-Za-z0-9_-]{16,64}` without any encoding of ours. Generating it here rather
    * than asking the server for one is what makes it per-BROWSER: two profiles on one
    * machine each generate their own, which is the whole point.
@@ -1598,7 +1551,7 @@ private _validateServerProtocol(
    * `crypto.randomUUID` is deliberately not used: it contains hyphens, which the
    * server's pattern happens to allow, but a 36-char uuid would sit at the top of the
    * accepted range and this is a label, not an identity document. `getRandomValues` is
-   * used directly because a missing `crypto` must not take the connection down ó the
+   * used directly because a missing `crypto` must not take the connection down ‚Äî the
    * server's IP fallback exists for exactly that case.
    */
   private _ensureGuestIdentityCookie(): string | null {
@@ -1619,7 +1572,7 @@ private _validateServerProtocol(
       return id;
     } catch (error) {
       // No `crypto`, or cookies disabled. The server falls back to its network
-      // fingerprint, which is the old behaviour ó degraded, not broken.
+      // fingerprint, which is the old behaviour ‚Äî degraded, not broken.
       console.warn('[MultiplayerClient] Could not claim a guest identity cookie', error);
       return null;
     }
@@ -1630,8 +1583,8 @@ private _validateServerProtocol(
     //
     // A guest used to be identified by the server from the request's IP address, which
     // made the identity a property of the NETWORK: two browsers on one machine were
-    // one player ó a hosted room logged the same `playerId` for host and joiner, and
-    // the lobby showed one person because the second person was the first ó and every
+    // one player ‚Äî a hosted room logged the same `playerId` for host and joiner, and
+    // the lobby showed one person because the second person was the first ‚Äî and every
     // device behind one router shared one `userId`, which is the inventory filename, so
     // a household shared one save.
     //
@@ -1681,11 +1634,11 @@ private _validateServerProtocol(
         //
         // Dropping it reconnects as a guest, which is what this client already does
         // for someone with no token at all. The notice says THAT, rather than
-        // "sign in again" ó which is advice a guest cannot follow and which sends
+        // "sign in again" ‚Äî which is advice a guest cannot follow and which sends
         // them looking for a login they never used.
         this._clearStoredJwt();
         this.emit('error', {
-          message: 'Sign-in expired and could not be refreshed ó reconnecting as a guest.',
+          message: 'Sign-in expired and could not be refreshed ‚Äî reconnecting as a guest.',
           code: 'AUTH_REFRESH_FAILED',
         });
         console.warn('[MultiplayerClient] Token refresh failed; continuing as a guest with a new identity');
@@ -1717,7 +1670,7 @@ private _validateServerProtocol(
     }
 
     // Binary frames arrive as ArrayBuffer rather than Blob. Without this the
-    // server's `SNAPSHOT_BINARY=1` frames arrive undecodable ó the browser
+    // server's `SNAPSHOT_BINARY=1` frames arrive undecodable ‚Äî the browser
     // default is 'blob', and a Blob cannot be read synchronously here.
     this.ws.binaryType = 'arraybuffer';
 
@@ -1763,7 +1716,7 @@ private _validateServerProtocol(
       // for everything, and BINARY for WORLD_DELTA when `SNAPSHOT_BINARY=1`
       // is set on the server. `String(event.data)` on an ArrayBuffer is
       // `"[object ArrayBuffer]"`, which JSON.parse rejects as a parse
-      // error ó so the old single path ate binary frames silently while
+      // error ‚Äî so the old single path ate binary frames silently while
       // every server-side subsystem reported them sent. The client sees a
       // frozen world and nothing names the cause.
       //
@@ -1780,7 +1733,7 @@ private _validateServerProtocol(
           this._recordIncoming('[binary]', 'parse_error', false);
           return;
         }
-        this._recordPacketSample(this._incomingPacketTimes, Date.now());
+        this._incomingPacketTimes.push(Date.now());
         this._recordIncoming('[binary]', decoded.type, true);
         this._dispatchMessage(decoded);
         return;
@@ -1838,7 +1791,7 @@ private _validateServerProtocol(
   }
 
   private _handleMessage(raw: string): void {
-    this._recordPacketSample(this._incomingPacketTimes, Date.now());
+    this._incomingPacketTimes.push(Date.now());
     let msg: any;
     try {
       msg = JSON.parse(raw);
@@ -1877,13 +1830,13 @@ private _validateServerProtocol(
         // `resolveAuthFromRequest` mints a new `gameApiJwt` for whichever identity it resolved
         // and the server now ships it in `AUTH_CONTEXT`. Before that it was minted and
         // discarded, so the client went on presenting the token from sign-in until its 900s TTL
-        // ran out ó at which point the socket was refused and the player was locked out until
+        // ran out ‚Äî at which point the socket was refused and the player was locked out until
         // they repeated the whole OAuth flow. Storing it makes the credential age from the last
         // connection instead of from the login.
         //
         // Only a STRING is stored. `AUTH_CONTEXT` also carries `expiresAtSeconds`, and writing
         // that next to the token would be a second copy of the same fact that could disagree
-        // with the token's own `exp` claim ó and the disagreement would be invisible.
+        // with the token's own `exp` claim ‚Äî and the disagreement would be invisible.
         if (typeof msg.gameApiJwt === 'string' && msg.gameApiJwt.length > 0) {
           this._storeJwt(msg.gameApiJwt);
         }
@@ -1933,7 +1886,7 @@ private _validateServerProtocol(
         if (!this._validateServerProtocol(
           msg.protocol as Record<string, unknown> | undefined,
           typeof msg.map === 'string' ? msg.map : undefined,
-          // The room id the server seeded the map's geometry with ó `room.id` on
+          // The room id the server seeded the map's geometry with ‚Äî `room.id` on
           // the server side, `msg.sessionId` here. Absent means the caller cannot
           // name the layout, which defers the check instead of hashing with the
           // wrong seed; the session-mismatch guard below then rejects it anyway.
@@ -2251,7 +2204,7 @@ private _validateServerProtocol(
         // to read, and read nothing. Both are accepted so a server on either
         // shape works: a payload under a different name is silently undefined
         // here, and the first thing the consumer does with it is dereference
-        // `snapshot.variantId` ó which throws inside `ws.onmessage`, where
+        // `snapshot.variantId` ‚Äî which throws inside `ws.onmessage`, where
         // nothing catches it.
         const mountState = (msg.mount ?? msg.snapshot) as MountSnapshot | undefined;
         if (mountState) {
@@ -2269,7 +2222,7 @@ private _validateServerProtocol(
         // The server broadcasts this INSTEAD of a null-instanceId
         // `MOUNT_STATE` (see `GameSession._handleMountDismiss`). Without this
         // case the message is dropped on the floor and the client's mounted
-        // flag is never cleared ó see `MountSystem.bindNetworkEvents`.
+        // flag is never cleared ‚Äî see `MountSystem.bindNetworkEvents`.
         this.emit('mount_dismissed', {
           playerId: (msg.playerId as string) ?? '',
         });
@@ -2331,7 +2284,7 @@ private _validateServerProtocol(
         break;
 
       case 'SPAWN_AUTHORITY':
-        // ‚îÄ AUTHORITY-BASED BINDING: Server confirms which entity belongs to which player
+        // √¢‚Äù‚Ç¨ AUTHORITY-BASED BINDING: Server confirms which entity belongs to which player
         if (typeof msg.playerId === 'string') {
           console.log('[MultiplayerClient] SPAWN_AUTHORITY received', {
             playerId: msg.playerId,
@@ -2341,7 +2294,7 @@ private _validateServerProtocol(
             localPlayerId: this._playerId,
           });
 
-          // ‚îÄ CRITICAL VALIDATION: Only accept SPAWN_AUTHORITY if playerId matches our local player ID.
+          // √¢‚Äù‚Ç¨ CRITICAL VALIDATION: Only accept SPAWN_AUTHORITY if playerId matches our local player ID.
           // In rare races, the authority packet may arrive before the JOIN_ACK has finished processing.
           if (msg.playerId === this._playerId || !this._playerId) {
             if (!this._playerId) {
@@ -2428,17 +2381,17 @@ private _validateServerProtocol(
           //
           // `socketRejectionFor` (`server/src/auth/request-auth.ts`) splits this from
           // `AUTH_INVALID` for exactly one reason, stated in its own docblock: "the client's
-          // response depends on it ó AUTH_EXPIRED means fetch a new token and try once more,
+          // response depends on it ‚Äî AUTH_EXPIRED means fetch a new token and try once more,
           // AUTH_INVALID means stop." The `ERROR` case below implemented neither. It fell
           // through to the generic `emit('error')`, leaving the credential the server had just
-          // refused sitting in localStorage ó and the reconnect loop then re-presented it on
+          // refused sitting in localStorage ‚Äî and the reconnect loop then re-presented it on
           // every attempt until the five-attempt budget ran out. Five round trips to be told
           // the same thing five times, which is what the split was built to prevent.
           //
           // Discarding is the documented behaviour (`_clearStoredJwt`), and it is the only
           // move left: the server has already inspected this token and refused it, so
           // re-sending it can only fail again. `rejectSocket` also closes the socket right
-          // after this frame, so `onclose` fires and reconnects ó now with no token, which
+          // after this frame, so `onclose` fires and reconnects ‚Äî now with no token, which
           // `resolveAuthFromRequest` mints a guest from.
           //
           // A guest's inventory does not follow a new guest id. That cost is unchanged from
@@ -2702,7 +2655,7 @@ private _validateServerProtocol(
       entities: payload.entities
         // `position && rotation` was the bug the coordinator's copy already
         // documents: a partial delta that moved a player but did not turn him
-        // carries no rotation, and the filter threw the whole entity away ó the
+        // carries no rotation, and the filter threw the whole entity away ‚Äî the
         // receiver kept the last position it had. Position alone is the minimum
         // required for a transform update; absent rotation stays absent so
         // `ReplicationSystem.applySnapshot` preserves the last-known value
@@ -2902,12 +2855,12 @@ private _validateServerProtocol(
     this._stopPing();
     this._pingInterval = Engine.timer.setInterval(() => {
       this._lastPingTs = Engine.time.now();
-      // `ts` is in THIS client's clock domain ó and that domain is not stable:
+      // `ts` is in THIS client's clock domain ‚Äî and that domain is not stable:
       // `Engine.time.now()` is the deterministic sim clock once the determinism
       // shim is installed, and `Date.now()` before that. The server cannot
       // subtract either from its own epoch (doing so displayed the raw epoch as
       // "ping" for any shimmed client), so the RTT the server reports is the one
-      // WE measured from the last PONG echo ó a same-domain subtraction ó sent
+      // WE measured from the last PONG echo ‚Äî a same-domain subtraction ‚Äî sent
       // along as a number the server does not have to interpret.
       this._send({ type: 'PING', ts: this._lastPingTs, rtt: this._rtt });
     }, 2000);
@@ -2983,7 +2936,7 @@ private _validateServerProtocol(
 
   private _send(message: ClientToServerMessage): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this._recordPacketSample(this._outgoingPacketTimes, Date.now());
+      this._outgoingPacketTimes.push(Date.now());
       this.ws.send(JSON.stringify(message));
     }
   }
