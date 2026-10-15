@@ -33,6 +33,22 @@ import {
   type FrontierWaypoint,
 } from '@shared/contracts';
 import { AureliaEconomyService } from '../runtime/coordinators/AureliaEconomyService';
+
+/**
+ * The catalog id of the gold bag the frontier grants and the toolbar throws.
+ *
+ * Declared HERE and not in the contracts package, because the toolbar needs the
+ * same string and a shared declaration would mean the contracts package knowing
+ * about a frontier UI mechanic. `ToolbarSystem` carries its own copy beside the
+ * cell handler that reads it; two literals in two files that must agree is worse
+ * than one shared declaration, and a frontier-only mechanic reaching into the
+ * shared vocabulary is a layer inversion that is not worth a string constant.
+ *
+ * `bindInventory` writes this id into the grid and `ToolbarSystem` matches on it
+ * in the cell handler. If the two ever drift, the feature fails as "the bag
+ * appears in a cell and clicking does nothing" — silent, and found only by hand.
+ */
+const GOLD_BAG_ITEM_ID = 'gold_bag';
 import { applyAureliaSkillBonuses } from '../runtime/coordinators/AureliaSkillApplication';
 import { AURELIA_RESPAWN_ANCHORS, resolveAureliaAnchorPositions, type ResolvedAureliaAnchor } from '../runtime/coordinators/AureliaFrontierTerrain';
 // Read from its real home rather than through the terrain module: that module
@@ -1270,8 +1286,33 @@ export class AureliaFrontierRuntimeDirector {
       // it work: without this line a bag spawns at the thrower's hand and never
       // appears to move, which reads as the object creator refusing the spawn
       // rather than as a port nobody filled in.
-      updateTransform: (objectId, position) => {
-        getBoundObjectCreator()?.updateTransform(objectId, position);
+      updateTransform: (objectId, position, extra) => {
+        const creator = getBoundObjectCreator();
+        // The coin sprite's billboard yaw rides the same call the position
+        // already made, so facing the camera costs one `atan2` and no extra
+        // transport. Optional on BOTH ends: an object creator that does not take
+        // a rotation still moves the object, and the coin simply keeps whatever
+        // yaw it had.
+        if (extra?.rotation !== undefined) {
+          creator?.updateTransform(objectId, position, extra.rotation);
+          return;
+        }
+        creator?.updateTransform(objectId, position);
+      },
+      // The eye the coin sprite faces. Resolved per call, like the player
+      // position above, because a camera is replaced on every world rebuild and
+      // on every mode switch.
+      //
+      // The EYE and not the capsule centre: a plane aimed at the wrong point is
+      // a plane aimed at the wrong place, and the difference between the two is
+      // the whole of why the coins would be edge-on from where the player
+      // actually stands.
+      eyeSource: () => {
+        const camera = (Engine as unknown as {
+          getEngineCamera?: () => THREE.Camera | null;
+        }).getEngineCamera?.();
+        if (!camera) return undefined;
+        return { x: camera.position.x, y: camera.position.y, z: camera.position.z };
       },
       // The ground the loot spills bounce off. Resolved LATE, on every call, for
       // the same reason the object creator above is: this ports object is built in
@@ -1295,10 +1336,28 @@ export class AureliaFrontierRuntimeDirector {
       applyAffixes: (affixIds) => this.applyLootAffixes(affixIds),
       notify: (message, seconds) => this.notifyPlayer(message, seconds),
     });
+
+    // ── The gold-bag toolbar utility ─────────────────────────────────────
+    //
+    // FEAT-001, and this is the call site the whole ticket was missing.
+    // `throwGoldBag` already worked and nothing invoked it, because the mechanic
+    // lived on a GAS ability fed by a GAS inventory token that never enters the
+    // grid — and the toolbar is fed exclusively from the grid. Wiring it to a
+    // TOOLBAR item is what makes it reachable: the frontier grants a `gold_bag`
+    // misc item, the toolbar's existing eligibility filter already accepts `misc`,
+    // and a click on that cell calls this.
+    //
+    // The throw itself is `FrontierGroundDropSystem.throwGoldBag`, the SAME system
+    // a monster's loot rolls through — not a parallel path. One arc, one landing,
+    // one pickup: `resolveThrow` gives the charge its reach and fill, the bag
+    // integrates to the landing point, and `place()` converts it into an ordinary
+    // `GroundDrop` with the walk-over collector, the five-minute lifetime and the
+    // settle, so another player picks it up through exactly the path a husk's
+    // loot takes.
+    this.bindGoldBagToolbar();
     this.disposers.push(gameBus.on('itemPicked', (payload) => {
       this.handleItemPicked(payload);
-    }));
-    // The voxel tool is NOT constructed here: it needs a live scene, and at boot
+    }));    // The voxel tool is NOT constructed here: it needs a live scene, and at boot
     // there is none. `ensureVoxelTool()` loads it on the first mode start.
     //
     // The console hook is here rather than in the bootstrap file because `this`
@@ -1311,6 +1370,34 @@ export class AureliaFrontierRuntimeDirector {
   }
 
   // ── The gift: gold on the ground, and the sacrifice ─────────────────────
+
+  /**
+   * Wires the gold bag into the toolbar, so a CELL can be clicked or held.
+   *
+   * FEAT-001's missing half. The mechanic already existed end to end
+   * (`throwGoldBag` → the arc → the landing → the pickup) and was reachable only
+   * through `ability_gilded_toss`, a GAS ability fed by a GAS inventory token.
+   * A GAS token is never a grid item, and the toolbar is fed exclusively from the
+   * grid, so the whole feature sat behind a path no player can reach from the
+   * satchel.
+   *
+   * WHY A BINDING AND NOT ANOTHER THROW: there is exactly one `throwGoldBag`.
+   * This only supplies the ENTRY POINT — the cell click and the hold — and the
+   * charge fraction it computed. Everything downstream is the existing code:
+   * `resolveThrow` for the reach and fill, the same arc the mob loot uses, the
+   * same `place()` that turns a landed bag into an ordinary walk-over pick-up.
+   *
+   * The handler is set rather than passed in a constructor, because the toolbar
+   * is created by the mode before this director's inventory grid exists, and a
+   * constructor dependency would force that order to be a rule.
+   */
+  bindGoldBagToolbar(): void {
+    const toolbar = Engine.getToolbarSystem();
+    if (!toolbar) return;
+    toolbar.goldBagToss = (chargedFraction) => {
+      this.throwGoldBag(chargedFraction);
+    };
+  }
 
   /**
    * Throws a bag of gold that lands where the player aimed.
@@ -1485,6 +1572,26 @@ export class AureliaFrontierRuntimeDirector {
       addItem: (itemId, quantity) => grid.addItemLocal(itemId, quantity) === 0,
       removeItem: (itemId, quantity) => grid.removeItemLocal(itemId, quantity),
     });
+
+    // The gold bag, granted once per grid.
+    //
+    // WITHOUT THIS THE FEATURE IS UNREACHABLE, and that is the whole lesson of
+    // FEAT-001: `throwGoldBag` was complete, tested and wired to a toolbar cell,
+    // and the item it needed did not exist in any grid, so a player could never
+    // put it in that cell. A correct builder with no caller is a dead feature,
+    // which AGENTS.md §3 lists among the four things that cost real time.
+    //
+    // `quantity: 1`, and granted by ID so the bag is not consumed by throwing:
+    // what a throw spends is GOLD from the counter, and the bag itself is the
+    // tool. A stack that decremented per throw would make the mechanic vanish
+    // after five uses with no way to get another one.
+    //
+    // Idempotent by construction: `addItemLocal` stacks onto an existing row up
+    // to `maxStack`, so a second `bindInventory` on a mode switch leaves one bag
+    // rather than two.
+    const goldBagSlot = GOLD_BAG_ITEM_ID;
+    if ((grid.getInventory?.()?.items ?? []).some((item) => item.itemId === goldBagSlot)) return;
+    grid.addItemLocal(goldBagSlot, 1);
   }
 
   getEconomyService(): AureliaEconomyService {

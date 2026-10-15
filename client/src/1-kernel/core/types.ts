@@ -1062,6 +1062,22 @@ export interface GameEvents {
   };
 
   /**
+   * Emitted by InventoryGridManager.useItem() once a consumable has actually
+   * left the grid.
+   *
+   * AFTER the removal, never before: a subscriber that heals on a "used" event
+   * has to be able to assume the item is gone, and a rollback after the heal
+   * would be the same optimistic-write problem the drop path already has an
+   * `onDropCommitted` for. `remaining` is the stack AFTER the decrement, so 0
+   * means "that was the last one" without the subscriber recounting the grid.
+   */
+  INVENTORY_ITEM_USED: {
+    itemId:     string;
+    instanceId: string;
+    remaining:  number;
+  };
+
+  /**
    * Emitted by EntityManager.markPlayerPhaseReady() once all four phases
    * (entity, inventory, abilities, avatar) are confirmed.
    * NetworkSyncSystem subscribes to this to open the commandSink gate.

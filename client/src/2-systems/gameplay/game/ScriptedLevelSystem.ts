@@ -89,9 +89,14 @@ export interface LevelSummary {
 
 export class ScriptedLevelSystem {
   /**
-   * `Object3D`, not `Scene`: the bootstrap parents level roots into the
-   * `entityRoot` group, not into the scene itself, and both are Object3D. Only
-   * `add`/`remove` are ever called on this.
+   * What a level is added to.
+   *
+   * An `Object3D` rather than a `Scene` because the level's root group is only
+   * ever ADDED and REMOVED — and what it is added to has to be able to be the
+   * `entityRoot` group, which is what the floating origin translates. Typing
+   * this as `Scene` would force the caller to pass the scene root instead, and a
+   * level under the scene root sits a whole origin away from the terrain the
+   * moment the player walks out of the spawn area.
    */
   private readonly scene: THREE.Object3D;
   private prefabSystem: ScriptedLevelPrefabAdapter;
@@ -107,6 +112,7 @@ export class ScriptedLevelSystem {
   private systemContext: SystemContext | null = null;
 
   constructor(config: {
+    /** Where the level root is added. See the field: a group, not the scene. */
     scene: THREE.Object3D;
     prefabSystem: ScriptedLevelPrefabAdapter;
     materialManager: ScriptedLevelMaterialAdapter;

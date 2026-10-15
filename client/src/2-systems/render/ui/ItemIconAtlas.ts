@@ -138,6 +138,11 @@ const ITEM_IDS = [
   'mount_gear_bags_simple',
   'mount_gear_bags_reinforced',
   'mount_gear_bags_expedition',
+  // The gold bag — the tool a player throws, not the money it spends. The
+  // category fallback would resolve it through `/gold/i` to the coin frame, and
+  // the two are different objects: a coin is currency, a bag is the THING YOU
+  // THROW, and a player looking at a hotbar cell needs the second one.
+  'gold_bag',
 ] as const;
 
 const aliasMap: Record<string, string> = {
@@ -338,6 +343,32 @@ function drawWeapon(ctx: CanvasRenderingContext2D, itemId: string, palette: Icon
     ctx.lineTo(9, -4);
     ctx.lineTo(9, 4);
     ctx.closePath();
+    ctx.fill();
+  } else if (/gold[_-]?bag/i.test(itemId)) {
+    // THE GOLD BAG, and it is not a coin. A coin is currency; a bag is the THING
+    // A PLAYER THROWS, and a hotbar cell holding one has to read as an object
+    // rather than as money. Without this branch the `/gold/i` fallback in
+    // `CATEGORY_FALLBACK` would hand out the coin frame — which is why
+    // `gold_bag` is declared as a real frame and not left to the chain.
+    //
+    // A tied pouch: a body, a neck, and coins spilling over the lip.
+    ctx.fillStyle = palette.foreground;
+    ctx.beginPath();
+    ctx.moveTo(-11, -6);
+    ctx.quadraticCurveTo(-15, 14, 0, 22);
+    ctx.quadraticCurveTo(15, 14, 11, -6);
+    ctx.closePath();
+    ctx.fill();
+    // The neck and its tie.
+    ctx.fillStyle = palette.accent;
+    ctx.fillRect(-11, -12, 22, 7);
+    ctx.fillRect(-13, -9, 26, 3);
+    // Coins over the lip, so the silhouette says what the bag holds at 32px.
+    ctx.fillStyle = '#d8a531';
+    ctx.beginPath();
+    ctx.arc(-5, -14, 4, 0, Math.PI * 2);
+    ctx.arc(4, -15, 4.5, 0, Math.PI * 2);
+    ctx.arc(0, -19, 3.5, 0, Math.PI * 2);
     ctx.fill();
   } else if (/staff|lantern|caster/i.test(itemId)) {
     // Shaft with a floating head.
@@ -982,9 +1013,81 @@ function drawItem(ctx: CanvasRenderingContext2D, itemId: string): void {
   }
 }
 
+/**
+ * The frame an item id should draw, resolved by CATEGORY when the id has none.
+ *
+ * WHAT WAS WRONG: every id that was not a literal key in `ITEM_IDS` and not in
+ * `aliasMap` fell through to `'unknown_item'` — one shared grey box with a
+ * question mark on it. Fourteen ids in the server's own item catalog land there,
+ * including `weapon_bow`, which is the frontier's starting Longbow. So the one
+ * item every player holds from the first second of the game was a grey box, and
+ * so were `health_medium`, `ammo_rifle`, `armor_leather`, `potion_heal`,
+ * `rune_shard`, `weapon_scimitar` and every gold tier past `gold_coin`.
+ *
+ * WHY A CATEGORY CHAIN AND NOT MORE ALIASES: the server is free to add items, and
+ * an alias must be written by hand for each one. A chain keyed on the WORD IN THE
+ * ID — which the engine already uses to pick a silhouette (`/bow/i` in
+ * `drawWeapon`, `/ammo|mag/i` in `drawAmmo`) — answers new ids without a code
+ * change, and it fails in the direction that is SAFE: an unknown id still gets a
+ * plausible silhouette for its kind rather than a shared shrug.
+ *
+ * WHY IT IS A LIST AND NOT A REGEX CASCADE: a fallback chain that cannot be
+ * inspected is a fallback nobody can test, and the order decides the winner when
+ * an id matches more than one entry (`weapon_bow` matches the weapon shadows and
+ * a hypothetical `bow_string` would too). First match wins, and the list is the
+ * whole rule.
+ *
+ * A MATCH IS NOT A HINT. `weapon_knife` resolves to `weapon_knife` because that
+ * frame exists; the chain is only entered when the exact id and the alias map have
+ * both missed, so nothing here can shadow an existing frame.
+ */
+const CATEGORY_FALLBACK: ReadonlyArray<readonly [RegExp, string]> = [
+  // The order below reads roughly rarest-first, and each entry names the frame
+  // that IS the category's representative.
+  [/bow/i,                                              'weapon_quetzalBow'],
+  [/crossbow/i,                                         'weapon_quetzalBow'],
+  [/scimitar|katana|blade|sword|sabre|saber/i,          'weapon_macuahuitl'],
+  [/karambit|knife|dagger|stilleto/i,                   'weapon_karambit'],
+  [/(pistol|revolver)/i,                                'weapon_pistol'],
+  [/(rifle| carbine )/i,                                'weapon_marksmanRifle'],
+  [/shotgun|buck|flak/i,                                'weapon_pumpShotgun'],
+  [/(smg|machine|mac)/i,                                'weapon_uzi'],
+  [/(bow|arrow)/i,                                      'weapon_quetzalBow'],
+  [/gold/i,                                             'gold_coin'],
+  [/potion|stim|medkit|health|heal/i,                   'health_small'],
+  [/(rune|shard|sigil)/i,                              'rune_elemental'],
+  [/(rifle|pistol|mag|9mm|shell|ammo)/i,                'ammo_9mm_mag'],
+  [/armor|leather|chain|plate|mail|robe|cloak|vest/i,  'armor_chainmail'],
+  [/shield|buckler|tower/i,                            'shield_tower'],
+  [/(charm|talisman|amulet)/i,                          'charm_widgets'],
+  [/(ring|band|signet)/i,                              'ring_aether'],
+  [/(amulet|neck|pendant)/i,                           'amulet_widgets'],
+  [/(offhand|focus)/i,                                  'focus_widget'],
+  [/(magic|spell|wand|staff)/i,                        'tome_lesserFlame'],
+  [/(spellbook|tome|book)/i,                            'tome_lesserFlame'],
+  [/(grenade|bomb|explosive)/i,                        'misc_coreCube'],
+  [/(key|deed|voucher|token)/i,                        'misc_coreCube'],
+  [/(ingot|ore|scrap|part|component|cloth|hide|bone|alloy|case|shard)/i, 'material_scrap'],
+  [/(currency|coin|credits)/i,                         'gold_coin'],
+];
+
 function resolveFrameId(itemId: string): string {
-  const normalized = aliasMap[itemId] ?? itemId;
-  return ITEM_IDS.includes(normalized as typeof ITEM_IDS[number]) ? normalized : 'unknown_item';
+  if (!itemId) return 'unknown_item';
+  // 1. The exact frame, if this id has one.
+  if (ITEM_IDS.includes(itemId as typeof ITEM_IDS[number])) return itemId;
+  // 2. A declared alias.
+  const aliased = aliasMap[itemId];
+  if (aliased && ITEM_IDS.includes(aliased as typeof ITEM_IDS[number])) return aliased;
+  // 3. THE CATEGORY CHAIN. Ordered, and first match wins — see the table above.
+  //
+  // This is what turns a new server item into a recognisable silhouette instead
+  // of a shared grey box. The id is the only signal available here, so it is also
+  // the only thing that can be asked, and the categories are the words the engine
+  // already uses for shapes.
+  for (const [pattern, frame] of CATEGORY_FALLBACK) {
+    if (pattern.test(itemId)) return frame;
+  }
+  return 'unknown_item';
 }
 
 function ensureAtlas(): AtlasBundle {

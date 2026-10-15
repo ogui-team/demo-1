@@ -1275,6 +1275,47 @@ export class InventoryGridUI {
     this._satchel.appendChild(this._satchelGrants);
 
     body.appendChild(this._satchel);
+
+    // ── The satchel swallows its own clicks (UI-001) ─────────────────────────
+    //
+    // The inventory panel is a DOM overlay over a WebGL canvas that is running a
+    // game, so EVERY event that reaches a global listener is a game input unless
+    // somebody stops it. Three phases, because three separate things in this
+    // engine are listening for a mouse:
+    //
+    //  - `pointerdown` — engine input router and the camera
+    //  - `mousedown`   — input router / debug hotkeys / the dismiss-on-click-outside
+    //                    listener this very panel installs for its context menu
+    //  - `click`       — `Engine` click-to-select / pick
+    //
+    // Stopping one is not stopping the others: an event that is prevented at
+    // `mousedown` has already delivered its `pointerdown`, and the camera has
+    // already turned a corner toward it. The tell that this was missing at all
+    // was a RIGHT-CLICK on a satchel slot rotating the view — the same click the
+    // menu was meant to answer.
+    //
+    // ATTACHED TO THE CONTAINER, not to each tile. A listener that has to be
+    // re-attached whenever a tile is re-rendered is a listener that gets missed,
+    // and the tiles are re-rendered on every inventory change, which on the
+    // frontier is every kill.
+    //
+    // The handler is on the CONTAINER and the tiles are children, so a click on
+    // a tile bubbles to it. It stops there. The panel's own handlers run first —
+    // they are attached to the tiles and to the panel, closer to the target — so
+    // nothing the player is trying to do is prevented by this.
+    const swallowPointer = (event: Event) => { event.stopPropagation(); };
+    this._listenerRegistry.addEventListener(this._satchel, 'pointerdown', swallowPointer);
+    this._listenerRegistry.addEventListener(this._satchel, 'mousedown', swallowPointer);
+    this._listenerRegistry.addEventListener(this._satchel, 'click', swallowPointer);
+    // Pointerup as well: the camera's drag-to-look tracks the gesture, and a
+    // pointerup that escapes after a pointerdown that did not leaves the camera
+    // believing the drag is still live. It reads as a camera that keeps turning
+    // after the button is released.
+    this._listenerRegistry.addEventListener(this._satchel, 'pointerup', swallowPointer);
+    // And contextmenu: the right-click that opens this menu is a right-click the
+    // browser wants to answer with its own menu on the canvas below.
+    this._listenerRegistry.addEventListener(this._satchel, 'contextmenu', swallowPointer);
+
     win.appendChild(body);
 
     // ── The hotbar dock ─────────────────────────────────────────────────────
@@ -1877,6 +1918,43 @@ export class InventoryGridUI {
       }
     }
 
+    // Use — consumables only.
+    //
+    // The ask was "Equip for armor/weapon, Use for consumables, Drop general",
+    // and the menu only ever had the first and the third. So a medkit was
+    // right-clickable into two things it was not and one it was, with nothing
+    // for the action the player opened the menu to take. The entry appears only
+    // when the manager says the item IS consumable, which is the same predicate
+    // `useItem` enforces — if the two ever disagreed, the menu would offer an
+    // action that did nothing.
+    if (this._manager.isConsumable(item.instanceId)) {
+      const useBtn = document.createElement('div');
+      useBtn.className = 'inv-ctx-item';
+      useBtn.tabIndex = 0;
+      useBtn.setAttribute('role', 'menuitem');
+      useBtn.textContent = item.quantity > 1 ? `Use (${item.quantity})` : 'Use';
+      // Shared body, so the keyboard path is not a second implementation of the
+      // same effect. A `role=menuitem` that only answers a click promises the
+      // keyboard something it does not deliver.
+      const use = () => {
+        // False here is a real refusal, not an error: the manager refuses an
+        // item whose catalog entry is not a consumable, and a menu that stays
+        // open after a refusal would invite a second click at a silent no-op.
+        const used = this._manager.useItem(item.instanceId);
+        if (used === null) {
+          console.warn('[InventoryGridUI] Use refused for', item.itemId);
+        }
+        this._hideCtxMenu();
+      };
+      this._listenerRegistry.addEventListener(useBtn, 'click', use);
+      this._listenerRegistry.addEventListener(useBtn, 'keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        use();
+      });
+      this._ctxMenu.appendChild(useBtn);
+    }
+
     // Drop [Tier 0A: Track listener]
     const dropBtn = document.createElement('div');
     dropBtn.className = 'inv-ctx-item danger';
@@ -2024,8 +2102,7 @@ export class InventoryGridUI {
     if (hoveredSlot) {
       this._drag.equipSlot = hoveredSlot;
       this._drag.toolbarSlotIndex = null;
-      this._drag.valid = true;
-      this._highlight && (this._highlight.style.display = 'none');
+      if (this._highlight) this._highlight.style.display = 'none';
       return;
     }
     this._drag.equipSlot = null;
@@ -2039,11 +2116,10 @@ export class InventoryGridUI {
       && toolbar.canAssignInstanceToSlot(this._drag.instanceId, hoveredToolbarSlot)
     ) {
       this._drag.toolbarSlotIndex = hoveredToolbarSlot;
-      this._drag.valid = true;
-      toolbar.setDragHoverSlot(hoveredToolbarSlot);
       if (this._highlight) {
         this._highlight.style.display = 'none';
       }
+      toolbar.setDragHoverSlot(hoveredToolbarSlot);
       return;
     }
 
@@ -2102,10 +2178,7 @@ export class InventoryGridUI {
   private _onMouseUp(_e: MouseEvent): void {
     if (!this._drag) return;
 
-    const { instanceId, snapX, snapY, toolbarSlotIndex, equipSlot, valid } = this._drag;
-    const originalItem = this._manager.getItem(instanceId);
-    const origX        = originalItem?.gridX ?? 0;
-    const origY        = originalItem?.gridY ?? 0;
+    const { instanceId, snapX, snapY, toolbarSlotIndex, equipSlot } = this._drag;
     const toolbar = Engine.getToolbarSystem();
 
     // Restore item opacity
@@ -2127,10 +2200,20 @@ export class InventoryGridUI {
       return;
     }
 
-    if (valid && (snapX !== origX || snapY !== origY)) {
-      // Async move — grid re-render triggered by manager.onChange
-      this._manager.moveItem(instanceId, snapX, snapY);
-    }
+    // ── Grid drop, and the cell decides move-or-swap ────────────────────────
+    //
+    // `canPlace` is no longer consulted here. It was a "is this cell free" check
+    // standing in for a decision the manager makes in one place, and when the
+    // answer was false the drop did NOTHING — the item stayed where it was and
+    // the player's drag silently failed. That is the exact case a full bag makes
+    // most common, so the one gesture people try most often was the broken one.
+    //
+    // `dropAtCell` swaps with whatever occupies the cell, moves to it if it is
+    // free, and refuses only when the cell is out of bounds or the item is
+    // unknown. Its return value is not examined on purpose: the manager applies
+    // the change and notifies, so the grid re-renders either way, and a refusal
+    // that reverted an optimistic write is not something this handler can undo.
+    this._manager.dropAtCell(instanceId, snapX, snapY);
 
     this._stopDrag();
   }

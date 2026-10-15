@@ -941,7 +941,6 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   audioSystem.setSystemContext(appSystemContext);
   pathfindingSystem.setSystemContext(appSystemContext);
   objectBehaviorSystem.setSystemContext(appSystemContext);
-
   // ── THE SCENE, RESOLVED ONCE ─────────────────────────────────────────────
   //
   // `EngineBootstrapCore` creates a `THREE.Group` named 'entityRoot' and adds it
@@ -1214,7 +1213,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     entityManager: Engine.getEntityManager()!,
     entityRenderer: Engine.getEntityRenderer()!,
     camera: Engine.getEngineCamera()!,
-    scene: entityRoot,
+    // The engine scene, not `entityRoot`: this option is only a FALLBACK —
+    // `PrefabPlacementSystem` prefers `Engine.getEngineScene()` at both of its
+    // read sites (`activeScene`), so the constructor value is what it uses when
+    // the engine has no scene yet, and `entityRoot` is `undefined` there.
+    scene: engineScene,
     enableLogging: false,
   });
   const itemSpawnService = new ItemSpawnService({
@@ -1345,7 +1348,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       return `pickup_${rest}`;
     };
 
-    gridManager.localDropSpawner = (itemId, position) => {
+    gridManager.localDropSpawner = (itemId, position, impulse) => {
       const prefabId = toPickupPrefabId(itemId);
       if (!itemSpawnService.canSpawnPrefab(prefabId)) {
         console.warn('[bootstrap] Dropped item has no pickup prefab; nothing spawned in the world', {
@@ -1358,16 +1361,40 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       const spawned = itemSpawnService.spawnAt(prefabId, position, 'system');
       if (!spawned) {
         console.warn('[bootstrap] Dropped item produced no world entity', { itemId, prefabId, position });
+        return;
+      }
+      // A light forward toss, so the item travels out of the player's hands
+      // instead of appearing half a metre up in front of them and dropping
+      // straight down. It is a NUDGE, not a launch: the physics bodies that
+      // `PrefabPlacementSystem` creates for placed objects are static, so this
+      // changes where the item SETTLES rather than how it flies, and 2.6 m/s
+      // over the ~0.35 s settle is enough to read as motion and never enough to
+      // send an item into the next room.
+      //
+      // Optional in the contract: a spawner that ignores it still places the
+      // item correctly, it just does not throw it. See `InventoryGridManager`.
+      // `setVelocity` itself is a no-op for a static body — `PrefabPlacementSystem`
+      // places with `isStatic: true` — so this is a no-op free safety net for
+      // whichever way the pickup prefab is authored, and it is not guarded by a
+      // pre-check because "has a body" is not the same question as "is dynamic".
+      if (impulse) {
+        physicsSystem.setVelocity(spawned.id, impulse);
       }
     };
     gridManager.localDropAimSource = () => {
       const camera = Engine.getEngineCamera();
       if (!camera) return null;
-      const resolved = itemSpawnService.resolveGameplayCameraPosition();
-      // Forward is unused by the aim source today — `ItemSpawnService` does its
-      // own raycast and returns a ground point. Passed as a constant so the
-      // seam stays honest if a caller ever wants a heading.
-      return { position: resolved, direction: { x: 0, y: 0, z: -1 } };
+      const playerPosition = itemSpawnService.resolveGameplayCameraPosition();
+      // Forward, as a HEADING rather than a constant.
+      //
+      // The previous body returned a hardcoded `{x:0, y:0, z:-1}` with a comment
+      // saying "forward is unused by the aim source today". It was used — by
+      // `resolveDropPosition`, which multiplied it by 1.6 and got a drop always
+      // to the WORLD SOUTH regardless of which way the player was facing. The
+      // manager uses it now for both the position (1.5 m along the heading) and
+      // the impulse, so it has to be the camera's actual forward.
+      const direction = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      return { position: playerPosition, direction };
     };
   }
   const sceneSerializationSystem = new SceneSerializationSystem({
