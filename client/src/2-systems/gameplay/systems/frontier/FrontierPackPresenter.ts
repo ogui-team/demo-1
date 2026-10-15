@@ -362,6 +362,13 @@ interface MobVisual {
    */
   motionParts: AnimatedPart[];
   /**
+   * Leg parts identified by low Y position (below body center), for walk cycle.
+   *
+   * Resolved once at build. A part is considered a "leg" if its base Y is
+   * below the mob's body center (approximately `bodyHeight * 0.4`).
+   */
+  legParts: AnimatedPart[];
+  /**
    * The flat tint colour, restored per part rather than baked into the part's own
    * authored colour.
    *
@@ -407,6 +414,18 @@ interface MobVisual {
    * things and only one of them exists.
    */
   level?: number;
+  /**
+   * Last frame's position for computing movement speed.
+   */
+  lastPosition?: { x: number; z: number };
+  /**
+   * Last frame's time (seconds) for computing dt.
+   */
+  lastTime?: number;
+  /**
+   * Accumulated walk phase for the leg animation.
+   */
+  walkPhase?: number;
 }
 
 /**
@@ -429,7 +448,7 @@ interface AnimatedPart {
   baseX: number;
   baseY: number;
   baseZ: number;
-  kind: 'wiggle' | 'float';
+  kind: 'wiggle' | 'float' | 'none';
 }
 
 /**
@@ -475,6 +494,45 @@ function applyMotion(parts: readonly AnimatedPart[], time: number): void {
         baseZ,
       );
     }
+  }
+}
+
+/**
+ * Apply walk cycle animation to leg parts.
+ *
+ * The walk cycle animates leg parts (low Y position parts) to swing in
+ * antiphase, scaled by the mob's movement speed. The phase is derived from
+ * the mob's walk phase accumulator.
+ */
+function applyWalkAnimation(
+  legParts: readonly AnimatedPart[],
+  walkPhase: number,
+  speed: number,
+  maxSpeed: number,
+): void {
+  if (legParts.length === 0) return;
+  // Speed factor: 0 = idle, 1 = full stride
+  const speedFactor = Math.min(1, speed / maxSpeed);
+  if (speedFactor < 0.05) return; // Below threshold, legs ease to rest (handled by caller)
+
+  const strideAmplitude = 0.15; // Max leg swing in metres
+  const legSwingHz = 4.5; // Walk cycle frequency
+
+  for (let i = 0; i < legParts.length; i += 1) {
+    const part = legParts[i];
+    const { mesh, baseX, baseY, baseZ } = part;
+    // Alternate legs: even indices swing forward, odd backward
+    const phaseOffset = i % 2 === 0 ? 0 : Math.PI;
+    const swing = Math.sin(walkPhase * legSwingHz + phaseOffset) * strideAmplitude * speedFactor;
+    // Swing in X (forward/backward along mob's local forward, which is -Z in three.js)
+    // Since we don't have local forward here, we approximate by animating Z position
+    mesh.position.set(
+      baseX,
+      baseY,
+      baseZ + swing,
+    );
+    // Add slight rotation for more natural leg movement
+    mesh.rotation.x = Math.sin(walkPhase * legSwingHz + phaseOffset) * 0.2 * speedFactor;
   }
 }
 
@@ -749,7 +807,24 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       // back on has to be able to animate from wherever the clock is now —
       // driving it while hidden would leave it frozen at a stale phase for a
       // frame on re-entry.
-      if (visual.mesh.visible) applyMotion(visual.motionParts, now);
+      if (visual.mesh.visible) {
+        applyMotion(visual.motionParts, now);
+
+        // Walk cycle animation for leg parts
+        const lastPos = visual.lastPosition;
+        if (lastPos) {
+          const dx = mob.position.x - lastPos.x;
+          const dz = mob.position.z - lastPos.z;
+          const dist = Math.hypot(dx, dz);
+          const dt = now / 1000 - (visual.lastTime ?? now / 1000);
+          const speed = dt > 0 ? dist / dt : 0;
+          const maxSpeed = 6; // Approximate max mob speed in m/s
+          visual.walkPhase = (visual.walkPhase ?? 0) + dt * Math.max(0.1, speed / maxSpeed) * 4.5;
+          applyWalkAnimation(visual.legParts, visual.walkPhase, speed, maxSpeed);
+        }
+        visual.lastPosition = { x: mob.position.x, z: mob.position.z };
+        visual.lastTime = now / 1000;
+      }
     }
 
     // Keyed on the interpolator's LIVE SET, never on the frame just sampled.
@@ -917,6 +992,7 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       parts: [],
       tintBase: [],
       motionParts: [],
+      legParts: [],
       generation: mob.generation,
       archetypeId: mob.archetypeId,
       lastHealth: mob.health,
@@ -925,6 +1001,9 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
       // non-positive height as "not measured yet" and falls back rather than
       // anchoring a bar at the mob's own feet.
       bodyHeight: 0,
+      lastPosition: undefined,
+      lastTime: undefined,
+      walkPhase: undefined,
     };
     this.visuals.set(mob.index, visual);
     this.buildVisual(visual, mob, archetype);
@@ -1040,17 +1119,25 @@ const archetype = PACK_ARCHETYPES_BY_ID.get(mob.archetypeId);
    * invisible as a bug and permanent as a body.
    */
   private captureMotionParts(visual: MobVisual): void {
-    const out: AnimatedPart[] = [];
+    const motionOut: AnimatedPart[] = [];
+    const legOut: AnimatedPart[] = [];
+    const legThreshold = visual.bodyHeight * 0.4; // Parts below 40% of body height are legs
     for (const part of visual.parts) {
       const animation = part.userData?.compositeAnimation as string | undefined;
-      if (animation !== 'wiggle' && animation !== 'float') continue;
       const base = part.userData?.basePosition as THREE.Vector3 | undefined;
       // No base means the part was not built by `buildCompositeObject`, so there
       // is nothing to return to and animating it would accumulate.
       if (!base) continue;
-      out.push({ mesh: part, baseX: base.x, baseY: base.y, baseZ: base.z, kind: animation });
+      if (animation === 'wiggle' || animation === 'float') {
+        motionOut.push({ mesh: part, baseX: base.x, baseY: base.y, baseZ: base.z, kind: animation });
+      }
+      // Identify leg parts by low Y position (below body center)
+      if (base.y < legThreshold) {
+        legOut.push({ mesh: part, baseX: base.x, baseY: base.y, baseZ: base.z, kind: 'none' });
+      }
     }
-    visual.motionParts = out;
+    visual.motionParts = motionOut;
+    visual.legParts = legOut;
   }
 
   /**
@@ -1095,6 +1182,9 @@ private captureTintBases(visual: MobVisual): void {
     visual.parts = [];
     visual.tintBase = [];
     visual.motionParts = [];
+    visual.legParts = [];
+    visual.lastPosition = undefined;
+    visual.walkPhase = undefined;
   }
 
   /**
