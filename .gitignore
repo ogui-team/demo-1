@@ -80,7 +80,7 @@ vitest-empty-world.json
 # the next one, so committing it would only invite it to be cited as a baseline.
 .artifacts/
 
-# Deploy staging — scratch trees for building a release artefact. They are a
+# Deploy staging ï¿½ scratch trees for building a release artefact. They are a
 # build byproduct (a git archive extract plus a junction to node_modules), so
 # they must never be tracked: one was swept into a release commit by git add -A
 # and shipped 1 945 junk files to the repo AND the production box.
@@ -88,12 +88,12 @@ vitest-empty-world.json
 .pkg/
 .deploy-src.tar.gz
 
-# Deploy transport scratch — the release bundle moved to the box as base64 in
+# Deploy transport scratch ï¿½ the release bundle moved to the box as base64 in
 # chunks (`server_b64.txt` + `chunk*.txt` reassembled by `decode.js`), plus the
 # root `news.json` copy shipped beside it. The bundle is a rebuild of
 # `server/dist-bundle/` (tracked) and the news feed's source of truth is
 # `server/data/news.json` per `server/src/news/NewsFeedStore.ts`, so tracking
-# these would commit a second copy of both — megabyte-scale, and stale the
+# these would commit a second copy of both ï¿½ megabyte-scale, and stale the
 # moment the next deploy lands.
 /server_b64.txt
 /chunk*.txt
@@ -101,3 +101,4 @@ vitest-empty-world.json
 /deploy_server.sh
 /news.json
 /scripts/tmp-final-live.mjs
+server/data/worlds/lobby_1.json
