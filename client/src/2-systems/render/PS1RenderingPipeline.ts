@@ -7,6 +7,12 @@ import {
   offsetEntityRootForRenderWindow,
   restoreEntityRootAfterRenderWindow,
 } from './world/EntityRootOriginOffset';
+import {
+  createLookMaterial,
+  DEFAULT_CRUNCHY_SETTINGS,
+  type CrunchyLookSettings,
+  type RenderLook,
+} from './world/CompositeLooks';
 import { collectExternalRenderPasses, renderWorldFrameInto } from './world/WorldFrameStage';
 import { createShockwaveUniforms, updateShockwaves, writeShockwaveUniforms, type ShockwaveUniforms } from './ShockwaveRegistry';
 import {
@@ -63,6 +69,12 @@ export interface PS1PipelineConfig {
  * typed `Required<…>`, so the mistake would not surface until a feature silently
  * stopped working.
  */
+/**
+ * Reused for the composite's drawing-buffer read, so the crunchy look's pixel
+ * grid costs no allocation per frame — the frame loop allocates nothing.
+ */
+const compositeSizeScratch = new THREE.Vector2(1, 1);
+
 function stripUndefined(source: PS1PipelineConfig): Partial<PS1PipelineConfig> {
   const result: Record<string, unknown> = {};
   for (const key of Object.keys(source)) {
@@ -105,8 +117,11 @@ export class PS1RenderingPipeline {
   private renderTarget: THREE.WebGLRenderTarget | null = null;
   private scaledRenderTarget: THREE.WebGLRenderTarget | null = null;
 
-  // Post-processing materials
-  private compositeShaderMaterial: THREE.ShaderMaterial | null = null;
+  // The looks. One material each, all three on ONE composite quad — a look is
+  // the last pass, not a second frame architecture. See CompositeLooks.
+  private lookMaterials!: Record<RenderLook, THREE.ShaderMaterial>;
+  private look: RenderLook = 'ps1';
+  private crunchySettings: CrunchyLookSettings = { ...DEFAULT_CRUNCHY_SETTINGS };
   private compositeMesh: THREE.Mesh | null = null;
   private compositeScene: THREE.Scene | null = null;
   private compositeCamera: THREE.OrthographicCamera | null = null;
@@ -188,256 +203,25 @@ export class PS1RenderingPipeline {
     }
 
     // Setup composite shader material
-    this.setupCompositeShader();
+    this.setupComposite();
   }
 
-  private setupCompositeShader(): void {
-    const vertexShader = `
-      varying vec2 vUv;
+  private setupComposite(): void {
+    this.lookMaterials = {
+      raw: createLookMaterial('raw', this.crunchySettings),
+      ps1: createLookMaterial('ps1', this.crunchySettings),
+      crunchy: createLookMaterial('crunchy', this.crunchySettings),
+    };
+    // The config values win over the module defaults on construction, so a
+    // pipeline built with non-default settings starts with them applied to
+    // every look — the old code seeded the single material the same way.
+    this.pushPs1Uniforms();
 
-      void main() {
-        vUv = uv;
-        gl_Position = vec4(position, 1.0);
-      }
-    `;
-
-    const fragmentShader = `
-      uniform sampler2D uTexture;
-      uniform float uTime;
-      uniform float uColorBits;
-      uniform float uDitheringIntensity;
-      uniform float uFilmGrainIntensity;
-      uniform float uVignetteIntensity;
-      uniform float uFogIntensity;
-
-      // ── Shockwaves ───────────────────────────────────────────────────────
-      // uShockwaves[i]  = vec4(centerUvX, centerUvY, screenRadiusY, strength)
-      // uShockwaveParams[i] = vec4(width, amplitude, frequency, unused)
-      //
-      // Written by writeShockwaveUniforms on the CPU, because the radius has to
-      // cross the perspective divide once per wave rather than once per pixel.
-      uniform vec4 uShockwaves[8];
-      uniform vec4 uShockwaveParams[8];
-      uniform int uShockwaveCount;
-      uniform float uShockwaveAspect;
-
-      // ── Blood splats, resolved against depth ──────────────────────────────
-      // uBloodSplats[i]      = vec4(worldX, worldY, worldZ, radius)
-      // uBloodSplatParams[i] = vec4(strength, seed, unused, unused)
-      uniform vec4 uBloodSplats[16];
-      uniform vec4 uBloodSplatParams[16];
-      uniform int uBloodSplatCount;
-      uniform mat4 uInverseViewProjection;
-      uniform sampler2D uDepthTexture;
-      // 0 while logarithmic depth is enabled, and the whole block is skipped.
-      uniform float uDepthReconstructionAvailable;
-
-      varying vec2 vUv;
-
-      // Pseudo-random function
-      float random(vec2 st) {
-        return fract(sin(dot(st, vec2(12.9898, 78.233))) * 43758.5453);
-      }
-
-      // Bayer matrix dithering
-      float bayer2x2(vec2 p) {
-        return mod(floor(p.x) + 2.0 * floor(p.y), 3.0) / 3.0;
-      }
-
-      // Color quantization
-      vec3 quantizeColor(vec3 color) {
-        // Reduce to specified bits per channel
-        float levels = pow(2.0, uColorBits);
-        return floor(color * levels) / levels;
-      }
-
-      void main() {
-        vec2 uv = vUv;
-
-        // ── Shockwave refraction ────────────────────────────────────────────
-        // BEFORE the scene is sampled, so the distortion bends the WORLD and not
-        // the already-graded picture. Sampling first and warping afterwards would
-        // bend the dither and the quantiser with it, and the PS1 banding would
-        // swim — which is the pipeline's identity, not something to warp.
-        if (uShockwaveCount > 0) {
-          vec2 displaced = uv;
-          // Wave space is x-scaled by the aspect ratio so that a circular front
-          // stays circular instead of stretching into an ellipse on a wide
-          // viewport.
-          vec2 waveScale = vec2(uShockwaveAspect, 1.0);
-
-          for (int i = 0; i < 8; i++) {
-            if (i >= uShockwaveCount) break;
-
-            vec4 wave = uShockwaves[i];
-            vec4 params = uShockwaveParams[i];
-
-            // A centre off-screen cannot bend a pixel this fragment owns, and
-            // skipping it keeps the common case (an explosion behind the player)
-            // from costing eight iterations.
-            if (wave.z <= 0.0) continue;
-
-            vec2 toPixel = (uv - wave.xy) * waveScale;
-            float dist = length(toPixel);
-            float diff = dist - wave.z;
-
-            // The front is a shell, not a disc: only pixels within the width of the
-            // wave's current radius move at all.
-            if (abs(diff) >= params.x) continue;
-
-            // Sine across the front, so the ripple has structure rather than
-            // being a plain ring of blur. Zero at the crest and the trough, and
-            // maximal in between.
-            float distortion = sin(diff * params.z) * params.y * wave.w;
-
-            // Pushing along the RADIUS, not along the texture gradient, is what
-            // makes this read as a pressure front: pixels are displaced along the
-            // direction the front is travelling.
-            vec2 dir = dist > 1e-5 ? toPixel / dist : vec2(0.0);
-            displaced += (dir / waveScale) * distortion;
-          }
-
-          uv = displaced;
-        }
-
-        vec4 color = texture2D(uTexture, uv);
-
-        // ── Blood splats ─────────────────────────────────────────────────────
-        // After the world is sampled, because blood is paint ON the picture: it
-        // darkens and reddens what is already there rather than replacing it, and
-        // it must not be quantised into a poster before it is composited or it
-        // would band differently from every other pixel in the frame.
-        //
-        // The point of the depth reconstruction: the splat is a sphere in WORLD
-        // space, and the only thing that decides whether this pixel is inside it is
-        // where this pixel's surface actually is. Reconstructing that from the
-        // depth buffer means a stair riser, a rock edge and a floor are each
-        // painted where the geometry is, with no projection, no clipping and
-        // nothing to z-fight.
-        if (uBloodSplatCount > 0 && uDepthReconstructionAvailable > 0.5) {
-          float depth = texture2D(uDepthTexture, uv).x;
-
-          // Sky: the far plane. Reconstructing it puts the "surface" at infinity,
-          // which is nowhere near any splat — so the arithmetic costs one divide
-          // and every sky pixel is rejected by the distance test below, which is
-          // cheaper than branching on the far plane here.
-          vec4 worldPos = uInverseViewProjection
-            * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-          worldPos /= worldPos.w;
-
-          float coverage = 0.0;
-          for (int i = 0; i < 16; i++) {
-            if (i >= uBloodSplatCount) break;
-
-            vec4 splat = uBloodSplats[i];
-            vec4 params = uBloodSplatParams[i];
-
-            vec3 offset = worldPos.xyz - splat.xyz;
-            float distanceSq = dot(offset, offset);
-            if (distanceSq >= splat.w * splat.w) continue;
-
-            // Angular wobble so a pool is a blotch and not a disc. Two harmonics
-            // with per-splat phase: enough to break the circle from every angle,
-            // cheap enough to do sixteen times per pixel.
-            float dist = sqrt(distanceSq);
-            float angle = atan(offset.z, offset.x);
-            float wobble = 1.0
-              + 0.22 * sin(angle * 3.0 + params.y)
-              + 0.13 * sin(angle * 5.0 - params.y * 1.7);
-            float edge = splat.w * wobble;
-
-            // Soft edge, and the coverage is summed rather than maxed: two
-            // overlapping pools must be darker than either one alone, which is the
-            // only way a corner that has been fought over looks fought over.
-            float t = clamp(1.0 - dist / max(edge, 1e-4), 0.0, 1.0);
-            coverage += t * t * params.x;
-          }
-
-          if (coverage > 0.0) {
-            // Clamped because overlapping splats can push the sum past 1, and an
-            // unclamped multiply on a clamped colour can produce a negative value
-            // that survives the clamp below and inverts the pixel.
-            float amount = min(coverage, 1.0);
-            // Multiplied, not mixed toward a constant: darkening keeps the texture
-            // underneath, so blood follows the material it is on. A flat red overlay
-            // reads as a decal pasted over the world, which is the exact artefact
-            // the depth approach exists to avoid.
-            vec3 blood = vec3(0.42, 0.03, 0.02);
-            color.rgb = mix(color.rgb, color.rgb * blood * 2.1, amount * 0.85);
-          }
-        }
-
-        // Apply color quantization (posterization)
-        if (uColorBits < 8.0) {
-          color.rgb = quantizeColor(color.rgb);
-        }
-
-        // Apply dithering
-        if (uDitheringIntensity > 0.0) {
-          vec2 screenPos = uv * 300.0; // Adjust dithering frequency
-          float dither = bayer2x2(screenPos);
-          dither = (dither - 0.5) * 2.0; // Remap to [-1, 1]
-          color.rgb += dither * uDitheringIntensity / 255.0;
-        }
-
-        // Apply film grain
-        if (uFilmGrainIntensity > 0.0) {
-          float grain = random(uv + vec2(uTime)) - 0.5;
-          color.rgb += grain * uFilmGrainIntensity;
-        }
-
-        // Apply vignette
-        if (uVignetteIntensity > 0.0) {
-          vec2 coord = uv - 0.5;
-          float d = length(coord);
-          float vignette = smoothstep(0.8, 0.2, d);
-          vignette = mix(1.0, vignette, uVignetteIntensity);
-          color.rgb *= vignette;
-        }
-
-        // Apply depth fog effect (darken edges/distance)
-        if (uFogIntensity > 0.0) {
-          vec2 coord = uv - 0.5;
-          float d = length(coord);
-          float fogFactor = d * d * uFogIntensity;
-          color.rgb = mix(color.rgb, vec3(0.1), fogFactor);
-        }
-
-        // Clamp to avoid overflow
-        color = clamp(color, 0.0, 1.0);
-
-        gl_FragColor = color;
-      }
-    `;
-
-    this.compositeShaderMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uTexture: { value: null },
-        uTime: { value: 0 },
-        uColorBits: { value: this.config.colorBits },
-        uDitheringIntensity: { value: this.config.ditheringIntensity },
-        uFilmGrainIntensity: { value: this.config.filmGrainIntensity },
-        uVignetteIntensity: { value: this.config.vignetteIntensity },
-        uFogIntensity: { value: this.config.fogIntensity },
-        // Spread into the material's own uniform object rather than merged in
-        // afterwards: `ShaderMaterial` uploads what it was constructed with, so
-        // adding keys later would silently do nothing.
-        ...createShockwaveUniforms(),
-        ...createBloodSplatUniforms(),
-      },
-      vertexShader,
-      fragmentShader,
-      transparent: false,
-      depthWrite: false,
-      depthTest: false,
-    });
-
-    // Create composite scene
     this.compositeScene = new THREE.Scene();
     this.compositeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
     const geometry = new THREE.PlaneGeometry(2, 2);
-    this.compositeMesh = new THREE.Mesh(geometry, this.compositeShaderMaterial);
+    this.compositeMesh = new THREE.Mesh(geometry, this.lookMaterials[this.look]);
     this.compositeScene.add(this.compositeMesh);
   }
 
@@ -573,10 +357,17 @@ export class PS1RenderingPipeline {
     }
 
     // Step 2: Apply post-processing effects
-    if (this.compositeShaderMaterial && this.compositeMesh && this.compositeScene && this.compositeCamera) {
+    const activeMaterial = this.activeCompositeMaterial();
+    if (activeMaterial && this.compositeMesh && this.compositeScene && this.compositeCamera) {
       // Set the source texture
-      this.compositeShaderMaterial.uniforms.uTexture.value = sourceRenderTarget?.texture || null;
-      this.compositeShaderMaterial.uniforms.uTime.value = this.time;
+      activeMaterial.uniforms.uTexture.value = sourceRenderTarget?.texture || null;
+      activeMaterial.uniforms.uTime.value = this.time;
+      // The crunchy look's pixel grid is defined in TEXELS, so it needs the
+      // drawing buffer's real size rather than the logical one — the composite
+      // covers the whole backbuffer, and a grid sized against the CSS pixels
+      // would snap to the wrong blocks on any devicePixelRatio but 1.
+      const drawingSize = this.renderer.getDrawingBufferSize(compositeSizeScratch);
+      activeMaterial.uniforms.uResolution.value.set(drawingSize.x, drawingSize.y);
       // Written here, immediately before the composite draw, because the wave
       // centres and radii are expressed in THIS camera's terms. A value projected
       // against last frame's camera would bend the wrong part of the screen
@@ -586,14 +377,14 @@ export class PS1RenderingPipeline {
       // cast is rejected: `IUniform<any>` is too loose to be assignable to a
       // specific shape, and pretending otherwise is what TS2352 is for.
       writeShockwaveUniforms(
-        this.compositeShaderMaterial.uniforms as unknown as ShockwaveUniforms,
+        activeMaterial.uniforms as unknown as ShockwaveUniforms,
         activeCamera,
       );
       // Same placement rule as the shockwaves, plus one more thing this one needs:
       // the depth texture belongs to the target the WORLD was just rendered into,
       // so it can only be bound after the source target is known and must be
       // released if the composite is reached without one.
-      const splatUniforms = this.compositeShaderMaterial.uniforms as unknown as BloodSplatUniforms;
+      const splatUniforms = activeMaterial.uniforms as unknown as BloodSplatUniforms;
       splatUniforms.uDepthTexture.value = sourceRenderTarget?.depthTexture ?? null;
       writeBloodSplatUniforms(splatUniforms, activeCamera);
 
@@ -656,37 +447,27 @@ export class PS1RenderingPipeline {
    */
   setColorBits(bits: number): void {
     this.config.colorBits = bits;
-    if (this.compositeShaderMaterial) {
-      this.compositeShaderMaterial.uniforms.uColorBits.value = bits;
-    }
+    this.pushPs1Uniforms();
   }
 
   setDitheringIntensity(intensity: number): void {
     this.config.ditheringIntensity = intensity;
-    if (this.compositeShaderMaterial) {
-      this.compositeShaderMaterial.uniforms.uDitheringIntensity.value = intensity;
-    }
+    this.pushPs1Uniforms();
   }
 
   setFilmGrainIntensity(intensity: number): void {
     this.config.filmGrainIntensity = intensity;
-    if (this.compositeShaderMaterial) {
-      this.compositeShaderMaterial.uniforms.uFilmGrainIntensity.value = intensity;
-    }
+    this.pushPs1Uniforms();
   }
 
   setVignetteIntensity(intensity: number): void {
     this.config.vignetteIntensity = intensity;
-    if (this.compositeShaderMaterial) {
-      this.compositeShaderMaterial.uniforms.uVignetteIntensity.value = intensity;
-    }
+    this.pushPs1Uniforms();
   }
 
   setFogIntensity(intensity: number): void {
     this.config.fogIntensity = intensity;
-    if (this.compositeShaderMaterial) {
-      this.compositeShaderMaterial.uniforms.uFogIntensity.value = intensity;
-    }
+    this.pushPs1Uniforms();
   }
 
   setEnabled(enabled: boolean): void {
@@ -695,6 +476,66 @@ export class PS1RenderingPipeline {
 
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  // ── The look ────────────────────────────────────────────────────────────
+  //
+  // A look is the last pass, chosen by name, on the one composite quad. It is
+  // NOT a second render entry point: everything before the composite — the
+  // origin window, the world stage, the 2D passes, the first-person layer — is
+  // shared, so a look cannot silently drop any of them, which is what the old
+  // separate CrunchyModern pipeline did.
+
+  /** The material this frame composites through. */
+  private activeCompositeMaterial(): THREE.ShaderMaterial {
+    return this.lookMaterials[this.look];
+  }
+
+  /** Push the PS1 look's settings into its material. */
+  private pushPs1Uniforms(): void {
+    const material = this.lookMaterials.ps1;
+    material.uniforms.uColorBits.value = this.config.colorBits;
+    material.uniforms.uDitheringIntensity.value = this.config.ditheringIntensity;
+    material.uniforms.uFilmGrainIntensity.value = this.config.filmGrainIntensity;
+    material.uniforms.uVignetteIntensity.value = this.config.vignetteIntensity;
+    material.uniforms.uFogIntensity.value = this.config.fogIntensity;
+  }
+
+  /**
+   * Select the look, with the composite mesh swapped to its material.
+   *
+   * The material set is created once at construction, so this is a pointer
+   * swap and three uniform reads — no program compile, no allocation, and it
+   * is safe mid-session, which is the whole point: the settings panel used to
+   * reach a pipeline that was not even the live one.
+   */
+  setRenderLook(look: RenderLook): void {
+    this.look = look;
+    if (this.compositeMesh) {
+      this.compositeMesh.material = this.lookMaterials[look];
+    }
+  }
+
+  getRenderLook(): RenderLook {
+    return this.look;
+  }
+
+  /** The crunchy look's settings, as they are applied. */
+  getCrunchySettings(): Readonly<CrunchyLookSettings> {
+    return this.crunchySettings;
+  }
+
+  /**
+   * Tune the crunchy look. Written straight into its own material's uniforms —
+   * the crunchy look reads `uPixelSize`/`uColorBits`/`uDitherStrength`, which
+   * the PS1 look does not declare, so there is nothing to push to the others.
+   */
+  setCrunchySettings(settings: Partial<CrunchyLookSettings>): void {
+    this.crunchySettings = { ...this.crunchySettings, ...settings };
+    const uniforms = this.lookMaterials.crunchy.uniforms;
+    uniforms.uPixelSize.value = this.crunchySettings.pixelSize;
+    uniforms.uColorBits.value = this.crunchySettings.colorBits;
+    uniforms.uDitherStrength.value = this.crunchySettings.ditherStrength;
   }
 
   /** The effective settings, for a benchmark that has to report what it measured. */
@@ -727,14 +568,7 @@ export class PS1RenderingPipeline {
       ...stripUndefined(overrides),
     };
 
-    const material = this.compositeShaderMaterial;
-    if (material !== null) {
-      material.uniforms.uColorBits.value = this.config.colorBits;
-      material.uniforms.uDitheringIntensity.value = this.config.ditheringIntensity;
-      material.uniforms.uFilmGrainIntensity.value = this.config.filmGrainIntensity;
-      material.uniforms.uVignetteIntensity.value = this.config.vignetteIntensity;
-      material.uniforms.uFogIntensity.value = this.config.fogIntensity;
-    }
+    this.pushPs1Uniforms();
 
     const scalingChanged = previousScalingEnabled !== this.config.enableResolutionScaling
       || Math.abs(previousScale - this.config.internalResolutionScale) > 1e-6;
@@ -753,7 +587,9 @@ export class PS1RenderingPipeline {
   destroy(): void {
     this.renderTarget?.dispose();
     this.scaledRenderTarget?.dispose();
-    this.compositeShaderMaterial?.dispose();
+    for (const material of Object.values(this.lookMaterials)) {
+      material.dispose();
+    }
   }
 }
 
