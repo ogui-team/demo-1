@@ -321,6 +321,14 @@ export class AtmosphericSkyCoordinator {
     if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
+  /**
+   * Set the eclipse amount (0..1 — 0 is no eclipse, 1 is total).
+   *
+   * INTENTIONALLY UNWIRED: no eclipse source exists yet. The world-time
+   * migration (docs/AURELIA_DAY_NIGHT_GLOBAL_TIME.md, OPEN spec) is where the
+   * authoritative value is meant to arrive from; until then this stays at its
+   * default of 0. Public so the wire-up lands without a second API change.
+   */
   setEclipse(amount: number): void {
     if (Number.isFinite(amount)) this.eclipse = Math.max(0, Math.min(1, amount));
     if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
@@ -331,7 +339,16 @@ export class AtmosphericSkyCoordinator {
     if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
-  /** Optionally set the framebuffer resolution (used for dither + star support). */
+  /**
+   * Optionally set the framebuffer resolution (used for dither + star support).
+   *
+   * INTENTIONALLY UNWIRED: the pixel-arc fallback uses `viewportHeight`
+   * (default 1080) to size the stars, so a window that is not 1080 px tall
+   * gets stars a few percent off their intended arc. A resize driver is the
+   * obvious wire-up and is deliberately left to the world-time migration that
+   * already owns the coordinator's per-frame clock — one behaviour change per
+   * merge, not two.
+   */
   setResolution(width: number, height: number): void {
     this.viewportHeight = Number.isFinite(height) ? Math.max(1, height) : 0;
     if (this.uniforms) {
