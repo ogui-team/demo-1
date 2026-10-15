@@ -1270,8 +1270,33 @@ export class AureliaFrontierRuntimeDirector {
       // it work: without this line a bag spawns at the thrower's hand and never
       // appears to move, which reads as the object creator refusing the spawn
       // rather than as a port nobody filled in.
-      updateTransform: (objectId, position) => {
-        getBoundObjectCreator()?.updateTransform(objectId, position);
+      updateTransform: (objectId, position, extra) => {
+        const creator = getBoundObjectCreator();
+        // The coin sprite's billboard yaw rides the same call the position
+        // already made, so facing the camera costs one `atan2` and no extra
+        // transport. Optional on BOTH ends: an object creator that does not take
+        // a rotation still moves the object, and the coin simply keeps whatever
+        // yaw it had.
+        if (extra?.rotation !== undefined) {
+          creator?.updateTransform(objectId, position, extra.rotation);
+          return;
+        }
+        creator?.updateTransform(objectId, position);
+      },
+      // The eye the coin sprite faces. Resolved per call, like the player
+      // position above, because a camera is replaced on every world rebuild and
+      // on every mode switch.
+      //
+      // The EYE and not the capsule centre: a plane aimed at the wrong point is
+      // a plane aimed at the wrong place, and the difference between the two is
+      // the whole of why the coins would be edge-on from where the player
+      // actually stands.
+      eyeSource: () => {
+        const camera = (Engine as unknown as {
+          getEngineCamera?: () => THREE.Camera | null;
+        }).getEngineCamera?.();
+        if (!camera) return undefined;
+        return { x: camera.position.x, y: camera.position.y, z: camera.position.z };
       },
       // The ground the loot spills bounce off. Resolved LATE, on every call, for
       // the same reason the object creator above is: this ports object is built in
