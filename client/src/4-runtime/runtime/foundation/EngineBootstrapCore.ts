@@ -576,9 +576,8 @@ const context: EngineInternalContext = {
     renderingPipeline,
     engineScope,
     renderOrigin: renderOriginHolder,
-   };
-    inventoryGridManager: null,
-    inventoryGridUI: null,
+    equipmentGridManager: null,
+    equipmentGridUI: null,
     toolbarSystem: null,
     // Replaced by the gameplay inventory stack; see bindEngineInventoryStack.
     inventoryPickupService: null,
