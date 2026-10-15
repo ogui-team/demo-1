@@ -151,7 +151,8 @@ import { wireAbilityVfxBindings, wireLootDropAudioBinding } from './bootstrap/ru
 import { wireInitialMapSync } from './bootstrap/runtimeContentSync';
 import { DODStateBridge } from './bootstrap/DODStateBridge';
 // NOTE: TitanBenchmarkOverlay is NOT imported statically. It is dynamically
-// imported behind `?bench=1` below, so a normal boot never bundles it.
+// imported below (default-on, `?bench=0` opts out), so the panel's module is
+// still code-split out of the boot bundle.
 import { createEditorAuthorityCoordinator, createRuntimeDiagnosticsCoordinator } from './bootstrap/coordinatorFactories';
 import { PublicSystemRegistry } from '../../1-kernel/core/PublicSystemRegistry';
 import { PublicEventBus } from '../../1-kernel/core/PublicEventBus';
@@ -3811,7 +3812,15 @@ const report = {
   // `?test=crowd` suite above: a normal boot must not import, construct or
   // subscribe a benchmark overlay it will never open, and the static import
   // that used to sit at the top of this module is gone.
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('bench') === '1') {
+  //
+  // DEFAULT ON since the live playtest, for the same reason as the sky: the
+  // touch benchmark was gated behind `?bench=1`, and a player who has not been
+  // told a query parameter cannot find the controls at all — "where are the
+  // buttons we all built" was the report. The panel is COLLAPSED to a BENCH
+  // button until tapped, so it is non-intrusive on a normal boot. `?bench=0`
+  // opts out; `?bench=1` still works.
+  const benchEnabled = new URLSearchParams(window.location.search).get('bench') !== '0';
+  if (typeof window !== 'undefined' && benchEnabled) {
     void import('../diagnostics/debug/TitanBenchmarkOverlay')
       .then(({ TitanBenchmarkOverlay }) => {
         const benchmarkOverlay = new TitanBenchmarkOverlay();
@@ -3823,7 +3832,7 @@ const report = {
         // Parked on `window` so the console can drive it (and so the F12
         // runbook can say `__benchmarkOverlay.setStatus('wave 2')`).
         (window as any).__benchmarkOverlay = benchmarkOverlay;
-        console.log('[TitanBenchmark] Overlay ready — ?bench=1. Collapsed to the BENCH button; tap to expand.');
+        console.log('[TitanBenchmark] Overlay ready — collapsed to the BENCH button; tap to expand. (?bench=0 to opt out)');
       })
       .catch((error) => {
         console.error('[TitanBenchmark] failed to load overlay', error);
