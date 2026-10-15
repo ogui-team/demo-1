@@ -54,6 +54,13 @@ import pillarGothic from './pillar_gothic.json';
 import pillarIndustrialBeam from './pillar_industrial_beam.json';
 import rockRubblePile from './rock_rubble_pile.json';
 import { TROPICAL_HORROR_PREFABS } from './tropical_horror_prefabs';
+import { TEMPLE_PREFABS } from './temple_prefabs';
+
+// Re-exported so the pack is addressable as a COLLECTION. The entries have to
+// reach `BUILTIN_PREFABS` to be registerable; re-exporting is what lets the
+// spawn library group them into their own folder and the generator offer them,
+// without either having to hard-code four ids.
+export { TROPICAL_HORROR_PREFABS, TEMPLE_PREFABS };
 
 // ── Downs weapon classes ──────────────────────────────────────────────────
 // Twelve pickups, one per weapon class, each pointing at the model the
@@ -138,6 +145,7 @@ export const BUILTIN_PREFABS = {
   pillar_industrial_beam: pillarIndustrialBeam,
   rock_rubble_pile: rockRubblePile,
   ...TROPICAL_HORROR_PREFABS,
+  ...TEMPLE_PREFABS,
   universal_dummy: universalDummy,
   enemy_spawn_point: enemySpawnPoint,
   enemy_spawner_volume: enemySpawnerVolume,
