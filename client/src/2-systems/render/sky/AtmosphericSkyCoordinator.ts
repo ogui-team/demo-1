@@ -97,7 +97,7 @@ export class AtmosphericSkyCoordinator {
     this.uniforms.uCloudSteps = p.clouds.steps ?? this.uniforms.uCloudSteps;
     this.uniforms.uCloudMaxDist = p.clouds.maxDistance ?? this.uniforms.uCloudMaxDist;
     this.uniforms.uCloudIntensity = p.clouds.intensity ?? this.uniforms.uCloudIntensity;
-    const layers = p.clouds.layers;
+    const layers = p.clouds.layers || [];
     this.uniforms.uCloudLayerCount = Math.min(2, layers.length);
     if (layers[0]) {
       this.uniforms.uCloudAltitudes.x = layers[0].altitude;
@@ -131,7 +131,7 @@ export class AtmosphericSkyCoordinator {
       depthTest: true,
       transparent: false,
     });
-    this.skyMaterial.renderOrder = options.renderOrder ?? -1000;
+    (this.skyMaterial as any).renderOrder = options.renderOrder ?? -1000;
     this.skyMesh = new THREE.Mesh(this.skyGeometry, this.skyMaterial);
     this.skyMesh.name = 'atmospheric-sky-dome';
     this.skyMesh.frustumCulled = false;
@@ -349,4 +349,20 @@ export class AtmosphericSkyCoordinator {
   private sunElevationDegrees = 10;
   private moonAzimuthDegrees = 225;
   private moonElevationDegrees = 15;
+
+  applyEnvironmentSync(data: {
+    timeOfDay: number;
+    sunAzimuth: number;
+    sunElevation: number;
+    moonAzimuth: number;
+    moonElevation: number;
+    moonPhase: number;
+    timestamp: number;
+  }): void {
+    // Convert sun azimuth/elevation to our internal angles
+    // Server uses 0=North, 90=East; Three.js uses different convention
+    this.setSunAngles(data.sunAzimuth, data.sunElevation);
+    this.setMoonAngles(data.moonAzimuth, data.moonElevation, data.moonPhase);
+  }
+
 }

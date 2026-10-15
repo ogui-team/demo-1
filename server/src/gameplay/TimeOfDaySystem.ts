@@ -1,0 +1,161 @@
+/**
+ * TimeOfDaySystem - Server-authoritative day/night cycle.
+ *
+ * Runs on the server tick, computes sun/moon positions deterministically from
+ * a configured cycle length, and broadcasts ENVIRONMENT_SYNC messages to all
+ * clients at a reduced cadence (e.g., every 20 ticks = ~3Hz at 60Hz tick).
+ *
+ * Deterministic: given same start time and cycle config, all servers produce
+ * identical celestial positions. No Math.random().
+ */
+import type { ServerToClientMessage } from '@shared/contracts';
+
+export interface TimeOfDayConfig {
+  /** Length of a full day in milliseconds. Default: 24 minutes real time. */
+  cycleDurationMs: number;
+  /** Starting time offset in hours (0..24). Default: 12 (noon). */
+  startTimeHours: number;
+  /** Latitude for solar calculation (affects elevation curve). Default: 0 (equator). */
+  latitudeDegrees: number;
+  /** Axial tilt for seasonal variation (degrees). Default: 0 (no seasons). */
+  axialTiltDegrees: number;
+  /** Broadcast interval in server ticks. Default: 20 (~3Hz at 60Hz). */
+  broadcastIntervalTicks: number;
+}
+
+export interface CelestialState {
+  timeOfDay: number;       // 0..24 hours
+  sunAzimuth: number;      // degrees, 0 = North, 90 = East
+  sunElevation: number;    // degrees, -90..90
+  moonAzimuth: number;     // degrees
+  moonElevation: number;   // degrees
+  moonPhase: number;       // 0..1 (0 = new, 0.5 = full)
+  tick: number;
+}
+
+const DEFAULT_CONFIG: TimeOfDayConfig = {
+  cycleDurationMs: 24 * 60 * 1000, // 24 minutes real time = 1 game day
+  startTimeHours: 12,
+  latitudeDegrees: 0,
+  axialTiltDegrees: 0,
+  broadcastIntervalTicks: 20,
+};
+
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+const TWO_PI = Math.PI * 2;
+
+export class TimeOfDaySystem {
+  private config: TimeOfDayConfig;
+  private startRealTimeMs: number;
+  private lastBroadcastTick = -1;
+  private currentState: CelestialState;
+
+  constructor(config: Partial<TimeOfDayConfig> = {}) {
+    this.config = { ...DEFAULT_CONFIG, ...config };
+    this.startRealTimeMs = Date.now();
+    this.currentState = this.computeState(0);
+  }
+
+  /** Advance simulation by one tick (called from GameSession._gameTick). */
+  tick(currentTick: number): CelestialState | null {
+    this.currentState = this.computeState(currentTick);
+
+    // Broadcast at configured interval
+    if (currentTick - this.lastBroadcastTick >= this.config.broadcastIntervalTicks) {
+      this.lastBroadcastTick = currentTick;
+      return this.currentState;
+    }
+    return null;
+  }
+
+  /** Get current state without advancing. */
+  getState(): CelestialState {
+    return this.currentState;
+  }
+
+  /** Compute celestial positions from elapsed real time. */
+  private computeState(currentTick: number): CelestialState {
+    const elapsedMs = Date.now() - this.startRealTimeMs;
+    const cycleProgress = (elapsedMs % this.config.cycleDurationMs) / this.config.cycleDurationMs;
+    const timeOfDay = (this.config.startTimeHours + cycleProgress * 24) % 24;
+
+    // Solar position
+    // Hour angle: 0 at solar noon, -180 at midnight, +180 at next noon
+    const hourAngleDeg = (timeOfDay - 12) * 15; // 15 deg per hour
+    const latRad = this.config.latitudeDegrees * DEG_TO_RAD;
+    const declinationRad = this.config.axialTiltDegrees * DEG_TO_RAD * Math.sin(cycleProgress * TWO_PI);
+
+    // Solar elevation: sin(el) = sin(lat)sin(dec) + cos(lat)cos(dec)cos(hourAngle)
+    const hourAngleRad = hourAngleDeg * DEG_TO_RAD;
+    const sinElevation = Math.sin(latRad) * Math.sin(declinationRad) +
+                         Math.cos(latRad) * Math.cos(declinationRad) * Math.cos(hourAngleRad);
+    const sunElevation = Math.asin(Math.max(-1, Math.min(1, sinElevation))) * RAD_TO_DEG;
+
+    // Solar azimuth: atan2(sin(hourAngle), cos(hourAngle)sin(lat) - tan(dec)cos(lat))
+    const cosElevation = Math.cos(sunElevation * DEG_TO_RAD);
+    let sunAzimuth = 0;
+    if (cosElevation > 1e-6) {
+      const sinAz = -Math.sin(hourAngleRad);
+      const cosAz = Math.tan(declinationRad) * Math.cos(latRad) - Math.sin(latRad) * Math.cos(hourAngleRad);
+      sunAzimuth = Math.atan2(sinAz, cosAz) * RAD_TO_DEG;
+    }
+    // Normalize to 0..360
+    sunAzimuth = ((sunAzimuth % 360) + 360) % 360;
+
+    // Moon is roughly opposite the sun (simplified)
+    const moonAzimuth = (sunAzimuth + 180) % 360;
+    const moonElevation = -sunElevation;
+
+    // Moon phase: 0 at new moon (sun/moon aligned), 0.5 at full (opposite)
+    // Simplified: 29.5 day lunar cycle, but we map to our game day for gameplay
+    const lunarCycleDays = 29.5;
+    const gameDaysElapsed = elapsedMs / this.config.cycleDurationMs;
+    const moonPhase = (gameDaysElapsed % lunarCycleDays) / lunarCycleDays;
+
+    return {
+      timeOfDay,
+      sunAzimuth,
+      sunElevation,
+      moonAzimuth,
+      moonElevation,
+      moonPhase,
+      tick: currentTick,
+    };
+  }
+
+  /** Create ENVIRONMENT_SYNC message payload. */
+  createSyncMessage(): ServerToClientMessage {
+    const s = this.currentState;
+    return {
+      type: 'ENVIRONMENT_SYNC',
+      timeOfDay: s.timeOfDay,
+      sunAzimuth: s.sunAzimuth,
+      sunElevation: s.sunElevation,
+      moonAzimuth: s.moonAzimuth,
+      moonElevation: s.moonElevation,
+      moonPhase: s.moonPhase,
+      timestamp: Date.now(),
+    };
+  }
+
+  /** Reset cycle (e.g., on new round/map). */
+  reset(newStartHours?: number): void {
+    this.startRealTimeMs = Date.now();
+    if (typeof newStartHours === 'number') {
+      this.config.startTimeHours = newStartHours;
+    }
+    this.lastBroadcastTick = -1;
+  }
+
+  /** Set cycle duration (e.g., admin command). */
+  setCycleDurationMs(ms: number): void {
+    if (ms > 0 && Number.isFinite(ms)) {
+      this.config.cycleDurationMs = ms;
+    }
+  }
+
+  getConfig(): Readonly<TimeOfDayConfig> {
+    return this.config;
+  }
+}

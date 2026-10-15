@@ -98,6 +98,17 @@ export interface PongEvent {
   clientTs: number;
 }
 
+export interface EnvironmentSyncEvent {
+  type: 'ENVIRONMENT_SYNC';
+  timeOfDay: number;
+  sunAzimuth: number;
+  sunElevation: number;
+  moonAzimuth: number;
+  moonElevation: number;
+  moonPhase: number;
+  timestamp: number;
+}
+
 export interface TickSyncEvent {
   type: 'TICK_SYNC';
   tick: number;
@@ -142,6 +153,7 @@ export type ServerToClientMessage =
   | TickSyncEvent
   | CombatEvent
   | ErrorEvent
-  | ({ type: string } & Record<string, unknown>);
+    | EnvironmentSyncEvent
+| ({ type: string } & Record<string, unknown>);
 
 export type ServerToClientMessageType = ServerToClientMessage['type'];

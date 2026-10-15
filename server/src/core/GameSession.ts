@@ -99,6 +99,7 @@ import {
 } from '../gameplay/GoldBalance';
 import { inventoryManager } from '../system/InventoryManager';
 import { CollisionAuthoritySystem, CollisionHistoryFrame } from '../collision/CollisionAuthoritySystem';
+import { TimeOfDaySystem } from '../gameplay/TimeOfDaySystem';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION } from '../snapshot/SnapshotContract';
 import { type LobbyRoom, type RoundState } from '../sessionContracts';
 import {
@@ -324,6 +325,7 @@ export class GameSession {
   /** Counters surfaced by the diagnostics dump; see `getDiagnostics()`. */
   private readonly worldObjectCommandStats = { accepted: 0, rejected: 0, clamped: 0 };
   private readonly collisionAuthority: CollisionAuthoritySystem;
+  private readonly timeOfDaySystem = new TimeOfDaySystem();
   /** Point 17: server-side occlusion. See `snapshot/ServerVisibility.ts`. */
   private readonly visibilityProbe: VisibilityProbe;
   private readonly visibilityMemory: VisibilityMemory;
@@ -1428,6 +1430,11 @@ export class GameSession {
   }
 
   private _gameTick(): void {
+    const envSync = this.timeOfDaySystem.tick(this.tick);
+    if (envSync) {
+      this._broadcastAll(this.timeOfDaySystem.createSyncMessage());
+    }
+
     this.tick += 1;
     const now = Date.now();
     const step = 1 / this.tickRate;

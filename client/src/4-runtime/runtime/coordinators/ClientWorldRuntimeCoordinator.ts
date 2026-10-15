@@ -388,6 +388,10 @@ export class ClientWorldRuntimeCoordinator {
   private pendingPlayLightingFallbackRequired = false;
 
   constructor(config: ClientWorldRuntimeCoordinatorConfig) {
+    if (typeof window !== "undefined") {
+      (window as any).__atmosphericSky = this.atmosphericSky;
+    }
+
     this.stateManager = config.stateManager;
     this.engineController = config.engineController;
     this.networkSyncSystem = config.networkSyncSystem;

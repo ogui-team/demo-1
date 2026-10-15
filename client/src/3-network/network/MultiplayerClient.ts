@@ -497,6 +497,7 @@ type EventMap = {
     };
   };
   tick_sync: { tick: number; timestamp: number; tickRate: number };
+  environment_sync: { timeOfDay: number; sunAzimuth: number; sunElevation: number; moonAzimuth: number; moonElevation: number; moonPhase: number; timestamp: number };
   combat_event: { shooterId: string; serverTick: number; sequence: number; weaponId: string; origin: [number, number, number]; target: [number, number, number] | null; hitEntityId: string | null };
   entity_registry_teardown: { timestamp: number };
   /**
@@ -2356,6 +2357,18 @@ private _validateServerProtocol(
         if (serverTick !== null && serverTimestamp !== null) {
           this.emit('tick_sync', { tick: serverTick, timestamp: serverTimestamp, tickRate: serverTickRate });
         }
+        break;
+      }
+      case 'ENVIRONMENT_SYNC': {
+        this.emit('environment_sync', {
+          timeOfDay: msg.timeOfDay,
+          sunAzimuth: msg.sunAzimuth,
+          sunElevation: msg.sunElevation,
+          moonAzimuth: msg.moonAzimuth,
+          moonElevation: msg.moonElevation,
+          moonPhase: msg.moonPhase,
+          timestamp: msg.timestamp,
+        });
         break;
       }
       case 'ERROR':

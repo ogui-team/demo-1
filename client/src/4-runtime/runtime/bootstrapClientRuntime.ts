@@ -702,6 +702,15 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
 
   // Extract networking systems for use in bootstrap
   const mpClient = phase4Result.systems.multiplayerClient as MultiplayerClient;
+
+  // Wire environment sync to atmospheric sky
+  if (typeof window !== "undefined") {
+    const sky = (window as any).__atmosphericSky;
+    if (sky) {
+      mpClient.on("environment_sync", (data: any) => sky.applyEnvironmentSync(data));
+    }
+  }
+
   const collisionAuthoritySystem = phase4Result.systems.collisionAuthority as CollisionAuthoritySystem;
   engineGameModes.setSpawnLoadoutResolver((playerId, baseLoadout) => {
     const activeMode = typeof stateManager.getRaw === 'function'
