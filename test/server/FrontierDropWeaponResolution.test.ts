@@ -34,6 +34,11 @@ import { LOOT_TABLES } from '../../server/src/actor/FrontierLootTable';
 import { resolveCombatWeaponKey } from '@shared/contracts';
 import { WEAPON_PRESETS } from '@shared/contracts';
 import { WeaponSystem } from '../../client/src/2-systems/gameplay/systems/combat/WeaponSystem';
+import {
+  normalizeSilhouetteKey,
+  resolveWeaponSilhouetteClass,
+  WeaponSilhouetteClass,
+} from '../../client/src/2-systems/gameplay/game/WeaponViewModelFactory';
 
 /** Every weapon item id any frontier table can roll. */
 const droppableWeaponIds: readonly string[] = LOOT_TABLES
@@ -158,5 +163,23 @@ describe('a dropped bow becomes a weapon the player can hold', () => {
     system.setTriggerHeld(player, false);
 
     expect(system.getCurrentAmmo(player)).toBe(0);
+  });
+
+  it('draws a bow in the player`s hands, not a pistol', () => {
+    // "No model", the other half of the report. The held view model is chosen
+    // from the equipped weapon's key, and the silhouette classifier's DEFAULT
+    // arm is SIDEARM — so before the BOW class existed, a longbow in hand was
+    // drawn as a pistol. This closes the loop from the drop id to what the
+    // player actually sees.
+    const system = makeWeaponSystem();
+    system.giveWeapon('player-model', 'weapon_bow', 15);
+    system.equip('player-model', 'weapon_bow');
+
+    const held = normalizeSilhouetteKey(system.getEquipped('player-model') as string);
+    expect(held).toBe('quetzalBow');
+    expect(resolveWeaponSilhouetteClass(held)).toBe(WeaponSilhouetteClass.BOW);
+    // …and the same normaliser is what the third-person avatar uses, so a
+    // remote player sees the bow too, not a pistol in someone else's hands.
+    expect(resolveWeaponSilhouetteClass(normalizeSilhouetteKey('weapon_bow'))).toBe(WeaponSilhouetteClass.BOW);
   });
 });
