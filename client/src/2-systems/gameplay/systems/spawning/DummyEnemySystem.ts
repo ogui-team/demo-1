@@ -64,10 +64,10 @@ export type { DummyEnemyVariantId } from './DummyEnemyVariants';
  * `===` on a field read once per mob per frame, and the alternative would be a
  * union type and a compiler-generated table for four integers.
  */
-const ATTACK_IDLE = 0;
-const ATTACK_WIND_UP = 1;
-const ATTACK_IMPACT = 2;
-const ATTACK_RECOVERY = 3;
+export const ATTACK_IDLE = 0;
+export const ATTACK_WIND_UP = 1;
+export const ATTACK_IMPACT = 2;
+export const ATTACK_RECOVERY = 3;
 
 /**
  * The ability cast cycle, per mob, on the frame clock.
@@ -78,10 +78,10 @@ const ATTACK_RECOVERY = 3;
  * mean "winding up a fist" in one place and "winding up a cast" in the next.
  * See {@link DummyEnemy.castPhase} for why they cannot be one field either.
  */
-const CAST_IDLE = 0;
-const CAST_WIND_UP = 1;
-const CAST_IMPACT = 2;
-const CAST_RECOVERY = 3;
+export const CAST_IDLE = 0;
+export const CAST_WIND_UP = 1;
+export const CAST_IMPACT = 2;
+export const CAST_RECOVERY = 3;
 
 /**
  * The wind-up and recovery lengths, in seconds.
@@ -97,8 +97,8 @@ const CAST_RECOVERY = 3;
  * second number that silently wins when the first is missing is not a fallback,
  * it is a race.
  */
-const CAST_WIND_UP_SECONDS = 0.55;
-const CAST_RECOVERY_SECONDS = 0.4;
+export const CAST_WIND_UP_SECONDS = 0.55;
+export const CAST_RECOVERY_SECONDS = 0.4;
 
 /**
  * Squared reach TOLERANCE for a cast whose mob moved during the wind-up: 1.1�.
@@ -128,10 +128,10 @@ const CAST_BLOCKING_TAGS: readonly string[] = ['Stunned', 'Rooted', 'Crowd Contr
  * long enough to back out of a 2.4 m reach at a normal strafe speed � which is
  * the acceptance test. Shorter and it stops being a dodge and becomes a tax.
  */
-const ATTACK_WIND_UP_SECONDS = 0.42;
+export const ATTACK_WIND_UP_SECONDS = 0.42;
 
 /** Down-swing. One frame; the impact test runs here and the phase passes on. */
-const ATTACK_IMPACT_SECONDS = 0;
+export const ATTACK_IMPACT_SECONDS = 0;
 
 /**
  * Recovery, in seconds. Arms come back down and the mob is committed to not
@@ -140,7 +140,7 @@ const ATTACK_IMPACT_SECONDS = 0;
  * Exists so a miss is not free: a player who baits a whiff has bought the
  * recovery window, which is the difference between a mechanic and a free dodge.
  */
-const ATTACK_RECOVERY_SECONDS = 0.25;
+export const ATTACK_RECOVERY_SECONDS = 0.25;
 
 /**
  * How wide the swing is, as the half-angle of the cone around the committed
