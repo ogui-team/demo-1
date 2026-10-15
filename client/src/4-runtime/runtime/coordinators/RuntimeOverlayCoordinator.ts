@@ -306,11 +306,24 @@ export class RuntimeOverlayCoordinator {
     // one starts overwriting a darker one mid-frame — the "later pass silently
     // undid it" shape in AGENTS.md §3. One writer at a time, chosen here.
     const dayNight = readDayNightOptions(this.config.search);
-    const skyEnabled = readAtmosphericSkyOptions(this.config.search).enabled;
+    // Atmospheric sky: DEFAULT ON since the sprint merges.
+    //
+    // hud's sprint made it opt-in (`?sky=1`) while it was being wired up; the
+    // platform owner's expectation — and the pre-sprint behaviour — is that the
+    // sky is simply there, including over the menu before a world loads. The
+    // gate moves rather than the wiring: `?sky=0` opts out, and
+    // `?sky_weather=`/`?sky_time=`/`?sky_moon=` still override through hud's
+    // own reader. It is safe to leave on because the sky is now the SINGLE
+    // writer of the atmosphere: the second, unwired coordinator that used to
+    // sit in ClientWorldRuntimeCoordinator (construction-time defaults, no
+    // time-of-day ever set, a black dome over the wired one) is gone.
+    const skyEnabled = new URLSearchParams(this.config.search).get('sky') !== '0';
+    const skyOptions = readAtmosphericSkyOptions(this.config.search);
     if (dayNight.enabled && skyEnabled) {
       console.info(
-        '[RuntimeOverlayCoordinator] ?daynight=1 + ?sky=1 both set: the plain day/night driver is stood '
-        + 'down, because the sky tandem drives the same shared sun/moon model (one writer).',
+        '[RuntimeOverlayCoordinator] ?daynight=1 with the atmospheric sky active (default on unless ?sky=0): '
+        + 'the plain day/night driver is stood down, because the sky tandem drives the same shared sun/moon '
+        + 'model (one writer).',
       );
     } else if (dayNight.enabled) {
       this.runtimeDisposers.push(startDayNightCycle(dayNight));
@@ -322,8 +335,13 @@ export class RuntimeOverlayCoordinator {
     // world-lighting tandem (fog, background, ambient, the world directional
     // aimed at the shared sun/moon model) — the two halves are one feature.
     this.runtimeDisposers.push(startAtmosphericSky({
-      ...readAtmosphericSkyOptions(this.config.search),
-      enabled: true,
+      ...skyOptions,
+      enabled: skyEnabled,
+      // The reader's own `enabled` path selects `clear_night`; without this
+      // fallback a default-on sky (no query param at all) would keep the
+      // coordinator's `clear_day` construction default and read as "the sky
+      // came back but the night didn't".
+      weather: skyOptions.weather ?? 'clear_night',
       reportDarkness: (darkness) => {
         this.config.worldRuntime?.getEnvironmentController()?.reportTandemDarkness(darkness);
       },

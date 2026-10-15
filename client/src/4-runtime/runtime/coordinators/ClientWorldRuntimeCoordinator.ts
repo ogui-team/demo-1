@@ -113,7 +113,6 @@ import {
 } from './ClientWorldRuntimeCoordinatorLevelBuilders';
 import { buildAureliaFrontierWorld } from './AureliaFrontierWorldBuilder';
 import { AureliaEnvironmentController } from './AureliaEnvironmentController';
-import { AtmosphericSkyCoordinator } from "@engine/2-systems/render/sky/AtmosphericSkyCoordinator";
 import { WeatherSystem } from '@engine/2-systems/render/weather/WeatherSystem';
 import { AureliaZoneEditor } from '../../editor/AureliaZoneEditor';
 import { EditorOverlayVisibility } from '../../editor/EditorOverlayVisibility';
@@ -371,10 +370,14 @@ export class ClientWorldRuntimeCoordinator {
    * cannot reach them because the the world world builder creates its own.
    */
   private readonly environmentController = new AureliaEnvironmentController();
-  private readonly atmosphericSky = new AtmosphericSkyCoordinator({
-    getScene: () => Engine.getEngineScene(),
-    getCamera,
-  });
+  // NO sky coordinator here. The atmospheric sky is owned by
+  // `startAtmosphericSky` (RuntimeOverlayCoordinator), which wires the dome
+  // TOGETHER with its world-lighting tandem, weather, time-of-day and
+  // night-sky reporting — the two halves of the atmosphere are one feature and
+  // one writer. This coordinator used to construct a second, RAW coordinator
+  // with its construction-time defaults and no time-of-day ever set, and two
+  // domes in one scene meant the unwired one's black shader won. The sky's
+  // default-on/off gate lives there, next to the day/night stand-down.
   /**
    * Viewport-local precipitation (rain / snow). Created per the world build and
    * disposed with the level, so weather never survives a world teardown and
@@ -417,7 +420,11 @@ export class ClientWorldRuntimeCoordinator {
 
   constructor(config: ClientWorldRuntimeCoordinatorConfig) {
     if (typeof window !== "undefined") {
-      (window as any).__atmosphericSky = this.atmosphericSky;
+      // The `window.__atmosphericSky` debug handle is gone with the second
+      // coordinator: it pointed at the UNWIRED one, so anyone reaching for it
+      // was reading a dome that had no time-of-day and was not the one on
+      // screen. A debug handle that points at the wrong object is worse than
+      // no handle at all.
     }
 
     this.stateManager = config.stateManager;
@@ -608,12 +615,6 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   update(dt: number): void {
-    // The dome drives its own frame from the real game loop (`attach` is
-    // idempotent, so this is a no-op after the first frame). It used to be
-    // advanced by hand here with a delta — the coordinator's own `update` now
-    // takes absolute seconds and accumulates internally, so a delta handed to
-    // it read as an absolute time of ~0.016 s and the sky never moved.
-    this.atmosphericSky?.attach(onUpdate);
 
     // Every frame, ahead of everything else: a level group that is one frame behind
     // the origin is a visible pop, and this is a revision compare in the common case.
@@ -742,9 +743,10 @@ export class ClientWorldRuntimeCoordinator {
 
   dispose(): void {
     this.uninstallWeatherSystem();
-    if (this.atmosphericSky && !this.atmosphericSky.isDisposed()) {
-      this.atmosphericSky.dispose();
-    }
+    // No sky teardown here: the sky belongs to `startAtmosphericSky`, and its
+    // disposer is the overlay coordinator's. Tearing down a coordinator this
+    // class no longer owns would dispose the dome out from under the writer
+    // that still drives it.
 
     // M6: tear down the unified camera system.
     this.unifiedCameraSystem.dispose();

@@ -269,7 +269,14 @@ export function readAtmosphericSkyOptions(search: string): AtmosphericSkyRuntime
   const moon = moonRaw === null ? NaN : Number(moonRaw);
   return {
     enabled: true,
-    weather: weather ? (weather as WeatherPresetId) : 'clear_day',
+    // `clear_night`, not `clear_day`: the sky is DEFAULT ON now (the reader
+    // no longer decides, the overlay does), so this is the preset a player
+    // sees with no query parameter at all. The overlay applies the same
+    // `?? 'clear_night'` fallback for the no-parameter case, and if the two
+    // disagreed then `?sky=1` would give a day sky and no-parameter would
+    // give a night sky — the same feature answering two different questions
+    // depending on how it was asked.
+    weather: weather ? (weather as WeatherPresetId) : 'clear_night',
     timeOfDay: Number.isFinite(time) ? time : undefined,
     moonPhase: Number.isFinite(moon) ? moon : undefined,
   };
