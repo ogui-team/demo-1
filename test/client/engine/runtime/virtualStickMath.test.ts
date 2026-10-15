@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest'
 import {
+  MAX_LOOK_PITCH,
   VIRTUAL_STICK_LOOK_DEADZONE,
   VIRTUAL_STICK_MOVE_DEADZONE,
+  applyLookDeltaToRotation,
   applyLookResponse,
   applyRadialDeadzone,
   clampDynamicPadCenter,
+  resolveLookSensitivity,
   resolveMoveMagnitude,
   resolveTouchLookSpeed,
 } from '@engine/4-runtime/runtime/foundation/virtualStickMath'
@@ -127,5 +130,73 @@ describe('virtualStickMath — dynamic pad placement', () => {
     const center = clampDynamicPadCenter(10, 10, radius, 40, 30, 0)
     expect(center.x).toBeGreaterThanOrEqual(radius)
     expect(center.y).toBeGreaterThanOrEqual(radius)
+  })
+})
+
+/**
+ * The mouse look maths, with the settings panel's two knobs applied.
+ *
+ * `applyLookDeltaToRotation` is the one place the invert signs live. The
+ * invert control existed as a word on a button and then as a flag read by
+ * nobody; pinning it here is what makes it real, and every consumer
+ * (PlayController's mouse look, the drag look) goes through this function.
+ */
+describe('virtualStickMath - mouse look', () => {
+  const SPEED = 0.003
+
+  it('turns down for a downward mouse move by default', () => {
+    const rotation = applyLookDeltaToRotation(0, 0, 0, 100, { rotationSpeed: SPEED })
+    expect(rotation.pitch).toBeCloseTo(-0.3, 9)
+    expect(rotation.yaw).toBe(0)
+  })
+
+  it('flips the vertical sign when inverted', () => {
+    const rotation = applyLookDeltaToRotation(0, 0, 0, 100, { rotationSpeed: SPEED, invertY: true })
+    expect(rotation.pitch).toBeCloseTo(0.3, 9)
+  })
+
+  it('flips the horizontal sign when inverted, leaving yaw free', () => {
+    const rotation = applyLookDeltaToRotation(0, 0, 100, 0, { rotationSpeed: SPEED, invertX: true })
+    expect(rotation.yaw).toBeCloseTo(0.3, 9)
+  })
+
+  it('multiplies by the sensitivity rather than re-tuning the base speed', () => {
+    const doubled = applyLookDeltaToRotation(0, 0, 0, 100, { rotationSpeed: SPEED, sensitivity: 2 })
+    expect(doubled.pitch).toBeCloseTo(-0.6, 9)
+  })
+
+  it('compounds invert and sensitivity', () => {
+    const both = applyLookDeltaToRotation(0, 0, 0, 100, {
+      rotationSpeed: SPEED,
+      sensitivity: 0.5,
+      invertY: true,
+    })
+    expect(both.pitch).toBeCloseTo(0.15, 9)
+  })
+
+  it('clamps the pitch short of the gimbal singularity', () => {
+    const up = applyLookDeltaToRotation(0, 0, 0, -1e6, { rotationSpeed: SPEED })
+    const down = applyLookDeltaToRotation(0, 0, 0, 1e6, { rotationSpeed: SPEED })
+    expect(up.pitch).toBeCloseTo(MAX_LOOK_PITCH, 9)
+    expect(down.pitch).toBeCloseTo(-MAX_LOOK_PITCH, 9)
+  })
+
+  it('starts from the pitch it is given rather than from zero', () => {
+    const rotation = applyLookDeltaToRotation(0.5, 0, 0, 10, { rotationSpeed: SPEED })
+    expect(rotation.pitch).toBeCloseTo(0.5 - 0.03, 9)
+  })
+
+  it('ignores a NaN delta rather than poisoning the rotation', () => {
+    const rotation = applyLookDeltaToRotation(0.2, 0.3, NaN, 5, { rotationSpeed: SPEED })
+    expect(rotation.pitch).toBe(0.2)
+    expect(rotation.yaw).toBe(0.3)
+  })
+
+  it('clamps a hand-edited or corrupt sensitivity into the slider range', () => {
+    expect(resolveLookSensitivity(2)).toBe(2)
+    expect(resolveLookSensitivity(0.05)).toBe(0.1)
+    expect(resolveLookSensitivity(30)).toBe(3)
+    expect(resolveLookSensitivity(NaN)).toBe(1)
+    expect(resolveLookSensitivity('7' as unknown as number)).toBe(1)
   })
 })

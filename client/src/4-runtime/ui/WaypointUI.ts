@@ -19,6 +19,7 @@ import {
   type FrontierWaypoint,
 } from '@shared/contracts';
 import { OGUI, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 
 export interface WaypointConfig {
   /** The waypoint the player is currently standing at (getter for live value). */
@@ -107,7 +108,7 @@ export class WaypointUI {
         event.stopImmediatePropagation();
         this.close();
         this.config.onClose();
-      } else if (key === 'e' || key === 'enter') {
+      } else if (isActionBindingActive(event, 'interact') || event.key === 'Enter') {
         event.preventDefault();
         event.stopImmediatePropagation();
         this.fireTeleport();

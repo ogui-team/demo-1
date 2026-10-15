@@ -55,9 +55,9 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     precipitation: 0.0,
     starVisibility: 1.0,
     moonVisibility: 1.0,
-    skyTop: new THREE.Color(0x05060f),
-    skyHorizon: new THREE.Color(0x0a1024),
-    fogColor: new THREE.Color(0x0a1024),
+    skyTop: new THREE.Color(0x03040a),
+    skyHorizon: new THREE.Color(0x05070e),
+    fogColor: new THREE.Color(0x05070e),
     fogDensity: 0.006,
     nightAmbient: 1.0,
   }),
@@ -72,9 +72,9 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     precipitation: 0.05,
     starVisibility: 0.12,
     moonVisibility: 0.35,
-    skyTop: new THREE.Color(0x11141c),
-    skyHorizon: new THREE.Color(0x1a1d26),
-    fogColor: new THREE.Color(0x1a1d26),
+    skyTop: new THREE.Color(0x0b0d13),
+    skyHorizon: new THREE.Color(0x111318),
+    fogColor: new THREE.Color(0x111318),
     fogDensity: 0.014,
     nightAmbient: 0.6,
   }),
@@ -89,9 +89,9 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     precipitation: 0.9,
     starVisibility: 0.0,
     moonVisibility: 0.18,
-    skyTop: new THREE.Color(0x0a0a0d),
-    skyHorizon: new THREE.Color(0x14141a),
-    fogColor: new THREE.Color(0x14141a),
+    skyTop: new THREE.Color(0x07070a),
+    skyHorizon: new THREE.Color(0x0d0d11),
+    fogColor: new THREE.Color(0x0d0d11),
     fogDensity: 0.02,
     nightAmbient: 0.4,
   }),
@@ -107,9 +107,9 @@ export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () =>
     starVisibility: 0.85,
     // The corona stays but the disc is masked — the phase slider drives the umbra.
     moonVisibility: 0.9,
-    skyTop: new THREE.Color(0x070512),
-    skyHorizon: new THREE.Color(0x160a12),
-    fogColor: new THREE.Color(0x160a12),
+    skyTop: new THREE.Color(0x05040c),
+    skyHorizon: new THREE.Color(0x0f070e),
+    fogColor: new THREE.Color(0x0f070e),
     fogDensity: 0.007,
     nightAmbient: 0.9,
   }),
@@ -133,6 +133,15 @@ export function buildAtmosphericSkyUniforms(): AtmosphericSkyUniforms {
     uResolution: { value: new THREE.Vector2(1, 1) },
     // Camera render-space position, updated each frame (dome is camera-anchored).
     uCameraLocalPos: { value: new THREE.Vector3() },
+    /**
+     * Radians per screen pixel at the dome, derived by the coordinator from the
+     * live camera fov + viewport height. The star tiers size their support with
+     * it, so a star narrower than a pixel still has one pixel of ramp to dim
+     * across rather than aliasing in and out of existence. Clamped by the
+     * coordinator to a sane range; never zero (a zero would divide in the
+     * shader's support radius).
+     */
+    uPixelArc: { value: 0.001 },
     // Unit direction vectors toward the sun + moon (from the shared celestial model).
     uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
     uMoonDirection: { value: new THREE.Vector3(0, -1, 0) },
@@ -148,11 +157,12 @@ export function buildAtmosphericSkyUniforms(): AtmosphericSkyUniforms {
     uStarVisibility: { value: 1.0 },
     uMoonVisibility: { value: 1.0 },
     uNightAmbient: { value: 1.0 },
-    // Colour.
-    uSkyTop: { value: new THREE.Color(0x05060f) },
-    uSkyHorizon: { value: new THREE.Color(0x0a1024) },
+    // Colour. Defaults are the `clear_night` preset, so a dome built without a
+    // weather call still paints the same near-black sky.
+    uSkyTop: { value: new THREE.Color(0x03040a) },
+    uSkyHorizon: { value: new THREE.Color(0x05070e) },
     uMoonColor: { value: new THREE.Color(0xdde6f2) },
-    uFogColor: { value: new THREE.Color(0x0a1024) },
+    uFogColor: { value: new THREE.Color(0x05070e) },
   };
 }
 

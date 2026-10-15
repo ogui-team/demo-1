@@ -44,6 +44,15 @@ interface GetPlayerSpawnPointOptions<TPlayer extends SpawnablePlayer> {
 }
 
 /**
+ * The item id whose possession grants the fireball.
+ *
+ * Named once here rather than spelled twice, because the client spells it in a
+ * GAS template id, a `PICKUP_MAP` key and an `itemPicked` branch, and every one
+ * of those is a place a rename could land without reaching this file.
+ */
+const HAS_FIREBALL_TAG_ITEM = 'debug_fireball';
+
+/**
  * The condition tags a player's OWN character grants them.
  *
  * WHY THE SERVER DERIVES THIS ITSELF
@@ -86,6 +95,22 @@ export function derivePlayerConditionTags(
     // dropping the staff must take the capability away again.
     if (held.has(item.itemId)) tags.add(item.grantsTag);
   }
+
+  // The TOME, and it is the one tag that is not archetype-derived.
+  //
+  // `debug_fireball` is a GAS item, not archetype starting gear, so no
+  // archetype's startItems carry it and the loop above can never reach it. A
+  // player of any class who loots the tome off a corpse must be able to cast
+  // what it grants, and without this the server refuses the very cast the client
+  // armed it for — the same failure as the missing tag on the client, from the
+  // other end, and the two of them failing together is why a fireball was
+  // never castable by anyone at all.
+  //
+  // This is the shape the docblock above describes: EQUIPMENT-derived, not
+  // archetype-derived. A Ranger holding the tome can cast; a Vanguard who never
+  // looted one cannot.
+  if (held.has(HAS_FIREBALL_TAG_ITEM)) tags.add('HasFireball');
+
   return tags;
 }
 

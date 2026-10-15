@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getMountedSpeedMultiplier } from '@shared/contracts';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
@@ -937,12 +938,13 @@ export class RuntimeAuxiliaryAssembly {
       handleKeyDown: (event: KeyboardEvent): boolean => {
         const runtimePlayerId = this.worldRuntime.getActiveRuntimePlayerId();
         if (!this.combatEnabled || !runtimePlayerId) return false;
-        if (event.code === 'KeyR') {
+        if (isActionBindingActive(event, 'reload')) {
           return this.tryManualReload(runtimePlayerId);
         }
-        if (/^Digit[1-9]$/.test(event.code)) {
-          const slotIndex = Number(event.code.slice(5)) - 1;
-          return this.inventorySystem.equipSlot(runtimePlayerId, slotIndex);
+        for (let slot = 1; slot <= 9; slot += 1) {
+          if (isActionBindingActive(event, `slot_${slot}`)) {
+            return this.inventorySystem.equipSlot(runtimePlayerId, slot - 1);
+          }
         }
         return false;
       },

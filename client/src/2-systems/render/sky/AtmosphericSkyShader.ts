@@ -1,5 +1,5 @@
 /**
- * AtmosphericSkyShader — inline GLSL for the Aurelia atmospheric night sky.
+ * AtmosphericSkyShader — inline GLSL for the atmospheric night sky.
  *
  * GLSL ES 1.00 (matching SpriteBatch2D / PS1RenderingPipeline: `varying`,
  * `gl_FragColor`, `texture2D`, uniforms declared at construction). Three prepends
@@ -15,6 +15,24 @@
  * Numerical stability guards (there are explicit `normalize`/`pow` guards below):
  * any unit vector is re-derived with an epsilon fallback, and every `pow` uses a
  * non-negative base, so no NaN can be produced from a degenerate direction.
+ *
+ * THE STARFIELD INVARIANT (the bug this file used to have)
+ * -------------------------------------------------------
+ * A hashed cell field is a PIECE-CONSTANT function of the sampled direction:
+ * `floor(dir * cellSize)` changes in steps, so a star whose centre is jittered
+ * anywhere in its cell sits at an arbitrary distance from the cell faces, and the
+ * old code let one sit 0.1 of a cell from a face. Sweeping the camera then crossed
+ * that face and the star — at full brightness, mid-field — simply stopped being
+ * drawn. No error, no warning: a popping sky.
+ *
+ * The fix is containment, not a neighbourhood search: each star's falloff has a
+ * finite support radius R, and its centre is hashed into [R, 1-R] on EVERY axis,
+ * so the whole disc lies strictly inside its cell and the profile is exactly zero
+ * at every face. Crossing a face therefore moves from "old cell contributes 0" to
+ * "new cell contributes 0", which is continuous. No 27-cell loop, no extra cost,
+ * and sweeping reveals one stable field rather than a new hemisphere of pops.
+ * `StarfieldStability.selftest.ts` pins the same arithmetic in TypeScript and is
+ * mutation-checked.
  */
 
 export const ATMOSPHERIC_SKY_VERTEX_SHADER = /* glsl */ `
@@ -58,6 +76,11 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3  uSkyHorizon;
   uniform vec3  uMoonColor;
   uniform vec3  uFogColor;
+  // Radians per screen pixel at the dome. The ONLY screen-space input, and it is
+  // derived from the camera fov + viewport height by the coordinator rather than
+  // from derivatives, so no extension is needed. It sizes each star's support so
+  // a sub-pixel star dims across its pixel ramp instead of aliasing in and out.
+  uniform float uPixelArc;
 
   varying vec3 vDir;
 
@@ -143,43 +166,80 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
     return len2 > 1e-9 ? v * inversesqrt(len2) : vec3(0.0, 1.0, 0.0);
   }
 
-  // ── Procedural starfield on the view direction ──────────────────────────
+  // ── Procedural starfield: one magnitude tier ────────────────────────────
+  //
+  // dir (vDir) is the world-space view direction, so the field is WORLD-FIXED: a walk
+  // (the dome re-anchors to the camera and never rotates) sees the same stars, and
+  // a sweep only reveals another part of the same field.
+  vec3 starTier(
+    vec3 dir,
+    float cellSize,
+    float chance,
+    float radiusMin,
+    float radiusMax,
+    float tierBrightness,
+    float timeSec
+  ) {
+    // Direction-space hash cell. Cheap on the way out: the vast majority of
+    // cells contain no star at this density, so one hash rejects them.
+    vec3 g = dir * cellSize;
+    vec3 cell = floor(g);
+    float cellHash = hash13(cell + 3.7);
+    if (cellHash >= chance) return vec3(0.0);
+
+    // Support radius of this star's falloff. It is never narrower than one pixel:
+    // a sub-pixel star then dims across its own pixel ramp instead of aliasing in
+    // and out of existence as the sample point moves. Clamped well under 0.5 so
+    // the containment range below is never inverted.
+    float radiusBase = mix(radiusMin, radiusMax, hash13(cell + 29.7));
+    float radius = clamp(max(radiusBase, uPixelArc * cellSize), 0.02, 0.45);
+
+    // CONTAINMENT (see the file docblock): the centre is hashed into
+    // [radius, 1 - radius] on every axis RELATIVE TO ITS OWN CELL, so the disc of
+    // radius R around it lies strictly inside the cell and the falloff reaches
+    // exactly zero at every face. The cell offset is load-bearing: without it the
+    // local centre is subtracted from the global sample point and no star is ever
+    // within its own radius.
+    vec3 jitter = vec3(hash13(cell + 11.3), hash13(cell + 17.9), hash13(cell + 23.1));
+    vec3 center = cell + mix(vec3(radius), vec3(1.0 - radius), jitter);
+
+    float d = length(g - center);
+    float t = clamp(1.0 - d / radius, 0.0, 1.0);
+    float core = t * t;                  // bright compact core
+    float skirt = t * t * t * 0.4;       // wider, softer skirt — same support
+
+    // Deterministic scintillation: per-star phase and rate, amplitude bounded so a
+    // star never blinks out (a twinkle that reaches zero is a pop with a period).
+    float phase = hash13(cell + 41.3) * 6.28318;
+    float rate = 0.6 + 1.6 * hash13(cell + 43.9);
+    float twinkle = 0.86 + 0.14 * sin(timeSec * rate + phase);
+
+    float magnitude = mix(0.35, 1.0, hash13(cell + 37.1)) * tierBrightness;
+    return starColor(hash13(cell + 47.1)) * (core + skirt) * magnitude * twinkle;
+  }
+
+  // ── Procedural starfield: four magnitude tiers ──────────────────────────
+  //
+  // Four independent grids, so the densities add up without a lattice: the bright
+  // sparse tier reads as the "named" stars, the dense fine tier as the dust.
   vec3 renderStars(vec3 dir, float timeSec) {
-    // Three scales => three magnitudes / densities, so the field reads in depth.
+    if (uStarVisibility <= 0.001) return vec3(0.0);
     vec3 acc = vec3(0.0);
-    for (int s = 0; s < 3; s++) {
-      float cellSize = 220.0 + float(s) * 160.0;
-      float chance = 0.035 + float(s) * 0.02;
-      vec3 g = dir * cellSize;
-      vec3 cell = floor(g);
-      // Jittered single feature per cell.
-      vec3 rnd = vec3(hash13(cell), hash13(cell + 5.1), hash13(cell + 9.9));
-      vec3 center = cell + 0.5 + (rnd - 0.5) * 0.8;
-      float cellHash = hash13(cell + 3.7);
-      if (cellHash > chance) continue;
-      float d = length(g - center);
-      // Point size shrinks for higher-scaler (fainter) layers.
-      float radius = 0.16 - 0.04 * float(s);
-      float core = smoothstep(radius, 0.0, d);
-      float magnitude = 0.25 + 0.75 * fract(cellHash * 91.7);
-      // Deterministic scintillation: per-star phase + shared time uniform.
-      float phase = cellHash * 6.28318;
-      float twinkle = 0.75 + 0.25 * sin(timeSec * (0.7 + cellHash) + phase);
-      acc += starColor(fract(cellHash * 13.3)) * core * magnitude * twinkle;
-    }
+    acc += starTier(dir, 360.0, 0.006, 0.12, 0.26, 1.00, timeSec);
+    acc += starTier(dir, 280.0, 0.020, 0.07, 0.16, 0.62, timeSec);
+    acc += starTier(dir, 200.0, 0.020, 0.05, 0.12, 0.42, timeSec);
+    acc += starTier(dir, 140.0, 0.018, 0.035, 0.09, 0.30, timeSec);
     return acc * uStarVisibility;
   }
 
   // ── Moon: phase terminator, earthshine, corona ──────────────────────────
-  vec3 renderMoon(vec3 dir, out float cloudOpaque) {
-    cloudOpaque = 0.0;
+  vec3 renderMoon(vec3 dir) {
     float ang = dot(dir, safeNormalize(uMoonDirection));
     // Hang the angular radius off the constant so a shader-optimizer fold still
     // keeps the value; guarded against acos of a tiny out-of-range float.
     float clampAng = clamp(ang, -1.0, 1.0);
     float discDist = acos(clampAng);            // radians from moon centre
     float discR = 0.026;                          // ~1.5 deg
-    float haloR = 0.22;
 
     // Corona: soft Mie forward-scatter glow, additive, wider than the disc.
     float halo = exp(-discDist / 0.14) * 0.55;
@@ -217,88 +277,129 @@ export const ATMOSPHERIC_SKY_FRAGMENT_SHADER = /* glsl */ `
     return base + moonTerm;
   }
 
-  // ── Clouds: analytic shell, Worley+Perlin FBM, Beer-Lambert lighting ─────
-  float cloudLayer(vec3 dir, float altitude, float scale, float thickness, out vec3 cloudUVA) {
-    // Intersect the horizontal plane at 'altitude' along the view ray.
-    if (dir.y < 0.012) return 0.0;
-    float t = altitude / dir.y;
-    vec3 hit = uCameraLocalPos + dir * t;
-    // Wind is an integrated offset in the cloud plane (coordinator keeps it slow).
-    vec2 uv = (hit.xz + uWindOffset * t * 0.001) / scale;
-    cloudUVA = vec3(uv, t * 0.001);
-    // Base shape: cumulus billows from Worley, eroded by value fbm.
-    float base = 1.0 - worley3(vec3(uv, 0.0));
-    float erode = fbm3(vec3(uv * 1.7, uTimeSeconds * 0.01), 5);
-    float shape = base * 0.65 + erode * 0.5;
+  // ── Clouds: analytic shell, three altitude bands ────────────────────────
+  //
+  // One band = the intersection of the view ray with a horizontal plane, sampled
+  // in cloud space (world XZ scaled to the band's feature size and advected by
+  // the bounded wind offset). Three bands give the depth a single slab cannot:
+  // low billowing cumulus, a mid stratus deck, and a high wind-sheared cirrus
+  // veil. Each band fades out at the horizon, where the plane hit runs away to
+  // infinity and the float32 columns start to smear.
+  float cloudBand(
+    vec3 dir,
+    float altitude,
+    float featureSize,
+    float thickness,
+    float windShear,
+    float erosion,
+    float wisps
+  ) {
+    // The shell is above the camera by definition, and altitude / dir.y diverges
+    // as dir.y -> 0, so there is nothing to sample below the horizon.
+    float up = dir.y;
+    if (up <= 0.02) return 0.0;
+    float reach = altitude / 0.02;
+    float t = min(altitude / up, reach);
+    vec2 hit = uCameraLocalPos.xz + dir.xz * t + uWindOffset * windShear;
+    vec2 uv = hit / featureSize;
+    // The third coordinate is the ray length, so a band read at a grazing angle
+    // slices through a different part of the volume than one read straight up.
+    vec3 p = vec3(uv, t * 0.0004);
+
+    float shape;
+    if (wisps > 0.5) {
+      // Cirrus: wind-stretched value fbm. A veil, not a billow — and cheaper than
+      // a cellular pass, which matters because this band covers the most sky.
+      vec2 shearUv = vec2(uv.x * 0.35, uv.y * 2.2);
+      shape = fbm3(vec3(shearUv, p.z), 3) * 0.8 + fbm3(vec3(shearUv * 2.3, p.z), 2) * 0.3;
+    } else {
+      // Cumulus / alto: cellular billows eroded by a mid-frequency field.
+      float base = 1.0 - worley3(p);
+      float er = fbm3(p * 1.7, 4);
+      shape = base * (1.0 - erosion) + er * erosion;
+    }
+
     // Coverage threshold (remapped in-shader so 0 => clear).
-    float cov = mix(1.05, 0.15, clamp(uCoverage, 0.0, 1.0));
-    shape = smoothstep(cov, cov + 0.22, shape);
-    // Thickness falloff with distance toward the cloud base of the shell.
-    float horizonFade = smoothstep(0.0, 0.15, dir.y);
-    return shape * thickness * horizonFade;
+    float cov = mix(1.05, 0.12, clamp(uCoverage, 0.0, 1.0));
+    float band = smoothstep(cov, cov + 0.22, shape);
+    return band * thickness * smoothstep(0.0, 0.12, up);
   }
 
-  vec3 renderClouds(vec3 dir) {
-    // Two tiers: cumulus (dense, low) + cirrus (thin, high veil).
-    vec3 uvA;
-    float cumulus = cloudLayer(dir, 900.0, (520.0 * uCloudScale), 1.0, uvA);
-    float cirrus = uCirrus * cloudLayer(dir, 3000.0, (2600.0 * uCloudScale), 0.35, uvA);
-    // Combine; cirrus only where cumulus is absent.
-    float density = max(cumulus, cirrus * (1.0 - cumulus));
+  vec3 renderClouds(vec3 dir, out float outDensity) {
+    float scale = max(uCloudScale, 0.05);
+    // Wind shear grows with altitude: the high deck rides the fast stream while
+    // the cumulus base barely moves. The offset itself is already bounded by the
+    // coordinator (modulo), so a long session cannot lose float precision.
+    float low = cloudBand(dir, 850.0, 520.0 * scale, 1.0, 0.35, 0.55, 0.0);
+    float mid = cloudBand(dir, 2100.0, 1500.0 * scale, 0.7, 0.55, 0.40, 0.0);
+    float high = clamp(uCirrus, 0.0, 1.0) * cloudBand(dir, 3600.0, 3000.0 * scale, 0.45, 0.85, 0.0, 1.0);
 
-    // Lighting: powder/sugar multiple-scattering approximation against the
-    // dominant celestial (moon at night, sun by day) and a cheap density-height
-    // gradient. Beer-Lambert extinction through the slab.
-    vec3 lightDir = safeNormalize(uMoonDirection + uSunDirection * max(uSunDirection.y, 0.0));
-    // Cheap height-gradient "scattering": lighter toward the plane the light tops.
-    float lightThrough = clamp(dot(dir, lightDir) * 0.5 + 0.5, 0.0, 1.0);
-    float powder = 1.0 - exp(-density * (3.0 + uPrecipitation * 4.0));
-    // Powder-sugar: forward scatter brightens thin edges.
-    float sugar = powder * (1.0 - powder) * lightThrough * 2.2;
+    // Opaque low cloud hides the decks above it; where there is no cumulus the two
+    // veils blend instead of stacking.
+    float veils = max(mid, high);
+    float density = max(low, veils * (1.0 - low));
+    density = max(density, (mid + high) * (1.0 - low) * 0.6);
+    outDensity = density;
 
-    vec3 moonLit = uMoonColor * (0.9 * lightThrough + 1.6 * sugar) * (1.0 - 0.5 * clamp(uSunDirection.y, 0.0, 1.0));
-    vec3 sunLit = vec3(1.0, 0.86, 0.7) * (1.2 * lightThrough) * max(uSunDirection.y, 0.0);
+    // ONE light: the dominant celestial — the sun by day, the moon at night — and
+    // it is the SAME direction the world's directional light is aimed at, so the
+    // cloud's lit edge and the world's shadow cannot disagree.
+    float sunUp = clamp(uSunDirection.y, 0.0, 1.0);
+    vec3 lightDir = safeNormalize(uMoonDirection + uSunDirection * sunUp);
+    float moonUp = clamp(uMoonDirection.y, 0.0, 1.0);
+    vec3 lightColor = mix(uMoonColor, vec3(1.0, 0.95, 0.88), sunUp);
+    float lightPower = sunUp * 2.1 + (1.0 - sunUp) * 0.5 * moonUp;
 
-    vec3 cloudColor = (moonLit + sunLit) * powder * clamp(uDensity, 0.0, 1.0) * uNightAmbient;
-    // Precipitation darkens edges: extra extinction on the low-density rim.
-    float rim = smoothstep(0.02, 0.4, density) * (1.0 - smoothstep(0.4, 0.9, density));
-    cloudColor *= (1.0 - uPrecipitation * 0.45 * rim);
-    // Storm base is dim + desaturated.
-    cloudColor = mix(cloudColor, cloudColor * vec3(0.5, 0.52, 0.6), uPrecipitation);
-    return cloudColor;
+    // Beer-Lambert through the slab, then the powder-sugar multiple-scattering
+    // approximation: medium optical depths scatter most, which is the silver
+    // lining; thick cores go dark, thin edges blow out.
+    float opticalDepth = density * (1.6 + 2.6 * uPrecipitation);
+    float transmittance = exp(-opticalDepth);
+    float powder = 1.0 - transmittance;
+    float sugar = powder * (1.0 - powder) * 4.0;
+    float forward = pow(max(dot(dir, lightDir), 0.0), 3.0);
+
+    vec3 scatter = lightColor * lightPower * (powder * (0.30 + 0.9 * forward) + sugar * forward);
+    // Sky fill: the ambient term comes from the dome's own horizon/zenith pair, so
+    // a moon-lit cloud still reads against the sky behind it.
+    vec3 ambient = mix(uSkyHorizon, uSkyTop, 0.35) * 0.30 * uNightAmbient;
+    vec3 cloudColor = scatter + ambient * powder;
+
+    // Precipitation darkens the thin rim and desaturates the base toward storm
+    // grey — the read is "heavier air", not "black cloud".
+    cloudColor *= 1.0 - uPrecipitation * 0.35 * smoothstep(0.05, 0.5, density);
+    cloudColor = mix(cloudColor, cloudColor * vec3(0.45, 0.48, 0.58), uPrecipitation);
+    return cloudColor * clamp(uDensity, 0.0, 1.0);
   }
 
   void main() {
     vec3 dir = safeNormalize(vDir);
+    float up = clamp(dir.y, -1.0, 1.0);
 
-    // Night atmosphere: deep-space zenith -> Rayleigh horizon, ozone + forward
-    // Mie around the light sources. Night-only: the sun term fades out by day and
-    // this whole shader is a NIGHT sky (the day model is a separate pass).
-    vec3 n = safeNormalize(dir);
-    float up = clamp(n.y, -1.0, 1.0);
+    // Night atmosphere: near-black zenith -> one horizon band. The horizon stop
+    // equals the fog colour (doctrine), so the dome and the world's FogExp2 hand
+    // over along the same line instead of a blue seam.
     float rayleigh = pow(clamp(up * 0.5 + 0.5, 0.0, 1.0), 3.0);
     vec3 sky = mix(uSkyHorizon, uSkyTop, rayleigh);
-    // Horizon thickens toward the fog colour near the ground plane.
-    sky = mix(sky, uFogColor, smoothstep(0.18, 0.0, up) * 0.5);
+    sky = mix(sky, uFogColor, smoothstep(0.16, 0.0, up) * 0.55);
 
     // Forward Mie glow around the moon (additive sky airglow).
-    float moonAng = acos(clamp(dot(n, safeNormalize(uMoonDirection)), -1.0, 1.0));
+    float moonAng = acos(clamp(dot(dir, safeNormalize(uMoonDirection)), -1.0, 1.0));
     sky += uMoonColor * exp(-moonAng / 0.5) * 0.05 * uMoonVisibility;
 
     // Stars + moon over the sky.
-    float cloudOpaque;
-    vec3 base = renderMoon(n, cloudOpaque);   // includes stars beneath the moon
+    vec3 base = renderMoon(dir);               // includes stars beneath the moon
 
     // Clouds last; hide the stars/moon/dark-sky where the layer is opaque.
-    vec3 clouds = renderClouds(n);
-    float cloudCoverage = clamp(length(clouds) * 2.5, 0.0, 1.0);
+    float cloudDensity;
+    vec3 clouds = renderClouds(dir, cloudDensity);
 
-    vec3 color = mix(base + sky, clouds, cloudCoverage);
+    vec3 color = mix(base + sky, clouds, clamp(cloudDensity, 0.0, 1.0));
 
     // Deterministic temporal dither to hide banding in the low light gradient.
     float dither = (hash12(gl_FragCoord.xy + uTimeSeconds) - 0.5) / 255.0;
     color += dither;
 
-    gl_FragColor = vec4(color, 1.0);
+    gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
   }
 `;

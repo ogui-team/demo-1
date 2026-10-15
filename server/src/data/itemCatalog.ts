@@ -318,6 +318,12 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#182018', symbol: 'SCM',
   },
   {
+    id: 'debug_fireball', label: 'Fireball Tome', type: 'misc',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Spellbook granting the Fireball ability.',
+    color: '#3a1a08', symbol: 'FB',
+  },
+  {
     id: 'weapon_bow', label: 'Longbow', type: 'weapon', equipment: 'weapon',
     gridW: 2, gridH: 3, maxStack: 1,
     description: 'Draws further than any handgun reaches.',

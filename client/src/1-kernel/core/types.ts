@@ -873,6 +873,85 @@ export interface GameEvents {
     abilityId: string;
   };
 
+  // ── Frontier boss controller (Modul 8: individual bosses) ────────────────
+  //
+  // Declared for the same reason as `DUMMY_ENEMY_KILLED`: the boss controller
+  // emits a six-event wire (spawn, phase, telegraph, heavy attack, affix
+  // trigger, defeat) that the HUD bar, the VFX layer and the loot/death
+  // branches all consume, and an undeclared event is a wire with no schema —
+  // a renamed field on the emitter side is invisible to every subscriber.
+
+  /** A boss registered. Emitted once per boss, at spawn. */
+  BOSS_SPAWNED: {
+    handle: number;
+    /** The GAS/visual entity id, or null when no resolver is bound yet. */
+    entityId: string | null;
+    variantId: string;
+    name: string;
+    level: number;
+    affix: 'frostAura' | 'storm' | 'reflective';
+    affixLabel: string;
+    position: { x: number; y: number; z: number } | null;
+    phase: number;
+    healthMultiplier: number;
+  };
+
+  /** A boss crossed a phase threshold (75% / 50% / 25%). */
+  BOSS_PHASE_CHANGED: {
+    handle: number;
+    entityId: string | null;
+    name: string;
+    from: number;
+    to: number;
+    hpFraction: number;
+    /** The targeting policy the new phase runs. */
+    targetPolicy: 'aggro' | 'farthest' | 'weakest';
+  };
+
+  /** A heavy attack began its windup. The player's reaction window. */
+  BOSS_TELEGRAPH: {
+    handle: number;
+    entityId: string | null;
+    name: string;
+    abilityId: string;
+    position: { x: number; y: number; z: number };
+    radius: number;
+    windupSeconds: number;
+    kind: 'ring' | 'pillar' | 'cone';
+    phase: number;
+  };
+
+  /** A telegraphed heavy attack landed. */
+  BOSS_HEAVY_ATTACK: {
+    handle: number;
+    entityId: string | null;
+    abilityId: string;
+    position: { x: number; y: number; z: number };
+    targetId: string | null;
+  };
+
+  /** An affix behaviour fired — a pulse, a chain, or a shockback. */
+  BOSS_AFFIX_TRIGGERED: {
+    handle: number;
+    entityId: string | null;
+    affix: 'frostAura' | 'storm' | 'reflective';
+    /** The entity the affix landed ON, or null for a self-directed pulse. */
+    targetId: string | null;
+    /** Set when the pulse applied an effect. */
+    effectId: string | null;
+    /** Set when the pulse fired an ability. */
+    abilityId: string | null;
+  };
+
+  /** A boss died or was pruned. Emitted exactly once per boss. */
+  BOSS_DEFEATED: {
+    handle: number;
+    entityId: string | null;
+    name: string;
+    affix: 'frostAura' | 'storm' | 'reflective';
+    level: number;
+  };
+
   /** A gameplay ability activation was requested for server validation. */
   abilityActivationRequested: {
     entityId: EntityID;

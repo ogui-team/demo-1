@@ -418,7 +418,7 @@ export class AdminPanelController {
    * value so a drag on one does not reset the other.
    */
   private worldDarkness = 0;
-  // 300, WHICH MUST MATCH `AureliaEnvironmentController.AURELIA_DEFAULT_ENVIRONMENT`.
+  // 220, WHICH MUST MATCH `AureliaEnvironmentController.AURELIA_DEFAULT_ENVIRONMENT`.
   //
   // This is a DUPLICATE, not a derivation, and it cannot be derived: this file is in
   // `2-systems` and the owner is in `4-runtime`, so importing the constant is an
@@ -431,7 +431,7 @@ export class AdminPanelController {
   // changed the fog by more than the operator asked for.
   // `EnvironmentMirrorDefault.test.ts` asserts the two agree, so the next divergence
   // fails a test rather than a play session.
-  private worldVisibilityMeters = 300;
+  private worldVisibilityMeters = 220;
 
   player: PlayerCheatState = {
     noclip: false,

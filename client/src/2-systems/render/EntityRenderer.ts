@@ -305,7 +305,15 @@ export class EntityRenderer {
 
   constructor(entityManager: EntityManager, scene: THREE.Object3D, entityRoot?: THREE.Group, enableLogging: boolean = false, stateManager?: StateManager, kernel?: any) {
     this.entityManager = entityManager;
-    this.scene = entityRoot ?? scene;
+    // `??` only falls through on null/undefined, so a value that is merely
+    // WRONG — a boolean in the third slot, a string, a stale import — becomes
+    // the scene and every `this.scene.add` dies with "not a function" three
+    // layers away from the mistake. This is the `if (x)`-is-not-a-distinction
+    // shape: nullish coalescing answers "was a value supplied", not "was a
+    // valid node supplied". `instanceof` answers the question that was meant,
+    // and a wrong-typed entityRoot falls back to the scene it was given
+    // rather than replacing it.
+    this.scene = entityRoot instanceof THREE.Object3D ? entityRoot : scene;
     this.enableLogging = enableLogging;
     this.stateManager = stateManager || null;
     this.kernel = kernel || null;

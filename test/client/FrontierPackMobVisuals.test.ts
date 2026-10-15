@@ -1,16 +1,31 @@
 /**
- * Frontier mobs are composite bodies, not coloured cubes.
+ * Frontier mobs are MODELS, not six-box stick figures.
  *
  * The symptom this exists for: in multiplayer you walked into a zone and saw
- * articulated zombies in one place and flat coloured boxes in another, and could
+ * articulated enemies in one place and flat coloured boxes in another, and could
  * not tell whether you were looking at two things or at one thing rendering wrong.
  *
- * Two populations, two renderers. The boxes were `FrontierPackPresenter`, and the
- * reason is recorded in its own docblock: the archetype's `renderData` named a
+ * Two populations, two renderers. The boxes were `FrontierPackPresenter`, and
+ * the reason is recorded in its own docblock: the archetype's `renderData` named a
  * primitive, so the renderer had nothing else to reach for. `visualPrefab` is now
- * that field, and these tests pin the consequences — the body is multi-part, the
- * four archetypes are four DIFFERENT bodies, the fallback is reported rather than
- * silent, and a recycled slot does not accumulate or keep the wrong one.
+ * that field, and these tests pin the consequences — the body is the model the
+ * prefab's `assetKey` names, each tier is a different model, and a recycled slot
+ * does not accumulate or keep the wrong one.
+ *
+ * THE 2026-10-14 CORRECTION — read this before reusing the old assertions
+ * ---------------------------------------------------------------------
+ * `visualPrefab` used to resolve ONE field of a prefab that carries TWO. Every
+ * tropical enemy prefab has both an `assetKey` (the model) and a `compositeMesh`
+ * (a hand-built rig of 5-9 primitives), and the presenter read only the rig while
+ * `PrefabSystem.toSpawnDef` read only the model — so the SAME prefab drew one
+ * body in singleplayer and a different one online. The grunt was a 22-mesh
+ * tiki witchdoctor in singleplayer and 6 primitives in multiplayer.
+ *
+ * The decision now lives in `resolvePrefabVisualSource`, which both call. The
+ * model branch is what the player sees, so it is what this suite pins.
+ *
+ * `FrontierPackCompositeFallback.test.ts` keeps the rig branch's own invariants
+ * — tier ordering, collider agreement — alive, because those still hold there.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +33,8 @@ import * as THREE from 'three';
 import { FrontierPackPresenter } from '@engine/gameplay/systems/frontier/FrontierPackPresenter';
 import { PACK_ARCHETYPES, PACK_ARCHETYPES_BY_ID, PackStateBits } from '@shared/contracts';
 import { BUILTIN_PREFABS } from '../../client/src/assets/prefabs';
+import { createInstance } from '@engine/gameplay/systems/assets/AssetRegistry';
+import { resolvePrefabVisualSource } from '@engine/gameplay/systems/assets/PrefabVisualSource';
 
 const INTERVAL = 50;
 /** Every test here uses slot 0 — the visual cache is keyed by the mob's slot. */
@@ -69,22 +86,91 @@ function coloursOf(root: THREE.Object3D): string[] {
     .sort();
 }
 
-describe('frontier mob bodies are prefab composites', () => {
+describe('frontier mob bodies are the prefab models', () => {
   beforeEach(() => { vi.restoreAllMocks(); });
 
-  it('every archetype names a prefab that actually exists', () => {
+  it('every archetype names a prefab whose model actually resolves', () => {
     // The failure this guards is silent and total: a mistyped name resolves to
     // nothing, the presenter falls back to the primitive, and the player sees a
     // cube again with nothing in the way. So the catalogue is checked HERE, at the
     // contract, rather than only at the draw call where the console.error goes.
+    //
+    // This once checked `compositeMesh` instead — the field the BUGGY code read.
+    // A test that asserts the property the defect depends on cannot fail, so it is
+    // now the field the fixed code reads. `compositeMesh` staying populated is
+    // still worth knowing, so it is asserted separately below.
     const missing: string[] = [];
     for (const archetype of PACK_ARCHETYPES) {
       if (!archetype.visualPrefab) { missing.push(`${archetype.id}: null`); continue; }
-      const prefab = (BUILTIN_PREFABS as Record<string, { compositeMesh?: unknown[] } | undefined>)[archetype.visualPrefab];
-      if (!prefab) missing.push(`${archetype.id}: ${archetype.visualPrefab} not in catalogue`);
-      else if (!prefab.compositeMesh?.length) missing.push(`${archetype.id}: ${archetype.visualPrefab} has no parts`);
+      const prefab = BUILTIN_PREFABS[archetype.visualPrefab as keyof typeof BUILTIN_PREFABS] as
+        | { assetKey?: string; compositeMesh?: readonly unknown[] }
+        | undefined;
+      if (!prefab) { missing.push(`${archetype.id}: ${archetype.visualPrefab} not in catalogue`); continue; }
+      const source = resolvePrefabVisualSource(prefab);
+      if (source.kind === 'primitive') {
+        missing.push(`${archetype.id}: ${archetype.visualPrefab} resolves to nothing`);
+      }
     }
     expect(missing, 'archetypes whose visualPrefab cannot be drawn:\n' + missing.join('\n')).toEqual([]);
+  });
+
+  it('draws the MODEL a prefab names, not the composite rig beside it', () => {
+    // The regression guard for the whole bug. A pack mob used to be the 5-9 part
+    // `compositeMesh` rig while every other consumer of the same prefab drew the
+    // `assetKey` model, so both halves of one prefab were in production and no
+    // test compared them.
+    //
+    // This compares them: the drawn part count and the part colours must be the
+    // registry's own instance of the named key. Mutation-checked — reverting
+    // `resolvePrefabMesh` to the `compositeMesh` branch fails it with 6 parts
+    // against 22.
+    const { presenter, camera } = makePresenter();
+    presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [{ i: 0, a: 'pack_common_low' }]));
+    presenter.present(camera, INTERVAL + 1);
+
+    const archetype = PACK_ARCHETYPES_BY_ID.get('pack_common_low')!;
+    const prefab = BUILTIN_PREFABS[archetype.visualPrefab! as keyof typeof BUILTIN_PREFABS] as
+      | { assetKey?: string; compositeMesh?: readonly unknown[] };
+    expect(prefab.assetKey, 'pack_common_low no longer names a model').toBeTruthy();
+
+    const reference = createInstance(prefab.assetKey!);
+    const referenceColours = partsOf(reference)
+      .map((part) => (part.material as THREE.MeshLambertMaterial).color.getHexString())
+      .sort();
+
+    const mesh = presenter.visuals.get(MOB_SLOT)!.mesh;
+    expect(mesh).not.toBeInstanceOf(THREE.Mesh);
+    expect(partsOf(mesh).length, 'the rig has 6 parts; the model has more').toBeGreaterThan(
+      prefab.compositeMesh?.length ?? 0,
+    );
+    expect(partsOf(mesh).length).toBe(referenceColours.length);
+    expect(
+      partsOf(mesh).map((part) => (part.material as THREE.MeshLambertMaterial).color.getHexString()).sort(),
+      'the drawn body is not the model the prefab names',
+    ).toEqual(referenceColours);
+  });
+
+  it('draws the model at its AUTHORED size, scaled by nothing', () => {
+    // No hidden fit to the collider. The reason is measured, not argued: the mid
+    // tier's prefab resolves to `model_enemy_shadow_jaguar`, a QUADRUPED authored
+    // 0.73 m tall and 1.61 m long. Fitting its height to the 2.0 m collider
+    // stretched it to 4.4 m. Every other consumer of `assetKey` — the entity
+    // path, the model browser — hands the instance to the scene graph unscaled,
+    // and a second convention here would mean the models swapped in later do not
+    // appear the size they were authored at.
+    const { presenter, camera } = makePresenter();
+    presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [{ i: 0, a: 'pack_common_mid' }]));
+    presenter.present(camera, INTERVAL + 1);
+
+    const archetype = PACK_ARCHETYPES_BY_ID.get('pack_common_mid')!;
+    const prefab = BUILTIN_PREFABS[archetype.visualPrefab! as keyof typeof BUILTIN_PREFABS] as
+      | { assetKey?: string };
+    const reference = createInstance(prefab.assetKey!);
+    const authored = new THREE.Box3().setFromObject(reference).getSize(new THREE.Vector3());
+    const drawn = new THREE.Box3().setFromObject(presenter.visuals.get(MOB_SLOT)!.mesh).getSize(new THREE.Vector3());
+
+    expect(drawn.y, 'the model was rescaled on the way in').toBeCloseTo(authored.y, 5);
+    expect(Math.max(drawn.x, drawn.z)).toBeCloseTo(Math.max(authored.x, authored.z), 5);
   });
 
   it('draws several parts per mob, and never a bare box', () => {
@@ -95,6 +181,22 @@ describe('frontier mob bodies are prefab composites', () => {
     const mesh = presenter.visuals.get(MOB_SLOT)!.mesh;
     expect(mesh).not.toBeInstanceOf(THREE.Mesh);
     expect(partsOf(mesh).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('keeps the prefab catalogue carrying both bodies, for the rig fallback', () => {
+    // `resolvePrefabVisualSource` falls back to `compositeMesh` when the assetKey
+    // does not resolve, so the rig is not dead weight. This asserts the field the
+    // model branch no longer reads is still populated — the fallback that keeps a
+    // broken model from removing an archetype from the world.
+    const missing: string[] = [];
+    for (const archetype of PACK_ARCHETYPES) {
+      if (!archetype.visualPrefab) { missing.push(`${archetype.id}: null`); continue; }
+      const prefab = BUILTIN_PREFABS[archetype.visualPrefab as keyof typeof BUILTIN_PREFABS] as
+        | { compositeMesh?: readonly unknown[] }
+        | undefined;
+      if (!prefab?.compositeMesh?.length) missing.push(`${archetype.id}: ${archetype.visualPrefab} has no parts`);
+    }
+    expect(missing, missing.join('\n')).toEqual([]);
   });
 
   it('gives each tier a DIFFERENT body, so the silhouette carries the threat', () => {
@@ -116,62 +218,123 @@ describe('frontier mob bodies are prefab composites', () => {
     expect(new Set(signatures).size, 'two tiers rendered identical bodies').toBe(4);
   });
 
-  it('keeps the tier ORDERING readable in the silhouette', () => {
-    // This test used to assert that all four mobs are the SAME height, and it
-    // passed — while erasing the one thing the prefab choice was made for.
-    // `PACK_ARCHETYPES.visualPrefab` is documented as chosen "driven by SIZE", so
-    // that "small thing / the thing that hurt me / the big one" reads at a glance.
-    // `resolvePrefabMesh` flattened every body to a hard 1.8 m, so all four tiers
-    // rendered identically tall and the elite was the NARROWEST mob on screen
-    // (measured widths 1.33 / 1.22 / 1.38 / 1.00).
-    //
-    // So this no longer pins a constant. It pins the ORDER, and it pins the
-    // relationship to the collider, which is the number that cannot drift from
-    // what the server simulates.
+  it('lets the archetype colour reach the tint, not the body', () => {
+    // A model's per-part colours are authored, so the tier swatch is NOT stamped
+    // over them — "6 colours became 1" is on the standing list for exactly this
+    // shape. The damage tint still has to work, which means the part colours must
+    // be capturable as bases and darken toward red from there.
     const { presenter, camera } = makePresenter();
-    presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [
-      { i: 0, a: 'pack_common_low' },
-      { i: 1, a: 'pack_common_mid' },
-      { i: 2, a: 'pack_common_high' },
-      { i: 3, a: 'pack_elite' },
-    ]));
+    presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [{ i: 0, a: 'pack_common_low', h: 60 }]));
     presenter.present(camera, INTERVAL + 1);
 
-    const measured = [0, 1, 2, 3].map((i) => {
-      const size = new THREE.Box3().setFromObject(presenter.visuals.get(i)!.mesh).getSize(new THREE.Vector3());
-      return { id: PACK_ARCHETYPES[i].id, height: size.y, width: Math.max(size.x, size.z) };
-    });
+    const before = partsOf(presenter.visuals.get(MOB_SLOT)!.mesh)
+      .map((part) => (part.material as THREE.MeshLambertMaterial).color.getHexString());
+    // Distinct authored colours on ONE mob is the property the collapse bug
+    // destroys, so it is asserted directly rather than via the archetype.
+    expect(new Set(before).size, 'every part of this mob is one colour — a swatch was stamped over it')
+      .toBeGreaterThan(1);
 
-    // Monotonic in tier. Not "all equal", and not "roughly equal" — STRICTLY
-    // increasing, because a tolerance here is what let four identical heights
-    // pass in the first place.
-    for (let i = 1; i < measured.length; i += 1) {
-      expect(
-        measured[i].height,
-        `${measured[i].id} (${measured[i].height.toFixed(2)} m) is not taller than `
-        + `${measured[i - 1].id} (${measured[i - 1].height.toFixed(2)} m): the tier ordering is gone`,
-      ).toBeGreaterThan(measured[i - 1].height);
-      expect(
-        measured[i].width,
-        `${measured[i].id} (${measured[i].width.toFixed(2)} m) is not bulkier than `
-        + `${measured[i - 1].id} (${measured[i - 1].width.toFixed(2)} m): the tier reads as small/flat`,
-      ).toBeGreaterThan(measured[i - 1].width);
-    }
+    presenter.pushSnapshot(snapshot(2, 3 * INTERVAL, [{ i: 0, a: 'pack_common_low', h: 10 }]));
+    presenter.present(camera, 3 * INTERVAL + 1);
 
-    // The drawn body agrees with the body the server collides against. A mob
-    // drawn at a size unrelated to its own collider lies about where its hitbox
-    // is, and a player aiming at the silhouette is aiming at the wrong thing.
-    for (let i = 0; i < measured.length; i += 1) {
-      const colliderHeight = PACK_ARCHETYPES[i].halfExtents.y * 2;
-      expect(
-        measured[i].height,
-        `${measured[i].id} is drawn ${measured[i].height.toFixed(2)} m but its collider is `
-        + `${colliderHeight.toFixed(2)} m`,
-      ).toBeCloseTo(colliderHeight, 1);
-    }
+    const after = partsOf(presenter.visuals.get(MOB_SLOT)!.mesh)
+      .map((part) => (part.material as THREE.MeshLambertMaterial).color.getHexString());
+    expect(after, 'the damage tint did not reach a model body').not.toEqual(before);
   });
 
-  it('puts every mob on the ground rather than floating or sunk', () => {
+  it('FACES the player, rather than punching backwards', () => {
+    // The pack's bodies used to be boxes, which are symmetric through 180°, so
+    // the yaw contract was never exercised — and the first model to arrive drew
+    // its back to the player, because the registry is authored facing +Z while
+    // `present()` aims the body's -Z at the target.
+    //
+    // This reads the BUILT mesh's own transform, not a value the test happens to
+    // know. An earlier draft rotated the expectation itself and passed with the
+    // 180° turn deleted — a test that cannot fail is worse than no test, and
+    // this shape has cost this repo three sessions.
+    //
+    // The face is identified by the same rule as the fix: the authored +Z extreme
+    // of the upper body. The witchdoctor's eyes and teeth sit at z = +0.22.
+    const { presenter, camera } = makePresenter();
+    presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [{ i: MOB_SLOT, a: 'pack_common_low', x: 0, y: 0, z: 0 }]));
+    presenter.present(camera, INTERVAL + 1);
+
+    const archetype = PACK_ARCHETYPES_BY_ID.get('pack_common_low')!;
+    const prefab = BUILTIN_PREFABS[archetype.visualPrefab! as keyof typeof BUILTIN_PREFABS] as
+      | { assetKey?: string };
+
+    // The registry's own instance of the same key: the same builder, so the same
+    // part order. The part index of the face is therefore stable across both.
+    const reference = createInstance(prefab.assetKey!);
+    const refBounds = new THREE.Box3().setFromObject(reference);
+    const refSize = refBounds.getSize(new THREE.Vector3());
+    const headBand = refBounds.min.y + refSize.y * 0.5;
+
+    const refParts: THREE.Mesh[] = [];
+    reference.traverse((c) => { if ((c as THREE.Mesh).isMesh) refParts.push(c as THREE.Mesh); });
+    let faceIndex = -1;
+    let faceZ = -Infinity;
+    refParts.forEach((part, index) => {
+      const centre = new THREE.Box3().setFromObject(part).getCenter(new THREE.Vector3());
+      if (centre.y < headBand) return;
+      const z = centre.z - refBounds.getCenter(new THREE.Vector3()).z;
+      if (z > faceZ) { faceZ = z; faceIndex = index; }
+    });
+    expect(faceIndex, 'could not locate a face part on the reference model').toBeGreaterThanOrEqual(0);
+    expect(faceZ, 'this model is not authored facing +Z, so the test\'s premise is wrong')
+      .toBeGreaterThan(0.05);
+
+    // A player at +Z. `resolveFacing` yields yaw = pi, which aims the root's
+    // local -Z at them.
+    presenter.pushSnapshot(snapshot(2, 2 * INTERVAL, [{ i: MOB_SLOT, a: 'pack_common_low', x: 0, y: 0, z: 20 }]));
+    presenter.present(camera, 2 * INTERVAL + 1);
+
+    const body = presenter.visuals.get(MOB_SLOT)!.mesh;
+    const parts: THREE.Mesh[] = [];
+    body.traverse((c) => { if ((c as THREE.Mesh).isMesh) parts.push(c as THREE.Mesh); });
+    expect(parts.length).toBe(refParts.length);
+
+    // Convert the face part's world position into the ROOT's local space, so the
+    // assertion is about the body as assembled and not about the part's own
+    // coordinate frame.
+    const world = parts[faceIndex].getWorldPosition(new THREE.Vector3());
+    const local = body.worldToLocal(world.clone());
+    expect(
+      local.z,
+      'the face sits on the local +Z side, so this mob is drawn with its back to the player',
+    ).toBeLessThan(0);
+  });
+
+  it('anchors the health bar to the DRAWN body, not the archetype collider', () => {
+    // The bar's anchor and its size were both derived from the archetype, and a
+    // model breaks that: `pack_elite`'s model is 1.39 m against a 3.0 m collider,
+    // so the collider figure put the bar 1.6 m above the crocodile's head. Both
+    // now come from one measurement of the body actually in the scene.
+    const { presenter, camera } = makePresenter();
+    presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [{ i: 0, a: 'pack_elite' }]));
+    presenter.present(camera, INTERVAL + 1);
+
+    const drawnHeight = new THREE.Box3()
+      .setFromObject(presenter.visuals.get(MOB_SLOT)!.mesh)
+      .getSize(new THREE.Vector3()).y;
+    const archetype = PACK_ARCHETYPES_BY_ID.get('pack_elite')!;
+    expect(drawnHeight, 'precondition: the model is NOT collider-shaped')
+      .not.toBeCloseTo(archetype.halfExtents.y * 2, 1);
+
+    let scale = 0;
+    let height = 0;
+    let key = '';
+    presenter.forEachBarTarget((target) => {
+      scale = target.visualScale ?? 0;
+      key = String(target.visualEntityId);
+    });
+    height = presenter.getPackMobHeight({ visualEntityId: key, position: [0, 0, 0] });
+
+    expect(height).toBeCloseTo(drawnHeight, 5);
+    expect(scale).toBeCloseTo(drawnHeight, 5);
+  });
+
+  it('keeps every mob on the ground rather than floating or sunk', () => {
     const { presenter, camera } = makePresenter();
     presenter.pushSnapshot(snapshot(1, 1 * INTERVAL, [
       { i: 0, a: 'pack_common_low' },

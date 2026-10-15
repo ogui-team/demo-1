@@ -287,11 +287,35 @@ export class RuntimeOverlayCoordinator {
     // Off by default so no session changes unless a world asks for it; deterministic
     // (driven by the fixed game-loop delta, not wall clock); unsubscribed on dispose
     // so a rebuilt engine does not leave a second driver running.
-    this.runtimeDisposers.push(startDayNightCycle(readDayNightOptions(this.config.search)));
+    //
+    // Stood down when the atmospheric sky is enabled: the sky's world tandem already
+    // drives the same sun/moon directions through the same shared model
+    // (`computeSunMoonDirections`), and TWO writers of one value is how a brighter
+    // one starts overwriting a darker one mid-frame — the "later pass silently
+    // undid it" shape in AGENTS.md §3. One writer at a time, chosen here.
+    const dayNight = readDayNightOptions(this.config.search);
+    const skyEnabled = readAtmosphericSkyOptions(this.config.search).enabled;
+    if (dayNight.enabled && skyEnabled) {
+      console.info(
+        '[RuntimeOverlayCoordinator] ?daynight=1 + ?sky=1 both set: the plain day/night driver is stood '
+        + 'down, because the sky tandem drives the same shared sun/moon model (one writer).',
+      );
+    } else if (dayNight.enabled) {
+      this.runtimeDisposers.push(startDayNightCycle(dayNight));
+    }
     // Atmospheric night sky + volumetric clouds — OPT-IN via `?sky=1`
     // (`?sky_weather=<id>&sky_time=<0..1>&sky_moon=<0..1>`). Off by default; the dome
     // is camera-anchored (floating-origin safe) and its teardown runs on dispose.
-    this.runtimeDisposers.push(startAtmosphericSky(readAtmosphericSkyOptions(this.config.search)));
+    // `startAtmosphericSky` ALSO starts the world-lighting tandem (fog, background,
+    // ambient, the world directional aimed at the shared sun/moon model) — the two
+    // halves of the atmosphere are one feature and one writer, see the docblock on
+    // `startWorldAtmosphere`.
+    this.runtimeDisposers.push(startAtmosphericSky({
+      ...readAtmosphericSkyOptions(this.config.search),
+      reportDarkness: (darkness) => {
+        this.config.worldRuntime?.getEnvironmentController()?.reportTandemDarkness(darkness);
+      },
+    }));
     // Establish the initial app state before lazy UI loading can race debug autostart.
     if (this.config.engineController.is('boot')) {
       Engine.setAppState('menu');

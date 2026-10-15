@@ -31,6 +31,30 @@ import { ATMOSPHERIC_SKY_VERTEX_SHADER, ATMOSPHERIC_SKY_FRAGMENT_SHADER } from '
 
 const DEFAULT_SKY_RADIUS = 6000;
 
+/**
+ * Fallback vertical fov (radians) when the active camera is not a
+ * `PerspectiveCamera`. 60 degrees: wide enough that the star support stays a
+ * pixel or two, and only ever used to size a falloff, never to place anything.
+ */
+const FALLBACK_FOV_RAD = THREE.MathUtils.degToRad(60);
+
+/**
+ * Clamp on the derived radians-per-pixel. The lower bound keeps the shader's
+ * `uPixelArc * cellSize` division (the star support radius) away from zero on a
+ * degenerate viewport; the upper bound keeps a tiny viewport from widening every
+ * star to a blob.
+ */
+const PIXEL_ARC_RANGE = { min: 1e-5, max: 0.02 };
+
+/**
+ * Sun elevation (in the unit-vector's y, i.e. sin of the elevation angle) at which
+ * the stars start to fade, and at which they are gone. `sin(4°) ≈ 0.07`,
+ * `sin(11°) ≈ 0.19`: the field is still fully drawn at dusk and fully gone once the
+ * sun is properly up, and it fades across the band between the two.
+ */
+const STAR_FADE_DEG = 0.07;
+const STAR_FADE_END_DEG = 0.19;
+
 export interface AtmosphericSkyDeps {
   /** Active render-space scene. Injected (do not `import Engine` from 2-systems). */
   getScene: () => THREE.Scene | null;
@@ -64,6 +88,29 @@ export class AtmosphericSkyCoordinator {
 
   // Fixed-delta fallback clock (only used when no timeSource is injected).
   private accumulatedSeconds = 0;
+
+  /**
+   * Viewport height in pixels, for the star support radius. Zero until
+   * `setResolution` is called, in which case the pixel arc falls back to a
+   * nominal 1080-line frame rather than to zero (a zero would make every star's
+   * support radius zero in the shader).
+   */
+  private viewportHeight = 0;
+
+  /**
+   * Night override from the world-lighting tandem, or null while it is off.
+   *
+   * The dome owns the SKY half of the atmosphere and the tandem owns the WORLD
+   * half; they must agree on the horizon or the seam returns. Rather than the
+   * runtime overwriting the weather preset (which would make the presets dead
+   * fields), the tandem hands its horizon/zenith over here and the dome EASES
+   * from its own preset toward them by `nightFactor` — so the presets remain the
+   * authored value at dusk and the tandem's near-black horizon takes over at
+   * night. See `setNightSky`.
+   */
+  private nightSkyTop: THREE.Color | null = null;
+  private nightSkyHorizon: THREE.Color | null = null;
+  private nightFactor = 0;
 
   // Sky state (set by callers; the authoritative time-of-day arrives here once the
   // global-time migration lands — see docs/AURELIA_DAY_NIGHT_GLOBAL_TIME.md).
@@ -166,12 +213,76 @@ export class AtmosphericSkyCoordinator {
     this.uniforms.uCloudScale.value = this.weather.cloudScale;
     this.uniforms.uCirrus.value = this.weather.cirrusAmount;
     this.uniforms.uPrecipitation.value = this.weather.precipitation;
-    this.uniforms.uStarVisibility.value = this.weather.starVisibility;
-    this.uniforms.uMoonVisibility.value = this.weather.moonVisibility;
+    // Stars and moon fade out as the sun rises. The dome used to draw its starfield
+    // at FULL VISIBILITY at noon, because `uStarVisibility` was nothing but the
+    // weather preset's own number — a "night sky" that stayed on after sunrise. The
+    // gate is the SUN ELEVATION out of the shared direction model the dome already
+    // computes, so the sky and the world agree on whether it is night.
+    const sunUp = THREE.MathUtils.clamp(this.dirsScratch.sunDirection.y, 0, 1);
+    const daylight = THREE.MathUtils.smoothstep(sunUp, STAR_FADE_DEG, STAR_FADE_END_DEG);
+    this.uniforms.uStarVisibility.value = this.weather.starVisibility * (1 - daylight);
+    this.uniforms.uMoonVisibility.value = this.weather.moonVisibility * (1 - daylight);
     this.uniforms.uNightAmbient.value = this.weather.nightAmbient;
     (this.uniforms.uSkyTop.value as THREE.Color).copy(this.weather.skyTop);
     (this.uniforms.uSkyHorizon.value as THREE.Color).copy(this.weather.skyHorizon);
     (this.uniforms.uFogColor.value as THREE.Color).copy(this.weather.fogColor);
+
+    // Night tandem override: ease the dome's gradient from its own weather preset
+    // toward the world's horizon colour, so the sky dome and the world's FogExp2
+    // share one horizon at night and the presets stay the authored value by day.
+    if (this.nightSkyTop && this.nightSkyHorizon && this.nightFactor > 0) {
+      (this.uniforms.uSkyTop.value as THREE.Color).lerp(this.nightSkyTop, this.nightFactor);
+      (this.uniforms.uSkyHorizon.value as THREE.Color).lerp(this.nightSkyHorizon, this.nightFactor);
+      (this.uniforms.uFogColor.value as THREE.Color).lerp(this.nightSkyHorizon, this.nightFactor);
+    }
+
+    // Star anti-aliasing: one pixel of arc, derived from the live camera. Written
+    // every frame (a resolution change or an fov change must not leave the star
+    // sizes stale — the dome has no resize event of its own).
+    (this.uniforms.uPixelArc.value as number) = this.computePixelArc(camera);
+  }
+
+  /**
+   * Radians per screen pixel at the dome centre, from the live camera.
+   *
+   * Derived rather than read from `fwidth` because GLSL ES 1.00 needs an
+   * extension for derivatives and this engine's shader stack does not enable one.
+   * Non-perspective cameras fall back to a nominal fov; a missing viewport falls
+   * back to 1080 lines.
+   */
+  private computePixelArc(camera: THREE.Camera | null): number {
+    const height = this.viewportHeight > 0 ? this.viewportHeight : 1080;
+    const perspective = camera as THREE.PerspectiveCamera | null;
+    const isPerspective = perspective !== null && perspective.isPerspectiveCamera === true;
+    const fovRad = isPerspective && Number.isFinite(perspective.fov) && perspective.fov > 1
+      ? THREE.MathUtils.degToRad(perspective.fov)
+      : FALLBACK_FOV_RAD;
+    const arc = (2 * Math.tan(fovRad / 2)) / height;
+    return THREE.MathUtils.clamp(arc, PIXEL_ARC_RANGE.min, PIXEL_ARC_RANGE.max);
+  }
+
+  /**
+   * Night sky override from the world-lighting tandem. `nightFactor` is 0 by day
+   * (the weather presets are used verbatim) and 1 at full night (the tandem's
+   * near-black horizon/zenith replace them). Passing 0 with any colours clears
+   * the override.
+   *
+   * The runtime calls this with the SAME horizon colour it writes into
+   * `scene.background` and `scene.fog`, which is the whole point: one horizon
+   * value, two consumers.
+   */
+  setNightSky(top: THREE.Color, horizon: THREE.Color, nightFactor: number): void {
+    const factor = Number.isFinite(nightFactor) ? THREE.MathUtils.clamp(nightFactor, 0, 1) : 0;
+    if (factor <= 0) {
+      this.nightSkyTop = null;
+      this.nightSkyHorizon = null;
+      this.nightFactor = 0;
+      return;
+    }
+    this.nightSkyTop = top;
+    this.nightSkyHorizon = horizon;
+    this.nightFactor = factor;
+    if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
   /** Set the authoritative time-of-day fraction (0..1). Feeds sun/moon placement. */
@@ -195,13 +306,15 @@ export class AtmosphericSkyCoordinator {
     if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
-  /** Optionally set the framebuffer resolution (used for dither scale). */
+  /** Optionally set the framebuffer resolution (used for dither + star support). */
   setResolution(width: number, height: number): void {
+    this.viewportHeight = Number.isFinite(height) ? Math.max(1, height) : 0;
     if (this.uniforms) {
       (this.uniforms.uResolution.value as THREE.Vector2).set(
         Math.max(1, width),
         Math.max(1, height),
       );
+      (this.uniforms.uPixelArc.value as number) = this.computePixelArc(this.getCamera());
     }
   }
 

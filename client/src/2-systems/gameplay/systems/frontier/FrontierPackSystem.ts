@@ -2054,6 +2054,14 @@ export class FrontierPackSystem {
    * @returns true when `mobAbilityPending[slot]` was set.
    */
   private reserveAbilityCast(slot: number, playerX: number, playerZ: number, hasPlayer: boolean): boolean {
+    // An archetype with no `abilityId` is a melee body and never reserves a cast.
+    //
+    // THE CASTER GATE, and it reads the ARCHETYPE rather than the role. A role is
+    // client AI intent (chase, kite, hover) and says nothing about what a mob
+    // carries; `abilityId` is content and does. Gating on the role would have
+    // made every SWARMER a caster, which is how the original husk spitter worked
+    // and why no other archetype ever cast anything.
+    if (this.mobAbilityId[slot] === 0) return false;
     // An already-latched intent is not overwritten. Re-latching a pending cast
     // on every sweep would drag the aim point along with a moving player for as
     // long as the wind-up lasts, which is precisely the tracking telegraph the

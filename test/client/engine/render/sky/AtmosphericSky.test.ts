@@ -119,6 +119,39 @@ describe('AtmosphericSkyCoordinator', () => {
     coord.dispose()
   })
 
+  it('fades the stars and the moon out as the sun rises, and back in as it sets', () => {
+    const { scene, camera } = makeDeps();
+    const coord = new AtmosphericSkyCoordinator({ getScene: () => scene, getCamera: () => camera });
+    coord.attach(() => () => {});
+    const mesh = scene.children[0] as THREE.Mesh;
+    const uniforms = (mesh.material as THREE.ShaderMaterial).uniforms;
+
+    // Noon: the sun is at the zenith, so the field must be gone. It used to be
+    // drawn at full visibility all day, because the uniform was nothing but the
+    // weather preset's own number — a "night sky" that stayed on after sunrise.
+    coord.setTimeOfDay(0.5);
+    coord.update(1);
+    expect(uniforms.uStarVisibility.value as number).toBeCloseTo(0, 6);
+    expect(uniforms.uMoonVisibility.value as number).toBeCloseTo(0, 6);
+
+    // Midnight: the sun is down, so the preset's visibility is used verbatim.
+    coord.setTimeOfDay(0);
+    coord.update(2);
+    expect(uniforms.uStarVisibility.value as number).toBeGreaterThan(0.8);
+
+    // In between the fade is monotonic, so a half-lit sky never blinks.
+    let previous = 1;
+    for (let t = 0.22; t <= 0.36; t += 0.01) {
+      coord.setTimeOfDay(t);
+      coord.update(3);
+      const value = uniforms.uStarVisibility.value as number;
+      expect(value).toBeLessThanOrEqual(previous + 1e-9);
+      previous = value;
+    }
+
+    coord.dispose();
+  });
+
   it('dispose() is idempotent, removes the mesh, and releases geometry + material', () => {
     const geometryDispose = vi.spyOn(THREE.SphereGeometry.prototype, 'dispose')
     const materialDispose = vi.spyOn(THREE.ShaderMaterial.prototype, 'dispose')

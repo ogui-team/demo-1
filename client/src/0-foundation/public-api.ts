@@ -36,3 +36,30 @@ export type { Listener } from './foundation/EventBus';
 export { TeardownRegistry } from './foundation/TeardownRegistry';
 export type { DisposableLike, TeardownLike, DestroyLike, TeardownTarget } from './foundation/TeardownRegistry';
 export { TerrainHeightProvider } from './foundation/TerrainHeightProvider';
+export {
+  KEYBINDING_ACTIONS,
+  describeBinding,
+  describeCombo,
+  findConflicts,
+  getBinding,
+  getKeybindingAction,
+  getPrimaryBinding,
+  invalidateKeybindingCache,
+  isActionBindingActive,
+  keyCapForAction,
+  keyForCode,
+  labelForCode,
+  loadKeybindingMap,
+  resetAllBindings,
+  resetBinding,
+  setBinding,
+  swapBindings,
+} from './foundation/KeybindingStore';
+export type {
+  KeyCombo,
+  KeyEventLike,
+  KeybindingAction,
+  KeybindingGroup,
+  KeybindingMap,
+  RebindOutcome,
+} from './foundation/KeybindingStore';

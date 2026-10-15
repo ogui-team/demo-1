@@ -2,6 +2,7 @@ import type { Group } from 'three';
 import { AURELIA_FRONTIER_MAP_ID, hostGameModeForMap } from '@shared/contracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type { DevAutostartActions } from '../diagnostics/debug/devAutostart';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { InGamePlayerMode } from './InGameModePanel';
@@ -340,11 +341,10 @@ export class UICompositionCoordinator {
         event.preventDefault();
         this.toggleMainMenu();
       }
-      if ((event.key === 'o' || event.key === 'O') && this.config.keyboard.isInGame()) {
+      if (isActionBindingActive(event, 'mode_panel') && this.config.keyboard.isInGame()) {
         event.preventDefault();
         void this.toggleInGameModePanel();
-      }
-      if (event.key === 'p' || event.key === 'P') {
+      }      if (isActionBindingActive(event, 'editor_toggle')) {
         event.preventDefault();
         if (event.repeat) {
           return;

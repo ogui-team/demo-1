@@ -114,6 +114,72 @@ export function resolveTouchLookSpeed(basePixelsPerSecond: number, touchSensitiv
   return basePixelsPerSecond * sensitivity;
 }
 
+/**
+ * Pitch clamp for a mouse/drag look: a little short of straight up.
+ *
+ * Exactly `PI / 2` would put the camera on the gimbal singularity Euler angles
+ * exist to avoid, where the view flips 180° for zero input; the margin keeps a
+ * player who looks straight up from dislocating their own horizon.
+ */
+export const MAX_LOOK_PITCH = Math.PI / 2.5;
+
+/**
+ * The mouse-look sensitivity multiplier, clamped.
+ *
+ * The clamp is not decoration: the value round-trips through localStorage, so
+ * a hand-edited or half-written `mouseSensitivity` is data the engine will
+ * eventually read. 0.1…3 is the range the settings slider offers.
+ */
+export function resolveLookSensitivity(mouseSensitivity: number): number {
+  return Number.isFinite(mouseSensitivity) ? Math.min(3, Math.max(0.1, mouseSensitivity)) : 1;
+}
+
+export interface LookDeltaOptions {
+  /** Base radians turned per pixel of mouse travel. */
+  rotationSpeed: number;
+  /** Player multiplier from the settings panel. Defaults to 1. */
+  sensitivity?: number;
+  /** Invert the vertical axis (mouse up = look down). */
+  invertY?: boolean;
+  /** Invert the horizontal axis (mouse right = look left). */
+  invertX?: boolean;
+}
+
+export interface LookRotation {
+  pitch: number;
+  yaw: number;
+}
+
+/**
+ * Apply a mouse/drag look delta, with the settings panel's invert and
+ * sensitivity knobs applied.
+ *
+ * Pure so the two knobs the settings panel offers can be pinned by tests:
+ * until the invert existed, "Invert" was a word on a button that flipped a
+ * sign nobody read. The sign flip lived here and nowhere else, and the
+ * sensitivity multiplies the SAME per-pixel rate rather than re-tuning the
+ * controller's own `rotationSpeed` — one base rate, one player multiplier.
+ *
+ * The pitch clamp is the gimbal guard from {@link MAX_LOOK_PITCH}; yaw is
+ * unbounded because a full turn is a full turn.
+ */
+export function applyLookDeltaToRotation(
+  pitch: number,
+  yaw: number,
+  movementX: number,
+  movementY: number,
+  options: LookDeltaOptions,
+): LookRotation {
+  if (!Number.isFinite(movementX) || !Number.isFinite(movementY)) return { pitch, yaw };
+  const scale = options.rotationSpeed * resolveLookSensitivity(options.sensitivity ?? 1);
+  const dx = options.invertX ? -movementX : movementX;
+  const dy = options.invertY ? -movementY : movementY;
+  return {
+    pitch: Math.max(-MAX_LOOK_PITCH, Math.min(MAX_LOOK_PITCH, pitch - dy * scale)),
+    yaw: yaw - dx * scale,
+  };
+}
+
 /** The two joystick layouts the settings panel offers. */
 export type VirtualJoystickStyle = 'Fixed' | 'Dynamic';
 

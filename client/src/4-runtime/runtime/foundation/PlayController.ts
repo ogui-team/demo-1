@@ -14,9 +14,23 @@ import { InputContextManager } from '@engine/1-kernel/core/InputContextManager';
 import type { LifecycleOrchestrator } from '@engine/4-runtime/debug/LifecycleOrchestrator';
 import { calculateTouchInputDelta, loadSettingsState } from '@engine/4-runtime/ui/SettingsPanel';
 import {
+  TRAUMA_DECAY_PER_SECOND,
+  TRAUMA_FULL_HIT_DAMAGE,
+  addTrauma as addTraumaAmount,
+  clampTrauma,
+  computeTraumaShakeOffset,
+  decayTrauma,
+} from './TraumaShake';
+import {
+  getBinding,
+  isActionBindingActive,
+  keyForCode,
+} from '@engine/0-foundation/foundation/KeybindingStore';
+import {
   VIRTUAL_STICK_LOOK_DEADZONE,
   VIRTUAL_STICK_LOOK_RESPONSE,
   VIRTUAL_STICK_MOVE_DEADZONE,
+  applyLookDeltaToRotation,
   applyLookResponse,
   applyRadialDeadzone,
   clampDynamicPadCenter,
@@ -26,8 +40,8 @@ import {
   type VirtualJoystickStyle,
 } from './virtualStickMath';
 import {
-  TOUCH_BAR_BUTTONS,
   dispatchTouchActionKey,
+  getTouchActionButtons,
   type TouchActionButton,
 } from './touchActionBar';
 
@@ -140,6 +154,25 @@ export class PlayController {
   // Mouse tracking
   private mouseLocked: boolean = false;
   private lookRotation = { x: 0, y: 0, z: 0 };
+
+  /**
+   * Trauma-driven camera shake state.
+   *
+   * Kept HERE because this class owns the look: `getViewRotation()` is the
+   * single consumer the camera sync reads (see
+   * `ClientWorldRuntimeCoordinatorCameraSync`), while `getMovementInput()`
+   * reads `lookRotation` DIRECTLY — so a shake applied at the view-rotation
+   * seam shakes the AIM without ever steering WASD. A shake that moved the
+   * movement vector would make a heavy hit change where the player runs.
+   *
+   * `traumaTick` is the engine delta accumulator, not `performance.now()`:
+   * the offset must be a function of simulated time, so replays and both
+   * sides of the net see the same shake.
+   */
+  private trauma = 0;
+  private traumaTick = 0;
+  /** The local-player hit subscription, released on disable. */
+  private hitUnsub: (() => void) | null = null;
   private dragLookActive = false;
   private lastPointerPosition: { x: number; y: number } | null = null;
   private boundEntityId: string | null = null;
@@ -480,6 +513,15 @@ export class PlayController {
     this.enabled = false;
     this.resetVirtualTouchState();
     this.teardownVirtualTouchControls();
+    // The hit subscription goes with the session: a disabled controller that
+    // still listened for ENTITY_HIT would accumulate trauma against a player
+    // who is not playing, and the next enable would open on a shaking camera.
+    if (this.hitUnsub !== null) {
+      this.hitUnsub();
+      this.hitUnsub = null;
+    }
+    this.trauma = 0;
+    this.traumaTick = 0;
     this.setGameplayCursorHidden(false);
     // The canvas may have been swapped or detached while this controller was
     // enabled, so the next `enable()` has to write the cursor again rather than
@@ -589,20 +631,20 @@ export class PlayController {
     if (!camera) return;
     this.camera = camera;
 
-    const boost = this.isActionPressed(['Shift'], ['ShiftLeft', 'ShiftRight'])
+    const boost = this.isActionActive('sprint')
       ? this.flyBoostMultiplier
       : 1;
     const speed = this.flySpeed * boost;
 
-    const forwardInput = (this.isActionPressed(['w', 'W'], ['KeyW']) ? 1 : 0)
-      - (this.isActionPressed(['s', 'S'], ['KeyS']) ? 1 : 0);
-    const strafeInput = (this.isActionPressed(['d', 'D'], ['KeyD']) ? 1 : 0)
-      - (this.isActionPressed(['a', 'A'], ['KeyA']) ? 1 : 0);
+    const forwardInput = (this.isActionActive('move_forward') ? 1 : 0)
+      - (this.isActionActive('move_backward') ? 1 : 0);
+    const strafeInput = (this.isActionActive('move_right') ? 1 : 0)
+      - (this.isActionActive('move_left') ? 1 : 0);
     // Space and Control are the natural pair, but both are already used by the
     // normal jump/crouch path, and Q/E are free. Accept all of them so the mode
     // feels right whichever the player reaches for first.
-    const climbInput = (this.isActionPressed([' '], ['Space']) || this.isActionPressed(['e', 'E'], ['KeyE']) ? 1 : 0)
-      - (this.isActionPressed(['Control'], ['ControlLeft', 'ControlRight']) || this.isActionPressed(['q', 'Q'], ['KeyQ']) ? 1 : 0);
+    const climbInput = (this.isActionActive('jump') || this.isActionPressed(['e', 'E'], ['KeyE']) ? 1 : 0)
+      - (this.isActionActive('crouch') || this.isActionPressed(['q', 'Q'], ['KeyQ']) ? 1 : 0);
 
     const forward = new THREE.Vector3();
     camera.getWorldDirection(forward);
@@ -667,6 +709,12 @@ export class PlayController {
     // player sees a world with no crosshair and no cursor. One comparison per
     // frame is cheaper than that.
     this.syncCursorState();
+
+    // Trauma shake decays on simulated time, and the tick the noise samples
+    // advances with it — so the shake is a function of delta time, not of wall
+    // clock, and a paused or bullet-timed frame does not jitter the camera.
+    this.trauma = decayTrauma(this.trauma, deltaTime);
+    this.traumaTick += Math.max(0, deltaTime);
 
     if (!this.camera) {
       this.camera = getPerspectiveCamera();
@@ -733,7 +781,12 @@ export class PlayController {
       // panel's own helper rather than a second copy of the sign flip.
       const lookDeltaY = calculateTouchInputDelta(rawLookDeltaY, this.touchSettings.invertTouchYAxis);
       if (lookDeltaX !== 0 || lookDeltaY !== 0) {
-        this.applyLookDelta(lookDeltaX, lookDeltaY);
+        // The touch knobs (sensitivity, Y-invert) were applied above. Passing
+        // `applyMouseSettings: false` is what keeps the MOUSE sensitivity and
+        // invert from running a second time over a touch-generated delta — the
+        // touch path used to be re-scaled and re-inverted inside
+        // `applyLookDelta`, so a mouse invert silently flipped the look stick.
+        this.applyLookDelta(lookDeltaX, lookDeltaY, false);
       }
 
       if (this.virtualShootPressed) {
@@ -842,7 +895,12 @@ export class PlayController {
     // Modifier combos are not gameplay keys: without this gate Ctrl+P's
     // suppressed print dialog would still toggle the player into the editor and
     // Ctrl+K would toggle pointer lock while the command palette opens.
-    if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey) {
+    //
+    // The key itself comes from the binding store like every other action. The
+    // literal branch that used to live here is what kept plain P toggling into
+    // the editor after the player rebound the toggle — two owners of one
+    // mapping, and the store-routed router handler is the other one.
+    if (isActionBindingActive(e, 'editor_toggle')) {
       e.preventDefault();
       if (!e.repeat) {
         window.dispatchEvent(new CustomEvent('ui:toggle-editor-play'));
@@ -871,7 +929,7 @@ export class PlayController {
     }
 
     // K key to toggle mouse cursor
-    if ((e.key === 'k' || e.key === 'K') && !e.ctrlKey && !e.metaKey) {
+    if (isActionBindingActive(e, 'pointer_lock')) {
       if (this.mouseLocked) {
         document.exitPointerLock();
       } else {
@@ -1100,11 +1158,35 @@ export class PlayController {
     this.boundEntityId = entityId;
     if (entityId !== null) {
       this.isPlayActive = true;
+      this.subscribeLocalPlayerHits();
     }
     gameBus.emit('stateMutation', {
       source: 'PlayController',
       path: 'playController.boundEntityId',
       changedCount: 1,
+    });
+  }
+
+  /**
+   * Shake the camera when the LOCAL PLAYER is hit.
+   *
+   * `ENTITY_HIT` is the player-damage signal — `CombatSystem` routes it to
+   * the hit feedback for the same reason — and the target id is compared
+   * against the bound entity, so a hit on a MOB never shakes the player's
+   * camera. The damage→trauma mapping lives here and nowhere else:
+   * `amount / TRAUMA_FULL_HIT_DAMAGE`, clamped. A hit for 3 trauma is a
+   * knock; a 50-damage hit saturates.
+   *
+   * Subscribed once per bind and released on disable — the same disposal
+   * discipline as every other listener this class owns.
+   */
+  private subscribeLocalPlayerHits(): void {
+    if (this.hitUnsub !== null) return;
+    this.hitUnsub = gameBus.on('ENTITY_HIT', (payload) => {
+      if (payload.targetId !== this.boundEntityId) return;
+      const amount = Number.isFinite(payload.amount) ? payload.amount : 0;
+      if (amount <= 0) return;
+      this.addCameraTrauma(Math.min(1, amount / TRAUMA_FULL_HIT_DAMAGE));
     });
   }
 
@@ -1136,12 +1218,42 @@ export class PlayController {
     };
   }
 
+  /**
+   * The view rotation the CAMERA consumes, with the trauma shake applied.
+   *
+   * THE SEAM (deliberate): this is the rotation `syncCameraToLocalPlayerEntity`
+   * reads, while `getMovementInput()` reads `lookRotation` DIRECTLY. Applying
+   * the shake therefore shakes the AIM — the camera the shots follow — without
+   * ever adding to the movement vector, so a heavy hit never changes where the
+   * player runs. The movement payload's yaw/pitch stay clean on purpose.
+   *
+   * With trauma at zero this returns the raw look rotation, so a settled
+   * camera is exactly the authored one — no permanent offset, no drift.
+   */
   getViewRotation(): { x: number; y: number; z: number } {
+    const shake = computeTraumaShakeOffset(this.trauma, this.traumaTick);
     return {
-      x: this.lookRotation.x,
-      y: this.lookRotation.y,
+      x: this.lookRotation.x + shake.pitch,
+      y: this.lookRotation.y + shake.yaw,
       z: this.lookRotation.z,
     };
+  }
+
+  /**
+   * Add camera trauma from an impact, in [0,1].
+   *
+   * The public door for the damage path: `ENTITY_HIT` on the local player
+   * calls it below, and any future source (an explosion, a boss slam) calls it
+   * directly. The damage→strength mapping lives at the CALLER, because only
+   * the caller knows whether 12 damage was a graze or a finisher.
+   */
+  addCameraTrauma(amount: number): void {
+    this.trauma = addTraumaAmount(this.trauma, amount);
+  }
+
+  /** Current trauma level, for the debug overlay and for tests. */
+  getCameraTrauma(): number {
+    return clampTrauma(this.trauma);
   }
 
   getMovementInput(): {
@@ -1167,12 +1279,12 @@ export class PlayController {
     yaw: number;
     pitch: number;
   } {
-    const jump = this.isActionPressed([' '], ['Space']) || this.virtualJumpPressed;
-    const crouch = this.isActionPressed(['Control'], ['ControlLeft', 'ControlRight']);
-    const keyboardForward = this.isActionPressed(['w', 'W'], ['KeyW']);
-    const keyboardBackward = this.isActionPressed(['s', 'S'], ['KeyS']);
-    const keyboardLeft = this.isActionPressed(['a', 'A'], ['KeyA']);
-    const keyboardRight = this.isActionPressed(['d', 'D'], ['KeyD']);
+    const jump = this.isActionActive('jump') || this.virtualJumpPressed;
+    const crouch = this.isActionActive('crouch');
+    const keyboardForward = this.isActionActive('move_forward');
+    const keyboardBackward = this.isActionActive('move_backward');
+    const keyboardLeft = this.isActionActive('move_left');
+    const keyboardRight = this.isActionActive('move_right');
     const stick = this.moveStickAxis;
     // Thresholds on the REMAPPED axis, so a stick barely outside the deadzone
     // already registers as a direction (at a low magnitude) instead of
@@ -1188,7 +1300,7 @@ export class PlayController {
       left: keyboardLeft || touchLeft,
       right: keyboardRight || touchRight,
       jump,
-      sprint: this.isActionPressed(['Shift'], ['ShiftLeft', 'ShiftRight']),
+      sprint: this.isActionActive('sprint'),
       crouch,
       moveMagnitude: resolveMoveMagnitude(keyboardActive, stick.magnitude),
       movementIntent: {
@@ -1218,7 +1330,7 @@ export class PlayController {
   }
 
   isCrouching(): boolean {
-    return this.isActionPressed(['Control'], ['ControlLeft', 'ControlRight']);
+    return this.isActionActive('crouch');
   }
 
   private isActionPressed(keys: string[], codes: string[] = []): boolean {
@@ -1294,10 +1406,54 @@ export class PlayController {
     }
   }
 
-  private applyLookDelta(movementX: number, movementY: number): void {
-    const maxPitch = Math.PI / 2.5;
-    this.lookRotation.x = Math.max(-maxPitch, Math.min(maxPitch, this.lookRotation.x - movementY * this.rotationSpeed));
-    this.lookRotation.y -= movementX * this.rotationSpeed;
+  /**
+   * Apply a look delta.
+   *
+   * `applyMouseSettings` is false for the TOUCH look path, which has already
+   * applied the touch sensitivity and the touch Y-invert before getting here;
+   * letting the mouse knobs run again would scale the same delta twice and
+   * invert it against the player's mouse preference.
+   */
+  private applyLookDelta(movementX: number, movementY: number, applyMouseSettings = true): void {
+    // The settings panel's mouse knobs, read here rather than cached on the
+    // controller: a sensitivity or invert change takes effect on the next
+    // pointer move instead of at the next launch, and the settings store is
+    // cached, so this is a map lookup rather than a localStorage parse.
+    const look = applyMouseSettings ? loadSettingsState() : null;
+    const next = applyLookDeltaToRotation(this.lookRotation.x, this.lookRotation.y, movementX, movementY, {
+      rotationSpeed: this.rotationSpeed,
+      sensitivity: look?.mouseSensitivity,
+      invertY: look?.invertMouseY,
+      invertX: look?.invertMouseX,
+    });
+    this.lookRotation.x = next.pitch;
+    this.lookRotation.y = next.yaw;
+  }
+
+  /**
+   * True when the combo bound to `actionId` is currently held.
+   *
+   * The held state is two sets of key identities — `keys` (`event.key`) and
+   * `keyCodes` (`event.code`) — so a binding is checked against both. A combo
+   * carrying a modifier is evaluated against those sets too, because a
+   * modifier is itself a key the sets record: when Shift goes down its
+   * identity lands in `keys`, so `Shift+G` is answerable as "KeyG held AND
+   * Shift held". Skipping modifier combos here (the previous behaviour) turned
+   * every action a player bound to a chord into a control that showed a
+   * binding and never fired — the conflict UI offered exactly such chords.
+   *
+   * Event-shaped checks (a keydown that has just arrived, with its modifiers
+   * attached) use `isActionBindingActive`, which can read them off the event.
+   */
+  private isActionActive(actionId: string): boolean {
+    for (const combo of getBinding(actionId)) {
+      if (!this.keyCodes.has(combo.code) && !this.keys.has(keyForCode(combo.code))) continue;
+      if (combo.shift && !this.keyCodes.has('ShiftLeft') && !this.keyCodes.has('ShiftRight') && !this.keys.has('Shift')) continue;
+      if (combo.ctrl && !this.keyCodes.has('ControlLeft') && !this.keyCodes.has('ControlRight') && !this.keys.has('Control')) continue;
+      if (combo.meta && !this.keyCodes.has('MetaLeft') && !this.keyCodes.has('MetaRight') && !this.keys.has('Meta')) continue;
+      return true;
+    }
+    return false;
   }
 
   private setupVirtualTouchControls(): void {
@@ -1460,20 +1616,76 @@ export class PlayController {
     // KeyboardEvent for it (see `touchActionBar`). There is deliberately no
     // per-action logic here: the live handlers stay the single source of
     // truth, so a remapped key cannot leave a dead button behind.
+    // Layout (position/inset/max-width) belongs to the WRAP above; the grid
+    // itself only declares its columns and gap.
     actionBar.style.cssText = [
-      'position:absolute',
-      'right:0',
-      `bottom:${padSize + actionSize + 20}px`,
       'display:grid',
       'grid-template-columns:repeat(3, 1fr)',
       `gap:6px`,
       'pointer-events:auto',
       'touch-action:none',
-      'max-width:calc(100vw - 24px)',
     ].join(';');
     // A stable hook for tests and for the touch audit: a layout change must
     // not be able to silently drop the whole bar.
     actionBar.dataset['hudTouch'] = 'action-bar';
+
+    // ── The collapse toggle ────────────────────────────────────────────────
+    // Twelve action buttons plus nine slots no longer fit a landscape phone
+    // next to the jump/shoot stack, so the grid folds behind one more
+    // 44px target. It starts FOLDED on a short viewport (a landscape phone,
+    // where the bar would otherwise cover the game) and open on a tall one.
+    const keysToggle = document.createElement('button');
+    keysToggle.type = 'button';
+    keysToggle.textContent = 'KEYS';
+    keysToggle.title = 'Show / hide the action buttons';
+    keysToggle.dataset['hudTouch'] = 'action-bar-toggle';
+    keysToggle.style.cssText = [
+      `min-width:${actionBtnSize}px`,
+      `min-height:${Math.max(minTapTarget, actionBtnSize)}px`,
+      'padding:6px 10px',
+      'border-radius:10px',
+      'border:1px solid rgba(255,255,255,0.32)',
+      'background:linear-gradient(180deg, rgba(28,32,40,0.82) 0%, rgba(14,17,22,0.86) 100%)',
+      'font:700 10px/1.1 system-ui, sans-serif',
+      'letter-spacing:0.6px',
+      'color:rgba(255,255,255,0.92)',
+      'box-shadow:0 6px 14px rgba(0,0,0,0.32)',
+      'touch-action:none',
+      'pointer-events:auto',
+      'user-select:none',
+      '-webkit-user-select:none',
+    ].join(';');
+    let barExpanded = Math.min(window.innerWidth, window.innerHeight) >= 500;
+    const applyBarExpanded = (): void => {
+      actionBar.style.display = barExpanded ? 'grid' : 'none';
+      keysToggle.textContent = barExpanded ? 'KEYS ▾' : 'KEYS';
+    };
+    keysToggle.addEventListener('click', () => {
+      barExpanded = !barExpanded;
+      applyBarExpanded();
+    });
+    applyBarExpanded();
+
+    // The toggle sits OUTSIDE the grid (a grid child would be re-flowed by
+    // it), in its own column above the bar.
+    const actionBarWrap = document.createElement('div');
+    actionBarWrap.dataset['hudTouch'] = 'action-bar-wrap';
+    actionBarWrap.style.cssText = [
+      'position:absolute',
+      'right:0',
+      `bottom:${padSize + actionSize + 20}px`,
+      'display:flex',
+      'flex-direction:column',
+      'align-items:flex-end',
+      'gap:6px',
+      'pointer-events:none',
+      'touch-action:none',
+      'max-width:calc(100vw - 24px)',
+    ].join(';');
+    actionBarWrap.appendChild(keysToggle);
+    actionBarWrap.appendChild(actionBar);
+
+    root.appendChild(actionBarWrap);
 
     const actionButtonFace = (button: TouchActionButton): HTMLButtonElement => {
       const el = document.createElement('button');
@@ -1500,12 +1712,13 @@ export class PlayController {
       return el;
     };
 
-    // Actions first (3×3), then the slot digits in their own compact rows.
-    for (const button of TOUCH_BAR_BUTTONS) {
+    // Actions first (3×4), then the slot digits in their own compact rows.
+    // Resolved from the LIVE bindings, so a rebind changes the bar on its next
+    // build rather than silently keeping the old key.
+    for (const button of getTouchActionButtons()) {
       actionBar.appendChild(actionButtonFace(button));
     }
 
-    root.appendChild(actionBar);
     root.appendChild(actionStack);
     document.body.appendChild(root);
 
@@ -1679,7 +1892,7 @@ export class PlayController {
     // One button per key, dispatching the key itself. A held button is
     // tracked so a teardown mid-press releases it: an unreleased synthetic
     // Shift is a player who sprints forever with no finger on the screen.
-    for (const button of TOUCH_BAR_BUTTONS) {
+    for (const button of getTouchActionButtons()) {
       const el = actionBar.querySelector<HTMLButtonElement>(`[data-touch-action="${button.id}"]`);
       if (!el) continue;
       bindActionButton(
@@ -1713,7 +1926,7 @@ export class PlayController {
     if (!dom) return;
     for (const el of dom.heldActionButtons) {
       const id = el.dataset['touchAction'];
-      const button = TOUCH_BAR_BUTTONS.find((candidate) => candidate.id === id);
+      const button = getTouchActionButtons().find((candidate) => candidate.id === id);
       if (button) dispatchTouchActionKey(button, 'up');
     }
     dom.heldActionButtons.clear();

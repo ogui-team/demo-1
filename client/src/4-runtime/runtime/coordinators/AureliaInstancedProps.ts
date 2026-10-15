@@ -367,20 +367,33 @@ export class AureliaInstancedProps {
       // (an `InstancedMesh` is a `Mesh`), so an inert budget became an enforced one and
       // the arithmetic error started culling the forest.
       //
-      // THE NUMBER NOW
-      // -------------
-      // 900 m is past 1 % remaining (825 m), so a prop is only dropped once the haze has
-      // genuinely swallowed it, and the fog — not this test — remains the thing that
-      // decides what the player can see. Against a 1024 m map it still culls the far
-      // corner from the opposite side, which is correct: nothing there is resolvable.
-      // The camera's far plane is 5000 m, so projection is not the binding limit.
-      //
-      // Still not read from the fog constant at runtime, and that reasoning holds: the
-      // density is a look and this is a budget, and coupling them means someone tuning
-      // the atmosphere silently halves the render distance. What was missing is the
-      // other half — nothing TESTED the relationship, so the number drifted. The
-      // invariant now lives in `AureliaInstancedProps.cullBudget.test.ts`.
-      mesh.userData.cullMaxDistance = 1500;
+       // THE NUMBER NOW
+       // -------------
+       // 660 m, LOWERED from 1500 (the comment here said 900 while the code said
+       // 1500 — a docblock that disagreed with its own constant is how this drifted
+       // in the first place, and it is the same "a comment that lies is worse than
+       // no comment" shape AGENTS.md §3 records).
+       //
+       // The invariant that decides this number is the one
+       // `AureliaInstancedProps.cullBudget.test.ts` asserts: a prop is only dropped
+       // once the haze has genuinely swallowed it. The brightest setting the
+       // environment slider permits is 600 m of visibility, whose 2% point is
+       // therefore 600 m, so the budget sits just past it. A LOWER number would
+       // cull geometry the player can plainly see at the top of the slider, which is
+       // what the 260 m number did before it.
+       //
+       // The 56% reduction is the perf half: the fog reaches 2% at 330 m by day and
+       // 141 m at night, so everything past 660 m was already fully fogged and is
+       // now not submitted at all. The prop chunks are 256 m, so 660 m covers a
+       // two-tile radius — of which the inner one is the only part that is visible.
+       //
+       // Not read from the fog constant at runtime, and that reasoning still holds:
+       // the density is a look and this is a budget, and coupling them means someone
+       // tuning the atmosphere silently halves the render distance. What was missing
+       // is the other half — nothing TESTED the relationship, so the number drifted.
+       // The invariant now lives in `AureliaInstancedProps.cullBudget.test.ts`.
+       // The camera's far plane is 5000 m, so projection is not the binding limit.
+       mesh.userData.cullMaxDistance = 660;
       mesh.userData.aureliaInstanced = true;
       mesh.userData.instanceCount = batch.transforms.length;
       parent.add(mesh);

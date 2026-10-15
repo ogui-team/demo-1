@@ -1,6 +1,7 @@
 import { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import { PlayerRuntimeState, RoundState, createDefaultPlayerState, sortPlayersForScoreboard } from '../../2-systems/gameplay/game/PlayerState';
 import { OGUI, OGUI_RADIUS, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 
 interface DriftBombScoreboardState {
   phase: string;
@@ -381,7 +382,7 @@ export class Scoreboard {
     // would otherwise leave the overlay stuck open over a live match, so the
     // blur path clears it too.
     this.keyDownHandler = (event: KeyboardEvent) => {
-      if (event.key === 'Tab') {
+      if (isActionBindingActive(event, 'scoreboard')) {
         event.preventDefault();
         this.show();
       }
@@ -390,7 +391,7 @@ export class Scoreboard {
       }
     };
     this.keyUpHandler = (event: KeyboardEvent) => {
-      if (event.key === 'Tab') {
+      if (isActionBindingActive(event, 'scoreboard')) {
         event.preventDefault();
         this.hide();
       }

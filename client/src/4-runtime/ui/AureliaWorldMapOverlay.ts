@@ -57,6 +57,24 @@ const CHROME_HEIGHT = 76;
 /** Smallest map we will render, so it never collapses into an unreadable stamp. */
 const MIN_SIZE = 260;
 
+/**
+ * The map edge for a viewport: the 720 design size, capped to 94% of the
+ * viewport width and (94% of height minus the title/legend chrome), never
+ * below MIN_SIZE.
+ *
+ * EXPORTED and PURE so the fog-layering suite derives its scale from the
+ * same function the overlay used. The suite used to re-derive the scale from
+ * the 720 constant alone, which was correct exactly as long as the map was
+ * not responsive — and the moment it became viewport-derived the test
+ * disagreed with the code by the size ratio and failed on a radius. One
+ * function, two readers, no drift.
+ */
+export function computeMapEdgeSize(viewportWidth: number, viewportHeight: number): number {
+  const byWidth = Math.floor(viewportWidth * VIEWPORT_MARGIN);
+  const byHeight = Math.floor(viewportHeight * VIEWPORT_MARGIN) - CHROME_HEIGHT;
+  return Math.max(MIN_SIZE, Math.min(PANEL_SIZE, byWidth, byHeight));
+}
+
 const STYLE = {
   overlay: [
     'position:fixed',
@@ -231,12 +249,14 @@ export class AureliaWorldMapOverlay {
    * The map edge for the current viewport: the 720 design size, capped to 94% of
    * the viewport width and (94% of height minus the title/legend chrome), never
    * below MIN_SIZE.
+   *
+   * Delegates to the exported pure form so the fog-layering suite can derive
+   * ITS scale from the same function rather than re-deriving it from the 720
+   * constant and silently disagreeing the moment the map became responsive.
    */
   private computeMapSize(): number {
     if (typeof window === 'undefined') return PANEL_SIZE;
-    const byWidth = Math.floor(window.innerWidth * VIEWPORT_MARGIN);
-    const byHeight = Math.floor(window.innerHeight * VIEWPORT_MARGIN) - CHROME_HEIGHT;
-    return Math.max(MIN_SIZE, Math.min(PANEL_SIZE, byWidth, byHeight));
+    return computeMapEdgeSize(window.innerWidth, window.innerHeight);
   }
 
   /**

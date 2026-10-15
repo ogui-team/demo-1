@@ -47,6 +47,7 @@ import * as THREE from 'three';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type { MountSnapshot, MountVariantId, MountVariantStats, MountGearSlot } from '@shared/contracts';
 import { getMountVariantStats, DEFAULT_MOUNT_VARIANT, MOUNT_SUMMON_CONFIG } from '@shared/contracts';
 
@@ -445,7 +446,7 @@ export class MountSystem {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!this.config.isEnabled()) return;
-      if (e.key !== 'z' && e.key !== 'Z') return;
+      if (!isActionBindingActive(e, 'mount')) return;
 
       // `instanceId`, not `entityId`: the SERVER's answer decides whether a
       // press is a summon or a dismiss. Reading the visual's id made the branch

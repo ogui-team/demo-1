@@ -94,6 +94,7 @@ import type { FrontierJobSystem } from '../../2-systems/gameplay/systems/frontie
 import type { FrontierVisibilitySystem } from '../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
 import type { FrontierCombatLockSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
 import type { FrontierEliteModifierSystem } from '../../2-systems/gameplay/systems/frontier/FrontierEliteModifierSystem';
+import type { FrontierBossControllerSystem } from '../../2-systems/gameplay/systems/frontier/FrontierBossControllerSystem';
 import type { FrontierAlchemySystem } from '../../2-systems/gameplay/systems/frontier/FrontierAlchemySystem';
 import type { FrontierCrowdSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCrowdSystem';
 import type { FrontierPackSystem } from '../../2-systems/gameplay/systems/frontier/FrontierPackSystem';
@@ -835,6 +836,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   const frontierVisibilitySystem = phase3Result.systems.frontierVisibility as FrontierVisibilitySystem | undefined;
   const frontierCombatLockSystem = phase3Result.systems.frontierCombatLock as FrontierCombatLockSystem | undefined;
   const frontierEliteSystem = phase3Result.systems.frontierElite as FrontierEliteModifierSystem | undefined;
+  const frontierBossSystem = phase3Result.systems.frontierBoss as FrontierBossControllerSystem | undefined;
   const frontierAlchemySystem = phase3Result.systems.frontierAlchemy as FrontierAlchemySystem | undefined;
   const frontierCrowdSystem = phase3Result.systems.frontierCrowd as FrontierCrowdSystem | undefined;
   const frontierPackSystem = phase3Result.systems.frontierPack as FrontierPackSystem | undefined;
@@ -1916,6 +1918,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     frontierCombatLock: frontierCombatLockSystem ?? null,
     abilitySystem,
     frontierElite: frontierEliteSystem ?? null,
+    frontierBoss: frontierBossSystem ?? null,
     frontierAlchemy: frontierAlchemySystem ?? null,
     frontierCrowd: frontierCrowdSystem ?? null,
     frontierPack: frontierPackSystem ?? null,

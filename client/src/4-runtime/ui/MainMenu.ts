@@ -28,7 +28,7 @@ import {
   type ServerCharacterEntry,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
 import { AURELIA_FRONTIER_MAP_ID } from '@shared/contracts';
-import { SettingsPanel, loadSettingsState, saveSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
+import { SettingsPanel, loadSettingsState, applyDebugGraphicsSettings, type SettingsState } from './SettingsPanel';
 import { getModeManager } from '../../2-systems/gameplay/modes/ModeManager';
 
 // Pre-allocated static vectors to prevent GC allocations during menu display
@@ -49,6 +49,16 @@ const _STATIC_PLAYER_POS = new THREE.Vector3(0, 1.35, 0);
 const MENU_CAMERA_DISTANCE_METRES = 3.8;
 const MENU_CAMERA_HEIGHT_METRES = 1.8;
 const MENU_CAMERA_LOOK_AT_HEIGHT_METRES = 1.2;
+
+/**
+ * How often the settings changes are applied OUTWARD (render pipeline, audio).
+ *
+ * One frame's worth. A slider drag fires `input` up to ~120 times a second,
+ * and each of those events used to run its own `applyDebugGraphicsSettings` —
+ * which rebuilds the debug menu's DOM when that menu is open. The first
+ * change is still applied immediately; only the coalesced remainder waits.
+ */
+const SETTINGS_APPLY_INTERVAL_MS = 16;
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -248,6 +258,9 @@ export class MainMenu {
   };
   private settingsState: SettingsState;
   private settingsPanel: SettingsPanel;
+  /** Throttle state for {@link applySettings}, see its docblock. */
+  private lastSettingsApplyAt = Number.NEGATIVE_INFINITY;
+  private settingsApplyScheduled = false;
   /**
    * The sign-in panel, built on first visit to the login screen.
    *
@@ -315,9 +328,16 @@ export class MainMenu {
     this.renderer.onClick = (i: number) => this.clickIndex(i);
     this.settingsState = loadSettingsState();
     this.settingsPanel = new SettingsPanel(this.settingsState);
-    this.settingsPanel.onApply(() => this.applySettings());
     this.settingsPanel.onBack(() => { this.applySettings(); this.goRoot(); });
-    this.settingsPanel.onChange((state) => { this.settingsState = state; });
+    this.settingsPanel.onResetAll(() => this._playUiSound?.('confirm'));
+    // Live-apply. The panel persists its own state on every change; this is
+    // where that change reaches the engine — the audio mixer and the render
+    // pipeline — rather than waiting for a press of Apply that used to sit
+    // next to a Back that did exactly the same thing.
+    this.settingsPanel.onChange((state) => {
+      this.settingsState = state;
+      this.applySettings();
+    });
     this._attachKeyboard();
     this.buildRootMenu();
     if (cfg.showOnCreate !== false) this.show();
@@ -520,7 +540,7 @@ export class MainMenu {
       {
         id: 'settings',
         label: 'SETTINGS',
-        description: 'Adjust touch, graphics presets, and audio preferences.',
+        description: 'Adjust mouse, keyboard, touch, visual style, and audio preferences.',
         action: () => this.openSettingsScreen(),
       },
       {
@@ -751,30 +771,62 @@ export class MainMenu {
     this.items = [
       {
         id: 'settings_header',
-        label: 'Touch, Graphics & Audio',
+        label: 'Controls, Visual Style & Audio',
         header: true,
         action: () => {},
       },
       {
-        id: 'settings_apply',
-        label: 'Apply & Save',
-        description: 'Save your profile and apply settings immediately.',
-        action: () => this.applySettings(),
+        id: 'settings_reset',
+        label: 'Restore all defaults',
+        description: 'Reset every setting and every key binding to the factory values.',
+        action: () => this.settingsPanel.resetAll(),
       },
       {
         id: 'settings_back',
         label: '← Back',
-        action: () => { this.applySettings(); this.goRoot(); },
+        action: () => this.goRoot(),
       },
     ];
     this.selectedIndex = 1;
     this.renderCurrent();
   }
 
+  /**
+   * Apply the current settings OUTWARD: the render pipeline and the audio
+   * mixer. Persisted already by the panel's own `updateState`, so there is no
+   * save here — the duplicate stringify+setItem this used to do was half the
+   * cost of dragging a slider, at ~120 events a second.
+   *
+   * THROTTLED, leading edge with a trailing flush: the first change applies
+   * at once (so a single click is never deferred), and the rest coalesce into
+   * one application per frame. `applyDebugGraphicsSettings` rebuilds the debug
+   * menu's DOM when that menu exists, which is not something to do 120 times
+   * between two frames.
+   *
+   * Deliberately NOT `settingsPanel.setState()` here: this runs on every
+   * change, and a rebuild tears the slider out from under the drag that is
+   * producing the changes. The panel keeps its own DOM in sync through
+   * `liveControls`; this method only writes outward.
+   */
   private applySettings(): void {
-    saveSettingsState(this.settingsState);
+    const now = performance.now();
+    if (now - this.lastSettingsApplyAt >= SETTINGS_APPLY_INTERVAL_MS) {
+      this.lastSettingsApplyAt = now;
+      this.settingsApplyScheduled = false;
+      this.runSettingsApply();
+      return;
+    }
+    if (this.settingsApplyScheduled) return;
+    this.settingsApplyScheduled = true;
+    requestAnimationFrame(() => {
+      this.settingsApplyScheduled = false;
+      this.lastSettingsApplyAt = performance.now();
+      this.runSettingsApply();
+    });
+  }
+
+  private runSettingsApply(): void {
     applyDebugGraphicsSettings(this.settingsState);
-    this.settingsPanel.setState(this.settingsState);
 
     const currentAudio = this._audioStateProvider?.();
     if (currentAudio && this._audioAdjust) {
@@ -1723,6 +1775,10 @@ export class MainMenu {
     // `setInterval` running against a torn-down runtime.
     this.authPanel?.destroy();
     this.authPanel = null;
+    // The settings panel's rebind capture listens on `window` in the capture
+    // phase; a capture armed when the menu is destroyed would keep swallowing
+    // the player's keys and could still write a binding afterwards.
+    this.settingsPanel?.destroy();
     this.renderer.destroy();
   }
 }

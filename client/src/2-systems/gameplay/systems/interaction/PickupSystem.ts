@@ -70,6 +70,7 @@ import { time as engineTime } from '@engine/0-foundation/foundation/EngineGlobal
 const isConsoleOpen = () => false;
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import { gameBus } from '@engine/1-kernel/core/public-api';
+import { keyCapForAction, isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 
 interface PickupEntityAdapter {
   getComponent(componentName: string): { data: unknown } | undefined;
@@ -143,6 +144,8 @@ export class PickupSystem implements RoutedInputHandler {
   private _worldPromptCanvas: HTMLCanvasElement | null = null;
   private _worldPromptTexture: THREE.CanvasTexture | null = null;
   private _worldPromptLabel: string | null = null;
+  /** The key cap last drawn, so a rebind repaints the world prompt too. */
+  private _worldPromptKey = '';
   /**
    * Whole seconds still to wait, or 0 when ready.
    *
@@ -297,7 +300,10 @@ export class PickupSystem implements RoutedInputHandler {
   handleKeyDown(e: KeyboardEvent): boolean {
     if (!this._enabled) return false;
     if (isConsoleOpen?.()) return false;
-    if (e.key !== 'e' && e.key !== 'E') return false;
+    // The key comes from the binding store, so a player who rebinds "pick up"
+    // from E to anything else still picks things up — and the on-screen
+    // prompt can be told which key to draw.
+    if (!isActionBindingActive(e, 'interact')) return false;
 
     const target = this.im.getProximityTarget();
     if (!target) return false;
@@ -470,8 +476,22 @@ export class PickupSystem implements RoutedInputHandler {
       delete this._promptEl.dataset.cooling;
       this._promptEl.style.color = '';
     }
-    this._promptEl.textContent = `[ E ]  ${label.toUpperCase()}`;
+    this._promptEl.textContent = `[ ${this._promptKeyCap()} ]  ${label.toUpperCase()}`;
     this._promptEl.style.display = 'block';
+  }
+
+  /**
+   * The key cap the prompts draw, read from the binding store every time.
+   *
+   * The prompts used to be born with a hardcoded "E" — and the moment the
+   * player rebinds "pick up", a prompt that says E while the key is F is a
+   * prompt that lies. Reading the live binding here is what keeps the
+   * affordance true; the rendering rule itself lives in the store's
+   * `keyCapForAction`, so this prompt, the world billboard and the loot panel
+   * cannot drift into showing three different caps for one key.
+   */
+  private _promptKeyCap(): string {
+    return keyCapForAction('interact');
   }
 
   /**
@@ -537,14 +557,17 @@ export class PickupSystem implements RoutedInputHandler {
     // over one drop. Comparing the seconds rather than the raw remainder keeps
     // this to one repaint per visible tick instead of one per frame.
     const seconds = remaining > 0 ? Math.max(1, Math.ceil(remaining / 1000)) : 0;
+    const keyCap = this._promptKeyCap();
     if (
       label !== this._worldPromptLabel
       || seconds !== this._worldPromptSeconds
+      || keyCap !== this._worldPromptKey
       || this._worldPromptTargetId !== target.entityId
     ) {
-      this._drawWorldPromptCanvas(label, seconds > 0 ? `${seconds}s` : '');
+      this._drawWorldPromptCanvas(label, seconds > 0 ? `${seconds}s` : '', keyCap);
       this._worldPromptLabel = label;
       this._worldPromptSeconds = seconds;
+      this._worldPromptKey = keyCap;
     }
     this._worldPromptTargetId = target.entityId;
 
@@ -641,7 +664,7 @@ export class PickupSystem implements RoutedInputHandler {
    * is then drawn WITHOUT its `[ E ]` bracket, because promising a key that will
    * be refused is the exact defect the cool-down gate exists to remove.
    */
-  private _drawWorldPromptCanvas(label: string, cooldown: string): void {
+  private _drawWorldPromptCanvas(label: string, cooldown: string, keyCap: string): void {
     const canvas = this._worldPromptCanvas;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
@@ -661,7 +684,9 @@ export class PickupSystem implements RoutedInputHandler {
 
     // The key cap is drawn, not typed, so "[ E ]" reads as a key the player can
     // press rather than as punctuation in a sentence. While cooling down the cap
-    // is greyed and shows the countdown instead of the letter.
+    // is greyed and shows the countdown instead of the letter. The letter is the
+    // live binding, so a rebound key reads correctly here too — and a wide label
+    // ("Space", "Tab") shrinks to fit the cap rather than spilling out of it.
     const capW = 46;
     const capH = 34;
     const capX = w / 2 - capW / 2;
@@ -672,10 +697,19 @@ export class PickupSystem implements RoutedInputHandler {
     ctx.lineWidth = 2;
     ctx.strokeRect(capX, capY, capW, capH);
     ctx.fillStyle = cooling ? 'rgba(190, 185, 170, 0.8)' : '#f0dcb0';
-    ctx.font = cooling ? 'bold 16px Consolas, Monaco, monospace' : 'bold 22px Consolas, Monaco, monospace';
+    const capText = cooling ? cooldown : keyCap;
+    let capFontSize = cooling ? 16 : 22;
+    ctx.font = `bold ${capFontSize}px Consolas, Monaco, monospace`;
+    // One shrink pass: measure, and if the label does not fit inside the cap
+    // with a margin, drop the size until it does (floor 9px, still legible at
+    // the sprite's world scale).
+    while (capFontSize > 9 && ctx.measureText(capText).width > capW - 8) {
+      capFontSize -= 1;
+      ctx.font = `bold ${capFontSize}px Consolas, Monaco, monospace`;
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(cooling ? cooldown : 'E', capX + capW / 2, capY + capH / 2 + 1);
+    ctx.fillText(capText, capX + capW / 2, capY + capH / 2 + 1);
 
     // The label sits under the key cap, and only when there is something to say.
     // An item with no `prompt` and no `itemId` shows the key alone rather than

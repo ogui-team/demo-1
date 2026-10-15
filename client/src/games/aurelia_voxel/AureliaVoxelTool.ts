@@ -33,6 +33,7 @@
 import * as THREE from 'three';
 
 import { TerrainHeightProvider } from '@engine/0-foundation/foundation/TerrainHeightProvider';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import { getCamera } from '@engine/2-systems/render/Camera';
 import { getScene } from '@engine/2-systems/render/Scene';
 
@@ -487,7 +488,7 @@ export class AureliaVoxelTool {
   private installInput(): void {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!this.active) return;
-      if (event.code === 'KeyE') {
+      if (isActionBindingActive(event, 'interact')) {
         if (this.craftOpen) event.preventDefault();
         this.toggleCraftPanel();
         return;

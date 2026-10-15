@@ -82,8 +82,54 @@ const BEAM_RADIUS_TOP = 0.05;
 const BEAM_RADIUS_BOTTOM = 0.11;
 
 const GOLD_COLOR = 0xd8a531;
-const BEAM_GOLD = 0xffd873;
-const BEAM_ITEM = 0x9fd8ff;
+
+/** The beam colour for a GOLD drop. Unchanged: the coin bag's own colour. */
+export const BEAM_GOLD = 0xffd873;
+/** The beam colour for a PLAIN drop — no affixes rolled. */
+export const BEAM_ITEM = 0x9fd8ff;
+/** One affix rolled: warmer than plain, sits clearly below the two-affix tier. */
+export const BEAM_AFFIXED_1 = 0xfff0a8;
+/** Two affixes rolled: the rare column. */
+export const BEAM_AFFIXED_2 = 0xc47ff0;
+
+/**
+ * The beam colour for a pending drop.
+ *
+ * WHY AFFIX COUNT AND NOT A "RARITY" FIELD
+ * ----------------------------------------
+ * The brief asked for the beam coupled to the rarity tier from the loot
+ * contract — and that tier does not exist. `FrontierLootContract` rolls 1..2
+ * attribute AFFIXES per drop (`FRONTIER_LOOT_MIN_AFFIXES` /
+ * `FRONTIER_LOOT_MAX_AFFIXES`) and carries no rarity enum anywhere. Adding a
+ * rarity field to make a beam prettier would be a second source of truth for
+ * "how good is this drop", which is exactly the duplicate-mapping shape the
+ * doctrine gate rejects. The affix count already answers the question the
+ * beam is asking — "is this worth walking to" — so the beam reads the count
+ * and the contract stays the only writer of it.
+ *
+ * WHY GOLD WINS: a drop can carry gold AND an affixed item (the two-half
+ * split deliberately does), and the beam belongs to the bag the player sees
+ * first. Gold's colour is the coin bag's own, so a gold drop stays gold
+ * regardless of what the other half rolled.
+ *
+ * WHY THE OVER-MAX CASE CLAMPS TO THE TOP: the contract caps affixes at two,
+ * so a count of three is corrupt data, not a new tier. Clamping to the top
+ * colour is the safe read (the player is shown something rare), and the test
+ * pins the contract's cap so the tiers and the roll can never disagree.
+ */
+export function beamColorForPending(pending: {
+  gold?: number;
+  affixIds?: readonly unknown[];
+}): number {
+  const gold = typeof pending.gold === 'number' && Number.isFinite(pending.gold) ? pending.gold : 0;
+  if (gold > 0) return BEAM_GOLD;
+  const affixes = pending.affixIds;
+  const count = Array.isArray(affixes) ? affixes.length : 0;
+  if (count >= 2) return BEAM_AFFIXED_2;
+  if (count === 1) return BEAM_AFFIXED_1;
+  return BEAM_ITEM;
+}
+
 // The chest's colour and parts are the SHARED definition
 // (`LOOT_CHEST_COLOR` / `buildLootChestParts`), not a copy of it: the server
 // builds multiplayer drops from the same data, and two copies is how
@@ -1014,7 +1060,7 @@ export class FrontierGroundDropSystem {
 
     if (drop.beamId === null) {
       drop.beamId = this.ports.spawnObject(
-        buildBeamDef(drop.pending.gold > 0 ? BEAM_GOLD : BEAM_ITEM, { x: drop.x, y: drop.y, z: drop.z }),
+        buildBeamDef(beamColorForPending(drop.pending), { x: drop.x, y: drop.y, z: drop.z }),
       );
     }
     this.restedCount += 1;

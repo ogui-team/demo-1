@@ -668,6 +668,164 @@ chunk size literal is a guard on the *choice*, and it is in the test — but the
 *bug* is only observable by building the world and testing the sphere, which is
 what the behavioural case does. §2, "static detection lies".
 
+### The settings menu full of controls that read nothing
+
+And the last one, from 2026-10-14, found by opening the settings menu as a
+player rather than as the author — the whole panel was one instance of the
+shape, and it had been sitting in the tree since the HUD sprint:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| "Invert Touchscreen Y-Axis" sat under a **touch** heading in a game whose primary input is mouse and keyboard; the mouse had no invert and no sensitivity at all, and a full audit of the keymap found the keyboard had no rebindable bindings anywhere | the panel renders, tabs switch, values persist | `graphicsQuality`, `frameRateLimit`, `motionBlur`, `bloom` and `vSync` were written to `localStorage` and read by **nothing**. `joystickStyle` was offered, stored, and consumed by nothing until the sticks were rebuilt that same week. The invert flag itself was real and wired — for **touch only**, via `calculateTouchInputDelta` — while the mouse look path, `applyLookDelta`, read a hardcoded `this.rotationSpeed` with no invert sign and no multiplier anywhere in the file |
+
+Four rules, and the first is the one this whole file exists to say:
+
+- **A control that reads nothing is a field that lies.** This is the §4
+  "fields that lie" rule with a UI on it: a switch in a settings panel is a
+  *promise* that the engine honours the value, and a promise nothing keeps
+  reads exactly like a working preference. Five of them shipped in one panel.
+  Before removing them wholesale the audit grepped every consumer of each
+  field (`graphicsQuality`, `frameRateLimit`, `motionBlur`, `bloom`, `vSync`
+  → zero readers), and the removal is recorded in the panel's own docblock so
+  the next person does not "restore" them as a regression. What remains is
+  only what the render pipeline really reads: the visual style, and the
+  pixel/colour/dither tuning — and the tuning rows now go dim and disabled
+  while the selected style ignores them, because a control that visibly
+  changes nothing is worse than no control.
+- **The invert belongs where the sign is, derived once.** The mouse invert
+  did not exist, and the place to add it was not the handler that had the
+  literal: `applyLookDelta` now delegates to the pure
+  `applyLookDeltaToRotation` in `virtualStickMath.ts`, which is where the
+  `invertY` / `invertX` signs and the `mouseSensitivity` multiplier live, next
+  to the existing `touchSensitivity` and `MAX_LOOK_PITCH` clamp. Two knobs,
+  one function, one clamp to protect — and the tests pin the look math rather
+  than the panel.
+- **A keymap is a mapping, so it has exactly one owner.** Five copies of
+  "which key does what" existed: `e` in `PickupSystem`, `KeyR` + `Digit[1-9]`
+  in the combat assembly, `['w','W']`-style arrays in `PlayController`, the
+  touch action bar's descriptor list, and the `o`/`m`/`Tab`/`i`/`t`/`p`
+  literals in six UI panels. All of them now read
+  `KeybindingStore` (0-foundation, below every consumer), the settings panel
+  is its editor, and the touch bar derives its buttons from it — so a rebind
+  is one write that every consumer and every prompt follows. The prompts too:
+  `PickupSystem`'s "[ E ]" DOM bar, its world-space billboard, and
+  `FrontierLootPanel`'s hint used to be hardcoded and would have started lying
+  the moment a player moved the key. And the store's conflict handling returns
+  `conflict` to the caller instead of silently stealing the other action's
+  key — the same `black-hole-classifier-default` shape wearing a keymap.
+- **A capture listener must swallow the key it is capturing.** The rebind UI
+  listens on `window` in the capture phase and calls `stopPropagation()`.
+  Without it, the key being bound also fires the game behind the panel: the
+  Escape the player presses to cancel closes the menu, the Space they bind
+  re-triggers the focused button, and the F they wanted for "interact" opens
+  the admin panel on its way in.
+
+Guards: `test/client/foundation/KeybindingStore.test.ts` (23 tests: the
+registry's defaults, the merge onto an older store, the observable unknown id,
+the conflict outcome, the swap, the matcher's exact-modifier rule — plain
+E must not fire on Ctrl+E, and the one shared key-cap rule the prompts read),
+`test/client/engine/ui/SettingsPanel.test.ts` (19 tests over the real DOM:
+the capture binds, Escape cancels, the captured key does not leak to the game,
+a conflicting key produces a decision, the capture is stood down on rebuild
+and on destroy, and the video tuning disables under every style that ignores
+it), `test/client/engine/foundation/PlayController.mouseSettings.test.ts`
+(9 tests: the invert flips the sign, the sensitivity scales the rate, the pitch
+clamp survives both, the editor toggle answers to the binding, and a
+chord-bound hold action fires), plus 9 look-math cases in
+`test/client/engine/runtime/virtualStickMath.test.ts` and two touch-bar cases.
+All were mutation-checked: ignoring `invertY` fails 3, deleting the conflict
+outcome fails 3, never disabling the tuning sliders fails 1, dropping
+`stopPropagation()` from the capture fails 1, leaving the literal P branch
+fails 1, keeping the modifier-skip in the held state fails 1, restoring the
+skill-tree literal fails 2, applying the mouse knobs to a touch delta fails 1,
+restoring the slot-digit fallback fails 1, and removing the render/destroy
+cancel fails 1 each. Two of those earned their place the hard way: the
+duplicate-ids case caught a real duplicated registry entry inside the session
+that wrote it, and the touch-path guard initially drove the private
+`applyLookDelta` while the call site it pinned was two frames away inside
+`update()` — it now runs the real frame loop.
+
+**Why tests and not a validator rule:** "this setting is read by nothing" is a
+call-graph question about a field whose readers may be in any layer — §2,
+"static detection lies". The honest cheap version is the audit that produced
+the removals (grep each persisted field, keep what has a consumer, delete what
+does not, record the reason), and the guard is that what SURVIVES is pinned by
+a test through the real consumer: the invert through the look math, the keys
+through the store's matcher, the prompt through `describeBinding`.
+
+---
+
+### Two builders of one mapping (2026-10-14)
+
+**The report:** "In the online frontier the pack mobs are blocky, and some are
+placeholders." Asked as "why is online different to singleplayer" — which is the
+question that found it, because the online zone was never the one with the
+articulated enemies.
+
+**What each half was.** `FrontierPackPresenter` read a prefab's `compositeMesh`
+and built the 6-part rig. `PrefabSystem.toSpawnDef` read the same prefab's
+`assetKey` and built the 22-mesh model. Both were correct against their own
+code. Both had a passing test suite. Nothing compared them, because the two
+fields had carried data on every tropical enemy prefab since 2026-10-05 and
+neither reader knew the other existed.
+
+**Why the whole catalogue was ambiguous.** A tropical enemy prefab describes its
+appearance twice: `assetKey` naming a registered model, `compositeMesh` a
+hand-placed rig. `PrefabSystem` had documented the ORDER it wanted
+(`assetKey` wins when it resolves) in a comment above a ternary. The presenter
+answered a different question — "is there a composite?" — and never asked
+about the model at all.
+
+**The rule that came out of it.**
+
+1. **One rule, one module, called by both.** `resolvePrefabVisualSource` in
+   `client/src/2-systems/gameplay/systems/assets/PrefabVisualSource.ts` is the
+   only place that may answer "which body does this prefab draw". The module
+   declares its input structurally — the two fields the decision reads, nothing
+   more — so a caller wanting a third has to come here.
+2. **"Resolves", not "is present".** `hasAsset(key)` is the question.
+   `assetKey !== undefined` is a weaker one that resolves through
+   `EntityRenderer`'s `custom` branch into the grey wireframe box: one broken
+   export silently removes an archetype instead of degrading one model.
+3. **A fit is a statement about a body, and it does not transfer.** The rig was
+   authored at 1.19 m against a 1.8 m collider, so scaling to the collider was
+   correct and the tier ordering fell out of it. A model is authored at final
+   size on a rig nobody chose, and the SAME fit that served the rig turned a
+   0.73 m quadruped into a 4.4 m lorry. `wrapPackModel` measures the body and
+   touches nothing.
+
+**The consumers nobody knew existed.** `MobVisual.bodyHeight` was added in the
+same session because the health-bar anchor and scale were both derived from the
+archetype collider: the bar anchor was `halfExtents.y * 2` and the scale was
+`mesh.scale.y`, which for a model is 1 — so a 1.39 m crocodile under a 3.0 m
+collider got a 3.0 m bar floating 1.6 m above its head, at 1x width. Two numbers
+derived from a shape, both wrong once the shape changed, and neither had a test.
+
+**The guards, and the one that was lying.** `FrontierPackMobVisuals.test.ts`
+asserts the drawn body IS the model the prefab names — part count AND part
+colours, compared against the registry's own instance of that key. Its old
+catalogue check asserted `compositeMesh` parts, the field the BUGGY code read,
+so it could never fail; it now asserts the field the fixed code reads, and
+`compositeMesh` staying populated is asserted separately so the fallback stays
+honest. `FrontierPackCompositeFallback.test.ts` forces the composite branch by
+mocking the module, and flips the same mock back to prove the model branch
+returns — a suite that can only ever produce the fallback cannot tell the
+fallback from the fix. `FrontierPackMobMotion.test.ts` forces the composite
+branch too, because a model has no `compositeAnimation` parts and the motion
+machinery is real but has no subject there — stated in the file header rather
+than left to look like a passing idle animation.
+
+**Not automated, deliberately.** "reads only `compositeMesh`" is not detectably
+wrong — both fields exist, both are legitimate, and a flag reader index cannot
+tell an owner from a browser. The old rule was correct in isolation; the defect
+was that there were two of them. A grep-based gate would have to know which
+reader is the owner, which is exactly the question being answered. The executable
+half that DID get automated is the re-fetch: `createBestAvailableInstance`
+guarded `!cache.has(key)`, and `cache` holds only successes, so every caller
+after a 404 paid the full round trip again — one 404 per caller, forever,
+invisible while the only caller spawned a single entity at a time and a storm of
+hundreds once the pack called it. §2, "static detection lies".
+
 ---
 
 ## 2. What is executable, and what cannot be

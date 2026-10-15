@@ -28,6 +28,7 @@
  */
 
 import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type {
   InventoryGridManager,
   GridInventory,
@@ -705,10 +706,14 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
 
   handleKeyDown(event: KeyboardEvent): boolean {
     if (!this.enabled) return false;
-    const n = parseInt(event.key, 10);
-    if (n >= 1 && n <= SLOT_COUNT && !isNaN(n)) {
-      this._activateSlot(n - 1);
-      return true;
+    // The digit keys answer to the SLOT bindings, not to a literal 1-5. A
+    // player who moves "weapon slot 3" onto a mouse button (or another key)
+    // still selects slot 3, and nothing else in this file has to know.
+    for (let slot = 1; slot <= SLOT_COUNT; slot += 1) {
+      if (isActionBindingActive(event, `slot_${slot}`)) {
+        this._activateSlot(slot - 1);
+        return true;
+      }
     }
     return false;
   }

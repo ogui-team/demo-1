@@ -2231,9 +2231,19 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // If Aurelia ever gets real cascades, this line is where that changes.
   sun.castShadow = false;
   root.add(sun);
-
   scene.background = new THREE.Color(0x8fb5c8);
-  (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x77939d, 0.0026);
+
+  // Same colour as the sky, and a density that agrees with the environment
+  // controller's visibility target rather than contradicting it.
+  //
+  // The fog used to be `FogExp2(0x77939d, 0.0026)`: a BLUE-GREY that matched no
+  // sky, and a density implying ~760 m of visibility while `reapply()` overwrote
+  // it with a 300 m target at the end of every build. That mismatch IS the blue
+  // distance haze — the far hills faded into a colour the horizon never painted.
+  // The authored value now equals `visibilityToFogDensity(220)` (the controller's
+  // default visibility), so a session that never moves a slider sees exactly the
+  // distance the number says.
+  (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x8fb5c8, 0.009);
 
   scene.add(root);
   context.registerStaticLevelGeometryForCulling(root);

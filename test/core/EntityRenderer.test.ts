@@ -49,7 +49,12 @@ describe('EntityRenderer', () => {
   beforeEach(() => {
     entityManager = makeEntityManager()
     scene.clear()
-    renderer = new EntityRenderer(entityManager, scene, false)
+    // The current signature is (entityManager, scene, entityRoot?, enableLogging?).
+    // The old call passed `false` in the THIRD slot — which the constructor's
+    // `??` used to adopt as the scene. `undefined` is the honest "no separate
+    // entity root" and `false` is still the logging flag; the constructor now
+    // also guards the slot, but the call site should say what it means.
+    renderer = new EntityRenderer(entityManager, scene, undefined, false)
     renderer.setCullingSystem(mockCulling)
     mockCulling.registerForCulling.mockClear()
     mockCulling.unregisterForCulling.mockClear()
@@ -63,6 +68,26 @@ describe('EntityRenderer', () => {
     renderer.syncEntity(entity)
     expect(renderer.getMeshForEntity('e1')).toBeDefined()
     expect(scene.children.length).toBe(1)
+  })
+
+  it('adopts a real entity root but refuses a wrong-typed one', () => {
+    // The `??` this replaced answered "was a value supplied", not "was a
+    // valid node supplied": a boolean, a string or a stale import in the
+    // third slot became the scene, and every later `this.scene.add` died
+    // with "not a function" three layers from the mistake.
+    const root = new THREE.Group()
+    const withRoot = new EntityRenderer(entityManager, scene, root, false)
+    expect((withRoot as any).scene).toBe(root)
+
+    // A wrong-typed root must not be adopted: the renderer still works, and
+    // it works on the scene it was given.
+    const wrongTyped = new EntityRenderer(entityManager, scene, false as any, false)
+    expect((wrongTyped as any).scene).toBe(scene)
+    const entity = new Entity('e_wrong', 'actor')
+    entity.addComponent({ name: 'render', data: { meshType: 'box' } } as any)
+    wrongTyped.syncEntity(entity)
+    expect(wrongTyped.getMeshForEntity('e_wrong')).toBeDefined()
+    expect(scene.children.length).toBeGreaterThan(0)
   })
 
   it('handles dummy army spawn payload and creates fallback meshes', () => {
