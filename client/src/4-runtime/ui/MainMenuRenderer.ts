@@ -520,9 +520,11 @@ export class MainMenuRenderer {
   s.overflowY = 'auto';
   s.maxHeight = '65vh';
   // Ensure the scrollbar is always visible so players can wheel through
-  // the full history without it hiding on hover.
-  s.scrollbarWidth = 'thin';
-  s.scrollbarColor = 'rgba(255,255,255,0.3) transparent';
+  // the full history without it hiding on hover. Via setProperty: these two
+  // are not on TypeScript's CSSStyleDeclaration, and a style tag would put
+  // the rule in the DOM where a reader has to go looking for it.
+  s.setProperty('scrollbar-width', 'thin');
+  s.setProperty('scrollbar-color', 'rgba(255,255,255,0.3) transparent');
   }
 
 
