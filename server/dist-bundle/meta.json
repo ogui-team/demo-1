@@ -5281,7 +5281,7 @@
       "format": "esm"
     },
     "src/core/GameSession.ts": {
-      "bytes": 159471,
+      "bytes": 160569,
       "imports": [
         {
           "path": "../node_modules/ws/wrapper.mjs",
@@ -6074,7 +6074,7 @@
       "imports": [],
       "exports": [],
       "inputs": {},
-      "bytes": 4173305
+      "bytes": 4174500
     },
     "dist-bundle/server.js": {
       "imports": [
@@ -7335,7 +7335,7 @@
           "bytesInOutput": 388
         },
         "src/core/GameSession.ts": {
-          "bytesInOutput": 46656
+          "bytesInOutput": 46728
         },
         "src/system/RoomCapacity.ts": {
           "bytesInOutput": 35
@@ -7386,7 +7386,7 @@
           "bytesInOutput": 3103
         }
       },
-      "bytes": 1281716
+      "bytes": 1281788
     }
   }
 }
