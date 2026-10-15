@@ -36,6 +36,20 @@
  * would type-check and never draw a weapon. See `PS1RenderingPipeline.render()`
  * and `EngineBootstrapCore.ts`.
  *
+ * WHICH SPACE THE PASS DRAWS IN
+ * -----------------------------
+ * All three entry points open the floating-origin window BEFORE calling this
+ * pass, so the camera is in RENDER space here and the roots must be too. The
+ * roots are posed by their systems during the UPDATE phase, where the camera is
+ * back in WORLD space — so the pass converts them, per root, by `-origin`, for
+ * the duration of the draw only, and restores them verbatim afterwards. That is
+ * the same conversion `Renderer.render()` and `PS1RenderingPipeline.render()`
+ * apply to `entityRoot` for the same reason, and it is why the shift instance is
+ * a parameter: `RenderOriginShift.maybeRebaseFor` fires inside
+ * `beginRenderFrame`, so the origin can move AFTER the last update and only the
+ * window's own instance is authoritative for this frame. See
+ * `renderViewModelLayer` and `ViewModelLayer.originSpace.test.ts`.
+ *
  * LIGHTING
  * --------
  * A second scene needs its own lights, and the layer must not guess: the world
@@ -62,6 +76,7 @@
 
 import * as THREE from 'three';
 import { getScene } from './Scene';
+import type { RenderOriginShift } from './world/RenderOriginShift';
 
 /** `GlobalWorldLightManager` names, used to detect the injected play rig. */
 const FALLBACK_AMBIENT_NAME = 'global_world_light_fallback_ambient';
@@ -81,24 +96,6 @@ const FALLBACK_KEY_POSITION = new THREE.Vector3(5, 10, 7);
  * roots into it. Everything else in the engine keeps using the main scene.
  */
 export const viewModelScene = new THREE.Scene();
-
-/**
- * Each mounted root's authored position, captured at mount time.
- *
- * A `WeakMap` rather than a field on the object so the layer owns nothing that keeps a
- * disposed weapon alive, and so a root removed from the scene stops being tracked without
- * an explicit forget call on the teardown path.
- */
-const viewModelBaseOffsets = new WeakMap<THREE.Object3D, THREE.Vector3>();
-
-/**
- * Reused for the per-frame camera read, so following the camera allocates nothing.
- *
- * Module scope for the same reason the viewmodel scene is: `renderViewModelLayer` is
- * called from inside the render loop, and a fresh `Vector3` per root per frame across two
- * render pipelines is exactly the garbage this layer exists to avoid.
- */
-const viewModelCameraScratch = new THREE.Vector3();
 
 let lightsReady = false;
 
@@ -175,21 +172,23 @@ export function initViewModelLayer(): void {
  * draw the weapon twice, and the copy in the main scene is the one transparent
  * world geometry paints over.
  *
- * THE BASE OFFSET IS CAPTURED HERE, and it is the whole fix for the weapon
- * disappearing after a walk.
+ * MOUNTING ONLY — NO PLACEMENT, AND NO SPACE CONVERSION
+ * ----------------------------------------------------
+ * This function records nothing and moves nothing, and that is deliberate twice
+ * over. It used to carry a docblock promising that it captured each root's
+ * mount-time offset so the layer could re-add the camera position every frame;
+ * the capture was never written (the `WeakMap` and the scratch vector it named
+ * were dead on arrival), and the weapon kept vanishing on a long walk because
+ * the pose was world-space while the pass draws in render space. A comment that
+ * describes a fix that does not exist is worse than no comment.
  *
- * The viewmodel lives in its own scene but is rendered with the main camera, so it
- * has to be positioned RELATIVE to that camera every frame. It was not: a root kept
- * whatever position it was mounted at — roughly 0.3-1.4 m in front of the origin —
- * while the camera drifts through render space. The floating origin snaps the origin
- * onto the camera on each rebase, so the camera sits near render-space zero right
- * after one and then walks away from it by up to the rebase band (256 m). Once the
- * gap exceeded the camera's far plane the weapon was simply culled, and a HUD that
- * still reported a equipped weapon looked like a desync rather than a render bug.
- *
- * Recording the mount-time offset and re-adding the camera position each frame keeps
- * the authored placement exactly — it is the same numbers, just expressed relative to
- * where the camera ended up.
+ * The conversion that fixes it lives in {@link renderViewModelLayer}, and it
+ * subtracts the ORIGIN rather than adding the camera — an earlier attempt to add
+ * the camera position here is what produced the black-slab regression recorded
+ * in `ViewModelLayer.followsCamera.test.ts`. Placement stays with the systems
+ * that already own it (`WeaponPresentationSystem.updateViewModel`,
+ * `ViewModelSystem.syncRootToCamera`); the layer's only job is the space the
+ * pass draws in.
  */
 export function addToViewModelLayer(object: THREE.Object3D): void {
   initViewModelLayer();
@@ -216,30 +215,122 @@ function hasVisibleContent(): boolean {
 }
 
 /**
+ * The light rig's membership test, structural on purpose.
+ *
+ * `instanceof` silently reports false when two copies of three.js are loaded
+ * (the two-`three`-copies situation `CullingSystem` documents), and a light that
+ * fails the test gets translated with the roots — swinging the weapon's key
+ * light by the full origin offset as the player walks out.
+ */
+function isLightRigObject(object: THREE.Object3D): boolean {
+  return (object as Partial<THREE.Light>).isLight === true;
+}
+
+/**
+ * WORLD → RENDER for the mounted roots, applied for the duration of the pass.
+ *
+ * THE BUG THIS IS THE FIX FOR (POS-001)
+ * -------------------------------------
+ * The systems pose the roots in WORLD space: `WeaponPresentationSystem` and
+ * `ViewModelSystem` run in the UPDATE phase, where `endRenderFrame` has already
+ * put the camera back at its world position, and they place the root through
+ * `camera.localToWorld(offset)`. This pass runs INSIDE the window that
+ * `beginRenderFrame` opened, where the camera sits at `world - origin`. Drawing a
+ * world-space root against a render-space camera therefore displaces the weapon
+ * by exactly `+origin` — zero at spawn, so it looks correct, and equal to the
+ * player's whole distance from spawn after each rebase, so it is gone. A 2 km
+ * walk puts the held weapon 2 km from the eye: outside the frustum, and outside
+ * the far plane in any narrower configuration.
+ *
+ * WHY SUBTRACT THE ORIGIN AND NOT ADD THE CAMERA
+ * -----------------------------------------------
+ * A previous attempt added the camera position to each root and the weapon
+ * became a slab filling the screen, because at that time the root was already
+ * camera-relative (the lesson is recorded in
+ * `ViewModelLayer.followsCamera.test.ts`). The root is world-space NOW, so the
+ * conversion to the space the camera is in is a subtraction. The mid-band case
+ * in `ViewModelLayer.originSpace.test.ts` — origin between spawn and camera —
+ * is what tells the two implementations apart, and it is why this test file
+ * exists separately from the followsCamera one.
+ *
+ * WHY AT PASS TIME AND NOT AT UPDATE TIME
+ * ---------------------------------------
+ * `RenderOriginShift.maybeRebaseFor` fires inside `beginRenderFrame`, i.e.
+ * AFTER the last update: the origin can move between the pose being written and
+ * the draw. A conversion applied during the update would carry the previous
+ * frame's origin and be wrong by up to the rebase band. Only the instance the
+ * window itself used is authoritative for this frame, which is why the shift is
+ * a parameter handed down from the three entry points rather than read from
+ * anywhere.
+ *
+ * The lights are skipped: a `DirectionalLight`'s direction is
+ * `position - target`, both rigs aim at the origin, and the held weapon sits
+ * close enough to the camera that translating the rig with the roots would only
+ * tilt its lighting.
+ *
+ * The inverse is applied in `finally`, and it is exact by construction: the same
+ * three numbers are added back, and the systems overwrite the pose every frame
+ * regardless, so nothing can accumulate. A throw from `renderer.render` must not
+ * leave the layer in render space.
+ */
+function offsetMountedRootsByOrigin(origin: RenderOriginShift, sign: number): void {
+  const dx = sign * origin.getOriginX();
+  const dy = sign * origin.getOriginY();
+  const dz = sign * origin.getOriginZ();
+  for (const child of viewModelScene.children) {
+    if (isLightRigObject(child)) continue;
+    child.position.x += dx;
+    child.position.y += dy;
+    child.position.z += dz;
+  }
+}
+
+/**
  * Draws the first-person layer on top of the frame that was already rendered.
  *
- * The depth buffer is cleared first and the colour buffer is not, which is the
- * whole point: the weapon starts from an empty depth buffer — so it occludes
- * itself correctly and the world, whose depth is gone, cannot touch it — and it
+ * The depth buffer is cleared first and the colour buffer is not, which is
+ * the whole point: the weapon starts from an empty depth buffer — so it occludes
+ * itself correctly and the world, whose depth is gone, cannot swallow it — and it
  * keeps the pixels the world already put there everywhere it does not cover.
  *
  * The render target is NOT changed, so this is equally valid inside the PS1
- * pipeline's and the CrunchyModern pipeline's intermediate targets, where the
- * weapon has to be before the composite rather than after it.
+ * pipeline's intermediate targets, where the weapon has to be before the
+ * composite rather than after it.
+ *
+ * `origin` is the SAME `RenderOriginShift` instance the caller's render window
+ * used. It is required — nullable, but required — so that no entry point can
+ * draw the layer without stating which space it is drawing in; a forgotten
+ * origin is the silent "weapon vanishes after a 512 m walk" bug, and a compiler
+ * error at the call site is the cheapest place to catch it. `null` means no
+ * floating origin is installed (`?rebase=0`, or a level built before the
+ * rebase is bound), which makes this a byte-identical no-op.
  *
  * `autoClear` is saved and restored rather than assumed, because the external
- * 2D passes and the PS1 pipeline both drive that flag; a caller that manages its
- * own clearing must still find it set the way it left it.
+ * 2D passes and the PS1 pipeline both drive that flag; a caller that manages
+ * its own clearing must still find it set the way it left it.
  */
-export function renderViewModelLayer(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+export function renderViewModelLayer(
+  renderer: THREE.WebGLRenderer,
+  camera: THREE.Camera,
+  origin: RenderOriginShift | null,
+): void {
   initViewModelLayer();
   if (!hasVisibleContent()) return;
 
   const previousAutoClear = renderer.autoClear;
   renderer.autoClear = false;
   renderer.clearDepth();
-  renderer.render(viewModelScene, camera);
-  renderer.autoClear = previousAutoClear;
+  if (origin !== null && !origin.isIdentity()) {
+    offsetMountedRootsByOrigin(origin, -1);
+  }
+  try {
+    renderer.render(viewModelScene, camera);
+  } finally {
+    if (origin !== null && !origin.isIdentity()) {
+      offsetMountedRootsByOrigin(origin, +1);
+    }
+    renderer.autoClear = previousAutoClear;
+  }
 }
 
 /**

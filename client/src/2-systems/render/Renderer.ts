@@ -4,6 +4,10 @@ import { beginGpuFrame, disposeGpuTimer, endGpuFrame, initGpuTimer } from './Gpu
 import type { RenderOriginShift } from './world/RenderOriginShift';
 import { renderViewModelLayer } from './ViewModelLayer';
 import { EntityRenderer } from './EntityRenderer';
+import {
+  offsetEntityRootForRenderWindow,
+  restoreEntityRootAfterRenderWindow,
+} from './world/EntityRootOriginOffset';
 
 /**
  * Renderer module
@@ -67,7 +71,6 @@ export function render(): void {
   if (!renderer || !scene) return;
   const activeCamera = getCamera() ?? camera;
   if (!activeCamera) return;
-  const entityRoot = scene.getObjectByName('entityRoot') as THREE.Group | undefined;
   // Origin-rebase window, paired exactly like the one in
   // PS1RenderingPipeline.render(). Both entry points are wrapped because which
   // one the frame uses is resolved at runtime, and a shift installed in only
@@ -79,14 +82,12 @@ export function render(): void {
   // mismatch this placement prevents.
   if (renderOrigin !== null) {
     renderOrigin.beginRenderFrame(activeCamera);
-    if (entityRoot && !renderOrigin.isIdentity()) {
-      entityRoot.position.set(
-        -renderOrigin.getOriginX(),
-        -renderOrigin.getOriginY(),
-        -renderOrigin.getOriginZ(),
-      );
-    }
   }
+  // Entity meshes are world-space children of `entityRoot`, so the group takes
+  // the window's `-origin` translation alongside the camera. Shared with the
+  // PS1 pipeline through `EntityRootOriginOffset` — see that module for why
+  // hand-written copies let the third path miss it.
+  const displacedEntityRoot = offsetEntityRootForRenderWindow(scene, renderOrigin);
   // GPU-timer bracket. OUTSIDE the origin window on purpose: the timer measures
   // GPU time for everything inside, and the origin shift is two float
   // subtractions — including it would only add noise. Inside `try` so a throw
@@ -100,13 +101,17 @@ export function render(): void {
     // held weapon occlude itself correctly while the world, whose depth was just
     // cleared, still cannot swallow it. See ViewModelLayer.ts for why none of the
     // single-pass alternatives work.
-    renderViewModelLayer(renderer, activeCamera);
+    //
+    // The shift instance goes in with the call: the roots are posed in WORLD
+    // space during the update phase and this pass runs inside the window, so the
+    // layer needs the SAME origin this window used to convert them. Handing it
+    // the module instance keeps the three entry points from disagreeing about
+    // where render space begins — see ViewModelLayer.originSpace.test.ts.
+    renderViewModelLayer(renderer, activeCamera, renderOrigin);
   } finally {
     endGpuFrame();
     if (renderOrigin !== null) {
-      if (entityRoot) {
-        entityRoot.position.set(0, 0, 0);
-      }
+      restoreEntityRootAfterRenderWindow(displacedEntityRoot);
       renderOrigin.endRenderFrame(activeCamera);
     }
   }

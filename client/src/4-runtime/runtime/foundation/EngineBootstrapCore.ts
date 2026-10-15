@@ -7,8 +7,6 @@ import { initFog } from '@engine/2-systems/render/Fog';
 import { initAtmosphericEffects } from '@engine/2-systems/render/AtmosphericEffects';
 import { beginGpuFrame, endGpuFrame } from '@engine/2-systems/render/GpuTimer';
 import { PS1RenderingPipeline, registerActivePipeline, unregisterActivePipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
-import { CrunchyModernPipeline } from '@engine/2-systems/render/CrunchyModernPipeline';
-import type { RenderOriginShift } from '@engine/2-systems/render/world/RenderOriginShift';
 import { OriginRebaseSystem } from '@engine/2-systems/render/world/OriginRebaseSystem';
 import { ChunkSeedWorkerPool } from '@engine/1-kernel/core/workers/ChunkSeedWorkerPool';
 import {
@@ -44,12 +42,20 @@ import { getCamera } from '@engine/2-systems/render/Camera';
 import { updateGlobalSunlight } from '@engine/2-systems/render/Lights';
 import { updateCameraAspect } from '@engine/2-systems/render/Camera';
 import { setRendererSize } from '@engine/2-systems/render/Renderer';
-import { renderViewModelLayer } from '@engine/2-systems/render/ViewModelLayer';
+import {
+  offsetEntityRootForRenderWindow,
+  restoreEntityRootAfterRenderWindow,
+} from '@engine/2-systems/render/world/EntityRootOriginOffset';
+import {
+  collectExternalRenderPasses,
+  renderWorldFrameInto,
+} from '@engine/2-systems/render/world/WorldFrameStage';
 import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTransport';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemContext } from '@engine/1-kernel/core/public-api';
 import { ResourceScope } from '../../lifecycle/ResourceScope';
 import type { EngineConfig, EngineInstance, EngineInternalContext } from './EngineTypes';
+import type { RenderOriginShift } from '@engine/2-systems/render/world/RenderOriginShift';
 
 export interface EngineBootstrapResult {
   instance: EngineInstance;
@@ -108,8 +114,7 @@ export function createSystemContext(deps: SystemContextDependencies): SystemCont
 export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: EngineConfig = {}): EngineBootstrapResult {
   const cleanupCallbacks: Array<() => void> = [];
   // Engine-root resource scope (see EngineBootstrapper for rationale).
-  const engineScope = new ResourceScope();
-  let useCrunchyModernPipeline = false;
+const engineScope = new ResourceScope();
 
   mountEngineGlobalProxy();
   initRuntimePerformanceMode();
@@ -176,8 +181,6 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
     colorBits: 5,
     enableDithering: true,
     ditheringIntensity: 0.25,
-    enableVertexJitter: true,
-    jitterAmount: 0.001,
     enableDepthFog: true,
     fogIntensity: 0.3,
     enableFilmGrain: false,
@@ -192,15 +195,6 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   // at a destroyed pipeline.
   registerActivePipeline(renderingPipeline);
   cleanupCallbacks.push(() => unregisterActivePipeline(renderingPipeline));
-
-  const crunchyModernPipeline = new CrunchyModernPipeline(renderer, window.innerWidth, window.innerHeight);
-  const baseSceneRenderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
-    format: THREE.RGBAFormat,
-    type: THREE.UnsignedByteType,
-    magFilter: THREE.LinearFilter,
-    minFilter: THREE.LinearFilter,
-  });
-  crunchyModernPipeline.setBaseSceneRenderTarget(baseSceneRenderTarget);
 
   const entityManager = new EntityManager({
     enableLogging: false,
@@ -476,7 +470,7 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
   // A body that was faded out and is then pooled and reused would come back
   // invisible. Restoring every tracked entity before teardown is what keeps the
   // failure out of the object pool, where nobody would look for it.
-  cleanupCallbacks.push(() => {
+cleanupCallbacks.push(() => {
     occlusionPass.resetAll();
     entityRenderer.enableDitherOcclusion = false;
     if (typeof window !== 'undefined') delete (window as any).__occlusionPass;
@@ -488,104 +482,18 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
       return;
     }
 
-    if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget) {
-      // GPU-timer window around the WHOLE frame, opened above the branch and
-      // closed in a `finally` spanning both of them.
-      //
-      // `PS1RenderingPipeline.render()` carries an equivalent bracket, but which
-      // branch runs is a runtime decision (`useCrunchyModernPipeline` is set
-      // AFTER this closure is registered), so bracketing inside a branch means
-      // bracketing whichever one happened to be true when the code was written.
-      // `GpuTimer` nests by depth count, so the inner bracket becomes a no-op and
-      // adding both is free.
-      beginGpuFrame();
+    beginGpuFrame();
+    try {
       try {
-        try {
-        // Floating-origin window for the crunchy branch, which renders the 3D
-        // world ITSELF into `baseSceneRenderTarget` and therefore never touches
-        // `PS1RenderingPipeline.render()` at all. Without this, the rebase would
-        // be applied in one visual mode and silently absent in the other.
-        //
-        // NESTED try/finally INSIDE try/catch, and that nesting is load-bearing.
-        // The catch below falls back to `renderingPipeline.render()`, which
-        // opens its own window; leaving this one open across the throw would
-        // re-enter `beginRenderFrame` and throw "called re-entrantly", turning a
-        // recoverable render error into a permanent one.
-        //
-        // `crunchyModernPipeline.update()` deliberately sits OUTSIDE: it
-        // composites the finished colour texture through its own orthographic
-        // quad and never reads a world coordinate.
-        const origin = renderOriginHolder.current;
-        if (origin !== null) origin.beginRenderFrame(activeCamera);
-        try {
-          renderer.setRenderTarget(baseSceneRenderTarget);
-          renderer.clear(true, true, true);
-          renderer.render(scene, activeCamera);
-          // The held weapon, in its own pass INSIDE the same target so it survives
-          // the composite. It has to be here rather than in `Renderer.render()`
-          // because that function is not on this render loop, and after the world
-          // so its cleared depth buffer is its own. See ViewModelLayer.ts.
-          renderViewModelLayer(renderer, activeCamera);
-        } finally {
-          if (origin !== null) origin.endRenderFrame(activeCamera);
-        }
-        renderer.setRenderTarget(null);
-        crunchyModernPipeline.update();
-      } catch (renderError) {
-        console.error('[Engine Core] CrunchyModern render failed', renderError);
-        try {
-          renderingPipeline.render();
-        } catch (fallbackError) {
-          console.error('[Engine Core] Fallback rendering failed', fallbackError);
-        }
+        renderingPipeline.render();
+      } catch (pipelineError) {
+        console.error('[Engine Core] PS1 pipeline render failed', pipelineError);
       }
-      } finally {
-        endGpuFrame();
-      }
-    } else {
-      beginGpuFrame();
-      try {
-        try {
-          renderingPipeline.render();
-        } catch (pipelineError) {
-          console.error('[Engine Core] PS1 pipeline render failed', pipelineError);
-        }
-      } finally {
-        endGpuFrame();
-      }
+    } finally {
+      endGpuFrame();
     }
   });
   cleanupCallbacks.push(renderUnsub);
-
-  const updateUnsub = onUpdate((dt: number) => {
-    const activeCamera = getCamera() ?? camera;
-    updateGlobalSunlight(activeCamera.position);
-    engineController.update(dt);
-
-    // Occlusion runs on UPDATE, not on render, even though it feeds rendering.
-    // It is a projection decision about where the player is standing, and that
-    // does not change at display rate — `DriverOcclusionPass` already gates
-    // itself to 20 Hz. Doing it here keeps `Box3.setFromObject` off the render
-    // callback, which is the one place in this file where a traversal would
-    // land directly on frame time.
-    //
-    // The whole block is skipped when the pass is off, which is the default, so
-    // the cost of not having this feature is one boolean test per frame.
-    if (occlusionPassEnabled) {
-      // The camera is the player's proxy for "where the player is standing".
-      // Chasing the local-player Entity instead would mean resolving it here,
-      // and this file deliberately does not know how the player entity is
-      // bound — `EntityManager` has no local-player accessor, and the owner of
-      // that binding is `ClientWorldRuntimeCoordinator`, constructed later and
-      // on a different route. The camera is already tracked by the floating
-      // origin for exactly the same reason: it is the one thing guaranteed to
-      // exist on every boot path.
-      occlusionPass.playerPosition.copy(activeCamera.position);
-      collectOccluderCandidates(entityRenderer.getMeshEntries(), occlusionCandidates);
-      occlusionPass.update(dt, occlusionCandidates);
-    }
-  });
-  cleanupCallbacks.push(updateUnsub);
 
   const handleWindowResize = (): void => {
     const width = window.innerWidth;
@@ -594,87 +502,83 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
     updateCameraAspect(width, height);
     setRendererSize(width, height);
 
-    if (baseSceneRenderTarget) {
-      baseSceneRenderTarget.setSize(width, height);
-    }
-
     renderingPipeline.onWindowResize();
   };
   window.addEventListener('resize', handleWindowResize);
   cleanupCallbacks.push(() => window.removeEventListener('resize', handleWindowResize));
 
-  const context: EngineInternalContext = {
-    scene,
-    camera,
-    renderer,
-    stateManager,
-    entityManager,
-    entityRenderer,
-    selectionSystem: null,
-    gizmoSystem: null,
-    componentInspector: null,
-    editorToolCoordinator: null,
-    prefabPlacementSystem: null,
-    editorPainterSystem: null,
-    triggerVolumeTool: null,
-    terrainPenTool: null,
-    texturePaintTool: null,
-    wallDraftingTool: null,
-    splineDraftingTool: null,
-    biomeSystem: null,
-    roomGroupingSystem: null,
-    networkManager,
-    networkSyncSystem,
-    replicationSystem,
-    resourceManager,
-    spatialPartitionSystem,
-    cullingSystem,
-    spatialGridSystem,
-    visibilitySystem,
-    simulationActivationSystem: null,
-    lightingSystem,
-    spatialRuntimeDebugHud: null,
-    modeManager,
-    saveLoadManager,
-    contentPipeline: null,
-    transformSystem,
-    sceneGraph,
-    editorMenu,
-    gameConsole: null,
-    physGunSystem: null,
-    editorController: null,
-    playController: null,
-    localPlayerEntityId: '',
-    interactionManager: null,
-    pickupSystem: null,
-    frameCount: 0,
-    inventoryGridManager: null,
-    inventoryGridUI: null,
-    toolbarSystem: null,
-    // Replaced by the gameplay inventory stack; see bindEngineInventoryStack.
-    inventoryPickupService: null,
-    preferredRuntimePlayerId: null,
-    engineScope,
-    cleanupCallbacks,
-    gasDataRegistry,
-    gasAttributes,
-    gasEffects,
-    gasItems,
-    engineController,
-    inputRouter: null,
-    inputManager: null,
-    engineDiagnostics: null,
-    systemWatchdog: null,
-    controlTower: null,
-    debugOverlay: null,
-    systemContext,
-    systemRegistry,
-    useCrunchyModernPipeline: false,
-    baseSceneRenderTarget,
-    renderingPipeline,
-    crunchyModernPipeline,
-    renderOrigin: renderOriginHolder,
-  };
+const context: EngineInternalContext = {
+     scene,
+     camera,
+     renderer,
+     stateManager,
+     entityManager,
+     entityRenderer,
+     selectionSystem: null,
+     gizmoSystem: null,
+     componentInspector: null,
+     editorToolCoordinator: null,
+     prefabPlacementSystem: null,
+     editorPainterSystem: null,
+     triggerVolumeTool: null,
+     terrainPenTool: null,
+     texturePaintTool: null,
+     wallDraftingTool: null,
+     splineDraftingTool: null,
+     biomeSystem: null,
+     roomGroupingSystem: null,
+     networkManager,
+     networkSyncSystem,
+     replicationSystem,
+     resourceManager,
+     spatialPartitionSystem,
+     cullingSystem,
+     spatialGridSystem,
+     visibilitySystem,
+     simulationActivationSystem: null,
+     lightingSystem,
+     spatialRuntimeDebugHud: null,
+     modeManager,
+     saveLoadManager,
+     contentPipeline: null,
+     transformSystem,
+     sceneGraph,
+     editorMenu,
+     gameConsole: null,
+     physGunSystem: null,
+     editorController: null,
+     playController: null,
+     localPlayerEntityId: '',
+     interactionManager: null,
+     pickupSystem: null,
+     frameCount: 0,
+     inventoryGridManager: null,
+     inventoryGridUI: null,
+     toolbarSystem: null,
+     // Replaced by the gameplay inventory stack; see bindEngineInventoryStack.
+     inventoryPickupService: null,
+     preferredRuntimePlayerId: null,
+     engineScope,
+     cleanupCallbacks,
+     gasDataRegistry,
+     gasAttributes,
+     gasEffects,
+     gasItems,
+     engineController,
+     inputRouter: null,
+     inputManager: null,
+     engineDiagnostics: null,
+     systemWatchdog: null,
+     controlTower: null,
+     debugOverlay: null,
+     systemContext,
+     systemRegistry,
+     // useCrunchyModernPipeline: false,
+     // baseSceneRenderTarget,
+     renderingPipeline,
+     // crunchyModernPipeline,
+     renderOrigin: renderOriginHolder,
+   };
 
   return {
     instance: { scene, camera, renderer },

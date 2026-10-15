@@ -15,8 +15,7 @@ import {
 } from './GameLoop';
 import { initAtmosphericEffects, getAtmosphereManager } from '@engine/2-systems/render/AtmosphericEffects';
 import { getCameraAuthority, getCameraStateAdapter, initCameraStateAdapter, setCameraAuthority, setCameraAuthorityController } from '@engine/2-systems/camera/CameraStateAdapter';
-import { PS1RenderingPipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
-import { CrunchyModernPipeline } from '@engine/2-systems/render/CrunchyModernPipeline';
+import { PS1RenderingPipeline, applyActivePipelineLook, applyActiveCrunchySettings, getActiveRenderLook } from '@engine/2-systems/render/PS1RenderingPipeline';
 import { proxy2DManager } from '@engine/2-systems/render/Proxy2DManager';
 import { runtimeFrameCostProfiler } from '@engine/4-runtime/diagnostics/debug/FrameCostProfiler';
 import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTransport';
@@ -170,9 +169,6 @@ let modeManager: ReturnType<typeof initModeManager> | null = null;
 let editorController: EditorController | null = null;
 let playController: PlayController | null = null;
 let renderingPipeline: PS1RenderingPipeline | null = null;
-let crunchyModernPipeline: CrunchyModernPipeline | null = null;
-let baseSceneRenderTarget: THREE.WebGLRenderTarget | null = null;
-let useCrunchyModernPipeline: boolean = false; // Toggle between pipelines
 
 // Entity system instances
 let entityManager: EntityManager | null = null;
@@ -272,9 +268,6 @@ export function bindEngineContext(context: EngineInternalContext): void {
   editorController = context.editorController;
   playController = context.playController;
   renderingPipeline = context.renderingPipeline;
-  crunchyModernPipeline = context.crunchyModernPipeline;
-  baseSceneRenderTarget = context.baseSceneRenderTarget;
-  useCrunchyModernPipeline = context.useCrunchyModernPipeline;
 
   entityManager = context.entityManager;
   entityRenderer = context.entityRenderer;
@@ -348,9 +341,6 @@ export function clearEngineContext(): void {
   editorController = null;
   playController = null;
   renderingPipeline = null;
-  crunchyModernPipeline = null;
-  baseSceneRenderTarget = null;
-  useCrunchyModernPipeline = false;
 
   entityManager = null;
   entityRenderer = null;
@@ -656,11 +646,9 @@ function handleWindowResize(): void {
   updateCameraAspect(width, height);
   setRendererSize(width, height);
 
-  // Resize FBOs if using CrunchyModern pipeline
-  if (baseSceneRenderTarget) {
-    baseSceneRenderTarget.setSize(width, height);
-  }
-
+  // The pipeline owns its own targets and sizes them here; there is no second
+  // FBO to keep in step any more (the CrunchyModern entry point that needed one
+  // is gone — a look is a material on the pipeline's composite).
   renderingPipeline?.onWindowResize();
 }
 
@@ -826,26 +814,44 @@ export function setEnginePipelineColorBits(bits: number): void {
 }
 
 /**
- * Graphics Pipeline Toggle
- * Switch between CrunchyModern (new) and PS1 (legacy) rendering pipelines
+ * Graphics look selection.
+ *
+ * These used to switch between two entire frame architectures — the PS1
+ * pipeline and the CrunchyModern entry point, which rendered the world itself
+ * through its own FBO. A look is now the last pass on the one composite quad
+ * (`CompositeLooks`), so this applies the look to the live pipeline through
+ * the active registry and reports whether it took. The boolean keeps the
+ * signature it always had; `getGraphicsPipeline` keeps reporting which side of
+ * the old toggle it is on, because callers and tests read that name.
  */
 export function toggleGraphicsPipeline(): void {
-  useCrunchyModernPipeline = !useCrunchyModernPipeline;
-  const pipelineName = useCrunchyModernPipeline ? 'CrunchyModern' : 'PS1';
-  console.log(`[Engine] Switched to ${pipelineName} pipeline`);
-  console.log('[Engine] useCrunchyModernPipeline:', useCrunchyModernPipeline);
-  console.log('[Engine] crunchyModernPipeline exists:', !!crunchyModernPipeline);
-  console.log('[Engine] baseSceneRenderTarget exists:', !!baseSceneRenderTarget);
+  const next = getActiveRenderLook() === 'crunchy' ? 'ps1' : 'crunchy';
+  const applied = applyActivePipelineLook(next);
+  console.log(`[Engine] Render look: ${next} (applied: ${applied})`);
 }
 
 export function setGraphicsPipeline(useCrunchy: boolean): void {
-  useCrunchyModernPipeline = useCrunchy;
-  const pipelineName = useCrunchy ? 'CrunchyModern' : 'PS1';
-  console.log(`[Engine] Set graphics pipeline to ${pipelineName}`);
+  const look = useCrunchy ? 'crunchy' : 'ps1';
+  const applied = applyActivePipelineLook(look);
+  console.log(`[Engine] Set graphics pipeline look to ${look} (applied: ${applied})`);
 }
 
 export function getGraphicsPipeline(): 'CrunchyModern' | 'PS1' {
-  return useCrunchyModernPipeline ? 'CrunchyModern' : 'PS1';
+  return getActiveRenderLook() === 'crunchy' ? 'CrunchyModern' : 'PS1';
+}
+
+/**
+ * Tune the crunchy look from the settings surface — the pixel size, the colour
+ * depth and the dither strength the panel exposes. Reaches the pipeline
+ * through the active registry rather than the window globals the deleted
+ * `CrunchyModernPipeline` read.
+ */
+export function setEngineCrunchySettings(settings: {
+  pixelSize?: number;
+  colorBits?: number;
+  ditherStrength?: number;
+}): void {
+  applyActiveCrunchySettings(settings);
 }
 
 /**

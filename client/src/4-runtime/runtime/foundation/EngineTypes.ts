@@ -15,7 +15,6 @@ import type { RoomGroupingSystem } from '../../editor/tools/RoomGroupingSystem';
 import type { GameConsole } from '../../editor/Console';
 import type { PS1RenderingPipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
 import type { RenderOriginShift } from '@engine/2-systems/render/world/RenderOriginShift';
-import type { CrunchyModernPipeline } from '@engine/2-systems/render/CrunchyModernPipeline';
 import type { DisplayController } from '@engine/2-systems/render/DisplayController';
 import type { ResourceScope } from '../../lifecycle/ResourceScope';
 
@@ -117,10 +116,7 @@ export interface EngineInternalContext {
   debugOverlay: DebugOverlay | null;
   systemContext: import('@engine/4-runtime/runtime/BootstrapKit').SystemContext | null;
   systemRegistry: import('@engine/1-kernel/kernel/SystemRegistry').SystemRegistry | null;
-  useCrunchyModernPipeline: boolean;
-  baseSceneRenderTarget: THREE.WebGLRenderTarget | null;
   renderingPipeline: PS1RenderingPipeline | null;
-  crunchyModernPipeline: CrunchyModernPipeline | null;
   /**
    * Mutable holder for the floating-origin shifter, read by the render loop on
    * every frame.

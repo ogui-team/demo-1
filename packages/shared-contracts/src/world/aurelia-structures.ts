@@ -274,6 +274,31 @@ const OUTPOST_HALL_DEPTH = 8;
 const OUTPOST_HALL_BUILD_HEIGHT = 6;
 /** Foundation padding either side, matching the client's `placeOnTerrain`. */
 const OUTPOST_PAD_MARGIN = 1.6;
+/**
+ * The crown disc that caps every outpost tower, and the roof cone above it.
+ *
+ * Both were DRAWN by the client's `addOutpost` for the whole life of the map and
+ * collided on NEITHER side: the builder drew `crown` (a radius-4.4 cylinder,
+ * 1.6 tall, overhanging the 3.2-3.6-radius shaft) and `roof` (a radius-4 cone, 4
+ * tall) straight onto the tower, and the server's table stopped at the shaft and
+ * the hall pad. The two meshes are the tower's whole silhouette — a shot at the
+ * conical roof passed through it, and a raycast that should have stopped at the
+ * overhanging disc found nothing above the shaft's top face.
+ *
+ * The convention is the town roofs' one: a BOX standing in for the cone, at the
+ * cone's bounding size, because the collision authorities speak axis-aligned
+ * boxes and a cone approximated fat is safer than one approximated thin (a thin
+ * approximation lets a graze through the visible roof). The lifts (0.8, 3.6) are
+ * the builder's mesh lifts, transcribed like every other number here — the
+ * geometry guard (`FrontierBuilderGeometryGuard`) is what keeps the two
+ * transcriptions together.
+ */
+const OUTPOST_CROWN_WIDTH = 8.8;
+const OUTPOST_CROWN_HEIGHT = 1.6;
+const OUTPOST_CROWN_LIFT = 0.8;
+const OUTPOST_ROOF_WIDTH = 8;
+const OUTPOST_ROOF_HEIGHT = 4;
+const OUTPOST_ROOF_LIFT = 3.6;
 
 // â”€â”€ The builder â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -557,6 +582,29 @@ function pushOutposts(out: AureliaStructureBox[]): void {
       OUTPOST_TOWER_SIZE,
       site.towerHeight,
       OUTPOST_TOWER_SIZE,
+    ));
+
+    // The crown and the roof the client draws above it. These sat uncollided on
+    // both sides while being the tower's most visible geometry — see the
+    // constants' docblock. ENV-001.
+    out.push(box(
+      `${site.id}_crown`,
+      buildX,
+      base + site.towerHeight + OUTPOST_CROWN_LIFT,
+      buildZ,
+      OUTPOST_CROWN_WIDTH,
+      OUTPOST_CROWN_HEIGHT,
+      OUTPOST_CROWN_WIDTH,
+    ));
+
+    out.push(box(
+      `${site.id}_roof`,
+      buildX,
+      base + site.towerHeight + OUTPOST_ROOF_LIFT,
+      buildZ,
+      OUTPOST_ROOF_WIDTH,
+      OUTPOST_ROOF_HEIGHT,
+      OUTPOST_ROOF_WIDTH,
     ));
 
     placeOnTerrain(
