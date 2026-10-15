@@ -951,20 +951,10 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // roots, view models — goes into that group, not into the scene directly, so
   // a consumer that needs somewhere to `add()` takes the group.
   //
-  // This used to live ~1600 lines further down, next to `FrontierPackPresenter`,
-  // and the four call sites above it referenced it before that declaration ran.
-  // In the bundle that compiles to `Cannot access 'Ei' before initialization` —
-  // the bootloader dies before a single frame, with no error naming the line.
-  // Resolved here, before the first use, exactly once.
-  const engineScene = Engine.getEngineScene()!;
+  // `engineScene`/`entityRoot` themselves are resolved once further up, before
+  // the first consumer; this is the GROUP that some consumers additionally
+  // declare (`FrontierPackPresenter` takes scene and group as two parents).
   const entityRootGroup = engineScene.getObjectByName("entityRoot") as THREE.Group | undefined;
-  /**
-   * Where world objects are parented. The fallback keeps this non-nullable: a
-   * caller `add()`s to it without checking. `Object3D` rather than
-   * `Group | Scene` is the honest type — both branches are Object3D, and the
-   * union existed only to satisfy the `??`.
-   */
-  const entityRoot: THREE.Object3D = entityRootGroup ?? engineScene;
 
   scriptedLevelSystem = new ScriptedLevelSystem({
     scene: entityRoot,

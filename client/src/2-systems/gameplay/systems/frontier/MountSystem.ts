@@ -810,6 +810,41 @@ export class MountSystem {
     return this.state.variantId;
   }
 
+  /**
+   * Summon intent, for the console and the overlay port.
+   *
+   * The summon itself is `requestSummon` (server-authoritative: the server's
+   * `mount_state` decides what actually happens, and this wrapper reports the
+   * INTENT sent, not the outcome — `mount.getVariant()` after the round trip is
+   * the honest answer).
+   */
+  summon(): boolean {
+    if (!this.config.isEnabled()) return false;
+    this.requestSummon();
+    return true;
+  }
+
+  /** Dismiss intent. False when there is nothing to dismiss. */
+  dismiss(): boolean {
+    if (!this.config.isEnabled()) return false;
+    if (!this.isMounted()) return false;
+    this.requestDismiss();
+    return true;
+  }
+
+  /**
+   * Toggle from the SERVER's answer — the same branch the Z key takes.
+   */
+  toggle(): 'summon' | 'dismiss' | 'disabled' | 'refused' {
+    if (!this.config.isEnabled()) return 'disabled';
+    if (this.isMounted()) {
+      this.requestDismiss();
+      return 'dismiss';
+    }
+    this.requestSummon();
+    return 'summon';
+  }
+
   /** Get current stamina. */
   getStamina(): number {
     return this.state.predictedStamina;
