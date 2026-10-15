@@ -206,6 +206,29 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     color: '#241a10',
     symbol: 'TSH',
   },
+  // ── The gold bag (FEAT-001) ─────────────────────────────────────────────
+  //
+  // A TOOL, not currency. The distinction is the whole reason it can sit in a
+  // slot at all: gold is a counter and never enters a cell (ECO-001), but what a
+  // player throws is an object they carry. `ToolbarSystem.isEligibleToolbarItem`
+  // admits `misc` and this is `misc`, so it lands in a cell with no change to the
+  // toolbar's filter.
+  //
+  // `maxStack: 1`, and not because a second bag would be a problem — it never
+  // decrements, since a throw spends GOLD from the counter and the bag is only
+  // the tool. A stack that counted uses would make the mechanic disappear after
+  // five throws with no way to get another one.
+  {
+    id: 'gold_bag',
+    label: 'Gold Bag',
+    type: 'misc',
+    gridW: 1,
+    gridH: 1,
+    maxStack: 1,
+    description: 'Click to toss a coin bag. Hold to charge a bigger one.',
+    color: '#8a6a1f',
+    symbol: 'GLD',
+  },
   {
     id: 'material_wardstone',
     label: 'Wardstone',

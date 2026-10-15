@@ -138,6 +138,11 @@ const ITEM_IDS = [
   'mount_gear_bags_simple',
   'mount_gear_bags_reinforced',
   'mount_gear_bags_expedition',
+  // The gold bag — the tool a player throws, not the money it spends. The
+  // category fallback would resolve it through `/gold/i` to the coin frame, and
+  // the two are different objects: a coin is currency, a bag is the THING YOU
+  // THROW, and a player looking at a hotbar cell needs the second one.
+  'gold_bag',
 ] as const;
 
 const aliasMap: Record<string, string> = {
@@ -338,6 +343,32 @@ function drawWeapon(ctx: CanvasRenderingContext2D, itemId: string, palette: Icon
     ctx.lineTo(9, -4);
     ctx.lineTo(9, 4);
     ctx.closePath();
+    ctx.fill();
+  } else if (/gold[_-]?bag/i.test(itemId)) {
+    // THE GOLD BAG, and it is not a coin. A coin is currency; a bag is the THING
+    // A PLAYER THROWS, and a hotbar cell holding one has to read as an object
+    // rather than as money. Without this branch the `/gold/i` fallback in
+    // `CATEGORY_FALLBACK` would hand out the coin frame — which is why
+    // `gold_bag` is declared as a real frame and not left to the chain.
+    //
+    // A tied pouch: a body, a neck, and coins spilling over the lip.
+    ctx.fillStyle = palette.foreground;
+    ctx.beginPath();
+    ctx.moveTo(-11, -6);
+    ctx.quadraticCurveTo(-15, 14, 0, 22);
+    ctx.quadraticCurveTo(15, 14, 11, -6);
+    ctx.closePath();
+    ctx.fill();
+    // The neck and its tie.
+    ctx.fillStyle = palette.accent;
+    ctx.fillRect(-11, -12, 22, 7);
+    ctx.fillRect(-13, -9, 26, 3);
+    // Coins over the lip, so the silhouette says what the bag holds at 32px.
+    ctx.fillStyle = '#d8a531';
+    ctx.beginPath();
+    ctx.arc(-5, -14, 4, 0, Math.PI * 2);
+    ctx.arc(4, -15, 4.5, 0, Math.PI * 2);
+    ctx.arc(0, -19, 3.5, 0, Math.PI * 2);
     ctx.fill();
   } else if (/staff|lantern|caster/i.test(itemId)) {
     // Shaft with a floating head.
