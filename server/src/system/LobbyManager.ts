@@ -275,7 +275,7 @@ export class LobbyManager {
     return this.rooms.get(roomId);
   }
 
-  joinRoom(
+joinRoom(
     ws: WebSocket,
     roomId: string,
     playerId: string,
@@ -284,21 +284,21 @@ export class LobbyManager {
     archetypeId?: TropicalHorrorArchetypeId | null,
     frontierArchetypeId?: FrontierArchetypeId | string | null,
     allocation?: unknown,
+    accountId?: string,
   ): boolean {
     const room = this.rooms.get(roomId);
-     if (!room || room.status === 'in_game' || room.players.size + room.botCount >= room.maxPlayers) return false;
+    if (!room || room.status === 'in_game' || room.players.size + room.botCount >= room.maxPlayers) return false;
 
     const isHost = room.players.size === 0;
     const resolvedArchetypeId = resolveTropicalHorrorArchetypeId(archetypeId) ?? DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
     room.players.set(playerId, {
       id: playerId,
+      accountId: accountId ?? playerId,
       name: playerName,
       ping: 0,
       ready: false,
       isHost,
       ws,
-      // Fall back to the archetype's canonical appearance so syncJoinedPlayerState
-      // always has non-null data to broadcast — preventing the 'blue pill' fallback.
       appearance: appearance ? { ...appearance } : { ...cloneTropicalHorrorArchetypeAppearance(resolvedArchetypeId) },
       archetypeId: resolvedArchetypeId,
       frontierArchetypeId,
@@ -676,5 +676,25 @@ export class LobbyManager {
         player.ws.send(payload);
       }
     }
+  }
+
+  /** Admin: stop all lobbies and clear non-persistent rooms; reset persistent ones. */
+  adminRestartLobbies(): { clearedRooms: number } {
+    let clearedRooms = 0;
+    for (const [roomId, room] of this.rooms.entries()) {
+      if (!room.persistent) {
+        this.rooms.delete(roomId);
+        this.votes.delete(roomId);
+        this.roomOwners.delete(roomId);
+        clearedRooms++;
+      } else {
+        room.status = 'waiting';
+        room.countdown = -1;
+        room.players.clear();
+        room.hostId = '';
+        this.votes.set(roomId, new Map());
+      }
+    }
+    return { clearedRooms };
   }
 }

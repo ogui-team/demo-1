@@ -1291,21 +1291,7 @@ app.post('/api/admin/restart_session', requireAdminApi, (req, res) => {
   }
   sessions.clear();
 
-  let clearedRooms = 0;
-  for (const [roomId, room] of lobbyManager.rooms.entries()) {
-    if (!room.persistent) {
-      lobbyManager.rooms.delete(roomId);
-      lobbyManager.votes.delete(roomId);
-      lobbyManager.roomOwners.delete(roomId);
-      clearedRooms++;
-    } else {
-      room.status = 'waiting';
-      room.countdown = -1;
-      room.players.clear();
-      room.hostId = '';
-      lobbyManager.votes.set(roomId, new Map());
-    }
-  }
+  const { clearedRooms } = lobbyManager.adminRestartLobbies();
 
   res.json({ ok: true, stoppedSessions, clearedRooms });
 });
