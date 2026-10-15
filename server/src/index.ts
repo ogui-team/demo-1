@@ -23,6 +23,7 @@ import { webSocketIdentityTunnel } from './auth/websocket-identity';
 import { inventorySessionGuard } from './auth/inventory-session-guard';
 import { resolvePlayerIdForConnection } from './auth/player-id';
 import { characterStore } from './auth/character-store';
+import { mintSessionPlayerId } from './session/sessionIdentity';
 import { loadWorld, saveWorld, type LoadOutcome } from './world/FrontierWorldPersistence';
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
@@ -422,6 +423,14 @@ lobbyManager.onGameStart((room) => {
     // Both class ids travel together on purpose: `archetypeId` decides the
     // appearance, `frontierArchetypeId` decides the stats. They are still two
     // separate systems until the UI consolidation merges the sheets.
+    //
+    // `p.id` is the SESSION identity (the account id, or the account id plus a
+    // connection suffix when two sockets shared one account), and that is what
+    // the world keys on. `p.accountId` is the ACCOUNT id, and that is what
+    // inventory keys on — the file a guest or a signed-in player owns must not
+    // fork per tab. Collapsing the two here is how one account in two tabs
+    // would end up sharing an entity again, in the one path that used to
+    // look immune to it.
     session.addPlayer(
       p.ws,
       p.id,
@@ -439,11 +448,13 @@ lobbyManager.onGameStart((room) => {
         map:       room.selectedMap,
         mode:      room.selectedMode,
         sessionId: room.id,
+        sessionPlayerId: p.id,
         identitySnapshot: identityBinding?.authContext.identitySnapshot ?? null,
         protocol:  session.getProtocolHandshake(),
       }));
-      // Send the player's inventory on session start
-      const inv = inventoryManager.getOrCreate(p.id);
+      // Send the player's inventory on session start — ACCOUNT-scoped, so a
+      // second tab of the same account reaches the same save.
+      const inv = inventoryManager.getOrCreate(p.accountId ?? p.id);
       p.ws.send(JSON.stringify({ type: 'INVENTORY_SYNC', inventory: inv }));
     }
   }
@@ -609,8 +620,8 @@ wss.on('connection', (ws: WebSocket, req) => {
           roundDurationSec: settings.roundDurationSec,
           // Forwarded, not re-derived. The client asking for a persistent world is the
           // whole point of the feature — it is the difference between "host a match my
-          // friends can join" and "there is a frontier". `createRoom` treats it as an
-          // opt-in boolean rather than trusting anything else about the room.
+          // friends can join" and "a frontier". `createRoom` treats it as an
+          // opt-in boolean rather than trusting anything else about the request.
           persistent: settings.persistent,
           botCount: settings.botCount,
           // FOR THE OWNER, so a host who comes back gets the frontier they left instead
@@ -618,6 +629,20 @@ wss.on('connection', (ws: WebSocket, req) => {
           // host session. `createRoomForOwner` only reuses for a persistent room; every
           // round host still gets a brand-new room, which is what a match wants.
         }, playerId);
+
+        // THE SESSION IDENTITY OF THIS CONNECTION, WHICH IS NOT THE ACCOUNT ID.
+        //
+        // Ask the ROOM whether this account id is already seated, and let
+        // `mintSessionPlayerId` decide — the host path is the one that can never
+        // collide (`createRoomForOwner` only hands back a fresh room or an EMPTY
+        // owned one), but the decision is read from state rather than assumed,
+        // so a future reuse path cannot silently join the collision this
+        // prevents. Two connections sharing one account id were one player
+        // everywhere: one lobby row, one entity, one HP pool (NET-001).
+        const roomHasAccount = Array.from(room.players.values()).some(
+          (seated) => (seated.accountId ?? seated.id) === playerId,
+        );
+        const sessionPlayerId = mintSessionPlayerId(playerId, connectionId, roomHasAccount);
 
         const roomProtocol = createRoomProtocol(room.id, room.selectedMap);
         if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol)) {
@@ -647,13 +672,14 @@ wss.on('connection', (ws: WebSocket, req) => {
           console.log(`[Server] Reusing room ${room.id}; stopped its previous world session first.`);
         }
 
-        if (!lobbyManager.joinRoom(ws, room.id, playerId, name, appearance, archetypeId, frontierArchetypeId, allocation)) {
+        if (!lobbyManager.joinRoom(ws, room.id, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation, playerId)) {
           ws.send(JSON.stringify({ type: 'ERROR', message: 'Failed to host room' }));
           break;
         }
 
         console.log('[Server] HOST_GAME accepted', {
           playerId,
+          sessionPlayerId,
           roomId: room.id,
           playerName: name,
           archetypeId,
@@ -667,6 +693,11 @@ wss.on('connection', (ws: WebSocket, req) => {
         ws.send(JSON.stringify({
           type: 'JOIN_ACK',
           playerId,
+          // The id THIS connection plays under in the room — the account id or a
+          // connection-scoped id when the account id was already seated. The
+          // client adopts it as its network identity so its local binding,
+          // entity ids and snapshot `localPlayerId` all name the same player.
+          sessionPlayerId,
           roomId: room.id,
           hosted: true,
           identitySnapshot: authResult.context.identitySnapshot,
@@ -718,6 +749,19 @@ wss.on('connection', (ws: WebSocket, req) => {
             if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, activeSession.getProtocolHandshake())) {
               break;
             }
+            // THE COLLISION CHECK IS AGAINST THE SESSION, NOT THE ROOM.
+            //
+            // A late joiner bypasses the lobby entirely, so "is this account id
+            // already seated" has to be asked of the world itself. Sharing one
+            // account id here is the worst variant of NET-001: `addPlayer` would
+            // find the existing player, reuse its entity and its HP pool, and
+            // hand the newcomer the spawn authority over a body the first
+            // socket is still driving.
+            const sessionPlayerId = mintSessionPlayerId(
+              playerId,
+              connectionId,
+              activeSession.hasConnectedAccount(playerId),
+            );
             sessionId = candidate.id;
             inLobby = false;
             ws.send(JSON.stringify({
@@ -726,12 +770,15 @@ wss.on('connection', (ws: WebSocket, req) => {
               mode:      candidate.selectedMode,
               sessionId: candidate.id,
               playerId,
+              // See the JOIN_ACK note: the network identity this connection
+              // plays under, adopted by the client as its local player id.
+              sessionPlayerId,
               identitySnapshot: authResult.context.identitySnapshot,
               late:      true,
               protocol:  activeSession.getProtocolHandshake(),
             }));
-            activeSession.addPlayer(ws, playerId, name, appearance, archetypeId, frontierArchetypeId, allocation);
-            console.log(`[Server] Player ${playerId} late-joined session ${candidate.id}`);
+            activeSession.addPlayer(ws, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation);
+            console.log(`[Server] Player ${playerId} late-joined session ${candidate.id} as ${sessionPlayerId}`);
             break;
           }
         }
@@ -761,18 +808,32 @@ wss.on('connection', (ws: WebSocket, req) => {
           }
         }
 
+        // THE SESSION IDENTITY OF THIS CONNECTION, decided against the room.
+        //
+        // `room.players` is keyed by session id, and the question is about the
+        // ACCOUNT id behind those keys: a second socket holding the same
+        // account id (two tabs of one profile, two browsers behind one
+        // fingerprint, one account signed in twice) must not replace the
+        // first's roster row, its entity or its HP pool. Comparing session ids
+        // would miss a first joiner that already sits under a derived id.
+        const roomHasAccount = Array.from(room.players.values()).some(
+          (seated) => (seated.accountId ?? seated.id) === playerId,
+        );
+        const sessionPlayerId = mintSessionPlayerId(playerId, connectionId, roomHasAccount);
+
         const roomProtocol = createRoomProtocol(room.id, room.selectedMap);
         if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, roomProtocol)) {
           break;
         }
 
-        if (!lobbyManager.joinRoom(ws, room.id, playerId, name, appearance, archetypeId, frontierArchetypeId, allocation)) {
+        if (!lobbyManager.joinRoom(ws, room.id, sessionPlayerId, name, appearance, archetypeId, frontierArchetypeId, allocation, playerId)) {
           ws.send(JSON.stringify({ type: 'ERROR', message: 'Room is full or unavailable' }));
           break;
         }
 
         console.log('[Server] PLAYER_JOIN accepted', {
           playerId,
+          sessionPlayerId,
           roomId: room.id,
           playerName: name,
           archetypeId,
@@ -788,6 +849,8 @@ wss.on('connection', (ws: WebSocket, req) => {
         ws.send(JSON.stringify({
           type:     'JOIN_ACK',
           playerId,
+          // The id THIS connection plays under in the room — see `sessionIdentity.ts`.
+          sessionPlayerId,
           roomId:   room.id,
           identitySnapshot: authResult.context.identitySnapshot,
           protocol: roomProtocol,
@@ -1014,6 +1077,11 @@ wss.on('connection', (ws: WebSocket, req) => {
     // Remove from active session
     const session = sessions.get(sessionId);
     if (session) {
+      // The leave notice must name the SESSION id of the departing socket, not
+      // the account id: after NET-001 one account can hold two connections and
+      // therefore two entities, and announcing the account id would tell every
+      // client to drop an avatar that is still standing there.
+      const departingSessionPlayerId = session.getSessionPlayerIdForSocket(ws) ?? playerId;
       session.removePlayer(ws);
       // Notify the rest of THIS session — not the process.
       //
@@ -1023,7 +1091,7 @@ wss.on('connection', (ws: WebSocket, req) => {
       // PLAYER_LEAVE for a stranger and ran the client-side teardown for a
       // player id it had never seen. `GameSession._broadcastOthers` is the
       // session-scoped channel and is what every other in-session message uses.
-      session.notifyOthersPlayerLeft(playerId);
+      session.notifyOthersPlayerLeft(departingSessionPlayerId);
       if (session.getPlayerCount() === 0 && !session.isPersistentWorld()) {
         session.stop();
         sessions.delete(sessionId);
@@ -1205,6 +1273,27 @@ app.post('/inventory/give-instance', requireAdminApi, (req, res) => {
   } else {
     res.status(409).json({ error: result.reason, inventory: result.inventory });
   }
+});
+
+/**
+ * Admin endpoint to restart all game sessions and clear all lobbies.
+ * Requires admin API token. Does not require browser reload for clients.
+ *
+ * Stops all active game sessions and clears all lobby rooms (except persistent
+ * ones which are reset to waiting state). Returns the count of stopped sessions
+ * and cleared rooms.
+ */
+app.post('/api/admin/restart_session', requireAdminApi, (req, res) => {
+  let stoppedSessions = 0;
+  for (const [sessionId, session] of sessions.entries()) {
+    session.stop();
+    stoppedSessions++;
+  }
+  sessions.clear();
+
+  const { clearedRooms } = lobbyManager.adminRestartLobbies();
+
+  res.json({ ok: true, stoppedSessions, clearedRooms });
 });
 
 /**
@@ -1455,3 +1544,4 @@ if (shouldStartServer) {
     console.log(`[Server] WebSocket + HTTP server running on ${HOST}:${PORT}`);
   });
 }
+

@@ -98,6 +98,7 @@ import {
   type GoldBalancePorts,
 } from '../gameplay/GoldBalance';
 import { inventoryManager } from '../system/InventoryManager';
+import { accountIdOfSessionPlayerId } from '../session/sessionIdentity';
 import { CollisionAuthoritySystem, CollisionHistoryFrame } from '../collision/CollisionAuthoritySystem';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION } from '../snapshot/SnapshotContract';
 import { type LobbyRoom, type RoundState } from '../sessionContracts';
@@ -891,6 +892,21 @@ export class GameSession {
   getPlayerByWs(ws: WebSocket): PlayerState | undefined {
     const id = this.wsToId.get(ws);
     return id ? this.players.get(id) : undefined;
+  }
+
+  /** Returns true if any connected socket's session player id maps to this account base. */
+  hasConnectedAccount(accountPlayerId: string): boolean {
+    for (const sessionPlayerId of this.players.keys()) {
+      if (accountIdOfSessionPlayerId(sessionPlayerId) === accountPlayerId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Returns the session player id bound to this socket, or null if not found. */
+  getSessionPlayerIdForSocket(ws: WebSocket): string | null {
+    return this.wsToId.get(ws) ?? null;
   }
 
   processInput(ws: WebSocket, seq: number, _clientTs: number, input: Record<string, unknown>): void {
