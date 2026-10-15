@@ -1,4 +1,4 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 export type SkyTimeOfDay = 'dawn' | 'day' | 'dusk' | 'night';
 
@@ -124,7 +124,7 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
     name: 'Clear Night',
     starfield: { enabled: true, count: 4096, minMagnitude: 2.0, maxMagnitude: 8.0, twinkleSpeed: 0.3, twinkleAmplitude: 0.4, seed: 1234567 },
     atmosphere: {
-      rayleighCoefficient: undefined as any,
+      rayleighCoefficient: new THREE.Vector3(0.0005, 0.0010, 0.0020),
       mieCoefficient: 0.00001,
       mieDirectionalG: 0.8,
       rayleighBrightness: 0.8,
@@ -135,8 +135,8 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
     } as Partial<SkyAtmosphereConfig>,
     lunar: { enabled: true, size: 0.08, earthshine: 0.08, corona: 0.25, halo: 0.15, phase: 0.25 },
     clouds: { enabled: false, resolutionScale: 0.5, steps: 16, maxDistance: 5000.0, intensity: 0.6, layers: [] },
-    ambientTint: new (globalThis as any).THREE.Color(0x050510),
-    fogTint: new (globalThis as any).THREE.Color(0x050510),
+    ambientTint: new THREE.Color(0x050510),
+    fogTint: new THREE.Color(0x050510),
     fogDensityMultiplier: 0.6,
   },
   overcastMist: {
@@ -144,7 +144,7 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
     name: 'Overcast Mist',
     starfield: { enabled: false },
     atmosphere: {
-      rayleighCoefficient: undefined as any,
+      rayleighCoefficient: new THREE.Vector3(0.0005, 0.0010, 0.0020),
       mieCoefficient: 0.00015,
       mieDirectionalG: 0.7,
       rayleighBrightness: 0.6,
@@ -168,7 +168,7 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
           coverage: 0.7,
           density: 0.5,
           windSpeed: 2.0,
-          windDirection: new (globalThis as any).THREE.Vector2(1.0, 0.3),
+          windDirection: new THREE.Vector2(1.0, 0.3),
           anisotropy: 0.8,
           scattering: 0.9,
           absorption: 0.1,
@@ -180,15 +180,15 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
           coverage: 0.5,
           density: 0.35,
           windSpeed: 3.0,
-          windDirection: new (globalThis as any).THREE.Vector2(0.6, 0.8),
+          windDirection: new THREE.Vector2(0.6, 0.8),
           anisotropy: 0.7,
           scattering: 0.9,
           absorption: 0.1,
         },
       ],
     },
-    ambientTint: new (globalThis as any).THREE.Color(0x606060),
-    fogTint: new (globalThis as any).THREE.Color(0x707070),
+    ambientTint: new THREE.Color(0x606060),
+    fogTint: new THREE.Color(0x707070),
     fogDensityMultiplier: 1.2,
   },
   stormFront: {
@@ -196,7 +196,7 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
     name: 'Storm Front',
     starfield: { enabled: false },
     atmosphere: {
-      rayleighCoefficient: undefined as any,
+      rayleighCoefficient: new THREE.Vector3(0.0005, 0.0010, 0.0020),
       mieCoefficient: 0.00025,
       mieDirectionalG: 0.65,
       rayleighBrightness: 0.4,
@@ -220,15 +220,15 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
           coverage: 0.9,
           density: 0.7,
           windSpeed: 8.0,
-          windDirection: new (globalThis as any).THREE.Vector2(1.2, 0.4),
+          windDirection: new THREE.Vector2(1.2, 0.4),
           anisotropy: 0.85,
           scattering: 0.95,
           absorption: 0.15,
         },
       ],
     },
-    ambientTint: new (globalThis as any).THREE.Color(0x404040),
-    fogTint: new (globalThis as any).THREE.Color(0x505050),
+    ambientTint: new THREE.Color(0x404040),
+    fogTint: new THREE.Color(0x505050),
     fogDensityMultiplier: 1.6,
   },
   lunarEclipse: {
@@ -236,7 +236,7 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
     name: 'Lunar Eclipse',
     starfield: { enabled: true, count: 5000, seed: 7654321 },
     atmosphere: {
-      rayleighCoefficient: undefined as any,
+      rayleighCoefficient: new THREE.Vector3(0.0005, 0.0010, 0.0020),
       mieCoefficient: 0.000005,
       mieDirectionalG: 0.8,
       rayleighBrightness: 0.5,
@@ -247,8 +247,8 @@ export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
     } as Partial<SkyAtmosphereConfig>,
     lunar: { enabled: true, size: 0.09, earthshine: 0.25, corona: 0.1, halo: 0.05, phase: 0.5 },
     clouds: { enabled: false, resolutionScale: 0.5, steps: 12, maxDistance: 5000.0, intensity: 0.4, layers: [] },
-    ambientTint: new (globalThis as any).THREE.Color(0x030306),
-    fogTint: new (globalThis as any).THREE.Color(0x030306),
+    ambientTint: new THREE.Color(0x030306),
+    fogTint: new THREE.Color(0x030306),
     fogDensityMultiplier: 0.4,
   },
 } as any;
@@ -260,12 +260,12 @@ export function clonePreset(preset: SkyWeatherPreset): SkyWeatherPreset {
     starfield: { ...preset.starfield },
     atmosphere: {
       ...preset.atmosphere,
-      rayleighCoefficient: preset.atmosphere.rayleighCoefficient.clone(),
+      rayleighCoefficient: (preset.atmosphere.rayleighCoefficient || new THREE.Vector3(0.0005,0.0010,0.0020)).clone(),
     },
     lunar: { ...preset.lunar },
     clouds: {
       ...preset.clouds,
-      layers: preset.clouds.layers.map((l) => ({
+      layers: (preset.clouds.layers || []).map((l) => ({
         ...l,
         windDirection: l.windDirection.clone(),
       })),
@@ -281,14 +281,14 @@ export function defaultSkyUniforms(): SkyUniforms {
     uTime: 0,
     uDeltaTime: 0,
     uSeed: 1234567,
-    uSunDirection: new (globalThis as any).THREE.Vector3(0, 1, 0),
-    uMoonDirection: new (globalThis as any).THREE.Vector3(0, -1, 0),
-    uCameraPosition: new (globalThis as any).THREE.Vector3(0, 0, 0),
-    uRenderOrigin: new (globalThis as any).THREE.Vector3(0, 0, 0),
+    uSunDirection: new THREE.Vector3(0, 1, 0),
+    uMoonDirection: new THREE.Vector3(0, -1, 0),
+    uCameraPosition: new THREE.Vector3(0, 0, 0),
+    uRenderOrigin: new THREE.Vector3(0, 0, 0),
     uMoonPhase: 0.25,
     uMoonIntensity: 0.5,
     uSunIntensity: 1.0,
-    uRayleighCoeff: new (globalThis as any).THREE.Vector3(0.0005, 0.0010, 0.0020),
+    uRayleighCoeff: new THREE.Vector3(0.0005, 0.0010, 0.0020),
     uMieCoeff: 0.00001,
     uMieG: 0.8,
     uRayleighBrightness: 0.8,
@@ -310,13 +310,13 @@ export function defaultSkyUniforms(): SkyUniforms {
     uCloudMaxDist: 5000.0,
     uCloudCoverage: 0.5,
     uCloudDensity: 0.4,
-    uCloudWind: new (globalThis as any).THREE.Vector2(1.0, 0.0),
+    uCloudWind: new THREE.Vector2(1.0, 0.0),
     uCloudTime: 0,
     uCloudIntensity: 0.6,
     uCloudAnisotropy: 0.8,
     uCloudScattering: 0.9,
     uCloudAbsorption: 0.1,
-    uCloudAltitudes: new (globalThis as any).THREE.Vector4(1500, 800, 3000, 600),
+    uCloudAltitudes: new THREE.Vector4(1500, 800, 3000, 600),
     uCloudLayerCount: 2,
   };
 }
