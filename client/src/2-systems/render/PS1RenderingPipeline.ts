@@ -119,7 +119,7 @@ export class PS1RenderingPipeline {
 
   // The looks. One material each, all three on ONE composite quad — a look is
   // the last pass, not a second frame architecture. See CompositeLooks.
-  private lookMaterials!: Record<RenderLook, THREE.ShaderMaterial>;
+  private lookMaterials: Partial<Record<RenderLook, THREE.ShaderMaterial>> = {};
   private look: RenderLook = 'ps1';
   private crunchySettings: CrunchyLookSettings = { ...DEFAULT_CRUNCHY_SETTINGS };
   private compositeMesh: THREE.Mesh | null = null;
@@ -206,22 +206,22 @@ export class PS1RenderingPipeline {
     this.setupComposite();
   }
 
-  private setupComposite(): void {
-    this.lookMaterials = {
-      raw: createLookMaterial('raw', this.crunchySettings),
-      ps1: createLookMaterial('ps1', this.crunchySettings),
-      crunchy: createLookMaterial('crunchy', this.crunchySettings),
-    };
-    // The config values win over the module defaults on construction, so a
-    // pipeline built with non-default settings starts with them applied to
-    // every look — the old code seeded the single material the same way.
-    this.pushPs1Uniforms();
+  private ensureLookMaterial(look: RenderLook): THREE.ShaderMaterial {
+    let m = this.lookMaterials[look];
+    if (!m) {
+      m = createLookMaterial(look, this.crunchySettings);
+      this.lookMaterials[look] = m;
+    }
+    return m;
+  }
 
+  private setupComposite(): void {
+    const mat = this.ensureLookMaterial(this.look);
+    this.pushPs1Uniforms();
     this.compositeScene = new THREE.Scene();
     this.compositeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-
     const geometry = new THREE.PlaneGeometry(2, 2);
-    this.compositeMesh = new THREE.Mesh(geometry, this.lookMaterials[this.look]);
+    this.compositeMesh = new THREE.Mesh(geometry, mat);
     this.compositeScene.add(this.compositeMesh);
   }
 
@@ -350,6 +350,10 @@ export class PS1RenderingPipeline {
       // would snap to the wrong blocks on any devicePixelRatio but 1.
       const drawingSize = this.renderer.getDrawingBufferSize(compositeSizeScratch);
       activeMaterial.uniforms.uResolution.value.set(drawingSize.x, drawingSize.y);
+      const shock = activeMaterial.uniforms as any;
+      if (shock.uShockwaveAspect !== undefined && drawingSize.y > 0) {
+        shock.uShockwaveAspect.value = drawingSize.x / drawingSize.y;
+      }
       // Written here, immediately before the composite draw, because the wave
       // centres and radii are expressed in THIS camera's terms. A value projected
       // against last frame's camera would bend the wrong part of the screen
@@ -469,12 +473,13 @@ export class PS1RenderingPipeline {
 
   /** The material this frame composites through. */
   private activeCompositeMaterial(): THREE.ShaderMaterial {
-    return this.lookMaterials[this.look];
+    return this.ensureLookMaterial(this.look);
   }
 
   /** Push the PS1 look's settings into its material. */
   private pushPs1Uniforms(): void {
     const material = this.lookMaterials.ps1;
+    if (!material) return;
     material.uniforms.uColorBits.value = this.config.colorBits;
     material.uniforms.uDitheringIntensity.value = this.config.ditheringIntensity;
     material.uniforms.uFilmGrainIntensity.value = this.config.filmGrainIntensity;
@@ -482,18 +487,10 @@ export class PS1RenderingPipeline {
     material.uniforms.uFogIntensity.value = this.config.fogIntensity;
   }
 
-  /**
-   * Select the look, with the composite mesh swapped to its material.
-   *
-   * The material set is created once at construction, so this is a pointer
-   * swap and three uniform reads — no program compile, no allocation, and it
-   * is safe mid-session, which is the whole point: the settings panel used to
-   * reach a pipeline that was not even the live one.
-   */
   setRenderLook(look: RenderLook): void {
     this.look = look;
     if (this.compositeMesh) {
-      this.compositeMesh.material = this.lookMaterials[look];
+      this.compositeMesh.material = this.ensureLookMaterial(look);
     }
   }
 
@@ -513,7 +510,9 @@ export class PS1RenderingPipeline {
    */
   setCrunchySettings(settings: Partial<CrunchyLookSettings>): void {
     this.crunchySettings = { ...this.crunchySettings, ...settings };
-    const uniforms = this.lookMaterials.crunchy.uniforms;
+    const m = this.lookMaterials.crunchy;
+    if (!m) return;
+    const uniforms = m.uniforms;
     uniforms.uPixelSize.value = this.crunchySettings.pixelSize;
     uniforms.uColorBits.value = this.crunchySettings.colorBits;
     uniforms.uDitherStrength.value = this.crunchySettings.ditherStrength;
@@ -569,7 +568,7 @@ export class PS1RenderingPipeline {
     this.renderTarget?.dispose();
     this.scaledRenderTarget?.dispose();
     for (const material of Object.values(this.lookMaterials)) {
-      material.dispose();
+      if (material) material.dispose();
     }
   }
 }
