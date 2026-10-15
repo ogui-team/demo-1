@@ -30,6 +30,8 @@ interface TopActionBarOptions {
   };
   onBuildWorld: () => void;
   onSave: () => void;
+  /** Save the current level under a new name so versions accumulate. */
+  onSaveAs?: () => void;
   onLoad: () => void;
   onNewLevel: () => void;
   onExport: () => void;
@@ -363,6 +365,9 @@ export class TopActionBar {
 
         fragment.appendChild(createActionButton('Build World', () => this.options.onBuildWorld()));
         fragment.appendChild(createActionButton('Save World', () => this.options.onSave()));
+        if (this.options.onSaveAs) {
+          fragment.appendChild(createActionButton('Save As', () => this.options.onSaveAs?.()));
+        }
         fragment.appendChild(createActionButton('Load World', () => this.options.onLoad()));
         fragment.appendChild(createActionButton('New Level', () => this.options.onNewLevel()));
         fragment.appendChild(createActionButton('Export', () => this.options.onExport()));

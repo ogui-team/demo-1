@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EventBus, gameBus, type RoutedInputHandler } from '@engine/1-kernel/core/public-api';
+import { editorWarn } from '../EditorLogger';
 
 export type GroundTextureKind = 'dirt' | 'grass' | 'brick' | 'concrete' | 'wood';
 
@@ -42,10 +43,16 @@ export function emitGroundTexturePaintConfig(config: GroundTextureConfig): void 
 }
 
 /**
- * Ground texture painter. Uses a persistent canvas texture per mesh so dirt and
- * grass strokes survive editor/play round-trips as long as the same scene mesh
- * remains active. A later world serialization pass can replace this local map
- * with an authored asset reference without changing the input contract.
+ * Ground texture painter. Uses a persistent canvas texture per mesh while the
+ * tool instance lives, so strokes survive tool switches within a session as
+ * long as the same scene mesh remains active.
+ *
+ * SCOPE (honest, unlike the previous docblock): the painted canvas is NOT
+ * serialized. It lives in `canvases`/`overlays` plus the by-reference
+ * `mesh.userData.texturePaintCanvas`, which no save path reads; large
+ * procedural terrain is rebuilt from code on every load. Persisting paint
+ * (canvas data URL keyed by surface id) is a separate serialization task — do
+ * not claim round-trips here until a writer and a reader both exist.
  */
 export class TexturePaintTool implements RoutedInputHandler {
   private readonly scene: THREE.Scene;
@@ -61,7 +68,12 @@ export class TexturePaintTool implements RoutedInputHandler {
   private readonly indicatorQuaternion = new THREE.Quaternion();
   private readonly dirtyOverlays = new Set<THREE.Mesh>();
   private readonly brushSprites = new Map<string, HTMLCanvasElement>();
-  private readonly lastPaintUv = new THREE.Vector2(-1, -1);
+  /**
+   * Canvas-space position of the last stamped blob. The single source for the
+   * interpolation legs — written once, flipped, at draw time.
+   */
+  private lastPaintCanvasX = -1;
+  private lastPaintCanvasY = -1;
   private readonly lastPaintPoint = new THREE.Vector3();
   private lastPaintMesh: THREE.Mesh | null = null;
   /**
@@ -71,6 +83,8 @@ export class TexturePaintTool implements RoutedInputHandler {
    */
   private lastPaintFace = -1;
   private lastPaintTexture: GroundTextureKind | null = null;
+  private lastPaintSurfaceId: string | null = null;
+  private overlaysVisible = true;
   private uploadFrame: number | null = null;
   private lastUploadAt = 0;
   private lastPaintAt = 0;
@@ -105,7 +119,9 @@ export class TexturePaintTool implements RoutedInputHandler {
     const hit = this.pickGround(event, true);
     if (!hit) return false;
     this.painting = true;
-    this.lastPaintUv.set(-1, -1);
+    this.setOverlaysVisible(true);
+    this.lastPaintCanvasX = -1;
+    this.lastPaintCanvasY = -1;
     this.lastPaintMesh = null;
     this.lastPaintFace = -1;
     this.lastPaintTexture = null;
@@ -129,6 +145,10 @@ export class TexturePaintTool implements RoutedInputHandler {
       if (activeIndicator) {
         activeIndicator.visible = false;
       }
+      // Leaving TEXTURE mode used to leave every overlay parented and visible
+      // to the terrain for the rest of the session — stale paint state on top
+      // of whatever tool came next.
+      this.setOverlaysVisible(false);
       return false;
     }
     let hit = this.pickGround(event);
@@ -172,7 +192,7 @@ export class TexturePaintTool implements RoutedInputHandler {
     if (this.lastPaintTexture) {
       const point = this.lastPaintPoint;
       editorTexturePaintBus.emit('strokeCompleted', {
-        surfaceId: this.config.surfaceId,
+        surfaceId: this.lastPaintSurfaceId ?? this.config.surfaceId,
         texture: this.lastPaintTexture,
         point: { x: point.x, y: point.y, z: point.z },
         radius: this.config.brushRadius,
@@ -185,8 +205,21 @@ export class TexturePaintTool implements RoutedInputHandler {
   handleWheel(_event: WheelEvent): boolean { return false; }
 
   clear(surfaceId: string): void {
-    if (surfaceId !== this.config.surfaceId) return;
-    for (const canvas of this.canvases.values()) this.clearCanvas(canvas);
+    // Match either the configured target surface or the resolved identity of a
+    // mesh we have actually painted — on the frontier those are different strings,
+    // and the name-only comparison made clear() unreachable there.
+    const matches = (mesh: THREE.Mesh): boolean =>
+      surfaceId === this.config.surfaceId || surfaceId === this.resolveSurfaceId(mesh);
+    let cleared = 0;
+    for (const mesh of this.canvases.keys()) {
+      if (!matches(mesh)) continue;
+      const canvas = this.canvases.get(mesh);
+      if (canvas) {
+        this.clearCanvas(canvas);
+        cleared += 1;
+      }
+    }
+    if (cleared > 0) this.flushTextureUploads();
   }
 
   dispose(): void {
@@ -265,6 +298,37 @@ export class TexturePaintTool implements RoutedInputHandler {
     });
   }
 
+  /**
+   * The brush footprint in canvas pixels for a mesh, derived from the SAME
+   * world-space radius the indicator ring draws with.
+   *
+   * The previous formula divided by `geometry.boundingSphere.radius`, which on
+   * a 10 km terrain plane (`PlaneGeometry(10000, 10000)`, radius ≈ 7071) made
+   * every setting collapse to the `Math.max(2, …)` floor: a 3 m brush became a
+   * 2 px blob on a canvas that spans 10 km — a ≈78 m patch, invariant to the
+   * slider — while the aim ring still showed 3 m. Two writers of one number,
+   * no shared source. The world extent of the mesh is the honest denominator:
+   * `brushRadius / (worldExtent / canvas.width)`.
+   */
+  private computeBrushRadiusPx(mesh: THREE.Mesh): number {
+    const canvas = this.ensureCanvas(mesh);
+    mesh.geometry.computeBoundingSphere();
+    const sphereRadius = mesh.geometry.boundingSphere?.radius ?? 80;
+    // Horizontal world extent. The paint canvas spans the UV square of the
+    // surface, which for a ground plane is its X/Z footprint; `max` keeps this
+    // sane for a whitebox where the sphere radius overstates the painted face.
+    const box = new THREE.Box3().setFromObject(mesh);
+    const worldExtent = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+    const extent = Number.isFinite(worldExtent) && worldExtent > 0
+      ? worldExtent
+      : Math.max(sphereRadius, 1);
+    const pixelsPerWorldUnit = canvas.width / extent;
+    const radius = this.config.brushRadius * pixelsPerWorldUnit;
+    // Sub-pixel brushes must still land a visible dot; a canvas-fraction cap
+    // keeps a huge brush from flooding a small whitebox face.
+    return THREE.MathUtils.clamp(radius, 0.5, canvas.width * 0.25);
+  }
+
   private paintAt(
     mesh: THREE.Mesh,
     worldPoint: THREE.Vector3,
@@ -289,19 +353,18 @@ export class TexturePaintTool implements RoutedInputHandler {
     const pointX = THREE.MathUtils.clamp(uv.x, 0, 1) * canvas.width;
     // CanvasTexture uploads with flipY=true, so UV V=0 addresses the image bottom.
     const pointY = (1 - THREE.MathUtils.clamp(uv.y, 0, 1)) * canvas.height;
-    mesh.geometry.computeBoundingSphere();
-    const groundRadius = mesh.geometry.boundingSphere?.radius ?? 80;
-    const radius = Math.max(2, Math.min(
-      canvas.width * 0.08,
-      (this.config.brushRadius / Math.max(groundRadius, 1)) * canvas.width,
-    ));
+    const radius = this.computeBrushRadiusPx(mesh);
     const sprite = this.getBrushSprite(radius);
-    const hasPrevious = !faceChanged
-      && this.lastPaintUv.x >= 0 && this.lastPaintUv.x <= 1
-      && this.lastPaintUv.y >= 0 && this.lastPaintUv.y <= 1;
+    const hasPrevious = !faceChanged && this.lastPaintCanvasX >= 0 && this.lastPaintCanvasY >= 0;
     if (hasPrevious) {
-      const previousX = this.lastPaintUv.x * canvas.width;
-      const previousY = this.lastPaintUv.y * canvas.height;
+      // Both legs live in CANVAS space. The previous position was stored as
+      // the flipped canvas Y at draw time (`lastPaintCanvasY`), so the lerp
+      // runs between the two places the blobs actually landed. An earlier
+      // version stored the raw UV and re-derived the previous Y un-flipped —
+      // lerping from the vertical mirror of the previous blob — which skewed
+      // every dragged stroke across the ground.
+      const previousX = this.lastPaintCanvasX;
+      const previousY = this.lastPaintCanvasY;
       const distance = Math.hypot(pointX - previousX, pointY - previousY);
       const steps = Math.min(
         MAX_STROKE_STEPS,
@@ -320,14 +383,31 @@ export class TexturePaintTool implements RoutedInputHandler {
     } else {
       context.drawImage(sprite, pointX - radius, pointY - radius, radius * 2, radius * 2);
     }
-    this.lastPaintUv.set(uv.x, uv.y);
+    this.lastPaintCanvasX = pointX;
+    this.lastPaintCanvasY = pointY;
     this.lastPaintPoint.copy(worldPoint);
     this.lastPaintMesh = mesh;
     this.lastPaintFace = faceIndex;
     this.lastPaintTexture = this.config.selectedTexture;
+    this.lastPaintSurfaceId = this.resolveSurfaceId(mesh);
     this.strokeEntityId = typeof mesh.userData.entityId === 'string' ? mesh.userData.entityId : null;
     this.scheduleTextureUpload(mesh, canvas);
     this.updateIndicator(worldPoint, normal);
+  }
+
+  /**
+   * The stable identity of a painted surface, resolved from the mesh that was
+   * actually hit. The config's `surfaceId` is a constant ('static_level_ground')
+   * that the frontier terrain ('frontier_terrain'-class names) never matches by name, so
+   * using it made `clear()` a silent no-op there and reported a phantom id in
+   * `strokeCompleted` telemetry. The entity id is the most stable choice; the
+   * mesh name is the fallback for procedural level geometry.
+   */
+  private resolveSurfaceId(mesh: THREE.Mesh): string {
+    const entityId = mesh.userData?.entityId;
+    if (typeof entityId === 'string' && entityId.length > 0) return entityId;
+    if (mesh.name && mesh.name.length > 0) return mesh.name;
+    return this.config.surfaceId;
   }
 
   private getBrushSprite(radius: number): HTMLCanvasElement {
@@ -361,6 +441,19 @@ export class TexturePaintTool implements RoutedInputHandler {
     const palette = TEXTURE_COLORS[this.config.selectedTexture];
     const material = mesh.material;
     if (Array.isArray(material)) return;
+    // `else` on a material type is not exhaustiveness. The frontier terrain is a
+    // MeshLambertMaterial with `vertexColors: true` — its `color` field is
+    // multiplied by the vertex colours and ignored, so the generic `else`
+    // branch silently did nothing while reporting success. Refuse loudly
+    // instead of pretending.
+    const materialWithVertexColors = material as THREE.Material & { vertexColors?: boolean };
+    if (materialWithVertexColors.vertexColors === true) {
+      editorWarn(
+        '[TexturePaintTool] Material mode cannot recolour a vertex-coloured surface; use brushed mode.',
+        { mesh: mesh.name },
+      );
+      return;
+    }
     if (material instanceof THREE.MeshStandardMaterial) {
       material.color.set(palette.base);
       material.map?.dispose();
@@ -393,6 +486,13 @@ export class TexturePaintTool implements RoutedInputHandler {
       source: 'editor_inspector',
       timestamp: Date.now(),
     });
+  }
+
+  private setOverlaysVisible(visible: boolean): void {
+    this.overlaysVisible = visible;
+    for (const overlay of this.overlays.values()) {
+      overlay.visible = visible;
+    }
   }
 
   private ensureCanvas(mesh: THREE.Mesh): HTMLCanvasElement {
@@ -429,6 +529,7 @@ export class TexturePaintTool implements RoutedInputHandler {
     overlay.name = `${mesh.name}_texture_paint_overlay`;
     overlay.userData.isTexturePaintOverlay = true;
     overlay.position.z = 0.01;
+    overlay.visible = this.overlaysVisible;
     overlay.renderOrder = mesh.renderOrder + 1;
     overlay.raycast = () => undefined;
     mesh.add(overlay);

@@ -41,6 +41,12 @@ export interface StaticLevelHierarchyMarkerOptions {
 const MARKER_PREFIX = 'static_level_marker';
 
 /**
+ * The match key of the top-level "(Static Geometry)" row: every mesh under the
+ * level group, not one category.
+ */
+const LEVEL_MARKER_ALL_CATEGORIES = '*';
+
+/**
  * Markers are cheap, but a runaway level must not spawn thousands of rows.
  *
  * Sized for the largest authored level: Aurelia Frontier produces 24 categories
@@ -161,13 +167,24 @@ export class StaticLevelHierarchyMarkers {
         name: 'staticLevelMarker',
         data: { levelId, levelLabel, category: 'Level', objectName: levelGroup.name ?? levelLabel, instanceCount: 1 },
       });
+      // The level row toggles EVERY mesh under the level group, so it is
+      // registered against the all-categories sentinel. Without this the eye
+      // on the top-level row fell through to the entity branch, where a
+      // marker that has no mesh of its own can do nothing.
+      this.categoryByMarkerId.set(levelMarker.id, LEVEL_MARKER_ALL_CATEGORIES);
       createdIds.push(levelMarker.id);
     }
 
     const categoryMarkerIds: string[] = [];
     for (const entry of summary.categories) {
       if (createdIds.length >= MAX_MARKERS_PER_LEVEL) break;
-      const markerId = createMarker(entry.name, entry.label, entry.label, entry.centroid);
+      // The third argument is the MATCH KEY read back by `setMarkerVisible`.
+      // It used to be `entry.label` — the display string, which for any
+      // multi-mesh category is `Category (count)` — so the comparison against
+      // `userData.staticLevelCategory` never matched and the eye silently did
+      // nothing on Trees, Rocks, Roads, towns and every prop bucket. The label
+      // stays display-only; the raw category is the key.
+      const markerId = createMarker(entry.category, entry.label, entry.category, entry.centroid);
       if (markerId) categoryMarkerIds.push(markerId);
     }
 
@@ -203,10 +220,13 @@ export class StaticLevelHierarchyMarkers {
     const levelGroup = levelId ? this.levelGroupById.get(levelId) : null;
     if (!levelGroup) return false;
 
+    // The level row's sentinel matches every mesh in the group; a category row
+    // matches only its own `staticLevelCategory`.
+    const matchAll = category === LEVEL_MARKER_ALL_CATEGORIES;
     let changed = 0;
     levelGroup.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      if (object.userData.staticLevelCategory !== category) return;
+      if (!matchAll && object.userData.staticLevelCategory !== category) return;
       object.userData.editorHidden = !visible;
       object.visible = visible && object.userData.forceHidden !== true;
       changed += 1;
@@ -290,7 +310,7 @@ export class StaticLevelHierarchyMarkers {
    * and compute a centroid per category for a readable hierarchy label.
    */
   private summarizeGroup(levelGroup: THREE.Group): {
-    categories: Array<{ name: string; label: string; centroid: { x: number; y: number; z: number } }>;
+    categories: Array<{ category: string; name: string; label: string; centroid: { x: number; y: number; z: number } }>;
   } {
     const byCategory = new Map<string, { count: number; x: number; y: number; z: number; firstName: string }>();
 
@@ -313,6 +333,9 @@ export class StaticLevelHierarchyMarkers {
     const categories = [...byCategory.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([category, data]) => ({
+        // The raw category is the identity shared with
+        // `userData.staticLevelCategory` on the meshes; `label` is display.
+        category,
         name: data.firstName,
         label: data.count > 1 ? `${category} (${data.count})` : category,
         centroid: {

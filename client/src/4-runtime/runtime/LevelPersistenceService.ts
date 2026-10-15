@@ -5,6 +5,7 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 const DATABASE_NAME = 'ps1-engine-levels';
 const DATABASE_VERSION = 1;
 const STORE_NAME = 'levels';
+const LOCAL_STORAGE_PREFIX = 'level_persistence:';
 
 export interface LevelPersistenceServiceConfig {
   saveLoadManager: SaveLoadManager;
@@ -44,6 +45,15 @@ function validateSavedWorld(value: unknown): value is SavedWorldState {
 
 export class LevelPersistenceService {
   private readonly config: LevelPersistenceServiceConfig;
+  /**
+   * Slots this service knows about. The primary Save path (toolbar/Ctrl+S)
+   * writes here, but `Engine.listMaps()`/`getSavedLevelNames()` enumerate only
+   * the `world_`/`titan_world_` prefixes — so every Ctrl+S save was invisible
+   * to the load list and to the main-menu map list. The cache is seeded by
+   * `refreshSlots()` and maintained by every mutation below; `listSlotsSync`
+   * is what the (synchronous) UI reads.
+   */
+  private cachedSlots: string[] = [];
 
   constructor(config: LevelPersistenceServiceConfig) {
     this.config = config;
@@ -60,7 +70,9 @@ export class LevelPersistenceService {
       return { success: false, storage: 'none', slot: slotName, reason: 'The current level contains no persistable entities.' };
     }
 
-    return this.persistWorld(slotName, world);
+    const result = await this.persistWorld(slotName, world);
+    if (result.success) this.rememberSlot(slotName);
+    return result;
   }
 
   async load(slot = 'autosave_level'): Promise<LevelPersistenceResult> {
@@ -108,6 +120,70 @@ export class LevelPersistenceService {
     return this.readLocalStorage(slotName) !== null;
   }
 
+  /**
+   * Every slot this service has written, as a synchronous read for the UI.
+   * Seeded by `refreshSlots()` (IndexedDB keys plus the localStorage fallback)
+   * and kept current by save/delete/import.
+   */
+  listSlotsSync(): string[] {
+    return [...this.cachedSlots];
+  }
+
+  /**
+   * Re-enumerate saved slots from both stores. Called at bootstrap and after
+   * each mutation; failures degrade to whatever the localStorage scan found.
+   */
+  async refreshSlots(): Promise<string[]> {
+    const slots = new Set<string>(this.scanLocalStorageSlots());
+    try {
+      const keys = await this.readIndexedDbKeys();
+      for (const key of keys) slots.add(key);
+    } catch {
+      // IndexedDB is optional.
+    }
+    this.cachedSlots = [...slots].sort((left, right) => left.localeCompare(right));
+    return [...this.cachedSlots];
+  }
+
+  private rememberSlot(slot: string): void {
+    if (!this.cachedSlots.includes(slot)) {
+      this.cachedSlots = [...this.cachedSlots, slot].sort((left, right) => left.localeCompare(right));
+    }
+  }
+
+  private scanLocalStorageSlots(): string[] {
+    try {
+      const slots: string[] = [];
+      for (let index = 0; index < window.localStorage.length; index += 1) {
+        const key = window.localStorage.key(index);
+        if (key && key.startsWith(LOCAL_STORAGE_PREFIX)) slots.push(key.slice(LOCAL_STORAGE_PREFIX.length));
+      }
+      return slots;
+    } catch {
+      return [];
+    }
+  }
+
+  private readIndexedDbKeys(): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('IndexedDB is unavailable.'));
+        return;
+      }
+      void this.openDatabase().then((db) => {
+        const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys();
+        request.onsuccess = () => {
+          db.close();
+          resolve((request.result ?? []).map((key) => String(key)));
+        };
+        request.onerror = () => {
+          db.close();
+          reject(request.error);
+        };
+      }).catch(reject);
+    });
+  }
+
   async deleteSlot(slot = 'autosave_level'): Promise<boolean> {
     const slotName = normalizeSlotName(slot);
     let deleted = false;
@@ -129,6 +205,9 @@ export class LevelPersistenceService {
       window.localStorage.removeItem(key);
       deleted = true;
     }
+    if (deleted) {
+      this.cachedSlots = this.cachedSlots.filter((cached) => cached !== slotName);
+    }
     return deleted;
   }
 
@@ -145,6 +224,7 @@ export class LevelPersistenceService {
     try {
       const stored = await this.persistWorld(slotName, world);
       if (!stored.success) return stored;
+      this.rememberSlot(slotName);
       const result = this.deserialize(world);
       this.emitLifecycle('import', slotName, true, result.entityCount);
       return {
@@ -234,7 +314,7 @@ export class LevelPersistenceService {
   }
 
   private getLocalStorageKey(slot: string): string {
-    return `level_persistence:${slot}`;
+    return `${LOCAL_STORAGE_PREFIX}${slot}`;
   }
 
   private readLocalStorage(slot: string): string | null {

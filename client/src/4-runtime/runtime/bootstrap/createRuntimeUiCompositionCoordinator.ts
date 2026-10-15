@@ -232,7 +232,7 @@ export async function createRuntimeUiCompositionCoordinator(
     updateStatusBadge();
   };
 
-  const promptForMapName = (action: 'Save' | 'Export' | 'Import', fallbackNameOverride?: string): string | null => {
+  const promptForMapName = (action: 'Save' | 'Save As' | 'Export' | 'Import', fallbackNameOverride?: string): string | null => {
     const fallbackName = fallbackNameOverride ?? defaultMapName();
     let name: string | null = fallbackName;
     try {
@@ -258,18 +258,26 @@ export async function createRuntimeUiCompositionCoordinator(
     }
   };
 
-  const saveCurrentMap = async (): Promise<void> => {
+  const saveCurrentMap = async (workspaceName?: string): Promise<void> => {
     if (persistenceActionInFlight) return;
     persistenceActionInFlight = true;
     try {
       const persistence = options.levelPersistenceService;
       if (persistence) {
-        const result = await persistence.save('autosave_level');
+        // Ctrl+S / "Save World" keeps ONE working slot; `saveCurrentMapAs`
+        // writes a NAMED VERSION. The hardcoded 'autosave_level' this used to
+        // always write made "save a version and keep reiterating" impossible:
+        // every save overwrote the same slot, and the slot was invisible to
+        // the load list because `getSavedLevelNames()`/`Engine.listMaps()`
+        // only enumerate the `world_`/`titan_world_` prefixes.
+        const slot = workspaceName?.trim() || 'autosave_level';
+        const result = await persistence.save(slot);
         if (!result.success) {
           window.alert(result.reason ?? 'Save World failed.');
           return;
         }
         markClean();
+        console.info(`[LevelPersistence] Saved slot "${result.slot}" (${result.entityCount ?? 0} entities)`);
         return;
       }
       if (!await buildWorld('save')) return;
@@ -285,13 +293,44 @@ export async function createRuntimeUiCompositionCoordinator(
       persistenceActionInFlight = false;
     }
   };
+  /**
+   * Save the current level under a NEW name so versions accumulate. Defaults
+   * to `<level>_v<n>` so a marathon of edits keeps a trail without a dialog
+   * every time; the user can type any name.
+   */
+  const saveCurrentMapAs = async (): Promise<void> => {
+    const persistence = options.levelPersistenceService;
+    const existing = persistence?.listSlotsSync() ?? [];
+    const base = (options.worldRuntime.getActiveLevelGroup()?.name || 'my_level')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'my_level';
+    let version = 1;
+    while (existing.includes(`${base}_v${version}`)) version += 1;
+    const name = promptForMapName('Save As', `${base}_v${version}`);
+    if (!name) return;
+    await saveCurrentMap(name);
+  };
   const loadCurrentSlot = async (): Promise<void> => {
     const persistence = options.levelPersistenceService;
     if (!persistence) {
       window.alert('Level persistence service is unavailable.');
       return;
     }
-    const result = await persistence.load('autosave_level');
+    // The working slot first; when it is absent (fresh browser, or the user
+    // only ever saved named versions) offer the saved slots instead of
+    // failing on the hardcoded name.
+    let slot = 'autosave_level';
+    if (!(await persistence.hasSlot(slot))) {
+      const slots = persistence.listSlotsSync();
+      if (slots.length === 0) {
+        window.alert('No saved level was found. Use Save World or Save As first.');
+        return;
+      }
+      const picked = window.prompt(`Load which saved level?\nSaved: ${slots.join(', ')}`, slots[0]);
+      if (!picked) return;
+      slot = picked.trim();
+    }
+    const result = await persistence.load(slot);
     if (!result.success) {
       window.alert(result.reason ?? 'Load World failed.');
       return;
@@ -422,6 +461,9 @@ export async function createRuntimeUiCompositionCoordinator(
     }
   };
   window.addEventListener('editor:save-shortcut', (() => { void saveCurrentMap(); }) as EventListener);
+  window.addEventListener('editor:save-as', (() => { void saveCurrentMapAs(); }) as EventListener);
+  // Seed the slot cache so the first map list already includes saved versions.
+  void options.levelPersistenceService?.refreshSlots();
   const selectionSystem = Engine.getSelectionSystem();
   const getEntityLabel = (entity: Entity | null | undefined): string => {
     if (!entity) return 'Unknown Entity';
@@ -440,10 +482,23 @@ export async function createRuntimeUiCompositionCoordinator(
     const placement = entity.getComponent('editorPlacement')?.data as { kind?: unknown } | undefined;
     const properties = entity.getComponent('editorProperties')?.data as { visible?: unknown } | undefined;
     const locked = entity.getComponent('locked')?.data as { immovable?: unknown } | undefined;
+    // Folder-ness is CONTAINERSHIP, not an entity type. Rooms and their
+    // Walls/Floor/Decorations groups are stamped `kind: 'entity'` by
+    // RoomGroupingSystem, so keying this off `EditorObject_Group` /
+    // `kind === 'group'` alone made the eye toggle non-recursive on every
+    // room: it wrote one meshless entity's `visible` and hid nothing.
+    const isRoomContainer = entity.type === 'EditorObject_Room'
+      || entity.type === 'EditorObject_RoomWalls'
+      || entity.type === 'EditorObject_RoomFloor'
+      || entity.type === 'EditorObject_RoomDecorations';
+    const hasChildren = sceneGraph ? sceneGraph.getChildren(entity.id).length > 0 : false;
     return {
       visible: properties?.visible !== false,
       transformLocked: locked?.immovable === true,
-      isFolder: entity.type === 'EditorObject_Group' || placement?.kind === 'group',
+      isFolder: entity.type === 'EditorObject_Group'
+        || placement?.kind === 'group'
+        || isRoomContainer
+        || hasChildren,
     };
   };
 
@@ -795,6 +850,7 @@ export async function createRuntimeUiCompositionCoordinator(
       void buildWorld('toolbar');
     },
     onSave: () => { void saveCurrentMap(); },
+    onSaveAs: () => { void saveCurrentMapAs(); },
     onLoad: () => { void loadCurrentSlot(); },
     onNewLevel: newLevel,
     onExport: () => { void exportCurrentMap(); },
@@ -1722,7 +1778,11 @@ export async function createRuntimeUiCompositionCoordinator(
           })
           ?? Promise.resolve(false);
       },
-      builtInMaps: ['forest_arena', 'map_default'],
+      // The frontier map id was advertised by `getMaps` but missing here, so
+      // selecting it skipped `buildBuiltInMap` and fell through to
+      // `loadSavedMap` → `Engine.loadMap`, which has no such key: the map
+      // listed in the menu could not be loaded at all.
+      builtInMaps: ['forest_arena', 'map_default', 'aurelia_frontier'],
       configureEditorFeatures: () => {
         FeatureManager.configure({ debugTools: true });
       },
@@ -1744,8 +1804,19 @@ export async function createRuntimeUiCompositionCoordinator(
         options.worldRuntime.setActiveLevelGroup(group);
       },
       loadSavedMap: (name) => {
-        if (getSavedLevelNames().includes(name)) {
-          void runWithLoading(() => {
+        // A persistence slot (Save World / Save As) is not a `world_` map, so
+        // it never appeared in `getSavedLevelNames()` and the click fell
+        // through to `Engine.loadMap`, which found no key and failed silently.
+        const isPersistedSlot = options.levelPersistenceService?.listSlotsSync().includes(name) === true;
+        if (getSavedLevelNames().includes(name) || isPersistedSlot) {
+          void runWithLoading(async () => {
+            if (isPersistedSlot) {
+              const result = await options.levelPersistenceService!.load(name);
+              if (!result.success) {
+                console.warn(`[RuntimeUiCompositionCoordinator] Failed to load saved level: ${name}`, result.reason);
+              }
+              return;
+            }
             if (!loadLevelFromStorage(name)) {
               console.warn(`[RuntimeUiCompositionCoordinator] Failed to load saved level: ${name}`);
             }
@@ -1780,9 +1851,13 @@ export async function createRuntimeUiCompositionCoordinator(
       getMaps: () => {
         const engineMaps = Engine.listMaps();
         const savedMaps = getSavedLevelNames();
+        // Include the level-persistence slots (Save World / Save As) — the
+        // primary save backend. Without them the main-menu list showed the
+        // built-ins and the `world_` saves only.
+        const persistedSlots = options.levelPersistenceService?.listSlotsSync() ?? [];
         const builtInMaps = ['forest_arena', 'map_default', 'aurelia_frontier'];
         const nonPlayableMap = /(^|[_\-\s])(test|recovery|debug|fallback)([_\-\s]|$)/i;
-        return Array.from(new Set([...engineMaps, ...savedMaps, ...builtInMaps]))
+        return Array.from(new Set([...engineMaps, ...savedMaps, ...persistedSlots, ...builtInMaps]))
           .filter((mapId) => !nonPlayableMap.test(mapId));
       },
       getFeatures: () => {
