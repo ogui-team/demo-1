@@ -495,6 +495,23 @@ cleanupCallbacks.push(() => {
   });
   cleanupCallbacks.push(renderUnsub);
 
+  // ── THE UPDATE DRIVER ──────────────────────────────────────────────────────
+  //
+  // The live boot path goes through bootstrapCoreEngine, NOT bootstrapEngine.
+  // The old bootstrapEngine path (reachable only via Engine.init(), which has
+  // no call site) had an onUpdate block that drove engineController.update
+  // and updateGlobalSunlight. That block was deleted when the CrunchyModern
+  // pipeline was removed, and it was never ported to the live bootstrapCoreEngine
+  // path. Restoring it here restores the per-frame tick for all systems
+  // registered via engineController.registerSystems (culling, pathfinding,
+  // network sync, HUD, etc.) and restores the sun-follow behavior.
+  const updateUnsub = onUpdate((updateDelta: number) => {
+    const activeCamera = getCamera() ?? camera;
+    updateGlobalSunlight(activeCamera.position);
+    engineController.update(updateDelta);
+  });
+  cleanupCallbacks.push(updateUnsub);
+
   const handleWindowResize = (): void => {
     const width = window.innerWidth;
     const height = window.innerHeight;
