@@ -26,9 +26,7 @@ import {
  * - Resolution scaling (internal render to lower res, upscale to screen)
  * - Color quantization (reduce color depth)
  * - Dithering (simulates old rendering)
- * - Vertex jitter (unstable geometry)
  * - Depth-based fog integration
- * - Lighting simplification
  */
 
 export interface PS1PipelineConfig {
@@ -43,10 +41,6 @@ export interface PS1PipelineConfig {
   // Dithering
   enableDithering?: boolean;
   ditheringIntensity?: number;
-
-  // Vertex jitter
-  enableVertexJitter?: boolean;
-  jitterAmount?: number;
 
   // Fog
   enableDepthFog?: boolean;
@@ -151,8 +145,6 @@ export class PS1RenderingPipeline {
       colorBits: config.colorBits ?? 5,
       enableDithering: config.enableDithering !== false,
       ditheringIntensity: config.ditheringIntensity ?? (stableOrRelease ? 0.12 : 0.3),
-      enableVertexJitter: config.enableVertexJitter !== false,
-      jitterAmount: config.jitterAmount ?? 0.002,
       enableDepthFog: config.enableDepthFog !== false,
       fogIntensity: config.fogIntensity ?? 0.8,
       enableFilmGrain: config.enableFilmGrain ?? !stableOrRelease,
@@ -456,40 +448,6 @@ export class PS1RenderingPipeline {
     const geometry = new THREE.PlaneGeometry(2, 2);
     this.compositeMesh = new THREE.Mesh(geometry, this.compositeShaderMaterial);
     this.compositeScene.add(this.compositeMesh);
-  }
-
-  /**
-   * Apply vertex jitter to geometry for unstable look
-   */
-  applyVertexJitter(geometry: THREE.BufferGeometry): void {
-    if (!this.config.enableVertexJitter) return;
-
-    const positions = geometry.attributes.position;
-    if (!positions) return;
-
-    const posArray = positions.array as Float32Array;
-
-    for (let i = 0; i < posArray.length; i += 3) {
-      posArray[i] += (Engine.random.next() - 0.5) * this.config.jitterAmount;
-      posArray[i + 1] += (Engine.random.next() - 0.5) * this.config.jitterAmount;
-      posArray[i + 2] += (Engine.random.next() - 0.5) * this.config.jitterAmount;
-    }
-
-    positions.needsUpdate = true;
-  }
-
-  /**
-   * Simplify lighting on materials
-   */
-  simplifyLighting(material: THREE.Material): void {
-    if (material instanceof THREE.MeshStandardMaterial) {
-      material.flatShading = true;
-      material.roughness = 1.0; // Full roughness, no specular highlights
-      material.metalness = 0.0;
-    } else if (material instanceof THREE.MeshPhongMaterial) {
-      material.flatShading = true;
-      material.shininess = 0;
-    }
   }
 
   /**

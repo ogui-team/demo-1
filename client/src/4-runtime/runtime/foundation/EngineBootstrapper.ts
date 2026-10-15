@@ -167,8 +167,6 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     colorBits: 5,
     enableDithering: true,
     ditheringIntensity: 0.25,
-    enableVertexJitter: true,
-    jitterAmount: 0.001,
     enableDepthFog: true,
     fogIntensity: 0.3,
     enableFilmGrain: false,

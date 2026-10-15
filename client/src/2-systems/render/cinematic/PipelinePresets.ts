@@ -57,7 +57,6 @@ export const PIPELINE_RUNGS: ReadonlyArray<SweepRung<PipelinePreset>> = [
     enableResolutionScaling: false,
     enableColorQuantization: false,
     enableDithering: false,
-    enableVertexJitter: false,
     enableDepthFog: false,
     enableFilmGrain: false,
     enableVignette: false,
@@ -67,10 +66,6 @@ export const PIPELINE_RUNGS: ReadonlyArray<SweepRung<PipelinePreset>> = [
   { label: '+ depth fog', config: { enableDepthFog: true, fogIntensity: 0.3 } },
   { label: '+ film grain', config: { enableFilmGrain: true, filmGrainIntensity: 0.08 } },
   { label: '+ vignette', config: { enableVignette: true, vignetteIntensity: 0.25 } },
-  // Jitter is deliberately AFTER the GPU features: it perturbs vertex positions
-  // on the CPU, so its cost lands in `cpu update` rather than in GPU time, and
-  // putting it last keeps the GPU-side deltas contiguous and comparable.
-  { label: '+ vertex jitter (cpu)', config: { enableVertexJitter: true, jitterAmount: 0.001 } },
   { label: 'SHIPPED (live config)', config: {}, shipped: true },
   { label: 'SHIPPED at full resolution', config: { internalResolutionScale: 1.0 }, shipped: true },
   { label: 'SHIPPED at half resolution', config: { internalResolutionScale: 0.35 }, shipped: true },
