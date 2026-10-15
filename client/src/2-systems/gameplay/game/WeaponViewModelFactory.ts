@@ -282,15 +282,44 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     case 'stoneHammer':
     case 'karambit':
     case 'boneCudgel':
+    // ── The melee generation that had NO class at all. ────────────────────────
+    // Every one of these fell through the `default` arm below to SIDEARM and
+    // was drawn as a pistol — eight swords, two axes, a halberd, a hammer and
+    // a scythe, all holding a handgun, with nothing anywhere saying so. The
+    // same shape as the SMG and the longbow before them: a missing `case` in a
+    // classifier whose fallback is a DIFFERENT THING rather than an error.
+    //
+    // They are all BLADE-family for shape, which is what the class means — a
+    // hafted head on a grip, whether that head cuts, crushes or reaps. Each has
+    // a feel profile of its own (the presentation system's table is keyed on the
+    // exact key), so the recoil still differs per weapon; only the GEOMETRY is
+    // shared, and sharing it is what the family builder is for.
+    case 'shortswordDawn':
+    case 'bastardSword':
+    case 'runicAxe':
+    case 'halberdEclipse':
+    case 'warHammer':
+    case 'jadeDagger':
+    case 'cenoteScythe':
+    case 'sunDiscGlaive':
+    case 'soulLanternMace':
       return WeaponSilhouetteClass.BLADE;
     case 'spiritSwarmStaff':
     case 'spiritLantern':
+    // The rallying horn's twin: a staff's shape and cadence, with its own glow.
+    case 'fireStaff':
       return WeaponSilhouetteClass.STAFF;
     case 'quetzalBow':
       // Was absent, which is the whole of WEAP-001's "no mesh in hand": the
       // `default` arm is SIDEARM, so the longbow was drawn as a pistol —
       // plausible, unmistakably wrong, and silent. A bow is not a gun with a
       // longer barrel; it needs its own class and its own builder.
+      return WeaponSilhouetteClass.BOW;
+    // A crossbow is the bow family: a prod and a string with a stock. Borrowing
+    // the bow's geometry gives it limbs and a nocked bolt rather than the
+    // pistol it was being drawn as, and the stock is a proportion the bow
+    // builder's riser already reads as.
+    case 'jungleCrossbow':
       return WeaponSilhouetteClass.BOW;
     default:
       // A pistol is not a switch case of its own because the SIDEARM builder
