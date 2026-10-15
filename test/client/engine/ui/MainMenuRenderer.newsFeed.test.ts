@@ -258,16 +258,23 @@ describe('MainMenuRenderer updates panel placement', () => {
     expect(panel?.parentElement).toBe(root)
   })
 
-  it('centres the panel with auto margins rather than a transform', () => {
+  it('sits beside the menu on the right, centred vertically', () => {
     const style = mountedPanelComputedStyle()
     expect(style.position).toBe('fixed')
-    expect(style.left).toBe('0px')
-    expect(style.right).toBe('0px')
-    expect(style.marginLeft).toBe('auto')
-    expect(style.marginRight).toBe('auto')
-    // NOT a transform: a panel whose parent changes between `left:50%` and the
-    // root ends up somewhere different on each navigation, which is what moved.
-    expect(style.transform).toBe('')
+    // Right-anchored and vertically centred: the placement sits to the RIGHT
+    // of the menu column, which is where the player looks for it, instead of
+    // below the menu where its 520px width sat over the PLAY buttons. The
+    // right and the translateY are the parent-independent version of "beside
+    // the menu" — no `left: 50%` centring, which was the bug that put the
+    // panel somewhere different on every navigation.
+    expect(style.right).toBe('28px')
+    expect(style.top).toBe('50%')
+    expect(style.transform).toBe('translateY(-50%)')
+    // The panel's width (`min(360px, 30vw)`) is deliberately NOT asserted: jsdom's
+    // CSSOM rejects `min()` outright and stores nothing, so the check would pass
+    // against any width and assert nothing. The intent lives in
+    // `applyUpdatesBelowStyle`'s docblock; the placement above is what this
+    // guard is for — it is the part that moved.
   })
 })
 

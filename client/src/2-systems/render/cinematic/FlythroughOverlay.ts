@@ -115,6 +115,7 @@ export class FlythroughOverlay {
   private mounted = false;
   private barsVisible = true;
   private hudVisible = true;
+  private keysVisible = true;
 
   constructor() {
     this.root = document.createElement('div');
@@ -194,6 +195,10 @@ export class FlythroughOverlay {
     statsBlock.appendChild(this.statsEl);
 
     topContent.append(titleBlock, statsBlock);
+    // The HUD toggle hides these two panels — the readings — and NOT the
+    // letterbox bars or the control bar. A phone has no second key to bring the
+    // bar back, so the button that hides the HUD must survive it.
+    topContent.setAttribute('data-flythrough-hud', 'panels');
 
     const bottomContent = document.createElement('div');
     Object.assign(bottomContent.style, {
@@ -263,6 +268,7 @@ export class FlythroughOverlay {
     });
 
     bottomContent.append(leftBlock, this.hintEl);
+    bottomContent.setAttribute('data-flythrough-hud', 'panels');
 
     this.root.append(this.topBar, this.bottomBar, topContent, bottomContent);
 
@@ -325,11 +331,48 @@ export class FlythroughOverlay {
     return this.barsVisible;
   }
 
-  /** Toggle the whole overlay, for a clean screenshot key. */
+  /**
+   * Toggle the keyboard reference (the footer's key list) and nothing else.
+   *
+   * The KEYS button is not a second HUD toggle: the keymap is one panel of the
+   * HUD, and a control that hid the readings too would make two buttons that
+   * differ only in how much they hide — the HUD button would be the bigger
+   * hammer and the KEYS button would read as broken. It lives in the footer's
+   * hint block, so that block is the whole scope.
+   */
+  toggleKeys(): boolean {
+    this.keysVisible = !this.keysVisible;
+    this.hintEl.style.display = this.keysVisible ? 'block' : 'none';
+    return this.keysVisible;
+  }
+
+  /**
+   * Toggle the READINGS only, for a clean screenshot key.
+   *
+   * The letterbox bars and the control bar are deliberately NOT hidden: the
+   * bars are the framing, and a phone has no second key to bring the bar back
+   * — a HUD toggle that takes the controls with it strands a touch user with
+   * no way to leave the demo except closing the tab. The two panels are marked
+   * `data-flythrough-hud="panels"`.
+   */
   toggleHud(): boolean {
     this.hudVisible = !this.hudVisible;
-    this.root.style.display = this.hudVisible ? 'block' : 'none';
+    const display = this.hudVisible ? 'flex' : 'none';
+    for (const panel of this.root.querySelectorAll<HTMLElement>('[data-flythrough-hud="panels"]')) {
+      panel.style.display = display;
+    }
     return this.hudVisible;
+  }
+
+  /**
+   * The overlay's root, so the control bar can be mounted as a child.
+   *
+   * A child rather than a sibling: the bar must live inside the overlay's
+   * stacking context and leave with it. The camera system owns the bar (it
+   * dispatches the actions); the overlay only offers the host.
+   */
+  get interactionRoot(): HTMLElement {
+    return this.root;
   }
 
   private applyBars(): void {

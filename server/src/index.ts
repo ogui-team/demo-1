@@ -1297,6 +1297,53 @@ app.post('/api/admin/restart_session', requireAdminApi, (req, res) => {
 });
 
 /**
+ * Crash-dump intake — `POST /api/diagnostics/crash`.
+ *
+ * The bootloader's global error/unhandled-rejection handlers post a fatal crash
+ * dump here (phase, GPU info, flight-recorder entries). The route did not exist,
+ * so every dump answered 404 and the only place a client crash was recorded was
+ * the player's console — the one place the operator cannot see.
+ *
+ * Public on purpose: a client that is crashing cannot authenticate, so an auth
+ * wall here would drop exactly the reports the endpoint exists for. The payload
+ * carries no player state (it is a boot-time crash dump).
+ *
+ * BOUNDED: the flight recorder can carry a lot of text, so the on-disk file is
+ * capped at the most recent `CRASH_LOG_MAX_ENTRIES` dumps — an unbounded append
+ * driven by every client that ever crashed is a slow disk leak nobody watches.
+ */
+const CRASH_LOG_MAX_ENTRIES = 20;
+app.post('/api/diagnostics/crash', express.json({ limit: '1mb' }), (req, res) => {
+  const dump = req.body as Record<string, unknown> | undefined;
+  if (!dump || typeof dump !== 'object') {
+    res.status(400).json({ ok: false, error: 'expected a crash-dump object' });
+    return;
+  }
+
+  const receivedAt = new Date().toISOString();
+  const phase = typeof dump.phase === 'string' ? dump.phase : 'unknown';
+  const message = typeof dump.message === 'string' ? dump.message : '(no message)';
+  console.warn(`[CrashDump] ${receivedAt} phase=${phase} :: ${message.slice(0, 300)}`);
+
+  try {
+    const dir = path.join(path.resolve(process.cwd(), 'server/data'), 'crash-dumps');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = receivedAt.replace(/[:.]/g, '-');
+    fs.writeFileSync(path.join(dir, `${stamp}.json`), JSON.stringify({ receivedAt, ...dump }, null, 2));
+    // Bound the folder: newest N by name (the ISO timestamp sorts lexically).
+    const files = fs.readdirSync(dir).filter((name) => name.endsWith('.json')).sort();
+    for (const stale of files.slice(0, Math.max(0, files.length - CRASH_LOG_MAX_ENTRIES))) {
+      fs.unlinkSync(path.join(dir, stale));
+    }
+  } catch (error) {
+    // The endpoint's job is to not crash the server on a crashing client.
+    console.error('[CrashDump] failed to persist dump:', error);
+  }
+
+  res.status(204).end();
+});
+
+/**
  * Main menu news feed — served from `server/data/news.json`.
  *
  * Editable while the server runs: save the file, reload the menu. No rebuild,

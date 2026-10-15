@@ -148,7 +148,7 @@ const GOLDEN_HOUR: FlythroughEnvironment = {
   fogDensity: 0.00035,
   waterColor: 0x2f5f78,
   skyTop: 0x2f5f9e,
-  skyBottom: 0xf0b070,
+  skyBottom: 0xd8a070, // = fogColor: the horizon IS what the terrain fogs into
 };
 
 const DUSK: FlythroughEnvironment = {
@@ -162,7 +162,7 @@ const DUSK: FlythroughEnvironment = {
   fogDensity: 0.00048,
   waterColor: 0x24304a,
   skyTop: 0x1b2a55,
-  skyBottom: 0xd06a52,
+  skyBottom: 0x6a4a66, // = fogColor: the horizon IS what the terrain fogs into
 };
 
 /** Noon stays the clearest, and is the rung that shows the haze is deliberate. */
@@ -177,7 +177,7 @@ const HIGH_NOON: FlythroughEnvironment = {
   fogDensity: 0.00026,
   waterColor: 0x2f7fa0,
   skyTop: 0x2f6fbf,
-  skyBottom: 0xcfe4f2,
+  skyBottom: 0xbcd6e8, // = fogColor: the horizon IS what the terrain fogs into
 };
 
 const EARLY_MORNING: FlythroughEnvironment = {
@@ -191,7 +191,7 @@ const EARLY_MORNING: FlythroughEnvironment = {
   fogDensity: 0.00032,
   waterColor: 0x3a7d96,
   skyTop: 0x3572b8,
-  skyBottom: 0xe8ddc8,
+  skyBottom: 0xc8d8e0, // = fogColor: the horizon IS what the terrain fogs into
 };
 
 const BLUE_HOUR: FlythroughEnvironment = {
@@ -205,7 +205,7 @@ const BLUE_HOUR: FlythroughEnvironment = {
   fogDensity: 0.00044,
   waterColor: 0x1d2440,
   skyTop: 0x101a3a,
-  skyBottom: 0x6a5a86,
+  skyBottom: 0x46527a, // = fogColor: the horizon IS what the terrain fogs into
 };
 
 const NIGHT: FlythroughEnvironment = {
@@ -219,7 +219,7 @@ const NIGHT: FlythroughEnvironment = {
   fogDensity: 0.0006,
   waterColor: 0x0d1526,
   skyTop: 0x05070f,
-  skyBottom: 0x1a2440,
+  skyBottom: 0x101828, // = fogColor: the horizon IS what the terrain fogs into
 };
 
 // ─── The shot list ───────────────────────────────────────────────────────

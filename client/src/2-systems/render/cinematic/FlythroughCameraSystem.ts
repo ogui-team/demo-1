@@ -97,6 +97,8 @@ import { StreamedTerrain } from './StreamedTerrain';
 import { applyProjectionPolicy, resolveProjectionPolicy } from '../world/ProjectionPolicy';
 import type { PS1PipelineConfig } from '../PS1RenderingPipeline';
 import { FlythroughOverlay, type FlythroughOverlayState } from './FlythroughOverlay';
+import { FlythroughControlBar } from './FlythroughControlBar';
+import type { FlythroughControlAction } from './FlythroughControls';
 import { clamp } from './ShowcaseNoise';
 
 /** Which landscape the shots are flown over. */
@@ -523,6 +525,8 @@ function readNearOverride(): number | null {
 export class FlythroughCameraSystem {
   private readonly host: FlythroughHost;
   private readonly overlay: FlythroughOverlay;
+  /** The touch/mouse button bar. See `pressControl` for the dispatch. */
+  private readonly controlBar: FlythroughControlBar;
 
   private active = false;
   private paused = false;
@@ -909,6 +913,14 @@ export class FlythroughCameraSystem {
     this.host = host;
     this.overlay = overlay ?? new FlythroughOverlay();
     this.freeCamera = new FreeCamera(canvas);
+    // The touch/mouse button bar. A second route to the same actions the keys
+    // take — the table is `FlythroughControls`, the surface is
+    // `FlythroughControlBar`, and both land in `pressControl` below, which is
+    // why a button and its key can never drift. It is a CHILD of the overlay's
+    // root, so it mounts, hides and unmounts with the overlay.
+    this.controlBar = new FlythroughControlBar(this.overlay.interactionRoot, {
+      onAction: (action, phase) => this.pressControl(action, phase),
+    });
 
     this.geometrySweep = new FlythroughSweep<ShowcaseLoadConfig>(
       {
@@ -947,6 +959,102 @@ export class FlythroughCameraSystem {
   }
 
   // ─── Public control surface ───────────────────────────────────────────
+
+  /**
+   * A press from the BUTTON BAR (or anyone else holding an action), routed to
+   * exactly what its key does.
+   *
+   * This is the second route the `FlythroughControls` table's docblock asks
+   * for: the bar imports the table, the system imports the bar, and every
+   * action lands here next to the key handler's switch — one behaviour, two
+   * surfaces, no drift possible. Held axes (the free-camera pad) fire `press`
+   * on pointerdown and `release` on pointerup/leave/blur, which is what keeps
+   * a held axis from flying forever.
+   */
+  pressControl(action: FlythroughControlAction, phase: 'press' | 'release' = 'press'): void {
+    if (!this.active && action.kind !== 'exit') return;
+    switch (action.kind) {
+      case 'togglePause':
+        if (phase === 'press') this.togglePause();
+        break;
+      case 'previousShot':
+        if (phase === 'press') this.previousShot();
+        break;
+      case 'nextShot':
+        if (phase === 'press') this.nextShot();
+        break;
+      case 'restartShot':
+        if (phase === 'press') this.restartShot();
+        break;
+      case 'speed':
+        if (phase === 'press') this.nudgeSpeed(action.direction === 1 ? 1.25 : 1 / 1.25);
+        break;
+      case 'toggleLooping':
+        if (phase === 'press') this.looping = !this.looping;
+        break;
+      case 'cycleStage':
+        if (phase === 'press') {
+          // The same three-stage walk the W key takes.
+          this.setStage(
+            this.stage === 'showcase' ? 'streamed' : this.stage === 'streamed' ? 'world' : 'showcase',
+          );
+        }
+        break;
+      case 'fieldSize':
+        if (phase === 'press') this.stepFieldSize(action.direction);
+        break;
+      case 'resetField':
+        if (phase === 'press') {
+          this.applyShowcaseLoad(DEFAULT_SHOWCASE_LOAD);
+          console.info(`[Flythrough] Field reset to ${DEFAULT_SHOWCASE_LOAD.sizeMetres} m.`);
+        }
+        break;
+      case 'swarm':
+        if (phase === 'press') this.stepSwarmSize(action.direction);
+        break;
+      case 'islands':
+        if (phase === 'press') this.stepIslandCount(action.direction);
+        break;
+      case 'dwellers':
+        if (phase === 'press') this.stepDwellerCount(action.direction);
+        break;
+      case 'geometryBenchmark':
+        if (phase === 'press') this.toggleGeometrySweep();
+        break;
+      case 'pipelineBenchmark':
+        if (phase === 'press') this.togglePipelineSweep();
+        break;
+      case 'toggleFreeCamera':
+        if (phase === 'press') this.toggleFreeCamera();
+        break;
+      case 'freeSpeed':
+        if (phase === 'press') this.freeCamera.nudgeSpeed(action.direction === 1 ? 1.15 : 1 / 1.15);
+        break;
+      case 'freeMove':
+        // Held, through the free camera's own held record — the same record
+        // its window keys write, so a held button IS a held key.
+        this.freeCamera.setHeld(action.axis, phase === 'press');
+        break;
+      case 'toggleHud':
+        // The bar survives the HUD toggle on purpose: a phone has no second
+        // key to bring it back. Only the readings panels hide.
+        if (phase === 'press') this.overlay.toggleHud();
+        break;
+      case 'toggleLetterbox':
+        if (phase === 'press') this.overlay.toggleLetterbox();
+        break;
+      case 'toggleKeys':
+        // The keymap is one panel of the HUD, not the whole of it — the KEYS
+        // button and the HUD button must not do the same job.
+        if (phase === 'press') this.overlay.toggleKeys();
+        break;
+      case 'exit':
+        if (phase === 'press') this.stop();
+        break;
+      default:
+        break;
+    }
+  }
 
   isActive(): boolean {
     return this.active;
@@ -1116,6 +1224,7 @@ export class FlythroughCameraSystem {
     this.host.endGpuCapture();
 
     this.overlay.dispose();
+    this.controlBar.dispose();
     console.info('[Flythrough] Stopped — camera, lighting and fog restored.');
     // Last, so the handler sees a fully restored engine rather than a camera
     // still mid-flight.
@@ -1270,6 +1379,7 @@ export class FlythroughCameraSystem {
       window.removeEventListener('keydown', this.onKeyDown, true);
     }
     this.overlay.dispose();
+    this.controlBar.dispose();
   }
 
   // ─── Internals ───────────────────────────────────────────────────────
@@ -2260,6 +2370,18 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
     this.host.applyEnvironment(this.appliedEnv);
     this.host.setSkyGradient(w.skyTop.getHex(), w.skyBottom.getHex());
     this.host.setWaterTint(w.waterColor.getHex());
+    // AND THE WATER ITSELF. The host notification is a courtesy for the engine
+    // shell; the mesh that actually shows the lake is a child of the stage this
+    // system built, and notifying the host about it tinted nothing — the lake
+    // stayed at its construction colour through every shot, which is exactly the
+    // regression `FlythroughLightingControls` guards. The mesh is the showcase
+    // landscape's, named in `ShowcaseLandscape`.
+    const sceneForWater = this.host.getScene();
+    sceneForWater?.traverse((object) => {
+      if (object.name !== 'flythrough-showcase-water') return;
+      const material = (object as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined;
+      if (material?.color) material.color.setHex(w.waterColor.getHex());
+    });
   }
 
 /**
@@ -2477,6 +2599,18 @@ private updateHud(delta: number, camera: THREE.PerspectiveCamera): void {
       notes: this.notes,
     };
     this.overlay.update(state, this.hudTimer);
+    // The bar reads the same facts the HUD does, at the same throttled cadence,
+    // so a button's label (pause shows RESUME once paused) and the pad's
+    // visibility can never disagree with the frame on screen.
+    this.controlBar.setPadVisible(this.freeCamera.isActive());
+    this.controlBar.updateReadout({
+      paused: this.paused,
+      looping: this.looping,
+      speedMultiplier: this.speedMultiplier,
+      stageName: this.stage,
+      freeCamera: this.freeCamera.isActive(),
+      sweepRunning: sweepState.running,
+    });
     this.hudTimer = 0;
   }
 }

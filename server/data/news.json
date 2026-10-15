@@ -1,0 +1,70 @@
+{
+  "title": "Latest Updates",
+  "build": "v0.4.0-first-merge",
+  "updatedAt": "2026-10-15",
+  "entries": [
+    {
+      "version": "v0.4.0-first-merge",
+      "date": "2026-10-15",
+      "title": "The First Grand Merge — all six sprints landed",
+      "tag": "milestone",
+      "items": [
+        "Six sprint branches — sky, economy, combat, netcode, render and editor — merged into one tree and deployed live",
+        "Atmospheric night sky with volumetric clouds, starfield and a moving moon, visible everywhere including the menu",
+        "Account-scoped inventory authority with the item catalog, gold-bag toolbar utility and server-side move/equip/drop",
+        "Full weapon roster registered — every weapon is spawnable, and mobs draw their real models",
+        "One render path: the PS1 pipeline is the pipeline, and day/night runs through the sky as a single writer",
+        "Per-connection session identity: guest collisions fixed, HP/armor clamped server-side, admin restart endpoint, late-join identity",
+        "Editor marathon: texture painting, level slot persistence, room containers in the hierarchy, editor-hidden culling",
+        "Touch benchmark overlay with spawn presets and BITE export, plus touch buttons for the tech demo fly-through",
+        "Crash reports now reach the server, the settings buttons stay pinned to the bottom, and the news panel sits beside the menu"
+      ]
+    },
+    {
+      "version": "v0.3.1-netcode-identity",
+      "date": "2026-10-15",
+      "title": "Netcode Identity Sprint - Per-connection session identity",
+      "tag": "netcode",
+      "items": [
+        "Guest collisions fixed: two players with same account now get distinct session IDs",
+        "HP/armor clamping: server-side sanitization prevents NaN/Infinity and clamps to [0, max]",
+        "Admin restart endpoint: POST /api/admin/restart_session clears all sessions/rooms without browser reload",
+        "Late-join identity: sessionPlayerId emitted in GAME_START for late joiners",
+        "Inventory stays account-scoped (usr_/guest_), only session entity uses derived ID"
+      ]
+    },
+    {
+      "version": "v0.3.1",
+      "date": "2026-10-10",
+      "title": "Aurelia Frontier is live",
+      "tag": "zones",
+      "items": [
+        "Open-world frontier mode — 23 districts, from Sunwell Meadow to Grey Harbour.",
+        "Per-zone mob packs, loot tables and difficulty tiers. No round timer; just explore.",
+        "Quest-givers, waypoints and soulstone stations across the districts."
+      ]
+    },
+    {
+      "version": "v0.3.1",
+      "date": "2026-10-09",
+      "title": "Expanded arsenal",
+      "tag": "weapons",
+      "items": [
+        "Longbranch Repeater, Ember Jet, Ritual Glaive, Bonewright Nailgun, Serrated Karambit and more.",
+        "Melee, ranged, elemental and spirit weapons all resolve from one shared preset table.",
+        "Plus-tier upgrades and smith rolls let a good drop go further."
+      ]
+    },
+    {
+      "version": "v0.3.1",
+      "date": "2026-10-05",
+      "title": "Online servers",
+      "tag": "multiplayer",
+      "items": [
+        "Server browser, accounts, and characters held on the server — your inventory survives a redeploy.",
+        "Expired sessions reconnect cleanly instead of dropping you back to the menu.",
+        "Spawn corrections no longer snap you across the map when a match starts."
+      ]
+    }
+  ]
+}

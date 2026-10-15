@@ -130,7 +130,8 @@ export class MainMenuRenderer {
     this.applyBottomHostStyle();
     this.root.appendChild(this.bottomHost);
 
-    // Latest updates, below the menu column rather than beside it.
+    // Latest updates, beside the menu column on the right. See
+    // `applyUpdatesBelowStyle` for why it is `fixed` rather than parented.
     this.updatesBelow = document.createElement('div');
     this.applyUpdatesBelowStyle();
     this.root.appendChild(this.updatesBelow);
@@ -479,52 +480,48 @@ export class MainMenuRenderer {
 
 
   /**
-   * The updates panel, mounted BELOW the menu column and centred.
+   * The updates panel, beside the menu column on the right.
    *
-   * It used to live in the right-hand accessory column, where its 460px widescreen was
-   * a tall blue slab that dominated the right of the view and covered the 3D scene.
-   * Stacked under the menu instead, centred, it reads as a news ticker and stays out
-   * of the camera's way.
+   * It was below the menu, centred, where its 520px width sat over the PLAY
+   * buttons; and before that it lived in the right-hand accessory column, where
+   * its own `left: 50%` centring — a rule about the PARENT, not the viewport —
+   * put it somewhere different on every navigation. `fixed` + `right` + a
+   * `translateY` is what the parent-independent version of "beside the menu"
+   * looks like: one place, every path, no re-parenting to keep in sync.
+   *
+   * The panel is only ever visible on the root screen (see `renderCurrent`),
+   * where the right side is otherwise empty, so a fixed panel there cannot
+   * collide with the settings sheet, the character form or the sign-in host.
    */
   private applyUpdatesBelowStyle(): void {
     const s = this.updatesBelow.style;
     s.display = 'none';
-    // `fixed` + `left/right: 0` + auto margins: the one centring recipe that needs no
-    // `transform`. It was `position: absolute; left: 50%; transform: translateX(-50%)`,
-    // which is centred only while the parent stays the containing block -- and this
-    // element is re-parented between the root and the accessory column, so the same
-    // three lines put it in a different place depending on where it happened to sit.
-    // With `left: 0; right: 0` and a definite width, auto margins centre it in the
-    // viewport on every path.
     s.position = 'fixed';
-    s.left = '0';
-    s.right = '0';
-    s.bottom = '52px';
-    s.width = 'min(520px, 92vw)';
-    s.marginLeft = 'auto';
-    s.marginRight = 'auto';
+    s.right = '28px';
+    s.top = '50%';
+    s.transform = 'translateY(-50%)';
+    s.width = 'min(360px, 30vw)';
     s.gap = '8px';
     s.padding = '14px 18px';
     // NOT the near-opaque navy it was. The panel sat over the 3D scene and a 0.92
-    // fill read as a slab pasted over the backdrop; 0.72 keeps the text legible and
-    // lets the scene show through, which is the whole point of moving it here.
+    // fill read as a slab pasted over the backdrop; 0.72 keeps the text legible
+    // and lets the scene show through.
     s.background = 'rgba(8, 14, 26, 0.72)';
     s.border = '1px solid rgba(255, 255, 255, 0.08)';
     s.borderRadius = '14px';
     s.color = '#d6e2ff';
     s.zIndex = String(OGUI.zMenu);
-// Scrollable, and bounded by the WINDOW rather than by the entry count.
-  // Entries come from an operator-editable file, so the feed is not a fixed
-  // height by construction -- without this the panel grows and pushes the
-  // version stamp off screen.
-  s.overflowY = 'auto';
-  s.maxHeight = '65vh';
-  // Ensure the scrollbar is always visible so players can wheel through
-  // the full history without it hiding on hover. Via setProperty: these two
-  // are not on TypeScript's CSSStyleDeclaration, and a style tag would put
-  // the rule in the DOM where a reader has to go looking for it.
-  s.setProperty('scrollbar-width', 'thin');
-  s.setProperty('scrollbar-color', 'rgba(255,255,255,0.3) transparent');
+    // Scrollable, and bounded by the WINDOW rather than by the entry count.
+    // Entries come from an operator-editable file, so the feed is not a fixed
+    // height by construction — without this the panel grows past the viewport.
+    s.overflowY = 'auto';
+    s.maxHeight = '72vh';
+    // Ensure the scrollbar is always visible so players can wheel through
+    // the full history without it hiding on hover. Via setProperty: these two
+    // are not on TypeScript's CSSStyleDeclaration, and a style tag would put
+    // the rule in the DOM where a reader has to go looking for it.
+    s.setProperty('scrollbar-width', 'thin');
+    s.setProperty('scrollbar-color', 'rgba(255,255,255,0.3) transparent');
   }
 
 

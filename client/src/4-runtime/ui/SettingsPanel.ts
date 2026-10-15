@@ -474,15 +474,32 @@ export class SettingsPanel {
       ));
     }
 
+    // ── The action row: EVERY tab, and STICKY ───────────────────────────────
+    //
+    // This used to be built inside the audio branch, which meant it appeared
+    // on the audio tab and nowhere else — on Controls and Visual style the
+    // player had no Done button at all. It is also `sticky`, not a plain row
+    // after the content: the keyboard list is long enough that a static row
+    // sits below the fold, and a settings screen you have to scroll to leave
+    // reads as broken. The backdrop is opaque enough to stay legible over the
+    // rows that scroll under it.
     const buttonRow = document.createElement('div');
     this.applyButtonRowStyle(buttonRow);
+    buttonRow.style.position = 'sticky';
+    buttonRow.style.bottom = '0';
+    buttonRow.style.zIndex = '2';
+    buttonRow.style.padding = '12px 10px 4px';
+    buttonRow.style.marginTop = '16px';
+    buttonRow.style.background = 'linear-gradient(to bottom, rgba(13,20,34,0) 0%, rgba(13,20,34,0.92) 38%)';
     const resetButton = document.createElement('button');
+    resetButton.type = 'button';
     resetButton.textContent = 'Restore all defaults';
     this.applyActionButtonStyle(resetButton, false);
     resetButton.addEventListener('click', () => this.resetEverything());
     buttonRow.appendChild(resetButton);
 
     const backButton = document.createElement('button');
+    backButton.type = 'button';
     backButton.textContent = 'Done';
     this.applyActionButtonStyle(backButton, true);
     backButton.addEventListener('click', () => this.onBackCb?.());

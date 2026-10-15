@@ -104,6 +104,7 @@ function createRecordingHost() {
     restoreEnvironment: () => {},
     applyEnvironment: () => {},
     setSkyGradient: (top, bottom) => { sky.push({ top, bottom }) },
+    setWaterTint: () => {},
     setShadowsEnabled: () => {},
     getCameraAuthority: () => 'game',
     setCameraAuthority: () => {},

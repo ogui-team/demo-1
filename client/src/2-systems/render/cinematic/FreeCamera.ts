@@ -119,6 +119,42 @@ export class FreeCamera {
     sprint: false,
   };
 
+  /**
+   * Hold or release one movement axis from ANYWHERE — a key, or a held button
+   * on the touch pad.
+   *
+   * The touch bar's pad buttons hold: a press sets the axis, a release clears
+   * it, and the same `held` record the window keys write is what `update`
+   * reads — so a held button and a held key are indistinguishable to the
+   * movement code. The alternative (dispatching synthetic KeyboardEvents from
+   * the button) reaches the same record through a private listener, which is
+   * one more hop for the same state and breaks the moment the listener is
+   * passive. This is the public door the keys effectively already use.
+   */
+  setHeld(axis: string, held: boolean): void {
+    if (axis in this.held) {
+      (this.held as unknown as Record<string, boolean>)[axis] = held;
+    }
+  }
+
+  /**
+   * Turn the view by a drag delta, in pixels — the pad's look surface.
+   *
+   * Sign convention: dragging right turns right (positive dx), dragging down
+   * turns up-view... no — down drag looks DOWN is the usual camera convention
+   * and the one the mouse uses, so a positive dy looks down. The pitch clamp is
+   * applied inside `look`, not here, so 10 000 px of drag cannot flip the
+   * camera over the pole.
+   */
+  lookDelta(deltaX: number, deltaY: number): void {
+    this.look(deltaX, deltaY);
+  }
+
+  /** Current speed in m/s, for the bar's readout and the tests. */
+  getSpeed(): number {
+    return this.speed;
+  }
+
   private readonly onKeyDown = (event: KeyboardEvent): boolean => {
     if (!this.active) return false;
     let handled = true;
@@ -166,10 +202,22 @@ export class FreeCamera {
     // pointer is re-centred, and without this the camera snaps instead of turning.
     const dx = Math.max(-200, Math.min(200, event.movementX));
     const dy = Math.max(-200, Math.min(200, event.movementY));
-    this.yaw -= dx * MOUSE_SENSITIVITY;
-    this.pitch -= dy * MOUSE_SENSITIVITY;
-    this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch));
+    this.look(dx, dy);
   };
+
+  /**
+   * Turn by a pixel delta. THE ONE place yaw/pitch is written.
+   *
+   * Shared by the mouse (through `onMouseMove`, capped) and the touch pad's
+   * drag (through `lookDelta`) so both surfaces turn at the same rate, and
+   * both clamp pitch just short of the poles — 10 000 px of upward drag cannot
+   * flip the camera, which is what keeps "forward" meaning forward.
+   */
+  private look(deltaX: number, deltaY: number): void {
+    this.yaw -= deltaX * MOUSE_SENSITIVITY;
+    this.pitch -= deltaY * MOUSE_SENSITIVITY;
+    this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch));
+  }
 
   private readonly onWheel = (event: WheelEvent): void => {
     if (!this.active) return;
@@ -177,6 +225,22 @@ export class FreeCamera {
     const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
     this.speed = Math.max(MIN_SPEED, Math.min(MAX_SPEED, this.speed * factor));
   };
+
+  /**
+   * Scale the speed by a FACTOR — the touch bar's FASTER/SLOWER buttons and
+   * the wheel are the same step.
+   *
+   * A factor rather than a direction because that is what the wheel already
+   * computes (1.15 up, 1/1.15 down), and a button that invents its own step
+   * would make the two surfaces drift. Nonsense factors (0, negative,
+   * non-finite) are ignored rather than clamped to MIN/MAX — `nudgeSpeed(0)`
+   * means "no change", and multiplying by 0 would park the camera at the
+   * floor speed, which is a trap for a caller that means "unset".
+   */
+  nudgeSpeed(factor: number): void {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    this.speed = Math.max(MIN_SPEED, Math.min(MAX_SPEED, this.speed * factor));
+  }
 
   private readonly onPointerLockChange = (): void => {
     this.pointerLocked = typeof document !== 'undefined' && document.pointerLockElement !== null;
@@ -203,10 +267,6 @@ export class FreeCamera {
 
   isPointerLocked(): boolean {
     return this.pointerLocked;
-  }
-
-  getSpeed(): number {
-    return this.speed;
   }
 
   /**
@@ -248,7 +308,9 @@ export class FreeCamera {
     this.active = false;
     this.releaseAll();
     if (typeof document !== 'undefined' && document.pointerLockElement !== null) {
-      document.exitPointerLock();
+      // Optional call: jsdom and some embedded webviews have no pointer lock at
+    // all, and a demo entered from a test (or a kiosk) must not throw on exit.
+    document.exitPointerLock?.();
     }
   }
 
