@@ -608,9 +608,12 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   update(dt: number): void {
-    if (this.atmosphericSky) {
-      this.atmosphericSky.update(dt);
-    }
+    // The dome drives its own frame from the real game loop (`attach` is
+    // idempotent, so this is a no-op after the first frame). It used to be
+    // advanced by hand here with a delta — the coordinator's own `update` now
+    // takes absolute seconds and accumulates internally, so a delta handed to
+    // it read as an absolute time of ~0.016 s and the sky never moved.
+    this.atmosphericSky?.attach(onUpdate);
 
     // Every frame, ahead of everything else: a level group that is one frame behind
     // the origin is a visible pop, and this is a revision compare in the common case.
