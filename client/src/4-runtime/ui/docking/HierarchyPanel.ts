@@ -1,4 +1,5 @@
 import { EditorSelectionStore } from './EditorSelectionStore';
+import { editorInfo } from '../../4-runtime/editor/EditorLogger';
 
 interface HierarchyEntity {
   id: string;
@@ -35,6 +36,7 @@ interface HierarchyPanelOptions {
   reparentEntity?: (entityId: string, parentId: string | null) => boolean;
   ungroupEntity?: (entityId: string) => boolean;
   createFolder?: (parentId: string | null) => string | null;
+  exportSelectionAsPrefab?: (entityIds: string[], name?: string) => Promise<string | null>;
   setVisibility?: (entityId: string, visible: boolean, recursive: boolean) => boolean;
   setTransformLocked?: (entityId: string, locked: boolean, recursive: boolean) => boolean;
   renameEntity?: (entityId: string, newName: string) => boolean;
@@ -49,6 +51,7 @@ export class HierarchyPanel {
   private readonly reparentEntity?: (entityId: string, parentId: string | null) => boolean;
   private readonly ungroupEntity?: (entityId: string) => boolean;
   private readonly createFolder?: (parentId: string | null) => string | null;
+  private readonly exportSelectionAsPrefab?: (entityIds: string[], name?: string) => Promise<string | null>;
   private readonly setVisibility?: (entityId: string, visible: boolean, recursive: boolean) => boolean;
   private readonly setTransformLocked?: (entityId: string, locked: boolean, recursive: boolean) => boolean;
   private readonly renameEntity?: (entityId: string, newName: string) => boolean;
@@ -82,6 +85,7 @@ export class HierarchyPanel {
     this.reparentEntity = options.reparentEntity;
     this.ungroupEntity = options.ungroupEntity;
     this.createFolder = options.createFolder;
+    this.exportSelectionAsPrefab = options.exportSelectionAsPrefab;
     this.setVisibility = options.setVisibility;
     this.setTransformLocked = options.setTransformLocked;
     this.renameEntity = options.renameEntity;
@@ -675,6 +679,7 @@ export class HierarchyPanel {
     const actions: Array<{ id: string; label: string; enabled: boolean }> = [
       { id: 'toggle', label: hasChildren ? (isCollapsed ? 'Expand children' : 'Collapse children') : 'Collapse/Expand', enabled: hasChildren },
       { id: 'group', label: 'Group selected', enabled: this.selectedIds.size > 1 && !!this.groupSelected },
+      { id: 'exportPrefab', label: 'Export as Prefab', enabled: this.selectedIds.size > 0 && !!this.exportSelectionAsPrefab },
       { id: 'folder', label: 'Create child folder', enabled: !!target && !!this.createFolder },
       { id: 'ungroup', label: 'Ungroup', enabled: !!target && !!this.ungroupEntity },
       { id: 'rename', label: 'Rename', enabled: !!target },
@@ -712,6 +717,11 @@ export class HierarchyPanel {
           const groupId = this.groupSelected?.([...this.selectedIds]) ?? null;
           if (groupId) {
             this.selectionStore.selectEntity(groupId, 'Group');
+          }
+        } else if (action.id === 'exportPrefab') {
+          const name = await this.exportSelectionAsPrefab?.([...this.selectedIds]);
+          if (name) {
+            editorInfo?.('[HierarchyPanel] Exported selection as prefab:', { name });
           }
         } else if (action.id === 'ungroup') {
           this.ungroupEntity?.(targetId);
