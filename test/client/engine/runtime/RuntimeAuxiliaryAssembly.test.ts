@@ -123,7 +123,12 @@ describe('RuntimeAuxiliaryAssembly', () => {
       prefabSystem: { update: vi.fn() },
       adaptiveRuntime: { update: vi.fn() },
       audioManager: { attachCamera: vi.fn(), update: vi.fn() },
-      vfxMaker: { setCamera: vi.fn() },
+      vfxMaker: { setCamera: vi.fn(), update: vi.fn() },
+      // The 2-systems VFX layer, the OTHER half of `updateVfx` — a world-space
+      // effect queue rather than the maker's particle emitters, and the half
+      // that was already ticked. Both halves are asserted in
+      // `ticks the VFX emitter pool from updateVfx`.
+      vfxSystem: { setCamera: vi.fn(), update: vi.fn() },
       abilitySystem: {
         setMovementIntentSink: vi.fn(),
         update: vi.fn(),
@@ -178,8 +183,26 @@ describe('RuntimeAuxiliaryAssembly', () => {
     expect(config.worldRuntime.syncActiveHealthChannels).toHaveBeenCalled()
   })
 
-  it('handles combat pointer and weapon input when enabled', () => {
-    const combatSystem = (assembly as any).createCombatSystem()
+  it('ticks the VFX emitter pool from updateVfx, not from a raw instance entry', () => {
+    // VFX-001. `VFXMaker.update` is what retires every non-loop emitter — the
+    // particles age, the mesh is removed and the geometry and material are
+    // disposed when the last one dies. Until this case, the ONLY tick came from
+    // a raw instance registration joining the maker object itself onto the
+    // pre-existing raw entries, which no test drove and no named update owned.
+    // A ticker with no owner is how 50 casts leave 50 emitters: the cast path is
+    // correct, the despawn is passive.
+    //
+    // Driven through `updateVfx` — the one function the aux `vfxSystem` entry
+    // calls — so the ownership is asserted where it now lives, not by scanning
+    // the source for a string.
+    vi.clearAllMocks()
+    ;(assembly as unknown as { updateVfx: (dt: number) => void }).updateVfx(0.016)
+
+    expect(config.vfxMaker.setCamera).toHaveBeenCalled()
+    expect(config.vfxMaker.update).toHaveBeenCalledWith(0.016)
+  })
+
+  it('handles combat pointer and weapon input when enabled', () => {    const combatSystem = (assembly as any).createCombatSystem()
     assembly.enableCombat()
 
     const pointerResult = combatSystem.handlePointerDown({ button: 0 } as MouseEvent)

@@ -12,7 +12,7 @@ import type { GameModeManager } from '../../../2-systems/gameplay/game/GameModeM
 import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import { getTropicalHorrorArchetype } from '@engine/2-systems/ArchetypeDefinitions';
-import { applyFrontierPrimaryAttributes, applyHardcoreTag } from './AureliaCharacterProfileBinding';
+import { applyArchetypeSignatureAbility, applyFrontierPrimaryAttributes, applyHardcoreTag } from './AureliaCharacterProfileBinding';
 
 export interface KernelBridgeAdapter {
   getPlayerHandle(playerId: string): number | null;
@@ -109,6 +109,15 @@ export function ensurePlayerRuntimeState(
   const isLocalRuntimePlayer = !context.mpClientConnected
     ? playerId === context.localFreeplayPlayerId || playerId === localPlayerId
     : playerId === localPlayerId;
+
+  // The CLASS's signature ability, armed from the character sheet.
+  //
+  // Every other ability in the game is granted by an item, which is why this
+  // one was invisible: `signatureAbilityId` had no reader, so an Arcanist
+  // spawned without Frost Nova and nothing anywhere said so. It is granted via
+  // `grantClassAbility`, which re-arms on every item-grant rebuild, so picking
+  // up loot cannot take the class's own spell away.
+  applyArchetypeSignatureAbility(context.abilitySystem, playerId);
 
   if (isLocalRuntimePlayer) {
     context.stateManager.set(SCHEMA_PATHS.PLAYER_LOCAL_ARCHETYPE, archetype.id);

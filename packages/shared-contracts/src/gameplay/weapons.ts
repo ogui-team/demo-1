@@ -67,6 +67,26 @@ export interface WeaponDefinition {
    * default for everything that is not explicitly an automatic.
    */
   triggerMode?: WeaponTriggerMode;
+  /**
+   * Hold-to-draw, release-to-fire. Omitted means the weapon fires on the PRESS.
+   *
+   * A THIRD trigger shape, and it needs its own field rather than a `triggerMode`
+   * member: `semi` and `auto` both describe what holding the button does to a
+   * weapon that fires on press, and a bow is not that — holding the button
+   * draws the string and the shot leaves on release. Encoding it as a fire mode
+   * would fold "when does the shot leave" into "how is the shot delivered",
+   * which is the distinction `FireMode`'s own docblock exists to keep.
+   *
+   * READ by `WeaponSystem`: `setTriggerHeld(true)` begins a draw instead of a
+   * shot, `update` advances it, and the release fires — provided the draw
+   * reached `drawTime`. A release before that is a snap-shot: the string is let
+   * down and nothing is spent, which is the whole risk/reward of the shape.
+   *
+   * `drawTime` is in SECONDS, like every other time on this table.
+   */
+  charge?: {
+    drawTime: number;
+  };
   maxDurability?: number;
   pickupPrefab?: string;
   projectileAssetKey?: string;
@@ -948,6 +968,12 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     reserveAmmoCap: 40,
     initialReserveAmmo: 15,
     autoReload: true,
+    // HOLD-TO-DRAW, RELEASE-TO-FIRE. The bow is the only weapon in the table
+    // with a draw, and it is why holding the button does not shoot: the press
+    // starts the draw, the release looses the arrow. 0.45 s is long enough to
+    // read as a bow and short enough that a snap-shot is a real mistake rather
+    // than a punishment.
+    charge: { drawTime: 0.45 },
     projectile: { speed: 46, lifetime: 2.6, radius: 0.1, gravityScale: 0.55 },
     inventorySlot: 1,
     pickupPrefab: 'pickup_weapon_quetzal_bow',
@@ -1008,11 +1034,32 @@ const DEFAULT_WEAPON_ID = 'pistol';
 const COMBAT_ITEM_ID_ALIASES: Readonly<Record<string, string>> = {
   // The catalog calls the assault rifle 'rifle_ar'; the preset is 'rifle'.
   rifle_ar: 'rifle',
+
   // Legacy melee id with no preset. Both resolve to the same ritual blade the
   // view model already renders.
   knife: 'macuahuitl',
-};
 
+  // The frontier drop table's bow, aliased to the longbow. `weapon_bow` is the
+  // id the tables emit and the catalog carries; `quetzalBow` is the weapon that
+  // actually exists — a model, a hold-to-draw, an arrow. Without this line the
+  // drop registered nothing: `giveWeapon('bow')` found no definition, the
+  // toolbar resolved the id to null, and the player picked up a bag row that
+  // could not fire, could not draw and held no model. Two writers of one
+  // vocabulary, and the failure at every layer was "unknown item", which is a
+  // normal return value.
+  //
+  // Resolves to a preset BEFORE this table is consulted, so a real `bow` preset
+  // retires this line by simply existing.
+  bow: 'quetzalBow',
+
+  // The frontier drop table's scimitar, same situation: a catalog id with no
+  // preset, aliased to the sword the view model already renders. A scimitar
+  // with its own model and its own feel row is the art lane's call — until
+  // then the honest options are a curved sword that works or a curved sword
+  // that can never be swung, and the drop table already made its choice about
+  // which one players should meet.
+  scimitar: 'longsword',
+};
 /**
  * Resolves an inventory item id to a `WEAPON_PRESETS` key, or null.
  *

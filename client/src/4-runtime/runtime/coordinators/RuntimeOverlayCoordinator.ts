@@ -107,6 +107,18 @@ interface RuntimeOverlayCoordinatorConfig {
   createUiCompositionCoordinator: () => UICompositionCoordinator | Promise<UICompositionCoordinator>;
   auxiliaryAssemblyRef: () => RuntimeAuxiliaryAssembly;
   worldRuntime: ClientWorldRuntimeCoordinator;
+  /**
+   * The mount system, for the console's `/mount` command. Optional: every
+   * non-frontier mode runs without one, and `/mount` says so rather than
+   * throwing at registration time.
+   */
+  mountSystem?: {
+    toggle(): 'summon' | 'dismiss' | 'disabled' | 'refused';
+    summon(): boolean;
+    dismiss(): boolean;
+    isMounted(): boolean;
+    getVariant(): string | null;
+  } | null;
 }
 
 export class RuntimeOverlayCoordinator {
@@ -413,6 +425,7 @@ export class RuntimeOverlayCoordinator {
           getReplaySessionId: () => this.config.mpClient.roomId || `session_${Engine.time.now()}`,
           engineGameModes: this.config.engineGameModes,
           networkSyncSystem: this.config.networkSyncSystem,
+          mountSystem: this.config.mountSystem,
           statusMovementDebug: {
             togglePanel: () => {
               void this.ensureStatusMovementDebugPanel().then((panel) => {

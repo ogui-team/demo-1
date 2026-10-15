@@ -234,6 +234,42 @@ export function applyHardcoreTag(abilities: AbilitySystem, playerId: string): bo
   return false;
 }
 
+/**
+ * The CLASS's signature ability, armed into the GAS input path.
+ *
+ * THE BUG THIS FIXES
+ * ------------------
+ * `FRONTIER_ARCHETYPES[*].signatureAbilityId` was authored data with no reader
+ * anywhere in the tree. The docblock that introduced it says the archetype is
+ * "the source of truth for what a class can do", and nothing ever asked it
+ * what the class could DO: abilities are granted by items, and no item grants
+ * Frost Nova. So an Arcanist spawned with the right weapons and a
+ * character sheet that named a spell they never had — and the actionbar had no
+ * ability channel to show one in.
+ *
+ * The actionbar is grid/ability-fed through `ToolbarSystem` →
+ * `AbilitySystem.resolveInput` → armed entries, so the honest route into it is
+ * the ability layer's own public `grantClassAbility`, which is what makes the
+ * ability answer the primary press at `INPUT_PRIORITY.primaryAbility`. The
+ * equipped staff stays the fallback for the same press, which is the existing
+ * behaviour when an armed ability is on cooldown.
+ *
+ * Called from `ensurePlayerRuntimeState`, the single place every player passes
+ * through. Returns false when there is no sheet (a player who never opened the
+ * creation screen spawns as the default archetype's class and gets its
+ * signature) or when the registry does not know the ability.
+ */
+export function applyArchetypeSignatureAbility(
+  abilities: AbilitySystem,
+  playerId: string,
+): boolean {
+  const profile = loadFrontierCharacterProfile();
+  if (!profile) return false;
+  const archetype = FRONTIER_ARCHETYPES[profile.archetypeId];
+  if (!archetype?.signatureAbilityId) return false;
+  return abilities.grantClassAbility(playerId, archetype.signatureAbilityId);
+}
+
 /** Merges tag lists, de-duplicating. Neither input is mutated. */
 function mergeConditionTags(
   base: string[] | undefined,

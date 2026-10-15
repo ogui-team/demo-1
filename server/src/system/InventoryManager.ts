@@ -132,30 +132,89 @@ function saveToDisk(inv: GridInventory): void {
   }
 }
 
-/** Build a default starter inventory with a few items for first-time players. */
-function makeDefaultInventory(playerId: string): GridInventory {
+/**
+ * Build the default starter inventory with the CLASS's own kit in it.
+ *
+ * `classLoadout` is the player's spawn equipment — the archetype's
+ * auto-equip start items, which `resolvePlayerArchetypeRuntimeState` derived
+ * from the character sheet and `SpawnSystem` no longer overwrites. They are
+ * `weapon_`-prefixed by this function, because the grid speaks catalog ids and
+ * the archetype's sheet speaks bare weapon ids.
+ *
+ * WHAT THIS REPLACES: a pistol + knife for EVERYBODY. The kit was authored once
+ * for a game with no classes; with three archetypes it is what made "class
+ * selection does not affect my starting loadout" true in the live game, because
+ * the first inventory a player ever received was the generic one and the class
+ * kit never arrived. The archetype's own weapon is EQUIPPED, not merely present,
+ * because `buildOfflineInventory`/the toolbar equip the first weapon row and the
+ * player should spawn holding their class's weapon.
+ *
+ * Ids the catalog cannot resolve are SKIPPED, not defaulted. A starter kit that
+ * silently substitutes a pistol for the staff is the same defect with better
+ * manners: the player sees a weapon they did not choose and no way to tell that
+ * the one they did choose was refused.
+ */
+function makeDefaultInventory(playerId: string, classLoadout: readonly string[] = []): GridInventory {
+  const classWeapons = classLoadout
+    .map((weaponId) => (weaponId.startsWith('weapon_') ? weaponId : `weapon_${weaponId}`))
+    .filter((itemId) => CATALOG_MAP.has(itemId));
+
   const items: GridItem[] = [
     // Two small health potions at (0,0) — 1×2 each
     // ─ TIER 0D: Use deterministic instance IDs ─
     { instanceId: makeDeterministicInstanceId(playerId, 0, 'health_potion_sm'), itemId: 'health_potion_sm', gridX: 0, gridY: 0, quantity: 2, equipped: false },
-    // Pistol at (2,0) — 2×1
-    { instanceId: makeDeterministicInstanceId(playerId, 1, 'weapon_pistol'), itemId: 'weapon_pistol',   gridX: 2, gridY: 0, quantity: 1, equipped: true  },
-    // Knife at (4,0) — 1×2
-    { instanceId: makeDeterministicInstanceId(playerId, 2, 'weapon_knife'), itemId: 'weapon_knife',    gridX: 4, gridY: 0, quantity: 1, equipped: false },
-    // Pistol ammo at (5,0) — 1×1
-    { instanceId: makeDeterministicInstanceId(playerId, 3, 'ammo_9mm'), itemId: 'ammo_9mm',        gridX: 5, gridY: 0, quantity: 2, equipped: false },
-    // Stim pack at (6,0) — 1×1
-    { instanceId: makeDeterministicInstanceId(playerId, 4, 'stim_pack'), itemId: 'stim_pack',       gridX: 6, gridY: 0, quantity: 3, equipped: false },
+    // Stim pack — 1×1
+    { instanceId: makeDeterministicInstanceId(playerId, 4, 'stim_pack'), itemId: 'stim_pack', gridX: 6, gridY: 0, quantity: 3, equipped: false },
   ];
+
+  // The class weapons, or the generic pistol-and-knife pair when there is no
+  // class kit (a player who never opened the creation screen spawns on the
+  // default archetype, whose kit the caller passes down anyway).
+  const starterWeapons = classWeapons.length > 0
+    ? classWeapons
+    : ['weapon_pistol', 'weapon_knife', 'ammo_9mm'];
+
+  // Left-to-right on each row, wrapping when the next weapon is wider than what
+  // is left. Simple rather than `canPlace`-driven on purpose: these are five
+  // authored rows in a 10-wide grid, and a general placement search over a
+  // starter kit is machinery the layout does not need.
+  let cursorX = 0;
+  let cursorY = 0;
+  let rowHeight = 1;
+  for (const itemId of starterWeapons) {
+    const def = CATALOG_MAP.get(itemId);
+    if (!def) continue;
+    if (cursorX + def.gridW > GRID_COLS) {
+      cursorX = 0;
+      cursorY += rowHeight;
+      rowHeight = 1;
+    }
+    items.push({
+      instanceId: makeDeterministicInstanceId(playerId, items.length, itemId),
+      itemId,
+      gridX: cursorX,
+      gridY: cursorY,
+      quantity: 1,
+      equipped: false,
+    });
+    cursorX += def.gridW;
+    rowHeight = Math.max(rowHeight, def.gridH);
+  }
+
+  const equippedWeapon = starterWeapons[0] ?? 'weapon_pistol';
+  const equippedInstance =
+    items.find((it) => it.itemId === equippedWeapon)?.instanceId ?? null;
+  for (const it of items) it.equipped = it.instanceId === equippedInstance;
+
   return {
     playerId,
     cols: GRID_COLS,
     rows: GRID_ROWS,
     items,
-    equipment: { weapon: items[1].instanceId },
-    equippedWeapon: items[1].instanceId,
-    equippedArmor:  null,
-    toolbarPins:    {},
+    equipment: equippedInstance ? { weapon: equippedInstance } : {},
+    equippedWeapon: equippedInstance,
+    equippedArmor: null,
+    toolbarPins: {},
     version: 1,
   };
 }
@@ -315,14 +374,28 @@ export class InventoryManager {
 
   // ── Retrieval ────────────────────────────────────────────────────────────
 
-  /** Load from disk or create a default inventory. */
-  getOrCreate(playerId: string): GridInventory {
+  /**
+   * Load from disk, or create a default inventory seeded with the class kit.
+   *
+   * `classLoadout` is only consulted for a FIRST-TIME player — the one branch
+   * that builds a fresh document. A returning player's inventory comes off
+   * disk, and their class kit is not re-applied on every join: they may have
+   * sold the staff, and re-granting it would take away the one decision that
+   * matters about an item they own. What a returning player gets on a NEW
+   * character is decided by the caller, and the honest place to change a
+   * character's kit is the character screen, not the join handler.
+   */
+  getOrCreate(playerId: string, classLoadout?: readonly string[]): GridInventory {
     const cached = this.cache.get(playerId);
     if (cached) return cached;
 
     const loaded = loadFromDisk(playerId);
     if (!loaded) {
-      const fresh = makeDefaultInventory(playerId);
+      // Deliberately NOT saved here, as it never was: the document is written
+      // by its first mutation. Saving at creation would double `diskWriteCount`
+      // for every fresh player and — worse — make "created" indistinguishable
+      // from "changed" in the one diagnostic that counts writes.
+      const fresh = makeDefaultInventory(playerId, classLoadout);
       this.cache.set(playerId, fresh);
       return fresh;
     }

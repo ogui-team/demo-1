@@ -66,6 +66,14 @@ interface WeaponPresentationWeaponAdapter {
    * the same.
    */
   isInstanceCorrupted?(playerId: string, instanceId: string): boolean | undefined;
+  /**
+   * The held weapon's draw progress, 0..1. Non-charge weapons report 0.
+   *
+   * Optional for the same reason as the enhancement readers, and `?? 0` here
+   * costs only the draw pose: without it the bow sits at rest and fires
+   * correctly, it just never pulls back. The REAL WeaponSystem implements it.
+   */
+  getChargeFraction?(playerId: string): number;
 }
 
 /**
@@ -298,6 +306,14 @@ export class WeaponPresentationSystem {
   private readonly modelFactory: WeaponViewModelFactory;
   /** The build currently parented to the view model root, if any. */
   private mountedBuild: WeaponViewModelBuild | null = null;
+  /**
+   * The held bow's string group, cached by name for the draw pose.
+   *
+   * `null` for every weapon that is not a bow, and cleared on every equip so a
+   * stale group from a previous life can never be animated. See
+   * {@link updateBowDraw}.
+   */
+  private bowString: THREE.Object3D | null = null;
   /**
    * Last (build, plus level) the accent ladder was written for.
    *
@@ -1717,8 +1733,14 @@ export class WeaponPresentationSystem {
     if (this.mountedBuild) {
       this.viewModelRoot.remove(this.mountedBuild.root);
     }
+
     this.viewModelRoot.add(build.root);
     this.mountedBuild = build;
+    // The draw pose's cached string dies with the weapon it belonged to. A bow
+    // swapped for a pistol and back would otherwise re-use the FIRST bow's
+    // string, which is a detached node: the draw would animate an object that
+    // is no longer in the scene.
+    this.bowString = null;
     // Re-point the tracer / flash / glow marker at this weapon's own muzzle.
     this.muzzleAnchor = build.muzzleAnchor;
 
@@ -2061,7 +2083,52 @@ export class WeaponPresentationSystem {
     // permanently running roll is clearly visible on a held weapon, and a
     // standing player must see nothing move.
     if (build) build.root.rotation.z = Math.sin(this._walkPhase) * 0.02 * moveEnvelope;
+
+    // ── DRAW: the bow's string and nocked arrow pull back while the player holds ──
+    //
+    // Driven by the weapon system's charge fraction rather than by this system
+    // counting seconds, so the animation and the shot leave from the same
+    // `chargeTime` and cannot disagree. The whole visual is 12 cm of translate
+    // plus 0.25 rad of roll: enough to read as a bow being drawn, small enough
+    // that it cannot push the model through the camera.
+    const draw = this.weaponSystem.getChargeFraction?.(this.getLocalPlayerId() ?? '') ?? 0;
+    this.updateBowDraw(draw);
+
     this.viewModelRoot.updateMatrixWorld(true);
+  }
+
+  /**
+   * Applies the draw pose to the held bow, if the held weapon has one.
+   *
+   * The string group is resolved LAZILY and cached by name: resolving it every
+   * frame would be a `getObjectByName` walk of the whole viewmodel at 60 Hz,
+   * and caching it at equip time instead of looking it up on demand is what
+   * keeps this to one map read. Only bows pass `draw > 0`, so every other
+   * weapon costs the null check.
+   *
+   * The arrow is a CHILD of the string group (see `buildBow`), so it travels
+   * with the string for free — one transform, not two to keep in sync.
+   */
+  private updateBowDraw(draw: number): void {
+    if (draw <= 0) {
+      if (this.bowString) this.bowString.position.x = 0;
+      return;
+    }
+    if (!this.bowString) {
+      const build = this.viewModelRoot.getObjectByName('bowString');
+      // `?? this.viewModelRoot` would silently make the "string" the whole
+      // viewmodel: the draw offset would then move the entire bow instead of
+      // the string, and nothing would look wrong about it.
+      if (!build) return;
+      this.bowString = build;
+    }
+    // Ease-out: the first half of the draw is fast to the eye, the last few
+    // centimetres are what sells the tension, so they take the most time.
+    const eased = 1 - (1 - draw) * (1 - draw);
+    this.bowString.position.x = 0.12 * eased;
+    this.bowString.parent?.traverse((object) => {
+      if (object.name === 'nockedArrow') object.position.z = -0.02 * eased;
+    });
   }
 
   private updateTracers(dt: number): void {

@@ -1651,9 +1651,12 @@ export class AureliaFrontierRuntimeDirector {
     const weaponSystem = this.config.worldRuntime.getWeaponSystem();
 
     if (entry.kind === 'item' && entry.itemId.startsWith('weapon_')) {
-      const bare = entry.itemId.replace(/^weapon_/, '');
-      if (weaponSystem.giveWeapon(playerId, bare, -1)) {
-        weaponSystem.equip(playerId, bare);
+      // The item id, as bought. `WeaponSystem` resolves grid vocabulary to a
+      // definition key itself, so this no longer strips the prefix on the
+      // assumption that the remainder is a preset — the assumption that made
+      // every id the alias table exists for ungrantable.
+      if (weaponSystem.giveWeapon(playerId, entry.itemId, -1)) {
+        weaponSystem.equip(playerId, entry.itemId);
       }
     }
 
@@ -2242,6 +2245,13 @@ export class AureliaFrontierRuntimeDirector {
    * the weapon they were carrying would be back in the bag with no way to tell
    * that anything had happened. Equipping stays the player's decision, through
    * the toolbar.
+   *
+   * THE ITEM ID IS PASSED THROUGH AS IT ARRIVED. This method used to strip the
+   * `weapon_` prefix itself, on the assumption that what followed was a preset
+   * key — the assumption that made a dropped `weapon_bow` ungrantable, because
+   * `bow` is not a preset and `quetzalBow` is. `WeaponSystem.toDefinitionKey`
+   * owns that resolution now, for the vendor path, this path, the skill grant
+   * and the console command at once.
    */
   private registerLootedWeapon(itemId: string): void {
     if (!itemId.startsWith('weapon_')) return;
@@ -2249,11 +2259,7 @@ export class AureliaFrontierRuntimeDirector {
     if (!playerId) return;
     const weaponSystem = this.config.worldRuntime.getWeaponSystem();
     if (!weaponSystem) return;
-    // Same call shape as the vendor grant. A non-weapon never reaches this: the
-    // guard above is the discriminator, and the loot table's melee entries are
-    // bare preset keys rather than `weapon_` ids, so they are correctly skipped
-    // and need the vendor path instead.
-    weaponSystem.giveWeapon(playerId, itemId.replace(/^weapon_/, ''), -1);
+    weaponSystem.giveWeapon(playerId, itemId, -1);
   }
 
   // ── Public job API (admin panel + future quest hooks) ─────────────────

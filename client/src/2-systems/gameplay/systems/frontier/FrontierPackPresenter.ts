@@ -202,8 +202,14 @@ function resolvePrefabMesh(prefabName: string, targetHeight: number): THREE.Obje
 }
 
 export interface FrontierPackPresenterOptions {
-  scene: THREE.Scene;
-  entityRoot?: THREE.Group | null;
+  /**
+   * The parent mob meshes are added to — the engine SCENE, or the `entityRoot`
+   * group inside it. Only `add`/`remove` is ever performed, which is why this
+   * is an `Object3D` and not a `Scene`: the bootstrap hands over whichever of
+   * the two it resolved.
+   */
+  scene: THREE.Object3D;
+  entityRoot?: THREE.Object3D | null;
   /** Shared geometry, built once. Every mob mesh reuses it. */
   boxGeometry?: THREE.BufferGeometry;
   /** Base emissive tint so a mob is legible against dark ground. */
@@ -422,7 +428,7 @@ function slotKey(index: number, generation: number): number {
  * this one's lifetime is exactly "between the first and last pack snapshot".
  */
 export class FrontierPackPresenter {
-  private readonly scene: THREE.Scene;
+  private readonly scene: THREE.Object3D;
   private readonly entityRoot: THREE.Object3D;
   private readonly boxGeometry: THREE.BufferGeometry;
   private readonly baseColor: number;

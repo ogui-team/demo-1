@@ -117,6 +117,50 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#181828', symbol: 'SMG',
   },
 
+  // ── Frontier archetype kit ────────────────────────────────────────────────
+  //
+  // The five class start items, mirrored from the client's
+  // `FALLBACK_ITEM_CATALOG` (grid sizes and colours match; ids and labels are
+  // the contract).
+  //
+  // They were MISSING here, and that is one half of why every class spawned
+  // with pistol + knife: `makeDefaultInventory` builds the starter grid from
+  // THIS catalog, and `giveItem`/`giveInstance` refuse an id it does not
+  // resolve. An Arcanist's `spiritSwarmStaff` was therefore ungrantable
+  // server-side — the client knew the item, the server did not, and the kit the
+  // character sheet promised never reached the bag. The client already had all
+  // five rows (see `FrontierLootCatalogSuite`'s ids-in-both rule); this is the
+  // server catching up, which is the same direction the `frontier_elixir` fix
+  // took.
+  {
+    id: 'weapon_spiritSwarmStaff', label: 'Spirit-Swarm Staff', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'Hex staff that releases spiteful swarms through the canopy.',
+    stats: { damage: 28, range: 16, rateOfFire: 2 },
+    color: '#162212', symbol: 'SWS',
+  },
+  {
+    id: 'weapon_shortsword', label: 'Frontier Shortsword', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'Balanced one-handed blade. Reliable in close quarters.',
+    stats: { damage: 40, range: 3, rateOfFire: 2 },
+    color: '#2a3038', symbol: 'SWD',
+  },
+  {
+    id: 'weapon_macuahuitl', label: 'Macuahuitl', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'Volcanic-edged ritual blade for brutal close combat.',
+    stats: { damage: 55, range: 3, rateOfFire: 1 },
+    color: '#24120d', symbol: 'MAC',
+  },
+  {
+    id: 'weapon_poisonBlowgun', label: 'Poison Blowgun', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'Silent toxin launcher favored by the jungle stalkers.',
+    stats: { damage: 18, range: 18, rateOfFire: 1 },
+    color: '#102016', symbol: 'PBG',
+  },
+
   // ── Armor ─────────────────────────────────────────────────────────────────
   // `equipment` is what separates these from the coarse `type: 'armor'` the rest
   // of the catalog still uses. Two pieces share that type and occupy different
@@ -319,10 +363,263 @@ export const ITEM_CATALOG: CatalogItem[] = [
   },
   {
     id: 'weapon_bow', label: 'Longbow', type: 'weapon', equipment: 'weapon',
+    gridW: 3, gridH: 1, maxStack: 1,
+    description: 'Long-range bow with high damage per shot.',
+    stats: { damage: 60, range: 40, rateOfFire: 1 },
+    color: '#3a2a1a', symbol: 'BW',
+  },
+
+  // The canonical id for that same bow, present here so the server and the
+  // client's fallback catalog agree — the client row has existed since the
+  // loot expansion, and `resolveCombatWeaponKey('weapon_quetzalBow')` resolves
+  // to the `quetzalBow` preset without an alias because the id IS the key.
+  //
+  // A drop that arrives under either id now registers the same weapon. The
+  // two rows above and this one are three names for one longbow, which is one
+  // more than a shared contract should carry; see the `bow` alias in
+  // `COMBAT_ITEM_ID_ALIASES` for why the legacy ids are kept rather than
+  // rewritten out of the drop tables.
+  {
+    id: 'weapon_quetzalBow', label: 'Quetzal Recurve Bow', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'The only thing here that answers a problem before it arrives.',
+    stats: { damage: 42, range: 30, rateOfFire: 1 },
+    color: '#4f5a3a', symbol: 'QZB',
+  },
+
+  // ── The rest of the weapon presets ─────────────────────────────────────────
+  //
+  // Rows for the presets that had none, in the same shape the client's fallback
+  // catalog already carries, so a drop or a grid write of ANY preset id
+  // resolves on the server rather than being refused. `type`/`equipment` are
+  // what the grid validates; `stats` is display only — the firing numbers come
+  // from the preset, as the file header says.
+  //
+  // The ids are the preset key verbatim, so none of these needs an alias: the
+  // resolver strips the prefix and finds the key on the first pass.
+  {
+    id: 'weapon_burstRifle', label: 'Burst Rifle', type: 'weapon', equipment: 'weapon',
+    gridW: 4, gridH: 2, maxStack: 1,
+    description: 'Three-round bursts with full-auto behaviour.',
+    stats: { damage: 20, range: 65, rateOfFire: 8 },
+    color: '#1a2028', symbol: 'BRF',
+  },
+  {
+    id: 'weapon_grenadeLauncher', label: 'Grenade Launcher', type: 'weapon', equipment: 'weapon',
+    gridW: 3, gridH: 3, maxStack: 1,
+    description: 'Lobbed explosives with a generous arc.',
+    stats: { damage: 70, range: 32, rateOfFire: 1 },
+    color: '#2a2418', symbol: 'GL',
+  },
+  {
+    id: 'weapon_flareGun', label: 'Flare Gun', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Signals allies and burns what it hits.',
+    stats: { damage: 52, range: 40, rateOfFire: 1 },
+    color: '#2a1a10', symbol: 'FLR',
+  },
+  {
+    id: 'weapon_longsword', label: 'Longsword', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 4, maxStack: 1,
+    description: 'Two-handed reach with a committed swing.',
+    stats: { damage: 46, range: 3, rateOfFire: 1 },
+    color: '#20242c', symbol: 'LS',
+  },
+  {
+    id: 'weapon_revolver', label: 'Revolver', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'Heavy sidearm, six generous rounds.',
+    stats: { damage: 34, range: 30, rateOfFire: 2 },
+    color: '#201c18', symbol: 'REV',
+  },
+  {
+    id: 'weapon_machinePistol', label: 'Machine Pistol', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'One-handed spray with a loud opinion.',
+    stats: { damage: 20, range: 25, rateOfFire: 9 },
+    color: '#181c20', symbol: 'MP',
+  },
+  {
+    id: 'weapon_repeater', label: 'Repeater', type: 'weapon', equipment: 'weapon',
+    gridW: 4, gridH: 2, maxStack: 1,
+    description: 'Lever-action carbine, fast between shots.',
+    stats: { damage: 28, range: 60, rateOfFire: 5 },
+    color: '#1a2028', symbol: 'REP',
+  },
+  {
+    id: 'weapon_marksmanRifle', label: 'Marksman Rifle', type: 'weapon', equipment: 'weapon',
+    gridW: 4, gridH: 2, maxStack: 1,
+    description: 'Semi-auto precision at mid range.',
+    stats: { damage: 42, range: 80, rateOfFire: 3 },
+    color: '#181c22', symbol: 'MR',
+  },
+  {
+    id: 'weapon_scatterGun', label: 'Scatter Gun', type: 'weapon', equipment: 'weapon',
+    gridW: 4, gridH: 2, maxStack: 1,
+    description: 'Wide spread of light pellets.',
+    stats: { damage: 26, range: 18, rateOfFire: 2 },
+    color: '#1e1a20', symbol: 'SCR',
+  },
+  {
+    id: 'weapon_autoShotgun', label: 'Auto Shotgun', type: 'weapon', equipment: 'weapon',
+    gridW: 4, gridH: 2, maxStack: 1,
+    description: 'Sustained close-quarters punishment.',
+    stats: { damage: 24, range: 16, rateOfFire: 5 },
+    color: '#1e1a20', symbol: 'ASG',
+  },
+  {
+    id: 'weapon_nailgun', label: 'Nailgun', type: 'weapon', equipment: 'weapon',
+    gridW: 4, gridH: 2, maxStack: 1,
+    description: 'Drives nails at an unhelpful speed.',
+    stats: { damage: 22, range: 30, rateOfFire: 8 },
+    color: '#201c18', symbol: 'NG',
+  },
+  {
+    id: 'weapon_arcProjector', label: 'Arc Projector', type: 'weapon', equipment: 'weapon',
+    gridW: 3, gridH: 3, maxStack: 1,
+    description: 'Thrown arcs that leap between targets.',
+    stats: { damage: 30, range: 26, rateOfFire: 4 },
+    color: '#181828', symbol: 'ARC',
+  },
+  {
+    id: 'weapon_flamethrower', label: 'Flamethrower', type: 'weapon', equipment: 'weapon',
+    gridW: 4, gridH: 3, maxStack: 1,
+    description: 'A cone of flame and nowhere to hide.',
+    stats: { damage: 18, range: 14, rateOfFire: 10 },
+    color: '#2a1810', symbol: 'FT',
+  },
+  {
+    id: 'weapon_plasmaCarbine', label: 'Plasma Carbine', type: 'weapon', equipment: 'weapon',
+    gridW: 4, gridH: 2, maxStack: 1,
+    description: 'Charged bolts that arrive hot.',
+    stats: { damage: 34, range: 55, rateOfFire: 6 },
+    color: '#141c28', symbol: 'PLC',
+  },
+  {
+    id: 'weapon_warScythe', label: 'War Scythe', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 4, maxStack: 1,
+    description: 'A reaping arc with a long shadow.',
+    stats: { damage: 48, range: 4, rateOfFire: 1 },
+    color: '#1c2020', symbol: 'WS',
+  },
+  {
+    id: 'weapon_glaive', label: 'Glaive', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 4, maxStack: 1,
+    description: 'A blade on a long pole, for keeping distance.',
+    stats: { damage: 46, range: 5, rateOfFire: 1 },
+    color: '#1c2020', symbol: 'GV',
+  },
+  {
+    id: 'weapon_boneCudgel', label: 'Bone Cudgel', type: 'weapon', equipment: 'weapon',
     gridW: 2, gridH: 3, maxStack: 1,
-    description: 'Draws further than any handgun reaches.',
-    stats: { damage: 55, range: 50, rateOfFire: 1 },
-    color: '#1a2018', symbol: 'BOW',
+    description: 'Crude, heavy, and bluntly effective.',
+    stats: { damage: 44, range: 3, rateOfFire: 2 },
+    color: '#201c18', symbol: 'BCL',
+  },
+  {
+    id: 'weapon_stoneHammer', label: 'Stone Hammer', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'Slow, heavy, and it lands.',
+    stats: { damage: 62, range: 3, rateOfFire: 1 },
+    color: '#242018', symbol: 'SH',
+  },
+  {
+    id: 'weapon_karambit', label: 'Karambit', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A tiger claw, held backwards.',
+    stats: { damage: 26, range: 2, rateOfFire: 5 },
+    color: '#201c1c', symbol: 'KRB',
+  },
+  {
+    id: 'weapon_spiritLantern', label: 'Spirit Lantern', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 2, maxStack: 1,
+    description: 'A caged light that answers spells.',
+    stats: { damage: 28, range: 16, rateOfFire: 2 },
+    color: '#181c20', symbol: 'SL',
+  },
+  {
+    id: 'weapon_boneCaster', label: 'Bone Caster', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'A spellcaster that spits what it reads.',
+    stats: { damage: 30, range: 18, rateOfFire: 2 },
+    color: '#201c18', symbol: 'BC',
+  },
+  {
+    id: 'weapon_shortswordDawn', label: 'Shortsword of Dawn', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'A short blade with the morning in it.',
+    stats: { damage: 38, range: 3, rateOfFire: 2 },
+    color: '#22221c', symbol: 'SD',
+  },
+  {
+    id: 'weapon_bastardSword', label: 'Bastard Sword', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 4, maxStack: 1,
+    description: 'Long enough for two hands, short enough for one.',
+    stats: { damage: 44, range: 3, rateOfFire: 1 },
+    color: '#20222a', symbol: 'BS',
+  },
+  {
+    id: 'weapon_runicAxe', label: 'Runic Axe', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'Carved with a warning nobody read.',
+    stats: { damage: 52, range: 3, rateOfFire: 1 },
+    color: '#221c1a', symbol: 'RA',
+  },
+  {
+    id: 'weapon_halberdEclipse', label: 'Halberd Eclipse', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 4, maxStack: 1,
+    description: 'A polearm with a dark edge.',
+    stats: { damage: 50, range: 5, rateOfFire: 1 },
+    color: '#1a1c22', symbol: 'HE',
+  },
+  {
+    id: 'weapon_warHammer', label: 'War Hammer', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'Armour is a suggestion it ignores.',
+    stats: { damage: 64, range: 3, rateOfFire: 1 },
+    color: '#241f18', symbol: 'WH',
+  },
+  {
+    id: 'weapon_jadeDagger', label: 'Jade Dagger', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Quick, light, and quick again.',
+    stats: { damage: 24, range: 2, rateOfFire: 5 },
+    color: '#182020', symbol: 'JD',
+  },
+  {
+    id: 'weapon_cenoteScythe', label: 'Cenote Scythe', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 4, maxStack: 1,
+    description: 'Reaches through water and armour.',
+    stats: { damage: 46, range: 4, rateOfFire: 1 },
+    color: '#1a2020', symbol: 'CS',
+  },
+  {
+    id: 'weapon_sunDiscGlaive', label: 'Sun-Disc Glaive', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 4, maxStack: 1,
+    description: 'A disc that remembers the sun.',
+    stats: { damage: 48, range: 5, rateOfFire: 1 },
+    color: '#221e18', symbol: 'SDG',
+  },
+  {
+    id: 'weapon_jungleCrossbow', label: 'Jungle Crossbow', type: 'weapon', equipment: 'weapon',
+    gridW: 3, gridH: 2, maxStack: 1,
+    description: 'A quiet bolt through the canopy.',
+    stats: { damage: 44, range: 45, rateOfFire: 1 },
+    color: '#1c2018', symbol: 'JCB',
+  },
+  {
+    id: 'weapon_fireStaff', label: 'Fire Staff', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'A caster staff with a short temper.',
+    stats: { damage: 36, range: 22, rateOfFire: 2 },
+    color: '#221814', symbol: 'FS',
+  },
+  {
+    id: 'weapon_soulLanternMace', label: 'Soul-Lantern Mace', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 3, maxStack: 1,
+    description: 'A mace that carries what it has taken.',
+    stats: { damage: 56, range: 3, rateOfFire: 1 },
+    color: '#201c24', symbol: 'SLM',
   },
   {
     id: 'armor_leather', label: 'Leather Armour', type: 'armor', equipment: 'armor',
