@@ -230,11 +230,10 @@ export class PS1RenderingPipeline {
    *
    * THE FIRST-PERSON LAYER IS Drawn HERE, NOT IN `Renderer.render()`.
    *
-   * `Renderer.render()` looks like the frame, but it is not: the render loop
-   * registered in `EngineBootstrapCore` calls this method (or the CrunchyModern
-   * branch) directly, and never goes through it. Wiring the viewmodel pass into
-   * `Renderer.render()` alone would compile, type-check, and never draw a single
-   * weapon.
+   * The render loop registered in `EngineBootstrapCore` calls this method
+   * directly and never goes through `Renderer.render()`. Wiring the viewmodel
+   * pass into `Renderer.render()` alone would compile, type-check, and never
+   * draw a single weapon.
    *
    * Placement in each branch is the same and is not negotiable: immediately
    * after the 3D world, immediately before the 2D passes. The 2D passes clear
@@ -262,9 +261,9 @@ export class PS1RenderingPipeline {
     }
     // Entity meshes are world-space children of `entityRoot`, so the group
     // takes the window's `-origin` translation alongside the camera. Shared
-    // with `Renderer.render()` and the CrunchyModern branch through
-    // `EntityRootOriginOffset` — see that module for why three hand-written
-    // copies let the third path miss it.
+    // with `Renderer.render()` through
+    // `EntityRootOriginOffset` — see that module for why the hand-written
+    // copy in the deleted CrunchyModern branch missed it.
     const displacedEntityRoot = offsetEntityRootForRenderWindow(this.scene, origin);
     // GPU-timer bracket. Deliberately the OUTERMOST thing here: this pipeline
     // issues several `render()` calls of its own (world, viewmodel, 2D layers,
@@ -300,10 +299,8 @@ export class PS1RenderingPipeline {
 
   private renderFrame(): void {
     const activeCamera = getCamera() ?? this.camera;
-    // Collected once for the frame — the collection walks the system registry.
     const externalPasses = collectExternalRenderPasses();
     if (!this.enabled) {
-      // Bypass pipeline — render scene directly
       renderWorldFrameInto({
         renderer: this.renderer,
         scene: this.scene,
@@ -314,53 +311,38 @@ export class PS1RenderingPipeline {
       });
       return;
     }
-    // Store original render target
     const originalRenderTarget = this.renderer.getRenderTarget();
 
-    let sourceRenderTarget: THREE.WebGLRenderTarget | null = null;
+    // Pick the render target: resolution-scaled → scaled target → direct
+    const useResolutionScaling = this.config.enableResolutionScaling && this.renderTarget;
+    const target = useResolutionScaling ? this.renderTarget : this.scaledRenderTarget;
 
-    // Step 1: Render to lower resolution if enabled
-    if (this.config.enableResolutionScaling && this.renderTarget) {
+    if (target) {
       renderWorldFrameInto({
         renderer: this.renderer,
         scene: this.scene,
         activeCamera,
         renderOrigin: this.renderOrigin,
-        target: this.renderTarget,
+        target,
         externalPasses,
       });
-      sourceRenderTarget = this.renderTarget;
     } else {
-      // Render at full resolution but to a render target for post-processing
-      if (this.scaledRenderTarget) {
-        renderWorldFrameInto({
-          renderer: this.renderer,
-          scene: this.scene,
-          activeCamera,
-          renderOrigin: this.renderOrigin,
-          target: this.scaledRenderTarget,
-          externalPasses,
-        });
-        sourceRenderTarget = this.scaledRenderTarget;
-      } else {
-        // Fallback: Just render directly
-        renderWorldFrameInto({
-          renderer: this.renderer,
-          scene: this.scene,
-          activeCamera,
-          renderOrigin: this.renderOrigin,
-          target: null,
-          externalPasses,
-        });
-        return;
-      }
+      renderWorldFrameInto({
+        renderer: this.renderer,
+        scene: this.scene,
+        activeCamera,
+        renderOrigin: this.renderOrigin,
+        target: null,
+        externalPasses,
+      });
+      return;
     }
 
-    // Step 2: Apply post-processing effects
+    // Step 2: Apply post-processing effects via composite quad
     const activeMaterial = this.activeCompositeMaterial();
     if (activeMaterial && this.compositeMesh && this.compositeScene && this.compositeCamera) {
       // Set the source texture
-      activeMaterial.uniforms.uTexture.value = sourceRenderTarget?.texture || null;
+      activeMaterial.uniforms.uTexture.value = target?.texture || null;
       activeMaterial.uniforms.uTime.value = this.time;
       // The crunchy look's pixel grid is defined in TEXELS, so it needs the
       // drawing buffer's real size rather than the logical one — the composite
@@ -385,7 +367,7 @@ export class PS1RenderingPipeline {
       // so it can only be bound after the source target is known and must be
       // released if the composite is reached without one.
       const splatUniforms = activeMaterial.uniforms as unknown as BloodSplatUniforms;
-      splatUniforms.uDepthTexture.value = sourceRenderTarget?.depthTexture ?? null;
+      splatUniforms.uDepthTexture.value = target?.depthTexture ?? null;
       writeBloodSplatUniforms(splatUniforms, activeCamera);
 
       // Resolution-scaled path can composite directly to the backbuffer.
@@ -478,13 +460,12 @@ export class PS1RenderingPipeline {
     return this.enabled;
   }
 
-  // ── The look ────────────────────────────────────────────────────────────
-  //
-  // A look is the last pass, chosen by name, on the one composite quad. It is
-  // NOT a second render entry point: everything before the composite — the
-  // origin window, the world stage, the 2D passes, the first-person layer — is
-  // shared, so a look cannot silently drop any of them, which is what the old
-  // separate CrunchyModern pipeline did.
+// ── The look ────────────────────────────────────────────────────────────
+   //
+   // A look is the last pass, chosen by name, on the one composite quad. It is
+   // NOT a second render entry point: everything before the composite — the
+   // origin window, the world stage, the 2D passes, the first-person layer — is
+   // shared, so a look cannot silently drop any of them.
 
   /** The material this frame composites through. */
   private activeCompositeMaterial(): THREE.ShaderMaterial {
