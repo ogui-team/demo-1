@@ -85,9 +85,8 @@ export function render(): void {
   }
   // Entity meshes are world-space children of `entityRoot`, so the group takes
   // the window's `-origin` translation alongside the camera. Shared with the
-  // PS1 pipeline and the CrunchyModern branch through
-  // `EntityRootOriginOffset` — see that module for why three hand-written
-  // copies let the third path miss it.
+  // PS1 pipeline through `EntityRootOriginOffset` — see that module for why
+  // hand-written copies let the third path miss it.
   const displacedEntityRoot = offsetEntityRootForRenderWindow(scene, renderOrigin);
   // GPU-timer bracket. OUTSIDE the origin window on purpose: the timer measures
   // GPU time for everything inside, and the origin shift is two float

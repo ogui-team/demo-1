@@ -263,7 +263,7 @@ export class PS1RenderingPipeline {
     // takes the window's `-origin` translation alongside the camera. Shared
     // with `Renderer.render()` through
     // `EntityRootOriginOffset` — see that module for why the hand-written
-    // copy in the deleted CrunchyModern branch missed it.
+    // copy in the deleted branch missed it.
     const displacedEntityRoot = offsetEntityRootForRenderWindow(this.scene, origin);
     // GPU-timer bracket. Deliberately the OUTERMOST thing here: this pipeline
     // issues several `render()` calls of its own (world, viewmodel, 2D layers,

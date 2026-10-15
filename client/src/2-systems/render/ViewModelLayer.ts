@@ -294,8 +294,8 @@ function offsetMountedRootsByOrigin(origin: RenderOriginShift, sign: number): vo
  * keeps the pixels the world already put there everywhere it does not cover.
  *
  * The render target is NOT changed, so this is equally valid inside the PS1
- * pipeline's and the CrunchyModern pipeline's intermediate targets, where the
- * weapon has to be before the composite rather than after it.
+ * pipeline's intermediate targets, where the weapon has to be before the
+ * composite rather than after it.
  *
  * `origin` is the SAME `RenderOriginShift` instance the caller's render window
  * used. It is required — nullable, but required — so that no entry point can
