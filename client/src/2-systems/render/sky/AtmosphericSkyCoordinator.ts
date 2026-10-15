@@ -130,8 +130,14 @@ export class AtmosphericSkyCoordinator {
     this.weather = ATMOSPHERIC_WEATHER_PRESETS.clear_night();
   }
 
+  /**
+   * Whether the dome is live: built, not disposed, and IN A SCENE. A dome that
+   * was built but detached (`setSceneRoot` on a P-toggle) is not attached until
+   * `attach()` re-adds it — reporting `true` for it reads as a working sky that
+   * is in fact invisible.
+   */
   isAttached(): boolean {
-    return this.mesh !== null && !this.disposed;
+    return this.mesh !== null && this.mesh.parent !== null && !this.disposed;
   }
 
   /**
@@ -139,10 +145,29 @@ export class AtmosphericSkyCoordinator {
    * `onUpdate` is the game-loop registration function (pass `onUpdate` from
    * `@engine/4-runtime/runtime/foundation/GameLoop`); it must return an
    * unsubscribe. This keeps 2-systems free of a 4-runtime import (layer order law).
-   * Idempotent: a second attach() while attached is a no-op.
+   *
+   * Idempotent on ATTACHMENT, not on construction: a second attach() while the
+   * dome is in a scene is a no-op, but a dome that has been detached from its
+   * scene — by `setSceneRoot`/`replaceSceneRoot` on a P-toggle, which removes
+   * every child of the old root — is re-added here. Keying the early-return on
+   * `this.mesh` alone left the dome permanently invisible after one mode
+   * switch: `mesh` survived, its parent did not.
    */
   attach(onUpdate: (callback: (deltaTime: number) => void) => () => void): void {
-    if (this.disposed || this.mesh) return;
+    if (this.disposed) return;
+
+    // Recovery: the dome was built and driven, but something removed it from the
+    // scene (`setSceneRoot` on a P-toggle removes every child of the old root).
+    // Re-add it and keep the frame loop we already have — re-registering would
+    // leak a second callback, because the first `unregisterFrame` is overwritten.
+    if (this.mesh) {
+      if (this.mesh.parent === null) {
+        const scene = this.getScene();
+        if (scene) scene.add(this.mesh);
+      }
+      return;
+    }
+
     this.build();
     const scene = this.getScene();
     if (this.mesh && scene) scene.add(this.mesh);
