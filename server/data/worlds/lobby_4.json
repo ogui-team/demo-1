@@ -1,7 +1,7 @@
 {
   "schema": "aurelia.frontier.world",
   "version": 1,
-  "savedAtMs": 1791306931963,
+  "savedAtMs": 1792009317763,
   "roomId": "lobby_4",
   "state": {
     "slotGeneration": [
@@ -260,6 +260,262 @@
       1,
       1,
       1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
       1
     ],
     "mobs": [
@@ -268,6 +524,7 @@
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "sunwell-meadow",
+        "level": 1,
         "position": {
           "x": 207.09312330032765,
           "y": 1.9012610231009497,
@@ -288,13 +545,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.3999260039022,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 3,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "sunwell-meadow",
+        "level": 1,
         "position": {
           "x": 230.0595387946711,
           "y": 0.05788147593884019,
@@ -315,13 +577,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6540.54999998897,
         "wanderPhase": 2315.641703697921,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 4,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "sunwell-meadow",
+        "level": 1,
         "position": {
           "x": 204.65420944216882,
           "y": 2.4145754491391047,
@@ -342,13 +609,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.9166666967676,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 5,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "sunwell-meadow",
+        "level": 1,
         "position": {
           "x": 214.63261053822467,
           "y": 1.0693792344127462,
@@ -369,13 +641,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6634.066666654276,
         "wanderPhase": 2353.0032963634617,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 6,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "sunwell-meadow",
+        "level": 1,
         "position": {
           "x": 225.03714222992323,
           "y": 0.17441973486494106,
@@ -396,13 +673,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6541.983333322282,
         "wanderPhase": 2317.001740724034,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 8,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -238.71677818529358,
           "y": 0.863006214009263,
@@ -423,13 +705,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.9501480824974,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 9,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -287.9975443345312,
           "y": 1.4,
@@ -450,13 +737,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.3501110824254,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 10,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -280.72275703749006,
           "y": 1.4,
@@ -477,13 +769,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.750074082353,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 11,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -257.41313298374087,
           "y": 1.2373983333911467,
@@ -504,13 +801,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.8668517752903,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 12,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -267.49468266703855,
           "y": 1.4,
@@ -531,13 +833,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.2668147752183,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 13,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -252.9026114165007,
           "y": 1.1313188872884534,
@@ -558,13 +865,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.666777775146,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 14,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -261.0390143063356,
           "y": 1.3285823005349913,
@@ -585,13 +897,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.7835554680833,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 15,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -252.3414316426468,
           "y": 1.1049243538007287,
@@ -612,13 +929,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.183518468011,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 16,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -259.51063950496734,
           "y": 1.2106845442938727,
@@ -639,13 +961,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.300296160948,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 17,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -286.3980462171777,
           "y": 1.4,
@@ -666,13 +993,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.700259160876,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 18,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -247.04384192206106,
           "y": 0.9215329179783625,
@@ -693,13 +1025,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.1002221608037,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 19,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -260.77521572501075,
           "y": 1.3415707682529265,
@@ -720,13 +1057,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.216999853741,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 20,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -262.8889587441415,
           "y": 1.296395286377755,
@@ -747,13 +1089,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.616962853669,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 21,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "willowmere-orchard",
+        "level": 3,
         "position": {
           "x": -251.77300997518537,
           "y": 1.0893741075755388,
@@ -774,13 +1121,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.733740546606,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 22,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 14.355118487802155,
           "y": 0.8498662096620874,
@@ -801,13 +1153,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.133703546534,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 23,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 35.32023978798717,
           "y": 0.5655652737672119,
@@ -828,13 +1185,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.5336665464615,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 24,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": -0.9278249225506788,
           "y": 1.4709760521035111,
@@ -855,13 +1217,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.650444239399,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 25,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 8.411633236014127,
           "y": 1.141957367677851,
@@ -882,13 +1249,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.050407239327,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 26,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 22.186010550085047,
           "y": 0.6876573508650442,
@@ -909,13 +1281,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.4503702392544,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 27,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 11.180383234801685,
           "y": 1.053618740135361,
@@ -936,13 +1313,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.567147932192,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 28,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 26.69911914945283,
           "y": 0.5235857774410405,
@@ -963,13 +1345,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.96711093212,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 29,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 22.00457998104833,
           "y": 0.7082761191261138,
@@ -990,13 +1377,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.0838886250567,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 30,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 23.90069705414563,
           "y": 0.6796353877180854,
@@ -1017,13 +1409,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.4838516249847,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 31,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": -7.7528879578404855,
           "y": 1.7200845065995625,
@@ -1044,13 +1441,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.8838146249122,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 32,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 29.23533559886151,
           "y": 0.7003455053913662,
@@ -1071,13 +1473,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.0005923178496,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 33,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "greenford-fields",
+        "level": 3,
         "position": {
           "x": 23.216843165730417,
           "y": 0.8581354434411657,
@@ -1098,13 +1505,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.4005553177776,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 34,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 80.61873241374826,
           "y": 0.029726517622485515,
@@ -1125,13 +1537,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.800518317705,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 35,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 49.155740663130466,
           "y": 0.3,
@@ -1152,13 +1569,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.9172960106425,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 36,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 80.17247394217061,
           "y": 0.18306043410202744,
@@ -1179,13 +1601,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.31725901057,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 37,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 75.06448280794578,
           "y": 0.008040103098817197,
@@ -1206,13 +1633,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.4340367035074,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 38,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 44.16884448017531,
           "y": 0,
@@ -1233,13 +1665,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.8339997034354,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 39,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 61.44185247527887,
           "y": 0,
@@ -1260,13 +1697,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.233962703363,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 40,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 78.25318424366809,
           "y": 0.037424189664115926,
@@ -1287,13 +1729,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.3507403963004,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 41,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 43.75825156209879,
           "y": 0,
@@ -1314,13 +1761,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.7507033962283,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 42,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 80.30129885632239,
           "y": 0.00833540462962823,
@@ -1341,13 +1793,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.8674810891653,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 43,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 50.73870300757736,
           "y": 0.005070465978208705,
@@ -1368,13 +1825,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.2674440890933,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 44,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 56.40862021140584,
           "y": 0,
@@ -1395,13 +1857,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.667407089021,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 45,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 73.82847779989685,
           "y": 0.06660377550712304,
@@ -1422,13 +1889,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.784184781958,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 46,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 70.85944985776453,
           "y": 0.12231920794664719,
@@ -1449,13 +1921,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.184147781886,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 47,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 44.79944352355708,
           "y": 0.3,
@@ -1476,13 +1953,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.5841107818137,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 48,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 81.12368903980503,
           "y": 0.2881638174193086,
@@ -1503,13 +1985,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.700888474751,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 49,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 38.68898943958936,
           "y": 0.3,
@@ -1530,13 +2017,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.100851474679,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 50,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 61.050221916077355,
           "y": 0,
@@ -1557,13 +2049,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.217629167616,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 51,
         "generation": 1,
         "archetypeId": "pack_common_low",
         "zoneId": "old-road",
+        "level": 4,
         "position": {
           "x": 72.77323569258509,
           "y": 0,
@@ -1584,13 +2081,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.617592167544,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 52,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 32.54321178980627,
           "y": 0.027142914211369162,
@@ -1611,13 +2113,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.0175551674715,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 53,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 45.80816215691787,
           "y": 0.05276719281902385,
@@ -1638,13 +2145,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.134332860409,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 54,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 24.833197627504152,
           "y": 0.021167911288343885,
@@ -1665,13 +2177,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.534295860337,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 55,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 57.79446241339427,
           "y": 0.11869835645079824,
@@ -1692,13 +2209,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.651073553274,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 56,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 18.485304725365758,
           "y": -0.018761936604130114,
@@ -1719,13 +2241,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.051036553202,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 57,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 25.504639452936317,
           "y": 0.007877057719134883,
@@ -1746,13 +2273,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.4509995531293,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 58,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 18.540896212191257,
           "y": 0.019743977525722864,
@@ -1773,13 +2305,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.5677772460667,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 59,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 13.642299905367976,
           "y": 0.023473745047634775,
@@ -1800,13 +2337,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.9677402459947,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 60,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 42.946203752629934,
           "y": 0.08277809530967117,
@@ -1827,13 +2369,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.3677032459223,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 61,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 27.094170319070475,
           "y": 0.03341356867914166,
@@ -1854,13 +2401,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.4844809388596,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 62,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 32.21929575093631,
           "y": 0.050426277208083736,
@@ -1881,13 +2433,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.8844439387876,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 63,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 60.31852162475801,
           "y": 0.27658106460901166,
@@ -1908,13 +2465,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.0012216317245,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 64,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 22.930797901704278,
           "y": 0.015139514805279836,
@@ -1935,13 +2497,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.4011846316525,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 65,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 27.936741455499586,
           "y": 0.03109555418695008,
@@ -1962,13 +2529,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.80114763158,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 66,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 16.419829387101707,
           "y": 0.018746151900407113,
@@ -1989,13 +2561,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.9179253245175,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 67,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 35.544474230748875,
           "y": 0.05840761469341683,
@@ -2016,13 +2593,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.3178883244454,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 68,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 46.852610021566576,
           "y": 0.08079985696636055,
@@ -2043,13 +2625,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.717851324373,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 69,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 43.2544914765643,
           "y": 0.07706321075851849,
@@ -2070,13 +2657,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.8346290173104,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 70,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 28.465602936094548,
           "y": 0.022734653698845864,
@@ -2097,13 +2689,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.234592017238,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 71,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "crownspire-approach",
+        "level": 6,
         "position": {
           "x": 60.91676592145258,
           "y": 0.14635849245850352,
@@ -2124,13 +2721,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.3513697101753,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 72,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 339.73572385278067,
           "y": 2.2,
@@ -2151,13 +2753,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.7513327101033,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 73,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 349.27258090294947,
           "y": 2.194589251715254,
@@ -2178,13 +2785,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.151295710031,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 74,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 342.2989581085502,
           "y": 2.2,
@@ -2205,13 +2817,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.268073402968,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 75,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 326.1279777824675,
           "y": 2.2,
@@ -2232,13 +2849,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.668036402896,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 76,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 342.70853450245806,
           "y": 2.2,
@@ -2259,13 +2881,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.7848140958336,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 77,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 334.2484540903628,
           "y": 2.2,
@@ -2286,13 +2913,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.184777095761,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 78,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 364.47083960009644,
           "y": 1.69473470913558,
@@ -2313,13 +2945,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.5847400956886,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 79,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 340.9780852616633,
           "y": 2.2,
@@ -2340,13 +2977,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.701517788626,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 80,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 367.1604854054767,
           "y": 1.7102739417265194,
@@ -2367,13 +3009,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.101480788554,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 81,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 373.9231427382211,
           "y": 1.6737963629641874,
@@ -2394,13 +3041,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.5014437884815,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 82,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 329.3219695817202,
           "y": 2.2,
@@ -2421,13 +3073,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.618221481419,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 83,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 331.1920440791972,
           "y": 2.2,
@@ -2448,13 +3105,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.0181844813465,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 84,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 354.4790212783604,
           "y": 2.0649678404245404,
@@ -2475,13 +3137,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.1349621742843,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 85,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 352.57328005040154,
           "y": 2.158293991963096,
@@ -2502,13 +3169,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.534925174212,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 86,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 376.2331161604256,
           "y": 1.6249569036022273,
@@ -2529,13 +3201,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.9348881741394,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 87,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 353.9353776075641,
           "y": 2.133388930222395,
@@ -2556,13 +3233,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.0516658670767,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 88,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 332.5802418446421,
           "y": 2.2,
@@ -2583,13 +3265,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.4516288670047,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 89,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "emberfall-approach",
+        "level": 7,
         "position": {
           "x": 367.66162664937434,
           "y": 1.612441436476014,
@@ -2610,13 +3297,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.8515918669323,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 90,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -101.28155059443793,
           "y": 0.9216543314994547,
@@ -2637,13 +3329,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.9683695598696,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 91,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -60.337124336162645,
           "y": -0.20046630909142737,
@@ -2664,13 +3361,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.368332559797,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 92,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -94.08625285408141,
           "y": -0.15659751441036004,
@@ -2691,13 +3393,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.4851102527346,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 93,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -111.68977144817805,
           "y": 1.536881047051812,
@@ -2718,13 +3425,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.8850732526626,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 94,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -100.10905878840259,
           "y": 0.5426653550601278,
@@ -2745,13 +3457,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.28503625259,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 95,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -106.7157498954251,
           "y": 0.8642476987620344,
@@ -2772,13 +3489,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.4018139455275,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 96,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -62.64576707984188,
           "y": -0.19276471111383686,
@@ -2799,13 +3521,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.8017769454555,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 97,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -57.167819231727364,
           "y": -0.1872524526956611,
@@ -2826,13 +3553,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.918554638393,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 98,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -105.05607010230813,
           "y": 0.6250727499118537,
@@ -2853,13 +3585,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.3185176383204,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 99,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -112.4163807805006,
           "y": 2.4716622775147092,
@@ -2880,13 +3617,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.718480638248,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 100,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -73.22651186211591,
           "y": -0.1447664935636464,
@@ -2907,13 +3649,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.8352583311853,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 101,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -88.1248685597111,
           "y": -0.20463030009907218,
@@ -2934,13 +3681,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.2352213311133,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 102,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -78.89121194901205,
           "y": -0.21804687919824434,
@@ -2961,13 +3713,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.635184331041,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 103,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -59.43217210790792,
           "y": -0.17760455412868714,
@@ -2988,13 +3745,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.751962023978,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 104,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -75.08039172070013,
           "y": -0.17160942224393771,
@@ -3015,13 +3777,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.1519250239057,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 105,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -101.69546227745553,
           "y": 1.0979189773055091,
@@ -3042,13 +3809,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.2687027168436,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 106,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -88.77202621266275,
           "y": -0.21589692718581288,
@@ -3069,13 +3841,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.668665716771,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 107,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -110.4152078470358,
           "y": 2.7578699540085334,
@@ -3096,13 +3873,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.0686287166986,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 108,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -91.52153651975928,
           "y": -0.1573196979893205,
@@ -3123,13 +3905,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.185406409636,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 109,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -91.50504578460787,
           "y": -0.1799809774634762,
@@ -3150,13 +3937,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.585369409564,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 110,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -105.22382086736228,
           "y": 1.7092976584435668,
@@ -3177,13 +3969,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.7021471025014,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 111,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "ash-wastes",
+        "level": 8,
         "position": {
           "x": -85.89915930625567,
           "y": -0.19765759353483325,
@@ -3204,13 +4001,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.102110102429,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 112,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 258.3133141079417,
           "y": 0.6757047107237015,
@@ -3231,13 +4033,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.5020731023565,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 113,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 260.7625757643964,
           "y": -0.4315348148272701,
@@ -3258,13 +4065,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.6188507952943,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 114,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 251.87649658607552,
           "y": -0.45314342052117146,
@@ -3285,13 +4097,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.018813795222,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 115,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 258.2676848718178,
           "y": 0.609848930046017,
@@ -3312,13 +4129,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.4187767951494,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 116,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 264.78184598361133,
           "y": 0.4067037891198641,
@@ -3339,13 +4161,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.5355544880867,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 117,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 232.24590036413286,
           "y": 1.1695291047470597,
@@ -3366,13 +4193,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.9355174880147,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 118,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 271.0642125877093,
           "y": -0.41814467560583257,
@@ -3393,13 +4225,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.052295180952,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 119,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 270.48804454217543,
           "y": 0.24775460798487559,
@@ -3420,13 +4257,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.4522581808797,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 120,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 249.30159830989595,
           "y": 0.2101650624650493,
@@ -3447,13 +4289,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.852221180807,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 121,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 271.72971596932393,
           "y": 0.600793492308236,
@@ -3474,13 +4321,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.968998873745,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 122,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 231.19481555116664,
           "y": 1.6031276121513982,
@@ -3501,13 +4353,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.3689618736726,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 123,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 254.31578071762593,
           "y": -0.03166890746226825,
@@ -3528,13 +4385,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.7689248736,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 124,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 242.53539959511116,
           "y": 0.0006622141640159618,
@@ -3555,13 +4417,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.8857025665375,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 125,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "riverwatch-bend",
+        "level": 5,
         "position": {
           "x": 263.92080172160485,
           "y": -0.4158533050962614,
@@ -3582,13 +4449,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.285665566465,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 126,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 91.70946778404657,
           "y": -0.20287968087064795,
@@ -3609,13 +4481,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.402443259403,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 127,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 53.94320231205733,
           "y": 0.2862277370639547,
@@ -3636,13 +4513,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.8024062593304,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 128,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 107.19524136418023,
           "y": -0.23889542839175582,
@@ -3663,13 +4545,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.202369259258,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 129,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 75.0962389522444,
           "y": -0.15761448437880315,
@@ -3690,13 +4577,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.3191469521958,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 130,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 93.06689012541767,
           "y": -0.27644362983857657,
@@ -3717,13 +4609,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.7191099521233,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 131,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 73.45794367598096,
           "y": -0.21546812836307333,
@@ -3744,13 +4641,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.8358876450607,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 132,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 60.22971034734209,
           "y": 0.23130944839827022,
@@ -3771,13 +4673,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.235850644988,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 133,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 72.11611787328653,
           "y": -0.2786004037854266,
@@ -3798,13 +4705,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.6358136449157,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 134,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 81.29260481543416,
           "y": -0.20660071223622728,
@@ -3825,13 +4737,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.7525913378536,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 135,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 62.89085865593973,
           "y": -0.2031877554556662,
@@ -3852,13 +4769,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.152554337781,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 136,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 87.67572218997049,
           "y": -0.28348286171077863,
@@ -3879,13 +4801,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.5525173377087,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 137,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 60.517255168639394,
           "y": 0.19908485950659782,
@@ -3906,13 +4833,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.669295030646,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 138,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 58.60879248923366,
           "y": 0.37003562627869435,
@@ -3933,13 +4865,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.0692580305736,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 139,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 77.87309118172341,
           "y": -0.23458941858989873,
@@ -3960,13 +4897,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.1860357235114,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 140,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 71.42838271923634,
           "y": -0.1366999050255185,
@@ -3987,13 +4929,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.585998723439,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 141,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "saltgate-shore",
+        "level": 6,
         "position": {
           "x": 87.66282542624518,
           "y": -0.3400163148694516,
@@ -4014,13 +4961,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.9859617233665,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 142,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 383.9036525543063,
           "y": 6.5,
@@ -4041,13 +4993,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.1027394163043,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 143,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 395.31125023287075,
           "y": 6.5,
@@ -4068,13 +5025,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.502702416232,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 144,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 411.1926147412308,
           "y": 6.5,
@@ -4095,13 +5057,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.619480109169,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 145,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 398.0587921320835,
           "y": 6.5,
@@ -4122,13 +5089,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.0194431090968,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 146,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 412.05608833451817,
           "y": 6.499467319205555,
@@ -4149,13 +5121,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.4194061090243,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 147,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 401.85206670015134,
           "y": 6.5,
@@ -4176,13 +5153,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.536183801962,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 148,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 398.3448959942901,
           "y": 6.5,
@@ -4203,13 +5185,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.9361468018897,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 149,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 391.69044213505066,
           "y": 6.5,
@@ -4230,13 +5217,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.336109801817,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 150,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 385.5077790464394,
           "y": 6.5,
@@ -4257,13 +5249,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.452887494755,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 151,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 399.45306903229056,
           "y": 6.5,
@@ -4284,13 +5281,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.852850494682,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 152,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 380.52012034955294,
           "y": 6.5,
@@ -4311,13 +5313,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.96962818762,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 153,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 379.7234443410016,
           "y": 6.5,
@@ -4338,13 +5345,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.3695911875475,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 154,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 396.40916675741755,
           "y": 6.5,
@@ -4365,13 +5377,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.769554187475,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 155,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 392.3747443986423,
           "y": 6.5,
@@ -4392,13 +5409,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.886331880413,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 156,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 407.6332626339684,
           "y": 6.5,
@@ -4419,13 +5441,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.2862948803404,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 157,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 393.213489594736,
           "y": 6.5,
@@ -4446,13 +5473,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.686257880268,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 158,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 393.38801860289084,
           "y": 6.5,
@@ -4473,13 +5505,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.8030355732058,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 159,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 396.30113680301116,
           "y": 6.5,
@@ -4500,13 +5537,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.202998573133,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 160,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 403.45790530952223,
           "y": 6.5,
@@ -4527,13 +5569,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.3197762660707,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 161,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 407.86918064626275,
           "y": 6.5,
@@ -4554,13 +5601,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.719739265998,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 162,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 417.8447720233997,
           "y": 6.45722882711852,
@@ -4581,13 +5633,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2356.1197022659258,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 163,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 404.02586667285243,
           "y": 6.5,
@@ -4608,13 +5665,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2352.2364799588636,
-        "wanderRadius": 6.6
+        "wanderRadius": 6.6,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 164,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 420.9037878408658,
           "y": 6.43046510510173,
@@ -4635,13 +5697,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.636442958791,
-        "wanderRadius": 7.9
+        "wanderRadius": 7.9,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 165,
         "generation": 1,
         "archetypeId": "pack_common_high",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 392.0244746044027,
           "y": 6.5,
@@ -4662,13 +5729,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2350.7532206517285,
-        "wanderRadius": 9.2
+        "wanderRadius": 9.2,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 166,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 389.6305635793118,
           "y": 6.5,
@@ -4689,13 +5761,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2353.153183651656,
-        "wanderRadius": 10.5
+        "wanderRadius": 10.5,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 167,
         "generation": 1,
         "archetypeId": "pack_elite",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 416.28765249423907,
           "y": 6.5,
@@ -4716,13 +5793,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2355.5531466515836,
-        "wanderRadius": 11.8
+        "wanderRadius": 11.8,
+        "skillId": "charge",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 168,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 423.47598516931953,
           "y": 6.2909820196462265,
@@ -4743,13 +5825,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2351.6699243445214,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 169,
         "generation": 1,
         "archetypeId": "pack_common_mid",
         "zoneId": "verdant-hollow",
+        "level": 12,
         "position": {
           "x": 407.0865103444653,
           "y": 6.5,
@@ -4770,13 +5857,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6715.999999986417,
         "wanderPhase": 2354.069887344449,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 0,
         "generation": 2,
         "archetypeId": "pack_common_low",
         "zoneId": "sunwell-meadow",
+        "level": 1,
         "position": {
           "x": 193.3512122759163,
           "y": 2.9000000000000004,
@@ -4797,13 +5889,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6634.166666654274,
         "wanderPhase": 2322.0983333382396,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 1,
         "generation": 2,
         "archetypeId": "pack_common_low",
         "zoneId": "sunwell-meadow",
+        "level": 1,
         "position": {
           "x": 200.0316848300576,
           "y": 2.899885037946345,
@@ -4824,13 +5921,18 @@
         "targetPlayerId": null,
         "stateSeconds": 6652.266666654011,
         "wanderPhase": 2330.6932963379804,
-        "wanderRadius": 5.3
+        "wanderRadius": 5.3,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       },
       {
         "index": 7,
         "generation": 2,
         "archetypeId": "pack_common_low",
         "zoneId": "sunwell-meadow",
+        "level": 1,
         "position": {
           "x": 229.05700289723237,
           "y": 0.07285949014966164,
@@ -4851,7 +5953,11 @@
         "targetPlayerId": null,
         "stateSeconds": 6543.94999998892,
         "wanderPhase": 2296.1792037246614,
-        "wanderRadius": 4
+        "wanderRadius": 4,
+        "skillId": "none",
+        "skillCooldownSeconds": 0,
+        "skillActionSeconds": 0,
+        "skillHitLanded": false
       }
     ]
   }

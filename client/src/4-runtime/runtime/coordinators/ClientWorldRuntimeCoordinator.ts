@@ -109,6 +109,7 @@ import {
 } from './ClientWorldRuntimeCoordinatorLevelBuilders';
 import { buildAureliaFrontierWorld } from './AureliaFrontierWorldBuilder';
 import { AureliaEnvironmentController } from './AureliaEnvironmentController';
+import { AtmosphericSkyCoordinator } from "@engine/2-systems/render/sky/AtmosphericSkyCoordinator";
 import { AureliaZoneEditor } from '../../editor/AureliaZoneEditor';
 import { EditorOverlayVisibility } from '../../editor/EditorOverlayVisibility';
 import {
@@ -364,6 +365,7 @@ export class ClientWorldRuntimeCoordinator {
    * cannot reach them because the Aurelia world builder creates its own.
    */
   private readonly environmentController = new AureliaEnvironmentController();
+  private readonly atmosphericSky = new AtmosphericSkyCoordinator({ weatherPreset: "clearNight" });
   /**
    * Projects Aurelia's authored zones into the ECS as editable entities with
    * ground rings, so a zone can be selected, moved, and re-tuned without
@@ -564,6 +566,10 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   update(dt: number): void {
+    if (this.atmosphericSky) {
+      this.atmosphericSky.update(dt);
+    }
+
     // Every frame, ahead of everything else: a level group that is one frame behind
     // the origin is a visible pop, and this is a revision compare in the common case.
     this.applyRenderOriginToLevelGroup();
@@ -678,6 +684,10 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   dispose(): void {
+    if (this.atmosphericSky && !this.atmosphericSky.isDisposed()) {
+      this.atmosphericSky.dispose();
+    }
+
     while (this.runtimeDisposers.length > 0) {
       this.runtimeDisposers.pop()?.();
     }
