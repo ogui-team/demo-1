@@ -57,8 +57,11 @@ export interface BootstrapInputStackOptions {
  * returned as-is and nothing new is constructed.
  */
 export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions): GameplayInputStack {
-  const existing = Engine.getPlayController();
-  const existingRouter = Engine.getInputRouter();
+  // Optional-invoked for the same reason as `getEngineController` below: a
+  // partially-initialised facade namespace (webpack import cycle) must degrade
+  // to "nothing bound yet" rather than throw before the stack exists.
+  const existing = Engine.getPlayController?.() ?? null;
+  const existingRouter = Engine.getInputRouter?.() ?? null;
   if (existing && existingRouter) {
     return {
       playController: existing,
@@ -79,7 +82,16 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
   // (EngineBootstrapper.ts:555); on the live boot route the editor camera
   // never received ticks or WASD input. Construct it here and register it
   // with the EngineController so its update() runs in editor mode.
-  const engineController = Engine.getEngineController();
+  //
+  // Optional-invoked, and that is load-bearing. `import * as Engine` resolves
+  // the facade namespace, and a namespace binding can be missing when this
+  // module is evaluated as part of a webpack import cycle (the star re-exports
+  // in `Engine.ts` are only defined once `EngineRuntimeApi` has executed) —
+  // a direct call is then `Engine.getEngineController is not a function`, which
+  // throws inside the bootstrap that was about to bind the input stack, taking
+  // every key listener with it. `?.()` reads the same way as the direct call
+  // and degrades to `null`, which the two guards below already handle.
+  const engineController = Engine.getEngineController?.() ?? null;
   const editorController = new EditorController({
     moveSpeed: 8,
     minMoveSpeed: 0.5,

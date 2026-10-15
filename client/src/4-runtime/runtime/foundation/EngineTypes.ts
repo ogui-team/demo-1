@@ -17,6 +17,7 @@ import type { PS1RenderingPipeline } from '@engine/2-systems/render/PS1Rendering
 import type { RenderOriginShift } from '@engine/2-systems/render/world/RenderOriginShift';
 import type { DisplayController } from '@engine/2-systems/render/DisplayController';
 import type { ResourceScope } from '../../lifecycle/ResourceScope';
+import type { PrefabSystem } from '@engine/2-systems/gameplay/systems/spawning/PrefabSystem';
 
 export interface EngineConfig {
   fogDensity?: number;
@@ -60,6 +61,7 @@ export interface EngineInternalContext {
   componentInspector: ComponentInspector | null;
   editorToolCoordinator: EditorToolCoordinator | null;
   prefabPlacementSystem: PrefabPlacementSystem | null;
+  prefabSystem: PrefabSystem | null;
   editorPainterSystem: EditorPainterSystem | null;
   triggerVolumeTool: TriggerVolumeTool | null;
   terrainPenTool: TerrainPenTool | null;

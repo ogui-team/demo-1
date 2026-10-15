@@ -782,7 +782,7 @@ vignetteIntensity: 0.0,
     getControlTowerSnapshot: () => controlTower?.getSnapshot() ?? null,
   });
 
-  engineController.registerSystems({
+engineController.registerSystems({
     auxiliarySystems: {
       gizmoSystem,
       editorToolCoordinator,
@@ -1402,6 +1402,7 @@ vignetteIntensity: 0.0,
     componentInspector,
     editorToolCoordinator,
     prefabPlacementSystem,
+    prefabSystem: null,
     editorPainterSystem,
     triggerVolumeTool,
     terrainPenTool,

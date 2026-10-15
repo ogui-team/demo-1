@@ -30,6 +30,71 @@ export type SpawnLibraryCategory =
   | 'spawns'
   | 'logic';
 
+/**
+ * A node in the left sidebar tree.
+ *
+ * `children` is only populated for folder nodes; a leaf node's `ids` holds the
+ * prefabs it shows. `id` doubles as the tree selection key, so clicking stores
+ * exactly this string and `filterAndRender` matches against it.
+ */
+interface LibraryTreeNode {
+  /** Stable identity, e.g. `folder:structures`, `leaf:enemies`, `all`. */
+  readonly id: string;
+  /** Display text in the sidebar. */
+  readonly label: string;
+  /** Optional glyph rendered before the label (folder icon, leaf dot). */
+  readonly glyph?: string;
+  readonly children?: readonly LibraryTreeNode[];
+  /** Prefab ids a leaf node shows. Null for folder nodes. */
+  readonly ids?: readonly string[];
+}
+
+/**
+ * The curated packs the sidebar gives a folder of their own.
+ *
+ * Both are FLAT at the producer — the temple pack and the tropical pack are
+ * each just more `'Props'`/`'Enemies'` entries — so without a rule here they
+ * are indistinguishable from barrels and crates in the flat lanes.
+ *
+ * ORDER IS OWNERSHIP. `prop_altar_sacrificial_sun` matches both the temple
+ * rule and the tropical `prop_altar_` rule; the first match wins, so an entry
+ * belongs to exactly ONE folder. Without that, the same altar would be listed
+ * in two places and the counts would disagree with the grid.
+ *
+ * A new pack is one line and one `assetKey`/id prefix — no changes to the
+ * producer, and no hard-coded id list.
+ */
+const LIBRARY_PACKS: ReadonlyArray<{ readonly id: string; readonly label: string; readonly test: RegExp }> = [
+  {
+    id: 'temple',
+    label: 'Temples',
+    // The altar id is spelled OUT IN FULL. A `prop_altar_sacrificial` prefix
+    // looks equivalent and is not: it also matches the tropical pack's
+    // `prop_altar_sacrificial_obsidian`, which then appears in BOTH folders
+    // with counts that disagree with the grid. An anchored id costs one
+    // character more and does what it says.
+    test: /^(?:prop_temple_|prop_altar_sacrificial_sun|prop_shrine_jade_totem|prop_fountain_blood)/,
+  },
+  {
+    id: 'tropical',
+    label: 'Tropical Horror',
+    test: /^(?:prop|enemy)_(?:altar|tree_bleeding_palm|vine_strangler|plant_flytrap|mushroom_bioluminescent|log_swamp_rot|briar_barrier|fungus_glow_cluster|palm_cursed|shrub_thorn_mire|fern_shadow|tangle_root|liana_cord|carnivorous_fern|swamp_lichen_spire|nightbloom_orchid|spore_pillar|venom_ivy_tangle|fungi_oil_puddle|bog_reed_stalk|rattle_pod|twisted_stalk|corrupted_large_mushroom|mask_|chime_bone|drum_ritual|effigy_straw|stake_bleeding|fetish_wreath|twig_idol|bone_garland|spear_rune|pendant_spirit|shrine_bone_ring|pouch_talismans|lantern_goat|scroll_voodoo|brazier_hellfire|plinth_aftermath|rattle_spirit|panther_shadow|mud_golem|witch_doctor|swamp_banshee|spider_venomous|jungle_slug|jungle_stalker|leech_swarm|tusked_brute)/,
+  },
+];
+
+/** Which pack owns this entry, or null for the flat lanes. First match wins. */
+function entryPack(entry: SpawnLibraryMetadata): string | null {
+  const id = String(entry.id ?? '');
+  for (const pack of LIBRARY_PACKS) {
+    if (pack.test.test(id)) return pack.id;
+  }
+  return null;
+}
+
+function isTropicalHorrorEntry(entry: SpawnLibraryMetadata): boolean {
+  return entryPack(entry) === 'tropical';
+}
+
 interface CategoryRule {
   readonly label: string;
   readonly test: RegExp;
@@ -85,6 +150,30 @@ export class GridSpawnLibrary {
   private readonly root: HTMLDivElement;
   private readonly searchInput: HTMLInputElement;
   private readonly categoryBar: HTMLDivElement;
+  /**
+   * The file-system-like column on the left.
+   *
+   * The category bar above was a single ROW of pills — fine for nine coarse
+   * buckets, but every new collection (tropical horror, biome packs) had to
+   * fight for horizontal space, and a user could not see the whole taxonomy at
+   * once. A sidebar tree keeps the full hierarchy visible, groups things into
+   * named folders, and lets the special collections (currently Tropical Horror)
+   * live beside the normal lanes instead of being flattened into them.
+   */
+  private readonly sidebar: HTMLDivElement;
+  /** Which tree node is selected. `null` means the "All Assets" root. */
+  private treeSelection: string | null = null;
+  /** Expanded/collapsed state of each folder node, keyed by node id. */
+  /**
+   * Folders the user has explicitly COLLAPSED.
+   *
+   * This is a "collapsed" set rather than an "expanded" set on purpose: the
+   * first version added `folder:tropical` to an expanded set on every rebuild,
+   * so the default-expand re-ran each render and silently undid the user's
+   * collapse the moment they clicked anything. Defaulting to expanded and
+   * recording only the user's deviations makes the state one-directional.
+   */
+  private readonly treeCollapsed: Set<string> = new Set();
   private readonly grid: HTMLDivElement;
   private entries: SpawnLibraryMetadata[] = [];
   private filteredEntries: SpawnLibraryMetadata[] = [];
@@ -122,18 +211,48 @@ export class GridSpawnLibrary {
     this.options = options;
     this.entries = options.entries ?? [];
 
-    // Root container
+    // Root container — now a horizontal flex: sidebar column + main column.
     this.root = document.createElement('div');
     this.root.style.cssText = [
       'height:100%',
+      'display:flex',
+      'flex-direction:row',
+      'gap:0',
+      'box-sizing:border-box',
+      'overflow:hidden',
+      'background:var(--suite-bg-1)',
+      'color:var(--suite-fg-0)',
+    ].join(';');
+
+    // ── Left sidebar: the file-system-like navigation column ──────────────
+    this.sidebar = document.createElement('div');
+    this.sidebar.dataset.uiInteractive = 'true';
+    this.sidebar.style.cssText = [
+      'width:180px',
+      'min-width:180px',
+      'flex:0 0 auto',
+      'display:flex',
+      'flex-direction:column',
+      'overflow-y:auto',
+      'overflow-x:hidden',
+      'border-right:1px solid var(--suite-border)',
+      'background:var(--suite-bg-0)',
+      'padding:8px 6px',
+      'box-sizing:border-box',
+      'gap:2px',
+    ].join(';');
+
+    // Main column: search bar on top, grid below.
+    const mainColumn = document.createElement('div');
+    mainColumn.style.cssText = [
+      'flex:1 1 auto',
+      'min-width:0',
       'display:flex',
       'flex-direction:column',
       'gap:8px',
       'padding:10px',
       'box-sizing:border-box',
-      'overflow:auto',
-      'background:var(--suite-bg-1)',
-      'color:var(--suite-fg-0)',
+      'overflow:hidden',
     ].join(';');
 
     // Search bar
@@ -180,7 +299,15 @@ export class GridSpawnLibrary {
     ].join(';');
     this.grid.dataset.uiInteractive = 'true';
 
-    this.root.append(this.searchInput, this.categoryBar, this.grid);
+    // categoryBar is retained as a hidden element so external code that
+    // queries it (tests, style overrides) keeps working; the visual navigation
+    // now lives entirely in the sidebar.
+    this.categoryBar = document.createElement('div');
+    this.categoryBar.style.cssText = 'display:none';
+    this.categoryBar.dataset.uiInteractive = 'true';
+
+    mainColumn.append(this.searchInput, this.categoryBar, this.grid);
+    this.root.append(this.sidebar, mainColumn);
     this.rebuildCategories();
     this.filterAndRender();
   }
@@ -218,6 +345,8 @@ export class GridSpawnLibrary {
         }
       }
 
+      this.rebuildSidebarTree();
+
       if (!this.categoryBar) return;
       this.categoryBar.replaceChildren?.();
 
@@ -247,6 +376,175 @@ export class GridSpawnLibrary {
     }
   }
 
+  /**
+   * Build the left sidebar tree from the current entries.
+   *
+   * The taxonomy is derived from `CATEGORY_ORDER` (the same authority the
+   * hidden button bar uses) so the two can never disagree, plus ONE extra
+   * first-class folder: Tropical Horror. That pack is flat `'Props'` at the
+   * producer, so without this arm it would be buried among barrels — the whole
+   * reason the sidebar exists.
+   *
+   * Folder nodes carry `children` and no `ids`; leaves carry `ids`. A folder
+   * click shows everything beneath it, which is why `folder:*` selection
+   * filters by prefix in `filterAndRender`.
+   */
+  private rebuildSidebarTree(): void {
+    if (!this.sidebar) return;
+    this.sidebar.replaceChildren?.();
+
+    // Bucket by owning pack ONCE, so the flat lanes can exclude every pack's
+    // entries without re-testing each rule, and so no entry can be counted
+    // twice (first match wins in `entryPack`).
+    const byPack = new Map<string, SpawnLibraryMetadata[]>();
+    for (const pack of LIBRARY_PACKS) byPack.set(pack.id, []);
+    for (const entry of this.entries) {
+      const pack = entryPack(entry);
+      if (pack) byPack.get(pack)!.push(entry);
+    }
+
+    const children: LibraryTreeNode[] = [];
+
+    // "All Assets" is the implicit root selection — a leaf with everything,
+    // so it shows a count of the full library.
+    children.push({ id: 'all', label: `All Assets (${this.entries.length})`, glyph: '' });
+
+    for (const pack of LIBRARY_PACKS) {
+      const packEntries = byPack.get(pack.id) ?? [];
+      if (packEntries.length === 0) continue;
+      // Inside a pack the props/enemies split is the same idiom the flat lanes
+      // use — it keeps the file-system feel without new vocabulary. The enemies
+      // lane only appears when the pack actually HAS enemies, so a props-only
+      // pack does not show an empty row.
+      const props = packEntries.filter((entry) => !/^enemy_/.test(String(entry.id)));
+      const enemies = packEntries.filter((entry) => /^enemy_/.test(String(entry.id)));
+      const subChildren: LibraryTreeNode[] = [
+        { id: `leaf:${pack.id}_props`, label: `Props (${props.length})`, glyph: '', ids: props.map((entry) => entry.id) },
+      ];
+      if (enemies.length > 0) {
+        subChildren.push({
+          id: `leaf:${pack.id}_enemies`,
+          label: `Enemies (${enemies.length})`,
+          glyph: '',
+          ids: enemies.map((entry) => entry.id),
+        });
+      }
+      children.push({
+        id: `folder:${pack.id}`,
+        label: `${pack.label} (${packEntries.length})`,
+        glyph: '',
+        children: subChildren,
+      });
+    }
+
+    // The normal lanes, in CATEGORY_ORDER, skipping empty buckets — identical
+    // to the old button bar's rule, so nothing becomes unreachable.
+    for (const [category, rule] of CATEGORY_ORDER) {
+      const entries = (this.categories.get(category) ?? []).filter((entry) => entryPack(entry) === null);
+      if (entries.length === 0) continue;
+      children.push({
+        id: `leaf:${category}`,
+        label: `${rule.label} (${entries.length})`,
+        glyph: '',
+        ids: entries.map((entry) => entry.id),
+      });
+    }
+
+    for (const node of children) {
+      this.sidebar.appendChild(this.createTreeNode(node, 0));
+    }
+  }
+
+  /** Render one tree node (and its children, when expanded) into the sidebar. */
+  private createTreeNode(node: LibraryTreeNode, depth: number): HTMLElement {
+    const row = document.createElement('div');
+    row.dataset.treeNode = node.id;
+    row.dataset.uiInteractive = 'true';
+    const isSelected = this.treeSelection === node.id
+      || (this.treeSelection === null && node.id === 'all');
+    const isFolder = Array.isArray(node.children);
+    // Expanded unless the user collapsed it. Default-expanded folders therefore
+    // survive any number of rebuilds, and a collapse persists too.
+    const isExpanded = isFolder && !this.treeCollapsed.has(node.id);
+
+    row.style.cssText = [
+      'display:flex',
+      'align-items:center',
+      'gap:6px',
+      'height:26px',
+      'padding:0 6px',
+      'padding-left:' + (6 + depth * 12) + 'px',
+      'border-radius:4px',
+      'cursor:pointer',
+      'font-size:12px',
+      'user-select:none',
+      'white-space:nowrap',
+      'overflow:hidden',
+      'text-overflow:ellipsis',
+      'background:' + (isSelected ? 'color-mix(in srgb, var(--suite-accent) 25%, transparent)' : 'transparent'),
+      'color:' + (isSelected ? 'var(--suite-accent)' : 'var(--suite-fg-0)'),
+      'font-weight:' + (isSelected ? 'bold' : 'normal'),
+    ].join(';');
+
+    // Chevron for folders; a spacer keeps leaves aligned with folder labels.
+    const chevron = document.createElement('span');
+    chevron.style.cssText = [
+      'width:10px',
+      'flex:0 0 auto',
+      'font-size:9px',
+      'text-align:center',
+      'opacity:0.7',
+      'transition:transform 120ms ease',
+      'transform:' + (isExpanded ? 'rotate(90deg)' : 'rotate(0deg)'),
+    ].join(';');
+    chevron.textContent = isFolder ? '>' : '';
+    row.appendChild(chevron);
+
+    const label = document.createElement('span');
+    label.textContent = node.label;
+    label.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
+    row.appendChild(label);
+
+    row.addEventListener('click', () => {
+      if (isFolder) {
+        // A folder click toggles expansion AND selects the folder (showing
+        // everything beneath it), which is what a file manager does. The
+        // collapsed state is the only thing recorded, so the next rebuild
+        // renders exactly what the user asked for.
+        if (this.treeCollapsed.has(node.id)) {
+          this.treeCollapsed.delete(node.id);
+        } else {
+          this.treeCollapsed.add(node.id);
+        }
+        this.treeSelection = node.id;
+      } else {
+        this.treeSelection = node.id;
+      }
+      this.rebuildSidebarTree();
+      this.filterAndRender();
+    }, this.listenerOptions);
+
+    row.addEventListener('mouseenter', () => {
+      if (!isSelected) row.style.background = 'color-mix(in srgb, var(--suite-fg-0) 8%, transparent)';
+    }, this.listenerOptions);
+
+    row.addEventListener('mouseleave', () => {
+      if (!isSelected) row.style.background = 'transparent';
+    }, this.listenerOptions);
+
+    const fragment = document.createDocumentFragment();
+    fragment.appendChild(row);
+    if (isFolder && isExpanded && node.children) {
+      for (const child of node.children) {
+        fragment.appendChild(this.createTreeNode(child, depth + 1));
+      }
+    }
+    // Return a wrapper so both the row and its children travel as one node.
+    const wrapper = document.createElement('div');
+    wrapper.appendChild(fragment);
+    return wrapper;
+  }
+
   private createCategoryButton(label: string, category: SpawnLibraryCategory, isActive: boolean): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -269,7 +567,12 @@ export class GridSpawnLibrary {
 
     btn.addEventListener('click', () => {
       this.selectedCategory = category;
-      this.rebuildCategories();
+      // The bar is hidden now, but it must stay a FUNCTIONAL alias of the
+      // sidebar rather than an inert control that silently does nothing — a
+      // hidden button that appears to work and does not is worse than one that
+      // is gone. Selecting the matching tree node keeps both inputs in sync.
+      this.treeSelection = category === 'all' ? null : `leaf:${category}`;
+      this.rebuildSidebarTree();
       this.filterAndRender();
     }, this.listenerOptions);
 
@@ -288,6 +591,27 @@ export class GridSpawnLibrary {
     return btn;
   }
 
+  /**
+   * Ids owned by a `<pack>_props` / `<pack>_enemies` leaf node, resolved from
+   * the live entries.
+   *
+   * The subtree is rebuilt on every selection change, so the ids could be read
+   * from the tree itself — but the tree is a DOM structure, and going through
+   * it for a filter would make the grid depend on render state. Resolving from
+   * the entry list keeps the data path authoritative.
+   */
+  private collectLeafIds(key: string): string[] {
+    for (const pack of LIBRARY_PACKS) {
+      const lane = `${pack.id}_`;
+      if (!key.startsWith(lane)) continue;
+      const enemiesOnly = key === `${pack.id}_enemies`;
+      return this.entries
+        .filter((entry) => entryPack(entry) === pack.id && /^enemy_/.test(String(entry.id)) === enemiesOnly)
+        .map((entry) => entry.id);
+    }
+    return [];
+  }
+
   private filterAndRender(): void {
     try {
       // Safe query extraction
@@ -299,12 +623,41 @@ export class GridSpawnLibrary {
         }
       }
       
-      // Get source entries based on selected category
+      // Get source entries based on the sidebar tree selection.
+      //
+      // The old code read `selectedCategory` (the button-bar state). The
+      // sidebar is now the authority; `selectedCategory` is still kept in sync
+      // for anything external that reads it, but the visible filter is the
+      // tree node, so a pack folder and its leaves can each drive the grid.
       let sourceEntries: SpawnLibraryMetadata[] = [];
-      if (this.selectedCategory === 'all') {
+      const selection = this.treeSelection ?? 'all';
+      const byId = new Map(this.entries.map((entry) => [entry.id, entry]));
+      if (selection === 'all') {
         sourceEntries = Array.isArray(this.entries) ? this.entries : [];
-      } else {
-        sourceEntries = this.categories.get(this.selectedCategory) ?? [];
+      } else if (selection.startsWith('folder:')) {
+        // A folder shows everything beneath it — the pack's own entries, which
+        // the flat lanes exclude.
+        const prefix = selection.slice('folder:'.length);
+        if (LIBRARY_PACKS.some((pack) => pack.id === prefix)) {
+          sourceEntries = this.entries.filter((entry) => entryPack(entry) === prefix);
+        } else {
+          sourceEntries = this.categories.get(prefix as Exclude<SpawnLibraryCategory, 'all'>) ?? [];
+        }
+      } else if (selection.startsWith('leaf:')) {
+        const key = selection.slice('leaf:'.length);
+        const packLane = LIBRARY_PACKS.map((pack) => `${pack.id}_`).some((lane) => key.startsWith(lane));
+        if (packLane) {
+          const ids = this.collectLeafIds(key);
+          sourceEntries = ids.map((id) => byId.get(id)).filter((entry): entry is SpawnLibraryMetadata => entry !== undefined);
+        } else {
+          // `this.categories` holds EVERY entry the producer filed here, packs
+          // included — the sidebar already excluded them from this lane's label,
+          // so filtering from the raw bucket showed entries the tree claims are
+          // not there. Exclude them here too.
+          const hasPacks = this.entries.some((entry) => entryPack(entry) !== null);
+          const bucket = this.categories.get(key as Exclude<SpawnLibraryCategory, 'all'>) ?? [];
+          sourceEntries = hasPacks ? bucket.filter((entry) => entryPack(entry) === null) : bucket;
+        }
       }
 
       // Filter by search query
@@ -348,6 +701,9 @@ export class GridSpawnLibrary {
   private createCard(entry: SpawnLibraryMetadata): HTMLElement {
     const card = document.createElement('div');
     card.dataset.uiInteractive = 'true';
+    // The card's identity in the grid DOM. Without it a card is anonymous and
+    // no filter, test or external integration can say WHICH prefab a square is.
+    card.dataset.prefabId = entry.prefabId ?? entry.id;
     card.setAttribute('draggable', 'true');
     card.style.cssText = [
       'display:flex',
@@ -919,6 +1275,9 @@ export class GridSpawnLibrary {
 
     if (this.searchInput) {
       this.searchInput.replaceChildren?.();
+    }
+    if (this.sidebar) {
+      this.sidebar.replaceChildren?.();
     }
     if (this.categoryBar) {
       this.categoryBar.replaceChildren?.();
