@@ -731,27 +731,27 @@ export class MountSystem {
   }
 
   /** Request mount summon from server. */
-  private requestSummon(): void {
+  private requestSummon(): boolean {
     // `instanceId` — the server's id — and NOT `entityId`, the visual's. Two
     // presses inside the cast window (before the prefab resolves) used to send
     // two summons, because the first one had not produced a visual yet.
-    if (this.state.instanceId) return;
+    if (this.state.instanceId) return false;
     const combatLock = this.config.combatLock;
     if (combatLock && combatLock.isInCombat()) {
       this.config.onMountError?.('mount_summon', 'Cannot summon while in combat');
-      return;
+      return false;
     }
     if (this.state.summonCooldownMs > 0) {
       this.config.onMountError?.('mount_summon', 'Mount on cooldown', this.state.summonCooldownMs);
-      return;
+      return false;
     }
 
     const playerModelSystem = this.config.playerModelSystem;
     const multiplayerClient = this.config.multiplayerClient;
-    if (!playerModelSystem || !multiplayerClient) return;
+    if (!playerModelSystem || !multiplayerClient) return false;
 
     const playerPos = playerModelSystem.getLocalPlayerPosition();
-    if (!playerPos) return;
+    if (!playerPos) return false;
 
     // Use default variant for now; could be selected from UI later
     const variantId = DEFAULT_MOUNT_VARIANT;
@@ -760,6 +760,7 @@ export class MountSystem {
     // Start local cast animation
     this.state.isSummoning = true;
     this.state.summonCastProgress = 0;
+    return true;
   }
 
   /** Request mount dismiss from server. */
@@ -813,15 +814,15 @@ export class MountSystem {
   /**
    * Summon intent, for the console and the overlay port.
    *
-   * The summon itself is `requestSummon` (server-authoritative: the server's
-   * `mount_state` decides what actually happens, and this wrapper reports the
-   * INTENT sent, not the outcome — `mount.getVariant()` after the round trip is
-   * the honest answer).
+   * Returns whether the summon intent actually left the client — false for
+   * every refusal (disabled, already mounted, in combat, on cooldown, no
+   * ports, no position). The server's `mount_state` still decides the OUTCOME;
+   * this is honest about the INTENT, which is the only thing the client knows
+   * synchronously.
    */
   summon(): boolean {
     if (!this.config.isEnabled()) return false;
-    this.requestSummon();
-    return true;
+    return this.requestSummon();
   }
 
   /** Dismiss intent. False when there is nothing to dismiss. */

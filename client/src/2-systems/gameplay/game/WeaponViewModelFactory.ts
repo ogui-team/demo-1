@@ -207,10 +207,10 @@ const PHYSGUN_KEY = 'physgun_tool';
  * gun all drew the same pistol. The feel table missed for the same reason, which
  * is why the recoil also looked uniform.
  *
- * The `weapon_` aliases (`rifle_ar` → `rifle`, `knife` → `macuahuitl`) resolve
- * through the shared contracts table rather than a second local copy, so the
- * view model, the toolbar and the combat layer cannot drift apart on which item
- * is which weapon.
+ * The `weapon_` aliases (`rifle_ar` → `rifle`, `bow` → `quetzalBow`,
+ * `scimitar` → `longsword`) resolve through the shared contracts table rather
+ * than a second local copy, so the view model, the toolbar and the combat
+ * layer cannot drift apart on which item is which weapon.
  *
  * Non-`weapon_` ids pass through untouched: `physgun_tool` is a tool, is not in
  * the combat layer at all, and must survive as its own key.
@@ -275,6 +275,13 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     case 'arcProjector':
       return WeaponSilhouetteClass.SMG;
     case 'macuahuitl':
+    // The combat knife: a small blade, one-edged, held close. It has its own
+    // preset (LOC-001) — the alias that used to redirect it to `macuahuitl` was
+    // removed because a blade is not a knife, the numbers are its own — but the
+    // GEOMETRY family is the same: a hafted head on a grip. Without this case
+    // the `default` arm below drew it as a pistol, which is the same silent
+    // wrong-shape failure as the SMG and the longbow before it.
+    case 'knife':
     case 'shortsword':
     case 'longsword':
     case 'warScythe':
@@ -605,6 +612,9 @@ export class WeaponViewModelFactory {
         return;
       case 'macuahuitl':
         this.buildMacuahuitl(build);
+        return;
+      case 'knife':
+        this.buildKnife(build);
         return;
       case 'shortsword':
         this.buildShortsword(build);
@@ -1071,6 +1081,56 @@ export class WeaponViewModelFactory {
     this.glow(build, 0, 0.035, -0.200, 0.006, 0.004, 0.220);
 
     muzzleAnchor.position.set(0, 0.006, -0.37);
+  }
+
+  /**
+   * KNIFE — the combat knife (LOC-001). The smallest blade in the game.
+   *
+   * Recognisable by: a SHORT single-edged steel blade with a wedge
+   * cross-section, a plain ricasso with NO crossguard (a knife is not a sword),
+   * a slim wrapped grip, and a flat disc pommel like the shortsword's but
+   * smaller. It is not a scaled shortsword: the proportions are their own, and
+   * the missing guard is what says "field knife" at a glance where a quillon
+   * would say "sidearm".
+   *
+   * It was drawn as a PISTOL for a whole sprint because it had no `case` in
+   * `resolveWeaponSilhouetteClass` and none in this switch — the same silent
+   * wrong-shape failure as the SMG and the longbow before it. The classifier
+   * now files it as BLADE, and this builder is its own shape rather than a
+   * borrowed macuahuitl: the macuahuitl's obsidian shards and wide head are
+   * that weapon's identity, and a knife wearing them is a cleaver.
+   */
+  private buildKnife(build: WeaponViewModelBuild): void {
+    const { root, muzzleAnchor } = build;
+    const body = this.materials.body;
+    const grip = this.materials.grip;
+    const accent = this.materials.accent;
+
+    // Slim wrapped grip, raked back like the macuahuitl's but slimmer.
+    this.box(root, grip, 0, -0.120, 0.070, 0.052, 0.160, 0.068, -0.18);
+    for (let i = 0; i < 3; i++) {
+      this.box(root, accent, 0, -0.078 + i * 0.028, 0.054 - i * 0.006, 0.058, 0.012, 0.072, -0.18);
+    }
+    this.box(root, body, 0, -0.206, 0.088, 0.056, 0.032, 0.062, -0.18);
+
+    // Short steel blade with a spine, giving a wedge cross-section.
+    this.box(root, body, 0, 0.004, -0.150, 0.040, 0.062, 0.170);
+    this.box(root, body, 0, 0.020, -0.150, 0.018, 0.010, 0.165);
+
+    // Point, base sunk into the blade so the two never share a plane.
+    this.nose(root, body, 0, 0.004, -0.245, 0.020, 0.042, 0.95, 0.55);
+
+    // Ricasso only — deliberately NO crossguard. A knife's shoulderness is
+    // what separates it from the shortsword, whose quillons give it away.
+    this.box(root, accent, 0, 0.004, -0.036, 0.044, 0.026, 0.026);
+
+    // Disc pommel, smaller than the shortsword's and axis along the blade.
+    this.part(root, this.unitTube, accent, 0, -0.142, 0.056, 0.072, 0.024, 0.072, -Math.PI / 2);
+
+    // Inlay: a short lit line along the spine.
+    this.glow(build, 0, 0.028, -0.150, 0.005, 0.004, 0.150);
+
+    muzzleAnchor.position.set(0, 0.004, -0.28);
   }
 
   /**

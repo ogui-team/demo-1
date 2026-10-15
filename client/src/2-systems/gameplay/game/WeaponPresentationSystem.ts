@@ -554,6 +554,35 @@ export class WeaponPresentationSystem {
       offset: [0.30, -0.24, -0.42],
       rotation: [0.12, -0.18, 0.22],
     },
+    // The combat knife (LOC-001). The smallest blade in the game: a short steel
+    // edge on a wrapped grip, and the fastest swing of the melee set. It shares
+    // the macuahuitl's forward-lunge sign convention and the BLADE geometry, and
+    // differs from every other entry by being SMALL — a longer hold offset would
+    // push the tip off screen, and the macuahuitl's scale would make it a cleaver.
+    knife: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerLength: 2.8,
+      tracerColor: 0xffb27a,
+      tracerLifetime: 0.05,
+      recoilKick: 0.7,
+      // Same forward-lunge sign as the macuahuitl, the shallowest of the blades.
+      recoilPitch: -0.1,
+      recoilYaw: 0.03,
+      recoilRoll: 0.2,
+      recoilPush: -0.05,
+      // The fastest recovery in the table: a knife is a quick stab-and-reset,
+      // and a slow settle reads as the player struggling with a toothpick.
+      recoilRecovery: 16,
+      muzzleFlash: false,
+      swayIntensity: 0.025,
+      bobIntensity: 0.55,
+      bodyColor: 0x40444c,
+      gripColor: 0x2a2118,
+      accentColor: 0xd8e0ea,
+      scale: [0.92, 0.92, 0.78],
+      offset: [0.26, -0.22, -0.38],
+      rotation: [0.1, -0.2, 0.18],
+    },
     // The two straight blades. Both INHERIT the macuahuitl's chop through the
     // class fallback, and override only what their reach changes: a longer blade
     // swings further, so it needs a slower settle (a fast one reads as the sword
