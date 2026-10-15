@@ -1,15 +1,13 @@
 import * as THREE from 'three';
-import { listSystems } from '@engine/1-kernel/core/public-api';
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/1-kernel/core/public-api';
 import { getCamera, getProjectionPolicyConfig } from './Camera';
 import { beginGpuFrame, endGpuFrame } from './GpuTimer';
-import { renderViewModelLayer } from './ViewModelLayer';
 import type { RenderOriginShift } from './world/RenderOriginShift';
 import {
   offsetEntityRootForRenderWindow,
   restoreEntityRootAfterRenderWindow,
 } from './world/EntityRootOriginOffset';
-import type { TwoDRenderLayer, TwoDRenderPass, TwoDRenderPassProvider } from '@engine/2-systems/render/2d/TwoDTypes';
+import { collectExternalRenderPasses, renderWorldFrameInto } from './world/WorldFrameStage';
 import { createShockwaveUniforms, updateShockwaves, writeShockwaveUniforms, type ShockwaveUniforms } from './ShockwaveRegistry';
 import {
   createBloodSplatUniforms,
@@ -116,13 +114,6 @@ export class PS1RenderingPipeline {
   // Tracking
   private time: number = 0;
   private enabled: boolean = true;
-
-  private static readonly EXTERNAL_LAYER_ORDER: Record<TwoDRenderLayer, number> = {
-    background: 0,
-    world2D: 1,
-    entities2D: 2,
-    ui2D: 3,
-  };
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -525,15 +516,18 @@ export class PS1RenderingPipeline {
 
   private renderFrame(): void {
     const activeCamera = getCamera() ?? this.camera;
-    const externalPasses = this.collectExternalPasses();
+    // Collected once for the frame — the collection walks the system registry.
+    const externalPasses = collectExternalRenderPasses();
     if (!this.enabled) {
       // Bypass pipeline — render scene directly
-      this.renderer.setRenderTarget(null);
-      this.renderer.clear(true, true, true);
-      this.renderExternalPasses(null, ['background'], externalPasses);
-      this.renderer.render(this.scene, activeCamera);
-      renderViewModelLayer(this.renderer, activeCamera, this.renderOrigin);
-      this.renderExternalPasses(null, ['world2D', 'entities2D', 'ui2D'], externalPasses);
+      renderWorldFrameInto({
+        renderer: this.renderer,
+        scene: this.scene,
+        activeCamera,
+        renderOrigin: this.renderOrigin,
+        target: null,
+        externalPasses,
+      });
       return;
     }
     // Store original render target
@@ -543,31 +537,37 @@ export class PS1RenderingPipeline {
 
     // Step 1: Render to lower resolution if enabled
     if (this.config.enableResolutionScaling && this.renderTarget) {
-      this.renderer.setRenderTarget(this.renderTarget);
-      this.renderer.clear(true, true, true);
-      this.renderExternalPasses(this.renderTarget, ['background'], externalPasses);
-      this.renderer.render(this.scene, activeCamera);
-      renderViewModelLayer(this.renderer, activeCamera, this.renderOrigin);
-      this.renderExternalPasses(this.renderTarget, ['world2D', 'entities2D', 'ui2D'], externalPasses);
+      renderWorldFrameInto({
+        renderer: this.renderer,
+        scene: this.scene,
+        activeCamera,
+        renderOrigin: this.renderOrigin,
+        target: this.renderTarget,
+        externalPasses,
+      });
       sourceRenderTarget = this.renderTarget;
     } else {
       // Render at full resolution but to a render target for post-processing
       if (this.scaledRenderTarget) {
-        this.renderer.setRenderTarget(this.scaledRenderTarget);
-        this.renderer.clear(true, true, true);
-        this.renderExternalPasses(this.scaledRenderTarget, ['background'], externalPasses);
-        this.renderer.render(this.scene, activeCamera);
-        renderViewModelLayer(this.renderer, activeCamera, this.renderOrigin);
-        this.renderExternalPasses(this.scaledRenderTarget, ['world2D', 'entities2D', 'ui2D'], externalPasses);
+        renderWorldFrameInto({
+          renderer: this.renderer,
+          scene: this.scene,
+          activeCamera,
+          renderOrigin: this.renderOrigin,
+          target: this.scaledRenderTarget,
+          externalPasses,
+        });
         sourceRenderTarget = this.scaledRenderTarget;
       } else {
         // Fallback: Just render directly
-        this.renderer.setRenderTarget(null);
-        this.renderer.clear(true, true, true);
-        this.renderExternalPasses(null, ['background'], externalPasses);
-        this.renderer.render(this.scene, activeCamera);
-        renderViewModelLayer(this.renderer, activeCamera, this.renderOrigin);
-        this.renderExternalPasses(null, ['world2D', 'entities2D', 'ui2D'], externalPasses);
+        renderWorldFrameInto({
+          renderer: this.renderer,
+          scene: this.scene,
+          activeCamera,
+          renderOrigin: this.renderOrigin,
+          target: null,
+          externalPasses,
+        });
         return;
       }
     }
@@ -745,33 +745,6 @@ export class PS1RenderingPipeline {
       this.scaledRenderTarget = null;
       this.initialize();
     }
-  }
-
-  private collectExternalPasses(): TwoDRenderPass[] {
-    return listSystems()
-      .flatMap((entry) => {
-        const provider = entry.system as TwoDRenderPassProvider | undefined;
-        return typeof provider?.getRenderPasses === 'function' ? provider.getRenderPasses() : [];
-      })
-      .filter((pass) => !!pass?.scene && !!pass?.camera)
-      .sort((left, right) => PS1RenderingPipeline.EXTERNAL_LAYER_ORDER[left.layer] - PS1RenderingPipeline.EXTERNAL_LAYER_ORDER[right.layer]);
-  }
-
-  private renderExternalPasses(
-    target: THREE.WebGLRenderTarget | null,
-    layers: TwoDRenderLayer[],
-    externalPasses: TwoDRenderPass[] = this.collectExternalPasses(),
-  ): void {
-    const passes = externalPasses.filter((pass) => layers.includes(pass.layer));
-    if (passes.length === 0) return;
-    const originalAutoClear = this.renderer.autoClear;
-    this.renderer.autoClear = false;
-    this.renderer.setRenderTarget(target);
-    for (const pass of passes) {
-      this.renderer.clearDepth();
-      this.renderer.render(pass.scene, pass.camera);
-    }
-    this.renderer.autoClear = originalAutoClear;
   }
 
   /**

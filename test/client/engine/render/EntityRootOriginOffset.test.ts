@@ -178,11 +178,13 @@ describe('all three render entry points apply the entity root offset', () => {
     expect(branch).toContain('offsetEntityRootForRenderWindow(scene, origin)');
     expect(branch).toContain('restoreEntityRootAfterRenderWindow(displacedEntityRoot)');
     // And the offset is applied AFTER the window opens and BEFORE the world
-    // render, which is the only ordering that is correct: before the window the
-    // origin has not been read yet, after the world render the entities have
-    // already been drawn at the wrong place.
+    // stage draws, which is the only ordering that is correct: before the
+    // window the origin has not been read yet, after the world render the
+    // entities have already been drawn at the wrong place. The world stage is
+    // now `renderWorldFrameInto` (see WorldFrameStage); the string is what the
+    // branch calls, not a hand-inlined sequence.
     expect(branch.indexOf('beginRenderFrame')).toBeLessThan(branch.indexOf('offsetEntityRootForRenderWindow'));
-    expect(branch.indexOf('offsetEntityRootForRenderWindow')).toBeLessThan(branch.indexOf('renderer.render(scene, activeCamera)'));
+    expect(branch.indexOf('offsetEntityRootForRenderWindow')).toBeLessThan(branch.indexOf('renderWorldFrameInto({'));
     // And the restore is INSIDE the window's `finally`, not after it: a restore
     // placed after `endRenderFrame` would run against a camera already back in
     // world space, which is harmless for the root but leaves the ordering

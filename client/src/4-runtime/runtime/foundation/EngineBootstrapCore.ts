@@ -44,11 +44,14 @@ import { getCamera } from '@engine/2-systems/render/Camera';
 import { updateGlobalSunlight } from '@engine/2-systems/render/Lights';
 import { updateCameraAspect } from '@engine/2-systems/render/Camera';
 import { setRendererSize } from '@engine/2-systems/render/Renderer';
-import { renderViewModelLayer } from '@engine/2-systems/render/ViewModelLayer';
 import {
   offsetEntityRootForRenderWindow,
   restoreEntityRootAfterRenderWindow,
 } from '@engine/2-systems/render/world/EntityRootOriginOffset';
+import {
+  collectExternalRenderPasses,
+  renderWorldFrameInto,
+} from '@engine/2-systems/render/world/WorldFrameStage';
 import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTransport';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { SystemContext } from '@engine/1-kernel/core/public-api';
@@ -530,20 +533,21 @@ export function bootstrapCoreEngine(canvasElement: HTMLCanvasElement, options: E
         // test asserts all three call sites call it.
         const displacedEntityRoot = offsetEntityRootForRenderWindow(scene, origin);
         try {
-          renderer.setRenderTarget(baseSceneRenderTarget);
-          renderer.clear(true, true, true);
-          renderer.render(scene, activeCamera);
-          // The held weapon, in its own pass INSIDE the same target so it survives
-          // the composite. It has to be here rather than in `Renderer.render()`
-          // because that function is not on this render loop, and after the world
-          // so its cleared depth buffer is its own. See ViewModelLayer.ts.
-          //
-          // The SAME shift instance this window opened is handed to the pass: the
-          // viewmodel roots are posed in world space during the update phase, and
-          // the layer converts them to render space with it. Passing the branch's
-          // own `origin` keeps the crunchy path and the two pipelines from
-          // disagreeing about where render space begins.
-          renderViewModelLayer(renderer, activeCamera, origin);
+          // The SAME shared world stage the PS1 pipeline uses, into the base
+          // target: background 2D layers, the 3D world, the first-person layer,
+          // then the world2D/entities2D/ui2D overlays. This branch used to
+          // render `scene` and nothing else, which silently dropped every
+          // parallax layer, tilemap, sprite, 2D foliage and UI2D element in the
+          // crunchy look — the second half of the same duplication the
+          // entity-root offset was the first half of.
+          renderWorldFrameInto({
+            renderer,
+            scene,
+            activeCamera,
+            renderOrigin: origin,
+            target: baseSceneRenderTarget,
+            externalPasses: collectExternalRenderPasses(),
+          });
         } finally {
           restoreEntityRootAfterRenderWindow(displacedEntityRoot);
           if (origin !== null) origin.endRenderFrame(activeCamera);
