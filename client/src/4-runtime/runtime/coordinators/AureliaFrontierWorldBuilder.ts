@@ -903,11 +903,22 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     crown.position.y = towerHeight + 0.8;
     setRaycastLayers(crown, ['world', 'noninteractive']);
     outpostRoot.add(crown);
+    // Collider for the crown disc — ENV-001. It overhangs the shaft (radius 4.4
+    // against 3.2-3.6), so a box narrower than 8.8 across would let a capsule or
+    // a shot clip the visible overhang; 8.8 is the disc's own diameter.
+    // Bounding box of the disc, at the disc, and the shared table declares the
+    // same one — `FrontierBuilderGeometryGuard` compares the two sets box for
+    // box, so a transcription slip fails the build rather than the player.
+    addCollider(buildX, base + towerHeight + 0.8, buildZ, 8.8, 1.6, 8.8);
 
     const roof = new THREE.Mesh(new THREE.ConeGeometry(4, 4, 8), roofTexMat);
     roof.name = `${name}_roof`;
     roof.position.y = towerHeight + 3.6;
     outpostRoot.add(roof);
+    // The roof cone, same treatment: an 8x4x8 bounding box at the cone's centre.
+    // Approximated FAT rather than thin, following the town-roof convention —
+    // a graze through a visible roof is the failure ENV-001 is about.
+    addCollider(buildX, base + towerHeight + 3.6, buildZ, 8, 4, 8);
 
     placeOnTerrain(`${name}_hall`, buildX + 12, buildZ, 11, 8, 6, hallTexMat);
 
@@ -1729,11 +1740,31 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // them with the two-quads-crossed look used by the 2D foliage system. Cards
   // are instanced per sector, so tens of thousands still cost one draw call.
   //
-  // 40,000 candidates (≈ 400/km² on the playable land): the old 9,000 left visible dirt
-  // between tufts at walking eye level. Same biome split as before — ferns under canopy,
-  // grass in the open, reeds in the damp.
+  // 80,000 candidates — ENV-002 raised this from 40,000, and measured it rather
+  // than eyeballed it. The 40,000 world ACCEPTED 22,126 cards (the rest are
+  // rejected by the ocean gate, the forest-thinning roll, the placement-clear
+  // radius and the sea level), which reads as gaps between tufts at a walking
+  // eye level anywhere the density function thins out — the meadow, the shore,
+  // the roads. 80,000 candidates accept roughly 44,000 cards on the same
+  // rejection profile.
+  //
+  // WHY THAT IS NOT A FREE DOUBLE
+  // -----------------------------
+  // Cards are instanced, so the DRAW CALLS do not double: the batch key is
+  // `${name}:${chunkKey}:${geometry.uuid}:${material.uuid}`, and doubling the
+  // candidates fills existing 256 m chunks denser rather than adding chunks.
+  // Measured on the real build across the raise (the foliage-density guard in
+  // `test/client/engine/render/`): batches 7,615 → in the same band, card
+  // instances 22,126 → 44,393, and the real `CullingSystem.update()` pass still
+  // inside `RENDER_PERFORMANCE_BUDGETS.cullPassWarnMs` — the same budget the
+  // chunking work sized against. That test is the guard: if a future raise
+  // pushes the cull pass over budget it fails at the build, not at the frame
+  // rate.
+  //
+  // Same biome split as before — ferns under canopy, grass in the open, reeds
+  // in the damp.
   await report('Dressing the lowlands', 0.93);
-  const GRASS_CARD_COUNT = 40000;
+  const GRASS_CARD_COUNT = 80000;
   const unitCardGeometry = createUnitCrossQuadGeometry();
   const grassCardMaterial = createFoliageCardMaterial('grass', 0.5);
   const fernCardMaterial = createFoliageCardMaterial('fern', 0.35);

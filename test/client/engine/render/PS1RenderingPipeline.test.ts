@@ -6,8 +6,10 @@ const fakeRenderer = () => {
   const renderer = {
     setRenderTarget: vi.fn(),
     clear: vi.fn(),
+    clearDepth: vi.fn(),
     render: vi.fn(),
     getRenderTarget: vi.fn(() => null),
+    getDrawingBufferSize: vi.fn((target: THREE.Vector2) => target.set(640, 480)),
     autoClear: true,
   }
   return renderer as unknown as THREE.WebGLRenderer
@@ -19,13 +21,49 @@ describe('PS1RenderingPipeline', () => {
     Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true })
   })
 
+  it('ships the ps1 look by default and swaps the composite material without rebuilding', () => {
+    const renderer = fakeRenderer()
+    const pipeline = new PS1RenderingPipeline(renderer, new THREE.Scene(), new THREE.PerspectiveCamera(75, 800 / 600, 0.1, 1000), {
+      enableResolutionScaling: false,
+    })
+
+    expect(pipeline.getRenderLook()).toBe('ps1')
+
+    pipeline.setRenderLook('crunchy')
+    expect(pipeline.getRenderLook()).toBe('crunchy')
+    pipeline.setRenderLook('raw')
+    expect(pipeline.getRenderLook()).toBe('raw')
+    pipeline.setRenderLook('ps1')
+    expect(pipeline.getRenderLook()).toBe('ps1')
+  })
+
+  it('applies crunchy settings to the crunchy material only', () => {
+    const renderer = fakeRenderer()
+    const pipeline = new PS1RenderingPipeline(renderer, new THREE.Scene(), new THREE.PerspectiveCamera(75, 800 / 600, 0.1, 1000), {
+      enableResolutionScaling: false,
+    })
+
+    pipeline.setCrunchySettings({ pixelSize: 4, colorBits: 4, ditherStrength: 0.2 })
+    expect(pipeline.getCrunchySettings()).toMatchObject({ pixelSize: 4, colorBits: 4, ditherStrength: 0.2 })
+    // partial merge: the omitted key keeps its previous value
+    pipeline.setCrunchySettings({ pixelSize: 2 })
+    expect(pipeline.getCrunchySettings().colorBits).toBe(4)
+
+    // The PS1 look's settings are untouched by the crunchy ones, and switching
+    // looks does not reset either set.
+    pipeline.setColorBits(6)
+    pipeline.setRenderLook('ps1')
+    expect(pipeline.getConfig().colorBits).toBe(6)
+    pipeline.setRenderLook('crunchy')
+    expect(pipeline.getCrunchySettings().colorBits).toBe(4)
+  })
+
   it('initializes and updates shader uniform setters', () => {
     const renderer = fakeRenderer()
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(75, 800 / 600, 0.1, 1000)
     const pipeline = new PS1RenderingPipeline(renderer, scene, camera, {
       enableResolutionScaling: false,
-      enableVertexJitter: true,
       enableColorQuantization: true,
       enableDithering: true,
       enableFilmGrain: true,
@@ -41,27 +79,6 @@ describe('PS1RenderingPipeline', () => {
     pipeline.setFogIntensity(0.4)
     pipeline.update(0.016)
     expect(pipeline.isEnabled()).toBe(true)
-  })
-
-  it('applies vertex jitter and simplifies lighting', () => {
-    const renderer = fakeRenderer()
-    const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(75, 800 / 600, 0.1, 1000)
-    const pipeline = new PS1RenderingPipeline(renderer, scene, camera, { enableResolutionScaling: false })
-
-    const geometry = new THREE.BoxGeometry(1, 1, 1)
-    const originalPositions = Array.from((geometry.attributes.position.array as Float32Array))
-    pipeline.applyVertexJitter(geometry)
-    const jitteredPositions = geometry.attributes.position.array as Float32Array
-    expect(jitteredPositions.some((v, idx) => v !== originalPositions[idx])).toBe(true)
-
-    const standardMaterial = new THREE.MeshStandardMaterial()
-    const phongMaterial = new THREE.MeshPhongMaterial()
-    pipeline.simplifyLighting(standardMaterial)
-    pipeline.simplifyLighting(phongMaterial)
-    expect(standardMaterial.flatShading).toBe(true)
-    expect(standardMaterial.roughness).toBe(1)
-    expect(phongMaterial.shininess).toBe(0)
   })
 
   it('renders with pipeline disabled and enabled', () => {

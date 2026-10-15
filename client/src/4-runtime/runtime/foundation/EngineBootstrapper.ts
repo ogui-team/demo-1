@@ -9,7 +9,6 @@ import { startGameLoop, stopGameLoop, onUpdate, onRender } from './GameLoop';
 import { initAtmosphericEffects, getAtmosphereManager } from '@engine/2-systems/render/AtmosphericEffects';
 import { getCameraAuthority, getCameraStateAdapter, initCameraStateAdapter, setStateManagerProvider, setCameraAuthority, setCameraAuthorityController } from '@engine/2-systems/camera/CameraStateAdapter';
 import { PS1RenderingPipeline } from '@engine/2-systems/render/PS1RenderingPipeline';
-import { CrunchyModernPipeline } from '@engine/2-systems/render/CrunchyModernPipeline';
 import { proxy2DManager } from '@engine/2-systems/render/Proxy2DManager';
 import { runtimeFrameCostProfiler } from '@engine/4-runtime/diagnostics/debug/FrameCostProfiler';
 import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTransport';
@@ -119,7 +118,6 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   const engineScope = new ResourceScope();
   let localPlayerEntityId = '';
   let preferredRuntimePlayerId: string | null = null;
-  let useCrunchyModernPipeline = false;
 
   mountEngineGlobalProxy();
 
@@ -179,32 +177,13 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     colorBits: 5,
     enableDithering: true,
     ditheringIntensity: 0.25,
-    enableVertexJitter: true,
-    jitterAmount: 0.001,
     enableDepthFog: true,
     fogIntensity: 0.3,
     enableFilmGrain: false,
     filmGrainIntensity: 0.0,
     enableVignette: false,
-    vignetteIntensity: 0.0,
-  });
-
-  // Initialize CrunchyModern pipeline
-  const crunchyModernPipeline = new CrunchyModernPipeline(renderer, window.innerWidth, window.innerHeight);
-  console.log('[Engine] CrunchyModernPipeline instantiated');
-  const baseSceneRenderTarget = new THREE.WebGLRenderTarget(
-    window.innerWidth,
-    window.innerHeight,
-    {
-      format: THREE.RGBAFormat,
-      type: THREE.UnsignedByteType,
-      magFilter: THREE.LinearFilter,
-      minFilter: THREE.LinearFilter,
-    }
-  );
-  console.log('[Engine] Base scene render target created');
-  crunchyModernPipeline.setBaseSceneRenderTarget(baseSceneRenderTarget);
-  console.log('[Engine] Base scene render target set on pipeline');
+vignetteIntensity: 0.0,
+    });
 
   // Initialize entity system
   const entityManager = new EntityManager({
@@ -1158,10 +1137,6 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     updateCameraAspect(width, height);
     setRendererSize(width, height);
 
-    if (baseSceneRenderTarget) {
-      baseSceneRenderTarget.setSize(width, height);
-    }
-
     renderingPipeline.onWindowResize();
   };
   window.addEventListener('resize', handleWindowResize);
@@ -1196,11 +1171,6 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   if (playerCreatedUnsub) cleanupCallbacks.push(playerCreatedUnsub);
 
   const keydownHandler = (event: KeyboardEvent) => {
-    if (event.key.toLowerCase() === 'g' && isUnmodifiedKey(event)) {
-      console.log('[Engine] G key pressed - toggling graphics pipeline');
-      useCrunchyModernPipeline = !useCrunchyModernPipeline;
-      event.preventDefault();
-    }
     // SHIFT+T, not plain T. Plain T is the frontier skill tree's key
     // (`SkillPanel`), and while both handlers answered to plain T a single
     // press opened the skill tree AND flipped the player's torch — two
@@ -1342,25 +1312,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     try {
       if (shouldProfile) {
         runtimeFrameCostProfiler.measure('render:frame', () => {
-          if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget) {
-            if (frameCount % 60 === 0) {
-              console.log('[Engine] Rendering with CrunchyModern pipeline (profiled)');
-            }
-            try {
-              renderer.setRenderTarget(baseSceneRenderTarget);
-              renderer.clear(true, true, true);
-              renderer.render(scene, activeCamera);
-              renderer.setRenderTarget(null);
-              crunchyModernPipeline.update();
-            } catch (renderError) {
-              console.error('[Engine] Error in CrunchyModern render', renderError);
-              try {
-                renderingPipeline.render();
-              } catch (fallbackError) {
-                console.error('[Engine] Error in fallback rendering pipeline', fallbackError);
-              }
-            }
-          } else if (renderingPipeline) {
+          if (renderingPipeline) {
             try {
               renderingPipeline.render();
             } catch (pipelineError) {
@@ -1375,31 +1327,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
           }
         });
       } else {
-        if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget) {
-          if (frameCount % 60 === 0) {
-            console.log('[Engine] Rendering with CrunchyModern pipeline');
-          }
-          try {
-            renderer.setRenderTarget(baseSceneRenderTarget);
-            renderer.clear(true, true, true);
-            proxy2DManager.renderProxyTargets(
-              renderer,
-              activeCamera,
-              frameCount,
-              (sourceEntityId) => entityRenderer?.getMeshForEntity(sourceEntityId),
-            );
-            renderer.render(scene, activeCamera);
-            renderer.setRenderTarget(null);
-            crunchyModernPipeline.update();
-          } catch (renderError) {
-            console.error('[Engine] Error in CrunchyModern render (non-profiled)', renderError);
-            try {
-              renderingPipeline.render();
-            } catch (fallbackError) {
-              console.error('[Engine] Error in fallback rendering pipeline', fallbackError);
-            }
-          }
-        } else if (renderingPipeline) {
+        if (renderingPipeline) {
           try {
             renderingPipeline.render();
           } catch (pipelineError) {
@@ -1551,10 +1479,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
     debugOverlay,
     systemContext,
     systemRegistry,
-    useCrunchyModernPipeline: false,
-    baseSceneRenderTarget,
     renderingPipeline,
-    crunchyModernPipeline,
     renderOrigin: renderOriginHolder,
   };
 

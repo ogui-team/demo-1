@@ -409,7 +409,6 @@ describe('PIPELINE_RUNGS', () => {
     expect(config.enableDepthFog).toBe(false);
     expect(config.enableFilmGrain).toBe(false);
     expect(config.enableVignette).toBe(false);
-    expect(config.enableVertexJitter).toBe(false);
   });
 
   it('has no byte budget, because a preset cannot allocate geometry', () => {
