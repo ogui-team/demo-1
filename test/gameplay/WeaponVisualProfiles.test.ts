@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The weapon profile table must be COMPLETE â€” and the reason it needs a test is
  * the reason it was broken for months.
  *
@@ -41,6 +41,11 @@ const WEAPON_KEYS: readonly string[] = [
   'revolver', 'machinePistol', 'repeater', 'marksmanRifle', 'scatterGun',
   'autoShotgun', 'nailgun', 'arcProjector', 'flamethrower', 'plasmaCarbine',
   'warScythe', 'glaive', 'stoneHammer', 'karambit', 'boneCudgel',
+  // ── The Combat Knife (LOC-001) ────────────────────────────────────────
+  // Added with the preset it is now a real weapon rather than an alias for
+  // the macuahuitl. A literal is a claim about what this game ships, and the
+  // knife ships.
+  'knife',
   'spiritLantern', 'boneCaster',
   // Downs arsenal. Twelve classes built around the tropical dark-fantasy bundle's
   // weapon models. Damage is scaled by reach on purpose: the halberd out-ranges

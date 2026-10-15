@@ -1101,6 +1101,38 @@ export class WeaponPresentationSystem {
       offset: [0.31, -0.23, -0.40],
       rotation: [0.04, -0.20, 0.22],
     },
+    // ── The Combat Knife (LOC-001) ─────────────────────────────────────────
+    //
+    // The knife is its OWN weapon, not the karambit and not the macuahuitl, and
+    // that is the whole point of LOC-001. The alias that used to route
+    // `weapon_knife` to `macuahuitl` was silently handing the player the
+    // club's stat block AND its visual profile, so the HUD said "Macuahuitl"
+    // for an item the satchel called "Combat Knife" and every number agreed
+    // with the wrong weapon.
+    //
+    // Faster than the karambit and weaker per swing, which is the melee
+    // answer to a swarm: it flinches and it does not stun.
+    knife: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerStyle: 'none',
+      flashPreset: 'bladeImpact',
+      impactPreset: 'bladeImpact',
+      muzzleFlash: false,
+      recoilKick: 0.30,
+      recoilPitch: -0.05,
+      recoilYaw: 0.06,
+      recoilRoll: 0.12,
+      recoilPush: 0.01,
+      recoilRecovery: 26,
+      swayIntensity: 0.025,
+      bobIntensity: 0.68,
+      bodyColor: 0x3a3d42,
+      gripColor: 0x1a1d22,
+      accentColor: 0xb0b8c4,
+      scale: [0.94, 0.94, 0.86],
+      offset: [0.30, -0.22, -0.38],
+      rotation: [0.03, -0.18, 0.20],
+    },
     boneCudgel: {
       ...DEFAULT_WEAPON_VISUAL,
       tracerStyle: 'none',
