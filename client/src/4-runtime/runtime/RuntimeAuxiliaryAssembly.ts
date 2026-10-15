@@ -403,7 +403,12 @@ export class RuntimeAuxiliaryAssembly {
         netGraph: { update: () => { if (this.netGraphBridge.isVisible()) this.netGraphBridge.update(0); } },
         multiplayerInput: { update: (dt: number) => this.multiplayerRuntime.updateInput(dt) },
         runtimeIssueInspector: { update: () => { if (getRuntimePerformanceMode() === RuntimePerformanceMode.DEV) this.runtimeIssueInspectorBridge.update(); } },
-        vfxMaker: this.vfxMaker,
+        // DELIBERATELY NOT `vfxMaker: this.vfxMaker` — the raw registration
+        // that used to sit here is what ticked the emitter pool, and a tick with
+        // no owner is how the emitters stacked instead of despawning. The emitter
+        // lifetime now belongs to `vfxSystem.update`'s implementation
+        // (`updateVfx`), which names it in one place. Two tickers would also
+        // have aged every particle twice per frame and halved every lifetime.
         vfxSystem: { update: (dt: number) => this.updateVfx(dt) },
         audioSystem: { update: (dt: number) => this.audioSystem.update(dt) },
         gameAudio: { update: (dt: number) => this.updateAudio(dt) },
@@ -1729,6 +1734,20 @@ export class RuntimeAuxiliaryAssembly {
   private updateVfx(dt: number): void {
     const camera = Engine.getEngineCamera();
     this.vfxMaker.setCamera(camera);
+    // EVERY emitter's lifetime, advanced HERE, by name.
+    //
+    // `VFXMaker.update` is what retires a non-loop emitter: it ages the
+    // particles and removes the mesh, disposing its geometry and material, when
+    // the last one dies. Until now the ONLY thing ticking it was a raw instance
+    // registration — the bare object joined onto the aux instance list, which
+    // joins the pre-existing raw entries rather than the typed systems. That
+    // made the despawn PASSIVE: no test drove it, no update function named it,
+    // and losing or reordering one raw entry would have stacked one ghost
+    // emitter and its InstancedMesh per cast for as long as the session ran.
+    //
+    // The cast path itself was always correct — see `spawnFlash`, which is what
+    // the spirit staff's cast calls.
+    this.vfxMaker.update(dt);
     this.vfxSystem.setCamera(camera);
     this.vfxSystem.update(dt);
   }

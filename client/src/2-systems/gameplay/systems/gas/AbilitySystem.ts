@@ -971,6 +971,20 @@ export class AbilitySystem {
   private readonly itemGrants = new Map<string, string>();
 
   /**
+   * casterId → ability ids the player's CLASS grants, rather than an item.
+   *
+   * Separate storage from `itemGrants` on purpose: an item grant is revocable
+   * (drop the ring, lose the ability) and a class grant is not. Keyed per
+   * caster so a second player entering the mode cannot inherit — or lose — the
+   * first one's class.
+   *
+   * READ only by `_rebuildArmed`, which re-arms them after the item pass on
+   * every sync. That is what stops a class ability from being silently dropped
+   * by the next inventory change.
+   */
+  private readonly classGrants = new Map<string, string[]>();
+
+  /**
    * Re-derives every grant from the caster's current loadout.
    *
    * THE MODE-START AND RESYNC ENTRY POINT, and it is a full rebuild rather than
@@ -1091,6 +1105,66 @@ export class AbilitySystem {
         this.armAbility(abilityId, slot, priority, entry.itemUuid);
       }
     }
+
+    // CLASS GRANTS LAST, and inside the rebuild rather than beside it.
+    //
+    // An archetype's signature ability is granted by `grantClassAbility` from
+    // the spawn lifecycle. Arming it OUTSIDE this rebuild — the obvious place,
+    // right after the sync that follows spawn — would be silently wiped by the
+    // NEXT `syncItemGrants`, because a rebuild re-arms from its own sources and
+    // the class was not one of them. That is the "correct answer, asked at the
+    // wrong time" shape: the ability was armed, and then the first inventory
+    // change removed it with no error anywhere.
+    //
+    // ALL casters, not just this one: the armed arrays are PER SYSTEM
+    // (`_rebuildArmed`'s docblock), so a rebuild triggered by one player's
+    // inventory already wipes every other player's armed entries. Re-arming
+    // only this caster's class grants would leave the second player come out of
+    // their peer's inventory change without their class's spell — a joiner
+    // losing Frost Nova because the host picked up a sword. A class is a fact
+    // about the character, not about whose bag moved.
+    //
+    // Priority is `primaryAbility`, so a signature ability wins the primary
+    // press over a weapon, and the weapon stays the fallback whenever it is on
+    // cooldown or unaffordable — which is exactly what `resolveInput` already
+    // does for an armed ability it cannot cast.
+    for (const abilityIds of this.classGrants.values()) {
+      for (const abilityId of abilityIds) {
+        this.armAbility(abilityId, 'primary', INPUT_PRIORITY.primaryAbility, null);
+      }
+    }
+  }
+
+  /**
+   * Grants an ability to a player from their CLASS rather than from an item.
+   *
+   * The archetype's signature ability travels on the character sheet
+   * (`FRONTIER_ARCHETYPES[*].signatureAbilityId`) and is armed on spawn by
+   * `applyArchetypeSignatureAbility`. Before this, `signatureAbilityId` had NO
+   * reader anywhere in the tree: the arcanist's Frost Nova existed in data,
+   * in the GAS registry, and nowhere else — which is why it never appeared in
+   * the actionbar, and why nothing reported it missing. A field nobody reads is
+   * indistinguishable from a feature nobody asked for.
+   *
+   * `sourceItemId` is null because there is no item: this ability belongs to
+   * the class, and the cleanup paths that key on an owner must not be able to
+   * find one. It is not revocable by dropping something, because you cannot
+   * drop your class.
+   *
+   * @returns false for an unknown ability id, logged rather than silent.
+   */
+  grantClassAbility(casterId: string, abilityId: string): boolean {
+    if (!this.registry.getAbility(abilityId)) {
+      if (this.log) console.warn(`[AbilitySystem] Unknown class ability: ${abilityId}`);
+      return false;
+    }
+    const granted = this.classGrants.get(casterId) ?? [];
+    if (!granted.includes(abilityId)) {
+      granted.push(abilityId);
+      this.classGrants.set(casterId, granted);
+    }
+    this.armAbility(abilityId, 'primary', INPUT_PRIORITY.primaryAbility, null);
+    return true;
   }
 
   private executeAbility(
@@ -2310,7 +2384,25 @@ export class AbilitySystem {
     const list = isPrimary ? this.armedPrimary : this.armedSecondary;
     let count = isPrimary ? this.armedPrimaryCount : this.armedSecondaryCount;
 
-    const existing = list.indexOf === undefined ? -1 : list.findIndex((e) => e.abilityId === abilityId);
+    // ⚠ THE LIVE REGION IS [0, count). The array is longer than the armed set
+    // and is never cleared — `_rebuildArmed` disables by resetting the COUNT,
+    // and a dead entry past the count is exactly that: dead, not absent.
+    //
+    // Matching an entry outside the live region is the bug this scope defends:
+    // a rebuild resets the count to 0 and re-arms from its own sources, so the
+    // FIRST `armAbility` after a rebuild was finding the stale entry at index 0,
+    // REPLACING it in place, and never incrementing the count. The ability was
+    // then permanently inert with no error, no warning and no test that could
+    // see it — the input path simply stopped answering that slot after the
+    // first inventory change. Every ability, item-granted or class-granted,
+    // went through the same door.
+    //
+    // `entry?.` is also load-bearing rather than defensive: `findIndex`, unlike
+    // `forEach`/`map`, DOES visit holes in a preallocated array and hands the
+    // callback `undefined` for each one. Reading a property off that throws.
+    const existing = list.findIndex(
+      (entry, index) => index < count && entry?.abilityId === abilityId,
+    );
     if (existing >= 0) {
       list[existing] = { abilityId, priority, sourceItemId };
     } else if (count < AbilitySystem.MAX_ARMED_PER_SLOT) {

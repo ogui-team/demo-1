@@ -89,15 +89,20 @@ export function applyAureliaSkillBonuses(
 /**
  * Grants a vendor-sold weapon to the player and makes it the active one.
  * Returns false when the weapon system rejects the id.
+ *
+ * The id is passed through as given — `weapon_<id>` from the panel, or a bare
+ * preset key from a script — because `WeaponSystem.toDefinitionKey` owns that
+ * resolution. This used to strip the prefix itself, which is the copy of the
+ * guess that made an aliased id silently ungrantable here while the vendor path
+ * beside it worked by accident.
  */
 export function grantAureliaWeapon(
   context: Pick<AureliaSkillApplyContext, 'weaponSystem'>,
   playerId: string,
   weaponId: string,
 ): boolean {
-  const bare = weaponId.replace(/^weapon_/, '');
-  const added = context.weaponSystem.giveWeapon(playerId, bare, -1);
+  const added = context.weaponSystem.giveWeapon(playerId, weaponId, -1);
   if (!added) return false;
-  context.weaponSystem.equip(playerId, bare);
+  context.weaponSystem.equip(playerId, weaponId);
   return true;
 }

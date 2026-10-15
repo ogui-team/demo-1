@@ -43,6 +43,18 @@ interface WeaponSystemAdapter {
   isReloading(playerId: string): boolean;
   getEquipped(playerId: string): string | undefined;
   getDefinition(id: string): WeaponDefinitionAdapter | undefined;
+  /**
+   * The held weapon's draw progress, 0..1. Non-charge weapons report 0.
+   *
+   * OPTIONAL, and the only member that is: the longbow is the one weapon with a
+   * draw, and a member every port had to implement is a member every port
+   * resents. `?? 0` here costs nothing but the charge pip, so a HUD that does
+   * not draw one is unaffected.
+   *
+   * THIS IS THE HOOK for the bow's hold-to-draw readout — wire it to
+   * `getChargeFraction` and paint a pip while the trigger is held.
+   */
+  getChargeFraction?(playerId: string): number;
 }
 
 interface StateManagerAdapter {

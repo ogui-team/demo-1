@@ -90,6 +90,8 @@ export interface PrefabPlacementSystemConfig {
    * `Object3D`, not `Scene`: the bootstrap passes the `entityRoot` group it
    * parents placements into. `Engine.getEngineScene()` (line 535) still wins at
    * runtime when present, so this is the fallback rather than the default.
+   * Fallback scene for the raycast surface when the engine scene is not
+   * published yet. Only traversal is ever performed on it.
    */
   scene?: THREE.Object3D;
   enableLogging?: boolean;

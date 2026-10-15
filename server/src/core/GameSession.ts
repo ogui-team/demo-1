@@ -741,6 +741,21 @@ export class GameSession {
     const spawnResult = this.spawnSystem.spawnPlayer(player, 'player_v1', spawn);
     resetPlayerRuntimeState(spawnResult.player, spawn);
 
+    // Seed the GRID inventory with the class kit, for a player who has none on
+    // disk yet.
+    //
+    // This is the half of CLASS-001 the combat layer cannot reach: the toolbar
+    // on the client is fed by INVENTORY_SYNC, which is the GRID, and until now
+    // a first-time frontier player's grid was the generic pistol + knife no
+    // matter what class they had picked — the spawn loadout's weapons were
+    // granted on the OFFLINE path only. `getOrCreate` only consults the kit for
+    // a fresh document (see its docblock), so a returning player's bag is
+    // theirs.
+    //
+    // Called HERE, before the join handler sends INVENTORY_SYNC, so the first
+    // inventory the client ever sees already carries the class's weapon.
+    inventoryManager.getOrCreate(id, spawnResult.player.equipment);
+
     this.players.set(id, player);
     this.wsToId.set(ws, id);
     const weaponState = ensureWeaponState(this.weaponStates, id, player.equipment[0] ?? 'pistol');

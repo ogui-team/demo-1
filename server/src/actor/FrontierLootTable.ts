@@ -83,7 +83,29 @@ export const LOOT_TABLES: readonly LootTable[] = [
     entries: [
       { itemId: 'gold_medium', weight: 45, minQuantity: 8, maxQuantity: 30 },
       { itemId: 'health_medium', weight: 25, minQuantity: 1, maxQuantity: 3 },
-      { itemId: 'weapon_scimitar', weight: 12, minQuantity: 1, maxQuantity: 1 },
+      // ── The light band, twelve weapons at 1 each ──────────────────────────
+      // REDISTRIBUTED, NOT ADDED. The weapon budget in this table is 12 — the
+      // single `weapon_scimitar` row that used to hold all of it — and it is now
+      // spread across twelve weapons at 1 apiece. The total weight, and with it
+      // every other row's drop rate, is unchanged to the integer: gold medium is
+      // exactly as common as it was, the gear share is still 12%, and only the
+      // answer to "which weapon" changed.
+      //
+      // What changed for a player: the mid band used to roll a scimitar and
+      // nothing else. It now rolls the light end of the roster — the starter
+      // sidearms, the daggers, the early melee, the caster staves.
+      { itemId: 'weapon_pistol', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_shotgun', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_karambit', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_jadeDagger', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_shortsword', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_shortswordDawn', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_macuahuitl', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_machinePistol', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_revolver', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_poisonBlowgun', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_spiritSwarmStaff', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_spiritLantern', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'ammo_9mm', weight: 18, minQuantity: 10, maxQuantity: 40 },
       { itemId: 'material_tempering_shard', weight: 12, minQuantity: 1, maxQuantity: 3 },
       // The first small charms. Low weight against the gold row,
@@ -99,7 +121,29 @@ export const LOOT_TABLES: readonly LootTable[] = [
     rollsPerKill: 2,
     entries: [
       { itemId: 'gold_large', weight: 40, minQuantity: 25, maxQuantity: 90 },
-      { itemId: 'weapon_bow', weight: 15, minQuantity: 1, maxQuantity: 1 },
+      // ── The middle band, fifteen weapons at 1 each ────────────────────────
+      // The weapon budget is 15, exactly what the lone `weapon_bow` row used to
+      // hold, now spread across fifteen. Table total and gear share unchanged;
+      // `armor_leather`'s 15 is untouched beside it.
+      //
+      // The melee core of the roster and the working guns: the swords, the
+      // polearms, the repeaters and the scatters, with the longbow in the
+      // middle of them.
+      { itemId: 'weapon_longsword', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_bastardSword', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_runicAxe', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_halberdEclipse', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_warScythe', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_cenoteScythe', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_sunDiscGlaive', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_soulLanternMace', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_repeater', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_scatterGun', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_autoShotgun', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_nailgun', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_jungleCrossbow', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_quetzalBow', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_fireStaff', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'armor_leather', weight: 15, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'health_large', weight: 15, minQuantity: 2, maxQuantity: 4 },
       { itemId: 'ammo_rifle', weight: 15, minQuantity: 20, maxQuantity: 80 },
@@ -118,7 +162,24 @@ export const LOOT_TABLES: readonly LootTable[] = [
     rollsPerKill: 3,
     entries: [
       { itemId: 'gold_elite', weight: 30, minQuantity: 100, maxQuantity: 400 },
-      { itemId: 'weapon_bow', weight: 14, minQuantity: 1, maxQuantity: 1 },
+      // ── The heavy band, fourteen weapons at 1 each ────────────────────────
+      // Budget 14, the old `weapon_bow` row's weight, spread across fourteen.
+      // Everything else in this table is untouched, so the elite kill is worth
+      // exactly what it was — it just stops being worth the same bow every time.
+      { itemId: 'weapon_rifle', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_smg', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_burstRifle', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_marksmanRifle', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_grenadeLauncher', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_flareGun', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_arcProjector', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_flamethrower', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_plasmaCarbine', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_stoneHammer', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_warHammer', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_glaive', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_boneCudgel', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_boneCaster', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'armor_chain', weight: 14, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'potion_focus', weight: 12, minQuantity: 1, maxQuantity: 3 },
       { itemId: 'potion_heal', weight: 12, minQuantity: 1, maxQuantity: 3 },

@@ -90,7 +90,7 @@ export interface LevelSummary {
 export class ScriptedLevelSystem {
   /**
    * `Object3D`, not `Scene`: the bootstrap parents level roots into the
-   * `entityRoot` group, not into the scene itself, and both are Object3D. Only
+   * `entityRoot` group when one exists, not into the scene itself. Only
    * `add`/`remove` are ever called on this.
    */
   private readonly scene: THREE.Object3D;

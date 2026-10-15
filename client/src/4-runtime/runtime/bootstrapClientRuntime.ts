@@ -881,6 +881,19 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   
   // Create materialization and level systems (not part of Phase 3 pure gameplay)
   const materialManager = new MaterialManager();
+  // The entity root is resolved ONCE here and hoisted above every consumer.
+  //
+  // It used to be declared 1 600 lines further down, next to the frontier pack
+  // presenter, while three systems above already read it — a `const` in a
+  // block scope is not hoisted, so the whole file failed to compile with
+  // "Block-scoped variable 'entityRoot' used before its declaration". The
+  // presenter's block was appended after the fact and carried its own copy.
+  //
+  // The `?? engineScene` fallback is load-bearing: a scene with no `entityRoot`
+  // group (editor bootstrap, some tests) still needs a valid parent, and the
+  // cast narrows `Scene | Group` to something every consumer accepts.
+  const engineScene = Engine.getEngineScene()!;
+  const entityRoot = engineScene.getObjectByName('entityRoot') as THREE.Group | undefined ?? engineScene;
   const vfxMaker = new VFXMaker(Engine.getEngineScene()!, Engine.getEngineCamera());
   const vfxSystem = new VFXSystem(Engine.getEngineScene()!, Engine.getEngineCamera());
   const audioManager = new GameAudioManager();
@@ -1495,6 +1508,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     spawnSystem,
     inventorySystem,
     weaponSystem,
+    // The same instance the frontier director binds. Passing it here is what
+    // makes `/mount` reachable at all — the console command is registered from
+    // this coordinator, and a coordinator without the system prints "not
+    // bound" forever.
+    mountSystem,
     dummyEnemySystem,
     undoRedoSystem,
     prefabSystem,
@@ -1938,6 +1956,14 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     // The real AbilitySystem satisfies the elite combat port structurally:
     // both methods exist with these exact signatures.
     eliteCombat: abilitySystem,
+    // The mount system, bound for real by the director's `bindMountSystem()`
+    // when the frontier world is built: the multiplayer client, the prefab
+    // system, the player model system and the combat lock all only exist then.
+    //
+    // OMITTED, this whole system stayed inert — constructed in phase 3,
+    // registered, and never handed its ports, which is exactly what "pressing
+    // Z does nothing at all" looks like from the player's seat.
+    mountSystem,
     // The raw client, for the sacrifice's server-relayed broadcast. It is the same
     // instance `runtimeEventHandlers` uses for `GAME_MODE_SET`, and it is what
     // `MultiplayerRuntimeCoordinator` does NOT expose — so passing the

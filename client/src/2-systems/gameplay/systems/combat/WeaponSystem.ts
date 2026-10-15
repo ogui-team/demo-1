@@ -14,7 +14,7 @@ import { triggerExplosionShockwave } from '@engine/2-systems/render/ShockwaveReg
 import { InputBuffer } from '@engine/2-systems/gameplay/systems/feel/InputBuffer';
 type GameplayCommandTransport = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
-import { WEAPON_PRESETS, type FireMode, type WeaponDefinition } from './WeaponContracts';
+import { WEAPON_PRESETS, resolveCombatWeaponKey, type FireMode, type WeaponDefinition } from './WeaponContracts';
 import {
   computeEffectiveWeaponStats,
   createEffectiveWeaponStats,
@@ -144,6 +144,17 @@ interface PlayerWeaponState {
    * swallowed by this flag rather than producing a free extra round.
    */
   triggerConsumed: boolean;
+  /**
+   * Seconds the CURRENT press has been drawing a charge weapon, or 0 when no
+   * draw is in progress.
+   *
+   * Only a weapon whose definition carries `charge` (the longbow) uses it: the
+   * press starts a draw instead of a shot, and the release looses the arrow.
+   * Kept on the player rather than the weapon because it belongs to the PRESS —
+   * swapping weapons mid-draw cancels it, which is what a draw that survives a
+   * weapon swap would get wrong.
+   */
+  chargeTime: number;
 }
 
 // A buffered fire press is one that arrived while the weapon was still on
@@ -766,8 +777,14 @@ export class WeaponSystem {
     instanceId?: string,
   ): string | null {
     const playerId = toPlayerId(player);
-    const definition = this.definitions.get(itemDefId);
-    if (!definition) return null;
+    // Resolved ONCE, here, for every caller. A grid id (`weapon_bow`) and a
+    // definition key (`quetzalBow`) now grant the same weapon, so the caller
+    // sends whatever it is holding and this is the only place that knows the
+    // difference.
+    const resolvedId = this.toDefinitionKey(itemDefId);
+    const definition = resolvedId ? this.definitions.get(resolvedId) : undefined;
+    if (!definition || !resolvedId) return null;
+    itemDefId = resolvedId;
 
     const playerState = this.ensurePlayerState(playerId);
     const resolvedInstanceId = instanceId ?? this.mintInstanceId(itemDefId);
@@ -865,12 +882,22 @@ export class WeaponSystem {
    * protocol has no instance id on the wire at all, so this stays the compat
    * entry point. Anything that HOLDS a grid instance should call
    * `equipInstance` instead.
+   *
+   * Accepts GRID vocabulary as well (`weapon_bow`) — see `toDefinitionKey`. The
+   * vendor and loot grants used to strip the prefix themselves to get here,
+   * which is four copies of the guess this class now owns.
    */
   equip(player: PlayerRef, itemDefId: string): boolean {
     const playerId = toPlayerId(player);
-    const instanceId = this.resolveInstanceId(playerId, itemDefId);
+    // A grid id equips too: the loot and vendor paths hand this method the id
+    // they were given, and the eight definition-key call sites pass a preset
+    // key that resolves to itself. One resolution at the door, so no caller has
+    // to know which of the two it is holding.
+    const resolved = this.toDefinitionKey(itemDefId);
+    if (!resolved) return false;
+    const instanceId = this.resolveInstanceId(playerId, resolved);
     if (instanceId) return this.equipInstance(playerId, instanceId, true, true);
-    return this.setEquippedWeapon(playerId, itemDefId, true, true);
+    return this.setEquippedWeapon(playerId, resolved, true, true);
   }
 
   equipWeapon(player: PlayerRef, itemDefId: string): boolean {
@@ -1233,6 +1260,23 @@ export class WeaponSystem {
       return false;
     }
 
+    // CHARGE GATE — a draw weapon only fires at full draw.
+    //
+    // This is the gate that makes hold-to-draw real, and it has to sit HERE
+    // rather than in the input layer because the click reaches this method from
+    // two independent places: the trigger edge (the bus) and the combat
+    // system's `handlePointerDown`, which calls `fire` directly on the press. A
+    // gate in either caller alone leaves the other one firing the bow on the
+    // press — one click, one arrow, draw time decorative.
+    //
+    // `chargeTime` is set to the full draw while the release fires and is only
+    // cleared afterwards, so a release that comes through here passes; a press
+    // that comes through here finds an incomplete draw and is refused.
+    const charge = this.getEquippedChargeDefinition(playerState);
+    if (charge && playerState.chargeTime < charge.drawTime) {
+      return false;
+    }
+
     const context = origin && direction
       ? { origin, direction, layerMask }
       : this.fireContextResolver?.(playerId, weaponId) ?? null;
@@ -1496,6 +1540,7 @@ export class WeaponSystem {
       // weapon whose cooldown expires THIS frame fires immediately instead of
       // waiting a frame for a buffer that would otherwise be a frame late.
       if (this.fireBufferingEnabled) this.drainFireBuffer(playerId, playerState, dt);
+      this.tickCharge(playerState, dt);
       this.tickHeldTrigger(playerId, playerState);
     }
 
@@ -1726,6 +1771,9 @@ export class WeaponSystem {
         // loading it would open the game already firing.
         triggerHeld: false,
         triggerConsumed: false,
+        // Nor is a half-drawn bow. A bow that is still held from last session
+        // would answer the NEXT release with a shot the player never drew.
+        chargeTime: 0,
       });
       this.syncWeaponState(playerId);
     }
@@ -1739,6 +1787,7 @@ export class WeaponSystem {
       weapons: new Map(),
       triggerHeld: false,
       triggerConsumed: false,
+      chargeTime: 0,
     };
     this.playerStates.set(playerId, created);
     return created;
@@ -1760,6 +1809,12 @@ export class WeaponSystem {
    * arrives while the trigger was not held is a harmless no-op rather than an
    * error, because a browser can deliver a `pointerup` for a press that was
    * never routed.
+   *
+   * A CHARGE WEAPON inverts the two edges: the press starts the draw and the
+   * release fires. That is why both branches live HERE rather than in the
+   * callers — the input router delivers press and release through the same
+   * port, so the bow's whole trigger shape is expressed in one method and no
+   * second implementation of "when does the shot leave" can appear upstream.
    */
   setTriggerHeld(player: PlayerRef, held: boolean): void {
     const playerState = this.playerStates.get(toPlayerId(player));
@@ -1769,7 +1824,54 @@ export class WeaponSystem {
     // the world — the frame tick then walks a map that grows with noise.
     if (!playerState) return;
     playerState.triggerHeld = held;
-    if (!held) playerState.triggerConsumed = false;
+
+    if (held) {
+      playerState.triggerConsumed = false;
+      // Start the draw BEFORE any fire decision: a charge weapon never shoots
+      // on the press, so latching `triggerConsumed` here would be wrong — it is
+      // the release that spends the round.
+      if (this.getEquippedChargeDefinition(playerState)) {
+        playerState.chargeTime = 0;
+      }
+      return;
+    }
+
+    playerState.triggerConsumed = false;
+
+    // Release on a charge weapon: loose the arrow if the draw completed.
+    if (playerState.chargeTime > 0) {
+      const charge = this.getEquippedChargeDefinition(playerState);
+      const drewLongEnough = charge !== null && playerState.chargeTime >= charge.drawTime;
+      if (drewLongEnough) {
+        // Through `fire`, not `executeShot`: the arrow still owes the cooldown,
+        // the magazine, the reload and the network emit, exactly as a pistol's
+        // shot does. A charge weapon that skipped those would spend no ammo.
+        //
+        // `chargeTime` is still at full draw here and is cleared AFTER the shot,
+        // because `fire`'s own charge gate reads it — a release that zeroed the
+        // draw first would fire nothing, silently, with no error anywhere.
+        this.fire(player);
+      }
+      // Below the draw time the string is let down and NOTHING happens: no
+      // shot, no ammo, no cooldown. A snap-shot is a mistake, not a free round,
+      // and silently firing a weak arrow instead would make the draw time
+      // decorative.
+      playerState.chargeTime = 0;
+    }
+  }
+
+  /**
+   * The equipped weapon's charge block, or null when it is not a draw weapon.
+   *
+   * Reads the LIVE equipped instance rather than a cached key, so a swap
+   * mid-draw is answered by the new weapon: the bow's draw is cancelled the
+   * moment the player changes slot.
+   */
+  private getEquippedChargeDefinition(playerState: PlayerWeaponState): { drawTime: number } | null {
+    if (!playerState.equippedInstanceId) return null;
+    const weaponState = playerState.weapons.get(playerState.equippedInstanceId);
+    if (!weaponState) return null;
+    return this.definitions.get(weaponState.itemDefId)?.charge ?? null;
   }
 
   /** True while the trigger is down. Read by the HUD and the input diagnostics. */
@@ -1803,10 +1905,71 @@ export class WeaponSystem {
     this.fire(playerId);
   }
 
-  /** Synthetic identity for a weapon granted without a grid item behind it. */
+  /**
+   * Advances a charge weapon's draw.
+   *
+   * No firing here — a charge weapon fires on the RELEASE, never on the tick,
+   * which is what separates it from an automatic. The tick only accumulates, so
+   * the presentation system can read a fraction and the release can test it.
+   *
+   * A charge weapon that is NOT held does not decay here: `chargeTime` is
+   * cleared by `setTriggerHeld(false)` and by a weapon swap, so a draw can never
+   * be banked across presses. Drawing a bow you are not holding is not a thing.
+   */
+  private tickCharge(playerState: PlayerWeaponState, dt: number): void {
+    if (!playerState.triggerHeld) return;
+    const charge = this.getEquippedChargeDefinition(playerState);
+    if (!charge) return;
+    playerState.chargeTime = Math.min(charge.drawTime, playerState.chargeTime + dt);
+  }
+
+  /**
+   * The held weapon's draw progress, 0..1. Non-charge weapons report 0.
+   *
+   * Read by the presentation system (the bow pulls back) and by the HUD (the
+   * charge pip). A named reader rather than a field on `getDiagnostics`,
+   * because a caller that has to cast a diagnostics blob to find out whether
+   * the bow is drawn is a caller that will not find out.
+   */
+  getChargeFraction(player: PlayerRef): number {
+    const playerState = this.playerStates.get(toPlayerId(player));
+    if (!playerState || !playerState.triggerHeld) return 0;
+    const charge = this.getEquippedChargeDefinition(playerState);
+    if (!charge || charge.drawTime <= 0) return 0;
+    return Math.min(1, playerState.chargeTime / charge.drawTime);
+  }
+
+  /**
+   * Synthetic identity for a weapon granted without a grid item behind it. */
   private mintInstanceId(itemDefId: string): string {
     this.instanceCounter += 1;
     return `wpn_${itemDefId}_${this.instanceCounter}`;
+  }
+
+  /**
+   * Item vocabulary → definition key, or null when neither form is a weapon.
+   *
+   * THE SINGLE OWNER of that question, and the reason it lives HERE rather than
+   * at the call sites: four callers used to resolve it themselves by stripping
+   * the `weapon_` prefix and hoping the remainder was a preset key — the vendor
+   * grant, the loot grant, the skill grant and the `/giveWeapon` console
+   * command. Four copies of one guess, and the guess is wrong for exactly the
+   * ids the aliases exist for: the frontier drop table emits `weapon_bow` and
+   * `weapon_scimitar`, neither of which is a preset, so every one of those
+   * paths handed a string the definition table could not answer and returned
+   * "unknown weapon" — which is a normal return value, so the player picked up
+   * a bow that never became one.
+   *
+   * Registered definitions win first (this system may hold keys the shared
+   * presets do not, and a bare preset key must never be rewritten), so the
+   * alias table is consulted only for what this system does not already know.
+   *
+   * @see resolveCombatWeaponKey in the shared contracts for the table itself.
+   */
+  private toDefinitionKey(id: string | null | undefined): string | null {
+    if (!id) return null;
+    if (this.definitions.has(id)) return id;
+    return resolveCombatWeaponKey(id);
   }
 
   /**

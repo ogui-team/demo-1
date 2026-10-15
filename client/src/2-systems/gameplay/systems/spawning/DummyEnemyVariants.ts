@@ -43,17 +43,24 @@ export interface DummyEnemyVariantDefinition {
   /** Flat ranged damage contribution, before the level multiplier. */
   rangedDamage?: number;
   /**
-   * Optional authored model, served from `public/assets/models/<key>.glb`.
+   * Optional authored model, resolved by `createBestAvailableInstance(key)`
+   * when the renderer builds the mob.
    *
-   * Absent for all three roster entries today, which is why every enemy is
-   * procedural. Setting it makes this variant — and ONLY this variant — draw
-   * from the `GltfModelCache` instead, falling back to the procedural silhouette
-   * when the file is missing, so a broken export degrades one mob's appearance
-   * rather than removing it from the world.
+   * Every roster entry now points at one of the tropical dark-fantasy bundle's
+   * `model_enemy_*` templates (registered by `PrefabSystem`'s constructor via
+   * `registerBuiltinModelAssets`), which is what makes a mob draw as a
+   * witchdoctor or a drake instead of a coloured box. A `.glb` dropped at
+   * `public/assets/models/<key>.glb` takes precedence once loaded — the same
+   * resolution order the renderer uses for every other key — so the art
+   * pipeline can replace any of these without a line of code here.
    *
-   * Two contracts the file must honour, both enforced by the cache rather than
-   * trusted: the origin has to end up on the ground plane, and shoulder nodes
-   * have to be discoverable, or `poseArms` animates detached copies.
+   * Two contracts an AUTHORED FILE must honour, both enforced by the cache
+   * rather than trusted: the origin has to end up on the ground plane, and
+   * shoulder pivots have to be discoverable by `resolveArmPivots`, or
+   * `poseArms` animates nothing. The procedural bundle models already expose
+   * their limb names for the arm pass, but they predate `dismemberLimb`'s
+   * named-limb convention, so amputation is art-pipeline work — see
+   * MOB-002 in the sprint notes.
    *
    * A plain string, not a key union — the render and asset layers must not
    * acquire a content dependency, exactly as `enemyVariant` is forwarded.
@@ -116,6 +123,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // 0.44 x 1.1 x 0.34 before ENEMY_SILHOUETTE_SCALE; ~2.0 m tall after.
     geometry: { width: 0.75, height: 1.87, depth: 0.58 },
     meleeDamage: 8,
+    authoredModel: 'model_enemy_ash_zombie',
   },
   'canopy-stalker': {
     maxHealth: 64,
@@ -129,6 +137,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // at a distance now that both are human-sized.
     geometry: { width: 0.66, height: 1.73, depth: 0.51 },
     meleeDamage: 9,
+    authoredModel: 'model_enemy_root_stalker',
   },
   'rot-mask': {
     maxHealth: 72,
@@ -142,6 +151,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     projectileColor: 0xd0dc78,
     projectileEmissive: 0x7ea84b,
     rangedDamage: 14,
+    authoredModel: 'model_enemy_skull_collector',
   },
   'bog-witch': {
     maxHealth: 66,
@@ -155,6 +165,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 7,
+    authoredModel: 'model_enemy_bog_witch',
   },
   'rootscourge': {
     maxHealth: 130,
@@ -168,6 +179,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 14,
+    authoredModel: 'model_enemy_ironwood_treant',
   },
   'nightmare-raptor': {
     maxHealth: 54,
@@ -181,6 +193,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 6,
+    authoredModel: 'model_enemy_shadow_jaguar',
   },
   'bog-fiend': {
     maxHealth: 84,
@@ -194,6 +207,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 9,
+    authoredModel: 'model_enemy_bog_fiend',
   },
   'ash-covenant': {
     maxHealth: 70,
@@ -207,6 +221,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 7,
+    authoredModel: 'model_enemy_sun_priest_mummy',
   },
   'drowned-court': {
     maxHealth: 96,
@@ -220,6 +235,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 10,
+    authoredModel: 'model_enemy_drowned_conquistador',
   },
   'obsidian-choir': {
     maxHealth: 120,
@@ -233,6 +249,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 13,
+    authoredModel: 'model_enemy_obsidian_gargoyle',
   },
   'harpy-clutch': {
     maxHealth: 74,
@@ -246,6 +263,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 8,
+    authoredModel: 'model_enemy_harpy_matriarch',
   },
   'sun-adept': {
     maxHealth: 108,
@@ -259,6 +277,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 12,
+    authoredModel: 'model_enemy_serpent_priest',
   },
   'caiman-warden': {
     maxHealth: 128,
@@ -272,6 +291,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 14,
+    authoredModel: 'model_enemy_caiman_beastlord',
   },
   'drake-ascendant': {
     maxHealth: 88,
@@ -285,6 +305,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 9,
+    authoredModel: 'model_enemy_shadow_drake',
   },
   'kraken-tide': {
     maxHealth: 140,
@@ -298,6 +319,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 15,
+    authoredModel: 'model_enemy_abyssal_kraken',
   },
   'jungle-titan': {
     maxHealth: 150,
@@ -311,6 +333,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 16,
+    authoredModel: 'model_enemy_wicker_colossus',
   },
   'blood-monarch': {
     maxHealth: 112,
@@ -324,6 +347,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 12,
+    authoredModel: 'model_enemy_camazotz_blood_monarch',
   },
   'abyssal-lords': {
     maxHealth: 160,
@@ -337,6 +361,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
     // body and the hitbox cannot drift apart.
     geometry: { width: 1.2, height: 2, depth: 1.2 },
     meleeDamage: 17,
+    authoredModel: 'model_enemy_deep_trench_leviathan',
   },
 };
 
