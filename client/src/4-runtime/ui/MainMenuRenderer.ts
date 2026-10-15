@@ -513,12 +513,16 @@ export class MainMenuRenderer {
     s.borderRadius = '14px';
     s.color = '#d6e2ff';
     s.zIndex = String(OGUI.zMenu);
-    // Scrollable, and bounded by the WINDOW rather than by the entry count.
-    // Entries come from an operator-editable file, so the feed is not a fixed
-    // height by construction -- without this the panel grows and pushes the
-    // version stamp off screen.
-    s.overflowY = 'auto';
-    s.maxHeight = '26vh';
+// Scrollable, and bounded by the WINDOW rather than by the entry count.
+  // Entries come from an operator-editable file, so the feed is not a fixed
+  // height by construction -- without this the panel grows and pushes the
+  // version stamp off screen.
+  s.overflowY = 'auto';
+  s.maxHeight = '65vh';
+  // Ensure the scrollbar is always visible so players can wheel through
+  // the full history without it hiding on hover.
+  s.scrollbarWidth = 'thin';
+  s.scrollbarColor = 'rgba(255,255,255,0.3) transparent';
   }
 
 
