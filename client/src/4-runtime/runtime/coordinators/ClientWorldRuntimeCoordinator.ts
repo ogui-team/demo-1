@@ -109,8 +109,6 @@ import {
 } from './ClientWorldRuntimeCoordinatorLevelBuilders';
 import { buildAureliaFrontierWorld } from './AureliaFrontierWorldBuilder';
 import { AureliaEnvironmentController } from './AureliaEnvironmentController';
-import { AtmosphericSkyCoordinator } from "@engine/2-systems/render/sky/AtmosphericSkyCoordinator";
-import { onUpdate } from "@engine/4-runtime/runtime/foundation/GameLoop";
 import { AureliaZoneEditor } from '../../editor/AureliaZoneEditor';
 import { EditorOverlayVisibility } from '../../editor/EditorOverlayVisibility';
 import {
@@ -366,10 +364,14 @@ export class ClientWorldRuntimeCoordinator {
    * cannot reach them because the Aurelia world builder creates its own.
    */
   private readonly environmentController = new AureliaEnvironmentController();
-  private readonly atmosphericSky = new AtmosphericSkyCoordinator({
-    getScene: () => Engine.getEngineScene(),
-    getCamera: () => Engine.getEngineCamera(),
-  });
+  // NO sky coordinator here. The atmospheric sky is owned by
+  // `startAtmosphericSky` (RuntimeOverlayCoordinator), which wires the dome
+  // TOGETHER with its world-lighting tandem, weather, time-of-day and
+  // night-sky reporting — the two halves of the atmosphere are one feature and
+  // one writer. This coordinator used to construct a second, RAW coordinator
+  // with its construction-time defaults and no time-of-day ever set, and two
+  // domes in one scene meant the unwired one's black shader won. The sky's
+  // default-on/off gate lives there, next to the day/night stand-down.
   /**
    * Projects Aurelia's authored zones into the ECS as editable entities with
    * ground rings, so a zone can be selected, moved, and re-tuned without
@@ -570,13 +572,6 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   update(dt: number): void {
-    // The dome drives its own frame from the real game loop (`attach` is
-    // idempotent, so this is a no-op after the first frame). It used to be
-    // advanced by hand here with a delta — the coordinator's own `update` now
-    // takes absolute seconds and accumulates internally, so a delta handed to
-    // it read as an absolute time of ~0.016 s and the sky never moved.
-    this.atmosphericSky?.attach(onUpdate);
-
     // Every frame, ahead of everything else: a level group that is one frame behind
     // the origin is a visible pop, and this is a revision compare in the common case.
     this.applyRenderOriginToLevelGroup();
@@ -691,10 +686,6 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   dispose(): void {
-    // `dispose` is idempotent (the coordinator guards on its own `disposed`),
-    // so the old `!isDisposed()` guard — a method this API does not have — goes.
-    this.atmosphericSky?.dispose();
-
     while (this.runtimeDisposers.length > 0) {
       this.runtimeDisposers.pop()?.();
     }

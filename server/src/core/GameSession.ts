@@ -731,6 +731,23 @@ export class GameSession {
     });
 
     if (existing) {
+      // A NEW CONNECTION takes over this id. The client's input sequence
+      // restarts from 1 on a fresh page load (NetworkManager starts at 0), and
+      // `processPlayerInput` drops every `seq <= lastInputSeq` — so reusing the
+      // previous connection's counter froze the player: the persistent frontier
+      // session stays open between connections, the stable guest sessionPlayerId
+      // maps back to the same PlayerState, and every fresh input was silently
+      // "old" until the new sequence climbed past the old one (~100 s at
+      // 20 inputs/s), with the server ack stuck at 0 and the client's
+      // INPUT_REPLAY log spamming the whole time.
+      //
+      // The guard exists to drop RE-SENT inputs within one connection's stream,
+      // not to reject a new epoch, so restart both ends of it. `resetPlayerRuntimeState`
+      // (below) deliberately does NOT — it is also the respawn path, where the
+      // epoch continues.
+      existing.lastInputSeq = 0;
+      existing.lastProcessedInputSeq = 0;
+      existing.lastProcessedInputTick = 0;
       applyPlayerArchetypeState(player, archetypeId, player.equipment, frontierArchetypeId, allocation);
     }
 
