@@ -65,7 +65,7 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
 
 import { MainMenu } from '../../../../client/src/engine/ui/MainMenu'
 import { setContext } from '@engine/core/public-api'
-import { getFrontEndCameraMode } from '@engine/4-runtime/runtime/camera/FrontEndCameraStage'
+import { getFrontEndCameraMode, setFrontEndCameraMode } from '@engine/4-runtime/runtime/camera/FrontEndCameraStage'
 
 describe('MainMenu', () => {
   let menu: MainMenu
@@ -297,6 +297,38 @@ describe('camera ownership follows the screen', () => {
       const labels = menu['items'].map(item => item.label).join(' | ')
       expect(labels).toMatch(/CAMERA FLYTHROUGH/)
       expect(labels).not.toMatch(/TECH DEMO . CONTROLS/)
+    })
+  })
+
+  /**
+   * UI-002: an in-game Escape menu is a pure DOM overlay, NOT the front-end menu.
+   * The reported bug was "a landscape behind the menu" on Escape: the front-end
+   * root screen switches the camera to `vista`, which is what starts LoginVista and
+   * paints its scene behind the DOM. A pause menu must leave the camera alone —
+   * no `vista`, no re-pose, no new scene/camera/renderer — so the frozen match
+   * stays exactly where the player left it. These two cases pin that switch and
+   * the loop/viewmodel pause delegation.
+   */
+  describe('in-game Escape pause menu (UI-002)', () => {
+    it('never takes the camera to the vista — no second landscape behind the menu', () => {
+      setFrontEndCameraMode('game')
+      menu.show({ asPauseMenu: true })
+      // Without the guard, applyScreenBackdrop() switches the root screen to
+      // `vista` and the frozen frame is replaced by the login landscape.
+      expect(getFrontEndCameraMode()).toBe('game')
+      expect(menu.isVisible()).toBe(true)
+      menu.hide()
+    })
+
+    it('delegates the loop pause + viewmodel hide to the injected handlers', () => {
+      const onPause = vi.fn()
+      const onResume = vi.fn()
+      menu.setPauseHandlers(onPause, onResume)
+      menu.show({ asPauseMenu: true })
+      expect(onPause).toHaveBeenCalledTimes(1)
+      expect(onResume).not.toHaveBeenCalled()
+      menu.hide()
+      expect(onResume).toHaveBeenCalledTimes(1)
     })
   })
 })

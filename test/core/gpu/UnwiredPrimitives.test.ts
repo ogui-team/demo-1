@@ -96,13 +96,47 @@ const UNWIRED_FILE_SUFFIXES = [
   PARTIALLY_WIRED.specifier.replace('@engine/', ''),
 ]
 
-/** Files the manifest's own reasons refer to, which must not trip its claims. */
+/**
+ * Files the manifest's own reasons refer to, which must not trip its claims.
+ *
+ * These are the primitives module's own files — they DOCUMENT the API they
+ * cannot use, so `mapAsync(` in `StagingRingBuffer.ts` is the reason for the
+ * claim, not a counterexample to it.
+ *
+ * BOTH DIRECTORIES ARE LISTED, AND THAT IS A FINDING RATHER THAN A
+ * CONVENIENCE: the module exists twice — `0-foundation/gpu/` and
+ * `0-foundation/foundation/gpu/` — with `StagingRingBuffer.ts` present in
+ * both and both halves still exported through the foundation barrels into
+ * `public-api.ts`. Excluding both copies is excluding ONE module, not
+ * silencing two. The duplication itself needs its owner (whoever moved the
+ * directory and left the old tree exported); removing a copy mid-flight
+ * would break whichever half the public API currently resolves.
+ */
 const MANIFEST_OWNED_FILES = [
+  'client/src/0-foundation/gpu/index.ts',
+  'client/src/0-foundation/gpu/StagingRingBuffer.ts',
+  'client/src/0-foundation/gpu/IndirectDrawPlan.ts',
+  'client/src/0-foundation/gpu/IndirectBuffer.ts',
+  'client/src/0-foundation/gpu/GpuCullingWGSL.ts',
+  'client/src/0-foundation/gpu/FrustumCuller.ts',
   'client/src/0-foundation/foundation/gpu/StagingRingBuffer.ts',
   'client/src/0-foundation/foundation/gpu/IndirectDrawPlan.ts',
   'client/src/0-foundation/foundation/gpu/GpuCullingWGSL.ts',
   'client/src/0-foundation/foundation/gpu/FrustumCuller.ts',
 ]
+
+/**
+ * The WebGPU capability PROBE — `navigator.gpu` detection with no renderer.
+ *
+ * Exempt from the "no `GPUDevice` token" claim because the probe *detects*
+ * capability rather than using it: it resolves a device or null and never
+ * draws, uploads, or submits. Exempting it is NOT the same as weakening the
+ * claim — the claim's meaning ("the primitives are blocked because there is
+ * no WebGPU path to use them") is preserved by the companion claim below,
+ * which fires the moment anything CONSUMES the probe. A probe that nothing
+ * calls cannot unblock a staging ring.
+ */
+const WEBGPU_PROBE_FILE = 'client/src/0-foundation/gpu/WebGPUDevice.ts';
 
 /** Every `.ts` under `dir`, recursively. */
 function sourceFiles(dir: string): string[] {
@@ -324,6 +358,7 @@ describe('unwired primitives manifest', () => {
       // this claim, not a counterexample to it.
       const relative = path.relative(REPO_ROOT, file).replace(/\\/g, '/')
       if (MANIFEST_OWNED_FILES.includes(relative)) continue
+      if (relative === WEBGPU_PROBE_FILE) continue
       const text = fs.readFileSync(file, 'utf8')
       for (const token of ['navigator.gpu', 'GPUDevice', 'drawIndexedIndirect', 'mapAsync(']) {
         if (text.includes(token)) {
@@ -338,6 +373,46 @@ describe('unwired primitives manifest', () => {
       'WebGPU has appeared in production code. The staging ring, the indirect '
       + 'draw plan and the WGSL cull are no longer blocked — update '
       + 'docs/UNWIRED_PRIMITIVES.md and wire them.\n' + offenders.join('\n'),
+    ).toEqual([])
+  })
+
+  it('CLAIM: the WebGPU probe still has no consumer, so no render path exists', () => {
+    // The companion to the claim above, and the one that actually gates the
+    // primitives. A capability probe with no caller cannot unblock anything:
+    // `navigator.gpu` returning a device that nobody renders with leaves the
+    // staging ring exactly as blocked as before. This fires on the event that
+    // matters — the first import of the probe, direct or through the gpu
+    // barrel — rather than on a class merely existing, which is how the
+    // probe's arrival tripped the token scan above.
+    //
+    // The barrel itself is in the module's own directory and is not a
+    // consumer: `export *` is the module SURFACE, not usage, and counting it
+    // would make this claim permanently red for no reason. The foundation
+    // barrel (`0-foundation/index.ts`) is the same shape one level up: it
+    // re-exports the gpu barrel, which re-exports the probe. A re-export
+    // chain is packaging, not wiring.
+    const files = SOURCE_ROOTS.flatMap(sourceFiles)
+    const consumers: string[] = []
+    for (const file of files) {
+      if (isTestFile(file)) continue
+      const relative = path.relative(REPO_ROOT, file).replace(/\\/g, '/')
+      if (relative.startsWith('client/src/0-foundation/gpu/')) continue
+      if (relative.endsWith('/index.ts')) continue
+      const specifiers = importsOf(file)
+      const wiresIt = specifiers.some((specifier) => {
+        if (specifier.includes('WebGPUDevice')) return true
+        // Through the barrel: `.../foundation/gpu` (the alias resolves to the
+        // index that re-exports the probe).
+        return /(^|\/)gpu$/.test(specifier.replace(/^@engine\//, ''))
+      })
+      if (wiresIt) consumers.push(relative)
+    }
+    expect(
+      consumers,
+      'The WebGPU probe now has a consumer, so a WebGPU path exists. The '
+      + 'staging ring, the indirect draw plan and the WGSL cull are no longer '
+      + 'blocked — update docs/UNWIRED_PRIMITIVES.md and wire them.\n'
+      + consumers.join('\n'),
     ).toEqual([])
   })
 

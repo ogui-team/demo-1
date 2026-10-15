@@ -1042,12 +1042,14 @@ export class ClientWorldRuntimeCoordinator {
     const scene = Engine.getEngineScene();
     if (!scene) return;
     // Aurelia's authored atmosphere. Restored explicitly because the buffer
-    // round-trip drops scene-level background/fog.
+    // round-trip drops scene-level background/fog. Same colour and density the
+    // world builder authors: the fog is the colour far geometry fades INTO, so a
+    // fog that disagrees with the sky paints a band at the horizon.
     if (!scene.background) {
       scene.background = new THREE.Color(0x8fb5c8);
     }
     if (!scene.fog) {
-      (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x77939d, 0.0026);
+      (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x8fb5c8, 0.009);
     }
 
     // Re-install the analytic terrain heightfield so movement collision, spawn
@@ -1547,8 +1549,39 @@ export class ClientWorldRuntimeCoordinator {
     return this.localPlayerAuthorityCoordinator.isInputReady(playerId);
   }
 
+  /**
+   * Grant the fireball to a player who has just picked up the tome.
+   *
+   * IT USED TO BE A NO-OP. The body was `this.ensurePlayerRuntimeState(playerId)`
+   * — the one thing in this class that is already guaranteed to have run, because
+   * the player exists in order to hold the item. So the call read as a grant, was
+   * wired to the right event, and did nothing at all: the pickup path was
+   * complete, the tag never arrived, and `ability_fireball`'s `requiredTags` gate
+   * silently refused every cast. A function whose name promises one thing and
+   * whose body does another is the §3 "field that lies" shape, with the added
+   * property that it lies to every reader who trusts the name.
+   *
+   * What it does now is the tag, and only the tag. The ABILITY half needs no
+   * granting at all: the tome is what arms it. `AbilitySystem._rebuildArmed` walks
+   * the equipped Spellbook slot and puts `ability_fireball` on the primary arm,
+   * and that happens inside `syncItemGrants`, which the pickup path already calls
+   * through `gasBridge.onPickup`. So the tag is the missing half, and granting it
+   * from here rather than from the item store keeps the two halves from needing a
+   * third owner.
+   *
+   * Idempotent: `addConditionTag` is a set insert, so a second tome adds nothing
+   * and the tag is never double-held.
+   */
   grantFireball(playerId: string): void {
     this.ensurePlayerRuntimeState(playerId);
+    // Membership-only check: a null ability system means the GAS is not wired
+    // yet, and granting into a null is the crash this whole path exists to avoid.
+    const abilitySystem = this.abilitySystem;
+    if (!abilitySystem) {
+      console.warn('[ClientWorldRuntimeCoordinator] grantFireball: no ability system, tag not granted');
+      return;
+    }
+    abilitySystem.addConditionTag(playerId, 'HasFireball');
   }
 
   runDebugBootSequence(): void {

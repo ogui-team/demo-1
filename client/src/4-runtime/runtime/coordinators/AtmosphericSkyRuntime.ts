@@ -1,0 +1,262 @@
+import * as THREE from 'three';
+import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
+import { AtmosphericSkyCoordinator } from '@engine/2-systems/render/sky/AtmosphericSkyCoordinator';
+import type { WeatherPresetId } from '@engine/2-systems/render/sky/AtmosphericSkyContract';
+import {
+  type DayNightSample,
+  applyDayNightToScene,
+  computeSunMoonDirections,
+  sampleDayNight,
+  sampleNightHorizonColors,
+  visibilityToFogDensity,
+} from '@engine/2-systems/render/DayNightCycle';
+
+/**
+ * 4-runtime wiring for the atmospheric night sky.
+ *
+ * This lives in 4-runtime (not 2-systems) precisely because it reaches `Engine`
+ * and the game loop — the coordinator in 2-systems is layer-pure and takes its
+ * scene/camera/loop injected, which is why this file exists as the seam (layer
+ * order law). It mirrors the day/night `DayNightCycleRuntime` seam.
+ *
+ * OPT-IN + determinism: off by default (`?sky=1` to enable), so no scene,
+ * test or replay changes unless a world asks for it. The sky is a CLIENT VISUAL
+ * gated behind the same rule the rest of the sky/day-night work follows: the sun/
+ * moon PLACEMENT should come from the server-authoritative world-time once the
+ * global-time migration doc in docs/ lands; until then
+ * `timeOfDay` is a fixed/default value passed in by the caller.
+ */
+export interface AtmosphericSkyRuntimeOptions {
+  enabled?: boolean;
+  weather?: WeatherPresetId;
+  /** Fixed sun placement [0..1] until the authoritative world-time is wired. */
+  timeOfDay?: number;
+  moonPhase?: number;
+  /**
+   * Optional hook for a UI mirror to be told the darkness this tandem drives.
+   * Called with 0..1, only when the value moves materially — it must NOT write
+   * the scene, because this runtime is the single writer of the world lighting
+   * while it runs.
+   */
+  reportDarkness?: (darkness: number) => void;
+}
+
+/**
+ * Start the sky; returns a teardown that disposes it. Calling with
+ * `{ enabled: false }` returns a no-op teardown and touches nothing.
+ */
+export function startAtmosphericSky(options: AtmosphericSkyRuntimeOptions = {}): () => void {
+  if (!options.enabled) return () => {};
+
+  const coordinator = new AtmosphericSkyCoordinator({
+    getScene: () => Engine.getEngineScene() as import('three').Scene | null,
+    getCamera: () => Engine.getEngineCamera(),
+    // No timeSource: the coordinator accumulates the fixed game-loop delta, which
+    // is deterministic (NOT a wall clock). Swap in the engine/server clock here
+    // when the world-time migration lands so replays + all clients agree.
+  });
+
+  if (options.weather) coordinator.setWeather(options.weather);
+  coordinator.setTimeOfDay(options.timeOfDay ?? 0.75); // default: dusk/night
+  if (options.moonPhase !== undefined) coordinator.setMoonPhase(options.moonPhase);
+
+  // Register the per-frame update + anchor via the real game loop.
+  coordinator.attach(onUpdate);
+
+  const disposers: Array<() => void> = [() => coordinator.dispose()];
+
+  // The world half of the tandem. Opt-in with the dome, because the two halves
+  // are ONE feature: a night sky over a daylight world reads as a backdrop pasted
+  // on a lit scene, which is exactly the failure mode the dome was added to fix.
+  // `startWorldAtmosphere` returns a restore-able teardown of its own.
+  const stopWorldAtmosphere = startWorldAtmosphere({
+    timeOfDay: options.timeOfDay ?? 0.75,
+    coordinator,
+    // The frontier's environment controller, when it exists, is told the darkness
+    // being driven (not written) so the admin slider keeps reading the truth.
+    reportDarkness: options.reportDarkness,
+  });
+  if (stopWorldAtmosphere) disposers.unshift(stopWorldAtmosphere);
+
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    // Reversed on purpose: the world atmosphere owns the scene lights/fog while it
+    // runs, so it is stood down FIRST and the dome last, or the world ends a frame
+    // lit for a sky that is already gone.
+    for (const dispose of disposers) dispose();
+  };
+}
+
+/**
+ * The WORLD half of the sky tandem.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * The dome paints the sky; this drives what the sky does to the world. Both halves
+ * read ONE direction model (`computeSunMoonDirections`) and ONE horizon colour
+ * (`sampleNightHorizonColors`), so the moon in the dome is the moon the terrain is
+ * lit by, the world's fog colour is the dome's horizon stop, and the fill light is
+ * a darkened version of the same value. That is the whole fix for the blue haze:
+ * the far hills used to fade into a fog colour (`0x16202e`) that no part of the sky
+ * ever painted, because the fog, the ambient and the background each carried their
+ * own blue.
+ *
+ * WHAT IT DRIVES (never creates)
+ * ------------------------------
+ * - the scene's own dominant directional, aimed at the SUN by day and at the MOON
+ *   at night ({@link CelestialHandover}) — one light, two names for it;
+ * - every OTHER directional, at a quarter of the same direction/intensity, so an
+ *   authored fill cannot stay a warm second sun after sunset;
+ * - the hemisphere fill (dimmed at night) and the brightest ambient;
+ * - `scene.background`, `scene.fog` colour AND density;
+ * - the dome's horizon/zenith colours, eased from their weather presets toward the
+ *   same horizon the world fog uses.
+ *
+ * SAVE-BY-REFERENCE, RESTORE-VERBATIM
+ * -----------------------------------
+ * The authored intensities and fog density are captured once at start and eased
+ * toward the night target by `nightFactor` each frame, so the tandem returns the
+ * world to its authored lighting by day WITHOUT ever needing to know what that was.
+ * The teardown additionally snap-restores the captured fog density, so a session
+ * that turns the sky off mid-night does not leave a dense night fog behind.
+ *
+ * NO SECOND WRITER
+ * ----------------
+ * The frontier's environment controller runs `reapply()` at the end of every world
+ * build and writes the same lights/fog from the operator's slider state. This runs
+ * every frame AFTER it, so it wins. The controller is told the tandem's darkness
+ * through `reportTandemDarkness` so the admin slider keeps reading the truth, but it
+ * is never allowed to write while the tandem is active.
+ */
+export interface WorldAtmosphereOptions {
+  /** Fraction of day 0..1. THE authority for both bodies. */
+  timeOfDay: number;
+  /** The dome whose horizon colour this tandem drives. Null when no dome is up. */
+  coordinator?: AtmosphericSkyCoordinator | null;
+  /** Optional: report the driven darkness so a UI mirror stays truthful. */
+  reportDarkness?: (darkness: number) => void;
+}
+
+/** Distance at which the tandem's night fog is fully opaque. Day stays authored. */
+const NIGHT_VISIBILITY_METRES = 150;
+
+/** Moonlight: cold, faint, and never a warm "second sun". */
+const MOON_COLOR_HEX = 0x8fa0c8;
+const MOON_INTENSITY = 0.55;
+
+/**
+ * Drives the world's lighting from the sky sample. Returns a teardown, or null
+ * when there is no scene yet (the caller then keeps the dome-only behaviour).
+ */
+export function startWorldAtmosphere(options: WorldAtmosphereOptions): (() => void) | null {
+  const scene = Engine.getEngineScene();
+  if (!scene) return null;
+
+  // Authored values, captured once. These are what the world returns to by day.
+  const fog = scene.fog;
+  const authoredFogDensity = fog instanceof THREE.FogExp2 ? fog.density : 0;
+  const authoredFogColor = fog instanceof THREE.FogExp2 ? fog.color.clone() : null;
+
+  // Module scratch, reused every frame: zero allocation on the render path.
+  const dirs = { sunDirection: new THREE.Vector3(), moonDirection: new THREE.Vector3() };
+  const nightColors = { skyTop: 0, horizon: 0 };
+  const nightSkyTop = new THREE.Color();
+  const nightSkyHorizon = new THREE.Color();
+
+  let lastMoonElevation = Number.NaN;
+  let lastReportedDarkness = -1;
+  // The dome is read through the local binding rather than a module singleton, so
+  // two sessions cannot cross-wire each other's night colours.
+  const coordinatorRef = options.coordinator ?? null;
+
+  const unsubscribe = onUpdate(() => {
+    const sample: DayNightSample = sampleDayNight(options.timeOfDay);
+    computeSunMoonDirections(options.timeOfDay, dirs);
+
+    // The moon's elevation and its direction of travel, both read off the ONE
+    // direction model. Two reads, not a second model.
+    const moonElevationDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(dirs.moonDirection.y, -1, 1)));
+    const moonRising = Number.isNaN(lastMoonElevation)
+      ? false
+      : moonElevationDeg > lastMoonElevation;
+    lastMoonElevation = moonElevationDeg;
+
+    // ONE horizon colour for the sky dome, the background, the fog and the ambient.
+    sampleNightHorizonColors(sample.nightFactor, moonElevationDeg, moonRising, nightColors);
+    nightSkyTop.setHex(nightColors.skyTop);
+    nightSkyHorizon.setHex(nightColors.horizon);
+
+    applyDayNightToScene(scene, sample, Engine.getEngineCamera()?.position ?? null, 220, {
+      moonDirection: dirs.moonDirection,
+      moonColorHex: MOON_COLOR_HEX,
+      moonIntensity: MOON_INTENSITY,
+    });
+
+    // Fog: eased from the authored density toward the night target, so a day
+    // restores the authored value with no stored copy of it. `FogExp2` density is
+    // the inverse of visibility, so the denser night fog is a SHORTER distance.
+    if (scene.fog instanceof THREE.FogExp2) {
+      const target = sample.nightFactor > 0.01
+        ? visibilityToFogDensity(THREE.MathUtils.lerp(NIGHT_VISIBILITY_METRES, 250, 1 - sample.nightFactor))
+        : authoredFogDensity;
+      const fogColorTarget = authoredFogColor ?? scene.fog.color;
+      scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, target, sample.nightFactor);
+      scene.fog.color.copy(fogColorTarget).lerp(nightSkyHorizon, sample.nightFactor);
+    }
+
+    // The dome's horizon is the world's fog colour, which is the seam fix.
+    const coordinator = coordinatorRef;
+    coordinator?.setNightSky(nightSkyTop, nightSkyHorizon, sample.nightFactor);
+
+    // Report, not write: the environment controller keeps its slider truthful
+    // without becoming a second writer of the scene.
+    if (options.reportDarkness) {
+      const rounded = Math.round(sample.nightFactor * 50) / 50;
+      if (rounded !== lastReportedDarkness) {
+        lastReportedDarkness = rounded;
+        options.reportDarkness(rounded);
+      }
+    }
+  });
+
+  return () => {
+    unsubscribe();
+    // Restore the authored fog VERBATIM. Without this, turning the sky off at full
+    // night leaves the world inside a 150 m fog for the rest of the session — a
+    // teardown that leaves the world in the state the feature put it in is the
+    // same leak with better manners.
+    if (scene.fog instanceof THREE.FogExp2) {
+      if (authoredFogDensity > 0) scene.fog.density = authoredFogDensity;
+      if (authoredFogColor) scene.fog.color.copy(authoredFogColor);
+    }
+    coordinatorRef?.setNightSky(nightSkyTop, nightSkyHorizon, 0);
+  };
+}
+
+/** Read `?sky=1`, `?sky_weather=<id>`, `?sky_time=<0..1>`, `?sky_moon=<0..1>`. Pure, for tests. */
+export function readAtmosphericSkyOptions(search: string): AtmosphericSkyRuntimeOptions {
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(search);
+  } catch {
+    return { enabled: false };
+  }
+  if (params.get('sky') !== '1') return { enabled: false };
+
+  const weather = params.get('sky_weather');
+  // Only parse a value that is actually present — `Number(null)` is 0 (finite),
+  // which would silently force midnight/moon-0 and override the caller default.
+  const timeRaw = params.get('sky_time');
+  const moonRaw = params.get('sky_moon');
+  const time = timeRaw === null ? NaN : Number(timeRaw);
+  const moon = moonRaw === null ? NaN : Number(moonRaw);
+  return {
+    enabled: true,
+    weather: weather ? (weather as WeatherPresetId) : 'clear_night',
+    timeOfDay: Number.isFinite(time) ? time : undefined,
+    moonPhase: Number.isFinite(moon) ? moon : undefined,
+  };
+}

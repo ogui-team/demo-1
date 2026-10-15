@@ -102,6 +102,26 @@ describe('RuntimeOverlayCoordinator', () => {
     })
   })
 
+  describe('INIT-001: no automatic startup fullscreen', () => {
+    it('never calls requestFullscreen when the runtime UI starts', async () => {
+      const coordinator = makeCoordinator()
+      ;(coordinator as any).ensureScoreboard = vi.fn(async () => ({ hide: vi.fn() }))
+      ;(coordinator as any).ensureUiCompositionCoordinator = vi.fn(async () => ({
+        startRuntimeUi: vi.fn(),
+        show: vi.fn(),
+      }))
+
+      const requestFullscreen = vi.fn().mockResolvedValue(undefined)
+      ;(document.documentElement as unknown as { requestFullscreen?: unknown }).requestFullscreen = requestFullscreen
+
+      await coordinator.startRuntimeUi()
+      // Let the withUiCompositionCoordinator microtask drain before asserting.
+      await Promise.resolve()
+
+      expect(requestFullscreen).not.toHaveBeenCalled()
+    })
+  })
+
   describe('round phase banner', () => {
     // Fires the REAL handler that production registers on the game mode
     // manager, so these cases exercise `installRoundPhaseBanner` end to end

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-10T14:15:32.423Z",
+  "generatedAt": "2026-10-14T06:28:37.777Z",
   "reports": [
     {
       "file": "ENGINE_CAPABILITY_LATEST.json",
@@ -8,7 +8,7 @@
         "generatedAt",
         "reports"
       ],
-      "sizeBytes": 1966
+      "sizeBytes": 2064
     },
     {
       "file": "baseline-crc32-gate-1a.json",
@@ -60,7 +60,7 @@
         "zeroAllocationProof",
         "signoff"
       ],
-      "sizeBytes": 15954
+      "sizeBytes": 16530
     },
     {
       "file": "gate-2a-death-animation-crc32.json",

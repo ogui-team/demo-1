@@ -1,5 +1,6 @@
 import { HUDSystem } from '../../client/src/engine/gameplay/systems/HUDSystem'
 import { gameBus } from '../../client/src/engine/core/public-api'
+import { xpThresholdForLevel } from '@shared/contracts'
 
 const healthAdapter = {
   getHpFraction: () => 0.45,
@@ -149,5 +150,68 @@ describe('HUDSystem crosshair', () => {
     expect(hud.isCrosshairSuppressedExternally()).toBe(false)
     expect(crosshairDisplay()).not.toBe('none')
     hud.unmount()
+  })
+})
+
+describe('HUDSystem health bar alignment (HUD-001)', () => {
+  const makeSM = () => ({ subscribe: () => () => {}, get: () => undefined })
+
+  it('keeps the green fill a child of the track, covering its box exactly', () => {
+    // The ticket names the invariant: "same parent container, same alignment
+    // properties." The fill must live INSIDE the track (not a sibling) and be
+    // absolutely anchored to its top-left. A later pass that orphaned the fill to
+    // a sibling, or dropped the absolute anchoring, would break the edge
+    // alignment — and it would do so silently, so this pins it. (The fill's
+    // `width` is deliberately NOT asserted: `_updateHealth` overwrites it every
+    // tick with the live HP fraction, which is the feature, not the alignment.)
+    const hud = new HUDSystem({ health: healthAdapter, weapons: weaponAdapter, stateManager: makeSM() as any })
+    hud.mount()
+    const bar = (hud as any).healthBar as HTMLElement
+    const fill = (hud as any).healthFill as HTMLElement
+    expect(fill.parentElement).toBe(bar)
+    expect(fill.style.position).toBe('absolute')
+    expect(['0', '0px']).toContain(fill.style.left)
+    expect(['0', '0px']).toContain(fill.style.top)
+    hud.unmount()
+  })
+})
+
+describe('HUDSystem XP bar (HUD-003)', () => {
+  const makeSM = (players: unknown) => ({
+    subscribe: () => () => {},
+    get: (path: string) => (path === 'game.players' ? players : undefined),
+  })
+
+  it('renders current/max XP for the level from the shared curve', () => {
+    // level 2, exp 150: floor = xpThresholdForLevel(2) (100) reached; the max for
+    // the level is xpThresholdForLevel(3) - floor. The HUD and this test read the
+    // SAME shared function, so the numbers cannot drift.
+    const floor = xpThresholdForLevel(2)
+    const ceil = xpThresholdForLevel(3)
+    const hud = new HUDSystem({ health: healthAdapter, weapons: weaponAdapter, stateManager: makeSM([{ id: 'p1', level: 2, exp: 150 }]) as any, playerMode: 'play' })
+    hud.mount()
+    hud.setPlayerId('p1')
+    hud.setPlayerMode('play')
+    const text = (hud as any).xpText as HTMLElement
+    const fill = (hud as any).xpFill as HTMLElement
+    expect(text.textContent).toContain('LV 2')
+    expect(text.textContent).toContain(`${150 - floor} / ${ceil - floor}`)
+    expect(fill.style.width).not.toBe('0%')
+    hud.unmount()
+  })
+
+  it('shows MAX at the level cap and never throws when the roster is absent', () => {
+    const capped = new HUDSystem({ health: healthAdapter, weapons: weaponAdapter, stateManager: makeSM([{ id: 'p1', level: 100, exp: 9_999_999 }]) as any, playerMode: 'play' })
+    capped.mount(); capped.setPlayerId('p1'); capped.setPlayerMode('play')
+    expect(((capped as any).xpText as HTMLElement).textContent).toContain('MAX')
+    capped.unmount()
+
+    // No roster yet → the Array.isArray guard keeps the bar empty instead of
+    // throwing `players.find is not a function` on the very first subscription.
+    const empty = new HUDSystem({ health: healthAdapter, weapons: weaponAdapter, stateManager: makeSM(undefined) as any, playerMode: 'play' })
+    empty.mount(); empty.setPlayerId('p1'); empty.setPlayerMode('play')
+    expect(((empty as any).xpFill as HTMLElement).style.width).toBe('0%')
+    expect(((empty as any).xpText as HTMLElement).textContent).toBe('')
+    empty.unmount()
   })
 })

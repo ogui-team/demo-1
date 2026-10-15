@@ -1,5 +1,6 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import * as THREE from 'three';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 // The module that OWNS the active camera. Imported directly rather than reached
 // for through the world runtime so the frontier overlays and the renderer can
 // never disagree about which camera is live.
@@ -62,6 +63,21 @@ import type { FrontierJobSystem } from '../../2-systems/gameplay/systems/frontie
 import type { FrontierVisibilitySystem } from '../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
 import type { FrontierCombatLockSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
 import type { FrontierEliteModifierSystem } from '../../2-systems/gameplay/systems/frontier/FrontierEliteModifierSystem';
+import { BOSS_PHASE_COUNT, type BossBarState, type FrontierBossControllerSystem } from '../../2-systems/gameplay/systems/frontier/FrontierBossControllerSystem';
+import type { HUDRuntimePanelDefinition } from '../../2-systems/gameplay/systems/HUDSystem';
+
+/**
+ * The HUD surface the boss bar drives, structurally typed.
+ *
+ * Declared here rather than imported because `FrontierHudHost` is local to
+ * `RuntimeMixerPlugin`; importing it would couple the frontier director to
+ * the mixer plugin for a three-method shape. Two structural views of the
+ * same HUD are not two dependencies.
+ */
+interface FrontierHudHost {
+  upsertRuntimePanel(panelId: string, panel: HUDRuntimePanelDefinition): void;
+  removeRuntimePanel(panelId: string): void;
+}
 import type { FrontierAlchemySystem, FrontierPlusOutcome } from '../../2-systems/gameplay/systems/frontier/FrontierAlchemySystem';
 import type { FrontierCrowdSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCrowdSystem';
 import type { FrontierPackSystem } from '../../2-systems/gameplay/systems/frontier/FrontierPackSystem';
@@ -765,6 +781,16 @@ export class AureliaFrontierRuntimeDirector {
     } | null;
     // ── Milestone 3 ────────────────────────────────────────────────────
     frontierElite?: FrontierEliteModifierSystem | null;
+    /**
+     * The boss controller (Modul 8: individual bosses).
+     *
+     * A post-spawn observer of `boss_`-variant spawns that adds phases,
+     * affixes, telegraphs and party scaling. Bound beside the elite system
+     * in {@link bindEliteAndAlchemy} — it shares that method's enemy and
+     * combat ports, and two systems reading one port is one dependency
+     * under two narrower views, not a second path to it.
+     */
+    frontierBoss?: FrontierBossControllerSystem | null;
     frontierAlchemy?: FrontierAlchemySystem | null;
     /**
      * Crowd separation from phase 3.
@@ -1229,7 +1255,7 @@ export class AureliaFrontierRuntimeDirector {
     Engine.getInputRouter()?.setGlobalMapHandler({
       handleKeyDown: (event: KeyboardEvent) => {
         if (!this.active) return false;
-        if (event.key !== 'm' && event.key !== 'M') return false;
+        if (!isActionBindingActive(event, 'map')) return false;
         return this.worldMap.toggle();
       },
     });
@@ -2062,6 +2088,11 @@ export class AureliaFrontierRuntimeDirector {
     // ticks the Lightning cooldown, so it must run even when the visibility
     // sweep is between cadences.
     this.config.frontierElite?.update(FRAME_DELTA);
+    // The boss controller's update drives the phase machine, the affix
+    // pulses, the telegraph windups and the target cadence. It is safe when
+    // every port is null: the system skips each stage that needs one rather
+    // than refusing to run.
+    this.config.frontierBoss?.update(FRAME_DELTA);
     // The alchemy glow is scene-graph work gated on a cached tier, so a steady
     // frame performs no THREE work at all.
     this.config.frontierAlchemy?.update();
@@ -3517,39 +3548,44 @@ export class AureliaFrontierRuntimeDirector {
     // director's state and it has to be released on mode exit — otherwise a
     // dismissal in one session would silently suppress every shop in the next.
     this.vendorHud.onCloseRequested = (vendorId) => this.dismissVendor(vendorId);
-    // E-key to open nearest vendor (smith, traders) when in range.
+    // The interact binding opens the nearest vendor when in range. The key is
+    // READ from the store: the close paths of these panels (WaypointUI,
+    // SoulstoneStationUI, FrontierLootPanel) already answer to the same
+    // binding, so a literal here would leave the open half of the interaction
+    // on a key the player may have moved — the panel stops responding to the
+    // new key while the old one keeps opening it.
     if (active) {
       this.vendorOpenKeyHandler = (event: KeyboardEvent) => {
         if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (event.key !== 'e' && event.key !== 'E') return;
+        if (!isActionBindingActive(event, 'interact')) return;
         if (!this.nearestVendor || this.dismissedVendorId === this.nearestVendor.id) return;
         if (this.vendorHud.getOpenVendorId()) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         this.vendorHud.setVendor(this.nearestVendor);
-        this.config.worldRuntime.logSpawnDiagnostic('Aurelia vendor opened (E-key)', {
+        this.config.worldRuntime.logSpawnDiagnostic('Aurelia vendor opened (interact key)', {
           vendorId: this.nearestVendor.id,
         });
       };
       window.addEventListener('keydown', this.vendorOpenKeyHandler, true);
-      // E-key to open nearest soulstone station when in range.
+      // The same binding opens the nearest soulstone station when in range.
       this.soulstoneOpenKeyHandler = (event: KeyboardEvent) => {
         if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (event.key !== 'e' && event.key !== 'E') return;
+        if (!isActionBindingActive(event, 'interact')) return;
         if (!this.currentSoulstoneStation || this.dismissedSoulstoneStationId === this.currentSoulstoneStation.id) return;
         if (this.soulstoneStationUI.isOpen()) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         this.soulstoneStationUI.open();
-        this.config.worldRuntime.logSpawnDiagnostic('Aurelia soulstone station opened (E-key)', {
+        this.config.worldRuntime.logSpawnDiagnostic('Aurelia soulstone station opened (interact key)', {
           stationId: this.currentSoulstoneStation.id,
         });
       };
       window.addEventListener('keydown', this.soulstoneOpenKeyHandler, true);
-      // E-key to open nearest waypoint teleport panel when in range.
+      // The same binding opens the nearest waypoint teleport panel when in range.
       this.waypointOpenKeyHandler = (event: KeyboardEvent) => {
         if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (event.key !== 'e' && event.key !== 'E') return;
+        if (!isActionBindingActive(event, 'interact')) return;
         if (!this.currentWaypoint || this.dismissedWaypointId === this.currentWaypoint.id) return;
         
         // Check if this waypoint is already discovered
@@ -4190,8 +4226,54 @@ export class AureliaFrontierRuntimeDirector {
    * collision authority, and they are the only frontier systems that need to
    * reach the live enemy system at all.
    */
+  /**
+   * Resolve the HUD through the system registry, exactly as the mixer plugin
+   * does. Three candidate ids because the HUD has been registered under all
+   * three across phases; the probe is the capability (`upsertRuntimePanel`),
+   * not the name.
+   */
+  private resolveFrontierHudHost(): FrontierHudHost | null {
+    const registry = Engine.getSystemRegistry?.();
+    if (!registry) return null;
+    for (const id of ['hudSystem', 'gameHUD', 'hud']) {
+      const hud = registry.getSystem(id) as FrontierHudHost | undefined;
+      if (hud && typeof hud.upsertRuntimePanel === 'function') {
+        return hud;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The boss health bar as an HUD runtime panel.
+   *
+   * It goes through the HUD's documented panel channel rather than a bespoke
+   * overlay, so it lands in the panel host that already exists, inherits the
+   * HUD's auto-scale, and disappears with the HUD on teardown. The HP row is
+   * a DISABLED number input: the panel API's four control kinds are the
+   * supported vocabulary, and a disabled number reads as a readout — a boss
+   * bar nobody can drag.
+   */
+  private bossBarPanel(state: BossBarState): HUDRuntimePanelDefinition {
+    const percent = Math.round(state.hpFraction * 100);
+    return {
+      title: state.name,
+      subtitle: `${state.affixLabel} — Phase ${state.phase + 1}/${BOSS_PHASE_COUNT}`,
+      controls: [{
+        id: 'hp',
+        label: `HP ${percent}%`,
+        kind: 'number',
+        value: percent,
+        min: 0,
+        max: 100,
+        disabled: true,
+        emitEvent: 'frontier:boss:noop',
+      }],
+    };
+  }
+
   private bindEliteAndAlchemy(): void {
-    const { frontierElite, frontierAlchemy, eliteCombat } = this.config;
+    const { frontierElite, frontierAlchemy, frontierBoss, eliteCombat } = this.config;
     const enemies = this.config.dummyEnemySystem;
 
     frontierElite?.setEnemyPort({
@@ -4224,6 +4306,66 @@ export class AureliaFrontierRuntimeDirector {
       (handle, color) => this.tintEliteMesh(enemies.getEnemyMesh(handle), color),
       (handle) => this.tintEliteMesh(enemies.getEnemyMesh(handle), null),
     );
+
+    // ── Boss controller (Modul 8) ──────────────────────────────────────────
+    // The SAME enemy pool, combat port, resolvers and aura applier as the
+    // elite system above: two systems reading one dependency under narrower
+    // views is one path, not two. Every port below is an existing public
+    // accessor — nothing new is added to the spawner.
+    if (frontierBoss) {
+      frontierBoss.setEnemyPort({
+        getPosition: (handle) => enemies.getEnemyPosition(handle),
+        applyEliteHealthBoost: (handle, multiplier) => enemies.applyEliteHealthBoost(handle, multiplier),
+        // handle → visual entity id → health ratio, through the two existing
+        // public accessors. The spawner has no handle-keyed health read, and
+        // adding one would be a second owner of the same read.
+        getHealthFraction: (handle) => {
+          const entityId = enemies.getVisualEntityId(handle);
+          if (entityId === null) return null;
+          const ratio = enemies.getEnemyHealthRatio(entityId);
+          // The spawner's -1 sentinel means "unknown or dead", NOT zero HP.
+          // Read as 0 it would drive a full-health boss into its execution
+          // phase — the "unknown observed as a real value" shape.
+          return ratio < 0 ? null : ratio;
+        },
+        isAlive: (handle) => enemies.isHandleAlive(handle),
+      });
+      frontierBoss.setCombatPort(eliteCombat ?? null);
+      frontierBoss.setEntityIdResolver((handle) => enemies.getVisualEntityId(handle));
+      frontierBoss.setHandleResolver((entityId) => enemies.getHandleForVisualEntityId(entityId));
+      frontierBoss.setAuraPort(
+        (handle, color) => this.tintEliteMesh(enemies.getEnemyMesh(handle), color),
+        (handle) => this.tintEliteMesh(enemies.getEnemyMesh(handle), null),
+      );
+      // The target roster: the local player, honestly. A multiplayer roster
+      // provider extends this list — the policies are roster-shaped already,
+      // so the anti-kite answer works the moment more than one candidate is
+      // returned. hpFraction comes from the health system, so `weakest`
+      // reads a real number and not a constant.
+      frontierBoss.setTargetProvider(() => {
+        const playerId = this.config.worldRuntime.getActiveRuntimePlayerId();
+        const player = this.config.worldRuntime.getLocalPlayerEntity();
+        const position = player?.getPosition?.();
+        if (!playerId || !position) return [];
+        const health = this.config.healthSystem.get(playerId);
+        return [{
+          id: playerId,
+          position: { x: position.x, y: position.y, z: position.z },
+          hpFraction: health && health.maxHp > 0 ? health.hp / health.maxHp : 1,
+          threat: 1,
+        }];
+      });
+      // The HUD bar through the documented runtime-panel channel, with the
+      // HUD resolved exactly the way the mixer plugin resolves it. A build
+      // without a HUD gets null and the controller runs bar-less: the bar is
+      // a readout, not a mechanic.
+      const hud = this.resolveFrontierHudHost();
+      frontierBoss.setHudPort(hud ? {
+        showBossBar: (state) => hud.upsertRuntimePanel('frontier-boss', this.bossBarPanel(state)),
+        updateBossBar: (state) => hud.upsertRuntimePanel('frontier-boss', this.bossBarPanel(state)),
+        hideBossBar: () => hud.removeRuntimePanel('frontier-boss'),
+      } : null);
+    }
 
     const grid = this.config.inventoryGrid;
     const weaponSystem = this.config.worldRuntime.getWeaponSystem();
@@ -4522,6 +4664,9 @@ export class AureliaFrontierRuntimeDirector {
     // material per elite. Skipping this would leak one light per weapon slot
     // and leave champion-glowing mobs in the scene on every P-cycle.
     this.config.frontierElite?.resetSession();
+    // The boss controller's reset drops its live bosses AND their HUD bars:
+    // a bar left behind reads as a boss that cannot be killed.
+    this.config.frontierBoss?.resetSession();
     this.config.frontierAlchemy?.resetSession();
 
     // Mount system cleanup

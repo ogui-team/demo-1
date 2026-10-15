@@ -27,8 +27,19 @@
  * concrete ("I cannot see 50m"), the density is derived from a *target
  * visibility distance* rather than exposed as a raw number. Solving
  * `exp(-(V*density)^2) = TRANSMITTANCE_AT_CUTOFF` gives
- * `density = -ln(T) / V`, which makes the slider's unit meaningful and testable
- * instead of an arbitrary float.
+ * `density = sqrt(-ln(T)) / V`.
+ *
+ * THE SQUARE ROOT, WHICH WAS MISSING
+ * ----------------------------------
+ * This docblock used to read `density = -ln(T) / V`, the same algebra error the
+ * code carried. `T = exp(-(V·rho)²)` inverts to `V·rho = sqrt(-ln T)`, NOT
+ * `V·rho = -ln T`. The missing `sqrt` made every density a factor of 1.978 too
+ * large — invisible, because a constant factor still makes the slider move the
+ * fog in the right direction by the wrong amount.
+ *
+ * The conversion itself now lives in `2-systems/render/DayNightCycle`, below every
+ * consumer, and is RE-EXPORTED from here for the call sites that already import
+ * it from this module. There is one implementation, not two.
  *
  * Both the fog colour and the sky background are darkened together. Darkening
  * the fog without the sky produces the classic "black band above the horizon"
@@ -38,17 +49,27 @@
 
 import * as THREE from 'three';
 import * as Engine from '../foundation/Engine';
+import {
+  TRANSMITTANCE_AT_CUTOFF,
+  visibilityToFogDensity,
+} from '@engine/2-systems/render/DayNightCycle';
+
+// Re-exported so every call site that already imports the conversion from this
+// module keeps working. ONE implementation, in the layer below every consumer —
+// never a second copy with its own idea of what a metre of fog costs.
+export { TRANSMITTANCE_AT_CUTOFF, visibilityToFogDensity };
 
 /**
- * Transmittance at the visibility cutoff: how much of the original colour
- * survives at exactly `visibilityMeters`. 0.02 means the far edge of the
- * visibility range is 98% fog, which reads as "fully occluded".
+ * The frontier's authored daylight palette, used as the "bright" reference.
+ *
+ * `AURELIA_FOG_DAY` is the same colour as the sky on purpose: the fog is what a
+ * far hill fades INTO, so a fog colour that is not the sky colour produces a
+ * visible band at the horizon. It used to be a blue-grey of its own
+ * (`0x77939d` against a `0x8fb5c8` sky) and that mismatch IS the blue distance
+ * haze — the sky and the fog were two different colours 20 metres apart.
  */
-const TRANSMITTANCE_AT_CUTOFF = 0.02;
-
-/** Aurelia's authored daylight palette, used as the "bright" reference. */
 const AURELIA_SKY_DAY = 0x8fb5c8;
-const AURELIA_FOG_DAY = 0x77939d;
+const AURELIA_FOG_DAY = 0x8fb5c8;
 
 /** Light intensity and colour at full daylight, before any darkening. */
 const DAY_AMBIENT = 0.6;
@@ -57,15 +78,22 @@ const DAY_SUN = 1.2;
 const SUN_DAY_COLOR = 0xffe6b0;
 
 /**
- * Dusk/night targets. Chosen to stay readable rather than pitch black: a
- * gameplay night that hides the ground entirely just makes the game
- * unplayable, so ambient keeps a floor.
+ * Dusk/night targets.
+ *
+ * Both colours used to be BLUE-GREY (`0x0a1220` sky, `0x16202e` fog) and that is
+ * exactly the "blue distance haze": the far hills faded into a fog colour that no
+ * part of the sky ever painted. They are now the same near-black the sky dome
+ * paints, so the world's horizon and the dome's horizon are one value.
+ *
+ * Ambient keeps a floor rather than going to zero, because a night that hides the
+ * ground entirely makes the game unplayable — but the floor is a sixth of what it
+ * was, and the moonlight (see the sky tandem) is what actually lights the world.
  */
-const NIGHT_AMBIENT = 0.14;
-const NIGHT_HEMISPHERE = 0.12;
+const NIGHT_AMBIENT = 0.06;
+const NIGHT_HEMISPHERE = 0.05;
 const NIGHT_SUN = 0.06;
-const NIGHT_SKY = 0x0a1220;
-const NIGHT_FOG = 0x16202e;
+const NIGHT_SKY = 0x04060c;
+const NIGHT_FOG = 0x04060c;
 
 export interface AureliaEnvironmentState {
   /** 0 = full daylight, 1 = darkest night. */
@@ -82,22 +110,26 @@ export interface AureliaEnvironmentState {
  */
 export const AURELIA_DEFAULT_ENVIRONMENT: AureliaEnvironmentState = {
   darkness: 0,
-  // 300 m, RAISED from 120.
+  // 220 m, LOWERED from 300.
   //
   // This is the number that actually governs draw distance, and until it was
-  // measured it was the reason "up the draw distance" had no obvious knob. The world
-  // builder authors `FogExp2(0x77939d, 0.0026)`, and the comment above used to claim
-  // 120 was chosen to "match" it. It did not: `visibilityToFogDensity(120)` is
-  // 0.01648, which is 6.3x DENSER than the authored 0.0026, so the effective
-  // visibility was roughly 92 m to 10% and 130 m to nothing at all — a tenth of what
-  // the authored fog implied, reached because `reapply()` runs at the end of every
-  // Aurelia build and overwrites the authored density.
+  // measured it was the reason "up the draw distance" had no obvious knob. The
+  // world builder authors `FogExp2(0x8fb5c8, 0.009)`, and the comment above used
+  // to claim 120 was chosen to "match" it. It did not: `visibilityToFogDensity(120)`
+  // is 0.01648, 1.8x DENSER than the authored density, so the effective visibility
+  // was shorter than the authored fog implied — reached because `reapply()` runs at
+  // the end of every build and overwrites the authored density.
   //
-  // At 300 the fog reaches full occlusion where it says it does: 230 m to 10%
-  // transmittance, 300 m to 2%, 325 m to 1%. Still well inside the 600 m the slider
-  // allows, and still short of the `cullMaxDistance` of 900, so props never pop in at
-  // full opacity at either end of the slider.
-  visibilityMeters: 300,
+  // At 220 the fog reaches full occlusion where it says it does: 168 m to 10%
+  // transmittance, 220 m to 2%, 239 m to 1%. Still inside the 600 m the slider
+  // allows, and still short of the `cullMaxDistance` of 660 m, so props never pop in
+  // at full opacity at either end of the slider.
+  //
+  // The number came down (300 -> 220) because the night tandem needs the far
+  // terrain to LEAVE rather than hang in a blue haze, and because a prop that is
+  // 98% fogged is a draw call with no visible output: pulling the cut in is a
+  // fill-rate win, not just a look change. See `AureliaInstancedProps.cullBudget`.
+  visibilityMeters: 220,
 };
 
 const DEFAULT_STATE = AURELIA_DEFAULT_ENVIRONMENT;
@@ -139,6 +171,25 @@ export class AureliaEnvironmentController {
       this.visibilityMeters = Math.max(10, Math.min(600, visibilityMeters));
     }
     this.apply();
+  }
+
+  /**
+   * Report the darkness the world-atmosphere tandem (`?sky=1`) is driving, WITHOUT
+   * writing it.
+   *
+   * While the sky tandem is active it owns the scene's lighting/fog per frame, so
+   * this controller must not also write — two writers on one value is how a
+   * brighter value starts overwriting a darker one mid-frame, and the last writer
+   * wins rather than the right one. But the admin panel reads `getState()` to draw
+   * its slider, and a slider that says "daylight" while the world is at full night
+   * is the same class of lie as a switch that reads nothing.
+   *
+   * So the tandem reports its value HERE, the state stays truthful for the UI, and
+   * the single writer stays single. The tandem calls this only when the value moves
+   * materially, so it is not a per-frame allocation or a per-frame write.
+   */
+  reportTandemDarkness(darkness: number): void {
+    this.darkness = clamp01(darkness);
   }
 
   /**
@@ -225,35 +276,6 @@ export class AureliaEnvironmentController {
   }
 }
 
-/**
- * Convert a target visibility distance into a `FogExp2` density.
- *
- * `FogExp2` attenuates by `exp(-(distance * density)^2)`. Setting the
- * transmittance at `visibilityMeters` to a small constant and solving for
- * density gives a slider whose unit is metres, which is the only way "I want
- * to see 50m" can be expressed unambiguously.
- *
- * THE SQUARE ROOT, WHICH WAS MISSING
- * ----------------------------------
- * T = exp(-(V·ρ)²), so `(V·ρ)² = -ln T`, so `V·ρ = sqrt(-ln T)`, so
- * `ρ = sqrt(-ln T) / V`.
- *
- * This used to return `-Math.log(T) / V` — the numerator without the root. That is a
- * factor of `sqrt(-ln 0.02)` = 1.978 too dense at every setting, and because it is a
- * constant factor the slider still LOOKED plausible: it moved the fog, in the right
- * direction, by the wrong amount. At the old default of 120 m it produced a 10%
- * transmittance at 46 m rather than 92 m, which is the other half of why "objects
- * stop being rendered when I walk out" looked unrecoverable — the world was putting
- * up a wall at 46 m.
- *
- * The module docblock above states the model correctly and then solved it wrongly,
- * which is why the error survived: the reasoning in the comment was the thing that
- * was right.
- */
-export function visibilityToFogDensity(visibilityMeters: number): number {
-  const v = Math.max(1, visibilityMeters);
-  return Math.sqrt(-Math.log(TRANSMITTANCE_AT_CUTOFF)) / v;
-}
 
 function ensureFog(scene: THREE.Scene, color: THREE.Color): THREE.FogExp2 | null {
   const existing = (scene as THREE.Scene & { fog?: THREE.Fog | THREE.FogExp2 | null }).fog;

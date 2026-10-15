@@ -1,6 +1,7 @@
 import type { InputContext } from './InputContext';
 import { getContext, onContextChange, setContext } from './InputContext';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import { getContextRaycastLayers, type RaycastLayer } from './RaycastLayers';
 
 type InputResult = boolean | void;
@@ -190,7 +191,11 @@ export class InputRouter {
       if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
-      if (event.key !== 'p' && event.key !== 'P') {
+      // The binding store owns the key; this handler owns the routing. A
+      // literal check here would keep P working after the player moved the
+      // toggle elsewhere, which is the same key-ownership split the skill
+      // tree and the torch just had.
+      if (!isActionBindingActive(event, 'editor_toggle')) {
         return;
       }
       if (this.isTypingTarget()) {
@@ -206,7 +211,7 @@ export class InputRouter {
       if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
-      if (event.key !== 'm' && event.key !== 'M') {
+      if (!isActionBindingActive(event, 'map')) {
         return;
       }
       // Typing guard, same as the p-toggle: a character named "M" must not open

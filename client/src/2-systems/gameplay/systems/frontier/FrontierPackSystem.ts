@@ -474,6 +474,8 @@ export class FrontierPackSystem {
   private readonly mobSupportTimer = new Float32Array(MAX_MOBS);
   /** Countdown while a flier stays engaged, so it disengages after a grace. */
   private readonly mobDisengageTimer = new Float32Array(MAX_MOBS);
+  /** Per-mob ability ID: 0 = none (melee), 1 = caster ability. */
+  private readonly mobAbilityId = new Uint8Array(MAX_MOBS);
   /**
    * Per-slot separation weight override, 0 meaning "use the state default".
    *
@@ -1115,6 +1117,17 @@ export class FrontierPackSystem {
     // role change.
     const flies = FRONTIER_PACK_ROLE.flies[role] === true;
     this.mobAirborne[slot] = init.airborne === true || flies ? 1 : 0;
+
+    // Ability ID: caster roles (shaman, kiter, flying) get the frost lance;
+    // melee roles (swarmer, tank) get 0. This is the CASTER GATE read by
+    // `reserveAbilityCast` — an archetype with no abilityId is a melee body
+    // and never reserves a cast.
+    this.mobAbilityId[slot] =
+      role === PackRole.SUPPORT_SHAMAN ||
+      role === PackRole.RANGED_KITER ||
+      role === PackRole.FLYING_HARASSER
+        ? 1
+        : 0;
 
     // An explicit weight overrides the role's multiplier entirely, so a scripted
     // archetype can be "heavy for a reason" that is not a template role. 0 (or
@@ -2054,6 +2067,14 @@ export class FrontierPackSystem {
    * @returns true when `mobAbilityPending[slot]` was set.
    */
   private reserveAbilityCast(slot: number, playerX: number, playerZ: number, hasPlayer: boolean): boolean {
+    // An archetype with no `abilityId` is a melee body and never reserves a cast.
+    //
+    // THE CASTER GATE, and it reads the ARCHETYPE rather than the role. A role is
+    // client AI intent (chase, kite, hover) and says nothing about what a mob
+    // carries; `abilityId` is content and does. Gating on the role would have
+    // made every SWARMER a caster, which is how the original husk spitter worked
+    // and why no other archetype ever cast anything.
+    if (this.mobAbilityId[slot] === 0) return false;
     // An already-latched intent is not overwritten. Re-latching a pending cast
     // on every sweep would drag the aim point along with a moving player for as
     // long as the wind-up lasts, which is precisely the tracking telegraph the

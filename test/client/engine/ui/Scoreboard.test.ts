@@ -1,5 +1,31 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { Scoreboard } from '../../../../client/src/engine/ui/Scoreboard'
+import { Scoreboard, scoreboardWheelScroll } from '../../../../client/src/engine/ui/Scoreboard'
+
+describe('scoreboardWheelScroll (mousewheel over a held Tab board)', () => {
+  it('scrolls by the wheel delta when the roster overflows', () => {
+    const el = { scrollTop: 0, scrollHeight: 1000, clientHeight: 200 }
+    expect(scoreboardWheelScroll(el, 120)).toBe(true)
+    expect(el.scrollTop).toBe(120)
+  })
+
+  it('clamps at the bottom and never overscrolls', () => {
+    const el = { scrollTop: 780, scrollHeight: 1000, clientHeight: 200 } // maxScroll 800
+    expect(scoreboardWheelScroll(el, 120)).toBe(true)
+    expect(el.scrollTop).toBe(800)
+  })
+
+  it('clamps to zero on an upward wheel at the top', () => {
+    const el = { scrollTop: 40, scrollHeight: 1000, clientHeight: 200 }
+    scoreboardWheelScroll(el, -120)
+    expect(el.scrollTop).toBe(0)
+  })
+
+  it('reports no scroll (passes the wheel through) when the board fits', () => {
+    const el = { scrollTop: 0, scrollHeight: 200, clientHeight: 200 } // maxScroll 0
+    expect(scoreboardWheelScroll(el, 120)).toBe(false)
+    expect(el.scrollTop).toBe(0)
+  })
+})
 
 describe('Scoreboard', () => {
   let root: HTMLElement | null = null
@@ -83,5 +109,64 @@ describe('Scoreboard', () => {
 
     scoreboard.destroy()
     expect(document.body.contains((scoreboard as any).root)).toBe(false)
+  })
+
+  it('HUD-004: labels the meta with the live mode, not a hardcoded FFA', () => {
+    const state = new FakeStateManager({
+      'game.mode': 'aurelia_frontier_coop',
+      'game.players': [
+        { id: 'p1', name: 'Scout', kills: 0, deaths: 0, ping: 10, level: 3, health: 100, equipment: [], dead: false },
+      ],
+      'game.round': null,
+    })
+
+    const scoreboard = new Scoreboard(state as any)
+    scoreboard.show()
+    const text = document.body.textContent ?? ''
+    // The frontier co-op session must not read as the FFA competitive placeholder.
+    expect(text).not.toContain('FFA')
+    expect(text).toContain('Aurelia Frontier Coop')
+    scoreboard.destroy()
+  })
+
+  it('HUD-004: never surfaces a raw id; the local row shows the persisted session name', () => {
+    const state = new FakeStateManager({
+      'game.players': [
+        // Local player still carrying the upstream id-fallback name (name === id).
+        { id: 'guest_ab12', name: 'guest_ab12', kills: 1, deaths: 0, ping: 5, level: 2, health: 100, equipment: [], dead: false },
+        // A remote player with the same id-fallback shape.
+        { id: 'player_9999', name: 'player_9999', kills: 0, deaths: 1, ping: 40, level: 1, health: 0, equipment: [], dead: true },
+      ],
+      'players.local.id': 'guest_ab12',
+      'players.local.name': 'Rook',
+      'game.round': null,
+    })
+
+    const scoreboard = new Scoreboard(state as any)
+    scoreboard.show()
+    const table = (scoreboard as any).tableEl as HTMLElement
+    const text = table.textContent ?? ''
+    // The minted `guest_…`/`freeplay…` ids the player never typed must not appear.
+    expect(text).not.toContain('guest_ab12')
+    expect(text).not.toContain('player_9999')
+    // The LOCAL id-fallback row falls back to the persisted session name.
+    expect(text).toContain('Rook')
+    scoreboard.destroy()
+  })
+
+  it('HUD-004: shows the local player even with an empty roster (solo/offline)', () => {
+    const state = new FakeStateManager({
+      'game.players': [],
+      'players.local.id': 'guest_solo',
+      'players.local.name': 'Wanderer',
+      'game.round': null,
+    })
+
+    const scoreboard = new Scoreboard(state as any)
+    scoreboard.show()
+    const table = (scoreboard as any).tableEl as HTMLElement
+    // Tab is never a blank frame: the local row is synthesised from the session.
+    expect(table.textContent).toContain('Wanderer')
+    scoreboard.destroy()
   })
 })

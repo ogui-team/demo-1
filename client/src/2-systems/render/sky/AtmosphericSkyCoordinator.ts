@@ -1,368 +1,342 @@
 import * as THREE from 'three';
-import { getScene, addToScene, removeFromScene } from '../Scene';
-import { getCamera } from '../Camera';
-import type { RenderOriginShift } from '../world/RenderOriginShift';
-import { getAtmosphericSkyShader } from './AtmosphericSkyShader';
 import {
-  clonePreset,
-  defaultSkyUniforms,
-  SKY_WEATHER_PRESETS,
-  type SkyCloudConfig,
-  type SkyUniforms,
-  type SkyWeatherPreset,
+  buildAtmosphericSkyUniforms,
+  computeSunMoonDirections,
+  ATMOSPHERIC_WEATHER_PRESETS,
+  type AtmosphericSkyUniforms,
+  type WeatherPreset,
+  type WeatherPresetId,
 } from './AtmosphericSkyContract';
+import { ATMOSPHERIC_SKY_VERTEX_SHADER, ATMOSPHERIC_SKY_FRAGMENT_SHADER } from './AtmosphericSkyShader';
 
-export interface AtmosphericSkyOptions {
-  domeRadius?: number;
-  weatherPreset?: keyof typeof SKY_WEATHER_PRESETS;
-  renderOrder?: number;
-  followCamera?: boolean;
+/**
+ * AtmosphericSkyCoordinator — owns the sky dome mesh + its render-loop updates.
+ *
+ * FLOATING-ORIGIN (RenderOriginShift) COMPLIANCE: the dome is NOT parented into
+ * the rebased level group. It is a huge sphere whose position is re-copied to the
+ * ACTIVE render-space camera every frame, with no rotation. That makes it immune
+ * to origin shifts (it follows the camera, so it never drifts or jitters), and
+ * `depthTest=true / depthWrite=false / renderOrder=-1000` put it in the background
+ * queue so real geometry still occludes it while it never buffers depth.
+ *
+ * DETERMINISM: there is no `Math.random` and no wall clock. `timeSeconds` comes
+ * either from an injected `timeSource` (feed the engine clock, and eventually the
+ * server-authoritative world-time) or from a fixed-delta accumulator driven by the
+ * game loop. Either way the twinkle / cloud-pan derive from that one value.
+ *
+ * LEAK ZERO-TOLERANCE: `dispose()` is idempotent and releases the geometry, the
+ * material and the mesh; nothing allocates after construction except the
+ * coordinator's own scratch vectors.
+ */
+
+const DEFAULT_SKY_RADIUS = 6000;
+
+/**
+ * Fallback vertical fov (radians) when the active camera is not a
+ * `PerspectiveCamera`. 60 degrees: wide enough that the star support stays a
+ * pixel or two, and only ever used to size a falloff, never to place anything.
+ */
+const FALLBACK_FOV_RAD = THREE.MathUtils.degToRad(60);
+
+/**
+ * Clamp on the derived radians-per-pixel. The lower bound keeps the shader's
+ * `uPixelArc * cellSize` division (the star support radius) away from zero on a
+ * degenerate viewport; the upper bound keeps a tiny viewport from widening every
+ * star to a blob.
+ */
+const PIXEL_ARC_RANGE = { min: 1e-5, max: 0.02 };
+
+/**
+ * Sun elevation (in the unit-vector's y, i.e. sin of the elevation angle) at which
+ * the stars start to fade, and at which they are gone. `sin(4°) ≈ 0.07`,
+ * `sin(11°) ≈ 0.19`: the field is still fully drawn at dusk and fully gone once the
+ * sun is properly up, and it fades across the band between the two.
+ */
+const STAR_FADE_DEG = 0.07;
+const STAR_FADE_END_DEG = 0.19;
+
+export interface AtmosphericSkyDeps {
+  /** Active render-space scene. Injected (do not `import Engine` from 2-systems). */
+  getScene: () => THREE.Scene | null;
+  /** Active render-space camera; the dome anchors to it. */
+  getCamera: () => THREE.Camera | null;
+  /**
+   * Deterministic time source in seconds. Omit to accumulate the game-loop delta
+   * yourself (also deterministic). Prefer injecting the engine/sim clock, and
+   * ultimately the server-authoritative world-time, so replays match.
+   */
+  timeSource?: () => number;
 }
 
-export interface AtmosphericSkyState {
-  presetId: string;
-  timeSeconds: number;
-  moonPhase: number;
-  sunAzimuthDegrees: number;
-  sunElevationDegrees: number;
-  moonAzimuthDegrees: number;
-  moonElevationDegrees: number;
-  cloudsEnabled: boolean;
-  cloudCoverage: number;
+export interface AtmosphericSkyOptions {
+  radius?: number;
 }
 
 export class AtmosphericSkyCoordinator {
-  private scene: THREE.Scene | null = null;
-  private camera: THREE.Camera | null = null;
-  private renderOrigin: RenderOriginShift | null = null;
+  private readonly getScene: () => THREE.Scene | null;
+  private readonly getCamera: () => THREE.Camera | null;
+  private readonly timeSource?: () => number;
+  private readonly radius: number;
 
-  private skyMesh: THREE.Mesh | null = null;
-  private skyMaterial: THREE.ShaderMaterial | null = null;
-  private skyGeometry: THREE.SphereGeometry | null = null;
+  private mesh: THREE.Mesh | null = null;
+  private geometry: THREE.SphereGeometry | null = null;
+  private material: THREE.ShaderMaterial | null = null;
+  private uniforms: AtmosphericSkyUniforms | null = null;
 
-  private uniforms: SkyUniforms;
-  private currentPreset: SkyWeatherPreset;
-  private timeSeconds = 0;
-  private deltaTime = 0;
-  private disposedFlag = false;
-  private followCamera = true;
+  private unregisterFrame: (() => void) | null = null;
+  private disposed = false;
 
-  private sunDirection = new THREE.Vector3(0, 1, 0);
-  private moonDirection = new THREE.Vector3(0, -1, 0);
-  private cameraPosition = new THREE.Vector3(0, 0, 0);
-  private renderOriginVec = new THREE.Vector3(0, 0, 0);
+  // Fixed-delta fallback clock (only used when no timeSource is injected).
+  private accumulatedSeconds = 0;
 
-  constructor(options: AtmosphericSkyOptions = {}) {
-    const presetKey = options.weatherPreset ?? 'clearNight';
-    this.currentPreset = clonePreset(SKY_WEATHER_PRESETS[presetKey] as SkyWeatherPreset);
-    this.uniforms = defaultSkyUniforms();
-    this.followCamera = options.followCamera ?? true;
-    this._applyPresetToUniforms();
-    this._buildSky(options);
-    this.scene = getScene();
-    if (this.scene && this.skyMesh) {
-      addToScene(this.skyMesh);
-    }
-    this.camera = getCamera();
+  /**
+   * Viewport height in pixels, for the star support radius. Zero until
+   * `setResolution` is called, in which case the pixel arc falls back to a
+   * nominal 1080-line frame rather than to zero (a zero would make every star's
+   * support radius zero in the shader).
+   */
+  private viewportHeight = 0;
+
+  /**
+   * Night override from the world-lighting tandem, or null while it is off.
+   *
+   * The dome owns the SKY half of the atmosphere and the tandem owns the WORLD
+   * half; they must agree on the horizon or the seam returns. Rather than the
+   * runtime overwriting the weather preset (which would make the presets dead
+   * fields), the tandem hands its horizon/zenith over here and the dome EASES
+   * from its own preset toward them by `nightFactor` — so the presets remain the
+   * authored value at dusk and the tandem's near-black horizon takes over at
+   * night. See `setNightSky`.
+   */
+  private nightSkyTop: THREE.Color | null = null;
+  private nightSkyHorizon: THREE.Color | null = null;
+  private nightFactor = 0;
+
+  // Sky state (set by callers; the authoritative time-of-day arrives here once the
+  // global-time migration lands — see docs/AURELIA_DAY_NIGHT_GLOBAL_TIME.md).
+  private timeOfDay = 0.5; // 0.25 sunrise .. 0.5 noon .. 0.75 sunset
+  private moonPhase = 0.5;
+  private eclipse = 0;
+  private weather: WeatherPreset;
+
+  // Scratch, module-free, reused every frame.
+  private readonly dirsScratch = { sunDirection: new THREE.Vector3(), moonDirection: new THREE.Vector3() };
+
+  constructor(deps: AtmosphericSkyDeps, options: AtmosphericSkyOptions = {}) {
+    this.getScene = deps.getScene;
+    this.getCamera = deps.getCamera;
+    this.timeSource = deps.timeSource;
+    this.radius = options.radius ?? DEFAULT_SKY_RADIUS;
+    this.weather = ATMOSPHERIC_WEATHER_PRESETS.clear_night();
   }
 
-  private _applyPresetToUniforms(): void {
-    const p = this.currentPreset;
-    // atmosphere
-    if (p.atmosphere.rayleighCoefficient) {
-      this.uniforms.uRayleighCoeff.copy(p.atmosphere.rayleighCoefficient);
-    }
-    this.uniforms.uMieCoeff = p.atmosphere.mieCoefficient ?? this.uniforms.uMieCoeff;
-    this.uniforms.uMieG = p.atmosphere.mieDirectionalG ?? this.uniforms.uMieG;
-    this.uniforms.uRayleighBrightness = p.atmosphere.rayleighBrightness ?? this.uniforms.uRayleighBrightness;
-    this.uniforms.uMieBrightness = p.atmosphere.mieBrightness ?? this.uniforms.uMieBrightness;
-    this.uniforms.uExposure = p.atmosphere.exposure ?? this.uniforms.uExposure;
-    this.uniforms.uOzone = p.atmosphere.ozoneContribution ?? this.uniforms.uOzone;
-    this.uniforms.uTurbidity = p.atmosphere.turbidity ?? this.uniforms.uTurbidity;
-    // stars
-    this.uniforms.uStarsEnabled = p.starfield.enabled ? 1 : 0;
-    this.uniforms.uStarsCount = p.starfield.count ?? this.uniforms.uStarsCount;
-    this.uniforms.uStarTwinkleSpeed = p.starfield.twinkleSpeed ?? this.uniforms.uStarTwinkleSpeed;
-    this.uniforms.uStarTwinkleAmp = p.starfield.twinkleAmplitude ?? this.uniforms.uStarTwinkleAmp;
-    if (p.starfield.seed !== undefined) this.uniforms.uSeed = p.starfield.seed;
-    // lunar
-    this.uniforms.uLunarEnabled = p.lunar.enabled ? 1 : 0;
-    this.uniforms.uLunarSize = p.lunar.size ?? this.uniforms.uLunarSize;
-    this.uniforms.uLunarEarthshine = p.lunar.earthshine ?? this.uniforms.uLunarEarthshine;
-    this.uniforms.uLunarCorona = p.lunar.corona ?? this.uniforms.uLunarCorona;
-    this.uniforms.uLunarHalo = p.lunar.halo ?? this.uniforms.uLunarHalo;
-    this.uniforms.uMoonPhase = p.lunar.phase ?? this.uniforms.uMoonPhase;
-    // clouds
-    this.uniforms.uCloudsEnabled = p.clouds.enabled ? 1 : 0;
-    this.uniforms.uCloudSteps = p.clouds.steps ?? this.uniforms.uCloudSteps;
-    this.uniforms.uCloudMaxDist = p.clouds.maxDistance ?? this.uniforms.uCloudMaxDist;
-    this.uniforms.uCloudIntensity = p.clouds.intensity ?? this.uniforms.uCloudIntensity;
-    const layers = p.clouds.layers || [];
-    this.uniforms.uCloudLayerCount = Math.min(2, layers.length);
-    if (layers[0]) {
-      this.uniforms.uCloudAltitudes.x = layers[0].altitude;
-      this.uniforms.uCloudAltitudes.y = layers[0].thickness;
-      this.uniforms.uCloudCoverage = layers[0].coverage;
-      this.uniforms.uCloudDensity = layers[0].density;
-      this.uniforms.uCloudWind.set(layers[0].windDirection.x * layers[0].windSpeed, layers[0].windDirection.y * layers[0].windSpeed);
-      this.uniforms.uCloudAnisotropy = layers[0].anisotropy;
-      this.uniforms.uCloudScattering = layers[0].scattering;
-      this.uniforms.uCloudAbsorption = layers[0].absorption;
-    }
-    if (layers[1]) {
-      this.uniforms.uCloudAltitudes.z = layers[1].altitude;
-      this.uniforms.uCloudAltitudes.w = layers[1].thickness;
-    } else {
-      this.uniforms.uCloudAltitudes.z = 0;
-      this.uniforms.uCloudAltitudes.w = 0;
-    }
+  isAttached(): boolean {
+    return this.mesh !== null && !this.disposed;
   }
 
-  private _buildSky(options: AtmosphericSkyOptions): void {
-    const domeRadius = options.domeRadius ?? 10000;
-    const { vertexShader, fragmentShader } = getAtmosphericSkyShader();
-    this.skyGeometry = new THREE.SphereGeometry(domeRadius, 48, 32);
-    this.skyMaterial = new THREE.ShaderMaterial({
-      vertexShader,
-      fragmentShader,
-      uniforms: this._uniformsToThree(),
+  /**
+   * Build the dome, add it to the scene, and register the frame loop.
+   * `onUpdate` is the game-loop registration function (pass `onUpdate` from
+   * `@engine/4-runtime/runtime/foundation/GameLoop`); it must return an
+   * unsubscribe. This keeps 2-systems free of a 4-runtime import (layer order law).
+   * Idempotent: a second attach() while attached is a no-op.
+   */
+  attach(onUpdate: (callback: (deltaTime: number) => void) => () => void): void {
+    if (this.disposed || this.mesh) return;
+    this.build();
+    const scene = this.getScene();
+    if (this.mesh && scene) scene.add(this.mesh);
+    this.unregisterFrame = onUpdate((deltaTime: number) => {
+      if (!this.timeSource) this.accumulatedSeconds += Math.max(0, deltaTime);
+      const now = this.timeSource ? this.timeSource() : this.accumulatedSeconds;
+      this.update(now);
+    });
+  }
+
+  private build(): void {
+    // Uniforms are constructed once; only `.value` is mutated afterwards (three
+    // uploads the keys the material was built with — a later key is a silent
+    // no-op; see the PS1 pipeline note). All of the shader's uniforms live here.
+    this.uniforms = buildAtmosphericSkyUniforms();
+
+    this.material = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: ATMOSPHERIC_SKY_VERTEX_SHADER,
+      fragmentShader: ATMOSPHERIC_SKY_FRAGMENT_SHADER,
       side: THREE.BackSide,
+      // Opaque background pass: it paints the whole dome, so no blending with the
+      // clear colour; depthTest keeps geometry in front, depthWrite keeps it from
+      // ever buffering depth. renderOrder (-1000) puts it in the background queue.
       depthWrite: false,
       depthTest: true,
       transparent: false,
     });
-    (this.skyMaterial as any).renderOrder = options.renderOrder ?? -1000;
-    this.skyMesh = new THREE.Mesh(this.skyGeometry, this.skyMaterial);
-    this.skyMesh.name = 'atmospheric-sky-dome';
-    this.skyMesh.frustumCulled = false;
+
+    this.geometry = new THREE.SphereGeometry(this.radius, 48, 32);
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    // A camera-following dome is never inside a fixed frustum.
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = -1000;
+    this.mesh.name = 'atmospheric_sky';
+    // Anchored + unrotated each frame; keep auto-update on the matrix.
+    this.mesh.matrixAutoUpdate = true;
   }
 
-  private _uniformsToThree(): Record<string, any> {
-    const u = this.uniforms as any;
-    return {
-      uTime: { value: u.uTime },
-      uDeltaTime: { value: u.uDeltaTime },
-      uSeed: { value: u.uSeed },
-      uSunDirection: { value: u.uSunDirection.clone() },
-      uMoonDirection: { value: u.uMoonDirection.clone() },
-      uCameraPosition: { value: u.uCameraPosition.clone() },
-      uRenderOrigin: { value: u.uRenderOrigin.clone() },
-      uMoonPhase: { value: u.uMoonPhase },
-      uMoonIntensity: { value: u.uMoonIntensity },
-      uSunIntensity: { value: u.uSunIntensity },
-      uRayleighCoeff: { value: u.uRayleighCoeff.clone() },
-      uMieCoeff: { value: u.uMieCoeff },
-      uMieG: { value: u.uMieG },
-      uRayleighBrightness: { value: u.uRayleighBrightness },
-      uMieBrightness: { value: u.uMieBrightness },
-      uExposure: { value: u.uExposure },
-      uOzone: { value: u.uOzone },
-      uTurbidity: { value: u.uTurbidity },
-      uStarsEnabled: { value: u.uStarsEnabled },
-      uStarsCount: { value: u.uStarsCount },
-      uStarTwinkleSpeed: { value: u.uStarTwinkleSpeed },
-      uStarTwinkleAmp: { value: u.uStarTwinkleAmp },
-      uLunarEnabled: { value: u.uLunarEnabled },
-      uLunarSize: { value: u.uLunarSize },
-      uLunarEarthshine: { value: u.uLunarEarthshine },
-      uLunarCorona: { value: u.uLunarCorona },
-      uLunarHalo: { value: u.uLunarHalo },
-      uCloudsEnabled: { value: u.uCloudsEnabled },
-      uCloudSteps: { value: u.uCloudSteps },
-      uCloudMaxDist: { value: u.uCloudMaxDist },
-      uCloudCoverage: { value: u.uCloudCoverage },
-      uCloudDensity: { value: u.uCloudDensity },
-      uCloudWind: { value: u.uCloudWind.clone() },
-      uCloudTime: { value: u.uCloudTime },
-      uCloudIntensity: { value: u.uCloudIntensity },
-      uCloudAnisotropy: { value: u.uCloudAnisotropy },
-      uCloudScattering: { value: u.uCloudScattering },
-      uCloudAbsorption: { value: u.uCloudAbsorption },
-      uCloudAltitudes: { value: u.uCloudAltitudes.clone() },
-      uCloudLayerCount: { value: u.uCloudLayerCount },
-    };
+  /** Per-frame: anchor to the camera, then dispatch the uniform block. */
+  update(timeSeconds: number): void {
+    if (this.disposed || !this.mesh || !this.uniforms) return;
+    const camera = this.getCamera();
+
+    // Floating-origin adherence: copy the render-space camera position. No
+    // rotation, so a shake/orbit never distorts the sky; the dome rides with the
+    // camera, immune to level-group origin shifts.
+    if (camera) this.mesh.position.copy(camera.position);
+
+    const now = Number.isFinite(timeSeconds) ? timeSeconds : 0;
+
+    computeSunMoonDirections(this.timeOfDay, this.dirsScratch);
+
+    this.uniforms.uTimeSeconds.value = now;
+    if (camera) (this.uniforms.uCameraLocalPos.value as THREE.Vector3).copy(camera.position);
+    (this.uniforms.uSunDirection.value as THREE.Vector3).copy(this.dirsScratch.sunDirection);
+    (this.uniforms.uMoonDirection.value as THREE.Vector3).copy(this.dirsScratch.moonDirection);
+    this.uniforms.uMoonPhase.value = this.moonPhase;
+    this.uniforms.uEclipseAmount.value = this.eclipse;
+
+    (this.uniforms.uWindOffset.value as THREE.Vector2).set(
+      // Bounded (modulo) so a long session never loses float precision in the pan.
+      this.weather.wind.x * ((now * 0.6) % 4096),
+      this.weather.wind.y * ((now * 0.6) % 4096),
+    );
+    this.uniforms.uCoverage.value = this.weather.cloudCoverage;
+    this.uniforms.uDensity.value = this.weather.cloudDensity;
+    this.uniforms.uCloudScale.value = this.weather.cloudScale;
+    this.uniforms.uCirrus.value = this.weather.cirrusAmount;
+    this.uniforms.uPrecipitation.value = this.weather.precipitation;
+    // Stars and moon fade out as the sun rises. The dome used to draw its starfield
+    // at FULL VISIBILITY at noon, because `uStarVisibility` was nothing but the
+    // weather preset's own number — a "night sky" that stayed on after sunrise. The
+    // gate is the SUN ELEVATION out of the shared direction model the dome already
+    // computes, so the sky and the world agree on whether it is night.
+    const sunUp = THREE.MathUtils.clamp(this.dirsScratch.sunDirection.y, 0, 1);
+    const daylight = THREE.MathUtils.smoothstep(sunUp, STAR_FADE_DEG, STAR_FADE_END_DEG);
+    this.uniforms.uStarVisibility.value = this.weather.starVisibility * (1 - daylight);
+    this.uniforms.uMoonVisibility.value = this.weather.moonVisibility * (1 - daylight);
+    this.uniforms.uNightAmbient.value = this.weather.nightAmbient;
+    (this.uniforms.uSkyTop.value as THREE.Color).copy(this.weather.skyTop);
+    (this.uniforms.uSkyHorizon.value as THREE.Color).copy(this.weather.skyHorizon);
+    (this.uniforms.uFogColor.value as THREE.Color).copy(this.weather.fogColor);
+
+    // Night tandem override: ease the dome's gradient from its own weather preset
+    // toward the world's horizon colour, so the sky dome and the world's FogExp2
+    // share one horizon at night and the presets stay the authored value by day.
+    if (this.nightSkyTop && this.nightSkyHorizon && this.nightFactor > 0) {
+      (this.uniforms.uSkyTop.value as THREE.Color).lerp(this.nightSkyTop, this.nightFactor);
+      (this.uniforms.uSkyHorizon.value as THREE.Color).lerp(this.nightSkyHorizon, this.nightFactor);
+      (this.uniforms.uFogColor.value as THREE.Color).lerp(this.nightSkyHorizon, this.nightFactor);
+    }
+
+    // Star anti-aliasing: one pixel of arc, derived from the live camera. Written
+    // every frame (a resolution change or an fov change must not leave the star
+    // sizes stale — the dome has no resize event of its own).
+    (this.uniforms.uPixelArc.value as number) = this.computePixelArc(camera);
   }
 
-  private _syncUniformsToMaterial(): void {
-    if (!this.skyMaterial) return;
-    const m = this.skyMaterial.uniforms as any;
-    const u = this.uniforms as any;
-    m.uTime.value = u.uTime;
-    m.uDeltaTime.value = u.uDeltaTime;
-    m.uSeed.value = u.uSeed;
-    m.uSunDirection.value.copy(u.uSunDirection);
-    m.uMoonDirection.value.copy(u.uMoonDirection);
-    m.uCameraPosition.value.copy(u.uCameraPosition);
-    m.uRenderOrigin.value.copy(u.uRenderOrigin);
-    m.uMoonPhase.value = u.uMoonPhase;
-    m.uMoonIntensity.value = u.uMoonIntensity;
-    m.uSunIntensity.value = u.uSunIntensity;
-    m.uRayleighCoeff.value.copy(u.uRayleighCoeff);
-    m.uMieCoeff.value = u.uMieCoeff;
-    m.uMieG.value = u.uMieG;
-    m.uRayleighBrightness.value = u.uRayleighBrightness;
-    m.uMieBrightness.value = u.uMieBrightness;
-    m.uExposure.value = u.uExposure;
-    m.uOzone.value = u.uOzone;
-    m.uTurbidity.value = u.uTurbidity;
-    m.uStarsEnabled.value = u.uStarsEnabled;
-    m.uStarsCount.value = u.uStarsCount;
-    m.uStarTwinkleSpeed.value = u.uStarTwinkleSpeed;
-    m.uStarTwinkleAmp.value = u.uStarTwinkleAmp;
-    m.uLunarEnabled.value = u.uLunarEnabled;
-    m.uLunarSize.value = u.uLunarSize;
-    m.uLunarEarthshine.value = u.uLunarEarthshine;
-    m.uLunarCorona.value = u.uLunarCorona;
-    m.uLunarHalo.value = u.uLunarHalo;
-    m.uCloudsEnabled.value = u.uCloudsEnabled;
-    m.uCloudSteps.value = u.uCloudSteps;
-    m.uCloudMaxDist.value = u.uCloudMaxDist;
-    m.uCloudCoverage.value = u.uCloudCoverage;
-    m.uCloudDensity.value = u.uCloudDensity;
-    m.uCloudWind.value.copy(u.uCloudWind);
-    m.uCloudTime.value = u.uCloudTime;
-    m.uCloudIntensity.value = u.uCloudIntensity;
-    m.uCloudAnisotropy.value = u.uCloudAnisotropy;
-    m.uCloudScattering.value = u.uCloudScattering;
-    m.uCloudAbsorption.value = u.uCloudAbsorption;
-    m.uCloudAltitudes.value.copy(u.uCloudAltitudes);
-    m.uCloudLayerCount.value = u.uCloudLayerCount;
-    this.skyMaterial.needsUpdate = false;
+  /**
+   * Radians per screen pixel at the dome centre, from the live camera.
+   *
+   * Derived rather than read from `fwidth` because GLSL ES 1.00 needs an
+   * extension for derivatives and this engine's shader stack does not enable one.
+   * Non-perspective cameras fall back to a nominal fov; a missing viewport falls
+   * back to 1080 lines.
+   */
+  private computePixelArc(camera: THREE.Camera | null): number {
+    const height = this.viewportHeight > 0 ? this.viewportHeight : 1080;
+    const perspective = camera as THREE.PerspectiveCamera | null;
+    const isPerspective = perspective !== null && perspective.isPerspectiveCamera === true;
+    const fovRad = isPerspective && Number.isFinite(perspective.fov) && perspective.fov > 1
+      ? THREE.MathUtils.degToRad(perspective.fov)
+      : FALLBACK_FOV_RAD;
+    const arc = (2 * Math.tan(fovRad / 2)) / height;
+    return THREE.MathUtils.clamp(arc, PIXEL_ARC_RANGE.min, PIXEL_ARC_RANGE.max);
   }
 
-  private _updateDirectionsFromAngles(): void {
-    const degToRad = THREE.MathUtils.degToRad;
-    const azS = degToRad(this.sunAzimuthDegrees);
-    const elS = degToRad(this.sunElevationDegrees);
-    const horS = Math.cos(elS);
-    this.sunDirection.set(Math.sin(azS) * horS, Math.sin(elS), Math.cos(azS) * horS);
-    this.sunDirection.normalize();
-
-    const azM = degToRad(this.moonAzimuthDegrees);
-    const elM = degToRad(this.moonElevationDegrees);
-    const horM = Math.cos(elM);
-    this.moonDirection.set(Math.sin(azM) * horM, Math.sin(elM), Math.cos(azM) * horM);
-    this.moonDirection.normalize();
+  /**
+   * Night sky override from the world-lighting tandem. `nightFactor` is 0 by day
+   * (the weather presets are used verbatim) and 1 at full night (the tandem's
+   * near-black horizon/zenith replace them). Passing 0 with any colours clears
+   * the override.
+   *
+   * The runtime calls this with the SAME horizon colour it writes into
+   * `scene.background` and `scene.fog`, which is the whole point: one horizon
+   * value, two consumers.
+   */
+  setNightSky(top: THREE.Color, horizon: THREE.Color, nightFactor: number): void {
+    const factor = Number.isFinite(nightFactor) ? THREE.MathUtils.clamp(nightFactor, 0, 1) : 0;
+    if (factor <= 0) {
+      this.nightSkyTop = null;
+      this.nightSkyHorizon = null;
+      this.nightFactor = 0;
+      return;
+    }
+    this.nightSkyTop = top;
+    this.nightSkyHorizon = horizon;
+    this.nightFactor = factor;
+    if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
-  setSunAngles(azimuthDegrees: number, elevationDegrees: number): void {
-    this.sunAzimuthDegrees = THREE.MathUtils.euclideanModulo(azimuthDegrees, 360);
-    this.sunElevationDegrees = THREE.MathUtils.clamp(elevationDegrees, -90, 90);
-    this._updateDirectionsFromAngles();
-  }
-
-  setMoonAngles(azimuthDegrees: number, elevationDegrees: number, phase = this.currentPreset.lunar.phase ?? 0.25): void {
-    this.moonAzimuthDegrees = THREE.MathUtils.euclideanModulo(azimuthDegrees, 360);
-    this.moonElevationDegrees = THREE.MathUtils.clamp(elevationDegrees, -90, 90);
-    this.currentPreset.lunar.phase = THREE.MathUtils.clamp(phase, 0, 1);
-    this._updateDirectionsFromAngles();
+  /** Set the authoritative time-of-day fraction (0..1). Feeds sun/moon placement. */
+  setTimeOfDay(timeOfDay: number): void {
+    if (Number.isFinite(timeOfDay)) this.timeOfDay = timeOfDay;
+    if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
   setMoonPhase(phase: number): void {
-    this.currentPreset.lunar.phase = THREE.MathUtils.clamp(phase, 0, 1);
-    this.uniforms.uMoonPhase = this.currentPreset.lunar.phase;
+    if (Number.isFinite(phase)) this.moonPhase = phase;
+    if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
-  setWeatherPreset(presetKey: keyof typeof SKY_WEATHER_PRESETS): void {
-    this.currentPreset = clonePreset(SKY_WEATHER_PRESETS[presetKey] as SkyWeatherPreset);
-    this._applyPresetToUniforms();
+  setEclipse(amount: number): void {
+    if (Number.isFinite(amount)) this.eclipse = Math.max(0, Math.min(1, amount));
+    if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
-  setCloudsConfig(cfg: Partial<SkyCloudConfig>): void {
-    this.currentPreset.clouds = { ...this.currentPreset.clouds, ...cfg, layers: this.currentPreset.clouds.layers };
-    this._applyPresetToUniforms();
+  setWeather(id: WeatherPresetId): void {
+    this.weather = ATMOSPHERIC_WEATHER_PRESETS[id]();
+    if (this.uniforms) this.update(this.timeSource ? this.timeSource() : this.accumulatedSeconds);
   }
 
-  setRenderOrigin(origin: RenderOriginShift | null): void {
-    this.renderOrigin = origin;
-  }
-
-  getState(): AtmosphericSkyState {
-    return {
-      presetId: this.currentPreset.id,
-      timeSeconds: this.timeSeconds,
-      moonPhase: this.uniforms.uMoonPhase,
-      sunAzimuthDegrees: this.sunAzimuthDegrees,
-      sunElevationDegrees: this.sunElevationDegrees,
-      moonAzimuthDegrees: this.moonAzimuthDegrees,
-      moonElevationDegrees: this.moonElevationDegrees,
-      cloudsEnabled: this.uniforms.uCloudsEnabled > 0,
-      cloudCoverage: this.uniforms.uCloudCoverage,
-    };
-  }
-
-  update(dt: number): void {
-    if (this.disposedFlag) return;
-    this.deltaTime = Math.max(0, dt);
-    this.timeSeconds += this.deltaTime;
-    this.uniforms.uTime = this.timeSeconds;
-    this.uniforms.uDeltaTime = this.deltaTime;
-    this.uniforms.uCloudTime = this.timeSeconds * 0.1;
-
-    if (this.camera) {
-      this.camera.getWorldPosition(this.cameraPosition);
+  /** Optionally set the framebuffer resolution (used for dither + star support). */
+  setResolution(width: number, height: number): void {
+    this.viewportHeight = Number.isFinite(height) ? Math.max(1, height) : 0;
+    if (this.uniforms) {
+      (this.uniforms.uResolution.value as THREE.Vector2).set(
+        Math.max(1, width),
+        Math.max(1, height),
+      );
+      (this.uniforms.uPixelArc.value as number) = this.computePixelArc(this.getCamera());
     }
-    if (this.renderOrigin) {
-      this.renderOriginVec.set(this.renderOrigin.getOriginX(), this.renderOrigin.getOriginY(), this.renderOrigin.getOriginZ());
-    } else {
-      this.renderOriginVec.set(0, 0, 0);
-    }
-
-    this.uniforms.uCameraPosition.copy(this.cameraPosition);
-    this.uniforms.uRenderOrigin.copy(this.renderOriginVec);
-    this.uniforms.uSunDirection.copy(this.sunDirection);
-    this.uniforms.uMoonDirection.copy(this.moonDirection);
-    this.uniforms.uMoonPhase = this.currentPreset.lunar.phase ?? this.uniforms.uMoonPhase;
-
-    if (this.skyMesh && this.followCamera) {
-      this.skyMesh.position.copy(this.cameraPosition);
-    }
-
-    this._syncUniformsToMaterial();
   }
 
+  /**
+   * Idempotent teardown. Unregisters the frame loop, removes the mesh, and
+   * releases the geometry + material so nothing is orphaned. Safe to call twice.
+   */
   dispose(): void {
-    if (this.disposedFlag) return;
-    if (this.skyMesh && this.scene) {
-      removeFromScene(this.skyMesh);
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.unregisterFrame) {
+      this.unregisterFrame();
+      this.unregisterFrame = null;
     }
-    this.skyMesh = null;
-    if (this.skyMaterial) {
-      this.skyMaterial.dispose();
-      this.skyMaterial = null;
-    }
-    if (this.skyGeometry) {
-      this.skyGeometry.dispose();
-      this.skyGeometry = null;
-    }
-    this.scene = null;
-    this.camera = null;
-    this.renderOrigin = null;
-    this.disposedFlag = true;
+    const scene = this.getScene();
+    if (this.mesh && scene) scene.remove(this.mesh);
+    this.geometry?.dispose();
+    this.material?.dispose();
+    this.mesh = null;
+    this.geometry = null;
+    this.material = null;
+    this.uniforms = null;
   }
-
-  isDisposed(): boolean {
-    return this.disposedFlag;
-  }
-
-  private sunAzimuthDegrees = 45;
-  private sunElevationDegrees = 10;
-  private moonAzimuthDegrees = 225;
-  private moonElevationDegrees = 15;
-
-  applyEnvironmentSync(data: {
-    timeOfDay: number;
-    sunAzimuth: number;
-    sunElevation: number;
-    moonAzimuth: number;
-    moonElevation: number;
-    moonPhase: number;
-    timestamp: number;
-  }): void {
-    // Convert sun azimuth/elevation to our internal angles
-    // Server uses 0=North, 90=East; Three.js uses different convention
-    this.setSunAngles(data.sunAzimuth, data.sunElevation);
-    this.setMoonAngles(data.moonAzimuth, data.moonElevation, data.moonPhase);
-  }
-
 }
+

@@ -67,6 +67,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0.35,
     rollsPerKill: 1,
     entries: [
+      { itemId: 'debug_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'gold_small', weight: 55, minQuantity: 3, maxQuantity: 12 },
       { itemId: 'health_small', weight: 25, minQuantity: 1, maxQuantity: 2 },
       { itemId: 'ammo_9mm', weight: 20, minQuantity: 4, maxQuantity: 16 },
@@ -81,6 +82,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0.2,
     rollsPerKill: 1,
     entries: [
+      { itemId: 'debug_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'gold_medium', weight: 45, minQuantity: 8, maxQuantity: 30 },
       { itemId: 'health_medium', weight: 25, minQuantity: 1, maxQuantity: 3 },
       // ── The light band, twelve weapons at 1 each ──────────────────────────
@@ -120,6 +122,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0.12,
     rollsPerKill: 2,
     entries: [
+      { itemId: 'debug_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'gold_large', weight: 40, minQuantity: 25, maxQuantity: 90 },
       // ── The middle band, fifteen weapons at 1 each ────────────────────────
       // The weapon budget is 15, exactly what the lone `weapon_bow` row used to
@@ -161,6 +164,7 @@ export const LOOT_TABLES: readonly LootTable[] = [
     nothingChance: 0,
     rollsPerKill: 3,
     entries: [
+      { itemId: 'debug_fireball', weight: 2, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'gold_elite', weight: 30, minQuantity: 100, maxQuantity: 400 },
       // ── The heavy band, fourteen weapons at 1 each ────────────────────────
       // Budget 14, the old `weapon_bow` row's weight, spread across fourteen.

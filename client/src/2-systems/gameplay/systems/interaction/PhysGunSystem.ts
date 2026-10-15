@@ -27,6 +27,7 @@
 import * as THREE from 'three';
 import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
 import { gameBus, getContext, onContextChange } from '@engine/1-kernel/core/public-api';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import { INTERACTION_PRIORITY } from './InteractionContracts';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
@@ -459,8 +460,10 @@ export class PhysGunSystem implements RoutedInputHandler {
   handleKeyDown(e: KeyboardEvent): boolean {
     if (!this._enabled) return false;
 
-    // Press Shift+G to toggle physgun active/inactive
-    if ((e.key === 'g' || e.key === 'G') && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    // Shift+G (the physgun binding) toggles active/inactive. The default
+    // combo lives in the keybinding store, so a player who prefers plain G —
+    // or a different key entirely — gets that instead.
+    if (isActionBindingActive(e, 'physgun')) {
       e.preventDefault();
       this._setActive(!this._active);
       return true;

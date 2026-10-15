@@ -55,6 +55,7 @@ import {
   type FrontierSoulstoneStation,
 } from '@shared/contracts';
 import { OGUI, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
+import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 
 /** One inventory row, as the panel sees it. */
 export interface SoulstoneInventoryRow {
@@ -285,7 +286,7 @@ export class SoulstoneStationUI {
         event.stopImmediatePropagation();
         this.close();
         this.config.onClose();
-      } else if (key === 'e' || key === 'enter') {
+      } else if (isActionBindingActive(event, 'interact') || event.key === 'Enter') {
         event.preventDefault();
         event.stopImmediatePropagation();
         this.firePrimaryAction(panel);

@@ -94,6 +94,7 @@ import type { FrontierJobSystem } from '../../2-systems/gameplay/systems/frontie
 import type { FrontierVisibilitySystem } from '../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
 import type { FrontierCombatLockSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
 import type { FrontierEliteModifierSystem } from '../../2-systems/gameplay/systems/frontier/FrontierEliteModifierSystem';
+import type { FrontierBossControllerSystem } from '../../2-systems/gameplay/systems/frontier/FrontierBossControllerSystem';
 import type { FrontierAlchemySystem } from '../../2-systems/gameplay/systems/frontier/FrontierAlchemySystem';
 import type { FrontierCrowdSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCrowdSystem';
 import type { FrontierPackSystem } from '../../2-systems/gameplay/systems/frontier/FrontierPackSystem';
@@ -149,7 +150,8 @@ import { parseGameplayDebugAutostart } from './bootstrap/runtimeAutostart';
 import { wireAbilityVfxBindings, wireLootDropAudioBinding } from './bootstrap/runtimeVfxBindings';
 import { wireInitialMapSync } from './bootstrap/runtimeContentSync';
 import { DODStateBridge } from './bootstrap/DODStateBridge';
-import { TitanBenchmarkOverlay } from '../diagnostics/debug/TitanBenchmarkOverlay';
+// NOTE: TitanBenchmarkOverlay is NOT imported statically. It is dynamically
+// imported behind `?bench=1` below, so a normal boot never bundles it.
 import { createEditorAuthorityCoordinator, createRuntimeDiagnosticsCoordinator } from './bootstrap/coordinatorFactories';
 import { PublicSystemRegistry } from '../../1-kernel/core/PublicSystemRegistry';
 import { PublicEventBus } from '../../1-kernel/core/PublicEventBus';
@@ -843,6 +845,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   const frontierVisibilitySystem = phase3Result.systems.frontierVisibility as FrontierVisibilitySystem | undefined;
   const frontierCombatLockSystem = phase3Result.systems.frontierCombatLock as FrontierCombatLockSystem | undefined;
   const frontierEliteSystem = phase3Result.systems.frontierElite as FrontierEliteModifierSystem | undefined;
+  const frontierBossSystem = phase3Result.systems.frontierBoss as FrontierBossControllerSystem | undefined;
   const frontierAlchemySystem = phase3Result.systems.frontierAlchemy as FrontierAlchemySystem | undefined;
   const frontierCrowdSystem = phase3Result.systems.frontierCrowd as FrontierCrowdSystem | undefined;
   const frontierPackSystem = phase3Result.systems.frontierPack as FrontierPackSystem | undefined;
@@ -1970,6 +1973,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     frontierCombatLock: frontierCombatLockSystem ?? null,
     abilitySystem,
     frontierElite: frontierEliteSystem ?? null,
+    frontierBoss: frontierBossSystem ?? null,
     frontierAlchemy: frontierAlchemySystem ?? null,
     frontierCrowd: frontierCrowdSystem ?? null,
     frontierPack: frontierPackSystem ?? null,
@@ -3817,14 +3821,34 @@ const report = {
 
   bootstrapDebugTestEntitiesIfEnabled();
 
-  // TODO: Temporarily disabled TITAN Benchmark Overlay for Phase 5 gameplay
-  // const benchmarkOverlay = new TitanBenchmarkOverlay();
-  // const kernel = kernelMovementIntegration.getKernel();
-  // const dummyEnemySystem = kernelMovementIntegration.getDummyEnemySystem();
-  // benchmarkOverlay.setKernel(kernel);
-  // benchmarkOverlay.setDummyEnemySystem(dummyEnemySystem);
-  // kernel.setDummyEnemySystem(dummyEnemySystem);
-  // Re-enable with: window.__benchmarkOverlay = benchmarkOverlay;
+  // ── TITAN Benchmark Overlay ──────────────────────────────────────────────
+  // Opt-in via `?bench=1`, re-enabled here after being parked behind a TODO
+  // for Phase 5. The overlay is the frontier stress harness (spawn presets,
+  // BITE export, kernel tick metrics) rebuilt as touch-only controls, so a
+  // run can be driven from a tablet against a live session with no keys.
+  //
+  // The import is DYNAMIC and inside the branch for the same reason as the
+  // `?test=crowd` suite above: a normal boot must not import, construct or
+  // subscribe a benchmark overlay it will never open, and the static import
+  // that used to sit at the top of this module is gone.
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('bench') === '1') {
+    void import('../diagnostics/debug/TitanBenchmarkOverlay')
+      .then(({ TitanBenchmarkOverlay }) => {
+        const benchmarkOverlay = new TitanBenchmarkOverlay();
+        const kernel = kernelMovementIntegration.getKernel();
+        const dummyEnemySystem = kernelMovementIntegration.getDummyEnemySystem();
+        benchmarkOverlay.setKernel(kernel);
+        benchmarkOverlay.setDummyEnemySystem(dummyEnemySystem);
+        kernel.setDummyEnemySystem(dummyEnemySystem);
+        // Parked on `window` so the console can drive it (and so the F12
+        // runbook can say `__benchmarkOverlay.setStatus('wave 2')`).
+        (window as any).__benchmarkOverlay = benchmarkOverlay;
+        console.log('[TitanBenchmark] Overlay ready — ?bench=1. Collapsed to the BENCH button; tap to expand.');
+      })
+      .catch((error) => {
+        console.error('[TitanBenchmark] failed to load overlay', error);
+      });
+  }
 
   // v0.1.4 Kernel Validation Test - DOD_HealthBufferTest.ts auto-registers global __DODHealthBufferTest
   if (typeof process !== 'undefined' && process.env.NODE_ENV !== 'production') {

@@ -119,6 +119,13 @@ export interface FrontierLootEntry {
  * are rare enough that finding one is an event.
  */
 export const FRONTIER_ELITE_DROP_TABLE: readonly FrontierLootEntry[] = [
+  // Spells. Not a weapon, and the reason it is FIRST: a tome grants an
+  // ability rather than replacing the gun in your hand, so it is the only entry
+  // here that changes what your BUTTONS do instead of what they shoot. Weighted
+  // low on purpose - an ability is a bigger change to the run than a pistol, and
+  // a drop table where the interesting entry is common stops being interesting
+  // by the third elite.
+  { itemId: 'debug_fireball',        weight:  2 },
   // â”€â”€ Common. The things an elite can be relied on to hand over. â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   { itemId: 'weapon_pistol',         weight: 10 },
   { itemId: 'weapon_shotgun',        weight: 10 },

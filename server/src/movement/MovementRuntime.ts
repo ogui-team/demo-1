@@ -14,6 +14,16 @@ export interface PlayerInputState {
   airControl: boolean;
   yaw: number;
   pitch: number;
+  /**
+   * Analog speed scale from the touch movement stick, 0..1.
+   *
+   * Optional with a default of 1 at every reader, because the wire is shared
+   * with clients that have no analog dimension (keyboard) and with older
+   * builds: "absent" must mean "full speed", never "stand still". The client
+   * computes it from the same deadzone remap its prediction uses, so
+   * authority and prediction agree by construction rather than by tuning.
+   */
+  moveMagnitude?: number;
 }
 
 export interface MovementRuntimePlayer {
@@ -119,6 +129,13 @@ export function sanitizePlayerInput(options: SanitizePlayerInputOptions): Player
   const movementIntent = options.input.movementIntent && typeof options.input.movementIntent === 'object'
     ? options.input.movementIntent as { jump?: unknown; crouch?: unknown }
     : null;
+  // Analog magnitude, clamped into the same 0..1 range the client computed.
+  // Absent or non-finite is 1 (full speed) — a keyboard input, an older
+  // client, or a replay must not be read as "stand still".
+  const rawMagnitude = options.input.moveMagnitude;
+  const moveMagnitude = typeof rawMagnitude === 'number' && Number.isFinite(rawMagnitude)
+    ? Math.min(1, Math.max(0, rawMagnitude))
+    : 1;
   return {
     forward: !!options.input.forward,
     backward: !!options.input.backward,
@@ -128,6 +145,7 @@ export function sanitizePlayerInput(options: SanitizePlayerInputOptions): Player
     crouch: typeof movementIntent?.crouch === 'boolean' ? movementIntent.crouch : !!options.input.crouch,
     sprint: !!options.input.sprint,
     airControl: options.input.airControl !== false,
+    moveMagnitude,
     yaw: options.sanitizeAngle(options.readFiniteNumber(options.input.yaw), options.currentRotation.y),
     pitch: options.sanitizePitch(options.readFiniteNumber(options.input.pitch), options.currentRotation.x),
   };
@@ -152,8 +170,15 @@ export function applyPlayerMovementStep<TPlayer extends MovementRuntimePlayer>(o
 
   let wishVelocity: Vec3 = { x: 0, y: 0, z: 0 };
   const crouchSpeedMultiplier = crouchRequested ? 0.5 : 1;
-  const movementSpeed = config.playerMoveSpeed * crouchSpeedMultiplier;
-  const movementAcceleration = config.playerMoveAcceleration * crouchSpeedMultiplier;
+  // Analog magnitude from the touch stick, defaulted to 1 like every other
+  // reader. Same clamp, same field name, same default as the client's
+  // prediction path — the two must never disagree about how fast a
+  // half-deflected stick walks.
+  const analogMagnitude = typeof input.moveMagnitude === 'number' && Number.isFinite(input.moveMagnitude)
+    ? Math.min(1, Math.max(0, input.moveMagnitude))
+    : 1;
+  const movementSpeed = config.playerMoveSpeed * crouchSpeedMultiplier * analogMagnitude;
+  const movementAcceleration = config.playerMoveAcceleration * crouchSpeedMultiplier * analogMagnitude;
   if (input.forward) { wishVelocity.x -= Math.sin(input.yaw) * movementSpeed; wishVelocity.z -= Math.cos(input.yaw) * movementSpeed; }
   if (input.backward) { wishVelocity.x += Math.sin(input.yaw) * movementSpeed; wishVelocity.z += Math.cos(input.yaw) * movementSpeed; }
   if (input.left) { wishVelocity.x -= Math.cos(input.yaw) * movementSpeed; wishVelocity.z += Math.sin(input.yaw) * movementSpeed; }

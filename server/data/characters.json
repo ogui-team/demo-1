@@ -81,8 +81,8 @@
     "gender": "neutral",
     "playedAt": 1791206859389,
     "createdAt": 1791206858984,
-    "updatedAt": 1791711906688,
-    "exp": 50,
+    "updatedAt": 1792052984732,
+    "exp": 85,
     "level": 1,
     "skillCredits": 0,
     "skills": {}
@@ -103,34 +103,12 @@
     "gender": "neutral",
     "playedAt": 1791726611460,
     "createdAt": 1791726610421,
-    "updatedAt": 1792008308028,
-    "exp": 340,
+    "updatedAt": 1792041088379,
+    "exp": 450,
     "level": 3,
     "skillCredits": 0,
     "skills": {
       "agi_swiftness": 2
     }
-  },
-  {
-    "characterId": "chr_882d9938d4274f079f2b168ca22217e5",
-    "ownerUserId": "guest_MTI3LjAuMC4x",
-    "name": "Ranger",
-    "archetypeId": "arcanist",
-    "allocation": {
-      "strength": 6,
-      "dexterity": 12,
-      "vitality": 10,
-      "energy": 24
-    },
-    "hardcore": false,
-    "jobId": "neutral",
-    "gender": "neutral",
-    "playedAt": null,
-    "createdAt": 1792101790668,
-    "updatedAt": 1792101790668,
-    "exp": 0,
-    "level": 1,
-    "skillCredits": 0,
-    "skills": {}
   }
 ]

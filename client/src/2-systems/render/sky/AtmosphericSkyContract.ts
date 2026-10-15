@@ -1,322 +1,201 @@
 import * as THREE from 'three';
 
-export type SkyTimeOfDay = 'dawn' | 'day' | 'dusk' | 'night';
+/**
+ * AtmosphericSkyContract — data, uniforms, and weather presets for the Aurelia
+ * atmospheric night sky & volumetric cloud shader.
+ *
+ * This file holds NO GLSL and NO Three.js scene objects beyond the uniform
+ * carrier. It is the single vocabulary the shader and the coordinator share, so a
+ * new uniform is added in exactly one place and cannot drift from the GLSL that
+ * reads it. Everything here is PURE / deterministic — no `Math.random`, no wall
+ * clock (AGENTS.md §5); the coordinator feeds real values in from the game loop.
+ */
 
-export interface SkyCelestialConfig {
-  sunDirection: THREE.Vector3;
-  moonDirection: THREE.Vector3;
-  moonPhase: number; // 0.0 (new) to 1.0 (full)
-  moonIntensity: number;
-  sunIntensity: number;
-  timeHours: number;
+/** Weather state identities. Each is a named, tuned starting point. */
+export type WeatherPresetId = 'clear_night' | 'overcast_mist' | 'storm_front' | 'lunar_eclipse';
+
+export interface WeatherPreset {
+  readonly id: WeatherPresetId;
+  readonly label: string;
+  /** Cloud field coverage [0..1]; drives the cloud threshold. */
+  cloudCoverage: number;
+  /** Cloud optical density [0..1]; multiplies extinction. */
+  cloudDensity: number;
+  /** Base scale of the cumulus layer in world units. */
+  cloudScale: number;
+  /** High cirrus veil amount [0..1]. */
+  cirrusAmount: number;
+  /** Persistent wind offset in the cloud plane, in world units (deterministic). */
+  wind: THREE.Vector2;
+  /** Precipitation [0..1]: darkens cloud edges and raises density. */
+  precipitation: number;
+  /** Star visibility [0..1]; a storm or eclipse dims the field. */
+  starVisibility: number;
+  /** Moon disc + corona visibility [0..1]; an eclipse dims it. */
+  moonVisibility: number;
+  /** Sky gradient + fog colours for this weather. */
+  skyTop: THREE.Color;
+  skyHorizon: THREE.Color;
+  fogColor: THREE.Color;
+  fogDensity: number;
+  /** Overall night brightness multiplier on the scattering term [0..~1]. */
+  nightAmbient: number;
 }
 
-export interface SkyStarfieldConfig {
-  enabled: boolean;
-  count: number;
-  minMagnitude: number;
-  maxMagnitude: number;
-  twinkleSpeed: number;
-  twinkleAmplitude: number;
-  seed: number;
-}
+/** Factories so each caller gets a fresh, mutable preset (no shared instances). */
+export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () => WeatherPreset>> = {
+  clear_night: () => ({
+    id: 'clear_night',
+    label: 'Clear Night',
+    cloudCoverage: 0.18,
+    cloudDensity: 0.5,
+    cloudScale: 1.0,
+    cirrusAmount: 0.15,
+    wind: new THREE.Vector2(0.6, 0.2),
+    precipitation: 0.0,
+    starVisibility: 1.0,
+    moonVisibility: 1.0,
+    skyTop: new THREE.Color(0x03040a),
+    skyHorizon: new THREE.Color(0x05070e),
+    fogColor: new THREE.Color(0x05070e),
+    fogDensity: 0.006,
+    nightAmbient: 1.0,
+  }),
+  overcast_mist: () => ({
+    id: 'overcast_mist',
+    label: 'Overcast Mist',
+    cloudCoverage: 0.72,
+    cloudDensity: 0.7,
+    cloudScale: 1.15,
+    cirrusAmount: 0.5,
+    wind: new THREE.Vector2(0.35, 0.5),
+    precipitation: 0.05,
+    starVisibility: 0.12,
+    moonVisibility: 0.35,
+    skyTop: new THREE.Color(0x0b0d13),
+    skyHorizon: new THREE.Color(0x111318),
+    fogColor: new THREE.Color(0x111318),
+    fogDensity: 0.014,
+    nightAmbient: 0.6,
+  }),
+  storm_front: () => ({
+    id: 'storm_front',
+    label: 'Storm Front',
+    cloudCoverage: 0.95,
+    cloudDensity: 1.0,
+    cloudScale: 0.9,
+    cirrusAmount: 0.8,
+    wind: new THREE.Vector2(1.4, 0.9),
+    precipitation: 0.9,
+    starVisibility: 0.0,
+    moonVisibility: 0.18,
+    skyTop: new THREE.Color(0x07070a),
+    skyHorizon: new THREE.Color(0x0d0d11),
+    fogColor: new THREE.Color(0x0d0d11),
+    fogDensity: 0.02,
+    nightAmbient: 0.4,
+  }),
+  lunar_eclipse: () => ({
+    id: 'lunar_eclipse',
+    label: 'Lunar Eclipse',
+    cloudCoverage: 0.4,
+    cloudDensity: 0.45,
+    cloudScale: 1.05,
+    cirrusAmount: 0.3,
+    wind: new THREE.Vector2(0.3, -0.2),
+    precipitation: 0.0,
+    starVisibility: 0.85,
+    // The corona stays but the disc is masked — the phase slider drives the umbra.
+    moonVisibility: 0.9,
+    skyTop: new THREE.Color(0x05040c),
+    skyHorizon: new THREE.Color(0x0f070e),
+    fogColor: new THREE.Color(0x0f070e),
+    fogDensity: 0.007,
+    nightAmbient: 0.9,
+  }),
+};
 
-export interface SkyAtmosphereConfig {
-  rayleighCoefficient: THREE.Vector3;
-  mieCoefficient: number;
-  mieDirectionalG: number;
-  rayleighBrightness: number;
-  mieBrightness: number;
-  exposure: number;
-  ozoneContribution: number;
-  turbidity: number;
-}
+/**
+ * The uniform names + value carriers. Declared ONCE, at material construction,
+ * and mutated afterwards via `.value`. GLSL reads exactly these identifiers — the
+ * fragment shader in `AtmosphericSkyShader` is the mirror of this list, and
+ * `AtmosphericSkyCoordinator` dispatches into it. A new value goes here, in the
+ * GLSL, and in `dispatch()` — never added to the uniforms object after
+ * construction (three uploads the keys it was built with; a later key is a silent
+ * no-op — see the note in PS1RenderingPipeline).
+ */
+export type AtmosphericSkyUniforms = Record<string, THREE.IUniform>;
 
-export interface SkyLunarConfig {
-  enabled: boolean;
-  size: number;
-  earthshine: number;
-  corona: number;
-  halo: number;
-  phase: number;
-}
-
-export interface SkyCloudLayerConfig {
-  enabled: boolean;
-  altitude: number;
-  thickness: number;
-  coverage: number;
-  density: number;
-  windSpeed: number;
-  windDirection: THREE.Vector2;
-  anisotropy: number;
-  scattering: number;
-  absorption: number;
-}
-
-export interface SkyCloudConfig {
-  enabled: boolean;
-  resolutionScale: number;
-  steps: number;
-  maxDistance: number;
-  intensity: number;
-  layers: SkyCloudLayerConfig[];
-}
-
-export interface SkyWeatherPreset {
-  id: string;
-  name: string;
-  starfield: Partial<SkyStarfieldConfig>;
-  atmosphere: Partial<SkyAtmosphereConfig>;
-  lunar: Partial<SkyLunarConfig>;
-  clouds: Partial<SkyCloudConfig>;
-  ambientTint: THREE.Color;
-  fogTint: THREE.Color;
-  fogDensityMultiplier: number;
-}
-
-export interface SkyUniforms {
-  uTime: number;
-  uDeltaTime: number;
-  uSeed: number;
-  uSunDirection: THREE.Vector3;
-  uMoonDirection: THREE.Vector3;
-  uCameraPosition: THREE.Vector3;
-  uRenderOrigin: THREE.Vector3;
-  uMoonPhase: number;
-  uMoonIntensity: number;
-  uSunIntensity: number;
-  uRayleighCoeff: THREE.Vector3;
-  uMieCoeff: number;
-  uMieG: number;
-  uRayleighBrightness: number;
-  uMieBrightness: number;
-  uExposure: number;
-  uOzone: number;
-  uTurbidity: number;
-  uStarsEnabled: number;
-  uStarsCount: number;
-  uStarTwinkleSpeed: number;
-  uStarTwinkleAmp: number;
-  uLunarEnabled: number;
-  uLunarSize: number;
-  uLunarEarthshine: number;
-  uLunarCorona: number;
-  uLunarHalo: number;
-  uCloudsEnabled: number;
-  uCloudSteps: number;
-  uCloudMaxDist: number;
-  uCloudCoverage: number;
-  uCloudDensity: number;
-  uCloudWind: THREE.Vector2;
-  uCloudTime: number;
-  uCloudIntensity: number;
-  uCloudAnisotropy: number;
-  uCloudScattering: number;
-  uCloudAbsorption: number;
-  uCloudAltitudes: THREE.Vector4;
-  uCloudLayerCount: number;
-}
-
-export const SKY_WEATHER_PRESETS: Record<string, SkyWeatherPreset> = {
-  clearNight: {
-    id: 'clearNight',
-    name: 'Clear Night',
-    starfield: { enabled: true, count: 4096, minMagnitude: 2.0, maxMagnitude: 8.0, twinkleSpeed: 0.3, twinkleAmplitude: 0.4, seed: 1234567 },
-    atmosphere: {
-      rayleighCoefficient: new THREE.Vector3(0.0005, 0.0010, 0.0020),
-      mieCoefficient: 0.00001,
-      mieDirectionalG: 0.8,
-      rayleighBrightness: 0.8,
-      mieBrightness: 0.05,
-      exposure: 0.6,
-      ozoneContribution: 0.001,
-      turbidity: 1.0,
-    } as Partial<SkyAtmosphereConfig>,
-    lunar: { enabled: true, size: 0.08, earthshine: 0.08, corona: 0.25, halo: 0.15, phase: 0.25 },
-    clouds: { enabled: false, resolutionScale: 0.5, steps: 16, maxDistance: 5000.0, intensity: 0.6, layers: [] },
-    ambientTint: new THREE.Color(0x050510),
-    fogTint: new THREE.Color(0x050510),
-    fogDensityMultiplier: 0.6,
-  },
-  overcastMist: {
-    id: 'overcastMist',
-    name: 'Overcast Mist',
-    starfield: { enabled: false },
-    atmosphere: {
-      rayleighCoefficient: new THREE.Vector3(0.0005, 0.0010, 0.0020),
-      mieCoefficient: 0.00015,
-      mieDirectionalG: 0.7,
-      rayleighBrightness: 0.6,
-      mieBrightness: 0.4,
-      exposure: 0.8,
-      ozoneContribution: 0.001,
-      turbidity: 1.5,
-    } as Partial<SkyAtmosphereConfig>,
-    lunar: { enabled: false },
-    clouds: {
-      enabled: true,
-      resolutionScale: 0.5,
-      steps: 20,
-      maxDistance: 4000.0,
-      intensity: 0.9,
-      layers: [
-        {
-          enabled: true,
-          altitude: 1500.0,
-          thickness: 800.0,
-          coverage: 0.7,
-          density: 0.5,
-          windSpeed: 2.0,
-          windDirection: new THREE.Vector2(1.0, 0.3),
-          anisotropy: 0.8,
-          scattering: 0.9,
-          absorption: 0.1,
-        },
-        {
-          enabled: true,
-          altitude: 3000.0,
-          thickness: 600.0,
-          coverage: 0.5,
-          density: 0.35,
-          windSpeed: 3.0,
-          windDirection: new THREE.Vector2(0.6, 0.8),
-          anisotropy: 0.7,
-          scattering: 0.9,
-          absorption: 0.1,
-        },
-      ],
-    },
-    ambientTint: new THREE.Color(0x606060),
-    fogTint: new THREE.Color(0x707070),
-    fogDensityMultiplier: 1.2,
-  },
-  stormFront: {
-    id: 'stormFront',
-    name: 'Storm Front',
-    starfield: { enabled: false },
-    atmosphere: {
-      rayleighCoefficient: new THREE.Vector3(0.0005, 0.0010, 0.0020),
-      mieCoefficient: 0.00025,
-      mieDirectionalG: 0.65,
-      rayleighBrightness: 0.4,
-      mieBrightness: 0.6,
-      exposure: 0.9,
-      ozoneContribution: 0.001,
-      turbidity: 2.0,
-    } as Partial<SkyAtmosphereConfig>,
-    lunar: { enabled: false },
-    clouds: {
-      enabled: true,
-      resolutionScale: 0.5,
-      steps: 24,
-      maxDistance: 3500.0,
-      intensity: 1.0,
-      layers: [
-        {
-          enabled: true,
-          altitude: 1200.0,
-          thickness: 1000.0,
-          coverage: 0.9,
-          density: 0.7,
-          windSpeed: 8.0,
-          windDirection: new THREE.Vector2(1.2, 0.4),
-          anisotropy: 0.85,
-          scattering: 0.95,
-          absorption: 0.15,
-        },
-      ],
-    },
-    ambientTint: new THREE.Color(0x404040),
-    fogTint: new THREE.Color(0x505050),
-    fogDensityMultiplier: 1.6,
-  },
-  lunarEclipse: {
-    id: 'lunarEclipse',
-    name: 'Lunar Eclipse',
-    starfield: { enabled: true, count: 5000, seed: 7654321 },
-    atmosphere: {
-      rayleighCoefficient: new THREE.Vector3(0.0005, 0.0010, 0.0020),
-      mieCoefficient: 0.000005,
-      mieDirectionalG: 0.8,
-      rayleighBrightness: 0.5,
-      mieBrightness: 0.02,
-      exposure: 0.4,
-      ozoneContribution: 0.001,
-      turbidity: 0.8,
-    } as Partial<SkyAtmosphereConfig>,
-    lunar: { enabled: true, size: 0.09, earthshine: 0.25, corona: 0.1, halo: 0.05, phase: 0.5 },
-    clouds: { enabled: false, resolutionScale: 0.5, steps: 12, maxDistance: 5000.0, intensity: 0.4, layers: [] },
-    ambientTint: new THREE.Color(0x030306),
-    fogTint: new THREE.Color(0x030306),
-    fogDensityMultiplier: 0.4,
-  },
-} as any;
-
-export function clonePreset(preset: SkyWeatherPreset): SkyWeatherPreset {
+/** Build a fresh uniform map. Every value is deterministic / set by the coordinator. */
+export function buildAtmosphericSkyUniforms(): AtmosphericSkyUniforms {
   return {
-    id: preset.id,
-    name: preset.name,
-    starfield: { ...preset.starfield },
-    atmosphere: {
-      ...preset.atmosphere,
-      rayleighCoefficient: (preset.atmosphere.rayleighCoefficient || new THREE.Vector3(0.0005,0.0010,0.0020)).clone(),
-    },
-    lunar: { ...preset.lunar },
-    clouds: {
-      ...preset.clouds,
-      layers: (preset.clouds.layers || []).map((l) => ({
-        ...l,
-        windDirection: l.windDirection.clone(),
-      })),
-    },
-    ambientTint: preset.ambientTint.clone(),
-    fogTint: preset.fogTint.clone(),
-    fogDensityMultiplier: preset.fogDensityMultiplier,
+    uTimeSeconds: { value: 0 },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    // Camera render-space position, updated each frame (dome is camera-anchored).
+    uCameraLocalPos: { value: new THREE.Vector3() },
+    /**
+     * Radians per screen pixel at the dome, derived by the coordinator from the
+     * live camera fov + viewport height. The star tiers size their support with
+     * it, so a star narrower than a pixel still has one pixel of ramp to dim
+     * across rather than aliasing in and out of existence. Clamped by the
+     * coordinator to a sane range; never zero (a zero would divide in the
+     * shader's support radius).
+     */
+    uPixelArc: { value: 0.001 },
+    // Unit direction vectors toward the sun + moon (from the shared celestial model).
+    uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
+    uMoonDirection: { value: new THREE.Vector3(0, -1, 0) },
+    uMoonPhase: { value: 0.5 }, // 0 new .. 0.5 full .. 1 new (north-lit crescent etc.)
+    uEclipseAmount: { value: 0 }, // 0 none .. 1 full
+    // Weather.
+    uCoverage: { value: 0.18 },
+    uDensity: { value: 0.5 },
+    uCloudScale: { value: 1.0 },
+    uCirrus: { value: 0.15 },
+    uWindOffset: { value: new THREE.Vector2(0, 0) },
+    uPrecipitation: { value: 0.0 },
+    uStarVisibility: { value: 1.0 },
+    uMoonVisibility: { value: 1.0 },
+    uNightAmbient: { value: 1.0 },
+    // Colour. Defaults are the `clear_night` preset, so a dome built without a
+    // weather call still paints the same near-black sky.
+    uSkyTop: { value: new THREE.Color(0x03040a) },
+    uSkyHorizon: { value: new THREE.Color(0x05070e) },
+    uMoonColor: { value: new THREE.Color(0xdde6f2) },
+    uFogColor: { value: new THREE.Color(0x05070e) },
   };
 }
 
-export function defaultSkyUniforms(): SkyUniforms {
-  return {
-    uTime: 0,
-    uDeltaTime: 0,
-    uSeed: 1234567,
-    uSunDirection: new THREE.Vector3(0, 1, 0),
-    uMoonDirection: new THREE.Vector3(0, -1, 0),
-    uCameraPosition: new THREE.Vector3(0, 0, 0),
-    uRenderOrigin: new THREE.Vector3(0, 0, 0),
-    uMoonPhase: 0.25,
-    uMoonIntensity: 0.5,
-    uSunIntensity: 1.0,
-    uRayleighCoeff: new THREE.Vector3(0.0005, 0.0010, 0.0020),
-    uMieCoeff: 0.00001,
-    uMieG: 0.8,
-    uRayleighBrightness: 0.8,
-    uMieBrightness: 0.05,
-    uExposure: 0.6,
-    uOzone: 0.001,
-    uTurbidity: 1.0,
-    uStarsEnabled: 1,
-    uStarsCount: 4096,
-    uStarTwinkleSpeed: 0.3,
-    uStarTwinkleAmp: 0.4,
-    uLunarEnabled: 1,
-    uLunarSize: 0.08,
-    uLunarEarthshine: 0.08,
-    uLunarCorona: 0.25,
-    uLunarHalo: 0.15,
-    uCloudsEnabled: 0,
-    uCloudSteps: 16,
-    uCloudMaxDist: 5000.0,
-    uCloudCoverage: 0.5,
-    uCloudDensity: 0.4,
-    uCloudWind: new THREE.Vector2(1.0, 0.0),
-    uCloudTime: 0,
-    uCloudIntensity: 0.6,
-    uCloudAnisotropy: 0.8,
-    uCloudScattering: 0.9,
-    uCloudAbsorption: 0.1,
-    uCloudAltitudes: new THREE.Vector4(1500, 800, 3000, 600),
-    uCloudLayerCount: 2,
-  };
+/**
+ * Sun / moon direction vectors from a normalised time-of-day, in the engine's
+ * convention. PURE. The dome reads the same sun azimuth/elevation the world's
+ * directional light uses — so the sky and the shadows cannot disagree — and it
+ * creates NO light (the spec's "celestial handover"): the caller wires the shared
+ * time-of-day (server-authoritative once the global-time migration lands) in, and
+ * optionally points the actual directional light at this same vector.
+ *
+ * Convention matches `DayNightCycle.sampleDayNight`: sin(2π (t - 0.25)) elevation
+ * (sunrise 0.25 / noon 0.5 / sunset 0.75), azimuth rotates 360 over the day. The
+ * moon is the sun's antipode with a phase-progressed offset so it is up at night.
+ */
+export function computeSunMoonDirections(
+  timeOfDay: number,
+  out: { sunDirection: THREE.Vector3; moonDirection: THREE.Vector3 },
+): void {
+  const t = THREE.MathUtils.euclideanModulo(timeOfDay, 1);
+  const azimuthSun = THREE.MathUtils.degToRad(90 + t * 360);
+  const elevationSun = THREE.MathUtils.degToRad(72 * Math.sin(Math.PI * 2 * (t - 0.25)));
+  out.sunDirection.set(
+    Math.sin(azimuthSun) * Math.cos(elevationSun),
+    Math.sin(elevationSun),
+    Math.cos(azimuthSun) * Math.cos(elevationSun),
+  ).normalize();
+  // Moon is anti-solar with a slow phase rotation so the crescent advances.
+  const azimuthMoon = azimuthSun + Math.PI + t * Math.PI * 2 * 0.06;
+  const elevationMoon = -elevationSun;
+  out.moonDirection.set(
+    Math.sin(azimuthMoon) * Math.cos(elevationMoon),
+    Math.sin(elevationMoon),
+    Math.cos(azimuthMoon) * Math.cos(elevationMoon),
+  ).normalize();
 }

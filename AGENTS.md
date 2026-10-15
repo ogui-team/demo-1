@@ -412,6 +412,63 @@ back into the accessory column fails both), and the `root menu items` case in
 `test/client/engine/ui/MainMenu.test.ts`, which pins the removed TECH DEMO —
 CONTROLS entry on the **id** so it cannot come back under a relabel.
 
+And one from 2026-10-14, found by opening the settings menu as a player rather
+than as its author — the entire panel was one instance of the shape, and it had
+been sitting in the tree for a week:
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| "Invert Touchscreen Y-Axis" sat under a **touch** heading in a mouse-and-keyboard game; the mouse had no invert and no sensitivity at all, and no keyboard binding anywhere was rebindable | the panel renders, tabs switch, values persist, the invert demonstrably works — for touch | `graphicsQuality`, `frameRateLimit`, `motionBlur`, `bloom` and `vSync` were written to `localStorage` and read by NOTHING — a switch that changed nothing reads as a working preference. The mouse look path, `applyLookDelta`, read a hardcoded `rotationSpeed` with no invert sign and no multiplier in the file. And "which key does what" existed in five copies: `e` in `PickupSystem`, `KeyR`/`Digit[1-9]` in the combat assembly, `['w','W']` arrays in `PlayController`, the touch bar's descriptor list, and six UI panels' literals |
+
+Four rules:
+
+- **A control that reads nothing is a field that lies.** A settings switch is
+  a promise the engine honours its value; a promise nothing keeps is
+  indistinguishable from a working preference. Audit every persisted field for
+  a consumer, delete the dead ones (with the reason in the docblock so they are
+  not "restored"), and keep only what a reader really reads. Where a control
+  only applies to some modes — the pixel tuning under `Raw`/`Passthrough` — dim
+  and disable it, because a control that visibly changes nothing is worse than
+  no control.
+- **The invert belongs where the sign is, derived once.** `applyLookDelta` now
+  delegates to the pure `applyLookDeltaToRotation` in `virtualStickMath.ts`,
+  beside the existing `touchSensitivity` and `MAX_LOOK_PITCH`: one place holds
+  the `invertY`/`invertX` signs, the `mouseSensitivity` multiplier, and the
+  gimbal clamp both axes must survive.
+- **A keymap is a mapping, so it has exactly one owner.** `KeybindingStore`
+  (0-foundation, below every consumer) is that owner; the settings panel is its
+  editor, the touch action bar derives its buttons from it, and every handler
+  asks by action id. The prompts too — `PickupSystem`'s "[ E ]" bar and world
+  billboard, and `FrontierLootPanel`'s hint, all read the live binding, because
+  a hardcoded E starts lying the moment the key moves. A conflicting key is
+  reported to the caller (swap vs keep), never silently stolen.
+- **A capture listener must swallow the key it is capturing.** The rebind UI
+  listens on `window` in the capture phase and `stopPropagation()`s: without
+  it, the Escape being bound closes the menu, the Space re-triggers the focused
+  button, and the F lands in the admin panel on its way in.
+
+Guards: `test/client/foundation/KeybindingStore.test.ts` (23 tests — defaults,
+merge onto an older store, observable unknown id, the conflict outcome and the
+swap, the matcher's exact-modifier rule so plain E never fires on Ctrl+E, and
+the one shared key-cap rule the prompts read),
+`test/client/engine/ui/SettingsPanel.test.ts` (19 DOM tests — the capture
+binds, Escape cancels, the captured key does not leak to the game, a conflicting
+key becomes a decision, the capture is stood down on rebuild and destroy, the
+tuning disables under every style that ignores it),
+`test/client/engine/foundation/PlayController.mouseSettings.test.ts` (9 tests —
+invert flips the sign, sensitivity scales the rate, the clamp survives both,
+the editor toggle answers to the binding, and a chord-bound hold action
+fires), plus 9 look-math cases and two touch-bar cases. All mutation-checked:
+ignoring `invertY` fails 3, deleting the conflict outcome fails 3, never
+disabling the sliders fails 1, dropping `stopPropagation()` fails 1, leaving the
+literal P branch fails 1, keeping the modifier-skip fails 1, restoring the
+skill-tree literal fails 2, applying the mouse knobs to a touch delta fails 1,
+restoring the digit fallback fails 1, and removing the render/destroy cancel
+fails 1 each. The store's duplicate-ids case caught a duplicated registry
+entry inside the session that wrote it, and the review round caught a test
+that passed against the private method while the call site it pinned was two
+frames away — the guard now drives the real `update()`.
+
 ---
 
 ## 4b. The Floating Origin — Two Spaces In One Scene Graph
@@ -599,5 +656,81 @@ session:
 3. Add the shape to §3 of this file and to `docs/AGENT_DOCTRINE.md`.
 4. If it is a whole subsystem's worth of traps, add or update the matching role
    in `.kilo/agents/`.
+
+And two from 2026-10-14, the second time this exact shape has been found in the
+mob render path, and the first time it was two owners rather than one broken
+builder. Both halves were green. No test compared them.
+
+| Symptom | What looked right | What was actually wrong |
+|---|---|---|
+| "In the online frontier the pack mobs are blocky, and some are placeholders."
+Asked as "why is online different from singleplayer" | `FrontierPackPresenter` drew the rig, `PrefabSystem.toSpawnDef` drew the model, and both were right against their own code
+| A model you just authored does not appear the size you authored it | The presenter scaled every body to the archetype collider height, which was right for the rig and destroyed the model |
+| Health bars float above the mobs they belong to | The anchor came from the archetype collider, which a model no longer matches |
+
+THE CORE SHAPE: **two builders of one mapping, each correct.
+
+A tropical enemy prefab describes its appearance TWICE — an `assetKey` naming
+a registered model, and a `compositeMesh` of hand-placed primitives. Both fields
+have carried data since 2026-10-05 and nobody compared them, because nothing
+forces a comparison: `PrefabSystem` renders one of them and the frontier pack
+rendered the other. `WorldObjectStore.claim()` and the texture the material owned
+were one owner each; this is the case where there are TWO owners of one mapping
+and either can be right. The player sees it as a version difference: the same
+`enemy_jungle_stalker` is a 22-mesh tiki witchdoctor in the world you can walk up
+to in singleplayer, and a six-box stick figure in the zone you are currently
+fighting in online. Both renderers were believed finished. Each had a passing
+test suite. The composite was 6 parts against 22.
+
+Three rules:
+
+- **One rule, one module, called by both.** The decision is
+  `resolvePrefabVisualSource` in `systems/assets/PrefabVisualSource.ts` and nothing
+  else may ask "which body does this prefab draw". `PrefabSystem.toSpawnDef` now
+  calls it instead of carrying its own `hasAsset()` test, and the presenter calls
+  it instead of reading `compositeMesh` directly. The structural type is the two
+  fields the decision reads, so a caller wanting a third has to come here and get
+  reviewed. **A second reader of a mapping is not a convenience, it is a second
+  owner** — and the second owner is where the next drift starts.
+- **"Resolves", not "is present".** A key with nothing behind it must fall back to
+  the body that IS there. `hasAsset` is the question; `assetKey !== undefined` is a
+  different and weaker question that resolves through `EntityRenderer`'s `custom`
+  branch into a grey wireframe box — one broken export silently removing an
+  archetype instead of degrading one model.
+- **A fit is a statement about a body.** The size fit belonged to the rig: it was
+  authored at 1.19 m against a 1.8 m collider, so scaling to the collider was
+  correct and the tier ordering fell out of it. A model is authored at final size
+  on a rig nobody here chose, and the same fit that served the rig turned a
+  0.73 m quadruped into a 4.4 m lorry. `wrapPackModel` now measures the body and
+  touches nothing. Every number that had been derived from the archetype and was
+  re-derived from the measurement in the same session — the health-bar anchor
+  and its scale were a 3.0 m bar floating 1.6 m over a 1.39 m crocodile. **When a
+  value is derived from a shape, changing the shape means re-deriving every
+  consumer of it, and the consumers you did not know you had are the ones that
+  bite.**
+
+And the second shape in this one is the composite of two earlier lessons: the rig
+was generation-one placeholder, the model is generation two, and the presenter
+never moved forward because nothing marked generation one as superseded. The tell
+is in the file header, which documents the 2026-10-05 work in detail and is
+silently false about 2026-10-09.
+
+Guards: `test/client/FrontierPackMobVisuals.test.ts` (19 tests: the drawn body IS
+the model the prefab names, compared by part count AND part colours against the
+registry's own instance of that key; drawn at authored size, scaled by nothing;
+feet on the ground; the health-bar anchor and scale both from the measured body;
+and the catalogue check now asserts the field the FIXED code reads, not the field
+the bug read — the old assertion checked `compositeMesh` and could never
+fail), `test/client/FrontierPackCompositeFallback.test.ts` (3 tests: the rig branch
+keeps its tier ordering and collider agreement, and the same mock flipped restores
+the model branch — a suite that can only produce the fallback cannot tell it
+from the fix), `test/client/FrontierPackMobMotion.test.ts` (5 tests, now forcing
+the composite branch, because a model has no `compositeAnimation` parts and the
+motion machinery is real but has no subject on that branch — stated, not
+hidden). All mutation-checked: reverting the presenter to the rig branch fails 2
+visual tests with 6 parts against 22; deleting the model branch from the shared
+rule fails the same 2; restoring the archetype anchor fails exactly 1. Long form:
+`docs/AGENT_DOCTRINE.md` §1, "Two builders of one mapping".
+
 
 A lesson that lives only in a chat transcript has already been lost once.
