@@ -178,6 +178,16 @@ export class FreeCamera {
     this.speed = Math.max(MIN_SPEED, Math.min(MAX_SPEED, this.speed * factor));
   };
 
+  /** Rotate by pixel deltas, for mouse/touch drag input. */
+  lookDelta(movementX: number, movementY: number): void {
+    if (!this.active) return;
+    const dx = Math.max(-200, Math.min(200, movementX));
+    const dy = Math.max(-200, Math.min(200, movementY));
+    this.yaw -= dx * MOUSE_SENSITIVITY;
+    this.pitch -= dy * MOUSE_SENSITIVITY;
+    this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch));
+  }
+
   private readonly onPointerLockChange = (): void => {
     this.pointerLocked = typeof document !== 'undefined' && document.pointerLockElement !== null;
     if (!this.pointerLocked) {
@@ -203,6 +213,36 @@ export class FreeCamera {
 
   isPointerLocked(): boolean {
     return this.pointerLocked;
+  }
+
+  /** Set a held movement axis from an on-screen button (press = true, release = false). */
+  setHeld(axis: 'forward' | 'back' | 'left' | 'right' | 'up' | 'down' | 'sprint', held: boolean): void {
+    if (!this.active) return;
+    switch (axis) {
+      case 'forward': this.held.forward = held; break;
+      case 'back': this.held.back = held; break;
+      case 'left': this.held.left = held; break;
+      case 'right': this.held.right = held; break;
+      case 'up': this.held.up = held; break;
+      case 'down': this.held.down = held; break;
+      case 'sprint': this.held.sprint = held; break;
+    }
+  }
+
+  /** Nudge free-camera speed by a multiplicative factor (e.g. 1.25 or 0.8). */
+  nudgeSpeed(factor: number): void {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    this.speed = Math.max(MIN_SPEED, Math.min(MAX_SPEED, this.speed * factor));
+  }
+
+  /** Adjust yaw by radians, for on-screen rotation buttons (mobile aiming). */
+  adjustYaw(radians: number): void {
+    this.yaw += radians;
+  }
+
+  /** Adjust pitch by radians, clamped to the look limits, for on-screen rotation buttons. */
+  adjustPitch(radians: number): void {
+    this.pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.pitch + radians));
   }
 
   getSpeed(): number {
@@ -247,7 +287,7 @@ export class FreeCamera {
     if (!this.active) return;
     this.active = false;
     this.releaseAll();
-    if (typeof document !== 'undefined' && document.pointerLockElement !== null) {
+    if (typeof document !== 'undefined' && document.pointerLockElement !== null && typeof document.exitPointerLock === 'function') {
       document.exitPointerLock();
     }
   }

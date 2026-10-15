@@ -87,3 +87,17 @@ vitest-empty-world.json
 .deploy-build/
 .pkg/
 .deploy-src.tar.gz
+
+# Deploy transport scratch — the release bundle moved to the box as base64 in
+# chunks (`server_b64.txt` + `chunk*.txt` reassembled by `decode.js`), plus the
+# root `news.json` copy shipped beside it. The bundle is a rebuild of
+# `server/dist-bundle/` (tracked) and the news feed's source of truth is
+# `server/data/news.json` per `server/src/news/NewsFeedStore.ts`, so tracking
+# these would commit a second copy of both — megabyte-scale, and stale the
+# moment the next deploy lands.
+/server_b64.txt
+/chunk*.txt
+/decode.js
+/deploy_server.sh
+/news.json
+/scripts/tmp-final-live.mjs

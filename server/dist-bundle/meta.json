@@ -3466,7 +3466,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/ability-movement.ts": {
-      "bytes": 3075,
+      "bytes": 3139,
       "imports": [
         {
           "path": "<runtime>",
@@ -3493,12 +3493,12 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/enemy-variants.ts": {
-      "bytes": 2455,
+      "bytes": 2527,
       "imports": [],
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/equipment.ts": {
-      "bytes": 9429,
+      "bytes": 9663,
       "imports": [
         {
           "path": "<runtime>",
@@ -3509,7 +3509,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-archetypes.ts": {
-      "bytes": 17295,
+      "bytes": 17679,
       "imports": [
         {
           "path": "<runtime>",
@@ -3520,7 +3520,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/character-identity.ts": {
-      "bytes": 6470,
+      "bytes": 6581,
       "imports": [
         {
           "path": "<runtime>",
@@ -3531,7 +3531,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-loot.ts": {
-      "bytes": 9162,
+      "bytes": 9365,
       "imports": [
         {
           "path": "<runtime>",
@@ -3542,7 +3542,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-items.ts": {
-      "bytes": 19793,
+      "bytes": 20272,
       "imports": [
         {
           "path": "./enemy-variants",
@@ -3568,7 +3568,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-zone-loot.ts": {
-      "bytes": 16486,
+      "bytes": 16842,
       "imports": [
         {
           "path": "./enemy-variants",
@@ -3589,7 +3589,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-soulstones.ts": {
-      "bytes": 6679,
+      "bytes": 6857,
       "imports": [
         {
           "path": "<runtime>",
@@ -3600,7 +3600,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-waypoints.ts": {
-      "bytes": 8075,
+      "bytes": 8332,
       "imports": [
         {
           "path": "<runtime>",
@@ -3611,7 +3611,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-mounts.ts": {
-      "bytes": 11946,
+      "bytes": 12291,
       "imports": [
         {
           "path": "<runtime>",
@@ -3622,7 +3622,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-gold.ts": {
-      "bytes": 4620,
+      "bytes": 4718,
       "imports": [
         {
           "path": "<runtime>",
@@ -3633,7 +3633,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-pack.ts": {
-      "bytes": 56799,
+      "bytes": 56800,
       "imports": [
         {
           "path": "<runtime>",
@@ -3644,7 +3644,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/loot-drop-render.ts": {
-      "bytes": 6765,
+      "bytes": 6921,
       "imports": [
         {
           "path": "<runtime>",
@@ -3655,7 +3655,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/quest-contracts.ts": {
-      "bytes": 10385,
+      "bytes": 10661,
       "imports": [
         {
           "path": "<runtime>",
@@ -3666,7 +3666,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/frontier-quests.ts": {
-      "bytes": 15456,
+      "bytes": 15494,
       "imports": [
         {
           "path": "<runtime>",
@@ -3677,7 +3677,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/quest-runtime.ts": {
-      "bytes": 29130,
+      "bytes": 29778,
       "imports": [
         {
           "path": "../packages/shared-contracts/src/gameplay/quest-contracts.ts",
@@ -3693,7 +3693,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/gameplay/progression.ts": {
-      "bytes": 11834,
+      "bytes": 12096,
       "imports": [
         {
           "path": "<runtime>",
@@ -3894,7 +3894,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/sdk/deterministic-utils.ts": {
-      "bytes": 24347,
+      "bytes": 25030,
       "imports": [
         {
           "path": "<runtime>",
@@ -3942,7 +3942,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/world/aurelia-npcs.ts": {
-      "bytes": 8230,
+      "bytes": 8413,
       "imports": [
         {
           "path": "<runtime>",
@@ -3990,7 +3990,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/world/map-floor.ts": {
-      "bytes": 8201,
+      "bytes": 8384,
       "imports": [
         {
           "path": "<runtime>",
@@ -4001,7 +4001,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/snapshot/BinarySnapshotCodec.ts": {
-      "bytes": 24696,
+      "bytes": 25367,
       "imports": [
         {
           "path": "<runtime>",
@@ -4012,7 +4012,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/snapshot/index.ts": {
-      "bytes": 39,
+      "bytes": 40,
       "imports": [
         {
           "path": "../packages/shared-contracts/src/snapshot/BinarySnapshotCodec.ts",
@@ -4023,7 +4023,7 @@
       "format": "esm"
     },
     "../packages/shared-contracts/src/news/news-feed.ts": {
-      "bytes": 8604,
+      "bytes": 8823,
       "imports": [
         {
           "path": "<runtime>",
@@ -4105,7 +4105,7 @@
       "format": "esm"
     },
     "src/system/DataPaths.ts": {
-      "bytes": 5936,
+      "bytes": 6079,
       "imports": [
         {
           "path": "fs",
@@ -4126,7 +4126,7 @@
       "format": "esm"
     },
     "src/auth/record-store.ts": {
-      "bytes": 8094,
+      "bytes": 8275,
       "imports": [
         {
           "path": "fs",
@@ -4152,7 +4152,7 @@
       "format": "esm"
     },
     "src/auth/character-store.ts": {
-      "bytes": 39591,
+      "bytes": 40448,
       "imports": [
         {
           "path": "node:crypto",
@@ -4178,7 +4178,7 @@
       "format": "esm"
     },
     "src/gameplay/FrontierWaypoint.ts": {
-      "bytes": 3334,
+      "bytes": 3451,
       "imports": [
         {
           "path": "../packages/shared-contracts/src/index.ts",
@@ -4194,7 +4194,7 @@
       "format": "esm"
     },
     "src/actor/FrontierQuestRuntime.ts": {
-      "bytes": 1053,
+      "bytes": 1077,
       "imports": [
         {
           "path": "../packages/shared-contracts/src/index.ts",
@@ -4326,7 +4326,7 @@
       "format": "esm"
     },
     "src/actor/PerPlayerPackSnapshotRouter.ts": {
-      "bytes": 18905,
+      "bytes": 19342,
       "imports": [
         {
           "path": "src/actor/FrontierPackSnapshot.ts",
@@ -4411,7 +4411,7 @@
       "format": "esm"
     },
     "src/gameplay/GoldBalance.ts": {
-      "bytes": 8317,
+      "bytes": 8500,
       "imports": [
         {
           "path": "src/data/itemCatalog.ts",
@@ -4475,6 +4475,17 @@
           "kind": "import-statement",
           "original": "@shared/contracts"
         },
+        {
+          "path": "<runtime>",
+          "kind": "import-statement",
+          "external": true
+        }
+      ],
+      "format": "esm"
+    },
+    "src/session/sessionIdentity.ts": {
+      "bytes": 4951,
+      "imports": [
         {
           "path": "<runtime>",
           "kind": "import-statement",
@@ -4636,7 +4647,7 @@
       "format": "esm"
     },
     "src/snapshot/ServerVisibility.ts": {
-      "bytes": 11189,
+      "bytes": 11498,
       "imports": [
         {
           "path": "<runtime>",
@@ -4647,7 +4658,7 @@
       "format": "esm"
     },
     "src/snapshot/SpatialHashGrid.ts": {
-      "bytes": 14166,
+      "bytes": 14671,
       "imports": [
         {
           "path": "<runtime>",
@@ -4658,7 +4669,7 @@
       "format": "esm"
     },
     "src/snapshot/AoiBroadcaster.ts": {
-      "bytes": 7505,
+      "bytes": 7770,
       "imports": [
         {
           "path": "src/snapshot/SpatialHashGrid.ts",
@@ -4743,7 +4754,7 @@
       "format": "esm"
     },
     "src/gameplay/GameplayCommands.ts": {
-      "bytes": 28709,
+      "bytes": 28710,
       "imports": [
         {
           "path": "src/rules/AbilityRules.ts",
@@ -4989,7 +5000,7 @@
       "format": "esm"
     },
     "src/sessionContracts.ts": {
-      "bytes": 9444,
+      "bytes": 9572,
       "imports": [
         {
           "path": "ws",
@@ -5270,7 +5281,7 @@
       "format": "esm"
     },
     "src/core/GameSession.ts": {
-      "bytes": 158015,
+      "bytes": 158637,
       "imports": [
         {
           "path": "../node_modules/ws/wrapper.mjs",
@@ -5376,6 +5387,11 @@
           "path": "src/system/InventoryManager.ts",
           "kind": "import-statement",
           "original": "../system/InventoryManager"
+        },
+        {
+          "path": "src/session/sessionIdentity.ts",
+          "kind": "import-statement",
+          "original": "../session/sessionIdentity"
         },
         {
           "path": "src/collision/CollisionAuthoritySystem.ts",
@@ -5572,7 +5588,7 @@
       "format": "esm"
     },
     "src/system/LobbyManager.ts": {
-      "bytes": 28538,
+      "bytes": 29057,
       "imports": [
         {
           "path": "../node_modules/ws/wrapper.mjs",
@@ -5603,7 +5619,7 @@
       "format": "esm"
     },
     "src/socket/SocketOptimizer.ts": {
-      "bytes": 7436,
+      "bytes": 7674,
       "imports": [
         {
           "path": "<runtime>",
@@ -5640,7 +5656,7 @@
       "format": "esm"
     },
     "src/news/NewsFeedStore.ts": {
-      "bytes": 4308,
+      "bytes": 4422,
       "imports": [
         {
           "path": "fs",
@@ -5671,7 +5687,7 @@
       "format": "esm"
     },
     "src/auth/session-store.ts": {
-      "bytes": 8297,
+      "bytes": 8526,
       "imports": [
         {
           "path": "node:crypto",
@@ -5745,7 +5761,7 @@
       "format": "esm"
     },
     "src/auth/admin-guard.ts": {
-      "bytes": 5311,
+      "bytes": 5437,
       "imports": [
         {
           "path": "node:crypto",
@@ -5761,7 +5777,7 @@
       "format": "esm"
     },
     "src/auth/user-identity-store.ts": {
-      "bytes": 11017,
+      "bytes": 11285,
       "imports": [
         {
           "path": "node:crypto",
@@ -5844,7 +5860,7 @@
       "format": "esm"
     },
     "src/auth/inventory-session-guard.ts": {
-      "bytes": 4384,
+      "bytes": 4496,
       "imports": [
         {
           "path": "<runtime>",
@@ -5871,7 +5887,7 @@
       "format": "esm"
     },
     "src/world/FrontierWorldPersistence.ts": {
-      "bytes": 13103,
+      "bytes": 13395,
       "imports": [
         {
           "path": "fs",
@@ -5902,7 +5918,7 @@
       "format": "esm"
     },
     "src/index.ts": {
-      "bytes": 65665,
+      "bytes": 70690,
       "imports": [
         {
           "path": "../node_modules/express/index.js",
@@ -6030,6 +6046,11 @@
           "original": "./auth/character-store"
         },
         {
+          "path": "src/session/sessionIdentity.ts",
+          "kind": "import-statement",
+          "original": "./session/sessionIdentity"
+        },
+        {
           "path": "src/world/FrontierWorldPersistence.ts",
           "kind": "import-statement",
           "original": "./world/FrontierWorldPersistence"
@@ -6053,7 +6074,7 @@
       "imports": [],
       "exports": [],
       "inputs": {},
-      "bytes": 4098706
+      "bytes": 4131085
     },
     "dist-bundle/server.js": {
       "imports": [
@@ -6948,7 +6969,7 @@
           "bytesInOutput": 2022
         },
         "../node_modules/express/lib/application.js": {
-          "bytesInOutput": 5030
+          "bytesInOutput": 5051
         },
         "../node_modules/negotiator/lib/charset.js": {
           "bytesInOutput": 1267
@@ -7032,7 +7053,7 @@
           "bytesInOutput": 5869
         },
         "src/index.ts": {
-          "bytesInOutput": 21434
+          "bytesInOutput": 21994
         },
         "../node_modules/ws/wrapper.mjs": {
           "bytesInOutput": 107
@@ -7202,6 +7223,9 @@
         "src/utils/DeterministicIdHash.ts": {
           "bytesInOutput": 371
         },
+        "src/session/sessionIdentity.ts": {
+          "bytesInOutput": 168
+        },
         "src/collision/MapCollisionData.ts": {
           "bytesInOutput": 4013
         },
@@ -7311,13 +7335,13 @@
           "bytesInOutput": 388
         },
         "src/core/GameSession.ts": {
-          "bytesInOutput": 46470
+          "bytesInOutput": 46620
         },
         "src/system/RoomCapacity.ts": {
           "bytesInOutput": 35
         },
         "src/system/LobbyManager.ts": {
-          "bytesInOutput": 7832
+          "bytesInOutput": 8117
         },
         "src/socket/SocketOptimizer.ts": {
           "bytesInOutput": 167
@@ -7362,7 +7386,7 @@
           "bytesInOutput": 3103
         }
       },
-      "bytes": 1269465
+      "bytes": 1270649
     }
   }
 }

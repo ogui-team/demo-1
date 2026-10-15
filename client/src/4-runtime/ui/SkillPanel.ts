@@ -76,6 +76,7 @@ export class SkillPanel {
   private loading = false;
   private readonly keyHandler: (event: KeyboardEvent) => void;
   private unsubscribeLevelUp: (() => void) | null = null;
+  private readonly closeBtn: HTMLButtonElement;
 
   constructor(private readonly deps: SkillPanelDeps) {
     this.root = document.createElement('div');
@@ -88,8 +89,16 @@ export class SkillPanel {
     ].join(';');
 
     this.header = document.createElement('div');
-    this.header.style.cssText = 'padding:12px 16px;border-bottom:1px solid #4a3a20;font-size:14px;letter-spacing:2px;color:#fff3d0;';
+    this.header.style.cssText = 'padding:12px 16px;border-bottom:1px solid #4a3a20;font-size:14px;letter-spacing:2px;color:#fff3d0;display:flex;justify-content:space-between;align-items:center;';
     this.root.appendChild(this.header);
+
+    this.closeBtn = document.createElement('button');
+    this.closeBtn.type = 'button';
+    this.closeBtn.textContent = '✕';
+    this.closeBtn.style.cssText = 'background:transparent;color:#fff3d0;border:1px solid #f2d06b;border-radius:4px;cursor:pointer;font-size:14px;padding:2px 8px;line-height:1;';
+    this.closeBtn.title = 'Close (T)';
+    this.closeBtn.addEventListener('click', () => this.close());
+    this.header.appendChild(this.closeBtn);
 
     this.toast = document.createElement('div');
     this.toast.style.cssText = 'display:none;margin:8px 16px 0;padding:8px 12px;background:#2a4a1a;border:1px solid #7ac74f;border-radius:4px;color:#d8f0c0;font-size:12px;';

@@ -93,6 +93,7 @@ import {
 } from './IslandDwellers';
 import { FreeCamera } from './FreeCamera';
 import { findEngineKeyCollisions } from './FlythroughKeymap';
+import type { FlythroughControlAction, FlythroughControlReadout } from './FlythroughControls';
 import { StreamedTerrain } from './StreamedTerrain';
 import { applyProjectionPolicy, resolveProjectionPolicy } from '../world/ProjectionPolicy';
 import type { PS1PipelineConfig } from '../PS1RenderingPipeline';
@@ -908,6 +909,7 @@ export class FlythroughCameraSystem {
   constructor(host: FlythroughHost, overlay?: FlythroughOverlay, canvas: HTMLElement | null = null) {
     this.host = host;
     this.overlay = overlay ?? new FlythroughOverlay();
+    this.overlay.setControlHandler((action) => this.handleControl(action));
     this.freeCamera = new FreeCamera(canvas);
 
     this.geometrySweep = new FlythroughSweep<ShowcaseLoadConfig>(
@@ -2000,6 +2002,117 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
     return this.freeCamera.isActive();
   }
 
+  /**
+   * Dispatch a button-bar action from the on-screen controls.
+   *
+   * Mirrors the keyboard handler exactly: each action maps to the same method
+   * the key binding uses, so the two surfaces can never disagree.
+   */
+  handleControl(action: FlythroughControlAction): void {
+    switch (action.kind) {
+      case 'togglePause':
+        this.togglePause();
+        break;
+      case 'previousShot':
+        this.previousShot();
+        break;
+      case 'nextShot':
+        this.nextShot();
+        break;
+      case 'restartShot':
+        this.restartShot();
+        break;
+      case 'speed':
+        this.nudgeSpeed(action.direction);
+        break;
+      case 'toggleLooping':
+        this.setLooping(!this.looping);
+        break;
+      case 'cycleStage':
+        this.setStage(this.stage === 'showcase' ? 'streamed' : this.stage === 'streamed' ? 'world' : 'showcase');
+        break;
+      case 'fieldSize':
+        this.stepFieldSize(action.direction);
+        break;
+      case 'resetField':
+        this.applyShowcaseLoad(DEFAULT_SHOWCASE_LOAD);
+        break;
+      case 'swarm':
+        this.stepSwarmSize(action.direction);
+        break;
+      case 'islands':
+        this.stepIslandCount(action.direction);
+        break;
+      case 'dwellers':
+        this.stepDwellerCount(action.direction);
+        break;
+      case 'geometryBenchmark':
+        this.toggleGeometrySweep();
+        break;
+      case 'pipelineBenchmark':
+        this.togglePipelineSweep();
+        break;
+      case 'toggleFreeCamera':
+        this.toggleFreeCamera();
+        break;
+      case 'freeMove':
+        this.freeCameraSetHeld(action.axis, action.held);
+        break;
+      case 'freeSpeed':
+        this.freeCameraNudgeSpeed(action.direction);
+        break;
+      case 'freelook':
+        this.freeCameraLook(action.direction);
+        break;
+      case 'toggleHud':
+        this.overlay.toggleHud();
+        break;
+      case 'toggleLetterbox':
+        this.overlay.toggleLetterbox();
+        break;
+      case 'toggleKeys':
+        this.overlay.toggleKeys?.();
+        break;
+      case 'exit':
+        this.stop();
+        break;
+    }
+  }
+
+  private freeCameraSetHeld(axis: 'forward' | 'back' | 'left' | 'right' | 'up' | 'down' | 'sprint', held: boolean): void {
+    const camera = this.host.getCamera();
+    if (camera === null) return;
+    if (!this.freeCamera.isActive()) this.freeCamera.enter(camera);
+    this.freeCamera.setHeld(axis, held);
+  }
+
+  private freeCameraNudgeSpeed(direction: 1 | -1): void {
+    const camera = this.host.getCamera();
+    if (camera === null) return;
+    if (!this.freeCamera.isActive()) this.freeCamera.enter(camera);
+    const step = direction > 0 ? 1.25 : 1 / 1.25;
+    this.freeCamera.nudgeSpeed(step);
+  }
+
+  private freeCameraLook(direction: -1 | 1): void {
+    const camera = this.host.getCamera();
+    if (camera === null) return;
+    if (!this.freeCamera.isActive()) this.freeCamera.enter(camera);
+    this.freeCamera.adjustPitch(direction * 0.06);
+  }
+
+  private freeCameraEuler(): THREE.Euler {
+    return new THREE.Euler();
+  }
+
+  private freeCameraYaw(): number {
+    return 0;
+  }
+
+  private freeCameraPitch(): number {
+    return 0;
+  }
+
   /* ─── Read-only observation surface ─────────────────────────────────────
    *
    * Used by `scripts/browser-harness.mjs` to read the GPU timer from outside
@@ -2475,6 +2588,14 @@ private updateHud(delta: number, camera: THREE.PerspectiveCamera): void {
           }
         : null,
       notes: this.notes,
+      controls: {
+        paused: this.paused,
+        looping: this.looping,
+        speedMultiplier: this.speedMultiplier,
+        stageName: this.stage,
+        freeCamera: this.freeCamera.isActive(),
+        sweepRunning: this.activeSweep !== null,
+      },
     };
     this.overlay.update(state, this.hudTimer);
     this.hudTimer = 0;

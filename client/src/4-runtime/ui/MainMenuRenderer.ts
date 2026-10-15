@@ -72,9 +72,11 @@ export class MainMenuRenderer {
   private accessoryHost: HTMLDivElement;
   private bottomHost: HTMLDivElement;
   private updatesBelow: HTMLDivElement;
+  private closeBtn: HTMLButtonElement;
 
   onHover: ((index: number) => void) | null = null;
   onClick: ((index: number) => void) | null = null;
+  onClose: (() => void) | null = null;
 
   private _currentItems: SubMenuItemDef[] = [];
 
@@ -98,6 +100,24 @@ export class MainMenuRenderer {
     this.titleEl = document.createElement('div');
     this.applyTitleStyle();
     this.primaryColumn.appendChild(this.titleEl);
+
+    this.closeBtn = document.createElement('button');
+    this.closeBtn.type = 'button';
+    this.closeBtn.textContent = '✕';
+    this.closeBtn.title = 'Close menu (ESC)';
+    Object.assign(this.closeBtn.style, {
+      marginLeft: 'auto',
+      background: 'transparent',
+      color: '#ffffff',
+      border: '1px solid rgba(255, 255, 255, 0.3)',
+      borderRadius: '6px',
+      cursor: 'pointer',
+      fontSize: '16px',
+      padding: '2px 10px',
+      lineHeight: '1',
+      alignSelf: 'flex-start',
+    });
+    this.primaryColumn.appendChild(this.closeBtn);
 
     this.subtitleEl = document.createElement('div');
     this.applySubtitleStyle();
@@ -156,6 +176,10 @@ export class MainMenuRenderer {
         const idx = parseInt(row.dataset.menuIndex!, 10);
         if (!isNaN(idx)) this.onClick?.(idx);
       }
+    });
+
+    this.closeBtn.addEventListener('click', () => {
+      this.onClose?.();
     });
 
     // The panel opens on the BUNDLED feed, so it is correct even with no

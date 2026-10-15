@@ -45,6 +45,8 @@ export interface LobbyPlayerState {
   /** Spent attribute points. Point totals only, never derived stats. */
   allocation?: unknown;
   team?: 'attacker' | 'defender' | 'vampire' | 'human';
+  /** The account id (usr_... or guest_...). Used for inventory scoping. Distinct from session `id`. */
+  accountId?: string;
 }
 
 export interface LobbyWorldObjectState {
