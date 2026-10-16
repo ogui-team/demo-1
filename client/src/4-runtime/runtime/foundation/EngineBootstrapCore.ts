@@ -519,6 +519,7 @@ const context: EngineInternalContext = {
      componentInspector: null,
      editorToolCoordinator: null,
      prefabPlacementSystem: null,
+     prefabSystem: null,
      editorPainterSystem: null,
      triggerVolumeTool: null,
      terrainPenTool: null,

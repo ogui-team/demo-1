@@ -118,6 +118,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   const engineScope = new ResourceScope();
   let localPlayerEntityId = '';
   let preferredRuntimePlayerId: string | null = null;
+  let useCrunchyModernPipeline = false;
 
   mountEngineGlobalProxy();
 
