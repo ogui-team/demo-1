@@ -108,30 +108,21 @@ describe('All builtin prefabs register into the editor spawn library', () => {
   });
 
   it('reports the full inventory for the record', () => {
+    const ids = Object.keys(BUILTIN_PREFABS);
     const catalog = prefabSystem.getSpawnCatalog();
     const hidden = Object.keys(BUILTIN_PREFABS).filter((id) => !catalog.some((e) => e.id === id));
     const withAssetKey = Object.keys(BUILTIN_PREFABS).filter((id) => !!prefabSystem.getPrefab(id)?.assetKey);
     const missingModels = withAssetKey.filter((id) => !AssetRegistry.hasAsset(prefabSystem.getPrefab(id)!.assetKey!));
 
-    // eslint-disable-next-line no-console
-    console.info('PREFAB INVENTORY:');
-    // eslint-disable-next-line no-console
-    console.info(`  total builtin prefabs: ${ids.length}`);
-    // eslint-disable-next-line no-console
-    console.info(`  in spawn catalog:      ${catalog.length}`);
-    // eslint-disable-next-line no-console
-    console.info(`  hidden from catalog:   ${hidden.length} (${hidden.join(', ')})`);
-    // eslint-disable-next-line no-console
-    console.info(`  with model assetKey:   ${withAssetKey.length}`);
-    // eslint-disable-next-line no-console
-    console.info(`  missing model:         ${missingModels.length} (${missingModels.join(', ')})`);
-    // eslint-disable-next-line no-console
-    console.info(`  temple pack:           ${Object.keys(TEMPLE_PREFABS).join(', ')}`);
-    // eslint-disable-next-line no-console
-    console.info(`  tropical pack:         ${Object.keys(TROPICAL_HORROR_PREFABS).length} entries`);
+    process.stdout.write('\nPREFAB INVENTORY:\n');
+    process.stdout.write(`  total builtin prefabs: ${ids.length}\n`);
+    process.stdout.write(`  in spawn catalog:      ${catalog.length}\n`);
+    process.stdout.write(`  hidden from catalog:   ${hidden.length} (${hidden.join(', ')})\n`);
+    process.stdout.write(`  with model assetKey:   ${withAssetKey.length}\n`);
+    process.stdout.write(`  missing model:         ${missingModels.length} (${missingModels.join(', ')})\n`);
+    process.stdout.write(`  temple pack:           ${Object.keys(TEMPLE_PREFABS).join(', ')}\n`);
+    process.stdout.write(`  tropical pack:         ${Object.keys(TROPICAL_HORROR_PREFABS).length} entries\n`);
 
     expect(ids.length).toBeGreaterThan(0);
   });
-
-  const ids = Object.keys(BUILTIN_PREFABS);
 });

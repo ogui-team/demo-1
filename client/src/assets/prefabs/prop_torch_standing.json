@@ -1,0 +1,46 @@
+{
+  "name": "Standing Torch",
+  "entityType": "Prefab_Prop",
+  "color": 8947848,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.4, "height": 2.0, "depth": 0.4 }, "isStatic": true },
+  "compositeMesh": [
+    { "type": "box", "color": "#5d4037", "scale": [0.32, 2.0, 0.32], "position": [0, 1.0, 0] },
+    { "type": "box", "color": "#4e342e", "scale": [0.45, 0.22, 0.45], "position": [0, 0.11, 0] },
+    { "type": "box", "color": "#795548", "scale": [0.5, 0.6, 0.3], "position": [0, 1.95, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.1, 0.3, 0.1], "position": [-0.18, 2.25, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.1, 0.3, 0.1], "position": [0.18, 2.25, 0] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [0.06, 0.1, 0.06], "position": [-0.15, 2.15, -0.15] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [0.06, 0.1, 0.06], "position": [0.15, 2.15, -0.15] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [0.06, 0.1, 0.06], "position": [-0.15, 2.15, 0.15] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [0.06, 0.1, 0.06], "position": [0.15, 2.15, 0.15] }
+  ],
+  "components": [
+    {
+      "name": "light",
+      "data": {
+        "type": "point",
+        "color": 16760064,
+        "intensity": 2.6,
+        "distance": 14,
+        "decay": 2,
+        "castShadow": true,
+        "shadowBias": -0.0005,
+        "shadowRadius": 2
+      }
+    }
+  ],
+  "tags": ["prop", "torch", "light", "fixture", "wood", "fire"],
+  "metadata": {
+    "biomeCompatibility": ["medieval", "dark_fantasy", "ruins", "forest"],
+    "collisionClass": "static",
+    "traversal": { "walkable": false, "climbable": false, "occludesSight": false },
+    "aiMetadata": { "cover": false, "ambush": false },
+    "destruction": { "variants": ["intact", "burnt", "collapsed"] },
+    "streamingCost": 1,
+    "gpuInstancing": false,
+    "audioSurfaceType": "wood",
+    "renderCompatibility": ["3d", "orthographic", "top-down", "side-scroller"],
+    "gameplay": { "static": true, "cover": false, "emitsLight": true }
+  }
+}

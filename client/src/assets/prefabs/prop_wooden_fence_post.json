@@ -1,0 +1,29 @@
+{
+  "name": "Wooden Fence Post",
+  "entityType": "Prefab_Prop",
+  "color": 9047178,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.35, "height": 2.2, "depth": 0.35 }, "isStatic": true },
+  "compositeMesh": [
+    { "type": "box", "color": "#5d4037", "scale": [0.3, 2.0, 0.3], "position": [0, 1.0, 0] },
+    { "type": "box", "color": "#4e342e", "scale": [0.45, 0.22, 0.45], "position": [0, 0.11, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.25, 0.2, 0.25], "position": [0, 2.05, 0] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [0.08, 0.12, 0.08], "position": [-0.15, 2.05, -0.15] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [0.08, 0.12, 0.08], "position": [0.15, 2.05, -0.15] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [0.08, 0.12, 0.08], "position": [-0.15, 2.05, 0.15] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [0.08, 0.12, 0.08], "position": [0.15, 2.05, 0.15] }
+  ],
+  "tags": ["prop", "fence", "wood", "environment", "modular"],
+  "metadata": {
+    "biomeCompatibility": ["medieval", "dark_fantasy", "ruins", "forest"],
+    "collisionClass": "static",
+    "traversal": { "walkable": false, "climbable": false, "occludesSight": false },
+    "aiMetadata": { "cover": false, "ambush": false },
+    "destruction": { "variants": ["intact", "cracked", "collapsed"] },
+    "streamingCost": 1,
+    "gpuInstancing": true,
+    "audioSurfaceType": "wood",
+    "renderCompatibility": ["3d", "orthographic", "top-down", "side-scroller"],
+    "gameplay": { "static": true, "cover": false }
+  }
+}
