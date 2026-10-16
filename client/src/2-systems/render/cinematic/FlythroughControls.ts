@@ -49,6 +49,8 @@ export type FlythroughControlAction =
   | { readonly kind: 'toggleHud' }
   | { readonly kind: 'toggleLetterbox' }
   | { readonly kind: 'toggleKeys' }
+  | { readonly kind: 'toggleDay' }
+  | { readonly kind: 'debug' }
   | { readonly kind: 'exit' };
 
 /**
@@ -68,6 +70,7 @@ export interface FlythroughControlReadout {
   readonly stageName: string;
   readonly freeCamera: boolean;
   readonly sweepRunning: boolean;
+  readonly dayMode: boolean;
 }
 
 export interface FlythroughControlButton {
@@ -180,6 +183,14 @@ export const FLYTHROUGH_CONTROLS: readonly FlythroughControlEntry[] = [
     label: 'BARS',
     hint: 'Show or hide the cinematic bars only',
     action: { kind: 'toggleLetterbox' },
+  },
+  {
+    id: 'day',
+    label: '☀️ DAY',
+    hint: 'Force daylight on every shot — overrides the shot\'s time of day',
+    action: { kind: 'toggleDay' },
+    labelFor: (readout) => (readout.dayMode ? '🌙 NIGHT' : '☀️ DAY'),
+    toggleFor: (readout) => readout.dayMode,
   },
   {
     id: 'keys',

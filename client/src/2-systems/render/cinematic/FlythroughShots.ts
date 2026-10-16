@@ -222,6 +222,21 @@ const NIGHT: FlythroughEnvironment = {
   skyBottom: 0x101828,
 };
 
+/** Full daylight override: high sun, bright sky, low fog. */
+export const DAY: FlythroughEnvironment = {
+  sunAzimuthDegrees: 180,
+  sunElevationDegrees: 62,
+  sunColor: 0xfff4de,
+  sunIntensity: 1.9,
+  ambientColor: 0x9fc0e8,
+  ambientIntensity: 0.75,
+  fogColor: 0xbcd6e8,
+  fogDensity: 0.00026,
+  waterColor: 0x2f7fa0,
+  skyTop: 0x2f6fbf,
+  skyBottom: 0xbcd6e8,
+};
+
 // ─── The shot list ───────────────────────────────────────────────────────
 
 /**
