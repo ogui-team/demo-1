@@ -59,6 +59,11 @@ import woodenFenceGate from './prop_wooden_fence_gate.json';
 import woodenWell from './prop_wooden_well.json';
 import torchStanding from './prop_torch_standing.json';
 import torchWall from './prop_torch_wall.json';
+import brazierHellfire from './prop_brazier_hellfire.json';
+import obeliskObsidian from './prop_obelisk_obsidian.json';
+import mossPillar from './prop_moss_pillar.json';
+import lavaCauldron from './prop_lava_cauldron.json';
+import ceremonialGong from './prop_ceremonial_gong.json';
 import { TROPICAL_HORROR_PREFABS } from './tropical_horror_prefabs';
 import { TEMPLE_PREFABS } from './temple_prefabs';
 
@@ -156,6 +161,11 @@ export const BUILTIN_PREFABS = {
   prop_wooden_well: woodenWell,
   prop_torch_standing: torchStanding,
   prop_torch_wall: torchWall,
+  prop_brazier_hellfire: brazierHellfire,
+  prop_obelisk_obsidian: obeliskObsidian,
+  prop_moss_pillar: mossPillar,
+  prop_lava_cauldron: lavaCauldron,
+  prop_ceremonial_gong: ceremonialGong,
   ...TROPICAL_HORROR_PREFABS,
   ...TEMPLE_PREFABS,
   universal_dummy: universalDummy,

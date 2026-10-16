@@ -24,6 +24,7 @@ import { SystemsPanel } from '../../ui/docking/SystemsPanel';
 import { TabbedBottomPanel } from '../../ui/docking/TabbedBottomPanel';
 import { ThemeManager } from '../../ui/docking/ThemeManager';
 import { TopActionBar } from '../../ui/docking/TopActionBar';
+import { PrefabGeneratorPanel } from '../../ui/prefab-generator/PrefabGeneratorPanel';
 import type { LifecycleOrchestrator } from '../../debug/LifecycleOrchestrator';
 import { RendererRebindService } from '../RendererRebindService';
 import type { WorldBuildService } from '../WorldBuildService';
@@ -63,6 +64,7 @@ interface CreateRuntimeUiCompositionCoordinatorOptions {
   rendererRebindService: RendererRebindService | null;
   undoRedoSystem: UndoRedoSystem;
   itemSpawnService: ItemSpawnService;
+  editorAuthorityCoordinator: import('../EditorAuthorityCoordinator').EditorAuthorityCoordinator;
   getPlayExitPolicy?: () => 'discard' | 'keep';
   setPlayExitPolicy?: (policy: 'discard' | 'keep') => void;
 }
@@ -1788,6 +1790,12 @@ metadata: {
   // tabs out of view. Its contents are still reachable behind the Show toggle —
   // useful when something is misbehaving, which is exactly when you want it, and
   // not what you want to look at while building.
+  const prefabGeneratorPanel = new PrefabGeneratorPanel({
+    prefabSystem: Engine.getPrefabSystem()!,
+    editorAuthorityCoordinator: options.editorAuthorityCoordinator,
+    notify: (msg) => console.info('[PrefabGeneratorPanel]', msg),
+  });
+
   const tabbedBottomPanel = new TabbedBottomPanel([
     {
       id: 'spawn-library-tab',
@@ -1803,6 +1811,11 @@ metadata: {
       id: 'systems-tab',
       label: 'Systems',
       content: systemsPanel.getElement(),
+    },
+    {
+      id: 'prefab-generator-tab',
+      label: 'Prefab Generator',
+      content: prefabGeneratorPanel.getElement(),
     },
   ]);
 
