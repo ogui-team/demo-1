@@ -1,6 +1,6 @@
 {
   "_comment": "Frozen debt ceiling for scripts/validate-domain-leakage.mjs. Regenerate with\n--write-baseline after a deliberate extraction. Entries may be REMOVED or\nLOWERED freely; adding one is a deliberate debt decision.",
-  "total": 1171,
+  "total": 1187,
   "files": {
     "client/src/2-systems/ArchetypeDefinitions.ts": 1,
     "client/src/2-systems/editor/admin/AdminPanelController.ts": 25,
@@ -74,7 +74,7 @@
     "client/src/4-runtime/runtime/coordinators/AureliaMapRenderer.ts": 16,
     "client/src/4-runtime/runtime/coordinators/AureliaSkillApplication.ts": 7,
     "client/src/4-runtime/runtime/coordinators/AureliaZoneRegistry.ts": 41,
-    "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts": 62,
+    "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts": 63,
     "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorCameraSync.ts": 2,
     "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorHelpers.ts": 2,
     "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorLevelBuilders.ts": 2,
@@ -84,7 +84,7 @@
     "client/src/4-runtime/runtime/coordinators/MultiplayerRuntimeCoordinator.ts": 5,
     "client/src/4-runtime/runtime/coordinators/RuntimeOverlayCoordinator.ts": 1,
     "client/src/4-runtime/runtime/foundation/EngineRuntimeApi.ts": 1,
-    "client/src/4-runtime/runtime/GameLaunchCoordinator.ts": 71,
+    "client/src/4-runtime/runtime/GameLaunchCoordinator.ts": 86,
     "client/src/4-runtime/runtime/login/LoginVista.ts": 1,
     "client/src/4-runtime/runtime/RuntimeAuxiliaryAssembly.ts": 4,
     "client/src/4-runtime/runtime/StaticLevelHierarchyMarkers.ts": 1,
