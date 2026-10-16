@@ -15,6 +15,7 @@ import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTranspor
 import { initGameConsole, getGameConsole, GameConsole } from '@engine/4-runtime/editor/Console';
 import { InputRouter } from '@engine/1-kernel/core/public-api';
 import { EngineDiagnostics } from '@engine/1-kernel/core/public-api';
+import { startSkillXPSystem } from '@engine/2-systems/gameplay/systems/progression';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { DebugOverlay } from '@engine/4-runtime/ui/DebugOverlay';
 import { ControlTower } from '@engine/4-runtime/runtime/ControlTower';
@@ -429,6 +430,10 @@ vignetteIntensity: 0.0,
   const systemRegistry = new SystemRegistry();
 
   const controlTower = new ControlTower();
+
+  // Skill-XP System: hört auf server-bestätigten Skill-Progress und hält den
+  // lokalen SkillProgression im Einklang mit der Server-Authority.
+  startSkillXPSystem();
 
   setStateManagerProvider(() => stateManager);
   const cameraAdapter = initCameraStateAdapter();

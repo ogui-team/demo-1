@@ -141,6 +141,23 @@ export const AURELIA_NPCS: readonly AureliaNpc[] = [
     z: SUNWELL_Z + SUNWELL_NPC_OFFSET,
     interactRange: 9,
   },
+  /**
+   * Castle King — sits at Castle Gate (x:0, z:0), the start of the caravan route.
+   *
+   * Placed 12 m out from the gate centre so his ring does not overlap the gate's
+   * own 6 m radius, and far enough from spawn that players must walk to him
+   * (about 140 m from Sunwell Meadow).
+   *
+   * Gates the caravan: the King will not let a convoy depart until the player has
+   * met him and proven themselves.
+   */
+  {
+    id: 'npc_castle_king',
+    label: 'King Aldric',
+    x: 0,
+    z: 12,
+    interactRange: 9,
+  },
 ];
 
 const NPCS_BY_ID: ReadonlyMap<string, AureliaNpc> = new Map(

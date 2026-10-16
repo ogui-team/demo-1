@@ -294,11 +294,66 @@ export const FRONTIER_ISLAND_PROBE: readonly QuestDefinition[] = [
   },
 ];
 
+/**
+ * Castle King quest chain — gated behind meeting the King at Castle Gate.
+ *
+ * Tier 0: meet the King (visit objective at Castle Gate).
+ * Tier 1: supply the caravan (kill 50 mobs to gather provisions, then visit the King to deliver).
+ * Once tier 1 is claimed, the King authorises caravan departures — the caravan
+ * start command is refused until this quest is claimed.
+ *
+ * chains: true on both rungs, so the King's quest opens only after the player
+ * has walked to Castle Gate and spoken to him.
+ */
+export const CASTLE_KING_QUESTS: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_meet_the_king',
+    title: 'An Audience with the King',
+    summary:
+      'The bounty board says the King holds court at Castle Gate. Walk to the castle '
+      + 'and introduce yourself — he decides who may travel the caravan road.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: true,
+    tier: 0,
+    objectives: [{ kind: 'visit', npcId: 'npc_castle_king', required: 1 }],
+    rewards: {
+      gold: 100,
+      items: [{ itemId: 'health_potion_sm', count: 1 }],
+      weaponPlusTierSteps: 0,
+      xp: 100,
+    },
+  },
+  {
+    id: 'frontier_supply_the_caravan',
+    title: 'Provisions for the Road',
+    summary:
+      "The King's wagon needs supplies before it can leave. Kill fifty of the "
+      + "frontier's beasts to stock the larder, then return to the King with "
+      + "proof of your hunt.",
+    giverNpcId: 'npc_castle_king',
+    cadence: 'once',
+    chains: true,
+    tier: 1,
+    objectives: [
+      { kind: 'kill', enemyFamily: null, required: 50 },
+      { kind: 'visit', npcId: 'npc_castle_king', required: 1 },
+    ],
+    rewards: {
+      gold: 200,
+      items: [{ itemId: 'stim_pack', count: 2 }],
+      weaponPlusTierSteps: 1,
+      xp: 200,
+    },
+  },
+];
+
 /** Everything the frontier offers, in board order. */
 export const FRONTIER_QUESTS: readonly QuestDefinition[] = [
   ...FRONTIER_KILL_LADDER,
   ...FRONTIER_DAILY,
   ...FRONTIER_ISLAND_PROBE,
+  ...CASTLE_KING_QUESTS,
 ];
 
 /**

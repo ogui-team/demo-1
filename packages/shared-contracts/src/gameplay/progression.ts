@@ -112,11 +112,15 @@ export const PVP_KILL_XP = 100;
 
 // ── Skill tree ──────────────────────────────────────────────────────────────
 
+export type CharacterClassId = 'vanguard' | 'ranger' | 'arcanist' | 'shared';
+
 export interface SkillNodeDef {
   /** Stable id, persisted in `CharacterRecord.skills`. Renaming orphans spent points. */
   readonly id: string;
   /** Branch header in the UI. */
   readonly branch: 'VIT' | 'AGI' | 'TEC' | 'FOC';
+  /** Character class this node belongs to. 'shared' = every class can take it. */
+  readonly classId?: CharacterClassId;
   readonly name: string;
   readonly description: string;
   /** Max ranks purchasable. */
@@ -129,6 +133,13 @@ export interface SkillNodeDef {
   readonly requires?: readonly [string, number];
   /** One entry per rank: the modifiers rank N (1-based) ADDS (cumulative across ranks). */
   readonly ranks: ReadonlyArray<readonly SkillModifier[]>;
+}
+
+/**
+ * Filter skill nodes for a specific class. Shared nodes are always included.
+ */
+export function skillNodesForClass(nodes: readonly SkillNodeDef[], classId: CharacterClassId): readonly SkillNodeDef[] {
+  return nodes.filter((node) => (node.classId ?? 'shared') === classId || node.classId === 'shared');
 }
 
 /**

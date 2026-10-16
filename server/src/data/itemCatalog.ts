@@ -163,9 +163,16 @@ export const ITEM_CATALOG: CatalogItem[] = [
 
   // ── Skill Tomes ─────────────────────────────────────────────────────────────
   // Tomes are findable books that grant the right to cast a specific skill.
+<<<<<<< Updated upstream
   // A player holding a tome in equipment may cast the skill, regardless of class.
   // Tomes are NOT equipment in the wearable sense — they simply live in the
   // player's inventory/equipment array when carried.
+=======
+  // A player holding `tome_fireball` in equipment may cast the fireball skill,
+  // regardless of class. Tomes are the key; skill XP/level is separate.
+  // They are NOT equipment in the wearable sense — no `equipment` field — they
+  // simply live in the player's equipment array when carried/read.
+>>>>>>> Stashed changes
   {
     id: 'tome_fireball', label: 'Tome of Fireball', type: 'misc',
     gridW: 1, gridH: 2, maxStack: 1,
@@ -237,6 +244,7 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#1a3a4a', symbol: 'FN',
   },
 
+<<<<<<< Updated upstream
   // ── Soulstone ───────────────────────────────────────────────────────────────
   // Currency item used to enhance tomes. One soulstone = one enhancement level.
   {
@@ -247,6 +255,8 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#8800ff', symbol: 'SS',
   },
 
+=======
+>>>>>>> Stashed changes
   // ── Armor ─────────────────────────────────────────────────────────────────
   // `equipment` is what separates these from the coarse `type: 'armor'` the rest
   // of the catalog still uses. Two pieces share that type and occupy different
@@ -993,6 +1003,80 @@ export const ITEM_CATALOG: CatalogItem[] = [
     gridW: 1, gridH: 2, maxStack: 1,
     description: 'Expedition Saddlebags. +12 inventory slots, +25 max stamina, +3 stamina regen.',
     color: '#7a6a5a', symbol: 'SB3',
+  },
+  // ── 70s Tropical Horror Tomes ──
+  {
+    id: 'tome_it_follows', label: 'Tome of "It Follows"', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A leather-bound grimoire that summons a relentless pursuer.',
+    color: '#1a1a2a', symbol: 'IF',
+  },
+  {
+    id: 'tome_crash_zoom', label: "Tome of 'Crash-Zoom'", type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Pages that hum with speed. Grants the right to cast Crash-Zoom.',
+    color: '#4a2a1a', symbol: 'CZ',
+  },
+  {
+    id: 'tome_hallucinogenic_spore', label: 'Tome of Hallucinogenic Spore', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Pressed spores between vellum. Causes targets to see false enemies.',
+    color: '#1a3a1a', symbol: 'HS',
+  },
+  {
+    id: 'tome_cursed_coconut', label: 'Tome of Cursed Coconut', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A coconut pressed into parchment. Explodes on impact.',
+    color: '#3a2a1a', symbol: 'CC',
+  },
+  {
+    id: 'tome_voodoo_radio', label: 'Tome of Voodoo Radio', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Broadcasts eerie voices that draw nearby mobs.',
+    color: '#2a1a3a', symbol: 'VR',
+  },
+  {
+    id: 'tome_ragdoll_slip', label: 'Tome of Ragdoll-Slip', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Causes the target to lose footing and slide.',
+    color: '#3a3a1a', symbol: 'RS',
+  },
+  {
+    id: 'tome_mirrored_dimension', label: 'Tome of Mirrored Dimension', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Flips the world horizontally for a few seconds.',
+    color: '#1a2a3a', symbol: 'MD',
+  },
+  // ── Social / Meme Tomes ──
+  {
+    id: 'tome_distress_rocket', label: 'Tome of Distress Rocket', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Summons nearby allies to your position.',
+    color: '#4a2a1a', symbol: 'DR',
+  },
+  {
+    id: 'tome_ego_banner', label: 'Tome of Ego Banner', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Draws aggro with a planted banner.',
+    color: '#4a4a1a', symbol: 'EB',
+  },
+  {
+    id: 'tome_cursed_bait', label: 'Tome of Cursed Bait', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Attracts all nearby mobs to a single point.',
+    color: '#1a3a1a', symbol: 'CB',
+  },
+  {
+    id: 'tome_soul_tether', label: 'Tome of Soul Tether', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Shares damage between two tethered players.',
+    color: '#2a1a3a', symbol: 'ST',
+  },
+  {
+    id: 'tome_herd_rodeo', label: 'Tome of Herd Rodeo', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Forces nearby mobs to follow you.',
+    color: '#3a3a1a', symbol: 'HR',
   },
 ];
 

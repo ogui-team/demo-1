@@ -180,8 +180,24 @@ export function parseNewsFeed(raw: unknown): NewsFeedParseResult {
 export const DEFAULT_NEWS_FEED: NewsFeed = {
   title: 'Latest Updates',
   build: 'v0.3.1',
-  updatedAt: '2026-10-10',
+  updatedAt: '2026-10-16',
   entries: [
+    {
+      version: 'v0.3.1',
+      date: '2026-10-16',
+      title: 'Sprint features — chat, NPCs, tomes and more',
+      tag: 'features',
+      items: [
+        'Persistent chat — global, local (64 m AOI) and system channels, history sync on rejoin, pointer-lock trap.',
+        'NPC conversation — talk to King Aldric at Castle Gate (press E), accept and turn in quests.',
+        'Questline — "An Audience with the King" and "Provisions for the Road"; caravan departures are gated behind the King.',
+        'Caravan system — Silkroad convoy from Castle Gate to Aurelia Frontier, contested state, wagon HP and loot crates.',
+        '70s Tropical Horror skills — 7 skills as tome items (It Follows, Crash-Zoom, Voodoo Coconut, and more).',
+        'Social meme tomes — Distress Rocket, Ego Banner, Cursed Bait, Soul Tether, Herd Rodeo.',
+        'Dropped tomes roll random affixes — unique tradeable commodities.',
+        'Projectile archetypes — linear, ballistic, homing, sine, piercing, ricochet, sticky and cluster projectiles.',
+      ],
+    },
     {
       version: 'v0.3.1',
       date: '2026-10-10',

@@ -108,6 +108,20 @@ export const ABILITY_VALIDATION_PROFILES: Readonly<Record<string, AbilityValidat
   ability_summon_ice_golem: { delivery: 'Summon', cooldownSec: 20, manaCost: 60, maxRange: 8, maxActiveSummons: 1, maxLifetimeSec: 60 },
   ability_summon_shadow_wraith: { delivery: 'Summon', cooldownSec: 18, manaCost: 50, maxRange: 10, maxActiveSummons: 2, maxLifetimeSec: 45 },
   ability_summon_guardian_drone: { delivery: 'Summon', cooldownSec: 14, manaCost: 40, maxRange: 10, maxActiveSummons: 2, maxLifetimeSec: 40 },
+
+  // ── New skill-evolution layer (client SKILL_DEFINITIONS) ──
+  // Server mirrors base numbers so it can validate mana/cooldown/range
+  // independently of the client. Damage and scaling come from the resolved
+  // build on the client; the server trusts the resolved delivery type only.
+  fireball:        { delivery: 'Projectile', cooldownSec: 1.2, manaCost: 25, maxRange: 40, projectileSpeed: 22, maxLifetimeSec: 3, damage: 60 },
+  storm:           { delivery: 'AoE', cooldownSec: 8, manaCost: 40, maxRange: 60, maxRadius: 12 },
+  'shadow-clone':  { delivery: 'Summon', cooldownSec: 20, manaCost: 60, maxRange: 15, maxActiveSummons: 3, maxLifetimeSec: 30 },
+  'poison-seed':   { delivery: 'AoE', cooldownSec: 6, manaCost: 30, maxRange: 30, maxRadius: 5 },
+  'laser-bolt':    { delivery: 'Hitscan', cooldownSec: 1.5, manaCost: 35, maxRange: 500 },
+  'root-grasp':    { delivery: 'AoE', cooldownSec: 12, manaCost: 45, maxRange: 40, maxRadius: 30 },
+  snowstorm:       { delivery: 'AoE', cooldownSec: 10, manaCost: 50, maxRange: 50, maxRadius: 60 },
+  'spirit-walk':   { delivery: 'AoE', cooldownSec: 15, manaCost: 40, maxRange: 0 },
+  'curse-of-one':  { delivery: 'AoE', cooldownSec: 60, manaCost: 80, maxRange: 25 },
 };
 
 export const MOVEMENT_STATUS_DURATIONS_MS: Readonly<Record<MovementStatusId, number>> = {

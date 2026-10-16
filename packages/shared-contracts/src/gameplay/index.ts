@@ -75,6 +75,12 @@ export * from './frontier-quests';
 // players in one session end up with different quest logs.
 export * from './quest-runtime';
 export * from './progression';
+export * from './skillBuild';
 export * from './session';
 export * from './weapons';
+export * from './projectiles';
+export * from './caravan';
+export * from './tropical-horror-skills';
+export * from './social-mechanics';
+export * from './chat';
 export * from './world-production';

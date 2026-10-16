@@ -63,6 +63,15 @@ export function Phase5_UIRuntime(
   const gameHUD = new HUDSystem({ stateManager });
   gameHUD.mount();
 
+  // Wire mana + tome awareness into the HUD (bottom-right, under ammo).
+  // Both are injected here because HUDSystem (2-systems) may not import
+  // Engine (4-runtime) directly — the layer boundary is respected by passing
+  // live instances down from the bootstrap phase.
+  const toolbar = Engine.getToolbarSystem();
+  const attributes = Engine.getGasAttributeStore();
+  if (toolbar) gameHUD.setToolbar(toolbar);
+  if (attributes) gameHUD.setAttributes(attributes);
+
   // Create Inventory system
   const inventorySystem = new InventorySystem({
     health: healthSystem,

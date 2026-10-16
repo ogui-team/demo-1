@@ -31,6 +31,8 @@ import {
   resolveTropicalHorrorArchetypeId,
   sanitizeFrontierArchetypeId,
   type ClientToServerMessage,
+  type MovementTechnique,
+  MOVEMENT_TECHNIQUES,
 } from '@shared/contracts';
 
 /* Audit bootstrap marker: new InventoryManager() */
@@ -1395,6 +1397,15 @@ app.get('/servers', (_req, res) => {
   }));
 
   res.json({ servers: serverList });
+});
+
+// ─── Movement techniques ──────────────────────────────────────────────────────
+//
+// Client loads this from the menu to show which movement techniques exist
+// (Double Jump, Air Push, Air Reset, Spirit Walk …) and what they do.
+
+app.get('/movement/techniques', (_req, res) => {
+  res.json({ techniques: MOVEMENT_TECHNIQUES });
 });
 
 // ─── Frontier world persistence ───────────────────────────────────────────────

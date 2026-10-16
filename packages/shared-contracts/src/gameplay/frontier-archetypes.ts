@@ -149,7 +149,8 @@ export const FRONTIER_ARCHETYPES: Readonly<Record<FrontierArchetypeId, FrontierA
     },
     startItems: [
       { itemId: 'shortsword', equipSlot: 'Primary', label: 'Frontier Shortsword', autoEquip: true, grantsTag: null },
-      { itemId: 'macuahuitl', equipSlot: 'Secondary', label: 'Macuahuitl', autoEquip: false, grantsTag: null },
+      { itemId: 'pistol', equipSlot: 'Secondary', label: 'Repeater Pistol', autoEquip: false, grantsTag: null },
+      { itemId: 'tome_fireball', equipSlot: 'Spellbook', label: 'Tome of Fireball', autoEquip: false, grantsTag: null },
     ],
     signatureAbilityId: 'ability_shield_dash',
     signatureAbilityLabel: 'Shield Dash',
@@ -177,8 +178,9 @@ export const FRONTIER_ARCHETYPES: Readonly<Record<FrontierArchetypeId, FrontierA
       maxManaFlat: 25,
     },
     startItems: [
-      { itemId: 'pistol', equipSlot: 'Primary', label: 'Repeater Pistol', autoEquip: true, grantsTag: null },
-      { itemId: 'poisonBlowgun', equipSlot: 'Secondary', label: 'Poison Blowgun', autoEquip: false, grantsTag: null },
+      { itemId: 'shortsword', equipSlot: 'Primary', label: 'Frontier Shortsword', autoEquip: false, grantsTag: null },
+      { itemId: 'pistol', equipSlot: 'Secondary', label: 'Repeater Pistol', autoEquip: true, grantsTag: null },
+      { itemId: 'tome_poison_seed', equipSlot: 'Spellbook', label: 'Tome of Poison Seed', autoEquip: false, grantsTag: null },
     ],
     signatureAbilityId: 'ability_evasive_roll',
     signatureAbilityLabel: 'Evasive Roll',
@@ -208,6 +210,7 @@ export const FRONTIER_ARCHETYPES: Readonly<Record<FrontierArchetypeId, FrontierA
     startItems: [
       { itemId: 'spiritSwarmStaff', equipSlot: 'Primary', label: 'Spirit-Swarm Staff', autoEquip: true, grantsTag: 'HasFireball' },
       { itemId: 'shotgun', equipSlot: 'Secondary', label: 'Witching Shotgun', autoEquip: false, grantsTag: null },
+      { itemId: 'tome_frost_nova', equipSlot: 'Spellbook', label: 'Tome of Frost Nova', autoEquip: false, grantsTag: null },
     ],
     signatureAbilityId: 'ability_frost_nova',
     signatureAbilityLabel: 'Frost Nova',

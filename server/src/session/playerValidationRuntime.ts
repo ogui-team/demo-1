@@ -1,7 +1,12 @@
 import { type Vec3 } from '../sessionContracts';
 import { PHYSICS_CONSTANTS, getAbilityMovementImpulse } from '@shared/contracts';
+<<<<<<< Updated upstream
 import { resolveSkillDefinition, type SkillId } from '@shared/contracts';
 import { type PlayerState } from '../core/GameSession';
+=======
+import { resolveSkillDefinition, hasTomeForTag } from '@shared/contracts';
+import { type PlayerState } from '../core/GameSession';
+>>>>>>> Stashed changes
 import { validatePlayerRayTarget, type EntityHistoryFrame } from './combatValidationRuntime';
 import { type CollisionHistoryFrame, CollisionAuthoritySystem } from '../collision/CollisionAuthoritySystem';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
@@ -216,12 +221,23 @@ export function validateAbilityUse(
   const profile = ABILITY_VALIDATION_PROFILES[abilityId];
   if (!profile) return { accepted: false, cooldownSec: 0, manaCost: 0 };
 
+<<<<<<< Updated upstream
   // ── Weapon affinity gate ──
   // Skills declared in SKILL_DEFINITIONS may require a matching equipped weapon.
   // No class locks: anyone can equip anything, but the skill refuses without the
   // right affinity weapon in hand.
   // (affinity field not yet on SkillDefinitionEntry — gate is a no-op until authored)
   const skillDef = resolveSkillDefinition(abilityId as SkillId);
+=======
+  // ── Tome gate ──
+  // Skills declared in SKILL_DEFINITIONS may require a matching equipped tome.
+  // No class locks: anyone can equip any tome, but the skill refuses without the
+  // right tome tag in hand.
+  const skillDef = resolveSkillDefinition(abilityId as any);
+  if (skillDef?.requiredTomeTag && !hasTomeForTag(player.equipment, skillDef.requiredTomeTag)) {
+    return { accepted: false, cooldownSec: 0, manaCost: 0 };
+  }
+>>>>>>> Stashed changes
 
   // Class gate, FIRST — before mana, before cooldown, before geometry.
   //

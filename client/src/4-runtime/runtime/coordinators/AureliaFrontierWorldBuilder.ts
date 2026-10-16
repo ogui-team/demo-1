@@ -2279,6 +2279,21 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   scene.add(root);
   context.registerStaticLevelGeometryForCulling(root);
   await report('Ready', 1);
+
+  // ── Spawn the caravan wagon at Castle Gate ────────────────────────────────
+  // The King's wagon sits at Castle Gate (x:0, z:12) waiting for the player to
+  // complete "Provisions for the Road". Once frontier_supply_the_caravan is
+  // claimed, CaravanSystem.startConvoy() takes over and the wagon departs.
+  // The spawn is gated behind the quest, so calling startConvoy here is a no-op
+  // until the King authorises departure.
+  const caravanSystem = (window as any).__caravanSystem as {
+    startConvoy: (id: string, ownerId: string, waypointId?: string) => { id: string } | null;
+  } | undefined;
+  if (caravanSystem) {
+    const localId = Engine.getRuntimePlayerId?.() ?? 'local_player';
+    caravanSystem.startConvoy('convoy_1', localId, 'castle_gate');
+  }
+
   return root;
 }
 
