@@ -1,0 +1,118 @@
+/**
+ * Silkroad caravan system — shared contracts.
+ *
+ * One mapping: the client predicts convoy movement, the server validates it,
+ * and both read the same waypoint table so a client cannot teleport the wagon.
+ */
+
+/** Convoy state machine — exhaustive. Residual returns null via resolveCaravanState. */
+export type CaravanState = 'idle' | 'moving' | 'contested' | 'broken' | 'arrived';
+
+export interface CaravanWaypoint {
+  readonly id: string;
+  readonly name: string;
+  readonly x: number;
+  readonly z: number;
+  /** Interaction radius in metres — player must be within this to start/stop. */
+  readonly radius: number;
+  /** Whether this waypoint is a settlement (safe zone). */
+  readonly settlement: boolean;
+}
+
+export interface CaravanWagonStats {
+  readonly maxHp: number;
+  readonly movementSpeed: number;
+  /** Gold carried when the wagon arrives intact. */
+  readonly cargoGold: number;
+  /** XP granted to the convoy owner on arrival. */
+  readonly cargoXp: number;
+}
+
+export interface CaravanInstance {
+  readonly id: string;
+  readonly ownerId: string;
+  state: CaravanState;
+  currentWaypointIndex: number;
+  wagonHp: number;
+  wagonMaxHp: number;
+  contestedBy: string | null;
+  contestedSince: number | null;
+  /** Position in world space (render-space on client, world-space on server). */
+  x: number;
+  z: number;
+  /** Last known velocity for prediction smoothing. */
+  vx: number;
+  vz: number;
+  updatedAt: number;
+}
+
+export interface CaravanStartRequest {
+  convoyId: string;
+  ownerId: string;
+  waypointId: string;
+}
+
+export interface CaravanAttackRequest {
+  convoyId: string;
+  attackerId: string;
+  damage: number;
+}
+
+export interface CaravanLootRequest {
+  convoyId: string;
+  looterId: string;
+}
+
+/** Caravan route: Castle → Aurelia Frontier (~800-1000m). Authored once, read by both sides. */
+export const CARAVAN_ROUTE_WAYPOINTS: readonly CaravanWaypoint[] = [
+  { id: 'castle_gate', name: 'Castle Gate', x: 0, z: 0, radius: 6, settlement: true },
+  { id: 'crossroads', name: 'Crossroads', x: 300, z: 100, radius: 6, settlement: false },
+  { id: 'old_bridge', name: 'Old Bridge', x: 650, z: 180, radius: 6, settlement: false },
+  { id: 'village_outskirts', name: 'Village Outskirts', x: 850, z: 320, radius: 6, settlement: false },
+  { id: 'aurelia_frontier', name: 'Aurelia Frontier', x: 950, z: 420, radius: 8, settlement: true },
+];
+
+export const DEFAULT_WAGON_STATS: CaravanWagonStats = {
+  maxHp: 120,
+  movementSpeed: 5,
+  cargoGold: 500,
+  cargoXp: 200,
+};
+
+/** Distance at which a player can attack the wagon (melee range). */
+export const CARAVAN_ATTACK_RANGE = 3;
+
+/** Chunk size for the client-side spatial hash grid (200 m per side). */
+export const CARAVAN_CHUNK_SIZE = 200;
+
+/** Stream distance: client renders own chunk + this many neighbours in each axis. */
+export const CARAVAN_STREAM_RADIUS_CHUNKS = 1;
+
+/** Coordinate safety bound — beyond this, positions are rejected to avoid float jitter. */
+export const CARAVAN_COORD_BOUND = 5000;
+
+export function resolveWaypointById(id: string): CaravanWaypoint | null {
+  for (const w of CARAVAN_ROUTE_WAYPOINTS) {
+    if (w.id === id) return w;
+  }
+  return null;
+}
+
+export function resolveNextWaypoint(currentIndex: number): CaravanWaypoint | null {
+  const next = CARAVAN_ROUTE_WAYPOINTS[currentIndex + 1];
+  return next ?? null;
+}
+
+export function isRouteComplete(currentIndex: number): boolean {
+  return currentIndex >= CARAVAN_ROUTE_WAYPOINTS.length - 1;
+}
+
+export function distanceSquared(x1: number, z1: number, x2: number, z2: number): number {
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  return dx * dx + dz * dz;
+}
+
+export function isWithinBounds(x: number, z: number): boolean {
+  return Math.abs(x) <= CARAVAN_COORD_BOUND && Math.abs(z) <= CARAVAN_COORD_BOUND;
+}

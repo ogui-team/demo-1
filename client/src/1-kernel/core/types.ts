@@ -21,7 +21,7 @@
  * call sites.
  */
 
-import type { WorldProductionSyncPayload } from '@shared/contracts';
+import type { WorldProductionSyncPayload, ResolvedSkill, CastSkillIntent, ChatMessage, QuestView } from '@shared/contracts';
 
 // ─── Inventory Grid (canonical data shape) ───────────────────────────────────
 
@@ -802,6 +802,150 @@ export interface GameEvents {
     isReloading: boolean;
   };
 
+  /** A projectile was spawned and began flight. */
+  PROJECTILE_SPAWNED: {
+    shooterId: string;
+    projectileId: string;
+    blueprintId: string;
+    origin: { x: number; y: number; z: number };
+    direction: { x: number; y: number; z: number };
+    predicted: boolean;
+  };
+
+  /** A cluster projectile split into sub-projectiles. */
+  PROJECTILE_CLUSTER: {
+    sourceProjectileId: string;
+    clusterCount: number;
+  };
+
+  /** A projectile impacted a target or the world. */
+  PROJECTILE_HIT: {
+    shooterId: string;
+    projectileId: string;
+    blueprintId: string;
+    targetId: string;
+    point: { x: number; y: number; z: number };
+    damage: number;
+    damageType: string;
+  };
+
+  /** A skill build was resolved and cast locally (skill evolution layer). */
+  skillBuildCastResolved: {
+    entityId:  string;
+    skillId:   string;
+    skill:     ResolvedSkill;
+    intent:    CastSkillIntent;
+    locallyFired: boolean;
+  };
+
+  /** A skill cast was resolved by the server. */
+  skillCastResolved: {
+    entityId: string;
+    skillId: string;
+    skill: unknown;
+    intent: unknown;
+    locallyFired: true;
+  };
+
+  /** A tropical horror skill was activated. */
+  SKILL_ACTIVATION: {
+    skillId: string;
+    playerId: string;
+    success: boolean;
+    cooldownUntil: number;
+  };
+
+  /** A tropical horror skill effect expired. */
+  SKILL_EXPIRED: {
+    skillId: string;
+    playerId: string;
+  };
+
+  /** A caravan's state changed (idle/moving/stopped/contested). */
+  CARAVAN_STATE_CHANGED: {
+    convoyId: string;
+    ownerId: string;
+    state: string;
+    waypointId: string;
+    wagonHp: number;
+    wagonMaxHp: number;
+    x: number;
+    z: number;
+  };
+
+  /** A caravan reached a waypoint. */
+  CARAVAN_WAYPOINT_REACHED: {
+    convoyId: string;
+    ownerId: string;
+    state: string;
+    waypointId: string;
+    x: number;
+    z: number;
+  };
+
+  /** A caravan wagon took damage. */
+  CARAVAN_WAGON_DAMAGED: {
+    convoyId: string;
+    ownerId: string;
+    wagonHp: number;
+    wagonMaxHp: number;
+    x: number;
+    z: number;
+  };
+
+  /** A caravan was contested by another player. */
+  CARAVAN_CONTESTED: {
+    convoyId: string;
+    ownerId: string;
+    state: string;
+    contestedBy: string;
+    x: number;
+    z: number;
+  };
+
+  /** A caravan loot chest was spawned. */
+  CARAVAN_LOOT_SPAWNED: {
+    convoyId: string;
+    ownerId: string;
+    state: string;
+    gold: number;
+    x: number;
+    z: number;
+  };
+
+  /** A caravan was resolved (completed/cancelled). */
+  CARAVAN_RESOLVED: {
+    convoyId: string;
+    ownerId: string;
+    state: string;
+    wagonHp: number;
+    wagonMaxHp: number;
+    x: number;
+    z: number;
+  };
+
+  /** Chat history sync packet received from the server. */
+  CHAT_HISTORY_SYNC: {
+    messages: ChatMessage[];
+  };
+
+  /** A quest state changed. */
+  QUEST_STATE: {
+    quests: QuestView[];
+  };
+
+  /** A social mechanic was activated by a player. */
+  SOCIAL_MECHANIC_ACTIVATED: {
+    mechanicId: string;
+    playerId: string;
+    success: boolean;
+    cooldownUntil: number;
+    x: number;
+    z: number;
+    range: number;
+    durationSeconds: number;
+  };
+
   /** Manual reload key pressed for currently selected toolbar item. */
   manual_reload_requested: {
     playerId: EntityID;
@@ -830,6 +974,22 @@ export interface GameEvents {
     entityId:  EntityID;
     shield:    number;
     maxShield: number;
+  };
+
+  /** Chat input focus changed (enter/exit pointer lock). */
+  CHAT_FOCUS_CHANGED: {
+    focused: boolean;
+  };
+
+  /** A chat message was received and added to the local message buffer. */
+  CHAT_MESSAGE_RECEIVED: {
+    message: {
+      readonly id: string;
+      readonly sender: string;
+      readonly channel: 'global' | 'local' | 'system';
+      readonly text: string;
+      readonly timestamp: number;
+    };
   };
 
   /**

@@ -28,6 +28,7 @@ export interface GameplayEvent {
    * hit is about a mob that no longer exists".
    */
   mobHit?: { mobIndex: number; mobGeneration: number; mobDistance: number; damage: number };
+  skillProgress?: { skillId: string; newLevel: number; newPoints: number; newXp: number };
 }
 
 export interface PlayerMovementIntent {

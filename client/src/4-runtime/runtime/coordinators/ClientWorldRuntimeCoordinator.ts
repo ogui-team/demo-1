@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCamera } from '@engine/2-systems/render/Camera';
+import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
 // The spawn-resolver installer lives on the facade but is a WORLD concern, so it
 // is imported by name rather than reached for through the namespace — and the
 // namespace import above would otherwise be the only way to reach it, which is
@@ -111,6 +112,7 @@ import {
 import { buildAureliaFrontierWorld } from './AureliaFrontierWorldBuilder';
 import { AureliaEnvironmentController } from './AureliaEnvironmentController';
 import { AtmosphericSkyCoordinator } from "@engine/2-systems/render/sky/AtmosphericSkyCoordinator";
+import { WeatherSystem } from '@engine/2-systems/render/weather/WeatherSystem';
 import { AureliaZoneEditor } from '../../editor/AureliaZoneEditor';
 import { EditorOverlayVisibility } from '../../editor/EditorOverlayVisibility';
 import {
@@ -370,6 +372,13 @@ export class ClientWorldRuntimeCoordinator {
     getScene: () => Engine.getEngineScene(),
     getCamera,
   });
+  /**
+   * Viewport-local precipitation (rain / snow). Created per Aurelia build and
+   * disposed with the level, so weather never survives a world teardown and
+   * never paints over the menu or another map.
+   */
+  private weatherSystem: WeatherSystem | null = null;
+  private weatherDisposer: (() => void) | null = null;
   /**
    * Projects Aurelia's authored zones into the ECS as editable entities with
    * ground rings, so a zone can be selected, moved, and re-tuned without
@@ -692,6 +701,7 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   dispose(): void {
+    this.uninstallWeatherSystem();
     if (this.atmosphericSky && !this.atmosphericSky.isDisposed()) {
       this.atmosphericSky.dispose();
     }
@@ -1295,6 +1305,11 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   clearActiveLevel(): void {
+    // Precipitation belongs to the level that is going away; remove it before
+    // the meshes it draws on disappear so nothing keeps painting over the
+    // empty scene.
+    this.uninstallWeatherSystem();
+
     // Drop the zone projections first: their entities are `serialize: true`, so
     // a later buffer restore would otherwise stack a second set of zone rows on
     // top of the ones already restored from the snapshot.
@@ -2008,6 +2023,11 @@ export class ClientWorldRuntimeCoordinator {
     // environment settings on top, otherwise building or restoring the world
     // silently resets darkness and visibility back to noon.
     this.environmentController.reapply();
+    // Viewport precipitation: snow above the snow line, rain below. Region is
+    // derived from the terrain height under the player, so the high ridges
+    // snow while the lowlands rain. Installed after the environment so fog and
+    // precipitation are configured together; torn down with the level.
+    this.installWeatherSystem();
     // Project the authored zones into the ECS so they are visible and editable
     // in the editor. Done after the level is mounted so the rings can be
     // parented under it and torn down with it.
@@ -2028,6 +2048,44 @@ export class ClientWorldRuntimeCoordinator {
     this.setActiveLevelGroup(mounted);
     this.markLaunchStep('aurelia:build:mounted');
     return mounted;
+  }
+
+  /**
+   * Installs viewport rain/snow for the Aurelia frontier. The emitter origin
+   * follows the camera every frame; region (snow vs rain) is derived from the
+   * terrain height under the player, so the high ridges snow while the
+   * lowlands rain. Disposed with the level via `uninstallWeatherSystem`.
+   */
+  private installWeatherSystem(): void {
+    this.uninstallWeatherSystem();
+    const scene = Engine.getEngineScene();
+    const camera = Engine.getEngineCamera();
+    if (!scene || !camera) return;
+
+    this.weatherSystem = new WeatherSystem({
+      scene,
+      camera,
+      getPlayerPosition: () => {
+        const entity = this.getLocalPlayerEntity?.();
+        const pos = entity?.getPosition?.();
+        return pos ? { x: pos.x, y: pos.y, z: pos.z } : null;
+      },
+      getTerrainHeight: (x, z) => TerrainHeightProvider.sample(x, z),
+      snowThreshold: 30,
+    });
+
+    this.weatherDisposer = this.weatherSystem.attach((cb) => onUpdate(cb));
+  }
+
+  /**
+   * Removes the weather emitters from the scene and stops the per-frame pump.
+   * Called on every level teardown so precipitation cannot outlive its world.
+   */
+  private uninstallWeatherSystem(): void {
+    this.weatherDisposer?.();
+    this.weatherDisposer = null;
+    this.weatherSystem?.dispose();
+    this.weatherSystem = null;
   }
 
   /**

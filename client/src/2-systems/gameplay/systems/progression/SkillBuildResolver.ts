@@ -61,7 +61,7 @@ export function resolveBuild(
     return { error: validation, skill: emptyResolved(definition) };
   }
 
-  const lvl = Math.max(1, Math.min(progress.level, definition.progression.maxLevel));
+  const lvl = Math.max(1, Math.min(progress.level, definition.maxLevel));
   const base = definition.base;
   const del = definition.delivery;
 

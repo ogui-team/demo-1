@@ -149,7 +149,7 @@ export function castSkill(
   }
 
   // Event für andere Systeme (HUD, VFX, etc.).
-  gameBus.emit('skillCastResolved', {
+  gameBus.emit('skillBuildCastResolved', {
     entityId: deps.casterId,
     skillId: intent.skillId,
     skill,

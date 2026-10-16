@@ -1,0 +1,257 @@
+/**
+ * ChatWindow — bottom-left chat panel for global/LFG/local/system messages.
+ *
+ * Renders user text via `textContent` only (never `innerHTML`) to prevent XSS.
+ * Works with ChatSystem for focus/pointer-lock integration.
+ *
+ * Layer: 4-runtime. Imports from 2-systems and @shared/contracts.
+ */
+
+import type { ChatMessage, ChatChannel } from '@shared/contracts';
+import { htmlEscape } from '@shared/contracts';
+
+const Z_INDEX = '8700';
+
+const STYLE = {
+  container: [
+    'position:fixed',
+    'left:16px',
+    'bottom:140px',
+    'width:min(360px,90vw)',
+    'max-height:45vh',
+    'display:flex',
+    'flex-direction:column',
+    'z-index:' + Z_INDEX,
+    'pointer-events:auto',
+  ].join(';'),
+  panel: [
+    'background:rgba(14,13,11,0.88)',
+    'border:1px solid #3a3228',
+    'color:#efe4c8',
+    'font-family:Georgia,serif',
+    'font-size:12px',
+    'padding:10px',
+    'overflow-y:auto',
+    'display:flex',
+    'flex-direction:column-reverse',
+    'gap:6px',
+    'pointer-events:auto',
+  ].join(';'),
+  inputBar: [
+    'display:flex',
+    'gap:6px',
+    'margin-top:8px',
+    'pointer-events:auto',
+  ].join(';'),
+  input: [
+    'flex:1',
+    'background:rgba(0,0,0,0.5)',
+    'border:1px solid #5a4a38',
+    'color:#efe4c8',
+    'padding:6px 8px',
+    'font-family:Georgia,serif',
+    'font-size:12px',
+    'outline:none',
+    'pointer-events:auto',
+  ].join(';'),
+  channelBtn: [
+    'padding:6px 10px',
+    'background:#3a3228',
+    'border:1px solid #5a4a38',
+    'color:#f2d06b',
+    'font-family:Georgia,serif',
+    'font-size:11px',
+    'cursor:pointer',
+    'pointer-events:auto',
+  ].join(';'),
+  channelBtnActive: 'background:#5c4322;border-color:#8a6a32;',
+  channelBtnGlobal: 'background:#3a2a40;border-color:#5a4a78;color:#d0b8ff;',
+  channelBtnLocal: 'background:#2a3a32;border-color:#4a5a58;color:#a8e0d0;',
+  sender: 'color:#f2d06b;font-weight:bold;margin-right:6px;',
+  text: 'white-space:pre-wrap;word-break:break-word;',
+  system: 'color:#a8b8c8;font-style:italic;',
+  local: 'color:#a8e0d0;',
+  global: 'color:#f2d06b;',
+  timestamp: 'color:#6a5a42;font-size:10px;margin-right:6px;',
+  toggleHint: [
+    'margin-top:6px',
+    'font-size:10px',
+    'color:#7a6a52',
+    'text-align:center',
+    'pointer-events:none',
+  ].join(';'),
+} as const;
+
+interface ChatWindowPorts {
+  /** Send a chat message to the server. */
+  sendChat: (channel: ChatChannel, text: string) => void;
+  /** Toggle chat focus (called by Enter key). */
+  toggleFocus: () => void;
+  /** Is the chat currently focused? */
+  isFocused: () => boolean;
+}
+
+/**
+ * Render user-provided text via textContent only — never innerHTML.
+ * HTML was escaped on ingest (server-side htmlEscape), but rendering via
+ * textContent makes XSS impossible even if a bad string slips through.
+ */
+function renderMessage(el: HTMLDivElement, message: ChatMessage): void {
+  const channelClass = message.channel === 'system' ? 'system' : message.channel === 'local' ? 'local' : 'global';
+
+  const ts = new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  const tsSpan = document.createElement('span');
+  tsSpan.className = 'ts';
+  tsSpan.textContent = ts;
+  tsSpan.style.cssText = STYLE.timestamp;
+
+  const senderSpan = document.createElement('span');
+  senderSpan.className = 'sender';
+  senderSpan.textContent = message.sender;
+  senderSpan.style.cssText = STYLE.sender;
+
+  const textDiv = document.createElement('div');
+  textDiv.className = 'text';
+  textDiv.textContent = message.text; // textContent only — XSS impossible
+  textDiv.style.cssText = STYLE.text + ' ' + STYLE[channelClass as keyof typeof STYLE];
+
+  el.appendChild(tsSpan);
+  el.appendChild(senderSpan);
+  el.appendChild(textDiv);
+}
+
+export class ChatWindow {
+  private root: HTMLDivElement | null = null;
+  private panel: HTMLDivElement | null = null;
+  private input: HTMLInputElement | null = null;
+  private visible = true;
+  private focused = false;
+  private channel: ChatChannel = 'global';
+  private disposed = false;
+
+  constructor(private readonly ports: ChatWindowPorts) {
+    this.build();
+  }
+
+  private build(): void {
+    if (this.disposed) return;
+
+    this.root = document.createElement('div');
+    this.root.className = 'chat-window';
+    this.root.style.cssText = STYLE.container;
+
+    this.panel = document.createElement('div');
+    this.panel.className = 'chat-panel';
+    this.panel.style.cssText = STYLE.panel;
+
+    this.input = document.createElement('input');
+    this.input.type = 'text';
+    this.input.placeholder = `Enter to chat (${this.channel})`;
+    this.input.style.cssText = STYLE.input;
+    this.input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const value = this.input!.value;
+        this.input!.value = '';
+        this.ports.sendChat(this.channel, value);
+        this.ports.toggleFocus();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.input!.value = '';
+        this.ports.toggleFocus();
+      }
+    });
+    this.input.addEventListener('focus', () => {
+      this.focused = true;
+    });
+    this.input.addEventListener('blur', () => {
+      this.focused = false;
+    });
+
+    const inputBar = document.createElement('div');
+    inputBar.className = 'chat-input-bar';
+    inputBar.style.cssText = STYLE.inputBar;
+
+    const channelBtn = document.createElement('button');
+    channelBtn.type = 'button';
+    channelBtn.textContent = this.channel.toUpperCase();
+    channelBtn.style.cssText = STYLE.channelBtn + ' ' + this.channelBtnStyle();
+    channelBtn.addEventListener('click', () => {
+      this.channel = this.channel === 'global' ? 'local' : 'global';
+      channelBtn.textContent = this.channel.toUpperCase();
+      channelBtn.style.cssText = STYLE.channelBtn + ' ' + this.channelBtnStyle();
+      if (this.input) {
+        this.input.placeholder = `Enter to chat (${this.channel})`;
+      }
+    });
+
+    const hint = document.createElement('div');
+    hint.textContent = 'Enter to send • Escape to cancel';
+    hint.style.cssText = STYLE.toggleHint;
+
+    inputBar.appendChild(channelBtn);
+    inputBar.appendChild(this.input);
+    this.root.appendChild(this.panel);
+    this.root.appendChild(inputBar);
+    this.root.appendChild(hint);
+
+    document.body.appendChild(this.root);
+  }
+
+  private channelBtnStyle(): string {
+    if (this.channel === 'global') return STYLE.channelBtnGlobal;
+    if (this.channel === 'local') return STYLE.channelBtnLocal;
+    return '';
+  }
+
+  /** Append a message to the chat window. */
+  appendMessage(message: ChatMessage): void {
+    if (!this.panel) return;
+    const el = document.createElement('div');
+    el.className = 'chat-message';
+    renderMessage(el, message);
+    this.panel.appendChild(el);
+    this.panel.scrollTop = this.panel.scrollHeight;
+  }
+
+  /** Set input value (used by tests). */
+  setInputValue(value: string): void {
+    if (this.input) this.input.value = value;
+  }
+
+  /** Focus the chat input. */
+  focusInput(): void {
+    this.input?.focus();
+  }
+
+  /** Blur the chat input. */
+  blurInput(): void {
+    this.input?.blur();
+  }
+
+  /** Toggle window visibility. */
+  toggleWindow(): void {
+    this.visible = !this.visible;
+    if (this.root) this.root.style.display = this.visible ? 'flex' : 'none';
+  }
+
+  /** Set window visibility. */
+  setWindowVisible(visible: boolean): void {
+    this.visible = visible;
+    if (this.root) this.root.style.display = visible ? 'flex' : 'none';
+  }
+
+  /** Dispose — remove from DOM. */
+  dispose(): void {
+    this.disposed = true;
+    if (this.root && this.root.parentNode) {
+      this.root.parentNode.removeChild(this.root);
+    }
+    this.root = null;
+    this.panel = null;
+    this.input = null;
+  }
+}

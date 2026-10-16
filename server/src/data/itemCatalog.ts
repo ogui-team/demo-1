@@ -161,6 +161,92 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#102016', symbol: 'PBG',
   },
 
+  // ── Skill Tomes ─────────────────────────────────────────────────────────────
+  // Tomes are findable books that grant the right to cast a specific skill.
+  // A player holding a tome in equipment may cast the skill, regardless of class.
+  // Tomes are NOT equipment in the wearable sense — they simply live in the
+  // player's inventory/equipment array when carried.
+  {
+    id: 'tome_fireball', label: 'Tome of Fireball', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A scorched leather book. Grants the right to cast Fireball.',
+    stats: {},
+    color: '#4a1a1a', symbol: 'FB',
+  },
+  {
+    id: 'tome_storm', label: 'Tome of Storm', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Pages humming with static. Grants the right to cast Storm.',
+    stats: {},
+    color: '#1a2a4a', symbol: 'ST',
+  },
+  {
+    id: 'tome_shadow_clone', label: 'Tome of Shadow Clone', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Ink-black pages that seem to move. Grants the right to cast Shadow Clone.',
+    stats: {},
+    color: '#1a1a2a', symbol: 'SC',
+  },
+  {
+    id: 'tome_poison_seed', label: 'Tome of Poison Seed', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A seed pressed between parchment. Grants the right to cast Poison Seed.',
+    stats: {},
+    color: '#1a3a1a', symbol: 'PS',
+  },
+  {
+    id: 'tome_laser_bolt', label: 'Tome of Laser Bolt', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A prism-bound treatise. Grants the right to cast Laser Bolt.',
+    stats: {},
+    color: '#3a1a4a', symbol: 'LB',
+  },
+  {
+    id: 'tome_root_grasp', label: 'Tome of Root Grasp', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Roots woven into vellum. Grants the right to cast Root Grasp.',
+    stats: {},
+    color: '#2a3a1a', symbol: 'RG',
+  },
+  {
+    id: 'tome_snowstorm', label: 'Tome of Snowstorm', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Frost-rimed pages. Grants the right to cast Snowstorm.',
+    stats: {},
+    color: '#1a3a4a', symbol: 'SS',
+  },
+  {
+    id: 'tome_spirit_walk', label: 'Tome of Spirit Walk', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Translucent vellum that fades at the edges. Grants the right to cast Spirit Walk.',
+    stats: {},
+    color: '#3a1a3a', symbol: 'SW',
+  },
+  {
+    id: 'tome_curse_of_one', label: 'Tome of Curse of One', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A single page written in blood. Grants the right to cast Curse of One.',
+    stats: {},
+    color: '#4a0a0a', symbol: 'CO',
+  },
+  {
+    id: 'tome_frost_nova', label: 'Tome of Frost Nova', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Ice-rimed vellum that crackles when touched. Grants the right to cast Frost Nova.',
+    stats: {},
+    color: '#1a3a4a', symbol: 'FN',
+  },
+
+  // ── Soulstone ───────────────────────────────────────────────────────────────
+  // Currency item used to enhance tomes. One soulstone = one enhancement level.
+  {
+    id: 'soulstone', label: 'Soulstone', type: 'misc',
+    gridW: 1, gridH: 1, maxStack: 99,
+    description: 'A pulsing crystal shard. Used to enhance skill tomes.',
+    stats: {},
+    color: '#8800ff', symbol: 'SS',
+  },
+
   // ── Armor ─────────────────────────────────────────────────────────────────
   // `equipment` is what separates these from the coarse `type: 'armor'` the rest
   // of the catalog still uses. Two pieces share that type and occupy different

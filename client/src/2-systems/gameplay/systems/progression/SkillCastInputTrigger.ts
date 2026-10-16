@@ -1,0 +1,93 @@
+/**
+ * SkillCastInputTrigger — übersetzt linken Mausklick (mit aktiver Tome im
+ * Toolbar-Slot) in einen `castSkill()`-Aufruf.
+ *
+ * Der PlayController (4-runtime) ruft `tryCastFromPointer()` in seinem
+ * `handlePointerDown` auf. Der Trigger selbst bleibt in 2-systems und kennt
+ * nur Callbacks für Toolbar, AbilitySystem und Netzwerk — keine Layer-Verstöße.
+ */
+
+import type { CastSkillIntent, EvolutionGraph, ResolvedSkill, SkillDefinition, SkillDefinitionEntry, SkillId, SkillProgress } from '@shared/contracts';
+import { TOME_TAG_TO_SKILL_ID } from '@shared/contracts';
+import { resolveBuild } from './SkillBuildResolver';
+import { castSkill } from './SkillCastNetworkAdapter';
+
+export interface SkillCastInputTriggerDeps {
+  /** Holt den lokalen Skill-Progress. */
+  getSkillProgress: (skillId: SkillId) => SkillProgress | undefined;
+  /** Holt die Skill-Definition (aus shared-contracts SKILL_DEFINITIONS). */
+  getSkillDefinition: (skillId: SkillId) => SkillDefinitionEntry | null;
+  /** Holt den Evolutionsgraph. */
+  getEvolutionGraph: (skillId: SkillId) => EvolutionGraph | null;
+  /** Führt den Cast im AbilitySystem aus. Gibt true bei Erfolg. */
+  activateResolvedSkill: (
+    casterId: string,
+    resolved: ResolvedSkill,
+    origin: { readonly x: number; readonly y: number; readonly z: number },
+    direction: { readonly x: number; readonly y: number; readonly z: number },
+    layerMask?: string[],
+  ) => boolean;
+  /** Sendet den Intent an den Server (optional, für SP bleibt null). */
+  sendIntent?: (intent: CastSkillIntent) => void;
+  /** Entity-ID des lokalen Spielers (getter, da sich bei Rebind ändert). */
+  getCasterId: () => string;
+  /** Liefert den aktuell aktiven Toolbar-Slot (itemId). */
+  getActiveToolbarSlot: () => { readonly itemId: string | null } | null;
+  /** Kameraposition als Cast-Origin. */
+  getOrigin: () => { readonly x: number; readonly y: number; readonly z: number };
+  /** Kamerarichtung als Cast-Direction. */
+  getDirection: () => { readonly x: number; readonly y: number; readonly z: number };
+}
+
+export class SkillCastInputTrigger {
+  private readonly deps: SkillCastInputTriggerDeps;
+
+  constructor(deps: SkillCastInputTriggerDeps) {
+    this.deps = deps;
+  }
+
+  /**
+   * Versucht, den Skill der im aktiven Toolbar-Slot liegenden Tome zu casten.
+   * Gibt true zurück, wenn ein Cast ausgelöst wurde (lokal abgefeuert).
+   */
+  tryCastFromPointer(): boolean {
+    const slot = this.deps.getActiveToolbarSlot();
+    if (!slot?.itemId) return false;
+
+    const skillId = TOME_TAG_TO_SKILL_ID[slot.itemId as any];
+    if (!skillId) return false; // Keine Tome im aktiven Slot → kein Cast
+
+    const definition = this.deps.getSkillDefinition(skillId);
+    if (!definition) return false;
+
+    const progress = this.deps.getSkillProgress(skillId);
+    if (!progress) return false;
+
+    const graph = this.deps.getEvolutionGraph(skillId);
+    const { skill, error } = resolveBuild(definition as SkillDefinition, progress, graph?.nodes ?? [], graph?.milestones ?? []);
+
+    if (error) {
+      console.debug(`[SkillCastInputTrigger] ${skillId}: ${error}`);
+      return false;
+    }
+
+    const origin = this.deps.getOrigin();
+    const direction = this.deps.getDirection();
+
+    const result = castSkill(
+      {
+        casterId: this.deps.getCasterId(),
+        getSkillDefinition: () => definition,
+        getSkillProgress: () => progress,
+        getEvolutionGraph: () => graph ?? null,
+        activateResolvedSkill: this.deps.activateResolvedSkill,
+        sendIntent: this.deps.sendIntent,
+      },
+      { skillId },
+      origin,
+      direction,
+    );
+
+    return result.locallyFired;
+  }
+}

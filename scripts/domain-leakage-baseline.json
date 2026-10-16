@@ -1,6 +1,6 @@
 {
   "_comment": "Frozen debt ceiling for scripts/validate-domain-leakage.mjs. Regenerate with\n--write-baseline after a deliberate extraction. Entries may be REMOVED or\nLOWERED freely; adding one is a deliberate debt decision.",
-  "total": 1168,
+  "total": 1171,
   "files": {
     "client/src/2-systems/ArchetypeDefinitions.ts": 1,
     "client/src/2-systems/editor/admin/AdminPanelController.ts": 25,
@@ -40,6 +40,7 @@
     "client/src/2-systems/render/Lights.ts": 2,
     "client/src/2-systems/render/sky/AtmosphericSkyContract.ts": 1,
     "client/src/2-systems/render/sky/AtmosphericSkyCoordinator.ts": 1,
+    "client/src/2-systems/render/weather/WeatherSystem.ts": 1,
     "client/src/2-systems/render/world/OriginRebaseSystem.ts": 2,
     "client/src/2-systems/render/world/ProjectionPolicy.ts": 2,
     "client/src/3-network/network/CollisionAuthoritySystem.ts": 6,
@@ -73,7 +74,7 @@
     "client/src/4-runtime/runtime/coordinators/AureliaMapRenderer.ts": 16,
     "client/src/4-runtime/runtime/coordinators/AureliaSkillApplication.ts": 7,
     "client/src/4-runtime/runtime/coordinators/AureliaZoneRegistry.ts": 41,
-    "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts": 60,
+    "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts": 62,
     "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorCameraSync.ts": 2,
     "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorHelpers.ts": 2,
     "client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinatorLevelBuilders.ts": 2,

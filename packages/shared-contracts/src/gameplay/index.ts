@@ -5,6 +5,12 @@ export * from './archetypes';
 // truth. The ability VALIDATION tables stay duplicated in the server, which is
 // a different question — see ability-movement.ts.
 export * from './ability-movement';
+export * from './chat';
+export * from './skillBuild';
+export * from './projectiles';
+export * from './social-mechanics';
+export * from './tropical-horror-skills';
+export * from './caravan';
 export * from './constants';
 export * from './entity';
 // Enemy VARIANT identity only — one union, one list. The zone roster, the pack
