@@ -973,9 +973,6 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // because `EngineBootstrapCore` creates it before anything here runs — a
   // missing group would mean the engine was never initialised, and `!` on
   // `getEngineScene()` two lines up has already asserted that.
-  const engineScene = Engine.getEngineScene()!;
-  const entityRootGroup = engineScene.getObjectByName("entityRoot") as THREE.Group | undefined;
-  const entityRoot: THREE.Object3D = entityRootGroup ?? engineScene;
   scriptedLevelSystem = new ScriptedLevelSystem({
     scene: entityRoot,
     prefabSystem,
@@ -2685,7 +2682,7 @@ const report = {
   // bodies into — two different things, and the presenter declares both.
   const frontierPackPresenter = new FrontierPackPresenter({
     scene: engineScene,
-    entityRoot: entityRootGroup,
+    entityRoot: entityRoot,
   });
   runtimeTeardownRegistry.register(frontierPackPresenter);
   // `MultiplayerClient.on` returns void, so the listener has to be torn down by

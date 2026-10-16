@@ -374,7 +374,7 @@ vignetteIntensity: 0.0,
       }
 
       return {
-        fps: frameCount > 0 ? 60 : 0,
+        fps: renderDiagnostics.frameTimeMs > 0 ? 60 : 0,
         renderTickMs: Number(renderDiagnostics.frameTimeMs ?? 0),
         simulationTickMs: lastKernelTickMs,
         totalEntities: entityManager.getEntityCount(),
@@ -1171,7 +1171,7 @@ engineController.registerSystems({
   if (playerCreatedUnsub) cleanupCallbacks.push(playerCreatedUnsub);
 
   const keydownHandler = (event: KeyboardEvent) => {
-    if (e.key.toLowerCase() === 'g' && isUnmodifiedKey(event)) {
+    if (event.key.toLowerCase() === 'g' && isUnmodifiedKey(event)) {
       console.log('[Engine] G key pressed - toggling graphics pipeline');
       useCrunchyModernPipeline = !useCrunchyModernPipeline;
       event.preventDefault();
@@ -1182,7 +1182,10 @@ engineController.registerSystems({
     // features, one key, no error anywhere. This is a debug binding; the
     // skill tree is a player feature; the debug one moves.
     if (event.shiftKey && isTorchToggleKey(event)) {
+    }
+  };
   cleanupCallbacks.push(() => window.removeEventListener('keydown', keydownHandler));
+  window.addEventListener('keydown', keydownHandler);
 
   mountGlobalDebugTools(
     (count: number) => {
