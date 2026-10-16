@@ -374,7 +374,7 @@ vignetteIntensity: 0.0,
       }
 
       return {
-        fps: frameCount > 0 ? 60 : 0,
+        fps: renderDiagnostics.frameTimeMs > 0 ? 60 : 0,
         renderTickMs: Number(renderDiagnostics.frameTimeMs ?? 0),
         simulationTickMs: lastKernelTickMs,
         totalEntities: entityManager.getEntityCount(),
