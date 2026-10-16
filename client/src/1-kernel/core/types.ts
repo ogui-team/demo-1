@@ -21,11 +21,7 @@
  * call sites.
  */
 
-<<<<<<< Updated upstream
 import type { WorldProductionSyncPayload, ResolvedSkill, CastSkillIntent, ChatMessage, QuestView } from '@shared/contracts';
-=======
-import type { ChatMessage, CastSkillIntent, ResolvedSkill, QuestView, WorldProductionSyncPayload } from '@shared/contracts';
->>>>>>> Stashed changes
 
 // ─── Inventory Grid (canonical data shape) ───────────────────────────────────
 

@@ -163,16 +163,9 @@ export const ITEM_CATALOG: CatalogItem[] = [
 
   // ── Skill Tomes ─────────────────────────────────────────────────────────────
   // Tomes are findable books that grant the right to cast a specific skill.
-<<<<<<< Updated upstream
   // A player holding a tome in equipment may cast the skill, regardless of class.
   // Tomes are NOT equipment in the wearable sense — they simply live in the
   // player's inventory/equipment array when carried.
-=======
-  // A player holding `tome_fireball` in equipment may cast the fireball skill,
-  // regardless of class. Tomes are the key; skill XP/level is separate.
-  // They are NOT equipment in the wearable sense — no `equipment` field — they
-  // simply live in the player's equipment array when carried/read.
->>>>>>> Stashed changes
   {
     id: 'tome_fireball', label: 'Tome of Fireball', type: 'misc',
     gridW: 1, gridH: 2, maxStack: 1,
@@ -244,7 +237,6 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#1a3a4a', symbol: 'FN',
   },
 
-<<<<<<< Updated upstream
   // ── Soulstone ───────────────────────────────────────────────────────────────
   // Currency item used to enhance tomes. One soulstone = one enhancement level.
   {
@@ -254,9 +246,6 @@ export const ITEM_CATALOG: CatalogItem[] = [
     stats: {},
     color: '#8800ff', symbol: 'SS',
   },
-
-=======
->>>>>>> Stashed changes
   // ── Armor ─────────────────────────────────────────────────────────────────
   // `equipment` is what separates these from the coarse `type: 'armor'` the rest
   // of the catalog still uses. Two pieces share that type and occupy different
