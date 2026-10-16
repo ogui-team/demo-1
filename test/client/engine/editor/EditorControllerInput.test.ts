@@ -65,4 +65,30 @@ describe('Editor camera input', () => {
     controller.update(0.1)
     expect(state.applySnapshot).toHaveBeenLastCalledWith({ position: { x: 0, y: 0, z: 0 } }, 'editor')
   })
+
+  it('clamps flycam X/Z to the world barrier when flying out of bounds', () => {
+    controller.handlePointerDown(new MouseEvent('mousedown', { button: 2 }))
+    state.camera.rotation.set(0, 0, 0)
+    controller.handleKeyDown(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW' }))
+    // Push far beyond the barrier: 20 m/s * 1000 frames of 0.1s = 2000 m, well beyond 4892
+    for (let i = 0; i < 1000; i++) controller.update(0.1)
+    const calls = state.applySnapshot.mock.calls
+    const last = calls[calls.length - 1]
+    expect(last[0].position.x).toBeLessThanOrEqual(4892)
+    expect(last[0].position.x).toBeGreaterThanOrEqual(-4892)
+    expect(last[0].position.z).toBeLessThanOrEqual(4892)
+    expect(last[0].position.z).toBeGreaterThanOrEqual(-4892)
+  })
+
+  it('does not clamp flycam when inside the world barrier', () => {
+    controller.handlePointerDown(new MouseEvent('mousedown', { button: 2 }))
+    state.camera.rotation.set(0, 0, 0)
+    controller.handleKeyDown(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW' }))
+    controller.update(0.1)
+    const calls = state.applySnapshot.mock.calls
+    const last = calls[calls.length - 1]
+    // Moving forward from origin along -Z by 0.8 m should not trigger clamping
+    expect(last[0].position.z).toBeGreaterThan(-1)
+    expect(last[0].position.z).toBeLessThan(0)
+  })
 })

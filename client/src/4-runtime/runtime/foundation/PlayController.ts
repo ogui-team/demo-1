@@ -22,6 +22,15 @@ import {
   decayTrauma,
 } from './TraumaShake';
 import {
+  consumeJump,
+  registerMovementTechniques,
+  applyAirReset,
+  setGrounded,
+  type MovementTechnique,
+} from '@engine/2-systems/gameplay/systems/movement';
+import { SkillCastInputTrigger, getSkillProgression } from '@engine/2-systems/gameplay/systems/progression';
+import { resolveSkillDefinition, resolveEvolutionGraph, TOME_TAG_TO_SKILL_ID } from '@shared/contracts';
+import {
   getBinding,
   isActionBindingActive,
   keyForCode,
@@ -262,6 +271,13 @@ export class PlayController {
   private readonly flyBoostMultiplier = 4;
   /** Vertical velocity, integrated so climb and descent have real inertia. */
   private flyVerticalVelocity = 0;
+  private _movementTechniquesRegistered = false;
+  private _movementTechniques: MovementTechnique[] = [
+    { id: 'double-jump', name: 'Double Jump', maxJumps: 2, airDashForce: 12, airPushForce: 8, airwalkEnabled: true },
+    { id: 'air-push', name: 'Air Push', airDashForce: 12, airPushForce: 8 },
+  ];
+  /** Live cast trigger — wired in constructor. Null until dependencies exist. */
+  private _skillCastTrigger: SkillCastInputTrigger | null = null;
   private getCursorTarget(): HTMLElement | null {
     if (this.canvas instanceof HTMLElement && this.canvas.isConnected) {
       return this.canvas;
@@ -433,6 +449,28 @@ export class PlayController {
       // Coarse touch uses on-screen look controls instead of pointer lock.
       this.enableMouseLock = false;
     }
+
+    // ── Skill cast trigger ──
+    // Left-click with an active skill tome in the toolbar fires the tome's
+    // skill through AbilitySystem (validated server-side in multiplayer).
+    const toolbar = Engine.getToolbarSystem();
+    const abilitySystem = Engine.getGasAbilitySystem();
+    this._skillCastTrigger = new SkillCastInputTrigger({
+      getCasterId: () => this.boundEntityId ?? '',
+      getSkillProgress: (skillId) => getSkillProgression().get(skillId),
+      getSkillDefinition: (skillId) => resolveSkillDefinition(skillId),
+      getEvolutionGraph: (skillId) => resolveEvolutionGraph(skillId),
+      activateResolvedSkill: (casterId, resolved, origin, direction, layerMask) =>
+        abilitySystem?.activateResolvedSkill(casterId, resolved, origin, direction, layerMask) ?? false,
+      sendIntent: undefined, // Server send wired via gameBus 'use_ability' in GameplayCommands
+      getActiveToolbarSlot: () => toolbar?.getActiveSlot() ?? null,
+      getOrigin: () => this.camera ? { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z } : { x: 0, y: 0, z: 0 },
+      getDirection: () => {
+        const dir = new THREE.Vector3();
+        this.camera?.getWorldDirection(dir);
+        return { x: dir.x, y: dir.y, z: dir.z };
+      },
+    });
     this.lifecycleDisposers.push(
       gameBus.on('ENGINE_RESET', () => {
         this.bind(null);
@@ -837,6 +875,13 @@ export class PlayController {
       reconciliationPositionOverride,
       timestamp: Engine.time.now(),
     });
+
+    // Jump consumed client-side so the MovementTechniqueSystem knows the player
+    // spent a jump this frame. The server re-validates independently.
+    if (movementInput.jump && this.boundEntityId) {
+      consumeJump(this.boundEntityId);
+    }
+
     if (reconciliationPositionOverride) {
       this.reconciliationPositionOverride = null;
     }
@@ -959,6 +1004,13 @@ export class PlayController {
       return false;
     }
     
+    // ─ SKILL CAST: Left-click with an active skill tome fires the skill ─
+    if (e.button === 0 && this.mouseLocked && this._skillCastTrigger) {
+      if (this._skillCastTrigger.tryCastFromPointer()) {
+        return true; // Consumed by skill cast
+      }
+    }
+
     // ─ POINTER-LOCK: Try to acquire lock on first click, but don't block combat input ─
     if (e.button === 0 && this.enableMouseLock && !this.mouseLocked) {
       this.dragLookActive = true;
@@ -1159,6 +1211,12 @@ export class PlayController {
     if (entityId !== null) {
       this.isPlayActive = true;
       this.subscribeLocalPlayerHits();
+      if (!this._movementTechniquesRegistered) {
+        registerMovementTechniques(entityId, this._movementTechniques);
+        this._movementTechniquesRegistered = true;
+      } else {
+        registerMovementTechniques(entityId, this._movementTechniques);
+      }
     }
     gameBus.emit('stateMutation', {
       source: 'PlayController',

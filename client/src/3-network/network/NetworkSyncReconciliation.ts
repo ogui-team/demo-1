@@ -85,6 +85,7 @@ export function readSnapshotMovementSpeed(
 export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapshot): void {
   context.lastAppliedSnapshotTick = snapshot.tick;
   context.lastServerTick = snapshot.tick;
+  context.updateServerClockOffset(snapshot.timestamp);
   const appliedIds: string[] = [];
   const expectedLocalPlayerId = context.networkManager.getLocalPlayerId();
   if (expectedLocalPlayerId && context.localPlayerId !== expectedLocalPlayerId) {

@@ -1,5 +1,6 @@
 import { type Vec3 } from '../sessionContracts';
 import { PHYSICS_CONSTANTS, getAbilityMovementImpulse } from '@shared/contracts';
+import { resolveSkillDefinition, hasAffinityWeapon } from '@shared/contracts';
 import { type PlayerState } from '../core/GameSession';
 import { validatePlayerRayTarget, type EntityHistoryFrame } from './combatValidationRuntime';
 import { type CollisionHistoryFrame, CollisionAuthoritySystem } from '../collision/CollisionAuthoritySystem';
@@ -214,6 +215,15 @@ export function validateAbilityUse(
 ): { accepted: boolean; cooldownSec: number; manaCost: number } {
   const profile = ABILITY_VALIDATION_PROFILES[abilityId];
   if (!profile) return { accepted: false, cooldownSec: 0, manaCost: 0 };
+
+  // ── Weapon affinity gate ──
+  // Skills declared in SKILL_DEFINITIONS may require a matching equipped weapon.
+  // No class locks: anyone can equip anything, but the skill refuses without the
+  // right affinity weapon in hand.
+  const skillDef = resolveSkillDefinition(abilityId as any);
+  if (skillDef?.affinity && !hasAffinityWeapon(player.equipment, skillDef.affinity)) {
+    return { accepted: false, cooldownSec: 0, manaCost: 0 };
+  }
 
   // Class gate, FIRST — before mana, before cooldown, before geometry.
   //

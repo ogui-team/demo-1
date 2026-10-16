@@ -99,7 +99,7 @@ export class InputManager {
     this.listenerRegistry.addEventListener(window, 'mouseup', this.mouseUpHandler);
     this.listenerRegistry.addEventListener(window, 'dblclick', this.dblClickHandler);
     this.listenerRegistry.addEventListener(window, 'wheel', this.wheelHandler, { passive: false });
-    this.listenerRegistry.addEventListener(window, 'contextmenu', this.contextMenuHandler);
+    this.listenerRegistry.addEventListener(window, 'contextmenu', this.contextMenuHandler, { passive: false });
     this.listenerRegistry.addEventListener(document, 'pointerlockchange', this.pointerLockHandler);
     gameBus.emit('stateMutation', {
       source: 'InputManager',

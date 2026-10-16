@@ -118,6 +118,7 @@ export function bootstrapEngine(canvasElement: HTMLCanvasElement, options: Engin
   const engineScope = new ResourceScope();
   let localPlayerEntityId = '';
   let preferredRuntimePlayerId: string | null = null;
+  let useCrunchyModernPipeline = false;
 
   mountEngineGlobalProxy();
 
@@ -1171,7 +1172,7 @@ engineController.registerSystems({
   if (playerCreatedUnsub) cleanupCallbacks.push(playerCreatedUnsub);
 
   const keydownHandler = (event: KeyboardEvent) => {
-    if (e.key.toLowerCase() === 'g' && isUnmodifiedKey(event)) {
+    if (event.key.toLowerCase() === 'g' && isUnmodifiedKey(event)) {
       console.log('[Engine] G key pressed - toggling graphics pipeline');
       useCrunchyModernPipeline = !useCrunchyModernPipeline;
       event.preventDefault();
@@ -1182,7 +1183,10 @@ engineController.registerSystems({
     // features, one key, no error anywhere. This is a debug binding; the
     // skill tree is a player feature; the debug one moves.
     if (event.shiftKey && isTorchToggleKey(event)) {
+    }
+  };
   cleanupCallbacks.push(() => window.removeEventListener('keydown', keydownHandler));
+  window.addEventListener('keydown', keydownHandler);
 
   mountGlobalDebugTools(
     (count: number) => {

@@ -196,6 +196,12 @@ function createHarness(
     lastLocalSnapshotTick: null,
     lastServerTick: 0,
 
+    // M1: server clock offset (set by applyAuthoritativeSnapshot)
+    serverClockOffsetMs: 0,
+    updateServerClockOffset: (serverTimestamp: number) => {
+      context.serverClockOffsetMs = serverTimestamp - Date.now();
+    },
+
     // ── state stores ──
     movementState,
     liveInputs: new Map([[PLAYER_ID, { yaw: 0, pitch: 0 }]]),

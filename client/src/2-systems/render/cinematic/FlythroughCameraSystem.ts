@@ -2622,6 +2622,7 @@ private updateHud(delta: number, camera: THREE.PerspectiveCamera): void {
         stageName: this.stage,
         freeCamera: this.freeCamera.isActive(),
         sweepRunning: this.activeSweep !== null,
+        dayMode: this.dayMode,
       },
     };
     this.overlay.update(state, this.hudTimer);

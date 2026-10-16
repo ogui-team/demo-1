@@ -126,7 +126,7 @@ import type { RenderCompositePart } from '../../game/components/RenderComponent'
  * that forgot the height would compile and every mob would be 1.8 m again.
  */
 function resolvePrefabMesh(prefabName: string, targetHeight: number): THREE.Object3D | null {
-  const catalogue = BUILTIN_PREFABS as Record<string, {
+  const catalogue = BUILTIN_PREFABS as unknown as Record<string, {
     compositeMesh?: readonly RenderCompositePart[];
     assetKey?: string;
   } | undefined>;

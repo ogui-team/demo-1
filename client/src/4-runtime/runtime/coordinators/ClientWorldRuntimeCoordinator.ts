@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
+import { getCamera } from '@engine/2-systems/render/Camera';
 // The spawn-resolver installer lives on the facade but is a WORLD concern, so it
 // is imported by name rather than reached for through the namespace — and the
 // namespace import above would otherwise be the only way to reach it, which is
@@ -365,7 +366,10 @@ export class ClientWorldRuntimeCoordinator {
    * cannot reach them because the Aurelia world builder creates its own.
    */
   private readonly environmentController = new AureliaEnvironmentController();
-  private readonly atmosphericSky = new AtmosphericSkyCoordinator({ weatherPreset: "clearNight" });
+  private readonly atmosphericSky = new AtmosphericSkyCoordinator({
+    getScene: () => Engine.getEngineScene(),
+    getCamera,
+  });
   /**
    * Projects Aurelia's authored zones into the ECS as editable entities with
    * ground rings, so a zone can be selected, moved, and re-tuned without

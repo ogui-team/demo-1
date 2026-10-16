@@ -99,7 +99,9 @@ import {
 } from '../gameplay/GoldBalance';
 import { inventoryManager } from '../system/InventoryManager';
 import { accountIdOfSessionPlayerId } from '../session/sessionIdentity';
-import { CollisionAuthoritySystem, CollisionHistoryFrame } from '../collision/CollisionAuthoritySystem';
+import { CollisionAuthoritySystem, CollisionHistoryFrame } from 
+'../collision/CollisionAuthoritySystem';
+import { ChatSystem } from '../gameplay/ChatSystem';
 import { TimeOfDaySystem } from '../gameplay/TimeOfDaySystem';
 import { SNAPSHOT_DELTA_MODE, SNAPSHOT_SCHEMA_VERSION } from '../snapshot/SnapshotContract';
 import { type LobbyRoom, type RoundState } from '../sessionContracts';
@@ -426,6 +428,18 @@ export class GameSession {
     });
     this.questRuntime.registerAll(FRONTIER_QUESTS);
 
+    // F5: chat persistence + channel gating.
+    this.chatSystem = new ChatSystem({
+      players: this.players,
+      broadcastAll: (message) => this._broadcastAll(message),
+      sendTo: (ws, message) => this._sendTo(ws, message),
+      broadcastOthers: (excludePlayerId, message) => this._broadcastOthers(excludePlayerId, message),
+      getPlayerPosition: (playerId) => {
+        const player = this.players.get(playerId);
+        return player ? { x: player.position.x, y: player.position.y, z: player.position.z } : undefined;
+      },
+    });
+
     // Phase 6: waypoint discovery ledger. Created here so it exists for the
     // entire session lifecycle. Discovery is account/character-wide and
     // persists across sessions via this ledger.
@@ -629,6 +643,11 @@ export class GameSession {
    * client cannot fake discoveries.
    */
   private readonly waypointLedger: WaypointDiscoveryLedger;
+
+  /**
+   * F5: chat persistence + channel gating. One per session.
+   */
+  private readonly chatSystem: ChatSystem;
 
   /**
    * Register the frontier mob profile, once.
@@ -949,6 +968,15 @@ export class GameSession {
   handleGameplayCommand(ws: WebSocket, command: string, data: Record<string, unknown>): void {
     const actor = this.getPlayerByWs(ws);
     if (!actor) return;
+
+    // F5: chat send — handled here rather than in executeGameplayCommand so the
+    // generic command file stays map-agnostic.
+    if (command === 'chat_send') {
+      const channel = String(data.channel ?? 'global');
+      const text = String(data.text ?? '');
+      this.chatSystem.handleChatSend(actor.id, channel as 'global' | 'local' | 'system', text, ws);
+      return;
+    }
 
     // Track command for authoritative broadcast
     const commandId = `${actor.id}:${command}:${Date.now()}`;

@@ -519,6 +519,7 @@ const context: EngineInternalContext = {
      componentInspector: null,
      editorToolCoordinator: null,
      prefabPlacementSystem: null,
+     prefabSystem: null,
      editorPainterSystem: null,
      triggerVolumeTool: null,
      terrainPenTool: null,
@@ -574,34 +575,11 @@ const context: EngineInternalContext = {
      debugOverlay: null,
      systemContext,
      systemRegistry,
-    renderingPipeline,
-    engineScope,
-    inventoryPickupService: null,
-    preferredRuntimePlayerId: null,
-    engineScope,
-    cleanupCallbacks,
-    gasDataRegistry,
-    gasAttributes,
-    gasEffects,
-    gasItems,
-    engineController,
-    inputRouter: null,
-    inputManager: null,
-    engineDiagnostics: null,
-    systemWatchdog: null,
-    controlTower: null,
-    debugOverlay: null,
-    systemContext,
-    systemRegistry,
-    useCrunchyModernPipeline: false,
-    baseSceneRenderTarget,
-    renderingPipeline,
-    crunchyModernPipeline,
-    renderOrigin: renderOriginHolder,
-  };
+      renderingPipeline,
+    };
 
 
-  return {
+   return {
     instance: { scene, camera, renderer },
     context,
   };

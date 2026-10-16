@@ -4,6 +4,8 @@ import { type Vec3 } from '../sessionContracts';
 import { buildDebugStatusOverride, refreshPlayerStatusMovementModifier, type StatusTrackedPlayer } from './StatusRuntime';
 import { getWeaponRule, sanitizeWeaponId } from '../rules/WeaponRules';
 import { activateWeaponState, ensureWeaponState, type WeaponRuntimeState } from '../rules/WeaponRuntime';
+import { serverSkillProgression } from './ServerSkillProgression';
+import type { SkillId } from '@shared/contracts';
 
 export type GameplayCommand =
   | 'weapon_equip'
@@ -63,7 +65,15 @@ export type GameplayCommand =
   /**
    * Mount: unequip gear from a slot.
    */
-  | 'mount_gear_unequip';
+  | 'mount_gear_unequip'
+  /**
+   * F5: send a chat message (global / local / system).
+   *
+   * Gated on the frontier map HERE rather than in `GameplayCommands`, so the
+   * generic command file stays map-agnostic. Fail-closed: a wrong map means no
+   * chat, not chat in the wrong game.
+   */
+  | 'chat_send';
 
 export interface GameplayCommandActor extends StatusTrackedPlayer {
   id: string;
@@ -445,6 +455,22 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
 
       options.applyAbilityMovementStatuses(actor, abilityId, data, now);
       options.syncPlayerEntity(actor.id);
+
+      // ── Server-Authority Skill-XP nach erfolgreichem Cast ──
+      let skillProgressEvent;
+      const skillProfile = ABILITY_VALIDATION_PROFILES[abilityId];
+      if (skillProfile) {
+        const xpResult = serverSkillProgression.grantXP(actor.id, abilityId as SkillId, 10);
+        if (xpResult) {
+          skillProgressEvent = {
+            skillId: abilityId,
+            newLevel: xpResult.newLevel,
+            newPoints: xpResult.newPoints,
+            newXp: xpResult.newXp,
+          };
+        }
+      }
+
       options.pushGameplayEvent({
         type: 'use_ability',
         playerId: actor.id,
@@ -453,6 +479,7 @@ export function executeGameplayCommand<TActor extends GameplayCommandActor>(opti
         movementIntent,
         hitId,
         timestamp: now,
+        skillProgress: skillProgressEvent,
       });
       break;
     }
