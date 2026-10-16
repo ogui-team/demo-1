@@ -49,6 +49,7 @@ import {
   sampleTrackPosition,
   shotSpeedEnvelope,
   SHOWCASE_SHOTS,
+  DAY,
   type FlythroughEnvironment,
   type HeightSampler,
   type ShotTrack,
@@ -538,6 +539,9 @@ export class FlythroughCameraSystem {
    */
   private stage: FlythroughStage = 'showcase';
   private speedMultiplier = 1;
+
+  /** When true, every shot is lit as full daylight regardless of its authored env. */
+  private dayMode = false;
 
   private tracks: ShotTrack[] = [];
   private shotIndex = 0;
@@ -1167,6 +1171,21 @@ export class FlythroughCameraSystem {
 
   setLooping(looping: boolean): void {
     this.looping = looping;
+  }
+
+  /** Force daylight on every shot regardless of its authored time of day. */
+  setDayMode(enabled: boolean): void {
+    this.dayMode = enabled;
+  }
+
+  /** Toggle day/night override. Returns the new state. */
+  toggleDay(): boolean {
+    this.dayMode = !this.dayMode;
+    return this.dayMode;
+  }
+
+  isDayMode(): boolean {
+    return this.dayMode;
   }
 
   /** Switch between the generated showcase and the loaded world. */
@@ -2028,6 +2047,12 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
       case 'toggleLooping':
         this.setLooping(!this.looping);
         break;
+      case 'toggleDay':
+        this.toggleDay();
+        break;
+      case 'debug':
+        this.overlay.toggleDebug();
+        break;
       case 'cycleStage':
         this.setStage(this.stage === 'showcase' ? 'streamed' : this.stage === 'streamed' ? 'world' : 'showcase');
         break;
@@ -2332,7 +2357,9 @@ getSweepState(): { running: boolean; progress: number; label: string; rung: numb
   private lerpEnvironment(delta: number): void {
     const track = this.tracks[this.shotIndex];
     if (track === undefined) return;
-    const env = track.shot.env;
+    // DAY override: when day mode is on, every shot lights as full daylight
+    // regardless of its authored time of day.
+    const env = this.dayMode ? DAY : track.shot.env;
 
     const k = delta > 0 ? 1 - Math.exp(-delta / ENV_TAU_SECONDS) : 1;
     this.targetSunColor.setHex(env.sunColor);
