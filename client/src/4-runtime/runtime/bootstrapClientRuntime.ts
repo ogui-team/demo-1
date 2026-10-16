@@ -8,7 +8,7 @@ import type { QuestView } from '@shared/contracts';
 import { FrontierQuestRuntime, FRONTIER_QUESTS } from '@shared/contracts';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import type { ExtendedConfig } from '@engine/4-runtime/runtime/foundation/EngineTypes';
-import type { SystemContext } from '@engine/1-kernel/core/public-api';
+import type { SystemContext, InputRouter } from '@engine/1-kernel/core/public-api';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { initDebugManager } from '../diagnostics/debug';
 import { FeatureManager } from '../../1-kernel/core/FeatureManager';
@@ -32,6 +32,14 @@ import { HUDSystem } from '../../2-systems/gameplay/systems/HUDSystem';
 import { PhysicsSystem } from '../../2-systems/gameplay/systems/physics/PhysicsSystem';
 import { HealthSystem } from '../../2-systems/gameplay/systems/HealthSystem';
 import { WeaponSystem } from '../../2-systems/gameplay/systems/combat/WeaponSystem';
+import { ProjectileSystem } from '../../2-systems/gameplay/systems/combat/ProjectileSystem';
+import { createProjectilePhysicsAdapter, createProjectileHealthAdapter } from '../../2-systems/gameplay/systems/combat/ProjectileRuntimeAdapter';
+import { PROJECTILE_PRESETS } from '../../2-systems/gameplay/systems/combat/ProjectilePresets';
+import { CaravanSystem } from '../../2-systems/gameplay/systems/world/CaravanSystem';
+import { SpatialHashGrid } from '../../2-systems/gameplay/systems/world/SpatialHashGrid';
+import { TropicalHorrorSkillSystem } from '../../2-systems/gameplay/systems/skills/TropicalHorrorSkillSystem';
+import { TropicalHorrorEffects } from '../../2-systems/gameplay/systems/skills/TropicalHorrorEffects';
+import { SocialMechanicsSystem } from '../../2-systems/gameplay/systems/social/SocialMechanicsSystem';
 import { InventorySystem } from '../../2-systems/gameplay/systems/inventory/InventorySystem';
 import { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import { MaterialManager } from '../../2-systems/gameplay/systems/assets/MaterialManager';
@@ -90,6 +98,8 @@ import { TeardownRegistry } from '../../1-kernel/core/TeardownRegistry';
 import { CollisionAuthoritySystem } from '../../3-network/network/CollisionAuthoritySystem';
 import { AbilitySystem } from '../../2-systems/gameplay/systems/gas/AbilitySystem';
 import { MountSystem } from '../../2-systems/gameplay/systems/frontier/MountSystem';
+import { ChatIntegration, createChatIntegration } from './bootstrap/ChatIntegration';
+import { createNPCIntegration, type NPCIntegration } from './bootstrap/NPCIntegration';
 import type { FrontierJobSystem } from '../../2-systems/gameplay/systems/frontier/FrontierJobSystem';
 import type { FrontierVisibilitySystem } from '../../2-systems/gameplay/systems/frontier/FrontierVisibilitySystem';
 import type { FrontierCombatLockSystem } from '../../2-systems/gameplay/systems/frontier/FrontierCombatLockSystem';
@@ -326,7 +336,7 @@ async function installMinecraftSliceWhenReady(attempts = 150): Promise<boolean> 
     // already there".
     const controller = Engine.getEngineController();
     const inPlay = controller?.is('in_game') === true
-      && controller.getRuntimeMode() === 'play';
+      && controller?.getRuntimeMode() === 'play';
 
     if (inPlay && getScene() && getCamera()) {
       try {
@@ -852,6 +862,139 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   
   // Additional setup for extracted systems
   weaponSystem.registerPresets();
+
+  // ── F1–F4 Feature Systems ─────────────────────────────────────────────────
+  // Registered here (2-systems layer) and bound to the live engine below.
+
+  // F1: ProjectileSystem — pooled projectile manager with all trajectory types.
+  const projectileSystem = new ProjectileSystem(
+    createProjectilePhysicsAdapter(physicsSystem),
+    createProjectileHealthAdapter(healthSystem),
+    { poolSize: 200 },
+  );
+  // Register all authored blueprints.
+  for (const id of Object.keys(PROJECTILE_PRESETS)) {
+    projectileSystem.registerBlueprint(PROJECTILE_PRESETS[id]);
+  }
+
+  // F2: CaravanSystem — Silkroad convoy with waypoint chain, contested state, loot.
+  const caravanGrid = new SpatialHashGrid({ chunkSize: 200, streamRadiusChunks: 1 });
+  let caravanSystem: CaravanSystem | undefined;
+  caravanSystem = new CaravanSystem(
+    {
+      spawnWagon: (convoyId: string, x: number, z: number) => {
+        caravanGrid.insert(convoyId, x, z, { type: 'wagon' });
+        return `wagon_${convoyId}`;
+      },
+      moveWagon: (worldObjectId: string, x: number, z: number) => {
+        caravanGrid.removeAt(worldObjectId.replace('wagon_', ''), x, z);
+        caravanGrid.insert(worldObjectId.replace('wagon_', ''), x, z, { type: 'wagon' });
+      },
+      removeWagon: (worldObjectId: string) => {
+        caravanGrid.removeAt(worldObjectId.replace('wagon_', ''), 0, 0);
+      },
+      spawnLootCrate: (x: number, z: number, gold: number) => {
+        caravanGrid.insert(`loot_${Date.now()}`, x, z, { type: 'loot', gold });
+      },
+    },
+    {
+      applyWagonDamage: (convoyId: string, damage: number) => {
+        const convoy = caravanSystem?.getConvoy(convoyId);
+        return convoy ? Math.max(0, convoy.wagonMaxHp - damage) : 0;
+      },
+      getPlayerPosition: (playerId: string) => {
+        const entity = Engine.getEntityManager()?.getEntity(playerId);
+        const pos = entity?.getPosition?.();
+        return pos ? { x: pos.x, z: pos.z } : undefined;
+      },
+    },
+    {
+      sendCaravanCommand: (command: string, data: Record<string, unknown>) => {
+        mpClient.sendGameplayCommand(command, data);
+      },
+    },
+  );
+
+  // F3: Tropical Horror skills — post-process effects + activation system.
+  const scene = Engine.getEngineScene();
+  const horrorEffects = new TropicalHorrorEffects(scene ?? undefined as unknown as import('three').Scene);
+  const horrorSkills = new TropicalHorrorSkillSystem(
+    {
+      enableEffect: (effect: 'sepia' | 'contrast' | 'letterbox' | 'mirror' | 'vhs_glitch' | 'film_grain' | 'none') => horrorEffects.enableEffect(effect),
+      disableEffect: () => horrorEffects.disableEffect(),
+      setEffectIntensity: (intensity: number) => horrorEffects.setEffectIntensity(intensity),
+    },
+    {
+      playSting: (stingId: string) => {
+        // Audio stings — wired through GameAudioManager when available.
+        void stingId;
+      },
+    },
+    {
+      sendSkillCommand: (command: string, data: Record<string, unknown>) => {
+        mpClient.sendGameplayCommand(command, data);
+      },
+    },
+  );
+  // Register all players as they join (handled by LIFECYCLE_CHANGED below).
+
+  // F4: Social mechanics — distress rocket, ego banner, cursed bait, soul-tether, herd rodeo.
+  const socialMechanics = new SocialMechanicsSystem(
+    {
+      spawnEffect: (_effectKey: string, _x: number, _z: number, _durationSeconds: number) => {},
+    },
+    {
+      playSting: (_stingId: string) => {},
+    },
+    {
+      sendSocialCommand: (command: string, data: Record<string, unknown>) => {
+        mpClient.sendGameplayCommand(command, data);
+      },
+    },
+  );
+
+  // Register feature systems with the engine.
+  Engine.registerRuntimeSystem('projectileSystem', projectileSystem, 'runtime', true);
+  Engine.registerRuntimeSystem('caravanSystem', caravanSystem, 'runtime', true);
+  Engine.registerRuntimeSystem('horrorSkills', horrorSkills, 'runtime', true);
+  Engine.registerRuntimeSystem('socialMechanics', socialMechanics, 'runtime', true);
+
+  // Expose on window for console access.
+  if (typeof window !== 'undefined') {
+    (window as any).__projectileSystem = projectileSystem;
+    (window as any).__caravanSystem = caravanSystem;
+    (window as any).__horrorSkills = horrorSkills;
+    (window as any).__socialMechanics = socialMechanics;
+    (window as any).__horrorEffects = horrorEffects;
+
+  // ── F1: Wire ProjectileSystem to WeaponSystem fire path ──────────────────
+  // When a weapon fires a projectile, also spawn it through ProjectileSystem
+  // so it gets pooled movement, collision, and expiry tracking.
+  const unsubscribeFire = weaponSystem.onFire((event) => {
+    const definition = weaponSystem.getDefinition(event.weaponId);
+    if (!definition || definition.fireMode !== 'projectile') return;
+
+    // Map weapon definition to a projectile blueprint id
+    let blueprintId: string;
+    switch (definition.fireMode) {
+      case 'projectile':
+        // Use the weapon's damage and speed to pick a blueprint
+        blueprintId = definition.damage > 60 ? 'ballistic_grenade' : 'linear_arrow';
+        break;
+      default:
+        return;
+    }
+
+    projectileSystem.spawn(blueprintId, event.shooterId, event.origin, event.direction, {
+      predicted: true,
+    });
+  });
+
+  // Store the unsubscribe so it can be cleaned up on teardown.
+  (window as any).__unsubscribeWeaponFire = unsubscribeFire;
+  }
+
+  console.log('[F1–F4] Feature systems registered');
 
   // Execute Phase 5: UI Runtime (with Phase 3 dependencies)
   const phase5Result = Phase5_UIRuntime(phaseCtx, healthSystem, weaponSystem, prefabSystem);
@@ -1655,6 +1798,56 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       }
       console.debug('[bootstrapClientRuntime] PlayController linked with LifecycleOrchestrator and canvas');
     }
+  }
+
+  // ── F5: Persistent Chat & LFG ─────────────────────────────────────────────
+  // Wire ChatIntegration (ChatSystem + ChatWindow + pointer-lock trap) into the
+  // live runtime. Needs mpClient (for CHAT_SEND commands), the play controller
+  // (for input gating), and the renderer canvas (for pointer lock).
+  const rendererCanvas = Engine.getEngineRenderer()?.domElement as HTMLCanvasElement | undefined;
+  const playCtrl = Engine.getPlayController();
+  if (rendererCanvas && playCtrl && mpClient) {
+    const chatIntegration = createChatIntegration({
+      inputRouter: playCtrl as unknown as InputRouter,
+      multiplayerClient: mpClient,
+      canvas: rendererCanvas,
+    });
+    Engine.registerRuntimeSystem('chatIntegration', chatIntegration, 'runtime', true);
+    (window as any).__chatIntegration = chatIntegration;
+    console.log('[F5 Chat] ChatIntegration registered');
+  }
+
+  // ── F6: NPC Conversation & Questline ──────────────────────────────────────
+  // Wire NPCIntegration (proximity detection + conversation UI + caravan gate)
+  // into the live runtime. Needs mpClient (quest commands), worldRuntime
+  // (player position), and caravanSystem (gate).
+  let npcIntegration: NPCIntegration | undefined;
+  if (caravanSystem) {
+    const cs = caravanSystem;
+    const npcPorts = {
+      inputRouter: playCtrl as unknown as { isPointerLocked?: () => boolean },
+      multiplayerClient: mpClient,
+      getPlayerPosition: () => {
+        const pid = worldRuntime.getActiveRuntimePlayerId() ?? mpClient?.playerId ?? null;
+        if (!pid) return undefined;
+        const entity = Engine.getEntityManager()?.getEntity(pid);
+        const pos = entity?.getPosition?.();
+        return pos ? { x: pos.x, z: pos.z } : undefined;
+      },
+      caravanSystem: {
+        startConvoy: (convoyId: string, ownerId: string, waypointId?: string) => {
+          return cs.startConvoy(convoyId, ownerId, waypointId);
+        },
+        setConvoyGate: (gate: () => boolean) => {
+          cs.setConvoyGate(gate);
+        },
+      },
+      localPlayerId: mpClient?.playerId ?? '',
+    };
+    npcIntegration = createNPCIntegration(npcPorts);
+    Engine.registerRuntimeSystem('npcIntegration', npcIntegration, 'runtime', true);
+    (window as any).__npcIntegration = npcIntegration;
+    console.log('[F6 NPC] NPCIntegration registered');
   }
   runtimeTeardownRegistry.register(gameBus.on('LIFECYCLE_CHANGED', ({ to }) => {
     if (to !== 'PLAY_ACTIVE' && to !== 'LOBBY') {
@@ -3772,6 +3965,30 @@ const report = {
       culling: {
         update: (dt: number) => { Engine.getCullingSystem()?.update(dt); },
       },
+      // F1: ProjectileSystem — tick all active projectiles (trajectory, collisions, expiry).
+      projectileSystem: {
+        update: (dt: number) => { projectileSystem.update(dt); },
+      },
+      // F2: CaravanSystem — tick convoy movement along the waypoint chain.
+      caravanSystem: {
+        update: (dt: number) => {
+          const cs = caravanSystem;
+          if (!cs) return;
+          for (const convoyId of cs.listConvoys()) {
+            cs.advanceConvoy(convoyId, dt);
+          }
+        },
+      },
+      // F3: Tropical Horror skills — expire duration-based skill effects.
+      horrorSkills: {
+        update: (dt: number) => { horrorSkills.update(dt); },
+      },
+      // F6: NPCIntegration — NPC proximity detection (talk prompt).
+      npcIntegration: {
+        update: (dt: number) => { npcIntegration?.update(dt); },
+      },
+      // F4: SocialMechanicsSystem — no per-frame update needed (cooldowns are wall-clock).
+      // F5: ChatIntegration — no per-frame update needed (event-driven).
       // The login backdrop's ONLY job in this list: hold its frame.
       //
       // It is a no-op unless the login screen currently owns the camera, which

@@ -25,6 +25,9 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { OGUI, OGUI_SPACE, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
 import type { TropicalHorrorArchetypeDefinition } from '@engine/2-systems/ArchetypeDefinitions';
 import { levelForXp, xpThresholdForLevel, PROGRESSION_MAX_LEVEL } from '@shared/contracts';
+import type { EntityAttributeStore } from './gas/AttributeContainer';
+import type { ToolbarSlot, ToolbarSystem } from './inventory/ToolbarSystem';
+import { tomeTagForItem } from '@shared/contracts';
 
 /**
  * XP bar accent. Health is green, shield is blue, ammo is amber — XP is its own
@@ -99,6 +102,7 @@ export interface HUDRuntimePanelDefinition {
 export interface HUDConfig {
   health?:         HealthSystemAdapter;
   weapons?:        WeaponSystemAdapter;
+  attributes?:     EntityAttributeStore;
   stateManager?:   StateManagerAdapter;
   kernelAdapter?:  any; // Kernel movement integration adapter
   /** Show debug overlay (entity count, FPS). Default false. */
@@ -329,6 +333,8 @@ const CRITICAL_HP_FRACTION = 0.25;
 export class HUDSystem {
   private health:       HealthSystemAdapter | null;
   private weapons:      WeaponSystemAdapter | null;
+  private attributes:   EntityAttributeStore | null = null;
+  private toolbar:      ToolbarSystem | null = null;
   private stateManager: StateManagerAdapter | null;
   private theme:        HUDTheme;
   private playerId:     string        = 'player';
@@ -351,6 +357,11 @@ export class HUDSystem {
   private entityCount:        number = 0;
   private team:               'none' | 'red' | 'blue' = 'none';
   private playerName:         string = '';
+
+  // Mana bar (shown only when a skill tome is the active toolbar slot)
+  private manaEl:           HTMLDivElement | null = null;
+  private manaLabelEl:      HTMLDivElement | null = null;
+  private activeTomeTag:    string | null = null;
 
   // DOM
   private root:             HTMLDivElement | null = null;
@@ -435,6 +446,7 @@ export class HUDSystem {
   constructor(config: HUDConfig = {}) {
     this.health       = config.health       ?? null;
     this.weapons      = config.weapons      ?? null;
+    this.attributes   = config.attributes   ?? null;
     this.stateManager = config.stateManager ?? null;
     this.showDebug    = config.showDebug    ?? false;
     this.playerMode   = config.playerMode   ?? (this.stateManager ? 'hidden' : 'play');
@@ -445,6 +457,19 @@ export class HUDSystem {
     this.systemContext = ctx;
     this.health = (ctx.systems.healthSystem as HealthSystemAdapter | undefined) ?? this.health;
     this.weapons = (ctx.systems.weaponSystem as WeaponSystemAdapter | undefined) ?? this.weapons;
+    this.attributes = (ctx.systems.gasAttributes as EntityAttributeStore | undefined) ?? this.attributes;
+  }
+
+  /** Inject the entity attribute store for Mana reads. */
+  setAttributes(store: EntityAttributeStore): void {
+    this.attributes = store;
+  }
+
+  /** Inject the toolbar so the HUD knows when a skill tome is the active slot. */
+  setToolbar(toolbar: ToolbarSystem): void {
+    this.toolbar = toolbar;
+    toolbar.onActiveSlotChange((slot) => this._onActiveSlotChanged(slot));
+    this._onActiveSlotChanged(toolbar.getActiveSlot());
   }
 
   setSystemContext(ctx: SystemContext): void {
@@ -704,6 +729,7 @@ export class HUDSystem {
       if (this.playerMode === 'play' || this.playerMode === 'spectator') {
         this._updateHealth();
         this._updateAmmo();
+        this._updateMana();
       }
     }
 
@@ -1045,6 +1071,23 @@ export class HUDSystem {
     this.reloadingEl.textContent = 'Reloading';
     ammoArea.appendChild(this.reloadingEl);
 
+    // ── Mana bar (bottom-right, under ammo; only visible when a skill tome is active)
+    this.manaLabelEl = this._el('div', {
+      color: '#9b6bff', fontSize: '9px', letterSpacing: '2px',
+      lineHeight: '1', marginTop: '4px', textTransform: 'uppercase',
+      display: 'none',
+    });
+    this.manaLabelEl.textContent = 'Mana';
+    ammoArea.appendChild(this.manaLabelEl);
+
+    this.manaEl = this._el('div', {
+      color: '#c084ff', fontSize: '15px', fontWeight: 'bold',
+      lineHeight: '1', fontVariantNumeric: 'tabular-nums',
+      display: 'none',
+    });
+    this.manaEl.textContent = '0 / 0';
+    ammoArea.appendChild(this.manaEl);
+
     this.root.appendChild(ammoArea);
 
     // ── Top-left: debug
@@ -1315,7 +1358,7 @@ export class HUDSystem {
     // of chrome around two digits. Shield is rendered as a suffix only when
     // there is one, because an absent shield line costs nothing and a
     // "SH 0" line costs a glance.
-    this.healthText.textContent = maxShield > 0 ? `${hp} / ${maxHp}  +${shield}` : `${hp} / ${maxHp}`;
+    this.healthText.textContent = maxShield > 0 ? `${Math.round(hp)} / ${Math.round(maxHp)}  +${Math.round(shield)}` : `${Math.round(hp)} / ${Math.round(maxHp)}`;
 
     if (this.shieldFill) {
       this.shieldFill.style.width = `${Math.max(0, shieldFrac * 100)}%`;
@@ -1384,6 +1427,38 @@ export class HUDSystem {
     } else {
       this.ammoEl.style.color = this.theme.text;
     }
+  }
+
+  // ── Mana bar ─────────────────────────────────────────────────────────────
+  //
+  // Shown only when the active toolbar slot holds a skill tome (e.g. Tome of
+  // Fireball). Reads Mana / MaxMana from the entity attribute store.
+
+  private _onActiveSlotChanged(slot: ToolbarSlot | null): void {
+    if (!slot?.itemId) {
+      this.activeTomeTag = null;
+      this._updateManaVisibility();
+      return;
+    }
+    const tag = tomeTagForItem(slot.itemId);
+    this.activeTomeTag = tag;
+    this._updateManaVisibility();
+  }
+
+  private _updateManaVisibility(): void {
+    if (!this.manaEl || !this.manaLabelEl) return;
+    const show = Boolean(this.activeTomeTag);
+    this.manaEl.style.display = show ? '' : 'none';
+    this.manaLabelEl.style.display = show ? '' : 'none';
+    if (show) this._updateMana();
+  }
+
+  private _updateMana(): void {
+    if (!this.manaEl || !this.attributes || !this.activeTomeTag) return;
+    const snap = this.attributes.ensure(this.playerId).snapshot();
+    const mana = Math.round(snap.Mana ?? 0);
+    const maxMana = Math.round(snap.MaxMana ?? 100);
+    this.manaEl.textContent = `${mana} / ${maxMana}`;
   }
 
   private _updateDebug(): void {
@@ -1707,6 +1782,12 @@ export class HUDSystem {
     }
     if (this.weaponNameEl) {
       this.weaponNameEl.style.color = t.accent;
+    }
+    if (this.manaLabelEl) {
+      this.manaLabelEl.style.color = t.accent;
+    }
+    if (this.manaEl) {
+      this.manaEl.style.color = '#c084ff';
     }
     if (this.notificationEl) {
       this.notificationEl.style.color = t.notification;
