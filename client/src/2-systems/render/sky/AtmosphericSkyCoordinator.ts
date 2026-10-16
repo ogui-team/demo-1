@@ -322,6 +322,10 @@ export class AtmosphericSkyCoordinator {
    * Idempotent teardown. Unregisters the frame loop, removes the mesh, and
    * releases the geometry + material so nothing is orphaned. Safe to call twice.
    */
+  isDisposed(): boolean {
+    return this.disposed;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
