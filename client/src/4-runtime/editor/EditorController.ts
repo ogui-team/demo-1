@@ -5,6 +5,7 @@ import { canWriteCamera, getCameraStateAdapter } from '../../2-systems/camera/Ca
 import { isConsoleOpen } from './Console';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { Entity } from '@engine/1-kernel/core/public-api';
+import { AURELIA_PLAYABLE_HALF } from '@shared/contracts';
 
 /**
  * Editor Controller
@@ -21,6 +22,9 @@ import type { Entity } from '@engine/1-kernel/core/public-api';
  * "at ground level" rather than "lost underground".
  */
 const EDITOR_MIN_FLYCAM_Y = -2;
+/** Editor flycam may not leave the shared world barrier. Kept slightly inside
+ * `AURELIA_PLAYABLE_HALF` so the near plane never clips the edge geometry. */
+const EDITOR_MAX_FLYCAM_XZ = AURELIA_PLAYABLE_HALF - 8;
 
 interface SelectionFacade {
   getSelectedIds(): string[];
@@ -253,6 +257,7 @@ export class EditorController {
     if (nextPosition.y < EDITOR_MIN_FLYCAM_Y) {
       nextPosition.y = EDITOR_MIN_FLYCAM_Y;
     }
+    this.clampToWorldBarrier(nextPosition);
 
     adapter.applySnapshot({
       position: {
@@ -261,6 +266,13 @@ export class EditorController {
         z: nextPosition.z,
       },
     }, writeSource);
+  }
+
+  private clampToWorldBarrier(pos: { x: number; y: number; z: number }): void {
+    if (pos.x < -EDITOR_MAX_FLYCAM_XZ) pos.x = -EDITOR_MAX_FLYCAM_XZ;
+    if (pos.x > EDITOR_MAX_FLYCAM_XZ) pos.x = EDITOR_MAX_FLYCAM_XZ;
+    if (pos.z < -EDITOR_MAX_FLYCAM_XZ) pos.z = -EDITOR_MAX_FLYCAM_XZ;
+    if (pos.z > EDITOR_MAX_FLYCAM_XZ) pos.z = EDITOR_MAX_FLYCAM_XZ;
   }
 
   handleKeyDown(e: KeyboardEvent): boolean {
@@ -470,6 +482,7 @@ export class EditorController {
       y: currentPos.y + forward.y * dollyDistance,
       z: currentPos.z + forward.z * dollyDistance,
     };
+    this.clampToWorldBarrier(targetPos);
 
     adapter.applySnapshot({ position: targetPos }, writeSource);
     return true;
@@ -518,6 +531,7 @@ export class EditorController {
     const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 0.5);
     const forward = this.camera.getWorldDirection(new THREE.Vector3()).normalize();
     const position = center.clone().addScaledVector(forward, -Math.max(2, radius * 2));
+    this.clampToWorldBarrier(position);
     const writeSource = this.getWriteSource();
     const adapter = getCameraStateAdapter();
     if (!writeSource || !adapter) return false;
