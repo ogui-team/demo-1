@@ -101,6 +101,10 @@ export function createGameLaunchCoordinator(options: CreateGameLaunchCoordinator
       sessionId: string,
       reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
     ) => options.worldRuntime.buildAureliaFrontierAsync(sessionId, reportBuildProgress),
+    buildPersistentHub: (
+      sessionId: string,
+      reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
+    ) => options.worldRuntime.buildPersistentHub(sessionId, reportBuildProgress),
     openCharacterSelect: async () => {
       // A fresh instance per open: the gate is a one-shot promise, so reusing a
       // settled instance would resolve immediately with no screen shown.

@@ -77,6 +77,7 @@ const PHYSGUN_ENABLED_MODES: ReadonlySet<string> = new Set([
   'freeplay',
   'frontier',
   'aurelia_frontier',
+  'aurelia_hub',
   'horde',
   'editor',
 ]);
@@ -141,6 +142,14 @@ export interface GameLaunchCoordinatorConfig {
    * `buildMatchLevel` for the frontier so a loading overlay can render.
    */
   buildAureliaFrontierAsync?: (
+    sessionId: string,
+    reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
+  ) => Promise<Group | null>;
+  /**
+   * Staged, awaited Aurelia hub build that keeps the level mounted between
+   * sessions instead of tearing it down. Weather, sky and chat keep running.
+   */
+  buildPersistentHub?: (
     sessionId: string,
     reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
   ) => Promise<Group | null>;
@@ -875,6 +884,13 @@ export class GameLaunchCoordinator {
         this.pendingLaunch = this.startAureliaFrontier(options);
         void this.pendingLaunch;
         break;
+      case 'aurelia_hub':
+        // Persistent shared hub: the Aurelia world stays mounted between
+        // sessions. Weather, sky and chat keep running while players join
+        // and leave. Tracked so resumeGameMode() can await the launch.
+        this.pendingLaunch = this.startAureliaHub(options);
+        void this.pendingLaunch;
+        break;
       case 'drift_bomb':
         this.startDriftBomb(options);
         break;
@@ -1244,6 +1260,57 @@ export class GameLaunchCoordinator {
     this.config.markLaunchStep?.('aurelia:tail:begin');
     await this.finishAureliaFrontierLaunch(launchOptions);
     this.config.markLaunchStep?.('aurelia:tail:done');
+  }
+
+  /**
+   * Starts the persistent Aurelia hub. The world stays mounted between sessions
+   * instead of being torn down on every mode switch. Weather, sky and chat keep
+   * running while players join and leave.
+   */
+  async startAureliaHub(launchOptions?: GameModeLaunchOptions): Promise<void> {
+    showLoadingScreen();
+    try {
+      setLoadingProgress({ label: 'Building the hub', progress: 0.5 });
+      let levelGroup: Group | null = null;
+      if (this.config.buildPersistentHub) {
+        levelGroup = await this.config.buildPersistentHub('aurelia_hub', async (label, progress) => {
+          setLoadingProgress({ label, progress });
+          await yieldToFrame();
+        });
+      } else {
+        levelGroup = await this.config.buildAureliaFrontierAsync?.('aurelia_hub') ?? null;
+      }
+      this.config.setActiveLevelGroup(levelGroup);
+      if (levelGroup) {
+        this.config.registerStaticLevelGeometryForCulling(levelGroup);
+      }
+      hideLoadingScreenAfterDelay();
+      const playerId = this.resolveLaunchPlayerId('aurelia_hub');
+      this.config.setRuntimePlayerId(playerId);
+      this.config.setRuntimePlayerIdInState(playerId);
+      this.config.ensurePlayerRuntimeState(playerId);
+      this.config.setLocalPlayerDead(false);
+      this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
+      this.config.showGameplayUi();
+      this.activateLocalGameplayInput('aurelia_hub');
+      this.config.requestGameplayPointerCapture?.();
+      this.config.activateGameMode('aurelia_hub');
+      await this.initializeInventoryForLaunch(playerId, 'aurelia_hub');
+      this.config.setHudMode('play');
+      this.config.disablePhysGun();
+      const startX = AURELIA_STARTING_SPAWN.x;
+      const startZ = AURELIA_STARTING_SPAWN.z;
+      const spawnPosition = this.selectSpawnPosition(
+        { x: startX, y: getAureliaTerrainHeight(startX, startZ) + AURELIA_SPAWN_CLEARANCE, z: startZ },
+        'freeplay',
+        false,
+      );
+      this.syncOrPossessLocalPlayer(spawnPosition);
+      this.config.onSceneLoadComplete?.('aurelia_hub');
+    } catch (error) {
+      hideLoadingScreen();
+      throw error;
+    }
   }
 
   /**

@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aurelia Frontier — Changelog: Persistenter Hub + Wettersystem</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; line-height: 1.6; color: #333; }
+  h1 { color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px; }
+  h2 { color: #2980b9; }
+  h3 { color: #16a085; }
+  .feature { background: #f8f9fa; border-left: 4px solid #3498db; padding: 15px; margin: 20px 0; }
+  .file { background: #2d2d2d; color: #f8f8f2; padding: 12px; border-radius: 4px; font-family: 'Consolas', 'Monaco', monospace; font-size: 0.9em; margin: 10px 0; overflow-x: auto; }
+  .status-ok { color: #27ae60; font-weight: bold; }
+  .status-warn { color: #f39c12; font-weight: bold; }
+  ul { padding-left: 20px; }
+  pre { background: #f4f4f4; padding: 15px; border-radius: 4px; overflow-x: auto; }
+</style>
+</head>
+<body>
+
+<h1>Aurelia Frontier — Changelog</h1>
+<p><strong>Datum:</strong> 16.10.2026</p>
+<p><strong>Version:</strong> v0.4.0-dev (Hub + Weather)</p>
+
+<h2>Neu: Persistenter Aurelia-Hub (Spielmodus <code>aurelia_hub</code>)</h2>
+<p>Der bisherige Aurelia-Modus riss das Level bei jedem Spieler-Join wieder ab und baute es neu auf. Mit diesem Release gibt es einen persistenten Hub, dessen Welt zwischen Sessions montiert bleibt:</p>
+
+<div class="feature">
+<h3>Was bleibt erhalten:</h3>
+<ul>
+<li><strong>Level:</strong> Die Aurelia-Welt wird einmal gebaut und bleibt montiert — kein Abriss beim Modus-Wechsel oder Spieler-Verlassen.</li>
+<li><strong>Wetter (Regen + Schnee):</strong> Das neue <code>WeatherSystem</code> läuft dauerhaft im Hub. Höhenbasierte Regionen: Schnee auf den Bergen (&gt;30 m), Regen im Tiefland. Emitter folgt der Kamera ins Viewport.</li>
+<li><strong>Zeit / AtmosphericSky:</strong> <code>startAtmosphericSky()</code> mit <code>clear_night</code> Preset läuft dauerhaft (Tag/Nacht-Zyklus, Sonne/Mond, Nebel, Hintergrundfarbe).</li>
+<li><strong>Chat:</strong> Läuft dauerhaft über die bestehende <code>ChatIntegration</code> (ChatSystem + ChatWindow + Pointer-Lock-Trap) sobald eine Multiplayer-Verbindung besteht.</li>
+</ul>
+</div>
+
+<h3>Geänderte Dateien</h3>
+<div class="file">client/src/4-runtime/runtime/GameLaunchCoordinator.ts
+- startLaunchMode(): neuer Case 'aurelia_hub' → startAureliaHub()
+- startAureliaHub(): baut persistenten Hub, spawns Spieler in Sunwell Meadow, aktiviert GameMode 'aurelia_hud'
+- PHYSGUN_ENABLED_MODES: 'aurelia_hub' hinzugefügt
+- GameLaunchCoordinatorConfig: buildPersistentHub? Entry hinzugefügt</div>
+
+<div class="file">client/src/4-runtime/runtime/bootstrap/createGameLaunchCoordinator.ts
+- buildPersistentHub Wiring → options.worldRuntime.buildPersistentHub()</div>
+
+<div class="file">client/src/4-runtime/runtime/coordinators/ClientWorldRuntimeCoordinator.ts
+- buildPersistentHub(): baut Aurelia-Welt, installiert WeatherSystem + AtmosphericSky, setzt persistentHubActive=true
+- clearActiveLevel(): bricht ab wenn persistentHubActive
+- resetGameplayWorld(): bricht ab wenn persistentHubActive
+- hardResetRuntimeState(): bricht ab wenn persistentHubActive
+- Import: startAtmosphericSky von ./AtmosphericSkyRuntime</div>
+
+<div class="file">server/data/worlds/lobby_1.json
+- Welt-Datei für den persistenten Hub aktualisiert</div>
+
+<h3>Neue Dateien</h3>
+<div class="file">client/src/2-systems/render/weather/WeatherSystem.ts
+- Viewport-lokaler Precipitation-Emitter (Rain + Snow) als InstancedMesh-Billboards
+- auto-Modus: Höhe bestimmt Schnee vs. Regen (snowThreshold=30m)
+- Manuelle Overrides: setMode('rain'|'snow'|'off'), setIntensity(0..1)
+- setWeatherPreset() mapped Sky-Presets: storm_front → Regen, overcast_mist → Nieselregen
+- Vollständig entsorgbar (dispose entfernt Meshes, stoppt Tick)</div>
+
+<div class="file">test/client/engine/render/weather/WeatherSystem.test.ts
+- 9 Tests: auto-Modus (Berg=Schnee, Tiefland=Regen), manueller Modus übersteuert Höhe, off deaktiviert beide Emitter, dispose entfernt Meshes, attach-Disposer stoppt Tick, setWeatherPreset Mapping, getState, keine Spielerposition → Region null</div>
+
+<h2>Validierung</h2>
+<ul>
+<li><span class="status-ok">✓</span> TypeScript type-check (tsc --noEmit): sauber, 0 Fehler</li>
+<li><span class="status-ok">✓</span> Architektur-Validierung (validate:architecture): 0 Verstöße, 23 bekannte Warnings (vorbestehend)</li>
+<li><span class="status-ok">✓</span> WeatherSystem Tests: 9/9 bestanden</li>
+</ul>
+
+<h2>Server-Infos</h2>
+<p>Der Hub läuft auf dem Aurelia-Frontier-Build. Spieler joinen über den Multiplayer-Flow (<code>startMultiplayerMatch</code> mit <code>isAureliaFrontierMap</code>). Der Server-assignierte Raum wird über die MAP erkannt (nicht über eine vorhersagbare Session-ID).</p>
+
+</body>
+</html>

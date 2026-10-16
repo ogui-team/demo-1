@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCamera } from '@engine/2-systems/render/Camera';
 import { onUpdate } from '@engine/4-runtime/runtime/foundation/GameLoop';
+import { startAtmosphericSky } from './AtmosphericSkyRuntime';
 // The spawn-resolver installer lives on the facade but is a WORLD concern, so it
 // is imported by name rather than reached for through the namespace — and the
 // namespace import above would otherwise be the only way to reach it, which is
@@ -379,6 +380,18 @@ export class ClientWorldRuntimeCoordinator {
    */
   private weatherSystem: WeatherSystem | null = null;
   private weatherDisposer: (() => void) | null = null;
+  /**
+   * When true, the hub level stays mounted between sessions instead of being
+   * torn down on every mode switch. Weather, sky and chat keep running while
+   * players join and leave.
+   */
+  private persistentHubActive = false;
+  /**
+   * Teardown for the atmospheric sky + world-atmosphere tandem in the hub.
+   * Kept running while players join and leave; disposed only when the hub
+   * itself is torn down.
+   */
+  private skyDisposer: (() => void) | null = null;
   /**
    * Projects Aurelia's authored zones into the ECS as editable entities with
    * ground rings, so a zone can be selected, moved, and re-tuned without
@@ -1305,6 +1318,10 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   clearActiveLevel(): void {
+    // The persistent hub stays mounted between sessions: never tear it down,
+    // and keep its weather running.
+    if (this.persistentHubActive) return;
+
     // Precipitation belongs to the level that is going away; remove it before
     // the meshes it draws on disappear so nothing keeps painting over the
     // empty scene.
@@ -1360,12 +1377,18 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   resetGameplayWorld(): void {
+    // The persistent hub stays mounted: never reset its level.
+    if (this.persistentHubActive) return;
     this.clearActiveLevel();
     this.spawnSystem.clearSpawnPoints();
     this.corridor2DTestSceneBootstrapped = false;
   }
 
   hardResetRuntimeState(reason: string, options?: { allowInGame?: boolean }): void {
+    // The persistent hub stays mounted: never reset its level. Other resets
+    // (player state, inventory, etc.) still run through the helper below.
+    if (this.persistentHubActive) return;
+
     const allowInGame = options?.allowInGame === true;
     const lifecyclePhase = typeof window !== 'undefined'
       ? (window as any).lifecycleOrchestrator?.getPhase?.() ?? null
@@ -2086,6 +2109,8 @@ export class ClientWorldRuntimeCoordinator {
     this.weatherDisposer = null;
     this.weatherSystem?.dispose();
     this.weatherSystem = null;
+    this.skyDisposer?.();
+    this.skyDisposer = null;
   }
 
   /**
@@ -2098,6 +2123,51 @@ export class ClientWorldRuntimeCoordinator {
     // the promise and adopts itself through setActiveLevelGroup.
     void this.buildAureliaFrontierAsync(sessionId);
     return new THREE.Group();
+  }
+
+  /**
+   * Builds the persistent Aurelia hub: the same world as the frontier, but the
+   * level stays mounted between sessions instead of being torn down on every
+   * mode switch. Weather, sky and chat keep running while players join and
+   * leave. Returns the mounted level group.
+   */
+  async buildPersistentHub(sessionId: string, reportBuildProgress?: (label: string, progress: number) => Promise<void> | void): Promise<THREE.Group> {
+    const endHeightMemo = beginHeightMemo();
+    let level: THREE.Group;
+    this.markLaunchStep('hub:build:start');
+    try {
+      level = await buildAureliaFrontierWorld({
+        ...this.getLevelBuilderContext(),
+        tagGeneratedBoundsEntity: (entity, layer) => this.tagGeneratedBoundsEntity(entity, layer),
+        registerTerrainHeightSampler: (sampler) => this.setTerrainHeightSampler(sampler),
+        reportBuildProgress,
+      }, sessionId);
+    } finally {
+      endHeightMemo();
+    }
+    this.markLaunchStep('hub:build:generated');
+    this.registerAureliaSpawnPoints();
+    this.markLaunchStep('hub:build:spawnPointsRegistered');
+    this.pathfindingSystem.rebuildNavMesh();
+    this.markLaunchStep('hub:build:navMeshRebuilt');
+    this.environmentController.reapply();
+    const mounted = this.ensureLevelMountedToEngineScene(level, 'build_aurelia_hub');
+    this.zoneEditor.sync(mounted);
+    this.editorOverlayVisibility.apply();
+    this.markLaunchStep('hub:build:editorOverlaysApplied');
+    this.installWeatherSystem();
+    this.skyDisposer = startAtmosphericSky({
+      enabled: true,
+      weather: 'clear_night',
+      timeOfDay: 0.5,
+      reportDarkness: (darkness) => {
+        this.environmentController.reportTandemDarkness?.(darkness);
+      },
+    });
+    this.persistentHubActive = true;
+    this.setActiveLevelGroup(mounted);
+    this.markLaunchStep('hub:build:mounted');
+    return mounted;
   }
 
   /**
