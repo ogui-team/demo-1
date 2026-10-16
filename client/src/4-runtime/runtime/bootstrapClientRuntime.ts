@@ -1782,6 +1782,11 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     // Boot-lock: SPAWN_READY and PLAY_ACTIVE are blocked until the state tree
     // has been pre-filled by hydrateStateManager().
     isStateHydrated: () => stateManager.isHydrated,
+    // In singleplayer there is no network sync handshake; the snapshot
+    // verification and buffer hydration flags are set by LOCAL_PLAYER_ACTUALIZED
+    // on the local spawn path. Without this flag, singleplayer remains stuck
+    // at SPAWN_READY and all movement input is blocked.
+    skipNetworkReadinessGuard: !mpClient.connected,
   });
   runtimeTeardownRegistry.register(lifecycleOrchestrator);
   lifecycleOrchestrator.tryTransitionTo('NETWORK_SYNC');

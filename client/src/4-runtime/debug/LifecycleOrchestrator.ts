@@ -46,6 +46,15 @@ interface LifecycleOrchestratorConfig {
    * Defaults to `() => true` when not provided (legacy behaviour).
    */
   isStateHydrated?: () => boolean;
+  /**
+   * When true, the PLAY_ACTIVE guard skips the snapshot-verified and
+   * buffer-hydration checks. These are network-level synchronization flags
+   * that are only meaningful in multiplayer; in singleplayer they are set by
+   * LOCAL_PLAYER_ACTUALIZED which fires on the local spawn path. Without this
+   * flag, singleplayer can remain stuck at SPAWN_READY forever because the
+   * network sync handshake never completes.
+   */
+  skipNetworkReadinessGuard?: boolean;
 }
 
 export class LifecycleOrchestrator {
@@ -65,9 +74,11 @@ export class LifecycleOrchestrator {
   // ─ AWAIT-READY HANDSHAKE: Track when snapshot is fully verified with data ─
   private snapshotSyncVerified = false;
   private bufferHydrationComplete = false;
+  private readonly skipNetworkReadinessGuard: boolean;
 
   constructor(config: LifecycleOrchestratorConfig) {
     this.config = config;
+    this.skipNetworkReadinessGuard = config.skipNetworkReadinessGuard ?? false;
     this.setupGuards();
     this.setupEventListeners();
   }
@@ -105,13 +116,16 @@ export class LifecycleOrchestrator {
 
     // SPAWN_READY → PLAY_ACTIVE: Entity muss existieren + NETWORK_SYNC bestätigt + State hydratisiert
     // ─ AWAIT-READY: Also requires snapshot sync verification + buffer hydration ─
+    // In singleplayer (skipNetworkReadinessGuard) these are set by
+    // LOCAL_PLAYER_ACTUALIZED on the local spawn path; the network sync
+    // handshake never completes so they would block PLAY_ACTIVE forever.
     this.guards.set('PLAY_ACTIVE', {
       canEnter: () => {
         const hasEntity = this.config.getLocalPlayerEntity() !== null;
         const hasSyncConfirm = this.config.hasFullNetworkSync();
         const hydrated = (this.config.isStateHydrated ?? (() => true))();
-        const snapshotVerified = this.snapshotSyncVerified;
-        const buffersHydrated = this.bufferHydrationComplete;
+        const snapshotVerified = this.skipNetworkReadinessGuard || this.snapshotSyncVerified;
+        const buffersHydrated = this.skipNetworkReadinessGuard || this.bufferHydrationComplete;
         
         const result = hasEntity && hasSyncConfirm && hydrated && snapshotVerified && buffersHydrated;
 
