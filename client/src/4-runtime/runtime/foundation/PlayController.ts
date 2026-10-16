@@ -453,8 +453,8 @@ export class PlayController {
     // ── Skill cast trigger ──
     // Left-click with an active skill tome in the toolbar fires the tome's
     // skill through AbilitySystem (validated server-side in multiplayer).
-    const toolbar = Engine.getToolbarSystem();
-    const abilitySystem = Engine.getGasAbilitySystem();
+    const toolbar = Engine.getToolbarSystem?.();
+    const abilitySystem = Engine.getGasAbilitySystem?.();
     this._skillCastTrigger = new SkillCastInputTrigger({
       getCasterId: () => this.boundEntityId ?? '',
       getSkillProgress: (skillId) => getSkillProgression().get(skillId),
