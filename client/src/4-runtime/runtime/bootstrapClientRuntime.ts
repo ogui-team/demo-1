@@ -1789,6 +1789,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       rendererRebindService,
       undoRedoSystem,
       itemSpawnService,
+      editorAuthorityCoordinator,
       getPlayExitPolicy: () => playExitPolicy,
       setPlayExitPolicy: (policy) => { playExitPolicy = policy; },
     }),

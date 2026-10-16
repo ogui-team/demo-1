@@ -1,0 +1,44 @@
+{
+  "name": "Hellfire Brazier",
+  "entityType": "Prefab_Prop",
+  "color": 8947848,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.7, "height": 1.2, "depth": 0.7 }, "isStatic": true },
+  "compositeMesh": [
+    { "type": "box", "color": "#4e342e", "scale": [0.5, 1.6, 0.5], "position": [0, 0.8, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.6, 0.12, 0.6], "position": [0, 0.0, 0] },
+    { "type": "box", "color": "#795548", "scale": [0.4, 0.3, 0.3], "position": [0, 1.7, 0] },
+    { "type": "cylinder", "color": "#3e2723", "scale": [0.12, 0.3, 0.12], "position": [-0.2, 1.55, -0.2] },
+    { "type": "cylinder", "color": "#3e2723", "scale": [0.12, 0.3, 0.12], "position": [0.2, 1.55, -0.2] },
+    { "type": "cylinder", "color": "#3e2723", "scale": [0.12, 0.3, 0.12], "position": [-0.2, 1.55, 0.2] },
+    { "type": "cylinder", "color": "#3e2723", "scale": [0.12, 0.3, 0.12], "position": [0.2, 1.55, 0.2] }
+  ],
+  "components": [
+    {
+      "name": "light",
+      "data": {
+        "type": "point",
+        "color": 16760064,
+        "intensity": 3.0,
+        "distance": 12,
+        "decay": 2,
+        "castShadow": true,
+        "shadowBias": -0.0005,
+        "shadowRadius": 2
+      }
+    }
+  ],
+  "tags": ["prop", "brazier", "light", "fixture", "fire", "hellfire"],
+  "metadata": {
+    "biomeCompatibility": ["medieval", "dark_fantasy", "ruins", "forest", "volcanic"],
+    "collisionClass": "static",
+    "traversal": { "walkable": false, "climbable": false, "occludesSight": false },
+    "aiMetadata": { "cover": false, "ambush": false },
+    "destruction": { "variants": ["intact", "extinguished", "collapsed"] },
+    "streamingCost": 1,
+    "gpuInstancing": false,
+    "audioSurfaceType": "metal",
+    "renderCompatibility": ["3d", "orthographic", "top-down", "side-scroller"],
+    "gameplay": { "static": true, "cover": false, "emitsLight": true }
+  }
+}

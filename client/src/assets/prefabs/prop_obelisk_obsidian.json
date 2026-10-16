@@ -1,0 +1,30 @@
+{
+  "name": "Obsidian Obelisk",
+  "entityType": "Prefab_Prop",
+  "color": 2753132,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.6, "height": 4.0, "depth": 0.6 }, "isStatic": true },
+  "compositeMesh": [
+    { "type": "box", "color": "#212121", "scale": [0.5, 4.0, 0.5], "position": [0, 2.0, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.7, 0.4, 0.7], "position": [0, 0.2, 0] },
+    { "type": "cone", "color": "#212121", "scale": [0.8, 0.8, 0.8], "position": [0, 4.2, 0] },
+    { "type": "cone", "color": "#4e342e", "scale": [0.5, 0.2, 0.5], "position": [0, 4.35, 0] },
+    { "type": "box", "color": "#795548", "scale": [0.05, 0.05, 0.05], "position": [-0.35, 2.0, -0.35] },
+    { "type": "box", "color": "#795548", "scale": [0.05, 0.05, 0.05], "position": [0.35, 2.0, -0.35] },
+    { "type": "box", "color": "#795548", "scale": [0.05, 0.05, 0.05], "position": [-0.35, 2.0, 0.35] },
+    { "type": "box", "color": "#795548", "scale": [0.05, 0.05, 0.05], "position": [0.35, 2.0, 0.35] }
+  ],
+  "tags": ["prop", "obelisk", "obsidian", "stone", "environment", "landmark"],
+  "metadata": {
+    "biomeCompatibility": ["medieval", "dark_fantasy", "ruins", "forest"],
+    "collisionClass": "static",
+    "traversal": { "walkable": false, "climbable": false, "occludesSight": true },
+    "aiMetadata": { "cover": false, "ambush": false },
+    "destruction": { "variants": ["intact", "cracked", "shattered"] },
+    "streamingCost": 2,
+    "gpuInstancing": true,
+    "audioSurfaceType": "stone",
+    "renderCompatibility": ["3d", "orthographic", "top-down", "side-scroller"],
+    "gameplay": { "static": true, "cover": true }
+  }
+}

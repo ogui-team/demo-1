@@ -1,0 +1,33 @@
+{
+  "name": "Ceremonial Gong",
+  "entityType": "Prefab_Prop",
+  "color": 10066329,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 0.9, "height": 1.4, "depth": 0.2 }, "isStatic": true },
+  "compositeMesh": [
+    { "type": "box", "color": "#8c7b6b", "scale": [0.8, 1.2, 0.1], "position": [0, 0.6, 0] },
+    { "type": "box", "color": "#5d4037", "scale": [0.4, 1.0, 0.1], "position": [0, 0.6, 0.05] },
+    { "type": "box", "color": "#3e2723", "scale": [0.2, 0.8, 0.1], "position": [0, 0.6, 0.1] },
+    { "type": "cylinder", "color": "#795548", "scale": [0.06, 0.4, 0.06], "position": [-0.4, 0.85, 0] },
+    { "type": "cylinder", "color": "#795548", "scale": [0.06, 0.4, 0.06], "position": [0.4, 0.85, 0] },
+    { "type": "cylinder", "color": "#795548", "scale": [0.06, 0.4, 0.06], "position": [-0.4, 0.35, 0] },
+    { "type": "cylinder", "color": "#795548", "scale": [0.06, 0.4, 0.06], "position": [0.4, 0.35, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.05, 0.3, 0.05], "position": [-0.38, 0.85, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.05, 0.3, 0.05], "position": [0.38, 0.85, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.05, 0.3, 0.05], "position": [-0.38, 0.35, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.05, 0.3, 0.05], "position": [0.38, 0.35, 0] }
+  ],
+  "tags": ["prop", "gong", "ceremonial", "metal", "fixture"],
+  "metadata": {
+    "biomeCompatibility": ["medieval", "dark_fantasy", "ruins", "forest", "temple"],
+    "collisionClass": "static",
+    "traversal": { "walkable": false, "climbable": false, "occludesSight": false },
+    "aiMetadata": { "cover": false, "ambush": false },
+    "destruction": { "variants": ["intact", "dented", "broken"] },
+    "streamingCost": 1,
+    "gpuInstancing": true,
+    "audioSurfaceType": "metal",
+    "renderCompatibility": ["3d", "orthographic", "top-down", "side-scroller"],
+    "gameplay": { "static": true, "cover": false }
+  }
+}
