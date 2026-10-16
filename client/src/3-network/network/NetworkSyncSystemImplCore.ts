@@ -231,6 +231,8 @@ export class NetworkSyncSystem {
   private lastAppliedSnapshotTick: number | null = null;
   private lastLocalSnapshotTick: number | null = null;
   private lastServerTick: number = 0; // MILESTONE 1: Track server tick for Tick-Ack protocol
+  /** Server-to-client clock offset in ms: `serverTimestamp - clientNow` at snapshot receipt. */
+  private serverClockOffsetMs: number = 0; // MILESTONE 1: Cloud-synced global time offset
   private fixedAccumulator = 0;
   private localStepAccumulator = 0;
   private tick = 0;
@@ -642,6 +644,21 @@ export class NetworkSyncSystem {
 
   getLastLocalSnapshotTick(): number | null {
     return this.lastLocalSnapshotTick;
+  }
+
+  /** Server-to-client clock offset in ms (server ahead is positive). */
+  getServerClockOffsetMs(): number {
+    return this.serverClockOffsetMs;
+  }
+
+  /** Client-local time adjusted by the server clock offset: a shared "global" time. */
+  getSynchronizedTimeMs(): number {
+    return Engine.time.now() + this.serverClockOffsetMs;
+  }
+
+  /** Call from the snapshot-apply path when a server timestamp arrives. */
+  updateServerClockOffset(serverTimestamp: number): void {
+    this.serverClockOffsetMs = serverTimestamp - Engine.time.now();
   }
 
   dropNetworkEntityCache(networkEntityId: string, reason = 'unspecified'): void {
