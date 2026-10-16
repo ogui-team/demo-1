@@ -53,6 +53,12 @@ import vegetationMushroomCluster from './vegetation_mushroom_cluster.json';
 import pillarGothic from './pillar_gothic.json';
 import pillarIndustrialBeam from './pillar_industrial_beam.json';
 import rockRubblePile from './rock_rubble_pile.json';
+import woodenFencePost from './prop_wooden_fence_post.json';
+import woodenFenceSegment from './prop_wooden_fence_segment.json';
+import woodenFenceGate from './prop_wooden_fence_gate.json';
+import woodenWell from './prop_wooden_well.json';
+import torchStanding from './prop_torch_standing.json';
+import torchWall from './prop_torch_wall.json';
 import { TROPICAL_HORROR_PREFABS } from './tropical_horror_prefabs';
 import { TEMPLE_PREFABS } from './temple_prefabs';
 
@@ -144,6 +150,12 @@ export const BUILTIN_PREFABS = {
   pillar_gothic: pillarGothic,
   pillar_industrial_beam: pillarIndustrialBeam,
   rock_rubble_pile: rockRubblePile,
+  prop_wooden_fence_post: woodenFencePost,
+  prop_wooden_fence_segment: woodenFenceSegment,
+  prop_wooden_fence_gate: woodenFenceGate,
+  prop_wooden_well: woodenWell,
+  prop_torch_standing: torchStanding,
+  prop_torch_wall: torchWall,
   ...TROPICAL_HORROR_PREFABS,
   ...TEMPLE_PREFABS,
   universal_dummy: universalDummy,

@@ -1,0 +1,49 @@
+{
+  "name": "Wooden Well",
+  "entityType": "Prefab_Prop",
+  "color": 9047178,
+  "networked": true,
+  "collider": { "shape": "box", "size": { "width": 1.8, "height": 2.6, "depth": 1.8 }, "isStatic": true },
+  "compositeMesh": [
+    { "type": "cylinder", "color": "#5d4037", "scale": [0.9, 2.4, 0.9], "position": [0, 1.3, 0] },
+    { "type": "cylinder", "color": "#4e342e", "scale": [1.05, 0.3, 1.05], "position": [0, 2.55, 0] },
+    { "type": "box", "color": "#4e342e", "scale": [1.2, 0.2, 1.2], "position": [0, 2.7, 0] },
+    { "type": "cylinder", "color": "#795548", "scale": [0.3, 0.4, 0.3], "position": [0, 2.9, 0] },
+    { "type": "cylinder", "color": "#5d4037", "scale": [0.06, 1.0, 0.06], "position": [-0.6, 0.8, -0.6] },
+    { "type": "cylinder", "color": "#5d4037", "scale": [0.06, 1.0, 0.06], "position": [0.6, 0.8, -0.6] },
+    { "type": "cylinder", "color": "#5d4037", "scale": [0.06, 1.0, 0.06], "position": [-0.6, 0.8, 0.6] },
+    { "type": "cylinder", "color": "#5d4037", "scale": [0.06, 1.0, 0.06], "position": [0.6, 0.8, 0.6] },
+    { "type": "box", "color": "#3e2723", "scale": [0.05, 0.25, 0.05], "position": [-0.55, 1.95, -0.55] },
+    { "type": "box", "color": "#3e2723", "scale": [0.05, 0.25, 0.05], "position": [0.55, 1.95, -0.55] },
+    { "type": "box", "color": "#3e2723", "scale": [0.05, 0.25, 0.05], "position": [-0.55, 1.95, 0.55] },
+    { "type": "box", "color": "#3e2723", "scale": [0.05, 0.25, 0.05], "position": [0.55, 1.95, 0.55] }
+  ],
+  "components": [
+    {
+      "name": "light",
+      "data": {
+        "type": "point",
+        "color": 16760064,
+        "intensity": 1.8,
+        "distance": 8,
+        "decay": 2,
+        "castShadow": true,
+        "shadowBias": -0.0005,
+        "shadowRadius": 1.5
+      }
+    }
+  ],
+  "tags": ["prop", "well", "wood", "stone", "environment", "light"],
+  "metadata": {
+    "biomeCompatibility": ["medieval", "dark_fantasy", "ruins", "forest", "village"],
+    "collisionClass": "static",
+    "traversal": { "walkable": false, "climbable": false, "occludesSight": true },
+    "aiMetadata": { "cover": true, "ambush": true },
+    "destruction": { "variants": ["intact", "cracked", "collapsed"] },
+    "streamingCost": 2,
+    "gpuInstancing": false,
+    "audioSurfaceType": "wood",
+    "renderCompatibility": ["3d", "orthographic", "top-down", "side-scroller"],
+    "gameplay": { "static": true, "cover": true, "emitsLight": true }
+  }
+}
