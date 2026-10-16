@@ -72,9 +72,6 @@ export const FRONTIER_SOULSTONE_STATIONS: readonly FrontierSoulstoneStation[] = 
   { id: 'soulstone_ashwastes', name: 'Ashen Soulstone', x: -142, z: -236, radius: 8 },
   { id: 'soulstone_eldergrove', name: 'Elder Soulstone', x: 1950, z: 330, radius: 8 },
   { id: 'soulstone_greyharbour', name: 'Harbour Soulstone', x: -3150, z: 150, radius: 8 },
-  // Test-Station direkt am Sunwell Meadow Spawn (Zone level 1, x:178 z:128).
-  // In der Nähe des Smith-Ankers, aber deutlich gemacht als separate Interaktions-Station.
-  { id: 'soulstone_sunwell_spawn', name: 'Sunwell Spawn Soulstone', x: 178, z: 128, radius: 8 },
 ];
 
 /** Station ids, for the guard that wants the list, not the rows. */

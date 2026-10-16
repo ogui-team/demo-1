@@ -70,6 +70,17 @@ describe('FRONTIER_SOULSTONE_STATIONS', () => {
     const near = nearestSoulstoneStation(2, 98);
     expect(near?.id).toBe('soulstone_crownspire');
   });
+
+  it('does not place a station in the blocked Sunwell Meadow spawn region (178, 128)', () => {
+    const ids = FRONTIER_SOULSTONE_STATIONS.map((station) => station.id);
+    expect(ids).not.toContain('soulstone_sunwell_spawn');
+    const blocked = FRONTIER_SOULSTONE_STATIONS.find(
+      (station) => station.x === 178 && station.z === 128,
+    );
+    expect(blocked).toBeUndefined();
+    // No station may sit inside the spawn point's own radius.
+    expect(nearestSoulstoneStation(178, 128)).toBeNull();
+  });
 });
 
 describe('the cooldown clock', () => {
