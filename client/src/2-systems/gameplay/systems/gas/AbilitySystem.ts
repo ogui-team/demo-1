@@ -56,6 +56,8 @@ import { createSphereCollider } from '../../game/components/ColliderComponent';
 import { createAudioEmitterComponent } from '../../game/components/AudioEmitterComponent';
 import { time as engineTime, random as engineRandom } from '@engine/0-foundation/foundation/EngineGlobals';
 import { getAbilityMovementImpulse } from '@shared/contracts';
+import type { ResolvedSkill } from '@shared/contracts';
+import { applyAirReset } from '@engine/2-systems/gameplay/systems/movement';
 
 /**
  * Runtime surface consumed by this system. Declared locally so the 2-systems
@@ -771,6 +773,189 @@ export class AbilitySystem {
       this.lastRefusal = { at: 'dispatch', casterId, abilityId };
     }
     return fired;
+  }
+
+  /**
+   * Casts a skill using a resolved `ResolvedSkill` build instead of a
+   * registry ability template. This is the entry point the skill-evolution
+   * layer calls after the build resolver has run.
+   *
+   * Gate, mana cost and cooldown follow the same rules as `activateAbility`,
+   * so a skill build cannot bypass them. Delivery (projectile / hitscan / AoE
+   * / beam / summon) is dispatched to the existing execution paths with the
+   * resolved values substituted for the template's.
+   *
+   * Returns `true` when the cast actually fired.
+   */
+  activateResolvedSkill(
+    casterId: string,
+    resolved: ResolvedSkill,
+    origin: Vector3,
+    direction: Vector3,
+    layerMask?: string[],
+  ): boolean {
+    // ── Gate: cooldown only (registry lookup is skipped — the build IS the ability) ──
+    if (!this.isReady(casterId, resolved.skillId)) {
+      const cd = this.cooldowns.get(`${casterId}::${resolved.skillId}`);
+      this.lastRefusal = {
+        at: 'cooldown',
+        casterId,
+        abilityId: resolved.skillId,
+        remaining: Number((cd?.remaining ?? 0).toFixed(2)),
+      };
+      return false;
+    }
+
+    // ── Cost: mana from the resolved build ──
+    const attrs = this.attributes.ensure(casterId).snapshot();
+    if (resolved.manaCost > 0 && attrs.Mana < resolved.manaCost) {
+      this.lastRefusal = { at: 'registry', casterId, abilityId: resolved.skillId };
+      return false;
+    }
+    this.attributes.ensure(casterId).applyManaDelta(-resolved.manaCost);
+    this.startCooldown(casterId, resolved.skillId, {
+      cooldown: resolved.cooldownMs,
+      cooldownGroup: undefined,
+    } as { cooldown: number; cooldownGroup?: string; linkedCooldownGroups?: string[] }, attrs);
+
+    // ── Feedback ──
+    const norm = v3norm(direction);
+    for (const cb of this.fireCallbacks) {
+      try { cb({ casterId, abilityId: resolved.skillId, origin, direction: norm }); } catch { /**/ }
+    }
+    const movementIntent = this.buildMovementIntent(resolved.skillId, norm);
+    if (movementIntent && this.movementIntentSink) {
+      try { this.movementIntentSink(casterId, resolved.skillId, movementIntent); } catch { /**/ }
+    }
+    if (this.animationSink) {
+      try { this.animationSink(casterId, resolved.skillId, 'cast'); } catch { /**/ }
+    }
+    gameBus.emit('abilityCast', { entityId: casterId, abilityId: resolved.skillId });
+
+    // ── Scaled damage through the attribute path (same as template abilities) ──
+    const scaledDamage = Math.round(resolved.damage * attrs.DamageMultiplier);
+
+    // ── Cast VFX ──
+    this._spawnCastVFX(origin, { damageType: 'physical' as DamageType, visual: undefined } as { damageType: DamageType; visual?: AbilityVisual });
+
+    // ── Cast effects ──
+    // (Resolved skills declare on-cast effects through behaviour IDs; the
+    //  EffectSystem path is wired by the caller if needed.)
+
+    this.casterAimByCaster.set(casterId, { x: norm.x, y: norm.y, z: norm.z });
+
+    // ── Air Reset: skills with the air-reset modifier refund all jumps ──
+    if (resolved.behaviorIds.includes('air-reset')) {
+      const entityId = this._resolveCasterEntityId(casterId);
+      if (entityId) {
+        applyAirReset(entityId);
+      }
+    }
+
+    // ── Delivery ──
+    switch (resolved.deliveryType) {
+      case 'projectile':
+        this._spawnProjectile(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+          scaledDamage, origin, norm,
+        );
+        break;
+      case 'hitscan':
+        this._executeHitscan(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+          scaledDamage, origin, norm, layerMask,
+        );
+        break;
+      case 'area':
+        this._executeAoE(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+          scaledDamage, origin, norm,
+        );
+        break;
+      case 'beam':
+        this._executeBeam(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+          scaledDamage, origin, norm, layerMask,
+        );
+        break;
+      case 'summon':
+        this._executeSummon(
+          casterId, resolved.skillId,
+          this._resolvedAbilityShape(resolved, scaledDamage),
+        );
+        break;
+    }
+
+    // ── Network sync ──
+    const abilityPayload = {
+      casterId,
+      abilityId: resolved.skillId,
+      origin: { x: origin.x, y: origin.y, z: origin.z },
+      direction: { x: norm.x, y: norm.y, z: norm.z },
+      timestamp: engineTime.now(),
+    };
+    gameBus.emit('abilityActivationRequested', {
+      entityId: casterId,
+      abilityId: resolved.skillId,
+      payload: abilityPayload,
+    });
+    this.sendGameplayCommand('use_ability', abilityPayload);
+
+    return true;
+  }
+
+  /**
+   * Builds a minimal ability-shaped object from a `ResolvedSkill` so the
+   * existing private delivery methods can consume it. Fields the delivery
+   * methods read but a resolved skill doesn't author (e.g. `damageType`,
+   * `animClip`) are defaulted.
+   */
+  private _resolvedAbilityShape(
+    resolved: ResolvedSkill,
+    damage: number,
+  ): ReturnType<DataRegistry['getAbility']> & object {
+    return {
+      id: resolved.skillId,
+      damage,
+      damageType: 'physical' as DamageType,
+      delivery: resolved.deliveryType as 'Hitscan' | 'Projectile' | 'AoE' | 'Beam' | 'Summon' | 'Charge',
+      projectile: resolved.deliveryType === 'projectile'
+        ? {
+            burstCount: resolved.projectileCount,
+            speed: resolved.projectileSpeed,
+            radius: resolved.projectileRadius,
+            range: resolved.range,
+            ttl: resolved.durationMs > 0 ? resolved.durationMs / 1000 : 5,
+            homing: resolved.behaviorIds.includes('homing'),
+            piercing: resolved.behaviorIds.includes('piercing'),
+          }
+        : undefined,
+      aoe: resolved.deliveryType === 'area'
+        ? {
+            radius: resolved.areaRadius,
+            duration: resolved.durationMs > 0 ? resolved.durationMs / 1000 : 0,
+            tickInterval: resolved.durationMs > 0 ? Math.max(resolved.durationMs / 10, 500) : undefined,
+          }
+        : undefined,
+      hitscan: resolved.deliveryType === 'hitscan'
+        ? { range: resolved.range, pellets: 1, spread: 0 }
+        : undefined,
+      beam: resolved.deliveryType === 'beam'
+        ? { range: resolved.range, width: resolved.projectileRadius, duration: resolved.durationMs / 1000 }
+        : undefined,
+      summon: resolved.deliveryType === 'summon'
+        ? { maxCount: resolved.projectileCount, duration: resolved.durationMs / 1000 }
+        : undefined,
+      onCastEffectIds: [],
+      onHitEffectIds: [],
+      sourceItemId: null,
+      animClip: undefined,
+      requiredTags: [],
+    } as unknown as ReturnType<DataRegistry['getAbility']> & object;
   }
 
   /**

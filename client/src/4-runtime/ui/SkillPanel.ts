@@ -30,6 +30,8 @@ import {
   loadSelectedCharacterId,
   type ServerCharacterEntry,
 } from '../../2-systems/gameplay/systems/frontier/FrontierContracts';
+import { installSkillDebug, getProgression, listSkills } from '../../2-systems/gameplay/systems/progression';
+import type { SkillProgress, MovementTechnique } from '@shared/contracts';
 
 /** GAS attribute keys the tree is allowed to write. Anything else is dropped, not cast. */
 const SKILL_WRITABLE_KEYS = new Set([
@@ -74,12 +76,14 @@ export class SkillPanel {
   private enabled = true;
   private entries: ServerCharacterEntry[] = [];
   private loading = false;
+  private movementTechniques: MovementTechnique[] = [];
   private readonly keyHandler: (event: KeyboardEvent) => void;
   private unsubscribeLevelUp: (() => void) | null = null;
   private readonly closeBtn: HTMLButtonElement;
 
   constructor(private readonly deps: SkillPanelDeps) {
     this.root = document.createElement('div');
+    installSkillDebug();
     this.root.style.cssText = [
       'position:fixed', 'top:50%', 'left:50%', 'transform:translate(-50%,-50%)',
       'width:min(560px,92vw)', 'max-height:84vh', 'display:none',
@@ -112,6 +116,11 @@ export class SkillPanel {
     hint.style.cssText = 'padding:8px 16px;border-top:1px solid #4a3a20;font-size:10px;color:#6f6a5c;letter-spacing:1px;';
     hint.textContent = 'T — CLOSE · CLICK A NODE TO SPEND ONE SKILL CREDIT';
     this.root.appendChild(hint);
+
+    const debugHint = document.createElement('div');
+    debugHint.style.cssText = 'padding:6px 16px;border-top:1px solid #4a3a20;font-size:10px;color:#8a7a5c;letter-spacing:1px;';
+    debugHint.textContent = 'DEBUG: open console → window.__skillDebug.grantXP(\'fireball\', 10000) etc.';
+    this.root.appendChild(debugHint);
 
     document.body.appendChild(this.root);
 
@@ -209,6 +218,7 @@ export class SkillPanel {
     }
     this.applySkillsToGas();
     this.render();
+    await this.loadMovementTechniques();
   }
 
   private selectedEntry(): ServerCharacterEntry | null {
@@ -331,6 +341,8 @@ export class SkillPanel {
     this.header.textContent =
       `SKILLS — ${entry.profile.name.toUpperCase()} · LV ${entry.level} · ${entry.skillCredits} CREDIT${entry.skillCredits === 1 ? '' : 'S'}`;
     this.renderTree(entry, entry.level, entry.skills, false, entry.exp, nextThreshold);
+    this.renderActiveSkills();
+    this.renderMovementTechniques();
   }
 
   private renderTree(
@@ -359,6 +371,44 @@ export class SkillPanel {
       }
       this.body.appendChild(section);
     }
+  }
+
+  private renderActiveSkills(): void {
+    const section = document.createElement('div');
+    section.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px solid #4a3a20;';
+
+    const title = document.createElement('div');
+    title.style.cssText = 'font-size:11px;letter-spacing:2px;color:#f2d06b;margin-bottom:6px;';
+    title.textContent = 'ACTIVE SKILLS — build layer (T key opens this panel)';
+    section.appendChild(title);
+
+    const progressList = document.createElement('div');
+    progressList.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+    section.appendChild(progressList);
+
+    const allProgress = listSkills();
+    if (allProgress.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:11px;color:#6f6a5c;';
+      empty.textContent = 'No active-skill progress yet. Use window.__skillDebug.grantXP(\'fireball\', 10000) in the console.';
+      progressList.appendChild(empty);
+    } else {
+      for (const p of allProgress) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid #4a3a20;border-radius:4px;background:rgba(255,255,255,0.02);';
+        const name = document.createElement('div');
+        name.style.cssText = 'font-size:11px;color:#fff3d0;min-width:120px;';
+        name.textContent = `${p.skillId} — Lvl ${p.level} · XP ${p.experience} · Mastery ${p.mastery} · Points ${p.allocatedPoints}`;
+        row.appendChild(name);
+        const mods = document.createElement('div');
+        mods.style.cssText = 'font-size:10px;color:#9c8f74;flex:1;';
+        mods.textContent = `Selected: ${p.selectedModifierIds.join(', ') || '—'} · Unlocked: ${p.unlockedEvolutionIds.join(', ') || '—'}`;
+        row.appendChild(mods);
+        progressList.appendChild(row);
+      }
+    }
+
+    this.body.appendChild(section);
   }
 
   private renderNode(
@@ -412,6 +462,67 @@ export class SkillPanel {
     }
     row.appendChild(button);
     return row;
+  }
+
+  private renderMovementTechniques(): void {
+    const section = document.createElement('div');
+    section.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px solid #4a3a20;';
+
+    const title = document.createElement('div');
+    title.style.cssText = 'font-size:11px;letter-spacing:2px;color:#f2d06b;margin-bottom:6px;';
+    title.textContent = 'MOVEMENT TECHNIQUES — server-authoritative catalogue';
+    section.appendChild(title);
+
+    const list = document.createElement('div');
+    list.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+    section.appendChild(list);
+
+    if (this.movementTechniques.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:11px;color:#6f6a5c;';
+      empty.textContent = 'No movement techniques loaded from server.';
+      list.appendChild(empty);
+    } else {
+      for (const t of this.movementTechniques) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid #4a3a20;border-radius:4px;background:rgba(255,255,255,0.02);';
+        const name = document.createElement('div');
+        name.style.cssText = 'font-size:11px;color:#fff3d0;min-width:140px;';
+        name.textContent = `${t.name}`;
+        row.appendChild(name);
+        const desc = document.createElement('div');
+        desc.style.cssText = 'font-size:10px;color:#9c8f74;flex:1;';
+        const parts: string[] = [];
+        if (t.maxJumps !== undefined) parts.push(`max jumps: ${t.maxJumps}`);
+        if (t.airwalkEnabled) parts.push('airwalk: yes');
+        if (t.airDashForce !== undefined) parts.push(`air dash: ${t.airDashForce}`);
+        if (t.airPushForce !== undefined) parts.push(`air push: ${t.airPushForce}`);
+        desc.textContent = parts.length > 0 ? parts.join(' · ') : 'passive';
+        row.appendChild(desc);
+        list.appendChild(row);
+      }
+    }
+
+    this.body.appendChild(section);
+  }
+
+  /** Loads the authoritative movement-technique catalogue from the server. */
+  private async loadMovementTechniques(): Promise<void> {
+    const httpUrl = this.deps.getHttpUrl();
+    if (!httpUrl) return;
+    try {
+      const response = await fetch(`${httpUrl}/movement/techniques`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!response.headers.get('content-type')?.includes('application/json') || !response.ok) return;
+      const body = await response.json() as { techniques?: unknown };
+      if (Array.isArray(body.techniques)) {
+        this.movementTechniques = body.techniques as MovementTechnique[];
+      }
+    } catch {
+      // Silent — techniques are decorative, not required to play.
+    }
   }
 }
 
