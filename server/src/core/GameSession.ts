@@ -3407,6 +3407,10 @@ getProtocolHandshake(): {
       if (object.holderPlayerId) heldWorldObjectCount += 1;
     }
 
+    // Keep the aggregate player/entity counts fresh for /status consumers.
+    this.snapshotDiagnostics.playerCount = this.players.size;
+    this.snapshotDiagnostics.entityCount = this.entities.size;
+
     return {
       sessionId: this.sessionId,
       tickRate: this.tickRate,

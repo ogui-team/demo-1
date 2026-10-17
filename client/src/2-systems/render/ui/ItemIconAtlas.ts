@@ -143,6 +143,8 @@ const ITEM_IDS = [
   // the two are different objects: a coin is currency, a bag is the THING YOU
   // THROW, and a player looking at a hotbar cell needs the second one.
   'gold_bag',
+  // ── Tome family frame (referenced by CATEGORY_FALLBACK patterns at lines 1066-1067)
+  'tome_lesserFlame',
 ] as const;
 
 const aliasMap: Record<string, string> = {

@@ -70,7 +70,7 @@ export function Phase5_UIRuntime(
   const toolbar = Engine.getToolbarSystem();
   const attributes = Engine.getGasAttributeStore();
   if (toolbar) gameHUD.setToolbar(toolbar);
-  if (attributes) gameHUD.setAttributes(attributes);
+  if (attributes && typeof gameHUD.setAttributes === 'function') gameHUD.setAttributes(attributes);
 
   // Create Inventory system
   const inventorySystem = new InventorySystem({

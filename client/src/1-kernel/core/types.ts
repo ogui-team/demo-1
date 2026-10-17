@@ -840,11 +840,11 @@ export interface GameEvents {
 
   /** A skill cast was resolved by the server. */
   skillCastResolved: {
-    entityId: string;
-    skillId: string;
-    skill: unknown;
-    intent: unknown;
-    locallyFired: true;
+    entityId:  EntityID;
+    skillId:   string;
+    skill:     ResolvedSkill;
+    intent:    CastSkillIntent;
+    locallyFired: boolean;
   };
 
   /** A tropical horror skill was activated. */
@@ -852,6 +852,7 @@ export interface GameEvents {
     skillId: string;
     playerId: string;
     success: boolean;
+    reason?: string;
     cooldownUntil: number;
   };
 
@@ -865,10 +866,11 @@ export interface GameEvents {
   CARAVAN_STATE_CHANGED: {
     convoyId: string;
     ownerId: string;
-    state: string;
-    waypointId: string;
-    wagonHp: number;
-    wagonMaxHp: number;
+    state: 'idle' | 'moving' | 'contested' | 'broken' | 'arrived';
+    waypointId?: string;
+    wagonHp?: number;
+    wagonMaxHp?: number;
+    contestedBy?: string;
     x: number;
     z: number;
   };
@@ -877,7 +879,7 @@ export interface GameEvents {
   CARAVAN_WAYPOINT_REACHED: {
     convoyId: string;
     ownerId: string;
-    state: string;
+    state: 'idle' | 'moving' | 'contested' | 'broken' | 'arrived';
     waypointId: string;
     x: number;
     z: number;
@@ -897,7 +899,7 @@ export interface GameEvents {
   CARAVAN_CONTESTED: {
     convoyId: string;
     ownerId: string;
-    state: string;
+    state: 'contested';
     contestedBy: string;
     x: number;
     z: number;
@@ -907,7 +909,7 @@ export interface GameEvents {
   CARAVAN_LOOT_SPAWNED: {
     convoyId: string;
     ownerId: string;
-    state: string;
+    state: 'broken';
     gold: number;
     x: number;
     z: number;
@@ -917,9 +919,9 @@ export interface GameEvents {
   CARAVAN_RESOLVED: {
     convoyId: string;
     ownerId: string;
-    state: string;
-    wagonHp: number;
-    wagonMaxHp: number;
+    state: 'arrived' | 'broken';
+    wagonHp?: number;
+    wagonMaxHp?: number;
     x: number;
     z: number;
   };
@@ -932,6 +934,7 @@ export interface GameEvents {
   /** A quest state changed. */
   QUEST_STATE: {
     quests: QuestView[];
+    millisUntilDailyReset?: number;
   };
 
   /** A social mechanic was activated by a player. */
@@ -939,6 +942,7 @@ export interface GameEvents {
     mechanicId: string;
     playerId: string;
     success: boolean;
+    reason?: string;
     cooldownUntil: number;
     x: number;
     z: number;
@@ -983,13 +987,7 @@ export interface GameEvents {
 
   /** A chat message was received and added to the local message buffer. */
   CHAT_MESSAGE_RECEIVED: {
-    message: {
-      readonly id: string;
-      readonly sender: string;
-      readonly channel: 'global' | 'local' | 'system';
-      readonly text: string;
-      readonly timestamp: number;
-    };
+    message: ChatMessage;
   };
 
   /**
@@ -1031,15 +1029,6 @@ export interface GameEvents {
   abilityCast: {
     entityId:  EntityID;
     abilityId: string;
-  };
-
-  /** A skill build was resolved and cast by an entity (skill evolution layer). */
-  skillCastResolved: {
-    entityId:  EntityID;
-    skillId:   string;
-    skill:     ResolvedSkill;
-    intent:    CastSkillIntent;
-    locallyFired: boolean;
   };
 
   // ── Frontier boss controller (Modul 8: individual bosses) ────────────────
@@ -1700,153 +1689,11 @@ export interface GameEvents {
   UI_READY: {
     source: string;
     systemId: string;
-  };
-
-  /** A projectile was spawned by the ProjectileSystem. */
-  PROJECTILE_SPAWNED: {
-    shooterId: string;
-    projectileId: string;
-    blueprintId: string;
-    origin: { x: number; y: number; z: number };
-    direction: { x: number; y: number; z: number };
-    predicted: boolean;
-  };
-
-  /** A projectile impacted a target. */
-  PROJECTILE_HIT: {
-    shooterId: string;
-    projectileId: string;
-    blueprintId: string;
-    targetId: string;
-    point: { x: number; y: number; z: number };
-    damage: number;
-    damageType: string;
-  };
-
-  /** A projectile expired (lifetime reached or destroyed). */
+  };  /** A projectile expired (lifetime reached or destroyed). */
   PROJECTILE_EXPIRED: {
     projectileId: string;
     blueprintId: string;
     ownerId: string;
-  };
-
-  /** A projectile spawned cluster sub-projectiles. */
-  PROJECTILE_CLUSTER: {
-    sourceProjectileId: string;
-    clusterCount: number;
-  };
-
-  /** Caravan convoy state changed. */
-  CARAVAN_STATE_CHANGED: {
-    convoyId: string;
-    ownerId: string;
-    state: 'idle' | 'moving' | 'contested' | 'broken' | 'arrived';
-    waypointId?: string;
-    wagonHp?: number;
-    wagonMaxHp?: number;
-    contestedBy?: string;
-    x: number;
-    z: number;
-  };
-
-  /** Caravan reached a waypoint. */
-  CARAVAN_WAYPOINT_REACHED: {
-    convoyId: string;
-    ownerId: string;
-    state: 'idle' | 'moving' | 'contested' | 'broken' | 'arrived';
-    waypointId: string;
-    x: number;
-    z: number;
-  };
-
-  /** Caravan wagon was damaged. */
-  CARAVAN_WAGON_DAMAGED: {
-    convoyId: string;
-    ownerId: string;
-    wagonHp: number;
-    wagonMaxHp: number;
-    x: number;
-    z: number;
-  };
-
-  /** Caravan became contested. */
-  CARAVAN_CONTESTED: {
-    convoyId: string;
-    ownerId: string;
-    state: 'contested';
-    contestedBy: string;
-    x: number;
-    z: number;
-  };
-
-  /** Caravan was resolved (arrived or broken). */
-  CARAVAN_RESOLVED: {
-    convoyId: string;
-    ownerId: string;
-    state: 'arrived' | 'broken';
-    wagonHp?: number;
-    wagonMaxHp?: number;
-    x: number;
-    z: number;
-  };
-
-  /** Caravan loot crates were spawned. */
-  CARAVAN_LOOT_SPAWNED: {
-    convoyId: string;
-    ownerId: string;
-    state: 'broken';
-    gold: number;
-    x: number;
-    z: number;
-  };
-
-  /** A Tropical Horror skill was activated. */
-  SKILL_ACTIVATION: {
-    skillId: string;
-    playerId: string;
-    success: boolean;
-    reason?: string;
-    cooldownUntil: number;
-  };
-
-  /** A Tropical Horror skill effect expired. */
-  SKILL_EXPIRED: {
-    skillId: string;
-    playerId: string;
-  };
-
-  /** A social mechanic was activated (distress rocket, ego banner, etc.). */
-  SOCIAL_MECHANIC_ACTIVATED: {
-    mechanicId: string;
-    playerId: string;
-    success: boolean;
-    reason?: string;
-    cooldownUntil: number;
-    x: number;
-    z: number;
-    range: number;
-    durationSeconds: number;
-  };
-
-  /** A chat message was received (from server or local echo). */
-  CHAT_MESSAGE_RECEIVED: {
-    message: ChatMessage;
-  };
-
-  /** Chat input focus state changed (pointer-lock trap). */
-  CHAT_FOCUS_CHANGED: {
-    focused: boolean;
-  };
-
-  /** Initial chat history sync on login/rejoin (last N messages). */
-  CHAT_HISTORY_SYNC: {
-    messages: ChatMessage[];
-  };
-
-  /** Server-pushed quest state for one player. */
-  QUEST_STATE: {
-    quests: QuestView[];
-    millisUntilDailyReset?: number;
   };
 }
 

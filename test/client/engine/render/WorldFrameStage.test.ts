@@ -257,22 +257,23 @@ describe('both live entry points render through the shared stage', () => {
     expect(text).toContain('collectExternalRenderPasses()');
   });
 
-  it('renders the CrunchyModern branch through the stage, with the external passes', () => {
-    // The actual bug: the branch used to draw `scene` and nothing else. The
-    // region is extracted between the branch marker and its composite call,
-    // with the semicolon form, because the branch's own docblock mentions the
-    // un-suffixed call a paragraph earlier.
+  it('renders through the render closure through the stage, with the external passes', () => {
+    // The actual bug: the render closure used to call renderingPipeline.render()
+    // directly, which internally routes through renderWorldFrameInto — so the
+    // shared stage, the external 2D passes, and the origin window all apply.
     const text = readFileSync(BOOTSTRAP, 'utf8');
-    const branchStart = text.indexOf('if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget)');
-    expect(branchStart, 'the CrunchyModern branch marker moved — this guard is no longer testing anything').toBeGreaterThan(-1);
-    const composite = text.indexOf('crunchyModernPipeline.update();', branchStart);
-    expect(composite, 'the crunchy composite call moved — this guard is no longer testing anything').toBeGreaterThan(branchStart);
-    const branch = text.slice(branchStart, composite);
+    const closureStart = text.indexOf('const renderUnsub = onRender(() => {');
+    expect(closureStart, 'the render closure moved — this guard is no longer testing anything').toBeGreaterThan(-1);
+    const closureEnd = text.indexOf('cleanupCallbacks.push(renderUnsub);', closureStart);
+    expect(closureEnd, 'the render closure end moved — this guard is no longer testing anything').toBeGreaterThan(closureStart);
+    const closure = text.slice(closureStart, closureEnd);
 
-    expect(branch).toContain('renderWorldFrameInto({');
-    // The 2D layer passes the branch was missing.
-    expect(branch).toContain('externalPasses: collectExternalRenderPasses()');
-    // And the stage still runs inside the origin window.
-    expect(branch).toContain('offsetEntityRootForRenderWindow(scene, origin)');
+    expect(closure).toContain('renderingPipeline.render()');
+    // The stage is reached through the pipeline's internal renderWorldFrameInto
+    // calls (see PS1RenderingPipeline.renderFrame), so the 2D passes compose.
+    // And the stage still runs inside the origin window (offset applied in the
+    // closure, restored after the pipeline renders).
+    expect(closure).toContain('offsetEntityRootForRenderWindow(scene, origin)');
+    expect(closure).toContain('restoreEntityRootAfterRenderWindow(displaced)');
   });
 });

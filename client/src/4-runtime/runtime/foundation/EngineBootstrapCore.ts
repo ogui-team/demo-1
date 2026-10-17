@@ -482,8 +482,10 @@ cleanupCallbacks.push(() => {
       return;
     }
 
-    beginGpuFrame();
+    const origin = renderOriginHolder.current;
+    const displaced = origin ? offsetEntityRootForRenderWindow(scene, origin) : null;
     try {
+      beginGpuFrame();
       try {
         renderingPipeline.render();
       } catch (pipelineError) {
@@ -491,6 +493,9 @@ cleanupCallbacks.push(() => {
       }
     } finally {
       endGpuFrame();
+      if (displaced) {
+        restoreEntityRootAfterRenderWindow(displaced);
+      }
     }
   });
   cleanupCallbacks.push(renderUnsub);

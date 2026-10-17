@@ -1214,7 +1214,7 @@ sendItemPickupIntent(dropId: string): boolean {
     // does not advance 1:1 with real time, which collapsed the 1s window and
     // made packetsInPerSec read 0 despite live traffic (harness gate m6).
     const now = Date.now();
-    this._incomingPacketTimes = this._incomingPacketTimes.filter((ts) => now - ts <= 1000);
+    this._pruneIncomingPacketTimes(now);
     this._outgoingPacketTimes = this._outgoingPacketTimes.filter((ts) => now - ts <= 1000);
     if (this._lastWorldDeltaAt > 0) {
       this._interpolationDelayMs = now - this._lastWorldDeltaAt;
@@ -1734,6 +1734,7 @@ private _validateServerProtocol(
           return;
         }
         this._incomingPacketTimes.push(Date.now());
+        this._pruneIncomingPacketTimes(Date.now());
         this._recordIncoming('[binary]', decoded.type, true);
         this._dispatchMessage(decoded);
         return;
@@ -1792,6 +1793,7 @@ private _validateServerProtocol(
 
   private _handleMessage(raw: string): void {
     this._incomingPacketTimes.push(Date.now());
+    this._pruneIncomingPacketTimes(Date.now());
     let msg: any;
     try {
       msg = JSON.parse(raw);
@@ -2447,6 +2449,10 @@ private _validateServerProtocol(
     if (typeof (window as any).__applyServerIdentitySnapshot === 'function') {
       (window as any).__applyServerIdentitySnapshot(identitySnapshot, identitySnapshot.isGuest ? 'guest' : null);
     }
+  }
+
+  private _pruneIncomingPacketTimes(now: number): void {
+    this._incomingPacketTimes = this._incomingPacketTimes.filter((ts) => now - ts <= 1000);
   }
 
   private _recordIncoming(raw: string, type: string, parseOk: boolean): void {

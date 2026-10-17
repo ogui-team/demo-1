@@ -596,46 +596,20 @@ export function applyAuthoritativeSnapshot(context: any, snapshot: NetworkSnapsh
       if (settledDistance > context.reconciliationThreshold) {
         const authoritativePos = authoritative.transform ? authoritative.transform.position : settled;
         const split = splitCorrectionDelta(correctionX, 0, correctionZ);
-        // NOTHING IS ARMED. The re-simulation above IS the correction: it
-        // placed the entity on the server's position and re-applied the inputs
-        // the server has not acknowledged, so the entity now stands where the
-        // client should be.
-        //
-        // The previous version moved the entity back to `before` here and armed
-        // this vector for the decay instead — which undid the re-simulation it
-        // had just performed, on every snapshot. The character trailed the
-        // server further and further while walking: measured live on the box,
-        // the entity advanced 0.28 m/s against the server's 2.2 m/s, and the
-        // gap grew 0 → 49 m over 25 s. The replayed inputs and the correction
-        // were both aimed at a position the entity was put back off.
-        //
-        // WHY THERE IS NO SNAP TO FEAR. `settledDistance` is not the distance
-        // to the server; it is the distance between where the client had
-        // simulated itself and where that same simulation lands when started
-        // from the server's truth. When prediction is working those are the
-        // same point, so there is nothing to feel. A non-zero value is a real
-        // divergence — a collision disagreement, a stale input, a wrong origin
-        // — and for those, placing the body on the truth is the correction the
-        // report asked for, not a cosmetic jitter.
-        //
-        // Y is not decayed here either (and never was): the authoritative
-        // transform's Y arrives with the replay base, so the ground is exact.
+        // The re-simulation above IS the correction: it placed the entity on
+        // the server's position and re-applied the inputs the server has not
+        // acknowledged, so the entity now stands where the client should be.
+        // Nothing is armed — the correction has been applied, not scheduled.
+        // Arming a decay window here would move the entity back to `before`
+        // and then decay it forward, which undid the re-simulation on every
+        // snapshot (the character trailed the server while walking).
         runtime.positionError = { x: 0, y: 0, z: 0 };
         runtime.positionErrorDecayRemaining = 0;
         runtime.lastReconciliationTime = Engine.time.now();
         console.log('[INPUT_REPLAY] Correction Applied', {
           playerId: localBinding.playerId,
-          // What the snapshot found the client holding — the distance to the
-          // server, in-flight backlog included. Reported for the record: this
-          // is the number the old code corrected against, and in the normal
-          // case it is round-trip lag, not an error.
           correctionDistance,
-          // How far the re-simulation moved the body, and what this correction
-          // actually was. Zero while prediction is working.
           settledDistance,
-          // Axis split: `planar` vs `vertical` decides between a prediction
-          // drift and a ground disagreement. `vertical` keeps its sign —
-          // negative means the server holds the player LOWER than prediction.
           planar: split.planar,
           vertical: split.vertical,
           clientY: settled.y,

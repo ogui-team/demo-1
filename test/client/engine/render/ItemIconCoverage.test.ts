@@ -54,6 +54,24 @@ function extractAliasKeys(): string[] {
   return keys;
 }
 
+function extractAliasMap(): Record<string, string> {
+  const block = atlasSource.match(/const aliasMap[^=]*= \{([\s\S]*?)\};/);
+  expect(block, 'aliasMap not found').not.toBeNull();
+  const pairs = [...block![1].matchAll(/([A-Za-z_][\w]*):\s*'([^']+)'/g)].map((match) => [match[1], match[2]]);
+  return Object.fromEntries(pairs);
+}
+
+function extractCategoryFallback(): [RegExp, string][] {
+  const block = atlasSource.match(/const CATEGORY_FALLBACK[^=]*=\s*\[([\s\S]*?)\];/);
+  expect(block, 'CATEGORY_FALLBACK not found').not.toBeNull();
+  const pairs: [RegExp, string][] = [];
+  for (const match of block![1].matchAll(/\[\s*\/(.*?)\/(\w*)\s*,\s*'([^']+)'\s*\]/g)) {
+    pairs.push([new RegExp(match[1], match[2]), match[3]]);
+  }
+  expect(pairs.length).toBeGreaterThan(5);
+  return pairs;
+}
+
 function extractCatalogIds(filePath: string, pattern: RegExp, minCount: number, known: string): string[] {
   const source = readFileSync(filePath, 'utf8');
   const ids = [...new Set([...source.matchAll(pattern)].map((match) => match[1]))];
@@ -63,12 +81,23 @@ function extractCatalogIds(filePath: string, pattern: RegExp, minCount: number, 
 }
 
 const atlasIds = extractAtlasIds();
-const aliasKeys = extractAliasKeys();
+const aliasMap = extractAliasMap();
+const categoryFallback = extractCategoryFallback();
 
-/** `resolveFrameId`, verbatim: alias, then frame membership, else unknown. */
+/** `resolveFrameId`, verbatim: direct match, then aliasMap target, then category chain, else unknown. */
 const resolvesToRealFrame = (itemId: string): boolean => {
-  const normalized = aliasKeys.includes(itemId) ? itemId : itemId;
-  return atlasIds.includes(itemId) || aliasKeys.includes(itemId) || atlasIds.includes(normalized);
+  // 1. Direct frame membership.
+  if (atlasIds.includes(itemId)) return true;
+  // 2. Alias: short names map to prefixed frames.
+  const aliased = aliasMap[itemId];
+  if (aliased && atlasIds.includes(aliased)) return true;
+  // 3. Category fallback chain — first matching pattern wins.
+  for (const [pattern, frame] of categoryFallback) {
+    if (pattern.test(itemId)) {
+      return atlasIds.includes(frame);
+    }
+  }
+  return false;
 };
 
 describe('item icon coverage â€” no catalog id may reach the unknown frame', () => {
@@ -79,7 +108,7 @@ describe('item icon coverage â€” no catalog id may reach the unknown frame'
   });
 
   it('covers every frontier archetype loadout weapon', () => {
-    const ids = extractCatalogIds(archetypesPath, /itemId:\s*'([^']+)'/g, 5, 'macuahuitl');
+    const ids = extractCatalogIds(archetypesPath, /itemId:\s*'([^']+)'/g, 5, 'shortsword');
     const unmapped = ids.filter((id) => !resolvesToRealFrame(id));
     expect(unmapped, `unmapped ids: ${unmapped.join(', ')}`).toEqual([]);
   });
@@ -93,8 +122,7 @@ describe('item icon coverage â€” no catalog id may reach the unknown frame'
   it('keeps the alias target a real frame', () => {
     // An alias pointing at a missing frame is worse than no alias: it resolves,
     // then misses, and lands on the fallback with nothing to show why.
-    const block = atlasSource.match(/const aliasMap[^=]*= \{([\s\S]*?)\};/)![1];
-    const pairs = [...block.matchAll(/([A-Za-z_][\w]*):\s*'([^']+)'/g)].map((match) => [match[1], match[2]]);
+    const pairs = Object.entries(aliasMap);
     expect(pairs.length).toBeGreaterThan(5);
     for (const [from, to] of pairs) {
       expect(atlasIds, `alias ${from} -> ${to} targets a missing frame`).toContain(to);

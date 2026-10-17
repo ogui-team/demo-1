@@ -101,9 +101,17 @@ describe('visual correction is wired to the reconciliation it warns about', () =
     expect(decayAt).toBeLessThan(predictAt)
   })
 
-  it('the snapshot still arms the error, so the warning and the fix stay coupled', () => {
-    const arm = read(RECONCILE).match(/runtime\.positionErrorDecayRemaining\s*=\s*POSITION_ERROR_DECAY_MS/)
-    expect(arm, `${RECONCILE} no longer arms the decay window`).not.toBeNull()
+  it('the snapshot clears the decay window — corrections are applied directly, not decayed', () => {
+    // With the server-position replay base, the re-simulation places the body on
+    // the truth immediately. There is no residual to decay — positionError is
+    // zeroed and the decay window stays closed. The visual-correction flag
+    // gates applyPositionErrorDecay, but nothing arms it: corrections are
+    // applied directly by the re-simulation, not scheduled for later.
+    const arm = read(RECONCILE).match(/runtime\.positionErrorDecayRemaining\s*=\s*0/g)
+    expect(arm, `${RECONCILE} should clear the decay window, not arm it`).not.toBeNull()
+    // And every arming site clears to zero (never POSITION_ERROR_DECAY_MS):
+    const armed = read(RECONCILE).match(/runtime\.positionErrorDecayRemaining\s*=\s*POSITION_ERROR_DECAY_MS/)
+    expect(armed, `${RECONCILE} should never arm the decay window`).toBeNull()
   })
 
   it('rejects the exact split that caused the outage', () => {
