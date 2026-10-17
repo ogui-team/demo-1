@@ -418,20 +418,6 @@ export class GameAudioManager {
     return handle.id;
   }
 
-  playWind(position: { x: number; y: number; z: number }, intensity = 0.5): string | null {
-    const handle = this.audioEngine.playWind(position, { intensity });
-    if (!handle) return null;
-    this.activeHandles.set(handle.id, handle);
-    return handle.id;
-  }
-
-  playLightning(position: { x: number; y: number; z: number }, intensity = 0.7): string | null {
-    const handle = this.audioEngine.playLightning(position, { intensity });
-    if (!handle) return null;
-    this.activeHandles.set(handle.id, handle);
-    return handle.id;
-  }
-
   stopHandle(handleId: string): void {
     const handle = this.activeHandles.get(handleId);
     if (!handle) return;
@@ -547,16 +533,16 @@ export class GameAudioManager {
 
   /**
    * Synthesize a soft ambient drone directly through the AudioEngine.
-   * Layered detuned sine oscillators with slow amplitude modulation — produces
-   * a relaxing, gently evolving pad without any external library, routed through
-   * the `ambient` category so it participates in voice budgeting and mixing.
+   * Layered detuned sine oscillators — produces a relaxing, gently evolving pad
+   * without any external library, routed through the `ambient` category so it
+   * participates in voice budgeting and mixing.
    */
   private _startAmbientDrone(targetVolume: number): void {
     const baseFreqs = [87.31, 110.00, 130.81, 164.81]; // F2, A2, C3, E3
     const master = this.mixer.muted ? 0 : this.mixer.master * this.mixer.music;
     const volume = clamp01(targetVolume * master);
 
-    for (let i = 0; i < baseFreqs.length; i++) {
+    for (let i = 0; i < baseFreqs.length; i += 1) {
       const baseF = baseFreqs[i];
       for (const detune of [-3, +3]) {
         const handle = this.audioEngine.playToneAt(baseF * Math.pow(2, detune / 1200), { x: 0, y: 0, z: 0 }, {
@@ -581,6 +567,20 @@ export class GameAudioManager {
       stop();
     }
     this.ambientDroneNodes = [];
+  }
+
+  playWind(position: { x: number; y: number; z: number }, intensity = 0.5): string | null {
+    const handle = this.audioEngine.playWind(position, { intensity });
+    if (!handle) return null;
+    this.activeHandles.set(handle.id, handle);
+    return handle.id;
+  }
+
+  playLightning(position: { x: number; y: number; z: number }, intensity = 0.7): string | null {
+    const handle = this.audioEngine.playLightning(position, { intensity });
+    if (!handle) return null;
+    this.activeHandles.set(handle.id, handle);
+    return handle.id;
   }
 
   private _applyMixerState(): void {

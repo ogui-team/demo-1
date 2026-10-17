@@ -278,7 +278,7 @@ export class AudioEngine {
     const intensity = Math.max(0, Math.min(1, opts.intensity ?? 0.5));
     const duration = Math.max(100, Math.min(5000, opts.durationMs ?? 2000));
     const base = 60 + intensity * 60;
-    const handle = this.playToneAt(base, position, {
+    return this.playToneAt(base, position, {
       category: 'ambient',
       volume: 0.15 + intensity * 0.25,
       durationMs: duration,
@@ -286,12 +286,11 @@ export class AudioEngine {
       maxDist: 60,
       pitchJitter: 0,
     });
-    return handle;
   }
 
   playLightning(position: { x: number; y: number; z: number }, opts: { intensity?: number } = {}): SoundHandle | null {
     const intensity = Math.max(0, Math.min(1, opts.intensity ?? 0.7));
-    const handle = this.playToneAt(400 + intensity * 600, position, {
+    return this.playToneAt(400 + intensity * 600, position, {
       category: 'weapon',
       volume: 0.5 + intensity * 0.5,
       durationMs: 80 + intensity * 120,
@@ -299,7 +298,6 @@ export class AudioEngine {
       maxDist: 100,
       pitchJitter: 0,
     });
-    return handle;
   }
 
   stopAll(category?: SoundCategory): void {
