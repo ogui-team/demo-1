@@ -227,15 +227,15 @@ export async function loadGLTF(name: string, url?: string, prefabId?: string): P
     notifyAssetReady(name);
     return gltf;
   }).catch((err: unknown) => {
-    _pending.delete(name);
-    const message = err instanceof Error ? err.message : String(err);
-    // Log ONCE: a 404 (or any load failure) is degraded to a primitive
-    // bounding-box fallback and cached so the asset is never retried.
-    // This path must stay headless-safe: it never throws and never touches
-    // the renderer.
-    console.warn(
-      `[AssetLoader] GLB load failed for '${name}' (${src}) — ${message}. Caching primitive fallback; will not retry.`,
-    );
+      _pending.delete(name);
+      const message = err instanceof Error ? err.message : String(err);
+      // Log ONCE: a 404 (or any load failure) is degraded to a primitive
+      // bounding-box fallback and cached so the asset is never retried.
+      // This path must stay headless-safe: it never throws and never touches
+      // the renderer.
+      console.warn(
+        `[AssetLoader] GLB load failed for '${name}' (${src}) — ${message}. Caching primitive fallback; will not retry.`,
+      );
     const fallback = createPlaceholderGLTF(src, prefabId ?? name);
     _registry.set(name, { kind: 'gltf', data: fallback });
     notifyAssetReady(name);
