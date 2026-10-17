@@ -43,10 +43,22 @@ export interface AtmosphericSkyRuntimeOptions {
 }
 
 /**
+ * Optional callback receiving the coordinator right after construction, before
+ * the first `update()`. Lets callers wire UI (e.g. the editor day/night toggle)
+ * to the live coordinator without reaching inside `startAtmosphericSky`.
+ */
+export type OnAtmosphericSkyCoordinator = (
+  coordinator: AtmosphericSkyCoordinator,
+) => void;
+
+/**
  * Start the sky; returns a teardown that disposes it. Calling with
  * `{ enabled: false }` returns a no-op teardown and touches nothing.
  */
-export function startAtmosphericSky(options: AtmosphericSkyRuntimeOptions = {}): () => void {
+export function startAtmosphericSky(
+  options: AtmosphericSkyRuntimeOptions = {},
+  onCoordinator?: OnAtmosphericSkyCoordinator,
+): () => void {
   if (!options.enabled) return () => {};
 
   const coordinator = new AtmosphericSkyCoordinator({
@@ -56,6 +68,8 @@ export function startAtmosphericSky(options: AtmosphericSkyRuntimeOptions = {}):
     // is deterministic (NOT a wall clock). Swap in the engine/server clock here
     // when the world-time migration lands so replays + all clients agree.
   });
+
+  if (onCoordinator) onCoordinator(coordinator);
 
   if (options.weather) coordinator.setWeather(options.weather);
   coordinator.setTimeOfDay(options.timeOfDay ?? 0.75); // default: dusk/night

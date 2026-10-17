@@ -1240,6 +1240,26 @@ export const CHARACTER_GENDER_SILHOUETTE: Readonly<Record<CharacterGender, { sca
 };
 
 /**
+ * Archetype silhouettes (M7: player silhouettes).
+ *
+ * Proportion is the gender's job; these are the *frontal* tells that make a
+ * class readable at a glance:
+ *
+ *  - vanguard   → rogue bandana (face cover, low on the brow)
+ *  - ranger     → dreadlock-iroke (tall, narrow crest on the crown)
+ *  - arcanist   → mage long-hair (shoulder-length, flows behind the head)
+ *
+ * Each entry names the head slot the appearance system consumes. A `.glb` or
+ * procedural mesh dropped at `public/assets/models/<key>.glb` upgrades every
+ * caller at once, exactly like `assetKey` resolution on prefabs.
+ */
+export const CHARACTER_ARCHETYPE_SILHOUETTE: Readonly<Record<FrontierArchetypeId, { headwear?: string; face?: string; hair?: string }>> = {
+  vanguard: { face: 'model_head_rogue_bandana' },
+  ranger: { headwear: 'model_head_ranger_dreadlock_iroke' },
+  arcanist: { hair: 'model_head_mage_long_hair' },
+};
+
+/**
  * The minimal slice of the state store this needs — the two accessors, not the manager.
  *
  * Deliberately narrow so this stays a pure function of (store, profile) and can be tested
@@ -1263,6 +1283,38 @@ export const CHARACTER_APPEARANCE_PATHS: readonly string[] = [
   'lobby.localPlayer.appearance',
   'player.local.appearance',
 ];
+
+/**
+ * The appearance state paths an archetype silhouette writes.
+ *
+ * Kept beside `CHARACTER_APPEARANCE_PATHS` so both silhouettes (gender +
+ * archetype) can merge onto the same sinks without colliding on a key.
+ */
+export const CHARACTER_ARCHETYPE_APPEARANCE_PATHS: readonly string[] = CHARACTER_APPEARANCE_PATHS;
+
+/**
+ * Write an archetype's silhouette onto the appearance paths, MERGING.
+ *
+ * One function, both callers (character menu + frontier gate), same merge rule
+ * as `applyCharacterSilhouette`: spread over whatever is already there, never
+ * wipe. The archetype silhouette adds the class tell on top of the gender
+ * proportions, so a vanguard with a feminine body still reads as vanguard.
+ */
+export function applyCharacterArchetypeSilhouette(
+  sink: CharacterAppearanceSink,
+  profile: Pick<ICharacterProfile, 'archetypeId'>,
+  paths: readonly string[] = CHARACTER_ARCHETYPE_APPEARANCE_PATHS,
+): void {
+  const silhouette = CHARACTER_ARCHETYPE_SILHOUETTE[profile.archetypeId];
+  if (!silhouette) return;
+  for (const path of paths) {
+    const current = sink.get(path);
+    const base = typeof current === 'object' && current !== null && !Array.isArray(current)
+      ? current as Record<string, unknown>
+      : {};
+    sink.set(path, { ...base, ...silhouette });
+  }
+}
 
 /**
  * Write a character's silhouette onto the appearance paths, MERGING.

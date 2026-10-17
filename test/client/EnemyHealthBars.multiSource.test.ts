@@ -251,4 +251,25 @@ describe('EnemyHealthBars', () => {
     // slot. Growing the pool here is the flicker bug.
     expect(bars.getDebugState().pooled).toBe(first)
   })
+
+  it('fills the bar to full height against the black backdrop', () => {
+    // The green fill must flush the black background: same height, left-anchored,
+    // so a healthy mob shows green across the whole bar and a wounded mob shows
+    // green from the left up to its ratio — never a centred green sliver.
+    const { scene, camera } = makeHarness()
+    const bars = makeBars(scene, camera, (visit) => {
+      visit(target('a'), 1)
+    })
+    bars.update()
+    const slot = (bars as any).slots[0]
+    // BAR_WORLD_HEIGHT == 0.11; the old buggy value was 0.11 * 0.78 = 0.0858.
+    expect(slot.fill.scale.y).toBeCloseTo(0.11, 4)
+    // Full width with padding: 1.05 * 1.18 = 1.239.
+    expect(slot.fill.scale.x).toBeCloseTo(1.239, 4)
+    // Left-anchored: fill starts at the backdrop's left edge.
+    expect(slot.fill.position.x).toBeCloseTo(
+      target('a').position[0] - 1.239 * 0.5,
+      4,
+    )
+  })
 })

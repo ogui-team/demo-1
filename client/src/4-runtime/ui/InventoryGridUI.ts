@@ -233,7 +233,7 @@ export class InventoryGridUI {
     }
 
     const inventory = port.getInventory(playerId);
-    if (inventory === undefined) {
+    if (inventory === null || inventory === undefined) {
       const empty = document.createElement('div');
       empty.className = 'inv-satchel-empty';
       empty.textContent = 'Satchel unavailable.';
@@ -243,8 +243,15 @@ export class InventoryGridUI {
     const registry = Engine.getGasDataRegistry();
 
     // ── The three equipped slots ───────────────────────────────────────────
+    // `equipped` / `backpack` / `maxBackpackSize` are required by the port
+    // contract, but a resolver that returns a partial object must not crash
+    // the panel. Default each to its empty shape before reading.
+    const equipped = inventory.equipped ?? {};
+    const backpack = inventory.backpack ?? [];
+    const maxBackpackSize = inventory.maxBackpackSize ?? 0;
+
     for (const slot of SATCHEL_SLOTS) {
-      const uuid = inventory.equipped[slot];
+      const uuid = equipped[slot];
       const instance = uuid === undefined ? undefined : port.getInstance(uuid);
       const template = instance === undefined || registry === null
         ? undefined
@@ -265,9 +272,9 @@ export class InventoryGridUI {
     }
 
     // ── The backpack ───────────────────────────────────────────────────────
-    const capacity = Math.max(inventory.maxBackpackSize, inventory.backpack.length);
+    const capacity = Math.max(maxBackpackSize, backpack.length);
     for (let index = 0; index < capacity; index += 1) {
-      const uuid = inventory.backpack[index];
+      const uuid = backpack[index];
       const instance = uuid === undefined ? undefined : port.getInstance(uuid);
       const template = instance === undefined || registry === null
         ? undefined
@@ -311,6 +318,12 @@ export class InventoryGridUI {
       }
       container.appendChild(cell);
     }
+
+    // ── Inventory size: how full the backpack is ─────────────────────────────
+    const sizeLine = document.createElement('div');
+    sizeLine.className = 'inv-satchel-size';
+    sizeLine.textContent = `${backpack.filter((uuid) => uuid !== undefined).length} / ${maxBackpackSize}`;
+    container.appendChild(sizeLine);
 
     this._renderSatchelGrants(playerId);
   }
@@ -865,6 +878,17 @@ export class InventoryGridUI {
         color: ${OGUI.textDim};
         padding: 6px 0;
         font-style: italic;
+      }
+      /* Backpack fill: how many of the capacity slots are occupied. Small,
+         monochrome line under the tiles, so the player can see at a glance
+         whether the bag is nearly full. */
+      .inv-satchel-size {
+        font-size: 9px;
+        color: ${OGUI.textDim};
+        padding-top: 4px;
+        border-top: 1px solid ${OGUI.borderDim};
+        margin-top: 4px;
+        text-align: right;
       }
       /* The granted-ability readout. Present because "I equipped it and nothing
          happened" is the single most expensive question in this whole feature,

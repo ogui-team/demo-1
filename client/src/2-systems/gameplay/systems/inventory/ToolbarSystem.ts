@@ -47,6 +47,14 @@ const CELL_SIZE    = 52;           // px, width & height
 const CELL_GAP     = 4;            // px between cells
 const PHYSGUN_ITEM = 'physgun_tool';
 /**
+ * Debounce window for hotkey slot switches, in ms.
+ *
+ * Rapidly tapping the same digit must not flip the same slot on and off in
+ * consecutive frames. One timestamp per slot, so different keys stay
+ * independent — pressing 1 then 2 immediately is two distinct intents.
+ */
+const HOTKEY_DEBOUNCE_MS = 150;
+/**
  * The canonical `GOLD_ITEM_ID` used to be duplicated here as a bare literal,
  * because the only other definition lived in a 4-runtime economy service and a
  * 2-systems module importing upward breaks the layer order
@@ -166,6 +174,14 @@ export class ToolbarSystem implements RoutedInputHandler {
   private unsubInventoryReady: (() => void) | null = null;
 
   private enabled = false;
+  /**
+   * Last press timestamp per slot index, for hotkey debounce.
+   *
+   * Pressing the same digit within `HOTKEY_DEBOUNCE_MS` is treated as bounce
+   * and ignored. Different slots are independent, so 1→2 in quick succession
+   * still switches twice.
+   */
+  private _lastKeyPressBySlot = new Map<number, number>();
   /**
    * Cooldown bar and fill per slot, held by reference for the per-frame path.
    *
@@ -742,7 +758,12 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
     // still selects slot 3, and nothing else in this file has to know.
     for (let slot = 1; slot <= SLOT_COUNT; slot += 1) {
       if (isActionBindingActive(event, `slot_${slot}`)) {
-        this._activateSlot(slot - 1);
+        const index = slot - 1;
+        const now = performance.now();
+        const last = this._lastKeyPressBySlot.get(index);
+        if (last !== undefined && now - last < HOTKEY_DEBOUNCE_MS) return true;
+        this._lastKeyPressBySlot.set(index, now);
+        this._activateSlot(index);
         return true;
       }
     }
