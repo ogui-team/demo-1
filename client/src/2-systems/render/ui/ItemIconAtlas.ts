@@ -50,6 +50,7 @@ const ITEM_IDS = [
   'physgun_tool',
   'data_chip',
   'gold_coin',
+  'tome_lesserFlame',
   'grenade',
   'unknown_item',
   // ── Frontier wave (2026-10-10) ───────────────────────────────────────────

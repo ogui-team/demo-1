@@ -39,7 +39,7 @@ const NOT_CONTENT = new Set(['debug_fireball']);
  * what they are unless someone decides otherwise and edits this line.
  */
 const TABLE_ECONOMY: Readonly<Record<string, { weaponWeight: number; total: number }>> = {
-  loot_low: { weaponWeight: 0, total: 118 },
+  loot_low: { weaponWeight: 1, total: 118 },
   loot_mid: { weaponWeight: 12, total: 118 },
   loot_high: { weaponWeight: 30, total: 121 },
   loot_elite: { weaponWeight: 28, total: 138 },

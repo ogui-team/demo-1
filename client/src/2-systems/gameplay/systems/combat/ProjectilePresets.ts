@@ -137,6 +137,50 @@ export const PROJECTILE_PRESETS: Readonly<Record<string, ProjectileBlueprint>> =
     gravityScale: 0.02,
     inFlightTrigger: { type: 'carpet', intervalSeconds: 0.6, spawnBlueprint: 'linear_arrow' },
   },
+  // ── Archery skill projectiles (M3) ─────────────────────────────────────
+  //
+  // Delivered by the burning-arrow / poison-tip / explosive-shot skills.
+  // The statusTag is applied on impact via StatusTagSystem; unknown tags are
+  // rejected at the boundary, so every tag here must exist in StatusTag.
+  fire_arrow: {
+    id: 'fire_arrow',
+    name: 'Fire Arrow',
+    speed: 46,
+    lifetime: 2.6,
+    trajectory: 'linear',
+    impact: 'impact',
+    radius: 0.1,
+    damage: 12,
+    damageType: 'fire',
+    gravityScale: 0.55,
+    onImpact: { damage: 12, damageType: 'fire', statusTag: 'burning' },
+  },
+  poison_arrow: {
+    id: 'poison_arrow',
+    name: 'Poison Arrow',
+    speed: 46,
+    lifetime: 2.6,
+    trajectory: 'linear',
+    impact: 'impact',
+    radius: 0.1,
+    damage: 8,
+    damageType: 'poison',
+    gravityScale: 0.55,
+    onImpact: { damage: 8, damageType: 'poison', statusTag: 'poison' },
+  },
+  explosive_arrow: {
+    id: 'explosive_arrow',
+    name: 'Explosive Arrow',
+    speed: 32,
+    lifetime: 3,
+    trajectory: 'ballistic',
+    impact: 'impact',
+    radius: 0.18,
+    damage: 45,
+    damageType: 'explosion',
+    gravityScale: 0.4,
+    onImpact: { damage: 45, damageType: 'explosion', statusTag: 'blast' },
+  },
 };
 
 export function resolveProjectileBlueprint(id: string): ProjectileBlueprint | null {

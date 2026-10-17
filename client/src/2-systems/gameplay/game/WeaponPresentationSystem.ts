@@ -12,6 +12,7 @@ import {
   type EmissiveTier,
   type WeaponViewModelBuild,
 } from './WeaponViewModelFactory';
+import { getCameraStateAdapter } from '../../camera/CameraStateAdapter';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
 
 interface FireEvent {
@@ -350,6 +351,20 @@ export class WeaponPresentationSystem {
   private readonly _syncQuat = new THREE.Quaternion();
   private readonly _syncEuler = new THREE.Euler();
   private readonly _offsetVec = new THREE.Vector3();
+
+  // ── ADS (aim down sights) ─────────────────────────────────────────────
+  //
+  // Held on this system because the view model is what moves: the FOV offset
+  // goes through CameraStateAdapter (additive channels stack with FovImpulse,
+  // trauma shake, cinematic overrides), and the view model offset is narrowed
+  // onto the screen centerline so the weapon does not block the sight picture.
+  private adsActive = false;
+  private readonly ADS_CHANNEL = 'ads';
+  private readonly ADS_FOV_OFFSET = -14;        // degrees, tightens the FOV
+  private readonly ADS_OFFSET_X = -0.16;       // metres, pulls gun to centerline
+  private readonly ADS_OFFSET_Z = 0.12;        // metres, pulls gun closer to eye
+  private readonly ADS_SCALE = 0.9;            // slight shrink while aiming
+  private cameraAdapter: ReturnType<typeof getCameraStateAdapter> | null = null;
 
   /**
    * Sway and walk-bob state.
@@ -1475,6 +1490,7 @@ export class WeaponPresentationSystem {
     this.playerModels = config.playerModels;
     this.vfxMaker = config.vfxMaker;
     this.getToolbarSystem = config.getToolbarSystem ?? (() => null);
+    this.cameraAdapter = getCameraStateAdapter();
     this.tracerPool = new ObjectPool(
       () => {
         const mesh = new THREE.Mesh(this.tracerGeometry, this.tracerMaterial.clone());
@@ -1537,6 +1553,35 @@ export class WeaponPresentationSystem {
     if (isLocal) {
       this.recoil = Math.min(1, this.recoil + profile.recoilKick);
     }
+  }
+
+  /**
+   * Toggle aim-down-sights. While active the FOV tightens and the view model
+   * narrows onto the centerline so it does not block the sight picture.
+   *
+   * Callers own the input gate (right-click in PlayController); this system only
+   * applies the camera offset and the view model transform. ADS is cancelled
+   * automatically on weapon swap and on reload via `equip`/`startReload`.
+   */
+  setAds(active: boolean): void {
+    if (this.adsActive === active) return;
+    this.adsActive = active;
+    if (!this.cameraAdapter) return;
+    if (active) {
+      this.cameraAdapter.setFovOffset(this.ADS_CHANNEL, this.ADS_FOV_OFFSET);
+    } else {
+      this.cameraAdapter.clearFovOffset(this.ADS_CHANNEL);
+    }
+    gameBus.emit('stateMutation', {
+      source: 'weaponPresentationSystem',
+      path: 'weaponPresentation.ads',
+      changedCount: 1,
+    });
+  }
+
+  /** True while the player is aiming down sights. Read by the input layer and the HUD. */
+  isAdsActive(): boolean {
+    return this.adsActive;
   }
 
   handleImpact(event: HitEvent): void {
@@ -1767,6 +1812,9 @@ export class WeaponPresentationSystem {
   private applyModel(weaponKey: string): void {
     const build = this.modelFactory.build(weaponKey);
     if (this.mountedBuild === build) return;
+
+    // A weapon swap cancels ADS: you cannot be aiming a weapon you no longer hold.
+    this.setAds(false);
 
     if (this.mountedBuild) {
       this.viewModelRoot.remove(this.mountedBuild.root);
@@ -2019,7 +2067,10 @@ export class WeaponPresentationSystem {
     // The silhouettes bake their own real-world dimensions, so the per-weapon
     // scale is a hand-fit nudge only, not a compensation factor. The old values
     // (up to 1.28 on Z) were stretching a pistol into a shotgun.
-    if (build) build.root.scale.set(profile.scale[0], profile.scale[1], profile.scale[2]);
+    if (build) {
+      const adsScale = this.adsActive ? this.ADS_SCALE : 1;
+      build.root.scale.set(profile.scale[0] * adsScale, profile.scale[1] * adsScale, profile.scale[2] * adsScale);
+    }
 
     camera.updateMatrixWorld(true);
 
@@ -2098,10 +2149,15 @@ export class WeaponPresentationSystem {
     const clipDropY = -this.clipDipAt * clipEase;
     const clipDropZ = this.clipDip * 0.22 * clipEase;
 
+    // ── ADS offset: narrow the weapon onto the centerline while aiming ──
+    const adsX = this.adsActive ? this.ADS_OFFSET_X : 0;
+    const adsZ = this.adsActive ? this.ADS_OFFSET_Z : 0;
+    const adsScale = this.adsActive ? this.ADS_SCALE : 1;
+
     this._offsetVec.set(
-      profile.offset[0] + breathX + this._swayX + bobX,
+      profile.offset[0] + adsX + breathX + this._swayX + bobX,
       profile.offset[1] + breathY + this._swayY + bobY + clipDropY,
-      profile.offset[2] + this.recoil * profile.recoilPush + clipDropZ,
+      profile.offset[2] + adsZ + this.recoil * profile.recoilPush + clipDropZ,
     );
     this._syncPos.copy(this._offsetVec);
     camera.localToWorld(this._syncPos);

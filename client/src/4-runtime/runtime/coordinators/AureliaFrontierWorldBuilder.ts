@@ -295,6 +295,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     map: waterTex,
   });
 
+  // ── Throne Room materials ────────────────────────────────────────────────
+  const throneGoldMaterial = material(0xd4af37);
+  const throneRedMaterial = material(0x8b0000);
+  const carpetMaterial = material(0x5a0a0a);
+
   const blockers: Blocker[] = [];
   // The built geometry only — see `addCollider`. Half-extents, because the
   // collision hash and the collision authority both speak half-extents, and
@@ -787,6 +792,91 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   citadelRoot.add(citadelLabel);
   // Tagged after construction so `traverse` sees every citadel mesh.
   tagStaticLevelCategory(citadelRoot, 'Crownspire Citadel');
+
+  // ── Throne Room: King Aldric's audience chamber inside the keep ──────────
+  //
+  // Placed inside the inner hall (z ≈ -32), so the player walks through the
+  // citadel gate, down the hall, and meets the King on his dais. The throne
+  // sits on a raised plinth so the King reads above the room even at a distance.
+  //
+  // PARENTED INTO citadelRoot so the whole citadel (exterior + throne room)
+  // shares one teardown lifecycle: `clearActiveLevelHelper` disposes every
+  // geometry and material under it, including the throne and carpet.
+  //
+  // Y IS READ, NEVER AUTHORED. The dais top sits on the keep floor (y = 0 in
+  // citadel space), so the throne reads as standing on the same stone the
+  // player walks on.
+  await report('Furnishing the throne room', 0.61);
+  const throneDais = new THREE.Group();
+  throneDais.name = 'throne_dais';
+  throneDais.position.set(0, 0, -40);
+  citadelRoot.add(throneDais);
+
+  // Dais plinth: one wide stone slab, raised a step above the hall floor.
+  const dais = new THREE.Mesh(new THREE.BoxGeometry(14, 0.6, 10), stoneMaterial);
+  dais.name = 'throne_dais_plinth';
+  dais.position.set(0, 0.3, 0);
+  dais.castShadow = true;
+  dais.receiveShadow = true;
+  setRaycastLayers(dais, ['world', 'noninteractive']);
+  throneDais.add(dais);
+
+  // Throne: high back, armrests, seat. Boxy silhouette like the avatars and
+  // NPCs, so it reads as the same world — just scaled up for a monarch.
+  const throne = new THREE.Group();
+  throne.name = 'throne';
+  throne.position.set(0, 0, 1);
+  throneDais.add(throne);
+
+  const throneBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.6, 0.5), throneGoldMaterial);
+  throneBack.name = 'throne_back';
+  throneBack.position.set(0, 1.43, -0.35);
+  throneBack.castShadow = true;
+  throneBack.receiveShadow = true;
+  setRaycastLayers(throneBack, ['world', 'noninteractive']);
+  throne.add(throneBack);
+
+  const throneSeat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.5, 2.4), throneRedMaterial);
+  throneSeat.name = 'throne_seat';
+  throneSeat.position.set(0, 0.75, 0.3);
+  throneSeat.castShadow = true;
+  throneSeat.receiveShadow = true;
+  setRaycastLayers(throneSeat, ['world', 'noninteractive']);
+  throne.add(throneSeat);
+
+  for (const ox of [-1.2, 1.2]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 1.8), throneGoldMaterial);
+    arm.name = `throne_armrest_${ox > 0 ? 'right' : 'left'}`;
+    arm.position.set(ox, 0.95, 0.3);
+    arm.castShadow = true;
+    arm.receiveShadow = true;
+    setRaycastLayers(arm, ['world', 'noninteractive']);
+    throne.add(arm);
+  }
+
+  // Red carpet: runner from the hall entrance to the dais steps.
+  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 34), carpetMaterial);
+  carpet.name = 'throne_carpet';
+  carpet.position.set(0, 0.01, -17);
+  carpet.rotation.x = -Math.PI / 2;
+  carpet.receiveShadow = true;
+  setRaycastLayers(carpet, ['world', 'noninteractive']);
+  citadelRoot.add(carpet);
+
+  // Carpet edge rails: thin borders so the carpet reads as a laid runner,
+  // not a painted stripe.
+  for (const ox of [-0.8, 0.8]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.05, 34), stoneDarkMaterial);
+    rail.name = `throne_carpet_rail_${ox > 0 ? 'right' : 'left'}`;
+    rail.position.set(ox, 0.06, -17);
+    rail.rotation.x = -Math.PI / 2;
+    setRaycastLayers(rail, ['world', 'noninteractive']);
+    citadelRoot.add(rail);
+  }
+
+  const throneLabel = createLabelSprite('THRONE ROOM', '#d4af37', 14);
+  throneLabel.position.set(0, 4.2, -40);
+  citadelRoot.add(throneLabel);
 
   // ── Verdant Hollow: the forest faction tree fort ─────────────────────────
   await report('Raising the Verdant Hollow', 0.6);

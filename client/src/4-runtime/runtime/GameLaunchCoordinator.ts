@@ -138,7 +138,7 @@ export interface GameLaunchCoordinatorConfig {
   buildFlatTestMap: (mapId: string) => Group | null;
   buildMatchLevel: (sessionId: string, mapId: string) => Group | null;
   /**
-   * Staged, awaited Aurelia build that reports progress. Used instead of
+   * Staged, awaited the world build that reports progress. Used instead of
    * `buildMatchLevel` for the frontier so a loading overlay can render.
    */
   buildAureliaFrontierAsync?: (
@@ -146,7 +146,7 @@ export interface GameLaunchCoordinatorConfig {
     reportBuildProgress?: (label: string, progress: number) => Promise<void> | void,
   ) => Promise<Group | null>;
   /**
-   * Staged, awaited Aurelia hub build that keeps the level mounted between
+   * Staged, awaited the world hub build that keeps the level mounted between
    * sessions instead of tearing it down. Weather, sky and chat keep running.
    */
   buildPersistentHub?: (
@@ -195,7 +195,7 @@ export interface GameLaunchCoordinatorConfig {
    * The probe raycasts against level meshes, and the floating origin offsets the level
    * group by `-origin`, so those meshes are in RENDER space while the spawn candidate
    * is in WORLD space. Left uncompensated the ray misses after the first rebase and the
-   * probe returns a hard `y = 1`, which on Aurelia's citadel is below the ground.
+   * probe returns a hard `y = 1`, which on the world's citadel is below the ground.
    *
    * Optional, and absent means "no shift installed", which is the identity and
    * therefore the pre-rebase behaviour. Overridable so a test can install a known
@@ -388,7 +388,7 @@ export class GameLaunchCoordinator {
   }
 
   private registerModeSpawnPoints(mapId: string, fallbackKind: 'default' | 'test' | 'forest'): void {
-    // Phase 3: the frontier is entered at `AURELIA_STARTING_SPAWN` and nowhere
+    // Phase 3: the frontier is entered at `WORLD_STARTING_SPAWN` and nowhere
     // else — it is a discovery game, so the player must arrive in the one
     // unlocked meadow and uncover the rest by walking.
     //
@@ -445,7 +445,7 @@ export class GameLaunchCoordinator {
    * The player id a launch should run under.
    *
    * Deliberately re-evaluated at the point of use rather than captured at the
-   * start of the launch. A cold Aurelia build runs for seconds to tens of
+   * start of the launch. A cold the world build runs for seconds to tens of
    * seconds, and a socket can drop inside that window; a value read up front
    * would keep running the whole launch under a player id the server no longer
    * knows.
@@ -545,7 +545,7 @@ export class GameLaunchCoordinator {
     // this works — which is why it survived every single-player test. After a rebase
     // the ray misses everything, `groundHit` is null, and the fallback below returns
     // `GROUND_SPAWN_CLEARANCE`. That is a hard y of 1.0 regardless of where the ground
-    // actually is, which on Aurelia's citadel is well above zero — so the player
+    // actually is, which on the world's citadel is well above zero — so the player
     // spawned inside the terrain and reported being stuck inside invisible geometry.
     //
     // So: step into render space, cast, and step back. The round trip is explicit
@@ -885,7 +885,7 @@ export class GameLaunchCoordinator {
         void this.pendingLaunch;
         break;
       case 'aurelia_hub':
-        // Persistent shared hub: the Aurelia world stays mounted between
+        // Persistent shared hub: the the world world stays mounted between
         // sessions. Weather, sky and chat keep running while players join
         // and leave. Tracked so resumeGameMode() can await the launch.
         this.pendingLaunch = this.startAureliaHub(options);
@@ -905,14 +905,14 @@ export class GameLaunchCoordinator {
   async startAureliaFrontier(launchOptions?: GameModeLaunchOptions): Promise<void> {
     showLoadingScreen();
     try {
-      // Aurelia is normally resumed from the editor with P, and P means "start
+      // the world is normally resumed from the editor with P, and P means "start
       // playing where I am looking", so the editor camera is the player's
       // chosen starting point THERE. Capture it before any world work
       // overwrites the camera transform.
       //
       // GATED on an editor-originated launch. This used to capture
-      // unconditionally, so the main-menu ("Play → Aurelia Frontier → START")
-      // and `?autostart=aurelia_frontier` paths captured the camera too — and a
+      // unconditionally, so the main-menu ("Play → the world Frontier → START")
+      // and `?autostart=frontier_frontier` paths captured the camera too — and a
       // camera always exists, so the value was the boot-time default
       // `{x: 0, y: 5, z: 10}` from `engineInitialState`. That point sits inside
       // the Crownspire citadel footprint, so every non-editor launch spawned
@@ -944,7 +944,7 @@ export class GameLaunchCoordinator {
           console.log('[GameLaunch] Restored Aurelia world from buffer (fast path)');
           this.config.rehydrateEditorPlacedColliders?.();
           this.config.reregisterStaticLevelHierarchyMarkers?.();
-          // The nav grid is derived from the `AureliaStaticCollider` entities
+          // The nav grid is derived from the `WorldStaticCollider` entities
           // that `applyActiveWorldBuffer` just recreated, so it has to be
           // rebuilt AFTER the restore. Rebuilding before it (as this path
           // used to) left the grid built from the previous session's collider
@@ -993,7 +993,7 @@ export class GameLaunchCoordinator {
   }
 
   /**
-   * Shared tail of the Aurelia launch: the player/state bring-up that does not
+   * Shared tail of the the world launch: the player/state bring-up that does not
    * depend on whether the world was cold-built or restored from the buffer.
    */
   private async finishAureliaFrontierLaunch(launchOptions?: GameModeLaunchOptions): Promise<void> {
@@ -1065,11 +1065,11 @@ export class GameLaunchCoordinator {
    * The fallback spawn for a multiplayer launch, when the server has not already
    * supplied a position.
    *
-   * Aurelia gets the authored starting zone — the SAME `AURELIA_STARTING_SPAWN` the
+   * the world gets the authored starting zone — the SAME `WORLD_STARTING_SPAWN` the
    * singleplayer frontier launch uses, and the same point
    * `registerAureliaSpawnPoints` hands to the SpawnSystem. Deliberately the same
    * constant rather than a second opinion: two authorities for "where does the player
-   * start on Aurelia" is how the castle spawn and the meadow spawn drifted apart in
+   * start on the world" is how the castle spawn and the meadow spawn drifted apart in
    * the first place.
    *
    * The Y is sampled from the terrain plus the standard spawn clearance, because the
@@ -1198,17 +1198,17 @@ export class GameLaunchCoordinator {
     this.config.setPendingMatchResetMode('full');
     // Phase -1 of the MP sprint: this line USED TO call
     // `disconnectMultiplayerSession()` whenever a session was connected, which
-    // meant entering Aurelia kicked the client out of multiplayer. It cannot be
+    // meant entering the world kicked the client out of multiplayer. It cannot be
     // worked around downstream — the socket was already closed by the time the
     // world finished building, so every identity/inventory/replication fix
     // further down this file would have had nothing to attach to.
     //
     // The other launch paths (freeplay, horde, scripted, drift_bomb, RTS) still
     // disconnect, and that is correct: those are single-player modes and the
-    // client asks the server for a different match. Aurelia is the mode being
+    // client asks the server for a different match. the world is the mode being
     // made multiplayer-capable, so it is the one that must preserve the
     // session. If you are changing this line, read
-    // docs/AURELIA_MP_SPRINT_MARATHON.md first.
+    // docs/WORLD_MP_SPRINT_MARATHON.md first.
     this.config.setRuntimeMetricsSession(
       this.config.isMultiplayerConnected() ? 'multiplayer' : 'freeplay',
       this.getRuntimeMetricsIdentifier(selectedMapId),
@@ -1263,7 +1263,7 @@ export class GameLaunchCoordinator {
   }
 
   /**
-   * Starts the persistent Aurelia hub. The world stays mounted between sessions
+   * Starts the persistent the world hub. The world stays mounted between sessions
    * instead of being torn down on every mode switch. Weather, sky and chat keep
    * running while players join and leave.
    */
@@ -1316,7 +1316,7 @@ export class GameLaunchCoordinator {
   /**
    * Editor -> play resume for a generated world.
    *
-   * Pressing P back into Aurelia used to trigger a full cold launch, which
+   * Pressing P back into the world used to trigger a full cold launch, which
    * re-ran the staged 256x256 terrain build plus thousands of props and made the
    * toggle feel like a long stall. The world is already in memory in the active
    * world buffer that `openEditor()` restored, so re-apply that instead.
@@ -1325,7 +1325,7 @@ export class GameLaunchCoordinator {
     this.resumeModeId = modeId;
     this.pendingLaunch = null;
     try {
-      // Aurelia is a timed-free sandbox: roundLengthSeconds 0 disables the
+      // the world is a timed-free sandbox: roundLengthSeconds 0 disables the
       // round timer and botCount 0 disables bots. These must match the cold
       // launch options in devAutostart.ts, otherwise the resumed session comes
       // up with a different ruleset than the one the player left.
@@ -2021,7 +2021,7 @@ export class GameLaunchCoordinator {
     // Ensure spawn loadout resolution uses the selected multiplayer mode.
     //
     // Phase 3: the frontier is a MAP but it also has its own MODE, and it is
-    // the mode that switches on the frontier HUDs (`AureliaCompassHUD`,
+    // the mode that switches on the frontier HUDs (`WorldCompassHUD`,
     // `FrontierJobHUD`), the death director and the exploration rules. Falling
     // through to `'round'` here left all of that off in a frontier session while
     // the world itself was the frontier — the mode and the map disagreed, and
@@ -2073,7 +2073,7 @@ export class GameLaunchCoordinator {
       // bind path knows a spawn position, so the kernel entry starts at the WORLD
       // ORIGIN and stays there unless somebody writes it — and that kernel buffer is
       // what places the player's own mesh and what movement integrates velocity
-      // into. On Aurelia the origin is the geometric centre of the map, inside the
+      // into. On the world the origin is the geometric centre of the map, inside the
       // Crownspire keep, so a multiplayer launch dropped the player in the castle.
       //
       // Every OTHER launch path here places the player first: the singleplayer frontier

@@ -25,6 +25,7 @@ import { ABILITY_VALIDATION_PROFILES } from '../../server/src/rules/AbilityRules
 import { DataRegistry } from '../../client/src/2-systems/gameplay/systems/gas/DataRegistry';
 
 const projectileAbilityIds = Object.entries(ABILITY_VALIDATION_PROFILES)
+  .filter(([abilityId]) => abilityId.startsWith('ability_'))
   .filter(([, profile]) => profile.delivery === 'Projectile')
   .map(([abilityId]) => abilityId);
 

@@ -365,8 +365,8 @@ export class ClientWorldRuntimeCoordinator {
   private readonly mapGeneratorCleanupService: MapGeneratorCleanupService;
   private readonly staticLevelHierarchyMarkers: StaticLevelHierarchyMarkers;
   /**
-   * Owns Aurelia's lights and fog. The engine's global light/fog setters
-   * cannot reach them because the Aurelia world builder creates its own.
+   * Owns the world's lights and fog. The engine's global light/fog setters
+   * cannot reach them because the the world world builder creates its own.
    */
   private readonly environmentController = new AureliaEnvironmentController();
   private readonly atmosphericSky = new AtmosphericSkyCoordinator({
@@ -374,7 +374,7 @@ export class ClientWorldRuntimeCoordinator {
     getCamera,
   });
   /**
-   * Viewport-local precipitation (rain / snow). Created per Aurelia build and
+   * Viewport-local precipitation (rain / snow). Created per the world build and
    * disposed with the level, so weather never survives a world teardown and
    * never paints over the menu or another map.
    */
@@ -393,7 +393,7 @@ export class ClientWorldRuntimeCoordinator {
    */
   private skyDisposer: (() => void) | null = null;
   /**
-   * Projects Aurelia's authored zones into the ECS as editable entities with
+   * Projects the world's authored zones into the ECS as editable entities with
    * ground rings, so a zone can be selected, moved, and re-tuned without
    * editing the zone table by hand.
    */
@@ -626,7 +626,7 @@ export class ClientWorldRuntimeCoordinator {
    * (`TerrainChunkScheduler` re-applies on `originShift.revision`).
    *
    * The STATIC level group did not. It is built once, with its vertices in absolute
-   * world coordinates — the Aurelia heightfield is a single baked mesh spanning
+   * world coordinates — the the world heightfield is a single baked mesh spanning
    * +/-512 m — and `activeLevelGroup` was only ever mounted and unmounted, never
    * offset. So after the first rebase past the 256 m band the player was drawn over
    * world origin while the world stayed where it was. Three symptoms, one cause:
@@ -670,7 +670,7 @@ export class ClientWorldRuntimeCoordinator {
 
     // THE CULL CENTRES HAVE TO MOVE WITH THE GEOMETRY.
     //
-    // `AureliaInstancedProps` bakes `userData.cullCenter` from build-time world
+    // `WorldInstancedProps` bakes `userData.cullCenter` from build-time world
     // coordinates, and `CullingSystem` compares the camera against it as an
     // override in place of the bounding-sphere centre. Those centres are data on the
     // mesh, not part of its transform, so moving the parent does NOT move them — and
@@ -969,7 +969,7 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   /**
-   * Drive Aurelia's lighting and atmosphere.
+   * Drive the world's lighting and atmosphere.
    *
    * Exposed so the admin panel's environment sliders act on the world the
    * player is actually looking at. `visibilityMeters` is the distance at which
@@ -1062,13 +1062,13 @@ export class ClientWorldRuntimeCoordinator {
    *    edge-slide fallback both produced zero velocity.
    * 3. Player could not move after respawn. `clearActiveLevel()` calls
    *    `setTerrainHeightSampler(null)`, and the cold build is what re-installs
-   *    the analytic Aurelia heightfield. Without it the player had no ground to
+   *    the analytic the world heightfield. Without it the player had no ground to
    *    stand on and respawned on a default fallback position.
    */
   restoreGeneratedWorldEnvironment(): void {
     const scene = Engine.getEngineScene();
     if (!scene) return;
-    // Aurelia's authored atmosphere. Restored explicitly because the buffer
+    // the world's authored atmosphere. Restored explicitly because the buffer
     // round-trip drops scene-level background/fog. Same colour and density the
     // world builder authors: the fog is the colour far geometry fades INTO, so a
     // fog that disagrees with the sky paints a band at the horizon.
@@ -1105,7 +1105,7 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   /**
-   * Register Aurelia's single player spawn point at the central meadow.
+   * Register the world's single player spawn point at the central meadow.
    *
    * This must be a separate, re-callable step rather than a side effect of the
    * world build. `hardResetRuntimeState` calls `spawnSystem.clearSpawnPoints()`,
@@ -1113,7 +1113,7 @@ export class ClientWorldRuntimeCoordinator {
    * and several editor transitions run it after. When that ordering slipped,
    * the registration was wiped and `SpawnSystem.findSpawnPosition` fell through
    * to its hard-coded `{x: 0, y: 1, z: 0}` base, which is the middle of the
-   * Crownspire citadel. One call, invoked from every Aurelia launch path, keeps
+   * Crownspire citadel. One call, invoked from every the world launch path, keeps
    * that from recurring.
    */
   private registerAureliaSpawnPoints(): void {
@@ -1177,7 +1177,7 @@ export class ClientWorldRuntimeCoordinator {
   /**
    * True when the nav grid considers this world XZ standable. This is the
    * single authority on "may the player stand here" and already encodes the
-   * Aurelia ocean, old-growth thicket, and level-barrier exclusions, so spawn
+   * the world ocean, old-growth thicket, and level-barrier exclusions, so spawn
    * selection must query it rather than re-deriving the rules.
    */
   isWorldPositionWalkable(position: { x: number; y: number; z: number }): boolean {
@@ -1255,7 +1255,7 @@ export class ClientWorldRuntimeCoordinator {
     };
     if (isWalkable(originOnSurface)) return originOnSurface;
 
-    // Widen the ring geometrically out to maxRadius. Aurelia's blocked regions
+    // Widen the ring geometrically out to maxRadius. the world's blocked regions
     // (ocean west, old-growth east) span tens of metres, so a fixed short
     // search would fail on the far side of a town.
     const RING_RADII = [2, 4, 8, 12, 20, 30, 45];
@@ -1348,7 +1348,7 @@ export class ClientWorldRuntimeCoordinator {
     // no marker row can survive a level teardown.
     this.staticLevelHierarchyMarkers.clearAll();
     // The heightfield belonged to the level that just went away. Leaving it
-    // installed would give the next map Aurelia's ground, slope limit, and
+    // installed would give the next map the world's ground, slope limit, and
     // ocean gate, so it is always cleared with the level.
     this.setTerrainHeightSampler(null);
     TerrainHeightProvider.setActiveMesh(null);
@@ -1642,7 +1642,7 @@ export class ClientWorldRuntimeCoordinator {
    * WAS: `this.mpClient.connected && this.mpClient.inGame ? 'firstperson' : 'thirdperson'`
    * — a multiplayer-connection test standing in for a camera decision. The
    * mapping was also inverted with respect to how the two modes are meant to
-   * feel, and because Aurelia Frontier is offline (the launch disconnects any
+   * feel, and because the world Frontier is offline (the launch disconnects any
    * multiplayer session, see `GameLaunchCoordinator.runAureliaFrontierLaunch`),
    * *every* solo session resolved to the third-person boom. The boom parks the
    * camera 4 m behind and 1.8 m above the capsule while discarding the
@@ -1650,7 +1650,7 @@ export class ClientWorldRuntimeCoordinator {
    * behind them and drifted as the capsule turned — the "camera is not flush
    * with me" symptom.
    *
-   * The playable modes (Aurelia Frontier, freeplay, horde, scripted) are first
+   * The playable modes (the world Frontier, freeplay, horde, scripted) are first
    * person, so the camera rides inside the capsule's head. RTS is the one mode
    * that installs `RTSCameraSystem`, which writes the camera itself every
    * frame; it keeps the boom slot so the two do not fight over the transform.
@@ -1725,7 +1725,7 @@ export class ClientWorldRuntimeCoordinator {
    * scripted, rts and drift_bomb modes), so seeding here covers all of them at
    * once. The two call sites that used to do this by hand — the drift-bomb spawn
    * (`gameModeContextSetup`) and the frontier respawn
-   * (`AureliaFrontierRuntimeDirector.respawn`) — were the only paths that got it
+   * (`WorldFrontierRuntimeDirector.respawn`) — were the only paths that got it
    * right, which is why an offline launch produced a camera at the authored
    * meadow with the player's own capsule sitting at the world origin. Worse, the
    * offline input path (`MultiplayerRuntimeCoordinator`, the `!connected` branch)
@@ -1954,7 +1954,7 @@ export class ClientWorldRuntimeCoordinator {
 
   buildMatchLevel(sessionId: string, map = 'forest_arena'): THREE.Group {
     if (map === 'aurelia_frontier') {
-      // Aurelia generation is staged and async so the loading overlay can paint.
+      // the world generation is staged and async so the loading overlay can paint.
       // The real group is produced later by the promise, which adopts it via
       // setActiveLevelGroup. The synchronous contract still has to return a
       // Group, so hand back a detached placeholder that is NOT mounted: mounting
@@ -1976,7 +1976,7 @@ export class ClientWorldRuntimeCoordinator {
       // firing exactly once at the origin spawn).
       //
       // Safe before the build because none of it needs the world: the point and
-      // the resolver are `AURELIA_STARTING_SPAWN` plus the ANALYTIC surface
+      // the resolver are `WORLD_STARTING_SPAWN` plus the ANALYTIC surface
       // height, a pure function of (x, z) that does not read the terrain the
       // builder is about to create. The async build calls this again when it
       // finishes, which is idempotent (clear + re-register the same point) and
@@ -1997,7 +1997,7 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   /**
-   * Builds the Aurelia world, reporting progress and yielding a frame between
+   * Builds the the world world, reporting progress and yielding a frame between
    * stages. Resolves with the mounted level group.
    */
   async buildAureliaFrontierAsync(sessionId: string, reportBuildProgress?: (label: string, progress: number) => Promise<void> | void): Promise<THREE.Group> {
@@ -2031,9 +2031,9 @@ export class ClientWorldRuntimeCoordinator {
     } finally {
       endHeightMemo();
     }
-    // Aurelia is a discovery game, so there is exactly ONE place the player
+    // the world is a discovery game, so there is exactly ONE place the player
     // can start: the central meadow. The other anchors remain valid respawn
-    // targets (the death director uses AURELIA_RESPAWN_ANCHORS) but are not
+    // targets (the death director uses WORLD_RESPAWN_ANCHORS) but are not
     // registered as spawn points, so the world is entered from one known place
     // and the rest is uncovered by walking.
     this.markLaunchStep('aurelia:build:generated');
@@ -2074,7 +2074,7 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   /**
-   * Installs viewport rain/snow for the Aurelia frontier. The emitter origin
+   * Installs viewport rain/snow for the the world frontier. The emitter origin
    * follows the camera every frame; region (snow vs rain) is derived from the
    * terrain height under the player, so the high ridges snow while the
    * lowlands rain. Disposed with the level via `uninstallWeatherSystem`.
@@ -2126,7 +2126,7 @@ export class ClientWorldRuntimeCoordinator {
   }
 
   /**
-   * Builds the persistent Aurelia hub: the same world as the frontier, but the
+   * Builds the persistent the world hub: the same world as the frontier, but the
    * level stays mounted between sessions instead of being torn down on every
    * mode switch. Weather, sky and chat keep running while players join and
    * leave. Returns the mounted level group.
@@ -2173,7 +2173,7 @@ export class ClientWorldRuntimeCoordinator {
   /**
    * Installs (or clears) the terrain heightfield used as the movement floor.
    * Non-terrain maps must clear it, or box-based collision would inherit
-   * Aurelia's ground and slope rules.
+   * the world's ground and slope rules.
    */
   setTerrainHeightSampler(sampler: TerrainHeightSampler | null): void {
     this.collisionAuthoritySystem.setTerrainHeightSampler(sampler);

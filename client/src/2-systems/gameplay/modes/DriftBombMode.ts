@@ -22,6 +22,7 @@ import {
 } from '../game/GameModeSystem';
 import { DriftBombRoundManager, type DriftBombRoundPhase } from '@engine/2-systems/gameplay/modes/DriftBombRoundManager';
 import { logEvent } from '@engine/1-kernel/core/public-api';
+import { DriftBombUIController } from '@engine/2-systems/gameplay/modes/DriftBombUIController';
 
 // ─── DriftBomb Class System ───────────────────────────────────────────────
 export type DriftBombClass = 'attacker' | 'defender' | 'sniper' | 'support' | 'assault';
@@ -57,6 +58,7 @@ export class DriftBombMode extends BaseGameMode {
   private matchScore = { attackers: 0, defenders: 0 };
   private contextRef: GameModeContext | null = null;
   private awaitingLocalSetup = false;
+  private uiController: DriftBombUIController | null = null;
 
   // Class selection state
   private playerClassChoices = new Map<string, DriftBombClass>(); // playerId -> class
@@ -94,6 +96,13 @@ export class DriftBombMode extends BaseGameMode {
         this.awaitingClassSelection = false;
         this.awaitingLocalSetup = false;
         this.roundManager.initializeMatch(playerIds);
+
+        // Wire the UI controller once we know the local player.
+        const localPlayerId = playerIds[0];
+        if (localPlayerId && !this.uiController) {
+          this.uiController = new DriftBombUIController(localPlayerId, 2400, `entity_${localPlayerId}`);
+          this.uiController.attach(ctx);
+        }
 
         // Show class selection UI to all players
         this.broadcastClassSelectionUI();
@@ -215,6 +224,11 @@ export class DriftBombMode extends BaseGameMode {
     logEvent('drift_bomb', 'Player eliminated');
   }
 
+  onEnd(_ctx: GameModeContext): void {
+    this.uiController?.dispose();
+    this.uiController = null;
+  }
+
   onTick(ctx: GameModeContext, dt: number): void {
     if (this.awaitingLocalSetup) {
       this.broadcastRoundState(ctx);
@@ -272,6 +286,20 @@ export class DriftBombMode extends BaseGameMode {
 
     // Update HUD with current state
     this.broadcastRoundState(ctx);
+
+    // Drive the UI controller each frame while in a match.
+    if (this.uiController && this.lastPhase !== 'idle') {
+      const state = this.roundManager.getState();
+      this.uiController.update({
+        phase: state.phase,
+        round: state.roundNumber,
+        timeRemaining: this.roundManager.getPhaseTimeRemaining(),
+        attackersAlive: state.attackerScore.alive,
+        defendersAlive: state.defenderScore.alive,
+        bombPlanted: !!state.bombPlantedAt,
+        defusingActive: state.phase === 'defusing',
+      });
+    }
   }
 
   private handlePhaseTransition(

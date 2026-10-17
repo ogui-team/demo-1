@@ -282,6 +282,7 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     case 'stoneHammer':
     case 'karambit':
     case 'boneCudgel':
+    case 'knife':
     // ── The melee generation that had NO class at all. ────────────────────────
     // Every one of these fell through the `default` arm below to SIDEARM and
     // was drawn as a pistol — eight swords, two axes, a halberd, a hammer and

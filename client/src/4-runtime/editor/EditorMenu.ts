@@ -79,6 +79,14 @@ export class EditorMenu {
   private previewAnimationHandle: number | null = null;
   /** Spawn entry whose preview is currently hovered (animated); null = none. */
   private hoveredSpawnEntryId: string | null = null;
+  private dayNightCb: {
+    setTimeOfDay: (t: number) => void;
+    setNightSky?: (top: import('three').Color, horizon: import('three').Color, factor: number) => void;
+    setFog?: (density: number, color: number) => void;
+    getSceneFog?: () => import('three').FogExp2 | null;
+  } | null = null;
+  private dayNightEnabled = false;
+  private zoneMode: 'rotate' | 'fire' | 'damage' | null = null;
   /**
    * True when `open()` took the input context away from `'game'` and `close()`
    * therefore owes it a restore. Set ONLY in that case: opening over an
@@ -174,6 +182,26 @@ export class EditorMenu {
 
   setItemSpawnService(service: ItemSpawnService | null): void {
     this.itemSpawnService = service;
+  }
+
+  /**
+   * Wire the day/night toggle to the atmospheric sky coordinator. Callbacks are
+   * supplied by the world runtime once the coordinator exists; the toggle button
+   * is rendered in the tools section regardless and is a no-op until wired.
+   */
+  setDayNightCallbacks(opts: {
+    setTimeOfDay: (t: number) => void;
+    setNightSky?: (top: import('three').Color, horizon: import('three').Color, factor: number) => void;
+    setFog?: (density: number, color: number) => void;
+    getSceneFog?: () => import('three').FogExp2 | null;
+  }): void {
+    this.dayNightCb = opts;
+    const btn = this.menuElement?.querySelector<HTMLElement>('#editor-daynight-btn');
+    if (btn) {
+      btn.style.opacity = '1';
+      btn.style.pointerEvents = 'auto';
+      btn.title = 'Toggle day/night lighting';
+    }
   }
 
   constructor(config: EditorMenuConfig = {}) {
@@ -467,8 +495,18 @@ export class EditorMenu {
         <div style="font-size:9px;letter-spacing:3px;color:#606060;margin-bottom:8px;">TOOLS</div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
           <button id="editor-physgun-btn" style="${toolBtn}">GIVE PHYSGUN</button>
+          <button id="editor-daynight-btn" style="${toolBtn}opacity:0.4;pointer-events:none;">DAY/NIGHT</button>
+          <button id="editor-rotate-btn" style="${toolBtn}opacity:0.4;pointer-events:none;">ROTATE ZONE</button>
+          <button id="editor-fire-btn" style="${toolBtn}opacity:0.4;pointer-events:none;">FIRE ZONE</button>
+          <button id="editor-damage-btn" style="${toolBtn}opacity:0.4;pointer-events:none;">DAMAGE ZONE</button>
           <div id="editor-physgun-status" style="font-size:10px;color:#626262;letter-spacing:0.5px;line-height:1.5;flex:1 1 180px;">
             Adds physgun_tool to your inventory and readies it for use.
+          </div>
+          <div id="editor-daynight-status" style="font-size:10px;color:#626262;letter-spacing:0.5px;line-height:1.5;flex:1 1 160px;">
+            Toggle day/night lighting (requires atmospheric sky).
+          </div>
+          <div id="editor-zone-status" style="font-size:10px;color:#626262;letter-spacing:0.5px;line-height:1.5;flex:1 1 200px;">
+            Paint rotate / fire / damage zones on the terrain.
           </div>
         </div>
       </div>
@@ -516,6 +554,10 @@ export class EditorMenu {
     };
     addHover('#editor-delete-btn,#editor-clear-all-btn', 'rgba(200,50,50,0.18)', 'rgba(200,50,50,0.07)');
     addHover('#editor-physgun-btn', 'rgba(90,140,190,0.26)', 'rgba(70,110,150,0.12)');
+    addHover('#editor-daynight-btn', 'rgba(90,140,190,0.26)', 'rgba(70,110,150,0.12)');
+    addHover('#editor-rotate-btn', 'rgba(140,90,190,0.26)', 'rgba(110,70,150,0.12)');
+    addHover('#editor-fire-btn', 'rgba(190,90,70,0.26)', 'rgba(150,70,50,0.12)');
+    addHover('#editor-damage-btn', 'rgba(190,70,110,0.26)', 'rgba(150,50,90,0.12)');
     const cb = this.menuElement.querySelector<HTMLElement>('#editor-close-btn');
     cb?.addEventListener('mouseenter', () => { if(cb){ cb.style.color='#c0c0c0'; cb.style.borderColor='rgba(120,120,120,0.5)'; } });
     cb?.addEventListener('mouseleave', () => { if(cb){ cb.style.color='#727272'; cb.style.borderColor='rgba(80,80,80,0.4)'; } });
@@ -608,6 +650,82 @@ export class EditorMenu {
     // TOOLS: physgun grant
     const physgunBtn = this.menuElement!.querySelector('#editor-physgun-btn');
     physgunBtn?.addEventListener('click', () => this.grantPhysgun());
+
+    // TOOLS: day/night toggle (no-op until wired via setDayNightCallbacks)
+    const daynightBtn = this.menuElement!.querySelector<HTMLElement>('#editor-daynight-btn');
+    daynightBtn?.addEventListener('click', () => this.toggleDayNight());
+
+    // TOOLS: zone paint buttons (rotate / fire / damage)
+    const rotateBtn = this.menuElement!.querySelector<HTMLElement>('#editor-rotate-btn');
+    const fireBtn = this.menuElement!.querySelector<HTMLElement>('#editor-fire-btn');
+    const damageBtn = this.menuElement!.querySelector<HTMLElement>('#editor-damage-btn');
+    rotateBtn?.addEventListener('click', () => this.setZoneMode('rotate'));
+    fireBtn?.addEventListener('click', () => this.setZoneMode('fire'));
+    damageBtn?.addEventListener('click', () => this.setZoneMode('damage'));
+  }
+
+  private setZoneMode(mode: 'rotate' | 'fire' | 'damage' | null): void {
+    this.zoneMode = mode ?? null;
+    const rotateBtn = this.menuElement?.querySelector<HTMLElement>('#editor-rotate-btn');
+    const fireBtn = this.menuElement?.querySelector<HTMLElement>('#editor-fire-btn');
+    const damageBtn = this.menuElement?.querySelector<HTMLElement>('#editor-damage-btn');
+    const statusEl = this.menuElement?.querySelector<HTMLElement>('#editor-zone-status');
+    const base = 'height:28px;border:1px solid var(--suite-border);background:var(--suite-bg-2);color:var(--suite-fg-1);font-size:9px;cursor:pointer;';
+    const active = 'background:rgba(143,160,200,0.25);border-color:rgba(143,160,200,0.6);color:#cfe0ff;';
+    if (rotateBtn) rotateBtn.style.cssText = (this.zoneMode === 'rotate' ? base + active : base);
+    if (fireBtn) fireBtn.style.cssText = (this.zoneMode === 'fire' ? base + active.replace('143,160,200','190,90,70').replace('#cfe0ff','#ffe0d0') : base);
+    if (damageBtn) damageBtn.style.cssText = (this.zoneMode === 'damage' ? base + active.replace('143,160,200','190,70,110').replace('#cfe0ff','#ffe0e8') : base);
+    if (statusEl) {
+      statusEl.textContent = this.zoneMode ? `${this.zoneMode.toUpperCase()} zone — click terrain to paint.` : 'Paint rotate / fire / damage zones on the terrain.';
+      statusEl.style.color = this.zoneMode ? '#cfe0ff' : '#626262';
+    }
+    editorInfo(`[EditorMenu] Zone mode: ${this.zoneMode ?? 'none'}`);
+  }
+
+  private toggleDayNight(): void {
+    if (!this.dayNightCb) {
+      editorWarn('[EditorMenu] Day/night toggle not wired: atmospheric sky coordinator not available.');
+      return;
+    }
+    this.dayNightEnabled = !this.dayNightEnabled;
+    const { setTimeOfDay, setFog, getSceneFog } = this.dayNightCb;
+    const setNightSky = this.dayNightCb.setNightSky;
+    if (this.dayNightEnabled) {
+      setTimeOfDay(0.75);
+      if (setNightSky) {
+        setNightSky(new THREE.Color(0x03040a), new THREE.Color(0x05070e), 1);
+      }
+      setFog?.(0.02, 0x05070e);
+    } else {
+      setTimeOfDay(0.5);
+      if (setNightSky) {
+        setNightSky(new THREE.Color(0x7aaed6), new THREE.Color(0xb0d4e8), 0);
+      }
+      const fog = getSceneFog?.();
+      if (fog) {
+        setFog?.(fog.density, fog.color.getHex());
+      } else {
+        setFog?.(0.02, 0x334444);
+      }
+    }
+    this.refreshDayNightStatus();
+  }
+
+  private refreshDayNightStatus(): void {
+    const statusEl = this.menuElement?.querySelector<HTMLElement>('#editor-daynight-status');
+    const btn = this.menuElement?.querySelector<HTMLElement>('#editor-daynight-btn');
+    if (!statusEl || !btn) return;
+    if (this.dayNightEnabled) {
+      btn.textContent = 'NIGHT';
+      btn.style.background = 'rgba(143,160,200,0.15)';
+      btn.style.borderColor = 'rgba(143,160,200,0.6)';
+      statusEl.textContent = 'Night — cold moonlit atmosphere.';
+    } else {
+      btn.textContent = 'DAY';
+      btn.style.background = 'rgba(70,110,150,0.12)';
+      btn.style.borderColor = 'rgba(70,110,150,0.45)';
+      statusEl.textContent = 'Day — authored lighting.';
+    }
   }
 
   /**
@@ -822,7 +940,7 @@ export class EditorMenu {
           const accent = entry.accentColor ?? '#5a5a5a';
           const categoryLabel = this.translateSpawnCategory(entry.category);
           return `
-          <button class="editor-spawn-btn" data-type="${entry.id}" style="${this.spawnButtonStyle}border-color:${entry.accentColor ?? 'rgba(90,90,90,0.45)'}55;display:flex;flex-direction:column;gap:10px;min-height:210px;">
+          <button class="editor-spawn-btn" data-type="${entry.id}" draggable="true" style="${this.spawnButtonStyle}border-color:${entry.accentColor ?? 'rgba(90,90,90,0.45)'}55;display:flex;flex-direction:column;gap:10px;min-height:210px;">
             <div style="position:relative;width:100%;height:120px;overflow:hidden;border-radius:12px;background:linear-gradient(135deg, ${accent}22 0%, rgba(9,9,9,0.98) 72%);border:1px solid ${accent}55;">
               <canvas data-spawn-preview="${entry.id}" width="260" height="120" style="width:100%;height:100%;display:block;background:transparent;"></canvas>
               <div style="position:absolute;top:8px;right:8px;color:${accent};font-size:9px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.85;">
@@ -855,6 +973,18 @@ export class EditorMenu {
         const type = (button as HTMLElement).getAttribute('data-type');
         if (type) this.spawnObject(type);
       });
+      // Drag-and-drop: drag the spawn entry out of the catalog onto the viewport.
+      button.addEventListener('dragstart', (event) => {
+        const type = (button as HTMLElement).getAttribute('data-type');
+        if (!type) return;
+        event.dataTransfer?.setData('text/x-engine-spawn-type', type);
+        event.dataTransfer?.setData('text/x-engine-spawn-label', (button as HTMLElement).querySelector('span')?.textContent ?? type);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy';
+        button.style.opacity = '0.5';
+      });
+      button.addEventListener('dragend', () => {
+        button.style.opacity = '1';
+      });
       // Hover-animated previews: only the hovered entry keeps spinning.
       button.addEventListener('mouseenter', () => {
         const type = (button as HTMLElement).getAttribute('data-type');
@@ -872,6 +1002,95 @@ export class EditorMenu {
         }
       });
     });
+  }
+
+  /**
+   * Global drop zone for drag-and-dropped spawn entries. Listens on window so
+   * drops anywhere over the viewport canvas land here; the spawn position is
+   * resolved from the live camera ray at the drop coordinates.
+   */
+  private attachDragAndDrop(): void {
+    const onDragOver = (event: DragEvent): void => {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    };
+    const onDrop = (event: DragEvent): void => {
+      event.preventDefault();
+      const type = event.dataTransfer?.getData('text/x-engine-spawn-type');
+      if (!type) return;
+      // Spawn at camera-forward position; a full raycast hit against terrain
+      // would need the viewport raycast manager, which lives outside this
+      // class — camera-forward is a sensible default for drag-and-drop.
+      const spawnPos = this.itemSpawnService?.resolveGameplayCameraPosition() ?? this.getSpawnPosition();
+      if (!spawnPos) {
+        editorWarn('[EditorMenu] Drag-and-drop: camera not available for spawning');
+        return;
+      }
+      this.spawnAtPosition(type, spawnPos);
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    this.destroyFns.push(() => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+    });
+  }
+
+  /**
+   * Spawn a prefab/primitive at a given world position (used by drag-and-drop).
+   */
+  private spawnAtPosition(type: string, position: { x: number; y: number; z: number }): Entity | null {
+    const entry = this.getSpawnEntries().find((item) => item.id === type || item.label.toLowerCase() === type.toLowerCase());
+    if (!entry) return null;
+
+    if (this.itemSpawnService?.canSpawnPrefab(entry.id)) {
+      const entity = this.itemSpawnService.spawnAt(entry.id, position, 'ui');
+      if (entity) {
+        this.selectEntity(entity);
+        this.refreshEntityList();
+      }
+      return entity;
+    }
+
+    const spawnRequest = entry.buildSpawnRequest?.(position) ?? null;
+    if (spawnRequest && this._onSpawnRequested?.(spawnRequest)) {
+      this.refreshEntityList();
+      return null;
+    }
+
+    const entity = entry.spawn(position);
+    if (!entity) return null;
+
+    if (!entity.hasComponent('editorPlacement')) {
+      entity.addComponent({
+        name: 'editorPlacement',
+        data: {
+          serialize: true,
+          kind: 'entity',
+          prefabId: null,
+          entityType: entity.type,
+          authority: 'local',
+          label: entry.label,
+        },
+      });
+      const pos = entity.getPosition();
+      const rot = entity.getRotation();
+      gameBus.emit('EDITOR_PREFAB_PLACED', {
+        prefabId: entry.id,
+        entityId: entity.id,
+        authority: 'local',
+        position: { x: pos.x, y: pos.y, z: pos.z },
+        rotation: { x: rot.x, y: rot.y, z: rot.z },
+        scale: { x: 1, y: 1, z: 1 },
+        timestamp: Date.now(),
+      });
+    }
+
+    if (this.config.enableLogging) {
+      editorLog(`[EditorMenu] Drag-and-drop spawned ${entry.id}: ${entity.id}`);
+    }
+
+    return this.finalizeSpawnedEntity(entity, position);
   }
 
   private disposePreviewRenderers(): void {

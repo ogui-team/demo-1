@@ -64,11 +64,16 @@ function extractCatalogIds(filePath: string, pattern: RegExp, minCount: number, 
 
 const atlasIds = extractAtlasIds();
 const aliasKeys = extractAliasKeys();
+const categoryFallback = extractCategoryFallback();
 
-/** `resolveFrameId`, verbatim: alias, then frame membership, else unknown. */
+/** Mirrors `resolveFrameId`: exact id, then alias, then category chain, else unknown. */
 const resolvesToRealFrame = (itemId: string): boolean => {
-  const normalized = aliasKeys.includes(itemId) ? itemId : itemId;
-  return atlasIds.includes(itemId) || aliasKeys.includes(itemId) || atlasIds.includes(normalized);
+  if (atlasIds.includes(itemId)) return true;
+  if (aliasKeys.includes(itemId)) return true;
+  for (const [pattern, frame] of categoryFallback) {
+    if (pattern.test(itemId) && atlasIds.includes(frame)) return true;
+  }
+  return false;
 };
 
 describe('item icon coverage â€” no catalog id may reach the unknown frame', () => {

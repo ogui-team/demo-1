@@ -24,7 +24,7 @@ function infoInputContextManager(...args: unknown[]): void {
   }
 }
 
-export type InputContext = 'editor' | 'game' | 'ui';
+export type InputContext = 'editor' | 'game' | 'ui' | 'loading';
 export type InputFsmState = 'UNFOCUSED' | 'MENU' | 'IN_GAME_LOCKED' | 'IN_GAME_PENDING_CLICK' | 'MODAL';
 
 interface ContextStackEntry {

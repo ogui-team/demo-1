@@ -143,7 +143,17 @@ function makeHarness(options: { gold?: number; canAfford?: boolean } = {}) {
       );
       for (const quest of chain) {
         runtime.accept(PLAYER, quest.id);
-        runtime.recordKill(PLAYER, null, Number.MAX_SAFE_INTEGER);
+        // Complete every objective: kills for kill objectives, visits for visit
+        // objectives. A visit-only quest (meet the king) cannot be advanced by
+        // recording kills — that was the bug this helper hit once the castle
+        // king chain joined FRONTIER_QUESTS.
+        for (const objective of quest.objectives) {
+          if (objective.kind === 'kill') {
+            runtime.recordKill(PLAYER, objective.enemyFamily, objective.required);
+          } else if (objective.kind === 'visit' && objective.npcId) {
+            runtime.recordVisit(PLAYER, objective.npcId);
+          }
+        }
         const claim = runtime.claim(PLAYER, quest.id);
         if (!claim.ok) {
           throw new Error(`test setup: claim('${quest.id}') refused (${claim.reason})`);
@@ -185,10 +195,10 @@ describe('FrontierQuestRuntime registration', () => {
       grantPlusTierSteps: () => true,
     });
 
-    // 4 ladder rungs + 1 daily + 1 bounty chain. If this changes, a test below
-    // that hard-codes an index is wrong rather than silently passing against the
-    // wrong quest.
-    expect(runtime.registerAll(FRONTIER_QUESTS)).toBe(6);
+    // 4 ladder rungs + 1 daily + 1 island probe + 2 castle king = 8.
+    // If this changes, a test below that hard-codes an index is wrong rather than
+    // silently passing against the wrong quest.
+    expect(runtime.registerAll(FRONTIER_QUESTS)).toBe(8);
     expect(runtime.getDefinition('frontier_kill_mid_1000')).not.toBeNull();
   });
 
@@ -251,7 +261,7 @@ describe('kill crediting from the authoritative death', () => {
   });
 
   it('honours the enemy family filter', () => {
-    const harness = makeHarness();
+    const harness = makeHarness({ gold: 1000 });
     // Tier 3, so the three rungs below it must be claimed first — see
     // `unlockThrough`. This is also the only test that proves the SHIPPED filter
     // is the server's archetype vocabulary rather than a client roster variant.

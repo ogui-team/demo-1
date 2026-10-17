@@ -624,8 +624,11 @@ export function buildForestArena(context: LevelBuilderContext, sessionId: string
   // step long after this function returns, so closing it inside the builder
   // would just throw away the cache the runtime still wants.
   const closeHeightMemo = beginForestHeightMemo();
-  void closeHeightMemo;
-  context.collisionAuthority?.setTerrainHeightSampler(createForestTerrainSampler(seed));
+  try {
+    context.collisionAuthority?.setTerrainHeightSampler(createForestTerrainSampler(seed));
+  } finally {
+    closeHeightMemo();
+  }
 
   // ── Lighting ──────────────────────────────────────────────────────────────
   //

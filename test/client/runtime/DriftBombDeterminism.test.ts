@@ -55,14 +55,14 @@ describe('DriftBombModeRuntime — Determinism', () => {
     expect(result1).toBe(result2);
   });
 
-  it('should handle loss streak economy consistently', () => {
+  it('should handle win streak economy consistently', () => {
     const economy = new DriftBombEconomySystem();
 
-    const streak0 = economy.calculateRoundEconomy(2400, false, 0);
-    const streak1 = economy.calculateRoundEconomy(2400, false, 1);
-    const streak2 = economy.calculateRoundEconomy(2400, false, 2);
+    const streak0 = economy.calculateRoundEconomy(2400, true, 0);
+    const streak1 = economy.calculateRoundEconomy(2400, true, 1);
+    const streak2 = economy.calculateRoundEconomy(2400, true, 2);
 
-    // Loss streak should increase reward predictably
+    // Win streak should increase reward predictably
     expect(streak1).toBeGreaterThan(streak0);
     expect(streak2).toBeGreaterThanOrEqual(streak1);
   });

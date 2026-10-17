@@ -164,7 +164,13 @@ export type FrontierCharmBonus =
    * build-defining roll, reusing the existing affix universe rather
    * than inventing a second one.
    */
-  | { readonly kind: 'affix_pair'; readonly affixes: readonly [FrontierLootAffixId, FrontierLootAffixId] };
+  | { readonly kind: 'affix_pair'; readonly affixes: readonly [FrontierLootAffixId, FrontierLootAffixId] }
+  /** +percent maximum health. */
+  | { readonly kind: 'max_health'; readonly percent: number }
+  /** +percent movement speed. */
+  | { readonly kind: 'move_speed'; readonly percent: number }
+  /** +percent movement speed while on an authored road. */
+  | { readonly kind: 'move_speed_on_road'; readonly percent: number };
 
 export interface FrontierCharmDefinition {
   /** Catalog id: `charm_` prefix, snake_case. */
@@ -274,6 +280,40 @@ export const FRONTIER_CHARM_DEFINITIONS: readonly FrontierCharmDefinition[] = [
       { kind: 'affix_pair', affixes: ['of_the_ox', 'of_the_lion'] },
     ],
   },
+  {
+    id: 'charm_crownspire_signet',
+    label: "Crownspire Signet",
+    size: 'grand',
+    rarity: 'unique',
+    description: 'The King\'s own seal. +10% damage against titans.',
+    tradeoff: 'None. That is why it is unique.',
+    bonuses: [
+      { kind: 'damage_vs_family', family: 'jungle-titan', percent: 10 },
+    ],
+  },
+  {
+    id: 'charm_titan_bulwark',
+    label: 'Titan Bulwark',
+    size: 'large',
+    rarity: 'rare',
+    description: 'Forged from wicker and stone. +15% maximum health.',
+    tradeoff: 'The stone weighs you down. -10% movement speed.',
+    bonuses: [
+      { kind: 'max_health', percent: 15 },
+      { kind: 'move_speed', percent: -10 },
+    ],
+  },
+  {
+    id: 'charm_wayfarers_mark',
+    label: "Wayfarer's Mark",
+    size: 'small',
+    rarity: 'uncommon',
+    description: 'A traveler\'s token. +5% movement speed on roads.',
+    tradeoff: null,
+    bonuses: [
+      { kind: 'move_speed_on_road', percent: 5 },
+    ],
+  },
 ];
 
 /** Charm definitions by id — the lookup the classifier and the UI share. */
@@ -344,6 +384,13 @@ export const FRONTIER_MATERIAL_DEFINITIONS: readonly FrontierMaterialDefinition[
     maxStack: 5,
     description: 'A guaranteed +1. Fused from a Tempering Shard and a Wardstone at a soulstone station.',
   },
+  {
+    id: 'material_titan_heart',
+    label: 'Titan Heart',
+    rarity: 'unique',
+    maxStack: 3,
+    description: 'The still-warm core of a jungle titan. The smith says it pulses like a second sun.',
+  },
 ];
 
 /** Material definitions by id. */
@@ -409,6 +456,14 @@ export const FRONTIER_RUNE_DEFINITIONS: readonly FrontierRuneDefinition[] = [
     maxStack: 5,
     modifies: 'lifesteal',
     description: 'Sockets lifesteal onto a weapon.',
+  },
+  {
+    id: 'rune_titan_strength',
+    label: 'Titan Strength',
+    rarity: 'rare',
+    maxStack: 3,
+    modifies: 'melee_damage',
+    description: 'Sockets crushing melee damage onto a weapon. Made from a Titan Heart shard.',
   },
 ];
 

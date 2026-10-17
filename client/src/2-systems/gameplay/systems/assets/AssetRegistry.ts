@@ -313,7 +313,12 @@ export function createInstance(key: string): THREE.Object3D | null {
 export function invalidateAsset(key: string): void {
   const template = templates.get(key);
   if (!template) return;
+  // Drop the entry so `resolveTemplate` no longer finds it — and re-creating
+  // the factory result on the next call would defeat the invalidation. A key
+  // can be re-registered afterwards; `registerModelTemplate` is idempotent.
+  templates.delete(key);
   template.template = undefined;
+  runtimeAssets.delete(key);
 }
 
 export function getAssetOptions(key: string): AssetTemplateOptions | null {

@@ -1940,13 +1940,13 @@ metadata: {
       setActiveLevelGroup: (group) => {
         options.worldRuntime.setActiveLevelGroup(group);
       },
-      loadSavedMap: (name) => {
+      loadSavedMap: async (name) => {
         // A persistence slot (Save World / Save As) is not a `world_` map, so
         // it never appeared in `getSavedLevelNames()` and the click fell
         // through to `Engine.loadMap`, which found no key and failed silently.
         const isPersistedSlot = options.levelPersistenceService?.listSlotsSync().includes(name) === true;
         if (getSavedLevelNames().includes(name) || isPersistedSlot) {
-          void runWithLoading(async () => {
+          await runWithLoading(async () => {
             if (isPersistedSlot) {
               const result = await options.levelPersistenceService!.load(name);
               if (!result.success) {
@@ -1961,7 +1961,7 @@ metadata: {
           return;
         }
 
-        void runWithLoading(() => {
+        await runWithLoading(() => {
           Engine.loadMap(name);
         });
       },

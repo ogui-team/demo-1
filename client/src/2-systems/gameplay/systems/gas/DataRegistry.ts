@@ -403,6 +403,18 @@ const EFFECTS: EffectTemplate[] = [
     iconKey:   'icon_tired',
   },
 
+  // ── Status effects — Slippery (lose footing, slide uncontrollably) ────────
+  {
+    id:        'status_slippery',
+    label:     'Slippery',
+    kind:      'Duration',
+    duration:  3,
+    modifiers: [{ attribute: 'MoveSpeed', op: 'MultiplyTotal', value: 1.4 }],
+    tags:      ['Slippery', 'Crowd Control'],
+    description: 'Lose footing and slide uncontrollably for 3 s',
+    iconKey:   'icon_slip',
+  },
+
   // ── Buffs — Regenerating ─────────────────────────────────────────────────
   {
     id:           'buff_regen',
@@ -3600,6 +3612,134 @@ const ITEMS: ItemTemplate[] = [
     iconKey:          'icon_rodeo',
     meshKey:          'model_tome_dark',
     description:      'Forces nearby mobs to follow you.',
+  },
+
+  // ── Blood-mage Tome ─────────────────────────────────────────────────────
+  {
+    id:               'tome_blood_mage',
+    label:            'Tome of Blood',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_vampiric', 'affix_volatile'],
+    dropWeight:       2,
+    minLevel:         12,
+    iconKey:          'icon_blood',
+    meshKey:          'model_tome_dark',
+    description:      'Trade your health for devastating blood magic.',
+  },
+
+  // ── Arcane Archer Tome ──────────────────────────────────────────────────
+  {
+    id:               'tome_arcane_archer',
+    label:            "Arcanist's Longbow",
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_piercing', 'affix_chilling'],
+    dropWeight:       2,
+    minLevel:         10,
+    iconKey:          'icon_arcane',
+    meshKey:          'model_tome_dark',
+    description:      'Fires arcane bolts that pierce through enemy ranks.',
+  },
+
+  // ── Necromancer Tome ────────────────────────────────────────────────────
+  {
+    id:               'tome_necromancer',
+    label:            'Grimoire of Death',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_corrupted', 'affix_lifesurge'],
+    dropWeight:       2,
+    minLevel:         14,
+    iconKey:          'icon_death',
+    meshKey:          'model_tome_dark',
+    description:      'Command the dead to fight for you.',
+  },
+
+  // ── Paladin Tome ────────────────────────────────────────────────────────
+  {
+    id:               'tome_paladin',
+    label:            'Codex of Light',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: ['stat_tome_mana_bonus', 'stat_base_health'],
+    affixPool:        ['affix_fortified', 'affix_bastion'],
+    dropWeight:       2,
+    minLevel:         11,
+    iconKey:          'icon_holy',
+    meshKey:          'model_tome_dark',
+    description:      'Channel holy light to heal and protect allies.',
+  },
+
+  // ── Berserker Tome ──────────────────────────────────────────────────────
+  {
+    id:               'tome_berserker',
+    label:            'Tome of Rage',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_staggering', 'affix_overclocked'],
+    dropWeight:       2,
+    minLevel:         10,
+    iconKey:          'icon_rage',
+    meshKey:          'model_tome_dark',
+    description:      'Enter a berserk frenzy, trading defense for overwhelming power.',
+  },
+
+  // ── Druid Tome ──────────────────────────────────────────────────────────
+  {
+    id:               'tome_druid',
+    label:            'Tome of the Wild',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_chilling', 'affix_reinforced'],
+    dropWeight:       2,
+    minLevel:         13,
+    iconKey:          'icon_nature',
+    meshKey:          'model_tome_dark',
+    description:      'Shape-shift and command the forces of nature.',
+  },
+
+  // ── Illusionist Tome ────────────────────────────────────────────────────
+  {
+    id:               'tome_illusionist',
+    label:            "Mask of Mirrors",
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_staggering', 'affix_volatile'],
+    dropWeight:       1,
+    minLevel:         15,
+    iconKey:          'icon_illusion',
+    meshKey:          'model_tome_dark',
+    description:      'Weave illusions to deceive and confound your foes.',
+  },
+
+  // ── Technomancer Tome ───────────────────────────────────────────────────
+  {
+    id:               'tome_technomancer',
+    label:            'Codex of the Machine',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  null as unknown as string,
+    passiveEffectIds: ['stat_tome_mana_bonus'],
+    affixPool:        ['affix_piercing', 'affix_overclocked'],
+    dropWeight:       2,
+    minLevel:         12,
+    iconKey:          'icon_tech',
+    meshKey:          'model_tome_dark',
+    description:      'Blend ancient magic with futuristic technology.',
   },
 ];
 

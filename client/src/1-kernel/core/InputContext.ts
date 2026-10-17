@@ -1,4 +1,4 @@
-export type InputContext = 'editor' | 'game' | 'ui';
+export type InputContext = 'editor' | 'game' | 'ui' | 'loading';
 
 type ContextListener = (next: InputContext, previous: InputContext) => void;
 

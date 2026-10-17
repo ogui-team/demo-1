@@ -284,6 +284,20 @@ export const SKILL_DEFINITIONS: readonly SkillDefinitionEntry[] = [
     delivery: { type: 'area', areaRadius: 8, durationMs: 0 },
     maxLevel: 140,
   },
+  {
+    id: 'titan-smash' as SkillId,
+    tags: ['titan', 'melee', 'area'],
+    base: { castTimeMs: 1200, manaCost: 50, cooldownMs: 10000, damage: 120, range: 8 },
+    delivery: { type: 'area', areaRadius: 6, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'colossus-stomp' as SkillId,
+    tags: ['titan', 'control', 'area'],
+    base: { castTimeMs: 1500, manaCost: 60, cooldownMs: 15000, damage: 40, range: 12 },
+    delivery: { type: 'area', areaRadius: 10, durationMs: 4000 },
+    maxLevel: 140,
+  },
 ];
 
 export function resolveSkillDefinition(skillId: SkillId): SkillDefinitionEntry | null {
@@ -810,7 +824,7 @@ export function createTomeInstance(
     maxEnhancement,
     colorTint,
     minCharacterLevel,
-    ...(previousOwner !== undefined ? { previousOwner } : {}),
+    previousOwner,
     acquiredAt: Date.now(),
   };
 }
