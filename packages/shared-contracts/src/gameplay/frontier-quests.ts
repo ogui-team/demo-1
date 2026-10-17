@@ -284,7 +284,7 @@ export const FRONTIER_ISLAND_PROBE: readonly QuestDefinition[] = [
     cadence: 'once',
     chains: false,
     tier: 0,
-    objectives: [{ kind: 'visit', npcId: 'skyclasp_warden', required: 1 }],
+    objectives: [{ kind: 'visit', npcId: 'skyclasp_obelisk', required: 1 }],
     rewards: {
       gold: 120,
       items: [{ itemId: 'charm_ancient_sigil', count: 1 }],

@@ -107,21 +107,6 @@ export interface VisitObjective {
 }
 
 /**
- * Gather N units of a resource.
- *
- * Dual-path gather: foliage melee and kill-enemy both credit the same gather
- * objective, so a "collect 50 plant X" quest can be finished by chopping plants
- * OR by killing mobs that drop plant X. The `resourceId` is what both paths pay
- * into — the quest does not care how the resource was acquired, only that it
- * was.
- */
-export interface GatherObjective {
-  readonly kind: 'gather';
-  readonly resourceId: string;
-  readonly required: number;
-}
-
-/**
  * The objective vocabulary.
  *
  * A union, not a bag of optional fields. An objective with `required: 0` and no
@@ -129,7 +114,7 @@ export interface GatherObjective {
  * satisfied must be a compile error at the content site rather than a quest that
  * silently completes itself.
  */
-export type QuestObjective = KillObjective | VisitObjective | GatherObjective;
+export type QuestObjective = KillObjective | VisitObjective;
 
 /** An item granted on completion. */
 export interface QuestRewardItem {

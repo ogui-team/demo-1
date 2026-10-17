@@ -185,10 +185,10 @@ describe('FrontierQuestRuntime registration', () => {
       grantPlusTierSteps: () => true,
     });
 
-    // 4 ladder rungs + 1 daily + 1 bounty chain + 2 king/castle + 1 gather + 1
-    // castle repair. If this changes, a test below that hard-codes an index is
-    // wrong rather than silently passing against the wrong quest.
-    expect(runtime.registerAll(FRONTIER_QUESTS)).toBe(10);
+    // 4 ladder rungs + 1 daily + 1 bounty chain. If this changes, a test below
+    // that hard-codes an index is wrong rather than silently passing against the
+    // wrong quest.
+    expect(runtime.registerAll(FRONTIER_QUESTS)).toBe(6);
     expect(runtime.getDefinition('frontier_kill_mid_1000')).not.toBeNull();
   });
 
@@ -520,42 +520,6 @@ describe('visits and the daily rollover', () => {
     // Rolling a `once` quest would be the one way to hand a player the same ladder
     // rung twice, and the state would read `available` with no way back.
     expect(harness.state('frontier_kill_50')?.state).toBe('claimed');
-  });
-});
-
-describe('gather crediting', () => {
-  it('credits plant X on the gather path and ignores a different resource', () => {
-    const harness = makeHarness();
-    harness.accept('frontier_gather_plant_x');
-
-    harness.runtime.recordGather(PLAYER, 'plant_x', 1);
-    expect(harness.state('frontier_gather_plant_x')?.objectives[0].current).toBe(1);
-
-    harness.runtime.recordGather(PLAYER, 'castle_stone', 99);
-    expect(harness.state('frontier_gather_plant_x')?.objectives[0].current).toBe(1);
-
-    harness.runtime.recordGather(PLAYER, 'plant_x', 49);
-    expect(harness.state('frontier_gather_plant_x')?.state).toBe('ready');
-  });
-
-  it('advances the same gather objective on the kill path too (dual path)', () => {
-    const harness = makeHarness();
-    harness.accept('frontier_gather_plant_x');
-
-    // Folilage melee and kill-enemy both credit plant X, so either path advances
-    // the single "collect 50 plant X" objective.
-    harness.runtime.recordGather(PLAYER, 'plant_x', 1);
-    harness.runtime.recordGather(PLAYER, 'plant_x', 1);
-    expect(harness.state('frontier_gather_plant_x')?.objectives[0].current).toBe(2);
-  });
-
-  it('stops counting at its target', () => {
-    const harness = makeHarness();
-    harness.accept('frontier_gather_plant_x');
-
-    harness.runtime.recordGather(PLAYER, 'plant_x', 1000);
-    expect(harness.state('frontier_gather_plant_x')?.objectives[0].current).toBe(50);
-    expect(harness.state('frontier_gather_plant_x')?.state).toBe('ready');
   });
 });
 

@@ -348,7 +348,6 @@ export class VisualStyle {
   private _applyFog(params: FogParams): void {
     if (!params.enabled) {
       this.scene.fog = null;
-      this.scene.background = new THREE.Color(0x909090);
       return;
     }
 
@@ -358,13 +357,10 @@ export class VisualStyle {
         params.near ?? 10,
         params.far  ?? this.config.drawDistance,
       );
-    } else if (params.type === 'exponential') {
+    } else {
       const density = params.density ?? 0.08;
       this.scene.fog = new THREE.FogExp2(params.color, density);
       this._fogBaseDensity = density;
-    } else {
-      console.warn(`[VisualStyle] Unknown fog type '${params.type}'.`);
-      return;
     }
 
     // Match scene background to fog color for seamless horizon

@@ -160,37 +160,4 @@ describe('all three render entry points apply the entity root offset', () => {
     expect(text).toContain('restoreEntityRootAfterRenderWindow(displacedEntityRoot)');
   });
 
-  it('calls both halves of the offset in the CrunchyModern branch', () => {
-    // The one that was missing. The region is extracted between the branch
-    // marker and its composite call so a future edit that moves the window
-    // application out of the branch cannot pass by accident.
-    const text = source(BOOTSTRAP);
-    const branchStart = text.indexOf('if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget)');
-    expect(branchStart, 'the CrunchyModern branch marker moved — this guard is no longer testing anything').toBeGreaterThan(-1);
-    // With the semicolon: the branch's own docblock mentions the un-suffixed
-    // call a paragraph earlier, and a slice that ends at the comment would
-    // measure nothing.
-    const composite = text.indexOf('crunchyModernPipeline.update();', branchStart);
-    expect(composite, 'the crunchy composite call moved — this guard is no longer testing anything').toBeGreaterThan(branchStart);
-    const branch = text.slice(branchStart, composite);
-
-    expect(branch).toContain('origin.beginRenderFrame(activeCamera)');
-    expect(branch).toContain('offsetEntityRootForRenderWindow(scene, origin)');
-    expect(branch).toContain('restoreEntityRootAfterRenderWindow(displacedEntityRoot)');
-    // And the offset is applied AFTER the window opens and BEFORE the world
-    // stage draws, which is the only ordering that is correct: before the
-    // window the origin has not been read yet, after the world render the
-    // entities have already been drawn at the wrong place. The world stage is
-    // now `renderWorldFrameInto` (see WorldFrameStage); the string is what the
-    // branch calls, not a hand-inlined sequence.
-    expect(branch.indexOf('beginRenderFrame')).toBeLessThan(branch.indexOf('offsetEntityRootForRenderWindow'));
-    expect(branch.indexOf('offsetEntityRootForRenderWindow')).toBeLessThan(branch.indexOf('renderWorldFrameInto({'));
-    // And the restore is INSIDE the window's `finally`, not after it: a restore
-    // placed after `endRenderFrame` would run against a camera already back in
-    // world space, which is harmless for the root but leaves the ordering
-    // contract undocumented and free to drift.
-    const finallyIndex = branch.lastIndexOf('} finally {');
-    expect(finallyIndex).toBeGreaterThan(-1);
-    expect(branch.slice(finallyIndex)).toContain('restoreEntityRootAfterRenderWindow(displacedEntityRoot)');
-  });
 });

@@ -365,7 +365,7 @@ export class ClientWorldRuntimeCoordinator {
   private readonly mapGeneratorCleanupService: MapGeneratorCleanupService;
   private readonly staticLevelHierarchyMarkers: StaticLevelHierarchyMarkers;
   /**
-   * Owns the lights and fog. The engine's global light/fog setters
+   * Owns Aurelia's lights and fog. The engine's global light/fog setters
    * cannot reach them because the Aurelia world builder creates its own.
    */
   private readonly environmentController = new AureliaEnvironmentController();

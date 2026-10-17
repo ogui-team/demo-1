@@ -62,11 +62,11 @@
     "@webgpu/types": "^0.1.74",
     "c8": "^8.0.0",
     "concurrently": "^8.2.2",
-    "happy-dom": "^20.9.0",
+    "happy-dom": "^20.14.6",
     "playwright": "^1.63.0",
     "ts-node": "^10.9.1",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^5.2.2",
+    "typescript": "^5.9.3",
     "vitest": "^4.1.4"
   }
 }

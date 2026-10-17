@@ -801,7 +801,7 @@ export function createTomeInstance(
     tier === 'legendary' ? 100 : tier === 'epic' ? 70 : tier === 'rare' ? 40 : 1,
   );
 
-  const tome: TomeInstance = {
+  return {
     instanceId: `tome_${Date.now()}_${Math.floor(rng() * 1000000)}`,
     itemId,
     tomeTag: tag,
@@ -810,12 +810,9 @@ export function createTomeInstance(
     maxEnhancement,
     colorTint,
     minCharacterLevel,
+    ...(previousOwner !== undefined ? { previousOwner } : {}),
     acquiredAt: Date.now(),
   };
-  if (previousOwner !== undefined) {
-    tome.previousOwner = previousOwner;
-  }
-  return tome;
 }
 
 /**

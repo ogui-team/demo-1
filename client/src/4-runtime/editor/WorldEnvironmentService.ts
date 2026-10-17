@@ -123,7 +123,6 @@ export class WorldEnvironmentService {
     const density = readStateNumber('fog.density', 0.02);
     if (!enabled) {
       scene.fog = null;
-      scene.background = new THREE.Color(0x909090);
       return;
     }
     if (!scene.fog) {

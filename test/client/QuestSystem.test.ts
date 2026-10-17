@@ -113,20 +113,6 @@ function killQuest(id: string, tier: number, required: number, chains = true): Q
   };
 }
 
-function gatherQuest(id: string, resourceId: string, required: number): QuestDefinition {
-  return {
-    id,
-    title: id,
-    summary: '',
-    giverNpcId: 'npc_merchant',
-    cadence: 'once',
-    chains: false,
-    tier: 0,
-    objectives: [{ kind: 'gather', resourceId, required }],
-    rewards: { gold: 0, items: [], weaponPlusTierSteps: 0 },
-  };
-}
-
 describe('QuestContracts day arithmetic', () => {
   it('rolls the day over on the fixed period, not on local midnight', () => {
     expect(questDayIndex(0)).toBe(0);
@@ -339,72 +325,6 @@ describe('QuestSystem visit objectives', () => {
     ]);
     system.accept(PLAYER, 'errand');
     system.recordKill(PLAYER, null, 100);
-    expect(system.getState(PLAYER)[0].state).toBe('active');
-  });
-});
-
-describe('QuestSystem gather objectives', () => {
-  let clock: ReturnType<typeof installFakeClock>;
-
-  beforeEach(() => {
-    clock = installFakeClock(1_000_000);
-  });
-  afterEach(() => clock.restore());
-
-  it('advances on the right resource and ignores a different one', () => {
-    const system = new QuestSystem({});
-    system.registerAll([gatherQuest('forage', 'plant_x', 3)]);
-    system.accept(PLAYER, 'forage');
-
-    system.recordGather(PLAYER, 'plant_x', 1);
-    expect(system.getState(PLAYER)[0].state).toBe('active');
-
-    system.recordGather(PLAYER, 'castle_stone', 99);
-    expect(system.getState(PLAYER)[0].state).toBe('active');
-
-    system.recordGather(PLAYER, 'plant_x', 2);
-    expect(system.getState(PLAYER)[0].state).toBe('ready');
-    expect(system.getState(PLAYER)[0].objectives[0].current).toBe(3);
-  });
-
-  it('stops counting at its target and does not overflow the HUD', () => {
-    const system = new QuestSystem({});
-    system.registerAll([gatherQuest('forage', 'plant_x', 2)]);
-    system.accept(PLAYER, 'forage');
-
-    system.recordGather(PLAYER, 'plant_x', 100);
-    expect(system.getState(PLAYER)[0].objectives[0].current).toBe(2);
-    expect(system.getState(PLAYER)[0].state).toBe('ready');
-  });
-
-  it('credits every active gather quest at once, not only the "best" one', () => {
-    const system = new QuestSystem({});
-    system.registerAll([
-      gatherQuest('forage_a', 'plant_x', 2),
-      gatherQuest('forage_b', 'plant_x', 1),
-    ]);
-    system.accept(PLAYER, 'forage_a');
-    system.accept(PLAYER, 'forage_b');
-
-    system.recordGather(PLAYER, 'plant_x', 1);
-    expect(system.getState(PLAYER).map((v) => v.state).sort()).toEqual(['active', 'ready']);
-  });
-
-  it('is not advanced by a kill — gather and kill are separate hooks', () => {
-    const system = new QuestSystem({});
-    system.registerAll([gatherQuest('forage', 'plant_x', 1)]);
-    system.accept(PLAYER, 'forage');
-
-    system.recordKill(PLAYER, null, 100);
-    expect(system.getState(PLAYER)[0].state).toBe('active');
-  });
-
-  it('does not advance a kill objective when gathering', () => {
-    const system = new QuestSystem({});
-    system.registerAll([killQuest('slay', 0, 2)]);
-    system.accept(PLAYER, 'slay');
-
-    system.recordGather(PLAYER, 'plant_x', 100);
     expect(system.getState(PLAYER)[0].state).toBe('active');
   });
 });

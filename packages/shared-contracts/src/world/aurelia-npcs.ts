@@ -158,22 +158,6 @@ export const AURELIA_NPCS: readonly AureliaNpc[] = [
     z: 12,
     interactRange: 9,
   },
-  /**
-   * Skyclasp Warden — stands at the Skyclasp Sunspire waypoint (x:980, z:1180),
-   * the top of the floating island. Gives `quest_skyclasp_ascent`, which asks the
-   * player to climb to the island and stand where the obelisk stands.
-   *
-   * Placed at the waypoint's own coordinates so the visit objective can be
-   * completed by standing at the obelisk — which is exactly what the quest
-   * asks ("stand where it stands").
-   */
-  {
-    id: 'skyclasp_warden',
-    label: 'Skyclasp Warden',
-    x: 980,
-    z: 1180,
-    interactRange: 9,
-  },
 ];
 
 const NPCS_BY_ID: ReadonlyMap<string, AureliaNpc> = new Map(

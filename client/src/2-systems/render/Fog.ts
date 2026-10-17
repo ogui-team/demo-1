@@ -19,14 +19,12 @@ interface FogConfigResult {
 }
 
 const defaultConfig: Required<FogConfig> = {
-  color: 0x334444,
-  density: 0.02,
+  color: 0x334444, // Slightly lighter fog for visibility (teal-dark-gray)
+  density: 0.02, // Increased for more prominent effect
 };
 
 export function initFog(config: FogConfig = {}): THREE.FogExp2 {
   const settings = { ...defaultConfig, ...config };
-  if (!Number.isFinite(settings.density) || settings.density < 0) settings.density = defaultConfig.density;
-  if (!Number.isFinite(settings.color)) settings.color = defaultConfig.color;
 
   fog = new THREE.FogExp2(settings.color, settings.density);
 
@@ -43,13 +41,15 @@ export function getFog(): THREE.FogExp2 | null {
 }
 
 export function setFogDensity(density: number): void {
-  if (!fog || !Number.isFinite(density) || density < 0) return;
-  fog.density = density;
+  if (fog) {
+    fog.density = density;
+  }
 }
 
 export function setFogColor(color: number): void {
-  if (!fog || !Number.isFinite(color)) return;
-  fog.color = new THREE.Color(color);
+  if (fog) {
+    fog.color = new THREE.Color(color);
+  }
 }
 
 export function getFogConfig(): FogConfigResult | null {

@@ -344,46 +344,6 @@ export class QuestSystem {
     }
   }
 
-  /**
-   * Credits gathered resource to every active quest the player holds that wants
-   * it. Dual-path gather: foliage melee and kill-enemy both call this with the
-   * same `resourceId`, so a "collect N plant X" quest advances on either path.
-   *
-   * @param resourceId the resource gathered, matched against the objective's
-   *   `resourceId`.
-   * @param amount how many units were gathered.
-   */
-  recordGather(playerId: string, resourceId: string, amount = 1): void {
-    if (this.disposed) return;
-    const progress = this.progressByPlayer.get(playerId);
-    if (!progress || progress.size === 0) return;
-    if (!Number.isFinite(amount) || amount <= 0) return;
-
-    for (const definition of this.definitions.values()) {
-      const entry = progress.get(definition.id);
-      if (!entry || entry.state !== 'active') continue;
-
-      let changed = false;
-      for (let index = 0; index < definition.objectives.length; index += 1) {
-        const objective = definition.objectives[index];
-        if (objective.kind !== 'gather') continue;
-        if (objective.resourceId !== resourceId) continue;
-
-        const required = objective.required;
-        const next = Math.min(required, (entry.counts[index] ?? 0) + amount);
-        if (next !== entry.counts[index]) {
-          entry.counts[index] = next;
-          changed = true;
-        }
-      }
-
-      if (changed && areObjectivesComplete(definition, entry.counts)) {
-        entry.state = 'ready';
-        this.notify?.(`${definition.title} — ready to turn in`, 4);
-      }
-    }
-  }
-
   // ── Accept ─────────────────────────────────────────────────────────────
 
   /** Whether a quest may be accepted right now, and why not if it may not. */

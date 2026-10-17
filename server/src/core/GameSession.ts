@@ -163,7 +163,6 @@ import {
   validateAbilityUse, buildAbilityMovementIntent,
 } from '../session/playerValidationRuntime';
 import { broadcastAll, broadcastOthers, sendTo } from '../session/broadcastRuntime';
-import { ServerAudioEngine } from '../gameplay/audio/ServerAudioEngine';
 
 /**
  * Live mobs of the frontier server-mob profile, and the session-wide cap.
@@ -360,7 +359,6 @@ export class GameSession {
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private roundStartTimer: ReturnType<typeof setTimeout> | null = null;
   private hordeStartBroadcasted = false;
-  private serverAudioEngine: ServerAudioEngine | null = null;
 
   private roundState: RoundState;
 
@@ -446,19 +444,6 @@ export class GameSession {
     // entire session lifecycle. Discovery is account/character-wide and
     // persists across sessions via this ledger.
     this.waypointLedger = createWaypointLedger();
-
-    this.serverAudioEngine = new ServerAudioEngine({
-      sessionId: this.sessionId,
-      broadcast: (message) => this._broadcastAll(message),
-      getPlayerPositions: () => {
-        const positions = new Map<string, { x: number; y: number; z: number }>();
-        for (const [id, player] of this.players) {
-          positions.set(id, { x: player.position.x, y: player.position.y, z: player.position.z });
-        }
-        return positions;
-      },
-      isAureliaFrontier: () => this.isAureliaFrontierSession(),
-    });
 
 
     this.roundState = {
@@ -734,8 +719,6 @@ export class GameSession {
       clearInterval(this.tickInterval);
       this.tickInterval = null;
     }
-    this.serverAudioEngine?.dispose();
-    this.serverAudioEngine = null;
     if (this.roundStartTimer) {
       clearTimeout(this.roundStartTimer);
       this.roundStartTimer = null;
@@ -1416,10 +1399,6 @@ export class GameSession {
     this._broadcastAll({ type: 'ROUND_START', round: this.roundState });
     this._broadcastScoreUpdate();
 
-    if (this.isAureliaFrontierSession()) {
-      this.serverAudioEngine?.swapMusic('ambient_aurelia_drone', 0.3);
-    }
-
     this.roundStartTimer = setTimeout(() => {
       this.roundStartTimer = null;
       const startedAt = Date.now();
@@ -1617,7 +1596,6 @@ export class GameSession {
         this.frontierPackRuntime.tick(step);
         this.frontierPackRuntime.syncSoaFromMobs();
         this._broadcastPackSnapshot(now);
-        this.serverAudioEngine?.tick(step);
 
         // Quest dailies roll over on a wall-clock day boundary, which is not a
         // simulation event and must NOT be advanced by `step` — accumulating it

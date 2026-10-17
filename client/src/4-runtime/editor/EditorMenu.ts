@@ -79,13 +79,6 @@ export class EditorMenu {
   private previewAnimationHandle: number | null = null;
   /** Spawn entry whose preview is currently hovered (animated); null = none. */
   private hoveredSpawnEntryId: string | null = null;
-  private dayNightCb: {
-    setTimeOfDay: (t: number) => void;
-    setNightSky?: (top: import('three').Color, horizon: import('three').Color, factor: number) => void;
-    setFog?: (density: number, color: number) => void;
-    getSceneFog?: () => import('three').FogExp2 | null;
-  } | null = null;
-  private dayNightEnabled = false;
   /**
    * True when `open()` took the input context away from `'game'` and `close()`
    * therefore owes it a restore. Set ONLY in that case: opening over an
@@ -181,26 +174,6 @@ export class EditorMenu {
 
   setItemSpawnService(service: ItemSpawnService | null): void {
     this.itemSpawnService = service;
-  }
-
-  /**
-   * Wire the day/night toggle to the atmospheric sky coordinator. Callbacks are
-   * supplied by the world runtime once the coordinator exists; the toggle button
-   * is rendered in the tools section regardless and is a no-op until wired.
-   */
-  setDayNightCallbacks(opts: {
-    setTimeOfDay: (t: number) => void;
-    setNightSky?: (top: import('three').Color, horizon: import('three').Color, factor: number) => void;
-    setFog?: (density: number, color: number) => void;
-    getSceneFog?: () => import('three').FogExp2 | null;
-  }): void {
-    this.dayNightCb = opts;
-    const btn = this.menuElement?.querySelector<HTMLElement>('#editor-daynight-btn');
-    if (btn) {
-      btn.style.opacity = '1';
-      btn.style.pointerEvents = 'auto';
-      btn.title = 'Toggle day/night lighting';
-    }
   }
 
   constructor(config: EditorMenuConfig = {}) {
@@ -494,12 +467,8 @@ export class EditorMenu {
         <div style="font-size:9px;letter-spacing:3px;color:#606060;margin-bottom:8px;">TOOLS</div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
           <button id="editor-physgun-btn" style="${toolBtn}">GIVE PHYSGUN</button>
-          <button id="editor-daynight-btn" style="${toolBtn}opacity:0.4;pointer-events:none;">DAY/NIGHT</button>
           <div id="editor-physgun-status" style="font-size:10px;color:#626262;letter-spacing:0.5px;line-height:1.5;flex:1 1 180px;">
             Adds physgun_tool to your inventory and readies it for use.
-          </div>
-          <div id="editor-daynight-status" style="font-size:10px;color:#626262;letter-spacing:0.5px;line-height:1.5;flex:1 1 160px;">
-            Toggle day/night lighting (requires atmospheric sky).
           </div>
         </div>
       </div>
@@ -547,7 +516,6 @@ export class EditorMenu {
     };
     addHover('#editor-delete-btn,#editor-clear-all-btn', 'rgba(200,50,50,0.18)', 'rgba(200,50,50,0.07)');
     addHover('#editor-physgun-btn', 'rgba(90,140,190,0.26)', 'rgba(70,110,150,0.12)');
-    addHover('#editor-daynight-btn', 'rgba(90,140,190,0.26)', 'rgba(70,110,150,0.12)');
     const cb = this.menuElement.querySelector<HTMLElement>('#editor-close-btn');
     cb?.addEventListener('mouseenter', () => { if(cb){ cb.style.color='#c0c0c0'; cb.style.borderColor='rgba(120,120,120,0.5)'; } });
     cb?.addEventListener('mouseleave', () => { if(cb){ cb.style.color='#727272'; cb.style.borderColor='rgba(80,80,80,0.4)'; } });
@@ -640,56 +608,6 @@ export class EditorMenu {
     // TOOLS: physgun grant
     const physgunBtn = this.menuElement!.querySelector('#editor-physgun-btn');
     physgunBtn?.addEventListener('click', () => this.grantPhysgun());
-
-    // TOOLS: day/night toggle (no-op until wired via setDayNightCallbacks)
-    const daynightBtn = this.menuElement!.querySelector<HTMLElement>('#editor-daynight-btn');
-    daynightBtn?.addEventListener('click', () => this.toggleDayNight());
-  }
-
-  private toggleDayNight(): void {
-    if (!this.dayNightCb) {
-      editorWarn('[EditorMenu] Day/night toggle not wired: atmospheric sky coordinator not available.');
-      return;
-    }
-    this.dayNightEnabled = !this.dayNightEnabled;
-    const { setTimeOfDay, setFog, getSceneFog } = this.dayNightCb;
-    const setNightSky = this.dayNightCb.setNightSky;
-    if (this.dayNightEnabled) {
-      setTimeOfDay(0.75);
-      if (setNightSky) {
-        setNightSky(new THREE.Color(0x03040a), new THREE.Color(0x05070e), 1);
-      }
-      setFog?.(0.02, 0x05070e);
-    } else {
-      setTimeOfDay(0.5);
-      if (setNightSky) {
-        setNightSky(new THREE.Color(0x7aaed6), new THREE.Color(0xb0d4e8), 0);
-      }
-      const fog = getSceneFog?.();
-      if (fog) {
-        setFog?.(fog.density, fog.color.getHex());
-      } else {
-        setFog?.(0.02, 0x334444);
-      }
-    }
-    this.refreshDayNightStatus();
-  }
-
-  private refreshDayNightStatus(): void {
-    const statusEl = this.menuElement?.querySelector<HTMLElement>('#editor-daynight-status');
-    const btn = this.menuElement?.querySelector<HTMLElement>('#editor-daynight-btn');
-    if (!statusEl || !btn) return;
-    if (this.dayNightEnabled) {
-      btn.textContent = 'NIGHT';
-      btn.style.background = 'rgba(143,160,200,0.15)';
-      btn.style.borderColor = 'rgba(143,160,200,0.6)';
-      statusEl.textContent = 'Night — cold moonlit atmosphere.';
-    } else {
-      btn.textContent = 'DAY';
-      btn.style.background = 'rgba(70,110,150,0.12)';
-      btn.style.borderColor = 'rgba(70,110,150,0.45)';
-      statusEl.textContent = 'Day — authored lighting.';
-    }
   }
 
   /**

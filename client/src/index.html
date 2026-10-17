@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
   <!--
     COOP/COEP — cross-origin isolation, declared twice on purpose.
@@ -46,12 +46,9 @@
       display: block;
       width: 90vw;
       height: 90vh;
-      height: 90dvh;
       position: relative;
       margin: 0 auto;
       z-index: 1;
-      padding-bottom: env(safe-area-inset-bottom, 0);
-      touch-action: none;
     }
 
     /* DOM-Overlay Layer: Interactive UI on top of WebGL canvas */
@@ -78,7 +75,6 @@
       left: 0;
       width: 100%;
       height: 100vh;
-      height: 100dvh;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -86,7 +82,6 @@
       font-size: 24px;
       z-index: 1000;
       pointer-events: none;
-      padding-bottom: env(safe-area-inset-bottom, 0);
     }
 
     #ui p {

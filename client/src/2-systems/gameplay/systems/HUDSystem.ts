@@ -105,7 +105,6 @@ export interface HUDConfig {
   attributes?:     EntityAttributeStore;
   stateManager?:   StateManagerAdapter;
   kernelAdapter?:  any; // Kernel movement integration adapter
-  satchel?:        { getFillFraction: () => number; getItemCount: () => number; getCapacity: () => number };
   /** Show debug overlay (entity count, FPS). Default false. */
   showDebug?:      boolean;
   /** Initial player mode. Default 'play'. */
@@ -336,7 +335,6 @@ export class HUDSystem {
   private weapons:      WeaponSystemAdapter | null;
   private attributes:   EntityAttributeStore | null = null;
   private toolbar:      ToolbarSystem | null = null;
-  private satchel:      { getFillFraction: () => number; getItemCount: () => number; getCapacity: () => number } | null = null;
   private stateManager: StateManagerAdapter | null;
   private theme:        HUDTheme;
   private playerId:     string        = 'player';
@@ -382,10 +380,6 @@ export class HUDSystem {
   private ammoAreaEl:       HTMLDivElement | null = null;
   private weaponNameEl:     HTMLDivElement | null = null;
   private reloadingEl:      HTMLDivElement | null = null;
-  private satchelLabelEl:   HTMLDivElement | null = null;
-  private satchelBarEl:     HTMLDivElement | null = null;
-  private satchelFillEl:    HTMLDivElement | null = null;
-  private satchelTextEl:    HTMLDivElement | null = null;
   private debugEl:          HTMLDivElement | null = null;
   private crosshairEl:      HTMLDivElement | null = null;
   private damageFlashEl:    HTMLDivElement | null = null;
@@ -476,11 +470,6 @@ export class HUDSystem {
     this.toolbar = toolbar;
     toolbar.onActiveSlotChange((slot) => this._onActiveSlotChanged(slot));
     this._onActiveSlotChanged(toolbar.getActiveSlot());
-  }
-
-  /** Inject the satchel so the HUD can show backpack fill level. */
-  setSatchel(satchel: { getFillFraction: () => number; getItemCount: () => number; getCapacity: () => number }): void {
-    this.satchel = satchel;
   }
 
   setSystemContext(ctx: SystemContext): void {
@@ -1099,36 +1088,6 @@ export class HUDSystem {
     this.manaEl.textContent = '0 / 0';
     ammoArea.appendChild(this.manaEl);
 
-    // ── Satchel fill bar (bottom-right, under mana; shows backpack fill level)
-    this.satchelLabelEl = this._el('div', {
-      color: t.text, fontSize: '8px', letterSpacing: '1px',
-      lineHeight: '1', marginTop: '4px', textTransform: 'uppercase',
-      display: 'none',
-    });
-    this.satchelLabelEl.textContent = 'Satchel';
-    ammoArea.appendChild(this.satchelLabelEl);
-
-    this.satchelBarEl = this._el('div', {
-      background: 'rgba(120,150,200,0.15)', border: `1px solid ${t.border}`,
-      borderRadius: OGUI_RADIUS.sm, height: '6px', width: '60px',
-      marginTop: '2px', overflow: 'hidden', display: 'none',
-    });
-    ammoArea.appendChild(this.satchelBarEl);
-
-    this.satchelFillEl = this._el('div', {
-      background: t.accent, height: '100%', width: '0%',
-      transition: 'width 0.2s',
-    });
-    this.satchelBarEl.appendChild(this.satchelFillEl);
-
-    this.satchelTextEl = this._el('div', {
-      color: t.text, fontSize: '9px', letterSpacing: '0.5px',
-      lineHeight: '1', marginTop: '2px', fontVariantNumeric: 'tabular-nums',
-      display: 'none',
-    });
-    this.satchelTextEl.textContent = '0 / 0';
-    ammoArea.appendChild(this.satchelTextEl);
-
     this.root.appendChild(ammoArea);
 
     // ── Top-left: debug
@@ -1468,30 +1427,6 @@ export class HUDSystem {
     } else {
       this.ammoEl.style.color = this.theme.text;
     }
-  }
-
-  // ── Satchel fill bar ───────────────────────────────────────────────────────
-  //
-  // Shown when a satchel adapter is injected. Displays backpack fill level as
-  // a progress bar plus a count, so the player can see at a glance how much
-  // room is left without opening the full panel.
-
-  private _updateSatchel(): void {
-    if (!this.satchel || !this.satchelBarEl || !this.satchelFillEl || !this.satchelTextEl || !this.satchelLabelEl) return;
-
-    const count = this.satchel.getItemCount();
-    const capacity = this.satchel.getCapacity();
-    const fraction = capacity > 0 ? Math.min(1, Math.max(0, this.satchel.getFillFraction())) : 0;
-
-    const show = capacity > 0;
-    this.satchelLabelEl.style.display = show ? '' : 'none';
-    this.satchelBarEl.style.display = show ? '' : 'none';
-    this.satchelTextEl.style.display = show ? '' : 'none';
-
-    if (!show) return;
-
-    this.satchelFillEl.style.width = `${fraction * 100}%`;
-    this.satchelTextEl.textContent = `${count} / ${capacity}`;
   }
 
   // ── Mana bar ─────────────────────────────────────────────────────────────
@@ -1877,7 +1812,6 @@ export class HUDSystem {
     this._updateArchetypeBadge();
     this._updateHealth();
     this._updateAmmo();
-    this._updateSatchel();
     this._updateTeamBar();
 
     for (const [panelId, panelDef] of this.runtimePanelDefinitions.entries()) {

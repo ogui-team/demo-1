@@ -2072,20 +2072,6 @@ private _validateServerProtocol(
         this.emit('combat_event', msg as CombatEvent);
         gameBus.emit('COMBAT_EVENT', msg);
         break;
-      case 'AUDIO_EVENT':
-        gameBus.emit('AUDIO_EVENT', {
-          type: msg.type,
-          soundKey: msg.soundKey,
-          category: msg.category,
-          position: msg.position,
-          volume: msg.volume,
-          loop: msg.loop,
-          durationMs: msg.durationMs,
-          entityId: msg.entityId,
-          trackId: msg.trackId,
-          timestamp: msg.timestamp,
-        });
-        break;
       case 'HORDE_START_CONFIRMED':
         this.emit('horde_start_confirmed', {
           playerId: msg.playerId as string,

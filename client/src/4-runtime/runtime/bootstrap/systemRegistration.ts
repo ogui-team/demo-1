@@ -21,8 +21,6 @@ import type { PhysicsSystem } from '../../../2-systems/gameplay/systems/physics/
 import type { WeaponPresentationSystem } from '../../../2-systems/gameplay/game/WeaponPresentationSystem';
 import type { HordeSystem } from '../../../2-systems/gameplay/systems/spawning/HordeSystem';
 import type { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
-import type { GatherSystem } from '../../../2-systems/gameplay/systems/gather/GatherSystem';
-import type { CastleRepairSystem } from '../../../2-systems/gameplay/systems/castle/CastleRepairSystem';
 import type { SaveLoadManager } from '@engine/1-kernel/core/public-api';
 import { orchestrateCorridorManifest } from '@engine/4-runtime/runtime/foundation/CorridorOrchestrator';
 import { registerSystemMetadata } from '@engine/1-kernel/core/public-api';
@@ -78,8 +76,6 @@ export interface RegisterSystemMetadataOptions {
   runtimeMixerPlugin: unknown;
   scriptedLevelSystem: unknown | null;
   hordeSystem: HordeSystem;
-  gatherSystem: GatherSystem;
-  castleRepairSystem: CastleRepairSystem;
 }
 
 export interface RegisterGameModeContextOptions {
@@ -143,8 +139,6 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
     runtimeMixerPlugin,
     scriptedLevelSystem,
     hordeSystem,
-    gatherSystem,
-    castleRepairSystem,
 } = options;
 
   // -- Combat-feel audio ducking --
@@ -564,18 +558,6 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
         system: hordeSystem,
         metadata: { displayName: 'Horde System', category: 'Gameplay', order: 36 },
         capabilities: { usesEventBus: true, exposesDebug: true, deterministic: false },
-      },
-      {
-        id: 'gatherSystem',
-        system: gatherSystem,
-        metadata: { displayName: 'Gather System', category: 'Gameplay', order: 37 },
-        capabilities: { exposesDebug: true, deterministic: true },
-      },
-      {
-        id: 'castleRepairSystem',
-        system: castleRepairSystem,
-        metadata: { displayName: 'Castle Repair System', category: 'Gameplay', order: 38 },
-        capabilities: { exposesDebug: true, deterministic: true },
       },
       {
         id: 'weaponPresentationSystem',

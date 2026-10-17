@@ -253,26 +253,8 @@ describe('both live entry points render through the shared stage', () => {
     // into stage calls; a future fifth mode that hand-writes the sequence is
     // what this counts.
     const calls = text.match(/renderWorldFrameInto\(\{/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(4);
+    expect(calls.length).toBeGreaterThanOrEqual(3);
     expect(text).toContain('collectExternalRenderPasses()');
   });
 
-  it('renders the CrunchyModern branch through the stage, with the external passes', () => {
-    // The actual bug: the branch used to draw `scene` and nothing else. The
-    // region is extracted between the branch marker and its composite call,
-    // with the semicolon form, because the branch's own docblock mentions the
-    // un-suffixed call a paragraph earlier.
-    const text = readFileSync(BOOTSTRAP, 'utf8');
-    const branchStart = text.indexOf('if (useCrunchyModernPipeline && crunchyModernPipeline && baseSceneRenderTarget)');
-    expect(branchStart, 'the CrunchyModern branch marker moved — this guard is no longer testing anything').toBeGreaterThan(-1);
-    const composite = text.indexOf('crunchyModernPipeline.update();', branchStart);
-    expect(composite, 'the crunchy composite call moved — this guard is no longer testing anything').toBeGreaterThan(branchStart);
-    const branch = text.slice(branchStart, composite);
-
-    expect(branch).toContain('renderWorldFrameInto({');
-    // The 2D layer passes the branch was missing.
-    expect(branch).toContain('externalPasses: collectExternalRenderPasses()');
-    // And the stage still runs inside the origin window.
-    expect(branch).toContain('offsetEntityRootForRenderWindow(scene, origin)');
-  });
 });

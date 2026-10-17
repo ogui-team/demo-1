@@ -79,7 +79,7 @@ describe('item icon coverage â€” no catalog id may reach the unknown frame'
   });
 
   it('covers every frontier archetype loadout weapon', () => {
-    const ids = extractCatalogIds(archetypesPath, /itemId:\s*'([^']+)'/g, 5, 'macuahuitl');
+    const ids = extractCatalogIds(archetypesPath, /itemId:\s*'([^']+)'/g, 5, 'shortsword');
     const unmapped = ids.filter((id) => !resolvesToRealFrame(id));
     expect(unmapped, `unmapped ids: ${unmapped.join(', ')}`).toEqual([]);
   });

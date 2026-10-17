@@ -9,7 +9,6 @@
 import { bootstrapMinimalRuntime } from './4-runtime/runtime/bootstrapMinimalRuntime';
 import { flightRecorder } from '@engine/4-runtime/runtime/foundation/state/FlightRecorder';
 import { OGUI, OGUI_SPACE, OGUI_MOTION, OGUI_RADIUS } from '@engine/2-systems/render/ui/OGUITheme';
-import { DisplayController } from '@engine/2-systems/render/DisplayController';
 
 interface RuntimeBootstrapModule {
   bootstrapRuntime(): Promise<void>;
@@ -521,21 +520,6 @@ export async function bootloader() {
     const canvas = document.getElementById('canvas') as HTMLCanvasElement | null;
     if (!canvas) {
       throw new Error('Canvas element not found in DOM');
-    }
-
-    // Phase 1.5: Mobile landscape lock (Domäne 10, M7/M8).
-    // Locks the screen to landscape via the Screen Orientation API so mobile
-    // players can't accidentally rotate into portrait mid-session. Follows the
-    // same `(pointer: coarse)` mobile convention as PlayController.ts:254.
-    // A lock failure must never fail boot — it degrades gracefully.
-    if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true) {
-      try {
-        await new DisplayController(canvas).lockOrientation('landscape');
-      } catch (error) {
-        console.warn('[Bootloader] Mobile orientation lock declined, continuing unlocked', {
-          reason: error instanceof Error ? error.message : String(error),
-        });
-      }
     }
 
     // Phase 2: Show loading UI

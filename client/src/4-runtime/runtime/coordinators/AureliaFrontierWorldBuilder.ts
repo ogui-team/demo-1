@@ -19,7 +19,6 @@ import {
   buildLandmarkBoxes,
   FRONTIER_SOULSTONE_STATIONS,
   FRONTIER_WAYPOINTS,
-  CASTLE_REPAIR_FRAGMENT_POSITIONS,
 } from '@shared/contracts';
 import {
   createFoliageCardMaterial,
@@ -1313,56 +1312,6 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
     // Tagged for the scene hierarchy.
     tagStaticLevelCategory(stand, 'Waypoints');
-  }
-
-  // ── Castle tower fragments ─────────────────────────────────────────────────
-  //
-  // Red fragments that broke loose from the castle tower and now drift above
-  // Castle Gate. `CASTLE_REPAIR_FRAGMENT_POSITIONS` is the ONE position source
-  // shared with `CastleRepairSystem` (bootstrapClientRuntime spawns its gameplay
-  // fragments here) — the fiction and the state cannot drift.
-  //
-  // PARENTED INTO THE LEVEL GROUP DELIBERATELY, same lifecycle as the waypoints
-  // and NPCs: teardown disposes the geometry/materials under the level group.
-  await report('Dropping the tower fragments', 0.71);
-  const fragmentMaterial = new THREE.MeshPhongMaterial({
-    color: 0xff2222,
-    emissive: 0x440000,
-    emissiveIntensity: 1.2,
-  });
-  for (const { x, y, z } of CASTLE_REPAIR_FRAGMENT_POSITIONS) {
-    const stand = new THREE.Group();
-    stand.name = `castle_fragment_${x}_${z}`;
-    stand.position.set(x, y, z);
-    root.add(stand);
-
-    const shard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.35, 0.9, 0.35),
-      fragmentMaterial,
-    );
-    shard.name = 'shard';
-    shard.position.set(0, 0.45, 0);
-    shard.rotation.set(
-      THREE.MathUtils.degToRad(20),
-      THREE.MathUtils.degToRad(35),
-      THREE.MathUtils.degToRad(-10),
-    );
-    shard.castShadow = true;
-    shard.receiveShadow = true;
-    setRaycastLayers(shard, ['world', 'noninteractive']);
-    stand.add(shard);
-
-    const tip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.18, 0.4, 4),
-      fragmentMaterial,
-    );
-    tip.name = 'tip';
-    tip.position.set(0, 0.95, 0);
-    tip.castShadow = false;
-    setRaycastLayers(tip, ['world', 'noninteractive']);
-    stand.add(tip);
-
-    tagStaticLevelCategory(stand, 'Castle Fragments');
   }
 
   // ── Quest NPCs ───────────────────────────────────────────────────────────

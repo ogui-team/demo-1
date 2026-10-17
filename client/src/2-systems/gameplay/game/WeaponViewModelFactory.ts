@@ -275,9 +275,6 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     case 'arcProjector':
       return WeaponSilhouetteClass.SMG;
     case 'macuahuitl':
-    case 'knife':
-    // Combat Knife (LOC-001): its own preset now, so it must not fall through
-    // to SIDEARM and be drawn as a pistol. A blade is a blade.
     case 'shortsword':
     case 'longsword':
     case 'warScythe':
