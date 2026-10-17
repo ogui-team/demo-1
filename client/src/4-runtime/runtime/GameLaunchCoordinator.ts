@@ -941,7 +941,7 @@ export class GameLaunchCoordinator {
         setLoadingProgress({ label: 'Restoring the frontier', progress: 0.5 });
         const resumeResult = await this.config.applyActiveWorldBuffer();
         if (resumeResult.success) {
-          console.log('[GameLaunch] Restored Aurelia world from buffer (fast path)');
+           console.log('[GameLaunch] Restored world from buffer (fast path)');
           this.config.rehydrateEditorPlacedColliders?.();
           this.config.reregisterStaticLevelHierarchyMarkers?.();
           // The nav grid is derived from the `WorldStaticCollider` entities
@@ -981,7 +981,7 @@ export class GameLaunchCoordinator {
           await this.finishAureliaFrontierLaunch(launchOptions);
           return;
         }
-        console.warn('[GameLaunch] Aurelia buffer resume failed; falling back to cold build', resumeResult);
+        console.warn('[GameLaunch] buffer resume failed; falling back to cold build', resumeResult);
       }
       await this.runAureliaFrontierLaunch(launchOptions);
     } catch (error) {
@@ -1021,8 +1021,8 @@ export class GameLaunchCoordinator {
     // Meadow start below.
     if (this.pendingEditorSpawnPosition) {
       const validated = this.validateSpawnAgainstGround(this.pendingEditorSpawnPosition);
-      this.config.showNotification('Aurelia Frontier: explore the Old Road, settlements, and Crownspire Citadel.', 8);
-      console.log('[GameLaunch] aurelia_frontier: using editor camera position (ground-validated):', validated);
+      this.config.showNotification('the frontier: explore the Old Road, settlements, and Crownspire Citadel.', 8);
+      console.log('[GameLaunch] the frontier: using editor camera position (ground-validated):', validated);
       this.syncOrPossessLocalPlayer(validated);
       this.config.onSceneLoadComplete?.('aurelia_frontier');
       // Delayed so the first rendered frame is not hidden behind a black flash.

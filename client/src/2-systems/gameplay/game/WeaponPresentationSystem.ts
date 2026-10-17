@@ -14,6 +14,7 @@ import {
 } from './WeaponViewModelFactory';
 import { getCameraStateAdapter } from '../../camera/CameraStateAdapter';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
+import { getCameraStateAdapter } from '../../camera/CameraStateAdapter';
 
 interface FireEvent {
   shooterId: string;
@@ -1405,9 +1406,10 @@ export class WeaponPresentationSystem {
     },
     quetzalBow: {
       ...DEFAULT_WEAPON_VISUAL,
-      tracerLength: 7,
+      tracerStyle: 'beam',
+      tracerLength: 12,
       tracerColor: 14217408,
-      tracerLifetime: 0.04,
+      tracerLifetime: 0.15,
       recoilKick: 0.52,
       recoilPitch: -0.05,
       recoilYaw: 0.015,
@@ -1420,6 +1422,63 @@ export class WeaponPresentationSystem {
       bodyColor: 9071430,
       gripColor: 2760210,
       accentColor: 15259816,
+    },
+    longbow: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerStyle: 'beam',
+      tracerLength: 16,
+      tracerColor: 8421504,
+      tracerLifetime: 0.18,
+      recoilKick: 0.6,
+      recoilPitch: -0.08,
+      recoilYaw: 0.02,
+      recoilRoll: 0.08,
+      recoilPush: -0.04,
+      recoilRecovery: 8,
+      muzzleFlash: false,
+      swayIntensity: 0.02,
+      bobIntensity: 0.5,
+      bodyColor: 7516320,
+      gripColor: 2365968,
+      accentColor: 12345678,
+    },
+    recurveBow: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerStyle: 'beam',
+      tracerLength: 10,
+      tracerColor: 14217408,
+      tracerLifetime: 0.12,
+      recoilKick: 0.4,
+      recoilPitch: -0.03,
+      recoilYaw: 0.01,
+      recoilRoll: 0.04,
+      recoilPush: -0.02,
+      recoilRecovery: 10,
+      muzzleFlash: false,
+      swayIntensity: 0.016,
+      bobIntensity: 0.45,
+      bodyColor: 8421504,
+      gripColor: 2760210,
+      accentColor: 14217408,
+    },
+    duelingPistol: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerStyle: 'beam',
+      tracerLength: 4,
+      tracerColor: 16711680,
+      tracerLifetime: 0.025,
+      recoilKick: 0.35,
+      recoilPitch: -0.04,
+      recoilYaw: 0.015,
+      recoilRoll: 0.05,
+      recoilPush: -0.02,
+      recoilRecovery: 12,
+      muzzleFlash: true,
+      swayIntensity: 0.01,
+      bobIntensity: 0.4,
+      bodyColor: 14217408,
+      gripColor: 2365968,
+      accentColor: 16711680,
     },
     fireStaff: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1809,6 +1868,36 @@ export class WeaponPresentationSystem {
    * whole reason the factory caches, because a weapon swap happens inside a
    * frame that also has tracers, physics and a render to get through.
    */
+  /**
+   * Toggle aim-down-sights. While active the FOV tightens and the view model
+   * narrows onto the centerline so it does not block the sight picture.
+   *
+   * Callers own the input gate (right-click in PlayController); this system only
+   * applies the camera offset and the view model transform. ADS is cancelled
+   * automatically on weapon swap via `applyModel` and on reload via
+   * `startReload`/`equip`.
+   */
+  setAds(active: boolean): void {
+    if (this.adsActive === active) return;
+    this.adsActive = active;
+    if (!this.cameraAdapter) return;
+    if (active) {
+      this.cameraAdapter.setFovOffset(this.ADS_CHANNEL, this.ADS_FOV_OFFSET);
+    } else {
+      this.cameraAdapter.clearFovOffset(this.ADS_CHANNEL);
+    }
+    gameBus.emit('stateMutation', {
+      source: 'weaponPresentationSystem',
+      path: 'weaponPresentation.ads',
+      changedCount: 1,
+    });
+  }
+
+  /** True while the player is aiming down sights. Read by the input layer and the HUD. */
+  isAdsActive(): boolean {
+    return this.adsActive;
+  }
+
   private applyModel(weaponKey: string): void {
     const build = this.modelFactory.build(weaponKey);
     if (this.mountedBuild === build) return;

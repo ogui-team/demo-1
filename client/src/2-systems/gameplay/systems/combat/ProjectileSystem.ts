@@ -36,6 +36,13 @@ interface ActiveProjectile extends IPoolable {
   id: string;
   blueprintId: string;
   ownerId: string;
+  /** Who triggered the shot. Defaults to ownerId, but may differ for
+   * predicted projectiles where the firing system isn't the physics owner. */
+  instigatorId: string;
+  /** Grace period (ms) after spawn during which owner/instigator hits are
+   * ignored. Prevents self-collision when a projectile spawns inside or
+   * touching its shooter. M3: 150ms. */
+  selfCollisionGraceMs: number;
   predicted: boolean;
   position: Vector3;
   previousPosition: Vector3;
@@ -76,6 +83,8 @@ function createPooledProjectile(): ActiveProjectile {
     id: '',
     blueprintId: '',
     ownerId: '',
+    instigatorId: '',
+    selfCollisionGraceMs: 0,
     predicted: false,
     position: { x: 0, y: 0, z: 0 },
     previousPosition: { x: 0, y: 0, z: 0 },
@@ -111,6 +120,8 @@ function createPooledProjectile(): ActiveProjectile {
       this.id = '';
       this.blueprintId = '';
       this.ownerId = '';
+      this.instigatorId = '';
+      this.selfCollisionGraceMs = 0;
       this.predicted = false;
       this.position.x = 0;
       this.position.y = 0;
@@ -294,6 +305,7 @@ export class ProjectileSystem {
     options: {
       homingTargetId?: string;
       predicted?: boolean;
+      instigatorId?: string;
     } = {},
   ): ActiveProjectile | null {
     const blueprint = this.blueprints.get(blueprintId);
@@ -304,6 +316,8 @@ export class ProjectileSystem {
     projectile.id = instanceId;
     projectile.blueprintId = blueprintId;
     projectile.ownerId = ownerId;
+    projectile.instigatorId = options.instigatorId ?? ownerId;
+    projectile.selfCollisionGraceMs = 150;
     projectile.predicted = options.predicted ?? false;
     projectile.position = { ...origin };
     projectile.previousPosition = { ...origin };
@@ -356,6 +370,7 @@ export class ProjectileSystem {
     this.spawnedCount += 1;
     gameBus.emit('PROJECTILE_SPAWNED', {
       shooterId: ownerId,
+      instigatorId: projectile.instigatorId,
       projectileId: instanceId,
       blueprintId,
       origin,
@@ -427,8 +442,14 @@ export class ProjectileSystem {
       const damageTargets = this.physics.overlapSphere(projectile.position, sweepRadius, damageLayers);
       let detonated = false;
 
+      // Self-collision grace (M3): for the first selfCollisionGraceMs after
+      // spawn, owner/instigator hits are ignored. Prevents a projectile that
+      // spawns inside or touching its shooter from immediately detonating on
+      // them. After the grace expires, owner hits are valid again.
+      const inGrace = projectile.age * 1000 < projectile.selfCollisionGraceMs;
       for (const targetId of damageTargets) {
-        if (targetId === projectile.ownerId || targetId === projectile.id) continue;
+        if (targetId === projectile.id) continue;
+        if (inGrace && (targetId === projectile.ownerId || targetId === projectile.instigatorId)) continue;
         if (this.tryImpact(projectile, targetId)) {
           detonated = true;
           break;

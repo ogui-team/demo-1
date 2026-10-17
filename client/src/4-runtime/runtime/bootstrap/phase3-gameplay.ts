@@ -26,6 +26,7 @@ import { bindEnginePrefabSystem } from '../foundation/EngineRuntimeApi';
 import { SpawnSystem } from '../../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import { ObjectCreatorSystem } from '../../../2-systems/gameplay/game/ObjectCreatorSystem';
 import { AbilitySystem } from '../../../2-systems/gameplay/systems/gas/AbilitySystem';
+import { StatusTagGasBridge } from '../../../2-systems/gameplay/systems/combat/StatusTagGasBridge';
 import { FoliageSystem } from '../../../2-systems/gameplay/systems/2d/FoliageSystem';
 import { FoliageEntityBridgeSystem } from '../../../2-systems/gameplay/systems/2d/FoliageEntityBridgeSystem';
 import { BlockoutTriggerRuntimeSystem } from '../../../2-systems/gameplay/systems/world/BlockoutTriggerRuntimeSystem';
@@ -163,6 +164,11 @@ export function Phase3_GameplayRuntime(
       getEntityRenderer: () => Engine.getEntityRenderer(),
     },
   });
+
+  // ── StatusTagGasBridge (M3) ─────────────────────────────────────────────
+  // Wires GAS Effect tags (OnFire, Poisoned, Rooted, ...) into StatusTagSystem
+  // so combat systems can query status tags per-hit without importing DataRegistry.
+  const statusTagGasBridge = new StatusTagGasBridge(Engine.getGasEffectSystem()!);
 
   // Character and player model systems
   const characterActorSystem = new CharacterActorSystem({
@@ -484,6 +490,9 @@ export function Phase3_GameplayRuntime(
       // between this line and the end of the function.
       unsubscribeFeel();
       feelCoordinator.destroy();
+      // StatusTagGasBridge: tear down EffectSystem → StatusTagSystem subscriptions
+      // before the systems below are disposed.
+      statusTagGasBridge.dispose();
       Object.values(createdSystems).forEach((sys) => {
         const candidate = sys as {
           dispose?: () => void;

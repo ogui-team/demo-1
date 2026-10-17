@@ -34,7 +34,7 @@ const makeSystem = () => {
   const healthMock = { applyDamage: vi.fn(() => 10) };
   const ps = new ProjectileSystem(physicsMock as never, healthMock as never, { poolSize: 10 });
   ps.registerBlueprint(blueprint);
-  return { ps, physicsMock, removedBodies };
+  return { ps, physicsMock, removedBodies, healthMock };
 };
 
 describe('projectile pool lifecycle', () => {
@@ -89,5 +89,34 @@ describe('projectile pool lifecycle', () => {
     const after = ps.getDiagnostics();
     expect(after.total).toBe(before.total);
     expect(after.active).toBe(0);
+  });
+
+  describe('instigatorId + self-collision grace (M3)', () => {
+    it('defaults instigatorId to ownerId and sets 150ms grace', () => {
+      const { ps } = makeSystem();
+      const p = ps.spawn('test_arrow', 'owner_42', { x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 });
+      expect(p).not.toBeNull();
+      expect(p!.instigatorId).toBe('owner_42');
+      expect(p!.ownerId).toBe('owner_42');
+      expect(p!.selfCollisionGraceMs).toBe(150);
+    });
+
+    it('allows overriding instigatorId at spawn', () => {
+      const { ps } = makeSystem();
+      const p = ps.spawn('test_arrow', 'owner_42', { x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { instigatorId: 'shooter_99' });
+      expect(p).not.toBeNull();
+      expect(p!.instigatorId).toBe('shooter_99');
+      expect(p!.ownerId).toBe('owner_42');
+    });
+
+  it('ignores owner hits during self-collision grace', () => {
+    const { ps, physicsMock, healthMock } = makeSystem();
+    const p = ps.spawn('test_arrow', 'owner_42', { x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 });
+
+    // Grace active: owner in overlap sphere → no damage applied (age 140ms < 150ms grace).
+    physicsMock.overlapSphere.mockReturnValue(['owner_42']);
+    for (let i = 0; i < 14; i += 1) ps.update(0.01); // age = 0.14s
+    expect(healthMock.applyDamage).not.toHaveBeenCalled();
+  });
   });
 });

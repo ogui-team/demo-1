@@ -823,33 +823,6 @@ export interface GameEvents {
     isReloading: boolean;
   };
 
-  /** A projectile was spawned and began flight. */
-  PROJECTILE_SPAWNED: {
-    shooterId: string;
-    projectileId: string;
-    blueprintId: string;
-    origin: { x: number; y: number; z: number };
-    direction: { x: number; y: number; z: number };
-    predicted: boolean;
-  };
-
-  /** A cluster projectile split into sub-projectiles. */
-  PROJECTILE_CLUSTER: {
-    sourceProjectileId: string;
-    clusterCount: number;
-  };
-
-  /** A projectile impacted a target or the world. */
-  PROJECTILE_HIT: {
-    shooterId: string;
-    projectileId: string;
-    blueprintId: string;
-    targetId: string;
-    point: { x: number; y: number; z: number };
-    damage: number;
-    damageType: string;
-  };
-
   /** A skill build was resolved and cast locally (skill evolution layer). */
   skillBuildCastResolved: {
     entityId:  string;
@@ -1712,6 +1685,28 @@ export interface GameEvents {
     systemId: string;
   };
 
+  /** A projectile was spawned by the ProjectileSystem. */
+  PROJECTILE_SPAWNED: {
+    shooterId: string;
+    instigatorId: string;
+    projectileId: string;
+    blueprintId: string;
+    origin: { x: number; y: number; z: number };
+    direction: { x: number; y: number; z: number };
+    predicted: boolean;
+  };
+
+  /** A projectile impacted a target. */
+  PROJECTILE_HIT: {
+    shooterId: string;
+    projectileId: string;
+    blueprintId: string;
+    targetId: string;
+    point: { x: number; y: number; z: number };
+    damage: number;
+    damageType: string;
+  };
+
   /** A projectile expired (lifetime reached or destroyed). */
   PROJECTILE_EXPIRED: {
     projectileId: string;
@@ -1719,6 +1714,11 @@ export interface GameEvents {
     ownerId: string;
   };
 
+  /** A projectile spawned cluster sub-projectiles. */
+  PROJECTILE_CLUSTER: {
+    sourceProjectileId: string;
+    clusterCount: number;
+  };
 }
 
 export type {

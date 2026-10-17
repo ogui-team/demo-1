@@ -45,6 +45,9 @@ export interface ActiveEffect {
   tickTimer:      number | null;
   /** The resolved modifiers (with rollMultiplier already applied). */
   modifiers:      AttributeModifier[];
+  /** Effect template tags (e.g. 'OnFire', 'Rooted', 'Poisoned'). Read by
+   * cross-system bridges such as StatusTagGasBridge. */
+  tags:           string[];
 }
 
 // ── Callback types ────────────────────────────────────────────────────────────
@@ -148,6 +151,7 @@ export class EffectSystem {
         : (template.duration ?? 0) > 0 ? template.duration! : -1,
       tickTimer:   hasTicks ? template.tickInterval! : null,
       modifiers:   scaledMods,
+      tags:        template.tags ?? [],
     };
 
     // Apply modifiers to AttributeContainer immediately

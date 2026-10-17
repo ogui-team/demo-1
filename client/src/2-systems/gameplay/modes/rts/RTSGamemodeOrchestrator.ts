@@ -1,6 +1,6 @@
 import { BaseGameMode } from '../../game/GameModeSystem';
 import type { GameModeContext } from '../../game/GameModeSystem';
-import { RTSCameraSystem } from './systems/RTSCameraSystem';
+import { UnifiedCameraSystem } from './systems/UnifiedCameraSystem';
 import { RTSSelectionSystem } from './systems/RTSSelectionSystem';
 import { RTSHUDSystem } from './systems/RTSHUDSystem';
 import { FogOfWarSystem } from './systems/FogOfWarSystem';
@@ -37,7 +37,7 @@ export class RTSGamemodeOrchestrator extends BaseGameMode {
     fogCells: new Uint8Array(0),
   });
   private readonly commandProcessor = new RTSCommandProcessor<RTSGameState>();
-  private cameraSystem: RTSCameraSystem | null = null;
+  private cameraSystem: UnifiedCameraSystem | null = null;
   private selectionSystem: RTSSelectionSystem | null = null;
   private hudSystem: RTSHUDSystem | null = null;
   private fogSystem: FogOfWarSystem | null = null;
@@ -54,7 +54,8 @@ export class RTSGamemodeOrchestrator extends BaseGameMode {
 
   onStart(ctx: GameModeContext): void {
     super.onStart(ctx);
-    this.cameraSystem = new RTSCameraSystem({ bounds: this.config.mapBounds });
+    this.cameraSystem = new UnifiedCameraSystem({ bounds: this.config.mapBounds });
+    this.cameraSystem.setMode('rts');
     this.cameraSystem.setTerrainHeightProvider(() => 0);
     this.selectionSystem = new RTSSelectionSystem(this.spatialGrid, { prioritizeHeroes: true });
     this.hudSystem = new RTSHUDSystem();

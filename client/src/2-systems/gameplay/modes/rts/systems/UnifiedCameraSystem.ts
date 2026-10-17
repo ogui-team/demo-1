@@ -1,0 +1,296 @@
+/**
+ * UnifiedCameraSystem.ts — M6: unified RTS ↔ third-person camera.
+ *
+ * WHY THIS FILE EXISTS
+ * --------------------
+ * Milestone 6 (RTS→third-person) needs a single camera system that can run in
+ * both modes without two independent writers fighting over the camera transform.
+ * Previously:
+ *   - RTSCameraSystem (top-down, pan/zoom) and
+ *   - the third-person boom branch in ClientWorldRuntimeCoordinatorCameraSync
+ *     (4 m behind + 1.8 m above, derived from body yaw) each wrote the camera
+ *     whenever their mode was active. The boom branch also had a bug: it offset
+ *     by the *body's* transform yaw, discarded its own `lookAtTarget`, and
+ *     hard-clamped the player's Y to `>= 1.0`, so the camera sat *beside* the
+ *     player rather than behind them and drifted as the capsule turned.
+ *
+ * This system owns the camera in both modes. Mode is switched via `setMode()`;
+ * only the active mode writes the transform, so there is no writer conflict.
+ *
+ * Modes:
+ *   - 'rts': top-down orthographic-ish view, WASD + border pan, wheel zoom,
+ *     clamped to map bounds.
+ *   - 'thirdperson': boom behind the player along the *view* direction (not
+ *     body yaw), fixed height above feet, no Y clamp. The player stays framed
+ *     in front of the camera.
+ *   - 'hybrid': third-person boom but with first-person FOV and no
+ *     boom pitch clamp, so looking down does not drive the camera through the
+ *     floor.
+ *
+ * The boom is derived from the UNROLLED view rotation so a cosmetic camera lean
+ * does not change the boom placement.
+ */
+
+import * as THREE from 'three';
+import { getCamera } from '../../../../render/Camera';
+import { getCameraStateAdapter, setCameraAuthority, getCameraAuthority, type CameraAuthority } from '../../../../camera/CameraStateAdapter';
+import type { IDisposable, IRTSGamemodeConfig } from '../lifecycle';
+import type { RoutedInputHandler } from '@engine/1-kernel/core/public-api';
+import { PHYSICS_CONSTANTS } from '../../../../../PhysicsConstants';
+
+export type UnifiedCameraMode = 'rts' | 'thirdperson' | 'hybrid';
+
+export interface UnifiedCameraSettings {
+  /** RTS: top-down pan speed (units/sec). */
+  panSpeed: number;
+  /** RTS: zoom speed (units/sec). */
+  zoomSpeed: number;
+  /** RTS: min/max zoom distance. */
+  minZoom: number;
+  maxZoom: number;
+  /** RTS: camera pitch (radians, 0 = straight down). */
+  cameraAngle: number;
+  /** RTS: border-pan threshold in screen px. */
+  borderPanThreshold: number;
+  /** Third-person: boom distance behind the player (metres). */
+  boomDistance: number;
+  /** Third-person: boom height above the player's feet (metres). */
+  boomHeight: number;
+  /** Third-person: FOV while in third-person mode. */
+  thirdPersonFov: number;
+  /** Third-person: FOV while in hybrid mode. */
+  hybridFov: number;
+  /** First-person: FOV while in first-person mode. */
+  firstPersonFov: number;
+}
+
+const DEFAULT_SETTINGS: UnifiedCameraSettings = {
+  panSpeed: 18,
+  zoomSpeed: 12,
+  minZoom: 12,
+  maxZoom: 80,
+  cameraAngle: 1.2,
+  borderPanThreshold: 10,
+  boomDistance: 4,
+  boomHeight: 1.8,
+  thirdPersonFov: 60,
+  hybridFov: 70,
+  firstPersonFov: 60,
+};
+
+/**
+ * UnifiedCameraSystem — single owner of the camera in RTS, third-person, and
+ * hybrid modes.
+ *
+ * Construct with the map bounds (for RTS clamping) and a terrain height
+ * provider. Call `setMode()` to switch modes; only the active mode writes.
+ * Pump `update(dt)` every frame. Call `dispose()` on teardown.
+ *
+ * Implements RoutedInputHandler so it can be registered with the InputRouter
+ * in place of RTSCameraSystem when third-person is active.
+ */
+export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
+  private readonly bounds: IRTSGamemodeConfig['mapBounds'];
+  private readonly settings: UnifiedCameraSettings;
+  private readonly cameraAdapter = getCameraStateAdapter();
+
+  private mode: UnifiedCameraMode = 'thirdperson';
+
+  // RTS state
+  private currentPan = { x: 0, z: 0 };
+  private targetZoom = 30;
+  private currentZoom = 30;
+  private activeKeys = new Set<string>();
+  private mouseX = 0;
+  private mouseY = 0;
+  private pendingScroll = 0;
+
+  private terrainHeightProvider: ((x: number, z: number) => number) | null = null;
+
+  constructor(config: { bounds: IRTSGamemodeConfig['mapBounds']; settings?: Partial<UnifiedCameraSettings> }) {
+    this.bounds = config.bounds;
+    this.settings = { ...DEFAULT_SETTINGS, ...(config.settings ?? {}) };
+    this.currentPan = {
+      x: (this.bounds.minX + this.bounds.maxX) / 2,
+      z: (this.bounds.minZ + this.bounds.maxZ) / 2,
+    };
+  }
+
+  // ── Mode switching ────────────────────────────────────────────────────────
+
+  setMode(mode: UnifiedCameraMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+
+    // Reset mode-specific state so the switch does not drift.
+    if (mode === 'rts') {
+      this.targetZoom = this.settings.minZoom;
+      this.currentZoom = this.settings.minZoom;
+    }
+
+    // Claim camera authority for this system while we are active.
+    setCameraAuthority('game');
+  }
+
+  getMode(): UnifiedCameraMode {
+    return this.mode;
+  }
+
+  setTerrainHeightProvider(provider: (x: number, z: number) => number): void {
+    this.terrainHeightProvider = provider;
+  }
+
+  // ── Input (RoutedInputHandler) ────────────────────────────────────────────
+
+  handleKeyDown(event: KeyboardEvent): boolean {
+    if (event.defaultPrevented) return false;
+    if (this.mode !== 'rts') return false;
+
+    const key = event.key;
+    const validKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'a', 'A', 'd', 'D', 'w', 'W', 's', 'S'];
+    if (!validKeys.includes(key)) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (key === 'ArrowLeft' || key.toLowerCase() === 'a') this.activeKeys.add('ArrowLeft');
+    if (key === 'ArrowRight' || key.toLowerCase() === 'd') this.activeKeys.add('ArrowRight');
+    if (key === 'ArrowUp' || key.toLowerCase() === 'w') this.activeKeys.add('ArrowUp');
+    if (key === 'ArrowDown' || key.toLowerCase() === 's') this.activeKeys.add('ArrowDown');
+
+    return true;
+  }
+
+  handleKeyUp(event: KeyboardEvent): boolean {
+    if (this.mode !== 'rts') return false;
+
+    const key = event.key;
+    let consumed = false;
+
+    if (key === 'ArrowLeft' || key.toLowerCase() === 'a') { this.activeKeys.delete('ArrowLeft'); consumed = true; }
+    if (key === 'ArrowRight' || key.toLowerCase() === 'd') { this.activeKeys.delete('ArrowRight'); consumed = true; }
+    if (key === 'ArrowUp' || key.toLowerCase() === 'w') { this.activeKeys.delete('ArrowUp'); consumed = true; }
+    if (key === 'ArrowDown' || key.toLowerCase() === 's') { this.activeKeys.delete('ArrowDown'); consumed = true; }
+
+    return consumed;
+  }
+
+  handlePointerMove(event: MouseEvent): boolean {
+    this.mouseX = event.clientX;
+    this.mouseY = event.clientY;
+    return false;
+  }
+
+  handleWheel(event: WheelEvent): boolean {
+    if (event.defaultPrevented) return false;
+    if (this.mode !== 'rts') return false;
+
+    this.pendingScroll += -event.deltaY * 0.02;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
+  // ── Update ────────────────────────────────────────────────────────────────
+
+  update(
+    dt: number,
+    playerPosition?: { x: number; y: number; z: number },
+    viewRotation?: { x: number; y: number; z: number },
+  ): void {
+    const camera = getCamera();
+    if (!camera || !this.cameraAdapter) return;
+
+    if (this.mode === 'rts') {
+      this.updateRts(dt);
+      return;
+    }
+
+    // Third-person / hybrid: boom behind the player along the view direction.
+    if (!playerPosition || !viewRotation) return;
+    this.updateThirdPerson(playerPosition, viewRotation);
+  }
+
+  private updateRts(dt: number): void {
+    const camera = getCamera();
+    if (!camera || !this.terrainHeightProvider) return;
+
+    const scroll = Math.max(-1, Math.min(1, this.pendingScroll));
+    this.pendingScroll = 0;
+    this.targetZoom = Math.max(
+      this.settings.minZoom,
+      Math.min(this.settings.maxZoom, this.targetZoom + scroll * this.settings.zoomSpeed * dt),
+    );
+    this.currentZoom = this.lerp(this.currentZoom, this.targetZoom, 1 - Math.exp(-10 * dt));
+
+    if (this.activeKeys.has('ArrowLeft') || this.mouseX < this.settings.borderPanThreshold) {
+      this.currentPan.x -= this.settings.panSpeed * dt;
+    }
+    if (this.activeKeys.has('ArrowRight') || this.mouseX > window.innerWidth - this.settings.borderPanThreshold) {
+      this.currentPan.x += this.settings.panSpeed * dt;
+    }
+    if (this.activeKeys.has('ArrowUp') || this.mouseY < this.settings.borderPanThreshold) {
+      this.currentPan.z -= this.settings.panSpeed * dt;
+    }
+    if (this.activeKeys.has('ArrowDown') || this.mouseY > window.innerHeight - this.settings.borderPanThreshold) {
+      this.currentPan.z += this.settings.panSpeed * dt;
+    }
+
+    this.currentPan.x = Math.max(this.bounds.minX, Math.min(this.bounds.maxX, this.currentPan.x));
+    this.currentPan.z = Math.max(this.bounds.minZ, Math.min(this.bounds.maxZ, this.currentPan.z));
+
+    const groundHeight = this.terrainHeightProvider(this.currentPan.x, this.currentPan.z);
+    const cameraY = groundHeight + this.currentZoom * Math.sin(this.settings.cameraAngle);
+    const cameraZ = this.currentPan.z + this.currentZoom * Math.cos(this.settings.cameraAngle);
+
+    if (getCameraAuthority() !== 'game') return;
+    this.cameraAdapter?.applySnapshot({
+      position: { x: this.currentPan.x, y: cameraY, z: cameraZ },
+      rotation: { x: -this.settings.cameraAngle, y: 0, z: 0 },
+    }, 'game');
+  }
+
+  private updateThirdPerson(
+    playerPosition: { x: number; y: number; z: number },
+    viewRotation: { x: number; y: number; z: number },
+  ): void {
+    const camera = getCamera();
+    if (!camera) return;
+
+    // Feet Y: capsule centre (playerPosition.y) minus standing half height.
+    const playerFeetY = playerPosition.y - PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
+
+    // Boom derived from the UNROLLED view rotation so cosmetic lean does not
+    // move the boom placement.
+    const viewEuler = new THREE.Euler(viewRotation.x, viewRotation.y, viewRotation.z, 'YXZ');
+    const forward = new THREE.Vector3(0, 0, -1).applyEuler(viewEuler);
+    const horizontalLength = Math.hypot(forward.x, forward.z);
+    const boomScale = horizontalLength > 1e-4 ? this.settings.boomDistance / horizontalLength : 0;
+
+    const cameraPosition = {
+      x: playerPosition.x - forward.x * boomScale,
+      y: playerFeetY + this.settings.boomHeight,
+      z: playerPosition.z - forward.z * boomScale,
+    };
+
+    const fov = this.mode === 'hybrid' ? this.settings.hybridFov : this.settings.thirdPersonFov;
+
+    if (getCameraAuthority() !== 'game') return;
+    this.cameraAdapter?.applySnapshot({
+      position: cameraPosition,
+      rotation: viewRotation,
+      fov,
+    }, 'game');
+  }
+
+  private lerp(start: number, end: number, amt: number): number {
+    return start + (end - start) * Math.max(0, Math.min(1, amt));
+  }
+
+  // ── Teardown ─────────────────────────────────────────────────────────────
+
+  dispose(): void {
+    this.activeKeys.clear();
+    this.terrainHeightProvider = null;
+  }
+}
