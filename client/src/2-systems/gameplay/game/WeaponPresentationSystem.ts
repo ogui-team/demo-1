@@ -14,7 +14,6 @@ import {
 } from './WeaponViewModelFactory';
 import { getCameraStateAdapter } from '../../camera/CameraStateAdapter';
 import type { SystemCapabilities, SystemContext } from '@engine/1-kernel/core/public-api';
-import { getCameraStateAdapter } from '../../camera/CameraStateAdapter';
 
 interface FireEvent {
   shooterId: string;
@@ -1868,35 +1867,6 @@ export class WeaponPresentationSystem {
    * whole reason the factory caches, because a weapon swap happens inside a
    * frame that also has tracers, physics and a render to get through.
    */
-  /**
-   * Toggle aim-down-sights. While active the FOV tightens and the view model
-   * narrows onto the centerline so it does not block the sight picture.
-   *
-   * Callers own the input gate (right-click in PlayController); this system only
-   * applies the camera offset and the view model transform. ADS is cancelled
-   * automatically on weapon swap via `applyModel` and on reload via
-   * `startReload`/`equip`.
-   */
-  setAds(active: boolean): void {
-    if (this.adsActive === active) return;
-    this.adsActive = active;
-    if (!this.cameraAdapter) return;
-    if (active) {
-      this.cameraAdapter.setFovOffset(this.ADS_CHANNEL, this.ADS_FOV_OFFSET);
-    } else {
-      this.cameraAdapter.clearFovOffset(this.ADS_CHANNEL);
-    }
-    gameBus.emit('stateMutation', {
-      source: 'weaponPresentationSystem',
-      path: 'weaponPresentation.ads',
-      changedCount: 1,
-    });
-  }
-
-  /** True while the player is aiming down sights. Read by the input layer and the HUD. */
-  isAdsActive(): boolean {
-    return this.adsActive;
-  }
 
   private applyModel(weaponKey: string): void {
     const build = this.modelFactory.build(weaponKey);

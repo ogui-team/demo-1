@@ -1165,6 +1165,7 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     inventorySlot: 0,
     pickupPrefab: 'pickup_weapon_merchant_dagger',
     animation: { equipClip: 'knife_equip', fireClip: 'knife_stab' },
+  },
   longbow: {
     name: 'Crownspire Longbow',
     type: 'projectile',
