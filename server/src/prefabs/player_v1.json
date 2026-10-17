@@ -1,0 +1,17 @@
+{
+  "id": "player_v1",
+  "entityType": "player",
+  "flags": {
+    "isPlayerControlled": true
+  },
+  "dodComponents": {
+    "health": {
+      "hp": 100,
+      "maxHp": 100
+    },
+    "inventory": {
+      "loadout": ["pistol", "knife"],
+      "equipped": "pistol"
+    }
+  }
+}

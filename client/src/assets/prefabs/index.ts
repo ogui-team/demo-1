@@ -59,10 +59,9 @@ import woodenFenceGate from './prop_wooden_fence_gate.json';
 import woodenWell from './prop_wooden_well.json';
 import torchStanding from './prop_torch_standing.json';
 import torchWall from './prop_torch_wall.json';
-import sunwellTent from './sunwell_tent.json';
-import sunwellCampfire from './sunwell_campfire.json';
 import { TROPICAL_HORROR_PREFABS } from './tropical_horror_prefabs';
 import { TEMPLE_PREFABS } from './temple_prefabs';
+import { AURELIA_FRONTIER_PREFABS } from './aurelia_frontier_prefabs';
 
 // Re-exported so the pack is addressable as a COLLECTION. The entries have to
 // reach `BUILTIN_PREFABS` to be registerable; re-exporting is what lets the
@@ -160,6 +159,7 @@ export const BUILTIN_PREFABS = {
   prop_torch_wall: torchWall,
   ...TROPICAL_HORROR_PREFABS,
   ...TEMPLE_PREFABS,
+  ...AURELIA_FRONTIER_PREFABS,
   universal_dummy: universalDummy,
   enemy_spawn_point: enemySpawnPoint,
   enemy_spawner_volume: enemySpawnerVolume,
