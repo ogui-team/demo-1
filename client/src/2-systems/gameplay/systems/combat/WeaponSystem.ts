@@ -2182,7 +2182,14 @@ export class WeaponSystem {
       weaponState.currentAmmo = Math.max(0, weaponState.currentAmmo - stats.ammoPerShot);
     }
     if (options.setCooldown) {
-      weaponState.fireCooldown = 1 / Math.max(0.01, stats.fireRate);
+      // SEMI-AUTO CLICK-RATE UNLOCK (M3): semi-auto weapons fire as fast as the
+      // player can click — the only gate is `triggerConsumed` (one shot per
+      // press). A 50 ms floor prevents accidental double-triggers from input
+      // jitter but doesn't meaningfully limit click rate. Auto weapons keep
+      // their full fire-rate cooldown.
+      weaponState.fireCooldown = definition.triggerMode === 'semi'
+        ? 0.05
+        : 1 / Math.max(0.01, stats.fireRate);
     }
 
     this.fireCallbacks.forEach((callback) => callback({ shooterId: playerId, weaponId, origin, direction: normalizedDirection }));

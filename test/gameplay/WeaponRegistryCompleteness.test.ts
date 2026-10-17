@@ -54,7 +54,7 @@ const NOT_CONTENT = new Set(['debug_fireball']);
  * the bug, so this list is the assertion, not an escape hatch — a weapon added
  * to it is a weapon someone decided is a sidearm.
  */
-const GENUINE_SIDEARMS = new Set(['pistol', 'flareGun', 'revolver', 'machinePistol']);
+const GENUINE_SIDEARMS = new Set(['pistol', 'flareGun', 'revolver', 'machinePistol', 'duelingPistol']);
 
 /**
  * Client catalog ids that are not the preset key verbatim.

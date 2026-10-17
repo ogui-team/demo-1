@@ -713,6 +713,27 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#201c24', symbol: 'SLM',
   },
   {
+    id: 'weapon_longbow', label: 'Crownspire Longbow', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'Heavy draw, longer reach. The archer\'s commit weapon.',
+    stats: { damage: 52, range: 46, rateOfFire: 1 },
+    color: '#2d3a2a', symbol: 'LGB',
+  },
+  {
+    id: 'weapon_recurveBow', label: 'Frontier Recurve Bow', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Fast draw, lighter punch. Skirmisher\'s choice.',
+    stats: { damage: 30, range: 26, rateOfFire: 2 },
+    color: '#3a4a2d', symbol: 'RCB',
+  },
+  {
+    id: 'weapon_duelingPistol', label: 'Dueling Pistol', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'Semi-auto sidearm. Fast aim, small mag, quick reload.',
+    stats: { damage: 18, range: 22, rateOfFire: 2 },
+    color: '#182818', symbol: 'DPL',
+  },
+  {
     id: 'armor_leather', label: 'Leather Armour', type: 'armor', equipment: 'armor',
     gridW: 2, gridH: 3, maxStack: 1,
     description: 'Supple boiled hide. Light protection.',

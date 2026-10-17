@@ -91,6 +91,11 @@ export interface WeaponDefinition {
   pickupPrefab?: string;
   projectileAssetKey?: string;
   projectilePrefab?: string;
+  /** Mesh key used when the weapon is dropped, replacing the view model with a
+   * physical world item. Omitted means the weapon cannot be dropped as a mesh
+   * (or uses the default pickup prefab). M3: viewmodel replacement with
+   * drop-item meshes. */
+  dropItemMesh?: string;
   inventorySlot?: number;
   animation?: WeaponAnimationState;
   projectile?: WeaponProjectileDefinition;
@@ -1062,6 +1067,72 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     inventorySlot: 0,
     pickupPrefab: 'pickup_weapon_soul_lantern_mace',
     animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
+  },
+  longbow: {
+    name: 'Crownspire Longbow',
+    type: 'projectile',
+    fireMode: 'projectile',
+    damage: 52,
+    damageType: 'bullet',
+    fireRate: 0.9,
+    recoil: 0.22,
+    range: 46,
+    spread: 0.008,
+    pellets: 1,
+    magazineSize: 1,
+    reserveAmmoCap: 30,
+    initialReserveAmmo: 10,
+    autoReload: true,
+    charge: { drawTime: 0.7 },
+    projectile: { speed: 52, lifetime: 3.0, radius: 0.11, gravityScale: 0.5 },
+    inventorySlot: 1,
+    pickupPrefab: 'pickup_weapon_longbow',
+    dropItemMesh: 'weapon_mesh_longbow_dropped',
+    animation: { equipClip: 'staff_equip', fireClip: 'staff_cast' },
+  },
+  recurveBow: {
+    name: 'Frontier Recurve Bow',
+    type: 'projectile',
+    fireMode: 'projectile',
+    damage: 30,
+    damageType: 'bullet',
+    fireRate: 1.8,
+    recoil: 0.12,
+    range: 26,
+    spread: 0.016,
+    pellets: 1,
+    magazineSize: 1,
+    reserveAmmoCap: 50,
+    initialReserveAmmo: 20,
+    autoReload: true,
+    charge: { drawTime: 0.28 },
+    projectile: { speed: 42, lifetime: 2.2, radius: 0.09, gravityScale: 0.6 },
+    inventorySlot: 1,
+    pickupPrefab: 'pickup_weapon_recurve_bow',
+    dropItemMesh: 'weapon_mesh_recurve_bow_dropped',
+    animation: { equipClip: 'staff_equip', fireClip: 'staff_cast' },
+  },
+  duelingPistol: {
+    name: 'Dueling Pistol',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    damage: 18,
+    damageType: 'bullet',
+    fireRate: 2.4,
+    recoil: 0.14,
+    range: 22,
+    spread: 0.02,
+    pellets: 1,
+    magazineSize: 6,
+    reserveAmmoCap: 36,
+    initialReserveAmmo: 12,
+    autoReload: true,
+    reloadTime: 1.2,
+    triggerMode: 'semi',
+    inventorySlot: 0,
+    pickupPrefab: 'pickup_weapon_dueling_pistol',
+    dropItemMesh: 'weapon_mesh_dueling_pistol_dropped',
+    animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
   },
 };
 

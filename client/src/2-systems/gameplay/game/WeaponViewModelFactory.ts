@@ -275,6 +275,9 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     case 'arcProjector':
       return WeaponSilhouetteClass.SMG;
     case 'macuahuitl':
+    case 'knife':
+    // Combat Knife (LOC-001): its own preset now, so it must not fall through
+    // to SIDEARM and be drawn as a pistol. A blade is a blade.
     case 'shortsword':
     case 'longsword':
     case 'warScythe':
@@ -320,6 +323,11 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
     // pistol it was being drawn as, and the stock is a proportion the bow
     // builder's riser already reads as.
     case 'jungleCrossbow':
+    case 'longbow':
+    case 'recurveBow':
+      // The specialist bows: same shape family as quetzalBow, different draw
+      // and damage. Borrow the bow's geometry rather than being drawn as a
+      // pistol through the `default` arm.
       return WeaponSilhouetteClass.BOW;
     default:
       // A pistol is not a switch case of its own because the SIDEARM builder

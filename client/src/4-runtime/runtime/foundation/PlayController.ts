@@ -1011,6 +1011,13 @@ export class PlayController {
       }
     }
 
+    // ─ ADS: Right-click aims down sights (FOV tightens, view model centers) ─
+    if (e.button === 2 && this.mouseLocked) {
+      const wp = Engine.getWeaponPresentationSystem?.();
+      wp?.setAds(true);
+      return false; // Don't consume - let other systems see the press too
+    }
+
     // ─ POINTER-LOCK: Try to acquire lock on first click, but don't block combat input ─
     if (e.button === 0 && this.enableMouseLock && !this.mouseLocked) {
       this.dragLookActive = true;
@@ -1058,6 +1065,11 @@ export class PlayController {
     if (e.button === 0) {
       this.dragLookActive = false;
       this.lastPointerPosition = null;
+    }
+    // ─ ADS: Release right-click to leave aim-down-sights ─
+    if (e.button === 2) {
+      const wp = Engine.getWeaponPresentationSystem?.();
+      wp?.setAds(false);
     }
     return false;
   }

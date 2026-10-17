@@ -315,8 +315,12 @@ function normalizeToFeet(source: THREE.Object3D): { model: THREE.Object3D; norma
  *
  * Matched against the whole lowercased name (not just the node's own name), so
  * `Bip01_L_UpperArm` and `mixamorig:LeftArm` both resolve.
+ *
+ * Exported for unit tests of the Mixamo/HL1 retarget naming convention. The
+ * matching rules here ARE the retarget map: changing them changes which authored
+ * models animate, so the convention is pinned by test, not by comment.
  */
-function resolveArmPivots(model: THREE.Object3D): boolean {
+export function resolveArmPivots(model: THREE.Object3D): boolean {
   if (model.userData.leftArmPivot && model.userData.rightArmPivot) return true;
 
   let bestLeft: THREE.Object3D | null = null;
@@ -325,7 +329,7 @@ function resolveArmPivots(model: THREE.Object3D): boolean {
   let bestRightDepth = Number.POSITIVE_INFINITY;
 
   model.traverse((object) => {
-    const name = object.name.toLowerCase().replace(/[\s\-.:]/g, '');
+    const name = object.name.toLowerCase().replace(/[\s\-.:_]/g, '');
     if (!name) return;
 
     // Depth is measured from the model root so "outermost" is a real ordering
@@ -334,9 +338,9 @@ function resolveArmPivots(model: THREE.Object3D): boolean {
     for (let node: THREE.Object3D | null = object; node; node = node.parent) depth += 1;
 
     const isLeft = name.includes('leftarm') || name.includes('lshoulder')
-      || name.includes('arm_l') || name.includes('_larm') || name.includes('lupperarm');
+      || name.includes('arml') || name.includes('larm') || name.includes('lupperarm');
     const isRight = name.includes('rightarm') || name.includes('rshoulder')
-      || name.includes('arm_r') || name.includes('_rarm') || name.includes('rupperarm');
+      || name.includes('armr') || name.includes('rarm') || name.includes('rupperarm');
     if (isLeft && !name.includes('upperarm') && !name.includes('lowerarm') && depth < bestLeftDepth) {
       bestLeft = object;
       bestLeftDepth = depth;

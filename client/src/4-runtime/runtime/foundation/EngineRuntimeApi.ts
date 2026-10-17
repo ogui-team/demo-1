@@ -1683,6 +1683,17 @@ export function getGasAbilitySystem(): AbilitySystem | null {
 }
 
 /**
+ * The weapon presentation (view-model) system.
+ *
+ * Null before `phase3-gameplay` has constructed it, which every caller treats
+ * as "no view models in this mode".
+ */
+export function getWeaponPresentationSystem(): import('../../../2-systems/gameplay/game/WeaponPresentationSystem').WeaponPresentationSystem | null {
+  const systems = getSystemContext()?.systems as Record<string, unknown> | undefined;
+  return (systems?.['weaponPresentationSystem'] as import('../../../2-systems/gameplay/game/WeaponPresentationSystem').WeaponPresentationSystem | undefined) ?? null;
+}
+
+/**
  * Where a local player with no remembered position should be placed.
  *
  * NULL MEANS "THIS WORLD HAS NO OPINION", and every caller must fall back
