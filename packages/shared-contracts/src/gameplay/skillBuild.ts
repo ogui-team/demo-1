@@ -383,8 +383,6 @@ export const SKILL_DEFINITIONS: readonly SkillDefinitionEntry[] = [
     delivery: { type: 'area', areaRadius: 7, durationMs: 0 },
     maxLevel: 140,
   },
-    maxLevel: 140,
-  },
 ];
 
 export function resolveSkillDefinition(skillId: SkillId): SkillDefinitionEntry | null {
