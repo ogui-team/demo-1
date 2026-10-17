@@ -36,7 +36,7 @@ interface WeaponPresentationWeaponAdapter {
    * The held weapon's smith level, for the emissive inlays.
    *
    * Optional so this system still builds against a WeaponSystem that predates
-   * the plus system — without it every weapon simply renders unlit accents,
+   * the plus system â€” without it every weapon simply renders unlit accents,
    * which is the correct look for a +0 item anyway.
    *
    * NOTE THAT OPTIONALITY IS ALSO WHY THIS FEATURE ALMOST SHIPPED DEAD: the real
@@ -97,10 +97,10 @@ interface PlayerModelGroupLookup {
 interface WeaponPresentationConfig {
   /**
    * The tracer pool's parent. An `Object3D` rather than a `Scene` because this
-   * is only ever a parent for `add`/`remove` — and what it must be able to be
+   * is only ever a parent for `add`/`remove` â€” and what it must be able to be
    * is the `entityRoot` group, which is the thing the floating origin
    * translates. The bootstrap hands over the `entityRoot` GROUP when one
-   * exists — the only thing ever asked of it is `add`/`remove`.
+   * exists â€” the only thing ever asked of it is `add`/`remove`.
    */
   scene: THREE.Object3D;
   getCamera: () => THREE.Camera | null;
@@ -121,9 +121,9 @@ interface ActiveTracer {
 /**
  * Per-weapon FEEL, not per-weapon art.
  *
- * Everything the viewmodel does on its own — how hard it kicks, which way it
+ * Everything the viewmodel does on its own â€” how hard it kicks, which way it
  * kicks, how fast it settles, how much it lags a camera turn, how much it bobs
- * while walking — lives here rather than in the update loop.
+ * while walking â€” lives here rather than in the update loop.
  *
  * That split is the point. The loop used to carry four hardcoded multipliers
  * (`recoil * 0.04 / 0.08 / 0.14 / 0.08`) and a hardcoded `dt * 14` recovery,
@@ -220,7 +220,7 @@ const DEFAULT_WEAPON_VISUAL: WeaponVisualProfile = {
   rotation: [-0.08, -0.06, -0.02],
 };
 
-/** Shortest legal angular step across the ±pi seam, without allocation. */
+/** Shortest legal angular step across the Â±pi seam, without allocation. */
 const TWO_PI = Math.PI * 2;
 
 function wrapAngleDelta(delta: number): number {
@@ -261,7 +261,7 @@ export class WeaponPresentationSystem {
   /**
    * The first-person weapon materials.
    *
-   * Plain opaque materials with the depth buffer ON — deliberately the opposite
+   * Plain opaque materials with the depth buffer ON â€” deliberately the opposite
    * of what they used to be. These meshes are drawn in their OWN pass, from an
    * empty depth buffer (see `ViewModelLayer.ts`), and that single fact removes
    * the need for every workaround that was standing in for it. Each workaround
@@ -306,7 +306,7 @@ export class WeaponPresentationSystem {
    * Silhouette builder + cache.
    *
    * Replaces the single shared pistol group. `applyModel` re-parents a cached
-   * build onto the view model root, so switching weapons allocates nothing — a
+   * build onto the view model root, so switching weapons allocates nothing â€” a
    * 30-part rifle costs 30 meshes and zero geometries, because the factory sizes
    * every part through `scale` on three shared unit primitives.
    */
@@ -352,7 +352,7 @@ export class WeaponPresentationSystem {
   private readonly _syncEuler = new THREE.Euler();
   private readonly _offsetVec = new THREE.Vector3();
 
-  // ── ADS (aim down sights) ─────────────────────────────────────────────
+  // â”€â”€ ADS (aim down sights) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   //
   // Held on this system because the view model is what moves: the FOV offset
   // goes through CameraStateAdapter (additive channels stack with FovImpulse,
@@ -370,7 +370,7 @@ export class WeaponPresentationSystem {
    * Sway and walk-bob state.
    *
    * Sway is the gun lagging behind a camera turn, so it is driven by the CHANGE
-   * in camera angles rather than by absolute angles — otherwise a 180° turn
+   * in camera angles rather than by absolute angles â€” otherwise a 180Â° turn
    * would fling the weapon across the screen instead of letting it swing. The
    * previous frame's angles are kept as plain numbers for the same reason: a
    * Vector2 per frame is a GC pause waiting to happen.
@@ -412,12 +412,12 @@ export class WeaponPresentationSystem {
    *  - shotgun: shoulder-mounted mass. The highest PUSH of the set and the
    *    SLOWEST recovery, so it shoves the viewmodel back into the camera and
    *    takes its time coming home.
-   *  - burst rifle: fast settle — it fires in bursts and a slow recovery would
+   *  - burst rifle: fast settle â€” it fires in bursts and a slow recovery would
    *    smear the three shots into one blob.
    *  - grenade launcher: near the recoil limit. Almost no pitch, enormous
    *    push, very slow. Firing it should cost you your sight picture.
    *  - macuahuitl: a blade, not a gun. Huge pitch, almost no push, and a big
-   *    roll — a swing chops across the screen instead of shoving at it.
+   *    roll â€” a swing chops across the screen instead of shoving at it.
    *  - staff/blowgun: light and floaty; the blowgun is the softest thing here.
    */
   private readonly weaponVisuals: Record<string, WeaponVisualProfile> = {
@@ -544,7 +544,7 @@ export class WeaponPresentationSystem {
       // the opposite of what it looks like: the view model looks down -Z, so a
       // POSITIVE `recoilPush` drives the weapon BACKWARD into the shoulder (gun
       // behaviour) and a NEGATIVE one drives it FORWARD (a lunge). The brief asked
-      // for a forward swing as "recoilPush: +0.06" — in this system that is
+      // for a forward swing as "recoilPush: +0.06" â€” in this system that is
       // -0.07.
       //
       // Pitch likewise: positive lifts the muzzle, negative drives the point
@@ -701,7 +701,7 @@ export class WeaponPresentationSystem {
 
     // The developer fireball, which had NO profile and was silently inheriting
     // the pistol's three material colours. It is the only preset this table was
-    // missing after the nineteen were filled in — found by
+    // missing after the nineteen were filled in â€” found by
     // `test/gameplay/WeaponVisualProfiles.test.ts`, which is exactly the case that
     // test exists for: the completeness check outlived the hand-written list.
     //
@@ -732,12 +732,12 @@ export class WeaponPresentationSystem {
       rotation: [-0.06, -0.08, 0.02],
     },
 
-    // ═════════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // THE MISSING NINETEEN
-    // ═════════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     //
     // These were absent, which meant `getWeaponVisualProfile` fell through two
-    // steps to `DEFAULT_WEAPON_VISUAL` or to a silhouette-class representative —
+    // steps to `DEFAULT_WEAPON_VISUAL` or to a silhouette-class representative â€”
     // so a war scythe inherited the macuahuitl's recoil AND its three material
     // colours, and a plasma carbine inherited the rifle's. Thirty weapons, twelve
     // profiles, and the fallbacks were silent: nothing logged, nothing broke,
@@ -746,14 +746,14 @@ export class WeaponPresentationSystem {
     // The 30/30 test is now the point of this block. Every preset in
     // `WEAPON_PRESETS` has an entry here, which means the two-step fallback in
     // `getWeaponVisualProfile` can only ever fire for a weapon id that is not a
-    // preset at all — which is the case it was written for.
+    // preset at all â€” which is the case it was written for.
     //
     // Each profile varies on SIX axes rather than only colour, because colour is
     // the cheapest thing to change and the least interesting: recoil shape,
     // recovery rate, sway, tracer length and the impact preset all move too, so
     // a weapon is identifiable with the screen colour stripped out.
 
-    // ── Firearms that were borrowing the pistol ────────────────────────────
+    // â”€â”€ Firearms that were borrowing the pistol â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     // The SMG is the case that proves the block is needed: `resolveWeaponSilhouetteClass`
     // had to be given an SMG arm of its own specifically because it used to be
@@ -784,7 +784,7 @@ export class WeaponPresentationSystem {
       rotation: [-0.06, -0.08, -0.03],
     },
     // A revolver's whole identity is the SINGLE, HUGE cylinder, so it kicks
-    // upward and rolls rather than settling flat — the same shot as a pistol
+    // upward and rolls rather than settling flat â€” the same shot as a pistol
     // must feel like a different mechanism.
     revolver: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -834,7 +834,7 @@ export class WeaponPresentationSystem {
       rotation: [-0.08, -0.06, -0.02],
     },
 
-    // ── Long guns that were borrowing the rifle ────────────────────────────
+    // â”€â”€ Long guns that were borrowing the rifle â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     // A lever-action's whole character is the SHUTTLE: hard, linear, slow to
     // settle and with almost no yaw. It is the most mechanically-honest recoil
@@ -862,7 +862,7 @@ export class WeaponPresentationSystem {
       rotation: [-0.08, -0.06, -0.02],
     },
     // A sniper rifle must be the slowest to settle in the game. Everything else
-    // about a marksman rifle — the length, the sway, the recovery — follows from
+    // about a marksman rifle â€” the length, the sway, the recovery â€” follows from
     // that one honest statement.
     marksmanRifle: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -908,7 +908,7 @@ export class WeaponPresentationSystem {
       rotation: [-0.10, -0.06, -0.02],
     },
     // An auto shotgun is a shotgun that repeats, so the pitch and push carry the
-    // shotgun's weight and only the recovery is theirs — that asymmetry is the
+    // shotgun's weight and only the recovery is theirs â€” that asymmetry is the
     // weapon.
     autoShotgun: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -932,7 +932,7 @@ export class WeaponPresentationSystem {
       offset: [0.34, -0.28, -0.60],
       rotation: [-0.09, -0.06, -0.02],
     },
-    // Industrial, cold, and it does not spark — it CHIPS. `bluntImpact` with no
+    // Industrial, cold, and it does not spark â€” it CHIPS. `bluntImpact` with no
     // additive glow, which is the whole reason the preset exists.
     nailgun: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1035,7 +1035,7 @@ export class WeaponPresentationSystem {
       rotation: [-0.06, -0.07, -0.02],
     },
 
-    // ── Blades that were borrowing the macuahuitl ──────────────────────────
+    // â”€â”€ Blades that were borrowing the macuahuitl â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     //
     // All of these had `muzzleFlash: false` reason for being there in the FIRST
     // place: a blade that threw `bulletImpactSpark` out of its tip on every swing
@@ -1112,7 +1112,7 @@ export class WeaponPresentationSystem {
       rotation: [0.08, -0.12, 0.05],
     },
     // The fast one. A karambit is played with flicks, so its recovery is the
-    // highest of the blades and its sway almost nothing — it has to be able to
+    // highest of the blades and its sway almost nothing â€” it has to be able to
     // keep up with a hand moving faster than the weapon's own animation.
     karambit: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1135,7 +1135,7 @@ export class WeaponPresentationSystem {
       offset: [0.31, -0.23, -0.40],
       rotation: [0.04, -0.20, 0.22],
     },
-    // ── The Combat Knife (LOC-001) ─────────────────────────────────────────
+    // â”€â”€ The Combat Knife (LOC-001) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     //
     // The knife is its OWN weapon, not the karambit and not the macuahuitl, and
     // that is the whole point of LOC-001. The alias that used to route
@@ -1190,13 +1190,13 @@ export class WeaponPresentationSystem {
       rotation: [0.05, -0.14, 0.10],
     },
 
-    // ── Casters ────────────────────────────────────────────────────────────
+    // â”€â”€ Casters â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     spiritLantern: {
       ...DEFAULT_WEAPON_VISUAL,
       tracerStyle: 'none',
       tracerColor: 0xa8f0d8,
-      // The staff's own pulse IS its muzzle effect, so this one has no flash —
+      // The staff's own pulse IS its muzzle effect, so this one has no flash â€”
       // same reasoning, and the lantern glows constantly anyway.
       flashPreset: 'spiritCastPulse',
       impactPreset: 'spiritImpactBloom',
@@ -1217,7 +1217,7 @@ export class WeaponPresentationSystem {
       rotation: [0.03, -0.15, 0.12],
     },
     // A bone caster is a POISON weapon that looks like a staff, so it takes the
-    // blowgun's precision and low recoil rather than the staff's caster cadence —
+    // blowgun's precision and low recoil rather than the staff's caster cadence â€”
     // its silhouette class already says BLOWGUN and this makes the FEEL agree.
     boneCaster: {
       ...DEFAULT_WEAPON_VISUAL,
@@ -1515,6 +1515,107 @@ export class WeaponPresentationSystem {
       gripColor: 2234902,
       accentColor: 10148095,
     },
+    crownsword: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerLength: 0,
+      tracerLifetime: 0,
+      recoilKick: 0.82,
+      recoilPitch: -0.14,
+      recoilYaw: 0.05,
+      recoilRoll: 0.26,
+      recoilPush: -0.07,
+      recoilRecovery: 13,
+      muzzleFlash: false,
+      swayIntensity: 0.035,
+      bobIntensity: 0.7,
+      bodyColor: 0x3a2319,
+      gripColor: 0x1f110c,
+      accentColor: 0xffa14f,
+      scale: [1.05, 1.05, 0.82],
+      offset: [0.30, -0.24, -0.42],
+      rotation: [0.12, -0.18, 0.22],
+    },
+    wayfarer_reis: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerLength: 3.0,
+      tracerColor: 0x2e7d32,
+      tracerLifetime: 0.06,
+      recoilKick: 0.3,
+      recoilPitch: -0.06,
+      recoilYaw: 0.04,
+      recoilRoll: 0.12,
+      recoilPush: -0.03,
+      recoilRecovery: 9,
+      muzzleFlash: false,
+      swayIntensity: 0.04,
+      bobIntensity: 0.5,
+      bodyColor: 0x2e4a2e,
+      gripColor: 0x1f2a1f,
+      accentColor: 0x7cb342,
+      scale: [1.0, 1.0, 1.0],
+      offset: [0.12, -0.14, -0.6],
+      rotation: [0.04, -0.06, 0.1],
+    },
+    titan_breaker: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerLength: 0,
+      tracerLifetime: 0,
+      recoilKick: 0.95,
+      recoilPitch: -0.2,
+      recoilYaw: 0.06,
+      recoilRoll: 0.34,
+      recoilPush: -0.1,
+      recoilRecovery: 14,
+      muzzleFlash: false,
+      swayIntensity: 0.04,
+      bobIntensity: 0.75,
+      bodyColor: 0x3a1a1a,
+      gripColor: 0x1f0c0c,
+      accentColor: 0xff8d54,
+      scale: [1.15, 1.15, 0.9],
+      offset: [0.34, -0.26, -0.46],
+      rotation: [0.14, -0.2, 0.24],
+    },
+    warden_stave: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerLength: 0,
+      tracerLifetime: 0,
+      recoilKick: 0.25,
+      recoilPitch: -0.05,
+      recoilYaw: 0.03,
+      recoilRoll: 0.1,
+      recoilPush: -0.02,
+      recoilRecovery: 8,
+      muzzleFlash: true,
+      swayIntensity: 0.045,
+      bobIntensity: 0.55,
+      bodyColor: 0x1a2a3a,
+      gripColor: 0x0f1a1a,
+      accentColor: 0x2e7d32,
+      scale: [0.95, 0.95, 1.0],
+      offset: [0.1, -0.12, -0.55],
+      rotation: [0.03, -0.05, 0.08],
+    },
+    merchant_dagger: {
+      ...DEFAULT_WEAPON_VISUAL,
+      tracerLength: 0,
+      tracerLifetime: 0,
+      recoilKick: 0.55,
+      recoilPitch: -0.08,
+      recoilYaw: 0.04,
+      recoilRoll: 0.16,
+      recoilPush: -0.04,
+      recoilRecovery: 11,
+      muzzleFlash: false,
+      swayIntensity: 0.03,
+      bobIntensity: 0.6,
+      bodyColor: 0x2a2a2a,
+      gripColor: 0x1f1f1f,
+      accentColor: 0x7cb342,
+      scale: [0.85, 0.85, 0.75],
+      offset: [0.22, -0.18, -0.38],
+      rotation: [0.09, -0.13, 0.17],
+    },
   };
 
   private time = 0;
@@ -1660,7 +1761,7 @@ export class WeaponPresentationSystem {
    * `WeaponSystem`'s animation sink.
    *
    * Registered via `weaponSystem.setAnimationSink(...)`, which is the only way
-   * `emitAnimation` does anything at all — until now nothing was registered,
+   * `emitAnimation` does anything at all â€” until now nothing was registered,
    * so every clip in every `WEAPON_PRESETS` entry was silently discarded.
    *
    * Clip names are per-weapon (`pistol_reload`, `shotgun_equip`), so matching
@@ -1696,12 +1797,12 @@ export class WeaponPresentationSystem {
    * ---------------------------------------------------------
    * `AbilitySystem` has had an `animationSink` and 40 ability templates have
    * declared an `animClip` for as long as both have existed, and the sink was
-   * never set — so every one of those clips went nowhere. The weapon sink next
+   * never set â€” so every one of those clips went nowhere. The weapon sink next
    * door is not the same hole: it was wired, and it only handles `_equip` and
    * `_reload`, because a weapon's `fireClip` is deliberately skipped there
    * (the recoil kick already is the fire animation).
    *
-   * Ability clips are `_cast`, `_summon`, `_fire`, `dash` and `roll` — mostly
+   * Ability clips are `_cast`, `_summon`, `_fire`, `dash` and `roll` â€” mostly
    * the FIRST TWO, which no weapon path produces. They cannot route through
    * `handleAnimationClip`: that method filters on the equipped WEAPON id, and
    * an ability the player learned from a book has no weapon to match.
@@ -1716,7 +1817,7 @@ export class WeaponPresentationSystem {
 
     // A cast is a slower, deeper dip than an equip: the arm comes down and
     // settles, rather than snapping into place. These are presentation numbers
-    // and not ability data — the ability's TEMPLATE names the clip, and what
+    // and not ability data â€” the ability's TEMPLATE names the clip, and what
     // the camera does with the clip is this layer's business.
     if (clip.endsWith('_cast') || clip === 'tome_summon') {
       this.clipTime = 0;
@@ -1749,7 +1850,7 @@ export class WeaponPresentationSystem {
 
   getDiagnostics(): Record<string, string | number | boolean> {
     // `ObjectPoolStats` is a nested object, and this record is flat scalars that
-    // the debug overlay renders directly — so the three counters are spread out
+    // the debug overlay renders directly â€” so the three counters are spread out
     // under prefixed keys rather than nested under `pool`, which no consumer of
     // a flat diagnostics record could read anyway.
     const pool = this.tracerPool.getStats();
@@ -1772,7 +1873,7 @@ export class WeaponPresentationSystem {
    *
    * `FrontierAlchemySystem.getWeaponAnchor` needs a stable THREE.Object3D that
    * follows the held weapon. This is only reachable now because the viewmodel
-   * root moved out of the camera and into the rendered scene — a light parented
+   * root moved out of the camera and into the rendered scene â€” a light parented
    * to a camera-child subtree would never have been lit.
    *
    * Returns null while nothing is held, so the glow releases its pooled light
@@ -1788,7 +1889,7 @@ export class WeaponPresentationSystem {
     this.tracerMaterial.dispose();
     // Detaches every cached silhouette from the root and disposes the shared
     // unit geometries plus each build's own glow material. The per-part meshes
-    // own no geometry — they all share those three primitives — so there is
+    // own no geometry â€” they all share those three primitives â€” so there is
     // nothing else to free.
     this.modelFactory.dispose();
     this.mountedBuild = null;
@@ -1842,7 +1943,7 @@ export class WeaponPresentationSystem {
    *
    * The world scene stays the parent of everything that must respect the world:
    * the tracer pool, the muzzle flash VFX, the world itself. The weapon does
-   * not, because it is drawn in its own pass with a cleared depth buffer — see
+   * not, because it is drawn in its own pass with a cleared depth buffer â€” see
    * `ViewModelLayer.ts`. Mounting it in both places would draw it twice, and
    * the world-scene copy is the one transparent geometry paints over.
    *
@@ -1851,7 +1952,7 @@ export class WeaponPresentationSystem {
    * only traverses `scene`. A camera-child subtree is therefore never projected,
    * which is why the previous `camera.add(this.viewModelRoot)` left the weapon
    * in an unreachable branch while `getDiagnostics()` still reported it visible.
-   * The world transform is derived from the camera each frame instead — the same
+   * The world transform is derived from the camera each frame instead â€” the same
    * contract `ViewModelSystem.syncRootToCamera` already uses.
    */
   private mountToScene(): void {
@@ -1863,7 +1964,7 @@ export class WeaponPresentationSystem {
    * Mounts the silhouette for `weaponKey`, building it only on first use.
    *
    * The hot path is two map lookups and, when the weapon actually changed, one
-   * `remove` + one `add`. No geometry, no material, no rebuild — that is the
+   * `remove` + one `add`. No geometry, no material, no rebuild â€” that is the
    * whole reason the factory caches, because a weapon swap happens inside a
    * frame that also has tracers, physics and a render to get through.
    */
@@ -1892,8 +1993,8 @@ export class WeaponPresentationSystem {
     // Force the new hierarchy's world matrices NOW.
     //
     // `add()` only reparents; it computes nothing. Without this flush the new
-    // weapon is drawn once with an identity world matrix — at the world origin,
-    // at full size — until `updateViewModel` corrects it on the next tick, which
+    // weapon is drawn once with an identity world matrix â€” at the world origin,
+    // at full size â€” until `updateViewModel` corrects it on the next tick, which
     // reads as a one-frame flash at (0,0,0) on a fast weapon swap.
     this.viewModelRoot.updateMatrix();
     this.viewModelRoot.updateMatrixWorld(true);
@@ -1905,7 +2006,7 @@ export class WeaponPresentationSystem {
    * The inlay GEOMETRY always exists; only the emissive term and the group's
    * visibility change, so a smithed weapon lights up rather than growing new
    * parts. Toggling `emissive` and `emissiveIntensity` on a Lambert material
-   * does not change the compiled program, so this costs no shader recompile —
+   * does not change the compiled program, so this costs no shader recompile â€”
    * unlike changing, say, a map, which would recompile on every level change.
    *
    * `applyEmissiveTier` runs EVERY FRAME, not once per level change, which is
@@ -1925,7 +2026,7 @@ export class WeaponPresentationSystem {
     // at any plus level, so it never enters the tier logic at all.
     if (build.root.userData.structuralGlow) return;
 
-    // Keyed on (build, level, corruption) — corruption is part of the key because
+    // Keyed on (build, level, corruption) â€” corruption is part of the key because
     // a CORRUPT toggle on an already-maxed weapon leaves the level unchanged, and
     // a cache keyed on the level alone would swallow exactly that.
     const cacheKey = build.root;
@@ -1957,7 +2058,7 @@ export class WeaponPresentationSystem {
    * Reports what the plus-level accents are currently doing.
    *
    * Read by the F12 hook. `tier` is null below +7, which is the number to check
-   * when a smithed weapon "looks the same as a fresh one" — before the reader
+   * when a smithed weapon "looks the same as a fresh one" â€” before the reader
    * existed, that state was indistinguishable from the accessor being missing.
    */
   getViewModelAccentState(): {
@@ -1986,7 +2087,7 @@ export class WeaponPresentationSystem {
    * Forces a plus level onto the HELD weapon, for testing the accent ladder.
    *
    * Writes the real `enhancementLevel` on the real inventory instance rather than
-   * faking the material, so what the console shows is what a player would see —
+   * faking the material, so what the console shows is what a player would see â€”
    * including the stat recompute that a genuine smith performs. Poking the
    * material instead would light a +12 rifle that still does +0 damage, which is
    * the kind of half-truth a debug tool must never tell.
@@ -2016,7 +2117,7 @@ export class WeaponPresentationSystem {
    *
    *  - The toolbar slot is the only thing that carries `physgun_tool`. The
    *    physgun is a tool, not a combat weapon: it never enters the weapon system,
-   *    so the combat path cannot report it — yet it sits in the player's hand in
+   *    so the combat path cannot report it â€” yet it sits in the player's hand in
    *    slot 0 and therefore has to be drawn. Keying off the slot decouples the
    *    view model from whether the grab PHYSICS is wired up yet, which is exactly
    *    the separation you want while the physgun is still a `null` in bootstrap.
@@ -2025,15 +2126,15 @@ export class WeaponPresentationSystem {
    *    weapons it owns.
    *
    * A BOUND TOOLBAR IS AUTHORITATIVE, INCLUDING WHEN IT IS EMPTY.
-   * ──────────────────────────────────────────────────────────
+   * â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    * The combat fallback used to fire on `itemId` being falsy, which cannot tell
-   * "no toolbar is bound" from "the toolbar's active slot is empty" — both read
+   * "no toolbar is bound" from "the toolbar's active slot is empty" â€” both read
    * as `undefined`. The second case is the one that bit: drop the last weapon in
    * the bag, the toolbar rebuilds and clears the active slot, the fallback
-   * consults `weaponSystem.getEquipped()` … which still returns the dropped
+   * consults `weaponSystem.getEquipped()` â€¦ which still returns the dropped
    * pistol, because `InventoryGridManager.dropItem` never told the combat layer
    * the weapon was gone. `viewModelRoot.visible = true` with a valid key, and the
-   * player kept a pistol in hand — and could still fire it — after throwing it on
+   * player kept a pistol in hand â€” and could still fire it â€” after throwing it on
    * the floor.
    *
    * Two stores, one of them stale, and a resolver that asked the stale one
@@ -2140,10 +2241,10 @@ export class WeaponPresentationSystem {
     const camYaw = this._syncEuler.y;
     const camPitch = this._syncEuler.x;
 
-    // ── Sway: the gun trails a camera turn, then catches up ──
+    // â”€â”€ Sway: the gun trails a camera turn, then catches up â”€â”€
     if (this._swayPrimed) {
-      // Wrap the delta. Without this, turning past the ±pi seam produces a
-      // ~2π "change" in one frame and the gun visibly teleports.
+      // Wrap the delta. Without this, turning past the Â±pi seam produces a
+      // ~2Ï€ "change" in one frame and the gun visibly teleports.
       const deltaYaw = wrapAngleDelta(camYaw - this._prevCamYaw);
       const deltaPitch = wrapAngleDelta(camPitch - this._prevCamPitch);
       const targetX = -deltaYaw * profile.swayIntensity;
@@ -2162,7 +2263,7 @@ export class WeaponPresentationSystem {
     this._prevCamYaw = camYaw;
     this._prevCamPitch = camPitch;
 
-    // ── Bob: idle breathing plus a movement-driven walk cycle ──
+    // â”€â”€ Bob: idle breathing plus a movement-driven walk cycle â”€â”€
     // Breathing only: sub-centimetre, and it is the one thing that SHOULD
     // continue while standing still, because a completely frozen weapon reads
     // as a static prop rather than something being held.
@@ -2197,7 +2298,7 @@ export class WeaponPresentationSystem {
     const bobX = Math.sin(this._walkPhase) * 0.018 * profile.bobIntensity * moveEnvelope;
     const bobY = Math.abs(Math.cos(this._walkPhase)) * 0.012 * profile.bobIntensity * moveEnvelope;
 
-    // ── Camera-relative offset, then into world space ──
+    // â”€â”€ Camera-relative offset, then into world space â”€â”€
     // The clip offset is a 0..1 envelope: 1 at the start of an equip or reload,
     // easing back to 0 as `clipTime` runs out. It is multiplied into the
     // offset, not added, so it scales with the weapon's own hold position.
@@ -2208,7 +2309,7 @@ export class WeaponPresentationSystem {
     const clipDropY = -this.clipDipAt * clipEase;
     const clipDropZ = this.clipDip * 0.22 * clipEase;
 
-    // ── ADS offset: narrow the weapon onto the centerline while aiming ──
+    // â”€â”€ ADS offset: narrow the weapon onto the centerline while aiming â”€â”€
     const adsX = this.adsActive ? this.ADS_OFFSET_X : 0;
     const adsZ = this.adsActive ? this.ADS_OFFSET_Z : 0;
     const adsScale = this.adsActive ? this.ADS_SCALE : 1;
@@ -2222,7 +2323,7 @@ export class WeaponPresentationSystem {
     camera.localToWorld(this._syncPos);
     this.viewModelRoot.position.copy(this._syncPos);
 
-    // ── Local rotation, composed with the camera's orientation ──
+    // â”€â”€ Local rotation, composed with the camera's orientation â”€â”€
     this._syncEuler.set(
       profile.rotation[0] + this.recoil * profile.recoilPitch + clipEase * 0.5,
       profile.rotation[1] + this.recoil * profile.recoilYaw,
@@ -2232,12 +2333,12 @@ export class WeaponPresentationSystem {
     this._syncQuat.premultiply(camera.quaternion);
     this.viewModelRoot.quaternion.copy(this._syncQuat);
 
-    // Barrel sway follows the walk, not the wall clock. At 0.02 rad (≈1.1°) a
+    // Barrel sway follows the walk, not the wall clock. At 0.02 rad (â‰ˆ1.1Â°) a
     // permanently running roll is clearly visible on a held weapon, and a
     // standing player must see nothing move.
     if (build) build.root.rotation.z = Math.sin(this._walkPhase) * 0.02 * moveEnvelope;
 
-    // ── DRAW: the bow's string and nocked arrow pull back while the player holds ──
+    // â”€â”€ DRAW: the bow's string and nocked arrow pull back while the player holds â”€â”€
     //
     // Driven by the weapon system's charge fraction rather than by this system
     // counting seconds, so the animation and the shot leave from the same
@@ -2260,7 +2361,7 @@ export class WeaponPresentationSystem {
    * weapon costs the null check.
    *
    * The arrow is a CHILD of the string group (see `buildBow`), so it travels
-   * with the string for free — one transform, not two to keep in sync.
+   * with the string for free â€” one transform, not two to keep in sync.
    */
   private updateBowDraw(draw: number): void {
     if (draw <= 0) {
@@ -2348,7 +2449,7 @@ export class WeaponPresentationSystem {
    * This method used to have a caller-side guard that HID the whole viewmodel
    * when `weaponVisuals[weaponId]` was missing. The factory could build all three
    * blades and the physgun, and the presentation system refused to mount any of
-   * them — an empty hand for four shipped weapons, with no error anywhere. A
+   * them â€” an empty hand for four shipped weapons, with no error anywhere. A
    * lookup that always returns a profile cannot produce an empty hand, so the
    * failure mode is gone rather than commented.
    */
@@ -2360,7 +2461,7 @@ export class WeaponPresentationSystem {
     // hands over a catalog id (`weapon_rifle_ar`) while the table is keyed on
     // `WEAPON_PRESETS` keys (`rifle`). Without this every weapon missed its own
     // entry AND its class representative, because the representative lookup keys
-    // on the same vocabulary — so the recoil felt identical for a rifle, a
+    // on the same vocabulary â€” so the recoil felt identical for a rifle, a
     // shotgun and a blade.
     const key = normalizeSilhouetteKey(weaponId);
     const own = this.weaponVisuals[key];

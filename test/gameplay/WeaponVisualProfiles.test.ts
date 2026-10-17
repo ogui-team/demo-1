@@ -58,6 +58,11 @@ const WEAPON_KEYS: readonly string[] = [
   // Specialist bow variants and the rogue's sidearm. Each needs a visual
   // profile in WeaponPresentationSystem.ts — the test below checks for it.
   'longbow', 'recurveBow', 'duelingPistol',
+  'crownsword',
+  'wayfarer_reis',
+  'titan_breaker',
+  'warden_stave',
+  'merchant_dagger',
 ];
 
 describe('WeaponVisualProfile table', () => {
