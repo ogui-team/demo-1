@@ -11,7 +11,7 @@ export interface CameraSyncContext {
   getLocalPlayerEntity: () => { getPosition(): { x: number; y: number; z: number }; getRotation(): { x: number; y: number; z: number } } | null;
   localStandCameraOffset: number;
   localCrouchCameraOffset: number;
-  cameraMode: 'firstperson' | 'thirdperson';
+  cameraMode: 'firstperson' | 'thirdperson' | 'hybrid';
 }
 
 /** Boom distance behind the player for the third-person camera. */

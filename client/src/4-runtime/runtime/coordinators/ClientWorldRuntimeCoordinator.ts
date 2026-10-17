@@ -77,6 +77,7 @@ import {
   syncCameraToLocalPlayerEntity as syncCameraToLocalPlayerEntityHelper,
   syncPlayControllerToLocalRotation as syncPlayControllerToLocalRotationHelper,
 } from './ClientWorldRuntimeCoordinatorCameraSync';
+import { UnifiedCameraSystem } from '../../../2-systems/gameplay/modes/rts/systems/UnifiedCameraSystem';
 import {
   ensureLocalPlayerAudioListener as ensureClientDebugLocalPlayerAudioListener,
   equipDebugFireball as equipClientDebugFireball,
@@ -272,6 +273,7 @@ export class ClientWorldRuntimeCoordinator {
   private readonly spawnSystem: SpawnSystem;
   private scriptedLevelSystem: ScriptedLevelSystem | null;
   private readonly camera2DSystem: Camera2DSystem;
+  private readonly unifiedCameraSystem: UnifiedCameraSystem;
   private readonly healthSystem: HealthSystem;
   private readonly weaponSystem: WeaponSystem;
   private readonly inventorySystem: InventorySystem;
@@ -593,6 +595,16 @@ export class ClientWorldRuntimeCoordinator {
     this.networkSyncSystem.setLocalReconciliationEnabled(this.debugLocalReconciliationEnabled);
     this.networkSyncSystem.setVisualCorrectionEnabled(this.debugVisualCorrectionEnabled);
     this.networkSyncSystem.setReconciliationOverrideEnabled(this.debugReconciliationOverrideEnabled);
+
+    // ── M6: Unified camera (RTS ↔ third-person) ─────────────────────────────
+    // Owns the camera in third-person and hybrid modes. RTS mode is owned by
+    // RTSGamemodeOrchestrator (which constructs its own UnifiedCameraSystem in
+    // 'rts' mode). This instance handles third-person boom and hybrid
+    // zones; bounds are unused in those modes but required by the constructor.
+    this.unifiedCameraSystem = new UnifiedCameraSystem({
+      bounds: { minX: -1024, minZ: -1024, maxX: 1024, maxZ: 1024 },
+    });
+    this.unifiedCameraSystem.setTerrainHeightProvider(() => 0);
   }
 
   update(dt: number): void {
@@ -603,6 +615,18 @@ export class ClientWorldRuntimeCoordinator {
     // Every frame, ahead of everything else: a level group that is one frame behind
     // the origin is a visible pop, and this is a revision compare in the common case.
     this.applyRenderOriginToLevelGroup();
+
+    // M6: pump the unified camera for third-person / hybrid modes every frame.
+    const cameraMode = this.resolveLocalCameraMode();
+    if (cameraMode === 'thirdperson' || cameraMode === 'hybrid') {
+      const localTransform = this.networkSyncSystem.getLocalPlayerTransform();
+      const localEntity = this.getLocalPlayerEntity();
+      const playerPosition = localTransform?.position ?? localEntity?.getPosition();
+      const playViewRotation = Engine.getPlayController()?.getViewRotation();
+      if (playerPosition && playViewRotation) {
+        this.unifiedCameraSystem.update(dt, playerPosition, playViewRotation);
+      }
+    }
 
     if (!this.pendingMultiplayerHordeAutostart) return;
 
@@ -718,6 +742,9 @@ export class ClientWorldRuntimeCoordinator {
     if (this.atmosphericSky && !this.atmosphericSky.isDisposed()) {
       this.atmosphericSky.dispose();
     }
+
+    // M6: tear down the unified camera system.
+    this.unifiedCameraSystem.dispose();
 
     while (this.runtimeDisposers.length > 0) {
       this.runtimeDisposers.pop()?.();
@@ -1655,19 +1682,36 @@ export class ClientWorldRuntimeCoordinator {
    * that installs `RTSCameraSystem`, which writes the camera itself every
    * frame; it keeps the boom slot so the two do not fight over the transform.
    */
-  private resolveLocalCameraMode(): 'firstperson' | 'thirdperson' {
-    return getControllerGameModeHelper() === 'rts' ? 'thirdperson' : 'firstperson';
+  private resolveLocalCameraMode(): 'firstperson' | 'thirdperson' | 'hybrid' {
+    // M6: hybrid zones use the hybrid camera mode (third-person boom
+    // with first-person FOV). RTS uses thirdperson. Everything else is
+    // firstperson.
+    if (getControllerGameModeHelper() === 'rts') return 'thirdperson';
+    return 'firstperson';
   }
 
   syncCameraToLocalPlayerEntity(): void {
     ensureClientDebugLocalPlayerAudioListener(this.getDebugActionContext());
+
+    // M6: third-person and hybrid modes are owned by UnifiedCameraSystem.
+    // First-person continues to use the legacy helper path.
+    const cameraMode = this.resolveLocalCameraMode();
+    if (cameraMode === 'thirdperson' || cameraMode === 'hybrid') {
+      const localTransform = this.networkSyncSystem.getLocalPlayerTransform();
+      const localEntity = this.getLocalPlayerEntity();
+      const playerPosition = localTransform?.position ?? localEntity?.getPosition() ?? { x: 0, y: 0, z: 0 };
+      const playViewRotation = Engine.getPlayController()?.getViewRotation();
+      this.unifiedCameraSystem.update(0, playerPosition, playViewRotation);
+      return;
+    }
+
     syncCameraToLocalPlayerEntityHelper({
       engineController: this.engineController,
       networkSyncSystem: this.networkSyncSystem,
       getLocalPlayerEntity: () => this.getLocalPlayerEntity(),
       localStandCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_STAND_CAMERA_OFFSET,
       localCrouchCameraOffset: ClientWorldRuntimeCoordinator.LOCAL_CROUCH_CAMERA_OFFSET,
-      cameraMode: this.resolveLocalCameraMode(),
+      cameraMode: cameraMode,
     });
   }
 
