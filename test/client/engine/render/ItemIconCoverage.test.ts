@@ -54,14 +54,19 @@ function extractAliasKeys(): string[] {
   return keys;
 }
 
-/** Mirror of `resolveFrameId`'s CATEGORY_FALLBACK chain, parsed from source. */
+function extractAliasMap(): Record<string, string> {
+  const block = atlasSource.match(/const aliasMap[^=]*= \{([\s\S]*?)\};/);
+  expect(block, 'aliasMap not found').not.toBeNull();
+  const pairs = [...block![1].matchAll(/([A-Za-z_][\w]*):\s*'([^']+)'/g)].map((match) => [match[1], match[2]]);
+  return Object.fromEntries(pairs);
+}
+
 function extractCategoryFallback(): [RegExp, string][] {
+  const block = atlasSource.match(/const CATEGORY_FALLBACK[^=]*=\s*\[([\s\S]*?)\];/);
+  expect(block, 'CATEGORY_FALLBACK not found').not.toBeNull();
   const pairs: [RegExp, string][] = [];
-  const re = /\[(\/.*?\/[a-z]*),\s*'([^']+)'\]/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(atlasSource)) !== null) {
-    const [, pattern, frame] = m;
-    pairs.push([new RegExp(pattern.slice(1, -1)), frame]);
+  for (const match of block![1].matchAll(/\[\s*\/(.*?)\/(\w*)\s*,\s*'([^']+)'\s*\]/g)) {
+    pairs.push([new RegExp(match[1], match[2]), match[3]]);
   }
   expect(pairs.length).toBeGreaterThan(5);
   return pairs;
@@ -76,15 +81,21 @@ function extractCatalogIds(filePath: string, pattern: RegExp, minCount: number, 
 }
 
 const atlasIds = extractAtlasIds();
-const aliasKeys = extractAliasKeys();
+const aliasMap = extractAliasMap();
 const categoryFallback = extractCategoryFallback();
 
-/** Mirrors `resolveFrameId`: exact id, then alias, then category chain, else unknown. */
+/** `resolveFrameId`, verbatim: direct match, then aliasMap target, then category chain, else unknown. */
 const resolvesToRealFrame = (itemId: string): boolean => {
+  // 1. Direct frame membership.
   if (atlasIds.includes(itemId)) return true;
-  if (aliasKeys.includes(itemId)) return true;
+  // 2. Alias: short names map to prefixed frames.
+  const aliased = aliasMap[itemId];
+  if (aliased && atlasIds.includes(aliased)) return true;
+  // 3. Category fallback chain — first matching pattern wins.
   for (const [pattern, frame] of categoryFallback) {
-    if (pattern.test(itemId) && atlasIds.includes(frame)) return true;
+    if (pattern.test(itemId)) {
+      return atlasIds.includes(frame);
+    }
   }
   return false;
 };
@@ -111,8 +122,7 @@ describe('item icon coverage â€” no catalog id may reach the unknown frame'
   it('keeps the alias target a real frame', () => {
     // An alias pointing at a missing frame is worse than no alias: it resolves,
     // then misses, and lands on the fallback with nothing to show why.
-    const block = atlasSource.match(/const aliasMap[^=]*= \{([\s\S]*?)\};/)![1];
-    const pairs = [...block.matchAll(/([A-Za-z_][\w]*):\s*'([^']+)'/g)].map((match) => [match[1], match[2]]);
+    const pairs = Object.entries(aliasMap);
     expect(pairs.length).toBeGreaterThan(5);
     for (const [from, to] of pairs) {
       expect(atlasIds, `alias ${from} -> ${to} targets a missing frame`).toContain(to);

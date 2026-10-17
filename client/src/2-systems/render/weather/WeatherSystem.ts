@@ -282,7 +282,7 @@ export class WeatherSystem {
     mesh.frustumCulled = false;
     mesh.count = 0;
     mesh.userData.isWeatherEmitter = true;
-    mesh.name = `weather_${id}`;
+    mesh.name = id;
 
     const particles: Particle[] = Array.from({ length: capacity }, () => ({
       active: false,

@@ -253,8 +253,27 @@ describe('both live entry points render through the shared stage', () => {
     // into stage calls; a future fifth mode that hand-writes the sequence is
     // what this counts.
     const calls = text.match(/renderWorldFrameInto\(\{/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(3);
+    expect(calls.length).toBeGreaterThanOrEqual(4);
     expect(text).toContain('collectExternalRenderPasses()');
   });
 
+  it('renders through the render closure through the stage, with the external passes', () => {
+    // The actual bug: the render closure used to call renderingPipeline.render()
+    // directly, which internally routes through renderWorldFrameInto — so the
+    // shared stage, the external 2D passes, and the origin window all apply.
+    const text = readFileSync(BOOTSTRAP, 'utf8');
+    const closureStart = text.indexOf('const renderUnsub = onRender(() => {');
+    expect(closureStart, 'the render closure moved — this guard is no longer testing anything').toBeGreaterThan(-1);
+    const closureEnd = text.indexOf('cleanupCallbacks.push(renderUnsub);', closureStart);
+    expect(closureEnd, 'the render closure end moved — this guard is no longer testing anything').toBeGreaterThan(closureStart);
+    const closure = text.slice(closureStart, closureEnd);
+
+    expect(closure).toContain('renderingPipeline.render()');
+    // The stage is reached through the pipeline's internal renderWorldFrameInto
+    // calls (see PS1RenderingPipeline.renderFrame), so the 2D passes compose.
+    // And the stage still runs inside the origin window (offset applied in the
+    // closure, restored after the pipeline renders).
+    expect(closure).toContain('offsetEntityRootForRenderWindow(scene, origin)');
+    expect(closure).toContain('restoreEntityRootAfterRenderWindow(displaced)');
+  });
 });

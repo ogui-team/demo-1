@@ -859,11 +859,21 @@ export interface GameEvents {
     locallyFired: boolean;
   };
 
+  /** A skill cast was resolved by the server. */
+  skillCastResolved: {
+    entityId:  EntityID;
+    skillId:   string;
+    skill:     ResolvedSkill;
+    intent:    CastSkillIntent;
+    locallyFired: boolean;
+  };
+
   /** A tropical horror skill was activated. */
   SKILL_ACTIVATION: {
     skillId: string;
     playerId: string;
     success: boolean;
+    reason?: string;
     cooldownUntil: number;
   };
 
@@ -877,10 +887,11 @@ export interface GameEvents {
   CARAVAN_STATE_CHANGED: {
     convoyId: string;
     ownerId: string;
-    state: string;
-    waypointId: string;
-    wagonHp: number;
-    wagonMaxHp: number;
+    state: 'idle' | 'moving' | 'contested' | 'broken' | 'arrived';
+    waypointId?: string;
+    wagonHp?: number;
+    wagonMaxHp?: number;
+    contestedBy?: string;
     x: number;
     z: number;
   };
@@ -889,7 +900,7 @@ export interface GameEvents {
   CARAVAN_WAYPOINT_REACHED: {
     convoyId: string;
     ownerId: string;
-    state: string;
+    state: 'idle' | 'moving' | 'contested' | 'broken' | 'arrived';
     waypointId: string;
     x: number;
     z: number;
@@ -909,7 +920,7 @@ export interface GameEvents {
   CARAVAN_CONTESTED: {
     convoyId: string;
     ownerId: string;
-    state: string;
+    state: 'contested';
     contestedBy: string;
     x: number;
     z: number;
@@ -919,7 +930,7 @@ export interface GameEvents {
   CARAVAN_LOOT_SPAWNED: {
     convoyId: string;
     ownerId: string;
-    state: string;
+    state: 'broken';
     gold: number;
     x: number;
     z: number;
@@ -929,9 +940,9 @@ export interface GameEvents {
   CARAVAN_RESOLVED: {
     convoyId: string;
     ownerId: string;
-    state: string;
-    wagonHp: number;
-    wagonMaxHp: number;
+    state: 'arrived' | 'broken';
+    wagonHp?: number;
+    wagonMaxHp?: number;
     x: number;
     z: number;
   };
@@ -944,6 +955,7 @@ export interface GameEvents {
   /** A quest state changed. */
   QUEST_STATE: {
     quests: QuestView[];
+    millisUntilDailyReset?: number;
   };
 
   /** A social mechanic was activated by a player. */
@@ -951,6 +963,7 @@ export interface GameEvents {
     mechanicId: string;
     playerId: string;
     success: boolean;
+    reason?: string;
     cooldownUntil: number;
     x: number;
     z: number;
@@ -995,13 +1008,7 @@ export interface GameEvents {
 
   /** A chat message was received and added to the local message buffer. */
   CHAT_MESSAGE_RECEIVED: {
-    message: {
-      readonly id: string;
-      readonly sender: string;
-      readonly channel: 'global' | 'local' | 'system';
-      readonly text: string;
-      readonly timestamp: number;
-    };
+    message: ChatMessage;
   };
 
   /**
@@ -1043,15 +1050,6 @@ export interface GameEvents {
   abilityCast: {
     entityId:  EntityID;
     abilityId: string;
-  };
-
-  /** A skill build was resolved and cast by an entity (skill evolution layer). */
-  skillCastResolved: {
-    entityId:  EntityID;
-    skillId:   string;
-    skill:     ResolvedSkill;
-    intent:    CastSkillIntent;
-    locallyFired: boolean;
   };
 
   // ── Frontier boss controller (Modul 8: individual bosses) ────────────────

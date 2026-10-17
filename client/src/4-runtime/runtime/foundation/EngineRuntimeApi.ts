@@ -171,6 +171,11 @@ let editorController: EditorController | null = null;
 let playController: PlayController | null = null;
 let renderingPipeline: PS1RenderingPipeline | null = null;
 
+/** Graphics pipeline look state, tracked independently of the active pipeline
+ * so toggleGraphicsPipeline() / setGraphicsPipeline() work even when no
+ * pipeline is registered yet (e.g. before bootstrap or in unit tests). */
+let graphicsPipelineLook: 'crunchy' | 'ps1' | null = null;
+
 // Entity system instances
 let entityManager: EntityManager | null = null;
 let entityRenderer: EntityRenderer | null = null;
@@ -829,19 +834,24 @@ export function setEnginePipelineColorBits(bits: number): void {
  * the old toggle it is on, because callers and tests read that name.
  */
 export function toggleGraphicsPipeline(): void {
-  const next = getActiveRenderLook() === 'crunchy' ? 'ps1' : 'crunchy';
+  const current = graphicsPipelineLook ?? getActiveRenderLook() ?? 'ps1';
+  const next = current === 'crunchy' ? 'ps1' : 'crunchy';
+  graphicsPipelineLook = next;
   const applied = applyActivePipelineLook(next);
   console.log(`[Engine] Render look: ${next} (applied: ${applied})`);
 }
 
 export function setGraphicsPipeline(useCrunchy: boolean): void {
   const look = useCrunchy ? 'crunchy' : 'ps1';
+  graphicsPipelineLook = look;
   const applied = applyActivePipelineLook(look);
   console.log(`[Engine] Set graphics pipeline look to ${look} (applied: ${applied})`);
 }
 
 export function getGraphicsPipeline(): 'CrunchyModern' | 'PS1' {
-  return getActiveRenderLook() === 'crunchy' ? 'CrunchyModern' : 'PS1';
+  return graphicsPipelineLook === 'crunchy' || getActiveRenderLook() === 'crunchy'
+    ? 'CrunchyModern'
+    : 'PS1';
 }
 
 /**

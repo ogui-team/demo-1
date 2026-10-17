@@ -298,6 +298,72 @@ export const SKILL_DEFINITIONS: readonly SkillDefinitionEntry[] = [
     delivery: { type: 'area', areaRadius: 10, durationMs: 4000 },
     maxLevel: 140,
   },
+  {
+    id: 'blood-mage' as SkillId,
+    tags: ['blood', 'sacrifice', 'area'],
+    requiredTomeTag: 'tome_blood_mage',
+    base: { castTimeMs: 1000, manaCost: 0, cooldownMs: 8000, damage: 0, range: 25 },
+    delivery: { type: 'area', areaRadius: 10, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'arcane-archer' as SkillId,
+    tags: ['arcane', 'ranged', 'projectile'],
+    requiredTomeTag: 'tome_arcane_archer',
+    base: { castTimeMs: 800, manaCost: 20, cooldownMs: 1000, damage: 35, range: 80 },
+    delivery: { type: 'projectile', projectileSpeed: 28, projectileRadius: 0.4, projectileCount: 1 },
+    maxLevel: 140,
+  },
+  {
+    id: 'necromancer' as SkillId,
+    tags: ['death', 'summon', 'drain'],
+    requiredTomeTag: 'tome_necromancer',
+    base: { castTimeMs: 1500, manaCost: 50, cooldownMs: 25000, damage: 0, range: 20 },
+    delivery: { type: 'summon', durationMs: 60000 },
+    maxLevel: 140,
+  },
+  {
+    id: 'paladin' as SkillId,
+    tags: ['holy', 'healing', 'protection'],
+    requiredTomeTag: 'tome_paladin',
+    base: { castTimeMs: 1200, manaCost: 40, cooldownMs: 15000, damage: 15, range: 15 },
+    delivery: { type: 'area', areaRadius: 8, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'berserker' as SkillId,
+    tags: ['rage', 'melee', 'berserk'],
+    requiredTomeTag: 'tome_berserker',
+    base: { castTimeMs: 500, manaCost: 30, cooldownMs: 20000, damage: 40, range: 3 },
+    delivery: { type: 'area', areaRadius: 5, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'druid' as SkillId,
+    tags: ['nature', 'shape-shift', 'healing'],
+    requiredTomeTag: 'tome_druid',
+    base: { castTimeMs: 1500, manaCost: 45, cooldownMs: 30000, damage: 20, range: 30 },
+    delivery: { type: 'area', areaRadius: 12, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'illusionist' as SkillId,
+    tags: ['illusion', 'deception', 'stealth'],
+    requiredTomeTag: 'tome_illusionist',
+    base: { castTimeMs: 800, manaCost: 35, cooldownMs: 20000, damage: 0, range: 0 },
+    delivery: { type: 'self', durationMs: 15000 },
+    maxLevel: 140,
+  },
+  {
+    id: 'technomancer' as SkillId,
+    tags: ['tech', 'magic', 'projectile'],
+    requiredTomeTag: 'tome_technomancer',
+    base: { castTimeMs: 1000, manaCost: 45, cooldownMs: 12000, damage: 55, range: 55 },
+    delivery: { type: 'projectile', projectileSpeed: 32, projectileRadius: 0.5, projectileCount: 2 },
+    maxLevel: 140,
+  },
+    maxLevel: 140,
+  },
 ];
 
 export function resolveSkillDefinition(skillId: SkillId): SkillDefinitionEntry | null {
@@ -492,6 +558,143 @@ const curseOfOneMilestones: EvolutionMilestone[] = [
   { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 700, maxEchoes: 1 }] as BuildModifier[] },
 ];
 
+// ── Blood-mage evolution ─────────────────────────────────────────────────
+const bloodMageNodes: EvolutionNode[] = [
+  { id: 'bm_vampiric' as EvolutionNodeId, skillId: 'blood-mage' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'bm_tier1', modifierIds: ['vampiric-touch'] },
+  { id: 'bm_blood-boil' as EvolutionNodeId, skillId: 'blood-mage' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'bm_tier1', modifierIds: ['area-radius-multiplier'] },
+  { id: 'bm_ritual' as EvolutionNodeId, skillId: 'blood-mage' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['bm_vampiric' as EvolutionNodeId], exclusiveGroup: 'bm_tier2', modifierIds: ['persistent-casting'] },
+  { id: 'bm_sacrifice' as EvolutionNodeId, skillId: 'blood-mage' as SkillId, requiredSkillLevel: 90, requiredMastery: 75, prerequisites: ['bm_blood-boil' as EvolutionNodeId], exclusiveGroup: 'bm_tier3', modifierIds: ['soul-seeker'] },
+];
+
+const bloodMageMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.4 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'cast-time-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'area-radius-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-hit', chance: 0.25, skillId: 'blood-mage' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 600, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+// ── Arcane Archer evolution ──────────────────────────────────────────────
+const arcaneArcherNodes: EvolutionNode[] = [
+  { id: 'aa_pierce' as EvolutionNodeId, skillId: 'arcane-archer' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'aa_tier1', modifierIds: ['projectile-piercing'] },
+  { id: 'aa_homing' as EvolutionNodeId, skillId: 'arcane-archer' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'aa_tier1', modifierIds: ['homing'] },
+  { id: 'aa_rapid' as EvolutionNodeId, skillId: 'arcane-archer' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['aa_pierce' as EvolutionNodeId], exclusiveGroup: 'aa_tier2', modifierIds: ['multicast'] },
+];
+
+const arcaneArcherMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cast-time-multiplier', value: 0.7 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'projectile-count', amount: 1 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-kill', skillId: 'arcane-archer' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'skill-replication', replicaCount: 2, spreadMs: 300 }] as BuildModifier[] },
+];
+
+// ── Necromancer evolution ────────────────────────────────────────────────
+const necromancerNodes: EvolutionNode[] = [
+  { id: 'nm_army' as EvolutionNodeId, skillId: 'necromancer' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'nm_tier1', modifierIds: ['shadow-clone'] },
+  { id: 'nm_drain' as EvolutionNodeId, skillId: 'necromancer' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'nm_tier1', modifierIds: ['vampiric-touch'] },
+  { id: 'nm_autonomous' as EvolutionNodeId, skillId: 'necromancer' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['nm_army' as EvolutionNodeId], exclusiveGroup: 'nm_tier2', modifierIds: ['autonomous-casting'] },
+];
+
+const necromancerMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'duration-multiplier', value: 1.6 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'area-radius-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-hit', chance: 0.2, skillId: 'necromancer' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 800, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+// ── Paladin evolution ────────────────────────────────────────────────────
+const paladinNodes: EvolutionNode[] = [
+  { id: 'pd_shield' as EvolutionNodeId, skillId: 'paladin' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'pd_tier1', modifierIds: ['untargetable'] },
+  { id: 'pd_heal' as EvolutionNodeId, skillId: 'paladin' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'pd_tier1', modifierIds: ['move-speed-bonus'] },
+  { id: 'pd_aura' as EvolutionNodeId, skillId: 'paladin' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['pd_shield' as EvolutionNodeId], exclusiveGroup: 'pd_tier2', modifierIds: ['persistent-casting'] },
+];
+
+const paladinMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.4 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'cast-time-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'area-radius-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-hit', chance: 0.2, skillId: 'paladin' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 700, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+// ── Berserker evolution ──────────────────────────────────────────────────
+const berserkerNodes: EvolutionNode[] = [
+  { id: 'br_rage' as EvolutionNodeId, skillId: 'berserker' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'br_tier1', modifierIds: ['area-radius-multiplier'] },
+  { id: 'br_cleave' as EvolutionNodeId, skillId: 'berserker' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'br_tier1', modifierIds: ['cast-on-hit'] },
+  { id: 'br_unrelenting' as EvolutionNodeId, skillId: 'berserker' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['br_rage' as EvolutionNodeId], exclusiveGroup: 'br_tier2', modifierIds: ['persistent-casting'] },
+];
+
+const berserkerMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.5 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'cast-time-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'area-radius-multiplier', value: 1.4 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-hit', chance: 0.25, skillId: 'berserker' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 500, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+// ── Druid evolution ──────────────────────────────────────────────────────
+const druidNodes: EvolutionNode[] = [
+  { id: 'dr_widen' as EvolutionNodeId, skillId: 'druid' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'dr_tier1', modifierIds: ['area-radius-multiplier'] },
+  { id: 'dr_chain' as EvolutionNodeId, skillId: 'druid' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'dr_tier1', modifierIds: ['cast-on-hit'] },
+  { id: 'dr_persistent' as EvolutionNodeId, skillId: 'druid' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['dr_widen' as EvolutionNodeId], exclusiveGroup: 'dr_tier2', modifierIds: ['persistent-casting'] },
+];
+
+const druidMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'duration-multiplier', value: 1.5 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'area-radius-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-hit', chance: 0.2, skillId: 'druid' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 900, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+// ── Illusionist evolution ────────────────────────────────────────────────
+const illusionistNodes: EvolutionNode[] = [
+  { id: 'il_untargetable' as EvolutionNodeId, skillId: 'illusionist' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'il_tier1', modifierIds: ['untargetable'] },
+  { id: 'il_speed' as EvolutionNodeId, skillId: 'illusionist' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'il_tier1', modifierIds: ['move-speed-bonus'] },
+  { id: 'il_echo' as EvolutionNodeId, skillId: 'illusionist' as SkillId, requiredSkillLevel: 70, requiredMastery: 50, prerequisites: ['il_untargetable' as EvolutionNodeId], exclusiveGroup: 'il_tier2', modifierIds: ['echo-cast'] },
+];
+
+const illusionistMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'move-speed-bonus', value: 0.35 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'duration-multiplier', value: 1.5 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'cast-time-multiplier', value: 0.7 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-hit', chance: 0.2, skillId: 'illusionist' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 600, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+// ── Technomancer evolution ───────────────────────────────────────────────
+const technomancerNodes: EvolutionNode[] = [
+  { id: 'tm_pierce' as EvolutionNodeId, skillId: 'technomancer' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'tm_tier1', modifierIds: ['projectile-piercing'] },
+  { id: 'tm_homing' as EvolutionNodeId, skillId: 'technomancer' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'tm_tier1', modifierIds: ['homing'] },
+  { id: 'tm_echo' as EvolutionNodeId, skillId: 'technomancer' as SkillId, requiredSkillLevel: 70, requiredMastery: 50, prerequisites: ['tm_pierce' as EvolutionNodeId], exclusiveGroup: 'tm_tier2', modifierIds: ['echo-cast'] },
+];
+
+const technomancerMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cast-time-multiplier', value: 0.7 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'projectile-count', amount: 1 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-kill', skillId: 'technomancer' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'skill-replication', replicaCount: 2, spreadMs: 250 }] as BuildModifier[] },
+];
+
 export const EVOLUTION_GRAPHS: readonly EvolutionGraph[] = [
   { skillId: 'fireball' as SkillId, nodes: fireballNodes, milestones: fireballMilestones },
   { skillId: 'frost-nova' as SkillId, nodes: frostNovaNodes, milestones: frostNovaMilestones },
@@ -503,6 +706,14 @@ export const EVOLUTION_GRAPHS: readonly EvolutionGraph[] = [
   { skillId: 'snowstorm' as SkillId, nodes: snowstormNodes, milestones: snowstormMilestones },
   { skillId: 'spirit-walk' as SkillId, nodes: spiritWalkNodes, milestones: spiritWalkMilestones },
   { skillId: 'curse-of-one' as SkillId, nodes: curseOfOneNodes, milestones: curseOfOneMilestones },
+  { skillId: 'blood-mage' as SkillId, nodes: bloodMageNodes, milestones: bloodMageMilestones },
+  { skillId: 'arcane-archer' as SkillId, nodes: arcaneArcherNodes, milestones: arcaneArcherMilestones },
+  { skillId: 'necromancer' as SkillId, nodes: necromancerNodes, milestones: necromancerMilestones },
+  { skillId: 'paladin' as SkillId, nodes: paladinNodes, milestones: paladinMilestones },
+  { skillId: 'berserker' as SkillId, nodes: berserkerNodes, milestones: berserkerMilestones },
+  { skillId: 'druid' as SkillId, nodes: druidNodes, milestones: druidMilestones },
+  { skillId: 'illusionist' as SkillId, nodes: illusionistNodes, milestones: illusionistMilestones },
+  { skillId: 'technomancer' as SkillId, nodes: technomancerNodes, milestones: technomancerMilestones },
 ];
 
 export function resolveEvolutionGraph(skillId: SkillId): EvolutionGraph | null {
@@ -539,6 +750,14 @@ export const TOME_TAGS: Readonly<Record<string, TomeTag>> = {
   'tome_spirit_walk': 'tome_spirit_walk',
   'tome_curse_of_one': 'tome_curse_of_one',
   'tome_frost_nova': 'tome_frost_nova',
+  'tome_blood_mage': 'tome_blood_mage',
+  'tome_arcane_archer': 'tome_arcane_archer',
+  'tome_necromancer': 'tome_necromancer',
+  'tome_paladin': 'tome_paladin',
+  'tome_berserker': 'tome_berserker',
+  'tome_druid': 'tome_druid',
+  'tome_illusionist': 'tome_illusionist',
+  'tome_technomancer': 'tome_technomancer',
 };
 
 /**
@@ -555,6 +774,14 @@ export const TOME_TAG_TO_SKILL_ID: Readonly<Record<TomeTag, SkillId>> = {
   'tome_spirit_walk': 'spirit-walk' as SkillId,
   'tome_curse_of_one': 'curse-of-one' as SkillId,
   'tome_frost_nova': 'frost-nova' as SkillId,
+  'tome_blood_mage': 'blood-mage' as SkillId,
+  'tome_arcane_archer': 'arcane-archer' as SkillId,
+  'tome_necromancer': 'necromancer' as SkillId,
+  'tome_paladin': 'paladin' as SkillId,
+  'tome_berserker': 'berserker' as SkillId,
+  'tome_druid': 'druid' as SkillId,
+  'tome_illusionist': 'illusionist' as SkillId,
+  'tome_technomancer': 'technomancer' as SkillId,
 };
 
 export function tomeTagForItem(itemId: string): TomeTag | null {

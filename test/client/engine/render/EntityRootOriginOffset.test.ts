@@ -160,4 +160,26 @@ describe('all three render entry points apply the entity root offset', () => {
     expect(text).toContain('restoreEntityRootAfterRenderWindow(displacedEntityRoot)');
   });
 
+  it('calls both halves of the offset in the render closure', () => {
+    // The render closure in EngineBootstrapCore opens the render window,
+    // applies the entity root offset, renders, then restores — all inside the
+    // same finally block so the offset cannot leak across frames.
+    const text = source(BOOTSTRAP);
+    const closureStart = text.indexOf('const renderUnsub = onRender(() => {');
+    expect(closureStart, 'the render closure moved — this guard is no longer testing anything').toBeGreaterThan(-1);
+    const closureEnd = text.indexOf('cleanupCallbacks.push(renderUnsub);', closureStart);
+    expect(closureEnd, 'the render closure end moved — this guard is no longer testing anything').toBeGreaterThan(closureStart);
+    const closure = text.slice(closureStart, closureEnd);
+
+    expect(closure).toContain('offsetEntityRootForRenderWindow(scene, origin)');
+    expect(closure).toContain('restoreEntityRootAfterRenderWindow(displaced)');
+    expect(closure).toContain('renderingPipeline.render()');
+    // The offset is applied BEFORE the pipeline render and restored AFTER:
+    expect(closure.indexOf('offsetEntityRootForRenderWindow')).toBeLessThan(closure.indexOf('renderingPipeline.render()'));
+    expect(closure.indexOf('restoreEntityRootAfterRenderWindow')).toBeGreaterThan(closure.indexOf('renderingPipeline.render()'));
+    // The restore is inside the finally block:
+    const finallyIndex = closure.lastIndexOf('} finally {');
+    expect(finallyIndex).toBeGreaterThan(-1);
+    expect(closure.slice(finallyIndex)).toContain('restoreEntityRootAfterRenderWindow(displaced)');
+  });
 });

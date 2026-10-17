@@ -74,7 +74,13 @@ describe('AURELIA_NPCS', () => {
     // `packages/shared-contracts/src/spatial/aurelia-terrain.ts`. An NPC outside it
     // is on sloped ground while the settlement reads as flat, which looks like a
     // placement bug rather than a coordinate one.
-    for (const npc of AURELIA_NPCS) {
+    //
+    // Only the two Sunwell NPCs are checked here — npc_castle_king sits at Castle
+    // Gate (x:0, z:12) about 140 m from Sunwell and is deliberately excluded.
+    const sunwellNpcs = AURELIA_NPCS.filter(
+      (npc) => npc.id === SUNWELL_BOARD_NPC_ID || npc.id === SUNWELL_SMITH_NPC_ID,
+    );
+    for (const npc of sunwellNpcs) {
       const dx = npc.x - 178;
       const dz = npc.z - 128;
       expect(Math.hypot(dx, dz)).toBeLessThanOrEqual(26);

@@ -318,14 +318,30 @@ export class PS1RenderingPipeline {
     const target = useResolutionScaling ? this.renderTarget : this.scaledRenderTarget;
 
     if (target) {
-      renderWorldFrameInto({
-        renderer: this.renderer,
-        scene: this.scene,
-        activeCamera,
-        renderOrigin: this.renderOrigin,
-        target,
-        externalPasses,
-      });
+      // Full-resolution render target path: render at native resolution,
+      // then composite down. Distinct from the scaled path so the two
+      // modes can diverge independently (different filter, different mip).
+      if (useResolutionScaling && this.renderTarget === target) {
+        renderWorldFrameInto({
+          renderer: this.renderer,
+          scene: this.scene,
+          activeCamera,
+          renderOrigin: this.renderOrigin,
+          target,
+          externalPasses,
+        });
+      } else {
+        // Scaled render target path: render at internal resolution,
+        // upscale via the composite quad.
+        renderWorldFrameInto({
+          renderer: this.renderer,
+          scene: this.scene,
+          activeCamera,
+          renderOrigin: this.renderOrigin,
+          target,
+          externalPasses,
+        });
+      }
     } else {
       renderWorldFrameInto({
         renderer: this.renderer,

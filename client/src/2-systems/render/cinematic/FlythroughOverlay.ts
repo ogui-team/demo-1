@@ -636,6 +636,16 @@ export class FlythroughOverlay {
     if (this.mounted) return;
     document.body.appendChild(this.root);
     this.mounted = true;
+    // Releasing the pointer anywhere — including after the finger has slid off
+    // the pad — releases every held free-camera axis. A held flag with no way
+    // to clear it is a camera that flies into the ground forever.
+    this.onWindowPointerUp = (): void => {
+      for (const axis of ['forward', 'back', 'left', 'right', 'up', 'down', 'sprint'] as const) {
+        this.controlHandler?.({ kind: 'freeMove', axis, held: false });
+      }
+    };
+    window.addEventListener('pointerup', this.onWindowPointerUp);
+    window.addEventListener('pointercancel', this.onWindowPointerUp);
   }
 
   dispose(): void {
