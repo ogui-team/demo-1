@@ -519,6 +519,27 @@ export interface GameEvents {
     hitPoint?: [number, number, number] | null;
   };
 
+  /** Audio playback request broadcast from server or client systems. */
+  AUDIO_EVENT: {
+    type: string;
+    soundKey: string;
+    category?: string;
+    volume?: number;
+    position?: { x: number; y: number; z: number };
+    loop?: boolean;
+    durationMs?: number;
+    entityId?: string;
+    trackId?: string;
+    timestamp?: number;
+  };
+
+  /** Gather credit event (castle repair, plant gather). */
+  gather_credit: {
+    playerId: string;
+    resourceId: string;
+    amount: number;
+  };
+
   /** Remote entity registry was torn down (disconnect / session reset). */
   entity_registry_teardown: {
     timestamp: number;

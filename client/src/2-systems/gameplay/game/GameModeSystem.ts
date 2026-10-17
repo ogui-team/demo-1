@@ -636,3 +636,5 @@ export abstract class BaseGameMode implements GameMode {
   /** Override for per-frame logic. Replaces `onUpdate` boilerplate. */
   protected onTick(_ctx: GameModeContext, _dt: number): void {}
 }
+
+export { DeathmatchMode } from './DeathmatchMode';

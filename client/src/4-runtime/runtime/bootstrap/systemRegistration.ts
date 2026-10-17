@@ -143,8 +143,6 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
     runtimeMixerPlugin,
     scriptedLevelSystem,
     hordeSystem,
-    gatherSystem,
-    castleRepairSystem,
 } = options;
 
   // -- Combat-feel audio ducking --
@@ -564,18 +562,6 @@ export function registerRuntimeSystems(options: RegisterSystemMetadataOptions): 
         system: hordeSystem,
         metadata: { displayName: 'Horde System', category: 'Gameplay', order: 36 },
         capabilities: { usesEventBus: true, exposesDebug: true, deterministic: false },
-      },
-      {
-        id: 'gatherSystem',
-        system: gatherSystem,
-        metadata: { displayName: 'Gather System', category: 'Gameplay', order: 37 },
-        capabilities: { exposesDebug: true, deterministic: true },
-      },
-      {
-        id: 'castleRepairSystem',
-        system: castleRepairSystem,
-        metadata: { displayName: 'Castle Repair System', category: 'Gameplay', order: 38 },
-        capabilities: { exposesDebug: true, deterministic: true },
       },
       {
         id: 'weaponPresentationSystem',

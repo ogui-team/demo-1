@@ -20,7 +20,7 @@ export class DeathmatchMode extends BaseGameMode {
 
   private killLimit: number;
   private roundTimeSec: number;
-  private elapsed = 0;
+  protected elapsed = 0;
   private endCalled = false;
 
   constructor(options: { killLimit?: number; roundTimeSec?: number } = {}) {
@@ -82,7 +82,7 @@ export class DeathmatchMode extends BaseGameMode {
     this.onMatchEnd(ctx, null);
   }
 
-  protected onMatchEnd(ctx: GameModeContext, _winnerId: string | null): void {
+  public onMatchEnd(ctx: GameModeContext, _winnerId: string | null): void {
     ctx.broadcastEvent('match_end', {
       mode: this.name,
       reason: this.endCalled ? 'kill_limit' : 'ended',

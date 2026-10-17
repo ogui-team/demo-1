@@ -210,6 +210,19 @@ export class DriftBombUIController {
     }
   }
 
+  private renderPrompt(): void {
+    if (!this.prompt) return;
+    if (this.interaction === 'plant') {
+      this.prompt.textContent = 'E - PLANT BOMB';
+      this.prompt.style.display = 'block';
+    } else if (this.interaction === 'defuse') {
+      this.prompt.textContent = 'E - DEFUSE BOMB';
+      this.prompt.style.display = 'block';
+    } else {
+      this.prompt.style.display = 'none';
+    }
+  }
+
   /** Teardown: remove DOM and listeners. Call on mode teardown / P-toggle. */
   dispose(): void {
     if (this.disposed) return;

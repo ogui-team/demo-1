@@ -824,9 +824,9 @@ export function createTomeInstance(
     maxEnhancement,
     colorTint,
     minCharacterLevel,
-    previousOwner,
+    ...(previousOwner !== undefined ? { previousOwner } : {}),
     acquiredAt: Date.now(),
-  };
+  } as unknown as TomeInstance;
 }
 
 /**

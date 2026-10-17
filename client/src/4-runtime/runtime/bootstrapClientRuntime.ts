@@ -36,6 +36,8 @@ import { ProjectileSystem } from '../../2-systems/gameplay/systems/combat/Projec
 import { createProjectilePhysicsAdapter, createProjectileHealthAdapter } from '../../2-systems/gameplay/systems/combat/ProjectileRuntimeAdapter';
 import { PROJECTILE_PRESETS } from '../../2-systems/gameplay/systems/combat/ProjectilePresets';
 import { CaravanSystem } from '../../2-systems/gameplay/systems/world/CaravanSystem';
+import { GatherSystem } from '../../2-systems/gameplay/systems/gather/GatherSystem';
+import { CastleRepairSystem } from '../../2-systems/gameplay/systems/castle/CastleRepairSystem';
 import { SpatialHashGrid } from '../../2-systems/gameplay/systems/world/SpatialHashGrid';
 import { TropicalHorrorSkillSystem } from '../../2-systems/gameplay/systems/skills/TropicalHorrorSkillSystem';
 import { TropicalHorrorEffects } from '../../2-systems/gameplay/systems/skills/TropicalHorrorEffects';
@@ -542,6 +544,8 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   let runtimeMetricsReporter: RuntimeMetricsReporter | null = null;
   let prefabSystem!: PrefabSystem;
   let hordeSystem!: HordeSystem;
+  let gatherSystem!: GatherSystem;
+  let castleRepairSystem!: CastleRepairSystem;
   let spawnSystem!: SpawnSystem;
   let scriptedLevelSystem: ScriptedLevelSystem | null = null;
   let sessionLifecycleCoordinator!: SessionLifecycleCoordinator;
@@ -1266,6 +1270,12 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
       getEntityManager: () => Engine.getEntityManager(),
     },
   });
+  gatherSystem = new GatherSystem({ recordGather: (playerId, resourceId, amount = 1) => {
+    gameBus.emit('gather_credit', { playerId, resourceId, amount });
+  }});
+  castleRepairSystem = new CastleRepairSystem({ recordGather: (playerId, resourceId, amount = 1) => {
+    gameBus.emit('gather_credit', { playerId, resourceId, amount });
+  }});
   console.log('[RuntimeBootstrap] Active enemy runtime path: DummyEnemySystem + PathfindingSystem');
 
   const applyArchetypePresentation = (rawArchetypeId: unknown, options: { announce?: boolean } = {}) => {
@@ -3850,6 +3860,8 @@ const report = {
     weaponPresentationSystem,
     spawnSystem,
     hordeSystem,
+    gatherSystem,
+    castleRepairSystem,
     undoRedoSystem,
     inventorySystem,
     tilemapSystem,

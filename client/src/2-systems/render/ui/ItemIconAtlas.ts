@@ -71,14 +71,22 @@ const ITEM_IDS = [
   'charm_martyrs_token',
   'charm_hollow_eye',
   'charm_ancient_sigil',
+  'charm_crownspire_signet',
+  'charm_titan_bulwark',
+  'charm_wayfarers_mark',
   'material_tempering_shard',
   'material_wardstone',
   'material_catalyst',
   'material_purification_seal',
   'material_soulstone',
+  'material_titan_heart',
   'rune_elemental',
   'rune_recoil',
   'rune_lifesteal',
+  'rune_titan_strength',
+  'tome_fireball',
+  'tome_poison_seed',
+  'tome_frost_nova',
   // ── Tropical/mount wave (2026-10-10, same day as the frontier wave) ──────
   // The second content wave's ids. Most share a family silhouette by design —
   // a mace reads as a mace — which is why `drawWeapon`/`drawSupport` dispatch

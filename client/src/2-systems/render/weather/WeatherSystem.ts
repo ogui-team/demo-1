@@ -139,8 +139,8 @@ export class WeatherSystem {
     this.getTerrainHeight = options.getTerrainHeight;
     this.snowThreshold = options.snowThreshold ?? DEFAULT_SNOW_THRESHOLD;
 
-    this.rain = this.createEmitter('weather_rain', RAIN_CONFIG, options.capacity ?? DEFAULT_CAPACITY);
-    this.snow = this.createEmitter('weather_snow', SNOW_CONFIG, options.capacity ?? DEFAULT_CAPACITY);
+    this.rain = this.createEmitter('rain', RAIN_CONFIG, options.capacity ?? DEFAULT_CAPACITY);
+    this.snow = this.createEmitter('snow', SNOW_CONFIG, options.capacity ?? DEFAULT_CAPACITY);
 
     // Both meshes start invisible; update() shows the one matching the region.
     this.rain.mesh.visible = false;

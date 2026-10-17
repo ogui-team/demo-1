@@ -66,6 +66,7 @@ export class EditorMenu {
   private immutableBuiltinSpawnEntries: EditorSpawnEntry[] = [];
   private librarySpawnEntries: EditorSpawnEntry[] = [];
   private closePanelDispose: (() => void) | null = null;
+  private destroyFns: Array<() => void> = [];
   private itemSpawnService: ItemSpawnService | null = null;
   private previewRenderers = new Map<string, {
     scene: THREE.Scene;
@@ -977,13 +978,14 @@ export class EditorMenu {
       button.addEventListener('dragstart', (event) => {
         const type = (button as HTMLElement).getAttribute('data-type');
         if (!type) return;
-        event.dataTransfer?.setData('text/x-engine-spawn-type', type);
-        event.dataTransfer?.setData('text/x-engine-spawn-label', (button as HTMLElement).querySelector('span')?.textContent ?? type);
-        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy';
-        button.style.opacity = '0.5';
+        const dragEvent = event as DragEvent;
+        dragEvent.dataTransfer?.setData('text/x-engine-spawn-type', type);
+        dragEvent.dataTransfer?.setData('text/x-engine-spawn-label', (button as HTMLElement).querySelector('span')?.textContent ?? type);
+        if (dragEvent.dataTransfer) dragEvent.dataTransfer.effectAllowed = 'copy';
+        (button as HTMLElement).style.opacity = '0.5';
       });
       button.addEventListener('dragend', () => {
-        button.style.opacity = '1';
+        (button as HTMLElement).style.opacity = '1';
       });
       // Hover-animated previews: only the hovered entry keeps spinning.
       button.addEventListener('mouseenter', () => {

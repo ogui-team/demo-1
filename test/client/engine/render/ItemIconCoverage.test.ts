@@ -54,6 +54,19 @@ function extractAliasKeys(): string[] {
   return keys;
 }
 
+/** Mirror of `resolveFrameId`'s CATEGORY_FALLBACK chain, parsed from source. */
+function extractCategoryFallback(): [RegExp, string][] {
+  const pairs: [RegExp, string][] = [];
+  const re = /\[(\/.*?\/[a-z]*),\s*'([^']+)'\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(atlasSource)) !== null) {
+    const [, pattern, frame] = m;
+    pairs.push([new RegExp(pattern.slice(1, -1)), frame]);
+  }
+  expect(pairs.length).toBeGreaterThan(5);
+  return pairs;
+}
+
 function extractCatalogIds(filePath: string, pattern: RegExp, minCount: number, known: string): string[] {
   const source = readFileSync(filePath, 'utf8');
   const ids = [...new Set([...source.matchAll(pattern)].map((match) => match[1]))];

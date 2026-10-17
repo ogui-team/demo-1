@@ -91,6 +91,29 @@ export const PHYSICS_CONSTANTS = {
   CLIENT_DESYNC_WARNING_STREAK: 8, // frames before warning triggers
 } as const;
 
+/**
+ * Castle repair resource ID — credits gathered castle stone to gather quests.
+ * Shared so client and server agree on the resource string.
+ */
+export const CASTLE_REPAIR_RESOURCE_ID = 'castle_stone';
+
+/**
+ * Plant X resource ID — credits gathered plant resource to gather quests.
+ * Shared so client and server agree on the resource string.
+ */
+export const PLANT_X_RESOURCE_ID = 'plant_x';
+
+/**
+ * Castle fragment spawn positions — authoritative spawn points for the
+ * flying tower fragments in the castle repair quest. Shared so client
+ * proximity checks and server visit validation use the same coordinates.
+ */
+export const CASTLE_REPAIR_FRAGMENT_POSITIONS: readonly { readonly x: number; readonly y: number; readonly z: number }[] = [
+  { x: 48, y: 2, z: 120 },
+  { x: 52, y: 2, z: 118 },
+  { x: 44, y: 2, z: 114 },
+];
+
 export type PhysicsConstantsType = typeof PHYSICS_CONSTANTS;
 
 /**
