@@ -1,0 +1,30 @@
+// @deprecated — re-export shim kept for backward compatibility.
+// Canonical implementation lives in SystemContract.ts; new imports should
+// target SystemContract directly.
+export {
+  bindSystemContext,
+  createNetworkFacade,
+  createReplicationFacade,
+  createSystemAccessProxy,
+  deriveSystemCapabilities,
+  deriveSystemDebugState,
+  ensureEngineSystemContract,
+  enforceSystemDisposeContract,
+  getBoundSystemContext,
+  type EngineEvent,
+  type GameplayCommand,
+  type NetworkFacade,
+  type ReplicationFacade,
+  type SystemCapabilities,
+  type SystemContext,
+  type SystemContextSystems,
+  type EngineSystem,
+  type ContractEntry,
+  type IEngineLogger,
+  NULL_ENGINE_LOGGER,
+  setCorridorLogger,
+  getCorridorLogger,
+  markBootstrapComplete,
+  resetCorridorBootstrapState,
+  markCorridorProxy,
+} from './SystemContract';

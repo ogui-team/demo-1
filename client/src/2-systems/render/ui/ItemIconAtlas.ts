@@ -135,6 +135,8 @@ const ITEM_IDS = [
   'frontier_elixir',
   'stamina_tonic',
   'antivenin',
+  'antidote_vial',
+  'sunwell_water',
   'bandage',
   'drift_bomb_device',
   'debug_fireball',
