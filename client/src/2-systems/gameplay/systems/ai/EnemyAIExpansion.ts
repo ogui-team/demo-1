@@ -575,10 +575,56 @@ export class AdvancedEnemyAI {
   }
 
   private _playSound(a: AdvancedAgent, key: keyof Required<AdvancedAgentConfig>['sounds'], pos: Vector3): void {
-    const soundKey = a.config.sounds[key];
-    if (this.audio && soundKey) {
-      this.audio.playAt(soundKey, pos, { category: 'enemy', entityId: a.entityId });
+    if (!this.audio) return;
+
+    const baseByType: Record<EnemyType, number> = {
+      [EnemyType.ZOMBIE]:   110,
+      [EnemyType.CRAWLER]:  160,
+      [EnemyType.GHOST]:    220,
+      [EnemyType.SHOOTER]:  140,
+      [EnemyType.AMBUSHER]: 180,
+    };
+    const base = baseByType[a.config.type] ?? 130;
+    const jitter = 1 + (Math.random() - 0.5) * 0.15;
+
+    let frequency = base;
+    let durationMs = 400;
+    let volume = 0.5;
+
+    switch (key) {
+      case 'idle':
+        frequency = base * 0.85;
+        durationMs = 900;
+        volume = 0.35;
+        break;
+      case 'chase':
+        frequency = base * 1.15;
+        durationMs = 350;
+        volume = 0.5;
+        break;
+      case 'attack':
+        frequency = base * 1.45;
+        durationMs = 220;
+        volume = 0.75;
+        break;
+      case 'death':
+        frequency = base * 0.65;
+        durationMs = 1200;
+        volume = 0.65;
+        break;
+      case 'alert':
+        frequency = base * 1.75;
+        durationMs = 300;
+        volume = 0.6;
+        break;
     }
+
+    this.audio.playToneAt(frequency * jitter, { x: pos.x, y: pos.y, z: pos.z }, {
+      category: 'enemy',
+      volume,
+      durationMs,
+      entityId: a.entityId,
+    });
   }
 
   private _dist(a: Vector3, b: Vector3): number {

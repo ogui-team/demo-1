@@ -249,8 +249,7 @@ export class GameAudioManager {
   }
 
   // Synthesized ambient drone handles (used when Tone.js is unavailable)
-  private ambientDroneNodes: { osc: OscillatorNode; gain: GainNode }[] = [];
-  private ambientDroneCtx: AudioContext | null = null;
+  private ambientDroneNodes: { id: string; stop: () => void }[] = [];
 
   playMusic(trackId: string): void {
     const track = this.tracks.get(trackId);
@@ -280,8 +279,6 @@ export class GameAudioManager {
       }
       return;
     }
-
-    // No Tone.js and no soundKey — synthesize a relaxing ambient drone using raw Web Audio
     this._startAmbientDrone(track.volume ?? 0.25);
   }
 
@@ -535,68 +532,55 @@ export class GameAudioManager {
   }
 
   /**
-   * Synthesize a soft ambient drone directly with the Web Audio API.
-   * Layered detuned sine oscillators with slow LFO volume modulation — produces
-   * a relaxing, gently evolving pad without any external library.
+   * Synthesize a soft ambient drone directly through the AudioEngine.
+   * Layered detuned sine oscillators — produces a relaxing, gently evolving pad
+   * without any external library, routed through the `ambient` category so it
+   * participates in voice budgeting and mixing.
    */
   private _startAmbientDrone(targetVolume: number): void {
-    const ctx = (this.audioEngine as any).ctx as AudioContext | undefined;
-    if (!ctx) return;
-    this.ambientDroneCtx = ctx;
-
-    // F2 major7 chord as drone: F2, A2, C3, E3 with slight detuning per layer
     const baseFreqs = [87.31, 110.00, 130.81, 164.81]; // F2, A2, C3, E3
-    const masterGain = ctx.createGain();
-    masterGain.gain.value = 0;
-    masterGain.connect(ctx.destination);
+    const master = this.mixer.muted ? 0 : this.mixer.master * this.mixer.music;
+    const volume = clamp01(targetVolume * master);
 
-    // Slow fade-in over 4 seconds
-    masterGain.gain.setTargetAtTime(targetVolume * (this.mixer.muted ? 0 : this.mixer.master * this.mixer.music), ctx.currentTime, 4.0);
-
-    for (let i = 0; i < baseFreqs.length; i++) {
+    for (let i = 0; i < baseFreqs.length; i += 1) {
       const baseF = baseFreqs[i];
-      // Two detuned sines per note for a lush beating effect
       for (const detune of [-3, +3]) {
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.value = baseF * Math.pow(2, detune / 1200);
-
-        const gain = ctx.createGain();
-        // Each partial gets a soft LFO on volume for organic movement
-        const lfo = ctx.createOscillator();
-        const lfoGain = ctx.createGain();
-        lfo.type = 'sine';
-        lfo.frequency.value = 0.05 + i * 0.017; // very slow, different per partial
-        lfoGain.gain.value = 0.08;
-        lfo.connect(lfoGain);
-        lfoGain.connect(gain.gain);
-        lfo.start();
-
-        gain.gain.value = 0.18 - i * 0.03; // higher partials softer
-        osc.connect(gain);
-        gain.connect(masterGain);
-        osc.start();
-
-        this.ambientDroneNodes.push({ osc, gain });
+        const handle = this.audioEngine.playToneAt(baseF * Math.pow(2, detune / 1200), { x: 0, y: 0, z: 0 }, {
+          category: 'ambient',
+          loop: true,
+          volume: 0.09 - i * 0.015,
+          waveform: 'sine',
+          maxDist: 999,
+          pitchJitter: 0,
+        });
+        if (handle) {
+          this.ambientDroneNodes.push({ id: handle.id, stop: () => handle.stop() });
+        }
       }
     }
+
+    this._applyMixerState();
   }
 
   private _stopAmbientDrone(): void {
-    const ctx = this.ambientDroneCtx;
-    for (const { osc, gain } of this.ambientDroneNodes) {
-      try {
-        // Fade out before stopping to avoid clicks
-        if (ctx) {
-          gain.gain.setTargetAtTime(0, ctx.currentTime, 0.5);
-          osc.stop(ctx.currentTime + 2.0);
-        } else {
-          osc.stop();
-        }
-      } catch (_) {}
+    for (const { stop } of this.ambientDroneNodes) {
+      stop();
     }
     this.ambientDroneNodes = [];
-    this.ambientDroneCtx = null;
+  }
+
+  playWind(position: { x: number; y: number; z: number }, intensity = 0.5): string | null {
+    const handle = this.audioEngine.playWind(position, { intensity });
+    if (!handle) return null;
+    this.activeHandles.set(handle.id, handle);
+    return handle.id;
+  }
+
+  playLightning(position: { x: number; y: number; z: number }, intensity = 0.7): string | null {
+    const handle = this.audioEngine.playLightning(position, { intensity });
+    if (!handle) return null;
+    this.activeHandles.set(handle.id, handle);
+    return handle.id;
   }
 
   private _applyMixerState(): void {

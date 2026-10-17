@@ -1848,6 +1848,20 @@ export interface GameEvents {
     quests: QuestView[];
     millisUntilDailyReset?: number;
   };
+
+  /** Server-pushed audio event to play locally (footstep, wind, lightning, music swap, ambient). */
+  AUDIO_EVENT: {
+    type: 'ambient_start' | 'ambient_stop' | 'wind' | 'lightning' | 'footstep' | 'music_swap' | 'music_stop';
+    soundKey?: string;
+    category?: 'music' | 'ambient' | 'weapon' | 'ui' | 'footstep' | 'enemy' | 'system';
+    position?: { x: number; y: number; z: number };
+    volume?: number;
+    loop?: boolean;
+    durationMs?: number;
+    entityId?: string;
+    trackId?: string;
+    timestamp: number;
+  };
 }
 
 export type {

@@ -274,6 +274,32 @@ export class AudioEngine {
     });
   }
 
+  playWind(position: { x: number; y: number; z: number }, opts: { intensity?: number; durationMs?: number } = {}): SoundHandle | null {
+    const intensity = Math.max(0, Math.min(1, opts.intensity ?? 0.5));
+    const duration = Math.max(100, Math.min(5000, opts.durationMs ?? 2000));
+    const base = 60 + intensity * 60;
+    return this.playToneAt(base, position, {
+      category: 'ambient',
+      volume: 0.15 + intensity * 0.25,
+      durationMs: duration,
+      waveform: 'sawtooth',
+      maxDist: 60,
+      pitchJitter: 0,
+    });
+  }
+
+  playLightning(position: { x: number; y: number; z: number }, opts: { intensity?: number } = {}): SoundHandle | null {
+    const intensity = Math.max(0, Math.min(1, opts.intensity ?? 0.7));
+    return this.playToneAt(400 + intensity * 600, position, {
+      category: 'weapon',
+      volume: 0.5 + intensity * 0.5,
+      durationMs: 80 + intensity * 120,
+      waveform: 'square',
+      maxDist: 100,
+      pitchJitter: 0,
+    });
+  }
+
   stopAll(category?: SoundCategory): void {
     for (const [id, handle] of this.activeSounds) {
       if (!category || handle.category === category) {
