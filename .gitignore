@@ -1,6 +1,7 @@
 node_modules
 dist/*
 dist
+dist-bundle/
 .tmp/*
 *.log
 tmp/*
@@ -31,12 +32,19 @@ build/
 coverage/
 vitest-report.log
 
-# Runtime/temp files
-tmp/
-*.log
-*.tmp
-*.pid
-*.seed
+# Scratch / audit artifacts (solo-dev noise)
+*.out
+*.out.*
+HANDOVER_*.md
+arch_final.out
+doctrine_final.out
+typecheck*.out
+npm-install.out
+server-build.log
+tmp-*.log
+tmp-*.json
+tmp-subsystems-scorecard.log
+*.log.tmp
 
 # Local game saves and runtime metrics
 data/inventories/*.json

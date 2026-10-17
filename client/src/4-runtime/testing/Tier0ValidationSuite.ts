@@ -453,21 +453,21 @@ export class Tier0ValidationSuite {
   private testTier0ESystemLifecycle(): void {
     console.log('\n♻️ Testing Tier 0E: System Lifecycle Enforcement');
 
-    // Test 0E.1: SystemHealthCorridor exists
-    this.addTest('0E', '0E.1: SystemHealthCorridor implemented', async () => {
+    // Test 0E.1: SystemContract exists (formerly SystemHealthCorridor shim)
+    this.addTest('0E', '0E.1: SystemContract implemented', async () => {
       try {
-        const module = await import('../../1-kernel/core/SystemHealthCorridor');
+        const module = await import('../../1-kernel/core/SystemContract');
         
         const hasEnforcer = typeof module.enforceSystemDisposeContract === 'function' || 
                            typeof module.ensureEngineSystemContract === 'function';
         
         if (!hasEnforcer) {
-          throw new Error('SystemHealthCorridor enforcement not found');
+          throw new Error('SystemContract enforcement not found');
         }
         
         return { 
           passed: true, 
-          message: 'SystemHealthCorridor available for system enforcement' 
+          message: 'SystemContract available for system enforcement' 
         };
       } catch (e) {
         return { passed: false, message: String(e) };

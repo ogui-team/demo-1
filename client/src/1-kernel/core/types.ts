@@ -859,6 +859,7 @@ export interface GameEvents {
     locallyFired: boolean;
   };
 
+<<<<<<< HEAD
   /** A skill cast was resolved by the server. */
   skillCastResolved: {
     entityId:  EntityID;
@@ -868,6 +869,8 @@ export interface GameEvents {
     locallyFired: boolean;
   };
 
+=======
+>>>>>>> sprint/visuals-mesh-2
   /** A tropical horror skill was activated. */
   SKILL_ACTIVATION: {
     skillId: string;
@@ -1711,6 +1714,7 @@ export interface GameEvents {
     source: string;
     systemId: string;
   };
+<<<<<<< HEAD
   /** A projectile was spawned by the ProjectileSystem. */
   PROJECTILE_SPAWNED: {
     shooterId: string;
@@ -1731,6 +1735,8 @@ export interface GameEvents {
     damage: number;
     damageType: string;
   };
+=======
+>>>>>>> sprint/visuals-mesh-2
 
   /** A projectile expired (lifetime reached or destroyed). */
   PROJECTILE_EXPIRED: {
@@ -1738,6 +1744,7 @@ export interface GameEvents {
     blueprintId: string;
     ownerId: string;
   };
+<<<<<<< HEAD
 
   /** A projectile spawned cluster sub-projectiles. */
   PROJECTILE_CLUSTER: {
@@ -1871,6 +1878,8 @@ export interface GameEvents {
     trackId?: string;
   timestamp: number;
 };
+=======
+>>>>>>> sprint/visuals-mesh-2
 }
 
 export type {

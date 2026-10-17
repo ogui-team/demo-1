@@ -362,6 +362,27 @@ export const SKILL_DEFINITIONS: readonly SkillDefinitionEntry[] = [
     delivery: { type: 'projectile', projectileSpeed: 32, projectileRadius: 0.5, projectileCount: 2 },
     maxLevel: 140,
   },
+  {
+    id: 'shield-bash' as SkillId,
+    tags: ['vanguard', 'melee', 'control'],
+    base: { castTimeMs: 600, manaCost: 25, cooldownMs: 4000, damage: 35, range: 4 },
+    delivery: { type: 'area', areaRadius: 3, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'volley-shot' as SkillId,
+    tags: ['ranger', 'projectile', 'area'],
+    base: { castTimeMs: 900, manaCost: 30, cooldownMs: 6000, damage: 25, range: 45 },
+    delivery: { type: 'projectile', projectileSpeed: 26, projectileRadius: 0.5, projectileCount: 5 },
+    maxLevel: 140,
+  },
+  {
+    id: 'arcane-barrage' as SkillId,
+    tags: ['arcanist', 'fire', 'area'],
+    base: { castTimeMs: 1100, manaCost: 45, cooldownMs: 8000, damage: 55, range: 35 },
+    delivery: { type: 'area', areaRadius: 7, durationMs: 0 },
+    maxLevel: 140,
+  },
     maxLevel: 140,
   },
 ];
@@ -1042,7 +1063,7 @@ export function createTomeInstance(
     tier === 'legendary' ? 100 : tier === 'epic' ? 70 : tier === 'rare' ? 40 : 1,
   );
 
-  return {
+  const tome: TomeInstance = {
     instanceId: `tome_${Date.now()}_${Math.floor(rng() * 1000000)}`,
     itemId,
     tomeTag: tag,
@@ -1051,9 +1072,10 @@ export function createTomeInstance(
     maxEnhancement,
     colorTint,
     minCharacterLevel,
-    ...(previousOwner !== undefined ? { previousOwner } : {}),
     acquiredAt: Date.now(),
-  } as unknown as TomeInstance;
+    ...(previousOwner !== undefined ? { previousOwner } : {}),
+  };
+  return tome;
 }
 
 /**

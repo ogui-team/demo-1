@@ -64,6 +64,24 @@ export const ITEM_CATALOG: CatalogItem[] = [
     description: 'Instantly restores 10 HP.', stats: { heal: 10 },
     color: '#3a1020', symbol: 'STM',
   },
+  {
+    id: 'mana_potion_sm', label: 'Mana Potion', type: 'consumable',
+    gridW: 1, gridH: 2, maxStack: 3,
+    description: 'Restores 30 MP.', stats: { mana: 30 },
+    color: '#082e2e', symbol: 'MP',
+  },
+  {
+    id: 'antidote_vial', label: 'Antidote Vial', type: 'consumable',
+    gridW: 1, gridH: 1, maxStack: 2,
+    description: 'Cures poison and disease.', stats: { cleanse: 1 },
+    color: '#1e3a1e', symbol: 'AD',
+  },
+  {
+    id: 'sunwell_water', label: "Sunwell Water", type: 'consumable',
+    gridW: 1, gridH: 1, maxStack: 5,
+    description: 'A sip from the Sunwell. +10% max HP for 5 minutes.', stats: { hp_pct: 10 },
+    color: '#06b6d4', symbol: 'SW',
+  },
 
   // ── Weapons ──────────────────────────────────────────────────────────────
   // `equipment: 'weapon'` on every one of these, for the same reason the armor
