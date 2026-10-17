@@ -1,0 +1,42 @@
+{
+  "name": "Sunwell Campfire",
+  "entityType": "Prefab_Prop",
+  "color": 16755200,
+  "networked": false,
+  "collider": { "shape": "box", "size": { "width": 1.0, "height": 0.5, "depth": 1.0 }, "isStatic": true },
+  "compositeMesh": [
+    { "type": "box", "color": "#3e2723", "scale": [0.45, 0.14, 0.45], "position": [-0.55, 0.12, -0.55] },
+    { "type": "box", "color": "#3e2723", "scale": [0.45, 0.14, 0.45], "position": [0.55, 0.12, -0.55] },
+    { "type": "box", "color": "#3e2723", "scale": [0.45, 0.14, 0.45], "position": [-0.55, 0.12, 0.55] },
+    { "type": "box", "color": "#3e2723", "scale": [0.45, 0.14, 0.45], "position": [0.55, 0.12, 0.55] },
+    { "type": "box", "color": "#5d4037", "scale": [0.14, 0.14, 0.9], "position": [-0.42, 0.26, 0] },
+    { "type": "box", "color": "#5d4037", "scale": [0.14, 0.14, 0.9], "position": [0.42, 0.26, 0] },
+    { "type": "box", "color": "#5d4037", "scale": [0.9, 0.14, 0.14], "position": [0, 0.26, -0.42] },
+    { "type": "box", "color": "#5d4037", "scale": [0.9, 0.14, 0.14], "position": [0, 0.26, 0.42] },
+    { "type": "sphere", "color": "#ffcc66", "scale": [0.28, 0.28, 0.28], "position": [0, 0.42, 0], "animation": "float" }
+  ],
+  "components": [
+    {
+      "name": "light",
+      "data": {
+        "type": "point",
+        "color": 16755200,
+        "intensity": 2.4,
+        "distance": 12,
+        "decay": 2,
+        "castShadow": true,
+        "shadowBias": -0.0005,
+        "shadowRadius": 2
+      }
+    }
+  ],
+  "tags": ["campfire", "fire", "light", "fixture", "camp"],
+  "metadata": {
+    "editorMetadata": {
+      "category": "FX",
+      "displayName": "Sunwell Campfire",
+      "description": "Campfire with a point light. Editor-placable for camps and spawns.",
+      "tags": ["campfire", "fire", "light", "camp"]
+    }
+  }
+}

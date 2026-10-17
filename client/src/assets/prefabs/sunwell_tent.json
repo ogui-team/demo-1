@@ -1,0 +1,22 @@
+{
+  "name": "Sunwell Camp Tent",
+  "entityType": "Prefab_Structure",
+  "color": 14737632,
+  "networked": false,
+  "collider": { "shape": "box", "size": { "width": 2.2, "height": 1.6, "depth": 2.2 }, "isStatic": true },
+  "compositeMesh": [
+    { "type": "box", "color": "#3e2723", "scale": [3.0, 0.12, 3.0], "position": [0, 0.06, 0] },
+    { "type": "cylinder", "color": "#5d4037", "scale": [0.07, 0.07, 2.6], "position": [0, 1.35, 0] },
+    { "type": "box", "color": "#4e342e", "scale": [2.6, 1.15, 2.6], "position": [0, 1.18, 0] },
+    { "type": "box", "color": "#3e2723", "scale": [0.62, 0.55, 0.22], "position": [0, 0.72, 1.32] }
+  ],
+  "tags": ["tent", "shelter", "structure", "camp"],
+  "metadata": {
+    "editorMetadata": {
+      "category": "Structures_Set",
+      "displayName": "Sunwell Camp Tent",
+      "description": "Canvas camp tent for the Sunwell meadow spawn camp. Editor-placable.",
+      "tags": ["tent", "shelter", "structure", "camp"]
+    }
+  }
+}

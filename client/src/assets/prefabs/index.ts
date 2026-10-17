@@ -59,6 +59,8 @@ import woodenFenceGate from './prop_wooden_fence_gate.json';
 import woodenWell from './prop_wooden_well.json';
 import torchStanding from './prop_torch_standing.json';
 import torchWall from './prop_torch_wall.json';
+import sunwellTent from './sunwell_tent.json';
+import sunwellCampfire from './sunwell_campfire.json';
 import { TROPICAL_HORROR_PREFABS } from './tropical_horror_prefabs';
 import { TEMPLE_PREFABS } from './temple_prefabs';
 
