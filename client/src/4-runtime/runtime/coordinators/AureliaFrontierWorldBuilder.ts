@@ -295,6 +295,11 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     map: waterTex,
   });
 
+  // ── Throne Room materials ────────────────────────────────────────────────
+  const throneGoldMaterial = material(0xd4af37);
+  const throneRedMaterial = material(0x8b0000);
+  const carpetMaterial = material(0x5a0a0a);
+
   const blockers: Blocker[] = [];
   // The built geometry only — see `addCollider`. Half-extents, because the
   // collision hash and the collision authority both speak half-extents, and
@@ -787,6 +792,91 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   citadelRoot.add(citadelLabel);
   // Tagged after construction so `traverse` sees every citadel mesh.
   tagStaticLevelCategory(citadelRoot, 'Crownspire Citadel');
+
+  // ── Throne Room: King Aldric's audience chamber inside the keep ──────────
+  //
+  // Placed inside the inner hall (z ≈ -32), so the player walks through the
+  // citadel gate, down the hall, and meets the King on his dais. The throne
+  // sits on a raised plinth so the King reads above the room even at a distance.
+  //
+  // PARENTED INTO citadelRoot so the whole citadel (exterior + throne room)
+  // shares one teardown lifecycle: `clearActiveLevelHelper` disposes every
+  // geometry and material under it, including the throne and carpet.
+  //
+  // Y IS READ, NEVER AUTHORED. The dais top sits on the keep floor (y = 0 in
+  // citadel space), so the throne reads as standing on the same stone the
+  // player walks on.
+  await report('Furnishing the throne room', 0.61);
+  const throneDais = new THREE.Group();
+  throneDais.name = 'throne_dais';
+  throneDais.position.set(0, 0, -40);
+  citadelRoot.add(throneDais);
+
+  // Dais plinth: one wide stone slab, raised a step above the hall floor.
+  const dais = new THREE.Mesh(new THREE.BoxGeometry(14, 0.6, 10), stoneMaterial);
+  dais.name = 'throne_dais_plinth';
+  dais.position.set(0, 0.3, 0);
+  dais.castShadow = true;
+  dais.receiveShadow = true;
+  setRaycastLayers(dais, ['world', 'noninteractive']);
+  throneDais.add(dais);
+
+  // Throne: high back, armrests, seat. Boxy silhouette like the avatars and
+  // NPCs, so it reads as the same world — just scaled up for a monarch.
+  const throne = new THREE.Group();
+  throne.name = 'throne';
+  throne.position.set(0, 0, 1);
+  throneDais.add(throne);
+
+  const throneBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.6, 0.5), throneGoldMaterial);
+  throneBack.name = 'throne_back';
+  throneBack.position.set(0, 1.43, -0.35);
+  throneBack.castShadow = true;
+  throneBack.receiveShadow = true;
+  setRaycastLayers(throneBack, ['world', 'noninteractive']);
+  throne.add(throneBack);
+
+  const throneSeat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.5, 2.4), throneRedMaterial);
+  throneSeat.name = 'throne_seat';
+  throneSeat.position.set(0, 0.75, 0.3);
+  throneSeat.castShadow = true;
+  throneSeat.receiveShadow = true;
+  setRaycastLayers(throneSeat, ['world', 'noninteractive']);
+  throne.add(throneSeat);
+
+  for (const ox of [-1.2, 1.2]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 1.8), throneGoldMaterial);
+    arm.name = `throne_armrest_${ox > 0 ? 'right' : 'left'}`;
+    arm.position.set(ox, 0.95, 0.3);
+    arm.castShadow = true;
+    arm.receiveShadow = true;
+    setRaycastLayers(arm, ['world', 'noninteractive']);
+    throne.add(arm);
+  }
+
+  // Red carpet: runner from the hall entrance to the dais steps.
+  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 34), carpetMaterial);
+  carpet.name = 'throne_carpet';
+  carpet.position.set(0, 0.01, -17);
+  carpet.rotation.x = -Math.PI / 2;
+  carpet.receiveShadow = true;
+  setRaycastLayers(carpet, ['world', 'noninteractive']);
+  citadelRoot.add(carpet);
+
+  // Carpet edge rails: thin borders so the carpet reads as a laid runner,
+  // not a painted stripe.
+  for (const ox of [-0.8, 0.8]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.05, 34), stoneDarkMaterial);
+    rail.name = `throne_carpet_rail_${ox > 0 ? 'right' : 'left'}`;
+    rail.position.set(ox, 0.06, -17);
+    rail.rotation.x = -Math.PI / 2;
+    setRaycastLayers(rail, ['world', 'noninteractive']);
+    citadelRoot.add(rail);
+  }
+
+  const throneLabel = createLabelSprite('THRONE ROOM', '#d4af37', 14);
+  throneLabel.position.set(0, 4.2, -40);
+  citadelRoot.add(throneLabel);
 
   // ── Verdant Hollow: the forest faction tree fort ─────────────────────────
   await report('Raising the Verdant Hollow', 0.6);
@@ -1352,6 +1442,31 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
     const isBoard = npc.id === SUNWELL_BOARD_NPC_ID;
 
+    // Shared blocky body for every figure NPC — same silhouette the player
+    // uses, so an NPC reads as the same kind of body.
+    const legHeight = 0.72;
+    const torsoHeight = 0.78;
+    const body = new THREE.Group();
+    body.position.set(0, 0, 0);
+
+    for (const ox of [-0.16, 0.16]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, legHeight, 0.24), npcMaterial);
+      leg.position.set(ox, legHeight * 0.5, 0);
+      leg.castShadow = true;
+      setRaycastLayers(leg, ['world', 'noninteractive']);
+      body.add(leg);
+    }
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.58, torsoHeight, 0.34), npcAccentMaterial);
+    torso.position.set(0, legHeight + torsoHeight * 0.5, 0);
+    torso.castShadow = true;
+    setRaycastLayers(torso, ['world', 'noninteractive']);
+    body.add(torso);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), material(0xd8b48c));
+    head.position.set(0, legHeight + torsoHeight + 0.17, 0);
+    head.castShadow = true;
+    setRaycastLayers(head, ['world', 'noninteractive']);
+    body.add(head);
+
     if (isBoard) {
       // A notice board IS a board on posts, so it is built as one rather than as
       // an abstract marker: two posts, a panel, a pitched cap. A player who walks
@@ -1378,47 +1493,10 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       setRaycastLayers(cap, ['world', 'noninteractive']);
       stand.add(cap);
 
-      // A collider, and a SMALL one. `placeOnTerrain` documents why this matters:
-      // a player capsule standing inside a collider box reads `dx === 0 && dz === 0`
-      // for every escape candidate until it is clear by `halfExtent + radius`, so
-      // an oversized box is a soft-lock rather than a subtle one. The board is
-      // thin, so its collider is too.
       addBlocker(npc.x, base + 1.4, npc.z, 2.2, 2.8, 0.5);
-    } else {
-      // The smith, as a figure. Proportioned from `MODEL_PROFILES` in
-      // `AvatarBuilder` — the same blocky silhouette the player and every remote
-      // player already uses, so an NPC standing next to a player reads as the same
-      // kind of body. Built from primitives rather than `createAvatarGroup` for
-      // the shared-geometry reason above, and because `createAvatarGroup` tags
-      // every descendant `playerModel = true`, which would put an NPC into the
-      // player raycast path.
-      const legHeight = 0.72;
-      const torsoHeight = 0.78;
-      const body = new THREE.Group();
-      body.position.set(0, 0, 0);
-
-      for (const ox of [-0.16, 0.16]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, legHeight, 0.24), npcMaterial);
-        leg.position.set(ox, legHeight * 0.5, 0);
-        leg.castShadow = true;
-        setRaycastLayers(leg, ['world', 'noninteractive']);
-        body.add(leg);
-      }
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.58, torsoHeight, 0.34), npcAccentMaterial);
-      torso.position.set(0, legHeight + torsoHeight * 0.5, 0);
-      torso.castShadow = true;
-      setRaycastLayers(torso, ['world', 'noninteractive']);
-      body.add(torso);
-
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), material(0xd8b48c));
-      head.position.set(0, legHeight + torsoHeight + 0.17, 0);
-      head.castShadow = true;
-      setRaycastLayers(head, ['world', 'noninteractive']);
-      body.add(head);
-
+    } else if (npc.id === SUNWELL_SMITH_NPC_ID) {
       // An anvil beside him, because a smith standing next to nothing is a
-      // question and a smith standing next to an anvil is an answer. Two boxes:
-      // the base and the waist.
+      // question and a smith standing next to an anvil is an answer.
       const anvilBase = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.3, 0.5), npcMaterial);
       anvilBase.position.set(1.2, 0.15, 0.3);
       anvilBase.castShadow = true;
@@ -1431,8 +1509,61 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       body.add(anvilWaist);
 
       stand.add(body);
-      // Torso only — a full-body collider would be a box the player has to escape,
-      // and the quest ring is proximity on the AUTHORITY side, not a wall.
+      addBlocker(npc.x, base + 0.9, npc.z, 0.9, 1.8, 0.6);
+    } else {
+      // Generic NPC body for king, guard, merchant, warden — each gets a
+      // silhouette tell on top of the shared blocky frame.
+      if (npc.id === 'npc_castle_king') {
+        // King Aldric: a thin gold circlet on the brow and a deeper red torso.
+        const circlet = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.4), throneGoldMaterial);
+        circlet.position.set(0, 0.72 + 0.78 + 0.15, 0);
+        circlet.castShadow = true;
+        setRaycastLayers(circlet, ['world', 'noninteractive']);
+        body.add(circlet);
+        const robeHem = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.4, 0.52), throneRedMaterial);
+        robeHem.position.set(0, 0.72 + 0.78 + 0.22, 0);
+        robeHem.castShadow = true;
+        setRaycastLayers(robeHem, ['world', 'noninteractive']);
+        body.add(robeHem);
+      } else if (npc.id === 'npc_castle_guard') {
+        // Castle Guard: a helm and a spear planted beside him.
+        const helm = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.38), stoneDarkMaterial);
+        helm.position.set(0, 0.72 + 0.78 + 0.19, 0);
+        helm.castShadow = true;
+        setRaycastLayers(helm, ['world', 'noninteractive']);
+        body.add(helm);
+        const spear = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.4, 0.08), npcMaterial);
+        spear.position.set(-0.5, 1.4, -0.1);
+        spear.castShadow = true;
+        setRaycastLayers(spear, ['world', 'noninteractive']);
+        body.add(spear);
+      } else if (npc.id === 'npc_sunwell_merchant') {
+        // Sunwell Merchant: a waist apron and a small scale on a counter.
+        const apron = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.5, 0.42), throneRedMaterial);
+        apron.position.set(0, 0.72 + 0.39, 0);
+        apron.castShadow = true;
+        setRaycastLayers(apron, ['world', 'noninteractive']);
+        body.add(apron);
+        const scale = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.2), npcAccentMaterial);
+        scale.position.set(0.6, 0.72 + 0.15, 0.1);
+        scale.castShadow = true;
+        setRaycastLayers(scale, ['world', 'noninteractive']);
+        body.add(scale);
+      } else if (npc.id === 'skyclasp_warden') {
+        // Skyclasp Warden: a cloak draped over the shoulders and a lantern.
+        const cloak = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.5, 0.2), stoneMaterial);
+        cloak.position.set(0, 0.72 + 0.39, -0.15);
+        cloak.castShadow = true;
+        setRaycastLayers(cloak, ['world', 'noninteractive']);
+        body.add(cloak);
+        const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 0.18), throneGoldMaterial);
+        lantern.position.set(0.5, 0.72 + 0.45, 0);
+        lantern.castShadow = true;
+        setRaycastLayers(lantern, ['world', 'noninteractive']);
+        body.add(lantern);
+      }
+
+      stand.add(body);
       addBlocker(npc.x, base + 0.9, npc.z, 0.9, 1.8, 0.6);
     }
 

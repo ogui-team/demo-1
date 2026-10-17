@@ -170,7 +170,7 @@ export const DUMMY_ENEMY_VARIANTS: Record<DummyEnemyVariantId, DummyEnemyVariant
   'rootscourge': {
     maxHealth: 130,
     moveSpeed: 1.50,
-    renderColor: 0x5a4a32,
+    renderColor: 0x2a4a1a,
     emissive: 0x241c10,
     emissiveIntensity: 0.72,
     hitFlash: 0xd8e8c8,

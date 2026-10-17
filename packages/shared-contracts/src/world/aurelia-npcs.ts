@@ -74,8 +74,8 @@ export interface AureliaNpc {
  * is radius 26 m at authored height 2.9, so anything in that ring reads as level
  * ground.
  */
-const SUNWELL_X = 178;
-const SUNWELL_Z = 128;
+export const SUNWELL_X = 178;
+export const SUNWELL_Z = 128;
 
 /**
  * Offset from the settlement centre.
@@ -156,6 +156,52 @@ export const AURELIA_NPCS: readonly AureliaNpc[] = [
     label: 'King Aldric',
     x: 0,
     z: 12,
+    interactRange: 9,
+  },
+  /**
+   * Skyclasp Warden — stands at the Skyclasp Sunspire waypoint (x:980, z:1180),
+   * the top of the floating island. Gives `quest_skyclasp_ascent`, which asks the
+   * player to climb to the island and stand where the obelisk stands.
+   *
+   * Placed at the waypoint's own coordinates so the visit objective can be
+   * completed by standing at the obelisk — which is exactly what the quest
+   * asks ("stand where it stands").
+   */
+  {
+    id: 'skyclasp_warden',
+    label: 'Skyclasp Warden',
+    x: 980,
+    z: 1180,
+    interactRange: 9,
+  },
+  /**
+   * Castle Guard — stands at the Crownspire Citadel gates (x:0, z:44), where the
+   * two citadel gates stand. The player meets him on the way to the King, and his
+   * ring sits outside the gate's own 6 m radius so the two don't overlap.
+   *
+   * Gates nothing yet — he is flavour for M6, a body the player can walk up to
+   * before the caravan quest chain exists.
+   */
+  {
+    id: 'npc_castle_guard',
+    label: 'Castle Guard',
+    x: 0,
+    z: 44,
+    interactRange: 9,
+  },
+  /**
+   * Sunwell Merchant — trades at Sunwell Meadow, near the bounty board and smith.
+   *
+   * Placed 12 m from the centre so his ring does not overlap the spawn point's
+   * auto-trigger radius — the same lesson the two existing Sunwell NPCs encode:
+   * an NPC the player spawns next to must be OUTSIDE every auto-trigger ring, or
+   * the first thing the mode does is open a panel the player did not ask for.
+   */
+  {
+    id: 'npc_sunwell_merchant',
+    label: 'Sunwell Merchant',
+    x: SUNWELL_X,
+    z: SUNWELL_Z - 12,
     interactRange: 9,
   },
 ];

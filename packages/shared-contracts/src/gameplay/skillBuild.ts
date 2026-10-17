@@ -284,6 +284,41 @@ export const SKILL_DEFINITIONS: readonly SkillDefinitionEntry[] = [
     delivery: { type: 'area', areaRadius: 8, durationMs: 0 },
     maxLevel: 140,
   },
+  {
+    id: 'titan-smash' as SkillId,
+    tags: ['titan', 'melee', 'area'],
+    base: { castTimeMs: 1200, manaCost: 50, cooldownMs: 10000, damage: 120, range: 8 },
+    delivery: { type: 'area', areaRadius: 6, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'colossus-stomp' as SkillId,
+    tags: ['titan', 'control', 'area'],
+    base: { castTimeMs: 1500, manaCost: 60, cooldownMs: 15000, damage: 40, range: 12 },
+    delivery: { type: 'area', areaRadius: 10, durationMs: 4000 },
+    maxLevel: 140,
+  },
+  {
+    id: 'shield-bash' as SkillId,
+    tags: ['vanguard', 'melee', 'control'],
+    base: { castTimeMs: 600, manaCost: 25, cooldownMs: 4000, damage: 35, range: 4 },
+    delivery: { type: 'area', areaRadius: 3, durationMs: 0 },
+    maxLevel: 140,
+  },
+  {
+    id: 'volley-shot' as SkillId,
+    tags: ['ranger', 'projectile', 'area'],
+    base: { castTimeMs: 900, manaCost: 30, cooldownMs: 6000, damage: 25, range: 45 },
+    delivery: { type: 'projectile', projectileSpeed: 26, projectileRadius: 0.5, projectileCount: 5 },
+    maxLevel: 140,
+  },
+  {
+    id: 'arcane-barrage' as SkillId,
+    tags: ['arcanist', 'fire', 'area'],
+    base: { castTimeMs: 1100, manaCost: 45, cooldownMs: 8000, damage: 55, range: 35 },
+    delivery: { type: 'area', areaRadius: 7, durationMs: 0 },
+    maxLevel: 140,
+  },
 ];
 
 export function resolveSkillDefinition(skillId: SkillId): SkillDefinitionEntry | null {

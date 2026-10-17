@@ -2690,7 +2690,7 @@ let geometry!: THREE.BufferGeometry;
     // dropped unread. `Engine.random.next()` is consumed either way so the sampling
     // cadence is unchanged â€” moving the draw earlier must not shift which frames log.
     const shouldLogSync = Engine.random.next() < 0.016;
-    const samplePositions: Array<[EntityHandle, [number, number, number]]> = shouldLogSync ? [] : [];
+    const samplePositions: Array<[EntityHandle, [number, number, number]]> = [];
 
     // Iterate through all tracked meshes and update positions from kernel
     for (const [handle, mesh] of this.meshMap.entries()) {

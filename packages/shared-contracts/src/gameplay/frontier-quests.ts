@@ -284,7 +284,7 @@ export const FRONTIER_ISLAND_PROBE: readonly QuestDefinition[] = [
     cadence: 'once',
     chains: false,
     tier: 0,
-    objectives: [{ kind: 'visit', npcId: 'skyclasp_obelisk', required: 1 }],
+    objectives: [{ kind: 'visit', npcId: 'skyclasp_warden', required: 1 }],
     rewards: {
       gold: 120,
       items: [{ itemId: 'charm_ancient_sigil', count: 1 }],
@@ -348,12 +348,60 @@ export const CASTLE_KING_QUESTS: readonly QuestDefinition[] = [
   },
 ];
 
+/**
+ * Town NPC quests — Castle Guard and Sunwell Merchant hand out small jobs
+ * that teach the player the waypoint network and the caravan route.
+ *
+ * chains: false on both — they are side content, not gated behind the King.
+ */
+export const TOWN_NPC_QUESTS: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_guard_introduction',
+    title: 'The Gates Keep Watch',
+    summary:
+      'The Castle Guard stands at the keep\'s gates and has seen every '
+      + 'traveler who has passed through. Report to him and learn what '
+      + 'lies beyond the walls.',
+    giverNpcId: 'npc_castle_guard',
+    cadence: 'once',
+    chains: false,
+    tier: 0,
+    objectives: [{ kind: 'visit', npcId: 'npc_castle_guard', required: 1 }],
+    rewards: {
+      gold: 50,
+      items: [{ itemId: 'health_potion_sm', count: 1 }],
+      weaponPlusTierSteps: 0,
+      xp: 75,
+    },
+  },
+  {
+    id: 'frontier_merchant_supplies',
+    title: "Sunwell's Provisions",
+    summary:
+      'The Sunwell Merchant trades at the meadow, near the bounty board. '
+      + 'He keeps a ledger of every caravan that has passed and knows '
+      + 'which waypoints are safe to rest at.',
+    giverNpcId: 'npc_sunwell_merchant',
+    cadence: 'once',
+    chains: false,
+    tier: 0,
+    objectives: [{ kind: 'visit', npcId: 'npc_sunwell_merchant', required: 1 }],
+    rewards: {
+      gold: 60,
+      items: [{ itemId: 'stim_pack', count: 1 }],
+      weaponPlusTierSteps: 0,
+      xp: 85,
+    },
+  },
+];
+
 /** Everything the frontier offers, in board order. */
 export const FRONTIER_QUESTS: readonly QuestDefinition[] = [
   ...FRONTIER_KILL_LADDER,
   ...FRONTIER_DAILY,
   ...FRONTIER_ISLAND_PROBE,
   ...CASTLE_KING_QUESTS,
+  ...TOWN_NPC_QUESTS,
 ];
 
 /**
