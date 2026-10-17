@@ -330,6 +330,14 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
       // and damage. Borrow the bow's geometry rather than being drawn as a
       // pistol through the `default` arm.
       return WeaponSilhouetteClass.BOW;
+    case 'crownsword':
+    case 'titan_breaker':
+    case 'merchant_dagger':
+      return WeaponSilhouetteClass.BLADE;
+    case 'wayfarer_reis':
+      return WeaponSilhouetteClass.LONG_GUN;
+    case 'warden_stave':
+      return WeaponSilhouetteClass.STAFF;
     default:
       // A pistol is not a switch case of its own because the SIDEARM builder
       // already produces exactly the right body, and a `case 'pistol':` arm would

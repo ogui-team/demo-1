@@ -1106,6 +1106,41 @@ export const ITEM_CATALOG: CatalogItem[] = [
     description: 'Forces nearby mobs to follow you.',
     color: '#3a3a1a', symbol: 'HR',
   },
+  {
+    id: 'weapon_crownsword', label: "King's Crownsword", type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'A royal crownsword for heavy melee strikes.',
+    stats: { damage: 64, range: 3.6, rateOfFire: 1.1 },
+    color: '#3a2a1a', symbol: 'CS',
+  },
+  {
+    id: 'weapon_wayfarer_reis', label: "Wayfarer's Reis", type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'A wayfarer projectile rifle.',
+    stats: { damage: 28, range: 38, rateOfFire: 2.2 },
+    color: '#2a3a1a', symbol: 'WR',
+  },
+  {
+    id: 'weapon_titan_breaker', label: 'Titan Breaker', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'A heavy titan-breaking melee weapon.',
+    stats: { damage: 80, range: 3.2, rateOfFire: 0.8 },
+    color: '#3a1a1a', symbol: 'TB',
+  },
+  {
+    id: 'weapon_warden_stave', label: "Warden's Stave", type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'A warden fire stave.',
+    stats: { damage: 22, range: 32, rateOfFire: 1.8 },
+    color: '#1a2a3a', symbol: 'WS',
+  },
+  {
+    id: 'weapon_merchant_dagger', label: "Merchant's Dagger", type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'A merchant dagger for quick strikes.',
+    stats: { damage: 18, range: 2.8, rateOfFire: 2.4 },
+    color: '#2a2a2a', symbol: 'MD',
+  },
 ];
 
 /** Index of catalog by id for O(1) lookup. */

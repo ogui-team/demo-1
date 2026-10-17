@@ -30,7 +30,7 @@ import {
   type ItemCategory,
 } from '@shared/contracts';
 
-// ─── Gold: a counter, not a cell ──────────────────────────────────────────────
+// â”€â”€â”€ Gold: a counter, not a cell â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
 // Gold is a NUMBER on the player, and it has been an inventory ITEM for as long
 // as this manager has existed. That was the whole bug: the frontier gold drop
@@ -41,7 +41,7 @@ import {
 //
 // What replaces it is a single integer balance on the manager. Every gold
 // denomination reads and writes that number, because `gold_small` and
-// `gold_elite` are one currency expressed in five row sizes — which is what the
+// `gold_elite` are one currency expressed in five row sizes â€” which is what the
 // server's own `GoldBalance` has always said. `countItem(gold_id)` therefore
 // returns the BALANCE for any gold id, and `addItem`/`removeItem` on a gold id
 // credit and debit it.
@@ -61,7 +61,7 @@ function goldRowCoins(item: { quantity: number }): number {
   return Math.floor(quantity);
 }
 
-// ─── Where a dropped item leaves the player ───────────────────────────────────
+// â”€â”€â”€ Where a dropped item leaves the player â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
 // INV-003. These are the numbers the ticket specifies, named because a reader
 // needs to be able to find them and a caller needs to be able to reason about
@@ -70,7 +70,7 @@ function goldRowCoins(item: { quantity: number }): number {
 // 1.5 m forward: about an arm's length past the hands, so the item clears the
 // player's own collision volume instead of appearing inside it. +0.5 y: half a
 // metre above the capsule's centre, which puts it above the feet and below the
-// eye, i.e. at hand height for a 1.8 m player. IMPULSE: 2.6 m/s along forward —
+// eye, i.e. at hand height for a 1.8 m player. IMPULSE: 2.6 m/s along forward â€”
 // enough to travel visibly over the ~0.35 s the physics settle takes, small
 // enough that it never leaves the room.
 
@@ -80,7 +80,7 @@ const DROP_FORWARD_DISTANCE = 1.5;
 /** How far above the player's origin (their capsule centre) the item lands. */
 const DROP_HEIGHT_ABOVE_ORIGIN = 0.5;
 
-/** Forward speed of a dropped item, m/s. Horizontal only — see `resolveDropImpulse`. */
+/** Forward speed of a dropped item, m/s. Horizontal only â€” see `resolveDropImpulse`. */
 const DROP_IMPULSE_FORWARD = 2.6;
 
 
@@ -93,18 +93,18 @@ const DROP_IMPULSE_FORWARD = 2.6;
  * table never declared, so testing against it would pass for the wrong reason.
  */
 export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
-  // â”€â”€ Grind economy: charms, materials, runes (added 2026-10-09) â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Grind economy: charms, materials, runes (added 2026-10-09) Ã¢â€â‚¬Ã¢â€â‚¬
   //
   // Mirrored in the server's `itemCatalog.ts`, which is the
   // authority a pickup credits against; `FrontierLootCatalogSuite`
   // and `ItemCatalog.test.ts` are the two guards that keep the
   // copies from drifting. Definitions (sizes, bonuses) live in
-  // `@shared/contracts` â€” `frontier-items.ts` â€” so a charm means
+  // `@shared/contracts` Ã¢â‚¬â€ `frontier-items.ts` Ã¢â‚¬â€ so a charm means
   // the same thing to the server that rolls it and the client
   // that renders it.
   //
-  // Charms occupy their charm size (small 1Ã—1, large 1Ã—2, grand
-  // 1Ã—3) and never stack. Materials stack, because a shard economy
+  // Charms occupy their charm size (small 1Ãƒâ€”1, large 1Ãƒâ€”2, grand
+  // 1Ãƒâ€”3) and never stack. Materials stack, because a shard economy
   // that needed one cell per shard would be an inventory of shards
   // and nothing else.
   {
@@ -206,7 +206,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     color: '#241a10',
     symbol: 'TSH',
   },
-  // ── The gold bag (FEAT-001) ─────────────────────────────────────────────
+  // â”€â”€ The gold bag (FEAT-001) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   //
   // A TOOL, not currency. The distinction is the whole reason it can sit in a
   // slot at all: gold is a counter and never enters a cell (ECO-001), but what a
@@ -214,7 +214,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
   // admits `misc` and this is `misc`, so it lands in a cell with no change to the
   // toolbar's filter.
   //
-  // `maxStack: 1`, and not because a second bag would be a problem — it never
+  // `maxStack: 1`, and not because a second bag would be a problem â€” it never
   // decrements, since a throw spends GOLD from the counter and the bag is only
   // the tool. A stack that counted uses would make the mechanic disappear after
   // five throws with no way to get another one.
@@ -476,7 +476,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     label: 'Gold Coin',
     // `'misc'`, which is what the SERVER catalog already says for this id
     // (`server/src/data/itemCatalog.ts`). It was `'currency'` here, which is not
-    // a member of `ItemCategory` at all â€” so the offline fallback catalog and the
+    // a member of `ItemCategory` at all Ã¢â‚¬â€ so the offline fallback catalog and the
     // server-served catalog disagreed about the same item, and the value the
     // client shipped offline was one the type system had never accepted.
     //
@@ -626,26 +626,26 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { damage: 56, range: 30 },
   },
 
-  // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-  // LOOT EXPANSION â€” grid twins for the second weapon generation in
+  // Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â
+  // LOOT EXPANSION Ã¢â‚¬â€ grid twins for the second weapon generation in
   // `WEAPON_PRESETS` (packages/shared-contracts/src/gameplay/weapons.ts).
   //
   // A PRESET WITHOUT A TWIN HERE IS UNREACHABLE. The two catalogs are separate
   // and disagree about naming: this one prefixes every weapon `weapon_`, the
   // preset keys are bare. `resolveCombatWeaponKey` reconciles the two by
-  // stripping the prefix â€” which is why the ids below are the preset key
+  // stripping the prefix Ã¢â‚¬â€ which is why the ids below are the preset key
   // verbatim after `weapon_`, with no spelling fixes and no exceptions. The
   // legacy entries above (`weapon_rifle_ar`, `weapon_flareGun`,
   // `weapon_spiritSwarmStaff`, `weapon_poisonBlowgun`) are the ones that DO
   // disagree, and two of them are already aliased to keep the toolbar working.
   // Do not add a third.
   //
-  // `stats` here is display only â€” the damage the inventory panel shows, and
+  // `stats` here is display only Ã¢â‚¬â€ the damage the inventory panel shows, and
   // nothing the firing code reads. `WeaponSystem` resolves the real numbers from
   // the preset, so the two blocks are expected to agree and are not linked.
   // `rateOfFire` is in shots per second, matching the preset's `fireRate`.
 
-  // â”€â”€ Sidearms â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Sidearms Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   {
     id: 'weapon_revolver',
     label: 'Ironback Revolver',
@@ -673,7 +673,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { damage: 12, range: 26, rateOfFire: 9 },
   },
 
-  // â”€â”€ Long guns â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Long guns Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   {
     id: 'weapon_repeater',
     label: 'Longbranch Repeater',
@@ -740,7 +740,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { damage: 14, range: 60, rateOfFire: 4 },
   },
 
-  // â”€â”€ Exotic â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Exotic Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   {
     id: 'weapon_arcProjector',
     label: 'Arc Projector',
@@ -781,7 +781,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { damage: 38, range: 50, rateOfFire: 3.1 },
   },
 
-  // â”€â”€ Blades â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Blades Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   {
     id: 'weapon_warScythe',
     label: 'War Scythe',
@@ -848,7 +848,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { damage: 36, range: 2.9, rateOfFire: 2.0 },
   },
 
-  // â”€â”€ Casters â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Casters Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   {
     id: 'weapon_spiritLantern',
     label: 'Spirit Lantern',
@@ -875,11 +875,11 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { damage: 26, range: 34, rateOfFire: 2.4 },
   },
 
-  // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+  // Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â
   // CONSUMABLES AND AMMUNITION
   //
-  // These are the reason a husk drop matters. A husk cannot hand out a weapon â€”
-  // that would flatten the archetype economy â€” so the ordinary kill's contribution
+  // These are the reason a husk drop matters. A husk cannot hand out a weapon Ã¢â‚¬â€
+  // that would flatten the archetype economy Ã¢â‚¬â€ so the ordinary kill's contribution
   // is supplies: a bandage, a bigger bottle, or a box of the exact caliber the
   // thing in your hand is chambered for. Every id here is in
   // `FRONTIER_CONSUMABLE_DROP_TABLE`.
@@ -986,7 +986,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { rounds: 30 },
   },
 
-  // â”€â”€ Armor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Armor Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   // Mirrors `server/src/data/itemCatalog.ts` exactly, `equipment` field
   // included. `FrontierLootCatalogSuite` checks that the ids agree; it cannot
   // check that the FIELDS agree, because two catalogs that differ in a stat is
@@ -1041,9 +1041,9 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { strength: 7, dexterity: 7 },
   },
 
-  // ── The Downs arsenal ──────────────────────────────────────────────────────
+  // â”€â”€ The Downs arsenal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Twelve classes built on the bundle's weapon models. `stats` mirrors the
-  // preset exactly — damage, reach and rate of fire are the three numbers the
+  // preset exactly â€” damage, reach and rate of fire are the three numbers the
   // catalogue, the drop table's weights and the presentation profile all read,
   // so a disagreement between them is a UI that lies about what you are holding.
   // Tiered by REACH in the drop table: the dagger and the halberd are not the
@@ -1257,7 +1257,7 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     stats: { damage: 26, range: 34, rateOfFire: 2.4 },
   },
 
-  // ── Mount Gear ──────────────────────────────────────────────────────────────
+  // â”€â”€ Mount Gear â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Saddles
   {
     id: 'mount_gear_saddle_leather',
@@ -1360,16 +1360,81 @@ export const FALLBACK_ITEM_CATALOG: ItemInfo[] = [
     color: '#7a6a5a',
     symbol: 'SB3',
   },
+  {
+    id: 'weapon_crownsword',
+    label: "King's Crownsword",
+    type: 'weapon',
+    equipment: 'weapon',
+    gridW: 2,
+    gridH: 1,
+    maxStack: 1,
+    description: 'A royal crownsword for heavy melee strikes.',
+    color: '#3a2a1a',
+    symbol: 'CS',
+    stats: { damage: 64, range: 3.6, rateOfFire: 1.1 },
+  },
+  {
+    id: 'weapon_wayfarer_reis',
+    label: "Wayfarer's Reis",
+    type: 'weapon',
+    equipment: 'weapon',
+    gridW: 2,
+    gridH: 1,
+    maxStack: 1,
+    description: 'A wayfarer projectile rifle.',
+    color: '#2a3a1a',
+    symbol: 'WR',
+    stats: { damage: 28, range: 38, rateOfFire: 2.2 },
+  },
+  {
+    id: 'weapon_titan_breaker',
+    label: 'Titan Breaker',
+    type: 'weapon',
+    equipment: 'weapon',
+    gridW: 2,
+    gridH: 1,
+    maxStack: 1,
+    description: 'A heavy titan-breaking melee weapon.',
+    color: '#3a1a1a',
+    symbol: 'TB',
+    stats: { damage: 80, range: 3.2, rateOfFire: 0.8 },
+  },
+  {
+    id: 'weapon_warden_stave',
+    label: "Warden's Stave",
+    type: 'weapon',
+    equipment: 'weapon',
+    gridW: 2,
+    gridH: 1,
+    maxStack: 1,
+    description: 'A warden fire stave.',
+    color: '#1a2a3a',
+    symbol: 'WS',
+    stats: { damage: 22, range: 32, rateOfFire: 1.8 },
+  },
+  {
+    id: 'weapon_merchant_dagger',
+    label: "Merchant's Dagger",
+    type: 'weapon',
+    equipment: 'weapon',
+    gridW: 2,
+    gridH: 1,
+    maxStack: 1,
+    description: 'A merchant dagger for quick strikes.',
+    color: '#2a2a2a',
+    symbol: 'MD',
+    stats: { damage: 18, range: 2.8, rateOfFire: 2.4 },
+  },
 ];
 
-// â”€â”€â”€ Shared types (must match server) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ Shared types (must match server) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
 export interface ItemInfo {
   id:          string;
   label:       string;
   /**
    * Coarse category. UNIONS, unlike `ItemInfo.type` a year ago, because this is
-   * the only place the compiler can catch a category that no consumer handles â€”
+   * the only place the compiler can catch a category that no consumer handles Ã¢â‚¬â€
    * and it is also why the slot cannot be derived from it: `armor_vest` and
    * `armor_helmet` are both `'armor'` and go in different slots.
    */
@@ -1415,7 +1480,7 @@ export interface GridInventory {
    * Slot -> instanceId. Mirrors the server field of the same name.
    *
    * `equippedWeapon` / `equippedArmor` are kept as derived mirrors for the
-   * readers that predate the slot system. They are projections, not inputs â€”
+   * readers that predate the slot system. They are projections, not inputs Ã¢â‚¬â€
    * every write to `equipment` re-projects them in the same pass.
    */
 equipment:      EquipmentMap;
@@ -1433,7 +1498,7 @@ equippedArmor:  string | null;
 version:        number;
 }
 
-// â”€â”€â”€ InventoryGridManager â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ InventoryGridManager Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
 /**
  * Rewrites the legacy single-slot fields from `equipment`.
@@ -1478,7 +1543,7 @@ function syncEquippedFlags(inv: GridInventory): void {
 /**
  * Brings any inventory of unknown provenance into the current shape.
  *
- * Every inbound path goes through this â€” the initial fetch, the optimistic
+ * Every inbound path goes through this Ã¢â‚¬â€ the initial fetch, the optimistic
  * server responses, `INVENTORY_SYNC` over the socket, the local offline seed.
  * They arrive from four different places that were each written at a different
  * time, and only the last one to be written remembers that `equipment` exists.
@@ -1515,7 +1580,7 @@ export function migrateInventory(raw: unknown): GridInventory {
  *
  * The SAME three refusals as the server's `normalizeToolbarPins`, deliberately
  * duplicated rather than shared: the client cannot import server code, and the
- * alternative â€” trusting whatever arrives and letting the toolbar figure it out â€”
+ * alternative Ã¢â‚¬â€ trusting whatever arrives and letting the toolbar figure it out Ã¢â‚¬â€
  * is how a pin naming a nonexistent instance ends up occupying a slot the player
  * cannot clear. Duplication with a stated invariant is the lesser risk here;
  * a shared helper would mean a contract module for six lines.
@@ -1558,7 +1623,7 @@ function samePinMap(a: Record<string, string>, b: Record<string, string>): boole
  *
  * Every method returns whether the message ACTUALLY LEFT. `_send` drops silently
  * on a closed socket, and these are request/response operations the client has
- * already answered optimistically â€” so "not sent" is not a no-op, it is an
+ * already answered optimistically Ã¢â‚¬â€ so "not sent" is not a no-op, it is an
  * optimistic change the server never heard about. The caller has to be able to
  * tell the difference and fall back.
  */
@@ -1583,7 +1648,7 @@ export class InventoryGridManager {
   private systemContext: SystemContext | null = null;
   private offlineMode = false;
   /**
-   * The player's gold, in coins. A COUNTER, never a cell — see the module
+   * The player's gold, in coins. A COUNTER, never a cell â€” see the module
    * header. Every denomination reads and writes this one number.
    */
   private goldBalance = 0;
@@ -1603,7 +1668,7 @@ export class InventoryGridManager {
    * Where the current catalog entries came from.
    *
    * 'server' means the entries are authoritative and must never be replaced by
-   * the client's fallback table. 'fallback' means they are the OFFLINE subset â€”
+   * the client's fallback table. 'fallback' means they are the OFFLINE subset Ã¢â‚¬â€
    * which may legitimately be partial, because `ensureFallbackCatalog` only
    * inserts the ids it was asked for.
    *
@@ -1620,7 +1685,7 @@ export class InventoryGridManager {
    * exist. Kept as an injected hook rather than imported directly because
    * `2-systems` must not reach up into `4-runtime` for the spawning services,
    * and because `InventoryDropManager` (which declares an equivalent
-   * `localSpawnFallback`) is never instantiated anywhere — wiring that class
+   * `localSpawnFallback`) is never instantiated anywhere â€” wiring that class
    * in would have meant reviving dead code to fix a live path.
    *
    * Optional: with no hook the item still leaves the bag, so this degrades to
@@ -1629,7 +1694,7 @@ export class InventoryGridManager {
    * The third argument is the drop IMPULSE, and it is optional for the same
    * reason the whole hook is: an existing injection with a single `position`
    * parameter keeps working, because TypeScript allows a caller to ignore a
-   * parameter it does not declare — and a spawner that ignores the impulse still
+   * parameter it does not declare â€” and a spawner that ignores the impulse still
    * places the item correctly, it just does not throw it. Making it required
    * would break every existing call site for a velocity they cannot use yet.
    */
@@ -1642,11 +1707,11 @@ export class InventoryGridManager {
    * `2-systems` and must not depend on a `4-runtime` global that only exists
    * after boot, and a camera is genuinely absent in the editor and during
    * teardown. With no source the item lands at the origin, which is wrong but
-   * visible and recoverable â€” strictly better than an undefined position.
+   * visible and recoverable Ã¢â‚¬â€ strictly better than an undefined position.
    *
    * The CALLBACK returns nullable, not just the property. `resolveDropPosition`
    * already handles a null return by falling back to the origin, and every
-   * real implementation has to be able to say "no camera right now" â€” so the
+   * real implementation has to be able to say "no camera right now" Ã¢â‚¬â€ so the
    * null belongs in the return type. It used not to, which forced the bootstrap
    * assignment to fail type-check against its own doc comment.
    */
@@ -1655,7 +1720,7 @@ export class InventoryGridManager {
   /**
    * Where a dropped item should land.
    *
-   * PLAYER + forward * 1.5 + (0, 0.5, 0) — from the player, not from the camera.
+   * PLAYER + forward * 1.5 + (0, 0.5, 0) â€” from the player, not from the camera.
    *
    * The camera version of this was "eye position + forward * 1.6, then 1.2 back
    * DOWN the y axis", and it produced items that spawned inside the player model.
@@ -1668,7 +1733,7 @@ export class InventoryGridManager {
    * ticket specifies: the player's own position (their capsule origin, at the
    * centre), 1.5 m along the forward direction they are facing, and half a metre
    * up so the item clears the floor and the feet. `localDropAimSource` therefore
-   * supplies a player position and a forward vector that is used as a heading —
+   * supplies a player position and a forward vector that is used as a heading â€”
    * no raycast, because a raycast answers "what is in front of the camera" and
    * the question here is "where does the item leave the player's hands".
    *
@@ -1691,7 +1756,7 @@ export class InventoryGridManager {
   }
 
   /**
-   * The initial velocity of a dropped item — a light forward toss.
+   * The initial velocity of a dropped item â€” a light forward toss.
    *
    * Without it the item appears exactly where the drop position says, which is
    * 1.5 m in front of the player and half a metre up: it drops straight down from
@@ -1700,7 +1765,7 @@ export class InventoryGridManager {
    *
    * Horizontal only, and deliberately so: a vertical component would throw the
    * item upward, and the y of the drop position is already the half-metre lift.
-   * The magnitude is a toss, not a throw — enough to read as motion across a
+   * The magnitude is a toss, not a throw â€” enough to read as motion across a
    * couple of metres, not enough to send the item into the next room.
    */
   private resolveDropImpulse(): { x: number; y: number; z: number } {
@@ -1722,7 +1787,7 @@ export class InventoryGridManager {
    * Both call sites run AFTER `inventory.items.splice(idx, 1)` has already
    * removed the item, so a lookup by instance id here finds nothing, `itemId`
    * comes out undefined, and the method returns without spawning anything. That
-   * is the exact failure the comments on those call sites describe as fixed â€”
+   * is the exact failure the comments on those call sites describe as fixed Ã¢â‚¬â€
    * offline mode accepted the removal and spawned nothing, which made "drop"
    * read as "destroy" and left the player with no way to get the item back. The
    * item id is hoisted above the removal in `dropItem` precisely so it survives
@@ -1744,7 +1809,7 @@ export class InventoryGridManager {
     }
 
     if (!this.localDropSpawner) {
-      console.warn('[InventoryGridManager.dropItem] No local drop spawner wired â€” the item left the bag and nothing was spawned in its place.', { itemId, position });
+      console.warn('[InventoryGridManager.dropItem] No local drop spawner wired Ã¢â‚¬â€ the item left the bag and nothing was spawned in its place.', { itemId, position });
       return;
     }
     try {
@@ -1797,7 +1862,7 @@ export class InventoryGridManager {
     };
   }
 
-  // â”€â”€ Lifecycle â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Lifecycle Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
   /** Override the auto-detected server base URL with the authoritative backend
    *  origin (derived from the WebSocket URL). Call this once the WebSocket
@@ -1819,7 +1884,7 @@ export class InventoryGridManager {
     // Idempotency guard: if a fetch is already in-flight for this player, skip.
     if (this.initInProgressForPlayer === playerId) return;
     // If offline mode is already active (set by a game-mode loadout via initOffline),
-    // do not overwrite with server data â€” the loadout is authoritative.
+    // do not overwrite with server data Ã¢â‚¬â€ the loadout is authoritative.
     if (this.offlineMode && this.inventory) return;
     this.initInProgressForPlayer = playerId;
     this.playerId = playerId;
@@ -1834,7 +1899,7 @@ export class InventoryGridManager {
       }
       console.log(`[InventoryGridManager.init] Catalog loaded, attempting server inventory fetch`);
       await this._fetchInventory();
-      // Check again â€” initOffline() may have won the race during _fetchInventory.
+      // Check again Ã¢â‚¬â€ initOffline() may have won the race during _fetchInventory.
       if (this.offlineMode) {
         console.log(`[InventoryGridManager.init] Offline mode set externally during inventory fetch, aborting server init`);
         return;
@@ -1899,10 +1964,10 @@ export class InventoryGridManager {
     }
   }
 
-  /** Called every frame by EngineController â€“ currently no per-frame work. */
+  /** Called every frame by EngineController Ã¢â‚¬â€œ currently no per-frame work. */
   update(_dt: number): void { /* no-op */ }
 
-  // â”€â”€ State access â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ State access Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
   getInventory(): GridInventory | null { return this.inventory; }
   getCatalog():   Map<string, ItemInfo> { return this.catalog; }
@@ -1936,7 +2001,7 @@ export class InventoryGridManager {
    * this is the only way back in: `metadata` is an open field on the kernel
    * `InventoryGridItem`, and nothing else in the client mutates it after a
    * loot drop. Offline-local, because the mutation endpoints on the server
-   * (move/equip/drop) carry no metadata â€” persisting this across a session in
+   * (move/equip/drop) carry no metadata Ã¢â‚¬â€ persisting this across a session in
    * multiplayer needs a dedicated server round trip.
    */
   setItemMetadata(instanceId: string, metadata: Record<string, unknown>): boolean {
@@ -1947,7 +2012,7 @@ export class InventoryGridManager {
     return true;
   }
 
-  // â”€â”€ Change listeners â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Change listeners Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
   onChange(cb: (inv: GridInventory) => void): () => void {
     this.changeCallbacks.push(cb);
@@ -1964,7 +2029,7 @@ export class InventoryGridManager {
    *
    * `dropItem` removes the item optimistically and then talks to the server. If
    * the server refuses, it restores the previous inventory and calls `_notify()`
-   * â€” so `onChange` fires for a drop that did not happen. Anything that acts on
+   * Ã¢â‚¬â€ so `onChange` fires for a drop that did not happen. Anything that acts on
    * `onChange` as "this item is gone" therefore fires on a REJECTED drop too,
    * and on the revert there is nothing to put the state back, because the
    * consumer already acted destructively.
@@ -1973,7 +2038,7 @@ export class InventoryGridManager {
    * `equippedInstanceId` pointing at a pistol that had left the bag, because
    * nothing on any path told it. A consumer needs the commit, not the guess.
    *
-   * Fired only from the branches of `dropItem` that ACCEPT the removal â€” the
+   * Fired only from the branches of `dropItem` that ACCEPT the removal Ã¢â‚¬â€ the
    * socket send, the offline accepts, and the confirmed REST response. Never
    * from the two revert branches.
    */
@@ -2002,7 +2067,7 @@ export class InventoryGridManager {
     this.catalogReadyCallbacks.push(cb);
   }
 
-  // â”€â”€ WebSocket message handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ WebSocket message handler Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
   /** Call this from whatever handles raw WS messages (Engine game loop, etc.). */
   handleMessage(msg: Record<string, unknown>): void {
@@ -2013,8 +2078,8 @@ export class InventoryGridManager {
       // the player pinned something from visibly undoing the drag.
       //
       // Held until the server ECHOES them, not until the next sync of any kind.
-      // Syncs also arrive for unrelated reasons â€” a kill reward fires on every
-      // frontier mob â€” and "take the first one" would revert the drag almost every
+      // Syncs also arrive for unrelated reasons Ã¢â‚¬â€ a kill reward fires on every
+      // frontier mob Ã¢â‚¬â€ and "take the first one" would revert the drag almost every
       // time. `_handleToolbarPins` answers synchronously, so the agreeing sync does
       // arrive, and that is the one this is waiting for.
       //
@@ -2036,7 +2101,7 @@ export class InventoryGridManager {
         pruneToolbarPinsToOwnedItems(migrated);
       }
       this.inventory = migrated;
-      // A sync is the server saying "here is the truth" â€” about the CONTENT
+      // A sync is the server saying "here is the truth" Ã¢â‚¬â€ about the CONTENT
       // and about WHO OWNS IT. `offlineMode` used to survive this branch, so a
       // latch set by a boot-time init fallback or a game-mode loadout
       // outlived the very sync that replaced the grid with server items: with
@@ -2044,7 +2109,7 @@ export class InventoryGridManager {
       // WITHOUT EVER SENDING, `dropItem` committed locally over a server
       // refusal, and `hasServerInventorySource()` reported false across a
       // server-owned grid. The player saw a working inventory whose every
-      // change went nowhere, with no error anywhere â€” content updated by one
+      // change went nowhere, with no error anywhere Ã¢â‚¬â€ content updated by one
       // pass, ownership by another, and nothing pairing them again.
       //
       // Safe for genuine offline play by construction: nothing reaches
@@ -2060,7 +2125,7 @@ export class InventoryGridManager {
 
     // `INVENTORY_ERROR` used to be handled nowhere. `MultiplayerClient` demultiplexed
     // it, emitted it locally AND on the gameBus, and nothing on either bus
-    // listened â€” so the server's reason for refusing a move or an equip was
+    // listened Ã¢â‚¬â€ so the server's reason for refusing a move or an equip was
     // computed and then thrown away. Recorded here so a caller can explain itself;
     // the matching `INVENTORY_SYNC` that the server also sends is what repairs the
     // optimistic write, not this branch.
@@ -2071,7 +2136,7 @@ export class InventoryGridManager {
     }
   }
 
-  // â”€â”€ Local placement validation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Local placement validation Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
   /**
    * Returns true if `itemId` of the given grid dimensions fits at (toX, toY)
@@ -2111,7 +2176,7 @@ export class InventoryGridManager {
     return true;
   }
 
-  // â”€â”€ Mutations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Mutations Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
   /**
    * The session-bound socket, when there is one.
@@ -2120,7 +2185,7 @@ export class InventoryGridManager {
    * check nothing against the caller, so any anonymous HTTP client could move,
    * equip or drop any player's inventory by guessing an id. The server has handled
    * the same four operations over the WebSocket all along, with the player id taken
-   * from the connection â€” those handlers were simply never sent to.
+   * from the connection Ã¢â‚¬â€ those handlers were simply never sent to.
    *
    * So this port is not an optimisation. It is the transport that knows who the
    * caller is, and `send*` returning false is what routes an offline session back
@@ -2161,8 +2226,8 @@ export class InventoryGridManager {
    * next sync cannot roll them back.
    *
    * A send that does not leave CLEARS the pending map rather than keeping it. The
-   * pins stay in the local document â€” the player's arrangement is correct for this
-   * session and there is nothing better to fall back to â€” but the client stops
+   * pins stay in the local document Ã¢â‚¬â€ the player's arrangement is correct for this
+   * session and there is nothing better to fall back to Ã¢â‚¬â€ but the client stops
    * believing the server owes it an echo, so the next sync is free to say
    * otherwise. That is the honest reading of "not sent".
    *
@@ -2189,8 +2254,8 @@ export class InventoryGridManager {
   /**
    * Drop an item's toolbar pin, so it is no longer bound to a key.
    *
-   * The other half of a drag out of the hotbar. A toolbar slot is a PIN — an
-   * arrangement — and the item itself never leaves the grid, so "drag this back
+   * The other half of a drag out of the hotbar. A toolbar slot is a PIN â€” an
+   * arrangement â€” and the item itself never leaves the grid, so "drag this back
    * into the bag" has exactly one meaning: take the pin off. Without this the
    * next sync re-pinned it and the item snapped back to the slot, which is what
    * made the toolbar feel one-way.
@@ -2243,7 +2308,7 @@ export class InventoryGridManager {
     item.gridY  = toY;
     this._notify();
 
-    // â”€â”€ Session-bound socket, preferred â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // Ã¢â€â‚¬Ã¢â€â‚¬ Session-bound socket, preferred Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
     //
     // Resolved BEFORE the REST fallback, and it returns whether the message
     // actually left: `_send` drops silently on a closed socket, which for a
@@ -2251,7 +2316,7 @@ export class InventoryGridManager {
     if (this.socket !== null) {
       if (this.socket.sendMove(instanceId, toX, toY)) {
         // The server answers with `INVENTORY_SYNC`, which `handleMessage` turns
-        // into the authority. Nothing to await here â€” the optimistic write above
+        // into the authority. Nothing to await here Ã¢â‚¬â€ the optimistic write above
         // is what the player sees, and the sync either confirms or is replaced by
         // the next one.
         return true;
@@ -2287,7 +2352,7 @@ export class InventoryGridManager {
    * Exchange the grid positions of two items.
    *
    * WHY THIS EXISTS: `canPlace` refuses a cell another item already occupies, so
-   * dropping item A onto item B's cell did NOTHING — no swap, no move, no error.
+   * dropping item A onto item B's cell did NOTHING â€” no swap, no move, no error.
    * The drag looked broken in exactly the one case a player tries most often,
    * which is rearranging a bag that is already full. A swap needs no free space
    * at all: the two footprints exchange origins, so neither can overlap the
@@ -2295,7 +2360,7 @@ export class InventoryGridManager {
    *
    * Both items keep their own size and quantity; only the origins move. The
    * server has no swap message, so a connected session is told about it as the
-   * two moves it is made of — the same transport `moveItem` uses, and a server
+   * two moves it is made of â€” the same transport `moveItem` uses, and a server
    * that refuses either one leaves the optimistic write for its next sync to
    * repair, which is the contract every other mutation here already runs on.
    *
@@ -2357,7 +2422,7 @@ export class InventoryGridManager {
    * Drop onto a CELL, swapping with whatever is there.
    *
    * The one call a drop handler needs, and the reason it is not two calls: the
-   * caller must not have to decide between "move" and "swap" — that decision is
+   * caller must not have to decide between "move" and "swap" â€” that decision is
    * exactly the one that was made wrong, by refusing the move when the cell was
    * occupied. It is made here, once, where the answer is knowable.
    *
@@ -2408,7 +2473,7 @@ export class InventoryGridManager {
    * paper doll a multiplayer-only feature in a single-player zone.
    *
    * Validation happens BEFORE the optimistic write so a rejected equip leaves no
-   * trace â€” no notify, no version bump, nothing to roll back.
+   * trace Ã¢â‚¬â€ no notify, no version bump, nothing to roll back.
    */
   async equipItem(instanceId: string, slot: EquipmentSlot): Promise<boolean> {
     const inv = this.inventory;
@@ -2436,7 +2501,7 @@ export class InventoryGridManager {
     // start and nobody sent it.
     if (this.socket !== null) {
       if (this.socket.sendEquip(instanceId, slot)) return true;
-      // Socket present but closed â€” fall through to REST, which is all that is left
+      // Socket present but closed Ã¢â‚¬â€ fall through to REST, which is all that is left
       // of this session's connection.
     }
 
@@ -2456,7 +2521,7 @@ export class InventoryGridManager {
     } catch (err) {
       console.log('[InventoryGridManager.equipItem] Sync failed:', (err as Error).message);
       if (this.offlineMode) return true;
-      // Roll back to exactly what was there, rather than to "no equipment" â€” the
+      // Roll back to exactly what was there, rather than to "no equipment" Ã¢â‚¬â€ the
       // player had a helmet on before they clicked, and they should still have it.
       inv.equipment = previous;
       syncEquippedFlags(inv);
@@ -2491,8 +2556,8 @@ export class InventoryGridManager {
   /**
    * Equip with no server round trip at all.
    *
-   * Returns false for the same reasons `equipItem` does â€” unknown instance, not
-   * equipment, wrong slot â€” so a caller can treat the two identically.
+   * Returns false for the same reasons `equipItem` does Ã¢â‚¬â€ unknown instance, not
+   * equipment, wrong slot Ã¢â‚¬â€ so a caller can treat the two identically.
    */
   equipItemLocal(instanceId: string, slot: EquipmentSlot): boolean {
     const inv = this.inventory;
@@ -2547,7 +2612,7 @@ export class InventoryGridManager {
   /**
    * Consume one of a stack, and say what was consumed.
    *
-   * The inventory half of "Use" — the manager takes the item, and the EFFECT is
+   * The inventory half of "Use" â€” the manager takes the item, and the EFFECT is
    * not this file's business: it emits `INVENTORY_ITEM_USED` on the bus so
    * whatever owns health, ammo or stamina can answer it. That split is the whole
    * reason this method exists rather than a heal call: the grid runs in modes
@@ -2555,7 +2620,7 @@ export class InventoryGridManager {
    * the same silent no-op as the right-click menu was.
    *
    * WHO MAY BE USED: a consumable. `ItemInfo.type` is the category union, so
-   * this is an allowlist and not a blacklist — an unknown category cannot be
+   * this is an allowlist and not a blacklist â€” an unknown category cannot be
    * accidentally consumable, which is the direction that fails safely.
    *
    * Returns the item id that was consumed, or null when nothing was.
@@ -2612,7 +2677,7 @@ export class InventoryGridManager {
     }
 
     // Resolved BEFORE the optimistic removal below, while the item is still in
-    // `inventory` — afterwards there is nothing left to read its id from.
+    // `inventory` â€” afterwards there is nothing left to read its id from.
     //
     // Position and impulse are resolved TOGETHER, from the same aim source: they
     // are two halves of one drop and reading them at different moments would let
@@ -2653,12 +2718,12 @@ export class InventoryGridManager {
     //
     // NO LOCAL SPAWN ON THIS PATH, deliberately. The optimistic splice above
     // happens before the server has agreed, and if the server refuses it answers
-    // `INVENTORY_ERROR` plus an `INVENTORY_SYNC` that restores the inventory â€” but
+    // `INVENTORY_ERROR` plus an `INVENTORY_SYNC` that restores the inventory Ã¢â‚¬â€ but
     // a ground entity spawned here would survive that restore and become a ghost
     // the player can pick up a second time. Refusing to spawn is the safe half of
     // the trade.
     //
-    // Which means a connected drop currently removes the item and places nothing â€”
+    // Which means a connected drop currently removes the item and places nothing Ã¢â‚¬â€
     // the same defect the REST path has. Phase 2 of
     // `docs/INVENTORY_AUTHORITY_PLAN.md` fixes that at the source, by having the
     // SERVER place the world object when it consumes the item, at which point this
@@ -2694,7 +2759,7 @@ export class InventoryGridManager {
           this._notifyDropCommitted(instanceId);
           return true;
         }
-        // REVERTED. Deliberately no `_notifyDropCommitted` â€” the item is going
+        // REVERTED. Deliberately no `_notifyDropCommitted` Ã¢â‚¬â€ the item is going
         // back in the bag, and a consumer that already dropped the weapon it held
         // has no way to learn it should be re-equipped.
         this.inventory.items = prevItems;
@@ -2723,7 +2788,7 @@ export class InventoryGridManager {
         return true;
       }
       console.warn(`[InventoryGridManager.dropItem] Server unreachable (${errMsg}) - reverting drop`);
-      // REVERTED â€” no `_notifyDropCommitted`. Same reason as the 404 branch.
+      // REVERTED Ã¢â‚¬â€ no `_notifyDropCommitted`. Same reason as the 404 branch.
       this.inventory.items = prevItems;
       this.inventory.equipment = prevEquipment;
       syncEquippedFlags(this.inventory);
@@ -2739,7 +2804,7 @@ export class InventoryGridManager {
    *
    * Applies an optimistic local update immediately so the UI refreshes
    * without waiting for the server round-trip.  The server response is
-   * authoritative â€” on success the local state is replaced; on failure the
+   * authoritative Ã¢â‚¬â€ on success the local state is replaced; on failure the
    * optimistic entry is reverted.
    */
   async giveItem(itemId: string, quantity = 1): Promise<boolean> {
@@ -2766,7 +2831,7 @@ export class InventoryGridManager {
     // Ensure we can display unknown fallback items in offline mode.
     this.ensureFallbackCatalog([itemId]);
 
-    // â”€â”€ Optimistic local update â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // Ã¢â€â‚¬Ã¢â€â‚¬ Optimistic local update Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
     let tempInstanceId: string | null = null;
     const def = this.catalog.get(itemId);
 
@@ -2795,7 +2860,7 @@ export class InventoryGridManager {
       }
     }
 
-    // â”€â”€ Server sync â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // Ã¢â€â‚¬Ã¢â€â‚¬ Server sync Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
     try {
       const res = await fetch(`${this.serverBase}/inventory/give`, {
         method:  'POST',
@@ -2833,7 +2898,7 @@ export class InventoryGridManager {
     }
   }
 
-  // â”€â”€ Local-only stack helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Local-only stack helpers Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
   // These mutate the local grid synchronously and never touch the server. They
   // exist for deterministic local systems (the Aurelia gold economy, vendor
   // trades) that need a read-modify-write inside a single frame and cannot
@@ -2845,7 +2910,7 @@ export class InventoryGridManager {
     // a bug this file introduced on its first attempt: `countItem` used to gate on
     // `if (!this.inventory) return 0` first, so a gold balance in a session where
     // the grid was never materialised read as ZERO. Gold is a counter and has no
-    // grid to be in, so it cannot depend on one existing — and "the player has no
+    // grid to be in, so it cannot depend on one existing â€” and "the player has no
     // money yet" is the one reading a player is guaranteed to notice.
     if (isGoldItemId(itemId)) return this.getGold();
     if (!this.inventory) return 0;
@@ -2854,7 +2919,7 @@ export class InventoryGridManager {
       .reduce((total, item) => total + item.quantity, 0);
   }
 
-  // ── Gold ───────────────────────────────────────────────────────────────────
+  // â”€â”€ Gold â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   //
   // The five entry points the economy service, the pickup service, the vendor
   // HUD and the gold-bag throw all go through. None of them touches a cell.
@@ -2889,7 +2954,7 @@ export class InventoryGridManager {
 
   /**
    * Debits gold, all-or-nothing. Returns false and changes nothing when the
-   * player is short — a partial spend would leave the grid and the purse
+   * player is short â€” a partial spend would leave the grid and the purse
    * disagreeing about a purchase the player did not receive.
    */
   spendGold(amount: number): boolean {
@@ -2906,13 +2971,13 @@ export class InventoryGridManager {
    * Converts every gold ROW in the grid into balance.
    *
    * Called from `_notify`, which is the single choke point every inbound
-   * inventory passes through — the initial fetch, the offline seed, an
+   * inventory passes through â€” the initial fetch, the offline seed, an
    * `INVENTORY_SYNC`, and every optimistic response. That is deliberate: the
    * sweep has to run wherever gold can appear, and "wherever gold can appear"
    * proved to be every path that assigns `this.inventory`.
    *
-   * Idempotent by construction — with no gold rows present it does nothing at
-   * all — so a second notify costs one `Array.filter` skip rather than a second
+   * Idempotent by construction â€” with no gold rows present it does nothing at
+   * all â€” so a second notify costs one `Array.filter` skip rather than a second
    * credit. THIS IS THE PART THAT MUST NOT DOUBLE-PAY: the sweep ADDS to the
    * balance and REMOVES the rows in the same pass, so the same row can never be
    * counted twice.
@@ -2942,7 +3007,7 @@ export class InventoryGridManager {
    * Read-only on purpose. A UI that needs an item's display name does not need
    * the catalog's mutation surface, and handing out the live `Map` would let a
    * tooltip quietly add a synthetic item and change what `addItemLocal` can
-   * grant â€” which is precisely the class of drift the fallback catalog keeps
+   * grant Ã¢â‚¬â€ which is precisely the class of drift the fallback catalog keeps
    * getting bitten by.
    */
   getCatalogItem(itemId: string): ItemInfo | null {
@@ -2955,13 +3020,13 @@ export class InventoryGridManager {
    *
    * An inventory is materialised on demand. Previously a null inventory
    * returned early, which meant the Aurelia gold economy silently failed
-   * whenever the grid had not been initialised yet â€” the caller could not
+   * whenever the grid had not been initialised yet Ã¢â‚¬â€ the caller could not
    * distinguish "not initialised" from "bag full".
    */
   addItemLocal(itemId: string, quantity = 1): number {
     if (quantity <= 0) return quantity;
     // Gold is a counter. Credited here, at the one place every grant funnels
-    // through — the pickup service, a vendor payout, an elite's walk-over — so
+    // through â€” the pickup service, a vendor payout, an elite's walk-over â€” so
     // no caller can accidentally open a cell for it. Returns the REMAINDER, so
     // a gold grant that lands reports zero.
     if (isGoldItemId(itemId)) {
@@ -3015,7 +3080,7 @@ export class InventoryGridManager {
   removeItemLocal(itemId: string, quantity = 1): boolean {
     if (quantity <= 0) return true;
     // Gold spends from the balance, not from a stack. The all-or-nothing check
-    // lives in `spendGold`, so a short purse changes nothing — the same
+    // lives in `spendGold`, so a short purse changes nothing â€” the same
     // contract the grid path had, read from the number instead of the rows.
     if (isGoldItemId(itemId)) return this.spendGold(quantity);
     if (!this.inventory) return false;
@@ -3036,7 +3101,7 @@ export class InventoryGridManager {
     return true;
   }
 
-  // â”€â”€ Private â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // Ã¢â€â‚¬Ã¢â€â‚¬ Private Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
   private _detectBase(): string {
     if (typeof window === 'undefined') return '';
@@ -3060,19 +3125,19 @@ export class InventoryGridManager {
       // The dev server has `historyApiFallback: true`, so an unknown path
       // returns index.html with HTTP 200 and a text/html content-type. Calling
       // res.json() on that throws, the old catch swallowed it, and the catalog
-      // silently stayed EMPTY â€” which broke every offline item add (including
+      // silently stayed EMPTY Ã¢â‚¬â€ which broke every offline item add (including
       // Aurelia gold) rather than just the catalog. Gate on the content type
       // and treat anything non-JSON as "no server", not as a parse failure.
       const contentType = res.headers.get('content-type') ?? '';
       if (!contentType.includes('application/json')) {
-        console.info('[InventoryGridManager] Catalog endpoint is not JSON (offline demo mode) â€” using fallback catalog');
+        console.info('[InventoryGridManager] Catalog endpoint is not JSON (offline demo mode) Ã¢â‚¬â€ using fallback catalog');
         this._seedFallbackCatalog();
         return;
       }
 
       const data = (await res.json()) as { catalog?: ItemInfo[] };
       if (!Array.isArray(data?.catalog) || data.catalog.length === 0) {
-        console.warn('[InventoryGridManager] Server returned an empty catalog â€” using fallback catalog');
+        console.warn('[InventoryGridManager] Server returned an empty catalog Ã¢â‚¬â€ using fallback catalog');
         this._seedFallbackCatalog();
         return;
       }
@@ -3112,7 +3177,7 @@ export class InventoryGridManager {
       // MERGE, not overwrite. The old body was `if (this.catalog.size > 0)
       // return`, and that guard was a quiet bug: `initOffline` runs
       // `ensureFallbackCatalog(loadoutIds)` first, which inserts only those ids
-      // â€” usually one. The guard then saw a non-empty catalog, decided the full
+      // Ã¢â‚¬â€ usually one. The guard then saw a non-empty catalog, decided the full
       // seed was redundant, and returned. The session settled on a catalog of
       // exactly the loadout ids, and because `ToolbarSystem.catalogTypeOf`
       // returns '' for anything unknown, every weapon outside the starting kit
@@ -3138,7 +3203,7 @@ export class InventoryGridManager {
       this.catalog.set(itemId, { ...fallback });
       // Only downgrade to 'fallback' if nothing better is present. A partial
       // fallback insert must not make a later `_seedFallbackCatalog` believe
-      // the catalog is already complete â€” that was the truncation bug.
+      // the catalog is already complete Ã¢â‚¬â€ that was the truncation bug.
       if (this.catalogSource !== 'server') this.catalogSource = 'fallback';
       changed = true;
     }
@@ -3196,7 +3261,7 @@ export class InventoryGridManager {
       equippedWeapon,
       equippedArmor: null,
       // An offline inventory has no server to hold the hotbar arrangement, so it
-      // starts unpinned â€” the same as it always did, and it stays correct within
+      // starts unpinned Ã¢â‚¬â€ the same as it always did, and it stays correct within
       // the session.
       toolbarPins: {},
       version: 1,
@@ -3214,7 +3279,7 @@ export class InventoryGridManager {
       this.inventory = migrateInventory(data.inventory);
       this._notify();
     } catch {
-      // Same â€” fail silently when server is unavailable
+      // Same Ã¢â‚¬â€ fail silently when server is unavailable
     }
   }
 
