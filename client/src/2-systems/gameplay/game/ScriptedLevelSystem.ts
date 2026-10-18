@@ -254,8 +254,12 @@ export class ScriptedLevelSystem {
         if (!(obj instanceof THREE.Mesh)) return;
         obj.geometry.dispose();
         if (Array.isArray(obj.material)) {
-          obj.material.forEach((material) => material.dispose());
+          obj.material.forEach((material) => {
+            material.map?.dispose();
+            material.dispose();
+          });
         } else {
+          obj.material.map?.dispose();
           obj.material.dispose();
         }
       });

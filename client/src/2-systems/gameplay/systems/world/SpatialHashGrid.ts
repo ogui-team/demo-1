@@ -60,16 +60,16 @@ export class SpatialHashGrid<T> {
     return true;
   }
 
-  /** Remove an entity by id (searches all chunks). */
+  /** Remove an entity by id (searches all chunks, cleans up empty buckets). */
   remove(id: string): void {
-    for (const bucket of this.chunks.values()) {
+    for (const [key, bucket] of this.chunks.entries()) {
       const idx = bucket.findIndex((e) => e.id === id);
       if (idx !== -1) {
         bucket.splice(idx, 1);
         if (bucket.length === 0) {
-          // Can't easily know the key here; mark for lazy cleanup.
+          this.chunks.delete(key);
         }
-        break;
+        return;
       }
     }
   }

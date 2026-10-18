@@ -8,6 +8,7 @@ import type { MultiplayerClient } from '../../3-network/network/MultiplayerClien
 import type { InGamePlayerMode } from './InGameModePanel';
 import type { AudioMenuChannel, AudioMenuState, GameModeLaunchOptions, GameModeMenuEntry, LevelMenuEntry, MainMenu, MenuUiSoundKind } from './MainMenu';
 import type { ServerBrowser } from './ServerBrowser';
+import * as Engine from '../runtime/foundation/Engine';
 import { DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID, PLAY_VIEWPORT_ID } from '../runtime/RendererRebindService';
 import { TransitionGuardSystem } from './TransitionGuardSystem';
 import { getLoginVista } from '../runtime/login/LoginVista';
@@ -179,7 +180,7 @@ interface UICompositionCoordinatorConfig {
     clearActiveLevel: () => void;
     buildBuiltInMap: (mapId: string) => Group | null;
     setActiveLevelGroup: (group: Group | null) => void;
-    loadSavedMap: (name: string) => void;
+    loadSavedMap: (name: string) => Promise<void>;
     saveMap: (name: string) => void;
     setEngineMode: (mode: EngineMode) => void;
     enableMultiplayerFeature: () => void;
@@ -880,7 +881,7 @@ export class UICompositionCoordinator {
       })();
     });
     menu.onLoadMap((name) => {
-      this.loadMap(name);
+      void this.loadMap(name);
     });
     menu.onSaveMap((name) => {
       this.config.mainMenu.saveMap(name);
@@ -1066,25 +1067,37 @@ export class UICompositionCoordinator {
     this.config.mainMenu.log(`[App] Input stack hard reset (${source})`);
   }
 
-  private loadMap(name: string): void {
-    // Guard the scene swap so the shell/toolbar fade and input is blocked
-    // during the level transition (parity with openEditor/toggleEditorPlay).
-    this.transitionGuard.arm(500);
+  private async loadMap(name: string): Promise<void> {
+    // Block all input for the entire level transition: the old level is being
+    // torn down and the new one built, and a player driving into a half-built
+    // level is exactly the fall-through-ground class of bug.
+    const inputRouter = Engine.getInputRouter();
+    inputRouter?.setLoadingContext(true);
     try {
-      if (this.builtInMaps.has(name)) {
-        this.config.mainMenu.clearActiveLevel();
-        this.config.mainMenu.stopMusic();
-        this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildBuiltInMap(name));
-        this.config.mainMenu.setEngineMode('editor');
-        this.config.mainMenu.log(`[App] Built-in map loaded: ${name}`);
-        return;
-      }
+      // Dispose the previous level before loading anything, so geometries,
+      // materials and listeners from the old level do not survive into the new
+      // one. This runs for both built-in and saved-map paths.
+      this.config.mainMenu.clearActiveLevel();
+      // Guard the scene swap so the shell/toolbar fade and input is blocked
+      // during the entire level transition (parity with openEditor/toggleEditorPlay).
+      this.transitionGuard.arm(500);
+      try {
+        if (this.builtInMaps.has(name)) {
+          this.config.mainMenu.stopMusic();
+          this.config.mainMenu.setActiveLevelGroup(this.config.mainMenu.buildBuiltInMap(name));
+          this.config.mainMenu.setEngineMode('editor');
+          this.config.mainMenu.log(`[App] Built-in map loaded: ${name}`);
+          return;
+        }
 
-      this.config.mainMenu.loadSavedMap(name);
-      this.config.mainMenu.setEngineMode('editor');
-      this.config.mainMenu.log(`[App] Loaded map: ${name}`);
+        await this.config.mainMenu.loadSavedMap(name);
+        this.config.mainMenu.setEngineMode('editor');
+        this.config.mainMenu.log(`[App] Loaded map: ${name}`);
+      } finally {
+        this.transitionGuard.releaseInputLock();
+      }
     } finally {
-      this.transitionGuard.releaseInputLock();
+      inputRouter?.setLoadingContext(false);
     }
   }
 

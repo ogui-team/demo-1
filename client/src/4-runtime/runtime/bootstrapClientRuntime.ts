@@ -891,7 +891,7 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
         caravanGrid.insert(worldObjectId.replace('wagon_', ''), x, z, { type: 'wagon' });
       },
       removeWagon: (worldObjectId: string) => {
-        caravanGrid.removeAt(worldObjectId.replace('wagon_', ''), 0, 0);
+        caravanGrid.remove(worldObjectId.replace('wagon_', ''));
       },
       spawnLootCrate: (x: number, z: number, gold: number) => {
         caravanGrid.insert(`loot_${Date.now()}`, x, z, { type: 'loot', gold });

@@ -24,7 +24,7 @@ function infoInputContextManager(...args: unknown[]): void {
   }
 }
 
-export type InputContext = 'editor' | 'game' | 'ui';
+export type InputContext = 'editor' | 'game' | 'ui' | 'loading';
 export type InputFsmState = 'UNFOCUSED' | 'MENU' | 'IN_GAME_LOCKED' | 'IN_GAME_PENDING_CLICK' | 'MODAL';
 
 interface ContextStackEntry {
@@ -58,6 +58,7 @@ export class InputContextManager {
       { context: 'editor', isActive: false, requestedLockState: null },
       { context: 'game', isActive: false, requestedLockState: null },
       { context: 'ui', isActive: false, requestedLockState: null },
+      { context: 'loading', isActive: false, requestedLockState: null },
     ];
 
     // ─ LOCK STATE MONITOR: Track actual pointer lock state changes

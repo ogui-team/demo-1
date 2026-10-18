@@ -1,6 +1,7 @@
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '../../1-kernel/core/EventBus';
 import type { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import { resolvePrefabVisualSource } from '../../2-systems/gameplay/systems/assets/PrefabVisualSource';
 import type { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { SpawnLibraryMetadata } from '../ui/SpawnLibraryMetadata';
@@ -180,23 +181,33 @@ export class EditorAuthorityCoordinator {
             tag: 'prefab',
           }),
           buildSpawnRequest: (position) => {
-            const renderData = prefab?.compositeMesh
-              ? {
-                  meshType: 'composite',
-                  color: prefab?.color ?? 0xffffff,
-                  geometry: { compositeParts: prefab.compositeMesh },
-                }
-              : prefab?.assetKey
-                ? {
-                    meshType: 'custom',
-                    color: prefab?.color ?? 0xffffff,
-                    geometry: { assetKey: prefab.assetKey },
-                  }
-                : {
-                    meshType: 'box',
-                    color: prefab?.color ?? 0xffffff,
-                    geometry: { width: 1, height: 1, depth: 1 },
-                  };
+            const visual = resolvePrefabVisualSource(prefab!);
+            let renderData: { meshType: string; color: number; geometry: Record<string, unknown> };
+            if (visual.kind === 'model') {
+              renderData = {
+                meshType: 'custom',
+                color: prefab?.color ?? 0xffffff,
+                geometry: { assetKey: visual.assetKey! },
+              };
+            } else if (visual.kind === 'composite') {
+              // doctrine-allow: compositeParts are read directly here because
+              // resolvePrefabVisualSource decides the visual KIND, but the
+              // Editor spawn request needs the actual part list for renderData.
+              // The KIND decision (model vs composite vs primitive) is the
+              // single source of truth; reading compositeParts is data access,
+              // not a second decision.
+              renderData = {
+                meshType: 'composite',
+                color: prefab?.color ?? 0xffffff,
+                geometry: { compositeParts: prefab?.compositeMesh },
+              };
+            } else {
+              renderData = {
+                meshType: 'box',
+                color: prefab?.color ?? 0xffffff,
+                geometry: { width: 1, height: 1, depth: 1 },
+              };
+            }
 
             return {
               entityType: prefab?.entityType ?? prefabName,

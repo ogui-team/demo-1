@@ -166,7 +166,7 @@ function fbm(x: number, z: number, seed: number): number {
 export function getForestTerrainHeight(x: number, z: number, seed: number): number {
   const memo = heightMemo;
   if (memo !== null) {
-    const key = `${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
+    const key = `${seed}|${Math.round(x / MEMO_CELL)},${Math.round(z / MEMO_CELL)}`;
     const hit = memo.get(key);
     if (hit !== undefined) return hit;
     const computed = computeForestHeight(x, z, seed);

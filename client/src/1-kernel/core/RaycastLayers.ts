@@ -69,6 +69,7 @@ export function getContextRaycastLayers(context: InputContext): RaycastLayer[] {
     case 'game':
       return ['player', 'world'];
     case 'ui':
+    case 'loading':
     default:
       return [];
   }
