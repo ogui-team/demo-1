@@ -2201,37 +2201,14 @@ export class ClientWorldRuntimeCoordinator {
     this.editorOverlayVisibility.apply();
     this.markLaunchStep('hub:build:editorOverlaysApplied');
     this.installWeatherSystem();
-    this.skyDisposer = startAtmosphericSky(
-      {
-        enabled: true,
-        weather: 'clear_night',
-        timeOfDay: 0.0,
-        reportDarkness: (darkness) => {
-          this.environmentController.reportTandemDarkness?.(darkness);
-        },
+    this.skyDisposer = startAtmosphericSky({
+      enabled: true,
+      weather: 'clear_night',
+      timeOfDay: 0.0,
+      reportDarkness: (darkness) => {
+        this.environmentController.reportTandemDarkness?.(darkness);
       },
-      (coordinator) => {
-        const editorMenu = Engine.getEditorMenu();
-        if (editorMenu) {
-          editorMenu.setDayNightCallbacks({
-            setTimeOfDay: (t) => coordinator.setTimeOfDay(t),
-            setNightSky: (top, horizon, factor) =>
-              coordinator.setNightSky(top, horizon, factor),
-            setFog: (density, color) => {
-              const scene = Engine.getEngineScene();
-              if (scene?.fog instanceof THREE.FogExp2) {
-                scene.fog.density = density;
-                scene.fog.color.set(color);
-              }
-            },
-            getSceneFog: () => {
-              const scene = Engine.getEngineScene();
-              return scene?.fog instanceof THREE.FogExp2 ? scene.fog : null;
-            },
-          });
-        }
-      },
-    );
+    });
     this.persistentHubActive = true;
     this.setActiveLevelGroup(mounted);
     this.markLaunchStep('hub:build:mounted');
