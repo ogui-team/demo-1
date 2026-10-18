@@ -7,6 +7,7 @@ import type { Entity } from '../../../1-kernel/core/Entity';
 import type { ScriptedLevelSystem } from '../../../2-systems/gameplay/game/ScriptedLevelSystem';
 import type { MapGeneratorCleanupLayer } from '../MapGeneratorCleanupService';
 import type { CollisionAuthoritySystem } from '../../../3-network/network/CollisionAuthoritySystem';
+import type { HealthSystem } from '../../../2-systems/gameplay/systems/HealthSystem';
 import {
   beginForestHeightMemo,
   createForestTerrainSampler,
@@ -33,8 +34,7 @@ export interface LevelBuilderContext {
    * by not asking.
    */
   collisionAuthority?: CollisionAuthoritySystem;
-  /** Optional health system so ambient entities can be registered as damageable. */
-  healthSystem?: import('../../../2-systems/gameplay/systems/HealthSystem').HealthSystem;
+  healthSystem?: HealthSystem;
 }
 
 function hashSeed(str: string): number {
@@ -492,44 +492,100 @@ export function buildHordeArena(context: LevelBuilderContext, sessionId: string)
   const ambientLight = new THREE.AmbientLight(0x554433, 0.45);
   group.add(ambientLight);
 
-  const campfireLight = new THREE.PointLight(0xff8844, 2.0, 20, 2.0);
+  const campfireLight = new THREE.PointLight(0xff9a44, 2.4, 24, 2.0);
   campfireLight.position.set(6, 1.2, 6);
   campfireLight.castShadow = true;
   group.add(campfireLight);
 
   const campfireGlow = new THREE.Mesh(
     new THREE.SphereGeometry(0.6, 12, 8),
-    new THREE.MeshStandardMaterial({ color: 0xffab52, emissive: 0xff5f1a, emissiveIntensity: 3.0, transparent: true, opacity: 0.85 }),
+    new THREE.MeshStandardMaterial({ color: 0xffc27a, emissive: 0xff6a1a, emissiveIntensity: 3.6, transparent: true, opacity: 0.9 }),
   );
   campfireGlow.position.set(6, 0.6, 6);
   group.add(campfireGlow);
 
   const campfireStones = new THREE.Mesh(
     new THREE.TorusGeometry(1.1, 0.18, 10, 24),
-    new THREE.MeshLambertMaterial({ color: 0x4b3527, flatShading: true }),
+    new THREE.MeshLambertMaterial({ color: 0x3b2a1e, flatShading: true }),
   );
   campfireStones.rotation.x = Math.PI / 2;
   campfireStones.position.set(6, 0.12, 6);
   group.add(campfireStones);
 
-  const campfireLight2 = new THREE.PointLight(0xff8844, 1.6, 16, 2.0);
+  for (let i = 0; i < 5; i += 1) {
+    const angle = (i / 5) * Math.PI * 2;
+    const log = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.14, 1.35, 6),
+      new THREE.MeshLambertMaterial({ color: 0x5a3a22, flatShading: true }),
+    );
+    log.position.set(6 + Math.cos(angle) * 0.72, 0.22, 6 + Math.sin(angle) * 0.72);
+    log.rotation.z = Math.PI / 2;
+    log.rotation.y = angle;
+    log.castShadow = true;
+    group.add(log);
+  }
+
+  const campfireFlame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.3, 0.9, 7),
+    new THREE.MeshBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.92 }),
+  );
+  campfireFlame.position.set(6, 0.9, 6);
+  group.add(campfireFlame);
+
+  const campfireScorch = new THREE.Mesh(
+    new THREE.CircleGeometry(1.5, 16),
+    new THREE.MeshBasicMaterial({ color: 0x1a0f08, transparent: true, opacity: 0.42 }),
+  );
+  campfireScorch.rotation.x = -Math.PI / 2;
+  campfireScorch.position.set(6, 0.03, 6);
+  group.add(campfireScorch);
+
+  const campfireLight2 = new THREE.PointLight(0xff9a44, 1.8, 18, 2.0);
   campfireLight2.position.set(-7, 1.2, -7);
   group.add(campfireLight2);
 
   const campfireGlow2 = new THREE.Mesh(
     new THREE.SphereGeometry(0.5, 12, 8),
-    new THREE.MeshStandardMaterial({ color: 0xffab52, emissive: 0xff5f1a, emissiveIntensity: 2.5, transparent: true, opacity: 0.8 }),
+    new THREE.MeshStandardMaterial({ color: 0xffc27a, emissive: 0xff6a1a, emissiveIntensity: 3.0, transparent: true, opacity: 0.85 }),
   );
   campfireGlow2.position.set(-7, 0.6, -7);
   group.add(campfireGlow2);
 
   const campfireStones2 = new THREE.Mesh(
     new THREE.TorusGeometry(1.0, 0.16, 10, 24),
-    new THREE.MeshLambertMaterial({ color: 0x4b3527, flatShading: true }),
+    new THREE.MeshLambertMaterial({ color: 0x3b2a1e, flatShading: true }),
   );
   campfireStones2.rotation.x = Math.PI / 2;
   campfireStones2.position.set(-7, 0.12, -7);
   group.add(campfireStones2);
+
+  for (let i = 0; i < 4; i += 1) {
+    const angle = (i / 4) * Math.PI * 2;
+    const log = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.12, 1.15, 6),
+      new THREE.MeshLambertMaterial({ color: 0x5a3a22, flatShading: true }),
+    );
+    log.position.set(-7 + Math.cos(angle) * 0.62, 0.2, -7 + Math.sin(angle) * 0.62);
+    log.rotation.z = Math.PI / 2;
+    log.rotation.y = angle;
+    log.castShadow = true;
+    group.add(log);
+  }
+
+  const campfireFlame2 = new THREE.Mesh(
+    new THREE.ConeGeometry(0.25, 0.75, 7),
+    new THREE.MeshBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.9 }),
+  );
+  campfireFlame2.position.set(-7, 0.8, -7);
+  group.add(campfireFlame2);
+
+  const campfireScorch2 = new THREE.Mesh(
+    new THREE.CircleGeometry(1.25, 16),
+    new THREE.MeshBasicMaterial({ color: 0x1a0f08, transparent: true, opacity: 0.38 }),
+  );
+  campfireScorch2.rotation.x = -Math.PI / 2;
+  campfireScorch2.position.set(-7, 0.03, -7);
+  group.add(campfireScorch2);
 
   scene.background = new THREE.Color(0x251814);
   (scene as THREE.Scene & { fog?: THREE.Fog }).fog = new THREE.Fog(0x251814, 12, 60);

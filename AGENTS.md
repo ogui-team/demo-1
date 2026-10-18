@@ -733,4 +733,28 @@ rule fails the same 2; restoring the archetype anchor fails exactly 1. Long form
 `docs/AGENT_DOCTRINE.md` §1, "Two builders of one mapping".
 
 
-A lesson that lives only in a chat transcript has already been lost once.
+## 9. Multi-Agent Worktree Workflow
+
+Running many agents in parallel is how this repo moves fast, and it is also how
+uncommitted work gets destroyed (see 2026-10-18 cleanup). Rules:
+
+- **Short-lived worktrees only.** One wave = 1–3 days. Merge, delete worktree +
+  branch the same day. A worktree older than one wave is a bug.
+- **Stash is shared across all worktrees** (it lives in the common `.git`). Never
+  `git stash` in a multi-agent session — commit WIP to the branch instead.
+  `git stash pop` in worktree B can apply worktree A's stash.
+- **File ownership.** Shared coordinator files
+  (`ClientWorldRuntimeCoordinator*`, `phase5-ui.ts`, `UICompositionCoordinator`,
+  `PrefabSystem`, `PrefabVisualSource`, `packages/shared-contracts/**`,
+  `AGENTS.md`, `docs/AGENT_DOCTRINE.md`) are lead-only. Workers request changes;
+  leads batch them during the merge pass.
+- **One integration branch per team, never two waves on `main`.** Wave N+1 starts
+  only after wave N is on `main`.
+- **Validate per merge:** `npm run type-check`, `npm run validate:architecture`,
+  `npm run validate:authority`, touched tests.
+- **Verify before deleting:** `git merge-base --is-ancestor <branch> main`.
+- Full playbook: `docs/WORKTREE_MULTI_AGENT_WORKFLOW.md`.
+
+Team shape for 20 agents: 2 teams × (8 workers + 2 leads). Leads do no feature
+code — they review, merge, resolve conflicts, write handover notes. Two leads per
+team so one can merge while the other unblocks workers.

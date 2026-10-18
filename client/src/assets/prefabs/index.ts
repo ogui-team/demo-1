@@ -67,7 +67,7 @@ import { AURELIA_FRONTIER_PREFABS } from './aurelia_frontier_prefabs';
 // reach `BUILTIN_PREFABS` to be registerable; re-exporting is what lets the
 // spawn library group them into their own folder and the generator offer them,
 // without either having to hard-code four ids.
-export { TROPICAL_HORROR_PREFABS, TEMPLE_PREFABS };
+export { TROPICAL_HORROR_PREFABS, TEMPLE_PREFABS, AURELIA_FRONTIER_PREFABS };
 
 // ── Downs weapon classes ──────────────────────────────────────────────────
 // Twelve pickups, one per weapon class, each pointing at the model the

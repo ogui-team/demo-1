@@ -1185,3 +1185,46 @@ made the call yet.
     from `ITEM_CATALOG = [` across four hundred lines to the first `]` later on,
     and in JavaScript `[^][]` is not even the class you meant — write
     `[^\[\]]`.
+
+
+## 10. Multi-Agent Worktree Workflow (Solo Dev, Many Agents)
+
+Full playbook: docs/WORKTREE_MULTI_AGENT_WORKFLOW.md
+Personalized playbook (your rhythm, delegation style, engine non-negotiables): docs/WORKTREE_MULTI_AGENT_WORKFLOW.md §11.
+Archetype catalog (the "double plot" — implicit patterns): docs/WORKTREE_MULTI_AGENT_WORKFLOW.md §12.
+
+Short version (rules):
+
+- Short-lived worktrees only (1-3 day wave); merge + delete same day.
+- Stash is shared across all worktrees (common .git). Never git stash in a multi-agent session; commit WIP.
+- Shared coordinator files are lead-only; workers request changes.
+- One integration branch per team; never two waves on main.
+- Validate per merge: type-check, validate:architecture, validate:authority, touched tests.
+- Verify before deleting: git merge-base --is-ancestor <branch> main.
+
+### Team shape for 20 agents
+
+Two teams of 10 = 8 workers + 2 leads per team. Leads do no feature code; they review, merge, resolve conflicts, write handover notes. Two leads per team so one merges while the other unblocks workers.
+
+### Multi-session per worktree
+
+Agent Manager supports multiple sessions in one worktree via mode=local with a worktreeID. A single feature branch can host several sessions (implement, test, review). This is the super-cool-dev-team setup: several agents per branch, all sharing one codebase.
+
+### All-hands playtest (agents talking to each other)
+
+No true broadcast primitive, but approximable:
+
+1. Prompt every session in parallel with the same playtest instruction (agent_manager action=prompt, one call per session, issued in one message).
+2. Coordinate via the shared board (board_post/board_read) - that is the agents-talking-to-each-other channel.
+3. Lead sessions synthesize the board into one playtest report filed under docs/.
+
+Cost: N prompt calls for N agents; doable in one batched message. Board is shared memory; sessions are otherwise isolated.
+
+### Recovery
+
+- Worktree dir deleted but git lists it -> git worktree prune.
+- Branch not fully merged but you know it is -> git branch -D only after merge-base check.
+- Stash applied to wrong worktree -> git checkout -- . in polluted worktree, re-apply in right one after git stash show.
+- Lost uncommitted edits -> check git stash list (shared), git reflog, editor local history. Commit WIP next time.
+- 1000+ deleted files in status -> worktree removal cascade emptied client/. git restore . restores tracked files but discards uncommitted edits.
+
