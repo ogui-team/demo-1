@@ -133,21 +133,8 @@ export const EXAMPLE_AUDIO_TRACKS: MusicTrackDefinition[] = [
       ],
     },
   },
-  {
-    id: 'ambient_aurelia_bed',
-      label: 'Aurelia Ambient Bed',
-      description: 'Procedural ambient bed for zone ambience.',
-      loop: true,
-      volume: 0.2,
-    },
-    {
-      id: 'ambient_aurelia_drone',
-      label: 'Aurelia Ambient Drone',
-      description: 'Procedural ambient drone — the main-menu atmosphere used in-game.',
-      loop: true,
-      volume: 0.3,
-    },
-  ];
+];
+
 export const EXAMPLE_AUDIO_TRIGGERS: AudioTriggerDefinition[] = [
   { id: 'ui_confirm', label: 'UI Confirm', category: 'ui', volume: 0.5 },
   { id: 'steam_hiss', label: 'Steam Hiss', category: 'ambient', volume: 0.35, loop: true },

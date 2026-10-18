@@ -41,7 +41,7 @@ export const V010_LEVELS: LevelDefinition[] = [
       { id: 'embers_b', preset: 'emberTorch', position: { x: 6, y: 2.4, z: -6 } },
     ],
     scripts: [
-      { type: 'playMusic', trackId: 'ambient_aurelia_drone' },
+      { type: 'playMusic', trackId: 'quarry_combat' },
       { type: 'triggerBurst', preset: 'spawnBurst', position: { x: 0, y: 1.2, z: 8 } },
     ],
   },
@@ -82,7 +82,7 @@ export const V010_LEVELS: LevelDefinition[] = [
       { id: 'dust_ridge', preset: 'ambientDust', position: { x: -9, y: 1.4, z: -10 } },
     ],
     scripts: [
-{ type: 'playMusic', trackId: 'ambient_aurelia_drone' },
+        { type: 'playMusic', trackId: 'quarry_combat' },
       { type: 'setFog', density: 0.04, color: 0x263326 },
     ],
   },
