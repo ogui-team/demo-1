@@ -67,11 +67,13 @@ const STYLE = {
   channelBtnActive: 'background:#5c4322;border-color:#8a6a32;',
   channelBtnGlobal: 'background:#3a2a40;border-color:#5a4a78;color:#d0b8ff;',
   channelBtnLocal: 'background:#2a3a32;border-color:#4a5a58;color:#a8e0d0;',
+  channelBtnLfg: 'background:#3a2a2a;border-color:#5a4a4a;color:#d0a0a0;',
   sender: 'color:#f2d06b;font-weight:bold;margin-right:6px;',
   text: 'white-space:pre-wrap;word-break:break-word;',
   system: 'color:#a8b8c8;font-style:italic;',
   local: 'color:#a8e0d0;',
   global: 'color:#f2d06b;',
+  lfg: 'color:#d0a0a0;',
   timestamp: 'color:#6a5a42;font-size:10px;margin-right:6px;',
   toggleHint: [
     'margin-top:6px',
@@ -97,7 +99,7 @@ interface ChatWindowPorts {
  * textContent makes XSS impossible even if a bad string slips through.
  */
 function renderMessage(el: HTMLDivElement, message: ChatMessage): void {
-  const channelClass = message.channel === 'system' ? 'system' : message.channel === 'local' ? 'local' : 'global';
+  const channelClass = message.channel === 'system' ? 'system' : message.channel === 'local' ? 'local' : message.channel === 'lfg' ? 'lfg' : 'global';
 
   const ts = new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -180,7 +182,9 @@ export class ChatWindow {
     channelBtn.textContent = this.channel.toUpperCase();
     channelBtn.style.cssText = STYLE.channelBtn + ' ' + this.channelBtnStyle();
     channelBtn.addEventListener('click', () => {
-      this.channel = this.channel === 'global' ? 'local' : 'global';
+      if (this.channel === 'global') this.channel = 'local';
+      else if (this.channel === 'local') this.channel = 'lfg';
+      else this.channel = 'global';
       channelBtn.textContent = this.channel.toUpperCase();
       channelBtn.style.cssText = STYLE.channelBtn + ' ' + this.channelBtnStyle();
       if (this.input) {
@@ -204,6 +208,7 @@ export class ChatWindow {
   private channelBtnStyle(): string {
     if (this.channel === 'global') return STYLE.channelBtnGlobal;
     if (this.channel === 'local') return STYLE.channelBtnLocal;
+    if (this.channel === 'lfg') return STYLE.channelBtnLfg;
     return '';
   }
 

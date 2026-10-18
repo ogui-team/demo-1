@@ -132,10 +132,12 @@ describe('ChatSystem', () => {
     system.receive({ id: '1', sender: 'A', channel: 'global', text: 'g1', timestamp: 1 });
     system.receive({ id: '2', sender: 'B', channel: 'local', text: 'l1', timestamp: 2 });
     system.receive({ id: '3', sender: 'C', channel: 'global', text: 'g2', timestamp: 3 });
+    system.receive({ id: '4', sender: 'D', channel: 'lfg', text: 'lf1', timestamp: 4 });
 
     const counts = system.getChannelCounts();
     expect(counts.global).toBe(2);
     expect(counts.local).toBe(1);
+    expect(counts.lfg).toBe(1);
   });
 
   it('clears all state on clear()', () => {
@@ -174,6 +176,7 @@ describe('isChatChannel', () => {
   it('accepts valid channels and rejects invalid ones', () => {
     expect(isChatChannel('global')).toBe(true);
     expect(isChatChannel('local')).toBe(true);
+    expect(isChatChannel('lfg')).toBe(true);
     expect(isChatChannel('system')).toBe(true);
     expect(isChatChannel('private')).toBe(false);
     expect(isChatChannel('')).toBe(false);

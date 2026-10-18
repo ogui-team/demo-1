@@ -2526,6 +2526,209 @@ onHitEffectIds: ['status_electrocuted'],
     iconKey:    'icon_rodeo',
     description: 'Forces all nearby mobs to follow you in a chaotic procession.',
   },
+
+  // ── Lore: Eclipse Abilities ──
+  // Drawn from the Halberd of the Eclipse and the void between stars.
+
+  {
+    id:         'ability_eclipse_strike',
+    label:      'Eclipse Strike',
+    delivery:   'Hitscan',
+    damage:     45,
+    damageType: 'Shadow',
+    cost:       20,
+    costType:   'Mana',
+    cooldown:   8,
+    hitscan: { range: 10, spread: 0, pellets: 1 },
+    animClip:   'weapon_heavy_swing',
+    iconKey:    'icon_eclipse',
+    description: 'A polearm sweep that drinks the light around it, leaving a lingering shadow.',
+  },
+
+  {
+    id:         'ability_void_corona',
+    label:      'Void Corona',
+    delivery:   'AoE',
+    damage:     25,
+    damageType: 'Shadow',
+    cost:       35,
+    costType:   'Mana',
+    cooldown:   20,
+    aoe: {
+      shape:         'sphere',
+      radius:        8,
+      duration:      6,
+      tickInterval:  1,
+      falloff:       'linear',
+    },
+    animClip:   'weapon_heavy_swing',
+    iconKey:    'icon_void',
+    description: 'Erupts a corona of absolute darkness that damages all enemies within.',
+  },
+
+  // ── Lore: Glacial Abilities ──
+  // Bound within the Tome of Ice, forged from the cold of a dead star.
+
+  {
+    id:         'ability_glacial_shatter',
+    label:      'Glacial Shatter',
+    delivery:   'Projectile',
+    damage:     35,
+    damageType: 'Frost',
+    cost:       18,
+    costType:   'Mana',
+    cooldown:   10,
+    projectile: {
+      motion:       'linear',
+      speed:        18,
+      lifetime:     6,
+      radius:       0.15,
+      gravityScale: 0.0,
+      assetKey:     'model_ice_shard',
+    },
+    animClip:   'tome_frost',
+    iconKey:    'icon_ice',
+    description: 'Launches a shard of absolute-zero frost that shatters on impact.',
+  },
+
+  {
+    id:         'ability_permafrost_aura',
+    label:      'Permafrost Aura',
+    delivery:   'AoE',
+    damage:     12,
+    damageType: 'Frost',
+    cost:       30,
+    costType:   'Mana',
+    cooldown:   25,
+    aoe: {
+      shape:         'sphere',
+      radius:        10,
+      duration:      10,
+      tickInterval:  1,
+      falloff:       'none',
+    },
+    animClip:   'tome_frost',
+    iconKey:    'icon_frost',
+    description: 'Radiates freezing cold that slows and damages all enemies nearby.',
+  },
+
+  // ── Lore: Hollow King Abilities ──
+  // Granted by the Sigil of the Hollow King; the dead answer its call.
+
+  {
+    id:         'ability_bone_nova',
+    label:      'Bone Nova',
+    delivery:   'AoE',
+    damage:     30,
+    damageType: 'Shadow',
+    cost:       25,
+    costType:   'Mana',
+    cooldown:   15,
+    aoe: {
+      shape:         'sphere',
+      radius:        12,
+      duration:      0,
+      tickInterval:  0,
+      falloff:       'none',
+    },
+    animClip:   'sigil_bone',
+    iconKey:    'icon_bone',
+    description: 'Summons skeletal guardians that burst from the earth around you.',
+  },
+
+  {
+    id:         'ability_grave_walk',
+    label:      'Grave Walk',
+    delivery:   'Hitscan',
+    damage:     0,
+    damageType: 'Shadow',
+    cost:       15,
+    costType:   'Mana',
+    cooldown:   12,
+    hitscan: { range: 20, spread: 0, pellets: 1 },
+    animClip:   'sigil_bone',
+    iconKey:    'icon_grave',
+    description: 'Step between shadows; the void remembers your name and carries you.',
+  },
+
+  // ── Lore: Emberbrand Abilities ──
+  // A wand of heartwood with a coal at its tip that never cools.
+
+  {
+    id:         'ability_ember_burst',
+    label:      'Ember Burst',
+    delivery:   'Projectile',
+    damage:     28,
+    damageType: 'Fire',
+    cost:       14,
+    costType:   'Mana',
+    cooldown:   6,
+    projectile: {
+      motion:       'linear',
+      speed:        20,
+      lifetime:     5,
+      radius:       0.12,
+      gravityScale: 0.1,
+      assetKey:     'model_ember',
+    },
+    animClip:   'tome_fire',
+    iconKey:    'icon_ember',
+    description: 'Hurls a ball of unquenchable flame that never dims.',
+  },
+
+  {
+    id:         'ability_smolder_mark',
+    label:      'Smolder Mark',
+    delivery:   'Hitscan',
+    damage:     8,
+    damageType: 'Fire',
+    cost:       10,
+    costType:   'Mana',
+    cooldown:   4,
+    hitscan: { range: 15, spread: 0, pellets: 1 },
+    animClip:   'tome_fire',
+    iconKey:    'icon_smolder',
+    description: 'Marks a target with a lingering ember that flares after a delay.',
+  },
+
+  // ── Lore: Stormcaller Abilities ──
+  // Carved from the horn of a sky-beast; lightning answers its call.
+
+  {
+    id:         'ability_thunderclap',
+    label:      'Thunderclap',
+    delivery:   'AoE',
+    damage:     40,
+    damageType: 'Lightning',
+    cost:       30,
+    costType:   'Mana',
+    cooldown:   18,
+    aoe: {
+      shape:         'sphere',
+      radius:        10,
+      duration:      0,
+      tickInterval:  0,
+      falloff:       'none',
+    },
+    animClip:   'horn_storm',
+    iconKey:    'icon_thunder',
+    description: 'Chain lightning leaps from target to target, arcing through the air.',
+  },
+
+  {
+    id:         'ability_static_charge',
+    label:      'Static Charge',
+    delivery:   'Hitscan',
+    damage:     15,
+    damageType: 'Lightning',
+    cost:       12,
+    costType:   'Mana',
+    cooldown:   8,
+    hitscan: { range: 18, spread: 0, pellets: 1 },
+    animClip:   'horn_storm',
+    iconKey:    'icon_static',
+    description: 'Calls down a bolt of lightning that chains between nearby enemies.',
+  },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3600,6 +3803,204 @@ const ITEMS: ItemTemplate[] = [
     iconKey:          'icon_rodeo',
     meshKey:          'model_tome_dark',
     description:      'Forces nearby mobs to follow you.',
+  },
+
+  // ── Lore: Halberd of the Eclipse ────────────────────────────────────────
+  // A polearm forged from blackened sun-iron. Its blade drinks the light
+  // around it, leaving a corona of shadow that lingers after each strike.
+  {
+    id:               'halberd_eclipse',
+    label:            'Halberd of the Eclipse',
+    category:         'Weapon',
+    equipSlot:        'Primary',
+    activeAbilityId:  'ability_shield_dash',
+    passiveEffectIds: ['stat_pistol_accuracy'],
+    affixPool:        ['affix_savage', 'affix_reinforced', 'affix_bastion'],
+    dropWeight:       2,
+    minLevel:         12,
+    iconKey:          'icon_halberd',
+    meshKey:          'model_halberd',
+    description:      'Reach weapon that eclipses the sun with every swing.',
+  },
+
+  // ── Lore: Tome of Ice ───────────────────────────────────────────────────
+  // Bound in frost-rime vellum, this tome hums with the cold of a dead star.
+  // Its pages never thaw, even in dragonfire.
+  {
+    id:               'tome_ice',
+    label:            'Tome of Ice',
+    category:         'Tome',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  'ability_ice_lance',
+    passiveEffectIds: [],
+    affixPool:        ['affix_volatile', 'affix_corrupted', 'affix_staggering'],
+    dropWeight:       2,
+    minLevel:         10,
+    iconKey:          'icon_tome_ice',
+    meshKey:          'model_tome_ice',
+    description:      'Unleashes a lance of absolute-zero frost.',
+  },
+
+  // ── Lore: Sigil of the Hollow King ─────────────────────────────────────
+  // A bone-white sigil carved from the first grave. It does not cast — it
+  // remembers, and the dead answer its call.
+  {
+    id:               'sigil_hollow_king',
+    label:            'Sigil of the Hollow King',
+    category:         'Sigil',
+    equipSlot:        'Secondary',
+    activeAbilityId:  'ability_summon_skeleton',
+    passiveEffectIds: [],
+    affixPool:        ['affix_vampiric', 'affix_corrupted', 'affix_lifesurge'],
+    dropWeight:       1,
+    minLevel:         8,
+    iconKey:          'icon_sigil_bone',
+    meshKey:          'model_sigil_bone',
+    description:      'Calls skeletal guardians from the hollow earth.',
+  },
+
+  // ── Lore: Emberbrand Wand ──────────────────────────────────────────────
+  // A wand of heartwood with a coal at its tip that never cools. Sparks
+  // leap from it unbidden, as if the wood itself remembers burning.
+  {
+    id:               'wand_emberbrand',
+    label:            'Emberbrand Wand',
+    category:         'Wand',
+    equipSlot:        'Secondary',
+    activeAbilityId:  'ability_fireball',
+    passiveEffectIds: [],
+    affixPool:        ['affix_swift', 'affix_overclocked', 'affix_volatile'],
+    dropWeight:       3,
+    minLevel:         5,
+    iconKey:          'icon_wand',
+    meshKey:          'model_wand',
+    description:      'Hurls a ball of unquenchable flame.',
+  },
+
+  // ── Lore: Voidfathom Cloak ─────────────────────────────────────────────
+  // Not an armour, not a weapon — a fold of nothing worn on the shoulders.
+  // Grants no active ability, but its passive effects cling to the wearer.
+  {
+    id:               'cloak_voidfathom',
+    label:            'Voidfathom Cloak',
+    category:         'Armour',
+    equipSlot:        'Secondary',
+    activeAbilityId:  'ability_shroud_step',
+    passiveEffectIds: [],
+    affixPool:        ['affix_reinforced', 'affix_bastion', 'affix_lifesurge'],
+    dropWeight:       1,
+    minLevel:         15,
+    iconKey:          'icon_cloak',
+    meshKey:          'model_cloak',
+    description:      'Step between shadows; the void remembers your name.',
+  },
+
+  // ── Lore: Stormcaller Horn ─────────────────────────────────────────────
+  // Carved from the horn of a sky-beast. Blowing it does not make sound —
+  // it makes lightning answer.
+  {
+    id:               'horn_stormcaller',
+    label:            'Stormcaller Horn',
+    category:         'Horn',
+    equipSlot:        'Secondary',
+    activeAbilityId:  'ability_lightning_chain',
+    passiveEffectIds: [],
+    affixPool:        ['affix_overclocked', 'affix_volatile', 'affix_staggering'],
+    dropWeight:       1,
+    minLevel:         11,
+    iconKey:          'icon_horn',
+    meshKey:          'model_horn',
+    description:      'Chain lightning leaps from target to target.',
+  },
+
+  // ── Lore: Corona Ring ──────────────────────────────────────────────────
+  // A band of eclipsed gold set with a shard of voidglass. Wearing it lets
+  // the bearer pull darkness into a burning halo around themselves.
+  {
+    id:               'ring_corona',
+    label:            'Corona Ring',
+    category:         'Ring',
+    equipSlot:        'Ring1',
+    activeAbilityId:  'ability_void_corona',
+    passiveEffectIds: [],
+    affixPool:        ['affix_reinforced', 'affix_bastion', 'affix_vampiric'],
+    dropWeight:       1,
+    minLevel:         14,
+    iconKey:          'icon_ring',
+    meshKey:          'model_ring',
+    description:      'A halo of voidflame that sears all who draw too near.',
+  },
+
+  // ── Lore: Frostbite Choker ─────────────────────────────────────────────
+  // Carved from a glacier's heart. The air around it crystallizes, and breath
+  // turns to mist even in high summer.
+  {
+    id:               'choker_frostbite',
+    label:            'Frostbite Choker',
+    category:         'Necklace',
+    equipSlot:        'Secondary',
+    activeAbilityId:  'ability_permafrost_aura',
+    passiveEffectIds: [],
+    affixPool:        ['affix_reinforced', 'affix_swift', 'affix_lifesurge'],
+    dropWeight:       1,
+    minLevel:         13,
+    iconKey:          'icon_choker',
+    meshKey:          'model_choker',
+    description:      'Wear winter around your throat; let it radiate outward.',
+  },
+
+  // ── Lore: Duskblade ─────────────────────────────────────────────────────
+  // A shortsword quenched in midnight. Its edge never catches the light, and
+  // neither does its wielder — until the strike lands.
+  {
+    id:               'blade_dusk',
+    label:            'Duskblade',
+    category:         'Weapon',
+    equipSlot:        'Secondary',
+    activeAbilityId:  'ability_grave_walk',
+    passiveEffectIds: [],
+    affixPool:        ['affix_savage', 'affix_volatile', 'affix_staggering'],
+    dropWeight:       2,
+    minLevel:         9,
+    iconKey:          'icon_dagger',
+    meshKey:          'model_dagger',
+    description:      'Step through shadow; strike where no light reaches.',
+  },
+
+  // ── Lore: Sun-forged Mace ───────────────────────────────────────────────
+  // Beaten from a meteoric star. Blows ring like a bell, and the sound
+  // leaves enemies deafened and burning.
+  {
+    id:               'mace_sunforged',
+    label:            'Sun-forged Mace',
+    category:         'Weapon',
+    equipSlot:        'Primary',
+    activeAbilityId:  'ability_thunderclap',
+    passiveEffectIds: [],
+    affixPool:        ['affix_savage', 'affix_reinforced', 'affix_bastion'],
+    dropWeight:       2,
+    minLevel:         10,
+    iconKey:          'icon_mace',
+    meshKey:          'model_mace',
+    description:      'Heavy enough to fell a tree; hot enough to melt steel.',
+  },
+
+  // ── Lore: Whispering Skull ──────────────────────────────────────────────
+  // Not bone, but memory shaped into bone. It murmurs the names of the dead
+  // and, given leave, calls them back to fight.
+  {
+    id:               'skull_whispering',
+    label:            'Whispering Skull',
+    category:         'Sigil',
+    equipSlot:        'Spellbook',
+    activeAbilityId:  'ability_bone_nova',
+    passiveEffectIds: [],
+    affixPool:        ['affix_corrupted', 'affix_vampiric', 'affix_lifesurge'],
+    dropWeight:       1,
+    minLevel:         12,
+    iconKey:          'icon_skull',
+    meshKey:          'model_skull',
+    description:      'The dead have much to say — and now, much to do.',
   },
 ];
 
