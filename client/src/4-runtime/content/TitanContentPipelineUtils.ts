@@ -1,6 +1,7 @@
 import type { SavedEntity, SavedWorldState } from '../../1-kernel/core/SaveLoadManager';
 import type { SerializedSceneEntity } from '../editor/SceneSerializationSystem';
 import type { PrefabDefinition } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
+import { resolvePrefabVisualSource } from '../../2-systems/gameplay/systems/assets/PrefabVisualSource';
 import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 import type { Vector3 } from '@engine/1-kernel/core/public-api';
 
@@ -173,18 +174,19 @@ export function buildPrefabRenderData(prefab: PrefabDefinition): {
   color: number;
   geometry: Record<string, unknown>;
 } {
-  if (prefab.compositeMesh?.length) {
+  const visual = resolvePrefabVisualSource(prefab);
+  if (visual.kind === 'model') {
+    return {
+      meshType: 'custom',
+      color: prefab.color ?? 0xffffff,
+      geometry: { assetKey: visual.assetKey! },
+    };
+  }
+  if (visual.kind === 'composite') {
     return {
       meshType: 'composite',
       color: prefab.color ?? 0xffffff,
       geometry: { compositeParts: prefab.compositeMesh },
-    };
-  }
-  if (prefab.assetKey) {
-    return {
-      meshType: 'custom',
-      color: prefab.color ?? 0xffffff,
-      geometry: { assetKey: prefab.assetKey },
     };
   }
   return {

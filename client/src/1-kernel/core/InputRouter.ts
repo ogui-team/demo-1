@@ -394,6 +394,48 @@ export class InputRouter {
     this.renderDebugOverlay();
   }
 
+  /**
+   * Switch into or out of the LOADING input context.
+   *
+   * While loading, every input event is blocked: no movement, no clicks, no
+   * pointer lock changes. This is what keeps a player from driving into a
+   * half-built level while `loadMap` is still tearing down the old level and
+   * building the new one. The previous context is remembered so `setLoadingContext(false)`
+   * restores exactly what was active before the load began.
+   */
+  private previousContextBeforeLoading: InputContext | null = null;
+
+  public setLoadingContext(loading: boolean): void {
+    if (loading) {
+      if (this.currentContext === 'loading') return;
+      this.previousContextBeforeLoading = this.currentContext;
+      this.currentContext = 'loading';
+      setContext('loading');
+      this.inputEnabled = false;
+      this.inputGateUntil = 0;
+      if (this.inputGateTimer !== null) {
+        window.clearTimeout(this.inputGateTimer);
+        this.inputGateTimer = null;
+      }
+      this.renderDebugOverlay();
+      return;
+    }
+    if (this.currentContext !== 'loading') return;
+    const restored = this.previousContextBeforeLoading ?? 'editor';
+    this.previousContextBeforeLoading = null;
+    this.currentContext = restored;
+    setContext(restored);
+    this.inputEnabled = true;
+    this.inputGateUntil = 0;
+    if (this.inputGateTimer !== null) {
+      window.clearTimeout(this.inputGateTimer);
+      this.inputGateTimer = null;
+    }
+    this.drainPendingPointerState(restored === 'game');
+    this.syncPointerLockForContext();
+    this.renderDebugOverlay();
+  }
+
   isPointerLocked(): boolean {
     return document.pointerLockElement === this.canvas;
   }
@@ -406,6 +448,10 @@ export class InputRouter {
   handleKeyDown(event: KeyboardEvent): boolean {
     if (this._keyCount === undefined) this._keyCount = 0;
     this._keyCount++;
+
+    // While loading, every input event is blocked: no movement, no clicks,
+    // no pointer changes. A half-built level must not be driveable.
+    if (this.currentContext === 'loading') return true;
     
     // Log every 50th keydown to see activity
     //
@@ -464,6 +510,7 @@ export class InputRouter {
   }
 
   handleKeyUp(event: KeyboardEvent): boolean {
+    if (this.currentContext === 'loading') return true;
     if (this.isInputBlocked(event)) {
       return true;
     }
@@ -485,6 +532,7 @@ export class InputRouter {
   }
 
   handlePointerDown(event: MouseEvent): boolean {
+    if (this.currentContext === 'loading') return true;
     if (this.isInputBlocked(event)) {
       return true;
     }
@@ -531,6 +579,7 @@ export class InputRouter {
   }
 
   handlePointerMove(event: MouseEvent): boolean {
+    if (this.currentContext === 'loading') return true;
     if (this.isInputBlocked(event)) {
       return true;
     }
@@ -557,6 +606,7 @@ export class InputRouter {
   }
 
   handlePointerUp(event: MouseEvent): boolean {
+    if (this.currentContext === 'loading') return true;
     if (this.isInputBlocked(event)) {
       return true;
     }
@@ -584,6 +634,7 @@ export class InputRouter {
   }
 
   handleDoubleClick(event: MouseEvent): boolean {
+    if (this.currentContext === 'loading') return true;
     if (this.isInputBlocked(event)) {
       return true;
     }
@@ -602,6 +653,7 @@ export class InputRouter {
   }
 
   handleWheel(event: WheelEvent): boolean {
+    if (this.currentContext === 'loading') return true;
     if (this.isInputBlocked(event)) {
       return true;
     }

@@ -357,7 +357,13 @@ export class VisualStyle {
         params.near ?? 10,
         params.far  ?? this.config.drawDistance,
       );
+    } else if (params.type === 'exponential') {
+      const density = params.density ?? 0.08;
+      this.scene.fog = new THREE.FogExp2(params.color, density);
+      this._fogBaseDensity = density;
     } else {
+      // Black-hole guard: an unknown FogType must never silently fall through.
+      console.warn(`[VisualStyle] Unknown fog type '${params.type as string}'; falling back to exponential.`);
       const density = params.density ?? 0.08;
       this.scene.fog = new THREE.FogExp2(params.color, density);
       this._fogBaseDensity = density;

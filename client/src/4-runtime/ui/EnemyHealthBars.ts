@@ -541,7 +541,10 @@ export class EnemyHealthBars {
       // than by the full width would leave the bar hanging off to the right of
       // its own backdrop.
       slot.fill.position.x -= (width * BAR_PADDING) * 0.5;
-      slot.fill.scale.set(width * ratio, height * 0.78, 1);
+      // Fill is full height and full padded width so the green bar flushes the
+      // black backdrop on all four sides: half-height or unpadded would leave
+      // black showing above/below/beside the green and read as misaligned.
+      slot.fill.scale.set(width * BAR_PADDING * ratio, height, 1);
       // Green while healthy, amber at half, red near death. A single red bar
       // cannot distinguish "one shot from killing it" from "a fresh spawn", and
       // that is the whole decision the player is making.

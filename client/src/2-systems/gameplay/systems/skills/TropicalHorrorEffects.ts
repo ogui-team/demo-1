@@ -142,6 +142,7 @@ export class TropicalHorrorEffects {
 
   dispose(): void {
     this.disableEffect();
+    (this.material as { map?: THREE.Texture }).map?.dispose();
     this.material.dispose();
     const geom = this.mesh.geometry as THREE.BufferGeometry;
     geom.dispose();

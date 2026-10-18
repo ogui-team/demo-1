@@ -216,8 +216,7 @@ export class FrontierSupportPulseFx {
     for (let i = 0; i < this.slots.length; i += 1) {
       const slot = this.slots[i];
       slot.mesh.removeFromParent();
-      // Materials are per-slot, so this is one leak per slot per mode change
-      // without it. The GEOMETRY is shared and disposed once, below.
+      slot.material.map?.dispose();
       slot.material.dispose();
     }
     this.slots.length = 0;

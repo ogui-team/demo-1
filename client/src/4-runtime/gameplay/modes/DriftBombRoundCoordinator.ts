@@ -5,7 +5,9 @@
 export class DriftBombEconomySystem {
   private startingBudget = 2400;
   private roundWinReward = 3200;
-  private roundLossReward = 1400;
+  private roundLossPenalty = 800;
+  private pistolRoundMinimum = 1400;
+  private lossStreakBonus = 400;
   private maxBudget = 16000;
 
   calculateRoundEconomy(
@@ -13,14 +15,18 @@ export class DriftBombEconomySystem {
     wonPreviousRound: boolean,
     lossStreak: number,
   ): number {
-    let reward = wonPreviousRound ? this.roundWinReward : this.roundLossReward;
-
-    // Loss streak bonus (Counter-Strike style)
-    if (!wonPreviousRound && lossStreak > 0) {
-      reward = Math.min(this.maxBudget - previousBalance, this.roundLossReward + lossStreak * 400);
+    if (wonPreviousRound) {
+      let reward = this.roundWinReward;
+      if (lossStreak > 0) {
+        reward = Math.min(
+          this.maxBudget - previousBalance,
+          this.roundWinReward + lossStreak * this.lossStreakBonus,
+        );
+      }
+      return Math.min(this.maxBudget, previousBalance + reward);
     }
-
-    return Math.min(this.maxBudget, previousBalance + reward);
+    // Loss: $800 penalty, minimum $1400 pistol round
+    return Math.max(this.pistolRoundMinimum, previousBalance - this.roundLossPenalty);
   }
 
   getWeaponCost(weaponId: string): number {
