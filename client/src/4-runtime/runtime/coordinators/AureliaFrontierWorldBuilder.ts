@@ -2439,6 +2439,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       rotation: new THREE.Vector3(),
     });
 
+    if (!entity) return;
+
     const group = new THREE.Group();
     group.position.set(x, y, z);
     group.userData.entityId = entityId;
