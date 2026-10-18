@@ -7,6 +7,7 @@ import type {
   ProjectileImpactEffect,
   ProjectileInFlightTrigger,
 } from '@shared/contracts';
+import { statusTagSystem, StatusTag } from './StatusTagSystem';
 
 export interface ProjectilePhysicsAdapter {
   getBody(id: string): { position: Vector3; velocity?: Vector3 } | undefined;
@@ -580,6 +581,17 @@ export class ProjectileSystem {
     const amount = effect ? effect.damage : projectile.damage;
     const type = effect ? effect.damageType ?? projectile.damageType : projectile.damageType;
     this.health.applyDamage(targetId, { amount, type, sourceId: projectile.ownerId });
+
+    // ── Status tag application ──
+    // If the impact effect carries a status tag, mark the target. Unknown
+    // tags are rejected by StatusTagSystem (closed vocabulary).
+    if (effect?.statusTag) {
+      const tag = effect.statusTag as StatusTag;
+      if (Object.values(StatusTag).includes(tag)) {
+        statusTagSystem.addTag(targetId, tag);
+      }
+    }
+
     gameBus.emit('PROJECTILE_HIT', {
       shooterId: projectile.ownerId,
       projectileId: projectile.id,

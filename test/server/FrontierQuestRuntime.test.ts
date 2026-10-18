@@ -185,10 +185,11 @@ describe('FrontierQuestRuntime registration', () => {
       grantPlusTierSteps: () => true,
     });
 
-    // 4 ladder rungs + 1 daily + 1 bounty chain. If this changes, a test below
-    // that hard-codes an index is wrong rather than silently passing against the
-    // wrong quest.
-    expect(runtime.registerAll(FRONTIER_QUESTS)).toBe(6);
+    // 4 ladder rungs + 1 daily + 1 island probe + 2 king + 1 welcome + 1 gather
+    // + 1 castle repair + 1 sunspire + 1 willowmere + 17 zone greetings + 3 zone
+    // gather + 3 zone kill. If this changes, a test below that hard-codes an
+    // index is wrong rather than silently passing against the wrong quest.
+    expect(runtime.registerAll(FRONTIER_QUESTS)).toBe(36);
     expect(runtime.getDefinition('frontier_kill_mid_1000')).not.toBeNull();
   });
 

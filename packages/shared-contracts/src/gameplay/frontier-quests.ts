@@ -53,6 +53,18 @@ export const SUNWELL_BOARD_NPC_ID = 'npc_sunwell_bounty_board';
 /** The weaponsmith who takes gold and gives weapon progression. */
 export const SUNWELL_SMITH_NPC_ID = 'npc_sunwell_smith';
 
+/** The plant resource the meadow gather quest asks for. */
+export const PLANT_X_RESOURCE_ID = 'plant_x';
+
+/** The stone resource the castle repair quest asks for. */
+export const CASTLE_REPAIR_RESOURCE_ID = 'castle_stone';
+
+/** The meadow merchant who sells starter ammo and weapons. */
+export const MEADOW_MERCHANT_NPC_ID = 'npc_meadow_merchant';
+
+/** The castle soldier who gates the throne-room main quest. */
+export const CASTLE_SOLDIER_NPC_ID = 'npc_castle_soldier';
+
 /**
  * The daily's price, in this economy's units.
  *
@@ -348,12 +360,456 @@ export const CASTLE_KING_QUESTS: readonly QuestDefinition[] = [
   },
 ];
 
+/**
+ * Welcome to the Meadow — first contact with the merchant.
+ *
+ * A trivial visit quest that points new players at the Meadow Merchant and
+ * teaches the visit-objective shape before they tackle the gather quest.
+ */
+export const MEADOW_WELCOME_QUEST: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_meet_the_merchant',
+    title: 'Welcome to Sunwell Meadow',
+    summary:
+      'The merchant at the edge of the meadow has been expecting you. '
+      + 'Introduce yourself and hear what the frontier needs.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 0,
+    objectives: [{ kind: 'visit', npcId: MEADOW_MERCHANT_NPC_ID, required: 1 }],
+    rewards: {
+      gold: 25,
+      items: [{ itemId: 'stim_pack', count: 1 }],
+      weaponPlusTierSteps: 0,
+      xp: 50,
+    },
+  },
+];
+
+/**
+ * Meadow gather quest — dual-path gather.
+ *
+ * The meadow merchant asks for 50 plant X. Two paths pay into the same
+ * gather objective:
+ *   - foliage melee: walk up to a plant and strike it  -> gatherFoliage()
+ *   - kill enemy: slay a mob that drops the resource   -> creditKillAsGather()
+ *
+ * Both call `questSystem.recordGather(playerId, PLANT_X_RESOURCE_ID, 1)`,
+ * so a "collect N plant X" quest advances identically whichever path the player
+ * chooses. The quest does not care how the resource was acquired — only that it
+ * was.
+ */
+export const MEADOW_GATHER_QUEST: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_gather_plant_x',
+    title: 'Meadow Foraging',
+    summary:
+      'The merchant needs fifty stalks of plant X for the apothecary. Chop the '
+      + 'foliage in the meadow, or bring him what the mobs drop — either path '
+      + 'fills the sack.',
+    giverNpcId: MEADOW_MERCHANT_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 0,
+    objectives: [{ kind: 'gather', resourceId: PLANT_X_RESOURCE_ID, required: 50 }],
+    rewards: {
+      gold: 50,
+      items: [{ itemId: 'health_potion_sm', count: 2 }],
+      weaponPlusTierSteps: 0,
+      xp: 100,
+    },
+  },
+];
+
+/**
+ * Castle repair quest — flying red tower fragments.
+ *
+ * The castle soldier at Castle Gate reports red tower fragments that broke loose
+ * and flew into the meadow. The player collects them (they drift, marked red) and
+ * returns them. Once repaired, the King's throne-room main quest opens.
+ */
+export const CASTLE_REPAIR_QUEST: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_castle_repair',
+    title: 'Tower Repair',
+    summary:
+      'Red tower fragments broke loose above Castle Gate and fell into the meadow. '
+      + 'Collect the drifting red pieces and bring them to the soldier so the tower '
+      + 'can be rebuilt before the caravan road reopens.',
+    giverNpcId: CASTLE_SOLDIER_NPC_ID,
+    cadence: 'once',
+    chains: true,
+    tier: 0,
+    objectives: [{ kind: 'gather', resourceId: CASTLE_REPAIR_RESOURCE_ID, required: 5 }],
+    rewards: {
+      gold: 100,
+      items: [{ itemId: 'health_potion_sm', count: 1 }],
+      weaponPlusTierSteps: 0,
+      xp: 150,
+    },
+  },
+];
+
+/**
+ * Sunspire warning — prove the island is reachable and hostile.
+ *
+ * A kill-plus-visit: thin the mobs around the base of Sunspire Isle, then stand
+ * at the obelisk to confirm the summit is occupied. Gates nothing; exists to
+ * give players a reason to walk the eastern downs.
+ */
+export const SUNSPIRE_WARNING_QUEST: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_sunspire_warning',
+    title: 'Sunspire Watch',
+    summary:
+      'Something is stirring on Sunspire Isle. Kill twenty of the beasts around '
+      + 'its base, then stand at the obelisk and report back to the board.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 1,
+    objectives: [
+      { kind: 'kill', enemyFamily: null, required: 20 },
+      { kind: 'visit', npcId: 'skyclasp_obelisk', required: 1 },
+    ],
+    rewards: {
+      gold: 150,
+      items: [{ itemId: 'charm_hunters_tooth', count: 1 }],
+      weaponPlusTierSteps: 0,
+      xp: 200,
+    },
+  },
+];
+
+/**
+ * Willowmere watch — gather in the orchard zone.
+ *
+ * The orchard needs plant X for its apothecary, same as the meadow merchant.
+ * A pure gather quest with no kill requirement, for players who prefer
+ * harvesting to hunting.
+ */
+export const WILLOWMERE_WATCH_QUEST: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_willowmere_watch',
+    title: "Willowmere's Harvest",
+    summary:
+      "The orchard's apothecary needs plant X from the Willowmere folds. "
+      + 'Gather ten stalks and bring them back.',
+    giverNpcId: MEADOW_MERCHANT_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 0,
+    objectives: [{ kind: 'gather', resourceId: PLANT_X_RESOURCE_ID, required: 10 }],
+    rewards: {
+      gold: 40,
+      items: [{ itemId: 'health_potion_sm', count: 1 }],
+      weaponPlusTierSteps: 0,
+      xp: 80,
+    },
+  },
+];
+
+/**
+ * Zone greeting quests — one visit per hub NPC, teaching the player that each
+ * district has a person who knows something about it.
+ *
+ * Every zone NPC added to `AURELIA_NPCS` gets exactly one visit quest here, so
+ * no NPC stands in the world without a reason to walk to them. The `giverNpcId`
+ * is always the board (the player learns of the NPC there), and the objective
+ * names the zone NPC — a deliberate two-hop so the board stays the single
+ * discovery point.
+ *
+ * Levels track the zone they point at; rewards scale with it. `chains: false`
+ * keeps every one open from the start — a player who walks to High Kirk at
+ * level 1 can talk to the chaplain, same as a player who has finished the
+ * kill ladder.
+ */
+export const ZONE_GREETING_QUESTS: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_zone_willowmere',
+    title: "Willowmere's Warden",
+    summary: 'The warden at Willowmere Orchard keeps the husks honest. Introduce yourself.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 3,
+    objectives: [{ kind: 'visit', npcId: 'npc_willowmere_warden', required: 1 }],
+    rewards: { gold: 40, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 60 },
+  },
+  {
+    id: 'frontier_zone_greenford',
+    title: 'Greenford Fields',
+    summary: "The squire at Greenford knows what moves between the furrows.",
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 3,
+    objectives: [{ kind: 'visit', npcId: 'npc_greenford_squire', required: 1 }],
+    rewards: { gold: 40, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 60 },
+  },
+  {
+    id: 'frontier_zone_crownspire',
+    title: 'Crownspire Approach',
+    summary: 'The guard at the crownspire gate holds the road. Speak with them.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 6,
+    objectives: [{ kind: 'visit', npcId: 'npc_crownspire_guard', required: 1 }],
+    rewards: { gold: 60, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 90 },
+  },
+  {
+    id: 'frontier_zone_emberfall',
+    title: 'Emberfall Approach',
+    summary: 'The ranger watches the ash wastes from the approach. Find them.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 7,
+    objectives: [{ kind: 'visit', npcId: 'npc_emberfall_ranger', required: 1 }],
+    rewards: { gold: 70, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 110 },
+  },
+  {
+    id: 'frontier_zone_ash_wastes',
+    title: 'Ash Wastes',
+    summary: 'A hermit lives in the wastes where everything has burned. Seek them out.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 8,
+    objectives: [{ kind: 'visit', npcId: 'npc_ash_wastes_hermit', required: 1 }],
+    rewards: { gold: 80, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 120 },
+  },
+  {
+    id: 'frontier_zone_riverwatch',
+    title: 'Riverwatch Bend',
+    summary: 'The keeper knows what the reeds hide. Walk to the bend and listen.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 5,
+    objectives: [{ kind: 'visit', npcId: 'npc_riverwatch_keeper', required: 1 }],
+    rewards: { gold: 50, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 80 },
+  },
+  {
+    id: 'frontier_zone_saltgate',
+    title: 'Saltgate Shore',
+    summary: 'The coastguard stands where the tide brings more than water.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 6,
+    objectives: [{ kind: 'visit', npcId: 'npc_saltgate_coastguard', required: 1 }],
+    rewards: { gold: 60, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 90 },
+  },
+  {
+    id: 'frontier_zone_stonecrag_verge',
+    title: 'Stonecrag Verge',
+    summary: 'The sentry watches the standing stones on the mountain\'s edge.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 5,
+    objectives: [{ kind: 'visit', npcId: 'npc_stonecrag_sentry', required: 1 }],
+    rewards: { gold: 50, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 80 },
+  },
+  {
+    id: 'frontier_zone_stonecrag_spine',
+    title: 'The Stonecrag Spine',
+    summary: 'An anchorite dwells on the spine, where the wind carries a bell.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 11,
+    objectives: [{ kind: 'visit', npcId: 'npc_stonecrag_anchorite', required: 1 }],
+    rewards: { gold: 90, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 140 },
+  },
+  {
+    id: 'frontier_zone_high_kirk',
+    title: 'The High Kirk',
+    summary: 'The chaplain rings bells that have not stopped. Level 14, apex of the mountain chain.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 14,
+    objectives: [{ kind: 'visit', npcId: 'npc_high_kirk_chaplain', required: 1 }],
+    rewards: { gold: 120, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 180 },
+  },
+  {
+    id: 'frontier_zone_southdown',
+    title: 'Southdown Crossing',
+    summary: "The guide waits where the road south is longer than it looks.",
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 5,
+    objectives: [{ kind: 'visit', npcId: 'npc_southdown_guide', required: 1 }],
+    rewards: { gold: 50, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 80 },
+  },
+  {
+    id: 'frontier_zone_harvest_folds',
+    title: 'The Harvest Folds',
+    summary: 'The steward binds sheaves in rows of nine. Find the fold.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 7,
+    objectives: [{ kind: 'visit', npcId: 'npc_harvest_steward', required: 1 }],
+    rewards: { gold: 70, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 110 },
+  },
+  {
+    id: 'frontier_zone_sunward_abbey',
+    title: 'The Sunward Abbey',
+    summary: "The abbess faces the wrong sun, and it is warm. Level 12 downs apex.",
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 12,
+    objectives: [{ kind: 'visit', npcId: 'npc_sunward_abbess', required: 1 }],
+    rewards: { gold: 100, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 150 },
+  },
+  {
+    id: 'frontier_zone_west_march',
+    title: 'The West March',
+    summary: 'The lookout watches where the land ends in salt and silence.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 5,
+    objectives: [{ kind: 'visit', npcId: 'npc_west_march_lookout', required: 1 }],
+    rewards: { gold: 50, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 80 },
+  },
+  {
+    id: 'frontier_zone_cliff_road',
+    title: 'Cliff Road',
+    summary: 'The beacon-keeper knows which wrecks were not shipwrecks.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 7,
+    objectives: [{ kind: 'visit', npcId: 'npc_cliff_road_beacon', required: 1 }],
+    rewards: { gold: 70, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 110 },
+  },
+  {
+    id: 'frontier_zone_tide_wrack',
+    title: 'Tide Wrack',
+    summary: 'The dredger knows what the sea returns, changed.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 9,
+    objectives: [{ kind: 'visit', npcId: 'npc_tide_wrack_dredger', required: 1 }],
+    rewards: { gold: 80, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 130 },
+  },
+  {
+    id: 'frontier_zone_grey_harbour',
+    title: 'Grey Harbour',
+    summary: 'The mast-warden stands where every sail flies no flag.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 11,
+    objectives: [{ kind: 'visit', npcId: 'npc_grey_harbour_mast', required: 1 }],
+    rewards: { gold: 90, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 140 },
+  },
+];
+
+/**
+ * Gather quests per zone — the merchant buys what each district grows.
+ *
+ * Dual-path: plant X from foliage melee, or kill mobs that drop it. The gather
+ * objective advances on either path.
+ */
+export const ZONE_GATHER_QUESTS: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_gather_willowmere',
+    title: "Willowmere's Harvest",
+    summary: "The orchard needs ten stalks of plant X for its apothecary.",
+    giverNpcId: MEADOW_MERCHANT_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 3,
+    objectives: [{ kind: 'gather', resourceId: PLANT_X_RESOURCE_ID, required: 10 }],
+    rewards: { gold: 45, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 90 },
+  },
+  {
+    id: 'frontier_gather_greenford',
+    title: 'Greenford Furrows',
+    summary: "Greenford's fields yield plant X for the apothecary. Gather fifteen stalks.",
+    giverNpcId: MEADOW_MERCHANT_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 3,
+    objectives: [{ kind: 'gather', resourceId: PLANT_X_RESOURCE_ID, required: 15 }],
+    rewards: { gold: 50, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 100 },
+  },
+  {
+    id: 'frontier_gather_emberfall',
+    title: 'Emberfall Ash-Gather',
+    summary: 'The ash wastes yield cinder-root. Gather twenty stalks from the approach.',
+    giverNpcId: MEADOW_MERCHANT_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 7,
+    objectives: [{ kind: 'gather', resourceId: PLANT_X_RESOURCE_ID, required: 20 }],
+    rewards: { gold: 75, items: [{ itemId: 'health_potion_sm', count: 1 }], weaponPlusTierSteps: 0, xp: 130 },
+  },
+];
+
+/**
+ * Kill quests per zone — prove you can survive the district.
+ */
+export const ZONE_KILL_QUESTS: readonly QuestDefinition[] = [
+  {
+    id: 'frontier_kill_willowmere',
+    title: 'Willowmere Cull',
+    summary: 'Thin the husks around Willowmere. Fifteen kills.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 3,
+    objectives: [{ kind: 'kill', enemyFamily: null, required: 15 }],
+    rewards: { gold: 50, items: [{ itemId: 'stim_pack', count: 1 }], weaponPlusTierSteps: 0, xp: 100 },
+  },
+  {
+    id: 'frontier_kill_ash_wastes',
+    title: 'Wastes Cull',
+    summary: 'The ash covenant has taken the wastes. Kill twenty of them.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 8,
+    objectives: [{ kind: 'kill', enemyFamily: null, required: 20 }],
+    rewards: { gold: 80, items: [{ itemId: 'stim_pack', count: 2 }], weaponPlusTierSteps: 0, xp: 140 },
+  },
+  {
+    id: 'frontier_kill_high_kirk',
+    title: 'High Kirk Vigil',
+    summary: 'The mountain apex holds blood-monarchs. Kill fifteen.',
+    giverNpcId: SUNWELL_BOARD_NPC_ID,
+    cadence: 'once',
+    chains: false,
+    tier: 14,
+    objectives: [{ kind: 'kill', enemyFamily: null, required: 15 }],
+    rewards: { gold: 130, items: [{ itemId: 'stim_pack', count: 2 }], weaponPlusTierSteps: 0, xp: 200 },
+  },
+];
+
 /** Everything the frontier offers, in board order. */
 export const FRONTIER_QUESTS: readonly QuestDefinition[] = [
   ...FRONTIER_KILL_LADDER,
   ...FRONTIER_DAILY,
   ...FRONTIER_ISLAND_PROBE,
   ...CASTLE_KING_QUESTS,
+  ...MEADOW_WELCOME_QUEST,
+  ...MEADOW_GATHER_QUEST,
+  ...CASTLE_REPAIR_QUEST,
+  ...SUNSPIRE_WARNING_QUEST,
+  ...WILLOWMERE_WATCH_QUEST,
+  ...ZONE_GREETING_QUESTS,
+  ...ZONE_GATHER_QUESTS,
+  ...ZONE_KILL_QUESTS,
 ];
 
 /**

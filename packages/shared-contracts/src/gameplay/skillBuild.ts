@@ -284,6 +284,71 @@ export const SKILL_DEFINITIONS: readonly SkillDefinitionEntry[] = [
     delivery: { type: 'area', areaRadius: 8, durationMs: 0 },
     maxLevel: 140,
   },
+  // ── Combat archery skills (M3) ──────────────────────────────────────────
+  //
+  // Active bow modifiers: the player toggles the next shot's payload. They
+  // carry no tome tag — any bow can slot them — and they deliver through the
+  // projectile's onImpact statusTag, which StatusTagSystem applies on hit.
+  {
+    id: 'burning-arrow' as SkillId,
+    tags: ['fire', 'archery', 'combat'],
+    requiredTomeTag: undefined,
+    base: { castTimeMs: 0, manaCost: 5, cooldownMs: 3000, damage: 0, range: 46 },
+    delivery: { type: 'projectile', projectileSpeed: 46, projectileRadius: 0.1, projectileCount: 1 },
+    maxLevel: 20,
+  },
+  {
+    id: 'poison-tip' as SkillId,
+    tags: ['nature', 'archery', 'combat'],
+    requiredTomeTag: undefined,
+    base: { castTimeMs: 0, manaCost: 8, cooldownMs: 5000, damage: 0, range: 46 },
+    delivery: { type: 'projectile', projectileSpeed: 46, projectileRadius: 0.1, projectileCount: 1 },
+    maxLevel: 20,
+  },
+  {
+    id: 'explosive-shot' as SkillId,
+    tags: ['fire', 'archery', 'combat', 'area'],
+    requiredTomeTag: undefined,
+    base: { castTimeMs: 0, manaCost: 15, cooldownMs: 8000, damage: 0, range: 46 },
+    delivery: { type: 'projectile', projectileSpeed: 32, projectileRadius: 0.2, projectileCount: 1 },
+    maxLevel: 20,
+  },
+  // ── Combat rogue skills (M3) ─────────────────────────────────────────────
+  //
+  // Sidearm-focused active skills: fast, low-cooldown, status-tag delivery.
+  // No tome tag — any sidearm can slot them.
+  {
+    id: 'exec' as SkillId,
+    tags: ['shadow', 'archery', 'combat', 'exec'],
+    requiredTomeTag: undefined,
+    base: { castTimeMs: 0, manaCost: 12, cooldownMs: 6000, damage: 0, range: 30 },
+    delivery: { type: 'projectile', projectileSpeed: 60, projectileRadius: 0.06, projectileCount: 1 },
+    maxLevel: 20,
+  },
+  {
+    id: 'barrage' as SkillId,
+    tags: ['fire', 'archery', 'combat', 'area'],
+    requiredTomeTag: undefined,
+    base: { castTimeMs: 0, manaCost: 20, cooldownMs: 10000, damage: 0, range: 40 },
+    delivery: { type: 'projectile', projectileSpeed: 40, projectileRadius: 0.1, projectileCount: 5 },
+    maxLevel: 20,
+  },
+  {
+    id: 'venom' as SkillId,
+    tags: ['nature', 'archery', 'combat', 'dot'],
+    requiredTomeTag: undefined,
+    base: { castTimeMs: 0, manaCost: 10, cooldownMs: 4000, damage: 0, range: 28 },
+    delivery: { type: 'projectile', projectileSpeed: 50, projectileRadius: 0.08, projectileCount: 1 },
+    maxLevel: 20,
+  },
+  {
+    id: 'incendiary' as SkillId,
+    tags: ['fire', 'archery', 'combat', 'dot'],
+    requiredTomeTag: undefined,
+    base: { castTimeMs: 0, manaCost: 14, cooldownMs: 7000, damage: 0, range: 34 },
+    delivery: { type: 'projectile', projectileSpeed: 38, projectileRadius: 0.12, projectileCount: 1 },
+    maxLevel: 20,
+  },
 ];
 
 export function resolveSkillDefinition(skillId: SkillId): SkillDefinitionEntry | null {
@@ -478,6 +543,102 @@ const curseOfOneMilestones: EvolutionMilestone[] = [
   { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 700, maxEchoes: 1 }] as BuildModifier[] },
 ];
 
+const arcLightningNodes: EvolutionNode[] = [
+  { id: 'al_chain' as EvolutionNodeId, skillId: 'arc-lightning' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'al_tier1', modifierIds: ['projectile-piercing'] },
+  { id: 'al_widen' as EvolutionNodeId, skillId: 'arc-lightning' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'al_tier1', modifierIds: ['area-radius-multiplier'] },
+  { id: 'al_persistent' as EvolutionNodeId, skillId: 'arc-lightning' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['al_chain' as EvolutionNodeId], exclusiveGroup: 'al_tier2', modifierIds: ['persistent-casting'] },
+];
+
+const arcLightningMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.85 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.2 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'projectile-speed-multiplier', value: 1.25 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'area-radius-multiplier', value: 1.35 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-hit', chance: 0.25, skillId: 'arc-lightning' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 600, maxEchoes: 2 }] as BuildModifier[] },
+];
+
+const bloodPactNodes: EvolutionNode[] = [
+  { id: 'bp_might' as EvolutionNodeId, skillId: 'blood-pact' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'bp_tier1', modifierIds: ['damage-multiplier'] },
+  { id: 'bp_endurance' as EvolutionNodeId, skillId: 'blood-pact' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'bp_tier1', modifierIds: ['life-steal-bonus'] },
+  { id: 'bp_frenzy' as EvolutionNodeId, skillId: 'blood-pact' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['bp_might' as EvolutionNodeId], exclusiveGroup: 'bp_tier2', modifierIds: ['cast-on-kill'] },
+];
+
+const bloodPactMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.9 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.15 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'life-steal-bonus', value: 0.08 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'cast-on-kill', skillId: 'blood-pact' as SkillId }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'persistent-casting' }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'echo-cast', delayMs: 800, maxEchoes: 1 }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'persistent-casting' }] as BuildModifier[] },
+];
+
+const earthShatterNodes: EvolutionNode[] = [
+  { id: 'es_widen' as EvolutionNodeId, skillId: 'earth-shatter' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'es_tier1', modifierIds: ['area-radius-multiplier'] },
+  { id: 'es_root' as EvolutionNodeId, skillId: 'earth-shatter' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'es_tier1', modifierIds: ['root-field'] },
+  { id: 'es_persistent' as EvolutionNodeId, skillId: 'earth-shatter' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['es_widen' as EvolutionNodeId], exclusiveGroup: 'es_tier2', modifierIds: ['persistent-casting'] },
+];
+
+const earthShatterMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.25 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'duration-multiplier', value: 1.4 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'area-radius-multiplier', value: 1.4 }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-on-hit', chance: 0.2, skillId: 'earth-shatter' as SkillId }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 700, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+const natureBloomNodes: EvolutionNode[] = [
+  { id: 'nb_heal' as EvolutionNodeId, skillId: 'nature-bloom' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'nb_tier1', modifierIds: ['life-steal-bonus'] },
+  { id: 'nb_radius' as EvolutionNodeId, skillId: 'nature-bloom' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'nb_tier1', modifierIds: ['area-radius-multiplier'] },
+  { id: 'nb_persistent' as EvolutionNodeId, skillId: 'nature-bloom' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['nb_heal' as EvolutionNodeId], exclusiveGroup: 'nb_tier2', modifierIds: ['persistent-casting'] },
+];
+
+const natureBloomMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'duration-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'area-radius-multiplier', value: 1.2 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'cast-on-hit', chance: 0.15, skillId: 'nature-bloom' as SkillId }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'persistent-casting' }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 750, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+const voidRiftNodes: EvolutionNode[] = [
+  { id: 'vr_widen' as EvolutionNodeId, skillId: 'void-rift' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'vr_tier1', modifierIds: ['area-radius-multiplier'] },
+  { id: 'vr_summon' as EvolutionNodeId, skillId: 'void-rift' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'vr_tier1', modifierIds: ['summon-shade'] },
+  { id: 'vr_persistent' as EvolutionNodeId, skillId: 'void-rift' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['vr_widen' as EvolutionNodeId], exclusiveGroup: 'vr_tier2', modifierIds: ['persistent-casting'] },
+];
+
+const voidRiftMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.85 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.3 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'duration-multiplier', value: 1.4 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'cast-on-hit', chance: 0.2, skillId: 'void-rift' as SkillId }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'persistent-casting' }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 900, maxEchoes: 1 }] as BuildModifier[] },
+];
+
+const arcaneVolleyNodes: EvolutionNode[] = [
+  { id: 'av_pierce' as EvolutionNodeId, skillId: 'arcane-volley' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'av_tier1', modifierIds: ['projectile-piercing'] },
+  { id: 'av_count' as EvolutionNodeId, skillId: 'arcane-volley' as SkillId, requiredSkillLevel: 20, requiredMastery: 0, prerequisites: [], exclusiveGroup: 'av_tier1', modifierIds: ['projectile-count-bonus'] },
+  { id: 'av_persistent' as EvolutionNodeId, skillId: 'arcane-volley' as SkillId, requiredSkillLevel: 50, requiredMastery: 25, prerequisites: ['av_pierce' as EvolutionNodeId], exclusiveGroup: 'av_tier2', modifierIds: ['cast-while-moving'] },
+];
+
+const arcaneVolleyMilestones: EvolutionMilestone[] = [
+  { level: 20, modifiers: [{ type: 'cooldown-multiplier', value: 0.8 }] as BuildModifier[] },
+  { level: 40, modifiers: [{ type: 'damage-multiplier', value: 1.2 }] as BuildModifier[] },
+  { level: 60, modifiers: [{ type: 'projectile-speed-multiplier', value: 1.2 }] as BuildModifier[] },
+  { level: 80, modifiers: [{ type: 'cast-on-hit', chance: 0.2, skillId: 'arcane-volley' as SkillId }] as BuildModifier[] },
+  { level: 100, modifiers: [{ type: 'cast-while-moving' }] as BuildModifier[] },
+  { level: 120, modifiers: [{ type: 'persistent-casting' }] as BuildModifier[] },
+  { level: 140, modifiers: [{ type: 'echo-cast', delayMs: 500, maxEchoes: 2 }] as BuildModifier[] },
+];
+
 export const EVOLUTION_GRAPHS: readonly EvolutionGraph[] = [
   { skillId: 'fireball' as SkillId, nodes: fireballNodes, milestones: fireballMilestones },
   { skillId: 'frost-nova' as SkillId, nodes: frostNovaNodes, milestones: frostNovaMilestones },
@@ -489,6 +650,12 @@ export const EVOLUTION_GRAPHS: readonly EvolutionGraph[] = [
   { skillId: 'snowstorm' as SkillId, nodes: snowstormNodes, milestones: snowstormMilestones },
   { skillId: 'spirit-walk' as SkillId, nodes: spiritWalkNodes, milestones: spiritWalkMilestones },
   { skillId: 'curse-of-one' as SkillId, nodes: curseOfOneNodes, milestones: curseOfOneMilestones },
+  { skillId: 'arc-lightning' as SkillId, nodes: arcLightningNodes, milestones: arcLightningMilestones },
+  { skillId: 'blood-pact' as SkillId, nodes: bloodPactNodes, milestones: bloodPactMilestones },
+  { skillId: 'earth-shatter' as SkillId, nodes: earthShatterNodes, milestones: earthShatterMilestones },
+  { skillId: 'nature-bloom' as SkillId, nodes: natureBloomNodes, milestones: natureBloomMilestones },
+  { skillId: 'void-rift' as SkillId, nodes: voidRiftNodes, milestones: voidRiftMilestones },
+  { skillId: 'arcane-volley' as SkillId, nodes: arcaneVolleyNodes, milestones: arcaneVolleyMilestones },
 ];
 
 export function resolveEvolutionGraph(skillId: SkillId): EvolutionGraph | null {
@@ -525,6 +692,12 @@ export const TOME_TAGS: Readonly<Record<string, TomeTag>> = {
   'tome_spirit_walk': 'tome_spirit_walk',
   'tome_curse_of_one': 'tome_curse_of_one',
   'tome_frost_nova': 'tome_frost_nova',
+  'tome_arc_lightning': 'tome_arc_lightning',
+  'tome_blood_pact': 'tome_blood_pact',
+  'tome_earth_shatter': 'tome_earth_shatter',
+  'tome_nature_bloom': 'tome_nature_bloom',
+  'tome_void_rift': 'tome_void_rift',
+  'tome_arcane_volley': 'tome_arcane_volley',
 };
 
 /**
@@ -541,6 +714,12 @@ export const TOME_TAG_TO_SKILL_ID: Readonly<Record<TomeTag, SkillId>> = {
   'tome_spirit_walk': 'spirit-walk' as SkillId,
   'tome_curse_of_one': 'curse-of-one' as SkillId,
   'tome_frost_nova': 'frost-nova' as SkillId,
+  'tome_arc_lightning': 'arc-lightning' as SkillId,
+  'tome_blood_pact': 'blood-pact' as SkillId,
+  'tome_earth_shatter': 'earth-shatter' as SkillId,
+  'tome_nature_bloom': 'nature-bloom' as SkillId,
+  'tome_void_rift': 'void-rift' as SkillId,
+  'tome_arcane_volley': 'arcane-volley' as SkillId,
 };
 
 export function tomeTagForItem(itemId: string): TomeTag | null {

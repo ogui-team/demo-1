@@ -137,6 +137,104 @@ export const PROJECTILE_PRESETS: Readonly<Record<string, ProjectileBlueprint>> =
     gravityScale: 0.02,
     inFlightTrigger: { type: 'carpet', intervalSeconds: 0.6, spawnBlueprint: 'linear_arrow' },
   },
+  // ── Archery skill projectiles (M3) ─────────────────────────────────────
+  //
+  // Delivered by the burning-arrow / poison-tip / explosive-shot skills.
+  // The statusTag is applied on impact via StatusTagSystem; unknown tags are
+  // rejected at the boundary, so every tag here must exist in StatusTag.
+  fire_arrow: {
+    id: 'fire_arrow',
+    name: 'Fire Arrow',
+    speed: 46,
+    lifetime: 2.6,
+    trajectory: 'linear',
+    impact: 'impact',
+    radius: 0.1,
+    damage: 12,
+    damageType: 'fire',
+    gravityScale: 0.55,
+    onImpact: { damage: 12, damageType: 'fire', statusTag: 'burning' },
+  },
+  poison_arrow: {
+    id: 'poison_arrow',
+    name: 'Poison Arrow',
+    speed: 46,
+    lifetime: 2.6,
+    trajectory: 'linear',
+    impact: 'impact',
+    radius: 0.1,
+    damage: 8,
+    damageType: 'poison',
+    gravityScale: 0.55,
+    onImpact: { damage: 8, damageType: 'poison', statusTag: 'poison' },
+  },
+  explosive_arrow: {
+    id: 'explosive_arrow',
+    name: 'Explosive Arrow',
+    speed: 32,
+    lifetime: 3,
+    trajectory: 'ballistic',
+    impact: 'impact',
+    radius: 0.18,
+    damage: 45,
+    damageType: 'explosion',
+    gravityScale: 0.4,
+    onImpact: { damage: 45, damageType: 'explosion', statusTag: 'blast' },
+  },
+  // ── Archery utility projectiles (M3) ─────────────────────────────────────
+  //
+  // Homing and cluster variants for the bow's special shots. The homing arrow
+  // acquires a target within range and turns toward it; the cluster arrow
+  // bursts into sub-arrows on impact, each carrying the same status tag.
+  homing_arrow: {
+    id: 'homing_arrow',
+    name: 'Homing Arrow',
+    speed: 38,
+    lifetime: 4,
+    trajectory: 'homing',
+    impact: 'impact',
+    radius: 0.1,
+    damage: 14,
+    damageType: 'bullet',
+    gravityScale: 0.02,
+    homingTurnRate: 3,
+    homingAcquireRange: 24,
+    onImpact: { damage: 14, damageType: 'bullet', statusTag: 'bleeding' },
+  },
+  cluster_arrow: {
+    id: 'cluster_arrow',
+    name: 'Cluster Arrow',
+    speed: 28,
+    lifetime: 3,
+    trajectory: 'ballistic',
+    impact: 'cluster',
+    radius: 0.2,
+    damage: 20,
+    damageType: 'explosion',
+    gravityScale: 0.5,
+    clusterCount: 5,
+    clusterSpread: 0.4,
+    clusterBlueprints: ['fire_arrow', 'poison_arrow'],
+    onImpact: { damage: 20, damageType: 'explosion' },
+  },
+  // ── Poisoned needle (M3 rogue sidearm) ───────────────────────────────────
+  //
+  // Fast, low-damage projectile that applies the poison status tag. Meant for
+  // the dueling pistol's alternate fire mode.
+  needle: {
+    id: 'needle',
+    name: 'Poisoned Needle',
+    speed: 60,
+    lifetime: 1.2,
+    trajectory: 'linear',
+    impact: 'impact',
+    radius: 0.04,
+    damage: 4,
+    damageType: 'poison',
+    gravityScale: 0.01,
+    hitsLeft: 2,
+    onImpact: { damage: 4, damageType: 'poison', statusTag: 'poison' },
+  },
 };
 
 export function resolveProjectileBlueprint(id: string): ProjectileBlueprint | null {

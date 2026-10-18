@@ -1063,6 +1063,89 @@ export const WEAPON_PRESETS: Readonly<Record<string, WeaponDefinition>> = {
     pickupPrefab: 'pickup_weapon_soul_lantern_mace',
     animation: { equipClip: 'macuahuitl_equip', fireClip: 'macuahuitl_swing' },
   },
+  // ── Archery (M3) ─────────────────────────────────────────────────────────
+  //
+  // The quetzalBow is the frontier's standard bow. These are specialist
+  // variants: the longbow trades draw speed for range and impact, the recurve
+  // bow trades punch for a faster snap-shot. Neither replaces quetzalBow —
+  // they sit beside it as alternate drops.
+
+  longbow: {
+    name: 'Crownspire Longbow',
+    type: 'projectile',
+    fireMode: 'projectile',
+    // Heavier draw, farther reach, harder hit. 0.7 s draw is a real commit —
+    // you cannot snap-shoot with this, but a fully drawn longbow arrow lands
+    // where you point it.
+    damage: 52,
+    damageType: 'bullet',
+    fireRate: 0.9,
+    recoil: 0.22,
+    range: 46,
+    spread: 0.008,
+    pellets: 1,
+    magazineSize: 1,
+    reserveAmmoCap: 30,
+    initialReserveAmmo: 10,
+    autoReload: true,
+    charge: { drawTime: 0.7 },
+    projectile: { speed: 52, lifetime: 3.0, radius: 0.11, gravityScale: 0.5 },
+    inventorySlot: 1,
+    pickupPrefab: 'pickup_weapon_longbow',
+    animation: { equipClip: 'staff_equip', fireClip: 'staff_cast' },
+  },
+  recurveBow: {
+    name: 'Frontier Recurve Bow',
+    type: 'projectile',
+    fireMode: 'projectile',
+    // Faster draw, lighter impact. The skirmisher's bow: snap-shootable at
+    // close range, punishes at distance. 0.28 s draw keeps the snap-shot
+    // honest — you trade arrow weight for speed.
+    damage: 30,
+    damageType: 'bullet',
+    fireRate: 1.8,
+    recoil: 0.12,
+    range: 26,
+    spread: 0.016,
+    pellets: 1,
+    magazineSize: 1,
+    reserveAmmoCap: 50,
+    initialReserveAmmo: 20,
+    autoReload: true,
+    charge: { drawTime: 0.28 },
+    projectile: { speed: 42, lifetime: 2.2, radius: 0.09, gravityScale: 0.6 },
+    inventorySlot: 1,
+    pickupPrefab: 'pickup_weapon_recurve_bow',
+    animation: { equipClip: 'staff_equip', fireClip: 'staff_cast' },
+  },
+  // ── Sidearms (M3) ────────────────────────────────────────────────────────
+  //
+  // The dueling pistol is the rogue's secondary: fast, accurate, low damage,
+  // meant to finish what the bow started or to press when the melee closes.
+
+  duelingPistol: {
+    name: 'Dueling Pistol',
+    type: 'hitscan',
+    fireMode: 'hitscan',
+    // Semi-auto only — hold does not spray. Fast aim, small mag, quick reload.
+    // The needle projectile (poison status tag) slots into its alternate fire.
+    damage: 18,
+    damageType: 'bullet',
+    fireRate: 2.4,
+    recoil: 0.14,
+    range: 22,
+    spread: 0.02,
+    pellets: 1,
+    magazineSize: 6,
+    reserveAmmoCap: 36,
+    initialReserveAmmo: 12,
+    autoReload: true,
+    reloadTime: 1.2,
+    inventorySlot: 0,
+    triggerMode: 'semi',
+    pickupPrefab: 'pickup_weapon_dueling_pistol',
+    animation: { equipClip: 'shortsword_equip', fireClip: 'shortsword_slash' },
+  },
 };
 
 const DEFAULT_WEAPON_ID = 'pistol';
