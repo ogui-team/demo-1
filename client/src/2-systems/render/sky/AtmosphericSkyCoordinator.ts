@@ -183,16 +183,17 @@ export class AtmosphericSkyCoordinator {
   }
 
   /** Per-frame: anchor to the camera, then dispatch the uniform block. */
-  update(timeSeconds: number): void {
-    if (this.disposed || !this.mesh || !this.uniforms) return;
-    const camera = this.getCamera();
+   update(timeSeconds: number): void {
+     if (this.disposed || !this.mesh || !this.uniforms) return;
+     if (!this.weather) this.weather = ATMOSPHERIC_WEATHER_PRESETS.clear_night();
+     const camera = this.getCamera();
 
-    // Floating-origin adherence: copy the render-space camera position. No
-    // rotation, so a shake/orbit never distorts the sky; the dome rides with the
-    // camera, immune to level-group origin shifts.
-    if (camera) this.mesh.position.copy(camera.position);
+     // Floating-origin adherence: copy the render-space camera position. No
+     // rotation, so a shake/orbit never distorts the sky; the dome rides with the
+     // camera, immune to level-group origin shifts.
+     if (camera) this.mesh.position.copy(camera.position);
 
-    const now = Number.isFinite(timeSeconds) ? timeSeconds : 0;
+     const now = Number.isFinite(timeSeconds) ? timeSeconds : 0;
 
     computeSunMoonDirections(this.timeOfDay, this.dirsScratch);
 
@@ -208,24 +209,25 @@ export class AtmosphericSkyCoordinator {
       this.weather.wind.x * ((now * 0.6) % 4096),
       this.weather.wind.y * ((now * 0.6) % 4096),
     );
-    this.uniforms.uCoverage.value = this.weather.cloudCoverage;
-    this.uniforms.uDensity.value = this.weather.cloudDensity;
-    this.uniforms.uCloudScale.value = this.weather.cloudScale;
-    this.uniforms.uCirrus.value = this.weather.cirrusAmount;
-    this.uniforms.uPrecipitation.value = this.weather.precipitation;
-    // Stars and moon fade out as the sun rises. The dome used to draw its starfield
-    // at FULL VISIBILITY at noon, because `uStarVisibility` was nothing but the
-    // weather preset's own number — a "night sky" that stayed on after sunrise. The
-    // gate is the SUN ELEVATION out of the shared direction model the dome already
-    // computes, so the sky and the world agree on whether it is night.
-    const sunUp = THREE.MathUtils.clamp(this.dirsScratch.sunDirection.y, 0, 1);
-    const daylight = THREE.MathUtils.smoothstep(sunUp, STAR_FADE_DEG, STAR_FADE_END_DEG);
-    this.uniforms.uStarVisibility.value = this.weather.starVisibility * (1 - daylight);
-    this.uniforms.uMoonVisibility.value = this.weather.moonVisibility * (1 - daylight);
-    this.uniforms.uNightAmbient.value = this.weather.nightAmbient;
-    (this.uniforms.uSkyTop.value as THREE.Color).copy(this.weather.skyTop);
-    (this.uniforms.uSkyHorizon.value as THREE.Color).copy(this.weather.skyHorizon);
-    (this.uniforms.uFogColor.value as THREE.Color).copy(this.weather.fogColor);
+     this.uniforms.uCoverage.value = Number.isFinite(this.weather.cloudCoverage) ? this.weather.cloudCoverage : 0.18;
+     this.uniforms.uDensity.value = Number.isFinite(this.weather.cloudDensity) ? this.weather.cloudDensity : 0.5;
+     this.uniforms.uCloudScale.value = Number.isFinite(this.weather.cloudScale) && this.weather.cloudScale > 0 ? this.weather.cloudScale : 1.0;
+     this.uniforms.uCirrus.value = Number.isFinite(this.weather.cirrusAmount) ? this.weather.cirrusAmount : 0.15;
+     this.uniforms.uPrecipitation.value = Number.isFinite(this.weather.precipitation) ? this.weather.precipitation : 0.0;
+     // Stars and moon fade out as the sun rises. The dome used to draw its starfield
+     // at FULL VISIBILITY at noon, because `uStarVisibility` was nothing but the
+     // weather preset's own number — a "night sky" that stayed on after sunrise. The
+     // gate is the SUN ELEVATION out of the shared direction model the dome already
+     // computes, so the sky and the world agree on whether it is night.
+     const sunUp = THREE.MathUtils.clamp(this.dirsScratch.sunDirection.y, 0, 1);
+     const daylight = THREE.MathUtils.smoothstep(sunUp, STAR_FADE_DEG, STAR_FADE_END_DEG);
+     this.uniforms.uStarVisibility.value = (Number.isFinite(this.weather.starVisibility) ? this.weather.starVisibility : 1.0) * (1 - daylight);
+     this.uniforms.uMoonVisibility.value = (Number.isFinite(this.weather.moonVisibility) ? this.weather.moonVisibility : 1.0) * (1 - daylight);
+     this.uniforms.uNightAmbient.value = Number.isFinite(this.weather.nightAmbient) ? this.weather.nightAmbient : 1.0;
+     const fogColor = this.weather.fogColor instanceof THREE.Color ? this.weather.fogColor : new THREE.Color(0x05070e);
+     (this.uniforms.uSkyTop.value as THREE.Color).copy(this.weather.skyTop instanceof THREE.Color ? this.weather.skyTop : new THREE.Color(0x03040a));
+     (this.uniforms.uSkyHorizon.value as THREE.Color).copy(this.weather.skyHorizon instanceof THREE.Color ? this.weather.skyHorizon : new THREE.Color(0x05070e));
+     (this.uniforms.uFogColor.value as THREE.Color).copy(fogColor);
 
     // Night tandem override: ease the dome's gradient from its own weather preset
     // toward the world's horizon colour, so the sky dome and the world's FogExp2

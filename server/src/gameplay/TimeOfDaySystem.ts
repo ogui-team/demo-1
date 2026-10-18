@@ -21,6 +21,8 @@ export interface TimeOfDayConfig {
   axialTiltDegrees: number;
   /** Broadcast interval in server ticks. Default: 20 (~3Hz at 60Hz). */
   broadcastIntervalTicks: number;
+  /** Server tick interval in milliseconds (fixed step). Default: 1000/60. */
+  tickIntervalMs: number;
 }
 
 export interface CelestialState {
@@ -39,6 +41,7 @@ const DEFAULT_CONFIG: TimeOfDayConfig = {
   latitudeDegrees: 0,
   axialTiltDegrees: 0,
   broadcastIntervalTicks: 20,
+  tickIntervalMs: 1000 / 60,
 };
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -47,19 +50,21 @@ const TWO_PI = Math.PI * 2;
 
 export class TimeOfDaySystem {
   private config: TimeOfDayConfig;
-  private startRealTimeMs: number;
+  private startTick: number | null = null;
   private lastBroadcastTick = -1;
   private currentState: CelestialState;
 
   constructor(config: Partial<TimeOfDayConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
-    this.startRealTimeMs = Date.now();
-    this.currentState = this.computeState(0);
+    this.currentState = this.computeState(0, 0);
   }
 
   /** Advance simulation by one tick (called from GameSession._gameTick). */
   tick(currentTick: number): CelestialState | null {
-    this.currentState = this.computeState(currentTick);
+    if (this.startTick === null) {
+      this.startTick = currentTick;
+    }
+    this.currentState = this.computeState(currentTick, this.startTick);
 
     // Broadcast at configured interval
     if (currentTick - this.lastBroadcastTick >= this.config.broadcastIntervalTicks) {
@@ -74,9 +79,10 @@ export class TimeOfDaySystem {
     return this.currentState;
   }
 
-  /** Compute celestial positions from elapsed real time. */
-  private computeState(currentTick: number): CelestialState {
-    const elapsedMs = Date.now() - this.startRealTimeMs;
+  /** Compute celestial positions from elapsed fixed-step time. */
+  private computeState(currentTick: number, startTick: number): CelestialState {
+    const elapsedTicks = Math.max(0, currentTick - startTick);
+    const elapsedMs = elapsedTicks * this.config.tickIntervalMs;
     const cycleProgress = (elapsedMs % this.config.cycleDurationMs) / this.config.cycleDurationMs;
     const timeOfDay = (this.config.startTimeHours + cycleProgress * 24) % 24;
 
@@ -141,7 +147,7 @@ export class TimeOfDaySystem {
 
   /** Reset cycle (e.g., on new round/map). */
   reset(newStartHours?: number): void {
-    this.startRealTimeMs = Date.now();
+    this.startTick = null;
     if (typeof newStartHours === 'number') {
       this.config.startTimeHours = newStartHours;
     }

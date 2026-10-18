@@ -60,9 +60,10 @@ export function initRenderer(
     setSafeRendererSize(renderer, window.innerWidth, window.innerHeight);
   }
   
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+   renderer.outputColorSpace = THREE.SRGBColorSpace;
+   renderer.shadowMap.enabled = true;
+   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+   renderer.setClearColor(0x000000, 1);
 
   return renderer;
 }
