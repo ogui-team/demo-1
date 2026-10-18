@@ -35,4 +35,12 @@ describe('CullingPassBenchmark (100k entities)', () => {
     expect(b.candidatesExamined).toBe(a.candidatesExamined)
     expect(b.totalMatches).toBe(a.totalMatches)
   })
+
+  it('reports consistent derived fields', () => {
+    const m = runCullingPassBenchmark()
+    expect(m.maxCandidatesExamined).toBe(m.candidatesExamined)
+    expect(m.cellsVisited).toBeGreaterThan(0)
+    expect(Number.isFinite(m.avgMatchesPerQuery)).toBe(true)
+    expect(m.entityCount).toBe(100000)
+  })
 })
