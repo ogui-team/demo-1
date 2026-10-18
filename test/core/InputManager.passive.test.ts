@@ -27,14 +27,14 @@ describe('InputManager passive listeners (M1)', () => {
     manager.disable();
   });
 
-  it('keeps pointermove listener passive (no preventDefault)', () => {
+  it('registers pointermove listener as non-passive (handler may preventDefault)', () => {
     const router = new InputRouter({} as any);
     const manager = new InputManager(router);
     manager.enable();
     const moveCalls = addSpy.mock.calls.filter((c: any[]) => c[0] === 'pointermove');
     expect(moveCalls.length).toBe(1);
     const opts = moveCalls[0][2];
-    expect(opts).toMatchObject({ passive: true });
+    expect(opts).toMatchObject({ passive: false });
     manager.disable();
   });
 
