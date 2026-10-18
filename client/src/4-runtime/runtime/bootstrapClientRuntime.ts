@@ -1118,6 +1118,39 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   });
   audioManager.registerDefaults();
   audioManager.attachCamera(Engine.getEngineCamera());
+
+  // ── SERVER-PUSHED AUDIO EVENTS (frontier mode) ─────────────────────────────
+  //
+  // The server authoritative audio engine (ServerAudioEngine) broadcasts
+  // AUDIO_EVENT frames for footsteps, wind, lightning, ambient beds and music
+  // swaps. This client subscription plays them through the local GameAudioManager
+  // so every player hears the same deterministic atmosphere.
+  const audioEventUnsub = gameBus.on('AUDIO_EVENT', (event) => {
+    switch (event.type) {
+      case 'ambient_start':
+        if (event.soundKey) audioManager.playMusic(event.soundKey);
+        break;
+      case 'ambient_stop':
+        audioManager.stopMusic();
+        break;
+      case 'wind':
+        if (event.position) audioManager.playWind(event.position);
+        break;
+      case 'lightning':
+        if (event.position) audioManager.playLightning(event.position);
+        break;
+      case 'footstep':
+        if (event.position) audioManager.playFootstep(event.position, event.entityId);
+        break;
+      case 'music_swap':
+        if (event.trackId) audioManager.playMusic(event.trackId);
+        break;
+      case 'music_stop':
+        audioManager.stopMusic();
+        break;
+    }
+  });
+  runtimeTeardownRegistry.register({ dispose: () => audioEventUnsub() });
   vfxSystem.setSystemContext(appSystemContext);
   audioSystem.setSystemContext(appSystemContext);
   pathfindingSystem.setSystemContext(appSystemContext);
