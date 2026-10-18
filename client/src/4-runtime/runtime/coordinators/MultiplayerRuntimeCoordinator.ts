@@ -1903,7 +1903,7 @@ export class MultiplayerRuntimeCoordinator {
         // `equipment` is delta-suppressed rather than merely presence-tested.
         // See `lastForwardedEquipment` for why reference equality is useless.
         if (Array.isArray(entity.equipment)) {
-          const signature = entity.equipment.join(' ');
+          const signature = entity.equipment.join('');
           if (this.lastForwardedEquipment.get(entity.id) !== signature) {
             this.lastForwardedEquipment.set(entity.id, signature);
             replicated.equipment = entity.equipment;
