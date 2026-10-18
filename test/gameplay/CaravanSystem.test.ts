@@ -1,7 +1,6 @@
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { CaravanSystem } from '@engine/2-systems/gameplay/systems/world/CaravanSystem';
 import { SpatialHashGrid } from '@engine/2-systems/gameplay/systems/world/SpatialHashGrid';
-import type { CaravanInstance, CaravanState, CaravanWagonStats } from '@shared/contracts';
 import {
   DEFAULT_WAGON_STATS,
   CARAVAN_ROUTE_WAYPOINTS,
@@ -337,6 +336,121 @@ describe('CaravanSystem', () => {
   });
 });
 
+describe('CaravanSystem — SpatialHashGrid integration (removeWagon removes from correct chunk)', () => {
+  function makeGridBackedWorldAdapter(grid: SpatialHashGrid<{ type: string }>) {
+    const wagonPositions = new Map<string, { x: number; z: number }>();
+    const crates: Array<{ x: number; z: number; gold: number }> = [];
+    return {
+      spawnWagon: (convoyId: string, x: number, z: number) => {
+        wagonPositions.set(convoyId, { x, z });
+        grid.insert(convoyId, x, z, { type: 'wagon' });
+        return `wagon_${convoyId}`;
+      },
+      moveWagon: (worldObjectId: string, x: number, z: number) => {
+        const convoyId = worldObjectId.replace('wagon_', '');
+        wagonPositions.set(convoyId, { x, z });
+        grid.removeAt(convoyId, x, z);
+        grid.insert(convoyId, x, z, { type: 'wagon' });
+      },
+      removeWagon: (worldObjectId: string) => {
+        const convoyId = worldObjectId.replace('wagon_', '');
+        grid.remove(convoyId);
+        wagonPositions.delete(convoyId);
+      },
+      spawnLootCrate: (x: number, z: number, gold: number) => {
+        crates.push({ x, z, gold });
+      },
+      getWagons: () => wagonPositions,
+      getCrates: () => crates,
+      clearCrates: () => { crates.length = 0; },
+    };
+  }
+
+  function makeCombatAdapter() {
+    const positions = new Map<string, { x: number; z: number }>();
+    const wagonDamage = new Map<string, number>();
+    return {
+      applyWagonDamage: (convoyId: string, damage: number) => {
+        const current = wagonDamage.get(convoyId) ?? 0;
+        const newTotal = current + damage;
+        wagonDamage.set(convoyId, newTotal);
+        return Math.max(0, 120 - newTotal);
+      },
+      getPlayerPosition: (playerId: string) => positions.get(playerId),
+      setPlayerPosition: (playerId: string, x: number, z: number) => {
+        positions.set(playerId, { x, z });
+      },
+    };
+  }
+
+  function makeNetworkAdapter() {
+    const commands: Array<{ command: string; data: Record<string, unknown> }> = [];
+    return {
+      sendCaravanCommand: vi.fn((command: string, data: Record<string, unknown>) => {
+        commands.push({ command, data });
+      }),
+      getCommands: () => commands,
+    };
+  }
+
+  beforeEach(() => {
+    gameBus.clear();
+  });
+
+  it('removeWagon removes the wagon entry from its actual chunk, not (0,0)', () => {
+    const grid = new SpatialHashGrid<{ type: string }>({ chunkSize: 200 });
+    const world = makeGridBackedWorldAdapter(grid);
+    const combat = makeCombatAdapter();
+    const network = makeNetworkAdapter();
+    const system = new CaravanSystem(world as never, combat as never, network as never);
+
+    // Start convoy at castle_gate (0, 0) → chunk (0, 0)
+    system.startConvoy('convoy_1', 'player1', 'castle_gate');
+    system.beginMovement('convoy_1');
+    combat.setPlayerPosition('attacker', 1, 1);
+
+    // Move convoy far enough to land in a different chunk (crossroads at 300, 100 → chunk (1, 0))
+    system.advanceConvoy('convoy_1', 100);
+
+    // Break the wagon — attacker must be near the convoy's new position.
+    combat.setPlayerPosition('attacker', 300, 100);
+    system.attackWagon('convoy_1', 'attacker', 120);
+    expect(system.getConvoy('convoy_1')!.state).toBe('broken');
+
+    // Verify wagon is in chunk (1, 0), NOT chunk (0, 0)
+    const chunk00 = grid.getChunk(0, 0);
+    const chunk10 = grid.getChunk(300, 100);
+    expect(chunk00.map((e) => e.id)).not.toContain('convoy_1');
+    expect(chunk10.map((e) => e.id)).toContain('convoy_1');
+
+    // Loot — this calls removeWagon which must remove from the correct chunk
+    const result = system.lootWagon('convoy_1', 'looter');
+    expect(result).toBe(true);
+
+    // Wagon entry must be gone from its chunk
+    expect(grid.getChunk(300, 100).map((e) => e.id)).not.toContain('convoy_1');
+    expect(grid.size()).toBe(0);
+  });
+
+  it('removeWagon does not leave stale entries when wagon never moved from origin', () => {
+    const grid = new SpatialHashGrid<{ type: string }>({ chunkSize: 200 });
+    const world = makeGridBackedWorldAdapter(grid);
+    const combat = makeCombatAdapter();
+    const network = makeNetworkAdapter();
+    const system = new CaravanSystem(world as never, combat as never, network as never);
+
+    system.startConvoy('convoy_1', 'player1', 'castle_gate'); // (0, 0) → chunk (0, 0)
+    combat.setPlayerPosition('attacker', 1, 1);
+    system.attackWagon('convoy_1', 'attacker', 120); // broken at (0, 0)
+
+    system.lootWagon('convoy_1', 'looter');
+
+    expect(grid.getChunk(0, 0).map((e) => e.id)).not.toContain('convoy_1');
+    expect(grid.size()).toBe(0);
+    expect(grid.chunkCount()).toBe(0);
+  });
+});
+
 describe('SpatialHashGrid', () => {
   it('inserts and retrieves entities by chunk', () => {
     const grid = new SpatialHashGrid<string>({ chunkSize: 100 });
@@ -369,10 +483,28 @@ describe('SpatialHashGrid', () => {
     const grid = new SpatialHashGrid<string>({ chunkSize: 100 });
     grid.insert('e1', 150, 250, 'data1');
     expect(grid.size()).toBe(1);
+    expect(grid.chunkCount()).toBe(1);
 
-    grid.removeAt('e1', 150, 250);
+    grid.remove('e1');
     expect(grid.size()).toBe(0);
+    // Empty bucket must be deleted — no stale chunk keys left behind.
     expect(grid.chunkCount()).toBe(0);
+    expect(grid.getChunk(150, 250).length).toBe(0);
+  });
+
+  it('remove does nothing for unknown id and leaves other chunks intact', () => {
+    const grid = new SpatialHashGrid<string>({ chunkSize: 100 });
+    grid.insert('e1', 150, 250, 'data1');
+    grid.insert('e2', 350, 450, 'data2');
+
+    grid.remove('no_such_id');
+    expect(grid.size()).toBe(2);
+    expect(grid.chunkCount()).toBe(2);
+
+    grid.remove('e1');
+    expect(grid.size()).toBe(1);
+    expect(grid.chunkCount()).toBe(1);
+    expect(grid.getChunk(350, 450)[0].id).toBe('e2');
   });
 
   it('rejects non-finite and out-of-bounds positions', () => {
