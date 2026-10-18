@@ -25,7 +25,7 @@ export const DOD_INSPECTOR_TOGGLE_EVENT = 'debug:toggle-dod-inspector';
 export class DODInspectorPlugin implements GamePlugin {
   readonly id = 'dod-inspector-plugin';
   readonly name = 'DOD Inspector Plugin';
-  readonly version = '0.3.0';
+  readonly version = '0.3.2';
   readonly description = 'Read-only runtime inspector for DOD system buffers and state snapshots.';
 
   private context: PluginInitContext | null = null;

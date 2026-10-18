@@ -41,7 +41,7 @@ class SettingsService implements ISettingsService {
 export class SettingsPlugin implements GamePlugin {
   readonly id = 'sdk-settings-plugin';
   readonly name = 'SDK Settings Plugin';
-  readonly version = '0.3.0';
+  readonly version = '0.3.2';
   readonly description = 'Registers the built-in deterministic settings service.';
 
   private context: PluginInitContext | null = null;

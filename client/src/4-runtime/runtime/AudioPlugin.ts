@@ -54,7 +54,7 @@ class AudioService implements IAudioService {
 export class AudioPlugin implements GamePlugin {
   readonly id = 'sdk-audio-plugin';
   readonly name = 'SDK Audio Plugin';
-  readonly version = '0.3.0';
+  readonly version = '0.3.2';
   readonly description = 'Registers a deterministic audio service abstraction.';
 
   private context: PluginInitContext | null = null;

@@ -514,7 +514,7 @@ class ProfileService implements IProfileService {
 export class AuthPlugin implements GamePlugin {
   readonly id = 'auth-plugin';
   readonly name = 'Auth Plugin';
-  readonly version = '0.3.0';
+  readonly version = '0.3.2';
   readonly description = 'Identity runtime service with guest bootstrap, auth state lock, and opaque kernel metadata.';
 
   private context: PluginInitContext | null = null;

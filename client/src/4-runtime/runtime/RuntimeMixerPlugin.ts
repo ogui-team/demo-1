@@ -834,7 +834,7 @@ export class StatePersistenceService implements IStatePersistenceService {
 export class RuntimeMixerPlugin implements GamePlugin {
   readonly id = 'runtime-mixer-plugin';
   readonly name = 'Runtime Mixer Plugin';
-  readonly version = '0.3.0';
+  readonly version = '0.3.2';
   readonly description = 'Runtime mixer, metadata inspector, and state persistence services.';
 
   private context: PluginInitContext | null = null;

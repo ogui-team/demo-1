@@ -169,7 +169,7 @@ export class MainMenuRenderer {
 
     this.versionEl = document.createElement('div');
     this.applyVersionStyle();
-    this.versionEl.textContent = 'NEXUS ENGINE v0.3.11 | High-Performance DOD';
+    this.versionEl.textContent = 'NEXUS ENGINE v0.3.2';
     this.root.appendChild(this.versionEl);
 
     // Event delegation

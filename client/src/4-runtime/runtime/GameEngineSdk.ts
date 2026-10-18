@@ -121,7 +121,7 @@ class RuntimeFeatureFacade {
 }
 
 export class GameEngineSDKImpl implements GameEngineSdk {
-  readonly version = '0.3.0';
+  readonly version = '0.3.2';
   readonly config: RuntimeConfigManager;
   readonly features: RuntimeFeatureFacade;
   readonly services: RuntimeServiceRegistry;

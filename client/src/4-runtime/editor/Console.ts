@@ -302,7 +302,7 @@ export class GameConsole {
       this.outputEl.innerHTML = '';
     });
 
-    this.register('version', 'Show engine version', () => 'NEXUS Engine — type "version --client" for the client build');
+    this.register('version', 'Show engine version', () => 'NEXUS Engine v0.3.2');
 
     this.register('echo', 'Echo text back', (args) => args.join(' '));
 
