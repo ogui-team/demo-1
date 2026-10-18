@@ -1,0 +1,77 @@
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import { ToolbarSystem } from '@engine/gameplay/systems/inventory/ToolbarSystem'
+import { InventoryGridManager } from '@engine/gameplay/systems/inventory/InventoryGridManager'
+
+/**
+ * M4 — toolbar cooldown per slot (decouple).
+ *
+ * One provider is shared by every slot, but it receives the slot and may return
+ * a different fraction per slot. Two slots must be able to sit at different
+ * cooldown fractions at the same time, and a slot that is not on cooldown stays
+ * at 0 while its neighbour drains.
+ */
+
+function makeManager() {
+  const manager = new InventoryGridManager()
+  return manager
+}
+
+describe('M4 — toolbar per-slot cooldown', () => {
+  let manager: InventoryGridManager
+  let toolbar: ToolbarSystem
+
+  const fills = () => document.querySelectorAll<HTMLDivElement>('.toolbar-cooldown-fill')
+  const bars = () => document.querySelectorAll<HTMLElement>('.toolbar-cooldown-bar')
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    manager = makeManager()
+    toolbar = new ToolbarSystem(manager)
+    toolbar.enable()
+    // Seed slots directly so _renderCells has items to draw without the atlas.
+    const slots = toolbar as unknown as { slots: Array<{ index: number; instanceId: string | null; itemId: string | null }> }
+    slots.slots[0].itemId = 'weapon_pistol'
+    slots.slots[0].instanceId = 's_pistol'
+    slots.slots[1].itemId = 'weapon_sniper_rifle'
+    slots.slots[1].instanceId = 's_rifle'
+    vi.spyOn(toolbar as unknown as Record<string, unknown>, '_renderCells').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    toolbar.destroy()
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+  })
+
+  it('draws different fractions for two slots at the same time', () => {
+    toolbar.setCooldownProvider((slot) => (slot.itemId === 'weapon_pistol' ? 0.7 : 0.2))
+    toolbar.update(0.016)
+
+    expect(fills()[0].style.width).toBe('70%')
+    expect(bars()[0].style.opacity).toBe('1')
+    expect(fills()[1].style.width).toBe('20%')
+    expect(bars()[1].style.opacity).toBe('1')
+  })
+
+  it('leaves a slot at 0 while its neighbour is on cooldown', () => {
+    toolbar.setCooldownProvider((slot) => (slot.itemId === 'weapon_pistol' ? 0.6 : 0))
+    toolbar.update(0.016)
+
+    expect(fills()[0].style.width).toBe('60%')
+    expect(fills()[1].style.width).toBe('0%')
+    expect(bars()[1].style.opacity).toBe('0')
+  })
+
+  it('updates each slot independently on the next frame', () => {
+    toolbar.setCooldownProvider((slot) => (slot.itemId === 'weapon_pistol' ? 0.9 : 0.1))
+    toolbar.update(0.016)
+
+    toolbar.setCooldownProvider((slot) => (slot.itemId === 'weapon_pistol' ? 0 : 0.4))
+    toolbar.update(0.016)
+
+    expect(fills()[0].style.width).toBe('0%')
+    expect(bars()[0].style.opacity).toBe('0')
+    expect(fills()[1].style.width).toBe('40%')
+    expect(bars()[1].style.opacity).toBe('1')
+  })
+})
