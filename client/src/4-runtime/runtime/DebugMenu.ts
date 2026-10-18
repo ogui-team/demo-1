@@ -21,7 +21,6 @@ import * as THREE from 'three';
 interface DebugState {
   performanceMetricsVisible: boolean;
   physicsDebugVisible: boolean;
-  dodInspectorVisible: boolean;
   runtimeMixerVisible: boolean;
   /**
    * True once static collider boxes exist in the scene.
@@ -45,7 +44,6 @@ interface GraphicsSettings {
 let debugState: DebugState = {
   performanceMetricsVisible: false,
   physicsDebugVisible: false,
-  dodInspectorVisible: false,
   runtimeMixerVisible: false,
   collidersVisible: false,
 };
@@ -54,10 +52,7 @@ let debugState: DebugState = {
  * Toggle event names shared with the SDK plugins. Duplicated as string literals
  * so this module stays free of runtime/plugin imports (it is loaded very early).
  */
-const DOD_INSPECTOR_TOGGLE_EVENT = 'debug:toggle-dod-inspector';
-const RUNTIME_MIXER_TOGGLE_EVENT = 'debug:toggle-runtime-mixer';
-
-function dispatchToggleEvent(name: string): void {
+const RUNTIME_MIXER_TOGGLE_EVENT = 'debug:toggle-runtime-mixer';function dispatchToggleEvent(name: string): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new Event(name));
 }
@@ -456,7 +451,6 @@ export function updateDebugMenuContent(): void {
       <div style="color: #6cf; font-weight: bold; margin-bottom: 6px;">DEBUG MODULES</div>
 
       <div style="display:flex; gap:4px; margin-bottom:5px; flex-wrap:wrap;">
-        <div style="cursor:pointer; padding:4px 7px; background:${debugState.dodInspectorVisible ? '#1a4a4a' : '#1a1a1a'}; border:1px solid #366; border-radius:3px; font-size:11px; color:${debugState.dodInspectorVisible ? '#8ff' : '#999'};" onclick="window.__debugToggleDodInspector()">DOD Inspector</div>
         <div style="cursor:pointer; padding:4px 7px; background:${debugState.runtimeMixerVisible ? '#1a4a4a' : '#1a1a1a'}; border:1px solid #366; border-radius:3px; font-size:11px; color:${debugState.runtimeMixerVisible ? '#8ff' : '#999'};" onclick="window.__debugToggleRuntimeMixer()">Runtime Mixer</div>
       </div>
     </div>
@@ -890,13 +884,6 @@ startDebugMenuRefresh();
 
 (window as any).__debugToggleColliders = () => {
   toggleColliders();
-};
-
-(window as any).__debugToggleDodInspector = () => {
-  debugState.dodInspectorVisible = !debugState.dodInspectorVisible;
-  dispatchToggleEvent(DOD_INSPECTOR_TOGGLE_EVENT);
-  updateDebugMenuContent();
-  console.log(`[DebugMenu] DOD Inspector ${debugState.dodInspectorVisible ? 'requested ON' : 'requested OFF'}`);
 };
 
 (window as any).__debugToggleRuntimeMixer = () => {

@@ -80,6 +80,7 @@ export class EditorMenu {
   private previewAnimationHandle: number | null = null;
   /** Spawn entry whose preview is currently hovered (animated); null = none. */
   private hoveredSpawnEntryId: string | null = null;
+  private readonly destroyFns: Array<() => void> = [];
   private dayNightCb: {
     setTimeOfDay: (t: number) => void;
     setNightSky?: (top: import('three').Color, horizon: import('three').Color, factor: number) => void;
@@ -88,6 +89,7 @@ export class EditorMenu {
   } | null = null;
   private dayNightEnabled = false;
   private zoneMode: 'rotate' | 'fire' | 'damage' | null = null;
+  private entitySearchFilter = '';
   /**
    * True when `open()` took the input context away from `'game'` and `close()`
    * therefore owes it a restore. Set ONLY in that case: opening over an
@@ -514,8 +516,13 @@ export class EditorMenu {
 
       <div id="editor-entity-list" style="margin:0;padding:12px 14px 14px;border-bottom:1px solid rgba(60,60,60,0.5);">
         <div style="font-size:9px;letter-spacing:3px;color:#606060;margin-bottom:8px;">SCENE ENTITIES</div>
+        <input id="editor-entity-search" type="text" placeholder="Filter entities..." style="
+          width:100%;box-sizing:border-box;padding:6px 8px;
+          background:#111111;color:#c0c0c0;border:1px solid rgba(80,80,80,0.4);border-radius:8px;
+          font-family:'Courier New',Courier,monospace;font-size:10px;margin-bottom:6px;outline:none;
+        ">
         <div id="editor-entity-items" style="
-          max-height:200px;overflow-y:auto;
+          max-height:160px;overflow-y:auto;
           background:#111111;
           border:1px solid rgba(60,60,60,0.5);
           padding:8px;font-size:11px;
@@ -570,6 +577,7 @@ export class EditorMenu {
     // panel that is no longer there.
     this.closePanelDispose = createClosablePanel(this.menuElement, () => this.close());
     this.attachEventListeners();
+    this.attachDragAndDrop();
     this.renderSpawnCatalog();
     this.refreshEntityList();
   }
@@ -663,6 +671,13 @@ export class EditorMenu {
     rotateBtn?.addEventListener('click', () => this.setZoneMode('rotate'));
     fireBtn?.addEventListener('click', () => this.setZoneMode('fire'));
     damageBtn?.addEventListener('click', () => this.setZoneMode('damage'));
+
+    // ENTITY LIST: search filter
+    const entitySearch = this.menuElement!.querySelector('#editor-entity-search') as HTMLInputElement | null;
+    entitySearch?.addEventListener('input', (event) => {
+      this.entitySearchFilter = (event.target as HTMLInputElement).value;
+      this.refreshEntityList();
+    });
   }
 
   private setZoneMode(mode: 'rotate' | 'fire' | 'damage' | null): void {
@@ -969,9 +984,10 @@ export class EditorMenu {
     });
     this.startPreviewLoop();
 
-    catalog.querySelectorAll('.editor-spawn-btn').forEach((button) => {
+    catalog.querySelectorAll('.editor-spawn-btn').forEach((buttonEl) => {
+      const button = buttonEl as HTMLElement;
       button.addEventListener('click', () => {
-        const type = (button as HTMLElement).getAttribute('data-type');
+        const type = button.getAttribute('data-type');
         if (type) this.spawnObject(type);
       });
       // Drag-and-drop: drag the spawn entry out of the catalog onto the viewport.
@@ -989,7 +1005,7 @@ export class EditorMenu {
       });
       // Hover-animated previews: only the hovered entry keeps spinning.
       button.addEventListener('mouseenter', () => {
-        const type = (button as HTMLElement).getAttribute('data-type');
+        const type = button.getAttribute('data-type');
         const preview = this.previewRenderers.get(type ?? '');
         if (preview) {
           preview.hasRenderedOnce = false; // re-render while hovered
@@ -998,7 +1014,7 @@ export class EditorMenu {
         }
       });
       button.addEventListener('mouseleave', () => {
-        const type = (button as HTMLElement).getAttribute('data-type');
+        const type = button.getAttribute('data-type');
         if (this.hoveredSpawnEntryId === type) {
           this.hoveredSpawnEntryId = null;
         }
@@ -1792,16 +1808,30 @@ export class EditorMenu {
 
     if (!itemsContainer || !entityManager) return;
 
+    const query = this.entitySearchFilter.trim().toLowerCase();
+
     const sceneObjects = entityManager
       .getEntities()
-      .filter((e: Entity) => this.isEditableSceneEntity(e));
+      .filter((e: Entity) => this.isEditableSceneEntity(e))
+      .filter((e: Entity) => {
+        if (!query) return true;
+        const haystack = `${e.id} ${e.type} ${e.getComponent('prefab')?.data?.prefabName ?? ''}`.toLowerCase();
+        return haystack.includes(query);
+      });
 
     const playerEntities = entityManager
       .getEntities()
-      .filter((e: Entity) => this.isPlayerEntity(e));
+      .filter((e: Entity) => this.isPlayerEntity(e))
+      .filter((e: Entity) => {
+        if (!query) return true;
+        const haystack = `${e.id} ${e.type} ${e.getComponent('prefab')?.data?.prefabName ?? ''}`.toLowerCase();
+        return haystack.includes(query);
+      });
 
     if (sceneObjects.length === 0 && playerEntities.length === 0) {
-      itemsContainer.innerHTML = '<div style="color:#505050;font-size:11px;">No scene objects</div>';
+      itemsContainer.innerHTML = query
+        ? '<div style="color:#505050;font-size:11px;">No matching entities</div>'
+        : '<div style="color:#505050;font-size:11px;">No scene objects</div>';
       return;
     }
 

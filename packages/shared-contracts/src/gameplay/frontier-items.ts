@@ -532,3 +532,106 @@ export function frontierItemFootprint(itemId: string): FrontierItemFootprint | n
   if (charm) return FRONTIER_CHARM_SIZES[charm.size];
   return null;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Consumables
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A consumable item — health potions, mana potions, scrolls, food, and the
+ * like. Effects live in the client's effect table and the server's consume
+ * handler; this file owns ONLY the identity, so client and server agree on
+ * what exists.
+ */
+export interface FrontierConsumableDefinition {
+  readonly id: string;
+  readonly label: string;
+  readonly rarity: 'common' | 'uncommon' | 'rare';
+  readonly maxStack: number;
+  /** Seconds of cooldown before another consumable can be used. */
+  readonly cooldownSeconds: number;
+  /** Description shown in the item tooltip. */
+  readonly description: string;
+}
+
+/** All authored consumables. */
+export const FRONTIER_CONSUMABLE_DEFINITIONS: readonly FrontierConsumableDefinition[] = [
+  {
+    id: 'consumable_health_potion_small',
+    label: 'Minor Health Potion',
+    rarity: 'common',
+    maxStack: 10,
+    cooldownSeconds: 5,
+    description: 'Restores 60 HP over 3 seconds. Bitter, but effective.',
+  },
+  {
+    id: 'consumable_health_potion',
+    label: 'Health Potion',
+    rarity: 'uncommon',
+    maxStack: 8,
+    cooldownSeconds: 5,
+    description: 'Restores 150 HP over 5 seconds. The adventurer\'s staple.',
+  },
+  {
+    id: 'consumable_health_potion_large',
+    label: 'Greater Health Potion',
+    rarity: 'rare',
+    maxStack: 5,
+    cooldownSeconds: 5,
+    description: 'Restores 350 HP over 8 seconds. Brewed from sunwell dew.',
+  },
+  {
+    id: 'consumable_mana_potion_small',
+    label: 'Minor Mana Potion',
+    rarity: 'common',
+    maxStack: 10,
+    cooldownSeconds: 5,
+    description: 'Restores 40 Mana over 3 seconds. Tastes of ozone.',
+  },
+  {
+    id: 'consumable_mana_potion',
+    label: 'Mana Potion',
+    rarity: 'uncommon',
+    maxStack: 8,
+    cooldownSeconds: 5,
+    description: 'Restores 100 Mana over 5 seconds. Essential for casters.',
+  },
+  {
+    id: 'consumable_antidote',
+    label: 'Antidote',
+    rarity: 'uncommon',
+    maxStack: 5,
+    cooldownSeconds: 0,
+    description: 'Clears poison and blight afflictions. Smells of mint and regret.',
+  },
+  {
+    id: 'consumable_scroll_recall',
+    label: 'Scroll of Recall',
+    rarity: 'rare',
+    maxStack: 3,
+    cooldownSeconds: 10,
+    description: 'Teleports the bearer to their bound hearthstone. Single use.',
+  },
+  {
+    id: 'consumable_ration',
+    label: 'Travel Ration',
+    rarity: 'common',
+    maxStack: 20,
+    cooldownSeconds: 10,
+    description: 'Dried meat and hard bread. Restores 20 HP over 10 seconds.',
+  },
+];
+
+/** Consumable definitions by id. */
+export const FRONTIER_CONSUMABLE_DEFINITIONS_BY_ID: ReadonlyMap<string, FrontierConsumableDefinition> =
+  new Map(FRONTIER_CONSUMABLE_DEFINITIONS.map((item) => [item.id, item]));
+
+/** Is this id one of the consumables? */
+export function isFrontierConsumableItemId(id: string): boolean {
+  return FRONTIER_CONSUMABLE_DEFINITIONS_BY_ID.has(id);
+}
+
+/** Consumable items should also classify as consumable (extend the family if needed). */
+export function classifyFrontierConsumable(itemId: string): 'consumable' | 'misc' {
+  return FRONTIER_CONSUMABLE_DEFINITIONS_BY_ID.has(itemId) ? 'consumable' : 'misc';
+}
