@@ -94,6 +94,7 @@ export function Phase5_UIRuntime(
     });
   }
 
+
   // Create Inventory system
   const inventorySystem = new InventorySystem({
     health: healthSystem,

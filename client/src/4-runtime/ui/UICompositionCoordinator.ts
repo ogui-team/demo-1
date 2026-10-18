@@ -8,10 +8,10 @@ import type { MultiplayerClient } from '../../3-network/network/MultiplayerClien
 import type { InGamePlayerMode } from './InGameModePanel';
 import type { AudioMenuChannel, AudioMenuState, GameModeLaunchOptions, GameModeMenuEntry, LevelMenuEntry, MainMenu, MenuUiSoundKind } from './MainMenu';
 import type { ServerBrowser } from './ServerBrowser';
+import * as Engine from '../runtime/foundation/Engine';
 import { DEFAULT_SCENE_ROOT_ID, EDITOR_VIEWPORT_ID, PLAY_VIEWPORT_ID } from '../runtime/RendererRebindService';
 import { TransitionGuardSystem } from './TransitionGuardSystem';
 import { getLoginVista } from '../runtime/login/LoginVista';
-import * as Engine from '../runtime/foundation/Engine';
 
 type RuntimeAppState = 'menu' | 'lobby' | 'starting' | 'in_game' | 'play_in_editor' | 'post_game';
 type EngineMode = 'editor' | 'play';

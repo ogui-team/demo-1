@@ -6,7 +6,7 @@
  * gating; the client owns rendering and input focus.
  */
 
-export type ChatChannel = 'global' | 'local' | 'system';
+export type ChatChannel = 'global' | 'local' | 'lfg' | 'system';
 
 export interface ChatMessage {
   readonly id: string;
@@ -42,7 +42,7 @@ export const CHAT_HISTORY_MAX_LINES = 1000;
 export const CHAT_LOCAL_RANGE_M = 64;
 
 export function isChatChannel(channel: string): channel is ChatChannel {
-  return channel === 'global' || channel === 'local' || channel === 'system';
+  return channel === 'global' || channel === 'local' || channel === 'lfg' || channel === 'system';
 }
 
 export function htmlEscape(text: string): string {

@@ -1549,7 +1549,8 @@ export class InspectorPanel {
       slider.value = String(value);
       options.onChange(value);
     });
-    input.addEventListener('change', () => commitValue(Number.parseFloat(input.value)));
+      input.addEventListener('change', () => commitValue(Number.parseFloat(input.value)));
+      input.addEventListener('blur', () => commitValue(Number.parseFloat(input.value)));
 
     slider.addEventListener('input', () => {
       const value = Number.parseFloat(slider.value);

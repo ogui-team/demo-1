@@ -176,7 +176,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 function utf8(value: string): Uint8Array<ArrayBuffer> {
-  return encoder.encode(value) as Uint8Array<ArrayBuffer>;
+  return encoder.encode(value);
 }
 
 function toUint16Safe(value: unknown): number | null {

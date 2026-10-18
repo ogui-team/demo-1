@@ -58,6 +58,7 @@ export class InputContextManager {
       { context: 'editor', isActive: false, requestedLockState: null },
       { context: 'game', isActive: false, requestedLockState: null },
       { context: 'ui', isActive: false, requestedLockState: null },
+      { context: 'loading', isActive: false, requestedLockState: null },
     ];
 
     // ─ LOCK STATE MONITOR: Track actual pointer lock state changes
