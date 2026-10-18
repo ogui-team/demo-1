@@ -92,10 +92,12 @@ export class InputManager {
     this.listenerRegistry.addEventListener(window, 'keydown', this.keyDownHandler);
     this.listenerRegistry.addEventListener(window, 'keyup', this.keyUpHandler);
     this.listenerRegistry.addEventListener(window, 'mousedown', this.mouseDownHandler);
-    // `pointermove` is passive by default and must STAY passive: the handler is not
-    // calling preventDefault, and making it non-passive would let the compositor
-    // block the whole input pipeline on a listener that never cancels anything.
-    this.listenerRegistry.addEventListener(window, 'pointermove', this.mouseMoveHandler, { passive: true });
+    // `pointermove` is registered non-passive: the handler may call
+    // `preventDefault()` (e.g. to suppress text selection / browser
+    // gestures during drag-look), and a passive listener would silently
+    // drop that call. The handler stays cheap enough not to block the
+    // compositor.
+    this.listenerRegistry.addEventListener(window, 'pointermove', this.mouseMoveHandler, { passive: false });
     this.listenerRegistry.addEventListener(window, 'mouseup', this.mouseUpHandler);
     this.listenerRegistry.addEventListener(window, 'dblclick', this.dblClickHandler);
     this.listenerRegistry.addEventListener(window, 'wheel', this.wheelHandler, { passive: false });
