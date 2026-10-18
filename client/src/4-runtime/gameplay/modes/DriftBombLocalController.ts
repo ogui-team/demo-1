@@ -232,6 +232,8 @@ export class DriftBombLocalController {
       routeDebugVisible: this.debugDriftRouteVisible,
     });
 
+    this.updateDriftBombUI(mode as DriftBombMode, rm, state, phaseTime, defuseProgress, tetherDistance, driftVelocity);
+
     this.lastObservedPhase = state.phase;
   }
 
@@ -424,7 +426,10 @@ export class DriftBombLocalController {
     if (rm.getPhase() !== 'action_phase') return;
 
     const plantPosition = this.computePlantPosition(rm.getFrameCounter());
-    rm.plantBomb(this.localPlayerId, plantPosition);
+    if (!mode.attemptPlant(this.localPlayerId, plantPosition)) {
+      this.gameHUD.showNotification('Cannot plant bomb here.', 2);
+      return;
+    }
     this.initializeBombRoute(plantPosition);
     void this.consumePlantedBombFromInventory();
     this.gameHUD.showNotification('Bomb planted.', 2);
@@ -486,14 +491,17 @@ export class DriftBombLocalController {
     if (localTeam !== 'defender') return;
 
     if (rm.getPhase() === 'defusing' && rm.getDefuser() === this.localPlayerId) {
-      rm.completeBombDefusal();
-      this.gameHUD.showNotification('Bomb defused.', 2);
+      mode.cancelDefuse(this.localPlayerId);
+      this.gameHUD.showNotification('Defuse cancelled.', 2);
       return;
     }
 
     if (rm.getPhase() === 'drifting' || rm.getPhase() === 'action_phase') {
-      rm.startDefuse(this.localPlayerId);
-      this.gameHUD.showNotification('Defusing started. Press E again to complete.', 2);
+      if (mode.attemptDefuse(this.localPlayerId)) {
+        this.gameHUD.showNotification('Defusing started. Press E again to cancel.', 2);
+      } else {
+        this.gameHUD.showNotification('Cannot defuse here.', 2);
+      }
     }
   }
 
@@ -1244,6 +1252,78 @@ export class DriftBombLocalController {
         material?.dispose?.();
       }
     });
+  }
+
+  /**
+   * Update the DriftBombUIController with interaction-aware state:
+   * canPlant / canDefuse based on player position vs bomb sites,
+   * tetherDistance based on defuser-to-bomb distance.
+   */
+  private updateDriftBombUI(
+    mode: DriftBombMode,
+    rm: ReturnType<DriftBombMode['getRoundManager']>,
+    state: ReturnType<ReturnType<DriftBombMode['getRoundManager']>['getState']>,
+    phaseTime: number,
+    defuseProgress: number,
+    tetherDistance: number,
+    driftVelocity: number,
+  ): void {
+    const ui = mode.uiController;
+    if (!ui) return;
+
+    const localTeam = rm.getTeam(this.localPlayerId);
+    const isAlive = rm.isPlayerAlive(this.localPlayerId);
+    const entityPos = Engine.getEntityManager()?.getEntity(this.localPlayerId)?.getPosition();
+    const bombPos = state.bombPosition;
+
+    // Plant: attacker, alive, action phase, within plant radius of a bomb site.
+    let canPlant = false;
+    let plantSiteId = '';
+    if (localTeam === 'attacker' && isAlive && rm.getPhase() === 'action_phase' && entityPos && bombPos) {
+      const site = this.objectiveSystem.getBombSites().find((s) =>
+        this.objectiveSystem.canPlantAtSite(s.id, entityPos),
+      );
+      if (site) {
+        canPlant = true;
+        plantSiteId = site.id;
+      }
+    }
+
+    // Defuse: defender, alive, drifting or action phase, bomb planted.
+    let canDefuse = false;
+    if (localTeam === 'defender' && isAlive &&
+      (rm.getPhase() === 'drifting' || rm.getPhase() === 'action_phase') &&
+      state.bombPlantedAt != null && bombPos && entityPos) {
+      const dist = Math.sqrt(this.distanceSquared(entityPos, bombPos));
+      canDefuse = dist <= 15; // tether radius
+    }
+
+    ui.update({
+      phase: state.phase,
+      round: state.roundNumber,
+      timeRemaining: phaseTime,
+      attackersAlive: state.attackerScore.alive,
+      defendersAlive: state.defenderScore.alive,
+      bombPlanted: !!state.bombPlantedAt,
+      defusingActive: state.phase === 'defusing',
+      defuseProgress,
+      tetherDistance,
+      tetherMaxDistance: 15,
+      tetherActive: state.phase === 'defusing' && !!state.defusingBy,
+      canPlant,
+      canDefuse,
+      attackerEconomy: state.attackerScore.economy - state.attackerScore.spent,
+      defenderEconomy: state.defenderScore.economy - state.defenderScore.spent,
+    });
+
+    // Set the interaction prompt target.
+    if (canPlant) {
+      ui.setInteraction({ kind: 'plant', siteId: plantSiteId });
+    } else if (canDefuse) {
+      ui.setInteraction({ kind: 'defuse' });
+    } else {
+      ui.clearInteraction();
+    }
   }
 
   private distanceSquared(

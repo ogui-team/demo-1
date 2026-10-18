@@ -431,6 +431,7 @@ export class ServerBrowser {
     this.client.disconnect();
     if (this.keyHandler) window.removeEventListener('keydown', this.keyHandler);
     this._stopAutoRefresh();
+    this._releaseLobbyCharacter();
     this.root.remove();
   }
 

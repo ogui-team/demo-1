@@ -22,6 +22,7 @@ import {
 } from '../game/GameModeSystem';
 import { DriftBombRoundManager, type DriftBombRoundPhase } from '@engine/2-systems/gameplay/modes/DriftBombRoundManager';
 import { logEvent } from '@engine/1-kernel/core/public-api';
+import { DriftBombUIController } from '@engine/2-systems/gameplay/modes/DriftBombUIController';
 
 // ─── DriftBomb Class System ───────────────────────────────────────────────
 export type DriftBombClass = 'attacker' | 'defender' | 'sniper' | 'support' | 'assault';
@@ -57,7 +58,7 @@ export class DriftBombMode extends BaseGameMode {
   private matchScore = { attackers: 0, defenders: 0 };
   private contextRef: GameModeContext | null = null;
   private awaitingLocalSetup = false;
-
+  public uiController: DriftBombUIController | null = null;
   // Class selection state
   private playerClassChoices = new Map<string, DriftBombClass>(); // playerId -> class
   private awaitingClassSelection = false;
@@ -94,6 +95,13 @@ export class DriftBombMode extends BaseGameMode {
         this.awaitingClassSelection = false;
         this.awaitingLocalSetup = false;
         this.roundManager.initializeMatch(playerIds);
+
+        // Wire the UI controller once we know the local player.
+        const localPlayerId = playerIds[0];
+        if (localPlayerId && !this.uiController) {
+          this.uiController = new DriftBombUIController(localPlayerId, 2400, `entity_${localPlayerId}`);
+          this.uiController.attach(ctx);
+        }
 
         // Show class selection UI to all players
         this.broadcastClassSelectionUI();
@@ -215,6 +223,11 @@ export class DriftBombMode extends BaseGameMode {
     logEvent('drift_bomb', 'Player eliminated');
   }
 
+  onEnd(_ctx: GameModeContext): void {
+    this.uiController?.dispose();
+    this.uiController = null;
+  }
+
   onTick(ctx: GameModeContext, dt: number): void {
     if (this.awaitingLocalSetup) {
       this.broadcastRoundState(ctx);
@@ -272,6 +285,30 @@ export class DriftBombMode extends BaseGameMode {
 
     // Update HUD with current state
     this.broadcastRoundState(ctx);
+
+    // Drive the UI controller each frame while in a match.
+    if (this.uiController && this.lastPhase !== 'idle') {
+      const state = this.roundManager.getState();
+      this.uiController.update({
+        phase: state.phase,
+        round: state.roundNumber,
+        timeRemaining: this.roundManager.getPhaseTimeRemaining(),
+        attackersAlive: state.attackerScore.alive,
+        defendersAlive: state.defenderScore.alive,
+        bombPlanted: !!state.bombPlantedAt,
+        defusingActive: state.phase === 'defusing',
+        defuseProgress: state.phase === 'defusing' && state.defuseStartFrame != null
+          ? Math.min(1, (this.roundManager.getFrameCounter() - state.defuseStartFrame) / 60 / 40)
+          : 0,
+        tetherDistance: 0, // overridden by LocalController with real player distance
+        tetherMaxDistance: 15,
+        tetherActive: state.phase === 'defusing' && !!state.defusingBy,
+        canPlant: false, // filled by LocalController via setInteraction + attemptPlant validation
+        canDefuse: false, // filled by LocalController via setInteraction + attemptDefuse validation
+        attackerEconomy: this.roundManager.getAttackerEconomy(),
+        defenderEconomy: this.roundManager.getDefenderEconomy(),
+      });
+    }
   }
 
   private handlePhaseTransition(
@@ -430,6 +467,70 @@ export class DriftBombMode extends BaseGameMode {
 
   public setLocalSpawnWeapons(playerId: string, weapons: string[]): void {
     this.localSpawnWeaponOverrides.set(playerId, [...weapons]);
+  }
+
+  /**
+   * Attacker attempts to plant the bomb at the given world position.
+   * Returns false if the plant is rejected (wrong team, dead, wrong phase).
+   */
+  public attemptPlant(playerId: string, bombPosition: { x: number; y: number; z: number; epoch: number }): boolean {
+    const state = this.roundManager.getState();
+    if (state.phase !== 'action_phase') {
+      debugDriftBombMode('[DriftBombMode] Plant rejected: not in action phase');
+      return false;
+    }
+    const team = this.roundManager.getTeam(playerId);
+    if (team !== 'attacker') {
+      debugDriftBombMode('[DriftBombMode] Plant rejected: player is not an attacker');
+      return false;
+    }
+    if (!this.roundManager.isPlayerAlive(playerId)) {
+      debugDriftBombMode('[DriftBombMode] Plant rejected: player is dead');
+      return false;
+    }
+
+    this.roundManager.plantBomb(playerId, bombPosition);
+    logEvent('drift_bomb', `Player ${playerId} planted bomb`);
+    return true;
+  }
+
+  /**
+   * Defender attempts to start defusing the bomb.
+   * Returns false if the defuse is rejected (wrong team, dead, wrong phase).
+   */
+  public attemptDefuse(playerId: string): boolean {
+    const state = this.roundManager.getState();
+    if (state.phase !== 'drifting' && state.phase !== 'action_phase') {
+      debugDriftBombMode('[DriftBombMode] Defuse rejected: not in drifting/action phase');
+      return false;
+    }
+    const team = this.roundManager.getTeam(playerId);
+    if (team !== 'defender') {
+      debugDriftBombMode('[DriftBombMode] Defuse rejected: player is not a defender');
+      return false;
+    }
+    if (!this.roundManager.isPlayerAlive(playerId)) {
+      debugDriftBombMode('[DriftBombMode] Defuse rejected: player is dead');
+      return false;
+    }
+
+    this.roundManager.startDefuse(playerId);
+    logEvent('drift_bomb', `Player ${playerId} started defuse`);
+    return true;
+  }
+
+  /**
+   * Cancel an active defuse session for the given player.
+   */
+  public cancelDefuse(playerId: string): void {
+    const state = this.roundManager.getState();
+    if (state.phase !== 'defusing' || state.defusingBy !== playerId) return;
+
+    // RoundManager has no public cancel; we transition back to drifting manually.
+    // A full implementation would round-trip through the server; here we keep
+    // the local round state consistent.
+    this.roundManager.startBombDrift();
+    logEvent('drift_bomb', `Player ${playerId} cancelled defuse`);
   }
 
   public beginLocalMatch(playerId: string, team: 'attacker' | 'defender'): void {
