@@ -94,27 +94,6 @@ export function Phase5_UIRuntime(
     });
   }
 
-  // Satchel fill bar: reports backpack fill level to the HUD. Resolved through
-  // the Engine facade so 4-runtime stays below the HUD's layer boundary.
-  const gasItems = Engine.getGasItemSystem();
-  const playerId = Engine.getRuntimePlayerId();
-  if (gasItems && playerId) {
-    gameHUD.setSatchel({
-      getFillFraction: () => {
-        const inv = gasItems.getInventory(playerId);
-        if (!inv) return 0;
-        return inv.maxBackpackSize > 0 ? inv.backpack.length / inv.maxBackpackSize : 0;
-      },
-      getItemCount: () => {
-        const inv = gasItems.getInventory(playerId);
-        return inv ? inv.backpack.length : 0;
-      },
-      getCapacity: () => {
-        const inv = gasItems.getInventory(playerId);
-        return inv ? inv.maxBackpackSize : 0;
-      },
-    });
-  }
 
   // Create Inventory system
   const inventorySystem = new InventorySystem({
