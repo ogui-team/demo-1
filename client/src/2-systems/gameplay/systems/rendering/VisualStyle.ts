@@ -345,31 +345,33 @@ export class VisualStyle {
 
   // --- Fog -----------------------------------------------------------------
 
-  private _applyFog(params: FogParams): void {
-    if (!params.enabled) {
-      this.scene.fog = null;
-      this.scene.background = new THREE.Color(0x909090);
-      return;
-    }
+   private _applyFog(params: FogParams | null | undefined): void {
+     if (!params || !params.enabled) {
+       this.scene.fog = null;
+       // Clear color black when fog is disabled.
+       this.scene.background = new THREE.Color(0x000000);
+       return;
+     }
 
-    if (params.type === 'linear') {
-      this.scene.fog = new THREE.Fog(
-        params.color,
-        params.near ?? 10,
-        params.far  ?? this.config.drawDistance,
-      );
-    } else if (params.type === 'exponential') {
-      const density = params.density ?? 0.08;
-      this.scene.fog = new THREE.FogExp2(params.color, density);
-      this._fogBaseDensity = density;
-    } else {
-      console.warn(`[VisualStyle] Unknown fog type '${params.type}'.`);
-      return;
-    }
+     const color = Number.isFinite(params.color as number) ? params.color : 0x000000;
+     if (params.type === 'linear') {
+       this.scene.fog = new THREE.Fog(
+         color,
+         Number.isFinite(params.near as number) ? (params.near as number) : 10,
+         Number.isFinite(params.far as number) ? (params.far as number) : this.config.drawDistance,
+       );
+     } else if (params.type === 'exponential') {
+       const density = Number.isFinite(params.density as number) ? (params.density as number) : 0.08;
+       this.scene.fog = new THREE.FogExp2(color, density);
+       this._fogBaseDensity = density;
+     } else {
+       console.warn(`[VisualStyle] Unknown fog type '${params.type}'.`);
+       return;
+     }
 
-    // Match scene background to fog color for seamless horizon
-    this.scene.background = new THREE.Color(params.color);
-  }
+     // Match scene background to fog color for seamless horizon
+     this.scene.background = new THREE.Color(color);
+   }
 
   // --- Draw distance -------------------------------------------------------
 
