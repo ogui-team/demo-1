@@ -612,18 +612,6 @@ export class MainMenu {
         action: () => this.openSaveScreen(),
       },
       {
-        id: 'presets',
-        label: 'Feature Presets',
-        description: 'Apply curated engine presets such as Full Sandbox or PS1 Classic.',
-        action: () => this.openPresetsScreen(),
-      },
-      {
-        id: 'options',
-        label: 'Feature Toggles',
-        description: 'Enable or disable major runtime systems immediately.',
-        action: () => this.openOptionsScreen(),
-      },
-      {
         id: 'debug',
         label: 'Debug Inspector [F3]',
         description: 'Open the live debug and system inspection UI.',
@@ -1367,50 +1355,6 @@ export class MainMenu {
       { id: 'back', label: '← Back', action: () => this.goRoot() },
     ];
     this.selectedIndex = 1;
-    this.renderCurrent();
-  }
-
-  private openOptionsScreen(): void {
-    this.screen = 'options';
-    this.items = [];
-
-    const features = this._featureProvider?.() ?? [];
-    for (const f of features) {
-      this.items.push({
-        id: `feat_${f.key}`,
-        label: f.label,
-        getToggle: () => {
-          const all = this._featureProvider?.() ?? [];
-          return all.find((x) => x.key === f.key)?.enabled ?? false;
-        },
-        action: () => {
-          this._featureToggle?.(f.key);
-          this.renderCurrent();
-        },
-      });
-    }
-    this.items.push({ id: 'back', label: '← Back', action: () => this.goRoot() });
-    this.selectedIndex = 0;
-    this.renderCurrent();
-  }
-
-  private openPresetsScreen(): void {
-    this.screen = 'presets';
-    this.items = [];
-
-    for (const preset of BUILT_IN_PRESETS) {
-      this.items.push({
-        id: `preset_${preset.name}`,
-        label: preset.name,
-        description: preset.description,
-        action: () => {
-          this._featureConfigure?.(preset.config);
-          this.renderCurrent();
-        },
-      });
-    }
-    this.items.push({ id: 'back', label: '← Back', action: () => this.goRoot() });
-    this.selectedIndex = 0;
     this.renderCurrent();
   }
 

@@ -51,6 +51,7 @@ export class InspectorPanel {
   private selectionPullFrame: number | null = null;
   private lastSelectionVersion = -1;
   private readonly transformInputs = new Map<string, HTMLInputElement>();
+  private readonly transformSliders = new Map<string, HTMLInputElement>();
   private uniformScaleLocked = false;
   // ─ INSPECTION PREVIEW ─
   // One offscreen WebGL context is shared by every preview thumbnail; a second
@@ -393,6 +394,7 @@ export class InspectorPanel {
     this.disposePreview();
     this.safeReplaceChildren(this.componentSection);
     this.transformInputs.clear();
+    this.transformSliders.clear();
     const state = Engine.getStateManagerInstance();
     const getNumber = (path: string, fallback: number): number => {
       const value = state?.get(path);
@@ -540,6 +542,7 @@ export class InspectorPanel {
     this.disposePreview();
     this.safeReplaceChildren(this.componentSection);
     this.transformInputs.clear();
+    this.transformSliders.clear();
 
     const typeLabel = document.createElement('div');
     typeLabel.textContent = `Type: ${payload.entityType}`;
@@ -1396,8 +1399,9 @@ export class InspectorPanel {
         step: '0.1',
         onChange: (value: number) => this.applyTransformInput(entityId, field, axis, value),
       };
-      const { container: inputContainer, input } = this.createTransformNumberInput(inputOptions);
+      const { container: inputContainer, input, slider } = this.createTransformNumberInput(inputOptions);
       this.transformInputs.set(this.transformInputKey(entityId, 'position', axis), input);
+      this.transformSliders.set(this.transformInputKey(entityId, 'position', axis), slider);
       inputContainer.prepend(this.createScrubLabel(axis, inputOptions.value, inputOptions.step, (value) => {
         // Precision follows the FIELD (position/scale in metres, rotation in
         // whole degrees), not the axis — comparing an axis against a field name
@@ -1428,10 +1432,13 @@ export class InspectorPanel {
         axis,
         value: degrees.toFixed(FIELD_DECIMALS.rotation),
         step: '1',
+        min: '-360',
+        max: '360',
         onChange: (value: number) => this.applyTransformInput(entityId, field, axis, value),
       };
-      const { container: inputContainer, input } = this.createTransformNumberInput(inputOptions);
+      const { container: inputContainer, input, slider } = this.createTransformNumberInput(inputOptions);
       this.transformInputs.set(this.transformInputKey(entityId, 'rotation', axis), input);
+      this.transformSliders.set(this.transformInputKey(entityId, 'rotation', axis), slider);
       inputContainer.prepend(this.createScrubLabel(labelText, inputOptions.value, inputOptions.step, (value) => {
         input.value = value.toFixed(FIELD_DECIMALS.rotation);
         this.applyTransformInput(entityId, field, axis, value);
@@ -1473,10 +1480,12 @@ export class InspectorPanel {
         value: currentValue.toFixed(FIELD_DECIMALS.scale),
         step: '0.1',
         min: '0.01',
+        max: '100',
         onChange: (value: number) => this.applyTransformInput(entityId, field, axis, value),
       };
-      const { container: inputContainer, input } = this.createTransformNumberInput(inputOptions);
+      const { container: inputContainer, input, slider } = this.createTransformNumberInput(inputOptions);
       this.transformInputs.set(this.transformInputKey(entityId, 'scale', axis), input);
+      this.transformSliders.set(this.transformInputKey(entityId, 'scale', axis), slider);
       inputContainer.prepend(this.createScrubLabel(axis.toUpperCase(), inputOptions.value, inputOptions.step, (value) => {
         input.value = value.toFixed(FIELD_DECIMALS.scale);
         this.applyTransformInput(entityId, field, axis, value);
@@ -1492,47 +1501,66 @@ export class InspectorPanel {
     value: string;
     step: string;
     min?: string;
+    max?: string;
     onChange: (value: number) => void;
-  }): { container: HTMLDivElement; input: HTMLInputElement } {
+  }): { container: HTMLDivElement; input: HTMLInputElement; slider: HTMLInputElement } {
     const container = document.createElement('div');
-    container.style.cssText = 'display:flex;flex-direction:column;gap:2px;position:relative;';
+    container.style.cssText = 'display:flex;flex-direction:column;gap:4px;position:relative;';
+
+    // ── Drag slider (replaces the ▲/▼ arrow buttons) ──
+    // A horizontal range input lets the user scrub the value quickly; the
+    // number field below keeps exact input. The two stay in sync.
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = options.min ?? '-100';
+    slider.max = options.max ?? '100';
+    slider.step = options.step;
+    slider.value = options.value;
+    slider.style.cssText = 'width:100%;height:6px;-webkit-appearance:none;background:var(--suite-border);border-radius:3px;outline:none;';
+    slider.style.cssText += '::-webkit-slider-thumb { -webkit-appearance:none; width:14px;height:14px;background:var(--suite-fg-1);border-radius:50%;cursor:pointer; }';
+    slider.style.cssText += '::-moz-range-thumb { width:14px;height:14px;background:var(--suite-fg-1);border-radius:50%;cursor:pointer; border:none; }';
 
     const input = document.createElement('input');
     input.type = 'number';
     input.value = options.value;
     input.step = options.step;
     if (options.min !== undefined) input.min = options.min;
+    if (options.max !== undefined) input.max = options.max;
     input.style.cssText = 'width:100%;height:24px;background:var(--suite-bg-0);border:1px solid var(--suite-border);color:var(--suite-fg-0);padding:0 26px 0 4px;box-sizing:border-box;';
     input.dataset.uiInteractive = 'true';
 
-    const commitValue = (): void => {
+    const clamp = (value: number): number => {
+      const min = options.min !== undefined ? Number(options.min) : -Infinity;
+      const max = options.max !== undefined ? Number(options.max) : Infinity;
+      return Math.min(Math.max(value, min), max);
+    };
+
+    const commitValue = (value: number): void => {
+      const clamped = clamp(value);
+      if (!Number.isFinite(clamped)) return;
+      input.value = String(clamped);
+      slider.value = String(clamped);
+      options.onChange(clamped);
+    };
+
+    input.addEventListener('input', () => {
       const value = Number.parseFloat(input.value);
       if (!Number.isFinite(value)) return;
+      slider.value = String(value);
       options.onChange(value);
-    };
-    input.addEventListener('input', commitValue);
-    input.addEventListener('change', commitValue);
+    });
+    input.addEventListener('change', () => commitValue(Number.parseFloat(input.value)));
+    input.addEventListener('blur', () => commitValue(Number.parseFloat(input.value)));
 
-    const arrows = document.createElement('div');
-    arrows.style.cssText = 'position:absolute;top:50%;right:4px;transform:translateY(-50%);display:flex;flex-direction:column;gap:1px;';
+    slider.addEventListener('input', () => {
+      const value = Number.parseFloat(slider.value);
+      if (!Number.isFinite(value)) return;
+      input.value = String(value);
+      options.onChange(value);
+    });
 
-    const createArrowButton = (label: string, delta: number) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = label;
-      button.style.cssText = 'width:18px;height:12px;border:none;background:transparent;color:var(--suite-fg-0);cursor:pointer;padding:0;line-height:1;';
-      button.addEventListener('click', () => {
-        const current = Number.parseFloat(input.value);
-        const next = Number.isFinite(current) ? current + delta : delta;
-        input.value = String(next);
-        options.onChange(next);
-      });
-      return button;
-    };
-
-    arrows.append(createArrowButton('▲', Number(options.step)), createArrowButton('▼', -Number(options.step)));
-    container.append(input, arrows);
-    return { container, input };
+    container.append(slider, input);
+    return { container, input, slider };
   }
 
   private createScrubLabel(
@@ -1666,6 +1694,10 @@ export class InspectorPanel {
     for (const [key, input] of this.transformInputs) {
       const value = values[key];
       if (value !== undefined && document.activeElement !== input) input.value = value;
+    }
+    for (const [key, slider] of this.transformSliders) {
+      const value = values[key];
+      if (value !== undefined && document.activeElement !== slider) slider.value = value;
     }
     // Keep the dimensions readout in step with gizmo drags and typed scale
     // values, so W/H/D always describe the object as it currently stands.

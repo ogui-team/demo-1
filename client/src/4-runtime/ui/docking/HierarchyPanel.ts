@@ -678,6 +678,7 @@ export class HierarchyPanel {
     const isCollapsed = !!(target && this.collapsedIds.has(target));
     const actions: Array<{ id: string; label: string; enabled: boolean }> = [
       { id: 'toggle', label: hasChildren ? (isCollapsed ? 'Expand children' : 'Collapse children') : 'Collapse/Expand', enabled: hasChildren },
+      { id: 'isolate', label: 'Isolate (hide others)', enabled: !!target },
       { id: 'group', label: 'Group selected', enabled: this.selectedIds.size > 1 && !!this.groupSelected },
       { id: 'exportPrefab', label: 'Export as Prefab', enabled: this.selectedIds.size > 0 && !!this.exportSelectionAsPrefab },
       { id: 'folder', label: 'Create child folder', enabled: !!target && !!this.createFolder },
@@ -737,6 +738,19 @@ export class HierarchyPanel {
           this.gameBus?.emit('EDITOR_DUPLICATE_ENTITY_REQUESTED', { entityId: targetId });
         } else if (action.id === 'toggle' && hasChildren) {
           this.toggleCollapsed(targetId);
+        } else if (action.id === 'isolate') {
+          const allIds = this.entityManager.getEntities().map((e) => e.id);
+          const children = new Set<string>(this.sceneGraph?.getChildren(targetId) ?? []);
+          children.add(targetId);
+          for (const id of allIds) {
+            const show = children.has(id);
+            const row = this.rowMap.get(id);
+            if (row) {
+              row.style.opacity = show ? '1' : '0.2';
+              row.dataset.visible = String(show);
+            }
+            this.setVisibility?.(id, show, false);
+          }
         }
         this.hideContextMenu();
       });

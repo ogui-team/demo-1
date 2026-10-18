@@ -64,6 +64,7 @@ export class FogEffects {
   }
 
   setBaseDensity(density: number): void {
+    if (!Number.isFinite(density) || density < 0) return;
     this.baseDensity = density;
   }
 
