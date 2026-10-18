@@ -1,6 +1,6 @@
 {
   "name": "video-game-engine",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "3D game engine for the browser with multiplayer support",
   "private": true,
   "engines": {
