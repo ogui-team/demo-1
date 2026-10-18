@@ -102,6 +102,7 @@ export class PhaseResolveGate2 {
    * @returns array of dropped items for world spawn
    */
   static processInventoryCommands(
+    entities: EntityRegistry,
     inventory: InventoryStorage,
     commands: InventoryCommand[],
     health: HealthStorage,
@@ -111,8 +112,12 @@ export class PhaseResolveGate2 {
 
     // O(M) where M = number of pending commands
     for (const cmd of commands) {
-      // Map handle to dense index (assumed external translation)
-      const denseIndex = cmd.playerHandle; // cmd.playerHandle is consumed directly as the dense index (no registry in this function's scope)
+      // Map handle to dense index via registry
+      const denseIndex = entities.getDenseIndex(cmd.playerHandle);
+      if (denseIndex < 0) {
+        // Unresolvable handle (dead/unknown) — skip command
+        continue;
+      }
 
       // Skip commands for dead players (can't use inventory while dead)
       if (animations.isDead(denseIndex)) {
@@ -203,6 +208,7 @@ export class PhaseResolveGate2 {
 
     // Lane B: Inventory Commands
     const droppedItems = this.processInventoryCommands(
+      params.entities,
       params.inventory,
       params.inventoryCommands,
       params.health,
