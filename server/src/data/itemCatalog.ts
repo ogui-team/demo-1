@@ -206,11 +206,32 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#1a1a2a', symbol: 'SC',
   },
   {
-    id: 'tome_poison_seed', label: 'Tome of Poison Seed', type: 'misc',
+    id: 'tome_earth_shatter', label: 'Tome of Earth Shatter', type: 'misc',
     gridW: 1, gridH: 2, maxStack: 1,
-    description: 'A seed pressed between parchment. Grants the right to cast Poison Seed.',
+    description: 'Stone dust pressed into parchment. Grants the right to cast Earth Shatter.',
     stats: {},
-    color: '#1a3a1a', symbol: 'PS',
+    color: '#2a2a1a', symbol: 'ES',
+  },
+  {
+    id: 'tome_nature_bloom', label: 'Tome of Nature Bloom', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Pressed petals between vellum. Grants the right to cast Nature Bloom.',
+    stats: {},
+    color: '#1a4a1a', symbol: 'NB',
+  },
+  {
+    id: 'tome_void_rift', label: 'Tome of Void Rift', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Pages that eat the light around them. Grants the right to cast Void Rift.',
+    stats: {},
+    color: '#2a0a2a', symbol: 'VR',
+  },
+  {
+    id: 'tome_arcane_volley', label: 'Tome of Arcane Volley', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A treatise bound in starlight. Grants the right to cast Arcane Volley.',
+    stats: {},
+    color: '#1a1a4a', symbol: 'AV',
   },
   {
     id: 'tome_laser_bolt', label: 'Tome of Laser Bolt', type: 'misc',
@@ -494,6 +515,27 @@ export const ITEM_CATALOG: CatalogItem[] = [
     description: 'The only thing here that answers a problem before it arrives.',
     stats: { damage: 42, range: 30, rateOfFire: 1 },
     color: '#4f5a3a', symbol: 'QZB',
+  },
+  {
+    id: 'weapon_longbow', label: 'Crownspire Longbow', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: 'Heavy draw, longer reach. The archer\'s commit weapon.',
+    stats: { damage: 52, range: 46, rateOfFire: 1 },
+    color: '#2d3a2a', symbol: 'LGB',
+  },
+  {
+    id: 'weapon_recurveBow', label: 'Frontier Recurve Bow', type: 'weapon', equipment: 'weapon',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Fast draw, lighter punch. Skirmisher\'s choice.',
+    stats: { damage: 30, range: 26, rateOfFire: 2 },
+    color: '#3a4a2d', symbol: 'RCB',
+  },
+  {
+    id: 'weapon_duelingPistol', label: 'Dueling Pistol', type: 'weapon', equipment: 'weapon',
+    gridW: 2, gridH: 1, maxStack: 1,
+    description: 'Semi-auto sidearm. Fast aim, small mag, quick reload.',
+    stats: { damage: 18, range: 22, rateOfFire: 2 },
+    color: '#182818', symbol: 'DPL',
   },
 
   // ── The rest of the weapon presets ─────────────────────────────────────────
