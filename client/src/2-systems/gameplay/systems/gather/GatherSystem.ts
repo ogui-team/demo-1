@@ -123,7 +123,7 @@ export class GatherSystem {
 
   /** Is the player currently on gather cooldown? (for UI feedback) */
   isOnCooldown(playerId: string): boolean {
-    const now = Date.now();
+    const now = engineTime.now();
     const last = this.playerCooldown.get(playerId) ?? 0;
     return now - last < 600;
   }
