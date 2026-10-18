@@ -47,7 +47,7 @@ export interface EmissiveTier {
  * arm. One weapon per builder is the norm; this enum is what a weapon with no
  * builder of its own borrows, and what the presentation system falls back on.
  */
-export const enum WeaponSilhouetteClass {
+export enum WeaponSilhouetteClass {
   /** Pistol and flare gun. */
   SIDEARM = 0,
   /** Twin-barrel shoulder gun. */

@@ -2127,7 +2127,7 @@ export type {
   EmissiveTier,
 } from './WeaponViewModelFactoryTypes';
 
-export type { WeaponSilhouetteClass } from './WeaponViewModelFactoryTypes';
+export { WeaponSilhouetteClass } from './WeaponViewModelFactoryTypes';
 
 export {
   CORRUPTION_EMISSIVE_COLOR,
