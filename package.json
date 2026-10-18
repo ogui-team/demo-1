@@ -43,6 +43,7 @@
     "scorecard:fps": "node scripts/fps-scorecard.mjs",
     "scorecard:v8-jit": "node scripts/v8-jit-scorecard.mjs",
     "validate:memory-gate": "node scripts/validate-reload-memory-gate.mjs",
+    "validate:reload-time": "node scripts/validate-reload-time-gate.mjs",
     "test:harness": "node scripts/browser-harness.mjs",
     "test:harness:headed": "node scripts/browser-harness.mjs --headed",
     "perf:showcase": "node scripts/browser-harness.mjs --stage=showcase --field=12",

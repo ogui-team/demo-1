@@ -12,7 +12,6 @@ import { triggerExplosionShockwave } from '@engine/2-systems/render/ShockwaveReg
 // Via the `@engine/*` alias for the same reason as PHYSICS_CONSTANTS above: a
 // four-level relative path out of `systems/combat/` is one move away from breaking.
 import { InputBuffer } from '@engine/2-systems/gameplay/systems/feel/InputBuffer';
-type GameplayCommandTransport = any;
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { WEAPON_PRESETS, resolveCombatWeaponKey, type FireMode, type WeaponDefinition } from './WeaponContracts';
 import {
@@ -23,286 +22,42 @@ import {
   type EffectiveWeaponStats,
   type WeaponStatModifier,
 } from './WeaponStatCalculator';
-
-type DamageType = 'bullet' | 'explosion' | 'melee' | 'fire' | 'poison' | 'fall' | 'generic';
-
-interface PhysicsBodyAdapter {
-  position: Vector3;
-  velocity?: Vector3;
-  gravityScale?: number;
-  isStatic?: boolean;
-}
-
-interface PhysicsSystemAdapter {
-  getBody(id: string): PhysicsBodyAdapter | undefined;
-  overlapSphere(position: Vector3, radius: number, layers: string[]): string[];
-  raycastFirst(origin: Vector3, direction: Vector3, options: { maxDistance: number; layerMask?: string[]; ignore?: string[] }): { entityId: string; point: Vector3 } | null;
-  addBody(id: string, config: { shape: 'aabb' | 'sphere'; halfExtents?: Vector3; radius?: number; layer?: string; isStatic?: boolean; isTrigger?: boolean; isSensor?: boolean }): void;
-  removeBody(id: string): void;
-}
-
-interface HealthSystemAdapter {
-  applyDamage(targetId: string, opts: { amount: number; type?: DamageType; sourceId?: string }): number;
-}
-
-interface EntityWithRenderAdapter {
-  id: string;
-  addComponent(component: { name: string; data: unknown }): void;
-}
-
-interface EntityManagerAdapter {
-  createEntity(entityType: string, config: { position: Vector3; rotation: Vector3 }): EntityWithRenderAdapter;
-  getEntity(entityId: string): { setPosition(position: Vector3): void } | undefined;
-  destroyEntity(entity: string | { id: string }): void;
-}
-
-interface PrefabSpawnerAdapter {
-  create(prefabName: string, position: Vector3): { id: string };
-}
-
-interface WeaponStateStoreAdapter {
-  set(path: string, value: unknown): void;
-}
-
-export type PlayerRef = string | Entity | { id: string };
-
-export interface WeaponFireContext {
-  origin: Vector3;
-  direction: Vector3;
-  layerMask?: string[];
-}
-
-/**
- * ONE PHYSICAL WEAPON IN A PLAYER'S INVENTORY.
- *
- * The key change is the split of the two identities that used to be conflated
- * into `weaponId`:
- *
- *  - `instanceId` is the inventory identity. It keys `weapons`, so a player can
- *    own two rifles that were smithed to different plus levels. The map was
- *    previously keyed by the definition id, which made that impossible.
- *  - `itemDefId` is the `WEAPON_PRESETS` key. It is SHARED by every copy of the
- *    weapon and is what the HUD, the presentation system and the network
- *    protocol still speak, because none of them have a reason to care which
- *    copy it is.
- *
- * `stats` is the resolved block from `WeaponStatCalculator`. It is owned by
- * this object and rewritten IN PLACE, never reallocated, so the frame tick
- * reads `state.stats.damage` without allocating.
- */
-export interface WeaponInventoryState {
-  /** Inventory identity; the key of `PlayerWeaponState.weapons`. */
-  instanceId: string;
-  /** Shared definition key. Two copies of a pistol share this. */
-  itemDefId: string;
-  /** Resolved effective stats. Mutated in place by `recomputeStats`. */
-  readonly stats: EffectiveWeaponStats;
-  /** 0..MAX_ENHANCEMENT_LEVEL. Written only by the smith. */
-  enhancementLevel: number;
-  isCorrupted: boolean;
-  /** Durability ceiling before corruption penalties. Worn down over time. */
-  baseDurability: number;
-  currentDurability: number;
-  currentAmmo: number;
-  reserveAmmo: number;
-  fireCooldown: number;
-  isReloading: boolean;
-  reloadTimer: number;
-  burstRemaining: number;
-  burstTimer: number;
-  equippedAt: number;
-}
-
-interface PlayerWeaponState {
-  /** Instance identity of the held weapon; null when nothing is equipped. */
-  equippedInstanceId: string | null;
-  /** Keyed by `instanceId`. */
-  weapons: Map<string, WeaponInventoryState>;
-  /**
-   * The trigger is DOWN right now.
-   *
-   * Latched here rather than read from the DOM every frame: the input layer
-   * pushes edges, this system reads the level. Two booleans on the state object
-   * that already exists, so full-auto costs two bytes per player and no
-   * allocation on the tick.
-   *
-   * The invariant that matters: this is ONLY ever true while the input layer
-   * believes the button is down. Every path that can take focus away from the
-   * game — window blur, tab hide, a context switch — has to clear it, or the
-   * player alt-tabs mid-burst and comes back to a weapon firing on its own.
-   */
-  triggerHeld: boolean;
-  /**
-   * A `semi` weapon has already fired on the CURRENT press.
-   *
-   * Distinct from `triggerHeld` because a pistol is held down continuously
-   * between shots, and only this flag is what turns "held" into "may fire
-   * again". It clears on release, which is the entire re-arming mechanism.
-   *
-   * A second `pointerdown` for one physical press — some browsers emit one for
-   * a right-to-left drag, the router can deliver a synthetic retry — is
-   * swallowed by this flag rather than producing a free extra round.
-   */
-  triggerConsumed: boolean;
-  /**
-   * Seconds the CURRENT press has been drawing a charge weapon, or 0 when no
-   * draw is in progress.
-   *
-   * Only a weapon whose definition carries `charge` (the longbow) uses it: the
-   * press starts a draw instead of a shot, and the release looses the arrow.
-   * Kept on the player rather than the weapon because it belongs to the PRESS —
-   * swapping weapons mid-draw cancels it, which is what a draw that survives a
-   * weapon swap would get wrong.
-   */
-  chargeTime: number;
-}
-
-// A buffered fire press is one that arrived while the weapon was still on
-// cooldown, tagged with the weapon it was meant for.
-//
-// Deliberately NOT buffered for the other three reasons `fire()` can refuse: a
-// reload is a long, visible commitment the player can see coming; an empty
-// magazine is a resource problem, not a timing one; and the semi-auto gate means
-// the player has not actually pressed again yet. Only the cooldown is invisible
-// and momentary, which is exactly the case that reads as "the game ignored me".
-
-/** Emitted when a smith roll changed an item's plus level or corruption. */
-export interface EnhancementEvent {
-  playerId: string;
-  instanceId: string;
-  itemDefId: string;
-  enhancementLevel: number;
-  isCorrupted: boolean;
-  maxDurability: number;
-}
-
-interface ActiveProjectile extends IPoolable {
-  id: string;
-  ownerId: string;
-  weaponId: string;
-  position: Vector3;
-  direction: Vector3;
-  speed: number;
-  /**
-   * Downward acceleration in units/s²: the preset's `projectile.gravityScale`
-   * times world gravity. Per projectile, not a constant — the staff and the
-   * flare gun are authored at 0.02 and 0.1 and must not arc like a grenade.
-   */
-  gravityAcceleration: number;
-  /**
-   * Vertical velocity, integrated in `update()`. Deliberately NOT read back from
-   * the physics body: `update()` overwrites that body's position every frame, so
-   * the body is a trigger, not the authority on where the projectile is.
-   */
-  verticalVelocity: number;
-  /**
-   * The radius within which the projectile DETONATES — its own body, taken from
-   * `projectile.radius`.
-   *
-   * NOT the same thing as `splashRadius`, and keeping them separate is the whole
-   * point of the field. They used to be one value, which meant a grenade
-   * launcher authored with a 4.5 m splash never travelled closer than 4.5 m to
-   * anything before it exploded: it detonated in open air, at almost full
-   * damage, and the arc it was supposed to have was cut short every time.
-   */
-  impactRadius: number;
-  damage: number;
-  damageType: DamageType;
-  splashRadius: number;
-  splashDamage: number;
-  lifetime: number;
-  age: number;
-  visualEntityId: string | null;
-}
-
-export interface FireEvent {
-  shooterId: string;
-  weaponId: string;
-  origin: Vector3;
-  direction: Vector3;
-}
-
-export interface HitEvent {
-  shooterId: string;
-  weaponId: string;
-  targetId: string;
-  point: Vector3;
-  damage: number;
-}
-
-export interface MissEvent {
-  shooterId: string;
-  weaponId: string;
-  origin: Vector3;
-  direction: Vector3;
-}
-
-export interface ReloadEvent {
-  playerId: string;
-  weaponId: string;
-}
-
-export interface EquipEvent {
-  playerId: string;
-  weaponId: string;
-}
-
-export interface AmmoChangeEvent {
-  entityId: string;
-  weaponId: string;
-  current: number;
-  reserve: number;
-}
-
-export interface WeaponDiagnostics {
-  timestamp: number;
-  registeredWeapons: number;
-  trackedPlayers: number;
-  equippedPlayers: number;
-  reloadingWeapons: number;
-  coolingWeapons: number;
-  burstingWeapons: number;
-  activeProjectiles: number;
-  players: Array<{
-    playerId: string;
-    /** Definition key of the held weapon, for existing consumers. */
-    equippedWeaponId: string | null;
-    /** Inventory identity of the held weapon. */
-    equippedInstanceId: string | null;
-    weaponCount: number;
-    reloading: boolean;
-    coolingDown: boolean;
-    bursting: boolean;
-    /**
-     * Latched input, not weapon state. On the player because a stuck trigger is
-     * the one fire bug that looks exactly like a working weapon: every other
-     * field here is derived from the bag, and none of them can tell a player
-     * who is holding the button from one who is not.
-     */
-    triggerHeld: boolean;
-  }>;
-}
-
-export type FireCallback = (event: FireEvent) => void;
-export type HitCallback = (event: HitEvent) => void;
-export type MissCallback = (event: MissEvent) => void;
-export type ReloadCallback = (event: ReloadEvent) => void;
-export type EquipCallback = (event: EquipEvent) => void;
-export type AmmoChangeCallback = (event: AmmoChangeEvent) => void;
-export type EnhancementCallback = (event: EnhancementEvent) => void;
-export type AnimationEventSink = (playerId: string, weaponId: string, clip: string) => void;
-export type HitscanResolver = (playerId: string, weaponId: string, origin: Vector3, direction: Vector3, range: number, layerMask?: string[]) => {
-  entityId: string;
-  point: Vector3;
-} | null;
-export type FireContextResolver = (playerId: string, weaponId: string) => WeaponFireContext | null;
-
-interface FireExecutionOptions {
-  consumeAmmo: boolean;
-  setCooldown: boolean;
-  queueBurst: boolean;
-  emitNetwork: boolean;
-}
+import { SPREAD_RIGHT, SPREAD_UP } from './WeaponSystemConstants';
+import type {
+  GameplayCommandTransport,
+  DamageType,
+  PhysicsBodyAdapter,
+  PhysicsSystemAdapter,
+  HealthSystemAdapter,
+  EntityWithRenderAdapter,
+  EntityManagerAdapter,
+  PrefabSpawnerAdapter,
+  WeaponStateStoreAdapter,
+  PlayerWeaponState,
+  ActiveProjectile,
+  FireExecutionOptions,
+  PlayerRef,
+  WeaponFireContext,
+  WeaponInventoryState,
+  EnhancementEvent,
+  FireEvent,
+  HitEvent,
+  MissEvent,
+  ReloadEvent,
+  EquipEvent,
+  AmmoChangeEvent,
+  WeaponDiagnostics,
+  FireCallback,
+  HitCallback,
+  MissCallback,
+  ReloadCallback,
+  EquipCallback,
+  AmmoChangeCallback,
+  EnhancementCallback,
+  AnimationEventSink,
+  HitscanResolver,
+  FireContextResolver,
+} from './WeaponSystemTypes';
 
 function toPlayerId(player: PlayerRef): string {
   if (typeof player === 'string') return player;
@@ -388,8 +143,6 @@ function createPooledProjectile(): ActiveProjectile {
  * eight pellets alone churned eighty objects for arithmetic that never left the
  * function.
  */
-const SPREAD_RIGHT: Vector3 = { x: 0, y: 0, z: 0 };
-const SPREAD_UP: Vector3 = { x: 0, y: 0, z: 0 };
 
 /**
  * Applies `spread` radians of cone around `direction`, writing into `out`.
@@ -2577,3 +2330,32 @@ export class WeaponSystem {
     }
   }
 }
+
+// ─── Re-exports ─────────────────────────────────────────────────────────────
+// Every public type previously exported from WeaponSystem.ts is re-exported
+// here so existing consumers are unaffected by the split.
+
+
+export type {
+  PlayerRef,
+  WeaponFireContext,
+  WeaponInventoryState,
+  EnhancementEvent,
+  FireEvent,
+  HitEvent,
+  MissEvent,
+  ReloadEvent,
+  EquipEvent,
+  AmmoChangeEvent,
+  WeaponDiagnostics,
+  FireCallback,
+  HitCallback,
+  MissCallback,
+  ReloadCallback,
+  EquipCallback,
+  AmmoChangeCallback,
+  EnhancementCallback,
+  AnimationEventSink,
+  HitscanResolver,
+  FireContextResolver,
+};

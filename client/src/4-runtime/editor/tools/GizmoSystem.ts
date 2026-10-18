@@ -181,6 +181,35 @@ export class GizmoSystem {
       highlightMaterial: config.highlightMaterial || new THREE.LineBasicMaterial({ linewidth: 3 }),
     };
 
+    // Restore persisted editor preferences across reloads.
+    try {
+      const savedMode = window.localStorage?.getItem('nexus-gizmo-mode-v1');
+      if (savedMode === 'select' || savedMode === 'translate' || savedMode === 'rotate' || savedMode === 'scale') {
+        this.mode = savedMode as GizmoMode;
+        this.hasExplicitSelectMode = savedMode === 'select';
+      }
+      const savedOri = window.localStorage?.getItem('nexus-gizmo-orientation-v1');
+      if (savedOri === 'world' || savedOri === 'local') {
+        this.orientationMode = savedOri;
+      }
+      const savedSnap = window.localStorage?.getItem('nexus-gizmo-snap-v1');
+      if (savedSnap) {
+        try {
+          const parsed = JSON.parse(savedSnap);
+          if (parsed && typeof parsed === 'object') {
+            this.snapSettings = {
+              ...this.snapSettings,
+              ...parsed,
+            };
+          }
+        } catch {
+          // Ignore corrupt snap blob.
+        }
+      }
+    } catch {
+      // Best effort only.
+    }
+
     // Initialize axes
     this.initializeAxes();
 
@@ -321,6 +350,7 @@ export class GizmoSystem {
 
   setOrientationMode(mode: 'world' | 'local'): void {
     this.orientationMode = mode;
+    try { window.localStorage?.setItem('nexus-gizmo-orientation-v1', mode); } catch { /* best effort */ }
     this.updateGizmoVisuals();
     this.publishGizmoState();
   }
@@ -339,6 +369,7 @@ export class GizmoSystem {
       ...this.snapSettings,
       ...settings,
     };
+    try { window.localStorage?.setItem('nexus-gizmo-snap-v1', JSON.stringify(this.snapSettings)); } catch { /* best effort */ }
   }
 
   /** Refresh the visual gizmo after an inspector transform edit. */
@@ -503,6 +534,7 @@ export class GizmoSystem {
     this.hasExplicitSelectMode = mode === 'select';
     this.updateGizmoVisuals();
     this.publishGizmoState();
+    try { window.localStorage?.setItem('nexus-gizmo-mode-v1', mode); } catch { /* best effort */ }
 
     if (this.config.enableLogging) {
       editorLog(`[GizmoSystem] Mode changed to: ${mode}`);

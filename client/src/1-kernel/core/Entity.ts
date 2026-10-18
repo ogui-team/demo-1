@@ -4,6 +4,7 @@
  */
 
 import type { IPoolable } from './ObjectPool';
+import { time } from '@engine/0-foundation/foundation/EngineGlobals';
 
 export interface Vector3 {
   x: number;
@@ -67,7 +68,7 @@ export class Entity implements IPoolable {
     this.touch();
   }
 
-  touch(timestamp: number = Engine.time.now()): void {
+  touch(timestamp: number = time.now()): void {
     this.lastUsedTime = timestamp;
   }
 
@@ -75,7 +76,7 @@ export class Entity implements IPoolable {
     this.id = id;
     this.type = type;
     this.active = true;
-    this.lastUsedTime = Engine.time.now();
+    this.lastUsedTime = time.now();
     this.transform.position.x = transform.position?.x ?? 0;
     this.transform.position.y = transform.position?.y ?? 0;
     this.transform.position.z = transform.position?.z ?? 0;
@@ -237,7 +238,7 @@ export class Entity implements IPoolable {
     for (const [name, component] of this.components.entries()) {
       componentsObj[name] = {
         name: component.name,
-        data: { ...component.data },
+        data: deepClone(component.data) as Record<string, any>,
         // Don't serialize update function, it will be reattached on deserialization
       };
     }
@@ -262,7 +263,7 @@ export class Entity implements IPoolable {
   static fromJSON(data: EntityData): Entity {
     const entity = new Entity(data.id, data.type, data.transform);
     entity.active = data.active;
-    entity.lastUsedTime = typeof data.lastUsedTime === 'number' ? data.lastUsedTime : Engine.time.now();
+    entity.lastUsedTime = typeof data.lastUsedTime === 'number' ? data.lastUsedTime : time.now();
 
     // Recreate components (without update functions - those are handled by system).
     // Handles two serialization formats:
@@ -280,11 +281,11 @@ export class Entity implements IPoolable {
         isWrapped
           ? {
               name: (raw as { name: string; data: Record<string, unknown> }).name,
-              data: { ...(raw as { name: string; data: Record<string, unknown> }).data },
+              data: deepClone((raw as { name: string; data: Record<string, unknown> }).data) as Record<string, any>,
             }
           : {
               name,
-              data: { ...(raw as Record<string, unknown>) },
+              data: deepClone(raw as Record<string, unknown>) as Record<string, any>,
             },
       );
     }
@@ -311,4 +312,18 @@ export class Entity implements IPoolable {
 
     return cloned;
   }
+}
+
+/**
+ * Deep-clone a JSON-serialisable value so persisted snapshots never share
+ * nested references with the live entity that produced them.
+ */
+function deepClone(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(deepClone);
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    out[key] = deepClone(child);
+  }
+  return out;
 }

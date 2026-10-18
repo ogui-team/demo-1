@@ -170,6 +170,15 @@ export class GameAudioManager {
     this.audioEngine = new AudioEngine();
     this.tone = ((globalThis as any).Tone ?? null) as ToneRuntime | null;
     this.mixer.toneAvailable = !!this.tone;
+    // Persisted mute state: a returning player's mute choice survives a reload.
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const raw = window.localStorage.getItem('nexus-audio-muted-v1');
+        if (raw !== null) this.mixer.muted = raw === 'true';
+      } catch {
+        // Best effort only.
+      }
+    }
     this._applyMixerState();
   }
 
@@ -427,12 +436,23 @@ export class GameAudioManager {
 
   toggleMute(): void {
     this.mixer.muted = !this.mixer.muted;
+    this._persistMuted();
     this._applyMixerState();
   }
 
   setMuted(value: boolean): void {
     this.mixer.muted = value;
+    this._persistMuted();
     this._applyMixerState();
+  }
+
+  private _persistMuted(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      window.localStorage.setItem('nexus-audio-muted-v1', String(this.mixer.muted));
+    } catch {
+      // Best effort only.
+    }
   }
 
   setChannelVolume(channel: AudioChannel, value: number): void {

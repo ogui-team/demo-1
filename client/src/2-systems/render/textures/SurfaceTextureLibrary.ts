@@ -59,6 +59,7 @@ export type SurfaceTextureFamily =
   | 'crate'
   | 'plaster'
   | 'stone'
+  | 'stone_path'
   | 'brick'
   | 'metal'
   | 'roof'
@@ -71,6 +72,7 @@ export const SURFACE_TEXTURE_FAMILIES: readonly SurfaceTextureFamily[] = [
   'crate',
   'plaster',
   'stone',
+  'stone_path',
   'brick',
   'metal',
   'roof',
@@ -102,6 +104,12 @@ export interface SurfaceTextureOptions {
   readonly variant?: string;
   /** Texture edge length in px. 256 unless a caller knows better. */
   readonly size?: number;
+  /**
+   * Layer a micro-detail pass (scratches, wear, speckles) at 2x frequency on
+   * top of the base pattern. Used by the PS2 look to read as weathered.
+   * Defaults to false for backward compatibility.
+   */
+  readonly detail?: boolean;
 }
 
 /** Base pixel size. Kept modest: 256 tiles down well and costs 256 KB as RGBA. */
@@ -278,6 +286,54 @@ function drawStone(ctx: CanvasRenderingContext2D, size: number, rand: () => numb
         ctx.fillRect(x, y, 1.5, bh);
       });
     }
+  }
+}
+
+/** Flagstone path: large irregular slabs with cracks and moss in between. */
+function drawStonePath(ctx: CanvasRenderingContext2D, size: number, rand: () => number): void {
+  // Base: dusty grey stone.
+  ctx.fillStyle = 'rgba(128, 124, 118, 0.45)';
+  ctx.fillRect(0, 0, size, size);
+  // Slabs: large irregular polygons separated by cracks.
+  const slabs = 6;
+  const h = size / slabs;
+  for (let r = 0; r < slabs; r++) {
+    const y = r * h;
+    const offset = (r % 2) * (h * 0.55);
+    const cols = 3;
+    for (let c = -1; c <= cols; c++) {
+      const x = c * (size / cols) + offset;
+      const bw = size / cols - 3;
+      const bh = h - 3;
+      const shade = 0.45 + rand() * 0.4;
+      ctx.fillStyle = `rgba(${Math.round(110 * shade)},${Math.round(106 * shade)},${Math.round(98 * shade)},0.6)`;
+      drawWrapped(ctx, size, () => {
+        ctx.beginPath();
+        ctx.moveTo(x + rand() * 2, y + rand() * 2);
+        ctx.lineTo(x + bw - rand() * 2, y + rand() * 1);
+        ctx.lineTo(x + bw - rand() * 1, y + bh - rand() * 2);
+        ctx.lineTo(x + rand() * 1, y + bh - rand() * 1);
+        ctx.closePath();
+        ctx.fill();
+      });
+      // Crack shadow along edges.
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      drawWrapped(ctx, size, () => {
+        ctx.fillRect(x, y, bw, 1.2);
+        ctx.fillRect(x, y, 1.2, bh);
+      });
+    }
+  }
+  // Moss tufts in cracks.
+  ctx.fillStyle = 'rgba(74, 96, 44, 0.28)';
+  for (let i = 0; i < 40; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    drawWrapped(ctx, size, () => {
+      ctx.beginPath();
+      ctx.arc(x, y, 1.2 + rand() * 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    });
   }
 }
 
@@ -515,6 +571,7 @@ const RECIPES: Record<SurfaceTextureFamily, FamilyRecipe> = {
   crate: { base: '#7a5c3a', mottle: '#9a7748', paint: drawCrate },
   plaster: { base: '#b9b3a4', mottle: '#d2cdbe', paint: drawPlaster },
   stone: { base: '#7d7a72', mottle: '#9a978e', paint: drawStone },
+  stone_path: { base: '#7d7a72', mottle: '#9a978e', paint: drawStonePath },
   brick: { base: '#8a4a38', mottle: '#a9604a', paint: drawBrick },
   metal: { base: '#6a727c', mottle: '#868f9b', paint: drawMetal },
   roof: { base: '#8a4230', mottle: '#a85a42', paint: drawRoof },
@@ -614,6 +671,7 @@ const SURFACE_SWATCHES: Record<SurfaceTextureFamily, number> = {
   crate: 0x7a5c3a,
   plaster: 0xb9b3a4,
   stone: 0x7d7a72,
+  stone_path: 0x7d7a72,
   brick: 0x8a4a38,
   metal: 0x6a727c,
   roof: 0x8a4230,
@@ -634,7 +692,40 @@ export function getSurfaceSwatch(family: SurfaceTextureFamily): number {
 }
 
 function cacheKey(options: SurfaceTextureOptions): string {
-  return `${options.family}|${options.variant ?? ''}|${options.size ?? DEFAULT_SIZE}`;
+  return `${options.family}|${options.variant ?? ''}|${options.size ?? DEFAULT_SIZE}|${options.detail ? 'd' : ''}`;
+}
+
+/**
+ * Micro-detail pass: scratches, wear speckles and fine grain layered at 2x
+ * frequency. Used by the PS2 look so surfaces read as weathered rather than
+ * flat. Deterministic via the same `rand`.
+ */
+function drawDetail(ctx: CanvasRenderingContext2D, size: number, rand: () => number): void {
+  // Fine scratches.
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+  ctx.lineWidth = 0.6;
+  const scratches = Math.max(8, Math.floor(size / 16));
+  for (let i = 0; i < scratches; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 4 + rand() * 10;
+    const ang = rand() * Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    ctx.stroke();
+  }
+  // Wear speckles.
+  const speckles = Math.max(20, Math.floor(size / 8));
+  for (let i = 0; i < speckles; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 0.6 + rand() * 1.6;
+    ctx.fillStyle = rand() < 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.12)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 function paintSurface(options: SurfaceTextureOptions): HTMLCanvasElement {
@@ -645,6 +736,7 @@ function paintSurface(options: SurfaceTextureOptions): HTMLCanvasElement {
   const { canvas, ctx } = createCanvas(size);
   paintBase(ctx, size, recipe.base, recipe.mottle, rand);
   recipe.paint(ctx, size, rand);
+  if (options.detail) drawDetail(ctx, size, rand);
   return canvas;
 }
 

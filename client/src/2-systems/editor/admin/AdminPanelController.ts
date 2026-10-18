@@ -13,7 +13,24 @@
 import type { Vector3 } from '../../../1-kernel/core/public-api';
 import type { SystemRegistry } from '../../../1-kernel/kernel/SystemRegistry';
 import type { EnemyVariantId } from '@shared/contracts';
+import { ENEMY_VARIANT_IDS } from '@shared/contracts';
 import { AdminVisualizer } from './AdminVisualizer';
+import {
+  getDummyEnemyVariant,
+  type DummyEnemyVariantId,
+  type DummyEnemyVariantDefinition,
+} from '@engine/2-systems/gameplay/systems/spawning/DummyEnemyVariants';
+import { ENEMY_MODELS as TROPICAL_ENEMY_MODELS } from '@engine/assets/models/tropical_dark_fantasy_bundle';
+
+/** Every enemy model key the engine can render — variants plus every procedural
+ * model in the tropical bundle. New models added to the bundle show up here
+ * automatically; no admin-panel edit needed. */
+export const ALL_ENEMY_MODEL_KEYS: readonly string[] = (() => {
+  const keys = new Set<string>();
+  for (const id of ENEMY_VARIANT_IDS) keys.add(id);
+  for (const [key] of TROPICAL_ENEMY_MODELS) keys.add(key);
+  return [...keys].sort();
+})();
 
 // ─── Structural adapters (duck-typed against the real systems) ───────────────
 
@@ -65,6 +82,10 @@ export interface DummyEnemySystemLike {
     variantId?: string,
     sourceSpawnerId?: string,
     level?: number,
+    leash?: { x: number; z: number; radius: number } | null,
+    packRole?: number,
+    scaleMultiplier?: number,
+    modelKeyOverride?: string | null,
   ): number | null;
   /**
    * Zero-allocation grid batch spawn. This is the only path that can put
@@ -218,10 +239,10 @@ export interface CameraLike {
 
 // ─── Panel state ────────────────────────────────────────────────────────────
 
-export type AdminTabId = 'player' | 'spawn' | 'stress' | 'vendor' | 'alchemy' | 'simulation' | 'render' | 'console';
+export type AdminTabId = 'player' | 'spawn' | 'stress' | 'vendor' | 'alchemy' | 'simulation' | 'render' | 'console' | 'abilities';
 
 export const ADMIN_TAB_IDS: readonly AdminTabId[] = [
-  'player', 'spawn', 'stress', 'vendor', 'alchemy', 'simulation', 'render', 'console',
+  'player', 'spawn', 'stress', 'vendor', 'alchemy', 'simulation', 'render', 'console', 'abilities',
 ] as const;
 
 export type AdminLogSeverity = 'info' | 'warn' | 'error';
@@ -291,7 +312,9 @@ export interface AlchemyPanelState {
 }
 
 export interface SpawnState {
-  variantId: EnemyVariantId;  enemyType: 'default' | 'flyingMask';
+  variantId: EnemyVariantId;
+  enemyType: 'default' | 'flyingMask';
+  modelKeyOverride: string | null;
   count: number;
   radius: number;
   level: number;
@@ -310,6 +333,8 @@ export interface SpawnState {
   stressHeadless: boolean;
   /** Handles from the last headless spawn, hydratable in slices. */
   stressPendingVisuals: number[];
+  /** Last spawn result, for the UI to echo back to the operator. */
+  lastSpawnResult: { variantId: EnemyVariantId; enemyType: 'default' | 'flyingMask'; modelKeyOverride: string | null; count: number; spawned: number } | null;
 }
 
 export interface EntityMonitorStats {
@@ -467,6 +492,7 @@ export class AdminPanelController {
   spawn: SpawnState = {
     variantId: 'decay-husk',
     enemyType: 'default',
+    modelKeyOverride: null,
     count: 5,
     radius: 8,
     level: 1,
@@ -477,6 +503,7 @@ export class AdminPanelController {
     stressLastMs: 0,
     stressHeadless: false,
     stressPendingVisuals: [],
+    lastSpawnResult: null,
   };
 
   /**
@@ -625,6 +652,54 @@ export class AdminPanelController {
       return candidate;
     }
     return candidate ?? null;
+  }
+
+  /**
+   * Resolve the GAS AbilitySystem. Registered as `abilitySystem`; probe for
+   * the method surface we actually need so a refactor degrades gracefully.
+   */
+  private abilitySystem(): { getDebugState?: () => Record<string, unknown>; getDiagnostics?: () => Record<string, unknown>; activateIgnoringCost?: (casterId: string, abilityId: string, origin: { x: number; y: number; z: number }, direction: { x: number; y: number; z: number }, layerMask?: string[]) => boolean; resetCooldown?: (casterId: string, abilityId: string) => void; clearAllCooldowns?: () => void; isOnCooldown?: (casterId: string, abilityId: string) => boolean; getCooldownRemaining?: (casterId: string, abilityId: string) => number } | null {
+    const candidate = this.resolve<{ getDebugState?: () => Record<string, unknown> }>('abilitySystem');
+    if (!candidate) return null;
+    return candidate;
+  }
+
+  /** GAS debug state for the abilities tab. */
+  getAbilityDebugState(): Record<string, unknown> | null {
+    const ability = this.abilitySystem();
+    if (!ability || typeof ability.getDebugState !== 'function') return null;
+    return ability.getDebugState();
+  }
+
+  /** GAS diagnostics (cooldowns, projectiles, AoE zones, summons). */
+  getAbilityDiagnostics(): Record<string, unknown> | null {
+    const ability = this.abilitySystem();
+    if (!ability || typeof ability.getDiagnostics !== 'function') return null;
+    return ability.getDiagnostics();
+  }
+
+  /** Clear every ability cooldown (cheat / power-up). */
+  resetAbilityCooldowns(): void {
+    const ability = this.abilitySystem();
+    if (!ability || typeof ability.clearAllCooldowns !== 'function') return;
+    ability.clearAllCooldowns();
+    this.appendLog('GAS cooldowns cleared', 'info');
+    this.emitStateChanged();
+  }
+
+  /** Cast a test ability from the player's position (ignores cost, keeps cooldown gate). */
+  castTestAbility(abilityId: string): void {
+    const ability = this.abilitySystem();
+    const camera = this.deps.getCamera?.();
+    if (!ability || typeof ability.activateIgnoringCost !== 'function' || !camera) {
+      this.appendLog('Test cast unavailable: ability system or camera missing', 'error');
+      return;
+    }
+    const origin = { x: camera.position.x, y: camera.position.y + 1.6, z: camera.position.z };
+    const forward = camera.getWorldDirection?.({ x: 0, y: 0, z: 0 }) ?? { x: 0, y: 0, z: -1 };
+    const ok = ability.activateIgnoringCost('admin_panel', abilityId, origin, forward);
+    this.appendLog(`Test cast ${abilityId}: ${ok ? 'fired' : 'blocked (cooldown/tags)'}`, ok ? 'info' : 'warn');
+    this.emitStateChanged();
   }
 
   // ─── Tab A: player controller & cheats ────────────────────────────────────
@@ -879,15 +954,124 @@ export class AdminPanelController {
         this.spawn.variantId,
         'admin_panel',
         clamp(this.spawn.level, 1, 50),
+        null,
+        undefined,
+        1,
+        this.spawn.modelKeyOverride,
       );
       if (handle !== null) spawned += 1;
     }
     this.spawn.lastSpawnedCount = spawned;
+    this.spawn.lastSpawnResult = {
+      variantId: this.spawn.variantId,
+      enemyType: this.spawn.enemyType,
+      modelKeyOverride: this.spawn.modelKeyOverride,
+      count,
+      spawned,
+    };
     this.appendLog(
-      `Spawned ${spawned}/${count} ${this.spawn.variantId} enemies (r=${radius}m, lvl ${this.spawn.level})`,
+      `Spawned ${spawned}/${count} ${this.spawn.modelKeyOverride ?? this.spawn.variantId} enemies (r=${radius}m, lvl ${this.spawn.level})`,
       spawned === count ? 'info' : 'warn',
     );
     this.emitStateChanged();
+  }
+
+  /**
+   * Spawn the selected mob at the camera crosshair hit point. Uses the camera's
+   * forward vector so the mob appears in front of the player, not inside them.
+   * Falls back to the camera position with a small Y offset when there is no
+   * camera or no enemy system.
+   */
+  spawnAtCrosshair(): void {
+    const camera = this.deps.getCamera?.();
+    if (!camera) {
+      this.appendLog('Crosshair spawn unavailable: no camera', 'error');
+      return;
+    }
+    const dummy = this.dummyEnemySystem();
+    if (!dummy || typeof dummy.spawnDummy !== 'function') {
+      this.appendLog('Crosshair spawn unavailable: no enemy system', 'error');
+      return;
+    }
+    const position = {
+      x: camera.position.x,
+      y: camera.position.y + 1.6,
+      z: camera.position.z,
+    };
+    const forward = camera.getWorldDirection?.({ x: 0, y: 0, z: 0 }) ?? { x: 0, y: 0, z: -1 };
+    position.x += forward.x * 4;
+    position.z += forward.z * 4;
+    const count = this.spawn.count;
+    let spawned = 0;
+    for (let i = 0; i < count; i++) {
+      const handle = dummy.spawnDummy(
+        position.x,
+        position.y,
+        position.z,
+        this.spawn.enemyType,
+        this.spawn.variantId,
+        'admin_panel',
+        this.spawn.level,
+        null,
+        undefined,
+        1,
+        this.spawn.modelKeyOverride,
+      );
+      if (handle !== null) spawned += 1;
+    }
+    this.spawn.lastSpawnedCount = spawned;
+    this.spawn.lastSpawnResult = {
+      variantId: this.spawn.variantId,
+      enemyType: this.spawn.enemyType,
+      modelKeyOverride: this.spawn.modelKeyOverride,
+      count,
+      spawned,
+    };
+    this.appendLog(
+      `Crosshair spawned ${spawned}/${count} ${this.spawn.modelKeyOverride ?? this.spawn.variantId} (${this.spawn.enemyType})`,
+      spawned === count ? 'info' : 'warn',
+    );
+    this.emitStateChanged();
+  }
+
+  /**
+   * Every enemy variant the engine knows, with its authored stats. The UI uses
+   * this to populate the mob roster so a new variant added to the shared
+   * contracts shows up here without touching this file.
+   */
+  getAvailableVariants(): Array<{ id: EnemyVariantId; def: DummyEnemyVariantDefinition }> {
+    return ENEMY_VARIANT_IDS.map((id) => ({
+      id,
+      def: getDummyEnemyVariant(id),
+    }));
+  }
+
+  /** Read-only lookup of one variant's authored stats. */
+  getVariantDef(variantId: EnemyVariantId): DummyEnemyVariantDefinition {
+    return getDummyEnemyVariant(variantId);
+  }
+
+  setEnemyType(enemyType: 'default' | 'flyingMask'): void {
+    this.spawn.enemyType = enemyType;
+    this.appendLog(`Enemy type → ${enemyType}`, 'info');
+    this.emitStateChanged();
+  }
+
+  /** Set which model key to render. `null` means "use the variant's own model". */
+  setModelKeyOverride(key: string | null): void {
+    this.spawn.modelKeyOverride = key;
+    this.emitStateChanged();
+  }
+
+  /** Every enemy model key the engine can render, sorted. Includes every
+   * variant ID plus every procedural model in the tropical bundle. */
+  getAllEnemyModelKeys(): readonly string[] {
+    return ALL_ENEMY_MODEL_KEYS;
+  }
+
+  /** True when `key` is a registered variant (has full authored stats). */
+  isVariantModelKey(key: string): key is EnemyVariantId {
+    return ENEMY_VARIANT_IDS.includes(key as EnemyVariantId);
   }
 
   /** Clean death path: runs the normal death events (loot, corpse, counters). */
@@ -1705,6 +1889,27 @@ export class AdminPanelController {
     this.deps.getConsole()?.clearLines();
     this.log = [];
     this.emitLog();
+  }
+
+  /**
+   * Restart the session: tear the current engine runtime down and reload the
+   * page so the bootloader re-runs `Engine.init` → `bootstrapClientRuntime`
+   * from scratch.
+   *
+   * The controller owns no DOM and touches no `window` globals (invariant), so
+   * it logs the request and returns a decision; the UI layer performs the
+   * actual `window.location.reload()`. A full reload is the honest restart:
+   * `Engine.init` throws when already initialized and there is no re-init
+   * path, so re-loading is the only way to rebuild the engine surface from a
+   * clean slate after a crash.
+   */
+  restartSession(): { ok: boolean; reason: string } {
+    if (this.disposed) {
+      return { ok: false, reason: 'panel disposed' };
+    }
+    this.appendLog('SESSION RESTART REQUESTED — reloading page', 'warn');
+    this.emitStateChanged();
+    return { ok: true, reason: 'reload' };
   }
 
   setConsoleFilter(severity: 'info' | 'warn' | 'error' | 'debug', enabled: boolean): void {

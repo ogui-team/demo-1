@@ -866,6 +866,24 @@ export const ITEM_CATALOG: CatalogItem[] = [
     description: 'Grants the affixes of the Ox and of the Lion.',
     color: '#2e2405', symbol: 'ASG',
   },
+  {
+    id: 'charm_crownspire_signet', label: "Crownspire Signet", type: 'charm',
+    gridW: 1, gridH: 3, maxStack: 1,
+    description: "The King's own seal. +10% damage against titans.",
+    color: '#2e2405', symbol: 'CSS',
+  },
+  {
+    id: 'charm_titan_bulwark', label: 'Titan Bulwark', type: 'charm',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'Forged from wicker and stone. +15% maximum health.',
+    color: '#281420', symbol: 'TBW',
+  },
+  {
+    id: 'charm_wayfarers_mark', label: "Wayfarer's Mark", type: 'charm',
+    gridW: 1, gridH: 1, maxStack: 1,
+    description: "A traveler's token. +5% movement speed on roads.",
+    color: '#1a2e1a', symbol: 'WMK',
+  },
   // The four smith reagents. Stackable, because a shard economy
   // that needed one cell per shard would be an inventory of
   // shards and nothing else.
@@ -899,6 +917,12 @@ export const ITEM_CATALOG: CatalogItem[] = [
     description: 'A guaranteed +1. Fused from a Tempering Shard and a Wardstone.',
     color: '#2e2e10', symbol: 'SSL',
   },
+  {
+    id: 'material_titan_heart', label: 'Titan Heart', type: 'material',
+    gridW: 1, gridH: 1, maxStack: 3,
+    description: 'The still-warm core of a jungle titan. The smith says it pulses like a second sun.',
+    color: '#2e2e10', symbol: 'THT',
+  },
   // The three socket runes. No socket system yet — the entries
   // exist so the ids resolve the day the socketing rules read
   // them, not so a drop of them credits nothing.
@@ -919,6 +943,12 @@ export const ITEM_CATALOG: CatalogItem[] = [
     gridW: 1, gridH: 1, maxStack: 5,
     description: 'Sockets lifesteal onto a weapon.',
     color: '#281018', symbol: 'LFS',
+  },
+  {
+    id: 'rune_titan_strength', label: 'Titan Strength', type: 'rune',
+    gridW: 1, gridH: 1, maxStack: 3,
+    description: 'Sockets crushing melee damage onto a weapon. Made from a Titan Heart shard.',
+    color: '#2e2e10', symbol: 'TTS',
   },
 
   // ── Tools ──────────────────────────────────────────────────────────────────

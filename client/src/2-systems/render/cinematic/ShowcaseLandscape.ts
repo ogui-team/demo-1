@@ -35,6 +35,7 @@
 // invisible.
 
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import {
   clamp,
   createSeededRandom,
@@ -228,6 +229,10 @@ export interface ShowcaseLandscapeOptions {
   readonly treeCount?: number;
   /** Water surface tint; overridden per shot by the environment lerp. */
   readonly waterColor?: number;
+  /** Build a real-time reflective water plane (THREE.Reflector) instead of a
+   * flat tinted plane. Used by the night/menu lake; the fly-through keeps the
+   * flat water by default. */
+  readonly reflectiveWater?: boolean;
 }
 
 export interface ShowcaseLandscape {
@@ -334,18 +339,42 @@ export function buildShowcaseLandscape(
   // the edge of the terrain square, which from a low camera looks like a bug.
   const waterGeometry = new THREE.PlaneGeometry(field.sizeMetres * 1.6, field.sizeMetres * 1.6, 1, 1);
   waterGeometry.rotateX(-Math.PI / 2);
-  const waterMaterial = new THREE.MeshLambertMaterial({
-    color: options.waterColor ?? 0x2f5f78,
-    transparent: true,
-    opacity: 0.82,
-  });
-  const waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
+
+  let waterMesh: THREE.Mesh;
+  let waterMaterial: THREE.MeshLambertMaterial | undefined;
+  if (options.reflectiveWater) {
+    // Real-time planar reflection: the lake mirrors the sky and the terrain.
+    const reflector = new Reflector(waterGeometry, {
+      clipBias: 0.003,
+      textureWidth: 1024,
+      textureHeight: 1024,
+    });
+    reflector.name = 'flythrough-showcase-water';
+    reflector.position.set(0, field.waterLevel, 0);
+    reflector.castShadow = false;
+    reflector.receiveShadow = false;
+    waterMesh = reflector;
+    // Reflector.dispose() releases its render target and material, but not the
+    // shared geometry, so dispose both.
+    disposables.push({ dispose: () => { reflector.dispose(); waterGeometry.dispose(); } });
+  } else {
+    waterMaterial = new THREE.MeshLambertMaterial({
+      color: options.waterColor ?? 0x2f5f78,
+      transparent: true,
+      opacity: 0.82,
+    });
+    waterMesh = new THREE.Mesh(waterGeometry, waterMaterial);
+    waterMesh.name = 'flythrough-showcase-water';
+    waterMesh.position.set(0, field.waterLevel, 0);
+    waterMesh.castShadow = false;
+    waterMesh.receiveShadow = false;
+    disposables.push(waterGeometry, waterMaterial);
+  }
   waterMesh.name = 'flythrough-showcase-water';
   waterMesh.position.set(0, field.waterLevel, 0);
   waterMesh.castShadow = false;
   waterMesh.receiveShadow = false;
   group.add(waterMesh);
-  disposables.push(waterGeometry, waterMaterial);
 
   // ── Boulders ───────────────────────────────────────────────────────────
   //
@@ -498,7 +527,11 @@ export function buildShowcaseLandscape(
     triangleCount: terrainTriangles,
     drawCallCount: drawCalls,
     setWaterColor: (color: number): void => {
-      waterMaterial.color.setHex(color);
+      // A reflective water plane has no tintable material; the menu lake does
+      // not retint its water, so this is a no-op there.
+      if (waterMaterial !== undefined) {
+        waterMaterial.color.setHex(color);
+      }
     },
     dispose: (): void => {
       group.removeFromParent();

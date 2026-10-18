@@ -901,14 +901,6 @@ export class PlayController {
     if (!this.enabled) return false;
     if (!this.isPlayActive && !this.isReconciliationOverrideActive()) return false;
     
-    // ─ SAFE-INPUT-GATING: Guard against input before PLAY_ACTIVE ─
-    if (this.orchestrator && this.orchestrator.phase !== 'PLAY_ACTIVE') {
-      debugPlayController('[PlayController] Input ignored - not in PLAY_ACTIVE phase', {
-        phase: this.orchestrator.phase,
-      });
-      return false;
-    }
-    
     // Suppress all input when console is open
     if (isConsoleOpen()) return false;
 
@@ -995,14 +987,6 @@ export class PlayController {
   handlePointerDown(e: MouseEvent): boolean {
     if (!this.enabled) return false;
     if (!this.isPlayActive && !this.isReconciliationOverrideActive()) return false;
-    
-    // ─ SAFE-INPUT-GATING: Guard against input before PLAY_ACTIVE ─
-    if (this.orchestrator && this.orchestrator.phase !== 'PLAY_ACTIVE') {
-      debugPlayController('[PlayController] Pointer input ignored - not in PLAY_ACTIVE phase', {
-        phase: this.orchestrator.phase,
-      });
-      return false;
-    }
     
     // ─ SKILL CAST: Left-click with an active skill tome fires the skill ─
     if (e.button === 0 && this.mouseLocked && this._skillCastTrigger) {

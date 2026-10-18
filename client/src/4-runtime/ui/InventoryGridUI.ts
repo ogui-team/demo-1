@@ -47,7 +47,11 @@
 import { OGUI, OGUI_FOCUS, OGUI_MOTION, OGUI_SHADOW } from '@engine/2-systems/render/ui/OGUITheme';
 import type { InventoryGridManager, GridInventory, GridItem, ItemInfo } from '../../2-systems/gameplay/systems/inventory/InventoryGridManager';
 import { isConsoleOpen } from '../editor/Console';
-import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
+import {
+  readFrontierItemMetadata,
+  describeLootAffixes,
+  FRONTIER_LOOT_AFFIXES,
+} from '@engine/2-systems/gameplay/systems/frontier/FrontierLootContract';import { getGeneratedItemIconUrl } from '@engine/2-systems/render/ui/GeneratedItemTextures';
 import { EQUIPMENT_SLOTS, isEquipmentSlot, kindFitsSlot, slotsForKind, type EquipmentSlot } from '@shared/contracts';
 import { EventListenerRegistry } from '../../1-kernel/core/EventListenerRegistry';
 import { gameBus } from '@engine/1-kernel/core/public-api';
@@ -1867,8 +1871,32 @@ export class InventoryGridUI {
     const desc  = document.getElementById('inv-info-desc');
     const stats = document.getElementById('inv-info-stats');
     if (name)  name.style.color = OGUI.textWhite;
-    if (name)  name.textContent = `${info.label}${item.quantity > 1 ? ' ×' + item.quantity : ''}`;
-    if (desc)  desc.textContent = info.description;
+
+    const rawMeta = (item.metadata ?? {}) as Record<string, unknown>;
+    const frontierMeta = readFrontierItemMetadata(rawMeta);
+    const enhancementLevel = frontierMeta?.enhancementLevel
+      ?? (typeof rawMeta.enhancementLevel === 'number' ? rawMeta.enhancementLevel : 0);
+    const isCorrupted = frontierMeta?.isCorrupted ?? rawMeta.isCorrupted === true;
+    const isSoulbound = frontierMeta?.soulbound ?? rawMeta.soulbound === true;
+    const affixIds = frontierMeta?.affixes?.ids ?? (Array.isArray((rawMeta.affixes as { ids?: unknown })?.ids) ? (rawMeta.affixes as { ids: string[] }).ids : []);
+    const affixLabels = affixIds.map((id) => FRONTIER_LOOT_AFFIXES[id as keyof typeof FRONTIER_LOOT_AFFIXES]?.label ?? id).join(', ');
+    const rolledEffects = Array.isArray(rawMeta.rolledEffects) ? rawMeta.rolledEffects : (Array.isArray(rawMeta.effects) ? rawMeta.effects : []);
+    const setBonus = rawMeta.setBonus ?? rawMeta.setName ?? rawMeta.set ?? null;
+    const className = (rawMeta.className ?? rawMeta.baseClass ?? rawMeta.itemClass ?? info.type) as string;
+    const specialName = (rawMeta.specialName ?? rawMeta.uniqueName ?? info.label) as string;
+
+    const displayName = specialName;
+
+    if (name) name.textContent = `${displayName}${item.quantity > 1 ? ' ×' + item.quantity : ''}${enhancementLevel > 0 ? '  +' + enhancementLevel : ''}${isCorrupted ? '  (Corrupted)' : ''}`;
+
+    const descParts: string[] = [];
+    if (className && className !== info.label) descParts.push(String(className));
+    if (info.description) descParts.push(info.description);
+    if (affixLabels) descParts.push(`Rolled: ${affixLabels}`);
+    if (setBonus) descParts.push(`Set: ${setBonus}`);
+    if (isSoulbound) descParts.push('Soulbound');
+    if (desc) desc.textContent = descParts.join('  ·  ');
+
     if (stats) {
       const parts: string[] = [];
       if (info.stats) {
@@ -1876,6 +1904,48 @@ export class InventoryGridUI {
           parts.push(`${k.toUpperCase()} ${v > 0 ? '+' : ''}${v}`);
         }
       }
+      if (enhancementLevel > 0) {
+        parts.push(`ENHANCEMENT +${enhancementLevel}`);
+        parts.push(`DAMAGE ×${Math.pow(1.06, enhancementLevel).toFixed(2)}`);
+      }
+      if (isCorrupted) parts.push('CORRUPTED');
+      // Rolled affix stat lines
+      for (const id of affixIds) {
+        const def = FRONTIER_LOOT_AFFIXES[id as keyof typeof FRONTIER_LOOT_AFFIXES];
+        if (def) parts.push(`${def.attribute.toUpperCase()} ${def.op === 'Add' ? '+' : '×'}${def.value}`);
+      }
+      for (const effect of rolledEffects) {
+        if (typeof effect === 'string') parts.push(effect);
+        else if (effect && typeof effect === 'object') {
+          const e = effect as Record<string, unknown>;
+          const label = e.label ?? e.name ?? e.id ?? e.stat ?? e.attribute;
+          const value = e.value ?? e.amount ?? e.magnitude;
+          if (label !== undefined) parts.push(`${label}${value !== undefined ? ' ' + value : ''}`);
+        }
+      }
+      // Durability
+      const durCur = rawMeta.currentDurability ?? rawMeta.durability ?? rawMeta.current_durability;
+      const durMax = rawMeta.maxDurability ?? rawMeta.baseDurability ?? rawMeta.max_durability;
+      if (durCur !== undefined || durMax !== undefined) {
+        parts.push(`DURABILITY ${durCur ?? '?'}${durMax !== undefined ? '/' + durMax : ''}`);
+      }
+      // Requirements
+      const req = (rawMeta.requirements ?? rawMeta.req ?? {}) as Record<string, unknown>;
+      const reqParts: string[] = [];
+      const levelReq = req.level ?? req.minLevel ?? rawMeta.requiredLevel ?? rawMeta.minLevel;
+      if (levelReq !== undefined) reqParts.push(`LEVEL ${levelReq}`);
+      const strReq = req.strength ?? req.RequiredStrength ?? rawMeta.requiredStrength;
+      if (strReq !== undefined) reqParts.push(`STRENGTH ${strReq}`);
+      const dexReq = req.dexterity ?? rawMeta.requiredDexterity;
+      if (dexReq !== undefined) reqParts.push(`DEXTERITY ${dexReq}`);
+      const vitReq = req.vitality ?? rawMeta.requiredVitality;
+      if (vitReq !== undefined) reqParts.push(`VITALITY ${vitReq}`);
+      const eneReq = req.energy ?? rawMeta.requiredEnergy;
+      if (eneReq !== undefined) reqParts.push(`ENERGY ${eneReq}`);
+      if (reqParts.length > 0) parts.push(`REQUIRES ${reqParts.join(', ')}`);
+      // Set bonus text
+      if (rawMeta.setBonusDescription) parts.push(String(rawMeta.setBonusDescription));
+
       parts.push(`${info.gridW}×${info.gridH}  STACK ${item.quantity}/${info.maxStack}`);
       stats.textContent = parts.join('  ·  ');
     }
@@ -1889,6 +1959,12 @@ export class InventoryGridUI {
     if (desc)  desc.textContent = '';
     if (stats) stats.textContent = '';
   }
+
+  // Public aliases for tooltip access (hover info bar).
+  showItemTooltip(item: GridItem, info: ItemInfo): void { this._showInfo(item, info); }
+  showTooltip(item: GridItem, info: ItemInfo): void { this._showInfo(item, info); }
+  hideItemTooltip(): void { this._clearInfo(); }
+  hideTooltip(): void { this._clearInfo(); }
 
   // ── Context menu ──────────────────────────────────────────────────────────
 

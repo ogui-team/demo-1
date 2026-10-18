@@ -315,15 +315,15 @@ export class RuntimeOverlayCoordinator {
     } else if (dayNight.enabled) {
       this.runtimeDisposers.push(startDayNightCycle(dayNight));
     }
-    // Atmospheric night sky + volumetric clouds — OPT-IN via `?sky=1`
-    // (`?sky_weather=<id>&sky_time=<0..1>&sky_moon=<0..1>`). Off by default; the dome
-    // is camera-anchored (floating-origin safe) and its teardown runs on dispose.
-    // `startAtmosphericSky` ALSO starts the world-lighting tandem (fog, background,
-    // ambient, the world directional aimed at the shared sun/moon model) — the two
-    // halves of the atmosphere are one feature and one writer, see the docblock on
-    // `startWorldAtmosphere`.
+    // Atmospheric night sky + volumetric clouds — ON BY DEFAULT now.
+    // `?sky_weather=<id>&sky_time=<0..1>&sky_moon=<0..1>` override the preset.
+    // `?sky=0` turns it off. The dome is camera-anchored (floating-origin safe)
+    // and its teardown runs on dispose. `startAtmosphericSky` ALSO starts the
+    // world-lighting tandem (fog, background, ambient, the world directional
+    // aimed at the shared sun/moon model) — the two halves are one feature.
     this.runtimeDisposers.push(startAtmosphericSky({
       ...readAtmosphericSkyOptions(this.config.search),
+      enabled: true,
       reportDarkness: (darkness) => {
         this.config.worldRuntime?.getEnvironmentController()?.reportTandemDarkness(darkness);
       },

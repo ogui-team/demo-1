@@ -2,6 +2,7 @@ import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { gameBus } from '../../1-kernel/core/EventBus';
 import type { PrefabSystem } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { SpawnSystem } from '../../2-systems/gameplay/systems/spawning/SpawnSystem';
+import { resolvePrefabVisualSource } from '../../2-systems/gameplay/systems/assets/PrefabVisualSource';
 import type { MultiplayerClient } from '../../3-network/network/MultiplayerClient';
 import type { SpawnLibraryMetadata } from '../ui/SpawnLibraryMetadata';
 import type { UndoRedoSystem } from '@engine/1-kernel/core/public-api';
@@ -180,23 +181,36 @@ export class EditorAuthorityCoordinator {
             tag: 'prefab',
           }),
           buildSpawnRequest: (position) => {
-            const renderData = prefab?.compositeMesh
-              ? {
-                  meshType: 'composite',
-                  color: prefab?.color ?? 0xffffff,
-                  geometry: { compositeParts: prefab.compositeMesh },
-                }
-              : prefab?.assetKey
-                ? {
-                    meshType: 'custom',
-                    color: prefab?.color ?? 0xffffff,
-                    geometry: { assetKey: prefab.assetKey },
+            const color = prefab?.color ?? 0xffffff;
+            const renderData = prefab
+              ? (() => {
+                  const visual = resolvePrefabVisualSource(prefab);
+                  switch (visual.kind) {
+                    case 'model':
+                      return {
+                        meshType: 'custom',
+                        color,
+                        geometry: { assetKey: visual.assetKey ?? '' },
+                      };
+                    case 'composite':
+                      return {
+                        meshType: 'composite',
+                        color,
+                        geometry: { compositeParts: visual.compositeParts },
+                      };
+                    default:
+                      return {
+                        meshType: 'box',
+                        color,
+                        geometry: { width: 1, height: 1, depth: 1 },
+                      };
                   }
-                : {
-                    meshType: 'box',
-                    color: prefab?.color ?? 0xffffff,
-                    geometry: { width: 1, height: 1, depth: 1 },
-                  };
+                })()
+              : {
+                  meshType: 'box',
+                  color,
+                  geometry: { width: 1, height: 1, depth: 1 },
+                };
 
             return {
               entityType: prefab?.entityType ?? prefabName,

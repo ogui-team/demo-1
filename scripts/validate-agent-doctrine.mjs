@@ -537,6 +537,36 @@ function collectInPlaceVectorMutationFindings(relativePath, masked) {
  * error, not warn: there is no legitimate reason for a consumer to name a
  * sub-path, and a finding always means "these suites are red right now".
  */
+
+/**
+ * Doctrine #1 — never call Atomics.wait() on the main UI thread.
+ * forbid it, and a spinning lock freezes input. The simulation worker writes
+ * to the back buffer and atomically flips a head index; the render thread
+ * polls. Any Atomics.wait outside src/workers/ is a regression.
+ */
+function collectAtomicsWaitMainThreadFindings(relativePath, masked) {
+  const findings = []
+  const isWorker = /(^|[/\\])workers[/\\]/.test(relativePath)
+  if (isWorker) return findings
+  const ATOMICS_WAIT = /\bAtomics\s*\.\s*wait\s*\(/
+  const lines = masked.split('\n')
+  for (let i = 0; i < lines.length; i += 1) {
+    if (hasSuppression(lines[i])) continue
+    if (!ATOMICS_WAIT.test(lines[i])) continue
+    findings.push(
+      createFinding(
+        'worker-main-thread-atomics-wait',
+        'error',
+        relativePath,
+        i + 1,
+        'Atomics.wait() is called on the main thread, which browsers forbid and which freezes input. '
+        + 'Move the blocking wait into a Web Worker, or poll the atomic head index between frames instead.',
+      ),
+    )
+  }
+  return findings
+}
+
 function collectSharedContractsSubpathFindings(relativePath, masked) {
   const findings = []
   const SUBPATH_IMPORT = /from\s+['"]@shared\/contracts\/(?![\s'"])([^'"]+)['"]/g
@@ -569,6 +599,7 @@ export function collectDoctrineFindings(relativePath, content) {
     ...collectDuplicateMappingFindings(relativePath, lines),
     ...collectBlackHoleClassifierFindings(relativePath, lines),
     ...collectInPlaceVectorMutationFindings(relativePath, masked),
+    ...collectAtomicsWaitMainThreadFindings(relativePath, masked),
     ...collectTypeDiscriminatingElseFindings(relativePath, lines),
     ...collectSharedContractsSubpathFindings(relativePath, masked),
   ]

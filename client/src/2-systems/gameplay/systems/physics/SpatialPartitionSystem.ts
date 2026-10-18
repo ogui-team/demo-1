@@ -239,6 +239,123 @@ export class SpatialPartitionSystem {
     return this.queryRadius(center, radius, options).map((entry) => entry.id);
   }
 
+  /** Caller-owned output: fills `out` with matching ids, returns count written. Zero allocations. */
+  collectIds(center: Vector3, radius: number, out: string[], options: SpatialQueryOptions = {}): number {
+    return this.queryIdsInto(center, radius, out, options);
+  }
+
+  queryIdsInto(center: Vector3, radius: number, out: string[], options: SpatialQueryOptions = {}): number {
+    const minX = Math.floor((center.x - radius) / this.cellSize);
+    const maxX = Math.floor((center.x + radius) / this.cellSize);
+    const minY = Math.floor((center.y - radius) / this.cellSize);
+    const maxY = Math.floor((center.y + radius) / this.cellSize);
+    const minZ = Math.floor((center.z - radius) / this.cellSize);
+    const maxZ = Math.floor((center.z + radius) / this.cellSize);
+    const radiusSq = radius * radius;
+    const tags = options.tags;
+    const includeInactive = options.includeInactive === true;
+
+    let found = 0;
+    const limit = out.length;
+    outer: for (let x = minX; x <= maxX; x += 1) {
+      for (let y = minY; y <= maxY; y += 1) {
+        for (let z = minZ; z <= maxZ; z += 1) {
+          const cell = this.cells.get(`${x}:${y}:${z}`);
+          if (!cell) continue;
+          for (const id of cell) {
+            if (found >= limit) break outer;
+            const entry = this.entries.get(id);
+            if (!entry) continue;
+            if (!includeInactive && !entry.isActive) continue;
+            if (tags && tags.length > 0 && !tags.some((tag) => entry.tags.includes(tag))) continue;
+            const dx = center.x - entry.position.x;
+            const dy = center.y - entry.position.y;
+            const dz = center.z - entry.position.z;
+            if (dx * dx + dy * dy + dz * dz <= radiusSq + entry.radius * entry.radius) {
+              out[found] = entry.id;
+              found += 1;
+            }
+          }
+        }
+      }
+    }
+    return found;
+  }
+
+  /** Caller-owned output: fills `out` with matching entries, returns count written. */
+  queryRadiusInto(center: Vector3, radius: number, out: SpatialEntry[], options: SpatialQueryOptions = {}): number {
+    return this.queryInto(center, radius, out, options);
+  }
+
+  queryInto(center: Vector3, radius: number, out: SpatialEntry[], options: SpatialQueryOptions = {}): number {
+    const minX = Math.floor((center.x - radius) / this.cellSize);
+    const maxX = Math.floor((center.x + radius) / this.cellSize);
+    const minY = Math.floor((center.y - radius) / this.cellSize);
+    const maxY = Math.floor((center.y + radius) / this.cellSize);
+    const minZ = Math.floor((center.z - radius) / this.cellSize);
+    const maxZ = Math.floor((center.z + radius) / this.cellSize);
+    const radiusSq = radius * radius;
+    const tags = options.tags;
+    const includeInactive = options.includeInactive === true;
+
+    let found = 0;
+    const limit = out.length;
+    outer: for (let x = minX; x <= maxX; x += 1) {
+      for (let y = minY; y <= maxY; y += 1) {
+        for (let z = minZ; z <= maxZ; z += 1) {
+          const cell = this.cells.get(`${x}:${y}:${z}`);
+          if (!cell) continue;
+          for (const id of cell) {
+            if (found >= limit) break outer;
+            const entry = this.entries.get(id);
+            if (!entry) continue;
+            if (!includeInactive && !entry.isActive) continue;
+            if (tags && tags.length > 0 && !tags.some((tag) => entry.tags.includes(tag))) continue;
+            const dx = center.x - entry.position.x;
+            const dy = center.y - entry.position.y;
+            const dz = center.z - entry.position.z;
+            if (dx * dx + dy * dy + dz * dz <= radiusSq + entry.radius * entry.radius) {
+              // reuse provided entry object if present
+              const target = out[found];
+              if (target) {
+                target.id = entry.id;
+                target.position.x = entry.position.x;
+                target.position.y = entry.position.y;
+                target.position.z = entry.position.z;
+                target.radius = entry.radius;
+                target.tags.length = 0;
+                for (let t = 0; t < entry.tags.length; t += 1) target.tags.push(entry.tags[t]);
+                target.isActive = entry.isActive;
+                target.lastUsedTime = entry.lastUsedTime;
+                target.cellKey = entry.cellKey;
+              } else {
+                out[found] = {
+                  id: entry.id,
+                  position: { x: entry.position.x, y: entry.position.y, z: entry.position.z },
+                  radius: entry.radius,
+                  tags: entry.tags.slice(),
+                  isActive: entry.isActive,
+                  lastUsedTime: entry.lastUsedTime,
+                  cellKey: entry.cellKey,
+                };
+              }
+              found += 1;
+            }
+          }
+        }
+      }
+    }
+    return found;
+  }
+
+  fillQuery(center: Vector3, radius: number, out: SpatialEntry[], options: SpatialQueryOptions = {}): number {
+    return this.queryInto(center, radius, out, options);
+  }
+
+  queryRadiusBuffer(center: Vector3, radius: number, out: SpatialEntry[], options: SpatialQueryOptions = {}): number {
+    return this.queryInto(center, radius, out, options);
+  }
+
   getInactiveEntityIds(maxIdleMs: number, now: number = Engine.time.now()): string[] {
     const matches: string[] = [];
     for (const entry of this.entries.values()) {

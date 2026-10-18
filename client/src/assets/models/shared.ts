@@ -36,6 +36,24 @@
  */
 
 import * as THREE from 'three';
+import { applyVertexAO } from '@engine/2-systems/render/VertexAO';
+
+/**
+ * A flat-shaded surface that carries procedural vertex AO.
+ *
+ * Same as `mesh()` but with `vertexColors: true` and an AO bake applied to
+ * the geometry. Use this for environment/structural geometry where the
+ * grounded, corner-darkened PS2 look is wanted. Zero runtime cost.
+ */
+export function meshAO(geometry: THREE.BufferGeometry, color: number): THREE.Mesh {
+  if (!geometry.getAttribute('color')) {
+    const arr = new Float32Array(geometry.attributes.position.count * 3);
+    arr.fill(1);
+    geometry.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  }
+  applyVertexAO(geometry);
+  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true, vertexColors: true }));
+}
 
 /**
  * A flat-shaded opaque surface.
@@ -43,7 +61,15 @@ import * as THREE from 'three';
  * The default for all structural geometry: crates, stone, bone, wood, cloth.
  */
 export function mesh(geometry: THREE.BufferGeometry, color: number): THREE.Mesh {
-  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }));
+  // PS2 grounding: bake procedural vertex AO into the geometry so structural
+  // meshes read as grounded and corner-darkened. Zero runtime cost.
+  if (!geometry.getAttribute('color')) {
+    const arr = new Float32Array(geometry.attributes.position.count * 3);
+    arr.fill(1);
+    geometry.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  }
+  applyVertexAO(geometry);
+  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true, vertexColors: true }));
 }
 
 /**

@@ -198,7 +198,7 @@ describe('FrontierQuestRuntime registration', () => {
     // 4 ladder rungs + 1 daily + 1 island probe + 2 castle king = 8.
     // If this changes, a test below that hard-codes an index is wrong rather than
     // silently passing against the wrong quest.
-    expect(runtime.registerAll(FRONTIER_QUESTS)).toBe(8);
+    expect(runtime.registerAll(FRONTIER_QUESTS)).toBe(10);
     expect(runtime.getDefinition('frontier_kill_mid_1000')).not.toBeNull();
   });
 

@@ -513,6 +513,24 @@ export class DriftBombRoundManager {
   }
 
   /**
+   * Record credits spent by a team. Reduces `getAttackerEconomy()` /
+   * `getDefenderEconomy()` accordingly. Called when a player buys
+   * equipment during the buy phase.
+   */
+  spendCredits(team: 'attackers' | 'defenders', amount: number): void {
+    if (team === 'attackers') {
+      this._state.attackerScore.spent += amount;
+    } else {
+      this._state.defenderScore.spent += amount;
+    }
+    debugDriftBomb(
+      `[DriftBombRoundManager] ${team} spent $${amount} (total spent: ${
+        team === 'attackers' ? this._state.attackerScore.spent : this._state.defenderScore.spent
+      })`,
+    );
+  }
+
+  /**
    * Override team assignments for local/solo play (team-select UI).
    * Replaces the attackers and defenders sets directly.
    */

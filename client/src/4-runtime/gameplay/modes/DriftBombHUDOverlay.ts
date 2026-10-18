@@ -25,10 +25,16 @@ export interface HUDDisplayState {
   driftVelocity: number;
   listenerCount: number;
   queuePressure: number;
+  currentArchetype: string;
+}
+
+export interface HUDCallbacks {
+  onChangeArchetype?: () => void;
 }
 
 export class DriftBombHUDOverlay {
   private displayState: HUDDisplayState;
+  private callbacks: HUDCallbacks = {};
   private canvasId: string;
   private container: HTMLElement | null = null;
 
@@ -54,7 +60,12 @@ export class DriftBombHUDOverlay {
       driftVelocity: 0,
       listenerCount: 0,
       queuePressure: 0,
+      currentArchetype: 'obsidian-ravager',
     };
+  }
+
+  setCallbacks(cb: HUDCallbacks): void {
+    this.callbacks = cb;
   }
 
   initialize(): void {
@@ -70,7 +81,6 @@ export class DriftBombHUDOverlay {
       left: 0;
       width: 100%;
       height: 100%;
-      pointer-events: none;
       font-family: monospace;
       color: #00ff00;
       font-size: 14px;
@@ -102,6 +112,7 @@ export class DriftBombHUDOverlay {
       driftVelocity: Number((state as any).debugMetrics?.driftVelocity ?? 0),
       listenerCount: Number((state as any).debugMetrics?.listeners ?? 0),
       queuePressure: Number((state as any).debugMetrics?.queuePressure ?? 0),
+      currentArchetype: String((state as any).debugMetrics?.currentArchetype ?? 'obsidian-ravager'),
     };
 
     this.render();
@@ -111,7 +122,7 @@ export class DriftBombHUDOverlay {
     if (!this.container) return;
 
     const html = `
-      <div style="position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.7); padding: 10px; border: 2px solid #00ff00;">
+      <div style="position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.7); padding: 10px; border: 2px solid #00ff00; pointer-events: auto;">
         <div><strong>DRIFT BOMB</strong></div>
         <div>Round State: ${this.displayState.roundState}</div>
         <div>Attackers: ${this.displayState.attackerScore} | Defenders: ${this.displayState.defenderScore}</div>
@@ -122,16 +133,25 @@ export class DriftBombHUDOverlay {
         <div>Tether Distance: ${this.displayState.tetherDistance.toFixed(2)}m</div>
         <div>Phase Time: ${this.displayState.phaseTimeRemaining}s</div>
         <div style="margin-top:6px;border-top:1px solid rgba(0,255,0,0.25);padding-top:6px;">
-          <div>Backend: ${this.displayState.backendMode.toUpperCase()}</div>
-          <div>Replay Epoch: ${this.displayState.replayEpoch}</div>
-          <div>Authority: ${this.displayState.authorityOwner}</div>
-          <div>Drift Velocity: ${this.displayState.driftVelocity.toFixed(2)} u/s</div>
-          <div>Listeners: ${this.displayState.listenerCount} | Queue: ${this.displayState.queuePressure}</div>
+          <div style="pointer-events:none;">Backend: ${this.displayState.backendMode.toUpperCase()}</div>
+          <div style="pointer-events:none;">Replay Epoch: ${this.displayState.replayEpoch}</div>
+          <div style="pointer-events:none;">Authority: ${this.displayState.authorityOwner}</div>
+          <div style="pointer-events:none;">Drift Velocity: ${this.displayState.driftVelocity.toFixed(2)} u/s</div>
+          <div style="pointer-events:none;">Listeners: ${this.displayState.listenerCount} | Queue: ${this.displayState.queuePressure}</div>
+          <button id="drift-bomb-change-model" style="margin-top:6px;padding:4px 8px;background:#00ff00;color:#000;border:2px solid #00ff00;cursor:pointer;font-family:monospace;font-weight:bold;font-size:12px;border-radius:4px;pointer-events:auto;">
+            Change Model: ${this.displayState.currentArchetype}
+          </button>
         </div>
       </div>
     `;
 
     this.container.innerHTML = html;
+
+    // Wire model change button
+    const btn = this.container.querySelector('#drift-bomb-change-model');
+    btn?.addEventListener('click', () => {
+      this.callbacks.onChangeArchetype?.();
+    });
   }
 
   destroy(): void {

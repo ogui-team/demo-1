@@ -303,7 +303,7 @@ export function Phase5_UIRuntime(
     const ui = new AdminPanelUI({
       controller,
       // Ctrl+Shift+D is the only combo not already owned by another overlay:
-      // F1=DebugManager, F2=DebugOverlay/FeatureMenuUI, F3=inspector, F4=DOD,
+      // F1=DebugManager, F2=DebugOverlay, F3=inspector, F4=DOD,
       // F6=legacy DebugMenu, Digit0=GameConsole. See ADMIN_HOTKEYS.
       hotkey: 'ctrl+shift+d',
       notify: (message) => gameHUD.showNotification(message, 1.6),

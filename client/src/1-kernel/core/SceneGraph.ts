@@ -214,11 +214,31 @@ export class SceneGraph {
     if (!entity) return _identityTransform();
 
     const local = _readTransform(entity, this.stateManager);
-    const parentId = this.getParent(entityId);
-    if (!parentId) return local;
-
-    const parentWorld = this.getWorldTransform(parentId);
-    return _combineTransforms(parentWorld, local);
+    const visited = new Set<string>();
+    let current: string | undefined = entityId;
+    let acc: Transform = local;
+    while (current) {
+      if (visited.has(current)) {
+        // A cycle in the parent chain would otherwise recurse forever and
+        // overflow the stack. Deserialization bypasses addChild's cycle check,
+        // so defend here rather than crashing the whole frame loop.
+        console.error(`[SceneGraph] Cycle detected in parent chain at ${current}`);
+        return _identityTransform();
+      }
+      visited.add(current);
+      const parentId = this.getParent(current);
+      if (!parentId) return acc;
+      const parentEntity = this.entities.get(parentId);
+      if (!parentEntity) {
+        // Dangling parent reference: stop climbing rather than crash.
+        console.error(`[SceneGraph] Parent ${parentId} has no entity record`);
+        return _identityTransform();
+      }
+      const parentLocal = _readTransform(parentEntity, this.stateManager);
+      acc = _combineTransforms(parentLocal, acc);
+      current = parentId;
+    }
+    return acc;
   }
 
   /**

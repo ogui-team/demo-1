@@ -68,13 +68,13 @@ export { TRANSMITTANCE_AT_CUTOFF, visibilityToFogDensity };
  * (`0x77939d` against a `0x8fb5c8` sky) and that mismatch IS the blue distance
  * haze — the sky and the fog were two different colours 20 metres apart.
  */
-const AURELIA_SKY_DAY = 0x8fb5c8;
-const AURELIA_FOG_DAY = 0x8fb5c8;
+const AURELIA_SKY_DAY = 0x9fd0e8;
+const AURELIA_FOG_DAY = 0x9fd0e8;
 
 /** Light intensity and colour at full daylight, before any darkening. */
-const DAY_AMBIENT = 0.6;
-const DAY_HEMISPHERE = 0.55;
-const DAY_SUN = 1.2;
+const DAY_AMBIENT = 0.85;
+const DAY_HEMISPHERE = 0.75;
+const DAY_SUN = 1.5;
 const SUN_DAY_COLOR = 0xffe6b0;
 
 /**
@@ -132,6 +132,16 @@ export const AURELIA_DEFAULT_ENVIRONMENT: AureliaEnvironmentState = {
   visibilityMeters: 220,
 };
 
+/** Named environment presets the settings panel or weather system can apply. */
+export const ENVIRONMENT_PRESETS: Record<string, { darkness: number; visibilityMeters: number }> = {
+  clear_day: { darkness: 0, visibilityMeters: 220 },
+  clear_night: { darkness: 1, visibilityMeters: 140 },
+  overcast_mist: { darkness: 0.35, visibilityMeters: 110 },
+  foggy: { darkness: 0.2, visibilityMeters: 45 },
+  storm_front: { darkness: 0.55, visibilityMeters: 30 },
+  lunar_eclipse: { darkness: 0.8, visibilityMeters: 30 },
+};
+
 const DEFAULT_STATE = AURELIA_DEFAULT_ENVIRONMENT;
 
 export class AureliaEnvironmentController {
@@ -171,6 +181,18 @@ export class AureliaEnvironmentController {
       this.visibilityMeters = Math.max(10, Math.min(600, visibilityMeters));
     }
     this.apply();
+  }
+
+  /**
+   * Apply a named environment preset. Drives darkness/visibility AND the ambient
+   * weather VFX (dust motes, campfire sparks, snow flurry) so a weather change
+   * is visible, not just a number. Unknown presets are ignored.
+   */
+  setPreset(id: string): void {
+    const preset = ENVIRONMENT_PRESETS[id];
+    if (!preset) return;
+    this.setEnvironment(preset.darkness, preset.visibilityMeters);
+    Engine.setWeatherVFXPreset(id);
   }
 
   /**

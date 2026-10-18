@@ -1,3 +1,5 @@
 ﻿export * from './SoAStore'
 export * from './IdPool'
 export * from './TransformSoA'
+export * from './GenerationalHandle'
+export * from './SlotMap'

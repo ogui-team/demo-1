@@ -20,6 +20,8 @@
  *             blood splats (shader moved verbatim from `PS1RenderingPipeline`)
  *   `crunchy` pixelate + quantise + dither, migrated from the deleted
  *             `CrunchyModernPipeline` level-4 shader
+ *   `modern`  warm color grading, slight saturation lift and vignette
+ *   `ps2`     higher resolution, warm-neutral grading, subtle bloom, light vignette, no dithering
  *
  * All three declare the SAME uniform bag, including the shockwave and splat
  * sets, so the per-frame writers (`writeShockwaveUniforms`,
@@ -37,7 +39,7 @@ import { createBloodSplatUniforms } from '../BloodSplatField';
 import { createShockwaveUniforms } from '../ShockwaveRegistry';
 
 /** The frame's final look. */
-export type RenderLook = 'raw' | 'ps1' | 'crunchy';
+export type RenderLook = 'raw' | 'ps1' | 'crunchy' | 'modern' | 'ps2';
 
 /**
  * The crunchy look's settings — what the SettingsPanel's pixelSize / colorBits
@@ -340,6 +342,85 @@ const CRUNCHY_FRAGMENT_SHADER = `
       }
     `;
 
+/** The modern look: warm color grading, slight saturation lift and vignette. */
+const MODERN_FRAGMENT_SHADER = `
+      uniform sampler2D uTexture;
+      uniform float uTime;
+      uniform float uVignetteIntensity;
+      uniform float uColorBits;
+
+      // Warm grade tuned for bright open-world palettes.
+      const vec3 kWarmth = vec3(1.03, 1.0, 0.95);
+
+      varying vec2 vUv;
+
+      void main() {
+        vec4 color = texture2D(uTexture, vUv);
+        vec3 rgb = color.rgb * kWarmth;
+
+        // Gentle contrast around mid gray.
+        rgb = mix(vec3(0.5), rgb, 1.08);
+
+        // Slight saturation lift.
+        float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        rgb = mix(vec3(lum), rgb, 1.12);
+
+        // Optional quantisation so the look can sit next to crunchy/ps1.
+        if (uColorBits < 8.0) {
+          float levels = pow(2.0, uColorBits);
+          rgb = floor(rgb * levels) / levels;
+        }
+
+        if (uVignetteIntensity > 0.0) {
+          vec2 coord = vUv - 0.5;
+          float d = length(coord);
+          float vignette = smoothstep(0.85, 0.15, d);
+          rgb *= mix(1.0, vignette, uVignetteIntensity);
+        }
+
+        gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), color.a);
+      }
+    `;
+
+/** The ps2 look: higher internal resolution feel, warm-neutral grading, subtle bloom on bright pixels, light vignette, no dithering. */
+const PS2_FRAGMENT_SHADER = `
+      uniform sampler2D uTexture;
+      uniform float uTime;
+      uniform float uVignetteIntensity;
+      uniform float uColorBits;
+
+      const vec3 kWarmth = vec3(1.01, 1.0, 0.98);
+
+      varying vec2 vUv;
+
+      void main() {
+        vec4 color = texture2D(uTexture, vUv);
+        vec3 rgb = color.rgb * kWarmth;
+
+        // Gentle contrast around mid gray.
+        rgb = mix(vec3(0.5), rgb, 1.05);
+
+        // Slight saturation lift.
+        float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        rgb = mix(vec3(lum), rgb, 1.06);
+
+        // Subtle bloom: lift bright pixels.
+        float bright = max(max(rgb.r, rgb.g), rgb.b);
+        if (bright > 0.75) {
+          rgb += (rgb - 0.75) * 0.15;
+        }
+
+        if (uVignetteIntensity > 0.0) {
+          vec2 coord = vUv - 0.5;
+          float d = length(coord);
+          float vignette = smoothstep(0.9, 0.2, d);
+          rgb *= mix(1.0, vignette, uVignetteIntensity);
+        }
+
+        gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), color.a);
+      }
+    `;
+
 /** The uniform bag every look declares, with each look's defaults applied. */
 function createLookUniformBag(
   look: RenderLook,
@@ -371,11 +452,19 @@ function createLookUniformBag(
   if (look === 'crunchy') {
     common.uColorBits.value = crunchy.colorBits;
   }
+  if (look === 'modern') {
+    common.uColorBits.value = 8;
+    common.uVignetteIntensity.value = 0.25;
+  }
+  if (look === 'ps2') {
+    common.uColorBits.value = 8;
+    common.uVignetteIntensity.value = 0.15;
+  }
   return common;
 }
 
 /** The looks this module can build, in a stable order for iteration. */
-export const RENDER_LOOKS: readonly RenderLook[] = ['raw', 'ps1', 'crunchy'];
+export const RENDER_LOOKS: readonly RenderLook[] = ['raw', 'ps1', 'crunchy', 'modern', 'ps2'];
 
 /** Build the composite material for one look. */
 export function createLookMaterial(
@@ -386,7 +475,11 @@ export function createLookMaterial(
     ? PS1_FRAGMENT_SHADER
     : look === 'crunchy'
       ? CRUNCHY_FRAGMENT_SHADER
-      : RAW_FRAGMENT_SHADER;
+      : look === 'modern'
+        ? MODERN_FRAGMENT_SHADER
+        : look === 'ps2'
+          ? PS2_FRAGMENT_SHADER
+          : RAW_FRAGMENT_SHADER;
   return new THREE.ShaderMaterial({
     uniforms: createLookUniformBag(look, crunchySettings),
     vertexShader: COMPOSITE_VERTEX_SHADER,

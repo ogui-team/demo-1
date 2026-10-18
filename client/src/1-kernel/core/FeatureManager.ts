@@ -3,7 +3,7 @@
  * Centralized feature flag registry for the engine.
  *
  * All systems query `FeatureManager.isEnabled(key)` before running.
- * Changes are broadcast to subscribers (FeatureMenuUI listens here).
+ * Changes are broadcast to subscribers.
  *
  * Usage:
  *   import { FeatureManager } from './FeatureManager';
@@ -57,7 +57,7 @@ const DEFAULT_CONFIG: FeatureConfig = {
   debugTools:        false,
 };
 
-/** Display metadata shown in FeatureMenuUI. */
+/** Display metadata shown in the feature menu. */
 export const FEATURE_META: Readonly<Record<FeatureKey, FeatureMeta>> = {
   multiplayer:      { label: 'Multiplayer',        description: 'WebSocket peer sync',               hotkey: 'm', playModeOnly: false },
   enemyAI:          { label: 'Enemy AI',            description: 'FSM patrol / chase / attack',       hotkey: 'e', playModeOnly: false },

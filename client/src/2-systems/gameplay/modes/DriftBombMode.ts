@@ -22,16 +22,12 @@ import {
 } from '../game/GameModeSystem';
 import { DriftBombRoundManager, type DriftBombRoundPhase } from '@engine/2-systems/gameplay/modes/DriftBombRoundManager';
 import { logEvent } from '@engine/1-kernel/core/public-api';
+import { getWeaponDefinition } from '@shared/contracts';
 import { DriftBombUIController } from '@engine/2-systems/gameplay/modes/DriftBombUIController';
-
-// ─── DriftBomb Class System ───────────────────────────────────────────────
-export type DriftBombClass = 'attacker' | 'defender' | 'sniper' | 'support' | 'assault';
-
-export interface PlayerClassInfo {
-  playerId: string;
-  class: DriftBombClass;
-  chosenAt: number; // frame when chosen
-}
+import { DriftBombLobby } from '@engine/2-systems/gameplay/modes/DriftBombLobby';
+import { DriftBombLobbyUI } from '@engine/2-systems/gameplay/modes/DriftBombLobbyUI';
+import type { LobbyTeam } from '@engine/2-systems/gameplay/modes/DriftBombLobby';
+import type { TropicalHorrorArchetypeId } from '@engine/2-systems/ArchetypeDefinitions';
 
 const DRIFT_BOMB_MODE_DEBUG = false;
 function debugDriftBombMode(...args: unknown[]): void {
@@ -59,10 +55,9 @@ export class DriftBombMode extends BaseGameMode {
   private contextRef: GameModeContext | null = null;
   private awaitingLocalSetup = false;
   private uiController: DriftBombUIController | null = null;
-
-  // Class selection state
-  private playerClassChoices = new Map<string, DriftBombClass>(); // playerId -> class
-  private awaitingClassSelection = false;
+  private lobby: DriftBombLobby | null = null;
+  private lobbyUI: DriftBombLobbyUI | null = null;
+  private localPlayerId: string | null = null;
 
   protected onInit(ctx: GameModeContext): void {
     this.contextRef = ctx;
@@ -78,60 +73,68 @@ export class DriftBombMode extends BaseGameMode {
         // Initialize match with current players
         const players = ctx.getPlayers();
         const playerIds = players.map((p) => p.id);
-        this.playerClassChoices.clear();
         this.playerAssignments.clear();
 
-        // Class selection phase: wait for players to choose classes before team assignment
-        if (playerIds.length <= 1) {
-          this.awaitingClassSelection = true;
-          this.awaitingLocalSetup = true;
-          this.lastPhase = 'idle';
-          this.roundStartTime = Engine.time.now();
-          debugDriftBombMode('[DriftBombMode] Waiting for player class selection before team assignment.');
-          logEvent('drift_bomb', 'Awaiting class selection');
-          return;
+        // ── Lobby: team + model selection before buy phase ──
+        this.lobby = new DriftBombLobby();
+        this.lobby.attach(ctx, playerIds[0] ?? null);
+
+        // Add all current players to the lobby.
+        for (const p of players) {
+          this.lobby.addPlayer(p.id, p.name);
         }
 
-        // Multiple players: proceed with class selection UI
-        this.awaitingClassSelection = false;
-        this.awaitingLocalSetup = false;
-        this.roundManager.initializeMatch(playerIds);
-
-        // Wire the UI controller once we know the local player.
+        // Wire UI controller + buy menu once we know the local player.
         const localPlayerId = playerIds[0];
+        this.localPlayerId = localPlayerId ?? null;
         if (localPlayerId && !this.uiController) {
           this.uiController = new DriftBombUIController(localPlayerId, 2400, `entity_${localPlayerId}`);
           this.uiController.attach(ctx);
+
+          // Connect buy menu confirm → loadout override + spend → round economy.
+          this.uiController.connectBuyMenu(
+            (loadout) => this.applyBuyLoadout(localPlayerId, loadout.weapons),
+            (amount) => this.spendCredits(localPlayerId, amount),
+          );
         }
 
-        // Show class selection UI to all players
-        this.broadcastClassSelectionUI();
+        // Show lobby UI for the local player.
+        if (localPlayerId && !this.lobbyUI) {
+          this.lobbyUI = new DriftBombLobbyUI({
+            lobby: this.lobby,
+            onStartMatch: () => this.beginMatchFromLobby(ctx),
+          });
+          this.lobbyUI.show();
+          this.lobbyUI.bind();
+        }
 
-        // Wait for players to choose classes before assigning teams
-        // Team assignment will happen after all choices received
+        logEvent('drift_bomb', 'Lobby opened — waiting for players to pick team & model');
+        return;
       }
     });
   }
 
   onPlayerJoin(ctx: GameModeContext, playerId: string): void {
-    const players = ctx.getPlayers();
-
-    // If match not yet started, reinitialize with new player count
+    // If match not yet started (still in lobby), reinitialize
     if (this.lastPhase === 'idle') {
       this.onInit(ctx);
       return;
     }
 
-    // Handle class selection state
-    if (this.awaitingClassSelection) {
-      // Show class selection UI to new player
-      this.showClassSelectionUI(playerId);
+    // Late join during lobby phase — add to lobby so they can pick team/model
+    if (this.lobby && !this.lobby.getState().matchStarted) {
+      const lobbyPlayers = ctx.getPlayers();
+      const joining = lobbyPlayers.find((p) => p.id === playerId);
+      if (joining) {
+        this.lobby.addPlayer(joining.id, joining.name);
+      }
       return;
     }
 
-    // Late join after class selection - assign to balanced team
-    const attackerCount = Array.from(this.playerAssignments.values()).filter((e) => e.team === 'attacker').length;
-    const defenderCount = Array.from(this.playerAssignments.values()).filter((e) => e.team === 'defender').length;
+    // Late join after match started — assign to balanced team and spawn
+    const allPlayers = ctx.getPlayers();
+    const attackerCount = this.lobby?.getTeamPlayers('attacker').length ?? 0;
+    const defenderCount = this.lobby?.getTeamPlayers('defender').length ?? 0;
     const team = attackerCount <= defenderCount ? 'attacker' : 'defender';
 
     this.playerAssignments.set(playerId, {
@@ -147,70 +150,39 @@ export class DriftBombMode extends BaseGameMode {
     logEvent('drift_bomb', 'Player joined (late)');
   }
 
-  private showClassSelectionUI(playerId: string): void {
-    const classOptions: DriftBombClass[] = ['attacker', 'defender', 'sniper', 'support', 'assault'];
-
-    this.contextRef?.broadcastEvent('class_selection_available', {
-      playerId,
-      mode: this.name,
-      classOptions,
-      currentChoices: Array.from(this.playerClassChoices.entries()),
-    });
+  /** Handle a lobby choice event from a remote player (via network broadcast). */
+  handleLobbyChoice(playerId: string, choice: { team?: LobbyTeam; archetype?: TropicalHorrorArchetypeId; ready?: boolean }): void {
+    this.lobby?.applyRemoteChoice(playerId, choice);
   }
 
-  /** Broadcast the class selection UI to all connected players. */
-  private broadcastClassSelectionUI(): void {
-    const players = this.contextRef?.getPlayers() ?? [];
-    for (const player of players) {
-      this.showClassSelectionUI(player.id);
-    }
-  }
+  /** Host: begin the match from the lobby → buy phase. */
+  private beginMatchFromLobby(ctx: GameModeContext): void {
+    if (!this.lobby) return;
 
-  onClassChoice(ctx: GameModeContext, playerId: string, chosenClass: DriftBombClass): void {
-    this.playerClassChoices.set(playerId, chosenClass);
-    
-    debugDriftBombMode(`[DriftBombMode] Player "${playerId}" chose class: ${chosenClass}`);
-    logEvent('drift_bomb', `Player ${playerId} chose class ${chosenClass}`);
-    
-    // Check if all players have chosen classes
-    const allChosen = Array.from(this.playerClassChoices.keys()).length >= 
-      (ctx.getPlayers().length || 1);
-    
-    if (allChosen) {
-      this.finalizeTeamAssignmentBasedOnClasses();
-    }
-    
-    // Broadcast updated choices
-    this.broadcastClassSelectionUI();
-  }
+    const state = this.lobby.getState();
+    const players = ctx.getPlayers();
 
-  private finalizeTeamAssignmentBasedOnClasses(): void {
-    const players = this.contextRef?.getPlayers() || [];
-    
-    // Reset assignments
+    // Assign teams from lobby selections.
     this.playerAssignments.clear();
-    
-    // Assign teams based on class choice
-    for (const player of players) {
-      const chosenClass = this.playerClassChoices.get(player.id);
-      const team = chosenClass === 'attacker' || chosenClass === 'sniper' ? 'attacker' : 'defender';
-      
-      this.playerAssignments.set(player.id, {
-        playerId: player.id,
-        team,
-        spawned: false,
-      });
-      
-      debugDriftBombMode(`[DriftBombMode] Player "${player.id}" assigned to ${team} class: ${chosenClass}`);
+    for (const p of players) {
+      const lobbyPlayer = state.players.find((lp) => lp.playerId === p.id);
+      const team = lobbyPlayer?.team ?? 'attacker';
+      this.playerAssignments.set(p.id, { playerId: p.id, team: team as 'attacker' | 'defender', spawned: false });
     }
-    
-    // Start the round
+
+    // Initialize the round manager with all player IDs.
+    this.roundManager.initializeMatch(players.map((p) => p.id));
+
+    // Hide lobby UI.
+    this.lobbyUI?.hide();
+
+    // Start buy phase.
     this.roundManager.startNextRound();
     this.lastPhase = 'buy_phase';
     this.roundStartTime = Engine.time.now();
-    
-    debugDriftBombMode('[DriftBombMode] Team assignment complete - buy phase starting.');
-    logEvent('drift_bomb', 'Team assignment complete, buy phase started');
+
+    debugDriftBombMode('[DriftBombMode] Match started from lobby — buy phase');
+    logEvent('drift_bomb', 'Match started from lobby');
   }
 
   onPlayerDeath(ctx: GameModeContext, playerId: string, _killerId?: string): void {
@@ -227,14 +199,13 @@ export class DriftBombMode extends BaseGameMode {
   onEnd(_ctx: GameModeContext): void {
     this.uiController?.dispose();
     this.uiController = null;
+    this.lobbyUI?.destroy();
+    this.lobbyUI = null;
+    this.lobby?.dispose();
+    this.lobby = null;
   }
 
   onTick(ctx: GameModeContext, dt: number): void {
-    if (this.awaitingLocalSetup) {
-      this.broadcastRoundState(ctx);
-      return;
-    }
-
     // Update round manager each frame
     this.roundManager.update(dt);
 
@@ -313,6 +284,14 @@ export class DriftBombMode extends BaseGameMode {
       case 'buy_phase':
         ctx.broadcastEvent('phase_change', { phase: 'buy_phase' });
         this.roundStartTime = Engine.time.now();
+        // Reset buy menu to starting economy for the new round.
+        const stateOnBuy = this.roundManager.getState();
+        const localTeam = this.playerAssignments.get(this.localPlayerId ?? '')?.team ?? 'attacker';
+        const startingEconomy =
+          localTeam === 'attacker'
+            ? stateOnBuy.attackerScore.economy
+            : stateOnBuy.defenderScore.economy;
+        this.uiController?.resetForNewRound(startingEconomy);
         debugDriftBombMode('[DriftBombMode] BUY PHASE: Players have 20 seconds to buy equipment');
         break;
 
@@ -403,20 +382,72 @@ export class DriftBombMode extends BaseGameMode {
   }
 
   getSpawnLoadout(playerId: string): SpawnLoadout {
-    const overriddenWeapons = this.localSpawnWeaponOverrides.get(playerId) ?? null;
-    const weapons = overriddenWeapons && overriddenWeapons.length > 0
-      ? [...overriddenWeapons]
-      : ['pistol'];
+    // Spectators get no weapons — they only watch.
+    const lobbyLoadout = this.lobby?.getSpawnLoadout(playerId);
+    const isSpectator = lobbyLoadout?.team === 'spectator';
 
-    // Loadout depends on team
+    const overriddenWeapons = this.localSpawnWeaponOverrides.get(playerId) ?? null;
+    const weapons = isSpectator
+      ? []
+      : (overriddenWeapons && overriddenWeapons.length > 0
+        ? [...overriddenWeapons]
+        : lobbyLoadout?.weapons ?? ['pistol']);
+
+    // Build start ammo from each weapon's definition (magazine + reserve).
+    const startAmmo: Record<string, { current: number; reserve: number }> = {};
+    for (const weaponId of weapons) {
+      const def = getWeaponDefinition(weaponId);
+      if (def) {
+        startAmmo[weaponId] = {
+          current: def.magazineSize ?? 24,
+          reserve: def.initialReserveAmmo ?? 120,
+        };
+      } else {
+        startAmmo[weaponId] = { current: 24, reserve: 120 };
+      }
+    }
+
+    // Apply archetype-based appearance + stats from lobby selection.
+    const archetype = lobbyLoadout?.archetype ?? 'obsidian-ravager';
+    const def = getWeaponDefinition('pistol'); // fallback for health baseline
+
+    // Archetype-based health override (CS:GO style: different models have different base stats)
+    let maxHealth = 100;
+    let moveSpeed: number | undefined;
+    let damageMultiplier: number | undefined;
+    switch (archetype) {
+      case 'obsidian-ravager':
+        maxHealth = 125;
+        moveSpeed = 0.9;
+        damageMultiplier = 1.0;
+        break;
+      case 'tattered-shaman':
+        maxHealth = 100;
+        moveSpeed = 1.0;
+        damageMultiplier = 1.0;
+        break;
+      case 'jungle-stalker':
+        maxHealth = 85;
+        moveSpeed = 1.15;
+        damageMultiplier = 0.95;
+        break;
+      default:
+        maxHealth = 100;
+        moveSpeed = 1.0;
+        damageMultiplier = 1.0;
+        break;
+    }
+
     return {
       weapons,
-      startAmmo: {
-        pistol: { current: 24, reserve: 120 },
-      },
-      maxHealth: 100,
+      startAmmo,
+      maxHealth,
       maxMana: 0,
       maxShield: 0,
+      playerClass: archetype,
+      archetypeId: archetype,
+      moveSpeed,
+      damageMultiplier,
       conditionTags: [],
     };
   }
@@ -458,6 +489,31 @@ export class DriftBombMode extends BaseGameMode {
 
   public setLocalSpawnWeapons(playerId: string, weapons: string[]): void {
     this.localSpawnWeaponOverrides.set(playerId, [...weapons]);
+  }
+
+  /**
+   * Apply a confirmed buy-menu loadout to a player's spawn override.
+   * Called by the UI controller when the player clicks CONFIRM.
+   */
+  public applyBuyLoadout(playerId: string, weaponIds: string[]): void {
+    // Always keep at least one weapon; fall back to pistol if empty.
+    const weapons = weaponIds.length > 0 ? weaponIds : ['pistol'];
+    this.setLocalSpawnWeapons(playerId, weapons);
+    debugDriftBombMode(
+      `[DriftBombMode] Buy loadout applied for ${playerId}: ${weapons.join(', ')}`,
+    );
+    logEvent('drift_bomb', `Buy loadout applied: ${weapons.join(', ')}`);
+  }
+
+  /**
+   * Record credits spent by a player's team during the buy phase.
+   * Reduces the team's available economy for subsequent rounds.
+   */
+  public spendCredits(playerId: string, amount: number): void {
+    const team = this.getTeam(playerId);
+    if (!team) return;
+    const teamKey = team === 'attacker' ? 'attackers' : 'defenders';
+    this.roundManager.spendCredits(teamKey, amount);
   }
 
   public beginLocalMatch(playerId: string, team: 'attacker' | 'defender'): void {

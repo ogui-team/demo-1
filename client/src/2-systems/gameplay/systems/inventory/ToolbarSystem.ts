@@ -140,6 +140,9 @@ export class ToolbarSystem implements RoutedInputHandler {
     index: i, instanceId: null, itemId: null,
   }));
   private activeIndex = 0;
+  private preferredActiveItemId: string | null = (() => {
+    try { return window.localStorage?.getItem('nexus-toolbar-active-item-v1') || null; } catch { return null; }
+  })();
 
   private physGunActivate:   (() => void) | null = null;
   private physGunDeactivate: (() => void) | null = null;
@@ -821,6 +824,20 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
 
     this.activeIndex = index;
 
+    // Remember the held item across reloads. Persisted by item id (not slot
+    // index) because slots are rebuilt from inventory on every sync, so an
+    // index would point at a different item after a reload.
+    this.preferredActiveItemId = targetSlot.itemId;
+    try {
+      if (targetSlot.itemId) {
+        window.localStorage?.setItem('nexus-toolbar-active-item-v1', targetSlot.itemId);
+      } else {
+        window.localStorage?.removeItem('nexus-toolbar-active-item-v1');
+      }
+    } catch {
+      // Best effort only.
+    }
+
     // Tool state follows the ITEM, so moving the same tool between slots does
     // nothing (correct) and picking up a different tool in slot 4 works
     // (previously impossible — only slot 0 could ever hold one).
@@ -959,7 +976,10 @@ canAssignInstanceToSlot(instanceId: string, slotIndex: number): boolean {
     // no longer mean anything.
     const activeIsEmpty = !this.slots[this.activeIndex]?.instanceId;
     if (activeIsEmpty) {
-      const firstOccupied = this.slots.find((slot) => !!slot.itemId);
+      const preferred = this.preferredActiveItemId
+        ? this.slots.find((slot) => slot.itemId === this.preferredActiveItemId)
+        : undefined;
+      const firstOccupied = preferred ?? this.slots.find((slot) => !!slot.itemId);
       if (firstOccupied) {
         this._activateSlot(firstOccupied.index);
       }

@@ -975,6 +975,15 @@ export class ServerBrowser {
     };
 
     let selectedMapIndex = 0;
+    try {
+      const savedMap = window.localStorage?.getItem('nexus-serverbrowser-lastmap');
+      if (savedMap) {
+        const idx = maps.indexOf(savedMap);
+        if (idx >= 0) selectedMapIndex = idx;
+      }
+    } catch {
+      // Best effort only.
+    }
 
     const buildPreviewSVG = (mapName: string): string => {
       const info = MAP_INFO[mapName];
@@ -1154,6 +1163,12 @@ export class ServerBrowser {
         console.warn('[ServerBrowser] selectMap: modeSelect is null', {
           map: maps[selectedMapIndex],
         });
+      }
+      // Persist the player's last map choice across reloads.
+      try {
+        window.localStorage?.setItem('nexus-serverbrowser-lastmap', maps[selectedMapIndex]);
+      } catch {
+        // Best effort only.
       }
       // Scroll selected row into view
       const row = mapRowsEl.querySelector<HTMLElement>(`[data-map-index="${selectedMapIndex}"]`);

@@ -510,12 +510,35 @@ export async function bootloader() {
     delete (window as any).__titanBootloaderDOMContentLoadedListener;
   }
 
+  // Dev escape hatch: `?nocache=1` forces one cache-bypassing reload so a
+  // debugging session can fetch a clean copy of every chunk without touching
+  // the HTTP cache. sessionStorage guards against a reload loop.
+  try {
+    const nocache = typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('nocache') === '1'
+      : false;
+    if (nocache && sessionStorage.getItem('__nocacheDone') !== '1') {
+      sessionStorage.setItem('__nocacheDone', '1');
+      // `reload()` forces a fresh navigation; the nocache flag is a dev
+      // convenience, so bypassing the HTTP cache is best-effort here.
+      window.location.reload();
+      return;
+    }
+  } catch {
+    // Ignore; nocache is a debugging convenience, never a boot blocker.
+  }
+
   try {
     const bootloaderStartTime = performance.now();
     window.__boot_metrics = window.__boot_metrics || [];
     window.__boot_metrics.push({ key: 'kernel_init_start', timestamp: bootloaderStartTime });
 
-    await deliverCachedCrashDump();
+    // Deferred crash-dump delivery: never blocks cold start on a 3s fetch race.
+    // The dump is already persisted to localStorage; delivery happens in the
+    // background after the first frame.
+    void deliverCachedCrashDump().catch((error) => {
+      console.warn('[Bootloader] Cached crash dump delivery failed:', error);
+    });
 
     // Phase 1: Find canvas
     const canvas = document.getElementById('canvas') as HTMLCanvasElement | null;

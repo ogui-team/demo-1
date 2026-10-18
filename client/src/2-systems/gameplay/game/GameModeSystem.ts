@@ -637,4 +637,4 @@ export abstract class BaseGameMode implements GameMode {
   protected onTick(_ctx: GameModeContext, _dt: number): void {}
 }
 
-export { DeathmatchMode } from './DeathmatchMode';
+// ── End of GameModeSystem ──

@@ -16,7 +16,6 @@ import { TickManager } from './TickManager';
 import { gameBus } from '../public-api';
 
 type ReconciliationEventRecorderLike = any;
-type GizmoTraceRecorderLike = any;
 import type { BufferSystem, EntityHandle, KernelCommandConsumer, SimulationCommandSource, AuthoritativeSnapshot, IKernelSystem } from './types';
 
 export interface SimulationKernelConfig {

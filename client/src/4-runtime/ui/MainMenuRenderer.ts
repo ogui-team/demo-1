@@ -27,11 +27,19 @@ export interface SubMenuDef {
 
 // ─── Scrims ────────────────────────────────────────────────────────────
 
-/** Behind every screen without a 3D backdrop: no vista to protect, so a flat fill. */
-const MENU_SCRIM = 'rgba(6,11,22,0.93)';
+/**
+ * Behind every screen: transparent so the vista (night sky, lake, terrain)
+ * shows through. The menu panel carries its own background for legibility;
+ * the scrim is intentionally gone — it was a blue-grey slab that hid the
+ * backdrop entirely.
+ */
+const MENU_SCRIM = 'transparent';
 
-/** Behind the screens that DO have the monolith: the vista is the content, so a gradient. */
-const VISTA_SCRIM = 'linear-gradient(100deg, rgba(6,11,22,0.94) 0%, rgba(6,11,22,0.90) 38%, rgba(6,11,22,0.62) 68%, rgba(6,11,22,0.46) 100%)';
+/**
+ * Behind the screens that DO have the monolith: also transparent for the
+ * same reason — the vista IS the content and the eye should land on it.
+ */
+const VISTA_SCRIM = 'transparent';
 
 // ─── News tags ───────────────────────────────────────────────────────
 
@@ -150,10 +158,14 @@ export class MainMenuRenderer {
     this.applyBottomHostStyle();
     this.root.appendChild(this.bottomHost);
 
-    // Latest updates, below the menu column rather than beside it.
+    // Latest updates, mounted in the right-hand accessory column beside the
+    // menu column on desktop. It used to live below the menu centred, but a
+    // right-hand panel reads as a proper news feed and stays out of the way
+    // of the primary actions.
+    this.accessoryHost.style.display = '';
     this.updatesBelow = document.createElement('div');
-    this.applyUpdatesBelowStyle();
-    this.root.appendChild(this.updatesBelow);
+    this.applyUpdatesRightStyle();
+    this.accessoryHost.appendChild(this.updatesBelow);
 
     this.versionEl = document.createElement('div');
     this.applyVersionStyle();
@@ -391,9 +403,10 @@ export class MainMenuRenderer {
     const s = this.contentRow.style;
     s.display = 'flex';
     s.alignItems = 'stretch';
-    // Centred as a group, so the primary column and the accessory panel sit as one
-    // centred block rather than the column alone drifting off to the left of it.
-    s.justifyContent = 'center';
+    // Primary column on the left, accessory column on the right — not centred
+    // as a pair, because the accessory panel needs to sit beside the menu, not
+    // huddled with it in the middle of the screen.
+    s.justifyContent = 'flex-start';
     s.gap = '32px';
     s.width = 'min(1360px, 92vw)';
     s.height = 'calc(100vh - 120px)';
@@ -462,15 +475,14 @@ export class MainMenuRenderer {
 
   private applyAccessoryHostStyle(): void {
     const s = this.accessoryHost.style;
-    s.display = 'none';
+    s.display = 'block';
     s.flex = '1 1 0';
-    s.minWidth = '480px';
-    s.padding = '20px';
-    s.borderRadius = '20px';
-    s.background = 'rgba(8, 15, 30, 0.96)';
-    s.border = '1px solid rgba(255, 255, 255, 0.1)';
-    s.overflow = 'hidden';
+    s.minWidth = '0';
+    s.maxWidth = 'min(520px, 40vw)';
+    s.paddingLeft = '24px';
+    s.overflow = 'visible';
     s.height = '100%';
+    s.alignSelf = 'stretch';
   }
 
   /**
@@ -503,46 +515,28 @@ export class MainMenuRenderer {
 
 
   /**
-   * The updates panel, mounted BELOW the menu column and centred.
+   * The updates panel, mounted in the right-hand accessory column beside the
+   * menu column on desktop.
    *
-   * It used to live in the right-hand accessory column, where its 460px widescreen was
-   * a tall blue slab that dominated the right of the view and covered the 3D scene.
-   * Stacked under the menu instead, centred, it reads as a news ticker and stays out
-   * of the camera's way.
+   * It sits beside the primary menu, not below it, so the feed reads as a
+   * proper sidebar and the 3D night-sky/lake vista stays visible behind and
+   * around both columns.
    */
-  private applyUpdatesBelowStyle(): void {
+  private applyUpdatesRightStyle(): void {
     const s = this.updatesBelow.style;
-    s.display = 'none';
-    // `fixed` + `left/right: 0` + auto margins: the one centring recipe that needs no
-    // `transform`. It was `position: absolute; left: 50%; transform: translateX(-50%)`,
-    // which is centred only while the parent stays the containing block -- and this
-    // element is re-parented between the root and the accessory column, so the same
-    // three lines put it in a different place depending on where it happened to sit.
-    // With `left: 0; right: 0` and a definite width, auto margins centre it in the
-    // viewport on every path.
-    s.position = 'fixed';
-    s.left = '0';
-    s.right = '0';
-    s.bottom = '52px';
-    s.width = 'min(520px, 92vw)';
-    s.marginLeft = 'auto';
-    s.marginRight = 'auto';
+    s.display = 'flex';
+    s.flexDirection = 'column';
     s.gap = '8px';
-    s.padding = '14px 18px';
-    // NOT the near-opaque navy it was. The panel sat over the 3D scene and a 0.92
-    // fill read as a slab pasted over the backdrop; 0.72 keeps the text legible and
-    // lets the scene show through, which is the whole point of moving it here.
-    s.background = 'rgba(8, 14, 26, 0.72)';
-    s.border = '1px solid rgba(255, 255, 255, 0.08)';
-    s.borderRadius = '14px';
-    s.color = '#d6e2ff';
-    s.zIndex = String(OGUI.zMenu);
-    // Scrollable, and bounded by the WINDOW rather than by the entry count.
-    // Entries come from an operator-editable file, so the feed is not a fixed
-    // height by construction -- without this the panel grows and pushes the
-    // version stamp off screen.
+    s.width = 'min(460px, 34vw)';
+    s.maxHeight = '72vh';
     s.overflowY = 'auto';
-    s.maxHeight = '26vh';
+    s.border = '1px solid rgba(255, 255, 255, 0.1)';
+    s.borderRadius = '14px';
+    s.padding = '14px 16px';
+    s.background = 'rgba(8, 14, 26, 0.66)';
+    s.color = '#d6e2ff';
+    s.fontSize = '13px';
+    s.lineHeight = '1.5';
   }
 
 

@@ -33,6 +33,8 @@ export interface LevelBuilderContext {
    * by not asking.
    */
   collisionAuthority?: CollisionAuthoritySystem;
+  /** Optional health system so ambient entities can be registered as damageable. */
+  healthSystem?: import('../../../2-systems/gameplay/systems/HealthSystem').HealthSystem;
 }
 
 function hashSeed(str: string): number {

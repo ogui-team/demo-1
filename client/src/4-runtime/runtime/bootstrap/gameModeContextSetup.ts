@@ -7,7 +7,8 @@ import type { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerM
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine';
 import { getCameraStateAdapter } from '../../../2-systems/camera/CameraStateAdapter';
 import { logEvent } from '@engine/1-kernel/core/public-api';
-import { FreeplayMode, SandboxMode, RoundBasedMode, FFAMode, DeathmatchMode } from '../../../2-systems/gameplay/game/GameModeSystem';
+import { FreeplayMode, SandboxMode, RoundBasedMode, FFAMode } from '../../../2-systems/gameplay/game/GameModeSystem';
+import { DeathmatchMode } from '../../../2-systems/gameplay/game/DeathmatchMode';
 import { HordeGameMode } from '../../../2-systems/gameplay/game/HordeGameMode';
 import { DriftBombMode } from '../../../2-systems/gameplay/modes/DriftBombMode';
 import { AureliaFrontierMode } from '../../../2-systems/gameplay/modes/AureliaFrontierMode';

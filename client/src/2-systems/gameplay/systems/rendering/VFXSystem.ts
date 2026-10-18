@@ -60,6 +60,10 @@ export class VFXSystem {
     return this.vfxMaker.hasEmitter(id);
   }
 
+  removeEmitter(id: string): void {
+    this.vfxMaker.removeEmitter(id);
+  }
+
   getEmitterMesh(id: string): THREE.InstancedMesh | null {
     return this.vfxMaker.getEmitterMesh(id);
   }

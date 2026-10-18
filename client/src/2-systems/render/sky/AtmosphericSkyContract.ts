@@ -12,7 +12,7 @@ import * as THREE from 'three';
  */
 
 /** Weather state identities. Each is a named, tuned starting point. */
-export type WeatherPresetId = 'clear_night' | 'overcast_mist' | 'storm_front' | 'lunar_eclipse';
+export type WeatherPresetId = 'clear_day' | 'clear_night' | 'overcast_mist' | 'storm_front' | 'lunar_eclipse';
 
 export interface WeatherPreset {
   readonly id: WeatherPresetId;
@@ -44,6 +44,23 @@ export interface WeatherPreset {
 
 /** Factories so each caller gets a fresh, mutable preset (no shared instances). */
 export const ATMOSPHERIC_WEATHER_PRESETS: Readonly<Record<WeatherPresetId, () => WeatherPreset>> = {
+  clear_day: () => ({
+    id: 'clear_day',
+    label: 'Clear Day',
+    cloudCoverage: 0.35,
+    cloudDensity: 0.45,
+    cloudScale: 1.0,
+    cirrusAmount: 0.25,
+    wind: new THREE.Vector2(0.4, 0.15),
+    precipitation: 0.0,
+    starVisibility: 0.0,
+    moonVisibility: 0.0,
+    skyTop: new THREE.Color(0x6fa8dc),
+    skyHorizon: new THREE.Color(0x9fd0e8),
+    fogColor: new THREE.Color(0x9fd0e8),
+    fogDensity: 0.004,
+    nightAmbient: 1.0,
+  }),
   clear_night: () => ({
     id: 'clear_night',
     label: 'Clear Night',

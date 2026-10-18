@@ -221,6 +221,7 @@ export class MainMenu {
   private _onStartLevel: ((levelId: string) => void) | null = null;
   private _onOpenEditor: (() => void) | null = null;
   private _onOpenMultiplayer: (() => void) | null = null;
+  private _onOpenAureliaHub: (() => void) | null = null;
   private _onHostCharacter: ((profile: ICharacterProfile) => void) | null = null;
   private _onJoinCharacter: ((profile: ICharacterProfile) => void) | null = null;
   private _onLaunchMode: ((modeId: string, options: GameModeLaunchOptions) => void) | null = null;
@@ -355,6 +356,7 @@ export class MainMenu {
   onStartLevel(cb: (levelId: string) => void): void { this._onStartLevel = cb; }
   onOpenEditor(cb: () => void): void { this._onOpenEditor = cb; }
   onOpenMultiplayer(cb: () => void): void { this._onOpenMultiplayer = cb; }
+  onOpenAureliaHub(cb: () => void): void { this._onOpenAureliaHub = cb; }
   onHostCharacter(cb: (profile: ICharacterProfile) => void): void { this._onHostCharacter = cb; }
   onJoinCharacter(cb: (profile: ICharacterProfile) => void): void { this._onJoinCharacter = cb; }
   onLaunchMode(cb: (modeId: string, options: GameModeLaunchOptions) => void): void { this._onLaunchMode = cb; }
@@ -374,7 +376,7 @@ export class MainMenu {
     this.syncSettingsAudioState();
     this.settingsPanel.setState(this.settingsState);
   }
-  setAudioAdjust(fn: (channel: AudioMenuChannel, delta: number) => void): void { this._audioAdjust = fn; }
+  setAudioAdjust(fn: (channel: AudioMenuChannel, delta: number) => void): void { this._audioAdjust = fn; this.syncSettingsAudioState(); }
   setAudioToggleMute(fn: () => void): void { this._audioToggleMute = fn; }
   /**
    * Tell the backdrop which picture this screen wants.
@@ -531,6 +533,12 @@ export class MainMenu {
         // panel it mounted was torn down by the very hide it triggered. The menu
         // now goes to the sign-in screen instead, and CONTINUE leaves.
         action: () => this.openLoginScreen(),
+      },
+      {
+        id: 'aurelia_hub',
+        label: 'AURELIA HUB',
+        description: 'Join the persistent shared frontier world directly — no lobby, no hosting.',
+        action: () => this._onOpenAureliaHub?.(),
       },
       {
         id: 'play',
@@ -845,12 +853,15 @@ export class MainMenu {
   private syncSettingsAudioState(): void {
     const currentAudio = this._audioStateProvider?.();
     if (!currentAudio) return;
-    this.settingsState = {
-      ...this.settingsState,
-      masterVolume: currentAudio.master,
-      musicVolume: currentAudio.music,
-      sfxVolume: currentAudio.sfx,
-    };
+    // Apply the SAVED volumes to the mixer rather than overwriting the saved
+    // settings with whatever the mixer happens to hold (its defaults on a
+    // fresh load). The previous direction clobbered persisted audio on every
+    // reload, so a returning player's slider read as the factory default.
+    if (this._audioAdjust) {
+      this.applyAudioVolume('master', this.settingsState.masterVolume - currentAudio.master);
+      this.applyAudioVolume('music', this.settingsState.musicVolume - currentAudio.music);
+      this.applyAudioVolume('sfx', this.settingsState.sfxVolume - currentAudio.sfx);
+    }
   }
 
   private openPlayScreen(): void {

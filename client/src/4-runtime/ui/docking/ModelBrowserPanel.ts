@@ -239,6 +239,8 @@ export class ModelBrowserPanel {
   private destroyed = false;
   /** In-flight thumbnail sweeps, so `destroy()`/`reload()` can cancel them. */
   private readonly pendingSweeps = new Set<{ cancelled: boolean }>();
+  private readonly listenerController = new AbortController();
+  private readonly listenerOptions: AddEventListenerOptions = { signal: this.listenerController.signal };
 
   constructor(options: ModelBrowserPanelOptions = {}) {
     this.options = options;
@@ -415,17 +417,23 @@ export class ModelBrowserPanel {
     return this.entries.filter((entry) => entry.authored).length;
   }
 
+  private scheduleRenderAttempt = 0;
+
   private scheduleRender(): void {
-    // `requestAnimationFrame` and NOT `setTimeout`: the work is rendering, so
-    // it belongs on a paint boundary. The caveat is that rAF does not fire in a
-    // hidden tab — but this panel is only visible in the editor, and the editor
-    // is only used from a visible tab, so there is no suspended-tab case to
-    // guard here. (Contrast Aurelia's world build, which runs during a loading
-    // screen and DID need a timer fallback.)
+    if (this.destroyed) return;
+    const attempt = ++this.scheduleRenderAttempt;
     requestAnimationFrame(() => {
-      if (this.destroyed) return;
+      if (this.destroyed || attempt !== this.scheduleRenderAttempt) return;
       const rect = this.root.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
+      if (rect.width === 0 || rect.height === 0) {
+        // The panel is built during editor bootstrap, before the dock measures
+        // it, so the first rAF sees a 0x0 rect. Retry on the next frame instead
+        // of giving up forever — otherwise the grid stays blank until the user
+        // types in the filter (which calls renderGrid directly and bypasses
+        // this guard entirely).
+        this.scheduleRender();
+        return;
+      }
       this.renderGrid();
     });
   }
@@ -526,12 +534,65 @@ export class ModelBrowserPanel {
 
     card.append(thumb, name, stats);
 
+    // Click handler - copy key and allow pick action
     card.addEventListener('click', () => {
       // Copy first: it is the one action that works regardless of wiring, and
       // an async clipboard write must not swallow the sync notification.
       copyAssetKey(entry.key);
       this.options.onPick?.(entry.key);
-    });
+    }, this.listenerOptions);
+
+    // Drag handlers - allow models to be dragged into the scene. The Spawn
+    // Library path uses editor:spawn-library-drag-start/end and the viewports
+    // read the active drag state; many asset keys correspond to prefabs, but
+    // the placement logic already maps prefab ids. For now, we broadcast the
+    // asset key as both id and a hint so the drop handler can decide.
+    card.setAttribute('draggable', 'true');
+    card.addEventListener('dragstart', (e) => {
+      const assetKey = entry.key;
+      const payload = {
+        prefabId: assetKey,
+        id: assetKey,
+        label: assetKey,
+        category: 'Models',
+        entityType: assetKey,
+        assetUrl: `/assets/models/${assetKey}.glb`,
+      };
+      card.style.cursor = 'grabbing';
+      card.style.borderColor = 'var(--suite-accent)';
+      if (e.dataTransfer) {
+        e.dataTransfer.setData('EDITOR_SPAWN_PREFAB', assetKey);
+        e.dataTransfer.setData('application/x-editor-prefab', assetKey);
+        e.dataTransfer.setData('application/json', JSON.stringify(payload));
+        e.dataTransfer.setData('text/plain', assetKey);
+        e.dataTransfer.effectAllowed = 'copy';
+    try {
+      const dragImage = new Image();
+      dragImage.src = (thumb as HTMLDivElement).querySelector('img')?.src || '';
+      if (dragImage.src) {
+        e.dataTransfer.setDragImage(dragImage, 50, 50);
+      }
+    } catch (err) {
+      // ignore
+    }
+      }
+      window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-start', {
+        detail: payload,
+        bubbles: true,
+        composed: true,
+      }));
+    }, this.listenerOptions);
+
+    card.addEventListener('dragend', () => {
+      const assetKey = entry.key;
+      card.style.cursor = 'grab';
+      card.style.borderColor = 'var(--suite-border)';
+      window.dispatchEvent(new CustomEvent('editor:spawn-library-drag-end', {
+        detail: { prefabId: assetKey },
+        bubbles: true,
+        composed: true,
+      }));
+    }, this.listenerOptions);
     return card;
   }
 

@@ -106,8 +106,10 @@ module.exports = (_env, argv = {}) => {
     output: {
       path: path.resolve(__dirname, 'dist'),
       publicPath: '/',
-      filename: '[name].js',
-      chunkFilename: '[name].bundle.js',
+      filename: isProduction ? '[name].[contenthash].js' : '[name].js',
+      chunkFilename: isProduction
+        ? '[name].[contenthash].bundle.js'
+        : '[name].bundle.js',
       clean: true,
     },
     module: {
@@ -362,7 +364,9 @@ module.exports = (_env, argv = {}) => {
       : undefined,
     performance: isProduction
       ? {
-          hints: 'warning',
+          // Fail the build when any asset or entrypoint exceeds the budget so
+          // the bundle budget gate is enforced in CI, not just warned.
+          hints: 'error',
           maxAssetSize: 1200000,
           maxEntrypointSize: 1220000,
           assetFilter: (assetFilename) => !assetFilename.endsWith('.map'),
@@ -385,6 +389,17 @@ module.exports = (_env, argv = {}) => {
       client: {
         logging: 'warn',
       },
+      // Local dev runs the client on 3000 and the game server on 8080. Proxy the
+      // auth HTTP endpoint and the WebSocket through the dev server so the browser
+      // treats them as same-origin (no CORS preflight / credentials rejection).
+      proxy: [
+        {
+          context: ['/auth', '/ws'],
+          target: 'http://localhost:8080',
+          changeOrigin: true,
+          ws: true,
+        },
+      ],
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',
         'Cross-Origin-Embedder-Policy': 'require-corp',

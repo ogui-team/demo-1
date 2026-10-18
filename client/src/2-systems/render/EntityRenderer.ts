@@ -1,4 +1,4 @@
-﻿/**
+/**
 }
   });
 
@@ -45,223 +45,14 @@ import type { Proxy2DComponentData } from './2d/TwoDTypes';
 import type { RenderCompositePart } from '../gameplay/game/components/RenderComponent';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle } from '@engine/1-kernel/core/kernel/types';
+import { ENEMY_ROLE, occlusionScanQueue } from './EntityRendererConstants';
+import type {
+  RenderComponentData,
+  VariantTellTargets,
+  CullingSystemAdapter,
+  InterpolationPort,
+} from './EntityRendererTypes';
 
-export interface RenderComponentData {
-  meshType: 'box' | 'sphere' | 'cylinder' | 'plane' | 'capsule' | 'cone' | 'wedge' | 'custom' | 'dummyPrefab' | 'fireballOrb' | 'flyingMaskPrefab' | 'composite';
-  color?: number;
-  emissive?: number;
-  emissiveIntensity?: number;
-  transparent?: boolean;
-  opacity?: number;
-  flatShading?: boolean;
-  wireframe?: boolean;
-  roughness?: number;
-  metalness?: number;
-  uvScale?: { x: number; y: number };
-  textureMode?: 'prototypeGrid' | 'painter';
-  /**
-   * Generated tileable surface pattern, by name. Resolved against
-   * `SurfaceTextureLibrary` at material-construction time; unknown names fall
-   * back to the flat `color`. See `RenderComponent.surfaceTexture`.
-   */
-  surfaceTexture?: string;
-  surfaceRepeat?: { x: number; y: number };
-  scale?: { x: number; y: number; z: number };
-  geometry?: {
-    width?: number;
-    height?: number;
-    depth?: number;
-    radius?: number;
-    segments?: number;
-    radialSegments?: number;
-    radiusTop?: number;
-    radiusBottom?: number;
-    widthSegments?: number;
-    heightSegments?: number;
-    heightData?: number[];
-    assetKey?: string;
-  };
-  texture?: {
-    type: 'checkerboard';
-    colorA?: number | string;
-    colorB?: number | string;
-    repeat?: { x: number; y: number };
-    size?: number;
-  };
-  compositeParts?: RenderCompositePart[];
-  /**
-   * Whole-prefab spin (rad/s about Y) and bob (metres). See
-   * `RenderComponent.compositeSpin` / `compositeBob` â€” mirrored here because
-   * this is the structural type the renderer reads, not the component factory's.
-   */
-  compositeSpin?: number;
-  compositeBob?: number;
-  /**
-   * Which pack role this body is drawn as, so support and elite roles can be
-   * told apart from a rank-and-file mob at a glance.
-   *
-   * A plain NUMBER, mirroring `FrontierPackManifest`'s `PackRole` numbering, and
-   * deliberately not that enum.
-   *
-   * The alternative was importing `PackRole`. That was rejected on evidence: the
-   * client build runs ts-loader with `transpileOnly: !isProduction`, so in the
-   * dev server â€” the one a developer actually runs â€” there is no type
-   * information, the const-enum import is not elided, and a
-   * `2-systems/gameplay` -> `2-systems/render` runtime edge appears in the
-   * dependency graph purely so one mob can be drawn with a staff. The render
-   * layer renders every entity in the game; it should not acquire a content
-   * dependency to do that.
-   *
-   * The numbering is asserted where the two are joined, in
-   * `DummyEnemySystem.createVisualEntity`, which is the single place that maps
-   * one to the other â€” so the two cannot drift apart silently, and a new role
-   * fails there instead of quietly rendering as a swarmer.
-   */
-  enemyRole?: number;
-  /**
-   * Which enemy VARIANT this body is, as a plain string.
-   *
-   * A string rather than a number for the same reason `enemyRole` is a number
-   * rather than the `PackRole` enum: importing `DummyEnemyVariantId` from
-   * `2-systems/gameplay` into the render layer would create a runtime edge
-   * from render onto gameplay content, for the sole purpose of naming a shape.
-   *
-   * This is the axis that `enemyRole` is not. Role says what a mob DOES within
-   * a pack and is chosen per spawn; variant says what species it IS and comes
-   * from the zone's content. A pack of three husk swarmers and a pack of three
-   * husk shamans share a variant and differ in role; two packs of the same
-   * role but different species differ only here. Before this field the three
-   * species rendered as near-identical bodies distinguished mainly by colour
-   * and dimensions, which is unreadable at distance once the scene desaturates.
-   *
-   * Unknown values fall back to the generic body, so adding a variant to
-   * `DummyEnemyVariants` without teaching `createDummyPrefabObject` about it
-   * degrades to today's appearance rather than throwing.
-   */
-  enemyVariant?: string;
-
-  /**
-   * Authored `.glb` to draw for this enemy instead of the procedural
-   * silhouette.
-   *
-   * Undefined for every current variant â€” this is the seam, not a feature in
-   * use. When set, the renderer builds from `GltfModelCache`, which falls back
-   * to the procedural body if the file is missing, so authoring a broken model
-   * changes how one mob looks rather than deleting it from the world.
-   *
-   * Deliberately NOT folded into `geometry.assetKey`: that field means "this is
-   * a custom-mesh entity, use the asset registry", and reusing it would make
-   * every enemy with an authored model take the `custom` path and lose the
-   * variant tells, role dressing and hit-flash materials entirely.
-   */
-  authoredAssetKey?: string;
-}
-
-/**
- * Role ids the primitive body knows how to dress.
- *
- * A frozen record rather than an enum: these are compared against a plain number
- * that arrived through the render component, and a local const enum would add
- * nothing but a cast at the one place the value enters this file.
- *
- * Mirrors `PackRole`'s numbering â€” see `RenderComponentData.enemyRole`.
- */
-const ENEMY_ROLE = {
-  SWARMER: 0,
-  TANK_BRUTE: 1,
-  RANGED_KITER: 2,
-  SUPPORT_SHAMAN: 3,
-  FLYING_HARASSER: 4,
-} as const;
-
-/**
- * The parts of a body that variant tells are allowed to move.
- *
- * Passed by reference from the builder rather than discovered by searching
- * `root.children`, because the parts a tell needs to address are not reliably
- * distinguishable by position: torso, waist and shoulder yoke all sit within a
- * few centimetres of each other on Y, and the yoke is added third. A heuristic
- * lookup therefore returns the torso, and a tell written against it rotates the
- * chest instead of the shoulders â€” which still produces a visible shape
- * change, so the bug survives a casual look and only shows up as "the droop is
- * in the wrong place". Naming the parts makes the question single-valued.
- */
-interface VariantTellTargets {
-  readonly root: THREE.Group;
-  /**
-   * The skull. Not the jaw, which is a separate mesh hanging below it.
-   *
-   * Mutable rather than readonly because the builder creates the holder before
-   * the meshes exist â€” the yoke and the skull are constructed partway down a
-   * long function â€” and writes each reference in as it is built. A readonly
-   * field would force the whole body to be constructed first and passed in,
-   * which is a much larger refactor of a function that is otherwise correct.
-   */
-  head: THREE.Mesh | null;
-  /** The shoulder yoke. Wider than the head; what the arms hang from. */
-  yoke: THREE.Mesh | null;
-  /**
-   * The group that carries the variant's own lean, wrapped in the body root.
-   *
-   * THE ROOT ITSELF IS OFF LIMITS. `DummyEnemyVisualSync` writes the mob's
-   * facing to `visualMesh.rotation.set(...)` every frame, and `visualMesh` IS
-   * the root returned here. A lean applied to the root is therefore erased
-   * within one frame â€” silently, because the body then renders exactly as it
-   * did before the tell was added. Rotating a CHILD group instead composes with
-   * the sim's yaw rather than being overwritten by it.
-   *
-   * This is the single most important constraint on variant tells, and it is
-   * invisible until measured: the tell is not "slightly wrong", it is absent.
-   */
-  readonly leanGroup: THREE.Group;
-  /**
-   * The per-variant arm offset groups, one per arm, sitting INSIDE the
-   * shoulder pivots.
-   *
-   * `DummyEnemyVisualSync.poseArms` assigns `rotation.x` on both pivots from
-   * `ARM_REST_POSE` and `ARM_REACH_POSE` every frame, so a tell that sets an
-   * absolute arm rotation is erased within one frame. Putting the offset on a
-   * child group instead makes it COMPOSE with whatever the sim writes, through
-   * the scene graph, with no change to the synchroniser at all: the sim turns
-   * the pivot, the offset group holds the species' contribution on top.
-   */
-  readonly armOffsetGroups: THREE.Group[];
-}
-
-interface CullingSystemAdapter {
-  registerForCulling(object: THREE.Object3D, id?: string): void;
-  unregisterForCulling(id: string): void;
-}
-
-/**
- * What an injected position interpolator must provide.
- *
- * The method is named `update`, and it is named that because `InterpolationSystem`
- * already has it â€” the previous stand-in was `{ interpolate: () => {} }`, so the
- * port below is simultaneously the record of that mismatch.
- */
-export interface InterpolationPort {
-  /** Returns a `Float32Array` of `activeCount * 3` XYZ triples. */
-  update(activeCount: number): Float32Array;
-}
-
-/**
- * Reusable breadth-first queue for rig traversal.
- *
- * Module-level on purpose: `setOcclusionVisibility` runs per entity per frame,
- * and a fresh array per call would be exactly the garbage the occlusion pass is
- * built to avoid. One array, reset at entry.
- *
- * Not re-entrancy-safe by design â€” the sole caller walks one rig at a time and
- * never calls back into the renderer from inside the loop. A future caller that
- * does must pass its own queue; the parameter exists on the exported helpers in
- * `DriverOcclusionPass` for that reason.
- */
-const occlusionScanQueue: THREE.Object3D[] = [];
-
-/**
- * EntityRenderer - Manages Three.js representation of entities
- */
 export class EntityRenderer {
   private entityManager: EntityManager;
   private scene: THREE.Object3D;
@@ -286,14 +77,14 @@ export class EntityRenderer {
    *
    * THIS USED TO BE `kernel.interpolationSystem`, and that was wrong twice over.
    * A simulation kernel should not know that anything renders, and the field it
-   * held was a literal `{ interpolate: () => {} }` â€” an object whose only method
+   * held was a literal `{ interpolate: () => {} }` — an object whose only method
    * was a name no caller invokes. `update()` below called `.update()` on it, so
    * the moment this path ran at all it would have thrown; it never ran, because
    * `update()` has exactly one call site (`EngineBootstrapper.ts:1309`) and
    * `EngineBootstrapper` is not on the default boot route.
    *
    * `InterpolationSystem` (`2-systems/graphics/`) is a real, complete
-   * implementation and is still not wired â€” see that file. What changed here is
+   * implementation and is still not wired — see that file. What changed here is
    * that the affordance now sits on the CONSUMER, in the same layer as the class
    * that would satisfy it, so wiring it is a call to `setInterpolationSystem`
    * rather than a layer violation.
@@ -306,7 +97,7 @@ export class EntityRenderer {
   constructor(entityManager: EntityManager, scene: THREE.Object3D, entityRoot?: THREE.Group, enableLogging: boolean = false, stateManager?: StateManager, kernel?: any) {
     this.entityManager = entityManager;
     // `??` only falls through on null/undefined, so a value that is merely
-    // WRONG — a boolean in the third slot, a string, a stale import — becomes
+    // WRONG � a boolean in the third slot, a string, a stale import � becomes
     // the scene and every `this.scene.add` dies with "not a function" three
     // layers away from the mistake. This is the `if (x)`-is-not-a-distinction
     // shape: nullish coalescing answers "was a value supplied", not "was a
@@ -330,7 +121,7 @@ export class EntityRenderer {
    *
    * Grain size is a WORLD quantity, not a texture quantity. If the repeat were
    * a constant, a 0.5 m crate and a 12 m wall would show the same number of
-   * tiles and the wall's bricks would be the size of the crate's whole side â€”
+   * tiles and the wall's bricks would be the size of the crate's whole side —
    * the classic tell of a texture applied without thinking about scale.
    * Dividing the extent by a fixed metres-per-tile keeps a "brick" roughly a
    * brick at any prop size.
@@ -422,13 +213,13 @@ export class EntityRenderer {
     return texture;
   }
 
-  // â”€â”€â”€ Occlusion dither â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Occlusion dither ─────────────────────────────────────────────────────────
 
   /**
    * Install the dither hook on newly created per-entity materials.
    *
    * OFF by default. With it off, no entity carries the discard branch, no uniform
-   * is added, and nothing about the frame changes â€” which is the only acceptable
+   * is added, and nothing about the frame changes — which is the only acceptable
    * way to land a rendering change in a project this size without a screenshot
    * to compare against. Turning it on installs the hook; driving it is a separate
    * decision about WHICH entities occlude, and that needs an occlusion raycast
@@ -453,7 +244,7 @@ export class EntityRenderer {
    *
    * THE UNIFORM, AND WHY IT DEFAULTS TO 1
    * -------------------------------------
-   * `uOcclusionVisibility` is 1 â€” fully solid â€” until something drives it, and 1
+   * `uOcclusionVisibility` is 1 — fully solid — until something drives it, and 1
    * discards nothing. That is what makes installing this hook free: a renderer
    * that has never heard of occlusion looks exactly as it did before. `DITHER_
    * OCCLUSION` is not even defined here, so the chunk compiles to nothing until a
@@ -464,7 +255,7 @@ export class EntityRenderer {
    * The parameter type was narrowed to `MeshStandardMaterial` because that is
    * what the single original call site passed. The patch itself is
    * `onBeforeCompile` plus a `userData` uniform, and both of those
-   * `MeshPhongMaterial` supports identically â€” and `MeshPhongMaterial` is what
+   * `MeshPhongMaterial` supports identically — and `MeshPhongMaterial` is what
    * the enemy rig actually uses. `createDummyPrefabObject` builds the entire
    * twenty-part body from Phong materials.
    *
@@ -483,7 +274,7 @@ export class EntityRenderer {
     // The parameter type is DERIVED from the hook's own signature rather than named.
     //
     // It used to be spelled `THREE.WebGLProgramParametersWithUniforms`, which does
-    // not exist in the installed typings â€” they declare the hook as
+    // not exist in the installed typings — they declare the hook as
     // `(shader: Shader, renderer: WebGLRenderer)`. Naming a type that the compiler
     // does not have makes this line a build break that has nothing to do with the
     // feature, and deriving it means the same source keeps compiling whether the
@@ -503,15 +294,15 @@ export class EntityRenderer {
       // here would make every entity in the game carry a discard branch it never
       // uses.
       //
-      // NO VARYING IS DECLARED, AND THAT IS THE POINT â€” the previous revision of
+      // NO VARYING IS DECLARED, AND THAT IS THE POINT — the previous revision of
       // this hook declared `varying vec2 vFeelFragCoord` in BOTH stages and
       // assigned `gl_FragCoord.xy` to it from the fragment stage:
       //
       //     shader.fragmentShader.replace('void main() {',
       //       'varying vec2 vFeelFragCoord;\nvoid main() {\n  vFeelFragCoord = gl_FragCoord.xy;')
       //
-      // That never compiled. Under GLSL ES 3.00 â€” which is what three.js emits
-      // for WebGL2, and it downgrades the spelling to `in`/`out` â€” a varying
+      // That never compiled. Under GLSL ES 3.00 — which is what three.js emits
+      // for WebGL2, and it downgrades the spelling to `in`/`out` — a varying
       // reaching the fragment stage is an `in`, and an `in` is read-only. The
       // driver rejected the program:
       //
@@ -521,7 +312,7 @@ export class EntityRenderer {
       // The visible symptom was not a compile error in a log: it was
       // `WebGL: INVALID_OPERATION: useProgram: program not valid` every frame,
       // and every material carrying the hook silently rendering nothing. Because
-      // the hook defaults to OFF, this was invisible until something opted in â€”
+      // the hook defaults to OFF, this was invisible until something opted in —
       // which is exactly what "HOOK INSTALLED, DRIVER MISSING" meant, except the
       // hook itself was also broken.
       //
@@ -534,7 +325,7 @@ export class EntityRenderer {
         'void main() {',
         'uniform float uOcclusionVisibility;\nvoid main() {'
           + '\n  if (uOcclusionVisibility < 1.0) {'
-          + '\n    // Ordered Bayer by recursive doubling â€” the SAME composition'
+          + '\n    // Ordered Bayer by recursive doubling — the SAME composition'
           + '\n    // feel/DitherOcclusion.ts evaluates, so the shipped shader and'
           + '\n    // the tested TypeScript cannot drift apart.'
           + '\n    vec2 bc = floor(gl_FragCoord.xy);'
@@ -559,7 +350,7 @@ export class EntityRenderer {
    *
    * THE ROOT IS USUALLY A `Group`, NOT A `Mesh`
    * -------------------------------------------
-   * A composed enemy is a rig of twenty sub-meshes â€” torso, waist, head, jaw,
+   * A composed enemy is a rig of twenty sub-meshes — torso, waist, head, jaw,
    * brow, eyes, legs, arms (`createMeshForEntity` builds exactly that). Its
    * `material` is `undefined`, so a single lookup on the root would find nothing
    * and the fade would silently do nothing for precisely the bodies that most
@@ -567,7 +358,7 @@ export class EntityRenderer {
    * pass reported `swept: 0` against a live, correctly-hooked rig.
    *
    * So the write is DEPTH-FIRST across the rig, and every leaf carrying a hooked
-   * uniform is written â€” not just the first. Writing only the first would fade
+   * uniform is written — not just the first. Writing only the first would fade
    * one arm and leave the rest solid.
    *
    * The traversal reuses one module-level queue array, so a 20-part rig does not
@@ -689,14 +480,14 @@ let geometry!: THREE.BufferGeometry;
           // one has actually loaded. `createBestAvailableInstance` returns null
           // on the first frame for every key (the fetch is async and the render
           // switch is not), so the procedural body is not merely a nicer
-          // fallback â€” it is the only thing available until the file arrives.
+          // fallback — it is the only thing available until the file arrives.
           sceneObject = data.authoredAssetKey
             ? createBestAvailableInstance(data.authoredAssetKey)
             : null;
           if (!sceneObject) {
             if (data.authoredAssetKey) {
               // Queue a rebuild for when the file does arrive, otherwise the mob
-              // silently keeps its procedural body for the rest of the session â€”
+              // silently keeps its procedural body for the rest of the session —
               // indistinguishable from the feature not working.
               this.ensurePendingAuthoredModel(data.authoredAssetKey, entity.id);
             }
@@ -721,7 +512,7 @@ let geometry!: THREE.BufferGeometry;
             // public/assets/models/ and falls back to the procedural template.
             // The asset registry resolves templates FIRST and
             // `registerModelTemplate` is idempotent, so a plain
-            // `createInstance` can never see an authored file at all â€” without
+            // `createInstance` can never see an authored file at all — without
             // this the drop-in GLB path would be unreachable.
             sceneObject = createBestAvailableInstance(assetKey);
           }
@@ -794,8 +585,8 @@ let geometry!: THREE.BufferGeometry;
           // This used to always derive the radius from `width`/`depth`, which
           // default to 2 when a caller supplies only a taper. A loot beam that
           // asks for a 9 cm shaft and a 22 cm base therefore came out as a
-          // 2 m-wide, 2 m-deep post â€” the "the light column is far too thick"
-          // report â€” and a caller could not fix it by asking for a thinner
+          // 2 m-wide, 2 m-deep post — the "the light column is far too thick"
+          // report — and a caller could not fix it by asking for a thinner
           // taper, because the taper was thrown away. `width`/`depth` stay as the
           // fallback so every existing symmetric cylinder is unchanged.
           const radiusTop = data.geometry?.radiusTop ?? Math.max(0.01, Math.min(width, depth) * 0.5);
@@ -820,7 +611,7 @@ let geometry!: THREE.BufferGeometry;
           // `BufferGeometry` supertype, so assigning a BoxGeometry widened the
           // variable and the very next call could no longer prove it was a
           // BoxGeometry. The local keeps the precise type for the call and
-          // costs nothing â€” the same object, not a copy.
+          // costs nothing — the same object, not a copy.
           const boxGeometry = new THREE.BoxGeometry(width, height, depth);
           geometry = boxGeometry;
           if (data.textureMode === 'prototypeGrid') this.applyWorldAlignedBoxUv(boxGeometry, width, height, depth);
@@ -880,7 +671,7 @@ let geometry!: THREE.BufferGeometry;
           material = new THREE.MeshStandardMaterial(materialOptions);
         }
 
-        // PROVENANCE MARKER â€” read by the combat-feel hit flash.
+        // PROVENANCE MARKER — read by the combat-feel hit flash.
         //
         // This material was constructed here, for this one mesh, and is therefore
         // not shared with anything. `hitFlash` may write `emissive` /
@@ -891,7 +682,7 @@ let geometry!: THREE.BufferGeometry;
         // using the same `.glb`. Flashing one of those would light up every mob of
         // that kind at once.
         //
-        // The alternative â€” cloning the material before writing â€” is worse, not
+        // The alternative — cloning the material before writing — is worse, not
         // better: a fresh `MeshStandardMaterial` misses the program cache and
         // forces a shader recompile, which is a frame-time spike on exactly the
         // frame that is supposed to feel the punchiest. So the honest trade is
@@ -899,7 +690,7 @@ let geometry!: THREE.BufferGeometry;
         // shared ones alone.
         material.userData.perEntityMaterial = true;
 
-        // OPT-IN OCCLUSION DITHER â€” see `applyDitherOcclusionHook`.
+        // OPT-IN OCCLUSION DITHER — see `applyDitherOcclusionHook`.
         //
         // The hook is installed further down, once `mesh` is known, because a
         // composed prefab is a Group whose materials live on its children.
@@ -911,7 +702,7 @@ let geometry!: THREE.BufferGeometry;
       mesh = sceneObject;
       proxySource = mesh;
 
-      // â”€â”€ Central dither-hook installation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── Central dither-hook installation ─────────────────────────────────
       //
       // This is the ONE place every renderable ends up passing through, whether
       // it was built as a single `Mesh` (the private-material branch above) or
@@ -924,7 +715,7 @@ let geometry!: THREE.BufferGeometry;
       // never entered that branch. With the hook installed only there, a fully
       // wired occlusion pass reported `deepHooked: 0` against a live twenty-part
       // body and faded nothing at all. The occlusion feature existed, was
-      // enabled, had a driver â€” and was structurally incapable of affecting the
+      // enabled, had a driver — and was structurally incapable of affecting the
       // one geometry class it was written for.
       //
       // `applyDitherOcclusionHook` is idempotent (`ditherOcclusionHooked`), so
@@ -958,7 +749,7 @@ let geometry!: THREE.BufferGeometry;
       // `mesh` is a mutable `let` and the `traverse` callback captures it.
       // TypeScript drops the null-narrowing inside a closure precisely because
       // it cannot prove the variable is unchanged between the assignment and
-      // the moment the callback runs â€” so all three reads were "possibly
+      // the moment the callback runs — so all three reads were "possibly
       // null" even though `mesh` was assigned on the line above. The consts
       // also make the intended semantics explicit: these are the PARENT's
       // flags, inherited by every child, not each child's own state.
@@ -1050,7 +841,7 @@ let geometry!: THREE.BufferGeometry;
       const unsubscribe = EntityAttributes.subscribeToAttributes(entity, this.stateManager, (newAttrs, oldAttrs) => {
         if (!oldAttrs || newAttrs.isInvisible !== oldAttrs.isInvisible) {
           // `meshObject`, not `mesh`. The callback closes over a mutable `let`,
-          // so its null-narrowing does not survive into the closure â€” the
+          // so its null-narrowing does not survive into the closure — the
           // immediate code above already had to bind `meshObject` for that
           // reason, and this callback was simply missed. Because it is a
           // `const` the reference is also captured by value, which is the
@@ -1165,7 +956,7 @@ let geometry!: THREE.BufferGeometry;
    *
    * The render `switch` is synchronous and cannot await a fetch, so the first
    * frame of every authored mob necessarily draws the procedural fallback.
-   * Without this the placeholder would be permanent â€” the mob looks fine, so
+   * Without this the placeholder would be permanent — the mob looks fine, so
    * nothing is wrong, and the authored file is simply never seen.
    *
    * Deliberately a no-op once the model has loaded: it only ever rebuilds on a
@@ -1201,14 +992,14 @@ let geometry!: THREE.BufferGeometry;
   }
 
   private applyMaterialSettings(root: THREE.Object3D, data: RenderComponentData): void {
-    // A composite carries its colour PER PART, and those are authored values â€”
+    // A composite carries its colour PER PART, and those are authored values —
     // `enemy_bloodspawn` declares six of them (`#6c2e2c` body, `#892b2e`
     // head, `#861a1d` spines, `#4b2d2d` legs). The prefab's top-level `color`
     // is only a preview swatch for the library chip; it is NOT the body colour.
     //
     // This traversal used to stamp `data.color` onto every mesh it found, which
     // collapsed all six parts to the swatch (`#4d1111`) and made every enemy in
-    // the editor a flat monochrome blob â€” the per-part palette was silently
+    // the editor a flat monochrome blob — the per-part palette was silently
     // discarded on the very frame the prefab was placed. `createCompositeObject`
     // had done the right thing; this undid it immediately afterwards.
     //
@@ -1309,7 +1100,7 @@ let geometry!: THREE.BufferGeometry;
    * knees is worse than a mob that is merely ugly.
    *
    * `LEG` ends where the torso begins, not where the torso is centred. The old
-   * body seated a 0.62 m torso box centred at y=0.34 â€” spanning 0.03..0.65 â€”
+   * body seated a 0.62 m torso box centred at y=0.34 — spanning 0.03..0.65 —
    * over 0.32 m legs spanning 0.00..0.32, so the legs were swallowed up to the
    * ankle and only the last centimetres of shin showed. That is the "feet are
    * inside the body" report, and it is arithmetic, not a rendering artefact.
@@ -1328,7 +1119,7 @@ let geometry!: THREE.BufferGeometry;
     headDepth: 0.27,
     /**
      * 0.91, not 0.885: the crown is `headCentre + headHeight/2`, so 0.885 put the
-     * top of the skull at 0.965 Ã— bodyHeight â€” the model was 3.5 % shorter than
+     * top of the skull at 0.965 × bodyHeight — the model was 3.5 % shorter than
      * the number the collider and health bar are derived from, on every mob,
      * invisibly. 0.91 puts the crown exactly on `bodyHeight` and leaves the
      * lower 0.02 as a neck, so the head reads as attached rather than balanced
@@ -1347,14 +1138,14 @@ let geometry!: THREE.BufferGeometry;
    * These bodies are pure functions of a small set of numbers, so two mobs of
    * the same variant and role have byte-identical geometry. Every spawn used to
    * `new` eight geometries and clone three materials per mob, which at a 50-mob
-   * pack is 400 geometries for a shape that exists in three variants â€” the
+   * pack is 400 geometries for a shape that exists in three variants — the
    * single largest source of GC pressure and GPU-side duplication in the frame.
    *
    * Sharing is safe here BECAUSE the geometries are never mutated: no code path
    * scales a primitive in place (scaling happens on the mesh's transform, not
    * its buffer), and the material is what carries per-mob colour and hit-flash.
    * The cache is keyed by variant+role+part, so disposing one mob's geometry
-   * would corrupt every other mob â€” see `sharedBodyGeometry`'s disposal guard.
+   * would corrupt every other mob — see `sharedBodyGeometry`'s disposal guard.
    */
   private static readonly bodyGeometryCache = new Map<string, THREE.BufferGeometry>();
 
@@ -1376,7 +1167,7 @@ let geometry!: THREE.BufferGeometry;
   }
 
   /**
-   * Drop every shared body geometry. Called from `destroy()` only â€” per-entity
+   * Drop every shared body geometry. Called from `destroy()` only — per-entity
    * disposal must never reach these, and a geometry is only unreachable once the
    * whole renderer is going away with it.
    */
@@ -1394,10 +1185,10 @@ let geometry!: THREE.BufferGeometry;
    *
    * AUTHORED IN METRES FOR ONCE
    * --------------------------
-   * Every part below is `fraction Ã— bodyHeight` where `bodyHeight` comes from
+   * Every part below is `fraction × bodyHeight` where `bodyHeight` comes from
    * the variant's `geometry.height`. The body is therefore ~2 m tall as the
    * simulation already assumes (`ENEMY_HALF_HEIGHT` is 1.02, i.e. a 2.04 m
-   * body), instead of the previous hard-coded 0.98 m â€” which rendered a mob
+   * body), instead of the previous hard-coded 0.98 m — which rendered a mob
    * half the size of its own collider, floating its health bar a metre above
    * its head and letting projectiles pass over it.
    *
@@ -1414,7 +1205,7 @@ let geometry!: THREE.BufferGeometry;
    * tells while keeping the shaman's staff and cowl.
    *
    * `variant` is passed as a plain string and matched here rather than imported
-   * as `DummyEnemyVariantId` â€” see `RenderComponentData.enemyVariant` for why
+   * as `DummyEnemyVariantId` — see `RenderComponentData.enemyVariant` for why
    * the render layer refuses that dependency. An unknown variant is not an
    * error; it falls through to the generic body, which is what a newly authored
    * variant renders as until someone teaches this function about it.
@@ -1450,7 +1241,7 @@ let geometry!: THREE.BufferGeometry;
      * `eyeMaterial` above is shared by four meshes: both eyes, the rot-mask face
      * plate and the shaman's staff orb. That sharing was free while every one of
      * them was a static colour. It stops being free the moment anything wants to
-     * animate the eyes â€” a pulse on the shared instance would make a shaman's
+     * animate the eyes — a pulse on the shared instance would make a shaman's
      * staff orb throb in time with his eyes, and a rot-mask would have its whole
      * face plate flickering.
      *
@@ -1459,8 +1250,8 @@ let geometry!: THREE.BufferGeometry;
      * orb is a bug nobody would attribute to this line.
      *
      * STILL `MeshBasicMaterial`, and that is deliberate rather than a leftover. It
-     * has no `emissive` property, so `DummyEnemySystem.applyHitFeedback` â€” which
-     * writes emissive on anything with an emissive channel â€” skips the eyes. The
+     * has no `emissive` property, so `DummyEnemySystem.applyHitFeedback` — which
+     * writes emissive on anything with an emissive channel — skips the eyes. The
      * face flashes white around two eyes that stay put, which reads as a
      * deliberate hit tell. Switching to a lit material to get a glow would have
      * switched the eyes to flashing with it.
@@ -1474,7 +1265,7 @@ let geometry!: THREE.BufferGeometry;
     // The variant is part of the cache key, and that is load-bearing rather than
     // tidy. `sharedBodyGeometry` returns the SAME BufferGeometry for a given
     // key, so two mobs whose keys collide silently share one set of vertex
-    // buffers â€” and a variant that changes a proportion would then be drawing
+    // buffers — and a variant that changes a proportion would then be drawing
     // the previous variant's dimensions for half the pack. Normalising to a
     // fixed-width token matters too: `'a'` and `'aa'` must not produce the same
     // key for different variants.
@@ -1491,7 +1282,7 @@ let geometry!: THREE.BufferGeometry;
     // because a positional search over `root.children` is a guess: the torso
     // and the shoulder yoke sit within a few centimetres of each other on Y,
     // so "the first mesh above headCentre" or "the first shared mesh" silently
-    // returns whichever was added first â€” which is the torso, not the yoke.
+    // returns whichever was added first — which is the torso, not the yoke.
     // A tell that rotates the torso instead of the shoulders looks like the
     // feature is working, which is the dangerous kind of wrong.
     const variantTargets: VariantTellTargets = {
@@ -1502,7 +1293,7 @@ let geometry!: THREE.BufferGeometry;
       armOffsetGroups: [],
     };
 
-    // â”€â”€ Torso â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Torso ────────────────────────────────────────────────────────────────
     // A box, but tapered by a narrower waist box stacked under it so the
     // silhouette has a shoulder line rather than being one slab.
     //
@@ -1535,7 +1326,7 @@ let geometry!: THREE.BufferGeometry;
     body.add(waist);
 
     // Shoulder yoke. Reads as a chest plate and gives the arms something to
-    // hang from that is wider than the head â€” the difference between a body and
+    // hang from that is wider than the head — the difference between a body and
     // a stack of boxes.
     const yokeW = torsoW * 1.18;
     const yoke = new THREE.Mesh(
@@ -1546,7 +1337,7 @@ let geometry!: THREE.BufferGeometry;
     body.add(yoke);
     variantTargets.yoke = yoke;
 
-    // â”€â”€ Head â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Head ─────────────────────────────────────────────────────────────────
     // A box, deliberately. The sphere this used was the "ball on a stick" look,
     // and it was also the only rounded element on the body, so it read as a
     // golf ball stuck to a crate. A box skull with a jaw reads as a head at
@@ -1561,7 +1352,7 @@ let geometry!: THREE.BufferGeometry;
     body.add(head);
     // Detachable as one unit, with the jaw, the brow and the eyes. These five meshes
     // sit within centimetres of each other in a flat sibling list, so they are
-    // marked by an explicit id rather than found by position or by name â€” a lookup
+    // marked by an explicit id rather than found by position or by name — a lookup
     // that returns the brow produces a decapitation with the eyebrows still on the
     // corpse.
     //
@@ -1573,7 +1364,7 @@ let geometry!: THREE.BufferGeometry;
     head.userData[DISMEMBER_TAG] = true;
     head.userData[DISMEMBER_LIMB_ID_TAG] = LIMB_HEAD;
     // The JAW is a separate mesh hanging below the skull, so "the head" for
-    // the purposes of a tell is the skull alone â€” tipping the jaw sideways to
+    // the purposes of a tell is the skull alone — tipping the jaw sideways to
     // suggest a dropped shoulder would look like a broken neck.
     variantTargets.head = head;
 
@@ -1627,7 +1418,7 @@ let geometry!: THREE.BufferGeometry;
      *
      * The array rather than two separate keys because the pulse is one colour write
      * on one shared material, so what the synchroniser needs is the material, not
-     * the meshes â€” but the handles are what make it reachable from outside this
+     * the meshes — but the handles are what make it reachable from outside this
      * function, and `DummyEnemyVisualSync` already resolves limbs this way. Named
      * meshes with no handle are a thing nobody can animate.
      */
@@ -1637,8 +1428,8 @@ let geometry!: THREE.BufferGeometry;
      * The detachable limb ids, published so anything outside this function can ask
      * what this mesh is capable of losing without walking the subtree.
      *
-     * Purely informational. Nothing reads it to decide behaviour â€”
-     * `resolveLimbAtHit` answers from the meshes themselves â€” and that is on
+     * Purely informational. Nothing reads it to decide behaviour —
+     * `resolveLimbAtHit` answers from the meshes themselves — and that is on
      * purpose: a list that has to be kept in step with the tags is a list that will
      * eventually not be. It exists for a console census and for a test, where
      * "which limbs does this prefab have" is otherwise a question with no cheap
@@ -1652,13 +1443,13 @@ let geometry!: THREE.BufferGeometry;
       LIMB_RIGHT_LEG,
     ];
 
-    // â”€â”€ Legs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Legs ─────────────────────────────────────────────────────────────────
     // BOTTOM-ANCHORED, which is the fix. The old legs were a 0.32 m box centred
     // at y=0.16 under a torso spanning 0.03..0.65, so the torso covered the legs
     // down to the ankle and only the last 3 cm of shin showed: the "feet are
     // inside the body" report, and pure arithmetic rather than a rendering
-    // artefact. The leg now spans 0..legHeight â€” sole exactly on the model's
-    // origin, hip exactly where the waist begins â€” so the whole leg hangs below
+    // artefact. The leg now spans 0..legHeight — sole exactly on the model's
+    // origin, hip exactly where the waist begins — so the whole leg hangs below
     // the torso instead of being swallowed by it.
     const legW = P.legWidth * h * bulk;
     const legSpread = P.legSpread * h * bulk;
@@ -1670,13 +1461,13 @@ let geometry!: THREE.BufferGeometry;
     // The mesh's own origin is its geometric centre, so a `rotation.x` written on
     // the leg itself hinges it about the middle of the shin: the foot lifts, the
     // hip tears open, and the mesh visibly sinks through the floor. That is not a
-    // subtle artefact â€” it is why the mobs walked with their upper body doing
+    // subtle artefact — it is why the mobs walked with their upper body doing
     // everything, and why the legs looked like scenery. The arms never had this
     // problem because `buildArm` puts the shoulder at the pivot and hangs the mesh
     // BELOW it; a leg needs the same thing with the offset inverted, because the
     // joint is at the TOP.
     //
-    // The hip sits at `legH` because the leg spans `0 .. legH` â€” sole on the
+    // The hip sits at `legH` because the leg spans `0 .. legH` — sole on the
     // model's origin, hip where the waist begins. The geometry below is therefore
     // unchanged: same box, same place, one extra transform level.
     const buildLeg = (side: 'left' | 'right', spread: number): THREE.Group => {
@@ -1708,7 +1499,7 @@ let geometry!: THREE.BufferGeometry;
     buildLeg('left', -legSpread);
     buildLeg('right', legSpread);
 
-    // â”€â”€ Arms â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Arms ─────────────────────────────────────────────────────────────────
     // Shoulder pivot groups so rotation animates around the shoulder joint, at
     // the yoke's height rather than at a hard-coded 0.52 that no longer matched
     // anything once the body was rebuilt to metric scale.
@@ -1720,10 +1511,10 @@ let geometry!: THREE.BufferGeometry;
 
     // The arm hierarchy is THREE levels deep, and every level earns its place:
     //
-    //   root                 â€” carries the sim's facing, rewritten every frame
-    //     body (leanGroup)   â€” the variant's whole-body lean
-    //       armPivot         â€” the sim's rest/reach pose, rewritten every frame
-    //         armOffsetGroup  â€” the variant's contribution to the arm angle
+    //   root                 — carries the sim's facing, rewritten every frame
+    //     body (leanGroup)   — the variant's whole-body lean
+    //       armPivot         — the sim's rest/reach pose, rewritten every frame
+    //         armOffsetGroup  — the variant's contribution to the arm angle
     //           armMesh
     //
     // Writing the species' arm angle on the pivot itself would be erased by
@@ -1766,14 +1557,14 @@ let geometry!: THREE.BufferGeometry;
     buildArm('left', -shoulderSpread);
     buildArm('right', shoulderSpread);
 
-    // â”€â”€ Role tells â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Role tells ──────────────────────────────────────────────────────────
     // Each is a silhouette change a player can name at a glance, because colour
     // is not available to them: everything in this scene goes grey and
     // desaturated at distance and washes out to white for a fifth of a second
     // on every hit.
     this.applyRoleTells(root, role, h, key, bodyMaterial, eyeMaterial);
 
-    // â”€â”€ Variant tells â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── Variant tells ────────────────────────────────────────────────────────
     // Same reasoning, applied to species rather than to pack function, and
     // applied AFTER the role tells so a variant's shapes are not competing with
     // a role's for the same silhouette budget.
@@ -1801,7 +1592,7 @@ let geometry!: THREE.BufferGeometry;
    * THE ONE HARD RULE IN HERE: a tell may not change the body's BOUNDING BOX.
    *
    * `variant.geometry` is the single source of truth for three separate things
-   * â€” the collider, the health-bar height and (via `bodyHeight`) the mesh's own
+   * — the collider, the health-bar height and (via `bodyHeight`) the mesh's own
    * height. If a tell grew a mob past those dimensions it would desynchronise
    * all three, and the failure is invisible until a player shoots a husk and
    * the bullet passes through where its arm visibly is. So every tell below is
@@ -1836,12 +1627,12 @@ let geometry!: THREE.BufferGeometry;
     if (!variant) return;
     // `root` is deliberately NOT destructured: nothing here may touch it. The
     // simulation rewrites `root.rotation` from the facing every frame, so any
-    // tell written against it is erased within one frame â€” invisibly, because
+    // tell written against it is erased within one frame — invisibly, because
     // the body then renders exactly as it would have without the tell.
     const { head, yoke, leanGroup, armOffsetGroups } = targets;
     const P = EntityRenderer.BODY_PROPORTIONS;
 
-    // â”€â”€ decay-husk â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── decay-husk ───────────────────────────────────────────────────────────
     if (variant === 'decay-husk') {
       // Drop one shoulder. A symmetric droop would read as a slump; the
       // asymmetry is what reads as a corpse that has partially come apart.
@@ -1850,7 +1641,7 @@ let geometry!: THREE.BufferGeometry;
         yoke.position.y -= P.torsoHeight * h * 0.08;
       }
       // A slight forward slump of the whole body. Small, because the sim owns
-      // the root's rotation and this is a CHILD group â€” a big angle here would
+      // the root's rotation and this is a CHILD group — a big angle here would
       // read as the mob leaning into its own collider rather than as posture.
       leanGroup.rotation.x = 0.07;
       // The head tips forward and down: the posture of something that stopped
@@ -1863,7 +1654,7 @@ let geometry!: THREE.BufferGeometry;
       return;
     }
 
-    // â”€â”€ canopy-stalker â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── canopy-stalker ───────────────────────────────────────────────────────
     if (variant === 'canopy-stalker') {
       // Pitch the whole body forward. On the LEAN GROUP, not the root: the sim
       // rewrites `root.rotation` from the facing every frame, so a lean applied
@@ -1872,7 +1663,7 @@ let geometry!: THREE.BufferGeometry;
       //
       // Pivot is at the group origin, which is the model's feet, so the mob
       // hinges at the ankles rather than through its middle. That keeps the
-      // soles planted â€” a lean about the torso's centre would lift the feet off
+      // soles planted — a lean about the torso's centre would lift the feet off
       // the terrain and the mob would appear to float.
       leanGroup.rotation.x = 0.2;
       // Arms drop lower and straighter than the reaching-forward default, which
@@ -1891,9 +1682,9 @@ let geometry!: THREE.BufferGeometry;
       return;
     }
 
-    // â”€â”€ rot-mask â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── rot-mask ─────────────────────────────────────────────────────────────
     if (variant === 'rot-mask') {
-      // Arms held raised, above the shoulders rather than below them â€” the one
+      // Arms held raised, above the shoulders rather than below them — the one
       // tell that stays visible when a caster is stationary and winding up,
       // which is exactly when a player needs to read it.
       //
@@ -1919,7 +1710,7 @@ let geometry!: THREE.BufferGeometry;
         head.rotation.x = 0.34;
       }
       // A wide collar of bone plates across the shoulders, at the existing
-      // torso width rather than at the shoulder spread â€” the "mask" reading, and
+      // torso width rather than at the shoulder spread — the "mask" reading, and
       // the reason a rot-mask is identifiable even when its arms are hidden
       // behind other mobs in a pack.
       const collar = new THREE.Mesh(
@@ -1972,7 +1763,7 @@ let geometry!: THREE.BufferGeometry;
       return;
     }
 
-    // ── The twelve added with the full Downs roster ────────────────────────────
+    // -- The twelve added with the full Downs roster ----------------------------
     // One posture each, same discipline as the three above: a rotation or an
     // offset on a group that already exists, so the collider envelope is never
     // touched and a silhouette change can never outrun its hitbox.
@@ -2048,7 +1839,7 @@ let geometry!: THREE.BufferGeometry;
     // shows up as "indistinguishable from a husk", which is a visible bug
     // someone will report, rather than as an exception nobody sees.
 
-    // ── bog-witch ────────────────────────────────────────────────────────────
+    // -- bog-witch ------------------------------------------------------------
     // The only difference that matters is that it LEANS BACK. A caster holds its
     // ground and lets something else travel, and a body pitched away from the
     // player reads as that at any distance, in any fog. Rotation of a group
@@ -2065,10 +1856,10 @@ let geometry!: THREE.BufferGeometry;
       }
     }
 
-    // ── rootscourge ──────────────────────────────────────────────────────────
+    // -- rootscourge ----------------------------------------------------------
     // Wide and low, and it STOPS swaying. Everything else in the table bobs with
     // the walk; a body that does not reads as rooted, which is the whole species.
-    // No rotation here at all — the geometry is already wide in the stats, and
+    // No rotation here at all � the geometry is already wide in the stats, and
     // the tell is the absence of motion rather than a change of shape.
     if (variant === 'rootscourge') {
       if (leanGroup) leanGroup.rotation.x = 0.1;
@@ -2079,7 +1870,7 @@ let geometry!: THREE.BufferGeometry;
       }
     }
 
-    // ── nightmare-raptor ─────────────────────────────────────────────────────
+    // -- nightmare-raptor -----------------------------------------------------
     // Pitched hard FORWARD and the head pushed out. One angle, used once. The
     // stalker already leans slightly; the raptor's angle is more than double it,
     // which is what makes the fastest body in the table read as fast while it
@@ -2115,7 +1906,7 @@ let geometry!: THREE.BufferGeometry;
 
     if (role === ENEMY_ROLE.SUPPORT_SHAMAN) {
       // A totem staff planted in the ground beside the mob. Taller than the
-      // mob, unmistakably not a weapon held in a fist â€” the silhouette says
+      // mob, unmistakably not a weapon held in a fist — the silhouette says
       // "this one is doing something to its neighbours" before the aura pulse
       // is even visible.
       const staffH = h * 1.15;
@@ -2289,7 +2080,7 @@ let geometry!: THREE.BufferGeometry;
     // Delegates to the single owner in `render/CompositeMeshBuilder`.
     //
     // The body of this method used to live here, and `FrontierPackPresenter` grew
-    // a second copy of the same prefabâ†’geometry mapping when frontier mobs became
+    // a second copy of the same prefab→geometry mapping when frontier mobs became
     // prefab bodies. Two copies is the `duplicate-mapping-ownership` shape: every
     // fix to one silently leaves the other wrong. The builder is now the only
     // place that knows a 'sphere' part is a `SphereGeometry(0.5, 16, 16)`.
@@ -2375,7 +2166,7 @@ let geometry!: THREE.BufferGeometry;
       return;
     }
 
-    const handles = payload.handles as number[];  // âœ… EntityHandle is number, not string!
+    const handles = payload.handles as number[];  // ✅ EntityHandle is number, not string!
     const origin = payload.origin || { x: 16, y: 1, z: 16 };
     const spacing = payload.spacing || 2.0;
 
@@ -2550,7 +2341,7 @@ let geometry!: THREE.BufferGeometry;
    * Supply a position interpolator, or `null` to read raw kernel positions.
    *
    * Takes the port rather than the concrete `InterpolationSystem` so this file
-   * does not have to know which class fills it â€” the same reason `setKernel`
+   * does not have to know which class fills it — the same reason `setKernel`
    * takes `any`.
    */
   setInterpolationSystem(system: InterpolationPort | null): void {
@@ -2569,14 +2360,14 @@ let geometry!: THREE.BufferGeometry;
    *
    * WHY THIS EXISTS RATHER THAN `getAllMeshes()`
    * --------------------------------------------
-   * `getAllMeshes()` returns `new Map(this.meshMap)` â€” a full copy of the world's
+   * `getAllMeshes()` returns `new Map(this.meshMap)` — a full copy of the world's
    * mesh table. That is fine for a one-shot query and wrong for a per-frame
    * consumer: the occlusion pass runs 20 times a second, and copying the table
    * each time would put a fresh Map on the heap 20x/second to read it once.
    *
    * `Map` iteration order is insertion order and is stable while no entry is
    * added or removed, so a caller that iterates and does not mutate is safe.
-   * Mutating during iteration â€” `removeMeshForEntity` does â€” is not, which is
+   * Mutating during iteration — `removeMeshForEntity` does — is not, which is
    * why this returns the map itself and the doc says so: the caller must
    * collect first and act afterwards.
    *
@@ -2681,14 +2472,14 @@ let geometry!: THREE.BufferGeometry;
     let failedDenseIndexCount = 0;
 
     // The diagnostic below fires on ~1.6% of frames, and it is the ONLY reader of
-    // these samples. Deciding whether to log BEFORE the loop â€” rather than after it,
-    // with the samples already built â€” is the whole difference between paying for
+    // these samples. Deciding whether to log BEFORE the loop — rather than after it,
+    // with the samples already built — is the whole difference between paying for
     // them every frame and paying only on the frames that print.
     //
     // It was the other way round: the array, and up to five two-element arrays
     // inside it, were allocated unconditionally on every frame, then 98% of the time
     // dropped unread. `Engine.random.next()` is consumed either way so the sampling
-    // cadence is unchanged â€” moving the draw earlier must not shift which frames log.
+    // cadence is unchanged — moving the draw earlier must not shift which frames log.
     const shouldLogSync = Engine.random.next() < 0.016;
     const samplePositions: Array<[EntityHandle, [number, number, number]]> = [];
 
@@ -2777,7 +2568,7 @@ function disposeRenderedObjectResources(root: THREE.Object3D): void {
     // Shared body geometries are owned by `EntityRenderer.bodyGeometryCache`
     // and outlive every individual mob that draws with them. Disposing one
     // here would leave the other forty-nine rendering from a deleted buffer,
-    // so the cache â€” and only the cache â€” is allowed to release them.
+    // so the cache — and only the cache — is allowed to release them.
     if (!object.geometry?.userData?.sharedBodyGeometry) {
       object.geometry?.dispose();
     }
@@ -2790,3 +2581,14 @@ function disposeRenderedObjectResources(root: THREE.Object3D): void {
     }
   });
 }
+
+// ??? Re-exports ?????????????????????????????????????????????????????????????
+// Public types previously exported from EntityRenderer.ts are re-exported here
+// so existing consumers are unaffected by the split.
+
+export type {
+  RenderComponentData,
+  VariantTellTargets,
+  CullingSystemAdapter,
+  InterpolationPort,
+} from './EntityRendererTypes';

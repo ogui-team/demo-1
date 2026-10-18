@@ -254,6 +254,7 @@ const PREFAB_SURFACE_TINTS: Record<SurfaceTextureFamily, PrefabSurface> = {
   ground: { textureKey: 'ground', tint: 0xffffff, roughness: 0.95, metalness: 0 },
   plaster: { textureKey: 'plaster', tint: 0xffffff, roughness: 0.88, metalness: 0 },
   stone: { textureKey: 'stone', tint: 0xffffff, roughness: 0.85, metalness: 0.03 },
+  stone_path: { textureKey: 'stone', tint: 0xffffff, roughness: 0.85, metalness: 0.03 },
   brick: { textureKey: 'brick', tint: 0xffffff, roughness: 0.84, metalness: 0.03 },
   metal: { textureKey: 'metal', tint: 0xffffff, roughness: 0.42, metalness: 0.72 },
   roof: { textureKey: 'roof', tint: 0xffffff, roughness: 0.8, metalness: 0.05 },

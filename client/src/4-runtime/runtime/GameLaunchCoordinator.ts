@@ -1703,6 +1703,7 @@ export class GameLaunchCoordinator {
     this.config.setLocalPlayerDead(false);
     this.config.bindNetworkSyncLocalPlayer(playerId, 'local');
     this.config.showGameplayUi();
+    this.activateLocalGameplayInput('drift_bomb');
     this.config.requestGameplayPointerCapture?.();
     this.config.disablePhysGun();
 

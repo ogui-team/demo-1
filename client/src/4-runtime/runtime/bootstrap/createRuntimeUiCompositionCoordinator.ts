@@ -1095,6 +1095,16 @@ metadata: {
       renderData: { meshType: string; color: number; geometry: Record<string, unknown> };
     } | null;
   }>): void => {
+    // `buildSpawnRequest` only exists on the editor-menu's live entries
+    // (`EditorSpawnEntry`), never on the projected `SpawnLibraryMetadata`, so the
+    // canonical catalog alone never carries it. Resolve it from the live entries
+    // keyed by id so every grid card gets its `previewRenderData` from the
+    // `buildSpawnRequest` render data — otherwise `previewRenderData` stays
+    // undefined and every card falls back to a generic drawn thumbnail instead
+    // of a real 3D model preview.
+    const liveById = new Map(
+      (Engine.getEditorMenu()?.getSpawnLibraryEntries() ?? []).map((e) => [e.id, e])
+    );
     const sourceEntries = entries ?? Engine.getEditorMenu()?.getCanonicalSpawnCatalog() ?? [];
     gridSpawnLibrary.setEntries(sourceEntries.map((entry) => {
       // `buildSpawnRequest` only exists on the editor-menu catalog, not on the
@@ -1104,10 +1114,11 @@ metadata: {
           renderData: { meshType: string; color: number; geometry: Record<string, unknown> };
         } | null;
       };
+      const buildRequest = withSpawnRequest.buildSpawnRequest ?? liveById.get(entry.id)?.buildSpawnRequest;
       return {
         ...entry,
         previewRenderData: entry.previewRenderData
-          ?? withSpawnRequest.buildSpawnRequest?.({ x: 0, y: 0, z: 0 })?.renderData
+          ?? buildRequest?.({ x: 0, y: 0, z: 0 })?.renderData
           ?? undefined,
       };
     }));

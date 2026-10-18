@@ -120,6 +120,8 @@ const STYLE = {
     // Below the loading overlay (12000) so the map never covers a build bar, and
     // above the gameplay HUD (7900) so it is not hidden behind a panel.
     'z-index:7950',
+    // Solid backdrop so the map doesn't read as see-through over the world.
+    'background:rgba(8,10,12,0.92)',
     'width:' + MAP_SIZE + 'px',
     'height:' + MAP_SIZE + 'px',
     'border:1px solid rgba(242,208,107,0.38)',

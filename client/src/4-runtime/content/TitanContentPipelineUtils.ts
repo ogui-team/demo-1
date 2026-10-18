@@ -3,6 +3,7 @@ import type { SerializedSceneEntity } from '../editor/SceneSerializationSystem';
 import type { PrefabDefinition } from '../../2-systems/gameplay/systems/spawning/PrefabSystem';
 import type { SpatialCellBounds, SpatialGridSystem } from '../../2-systems/gameplay/systems/physics/SpatialGridSystem';
 import type { Vector3 } from '@engine/1-kernel/core/public-api';
+import { resolvePrefabVisualSource } from '@engine/2-systems/gameplay/systems/assets/PrefabVisualSource';
 
 export function buildWorldStorageKey(name: string): string {
   return `titan_world_${name}`;
@@ -173,25 +174,28 @@ export function buildPrefabRenderData(prefab: PrefabDefinition): {
   color: number;
   geometry: Record<string, unknown>;
 } {
-  if (prefab.compositeMesh?.length) {
-    return {
-      meshType: 'composite',
-      color: prefab.color ?? 0xffffff,
-      geometry: { compositeParts: prefab.compositeMesh },
-    };
+  const visual = resolvePrefabVisualSource(prefab);
+  const color = prefab.color ?? 0xffffff;
+  switch (visual.kind) {
+    case 'model':
+      return {
+        meshType: 'custom',
+        color,
+        geometry: { assetKey: visual.assetKey ?? '' },
+      };
+    case 'composite':
+      return {
+        meshType: 'composite',
+        color,
+        geometry: { compositeParts: visual.compositeParts },
+      };
+    default:
+      return {
+        meshType: 'box',
+        color,
+        geometry: { width: 1, height: 1, depth: 1 },
+      };
   }
-  if (prefab.assetKey) {
-    return {
-      meshType: 'custom',
-      color: prefab.color ?? 0xffffff,
-      geometry: { assetKey: prefab.assetKey },
-    };
-  }
-  return {
-    meshType: 'box',
-    color: prefab.color ?? 0xffffff,
-    geometry: { width: 1, height: 1, depth: 1 },
-  };
 }
 
 export function cloneJson<T>(value: T): T {

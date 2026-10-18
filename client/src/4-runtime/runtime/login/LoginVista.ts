@@ -154,6 +154,16 @@ interface CompositionSpec {
    * monument.
    */
   readonly landmark: boolean;
+  /**
+   * Whether this composition starts at night (dark zenith, dense fog). The main menu
+   * starts at night; the sign-in screen keeps dusk.
+   */
+  readonly nightSky: boolean;
+  /**
+   * Whether this composition has a reflective lake. The lake mirrors the sky and the
+   * terrain. Main menu only.
+   */
+  readonly reflectiveWater: boolean;
   readonly pose: CompositionPose;
 };
 
@@ -178,6 +188,8 @@ const COMPOSITIONS: Readonly<Record<FrontEndBackdropComposition, CompositionSpec
     islandCount: 3,
     innerRadiusMetres: 700,
     landmark: true,
+    nightSky: false,
+    reflectiveWater: false,
     pose: { distanceMetres: 62, heightMetres: 9, lookAtHeightMetres: 24, fovDegrees: 44 },
   },
   mainMenu: {
@@ -185,6 +197,8 @@ const COMPOSITIONS: Readonly<Record<FrontEndBackdropComposition, CompositionSpec
     islandCount: 0,
     innerRadiusMetres: 700,
     landmark: false,
+    nightSky: true,
+    reflectiveWater: true,
     pose: { distanceMetres: 260, heightMetres: 95, lookAtHeightMetres: 40, fovDegrees: 52 },
   },
 };
@@ -192,6 +206,14 @@ const COMPOSITIONS: Readonly<Record<FrontEndBackdropComposition, CompositionSpec
 /** Fog for a 1600 m field. The rim sits ~1.1 km out and must not be an edge. */
 const FOG_COLOR = 0x1b2740;
 const FOG_DENSITY = 0.0016;
+
+/** Night fog is a deep navy so it reads as empty space beyond the far hills,
+ * not as a separate band against the night sky. Matches DayNightCycle's
+ * C_SKY_HORIZON_NIGHT so the sky and fog can't disagree. Kept light enough
+ * that distant terrain on a 1600 m field stays visible instead of vanishing
+ * into black fog. */
+const NIGHT_FOG_COLOR = 0x04060c;
+const NIGHT_FOG_DENSITY = 0.003;
 
 /**
  * The zenith of the sky, and the second stop is the fog colour itself.
@@ -201,6 +223,31 @@ const FOG_DENSITY = 0.0016;
  * backdrop nobody finished. Matching them makes the rim dissolve instead of stop.
  */
 const SKY_ZENITH_COLOR = 0x070c18;
+
+/** The night zenith: near-black, matches DayNightCycle C_SKY_TOP_NIGHT. */
+const NIGHT_ZENITH_COLOR = 0x01020a;
+
+/** The night horizon: dark navy, matches DayNightCycle C_SKY_HORIZON_NIGHT so the
+ * sky gradient is visible against black zenith instead of disappearing into it. */
+const NIGHT_HORIZON_COLOR = 0x04060c;
+
+/**
+ * `?night` / `?day` on the page URL force the backdrop's time of day regardless of the
+ * composition default, so the engine can be started at night (or day) on demand.
+ * Read once at module evaluation; `document` is unavailable in Node/test contexts.
+ */
+function timeOfDayFlagFromUrl(): 'night' | 'day' | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(location.search);
+    if (params.has('day')) return 'day';
+    if (params.has('night')) return 'night';
+    return null;
+  } catch {
+    return null;
+  }
+}
+const TIME_OF_DAY_FORCED = timeOfDayFlagFromUrl();
 
 /**
  * The sky, painted once and reused for the lifetime of the page.
@@ -220,9 +267,11 @@ const SKY_TEXTURE_WIDTH = 8;
 const SKY_TEXTURE_HEIGHT = 256;
 
 let skyTexture: THREE.CanvasTexture | null = null;
+let nightSkyTexture: THREE.CanvasTexture | null = null;
 
-function getSkyTexture(): THREE.CanvasTexture | null {
-  if (skyTexture !== null) return skyTexture;
+function getSkyTexture(zenith: number, horizon: number): THREE.CanvasTexture | null {
+  const cache = zenith === NIGHT_ZENITH_COLOR ? nightSkyTexture : skyTexture;
+  if (cache !== null) return cache;
   if (typeof document === 'undefined') return null;
 
   const canvas = document.createElement('canvas');
@@ -241,16 +290,20 @@ function getSkyTexture(): THREE.CanvasTexture | null {
     colourSpaceAware.colorSpace = 'srgb';
   }
 
-  const zenith = new THREE.Color(SKY_ZENITH_COLOR);
-  const horizon = new THREE.Color(FOG_COLOR);
+  const z = new THREE.Color(zenith);
+  const h = new THREE.Color(horizon);
   const gradient = context.createLinearGradient(0, 0, 0, canvas.height);
-  gradient.addColorStop(0, `#${zenith.getHexString()}`);
-  gradient.addColorStop(1, `#${horizon.getHexString()}`);
+  gradient.addColorStop(0, `#${z.getHexString()}`);
+  gradient.addColorStop(1, `#${h.getHexString()}`);
   context.fillStyle = gradient;
   context.fillRect(0, 0, canvas.width, canvas.height);
   texture.needsUpdate = true;
 
-  skyTexture = texture;
+  if (zenith === NIGHT_ZENITH_COLOR) {
+    nightSkyTexture = texture;
+  } else {
+    skyTexture = texture;
+  }
   return texture;
 }
 
@@ -289,7 +342,7 @@ export class LoginVista {
   private readonly options: LoginVistaOptions;
 
   /** Which picture to build. Read at `start()`, so it must be set before the mode changes. */
-  private composition: FrontEndBackdropComposition = 'login';
+  private composition: FrontEndBackdropComposition = 'mainMenu';
 
   private landscape: ShowcaseLandscape | null = null;
   /** Kept for diagnostics while built; null between builds. See `fieldHeightAt`. */
@@ -573,10 +626,15 @@ export class LoginVista {
     // passes `seed` still gets exactly the landscape it asked for in both pictures.
     const seed = this.options.seed ?? spec.seed;
 
+    // The lake surface: raised above sea level so the reflective water reads as a real
+    // body of water rather than a thin shoreline. Terrain below it colours as silt/shore,
+    // so the lake bed reads correctly instead of cutting holes in the field.
+    const waterLevel = spec.reflectiveWater ? 40 : 0;
+
     const field = createShowcaseField({
       seed,
       sizeMetres: fieldSize,
-      waterLevel: 0,
+      waterLevel,
       // Modest relief on purpose. The demo needed 900 m peaks to read as mountains at
       // 12 km; at 1600 m the same numbers would be cliffs, and a login screen wants
       // the landmark to be the tallest thing in frame.
@@ -589,13 +647,14 @@ export class LoginVista {
     // the shot was a grey wall of intervening hillside and water with the subject behind it.
     // Measuring confirmed both halves: the old pose put the camera 27 m under the surface
     // it was looking across, and no amount of clamping fixes a subject that cannot be seen.
-    const anchor = this.chooseAnchor(field, fieldSize, spec.pose.distanceMetres);
+    const anchor = this.chooseAnchor(field, fieldSize, spec.pose.distanceMetres, waterLevel);
     this.anchor.copy(anchor);
     this.field = field;
     this.landscape = buildShowcaseLandscape(field, {
       segments: this.options.terrainSegments ?? DEFAULTS.terrainSegments,
       rockCount: 220,
       treeCount: 90,
+      reflectiveWater: spec.reflectiveWater,
     });
     this.scene.add(this.landscape.group);
 
@@ -665,8 +724,8 @@ export class LoginVista {
     field: { heightAt: (x: number, z: number) => number },
     fieldSize: number,
     cameraDistance: number,
+    waterLevel: number,
   ): THREE.Vector3 {
-    const WATERLINE = 0;
     const MIN_FREEBOARD_METRES = 3;
     // How far the ground may rise between the two before the pillar is hidden. Small on
     // purpose: this is a portrait shot from 62 m, not a valley vista.
@@ -683,7 +742,7 @@ export class LoginVista {
       for (let iz = 0; iz <= STEPS; iz += 1) {
         const x = (iz / STEPS - 0.5) * span;
         const ground = field.heightAt(x, z);
-        if (ground <= WATERLINE + MIN_FREEBOARD_METRES) continue;
+        if (ground <= waterLevel + MIN_FREEBOARD_METRES) continue;
 
         let clear = true;
         for (let probe = 1; probe <= SIGHTLINE_PROBES; probe += 1) {
@@ -719,16 +778,18 @@ export class LoginVista {
     const group = new THREE.Group();
     group.name = 'login-landmark';
 
+    const night = this.effectiveNight();
+
     const plinth = new THREE.Mesh(
       new THREE.CylinderGeometry(9, 13, 5, 8),
-      new THREE.MeshStandardMaterial({ color: 0x2b3040, roughness: 0.9 }),
+      new THREE.MeshStandardMaterial({ color: night ? 0x141824 : 0x2b3040, roughness: 0.9 }),
     );
     plinth.position.y = 2.5;
     group.add(plinth);
 
     const shaft = new THREE.Mesh(
       new THREE.CylinderGeometry(3.4, 6.2, 34, 8),
-      new THREE.MeshStandardMaterial({ color: 0x39404f, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: night ? 0x1c2434 : 0x39404f, roughness: 0.85 }),
     );
     shaft.position.y = 22;
     group.add(shaft);
@@ -736,16 +797,21 @@ export class LoginVista {
     const core = new THREE.Mesh(
       new THREE.OctahedronGeometry(4.4, 0),
       new THREE.MeshStandardMaterial({
-        color: 0x86e8ff,
-        emissive: 0x2ea8d8,
-        emissiveIntensity: 2.4,
+        color: night ? 0x2a3a5c : 0x86e8ff,
+        emissive: night ? 0x0a142a : 0x2ea8d8,
+        emissiveIntensity: night ? 1.2 : 2.4,
         roughness: 0.3,
       }),
     );
     core.position.y = 44;
     group.add(core);
 
-    const halo = new THREE.PointLight(0x6fd8ff, 3.2, 260, 2);
+    const halo = new THREE.PointLight(
+      night ? 0x2a3a5c : 0x6fd8ff,
+      night ? 0.8 : 3.2,
+      260,
+      2,
+    );
     halo.position.y = 44;
     group.add(halo);
 
@@ -756,12 +822,21 @@ export class LoginVista {
     // The world's own sun does not exist yet, so without a rig every material in this
     // scene renders black. A hemisphere for the ambient fill and one directional for
     // the shape; both are on `ownedLights` and both come off in `stop()`.
-    const hemi = new THREE.HemisphereLight(0x9fc4ff, 0x2a2f3d, 0.85);
+    const night = this.effectiveNight();
+
+    const hemi = new THREE.HemisphereLight(
+      night ? 0x01020a : 0x9fc4ff,
+      night ? 0x04060c : 0x2a2f3d,
+      night ? 0.4 : 0.85,
+    );
     hemi.position.set(0, 400, 0);
     this.scene.add(hemi);
     this.ownedLights.push(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffd9b0, 1.5);
+    const sun = new THREE.DirectionalLight(
+      night ? 0x4a5568 : 0xffd9b0,
+      night ? 0.35 : 1.5,
+    );
     sun.position.set(-320, 260, 180);
     this.scene.add(sun);
     this.ownedLights.push(sun);
@@ -774,7 +849,23 @@ export class LoginVista {
     // would leave the game's own fog object in the graph, which is not the same
     // thing and is very hard to see.
     this.savedFogObject = getFog() !== null;
-    initFog({ color: FOG_COLOR, density: FOG_DENSITY });
+    const night = this.effectiveNight();
+    if (night) {
+      initFog({ color: NIGHT_FOG_COLOR, density: NIGHT_FOG_DENSITY });
+    } else {
+      initFog({ color: FOG_COLOR, density: FOG_DENSITY });
+    }
+  }
+
+  /**
+   * The time of day actually shown: the URL flag (`?night`/`?day`) wins, otherwise the
+   * composition default. Pure so it can be read from `applyFog` and `applySky` without
+   * re-deriving.
+   */
+  private effectiveNight(): boolean {
+    if (TIME_OF_DAY_FORCED === 'night') return true;
+    if (TIME_OF_DAY_FORCED === 'day') return false;
+    return COMPOSITIONS[this.composition].nightSky;
   }
 
   /**
@@ -788,7 +879,10 @@ export class LoginVista {
    * a 8x256 texture on every navigation.
    */
   private applySky(): void {
-    const texture = getSkyTexture();
+    const night = this.effectiveNight();
+    const texture = night
+      ? getSkyTexture(NIGHT_ZENITH_COLOR, NIGHT_HORIZON_COLOR)
+      : getSkyTexture(SKY_ZENITH_COLOR, FOG_COLOR);
     if (texture === null) return;
     this.scene.background = texture;
   }

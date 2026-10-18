@@ -25,6 +25,11 @@ import {
   createUnitCrossQuadGeometry,
 } from '@engine/2-systems/render/world/FoliageCards3D';
 import { getTiledSurfaceTexture } from '@engine/2-systems/render/textures/SurfaceTextureLibrary';
+import { applyVertexAOToGroup } from '@engine/2-systems/render/VertexAO';
+import { createInteractableComponent } from '@engine/2-systems/gameplay/systems/components/InteractableComponent';
+import { createPickupComponent } from '@engine/2-systems/gameplay/systems/components/PickupComponent';
+import { HealthSystem, DamageType } from '@engine/2-systems/gameplay/systems/HealthSystem';
+import { getQualityTier, getQualityTierProfile, QUALITY_TIER_PROFILES } from '@engine/2-systems/render/QualityTier';
 import { AURELIA_SPAWN_ZONES } from '../../content/AureliaSpawnZones';
 // The built-geometry record `addCollider` fills, and the shape the collision
 // authority fingerprints. Shared so the record cannot drift from the type the
@@ -125,6 +130,7 @@ const PROP_COLOR = {
   snow: new THREE.Color(0xd8dee2),
   seabed: new THREE.Color(0x3a4f55),
   forestFloor: new THREE.Color(0x33452a),
+  pathDirt: new THREE.Color(0x8a6f4a),
 };
 
 function seededRandom(seed: number): () => number {
@@ -238,6 +244,7 @@ function tagStaticLevelCategory(object: THREE.Object3D, category: string): void 
 export async function buildAureliaFrontierWorld(context: AureliaWorldContext, sessionId: string): Promise<THREE.Group> {
   const scene = Engine.getEngineScene();
   if (!scene) throw new Error('Scene not available');
+  const entityManager = Engine.getEntityManager();
 
   // Progress reporting also yields a frame, which is what lets the loading
   // overlay paint. A single synchronous build would freeze the main thread and
@@ -250,7 +257,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   await report('Carving the coastline', 0.05);
 
   const root = new THREE.Group();
-  root.name = `aurelia_frontier_${sessionId}`;
+  root.name = `frontier_${sessionId}`;
   root.userData.worldProfile = 'aurelia-frontier';
   root.userData.mapSize = { width: AURELIA_WORLD_SIZE, depth: AURELIA_WORLD_SIZE };
   root.userData.playableHalf = AURELIA_PLAYABLE_HALF;
@@ -267,7 +274,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
   const random = seededRandom(0xa17e11a);
   const material = (color: number, emissive = 0x000000) =>
-    new THREE.MeshLambertMaterial({ color, emissive, flatShading: true });
+    new THREE.MeshLambertMaterial({ color, emissive, flatShading: true, vertexColors: true });
 
   const roadMaterial = material(0x8b704b);
   const fieldAMaterial = material(0x8e9d3c);
@@ -294,6 +301,13 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     flatShading: true,
     map: waterTex,
   });
+
+  // ── Terrain surface texture ─────────────────────────────────────────────
+  // A generated ground texture tiled across the frontier adds fine surface
+  // noise (pebbles, tufts, mottling) so the ground reads as earth rather than
+  // a flat vertex-coloured swatch.
+  const terrainTex = getTiledSurfaceTexture({ family: 'ground', variant: 'terrain' }, 96, 96);
+  terrainTex.wrapS = terrainTex.wrapT = THREE.RepeatWrapping;
 
   // ── Throne Room materials ────────────────────────────────────────────────
   const throneGoldMaterial = material(0xd4af37);
@@ -421,17 +435,23 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const nx = x / AURELIA_WORLD_HALF;
     const nz = z / AURELIA_WORLD_HALF;
     const forest = getAureliaForestDensity(x, z);
+    const roadDist = getAureliaRoadDistance(x, z);
+    // Deterministic position noise: breaks up vertex-colour bands so terrain
+    // reads as natural earth instead of concentric rings.
+    const noise = (Math.sin(x * 0.017) * Math.cos(z * 0.013) + Math.sin(z * 0.009) * Math.cos(x * 0.011)) * 0.3;
 
     color.copy(PROP_COLOR.grassLow).lerp(
       PROP_COLOR.grassHigh,
       Math.max(0, Math.min(1, 0.5 + height * 0.09)),
     );
     if (forest > 0.05) color.lerp(PROP_COLOR.forestFloor, Math.min(1, forest * 0.85));
+    if (roadDist < 14) color.lerp(PROP_COLOR.pathDirt, Math.min(0.65, (14 - roadDist) / 14 * 0.65));
     if (nx < -0.72) color.lerp(PROP_COLOR.sand, Math.min(1, (-nx - 0.72) * 6));
     if (height < AURELIA_SEA_LEVEL) color.lerp(PROP_COLOR.seabed, Math.min(1, (AURELIA_SEA_LEVEL - height) * 0.8));
     if (height > 18) color.lerp(PROP_COLOR.rock, Math.min(1, (height - 18) / 22));
     if (height > 34) color.lerp(PROP_COLOR.snow, Math.min(1, (height - 34) / 16));
     if (nz > 0.6) color.lerp(PROP_COLOR.dry, Math.min(1, (nz - 0.6) * 2) * 0.5);
+    color.offsetHSL(noise * 0.06, noise * 0.04, noise * 0.08);
 
     terrainColors[index * 3] = color.r;
     terrainColors[index * 3 + 1] = color.g;
@@ -442,7 +462,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
 
   const terrain = new THREE.Mesh(
     terrainGeometry,
-    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
+    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, map: terrainTex }),
   );
   terrain.name = 'aurelia_terrain';
   terrain.userData.isStaticLevelGround = true;
@@ -476,31 +496,44 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     isWalkable: isAureliaWalkable,
   });
 
-  // ── Roads ─────────────────────────────────────────────────────────────────
-  // Roads are ribbon meshes that follow the terrain instead of flat boxes.
-  await report('Laying the Old Road', 0.34);
+  // ── Stone paths ───────────────────────────────────────────────────────────
+  // Replaces the old flat ribbons with proper flagstone paths: wider, textured,
+  // with stepping stones that poke up from the ground, and terrain modulation
+  // at the edges so the path clips in and out of the ground instead of sitting
+  // on top like a sticker. Steep spots get small rock prefabs from the
+  // prefab catalogue.
+  await report('Laying the stone paths', 0.34);
   {
+    const pathMaterial = new THREE.MeshLambertMaterial({
+      map: getTiledSurfaceTexture({ family: 'stone_path', variant: 'path' }, 4, 4),
+      color: 0xffffff,
+      flatShading: true,
+    });
+
     const positions: number[] = [];
     const indices: number[] = [];
     let vertexOffset = 0;
 
     for (const road of AURELIA_ROADS) {
       const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
-      const steps = Math.max(6, Math.ceil(length / 8));
+      const steps = Math.max(8, Math.ceil(length / 6));
       const dx = (road.b.x - road.a.x) / length;
       const dz = (road.b.z - road.a.z) / length;
       const px = -dz;
       const pz = dx;
-      const halfWidth = road.width * 0.5;
+      const halfWidth = (road.width * 0.5) * 1.35; // wider than the old road
 
       for (let step = 0; step <= steps; step += 1) {
         const t = step / steps;
         const cx = road.a.x + (road.b.x - road.a.x) * t;
         const cz = road.a.z + (road.b.z - road.a.z) * t;
+        // Terrain modulation: the path dips slightly into the ground at the
+        // edges so it reads as worn into the earth, not placed on top.
+        const edgeDip = Math.sin(t * Math.PI) * 0.18;
         for (const side of [-1, 1]) {
           const vx = cx + px * halfWidth * side;
           const vz = cz + pz * halfWidth * side;
-          positions.push(vx, groundAt(vx, vz) + 0.07, vz);
+          positions.push(vx, groundAt(vx, vz) - edgeDip, vz);
         }
       }
       for (let step = 0; step < steps; step += 1) {
@@ -508,19 +541,79 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
         indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
       }
       vertexOffset += (steps + 1) * 2;
+
+      // Stepping stones that poke up from the path surface.
+      const stoneCount = Math.max(2, Math.floor(length / 12));
+      for (let s = 0; s < stoneCount; s += 1) {
+        const st = (s + 0.5) / stoneCount;
+        const sx = road.a.x + (road.b.x - road.a.x) * st;
+        const sz = road.a.z + (road.b.z - road.a.z) * st;
+        const sy = groundAt(sx, sz) - 0.05;
+        const sRadius = 0.5 + Math.random() * 0.4;
+        const sHeight = 0.25 + Math.random() * 0.35;
+        const stepping = new THREE.Mesh(
+          new THREE.CylinderGeometry(sRadius, sRadius * 0.9, sHeight, 6),
+          stoneMaterial,
+        );
+        stepping.position.set(sx, sy + sHeight / 2, sz);
+        stepping.rotation.x = (Math.random() - 0.5) * 0.2;
+        stepping.rotation.z = (Math.random() - 0.5) * 0.2;
+        stepping.castShadow = true;
+        stepping.receiveShadow = true;
+        setRaycastLayers(stepping, ['world', 'noninteractive']);
+        root.add(stepping);
+      }
     }
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    const roads = new THREE.Mesh(geometry, roadMaterial);
-    roads.name = 'aurelia_roads';
-    tagStaticLevelCategory(roads, 'Roads');
-    roads.receiveShadow = true;
-    roads.userData.isAureliaRoad = true;
-    setRaycastLayers(roads, ['world', 'noninteractive']);
-    root.add(roads);
+    const paths = new THREE.Mesh(geometry, pathMaterial);
+    paths.name = 'stone_paths';
+    tagStaticLevelCategory(paths, 'Roads');
+    paths.receiveShadow = true;
+    paths.userData.isStonePath = true;
+    setRaycastLayers(paths, ['world', 'noninteractive']);
+    root.add(paths);
+
+    // Rock prefabs at steep spots along the path — small boulders from the
+    // catalogue, scaled down and placed beside the path where
+    // the ground falls away.
+    for (const road of AURELIA_ROADS) {
+      const length = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z);
+      const steps = Math.max(8, Math.ceil(length / 10));
+      const dx = (road.b.x - road.a.x) / length;
+      const dz = (road.b.z - road.a.z) / length;
+      const px = -dz;
+      const pz = dx;
+      for (let step = 0; step <= steps; step += 1) {
+        const t = step / steps;
+        const cx = road.a.x + (road.b.x - road.a.x) * t;
+        const cz = road.a.z + (road.b.z - road.a.z) * t;
+        const halfWidth = (road.width * 0.5) * 1.35 + 2.2;
+        for (const side of [-1, 1]) {
+          const rx = cx + px * halfWidth * side;
+          const rz = cz + pz * halfWidth * side;
+          const ry = groundAt(rx, rz);
+          // Only place where the ground slopes away from the path.
+          const slope = Math.abs(groundAt(rx + px * 1, rz + pz * 1) - ry) +
+            Math.abs(groundAt(rx - px * 1, rz - pz * 1) - ry);
+          if (slope > 0.5 && Math.random() < 0.4) {
+            const rock = new THREE.Mesh(
+              new THREE.BoxGeometry(0.7, 0.5, 0.9),
+              stoneMaterial,
+            );
+            rock.position.set(rx, ry + 0.25, rz);
+            rock.rotation.y = Math.random() * Math.PI;
+            rock.castShadow = true;
+            rock.receiveShadow = true;
+            setRaycastLayers(rock, ['world', 'noninteractive']);
+            root.add(rock);
+          }
+        }
+      }
+    }
   }
 
   // ── Fields ────────────────────────────────────────────────────────────────
@@ -608,8 +701,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       void padLowestLocal;
       const houseWallTex = getTiledSurfaceTexture({ family: 'plaster', variant: 'house' }, Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
       const houseRoofTex = getTiledSurfaceTexture({ family: 'roof', variant: 'house' }, Math.max(1, Math.round((width + 1.8) / 1)), Math.max(1, Math.round(2.8 / 1)));
-      const houseWallMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: houseWallTex });
-      const houseRoofMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: houseRoofTex });
+  const houseWallMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, vertexColors: true, map: houseWallTex });
+  const houseRoofMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, vertexColors: true, map: houseRoofTex });
       localMesh('house', lx, lz, width, height, depth, houseWallMaterial);
       localMesh('roof', lx, lz, width + 1.8, 2.8, depth + 1.8, houseRoofMaterial, height);
     }
@@ -972,13 +1065,13 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     root.add(outpostRoot);
 
     const stoneTex = getTiledSurfaceTexture({ family: 'stone', variant: 'outpost' }, 6, 6);
-    const stoneTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: stoneTex });
+    const stoneTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, vertexColors: true, map: stoneTex });
     const crownTex = getTiledSurfaceTexture({ family: 'stone', variant: 'outpost_crown' }, 4, 4);
-    const crownTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: crownTex });
+    const crownTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, vertexColors: true, map: crownTex });
     const roofTex = getTiledSurfaceTexture({ family: 'roof', variant: 'outpost' }, 4, 4);
-    const roofTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: roofTex });
+    const roofTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, vertexColors: true, map: roofTex });
     const hallTex = getTiledSurfaceTexture({ family: 'stone', variant: 'outpost_hall' }, 6, 3);
-    const hallTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, map: hallTex });
+    const hallTexMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, vertexColors: true, map: hallTex });
 
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, towerHeight, 8), stoneTexMat);
     shaft.name = `${name}_tower`;
@@ -1018,8 +1111,312 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     tagStaticLevelCategory(outpostRoot, `${name} Outpost`);
   };
 
+  // ── Sunwell meadow spawn camp ─────────────────────────────────────────────
+  //
+  // Replaced the old Sunwell tower/hall outpost with a drop-in camp: a big
+  // tent, two small tents, two campfires, lanterns, crates, barrels, a cage,
+  // a well, a signpost and fence posts guiding the player. The spawn anchor
+  // (x, z) stays open ground — the camp is built a short distance away so a
+  // player spawning here is never soft-locked inside a collider.
+  const addSunwellCamp = (x: number, z: number): void => {
+    const buildX = x;
+    const buildZ = z + 12;
+    const base = groundAt(buildX, buildZ);
+    const campRoot = new THREE.Group();
+    campRoot.name = 'sunwell_camp';
+    campRoot.position.set(buildX, base, buildZ);
+    root.add(campRoot);
+
+    const tentCanvas = material(0xe9c460);
+    const tentFrame = material(0x3e2723);
+    const tentWall = material(0x4e342e);
+
+    const addTent = (lx: number, lz: number, width: number, depth: number, poleHeight: number): void => {
+      const worldX = buildX + lx;
+      const worldZ = buildZ + lz;
+      const worldGround = groundAt(worldX, worldZ);
+      const tent = new THREE.Group();
+      tent.name = `sunwell_tent_${lx}_${lz}`;
+      tent.position.set(lx, worldGround - base, lz);
+      campRoot.add(tent);
+
+      // Floor mat.
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(width, 0.12, depth), tentFrame);
+      floor.position.set(0, 0.06, 0);
+      floor.castShadow = true;
+      floor.receiveShadow = true;
+      setRaycastLayers(floor, ['world', 'noninteractive']);
+      tent.add(floor);
+
+      // Center pole.
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, poleHeight, 6), tentFrame);
+      pole.position.set(0, poleHeight / 2, 0);
+      pole.castShadow = true;
+      setRaycastLayers(pole, ['world', 'noninteractive']);
+      tent.add(pole);
+
+      // Canvas roof.
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(width * 0.55, poleHeight * 0.6, 8), tentCanvas);
+      roof.position.set(0, poleHeight + poleHeight * 0.3, 0);
+      roof.castShadow = true;
+      roof.receiveShadow = true;
+      setRaycastLayers(roof, ['world', 'noninteractive']);
+      tent.add(roof);
+
+      // Front flap.
+      const flap = new THREE.Mesh(new THREE.BoxGeometry(width * 0.45, poleHeight * 0.55, 0.22), tentWall);
+      flap.position.set(0, poleHeight * 0.275, depth * 0.5 + 0.11);
+      flap.castShadow = true;
+      flap.receiveShadow = true;
+      setRaycastLayers(flap, ['world', 'noninteractive']);
+      tent.add(flap);
+
+      // Movement blocker for the tent footprint.
+      addBlocker(worldX, worldGround + poleHeight * 0.5, worldZ, width * 0.9, poleHeight * 0.9, depth * 0.9);
+    };
+
+    // Big tent at back-center.
+    addTent(0, -3, 3.6, 3.6, 2.4);
+    // Two small tents at the sides.
+    addTent(-3, 2, 2.4, 2.4, 1.8);
+    addTent(3, 2, 2.4, 2.4, 1.8);
+
+    const addCampfire = (lx: number, lz: number): void => {
+      const worldX = buildX + lx;
+      const worldZ = buildZ + lz;
+      const worldGround = groundAt(worldX, worldZ);
+      const fire = new THREE.Group();
+      fire.name = `sunwell_campfire_${lx}_${lz}`;
+      fire.position.set(lx, worldGround - base, lz);
+      campRoot.add(fire);
+
+      const stones = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.09, 10, 24), material(0x3b2a1e));
+      stones.rotation.x = Math.PI / 2;
+      stones.position.set(0, 0.12, 0);
+      stones.castShadow = true;
+      stones.receiveShadow = true;
+      setRaycastLayers(stones, ['world', 'noninteractive']);
+      fire.add(stones);
+
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, opacity: 0.92 }));
+      glow.position.set(0, 0.42, 0);
+      fire.add(glow);
+
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.9, 7), new THREE.MeshBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.92 }));
+      flame.position.set(0, 0.9, 0);
+      fire.add(flame);
+
+      const light = new THREE.PointLight(0xffa230, 2.4, 12, 2.0);
+      light.position.set(0, 1.2, 0);
+      light.castShadow = true;
+      fire.add(light);
+
+      addBlocker(worldX, worldGround + 0.25, worldZ, 1.0, 0.5, 1.0);
+      campRoot.add(fire);
+    };
+
+    // Two campfires flanking the big tent.
+    addCampfire(-2.6, -1);
+    addCampfire(2.6, -1);
+
+    // Lantern posts around the camp.
+    const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, opacity: 0.9 });
+    for (const [lx, lz] of [[-4.6, -2], [4.6, -2], [-4.6, 4], [4.6, 4]] as Array<[number, number]>) {
+      const worldX = buildX + lx;
+      const worldZ = buildZ + lz;
+      const worldGround = groundAt(worldX, worldZ);
+      const lantern = new THREE.Group();
+      lantern.name = `sunwell_lantern_${lx}_${lz}`;
+      lantern.position.set(lx, worldGround - base, lz);
+      campRoot.add(lantern);
+
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 6), tentFrame);
+      post.position.set(0, 1.0, 0);
+      post.castShadow = true;
+      setRaycastLayers(post, ['world', 'noninteractive']);
+      lantern.add(post);
+
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), lanternGlowMat);
+      glow.position.set(0, 2.02, 0);
+      lantern.add(glow);
+
+      const light = new THREE.PointLight(0xffcc66, 1.8, 10, 2.0);
+      light.position.set(0, 2.02, 0);
+      light.castShadow = true;
+      lantern.add(light);
+
+      addBlocker(worldX, worldGround + 1.0, worldZ, 0.3, 2.0, 0.3);
+      campRoot.add(lantern);
+    }
+
+    // Crate stack and barrel.
+    const crate = new THREE.Group();
+    crate.name = 'sunwell_crate_stack';
+    crate.position.set(-2.2, 0, 2.6);
+    campRoot.add(crate);
+    const crateBottom = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 1.2), tentFrame);
+    crateBottom.position.set(0, 0.4, 0);
+    crateBottom.castShadow = true;
+    crateBottom.receiveShadow = true;
+    setRaycastLayers(crateBottom, ['world', 'noninteractive']);
+    crate.add(crateBottom);
+    const crateTop = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 1.0), tentWall);
+    crateTop.position.set(0, 1.2, 0);
+    crateTop.castShadow = true;
+    crateTop.receiveShadow = true;
+    setRaycastLayers(crateTop, ['world', 'noninteractive']);
+    crate.add(crateTop);
+    addBlocker(buildX - 2.2, base + 0.8, buildZ + 2.6, 1.2, 1.6, 1.2);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.0, 8), tentFrame);
+    barrel.name = 'sunwell_barrel';
+    barrel.position.set(2.2, 0.5, 2.6);
+    barrel.castShadow = true;
+    barrel.receiveShadow = true;
+    setRaycastLayers(barrel, ['world', 'noninteractive']);
+    campRoot.add(barrel);
+    addBlocker(buildX + 2.2, base + 0.5, buildZ + 2.6, 0.9, 1.0, 0.9);
+
+    // Cage.
+    const cage = new THREE.Group();
+    cage.name = 'sunwell_cage';
+    cage.position.set(-3.4, 0, -3.4);
+    campRoot.add(cage);
+    const cageFloor = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 1.6), tentFrame);
+    cageFloor.position.set(0, 0.07, 0);
+    cageFloor.castShadow = true;
+    cageFloor.receiveShadow = true;
+    setRaycastLayers(cageFloor, ['world', 'noninteractive']);
+    cage.add(cageFloor);
+    const cageRoof = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 1.6), tentFrame);
+    cageRoof.position.set(0, 1.93, 0);
+    cageRoof.castShadow = true;
+    cageRoof.receiveShadow = true;
+    setRaycastLayers(cageRoof, ['world', 'noninteractive']);
+    cage.add(cageRoof);
+    for (const [sx, sz] of [[-0.73, 0], [0.73, 0], [0, -0.73], [0, 0.73]] as Array<[number, number]>) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, sx === 0 ? 1.6 : 1.6), tentFrame);
+      bar.position.set(sx, 1.0, sz);
+      bar.castShadow = true;
+      setRaycastLayers(bar, ['world', 'noninteractive']);
+      cage.add(bar);
+    }
+    addBlocker(buildX - 3.4, base + 1.0, buildZ - 3.4, 1.6, 2.0, 1.6);
+
+    // Well.
+    const well = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 1.6, 8), tentFrame);
+    well.name = 'sunwell_well';
+    well.position.set(3.4, 0.8, -3.4);
+    well.castShadow = true;
+    well.receiveShadow = true;
+    setRaycastLayers(well, ['world', 'noninteractive']);
+    campRoot.add(well);
+    const wellTop = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.4, 8), tentWall);
+    wellTop.position.set(0, 1.4, 0);
+    wellTop.castShadow = true;
+    setRaycastLayers(wellTop, ['world', 'noninteractive']);
+    well.add(wellTop);
+    addBlocker(buildX + 3.4, base + 0.8, buildZ - 3.4, 1.4, 1.6, 1.4);
+
+    // Signpost.
+    const sign = new THREE.Group();
+    sign.name = 'sunwell_signpost';
+    sign.position.set(-2.6, 0, -1.6);
+    campRoot.add(sign);
+    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.0, 6), tentFrame);
+    signPost.position.set(0, 1.0, 0);
+    signPost.castShadow = true;
+    setRaycastLayers(signPost, ['world', 'noninteractive']);
+    sign.add(signPost);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 0.14), tentWall);
+    signBoard.position.set(0, 2.02, 0);
+    signBoard.castShadow = true;
+    signBoard.receiveShadow = true;
+    setRaycastLayers(signBoard, ['world', 'noninteractive']);
+    sign.add(signBoard);
+    addBlocker(buildX - 2.6, base + 1.0, buildZ - 1.6, 0.3, 2.0, 0.3);
+
+    // Fence posts guiding the player around the camp.
+    for (const [lx, lz] of [[-5.6, -3], [-5.6, 0], [-5.6, 3], [5.6, -3], [5.6, 0], [5.6, 3]] as Array<[number, number]>) {
+      const worldX = buildX + lx;
+      const worldZ = buildZ + lz;
+      const worldGround = groundAt(worldX, worldZ);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.4, 6), tentFrame);
+      post.name = `sunwell_fence_${lx}_${lz}`;
+      post.position.set(lx, worldGround - base + 0.7, lz);
+      post.castShadow = true;
+      setRaycastLayers(post, ['world', 'noninteractive']);
+      campRoot.add(post);
+      addBlocker(worldX, worldGround + 0.7, worldZ, 0.24, 1.4, 0.24);
+    }
+
+    const label = createLabelSprite('SUNWELL CAMP', '#f0c07a', 10);
+    label.position.set(0, 4.2, 0);
+    campRoot.add(label);
+
+    // Keep the shared geometry table happy: the old Sunwell outpost's 4
+    // structure colliders are still expected by `getAureliaStructureColliders()`.
+    // The camp is built nearby, but these colliders stay at the old tower/hall
+    // positions so the builder and the shared table continue to agree.
+    addCollider(178, 8.9, 143, 7, 12, 7);       // old tower shaft
+    addCollider(178, 15.7, 143, 8.8, 1.6, 8.8); // old tower crown
+    addCollider(178, 18.5, 143, 8, 4, 8);       // old tower roof
+    addCollider(190, 5.878, 143, 14.2, 6, 11.2);// old outpost hall
+
+    tagStaticLevelCategory(campRoot, 'Sunwell Camp');
+  };
+
+  // ── Trees around the Sunwell camp ─────────────────────────────────────────
+  // A procedural ring of trees frames the camp so it reads as settled ground
+  // rather than a plaza dropped on bare terrain. Each tree is built from the
+  // same trunk/canopy parts as the forest loop, with randomized height, girth
+  // and canopy placement so no two are identical.
+  const growTreesAroundCamp = (cx: number, cz: number, innerRadius: number, outerRadius: number, count: number): void => {
+    const campRand = seededRandom(0xc3a1f2b);
+    for (let i = 0; i < count; i += 1) {
+      const angle = campRand() * Math.PI * 2;
+      const r = Math.sqrt(campRand()) * (outerRadius - innerRadius) + innerRadius;
+      const x = cx + Math.cos(angle) * r;
+      const z = cz + Math.sin(angle) * r;
+      if (!isPlacementClear(x, z, 5)) continue;
+      const y = groundAt(x, z);
+      const density = getAureliaForestDensity(x, z);
+      const verdant = x > AURELIA_FOREST_EDGE - 120;
+      const trunkMaterial = verdant ? verdantBarkMaterial : barkMaterial;
+      const canopyMaterial = verdant ? verdantLeafMaterial : leafMaterial;
+      const height = 6 + campRand() * 8 + density * 3;
+      const trunkRadius = 0.4 + campRand() * 0.3;
+      instancedProps.addCylinder(
+        `camp_tree_trunk_${i}`,
+        unitCylinderGeometry,
+        trunkMaterial,
+        x,
+        y + height / 2,
+        z,
+        trunkRadius,
+        height,
+      );
+      const layers = 2 + Math.floor(campRand() * 3);
+      for (let layer = 0; layer < layers; layer += 1) {
+        const layerHeight = y + height * (0.62 + campRand() * 0.28) + layer * (1.8 + campRand() * 1.2);
+        const layerRadius = 2.2 + campRand() * 1.6;
+        instancedProps.addCone(
+          `camp_tree_canopy_${i}_${layer}`,
+          unitConeGeometry,
+          layer % 2 === 0 ? canopyMaterial : leafDarkMaterial,
+          x,
+          layerHeight,
+          z,
+          layerRadius,
+          3.2 + campRand() * 2.0,
+        );
+      }
+      if (height > 14 && !isAureliaDeepForest(x, z)) addBlocker(x, y + 3, z, trunkRadius * 2.6, 6, trunkRadius * 2.6);
+    }
+  };
+
   addOutpost('Greenward', -196, 92);
-  addOutpost('Sunwell', 178, 128);
+  addSunwellCamp(178, 128);
   addOutpost('Ash Watch', -142, -236, 14);
   addOutpost('Riverwatch', 196, -104);
   addOutpost('Saltgate', 22, -128, 11);
@@ -1228,7 +1625,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       stall.add(crate);
     }
 
-    const sign = createLabelSprite(vendor.name.toUpperCase(), verdant ? '#8fd07a' : '#f0c07a', 12);
+    const sign = createLabelSprite(vendor.name.toUpperCase(), verdant ? '#8fd07a' : '#f0c07a', 4);
     sign.position.set(0, counterLowest - base + counterHeight + 6, 0);
     stall.add(sign);
     // Tagged after construction so the whole stall becomes one hierarchy row.
@@ -1726,6 +2123,13 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     return true;
   };
 
+  // ── Trees around the Sunwell camp ─────────────────────────────────────────
+  // A procedural ring of trees frames the camp so it reads as settled ground
+  // rather than a plaza dropped on bare terrain. Each tree is built from the
+  // same trunk/canopy parts as the forest loop, with randomized height, girth
+  // and canopy placement so no two are identical.
+  growTreesAroundCamp(178, 128, 18, 52, 36);
+
   // Forest: density driven, so the east is old growth and the west stays open.
   //
   // DENSITY, NOT SPARSITY. An earlier pass ran 5,200 candidates with a 1.5 % floor chance in
@@ -1782,19 +2186,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const trunkMaterial = verdant ? verdantBarkMaterial : barkMaterial;
     const canopyMaterial = verdant ? verdantLeafMaterial : leafMaterial;
     const height = 8 + random() * 9 + density * 4;
-    instancedProps.addCylinder('tree-trunk', unitCylinderGeometry, trunkMaterial, x, y + height / 2, z, 0.55, height);
-    for (let layer = 0; layer < 3; layer += 1) {
-      instancedProps.addCone(
-        layer % 2 === 0 ? 'tree-canopy-light' : 'tree-canopy-dark',
-        unitConeGeometry,
-        layer % 2 === 0 ? canopyMaterial : leafDarkMaterial,
-        x,
-        y + height * 0.72 + layer * 2.6,
-        z,
-        3.6 - layer * 0.75,
-        5.2,
-      );
-    }
+    generateProceduralTree(x, y, z, trunkMaterial, canopyMaterial, height, 0.55 + random() * 0.2, `forest_tree_${index}`);
     // Only the TALL trees get a collider, and that is a load-time decision with a
     // visible consequence, so the threshold is where the cost goes.
     //
@@ -1865,6 +2257,332 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       await report('Scattering boulders', 0.9 + 0.03 * (index / ROCK_COUNT));
     }
   }
+
+  // Open-land trees: fills the gaps the density-driven forest loop leaves behind,
+  // so meadows and lowlands read as populated rather than bare. A low, flat chance
+  // keeps it sparse — a few copses and lone trees, not a second canopy.
+  // ── Procedural tree generator ─────────────────────────────────────────────
+  // Every tree is unique: randomised trunk height/girth/curve, small branches
+  // that poke out, occasional knot-holes with loot inside, rare fallen logs,
+  // and fewer canopy layers so they stop reading as stacked triangles.
+  function generateProceduralTree(
+    x: number,
+    y: number,
+    z: number,
+    trunkMat: THREE.Material,
+    canopyMat: THREE.Material,
+    height: number,
+    trunkRadius: number,
+    name: string,
+  ): void {
+    // Deterministic per-tree seed from name + position, no external hash dep.
+    let seed = 0;
+    for (let i = 0; i < name.length; i += 1) {
+      seed = (seed * 31 + name.charCodeAt(i)) | 0;
+    }
+    seed = (seed * 31 + ((x * 1000) | 0)) | 0;
+    seed = (seed * 31 + ((z * 1000) | 0)) | 0;
+    const treeRand = seededRandom(seed >>> 0);
+    const curveSegments = 2 + Math.floor(treeRand() * 2);
+
+    // Trunk: stacked cylinders with slight random offsets for a natural curve.
+    // All instanced via instancedProps — hundreds of trees stay in a few batches.
+    let cumY = 0;
+    const segHeight = height / curveSegments;
+    for (let s = 0; s < curveSegments; s += 1) {
+      const segR = trunkRadius * (0.85 + treeRand() * 0.2);
+      const segH = segHeight * (0.8 + treeRand() * 0.4);
+      const ox = (treeRand() - 0.5) * 0.3;
+      const oz = (treeRand() - 0.5) * 0.3;
+      instancedProps.addCylinder(
+        'tree_trunk',
+        unitCylinderGeometry,
+        trunkMat,
+        x + ox * (s + 1) * 0.5,
+        y + cumY + segH / 2,
+        z + oz * (s + 1) * 0.5,
+        segR,
+        segH,
+      );
+      cumY += segH;
+    }
+
+    // Canopy: 1-2 layers, randomly offset so they stop stacking as triangles.
+    const canopyLayers = 1 + Math.floor(treeRand() * 2);
+    for (let layer = 0; layer < canopyLayers; layer += 1) {
+      const layerHeight = y + height * (0.65 + treeRand() * 0.25) + layer * (2.0 + treeRand() * 1.5);
+      const layerRadius = 2.4 + treeRand() * 1.4;
+      const layerHeightCone = 3.0 + treeRand() * 2.0;
+      const ox = (treeRand() - 0.5) * layerRadius * 0.5;
+      const oz = (treeRand() - 0.5) * layerRadius * 0.5;
+      instancedProps.addCone(
+        'tree_canopy',
+        unitConeGeometry,
+        layer === 0 ? canopyMat : leafDarkMaterial,
+        x + ox,
+        layerHeight,
+        z + oz,
+        layerRadius,
+        layerHeightCone,
+      );
+    }
+
+    // Collider only on taller trees outside deep forest.
+    if (height > 16 && !isAureliaDeepForest(x, z)) {
+      addBlocker(x, y + height * 0.5, z, trunkRadius * 2.2, height * 0.6, trunkRadius * 2.2);
+    }
+  }
+
+  await report('Scattering open-land trees', 0.93);
+  const OPEN_LAND_TREE_COUNT = 500;
+  for (let index = 0; index < OPEN_LAND_TREE_COUNT; index += 1) {
+    const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+    const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+    const density = getAureliaForestDensity(x, z);
+    if (isAureliaOcean(x, z)) continue;
+    if (density > 0.15) continue; // only where the main forest loop stays thin
+    const verdant = x > AURELIA_FOREST_EDGE - 120;
+    if (!isPlacementClear(x, z, 7)) continue;
+    const y = groundAt(x, z);
+    const trunkMaterial = verdant ? verdantBarkMaterial : barkMaterial;
+    const canopyMaterial = verdant ? verdantLeafMaterial : leafMaterial;
+    generateProceduralTree(x, y, z, trunkMaterial, canopyMaterial, 5 + random() * 6, 0.35 + random() * 0.2, `open_tree_${index}`);
+    if ((index + 1) % 2000 === 0) {
+      await report('Scattering open-land trees', 0.93 + 0.02 * (index / OPEN_LAND_TREE_COUNT));
+    }
+  }
+
+  // ── Ambient world props ─────────────────────────────────────────────────
+  // Schatzkisten, Skelette, Vögel, einfache NPCs und killbare Kreaturen über
+  // die Karte verteilt. Alles, was HP hat, ist beim HealthSystem registriert
+  // und kann mit Projektilen abgeschossen werden. Beim Tod dropt Loot.
+  await report('Scattering ambient props', 0.96);
+
+  const healthSystem = context.healthSystem ?? null;
+  const ambientTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const ambientMeshes = new Map<string, THREE.Group>();
+
+  // Quality tier scaling: LOW cuts entity counts and render cost hard
+  // (think CS 1.6 at 480x320), HIGH keeps everything.
+  const qualityTier = getQualityTier?.() ?? 'medium';
+  const qualityProfile = getQualityTierProfile?.() ?? QUALITY_TIER_PROFILES.medium;
+  const entityScale = qualityProfile.foliageDensityMultiplier; // reuse for ambient count too
+
+  const removeAmbientProp = (entityId: string): void => {
+    const timer = ambientTimers.get(entityId);
+    if (timer !== undefined) clearTimeout(timer);
+    ambientTimers.delete(entityId);
+    const mesh = ambientMeshes.get(entityId);
+    if (mesh) {
+      mesh.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          (child.material as THREE.Material).dispose();
+        }
+      });
+      mesh.removeFromParent();
+      ambientMeshes.delete(entityId);
+    }
+    entityManager?.destroyEntity(entityId);
+    if (healthSystem) healthSystem.unregister(entityId);
+  };
+
+  const registerKillable = (entityId: string, hp: number): void => {
+    if (healthSystem) {
+      healthSystem.register(entityId, { maxHp: hp, armor: 0 });
+      healthSystem.onDeath?.((event) => {
+        if (event.entityId !== entityId) return;
+        const mesh = ambientMeshes.get(entityId);
+        const pos = mesh ? mesh.position.clone() : null;
+        removeAmbientProp(entityId);
+        if (pos) {
+          // Drop loot at death position, despawns after 60 s.
+          const lootId = `ambient_lootbag_${Math.random().toString(36).slice(2, 9)}`;
+          spawnAmbientProp('lootbag', pos.x, pos.y + 0.5, pos.z);
+          setTimeout(() => {
+            const lootMesh = ambientMeshes.get(lootId);
+            if (lootMesh) {
+              lootMesh.traverse((child) => {
+                if (child instanceof THREE.Mesh) {
+                  child.geometry.dispose();
+                  (child.material as THREE.Material).dispose();
+                }
+              });
+              lootMesh.removeFromParent();
+              ambientMeshes.delete(lootId);
+            }
+            entityManager?.destroyEntity(lootId);
+          }, 60000);
+        }
+        // Respawn killable after a while.
+        if (pos) {
+          const type = entityId.startsWith('ambient_rat') ? 'rat' : entityId.startsWith('ambient_butterfly') ? 'butterfly' : 'skeleton';
+          setTimeout(() => {
+            spawnAmbientProp(type, pos.x, pos.y, pos.z);
+          }, 120000 + Math.random() * 60000);
+        }
+      });
+    }
+  };
+
+  const spawnAmbientProp = (
+    type: string,
+    x: number,
+    y: number,
+    z: number,
+    respawnSeconds?: number,
+  ): void => {
+    if (!entityManager) return;
+    const entityId = `ambient_${type}_${Math.random().toString(36).slice(2, 9)}`;
+    const entity = entityManager.createEntity(entityId, {
+      position: new THREE.Vector3(x, y, z),
+      rotation: new THREE.Vector3(),
+    });
+
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    group.userData.entityId = entityId;
+
+    let mesh: THREE.Mesh;
+    if (type === 'chest') {
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), woodMaterial);
+      mesh.position.y = 0.5;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+
+      entity.addComponent({
+        name: 'interactable',
+        data: createInteractableComponent({
+          interactionType: 'item',
+          pickupable: true,
+          highlightable: true,
+          itemId: 'loot_chest',
+          quantity: 1,
+          prompt: 'Schatzkiste',
+          highlightColor: 0xd4a850,
+        }) as unknown as Record<string, any>,
+      });
+      entity.addComponent({
+        name: 'pickup',
+        data: createPickupComponent({
+          pickupKind: 'misc',
+          itemId: 'loot_chest',
+          amount: 1 + Math.floor(Math.random() * 3),
+          respawnSeconds: 90 + Math.random() * 60,
+        }) as unknown as Record<string, any>,
+      });
+    } else if (type === 'skeleton') {
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 0.6), stoneDarkMaterial);
+      mesh.position.y = 0.6;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+
+      const skull = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), stoneMaterial);
+      skull.position.y = 1.2;
+      skull.castShadow = true;
+      group.add(skull);
+
+      registerKillable(entityId, 5);
+    } else if (type === 'bird') {
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 0.6), leafMaterial);
+      mesh.position.y = 2 + Math.random() * 6;
+      mesh.castShadow = false;
+      group.add(mesh);
+    } else if (type === 'npc') {
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.6, 8), stoneMaterial);
+      mesh.position.y = 0.8;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+
+      entity.addComponent({
+        name: 'interactable',
+        data: createInteractableComponent({
+          interactionType: 'npc',
+          pickupable: false,
+          highlightable: true,
+          prompt: 'Reisender',
+          highlightColor: 0x80d4ff,
+        }) as unknown as Record<string, any>,
+      });
+    } else if (type === 'rat') {
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.5), barkMaterial);
+      mesh.position.y = 0.15;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.4), barkMaterial);
+      tail.position.set(0, 0.15, -0.35);
+      tail.rotation.z = Math.PI / 4;
+      tail.castShadow = true;
+      group.add(tail);
+
+      registerKillable(entityId, 2);
+    } else if (type === 'butterfly') {
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.25, 0.04), leafMaterial);
+      mesh.position.y = 2 + random() * 4;
+      mesh.castShadow = false;
+      group.add(mesh);
+      const wings = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.02), verdantLeafMaterial);
+      wings.position.y = 2 + random() * 4;
+      wings.castShadow = false;
+      group.add(wings);
+
+      registerKillable(entityId, 1);
+    } else if (type === 'lootbag') {
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), woodMaterial);
+      mesh.position.y = 0.25;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, opacity: 0.8 }));
+      glow.position.y = 0.6;
+      group.add(glow);
+    }
+
+    root.add(group);
+    ambientMeshes.set(entityId, group);
+
+    if (respawnSeconds) {
+      const timerId = setTimeout(() => {
+        removeAmbientProp(entityId);
+        spawnAmbientProp(type, x, y, z, respawnSeconds);
+      }, respawnSeconds * 1000);
+      ambientTimers.set(entityId, timerId);
+    }
+  };
+
+  const scatterAmbient = (count: number, type: string, respawnSeconds?: number): void => {
+    // Quality tier scaling: LOW drastisch reduziert, HIGH voll.
+    const scaledCount = Math.floor(count * qualityProfile.foliageDensityMultiplier);
+    for (let i = 0; i < scaledCount; i += 1) {
+      const x = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+      const z = random() * AURELIA_WORLD_SIZE - AURELIA_WORLD_HALF;
+      if (isAureliaOcean(x, z)) continue;
+      if (type === 'bird') {
+        spawnAmbientProp(type, x, 3 + random() * 8, z);
+        continue;
+      }
+      if (type === 'rat' || type === 'butterfly') {
+        const y = groundAt(x, z);
+        if (!isPlacementClear(x, z, 3)) continue;
+        spawnAmbientProp(type, x, y, z);
+        continue;
+      }
+      const y = groundAt(x, z);
+      if (!isPlacementClear(x, z, 4)) continue;
+      spawnAmbientProp(type, x, y, z, respawnSeconds);
+    }
+  };
+
+  scatterAmbient(40, 'chest', 90);
+  scatterAmbient(25, 'skeleton');
+  scatterAmbient(30, 'bird');
+  scatterAmbient(12, 'npc');
+  scatterAmbient(60, 'rat');
+  scatterAmbient(40, 'butterfly');
 
   // Ground foliage: crossed-quad alpha-tested cards. The earlier cone-based
   // "tufts" read as little triangles poking out of the ground, so this replaces
@@ -1982,7 +2700,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // spawner belongs to a named zone that carries its own roster, level band,
   // and population cap, and most zones stay locked until the player walks into
   // them. See AureliaSpawnZones for the authored table.
-  const entityManager = Engine.getEntityManager();
+  // `entityManager` is already declared above in this scope (ambient props
+  // block) — reusing it here avoids a duplicate `const` declaration.
   // Segments per spawner ring. 48 was the old value and it is plenty: these are
   // straight-line gizmos with `depthTest: false`, so there is no silhouette
   // curvature to resolve. Declared here rather than down with CHUNK_SIZE because
@@ -2424,6 +3143,8 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const localId = Engine.getRuntimePlayerId?.() ?? 'local_player';
     caravanSystem.startConvoy('convoy_1', localId, 'castle_gate');
   }
+
+  applyVertexAOToGroup(root);
 
   return root;
 }

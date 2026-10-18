@@ -520,11 +520,18 @@ export class EntityManager {
 
   /**
    * Deserialize entities from JSON
+   *
+   * Throws on a duplicate id instead of silently overwriting an existing
+   * entity — callers that want a fresh world should `clear()` first (as
+   * `loadScene` does).
    */
   deserialize(data: EntityData[]): Entity[] {
     const created: Entity[] = [];
 
     for (const entityData of data) {
+      if (this.activeEntities.has(entityData.id)) {
+        throw new Error(`Entity id already exists: ${entityData.id}`);
+      }
       const entity = Entity.fromJSON(entityData);
       this.activeEntities.set(entity.id, entity);
       this.entityDebugMetadata.set(entity.id, {

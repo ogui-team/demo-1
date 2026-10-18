@@ -50,6 +50,7 @@ import { PathfindingSystem } from '../../2-systems/gameplay/systems/ai/Pathfindi
 import { ObjectBehaviorRuntimeSystem } from '../../2-systems/gameplay/systems/world/ObjectBehaviorRuntimeSystem';
 import { VFXMaker } from '../../2-systems/gameplay/systems/rendering/VFXMaker';
 import { VFXSystem } from '../../2-systems/gameplay/systems/rendering/VFXSystem';
+import { WeatherVFXController } from '../../2-systems/render/weather/WeatherVFXController';
 import { AdaptiveRuntimeLayer, type AdaptiveContentPack } from '../../2-systems/gameplay/systems/world/AdaptiveRuntimeLayer';
 import { reportAssetIntegrity } from '../../2-systems/gameplay/systems/assets/AssetIntegrityValidator';
 import { GameAudioManager } from '../../2-systems/gameplay/systems/audio/GameAudioManager';
@@ -498,6 +499,27 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // sheet speed and falls back to the tuning constant.
   networkSyncSystem.setGameModesPort(engineGameModes);
   const saveLoadManager = Engine.getSaveLoadManager();
+
+  // Phase 3b — persistence: auto-save the single-player world when the page is
+  // hidden so a reload resumes where the player left off. Purely additive and
+  // defensive: it only writes to localStorage, never reads during boot, and
+  // cannot block or fail the bootstrap.
+  if (saveLoadManager && typeof window !== 'undefined') {
+    const AUTOSAVE_SLOT = 'autosave';
+    const persistWorld = (): void => {
+      try {
+        if (document.visibilityState === 'hidden') {
+          Engine.saveMap(AUTOSAVE_SLOT);
+        }
+        // Persist feature toggles so they survive a tab reload.
+        FeatureManager.save();
+      } catch {
+        // Persistence is best-effort; never disrupt the running session.
+      }
+    };
+    window.addEventListener('pagehide', persistWorld, { passive: true });
+    window.addEventListener('visibilitychange', persistWorld, { passive: true });
+  }
 
   // ─ DEBUG MENU: Initialize F6-toggled debug UI
   initDebugMenu();
@@ -1044,6 +1066,8 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   const entityRoot = engineScene.getObjectByName('entityRoot') as THREE.Group | undefined ?? engineScene;
   const vfxMaker = new VFXMaker(Engine.getEngineScene()!, Engine.getEngineCamera());
   const vfxSystem = new VFXSystem(Engine.getEngineScene()!, Engine.getEngineCamera());
+  const weatherVFX = new WeatherVFXController(vfxSystem);
+  Engine.bindWeatherVFXController(weatherVFX);
   const audioManager = new GameAudioManager();
   const audioSystem = new AudioSystem();
   // 2 m cells, 1024² of them: ±1024 m around the origin. cellSize must NOT grow
@@ -1271,10 +1295,10 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
     },
   });
   gatherSystem = new GatherSystem({ recordGather: (playerId, resourceId, amount = 1) => {
-    gameBus.emit('gather_credit', { playerId, resourceId, amount });
+    localQuestRuntime?.recordGather(playerId, resourceId, amount);
   }});
   castleRepairSystem = new CastleRepairSystem({ recordGather: (playerId, resourceId, amount = 1) => {
-    gameBus.emit('gather_credit', { playerId, resourceId, amount });
+    localQuestRuntime?.recordGather(playerId, resourceId, amount);
   }});
   console.log('[RuntimeBootstrap] Active enemy runtime path: DummyEnemySystem + PathfindingSystem');
 
@@ -1644,6 +1668,8 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // releasing them on teardown prevents stale listeners across reloads.
   runtimeTeardownRegistry.register(() => pathfindingSystem.destroy());
   Engine.bindExternalSystemContext('vfxSystem', vfxSystem);
+  Engine.bindExternalSystemContext('weatherVFX', weatherVFX);
+  runtimeTeardownRegistry.register(() => weatherVFX.dispose());
   Engine.bindExternalSystemContext('audioSystem', audioSystem);
   // Publish the REAL enemy runtime under a collision-proof id. The id
   // `dummyEnemySystem` is already taken by RuntimeAuxiliaryAssembly's
@@ -1814,7 +1840,9 @@ export function bootstrapRuntime(config: ExtendedConfig = {}): void {
   // (for input gating), and the renderer canvas (for pointer lock).
   const rendererCanvas = Engine.getEngineRenderer()?.domElement as HTMLCanvasElement | undefined;
   const playCtrl = Engine.getPlayController();
-  if (rendererCanvas && playCtrl && mpClient) {
+  // Global chat is an in-game F5 feature; the editor has its own spawn/library
+  // UI and should not show the global chat panel or trap pointer lock for chat.
+  if (!modeManager?.isEditorMode?.() && rendererCanvas && playCtrl && mpClient) {
     const chatIntegration = createChatIntegration({
       inputRouter: playCtrl as unknown as InputRouter,
       multiplayerClient: mpClient,
@@ -4270,6 +4298,12 @@ const report = {
   }
 
   void pendingMatchResetMode;
+  // Auto-save the current world so a reload can resume where the player left off.
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', () => {
+      try { Engine.saveMap('autosave'); } catch { /* best effort */ }
+    });
+  }
   console.log('[App] Application ready for authoritative multiplayer');
 }
 

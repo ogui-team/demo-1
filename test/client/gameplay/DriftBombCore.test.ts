@@ -14,7 +14,7 @@ import {
 } from '../../../client/src/4-runtime/gameplay/modes/DriftBombRoundCoordinator';
 import { DriftBombBombController } from '../../../client/src/4-runtime/gameplay/modes/DriftBombBombController';
 import { DriftBombDefuseMechanic } from '../../../client/src/4-runtime/gameplay/modes/DriftBombDefuseMechanic';
-import { DriftBombBuyMenu, BUYABLE_ITEMS } from '../../../client/src/2-systems/gameplay/modes/DriftBombBuyMenu';
+import { DriftBombBuyMenu, DRIFT_BOMB_BUY_ITEMS } from '../../../client/src/2-systems/gameplay/modes/DriftBombBuyMenu';
 import { DriftBombModeRuntime } from '../../../client/src/4-runtime/gameplay/modes/DriftBombModeRuntime';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -320,7 +320,7 @@ describe('DriftBombBuyMenu', () => {
     const state = menu.getState();
     expect(state.budget).toBe(2400);
     expect(state.availableBudget).toBe(2400);
-    expect(state.currentLoadout.weapons).toEqual(['pistol_standard']);
+    expect(state.currentLoadout.weapons).toEqual(['pistol']);
     expect(state.currentLoadout.armor).toBeNull();
     expect(state.currentLoadout.utility).toEqual([]);
     expect(state.currentLoadout.totalSpent).toBe(0);
@@ -328,17 +328,17 @@ describe('DriftBombBuyMenu', () => {
 
   it('purchases an item within budget', () => {
     const menu = new DriftBombBuyMenu('p1', 2400, 'e1');
-    const ok = menu.purchaseItem('pistol_heavy'); // cost 700
+    const ok = menu.purchaseItem('revolver'); // cost 700
     expect(ok).toBe(true);
     const state = menu.getState();
     expect(state.availableBudget).toBe(2400 - 700);
     expect(state.currentLoadout.totalSpent).toBe(700);
-    expect(state.currentLoadout.weapons).toContain('pistol_heavy');
+    expect(state.currentLoadout.weapons).toContain('revolver');
   });
 
   it('refuses purchase beyond budget', () => {
     const menu = new DriftBombBuyMenu('p1', 2400, 'e1');
-    const ok = menu.purchaseItem('rifle_ar'); // 2900 > 2400
+    const ok = menu.purchaseItem('rifle'); // 2900 > 2400
     expect(ok).toBe(false);
     const state = menu.getState();
     expect(state.availableBudget).toBe(2400);
@@ -347,42 +347,43 @@ describe('DriftBombBuyMenu', () => {
 
   it('refuses repurchase of non-multi item', () => {
     const menu = new DriftBombBuyMenu('p1', 5000, 'e1');
-    menu.purchaseItem('rifle_ar');
-    const ok = menu.purchaseItem('rifle_ar');
+    menu.purchaseItem('rifle');
+    const ok = menu.purchaseItem('rifle');
     expect(ok).toBe(false);
   });
 
   it('allows multi-purchase of utility items', () => {
     const menu = new DriftBombBuyMenu('p1', 1000, 'e1');
-    menu.purchaseItem('grenade_frag');
-    menu.purchaseItem('grenade_frag');
+    menu.purchaseItem('debug_fireball');
+    menu.purchaseItem('debug_fireball');
     const state = menu.getState();
-    expect(state.currentLoadout.utility.filter((u) => u === 'grenade_frag').length).toBe(2);
+    expect(state.currentLoadout.utility.filter((u) => u === 'debug_fireball').length).toBe(2);
     expect(state.availableBudget).toBe(1000 - 300 - 300);
   });
 
   it('replaces existing weapon in same category', () => {
     const menu = new DriftBombBuyMenu('p1', 5000, 'e1');
-    menu.purchaseItem('rifle_ar');
-    menu.purchaseItem('smg_mp7');
+    menu.purchaseItem('rifle');
+    menu.purchaseItem('smg');
     const state = menu.getState();
-    expect(state.currentLoadout.weapons.filter((w) =>
-      BUYABLE_ITEMS[w]?.category === 'primary'
-    ).length).toBe(1);
-    expect(state.currentLoadout.weapons).toContain('smg_mp7');
+    expect(state.currentLoadout.weapons.filter((w) => {
+      const item = DRIFT_BOMB_BUY_ITEMS[w];
+      return item ? item.category === 'primary' : false;
+    }).length).toBe(1);
+    expect(state.currentLoadout.weapons).toContain('smg');
   });
 
-  it('sets armor correctly', () => {
+  it('purchases utility item correctly', () => {
     const menu = new DriftBombBuyMenu('p1', 2000, 'e1');
-    menu.purchaseItem('armor_heavy');
+    menu.purchaseItem('grenadeLauncher');
     const state = menu.getState();
-    expect(state.currentLoadout.armor).toBe('armor_heavy');
-    expect(state.availableBudget).toBe(2000 - 1000);
+    expect(state.currentLoadout.utility).toContain('grenadeLauncher');
+    expect(state.availableBudget).toBe(2000 - 500);
   });
 
   it('confirmPurchase returns a copy of the loadout', () => {
     const menu = new DriftBombBuyMenu('p1', 2400, 'e1');
-    menu.purchaseItem('pistol_heavy');
+    menu.purchaseItem('revolver');
     const loadout = menu.confirmPurchase();
     expect(loadout.totalSpent).toBe(700);
     // Mutating the copy must not affect the menu state
@@ -393,26 +394,23 @@ describe('DriftBombBuyMenu', () => {
   it('resetPurchase restores initial state', () => {
     const menu = new DriftBombBuyMenu('p1', 2400, 'e1');
     menu.purchaseItem('primary:rifle');
-    menu.purchaseItem('armor_heavy');
+    menu.purchaseItem('grenadeLauncher');
     menu.resetPurchase();
     const state = menu.getState();
     expect(state.availableBudget).toBe(2400);
     expect(state.currentLoadout.totalSpent).toBe(0);
-    expect(state.currentLoadout.weapons).toEqual(['pistol_standard']);
+    expect(state.currentLoadout.weapons).toEqual(['pistol']);
     expect(state.currentLoadout.armor).toBeNull();
     expect(state.currentLoadout.utility).toEqual([]);
   });
 
-  it('BUYABLE_ITEMS contains the expected categories', () => {
-    const primaries = Object.values(BUYABLE_ITEMS).filter((i) => i.category === 'primary');
-    const secondaries = Object.values(BUYABLE_ITEMS).filter((i) => i.category === 'secondary');
-    const utilities = Object.values(BUYABLE_ITEMS).filter((i) => i.category === 'utility');
-    const armors = Object.values(BUYABLE_ITEMS).filter((i) => i.category === 'armor');
+  it('DRIFT_BOMB_BUY_ITEMS contains the expected categories', () => {
+    const primaries = Object.values(DRIFT_BOMB_BUY_ITEMS).filter((i) => i.category === 'primary');
+    const secondaries = Object.values(DRIFT_BOMB_BUY_ITEMS).filter((i) => i.category === 'secondary');
+    const utilities = Object.values(DRIFT_BOMB_BUY_ITEMS).filter((i) => i.category === 'utility');
     expect(primaries.length).toBeGreaterThan(0);
     expect(secondaries.length).toBeGreaterThan(0);
     expect(utilities.length).toBeGreaterThan(0);
-    expect(armors.length).toBeGreaterThan(0);
-    expect(BUYABLE_ITEMS['utility_defuse_kit'].category).toBe('utility');
   });
 });
 

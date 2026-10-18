@@ -199,6 +199,10 @@ to regress because they cross module boundaries.
 - [ ] After leaving play, loading a flat test map gives **no** Aurelia ground:
       the player stands at y = 0 and the nav grid has no water stamped.
 
+## Visual (PS2 era)
+
+Aurelia can opt into the `ps2` render look (Settings → Visual style → Graphics look), which is the default for new installs. Surfaces use the environment material factory and may carry procedural vertex AO (`meshAO`) and weathered surface textures (`detail: true`). Settlement accents use the 4-light `AccentLightPool`; contact shadows are anchored to entity roots. See `docs/PS2_ERA_UPGRADE.md`.
+
 ## Current Scope
 
 This is a persistent-world tech-demo slice, not a production MMORPG. The frontier is local-first. Existing multiplayer transport, rooms, and player replication can reuse the `aurelia_frontier` map, but a public dedicated-server mode, account persistence, quest databases, loot ownership, server-driven enemy AI, zoning, and interest management are future work.

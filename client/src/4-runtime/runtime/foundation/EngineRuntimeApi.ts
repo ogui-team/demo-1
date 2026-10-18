@@ -16,6 +16,8 @@ import {
 import { initAtmosphericEffects, getAtmosphereManager } from '@engine/2-systems/render/AtmosphericEffects';
 import { getCameraAuthority, getCameraStateAdapter, initCameraStateAdapter, setCameraAuthority, setCameraAuthorityController } from '@engine/2-systems/camera/CameraStateAdapter';
 import { PS1RenderingPipeline, applyActivePipelineLook, applyActiveCrunchySettings, getActiveRenderLook } from '@engine/2-systems/render/PS1RenderingPipeline';
+import { RenderLook } from '@engine/2-systems/render/world/CompositeLooks';
+import { WeatherVFXController } from '@engine/2-systems/render/weather/WeatherVFXController';
 import { proxy2DManager } from '@engine/2-systems/render/Proxy2DManager';
 import { runtimeFrameCostProfiler } from '@engine/4-runtime/diagnostics/debug/FrameCostProfiler';
 import { LocalNetworkTransport } from '@engine/3-network/network/NetworkTransport';
@@ -175,6 +177,14 @@ let renderingPipeline: PS1RenderingPipeline | null = null;
  * so toggleGraphicsPipeline() / setGraphicsPipeline() work even when no
  * pipeline is registered yet (e.g. before bootstrap or in unit tests). */
 let graphicsPipelineLook: 'crunchy' | 'ps1' | null = null;
+
+/** Bound WeatherVFXController instance, set during bootstrap. */
+let weatherVFXRef: WeatherVFXController | null = null;
+
+/** Register the live WeatherVFXController so the runtime API can drive it. */
+export function bindWeatherVFXController(ctrl: WeatherVFXController): void {
+  weatherVFXRef = ctrl;
+}
 
 // Entity system instances
 let entityManager: EntityManager | null = null;
@@ -662,8 +672,13 @@ function handleWindowResize(): void {
 }
 
 /**
- * Get current configuration
+ * Set the live composite look directly (`ps1`, `crunchy`, `modern`, `ps2`, `raw`).
  */
+export function setGraphicsLook(look: RenderLook): void {
+  const applied = applyActivePipelineLook(look);
+  console.log(`[Engine] Graphics look: ${look} (applied: ${applied})`);
+}
+
 export function getConfig(): EngineConfig {
   return { ...config };
 }
@@ -852,6 +867,16 @@ export function getGraphicsPipeline(): 'CrunchyModern' | 'PS1' {
   return graphicsPipelineLook === 'crunchy' || getActiveRenderLook() === 'crunchy'
     ? 'CrunchyModern'
     : 'PS1';
+}
+
+/** Drive the ambient weather VFX from a weather preset id. Null disables them. */
+export function setWeatherVFXPreset(preset: string | null): void {
+  weatherVFXRef?.setWeatherPreset(preset);
+}
+
+/** Read the currently active weather preset id, or null when ambient VFX are off. */
+export function getWeatherVFXPreset(): string | null {
+  return null; // controller does not expose current preset; callers own it
 }
 
 /**

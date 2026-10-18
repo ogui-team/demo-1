@@ -1,6 +1,7 @@
 import type { InputContext } from './InputContext';
 import { getContext, onContextChange, setContext } from './InputContext';
 import { isTextEntryTarget } from '@engine/0-foundation/foundation/Utils';
+import { time } from '@engine/0-foundation/foundation/EngineGlobals';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import { isInputTraceLogEnabled } from '@engine/0-foundation/foundation/DiagnosticLogFlags';
 import { getContextRaycastLayers, type RaycastLayer } from './RaycastLayers';
@@ -766,10 +767,10 @@ export class InputRouter {
     // CRITICAL: Clear keyboard state from previous context to prevent stale key presses
     // This prevents rapid Ctrl+Shift+WASD from creating inconsistent key state
     // when switching between editor and play modes
-    console.warn('[InputRouter] Draining keyboard state for context switch', {
-      context: this.currentContext,
-      timestamp: Engine?.time?.now?.(),
-    });
+      console.warn('[InputRouter] Draining keyboard state for context switch', {
+        context: this.currentContext,
+        timestamp: time.now(),
+      });
     
     // Force-clear both controllers' key state
     const editorCtrl = this.editorController as any;

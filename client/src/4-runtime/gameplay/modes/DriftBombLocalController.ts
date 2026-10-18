@@ -14,12 +14,15 @@ import { isActionBindingActive } from '@engine/0-foundation/foundation/Keybindin
 import {
   DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID,
   getTropicalHorrorArchetype,
+  listTropicalHorrorArchetypes,
   resolveTropicalHorrorArchetypeId,
+  type TropicalHorrorArchetypeId,
 } from '../../../2-systems/ArchetypeDefinitions';
 import type { GameModeSystem } from '../../../2-systems/gameplay/game/GameModeSystem';
 import type { StateManager } from '@engine/4-runtime/runtime/foundation/state/StateManager';
 import type { HUDSystem } from '../../../2-systems/gameplay/systems/HUDSystem';
 import { DriftBombMode } from '../../../2-systems/gameplay/modes/DriftBombMode';
+import { PlayerModelSystem } from '../../../2-systems/gameplay/game/PlayerModelSystem';
 import type { PhysicsBackendMode } from '../../../2-systems/gameplay/systems/physics/PhysicsSystem';
 import { DriftBombBombController, type BombWaypoint } from './DriftBombBombController';
 import { DriftBombHUDOverlay } from './DriftBombHUDOverlay';
@@ -81,6 +84,7 @@ export class DriftBombLocalController {
   private previousBombPosition: { x: number; y: number; z: number } | null = null;
   private previousBombPositionTimeMs = 0;
   private inventoryMutationInFlight = false;
+  private archetypeCycleIndex = 0;
 
   private readonly unsubs: Array<() => void> = [];
   private readonly onMouseDownBound: (event: MouseEvent) => void;
@@ -182,12 +186,16 @@ export class DriftBombLocalController {
         driftVelocity,
         tetherDistance,
         listeners: this.resolveListenerCount(),
+        currentArchetype: this.getCurrentArchetype(),
       },
     };
 
     if (!this.overlay) {
       this.overlay = new DriftBombHUDOverlay();
       this.overlay.initialize();
+      this.overlay.setCallbacks({
+        onChangeArchetype: () => this.cycleLocalArchetype(),
+      });
     }
     this.overlay.update(modeState as any, phaseTime);
 
@@ -690,6 +698,47 @@ export class DriftBombLocalController {
       return null;
     }
     return itemId.replace(/^weapon_/, '');
+  }
+
+  /** Current local player archetype (from lobby or default). */
+  private getCurrentArchetype(): TropicalHorrorArchetypeId {
+    const lobby = this.engineGameModes.getMode('drift_bomb');
+    if (lobby instanceof DriftBombMode) {
+      const loadout = lobby.getSpawnLoadout(this.localPlayerId);
+      if (loadout.archetypeId) {
+        return loadout.archetypeId as TropicalHorrorArchetypeId;
+      }
+    }
+    return DEFAULT_TROPICAL_HORROR_ARCHETYPE_ID;
+  }
+
+  /** Cycle to the next player model archetype and apply it locally + broadcast. */
+  private cycleLocalArchetype(): void {
+    const archetypes = listTropicalHorrorArchetypes().map((a) => a.id);
+    this.archetypeCycleIndex = (this.archetypeCycleIndex + 1) % archetypes.length;
+    const next = archetypes[this.archetypeCycleIndex];
+
+    // Update PlayerModelSystem so the local avatar changes immediately.
+    const def = getTropicalHorrorArchetype(next);
+    Engine.getSystemRegistry()?.getSystem<any>('playerModelSystem')?.setLocalAppearance?.(def.appearance);
+
+    // Update lobby state so respawns keep the new model.
+    const mode = this.engineGameModes.getMode('drift_bomb');
+    if (mode instanceof DriftBombMode) {
+      mode.getRoundManager(); // ensure round manager exists
+      const lobby = (mode as any).lobby;
+      if (lobby && typeof lobby.setArchetype === 'function') {
+        lobby.setArchetype(next);
+      }
+    }
+
+    // Broadcast to remote players so they see the change.
+    gameBus.emit('PLAYER_APPEARANCE_CHANGED', {
+      playerId: this.localPlayerId,
+      appearance: def.appearance,
+    });
+
+    debugDriftBomb(`[DriftBombLocalController] Cycled model to ${next}`);
   }
 
   // ─── Overlay lifecycle ──────────────────────────────────────────────────

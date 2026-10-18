@@ -387,6 +387,56 @@ describe('validate-agent-doctrine', () => {
     })
   })
 
+  describe('worker-main-thread-atomics-wait', () => {
+    // Browsers forbid Atomics.wait() on the main UI thread; a spinning lock
+    // freezes input. The simulation worker writes to the back buffer and
+    // atomically flips a head index; the render thread polls between frames.
+    // Any Atomics.wait outside src/workers/ is a regression.
+    const mainPath = 'client/src/4-runtime/runtime/SyncPoint.ts'
+    const workerPath = 'client/src/workers/SimulationWorker.ts'
+
+    it('flags Atomics.wait() on the main thread as an error', () => {
+      const source = [
+        'class SyncPoint {',
+        '  waitForFrame(): void {',
+        '    Atomics.wait(shared, 0, expected);',
+        '  }',
+        '}',
+      ].join('\n')
+
+      const errors = errorsFor(source, mainPath)
+      expect(errors).toHaveLength(1)
+      expect(errors[0]).toMatchObject({
+        rule: 'worker-main-thread-atomics-wait',
+        severity: 'error',
+        line: 3,
+      })
+      expect(errors[0].detail).toContain('freezes input')
+    })
+
+    it('accepts Atomics.wait() inside a Web Worker', () => {
+      const source = [
+        'self.onmessage = () => {',
+        '  Atomics.wait(shared, 0, expected);',
+        '}',
+      ].join('\n')
+
+      expect(errorsFor(source, workerPath)).toHaveLength(0)
+      expect(findingsFor(source, workerPath)).toHaveLength(0)
+    })
+
+    it('stays silent when there is no Atomics.wait at all', () => {
+      const source = [
+        'class Poller {',
+        '  poll(head: Int32Array): number {',
+        '    return Atomics.load(head, 0);',
+        '  }',
+        '}',
+      ].join('\n')
+
+      expect(findingsFor(source, mainPath)).toHaveLength(0)
+    })
+  })
   describe('type-discriminating-catch-all-else', () => {
     // The real bug: `LightingSystem.createLightEntry` branched
     //   if (data.type === 'spot') { SpotLight } else { PointLight }

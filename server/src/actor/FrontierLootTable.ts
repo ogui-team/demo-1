@@ -145,6 +145,11 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'weapon_jungleCrossbow', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_quetzalBow', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_fireStaff', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      // Domain-8 content weapons — high tier, droppable from high-level mobs.
+      { itemId: 'weapon_crownsword', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_longbow', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_warden_stave', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_merchant_dagger', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'armor_leather', weight: 15, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'health_large', weight: 15, minQuantity: 2, maxQuantity: 4 },
       { itemId: 'ammo_rifle', weight: 15, minQuantity: 20, maxQuantity: 80 },
@@ -181,6 +186,11 @@ export const LOOT_TABLES: readonly LootTable[] = [
       { itemId: 'weapon_glaive', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_boneCudgel', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'weapon_boneCaster', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      // Domain-8 content weapons — elite tier, droppable from elite mobs.
+      { itemId: 'weapon_titan_breaker', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_wayfarer_reis', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_recurveBow', weight: 1, minQuantity: 1, maxQuantity: 1 },
+      { itemId: 'weapon_duelingPistol', weight: 1, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'armor_chain', weight: 14, minQuantity: 1, maxQuantity: 1 },
       { itemId: 'potion_focus', weight: 12, minQuantity: 1, maxQuantity: 3 },
       { itemId: 'potion_heal', weight: 12, minQuantity: 1, maxQuantity: 3 },

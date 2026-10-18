@@ -173,6 +173,9 @@ export class WeatherSystem {
       return;
     }
     switch (preset) {
+      case 'clear_day':
+        this.setMode('off');
+        break;
       case 'storm_front':
         this.setMode('rain');
         this.setIntensity(1);
@@ -282,7 +285,7 @@ export class WeatherSystem {
     mesh.frustumCulled = false;
     mesh.count = 0;
     mesh.userData.isWeatherEmitter = true;
-    mesh.name = id;
+    mesh.name = `weather_${id}`;
 
     const particles: Particle[] = Array.from({ length: capacity }, () => ({
       active: false,

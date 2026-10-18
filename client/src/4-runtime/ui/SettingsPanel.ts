@@ -24,6 +24,8 @@
  */
 
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { QualityTier, QUALITY_TIER_PROFILES, getQualityTier, qualityTierController } from '@engine/2-systems/render/QualityTier';
+import { setGraphicsLook } from '@engine/4-runtime/runtime/foundation/Engine';
 import {
   KEYBINDING_ACTIONS,
   describeBinding,
@@ -52,6 +54,9 @@ export interface SettingsState {
   pixelSize: number;
   colorBits: number;
   ditherEnabled: boolean;
+  qualityTier: QualityTier;
+  /** Active composite look: `ps1`, `crunchy`, `modern` or `ps2`. */
+  graphicsLook: 'ps1' | 'crunchy' | 'modern' | 'ps2';
   // ── Audio ──
   masterVolume: number;
   sfxVolume: number;
@@ -73,6 +78,8 @@ export const DEFAULT_SETTINGS: SettingsState = {
   pixelSize: 4.0,
   colorBits: 5.0,
   ditherEnabled: true,
+  qualityTier: 'medium' as QualityTier,
+  graphicsLook: 'ps2' as const,
   masterVolume: 0.85,
   sfxVolume: 0.75,
   musicVolume: 0.65,
@@ -133,6 +140,12 @@ export function loadSettingsState(): SettingsState {
   if (!isRenderPipelineMode(state.renderPipelineMode)) {
     state.renderPipelineMode = DEFAULT_RENDER_PIPELINE_MODE;
   }
+  if (!isQualityTier(state.qualityTier)) {
+    state.qualityTier = 'medium' as QualityTier;
+  }
+  if (state.graphicsLook !== 'ps1' && state.graphicsLook !== 'crunchy' && state.graphicsLook !== 'modern' && state.graphicsLook !== 'ps2') {
+    state.graphicsLook = 'ps2';
+  }
 
   cachedSettings = state;
   return { ...state };
@@ -145,6 +158,10 @@ function clampNumber(value: number, min: number, max: number, fallback: number):
 
 function isRenderPipelineMode(value: unknown): value is RenderPipelineMode {
   return value === 'Raw' || value === 'Passthrough' || value === 'Pixelated' || value === 'Crunchy';
+}
+
+function isQualityTier(value: unknown): value is QualityTier {
+  return value === 'low' || value === 'medium' || value === 'high';
 }
 
 export function saveSettingsState(state: SettingsState): void {
@@ -178,6 +195,9 @@ export function applyDebugGraphicsSettings(state: SettingsState): void {
     settings.pixelSize = state.pixelSize;
     settings.colorBits = state.colorBits;
     settings.ditherEnabled = state.ditherEnabled;
+    settings.qualityTier = state.qualityTier;
+    settings.shadowQuality = QUALITY_TIER_PROFILES[state.qualityTier].shadowQuality;
+    settings.graphicsLook = state.graphicsLook;
   } else {
     (window as any).__graphicsSettings = {
       debugLevel,
@@ -237,6 +257,11 @@ export class SettingsPanel {
 
   constructor(initialState?: SettingsState) {
     this.state = initialState ? { ...initialState } : loadSettingsState();
+    // Apply the saved tier to render consumers immediately so a returning
+    // player gets the same foliage/particle/shadow cost they chose.
+    qualityTierController.setTier(this.state.qualityTier);
+    setGraphicsLook(this.state.graphicsLook);
+    applyDebugGraphicsSettings(this.state);
     this.element = document.createElement('div');
     this.applyRootStyle();
     this.render();
@@ -410,6 +435,28 @@ export class SettingsPanel {
         this.describeRenderStyle(this.state.renderPipelineMode),
         (value) => this.updateState({ renderPipelineMode: value }),
         (value) => this.describeRenderStyle(value),
+      ));
+      panel.appendChild(this.createCycleRow(
+        'Graphics look',
+        (s) => s.graphicsLook,
+        ['ps1', 'crunchy', 'modern', 'ps2'] as const,
+        'PS1 is the shipped look; Crunchy adds pixelation; Modern is a warm, graded look; PS2 is higher-res with subtle bloom and no dithering.',
+        (value) => {
+          this.updateState({ graphicsLook: value });
+          setGraphicsLook(value);
+        },
+        (value) => value.charAt(0).toUpperCase() + value.slice(1),
+      ));
+      panel.appendChild(this.createCycleRow(
+        'Quality tier',
+        (s) => s.qualityTier,
+        ['low', 'medium', 'high'] as QualityTier[],
+        'Low cuts foliage, particles and shadows; High keeps everything.',
+        (value) => {
+          this.updateState({ qualityTier: value });
+          qualityTierController.setTier(value);
+        },
+        (value) => qualityTierController.getProfile().label,
       ));
       panel.appendChild(this.createSliderRow(
         'Pixel size',

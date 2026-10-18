@@ -3,3 +3,4 @@ export * from './EngineGlobals';
 export * from './EventBus';
 export * from './TeardownRegistry';
 export * from './Utils';
+export * from './TripleBuffer';

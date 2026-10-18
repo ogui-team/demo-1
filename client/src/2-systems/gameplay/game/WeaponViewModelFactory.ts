@@ -52,53 +52,11 @@
 
 import * as THREE from 'three';
 import { resolveCombatWeaponKey } from '../systems/combat/WeaponContracts';
+import { CORRUPTION_EMISSIVE_COLOR, PHYSGUN_KEY, SILHOUETTE_REPRESENTATIVE, WEAPON_EMISSIVE_TIERS } from './WeaponViewModelFactoryConstants';
+import type { EmissiveTier, WeaponViewModelBuild, WeaponViewModelMaterials } from './WeaponViewModelFactoryTypes';
+import { WeaponSilhouetteClass } from './WeaponViewModelFactoryTypes';
 
-export interface WeaponViewModelBuild {
-  readonly root: THREE.Group;
-  /** At the muzzle (or the tip, for melee). Parent of nothing; pure marker. */
-  readonly muzzleAnchor: THREE.Object3D;
-  /** The glowing inlays. Hidden below +7. */
-  readonly accents: THREE.Group;
-  /**
-   * Owned by THIS build only, so one weapon's smith level never tints another's
-   * inlays. Never share it: the shared `accent` material is a different
-   * material and is only used for non-emissive trim.
-   */
-  readonly accentMaterial: THREE.MeshLambertMaterial;
-}
 
-export interface WeaponViewModelMaterials {
-  readonly body: THREE.Material;
-  readonly grip: THREE.Material;
-  readonly accent: THREE.Material;
-}
-
-/**
- * One cloned accent material per build.
- *
- * These must NOT be shared. The per-part materials are shared on purpose — their
- * colour is reset from the profile at the top of every frame, so sharing is safe
- * — but `accents` meshes take a per-weapon material whose `emissive` is driven
- * by the smith level. A shared instance would mean that smithing one rifle to
- * +7 turns every other weapon in the cache violet, because they all reference
- * the same material object.
- *
- * One clone per WEAPON, mutated at runtime. Not one per mesh: that would be
- * ~8 materials per weapon for no reason, and every extra `MeshLambertMaterial`
- * is another program in three.js's cache.
- *
- * The depth flags are ON, and so are the ones on the shared per-part materials:
- * the whole build is drawn in its own pass from an empty depth buffer, so the
- * inlays occlude the body correctly and the world cannot reach them. See
- * `ViewModelLayer.ts`.
- *
- * @param base a material that MAY or MAY NOT have a colour. The declared
- * `WeaponViewModelMaterials` type is `THREE.Material`, whose base class has no
- * `color` at all — so reading `base.color` needs a narrowing, not a cast. A
- * caller that omits the colour gets white rather than a crash, which is the
- * correct default for an emissive surface: the inlay's own `emissive` is what
- * carries the tier colour, and a stray base tint would fight it.
- */
 function makeAccentMaterial(base: THREE.Material): THREE.MeshLambertMaterial {
   const baseColor = (base as THREE.MeshLambertMaterial).color;
   return new THREE.MeshLambertMaterial({
@@ -110,28 +68,6 @@ function makeAccentMaterial(base: THREE.Material): THREE.MeshLambertMaterial {
     depthWrite: true,
   });
 }
-
-/**
- * Emissive tiers for the silkroad accent treatment.
- *
- * Boundaries are the ones the design brief names (violet from +7, gold from
- * +10, turquoise at +12) rather than the alchemy system's own five bands, so a
- * weapon reads the same whether you look at the mesh or at the light.
- */
-export interface EmissiveTier {
-  readonly from: number;
-  readonly color: number;
-  readonly intensity: number;
-}
-
-/** The corruption tint. Overrides the tier colour; see FrontierAlchemySystem. */
-export const CORRUPTION_EMISSIVE_COLOR = 0xff2d2d;
-
-export const WEAPON_EMISSIVE_TIERS: readonly EmissiveTier[] = [
-  { from: 7,  color: 0xb46bff, intensity: 1.5 },
-  { from: 10, color: 0xffb03a, intensity: 2.3 },
-  { from: 12, color: 0x9ffff0, intensity: 3.4 },
-];
 
 /**
  * Resolves the accent colour and intensity for a plus level.
@@ -155,43 +91,6 @@ export function resolveEmissiveTier(enhancementLevel: number, isCorrupted = fals
   }
   return hit;
 }
-
-/**
- * The shape families, used for FEEL INHERITANCE and as the factory's fallback
- * arm. One weapon per builder is the norm; this enum is what a weapon with no
- * builder of its own borrows, and what the presentation system falls back on.
- */
-export const enum WeaponSilhouetteClass {
-  /** Pistol and flare gun. */
-  SIDEARM = 0,
-  /** Twin-barrel shoulder gun. */
-  SHOTGUN = 1,
-  /** Rifle and burst rifle; the burst variant is a parameter, not a class. */
-  LONG_GUN = 2,
-  /** Grenade launcher. */
-  LAUNCHER = 3,
-  /** The long thin poison tube. */
-  BLOWGUN = 4,
-  /** The three melee blades, which share a reach band but nothing else. */
-  BLADE = 5,
-  /** Spirit-swarm staff. */
-  STAFF = 6,
-  /**
-   * The longbow. A family of its own rather than a stretched long gun because a
-   * bow is a CURVE seen edge-on: limbs that sweep forward and back from a riser
-   * in the middle, a string that is not a barrel, and no stock at all. Nothing
-   * else in the table has that silhouette, and a parameter on the long-gun
-   * builder cannot produce it.
-   */
-  BOW = 9,
-  /** The science-fiction tool. Always lit. */
-  PHYSGUN = 7,
-  /** Compact full-auto. A class of its own, because it used to be a pistol. */
-  SMG = 8,
-}
-
-/** The tool the physics engine is not part of, and the melee keys. */
-const PHYSGUN_KEY = 'physgun_tool';
 
 /**
  * Normalises an inventory item id to a weapon key.
@@ -351,20 +250,6 @@ export function resolveWeaponSilhouetteClass(weaponKey: string): WeaponSilhouett
  *
  * Chosen as the entry that most defines the class, because a new weapon in a
  * class should inherit the pose of its most characteristic member until someone
- * tunes it — not the neutral default, which is a pistol's feel.
- */
-const SILHOUETTE_REPRESENTATIVE: readonly string[] = [
-  'pistol',              // SIDEARM
-  'shotgun',             // SHOTGUN
-  'rifle',               // LONG_GUN
-  'grenadeLauncher',     // LAUNCHER
-  'poisonBlowgun',       // BLOWGUN
-  'macuahuitl',          // BLADE
-  'spiritSwarmStaff',    // STAFF
-  PHYSGUN_KEY,           // PHYSGUN
-  'smg',                 // SMG
-  'quetzalBow',          // BOW
-];
 
 /**
  * The weapon key to borrow a pose profile from, given a key with no own entry.
@@ -2230,3 +2115,23 @@ export class WeaponViewModelFactory {
     this.glow(build, 0, 0.040, -0.130, 0.010, 0.010, 0.120);
   }
 }
+
+// ─── Re-exports ─────────────────────────────────────────────────────────────
+// Every public symbol previously exported from WeaponViewModelFactory.ts is
+// still available. Types and constants moved to dedicated modules are
+// re-exported here; functions and the class remain defined in this file.
+
+export type {
+  WeaponViewModelBuild,
+  WeaponViewModelMaterials,
+  EmissiveTier,
+} from './WeaponViewModelFactoryTypes';
+
+export type { WeaponSilhouetteClass } from './WeaponViewModelFactoryTypes';
+
+export {
+  CORRUPTION_EMISSIVE_COLOR,
+  WEAPON_EMISSIVE_TIERS,
+  PHYSGUN_KEY,
+  SILHOUETTE_REPRESENTATIVE,
+} from './WeaponViewModelFactoryConstants';

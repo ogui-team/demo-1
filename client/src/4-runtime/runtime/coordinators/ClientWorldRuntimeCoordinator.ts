@@ -1909,6 +1909,7 @@ export class ClientWorldRuntimeCoordinator {
       // three thousand entities — which is the 95–99 % loading bar, unchanged,
       // with nothing in the log to say so.
       collisionAuthority: this.collisionAuthoritySystem,
+      healthSystem: this.healthSystem,
     };
   }
 
@@ -2203,7 +2204,7 @@ export class ClientWorldRuntimeCoordinator {
     this.skyDisposer = startAtmosphericSky({
       enabled: true,
       weather: 'clear_night',
-      timeOfDay: 0.5,
+      timeOfDay: 0.0,
       reportDarkness: (darkness) => {
         this.environmentController.reportTandemDarkness?.(darkness);
       },

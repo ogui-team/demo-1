@@ -72,6 +72,8 @@ export interface ResolvedPrefabVisualSource {
   readonly kind: PrefabVisualSourceKind;
   /** Non-null exactly when `kind === 'model'`. */
   readonly assetKey: string | null;
+  /** Non-empty exactly when `kind === 'composite'`. The resolved parts, so no caller reaches back into `prefab.compositeMesh`. */
+  readonly compositeParts: readonly unknown[];
 }
 
 /**
@@ -87,10 +89,10 @@ export interface ResolvedPrefabVisualSource {
 export function resolvePrefabVisualSource(prefab: PrefabVisualShape): ResolvedPrefabVisualSource {
   const assetKey = prefab.assetKey;
   if (assetKey !== undefined && hasAsset(assetKey)) {
-    return { kind: 'model', assetKey };
+    return { kind: 'model', assetKey, compositeParts: [] };
   }
   if (prefab.compositeMesh && prefab.compositeMesh.length > 0) {
-    return { kind: 'composite', assetKey: null };
+    return { kind: 'composite', assetKey: null, compositeParts: prefab.compositeMesh };
   }
-  return { kind: 'primitive', assetKey: null };
+  return { kind: 'primitive', assetKey: null, compositeParts: [] };
 }

@@ -72,7 +72,7 @@ export function startAtmosphericSky(
   if (onCoordinator) onCoordinator(coordinator);
 
   if (options.weather) coordinator.setWeather(options.weather);
-  coordinator.setTimeOfDay(options.timeOfDay ?? 0.75); // default: dusk/night
+  coordinator.setTimeOfDay(options.timeOfDay ?? 0.5); // default: midday
   if (options.moonPhase !== undefined) coordinator.setMoonPhase(options.moonPhase);
 
   // Register the per-frame update + anchor via the real game loop.
@@ -85,7 +85,7 @@ export function startAtmosphericSky(
   // on a lit scene, which is exactly the failure mode the dome was added to fix.
   // `startWorldAtmosphere` returns a restore-able teardown of its own.
   const stopWorldAtmosphere = startWorldAtmosphere({
-    timeOfDay: options.timeOfDay ?? 0.75,
+    timeOfDay: options.timeOfDay ?? 0.5,
     coordinator,
     // The frontier's environment controller, when it exists, is told the darkness
     // being driven (not written) so the admin slider keeps reading the truth.
@@ -269,7 +269,7 @@ export function readAtmosphericSkyOptions(search: string): AtmosphericSkyRuntime
   const moon = moonRaw === null ? NaN : Number(moonRaw);
   return {
     enabled: true,
-    weather: weather ? (weather as WeatherPresetId) : 'clear_night',
+    weather: weather ? (weather as WeatherPresetId) : 'clear_day',
     timeOfDay: Number.isFinite(time) ? time : undefined,
     moonPhase: Number.isFinite(moon) ? moon : undefined,
   };

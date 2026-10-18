@@ -49,7 +49,7 @@ import type { Entity, Vector3 } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { isActionBindingActive } from '@engine/0-foundation/foundation/KeybindingStore';
 import type { MountSnapshot, MountVariantId, MountVariantStats, MountGearSlot } from '@shared/contracts';
-import { getMountVariantStats, DEFAULT_MOUNT_VARIANT, MOUNT_SUMMON_CONFIG } from '@shared/contracts';
+import { getMountVariantStats, DEFAULT_MOUNT_VARIANT, MOUNT_SUMMON_CONFIG, getMountGear } from '@shared/contracts';
 
 /** Adapter for entity manager operations. */
 interface EntityManagerAdapter {
@@ -618,15 +618,14 @@ export class MountSystem {
     // (Rotation is handled by CharacterActorSystem for the player; mount follows)
   }
 
-  /** Get stamina bonus from equipped gear. */
+  /** Get stamina bonus from equipped gear. Sums each equipped gear's `staminaMax` modifier. */
   private getGearStaminaBonus(): number {
     if (!this.state.snapshot?.gear) return 0;
     let bonus = 0;
     for (const gearId of Object.values(this.state.snapshot.gear)) {
       if (gearId) {
-        // In a full implementation, we'd look up the gear stats
-        // For now, just return a placeholder
-        bonus += 10;
+        const gear = getMountGear(gearId);
+        bonus += gear?.modifiers.staminaMax ?? 0;
       }
     }
     return bonus;

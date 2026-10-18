@@ -243,6 +243,98 @@ export const VFX_PRESETS: Record<string, Omit<ParticleEmitterConfig, 'origin'>> 
     volume: { x: 0.2, y: 0.2, z: 0.2 },
   },
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // AMBIENT WEATHER / CAMP PRESETS — looping emitters for world dressing
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /** Campfire embers: small rising sparks that fade as they drift up. */
+  campfireSparks: {
+    label: 'Campfire Sparks',
+    capacity: 40,
+    spawnRate: 18,
+    loop: true,
+    burstCount: 4,
+    lifetime: { min: 0.6, max: 1.4 },
+    startSize: { min: 0.06, max: 0.14 },
+    endSize: { min: 0.01, max: 0.05 },
+    velocity: {
+      min: { x: -0.12, y: 0.5, z: -0.12 },
+      max: { x: 0.12, y: 1.2, z: 0.12 },
+    },
+    gravity: -0.04,
+    colorStart: 0xffaa44,
+    colorEnd: 0x8a1f0a,
+    additive: true,
+    billboard: true,
+    volume: { x: 0.5, y: 0.1, z: 0.5 },
+  },
+
+  /** Snow flurry: slow, large, white flakes drifting down. */
+  snowFlurry: {
+    label: 'Snow Flurry',
+    capacity: 64,
+    spawnRate: 24,
+    loop: true,
+    burstCount: 6,
+    lifetime: { min: 2.0, max: 4.0 },
+    startSize: { min: 0.12, max: 0.26 },
+    endSize: { min: 0.04, max: 0.12 },
+    velocity: {
+      min: { x: -0.15, y: -1.4, z: -0.15 },
+      max: { x: 0.15, y: -0.9, z: 0.15 },
+    },
+    gravity: 0,
+    colorStart: 0xe8edf2,
+    colorEnd: 0xb9c6d4,
+    additive: false,
+    billboard: true,
+    volume: { x: 6, y: 0.2, z: 6 },
+  },
+
+  /** Dust motes: slow, warm, sunlit specks drifting in clear air. */
+  dustMotes: {
+    label: 'Dust Motes',
+    capacity: 48,
+    spawnRate: 12,
+    loop: true,
+    burstCount: 4,
+    lifetime: { min: 2.5, max: 4.5 },
+    startSize: { min: 0.1, max: 0.22 },
+    endSize: { min: 0.03, max: 0.1 },
+    velocity: {
+      min: { x: -0.08, y: 0.1, z: -0.08 },
+      max: { x: 0.08, y: 0.25, z: 0.08 },
+    },
+    gravity: -0.01,
+    colorStart: 0xf3d8a0,
+    colorEnd: 0x6b5d49,
+    additive: false,
+    billboard: true,
+    volume: { x: 4, y: 2, z: 4 },
+  },
+
+  /** Autumn leaves: slow falling brown leaves. */
+  autumnLeaves: {
+    label: 'Autumn Leaves',
+    capacity: 32,
+    spawnRate: 8,
+    loop: true,
+    burstCount: 4,
+    lifetime: { min: 3.0, max: 5.0 },
+    startSize: { min: 0.14, max: 0.28 },
+    endSize: { min: 0.04, max: 0.14 },
+    velocity: {
+      min: { x: -0.2, y: -0.9, z: -0.2 },
+      max: { x: 0.2, y: -0.5, z: 0.2 },
+    },
+    gravity: -0.3,
+    colorStart: 0xb36b00,
+    colorEnd: 0x5c3a1a,
+    additive: false,
+    billboard: true,
+    volume: { x: 5, y: 0.2, z: 5 },
+  },
+
   // ═══════════════════════════════════════════════════════════════════════════
   // THE WEAPON SET — one per damage type, so a weapon is identifiable by its flash
   // ═══════════════════════════════════════════════════════════════════════════

@@ -10,7 +10,10 @@
  */
 
 import type { GameModeContext } from '../../../2-systems/gameplay/game/GameModeSystem';
-import { DriftBombBuyMenu } from './DriftBombBuyMenu';
+import {
+  DriftBombBuyMenu,
+  type PlayerLoadout,
+} from './DriftBombBuyMenu';
 import { logEvent } from '@engine/1-kernel/core/public-api';
 
 const HUD_ID = 'drift-bomb-hud';
@@ -54,15 +57,9 @@ export class DriftBombUIController {
 
     this.ctx.broadcastEvent('drift_bomb_ui_ready', { mode: 'drift_bomb' });
 
-    // Listen to phase changes from DriftBombMode.
-    this.disposeFns.push(
-      this.ctx.broadcastEvent as unknown as () => void,
-    );
-
-    // We cannot subscribe to arbitrary topics via GameModeContext — it only
-    // exposes broadcastEvent. The UI is instead driven by polling getState()
-    // through DriftBombMode.getRoundManager(), or by the director calling
-    // update() each frame. See `bindRoundManager()` below.
+    // Phase changes are driven by the mode calling update() each frame —
+    // GameModeContext only exposes broadcastEvent, not subscribe. See
+    // DriftBombMode.onTick which drives this.uiController.update().
     logEvent('drift_bomb_ui', 'UI controller attached');
   }
 
@@ -108,6 +105,29 @@ export class DriftBombUIController {
   /** Reset the buy menu to initial state. */
   resetBuyMenu(): void {
     this.buyMenu?.resetPurchase();
+  }
+
+  /**
+   * Wire the buy menu's confirm/spend callbacks to the mode. Call once
+   * after construction so purchases flow into the round economy and
+   * loadout overrides.
+   */
+  connectBuyMenu(
+    onConfirm: (loadout: PlayerLoadout) => void,
+    onSpend: (amount: number) => void,
+  ): void {
+    this.buyMenu?.setOnConfirm(onConfirm);
+    this.buyMenu?.setOnSpend(onSpend);
+  }
+
+  /** Reset buy menu for a new round with the given starting budget. */
+  resetForNewRound(budget: number): void {
+    this.buyMenu?.resetForNewRound(budget);
+  }
+
+  /** Weapon preset keys from the confirmed loadout (empty until confirmed). */
+  getConfirmedWeaponIds(): string[] {
+    return this.buyMenu?.getState().currentLoadout.weapons ?? [];
   }
 
   private renderHUD(state: RoundUIState): void {

@@ -41,8 +41,8 @@ const NOT_CONTENT = new Set(['debug_fireball']);
 const TABLE_ECONOMY: Readonly<Record<string, { weaponWeight: number; total: number }>> = {
   loot_low: { weaponWeight: 1, total: 118 },
   loot_mid: { weaponWeight: 12, total: 118 },
-  loot_high: { weaponWeight: 30, total: 121 },
-  loot_elite: { weaponWeight: 28, total: 138 },
+  loot_high: { weaponWeight: 34, total: 125 },
+  loot_elite: { weaponWeight: 32, total: 142 },
 };
 
 function rowsFor(tableId: string) {

@@ -28,227 +28,30 @@ import { levelForXp, xpThresholdForLevel, PROGRESSION_MAX_LEVEL } from '@shared/
 import type { EntityAttributeStore } from './gas/AttributeContainer';
 import type { ToolbarSlot, ToolbarSystem } from './inventory/ToolbarSystem';
 import { tomeTagForItem } from '@shared/contracts';
+import { DEFAULT_THEME, HUD_GUTTER, HUD_GUTTER_STACK, HUD_REFERENCE_MIN_DIM, HUD_SCALE_MAX, HUD_SCALE_MIN, HUD_SCALABLE_PROPS, PANEL_BOX_SHADOW, XP_BAR_FILL, LOW_AMMO_THRESHOLD, CRITICAL_HP_FRACTION } from './HUDSystemConstants';
+import type { HUDTheme, HealthSystemAdapter, PanelAnchor, PlayerHUDMode, StateManagerAdapter, WeaponDefinitionAdapter, WeaponSystemAdapter, HUDConfig, HUDRuntimeControlDefinition, HUDRuntimePanelDefinition } from './HUDSystemTypes';
 
 /**
  * XP bar accent. Health is green, shield is blue, ammo is amber — XP is its own
  * meter and needs its own colour, or it reads as a second health bar (HUD-003).
  */
-const XP_BAR_FILL = '#9b6bff';
 
-interface HealthSystemAdapter {
-  getHpFraction(entityId: string): number;
-  getHp(entityId: string): number;
-  getShield(entityId: string): number;
-  getShieldFraction(entityId: string): number;
-  getMaxShield(entityId: string): number;
+/** Uppercase micro-label used above a value. */
+function labelStyle(color: string): Partial<CSSStyleDeclaration> {
+  return {
+    color,
+    fontSize: '9px',
+    letterSpacing: '2px',
+    lineHeight: '1',
+    textTransform: 'uppercase',
+  };
 }
-
-interface WeaponDefinitionAdapter {
-  name?: string;
-}
-
-interface WeaponSystemAdapter {
-  getCurrentAmmo(playerId: string): number;
-  getReserveAmmo(playerId: string): number;
-  isReloading(playerId: string): boolean;
-  getEquipped(playerId: string): string | undefined;
-  getDefinition(id: string): WeaponDefinitionAdapter | undefined;
-  /**
-   * The held weapon's draw progress, 0..1. Non-charge weapons report 0.
-   *
-   * OPTIONAL, and the only member that is: the longbow is the one weapon with a
-   * draw, and a member every port had to implement is a member every port
-   * resents. `?? 0` here costs nothing but the charge pip, so a HUD that does
-   * not draw one is unaffected.
-   *
-   * THIS IS THE HOOK for the bow's hold-to-draw readout — wire it to
-   * `getChargeFraction` and paint a pip while the trigger is held.
-   */
-  getChargeFraction?(playerId: string): number;
-}
-
-interface StateManagerAdapter {
-  subscribe(path: string, callback: (value?: unknown) => void): () => void;
-  get?(path: string): unknown;
-  getRaw?(path: string): unknown;
-  set?(path: string, value: unknown): void | boolean;
-}
-
-export type PlayerHUDMode = 'play' | 'editor' | 'spectator' | 'hidden' | 'loading';
-
-export type HUDRuntimeControlKind = 'toggle' | 'number' | 'text' | 'action';
-
-export interface HUDRuntimeControlDefinition {
-  id: string;
-  label: string;
-  kind: HUDRuntimeControlKind;
-  value?: unknown;
-  min?: number;
-  max?: number;
-  step?: number;
-  emitEvent: string;
-  payload?: Record<string, unknown>;
-  disabled?: boolean;
-}
-
-export interface HUDRuntimePanelDefinition {
-  title: string;
-  subtitle?: string;
-  controls: HUDRuntimeControlDefinition[];
-}
-
-// ─── HUD config ───────────────────────────────────────────────────────────────
-
-export interface HUDConfig {
-  health?:         HealthSystemAdapter;
-  weapons?:        WeaponSystemAdapter;
-  attributes?:     EntityAttributeStore;
-  stateManager?:   StateManagerAdapter;
-  kernelAdapter?:  any; // Kernel movement integration adapter
-  satchel?:        { getFillFraction: () => number; getItemCount: () => number; getCapacity: () => number };
-  /** Show debug overlay (entity count, FPS). Default false. */
-  showDebug?:      boolean;
-  /** Initial player mode. Default 'play'. */
-  playerMode?:     PlayerHUDMode;
-  /** PS1-style color palette for UI elements. */
-  theme?: Partial<HUDTheme>;
-}
-
-interface HUDTheme {
-  healthFull:  string;
-  healthMid:   string;
-  healthLow:   string;
-  text:        string;
-  background:  string;
-  accent:      string;
-  panel:       string;
-  border:      string;
-  shadow:      string;
-  damageFlash: string;
-  crosshair:   string;
-  notification:string;
-  atmosphere:  string;
-}
-
-const DEFAULT_THEME: HUDTheme = {
-  healthFull: OGUI.hpFull,
-  healthMid:  OGUI.hpMid,
-  healthLow:  OGUI.hpLow,
-  text:       OGUI.textPri,
-  background: OGUI.bgBase,
-  // Was `OGUI.hpLow` — the damage red.
-  //
-  // `accent` is the label colour for HEALTH, the weapon name, the round
-  // number, the archetype badge, the runtime panel titles AND the "no team"
-  // team bar. So every one of those read as a warning, permanently, and the
-  // two things that genuinely mean "you are in danger" — the low-HP bar and
-  // the damage vignette — had no colour left to stand out with. A label colour
-  // has to be quieter than the alarm.
-  accent:     OGUI.accent,
-  panel:      OGUI.bgPanel,
-  border:     OGUI.borderDim,
-  shadow:     'rgba(0, 0, 0, 0.8)',
-  damageFlash: OGUI.dmgFlash,
-  crosshair:  OGUI.textPri,
-  notification: OGUI.textPri,
-  atmosphere: 'transparent',
-};
-
-// ─── Panel primitives ─────────────────────────────────────────────────────────
-
-/**
- * Where a HUD panel sits on screen.
- *
- * Every panel used to hard-code its own `top/left/bottom/right` triplet, which
- * is why the health panel sat 20px from the left while the debug panel used 12
- * and the editor badge used 10 — three different gutters for one edge of the
- * screen. Positions are named here so the HUD has a single margin, and so a
- * future safe-area inset has exactly one place to apply.
- */
-type PanelAnchor = 'topLeft' | 'topCenter' | 'topRight' | 'bottomLeft' | 'bottomRight' | 'centerTop';
-
-const HUD_GUTTER = '14px';
-const HUD_GUTTER_STACK = '46px';
-
-// ─── HUD auto-scale ───────────────────────────────────────────────────────────
-//
-// The HUD geometry is authored in px against a reference viewport, because a
-// HUD is the one part of a game that should NOT reflow: the health bar sits
-// where the player's thumb expects it. What it must do instead is SCALE, so a
-// phone gets the same layout at 62% while a desktop keeps the design 1:1.
-//
-// WHY THE SCALE IS BAKED INTO THE PX VALUES AND NOT A CSS `calc(var(--…))`
-// ------------------------------------------------------------------------
-// `calc(14px * var(--hud-scale, 1))` is the obvious way to write this, and it
-// is what was tried first: jsdom's `cssstyle` REJECTS `calc()` on `width`,
-// `right`, `fontSize`, `padding`, `border` and `borderRadius` (it accepts it on
-// `min-width` alone), so every geometry assertion in the HUD suites would read
-// back `''` and the whole HUD would be unverifiable under test. Baking the
-// multiplied px into the inline style keeps every value a plain px string —
-// assertable at any scale, and byte-identical to today's output at scale 1.
-//
-// WHY 1.0 IS THE CEILING AND NOT A FLOOR
-// --------------------------------------
-// A HUD scaled UP reads as a cartoon overlay; one scaled down reads as the same
-// design on a smaller screen. Upscaling also breaks the corner budgets — the
-// ADMIN button's `right: 176px` lives in `AdminPanelUI` and does not know this
-// scale exists — so the ceiling is 1.0 and the floor (0.62) is what a phone
-// needs to keep its thumb zones clear.
-
-/** Shortest viewport dimension the HUD geometry is designed against. */
-export const HUD_REFERENCE_MIN_DIM = 720;
-
-/** Smallest scale applied, so a small phone keeps readable hit areas. */
-export const HUD_SCALE_MIN = 0.62;
-
-/** Largest scale applied: the design size. Never upscaled. */
-export const HUD_SCALE_MAX = 1;
-
-/**
- * The HUD scale for a viewport, from its SHORTEST dimension.
- *
- * The shortest dimension is the one that matters: landscape on a phone is
- * 390px tall, and that height is what the health/ammo panels and the touch
- * sticks are actually fighting over. A non-finite or zero viewport (a DOM shim,
- * a headless harness with no layout) returns 1 rather than collapsing the HUD.
- */
-export function computeHudScale(viewportWidth: number, viewportHeight: number): number {
-  const minDim = Math.min(viewportWidth, viewportHeight);
-  if (!Number.isFinite(minDim) || minDim <= 0) return 1;
-  const raw = minDim / HUD_REFERENCE_MIN_DIM;
-  return Math.min(HUD_SCALE_MAX, Math.max(HUD_SCALE_MIN, raw));
-}
-
-/**
- * The style properties whose px tokens are multiplied by the HUD scale.
- *
- * A whitelist rather than "every value", because multi-token values exist:
- * `border: 1px solid rgba(...)` and `boxShadow: 0 2px 10px rgba(...)` carry px
- * that SHOULD scale, while `transform: translateX(-50%)` and
- * `background: radial-gradient(...)` carry coordinates that must NOT (the
- * crosshair is centred by that transform, and scaling it would move the aim
- * point off screen centre).
- */
-const HUD_SCALABLE_PROPS: ReadonlySet<string> = new Set([
-  'width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight',
-  'top', 'left', 'right', 'bottom', 'inset',
-  'fontSize', 'letterSpacing', 'lineHeight',
-  'padding', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-  'margin', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
-  'gap', 'rowGap', 'columnGap',
-  'border', 'borderWidth', 'borderTopWidth', 'borderRightWidth',
-  'borderBottomWidth', 'borderLeftWidth',
-  'borderRadius', 'outline', 'outlineWidth', 'outlineOffset',
-  'flexBasis', 'textIndent', 'boxShadow', 'textShadow',
-]);
 
 /**
  * Multiply every px token in a style value by `scale`.
  *
  * Identity at scale 1 — the early return is the reason every existing HUD
- * pixel assertion still passes untouched. Numbers pass through as scaled
- * numbers (the whitelist caller only ever sends px-valued numbers, and a
- * unitless property is not in the whitelist).
+ * pixel assertion still passes untouched.
  */
 export function scaleCssText(value: string | number, scale: number): string | number {
   if (scale === 1) return value;
@@ -260,24 +63,10 @@ export function scaleCssText(value: string | number, scale: number): string | nu
 
 /**
  * True when a style property carries geometry that scales with the HUD.
- *
- * Exported for the anchor helper below and for tests that want to assert the
- * whitelist has not quietly grown a coordinate (a `transform` in this set would
- * de-centre the crosshair).
  */
 export function isHudScalableStyleProp(prop: string): boolean {
   return HUD_SCALABLE_PROPS.has(prop);
 }
-
-/**
- * The one border the eye should follow around the HUD: a hairline plus a drop
- * that lifts the panel off the 3D scene behind it.
- *
- * A panel with only a border dissolves into a bright scene; a panel with only a
- * shadow floats without an edge. Both together is what makes a 2D overlay read
- * as a surface rather than as text stuck to the screen.
- */
-const PANEL_BOX_SHADOW = '0 2px 10px rgba(0, 0, 0, 0.55)';
 
 /** Positions a panel against one edge without repeating the same string 6×. */
 function anchorPanel(el: HTMLElement, anchor: PanelAnchor, scale: number = 1): void {
@@ -300,36 +89,25 @@ function anchorPanel(el: HTMLElement, anchor: PanelAnchor, scale: number = 1): v
       Object.assign(style, { bottom: gutter, right: gutter });
       return;
     case 'centerTop':
-      // A percentage, not a px offset: this one is viewport-relative by design
-      // and must NOT be multiplied by the scale.
       Object.assign(style, { top: '13%', left: '50%', transform: 'translateX(-50%)' });
       return;
   }
 }
 
-/** Uppercase micro-label used above a value. */
-function labelStyle(color: string): Partial<CSSStyleDeclaration> {
-  return {
-    color,
-    fontSize: '9px',
-    letterSpacing: '2px',
-    lineHeight: '1',
-    textTransform: 'uppercase',
-  };
-}
-
 /**
- * Rounds left before the ammo readout is treated as "low" and turns red.
+ * The HUD scale for a viewport, from its SHORTEST dimension.
  *
- * Shared by ammo and by the low-health bar threshold below, so the two never
- * drift into looking like different severities for the same situation.
+ * The shortest dimension is the one that matters: landscape on a phone is
+ * 390px tall, and that height is what the health/ammo panels and the touch
+ * sticks are actually fighting over. A non-finite or zero viewport (a DOM shim,
+ * a headless harness with no layout) returns 1 rather than collapsing the HUD.
  */
-const LOW_AMMO_THRESHOLD = 3;
-
-/** HP fraction below which the health bar is considered critical. */
-const CRITICAL_HP_FRACTION = 0.25;
-
-// ─── HUDSystem ────────────────────────────────────────────────────────────────
+export function computeHudScale(viewportWidth: number, viewportHeight: number): number {
+  const minDim = Math.min(viewportWidth, viewportHeight);
+  if (!Number.isFinite(minDim) || minDim <= 0) return 1;
+  const raw = minDim / HUD_REFERENCE_MIN_DIM;
+  return Math.min(HUD_SCALE_MAX, Math.max(HUD_SCALE_MIN, raw));
+}
 
 export class HUDSystem {
   private health:       HealthSystemAdapter | null;
@@ -2183,3 +1961,25 @@ export class HUDSystem {
     });
   }
 }
+
+// ─── Re-exports ─────────────────────────────────────────────────────────────
+// Public types and constants previously exported from HUDSystem.ts are
+// re-exported here so existing consumers are unaffected by the split.
+
+export type {
+  PlayerHUDMode,
+  HUDRuntimeControlKind,
+  HUDRuntimeControlDefinition,
+  HUDRuntimePanelDefinition,
+  HUDConfig,
+} from './HUDSystemTypes';
+
+export {
+  HUD_REFERENCE_MIN_DIM,
+  HUD_SCALE_MIN,
+  HUD_SCALE_MAX,
+  HUD_SCALABLE_PROPS,
+  XP_BAR_FILL,
+  DEFAULT_THEME,
+  PANEL_BOX_SHADOW,
+} from './HUDSystemConstants';

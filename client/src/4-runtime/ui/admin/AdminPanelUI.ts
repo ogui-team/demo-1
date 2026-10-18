@@ -12,8 +12,10 @@
  *    stopped and pointer lock is released while the panel has focus.
  */
 
-import { ADMIN_TAB_IDS, type AdminPanelController, type AdminTabId } from '@engine/2-systems/editor/admin/AdminPanelController';
+import { ADMIN_TAB_IDS, type AdminPanelController, type AdminTabId, ALL_ENEMY_MODEL_KEYS } from '@engine/2-systems/editor/admin/AdminPanelController';
 import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import type { EnemyVariantId } from '@shared/contracts';
+import { ENEMY_VARIANT_IDS } from '@shared/contracts';
 
 const TAB_LABELS: Record<AdminTabId, string> = {
   player: 'CHEATS',
@@ -24,6 +26,7 @@ const TAB_LABELS: Record<AdminTabId, string> = {
   simulation: 'SIM',
   render: 'RENDER',
   console: 'CONSOLE',
+  abilities: 'SPELLS',
 };
 
 const TIME_SCALE_PRESETS: ReadonlyArray<{ label: string; scale: number }> = [
@@ -35,13 +38,13 @@ const TIME_SCALE_PRESETS: ReadonlyArray<{ label: string; scale: number }> = [
   { label: '5x', scale: 5 },
 ];
 
-const VARIANT_IDS = ['decay-husk', 'canopy-stalker', 'rot-mask'] as const;
+const ALL_MODEL_KEYS: readonly string[] = ALL_ENEMY_MODEL_KEYS;
 
 export type AdminHotkeyCombo = 'f1' | 'f7' | 'backquote' | 'ctrl+shift+d';
 
 /**
  * Hotkey ownership map — verified against the live runtime, do not reuse:
- *   F1  DebugManager (system dashboard)  F2  DebugOverlay / FeatureMenuUI
+ *   F1  DebugManager (system dashboard)  F2  DebugOverlay
  *   F3  Debug inspector                 F4  DODInspector
  *   F6  legacy DebugMenu                0   GameConsole
  * Free: F5, F7, and Ctrl+Shift+D.
@@ -109,6 +112,7 @@ export class AdminPanelUI {
   private sliderReadouts = new Map<string, HTMLSpanElement>();
   private toggleButtons = new Map<string, HTMLButtonElement>();
   private timeScaleButtons = new Map<number, HTMLButtonElement>();
+  private refreshVariantStats!: () => void;
   private coordInputs = new Map<'x' | 'y' | 'z', HTMLInputElement>();
   private quickActionInputs: HTMLInputElement[] = [];
 
@@ -389,6 +393,7 @@ export class AdminPanelUI {
     this.buildAlchemyTab();
     this.buildRenderTab();
     this.buildConsoleTab();
+    this.buildAbilitiesTab();
 
     this.statusLine = this.track(document.createElement('div'));
     Object.assign(this.statusLine.style, {
@@ -448,7 +453,24 @@ export class AdminPanelUI {
     });
     header.appendChild(collapseButton);
 
-    header.appendChild(this.createSmallButton('✕', () => this.close()));
+    const restartButton = this.createSmallButton('RESTART SESSION', () => {
+      const result = this.controller.restartSession();
+      if (!result.ok) {
+        this.notify?.(`Restart blocked: ${result.reason}`);
+        return;
+      }
+      // Full restart: the bootloader re-runs Engine.init → bootstrapClientRuntime
+      // from a clean slate. This is the only reliable way to rebuild the engine
+      // surface after a crash.
+      window.location.reload();
+    });
+    Object.assign(restartButton.style, {
+      color: OGUI.deathText,
+      border: `1px solid ${OGUI.deathText}`,
+      background: 'rgba(128, 0, 0, 0.35)',
+    });
+    header.appendChild(restartButton);
+
     return header;
   }
 
@@ -764,6 +786,28 @@ export class AdminPanelUI {
       const z = Number(this.coordInputs.get('z')?.value ?? 0);
       this.controller.teleportTo({ x, y, z });
     }, 'good');
+
+    // ─── SESSION ────────────────────────────────────────────────────────────
+    const session = this.createSection(host, 'SESSION');
+    const restartRow = this.createRow(session, 'Restart');
+    this.createActionButton(restartRow, 'RESTART SESSION', () => {
+      const result = this.controller.restartSession();
+      if (!result.ok) {
+        this.notify?.(`Restart blocked: ${result.reason}`);
+        return;
+      }
+      window.location.reload();
+    }, 'danger');
+    const hint = document.createElement('div');
+    Object.assign(hint.style, {
+      marginTop: '4px',
+      padding: '4px 6px',
+      fontSize: '9px',
+      color: OGUI.textDim,
+      fontStyle: 'italic',
+    });
+    hint.textContent = 'Tears the engine down and reloads the page so the bootloader re-initializes everything from scratch. Use after a crash or a stuck session.';
+    session.appendChild(hint);
   }
 
   // ─── Tab C ────────────────────────────────────────────────────────────────
@@ -823,7 +867,9 @@ export class AdminPanelUI {
     if (!host) return;
 
     const spawner = this.createSection(host, 'ENEMY SPAWNER');
-    const variantRow = this.createRow(spawner, 'Archetype');
+
+    // ── Mob roster (every variant the engine knows) ────────────────────────
+    const variantRow = this.createRow(spawner, 'Mob');
     const variantSelect = document.createElement('select');
     Object.assign(variantSelect.style, {
       flex: '1',
@@ -834,28 +880,164 @@ export class AdminPanelUI {
       fontSize: '10px',
       padding: '2px',
     });
-    for (const id of VARIANT_IDS) {
+    for (const id of ALL_MODEL_KEYS) {
       const option = document.createElement('option');
       option.value = id;
       option.textContent = id;
-      if (id === this.controller.spawn.variantId) option.selected = true;
+      if (id === this.controller.spawn.variantId || id === this.controller.spawn.modelKeyOverride) option.selected = true;
       variantSelect.appendChild(option);
     }
+    // Indicator: full variant stats vs model-only fallback.
+    const modelTypeHint = document.createElement('span');
+    Object.assign(modelTypeHint.style, {
+      marginLeft: '8px',
+      fontSize: '9px',
+      color: OGUI.textDim,
+    });
+    const updateModelHint = (): void => {
+      const key = variantSelect.value;
+      const isVariant = ENEMY_VARIANT_IDS.includes(key as EnemyVariantId);
+      modelTypeHint.textContent = isVariant ? '— variant (full stats)' : '— model only (fallback stats)';
+      modelTypeHint.style.color = isVariant ? OGUI.textSec : OGUI.warn;
+    };
     variantSelect.addEventListener('change', () => {
-      this.controller.spawn.variantId = variantSelect.value as typeof this.controller.spawn.variantId;
+      const key = variantSelect.value;
+      const isVariant = ENEMY_VARIANT_IDS.includes(key as EnemyVariantId);
+      if (isVariant) {
+        this.controller.spawn.variantId = key as EnemyVariantId;
+        this.controller.setModelKeyOverride(null);
+      } else {
+        this.controller.setModelKeyOverride(key);
+      }
+      updateModelHint();
+      this.refreshVariantStats();
     }, { signal: this.abortController.signal });
     variantRow.appendChild(variantSelect);
+    variantRow.appendChild(modelTypeHint);
+    updateModelHint();
 
-    this.createSlider(spawner, 'spawnCount', 'Count', 1, 50, 1, this.controller.spawn.count,
+    // Enemy type (ground melee vs flying ranged).
+    const typeRow = this.createRow(spawner, 'Type');
+    const typeSelect = document.createElement('select');
+    Object.assign(typeSelect.style, {
+      flex: '1',
+      background: 'rgba(0,0,0,0.45)',
+      border: `1px solid ${OGUI.borderDim}`,
+      color: OGUI.textWhite,
+      fontFamily: 'inherit',
+      fontSize: '10px',
+      padding: '2px',
+    });
+    for (const label of ['default', 'flyingMask'] as const) {
+      const option = document.createElement('option');
+      option.value = label;
+      option.textContent = label === 'default' ? 'Ground (melee)' : 'Flying (ranged)';
+      if (label === this.controller.spawn.enemyType) option.selected = true;
+      typeSelect.appendChild(option);
+    }
+    typeSelect.addEventListener('change', () => {
+      this.controller.setEnemyType(typeSelect.value as 'default' | 'flyingMask');
+    }, { signal: this.abortController.signal });
+    typeRow.appendChild(typeSelect);
+
+    // ── Variant authored stats ─────────────────────────────────────────────
+    const variantStats = this.createSection(spawner, 'VARIANT STATS');
+    const variantStatsEl = document.createElement('div');
+    Object.assign(variantStatsEl.style, {
+      padding: '6px',
+      background: 'rgba(0,0,0,0.4)',
+      color: OGUI.textSec,
+      fontSize: '10px',
+      whiteSpace: 'pre-wrap',
+      fontFamily: "'Courier New', monospace",
+    });
+    variantStats.appendChild(variantStatsEl);
+    this.refreshVariantStats = (): void => {
+      const selectedKey = this.controller.spawn.modelKeyOverride ?? this.controller.spawn.variantId;
+      const isVariant = ENEMY_VARIANT_IDS.includes(selectedKey as EnemyVariantId);
+      const def = isVariant
+        ? this.controller.getVariantDef(selectedKey as EnemyVariantId)
+        : this.controller.getVariantDef('decay-husk');
+      const modelLine = isVariant
+        ? `model       ${def.authoredModel ?? '(procedural box)'}`
+        : `model       ${selectedKey} (override; stats from decay-husk)`;
+      variantStatsEl.textContent = [
+        `key         ${selectedKey}`,
+        `health      ${def.maxHealth}`,
+        `moveSpeed   ${def.moveSpeed}`,
+        `meleeDmg    ${def.meleeDamage ?? 0}`,
+        `rangedDmg   ${def.rangedDamage ?? 0}`,
+        `scale       ${def.scale.x}x`,
+        `geometry    ${def.geometry.width}x${def.geometry.height}x${def.geometry.depth}`,
+        modelLine,
+      ].join('\n');
+    };
+    this.refreshVariantStats();
+
+    // ── Spawn parameters ──────────────────────────────────────────────────
+    this.createSlider(spawner, 'spawnCount', 'Count', 1, 100, 1, this.controller.spawn.count,
       (v) => { this.controller.spawn.count = Math.round(v); });
     this.createSlider(spawner, 'spawnRadius', 'Radius (m)', 1, 120, 1, this.controller.spawn.radius,
       (v) => { this.controller.spawn.radius = Math.round(v); });
     this.createSlider(spawner, 'spawnLevel', 'Level', 1, 50, 1, this.controller.spawn.level,
       (v) => { this.controller.spawn.level = Math.round(v); });
 
-    const actionRow = this.createRow(spawner, '');
-    this.createActionButton(actionRow, 'SPAWN AROUND PLAYER', () => this.controller.spawnEnemies(), 'good');
+    const spawnAtCrosshair = this.createRow(spawner, 'At crosshair');
+    const crosshairToggle = document.createElement('button');
+    crosshairToggle.type = 'button';
+    crosshairToggle.textContent = '[ ] SPAWN AT CROSSHAIR';
+    Object.assign(crosshairToggle.style, {
+      padding: '3px 9px',
+      border: `1px solid ${OGUI.borderDim}`,
+      background: 'rgba(0,0,0,0.3)',
+      color: OGUI.textSec,
+      fontFamily: 'inherit',
+      fontSize: '10px',
+      cursor: 'pointer',
+    });
+    let spawnAtCrosshairOn = false;
+    crosshairToggle.addEventListener('click', (event) => {
+      event.preventDefault();
+      spawnAtCrosshairOn = !spawnAtCrosshairOn;
+      crosshairToggle.textContent = spawnAtCrosshairOn ? '[x] SPAWN AT CROSSHAIR' : '[ ] SPAWN AT CROSSHAIR';
+      Object.assign(crosshairToggle.style, {
+        border: `1px solid ${spawnAtCrosshairOn ? OGUI.toggleOn : OGUI.borderDim}`,
+        background: spawnAtCrosshairOn ? 'rgba(112,168,112,0.16)' : 'rgba(0,0,0,0.3)',
+        color: spawnAtCrosshairOn ? OGUI.toggleOn : OGUI.textSec,
+      });
+    }, { signal: this.abortController.signal });
+    spawnAtCrosshair.appendChild(crosshairToggle);
 
+    const actionRow = this.createRow(spawner, '');
+    this.createActionButton(actionRow, 'SPAWN AROUND PLAYER', () => {
+      if (spawnAtCrosshairOn) {
+        this.controller.spawnAtCrosshair();
+      } else {
+        this.controller.spawnEnemies();
+      }
+    }, 'good');
+
+    // ── Last spawn result ─────────────────────────────────────────────────
+    const lastSpawn = this.createSection(spawner, 'LAST SPAWN');
+    const lastSpawnEl = document.createElement('div');
+    Object.assign(lastSpawnEl.style, {
+      padding: '6px',
+      background: 'rgba(0,0,0,0.4)',
+      color: OGUI.textSec,
+      fontSize: '10px',
+      whiteSpace: 'pre-wrap',
+    });
+    lastSpawn.appendChild(lastSpawnEl);
+    const refreshLastSpawn = (): void => {
+      const r = this.controller.spawn.lastSpawnResult;
+      lastSpawnEl.textContent = r
+        ? `spawned ${r.spawned}/${r.count} ${r.modelKeyOverride ?? r.variantId} (${r.enemyType})`
+        : '(none yet)';
+    };
+    refreshLastSpawn();
+    this.controller.onStateChange(refreshLastSpawn);
+
+    // ── Mass controls ─────────────────────────────────────────────────────
     const massRow = this.createRow(spawner, 'Mass controls');
     this.createActionButton(massRow, 'KILL ALL', () => this.controller.killAllEnemies());
     this.createActionButton(massRow, 'DESPAWN ALL', () => this.controller.despawnAllEnemies(), 'danger');
@@ -871,6 +1053,90 @@ export class AdminPanelUI {
       whiteSpace: 'pre-wrap',
     });
     monitor.appendChild(this.entityMonitor);
+  }
+
+  // ─── Abilities tab ────────────────────────────────────────────────────────
+
+  private buildAbilitiesTab(): void {
+    const host = this.tabBodies.get('abilities');
+    if (!host) return;
+
+    const gas = this.createSection(host, 'GAS ABILITY SYSTEM');
+
+    // ── Live debug state ─────────────────────────────────────────────────
+    const stateEl = document.createElement('div');
+    Object.assign(stateEl.style, {
+      padding: '6px',
+      background: 'rgba(0,0,0,0.4)',
+      color: OGUI.textSec,
+      fontSize: '10px',
+      whiteSpace: 'pre-wrap',
+      fontFamily: "'Courier New', monospace",
+      marginBottom: '8px',
+    });
+    gas.appendChild(stateEl);
+    const refreshState = (): void => {
+      const s = this.controller.getAbilityDebugState();
+      if (!s) {
+        stateEl.textContent = '(ability system not available)';
+        return;
+      }
+      const m = (s as { metrics?: Record<string, unknown> }).metrics ?? {};
+      stateEl.textContent = [
+        `status   ${s.status}`,
+        `active   ${s.active}`,
+        `cooldowns   ${m.cooldownCount ?? '—'}`,
+        `projectiles ${m.projectileCount ?? '—'}`,
+        `aoe zones   ${m.aoeZoneCount ?? '—'}`,
+        `summons     ${m.summonCasterCount ?? '—'}`,
+        `multiplayer ${m.multiplayerAttached ?? '—'}`,
+      ].join('\n');
+    };
+    refreshState();
+    this.controller.onStateChange(refreshState);
+
+    // ── Diagnostics ──────────────────────────────────────────────────────
+    const diagEl = document.createElement('div');
+    Object.assign(diagEl.style, {
+      padding: '6px',
+      background: 'rgba(0,0,0,0.4)',
+      color: OGUI.textSec,
+      fontSize: '10px',
+      whiteSpace: 'pre-wrap',
+      fontFamily: "'Courier New', monospace",
+      marginBottom: '8px',
+    });
+    gas.appendChild(diagEl);
+    const refreshDiag = (): void => {
+      const d = this.controller.getAbilityDiagnostics();
+      if (!d) {
+        diagEl.textContent = '(diagnostics not available)';
+        return;
+      }
+      diagEl.textContent = [
+        `cooldown count   ${d.cooldownCount ?? '—'}`,
+        `group cooldown  ${d.groupCooldownCount ?? '—'}`,
+        `projectiles     ${d.projectileCount ?? '—'}`,
+        `aoe zones       ${d.aoeZoneCount ?? '—'}`,
+        `summon casters  ${d.summonCasterCount ?? '—'}`,
+        `multiplayer     ${d.multiplayerAttached ?? '—'}`,
+      ].join('\n');
+    };
+    refreshDiag();
+    this.controller.onStateChange(refreshDiag);
+
+    // ── Test cast ────────────────────────────────────────────────────────
+    const cast = this.createSection(host, 'TEST CAST (from player, ignores cost)');
+    const abilityIds = ['ability_fireball', 'ability_frost_nova', 'ability_shield_dash', 'ability_evasive_roll'];
+    for (const id of abilityIds) {
+      this.createActionButton(cast, id.replace('ability_', '').replace(/_/g, ' ').toUpperCase(), () => {
+        this.controller.castTestAbility(id);
+      });
+    }
+
+    // ── Cooldown control ─────────────────────────────────────────────────
+    const cd = this.createSection(host, 'COOLDOWN CONTROL');
+    this.createActionButton(cd, 'RESET ALL COOLDOWNS', () => this.controller.resetAbilityCooldowns(), 'warn');
   }
 
   // ─── Stress test tab ──────────────────────────────────────────────────────

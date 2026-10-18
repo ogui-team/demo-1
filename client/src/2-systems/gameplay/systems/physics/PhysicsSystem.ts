@@ -18,6 +18,7 @@
 import { Vector3 } from '@engine/1-kernel/core/public-api';
 import { gameBus } from '@engine/1-kernel/core/public-api';
 import { RapierPhysicsKernel } from '@engine/2-systems/gameplay/systems/physics/RapierPhysicsKernel';
+import { SpatialGridSoA } from './SpatialGridSoA';
 import { slideVelocity, wallSplatVelocity } from '@engine/2-systems/gameplay/systems/feel/WallSlide';
 
 // ─── Collision layers ─────────────────────────────────────────────────────────
@@ -25,6 +26,27 @@ import { slideVelocity, wallSplatVelocity } from '@engine/2-systems/gameplay/sys
 export type CollisionLayer = 'player' | 'enemy' | 'projectile' | 'environment' | 'trigger' | string;
 
 export type PhysicsBackendMode = 'legacy' | 'rapier';
+
+/**
+ * Rapier backend surface. PhysicsSystem delegates to whichever implementation is
+ * bound: the local `RapierPhysicsKernel` (2-systems) by default, or a
+ * `WorkerRapierBackend` (4-runtime) that runs Rapier off the main thread.
+ * Layers stay intact: 2-systems only knows the interface; 4-runtime owns the
+ * worker client.
+ */
+export interface RapierBackend {
+  isReady(): boolean;
+  step(dt?: number): void;
+  syncBodyPose(entityId: string, position: Vector3): void;
+  getBodyPosition(entityId: string): Vector3 | null;
+  getBodyVelocity(entityId: string): Vector3 | null;
+  upsertBody(entityId: string, config: PhysicsBodyConfig, bodySnapshot: PhysicsBody): void;
+  removeBody(entityId: string): void;
+  clear(): void;
+  onGravityChanged(nextGravity: Vector3): void;
+  raycast(origin: Vector3, direction: Vector3, cfg?: RaycastConfig): RaycastHit[] | null;
+  getDiagnostics(): Record<string, unknown>;
+}
 
 /** Pairs that should be tested. Everything not listed is skipped. */
 const COLLISION_MATRIX: Array<[CollisionLayer, CollisionLayer]> = [
@@ -261,11 +283,20 @@ export class PhysicsSystem {
   private lastTriggerExitCount = 0;
   private lastDynamicBodyCount = 0;
   private backendMode: PhysicsBackendMode;
-  private rapierKernel: RapierPhysicsKernel | null;
+  private rapierKernel: RapierBackend | null;
   private lastMirroredGravity: Vector3 = { x: 0, y: -9.8, z: 0 };
 
   /** Pairs currently touching (for trigger-enter/exit tracking). */
   private activePairs: Set<string> = new Set();
+
+  /** Broadphase spatial hash over body positions (XZ). Rebuilt each pass. */
+  private grid: SpatialGridSoA = new SpatialGridSoA({
+    capacity: 8192,
+    cellSize: 16,
+    bucketCount: 1 << 16,
+  });
+  /** Reused candidate buffer for grid queries (grown when a cluster overflows it). */
+  private pairScratch: Int32Array = new Int32Array(256);
 
   /** Gravity vector. Default: -9.8 m/s² downward. */
   gravity: Vector3 = { x: 0, y: -9.8, z: 0 };
@@ -372,6 +403,19 @@ export class PhysicsSystem {
     this.switchBackend(resolvePhysicsBackendMode());
   }
 
+  /**
+   * Inject a rapier backend (e.g. a `WorkerRapierBackend` from the 4-runtime
+   * layer that runs Rapier in a Web Worker). Replaces the local kernel; pass
+   * `null` to restore the default local `RapierPhysicsKernel`.
+   */
+  setRapierBackend(backend: RapierBackend | null): void {
+    this.rapierKernel?.clear();
+    this.rapierKernel = backend ?? null;
+    if (this.backendMode === 'rapier') {
+      this.rapierKernel?.onGravityChanged?.(this.gravity);
+    }
+  }
+
   getBackendMode(): PhysicsBackendMode {
     return this.backendMode;
   }
@@ -382,11 +426,16 @@ export class PhysicsSystem {
     }
 
     this.rapierKernel?.clear();
-    this.rapierKernel = nextMode === 'rapier'
-      ? new RapierPhysicsKernel(this.gravity)
-      : null;
+    // Reuse an injected worker-backed backend; only build a local kernel when
+    // none is bound, keeping layers intact (2-systems never imports 4-runtime).
+    if (!this.rapierKernel && nextMode === 'rapier') {
+      this.rapierKernel = new RapierPhysicsKernel(this.gravity);
+    }
     this.backendMode = nextMode;
     this.lastMirroredGravity = { ...this.gravity };
+    if (nextMode === 'rapier') {
+      this.rapierKernel?.onGravityChanged?.(this.gravity);
+    }
   }
 
   // ─── Body management ────────────────────────────────────────────────────────
@@ -515,7 +564,7 @@ export class PhysicsSystem {
     });
 
     const rapierIsAuthoritative = this.backendMode === 'rapier' && this.rapierKernel?.isReady() === true;
-    this.rapierKernel?.step();
+    this.rapierKernel?.step(dt);
 
     if (rapierIsAuthoritative) {
       this.bodies.forEach((body) => {
@@ -641,7 +690,7 @@ export class PhysicsSystem {
    */
   raycast(origin: Vector3, direction: Vector3, cfg: RaycastConfig = {}): RaycastHit[] {
     if (this.backendMode === 'rapier' && this.rapierKernel?.isReady()) {
-      const rapierHits = this.rapierKernel.raycast(origin, direction, cfg);
+      const rapierHits = this.rapierKernel?.raycast(origin, direction, cfg);
       if (rapierHits) {
         return rapierHits;
       }
@@ -726,11 +775,50 @@ export class PhysicsSystem {
     let triggerEnterCount = 0;
     let triggerExitCount = 0;
 
-    for (let i = 0; i < bodies.length; i++) {
-      for (let j = i + 1; j < bodies.length; j++) {
-        const a = bodies[i];
-        const b = bodies[j];
+    const count = bodies.length;
 
+    // Largest body extent this pass; the broadphase query radius must cover the
+    // largest possible partner so no colliding pair is missed.
+    let maxRadius = 0;
+    for (let i = 0; i < count; i += 1) {
+      const b = bodies[i];
+      const r =
+        b.shape.shape === 'sphere'
+          ? b.shape.radius
+          : Math.max(b.shape.halfExtents.x, b.shape.halfExtents.y, b.shape.halfExtents.z);
+      if (r > maxRadius) maxRadius = r;
+    }
+    const queryRadius = maxRadius * 2 + 1;
+
+    // Rebuild the grid from current body positions (XZ). Grows once when the
+    // population exceeds capacity; steady state is allocation-free.
+    if (count > this.grid.capacity) {
+      this.grid = new SpatialGridSoA({ capacity: count, cellSize: 16, bucketCount: 1 << 16 });
+      this.pairScratch = new Int32Array(Math.max(256, count));
+    } else {
+      this.grid.clear();
+    }
+    // The scratch buffer must hold every candidate of a single query (at most
+    // `count - 1`), so grow it when the population outgrew it.
+    if (this.pairScratch.length < count) {
+      this.pairScratch = new Int32Array(Math.max(256, count));
+    }
+    for (let i = 0; i < count; i += 1) {
+      const b = bodies[i];
+      this.grid.insert(i, b.position.x, b.position.z);
+    }
+
+    // Broadphase: each body queries its cell neighbourhood for candidate
+    // partners. Each unordered pair is tested exactly once (lower dense index
+    // wins), so static bodies are tested as partners but never as sources of
+    // duplicate work.
+    for (let i = 0; i < count; i += 1) {
+      const a = bodies[i];
+      const n = this.grid.queryRadius(a.position.x, a.position.z, queryRadius, this.pairScratch);
+      for (let k = 0; k < n; k += 1) {
+        const j = this.pairScratch[k];
+        if (j === i || j <= i) continue;
+        const b = bodies[j];
         if (!this._shouldTest(a.layer, b.layer)) continue;
         if (a.isStatic && b.isStatic) continue;
 

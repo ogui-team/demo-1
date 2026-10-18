@@ -44,17 +44,14 @@
 
     #canvas {
       display: block;
-      width: 90vw;
-      height: 90vh;
-      height: 90dvh;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
       position: relative;
       margin: 0 auto;
       z-index: 1;
-      padding-bottom: env(safe-area-inset-bottom, 0);
+      padding-bottom: 0;
       touch-action: none;
-    }
-
-    /* DOM-Overlay Layer: Interactive UI on top of WebGL canvas */
     #editor-ui-container {
       position: absolute;
       top: 0;

@@ -204,7 +204,7 @@ function resolveFrontierCharacter(
       // health, mana, speed, crit and damage only. So the archetype does not
       // define one either, and this stays the neutral 1 the old default was.
       attackSpeed: 1,
-      equipment: [...new Set(archetype.startItems.filter((item) => item.autoEquip).map((item) => item.itemId))],
+      equipment: [...new Set(archetype.startItems.map((item) => item.itemId))],
       source: 'sheet',
     };
   }
@@ -225,7 +225,7 @@ function resolveFrontierCharacter(
     armorFraction: stats.armor,
     damageMultiplier: stats.damageMultiplier,
     attackSpeed: 1,
-    equipment: [...new Set(archetype.startItems.filter((item) => item.autoEquip).map((item) => item.itemId))],
+    equipment: [...new Set(archetype.startItems.map((item) => item.itemId))],
     source: 'default',
   };
 }

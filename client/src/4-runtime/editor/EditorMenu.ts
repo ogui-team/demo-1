@@ -1299,9 +1299,10 @@ export class EditorMenu {
     if (!camera) return null;
 
     const cameraPos = camera.getWorldPosition(new THREE.Vector3());
-    const forward = new THREE.Vector3(0, 0, -1);
-    forward.applyQuaternion(camera.quaternion);
-    forward.normalize().multiplyScalar(5);
+    const forward = new THREE.Vector3(0, 0, -1)
+      .applyQuaternion(camera.quaternion)
+      .normalize()
+      .multiplyScalar(5);
 
     return {
       x: cameraPos.x + forward.x,
@@ -2105,6 +2106,14 @@ export class EditorMenu {
       window.removeEventListener('keydown', this._keyHandler);
       this._keyHandler = null;
     }
+    // Release every deferred teardown registered during setup (drag/drop
+    // window listeners, preview subscriptions, etc.).
+    this.destroyFns.forEach((fn) => fn());
+    this.destroyFns = [];
+    // Dispose shared preview renderer + per-entry three.js resources so a
+    // destroy cannot leak geometries, materials, the renderer canvas, or the
+    // animation frame across panel open/close cycles.
+    this.disposePreviewRenderers();
     this.closePanelDispose?.();
     if (this.menuElement && this.menuElement.parentElement) {
       this.menuElement.parentElement.removeChild(this.menuElement);

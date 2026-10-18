@@ -1,6 +1,7 @@
 // Barrel file for gameplay/game domain
 export * from './GameModeManager';
 export * from './GameModeSystem';
+export { DeathmatchMode } from './DeathmatchMode';
 export * from './SessionLifecycleCoordinator';
 export * from './LocalPlayerAuthorityCoordinator';
 export * from './LocalPlayerBootstrapCoordinator';
