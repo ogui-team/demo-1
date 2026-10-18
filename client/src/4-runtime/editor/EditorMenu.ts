@@ -80,7 +80,6 @@ export class EditorMenu {
   private previewAnimationHandle: number | null = null;
   /** Spawn entry whose preview is currently hovered (animated); null = none. */
   private hoveredSpawnEntryId: string | null = null;
-  private readonly destroyFns: Array<() => void> = [];
   private dayNightCb: {
     setTimeOfDay: (t: number) => void;
     setNightSky?: (top: import('three').Color, horizon: import('three').Color, factor: number) => void;
