@@ -88,4 +88,19 @@ describe('AssetLoader GLB 404 headless fallback (M1 / Domäne 10)', () => {
     expect(warn).toHaveBeenCalledTimes(1)
     expect(isReady(MISSING)).toBe(true)
   })
+
+  it('uses the asset name as the url when none is provided', async () => {
+    const name = 'asset_no_url_404'
+    dispose(name)
+    const gltf = await loadGLTF(name)
+    expect(gltf.scene).toBeInstanceOf(THREE.Group)
+    expect(gltf.scene.userData.missingAsset).toBe(true)
+    dispose(name)
+  })
+
+  it('never throws for a 404 and exposes a non-empty bounding box', async () => {
+    const gltf = await loadGLTF(MISSING, MISSING_URL)
+    const box = new THREE.Box3().setFromObject(gltf.scene)
+    expect(box.isEmpty()).toBe(false)
+  })
 })
