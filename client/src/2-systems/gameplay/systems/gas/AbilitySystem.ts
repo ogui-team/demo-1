@@ -865,6 +865,7 @@ export class AbilitySystem {
    * The item that currently owns an ability for a caster, or null.
    */
   getAbilitySourceItem(casterId: string, abilityId: string): string | null {
+    if (casterId === null || casterId === undefined || abilityId === null || abilityId === undefined) return null;
     return this.itemGrants.get(`${casterId}::${abilityId}`) ?? null;
   }
 
