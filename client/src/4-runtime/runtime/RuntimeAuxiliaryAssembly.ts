@@ -521,7 +521,7 @@ export class RuntimeAuxiliaryAssembly {
     // persistent open world with no waves, so the overlay must not offer it
     // there; those modes auto-respawn instead. Resolved per death, because the
     // active game mode is only known once a session is running.
-    const activeMode = Engine.getEngineController()?.getGameMode?.() ?? null;
+    const activeMode = Engine.getStateManagerInstance()?.getRaw('mode') ?? null;
     const isWaveMode = activeMode === 'horde' || activeMode === null;
     this.hitFeedbackBridge.setDeathActionsSuppressed(!isWaveMode);
     // Likewise, "THE HORDE" is the horde killer label. In Aurelia the player is
@@ -1879,3 +1879,4 @@ export class RuntimeAuxiliaryAssembly {
     return crossY >= 0 ? 'right' : 'left';
   }
 }
+

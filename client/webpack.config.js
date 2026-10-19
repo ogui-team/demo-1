@@ -390,11 +390,18 @@ module.exports = (_env, argv = {}) => {
         logging: 'warn',
       },
       // Local dev runs the client on 3000 and the game server on 8080. Proxy the
-      // auth HTTP endpoint and the WebSocket through the dev server so the browser
-      // treats them as same-origin (no CORS preflight / credentials rejection).
+      // auth HTTP endpoint through the dev server so the browser treats it as
+      // same-origin (no CORS preflight / credentials rejection).
+      //
+      // NOTE: `/ws` must NOT be proxied. webpack-dev-server 5 uses `/ws` for its
+      // own HMR WebSocket; proxying it forwards the upgrade to the game server,
+      // whose WebSocketServer only handles the root path (`/`) and answers with
+      // index.html -> "Invalid frame header" spam + broken hot reload. The game
+      // client connects to the game server directly (ws://localhost:8080), so the
+      // proxy is not needed for it.
       proxy: [
         {
-          context: ['/auth', '/ws'],
+          context: ['/auth'],
           target: 'http://localhost:8080',
           changeOrigin: true,
           ws: true,

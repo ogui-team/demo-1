@@ -54,7 +54,7 @@ import {
   type TouchActionButton,
 } from './touchActionBar';
 
-const PLAY_CONTROLLER_DEBUG = false;
+const PLAY_CONTROLLER_DEBUG = true;
 
 /**
  * World-up used to derive the fly-mode strafe vector. Module scope so the hot
@@ -728,8 +728,9 @@ export class PlayController {
    */
   update(deltaTime: number): void {
     if (!this._updateLogCount) this._updateLogCount = 0;
+    console.log('[PC-UPDATE] update called, enabled=' + this.enabled + ', keys=' + this.keys.size + ', mouseLocked=' + this.mouseLocked);
     this._updateLogCount++;
-    if (this._updateLogCount % 100 === 0) {
+    if (this._updateLogCount % 1 === 0) {
       infoPlayController(`[PlayController.update] called (every 100 frames). Enabled=${this.enabled}, Keys=${this.keys.size}`);
     }
 

@@ -408,8 +408,8 @@ class AuthService implements IAuthManager {
       return `${protocol}//${hostname}`.replace(/\/$/, '');
     }
 
-    // 4. Local dev: client on :3000, server on :10001
-    return `${protocol}//${hostname}:10001`.replace(/\/$/, '');
+    // 4. Local dev: client on :3000, server on :8080
+    return `${protocol}//${hostname}:8080`.replace(/\/$/, '');
   }
 
   private tryParseOAuthResponse(raw: string): OAuthCallbackResponse {

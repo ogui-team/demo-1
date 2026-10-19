@@ -75,6 +75,7 @@ export function mountEngineGlobalProxy(): void {
     random,
     timer,
     getEngineScene: getEngineSceneProxy,
+    getEngineController: () => (globalThis as any).__Engine?.getEngineController?.() ?? null,
   };
 }
 
@@ -115,3 +116,4 @@ export function initEngineGlobal(): void {
 }
 
 mountEngineGlobalProxy();
+

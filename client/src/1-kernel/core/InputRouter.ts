@@ -934,6 +934,7 @@ export class InputRouter {
         eventType: event.type,
         error: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
+        handlerSource: handler.toString().slice(0, 200),
       });
       // Return false instead of propagating - allows input to continue
       return false;
@@ -974,3 +975,4 @@ export class InputRouter {
     ].join('<br>');
   }
 }
+
