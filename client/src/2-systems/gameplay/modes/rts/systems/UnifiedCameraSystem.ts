@@ -105,6 +105,14 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
   private mouseY = 0;
   private pendingScroll = 0;
 
+  // Third-person smoothing state (lerped toward the boom target).
+  private smoothedPosition = new THREE.Vector3();
+  private hasSmoothedPosition = false;
+  /** Clamp limits for the view pitch (radians). */
+  private readonly minPitch = -Math.PI / 3;
+  private readonly maxPitch = Math.PI / 6;
+  /** Minimum clearance above terrain for the camera (metres). */
+  private readonly cameraTerrainClearance = 0.5;
   private terrainHeightProvider: ((x: number, z: number) => number) | null = null;
 
   constructor(config: { bounds: IRTSGamemodeConfig['mapBounds']; settings?: Partial<UnifiedCameraSettings> }) {
@@ -208,7 +216,7 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
 
     // Third-person / hybrid: boom behind the player along the view direction.
     if (!playerPosition || !viewRotation) return;
-    this.updateThirdPerson(playerPosition, viewRotation);
+    this.updateThirdPerson(playerPosition, viewRotation, dt);
   }
 
   private updateRts(dt: number): void {
@@ -253,6 +261,7 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
   private updateThirdPerson(
     playerPosition: { x: number; y: number; z: number },
     viewRotation: { x: number; y: number; z: number },
+    dt: number,
   ): void {
     const camera = getCamera();
     if (!camera) return;
@@ -260,25 +269,45 @@ export class UnifiedCameraSystem implements IDisposable, RoutedInputHandler {
     // Feet Y: capsule centre (playerPosition.y) minus standing half height.
     const playerFeetY = playerPosition.y - PHYSICS_CONSTANTS.PLAYER_STANDING_HALF_HEIGHT;
 
+    // Clamp pitch to keep the camera from flipping through the floor or
+    // locking straight up.
+    const clampedPitch = Math.max(this.minPitch, Math.min(this.maxPitch, viewRotation.x));
+
     // Boom derived from the UNROLLED view rotation so cosmetic lean does not
     // move the boom placement.
-    const viewEuler = new THREE.Euler(viewRotation.x, viewRotation.y, viewRotation.z, 'YXZ');
+    const viewEuler = new THREE.Euler(clampedPitch, viewRotation.y, viewRotation.z, 'YXZ');
     const forward = new THREE.Vector3(0, 0, -1).applyEuler(viewEuler);
     const horizontalLength = Math.hypot(forward.x, forward.z);
     const boomScale = horizontalLength > 1e-4 ? this.settings.boomDistance / horizontalLength : 0;
 
-    const cameraPosition = {
-      x: playerPosition.x - forward.x * boomScale,
-      y: playerFeetY + this.settings.boomHeight,
-      z: playerPosition.z - forward.z * boomScale,
-    };
+    const targetPosition = new THREE.Vector3(
+      playerPosition.x - forward.x * boomScale,
+      playerFeetY + this.settings.boomHeight,
+      playerPosition.z - forward.z * boomScale,
+    );
+
+    // Camera collision vs terrain: keep the camera above the ground.
+    if (this.terrainHeightProvider) {
+      const terrainH = this.terrainHeightProvider(targetPosition.x, targetPosition.z);
+      const minY = terrainH + this.cameraTerrainClearance;
+      if (targetPosition.y < minY) targetPosition.y = minY;
+    }
+
+    // Smooth follow: lerp toward the boom target so motion is not jerky.
+    if (!this.hasSmoothedPosition) {
+      this.smoothedPosition.copy(targetPosition);
+      this.hasSmoothedPosition = true;
+    } else {
+      const smoothing = 1 - Math.exp(-12 * dt);
+      this.smoothedPosition.lerp(targetPosition, smoothing);
+    }
 
     const fov = this.mode === 'hybrid' ? this.settings.hybridFov : this.settings.thirdPersonFov;
 
     if (getCameraAuthority() !== 'game') return;
     this.cameraAdapter?.applySnapshot({
-      position: cameraPosition,
-      rotation: viewRotation,
+      position: { x: this.smoothedPosition.x, y: this.smoothedPosition.y, z: this.smoothedPosition.z },
+      rotation: { x: clampedPitch, y: viewRotation.y, z: viewRotation.z },
       fov,
     }, 'game');
   }
