@@ -531,16 +531,19 @@ describe('two guest connections, one account id (NET-001)', () => {
     expect(hostMoved).toBe(true)
 
     // And the aggregate agrees: two players in the room's session.
+    //
+    // `no-store` MATTERS here, and the reason is worth keeping in the reader's
+    // mind: the server's `/status` used to send no cache headers, so any HTTP
+    // cache — happy-dom's included — was free to answer this with the FIRST
+    // response it saw, which was the boot-time one. The assertion then read
+    // "the server has zero players" while two players were mid-round. The
+    // symptom was indistinguishable from a server that never created the
+    // session, which is why it took a live probe to find.
     const status = await (await fetch(`http://${HOST}:${PORT}/status`)).json() as {
       sessionDiagnostics?: Array<{ sessionId: string; playerCount?: number }>
       clients?: number
       sessions?: number
     }
-    console.log('[dbg] looking for', host.roomId, 'in', JSON.stringify({
-      clients: status.clients,
-      sessions: status.sessions,
-      ids: (status.sessionDiagnostics ?? []).map((entry) => `${entry.sessionId}:${entry.playerCount}`),
-    }))
     const diagnostics = (status.sessionDiagnostics ?? []).find((entry) => entry.sessionId === host.roomId)
     expect(diagnostics?.playerCount, `server log tail:\n${serverOutput.slice(-3000)}`).toBe(2)
   }, 60000)

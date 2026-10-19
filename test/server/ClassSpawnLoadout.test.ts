@@ -81,16 +81,33 @@ describe('CLASS-001 — a class spawns with its own kit', () => {
   it('the prefab does not overwrite the class-derived loadout', () => {
     // THE REGRESSION for writer #1. Without the preservation in `spawnPlayer`,
     // an Arcanist's `spiritSwarmStaff` is replaced by the prefab's pistol.
+    //
+    // The expected kit is DERIVED from the archetype, not written out here.
+    // It used to be the literal `['spiritSwarmStaff']`, and the archetype's
+    // `startItems` were rebalanced afterwards — every class gained a Secondary
+    // and a Spellbook — which turned this assertion into a check on a data
+    // change rather than on the behaviour it is here to protect. A hardcoded
+    // kit in a test about "the class kit is not overwritten" is a kit that
+    // goes stale the next time the class is rebalanced, and the failure then
+    // reads as a bug in the server.
+    //
+    // Derived, the assertion says what it means: the loadout the archetype
+    // defines is the loadout the player gets.
+    const expectedKit = FRONTIER_ARCHETYPES.arcanist.startItems.map((item) => item.itemId);
+    expect(expectedKit.length).toBeGreaterThan(0);
+
     const player = playerFor('arcanist');
-    expect(player.equipment).toEqual(['spiritSwarmStaff']);
+    expect(player.equipment).toEqual(expectedKit);
 
     const result = new SpawnSystem().spawnPlayer({ ...player } as never, 'player_v1', { x: 0, y: 1, z: 0 });
 
-    expect(result.player.equipment).toEqual(['spiritSwarmStaff']);
+    expect(result.player.equipment).toEqual(expectedKit);
     // …and it reaches the replicated entity, not just the player record. Two
     // consumers of one kit; a fix on one of them is half a fix.
-    expect(result.entity.equipment).toEqual(['spiritSwarmStaff']);
-    expect(result.entity.activeWeaponId).toBe('spiritSwarmStaff');
+    expect(result.entity.equipment).toEqual(expectedKit);
+    // The class's own first weapon is the one announced as held — NOT the
+    // prefab's `equipped`, which names a weapon this class does not carry.
+    expect(result.entity.activeWeaponId).toBe(expectedKit[0]);
   });
 
   it('every archetype keeps its own signature weapon through the same path', () => {

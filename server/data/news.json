@@ -1,0 +1,40 @@
+{
+  "title": "Latest Updates",
+  "build": "v0.3.1",
+  "updatedAt": "2026-10-10",
+  "entries": [
+    {
+      "version": "v0.3.1",
+      "date": "2026-10-10",
+      "title": "Aurelia Frontier is live",
+      "tag": "zones",
+      "items": [
+        "Open-world frontier mode — 23 districts, from Sunwell Meadow to Grey Harbour.",
+        "Per-zone mob packs, loot tables and difficulty tiers. No round timer; just explore.",
+        "Quest-givers, waypoints and soulstone stations across the districts."
+      ]
+    },
+    {
+      "version": "v0.3.1",
+      "date": "2026-10-09",
+      "title": "Expanded arsenal",
+      "tag": "weapons",
+      "items": [
+        "Longbranch Repeater, Ember Jet, Ritual Glaive, Bonewright Nailgun, Serrated Karambit and more.",
+        "Melee, ranged, elemental and spirit weapons all resolve from one shared preset table.",
+        "Plus-tier upgrades and smith rolls let a good drop go further."
+      ]
+    },
+    {
+      "version": "v0.3.1",
+      "date": "2026-10-05",
+      "title": "Online servers",
+      "tag": "multiplayer",
+      "items": [
+        "Server browser, accounts, and characters held on the server — your inventory survives a redeploy.",
+        "Expired sessions reconnect cleanly instead of dropping you back to the menu.",
+        "Spawn corrections no longer snap you across the map when a match starts."
+      ]
+    }
+  ]
+}
