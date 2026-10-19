@@ -500,6 +500,61 @@ cleanupCallbacks.push(() => {
   });
   cleanupCallbacks.push(renderUnsub);
 
+  // ── THE UPDATE DRIVER ──────────────────────────────────────────────────────
+  //
+  // The live boot path goes through `bootstrapCoreEngine`, NOT `bootstrapEngine`.
+  // The old `bootstrapEngine` path — reachable only via `Engine.init()`, which has
+  // no call site — carried an `onUpdate` block that drove `engineController.update`
+  // and `updateGlobalSunlight`. That block was deleted when the CrunchyModern
+  // pipeline was removed and was never ported to the live path, so the render
+  // callback ran and the update callback did not.
+  //
+  // The consequence was not "some effects stopped". `EngineController.update` is
+  // the ONLY per-frame entry point for the systems registered with it: the
+  // `multiplayerInput` auxiliary system that applies local movement, the cull
+  // pass, the pathfinder, the network sync, the HUD, the sun-follow. With no
+  // `onUpdate` subscriber, none of them ran, and the player could not walk —
+  // in singleplayer, with no network involved.
+  //
+  // `onUpdate` and `updateGlobalSunlight` were both IMPORTED by this file and
+  // used nowhere. That import was the fossil of the deleted block, and it is why
+  // the break was invisible: a file that imports a symbol it never calls is a
+  // file whose missing call site a reader has to notice on their own.
+  const updateUnsub = onUpdate((updateDelta: number) => {
+    const activeCamera = getCamera() ?? camera;
+    updateGlobalSunlight(activeCamera.position);
+    engineController.update(updateDelta);
+  });
+  cleanupCallbacks.push(updateUnsub);
+
+  // ── THE SYSTEMS THE DRIVER TICKS ──────────────────────────────────────────
+  //
+  // The driver above is worthless against an empty controller, so the systems
+  // have to be registered with it. The dead `bootstrapEngine` path registered
+  // every one of these; the live path registered NONE of them, which is why the
+  // driver had nothing to drive even where one existed.
+  //
+  //   entityManager     — the ECS. `EntityManager.update` is what fires
+  //                       `onEntityUpdated`, and `EntityRenderer`'s bridge
+  //                       (`onEntityUpdated → updateMeshForEntity`) is what
+  //                       pushes an ECS transform onto the Three.js mesh.
+  //                       Unregistered, the entity moved and the mesh stayed at
+  //                       its spawn pose — the entity under a frozen body.
+  //   networkManager    — the periodic local-state send and the remote-player
+  //                       interpolation.
+  //   renderingPipeline — the shockwave and blood-splat clocks. Both are
+  //                       render-LENGTH effects, advanced by a delta rather
+  //                       than by an event, and both were frozen.
+  //   playController    — NOT here: it is constructed by `bootstrapInputStack`,
+  //                       which registers it where it is built. See the note
+  //                       in that module for why the registration lives with
+  //                       the construction.
+  engineController.registerSystems({
+    entityManager,
+    networkManager,
+    renderingPipeline,
+  });
+
   const handleWindowResize = (): void => {
     const width = window.innerWidth;
     const height = window.innerHeight;

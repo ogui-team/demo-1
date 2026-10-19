@@ -47,11 +47,39 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import type { EntityHandle } from '@engine/1-kernel/core/kernel/types';
 import { ENEMY_ROLE, occlusionScanQueue } from './EntityRendererConstants';
 import type {
+  MaterialSignature,
   RenderComponentData,
   VariantTellTargets,
   CullingSystemAdapter,
   InterpolationPort,
 } from './EntityRendererTypes';
+
+/**
+ * The material-affecting fields of a render component, as a comparable record.
+ *
+ * A function rather than an inline literal so the two sides of the comparison --
+ * what was applied, and what is being applied now -- are built the same way. A
+ * comparison that reads one side from a literal and the other from a helper is
+ * a comparison that can drift.
+ */
+function materialSignatureOf(data: RenderComponentData): MaterialSignature {
+  return {
+    color: data.color,
+    roughness: data.roughness,
+    metalness: data.metalness,
+    wireframe: data.wireframe,
+  };
+}
+
+/** Field-wise equality. `undefined` is a real value here, not "absent". */
+function sameMaterialSignature(applied: MaterialSignature, data: RenderComponentData): boolean {
+  return (
+    applied.color === data.color &&
+    applied.roughness === data.roughness &&
+    applied.metalness === data.metalness &&
+    applied.wireframe === data.wireframe
+  );
+}
 
 export class EntityRenderer {
   private entityManager: EntityManager;
@@ -992,6 +1020,16 @@ let geometry!: THREE.BufferGeometry;
   }
 
   private applyMaterialSettings(root: THREE.Object3D, data: RenderComponentData): void {
+    // Record what is being applied, so the per-frame bridge can tell whether the
+    // settings CHANGED since the last application.
+    //
+    // Recorded BEFORE the composite early-return below, and on purpose: a
+    // composite's settings are not applied at all (its colours are per-part and
+    // authored), so the signature for a composite has to be recorded too --
+    // otherwise the per-frame path would call this every frame, read the
+    // composite flag, and return having done nothing. A per-frame call that
+    // does nothing is still a per-frame call.
+    root.userData.appliedMaterialSignature = materialSignatureOf(data);
     // A composite carries its colour PER PART, and those are authored values —
     // `enemy_bloodspawn` declares six of them (`#6c2e2c` body, `#892b2e`
     // head, `#861a1d` spines, `#4b2d2d` legs). The prefab's top-level `color`
@@ -1032,6 +1070,38 @@ let geometry!: THREE.BufferGeometry;
         material.needsUpdate = true;
       }
     });
+  }
+  /**
+   * Apply the material settings ONLY when they have changed since last time.
+   *
+   * WHY THIS EXISTS
+   * ---------------
+   * `updateMeshForEntity` is the per-frame entity-to-mesh bridge, and it runs
+   * once per entity per frame for every entity in the world. It used to call
+   * `applyMaterialSettings` unconditionally, which is a traversal of the whole
+   * mesh hierarchy that ends in `material.needsUpdate = true` on every
+   * material -- and `needsUpdate` is what makes three.js rebuild the program
+   * cache key for that material on the next draw.
+   *
+   * That is a CREATION-time concern being paid at FRAME rate. It only became
+   * visible when the tick driver was restored: before that, `EntityManager.update`
+   * never ran, so this bridge never ran, so the cost had never been paid once.
+   * Turning the bridge on without this gate would have handed the frontier pack
+   * of ~512 mobs a per-frame cost of thousands of material writes and
+   * program-key builds -- a regression introduced by the fix for a different bug.
+   *
+   * The settings themselves change only when the render component data changes,
+   * which the editor does explicitly through `applyEntityMaterialSettings`
+   * (and which this gate also catches, because it compares the fields rather
+   * than assuming a call happened). So the gate removes the redundant work and
+   * keeps the behaviour.
+   */
+  private applyMaterialSettingsIfChanged(root: THREE.Object3D, data: RenderComponentData): void {
+    const applied = root.userData.appliedMaterialSignature as MaterialSignature | undefined;
+    if (applied !== undefined && sameMaterialSignature(applied, data)) {
+      return;
+    }
+    this.applyMaterialSettings(root, data);
   }
 
   private applyInvisibleDebugStyle(root: THREE.Object3D, isInvisible: boolean): void {
@@ -2114,7 +2184,7 @@ let geometry!: THREE.BufferGeometry;
       baseScale.y * entityScale.y,
       baseScale.z * entityScale.z,
     );
-    if (data) this.applyMaterialSettings(mesh, data);
+    if (data) this.applyMaterialSettingsIfChanged(mesh, data);
     const editorProperties = entity.getComponent('editorProperties')?.data as { visible?: boolean } | undefined;
     mesh.visible = editorProperties?.visible !== false && mesh.userData.forceHidden !== true;
     mesh.userData.editorHidden = editorProperties?.visible === false;

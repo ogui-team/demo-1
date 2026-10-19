@@ -14,6 +14,39 @@ import { mountEngineGlobalProxy } from '../../client/src/0-foundation/foundation
 mountEngineGlobalProxy();
 
 /**
+ * happy-dom does not implement the Pointer Lock API.
+ *
+ * `PlayController.disable()` calls `document.exitPointerLock()` whenever the
+ * controller had the lock, and `handlePointerMove` reads
+ * `document.pointerLockElement` to decide whether a mouse move is a look
+ * delta or a drag-look. Both are correct browser API usage, so the gap is
+ * filled HERE rather than by degrading the controller to a DOM-free path.
+ *
+ * ONLY the release is shimmed. `requestPointerLock` is deliberately NOT
+ * implemented: a request that silently succeeded would flip `mouseLocked` to
+ * true in every test that clicks, which is a behaviour change to the whole
+ * suite in exchange for nothing. A test that needs the locked state sets
+ * `document.pointerLockElement` itself — the same DOM surface the controller
+ * reads.
+ *
+ * The release is faithful rather than inert: it clears `pointerLockElement`
+ * and fires `pointerlockchange`, exactly as a browser does, so the
+ * controller's own `pointerlockchange` handler sees the sequence it expects.
+ */
+if (typeof document !== 'undefined') {
+  const doc = document as Document & {
+    pointerLockElement?: Element | null
+    exitPointerLock?: () => void
+  };
+  if (typeof doc.exitPointerLock !== 'function') {
+    doc.exitPointerLock = () => {
+      doc.pointerLockElement = null;
+      document.dispatchEvent(new Event('pointerlockchange'));
+    };
+  }
+}
+
+/**
  * happy-dom does not implement `Element.checkVisibility()`.
  *
  * `InspectorPanel.isPanelVisible()` (client/src/4-runtime/ui/docking/

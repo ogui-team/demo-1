@@ -728,9 +728,23 @@ export class PlayController {
    */
   update(deltaTime: number): void {
     if (!this._updateLogCount) this._updateLogCount = 0;
-    console.log('[PC-UPDATE] update called, enabled=' + this.enabled + ', keys=' + this.keys.size + ', mouseLocked=' + this.mouseLocked);
     this._updateLogCount++;
-    if (this._updateLogCount % 1 === 0) {
+    // RATE-LIMITED, and that is the whole point of the change.
+    //
+    // `PlayController.update` runs once per frame, so an unconditional
+    // `console.log` here is 60 lines a second for the length of a session. That
+    // is the same shape as the server's 16 GB log incident, and it lands in the
+    // one place where it also poisons a measurement: a `console.log` per frame
+    // is not free, so the frame time it reports is not the frame time the
+    // engine has.
+    //
+    // The probe stays — it is how the tick driver is verified in a live
+    // session — but it now reports every hundred frames, which is still often
+    // enough to answer "is this being ticked" and rare enough to read.
+    if (this._updateLogCount % 100 === 0) {
+      console.log(
+        `[PC-UPDATE] update called, enabled=${this.enabled}, keys=${this.keys.size}, mouseLocked=${this.mouseLocked}`,
+      );
       infoPlayController(`[PlayController.update] called (every 100 frames). Enabled=${this.enabled}, Keys=${this.keys.size}`);
     }
 

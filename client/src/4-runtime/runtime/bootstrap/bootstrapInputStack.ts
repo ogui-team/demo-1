@@ -104,7 +104,37 @@ export function bootstrapGameplayInputStack(options: BootstrapInputStackOptions)
     },
   });
   if (engineController) {
-    engineController.registerSystems({ editorController });
+    // BOTH controllers, and the reason `playController` is here rather than in
+    // the core bootstrap is that this is where it is CONSTRUCTED.
+    //
+    // `playController` was registered with the `EngineController` only on the
+    // never-called `bootstrapEngine` path, so on the live route it was never
+    // ticked. `PlayController.update` is what writes the accumulated look
+    // rotation onto the camera, decays the trauma shake, re-syncs the cursor
+    // state and applies the virtual-touch look — so the player moved and the
+    // view did not follow. The offline movement path reads
+    // `getMovementInput()` directly and was never blocked by this, which is
+    // exactly why the break survived: the parts that were obviously broken were
+    // broken for a different reason.
+    //
+    // Registering the controller with the system that owns it keeps the
+    // construction and the registration in one place. A registration that
+    // lives somewhere else is a second place to forget.
+    engineController.registerSystems({ editorController, playController });
+  } else {
+    // LOUD, because the alternative is silent.
+    //
+    // With no `EngineController` there is nothing to tick, so neither
+    // controller would ever be updated: the editor camera would not fly and
+    // the play camera would not follow the mouse. A quiet skip reads as
+    // "registered" in a code review and in the console, and the symptom it
+    // produces — a view that does not respond — has no obvious cause. The
+    // optional invocation above is deliberate (a webpack import cycle can
+    // leave the facade namespace unbound), so the skip is a real possibility
+    // and has to be reported when it happens.
+    console.warn(
+      '[GameplayInputStack] EngineController unavailable — PlayController and EditorController were NOT registered and will never be ticked.',
+    );
   }
 
   const inputRouter = new InputRouter({

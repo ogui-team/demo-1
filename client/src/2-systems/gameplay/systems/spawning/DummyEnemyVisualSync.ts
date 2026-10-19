@@ -7,17 +7,51 @@
  * the ECS transform, the Three.js mesh, the physics body, and the procedural
  * arm pivots.
  *
- * WHY THE DIRECT MESH WRITE IS MANDATORY
- * --------------------------------------
- * `EntityManager.update()` is never driven by the runtime loop, so the
- * `onEntityUpdated` -> `updateMeshForEntity` bridge that normally propagates an
- * ECS transform onto the Three.js mesh never fires. `setTransform()` alone
- * therefore left the mesh frozen at its spawn pose while combat and health used
- * the live kernel position. `EntityRenderer.update()` cannot cover this either:
- * it only syncs meshes flagged `isFallbackMesh`, and enemy bodies are real
- * prefab meshes. The only reliable path is a direct property write on the
- * cached scene object, which is why `visualMesh` is resolved once at spawn and
- * reused here.
+ * WHY THE DIRECT MESH WRITE IS STILL MANDATORY
+ * --------------------------------------------
+ * The `onEntityUpdated` -> `updateMeshForEntity` bridge IS live now: the tick
+ * driver was restored, `EntityManager` is registered with the
+ * `EngineController`, and the bridge fires for every entity every frame. The
+ * version of this comment that said the bridge "never fires" described a
+ * dormancy that no longer exists, and a docblock describing a dormancy that has
+ * been fixed is the "field that lies" shape — it stops being read and starts
+ * being believed.
+ *
+ * So the question is no longer "is the bridge alive" but "who owns the mob's
+ * rendered transform", and the answer is BOTH, for different fields:
+ *
+ *   THE BRIDGE owns the ECS-level transform. It reads `entity.getTransform()`
+ *   and writes the mesh's position, rotation and scale. That is the right
+ *   owner for a mob that is moved through the entity, and it is what keeps a
+ *   mob's ECS state and its body in agreement.
+ *
+ *   THIS SYNCHRONISER owns the PRESENTATION of the body, and it cannot be
+ *   expressed as an Euler. It writes the mesh's QUATERNION, because the
+ *   rendered orientation is a composition: the authoritative yaw, the
+ *   cornering lean, and the terrain alignment, in that order. The bridge
+ *   writes `mesh.rotation.set(x, y, z)` — a plain Euler with no lean and no
+ *   slope alignment — and three.js keeps `rotation` and `quaternion` in sync,
+ *   so a bridge write after this one would flatten the lean and tilt the mob
+ *   back to the world's axes.
+ *
+ * The ORDER is what makes the two owners safe, and it is structural rather
+ * than incidental: `EngineController.update()` ticks its always-active systems
+ * (`entityManager` among them) BEFORE its auxiliary systems, and
+ * `dummyEnemySystem` is an auxiliary system. So within one frame the bridge
+ * writes first and this synchroniser writes second, and the composition is the
+ * last word. Reverse that order and every mob's lean and terrain alignment
+ * would be silently discarded — a correct implementation of each half, in the
+ * wrong order, producing a mob that walks without leaning.
+ *
+ * The two writes AGREE on position: both read the same kernel row, and this
+ * synchroniser pushes it into the ECS transform with `setTransform()` before
+ * the bridge's next frame reads it. The redundancy is deliberate: the direct
+ * write is what makes the mob's body correct THIS frame, rather than one
+ * frame later.
+ *
+ * `EntityRenderer.update()` cannot cover this either: it only syncs meshes
+ * flagged `isFallbackMesh`, and enemy bodies are real prefab meshes. That is
+ * why `visualMesh` is resolved once at spawn and reused here.
  */
 
 import * as THREE from 'three';

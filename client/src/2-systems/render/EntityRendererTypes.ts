@@ -10,6 +10,29 @@
 import * as THREE from 'three';
 import type { RenderCompositePart } from '../gameplay/game/components/RenderComponent';
 
+/**
+ * The material-affecting fields of a render component, as a comparable record.
+ *
+ * THESE FOUR AND NO MORE are the fields `EntityRenderer.applyMaterialSettings`
+ * reads. Everything else in `RenderComponentData` is consumed once, when the
+ * geometry and the material are built.
+ *
+ * The record exists so the per-frame entity→mesh bridge can tell whether the
+ * material settings have CHANGED since the last time it applied them. Applying
+ * them unconditionally every frame is a per-entity, per-material traversal of
+ * the whole mesh hierarchy, ending in `material.needsUpdate = true` — which
+ * forces three.js to rebuild the program cache key for every material, every
+ * frame. With the frontier's pack of ~512 mobs that is thousands of material
+ * writes and program-key builds per frame, on a path that had never run
+ * before the tick driver was restored.
+ */
+export interface MaterialSignature {
+  color?: number;
+  roughness?: number;
+  metalness?: number;
+  wireframe?: boolean;
+}
+
 export interface RenderComponentData {
   meshType: 'box' | 'sphere' | 'cylinder' | 'plane' | 'capsule' | 'cone' | 'wedge' | 'custom' | 'dummyPrefab' | 'fireballOrb' | 'flyingMaskPrefab' | 'composite';
   color?: number;
