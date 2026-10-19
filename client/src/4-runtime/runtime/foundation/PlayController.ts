@@ -885,6 +885,16 @@ export class PlayController {
     if (reconciliationPositionOverride) {
       this.reconciliationPositionOverride = null;
     }
+
+    // Apply accumulated look rotation to the camera every frame.
+    // applyLookDelta (mouse + touch) updates this.lookRotation, but nothing was
+    // writing it to this.camera.rotation — so the player could look (lookRotation
+    // changed, movement payload yaw/pitch changed) while the rendered camera
+    // stayed fixed. Sync the rendered camera to the accumulated look rotation
+    // (with trauma shake) every frame.
+    const view = this.getViewRotation();
+    this.camera.rotation.x = view.x;
+    this.camera.rotation.y = view.y;
   }
 
   handleKeyDown(e: KeyboardEvent): boolean {
