@@ -967,6 +967,19 @@ metadata: {
     },
     getPlayExitPolicy: options.getPlayExitPolicy ?? (() => 'discard'),
     setPlayExitPolicy: options.setPlayExitPolicy ?? (() => {}),
+    getDayNightState: () => {
+      const scene = Engine.getEngineScene();
+      const fog = scene?.fog;
+      return fog instanceof THREE.FogExp2 && fog.density > 0.015;
+    },
+    onToggleDayNight: () => {
+      const scene = Engine.getEngineScene();
+      const fog = scene?.fog;
+      if (!(fog instanceof THREE.FogExp2)) return;
+      // Day uses a light authored density; night uses dense near-black fog.
+      fog.density = fog.density > 0.015 ? 0.045 : 0.008;
+      fog.color.setHex(fog.density > 0.015 ? 0x05070e : 0xb0d4e8);
+    },
     onBuildWorld: () => {
       void buildWorld('toolbar');
     },

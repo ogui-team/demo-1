@@ -44,6 +44,10 @@ interface TopActionBarOptions {
   onToggleEditorPlay: () => void;
   getPlayExitPolicy: () => 'discard' | 'keep';
   setPlayExitPolicy: (policy: 'discard' | 'keep') => void;
+  /** Read current day/night state, for the toggle button label. */
+  getDayNightState?: () => boolean;
+  /** Toggle day <-> night scene lighting/fog. */
+  onToggleDayNight?: () => void;
 }
 
 function createActionButton(label: string, onClick: () => void): HTMLButtonElement {
@@ -77,6 +81,7 @@ export class TopActionBar {
   private readonly playStopButton: HTMLButtonElement;
   private readonly keepSimulationButton: HTMLButtonElement;
   private readonly playControlHost: HTMLDivElement;
+  private readonly dayNightButton: HTMLButtonElement | null;
   private readonly unsubSelection: () => void;
   private readonly unsubModeChanged: () => void;
   private readonly unsubGizmoState: () => void;
@@ -179,6 +184,14 @@ export class TopActionBar {
     this.playControlHost.style.cssText = 'display:none;position:fixed;top:44px;right:12px;z-index:1205;gap:6px;align-items:center;pointer-events:auto;';
     this.playControlHost.append(this.playStopButton, this.keepSimulationButton);
     document.body.appendChild(this.playControlHost);
+
+    // Day / night toggle for the editor toolbar (M5). Only rendered when the
+    // coordinator supplies a toggle handler.
+    this.dayNightButton = this.options.onToggleDayNight ? this.createDayNightButton() : null;
+    if (this.dayNightButton) {
+      this.updateDayNightButton();
+      this.rightGroup.append(this.dayNightButton);
+    }
 
     this.gameModeLabel = document.createElement('span');
     this.gameModeLabel.textContent = 'Gamemode';
@@ -392,6 +405,24 @@ export class TopActionBar {
     button.style.background = active ? 'var(--suite-accent-soft)' : 'var(--suite-bg-2)';
     button.style.borderColor = active ? 'var(--suite-accent)' : 'var(--suite-border)';
     button.setAttribute('aria-pressed', String(active));
+  }
+
+  private createDayNightButton(): HTMLButtonElement {
+    const button = createActionButton('DAY', () => {
+      this.options.onToggleDayNight?.();
+      this.updateDayNightButton();
+    });
+    button.title = 'Toggle editor day / night lighting';
+    return button;
+  }
+
+  private updateDayNightButton(): void {
+    if (!this.dayNightButton || !this.options.getDayNightState) return;
+    const night = !!this.options.getDayNightState();
+    this.dayNightButton.textContent = night ? 'NIGHT' : 'DAY';
+    this.dayNightButton.style.background = night ? 'var(--suite-accent-soft)' : 'var(--suite-bg-2)';
+    this.dayNightButton.style.borderColor = night ? 'var(--suite-accent)' : 'var(--suite-border)';
+    this.dayNightButton.setAttribute('aria-pressed', String(night));
   }
 
   private createSnapSelect(
