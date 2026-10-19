@@ -89,6 +89,25 @@ jobs:
         # check back into decoration. See `docs/AGENT_DOCTRINE.md` §2.
         run: node scripts/validate-domain-leakage.mjs
 
+      - name: Doctrine — the shapes that cost us sessions
+        # The doctrine gate is executable, and it was NOT in this workflow. A
+        # rule that only exists in `scripts/validate-agent-doctrine.mjs` and is
+        # run by hand is a rule that is skipped exactly when the tree is busy —
+        # which is when the shapes it catches get written.
+        #
+        # Warnings do not block (the tree currently carries 21, all in files
+        # this change does not touch); errors do. `--strict` is deliberately
+        # NOT used here: promoting the 21 warnings to blocking would make this
+        # step permanently red, and a permanently red step is a step people
+        # learn to ignore.
+        run: node scripts/validate-agent-doctrine.mjs
+
+      - name: Authority — no client writes to authoritative state
+        # The other half of the same omission. `npm run validate:architecture`
+        # does not run this one, and this workflow did not either, so the
+        # authority rules were enforced by nothing but memory.
+        run: node scripts/validate-authority-enforcement.mjs
+
       - name: Test suite
         run: vitest run --config test/vitest.config.ts
 
