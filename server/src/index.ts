@@ -13,7 +13,18 @@ import { inventoryManager } from './system/InventoryManager';
 import { SNAPSHOT_SCHEMA_VERSION } from './snapshot/SnapshotContract';
 import { createWorldObjectFromRequest, readRequestedWorldObjectId } from './world/WorldObjects';
 import { ITEM_CATALOG } from './data/itemCatalog';
-import { getLatestRuntimeMetrics, saveRuntimeMetrics, type RuntimeMetricsSample } from './system/RuntimeMetricsStore';
+import {
+  BandwidthController,
+  getLatestRuntimeMetrics,
+  instrumentSessionTick,
+  renderPrometheusMetrics,
+  resolveBandwidthBudget,
+  saveRuntimeMetrics,
+  serverMetrics,
+  type DiagnosticCollector,
+  type RuntimeMetricsSample,
+} from './system/RuntimeMetricsStore';
+import { installLogVolumeGovernor, logServerEvent, type LogGovernorHandle } from './session/DiagnosticsHelper';
 import { loadNewsFeed } from './news/NewsFeedStore';
 import { generateDeterministicPlayerId } from './utils/DeterministicIdHash';  // ─ TIER 0D: Deterministic IDs ─
 import { sessionMiddleware } from './auth/session-middleware';
@@ -427,6 +438,342 @@ export function validateClientProtocol(
 /** Active game sessions keyed by sessionId (== lobby room id). */
 const sessions = new Map<string, GameSession>();
 
+// ═══════════════════════════════════════════════════════════════════════════
+// SERVER INSTRUMENTATION
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Everything below is the OBSERVABILITY and CONTROL layer. It exists because
+// the server had none of it:
+//
+//   · 10+ `getDiagnostics()` collectors that nothing published,
+//   · tick durations that were never measured (so "the tick rate is 60" was
+//     a wish, not an observation),
+//   · snapshot BYTES that `SnapshotBroadcast` counted on every frame and that
+//     NOBODY acted on — a metric nobody acts on is a report, not a controller,
+//   · no RSS, no heap, no event-loop lag,
+//   · logs that were human prose, so two events could not be correlated.
+//
+// The layer has four parts, and each one is a controller rather than a report:
+//
+//   1. `serverMetrics` — the live registry. Fed by the tick instrumentation
+//      and by the 1 Hz collector.
+//   2. `bandwidthController` — decides, from the byte numbers, whether to
+//      admit players and whether to shed a session. IT ACTS; the actions are
+//      below, in the join path and in the collector.
+//   3. The tick watchdog — reports a session whose tick counter stopped
+//      advancing.
+//   4. The log volume governor — the belt-and-braces for the 16 GB disk
+//      incident, until the one-line gate lands in `SnapshotBroadcast.ts`.
+
+const bandwidthController = new BandwidthController(resolveBandwidthBudget());
+
+/** The most recent controller decision, read by the join path. */
+let bandwidthEvaluation: ReturnType<BandwidthController['evaluate']> | null = null;
+
+/** The log volume governor, installed at boot. `null` before that. */
+let logGovernor: LogGovernorHandle | null = null;
+
+/**
+ * How often the collector samples the sessions.
+ *
+ * READ ONCE, AT MODULE LOAD, and validated: a value that is not a positive
+ * number would become `NaN`, and `setInterval(fn, NaN)` fires the callback as
+ * fast as the event loop allows — a collector that measures the machine
+ * instead of the code, and takes the server down with it.
+ */
+const METRICS_COLLECT_INTERVAL_MS = (() => {
+  const raw = Number(process.env.METRICS_COLLECT_INTERVAL_MS);
+  return Number.isFinite(raw) && raw >= 100 ? raw : 1000;
+})();
+
+/** How often the event loop is sampled for lag. */
+const EVENT_LOOP_SAMPLE_INTERVAL_MS = 100;
+
+/**
+ * The `getDiagnostics()` collectors published per session.
+ *
+ * NAMED, not discovered, so the published set is a fact somebody can read
+ * rather than a function of whatever shape a collector happens to have this
+ * week. A collector that is added here is published from that moment; a
+ * collector that is NOT here is not published, and the omission is visible
+ * in this list.
+ *
+ * `collisionAuthority` and `spawnPointRegistry` are NOT here: both live
+ * behind `private` fields of `GameSession`, which is LEAD-ONLY in this wave.
+ * A REQUEST asks the lead to add them to `getNetworkDiagnostics()`.
+ */
+const SESSION_DIAGNOSTIC_COLLECTORS = [
+  'actorRuntime',
+  'frontierPack',
+  'frontierPackSender',
+  'frontierPackAoi',
+  'serverVisibility',
+  'quests',
+  'worldObjectCommands',
+] as const;
+
+/** Read a number out of a nested diagnostics object. Missing means zero. */
+function readNumberAt(source: unknown, path: string): number {
+  let node: unknown = source;
+  for (const key of path.split('.')) {
+    if (node === null || typeof node !== 'object') return 0;
+    node = (node as Record<string, unknown>)[key];
+  }
+  return typeof node === 'number' && Number.isFinite(node) ? node : 0;
+}
+
+/**
+ * The cumulative bytes the ENTITY snapshot path has put on the wire.
+ *
+ * `averageBytesPerSnapshot x snapshotsSent` is the total, because the
+ * average is a mean over exactly those snapshots. These are the numbers
+ * `SnapshotBroadcast` already tracked (`SnapshotBroadcast.ts:570-600`) and
+ * that nothing consumed.
+ */
+function readSnapshotBytesTotal(diagnostics: Record<string, unknown>): number {
+  return readNumberAt(diagnostics, 'averageBytesPerSnapshot') * readNumberAt(diagnostics, 'snapshotsSent');
+}
+
+/** Every collector that is published, with the labels that scope it. */
+function collectDiagnosticPublishers(): Map<string, DiagnosticCollector> {
+  const publishers = new Map<string, DiagnosticCollector>();
+
+  publishers.set('inventory', {
+    collector: 'inventory',
+    labels: {},
+    tree: inventoryManager.getDiagnostics(),
+  });
+
+  for (const [sessionId, session] of sessions.entries()) {
+    const diagnostics = session.getNetworkDiagnostics();
+    for (const name of SESSION_DIAGNOSTIC_COLLECTORS) {
+      publishers.set(`${sessionId}:${name}`, {
+        collector: name,
+        labels: { session: sessionId },
+        tree: diagnostics[name],
+      });
+    }
+  }
+
+  return publishers;
+}
+
+/**
+ * The event-loop lag sampler.
+ *
+ * The drift between when the timer was DUE and when it actually fired. It is
+ * not a perfect measure of loop delay — a timer that fires late because the
+ * process was busy with something else IS the loop delay, which is the point
+ * — and it costs one timer rather than a native histogram.
+ */
+let eventLoopTimer: ReturnType<typeof setInterval> | null = null;
+let eventLoopExpectedAtMs = 0;
+
+function startEventLoopSampler(): void {
+  if (eventLoopTimer) return;
+  eventLoopExpectedAtMs = Date.now() + EVENT_LOOP_SAMPLE_INTERVAL_MS;
+  eventLoopTimer = setInterval(() => {
+    const now = Date.now();
+    const lagMs = Math.max(0, now - eventLoopExpectedAtMs);
+    eventLoopExpectedAtMs = now + EVENT_LOOP_SAMPLE_INTERVAL_MS;
+    serverMetrics.recordEventLoopLag(lagMs);
+  }, EVENT_LOOP_SAMPLE_INTERVAL_MS);
+  eventLoopTimer.unref?.();
+}
+
+/**
+ * Is a new player allowed into this session right now?
+ *
+ * The answer comes from the LAST controller evaluation, not from a fresh
+ * measurement: the collector runs at 1 Hz and a join must not cost a
+ * diagnostics call.
+ *
+ * "No evaluation yet" means ALLOWED, and that is the honest answer rather
+ * than a defensive one: with no measurement there is no evidence of a
+ * problem, and refusing every join until the first tick would be a much
+ * worse failure than admitting one player too many.
+ */
+function sessionAdmissionAllowed(sessionId: string | null | undefined): boolean {
+  if (!sessionId || !bandwidthEvaluation) return true;
+  const decision = bandwidthEvaluation.sessions.get(sessionId);
+  if (!decision) return true;
+  return decision.admitNewPlayers;
+}
+
+/** Is a new session allowed to start at all right now? */
+function processAdmissionAllowed(): boolean {
+  if (!bandwidthEvaluation) return true;
+  return bandwidthEvaluation.process.admitNewPlayers;
+}
+
+/**
+ * The 1 Hz collector: samples every session, runs the watchdog, and applies
+ * the bandwidth controller's decisions.
+ *
+ * THE COLLECTOR IS WHERE THE CONTROLLER ACTS. Everything the controller
+ * decides is applied here, in one place, so there is a single answer to
+ * "what does the bandwidth controller do when it is over budget".
+ */
+function collectServerMetrics(): void {
+  const now = Date.now();
+
+  // The log governor's pending suppressions are REPORTED here, once a
+  // second. A flood that stops would otherwise never be reported at all: the
+  // window only rolls when the next line of that signature arrives, and a
+  // flood that ends is a flood that never arrives again.
+  logGovernor?.flush();
+
+  for (const [sessionId, session] of sessions.entries()) {
+    const diagnostics = session.getNetworkDiagnostics();
+    serverMetrics.applySessionSample(sessionId, {
+      players: session.getPlayerCount(),
+      entities: session.getEntityCount(),
+      mobCount: readNumberAt(diagnostics, 'frontierPack.mobCount'),
+      snapshotBytesTotal: readSnapshotBytesTotal(diagnostics),
+      packBytesPerSecond: readNumberAt(diagnostics, 'frontierPackSender.bytesPerSecond'),
+    }, now);
+    serverMetrics.setServerTick(sessionId, readNumberAt(diagnostics, 'tick') || null);
+  }
+
+  // THE TICK WATCHDOG. A session whose tick counter has stopped moving is a
+  // session that is not simulating, and a player in it is watching a frozen
+  // world. Reported, not swallowed.
+  for (const stall of serverMetrics.detectTickStalls(now)) {
+    logServerEvent('error', 'session.tick_stalled', {
+      sessionId: stall.sessionId,
+      tick: stall.serverTick,
+      stalledForMs: Math.round(stall.stalledForMs),
+      lastTickAtMs: stall.lastTickAtMs,
+    });
+  }
+
+  // THE BANDWIDTH CONTROLLER.
+  const measured = Array.from(sessions.keys()).map((sessionId) => ({
+    sessionId,
+    bytesPerSecond: serverMetrics.getSessionBytesPerSecond(sessionId),
+  }));
+  const evaluation = bandwidthController.evaluate(measured);
+  bandwidthEvaluation = evaluation;
+
+  for (const [sessionId, decision] of evaluation.sessions) {
+    serverMetrics.setBandwidthLevel(sessionId, decision.level);
+    if (decision.level !== 'nominal') {
+      logServerEvent('warn', 'bandwidth.session_over_budget', {
+        sessionId,
+        level: decision.level,
+        bytesPerSecond: Math.round(decision.bytesPerSecond),
+        budgetBytesPerSecond: decision.budgetBytesPerSecond,
+        reason: decision.reason,
+      });
+    }
+  }
+
+  if (evaluation.process.level !== 'nominal') {
+    logServerEvent('warn', 'bandwidth.process_over_budget', {
+      level: evaluation.process.level,
+      bytesPerSecond: Math.round(evaluation.process.bytesPerSecond),
+      budgetBytesPerSecond: evaluation.process.budgetBytesPerSecond,
+      reason: evaluation.process.reason,
+    });
+  }
+
+  // THE SHED. The last resort, and the only action that stops a world.
+  //
+  // It evicts the session's PLAYERS before stopping the session, because a
+  // stopped session with players still connected is a frozen world: the
+  // client keeps rendering a world that is no longer simulating and has no
+  // way to tell. A closed socket is a disconnect the client already knows how
+  // to report.
+  if (evaluation.shedSessionId) {
+    shedSession(evaluation.shedSessionId, evaluation.process.reason);
+  }
+}
+
+/**
+ * Evict a session's players and stop the session.
+ *
+ * The players are found through the LOBBY ROOM, because `GameSession` keeps
+ * its player list private and `GameSession.ts` is lead-only in this wave. The
+ * lobby room and the session are keyed by the same id, and a player who has
+// not left the room is still in the session.
+ */
+function shedSession(sessionId: string, reason: string): void {
+  const session = sessions.get(sessionId);
+  if (!session) return;
+
+  const room = lobbyManager.getRoom(sessionId);
+  if (room) {
+    for (const player of room.players.values()) {
+      try {
+        if (player.ws.readyState === WebSocket.OPEN) {
+          player.ws.send(JSON.stringify({
+            type: 'ERROR',
+            code: 'BANDWIDTH_LIMIT',
+            message: 'This world was closed because it exceeded the server bandwidth budget.',
+          }));
+        }
+        player.ws.close();
+      } catch {
+        // A socket that is already gone is the outcome we wanted anyway.
+      }
+    }
+  }
+
+  session.stop();
+  sessions.delete(sessionId);
+  serverMetrics.unregisterSession(sessionId);
+  bandwidthController.recordShed();
+  logServerEvent('error', 'session.shed_by_bandwidth_controller', {
+    sessionId,
+    reason,
+    shedCount: bandwidthController.getShedCount(),
+  });
+}
+
+/** Render the Prometheus exposition for the current state. */
+function renderMetrics(): string {
+  const memory = process.memoryUsage();
+  return renderPrometheusMetrics({
+    sessions: serverMetrics.getSessionMetrics(),
+    process: {
+      rss: memory.rss,
+      heapUsed: memory.heapUsed,
+      heapTotal: memory.heapTotal,
+      external: memory.external,
+    },
+    eventLoopLag: serverMetrics.getEventLoopLag(),
+    clients: clients.size,
+    sessionCount: sessions.size,
+    bandwidth: bandwidthController.getBudget(),
+    bandwidthProcessLevel: bandwidthEvaluation?.process.level ?? 'nominal',
+    shedCount: bandwidthController.getShedCount(),
+    admissionRefusalCount: bandwidthController.getAdmissionRefusalCount(),
+    logSuppressedCount: logGovernor?.stats().suppressed ?? 0,
+    diagnostics: collectDiagnosticPublishers(),
+  });
+}
+
+/** The collector's interval handle. Started with the server. */
+let metricsTimer: ReturnType<typeof setInterval> | null = null;
+
+function startServerInstrumentation(): void {
+  if (metricsTimer) return;
+  logGovernor = installLogVolumeGovernor();
+  startEventLoopSampler();
+  metricsTimer = setInterval(() => {
+    try {
+      collectServerMetrics();
+    } catch (error) {
+      // The collector must never take the server down: it runs on a timer
+      // that the rest of the process depends on staying alive.
+      logServerEvent('error', 'metrics.collect_failed', {
+        error: (error as Error).message,
+      });
+    }
+  }, METRICS_COLLECT_INTERVAL_MS);
+  metricsTimer.unref?.();
+}
+
 function readFiniteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
@@ -450,6 +797,25 @@ function relayLobbyWorldObject(room: { players: Map<string, { ws: WebSocket }> }
 lobbyManager.onGameStart((room) => {
   console.log(`[Server] Starting game session for lobby ${room.id}`);
   const session = new GameSession(room, 60); // MILESTONE 1: Fixed to 60Hz to match client frame rate
+  // THE TICK TIMER IS INSTALLED HERE, BEFORE `start()`.
+  //
+  // `GameSession._gameTick` is private and `GameSession.ts` is lead-only in
+  // this wave, so the tick is timed from the outside, at the composition root.
+  // It has to be installed BEFORE the first tick, or the first tick — and
+  // every tick after a late install — is unmeasured.
+  //
+  // The result is recorded either way: a session whose tick could not be
+  // timed says so on `/metrics`, so "the tick histogram is empty" is a
+  // published fact and not a mystery.
+  serverMetrics.registerSession(room.id);
+  const instrumentation = instrumentSessionTick(session, room.id, serverMetrics);
+  serverMetrics.setTickInstrumentation(room.id, instrumentation.installed, instrumentation.reason);
+  if (!instrumentation.installed) {
+    logServerEvent('warn', 'session.tick_instrumentation_missing', {
+      sessionId: room.id,
+      reason: instrumentation.reason,
+    });
+  }
   // BEFORE any player is added and before the first broadcast, so nobody ever sees a frame of an
   // empty frontier followed by mobs teleporting into existence — which reads as a desync rather
   // than a load.
@@ -505,6 +871,14 @@ lobbyManager.onGameStart((room) => {
   session.addBots(room.botCount);
   session.start();
   console.log(`[Server] Session ${room.id} started with ${room.players.size} player(s) and ${room.botCount} bot(s).`);
+  logServerEvent('info', 'session.started', {
+    sessionId: room.id,
+    players: room.players.size,
+    bots: room.botCount,
+    map: room.selectedMap,
+    mode: room.selectedMode,
+    persistent: room.persistent === true,
+  });
 });
 
 // ─── Connection handler ───────────────────────────────────────────────────────
@@ -542,6 +916,11 @@ wss.on('connection', (ws: WebSocket, req) => {
     connectionId,
     authContext: authResult.context,
     connectedAt: Date.now(),
+  });
+  logServerEvent('info', 'server.client_connected', {
+    connectionId,
+    origin: origin ?? null,
+    clientCount: clients.size,
   });
   if (ws.readyState === WebSocket.OPEN) {
     // THE TOKEN IS REFRESHED HERE, ON EVERY HANDSHAKE.
@@ -612,6 +991,32 @@ wss.on('connection', (ws: WebSocket, req) => {
     switch (type) {
 
       case 'HOST_GAME': {
+        // THE BANDWIDTH CONTROLLER'S ADMISSION CONTROL.
+        //
+        // Starting a session is what pushes the process over its outbound
+        // budget, and this is the only point at which a NEW world can be
+        // refused. The lobby's own seat count caps PLAYERS; it knows nothing
+        // about bytes, and a world with two players in a crowded frontier can
+        // put more on the wire than a world with thirty in an empty arena.
+        //
+        // The refusal is a real answer for the client, not a silent drop: the
+        // player is told why, and the counter is published on `/metrics`.
+        if (!processAdmissionAllowed()) {
+          bandwidthController.recordAdmissionRefusal();
+          logServerEvent('warn', 'bandwidth.admission_refused', {
+            sessionId: null,
+            playerId: null,
+            reason: 'process is over its outbound bandwidth budget',
+            bytesPerSecond: Math.round(bandwidthEvaluation?.process.bytesPerSecond ?? 0),
+            budgetBytesPerSecond: bandwidthEvaluation?.process.budgetBytesPerSecond ?? 0,
+          });
+          ws.send(JSON.stringify({
+            type: 'ERROR',
+            code: 'BANDWIDTH_LIMIT',
+            message: 'The server is over its bandwidth budget right now. Try again shortly.',
+          }));
+          break;
+        }
         playerId = resolvePlayerIdForConnection(
           authResult.context,
           sessionId || 'lobby',
@@ -750,6 +1155,14 @@ wss.on('connection', (ws: WebSocket, req) => {
         // itself reliably even if timing drops the pre-ack update.
         lobbyManager.broadcastRoomState(room.id);
         console.log(`[Server] Player ${playerId} hosted lobby ${room.id}`);
+        logServerEvent('info', 'player.joined', {
+          sessionId: room.id,
+          playerId,
+          sessionPlayerId,
+          role: 'host',
+          map: room.selectedMap,
+          mode: room.selectedMode,
+        });
         break;
       }
 
@@ -788,6 +1201,25 @@ wss.on('connection', (ws: WebSocket, req) => {
         if (lateJoinEligible && candidate) {
           const activeSession = sessions.get(candidate.id);
           if (activeSession) {
+            // THE BANDWIDTH CONTROLLER'S ADMISSION CONTROL, per session.
+            //
+            // A late joiner joins a world that is ALREADY on the wire, so it
+            // is the session's own budget that decides — not the process's.
+            if (!sessionAdmissionAllowed(candidate.id)) {
+              bandwidthController.recordAdmissionRefusal();
+              logServerEvent('warn', 'bandwidth.admission_refused', {
+                sessionId: candidate.id,
+                reason: 'session is over its outbound bandwidth budget',
+                bytesPerSecond: Math.round(bandwidthEvaluation?.sessions.get(candidate.id)?.bytesPerSecond ?? 0),
+                budgetBytesPerSecond: bandwidthEvaluation?.sessions.get(candidate.id)?.budgetBytesPerSecond ?? 0,
+              });
+              ws.send(JSON.stringify({
+                type: 'ERROR',
+                code: 'BANDWIDTH_LIMIT',
+                message: 'That world is over its bandwidth budget right now. Try again shortly.',
+              }));
+              break;
+            }
             if (!validateClientProtocol(ws, msg.protocol as Record<string, unknown> | undefined, activeSession.getProtocolHandshake())) {
               break;
             }
@@ -902,6 +1334,14 @@ wss.on('connection', (ws: WebSocket, req) => {
         // final player/room identity even if the pre-ack update was missed.
         lobbyManager.broadcastRoomState(room.id);
         console.log(`[Server] Player ${playerId} joined lobby ${room.id}`);
+        logServerEvent('info', 'player.joined', {
+          sessionId: room.id,
+          playerId,
+          sessionPlayerId,
+          role: 'guest',
+          map: room.selectedMap,
+          mode: room.selectedMode,
+        });
         break;
       }
 
@@ -1106,6 +1546,12 @@ wss.on('connection', (ws: WebSocket, req) => {
   ws.on('close', () => {
     inventoryManager.evict(playerId);
     console.log(`[Server] Client disconnected (${playerId || 'unknown'})`);
+    logServerEvent('info', 'server.client_disconnected', {
+      connectionId,
+      sessionId: sessionId || null,
+      playerId: playerId || null,
+      clientCount: clients.size,
+    });
     clients.delete(ws);
     // BEFORE anything else can observe it, so a REST mutation for this player is
     // unguarded the instant the socket dies. Leaving the entry behind would keep
@@ -1137,7 +1583,14 @@ wss.on('connection', (ws: WebSocket, req) => {
       if (session.getPlayerCount() === 0 && !session.isPersistentWorld()) {
         session.stop();
         sessions.delete(sessionId);
+        // The registry entry goes with the session. A metric for a session
+        // that no longer exists is a metric that reads as a live world.
+        serverMetrics.unregisterSession(sessionId);
         console.log(`[Server] Session ${sessionId} closed (no players).`);
+        logServerEvent('info', 'session.stopped', {
+          sessionId,
+          reason: 'no players left',
+        });
       } else if (session.isPersistentWorld()) {
         // A persistent frontier OUTLIVES its population. It keeps ticking, keeps its mob
         // population, and keeps whatever its players left lying on the ground.
@@ -1435,12 +1888,58 @@ app.get('/status', (_req, res) => {
     sessions:  sessions.size,
     sessionDiagnostics,
     runtimeMetrics: getLatestRuntimeMetrics(),
+    // THE PUBLISHED COLLECTORS.
+    //
+    // `getNetworkDiagnostics()` already aggregates most of the server's
+    // `getDiagnostics()` collectors. `inventory` is the one that is
+    // process-wide rather than per-session, and it was the only collector
+    // with no route to the outside at all.
+    diagnostics: {
+      inventory: inventoryManager.getDiagnostics(),
+    },
+    // THE INSTRUMENTATION'S OWN STATE, so "the tick histogram is empty" is
+    // answerable without reading the log.
+    instrumentation: {
+      tickInstrumentedSessions: serverMetrics.getSessionMetrics().filter((session) => session.tickInstrumented).length,
+      tickUninstrumentedSessions: serverMetrics.getSessionMetrics()
+        .filter((session) => !session.tickInstrumented)
+        .map((session) => ({ sessionId: session.sessionId, reason: session.tickInstrumentationReason })),
+      bandwidth: {
+        budget: bandwidthController.getBudget(),
+        level: bandwidthEvaluation?.process.level ?? 'nominal',
+        shedCount: bandwidthController.getShedCount(),
+        admissionRefusalCount: bandwidthController.getAdmissionRefusalCount(),
+      },
+      logGovernor: logGovernor?.stats() ?? null,
+    },
     transport: {
       allowedOrigins: Array.from(ALLOWED_ORIGINS.values()),
       wsMaxPayloadBytes: WS_MAX_PAYLOAD_BYTES,
       httpJsonLimit: HTTP_JSON_LIMIT,
     },
   });
+});
+
+/**
+ * THE METRICS ENDPOINT. Prometheus text exposition, format version 0.0.4.
+ *
+ * The path is `/metrics`, and it is the same on every host and every port —
+ * the port is the server's `PORT` environment variable, never a constant in
+ * this file.
+ *
+ * `Cache-Control: no-store`, for the same reason `/status` has it: a scrape
+ * that can be served from a cache is a scrape of a world that no longer
+ * exists. Prometheus does not cache, but a browser, a proxy or a monitoring
+ * agent in front of the box might, and a stale metrics page is
+ * indistinguishable from a server that never had a session.
+ *
+ * The content type is the one Prometheus's text scraper expects:
+ * `text/plain; version=0.0.4; charset=utf-8`.
+ */
+app.get('/metrics', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+  res.send(renderMetrics());
 });
 
 app.post('/runtime-metrics', (req, res) => {
@@ -1653,6 +2152,7 @@ function installShutdownHandler(): void {
     console.log('[Server] SIGTERM: saving frontier worlds before exit.');
     const saved = collectWorldSnapshots();
     if (frontierSnapshotTimer) clearInterval(frontierSnapshotTimer);
+    if (metricsTimer) clearInterval(metricsTimer);
     console.log(`[Server] SIGTERM: saved ${saved} frontier world(s). Exiting.`);
     // Exit explicitly rather than letting the event loop drain. A WebSocket server holds open
     // handles indefinitely, so there is nothing to drain to and the process would hang until
@@ -1667,8 +2167,22 @@ export { collectWorldSnapshots, installShutdownHandler };
 
 if (shouldStartServer) {
   installShutdownHandler();
+  // THE INSTRUMENTATION STARTS WITH THE SERVER, NOT AFTER IT.
+  //
+  // "Constructed" is not "wired" and "wired" is not "ticked": a collector
+  // that exists but is never started reports nothing and reads as a server
+  // with no metrics. It is started HERE, next to the listener, so there is
+  // one place that says "the server is up" and it starts the instruments
+  // with it.
+  startServerInstrumentation();
   server.listen(PORT, HOST, () => {
     console.log(`[Server] WebSocket + HTTP server running on ${HOST}:${PORT}`);
+    logServerEvent('info', 'server.started', {
+      host: HOST,
+      port: PORT,
+      bandwidthBudget: bandwidthController.getBudget(),
+      metricsPath: '/metrics',
+    });
   });
 }
 

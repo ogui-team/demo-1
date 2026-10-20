@@ -85,10 +85,20 @@ vi.mock('../../server/src/system/InventoryManager', () => ({
 
 vi.mock('../../server/src/snapshot/SnapshotContract', () => ({ SNAPSHOT_SCHEMA_VERSION: 1 }))
 vi.mock('../../server/src/data/itemCatalog', () => ({ ITEM_CATALOG: [] }))
-vi.mock('../../server/src/system/RuntimeMetricsStore', () => ({
-  getLatestRuntimeMetrics: vi.fn(() => null),
-  saveRuntimeMetrics: vi.fn(() => []),
-}))
+// The file-backed store is stubbed — this suite is about the HTTP helpers, not
+// about disk. Everything else in the module is the REAL implementation,
+// because `server/src/index.ts` constructs a `BandwidthController` and a
+// `serverMetrics` registry at module load: a mock that only listed two
+// exports made the module unimportable, and "the mock was incomplete" is a
+// much worse failure than "the disk was touched".
+vi.mock('../../server/src/system/RuntimeMetricsStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../server/src/system/RuntimeMetricsStore')>()
+  return {
+    ...actual,
+    getLatestRuntimeMetrics: vi.fn(() => null),
+    saveRuntimeMetrics: vi.fn(() => []),
+  }
+})
 
 import { buildAllowedOrigins, isLoopbackOrigin, isAllowedOrigin, classifyRateLimitKey, consumeRateLimit, validateClientProtocol } from '../../server/src/index'
 import { requireAdminApi } from '../../server/src/auth/admin-guard'
