@@ -113,17 +113,36 @@ const ALL_FILES = [...CLIENT_FILES, ...SERVER_FILES];
 /**
  * The capacity knobs a client must never read from its own environment.
  *
- * A NAME PATTERN rather than a list, because a list only knows about the knobs
- * that exist today and the failure is a knob somebody adds next week.
+ * A LIST OF PATTERNS rather than one broad pattern, and the list is narrow on
+ * purpose.
  *
- * `NODE_ENV` and `SERVER_URL` are not capacity knobs and do not match: the
- * pattern asks about what the name CLAIMS to be.
+ * The first draft of this was `/(MAX_|CAP_|TICK_RATE|...)/`, and `MAX_` is
+ * where it went wrong: it matches `MAX_LEVEL`, `MAX_CAMERA_ACTORS` and every
+ * other name that begins with "max" and has nothing to do with a capacity. A
+ * probe with false positives gets deleted, and then it protects nothing — so
+ * the patterns name the SPECIFIC caps this rule is about, and the
+ * classifier's own test below pins both the names it must accept and the
+ * names it must reject.
  */
-const CAPACITY_ENV_NAME_PATTERN =
-  /(MAX_|CAP_|_CAP\b|TICK_RATE|PAYLOAD|JSON_LIMIT|SESSIONS_PER|ACTORS|RELEVANCE|RADIUS|SEATS)/;
+const CAPACITY_ENV_NAME_PATTERNS: RegExp[] = [
+  /PACK_ACTOR/,     // the frontier pack actor cap
+  /ACTOR_CAP/,      // a cap on actors, by whatever name it carries
+  /TICK_RATE/,      // the simulation tick rate
+  /RELEVANCE/,      // the area-of-interest radius
+  /RADIUS/,         // a radius
+  /SESSIONS_PER/,   // sessions per process
+  /PLAYERS_PER/,    // seat ceilings
+  /SEAT_/,          // seat counts
+  /MAX_PLAYERS/,
+  /PAYLOAD/,        // the WebSocket frame ceiling
+  /JSON_LIMIT/,     // the HTTP body ceiling
+  /HTTP_JSON/,
+  /WS_MAX/,
+  /SIMULATION_/,    // a simulation-profile knob
+];
 
 function isCapacityEnvName(name: string): boolean {
-  return CAPACITY_ENV_NAME_PATTERN.test(name);
+  return CAPACITY_ENV_NAME_PATTERNS.some((pattern) => pattern.test(name));
 }
 
 /**
@@ -419,7 +438,17 @@ describe('the server reads its capacity knobs from one place', () => {
 
 describe('the capacity-name classifier is not trivially false', () => {
   it('accepts the names it must accept', () => {
-    for (const name of ['NODE_ENV', 'SERVER_URL', 'SERVER_HTTP_URL', 'VITE_SERVER_IP']) {
+    // `MAX_LEVEL` and `MAX_CAMERA_ACTORS` are here on purpose: the first
+    // draft of this classifier matched every name beginning with "MAX_", and
+    // a probe that flags `MAX_LEVEL` is a probe that gets deleted.
+    for (const name of [
+      'NODE_ENV',
+      'SERVER_URL',
+      'SERVER_HTTP_URL',
+      'VITE_SERVER_IP',
+      'MAX_LEVEL',
+      'MAX_CAMERA_ACTORS',
+    ]) {
       expect(isCapacityEnvName(name), `${name} was classified as a capacity knob`).toBe(false);
     }
   });
@@ -434,6 +463,8 @@ describe('the capacity-name classifier is not trivially false', () => {
       'MAX_SESSIONS_PER_PROCESS',
       'SNAPSHOT_RELEVANCE_RADIUS',
       'PACK_ACTOR_CAP',
+      'MAX_PLAYERS_PER_SESSION',
+      'SIMULATION_TICK_RATE',
     ]) {
       expect(isCapacityEnvName(name), `${name} was not classified as a capacity knob`).toBe(true);
     }
