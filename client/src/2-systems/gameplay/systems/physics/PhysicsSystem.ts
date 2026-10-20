@@ -20,10 +20,22 @@ import { gameBus } from '@engine/1-kernel/core/public-api';
 import { RapierPhysicsKernel } from '@engine/2-systems/gameplay/systems/physics/RapierPhysicsKernel';
 import { SpatialGridSoA } from './SpatialGridSoA';
 import { slideVelocity, wallSplatVelocity } from '@engine/2-systems/gameplay/systems/feel/WallSlide';
+import {
+  COLLISION_MATRIX,
+  CollisionGroupRegistry,
+  type CollisionLayer,
+} from './CollisionGroups';
 
 // ─── Collision layers ─────────────────────────────────────────────────────────
 
-export type CollisionLayer = 'player' | 'enemy' | 'projectile' | 'environment' | 'trigger' | string;
+/**
+ * The collision layer type and the interaction matrix live in
+ * `./CollisionGroups`, which is the ONE owner of the layer → interaction
+ * mapping: the legacy narrow phase and the Rapier backend both read it, and
+ * neither of them keeps a copy.
+ */
+export type { CollisionLayer };
+export { COLLISION_MATRIX };
 
 export type PhysicsBackendMode = 'legacy' | 'rapier';
 
@@ -44,21 +56,25 @@ export interface RapierBackend {
   removeBody(entityId: string): void;
   clear(): void;
   onGravityChanged(nextGravity: Vector3): void;
+  /**
+   * Wake a body so the solver re-evaluates it on the next step.
+   *
+   * OPTIONAL: a backend whose solver never sleeps does not need it, and the
+   * legacy path has no sleeping bodies at all.
+   */
+  wakeUp?(entityId: string): boolean;
   raycast(origin: Vector3, direction: Vector3, cfg?: RaycastConfig): RaycastHit[] | null;
   getDiagnostics(): Record<string, unknown>;
 }
 
-/** Pairs that should be tested. Everything not listed is skipped. */
-const COLLISION_MATRIX: Array<[CollisionLayer, CollisionLayer]> = [
-  ['player',     'environment'],
-  ['player',     'enemy'],
-  ['player',     'trigger'],
-  ['enemy',      'environment'],
-  ['enemy',      'trigger'],
-  ['projectile', 'player'],
-  ['projectile', 'enemy'],
-  ['projectile', 'environment'],
-];
+/**
+ * The interaction matrix and the Rapier collision groups derived from it.
+ *
+ * ONE owner: `CollisionGroupRegistry` reads `COLLISION_MATRIX` and hands the
+ * same answer to the legacy narrow phase (`interacts`) and to the Rapier
+ * backend (`groupsFor`).
+ */
+const collisionGroups = new CollisionGroupRegistry(COLLISION_MATRIX);
 
 // ─── Body shapes ──────────────────────────────────────────────────────────────
 
@@ -533,13 +549,102 @@ export class PhysicsSystem {
     return { ...(this.bodies.get(entityId)?.velocity ?? { x: 0, y: 0, z: 0 }) };
   }
 
+  // ─── Waking a body ───────────────────────────────────────────────────────────
+
+  /**
+   * Wake a body so the solver re-evaluates it on the next step.
+   *
+   * WHY THIS EXISTS
+   * ---------------
+   * `PlayerPossessionService.stabilizePhysicsAfterPossession` forces a player
+   * body dynamic, restores gravity, clears the velocity and then asks the
+   * physics system to "wake up body" — through `(physicsSystem as any).wakeUp`.
+   * The `any` cast was hiding the fact that NO SUCH METHOD EXISTED: the guard
+   * `if ((physicsSystem as any).wakeUp)` was always false and the call never
+   * ran. A method reached through a cast whose existence nobody proved is a
+   * method that does not exist.
+   *
+   * So it exists now, and it does the thing the caller wanted:
+   *
+   *   1. The kernel body is REBUILT from the current snapshot. The caller
+   *      mutates `body.isStatic` and `body.gravityScale` DIRECTLY on the
+   *      snapshot, and the kernel keeps its own copy of the body — so without
+   *      the rebuild the solver would keep simulating a FIXED body that the
+   *      caller had just made dynamic.
+   *   2. The kernel body is woken, so Rapier re-evaluates its contacts on the
+   *      next step instead of leaving it asleep.
+   *
+   * The legacy path has no sleeping bodies — every dynamic body is integrated
+   * every step — so for it the rebuild is the whole of the work.
+   *
+   * Returns false when the body does not exist, so a caller can tell "woken"
+   * from "there was nothing to wake".
+   */
+  wakeUp(entityId: string): boolean {
+    const body = this.bodies.get(entityId);
+    if (!body) return false;
+
+    const kernel = this.rapierKernel;
+    if (!kernel) return false;
+
+    kernel.upsertBody(entityId, this.configForBody(body), body);
+    kernel.wakeUp?.(entityId);
+    return true;
+  }
+
+  /**
+   * The body config the kernel needs, rebuilt from the CURRENT snapshot.
+   *
+   * `addBody` takes the config once and never looks at it again; the snapshot
+   * is the live state. This is where the two are reconciled.
+   */
+  private configForBody(body: PhysicsBody): PhysicsBodyConfig {
+    const config: PhysicsBodyConfig = {
+      shape: body.shape.shape,
+      layer: body.layer,
+      isStatic: body.isStatic,
+      isTrigger: body.isTrigger,
+    };
+    if (body.shape.shape === 'sphere') {
+      config.radius = body.shape.radius;
+    } else {
+      config.halfExtents = { ...body.shape.halfExtents };
+    }
+    return config;
+  }
+
+  /**
+   * The packed Rapier interaction groups for a layer.
+   *
+   * Exposed so the mapping can be asserted against the matrix rather than
+   * inferred from it.
+   */
+  getCollisionGroups(layer: CollisionLayer): number {
+    return collisionGroups.groupsFor(layer);
+  }
+
+  /**
+   * Do these two layers interact, according to the matrix?
+   */
+  layersInteract(layerA: CollisionLayer, layerB: CollisionLayer): boolean {
+    return collisionGroups.interacts(layerA, layerB);
+  }
+
   // ─── Update ──────────────────────────────────────────────────────────────────
 
   /**
-   * Main update. Call once per frame.
+   * Main update. Call once per frame — or once per FIXED STEP, which is what
+   * the game loop's fixed-step backbone wants.
+   *
    * @param entityPositions  Current world positions keyed by entity ID.
    * @param deltaTime        Seconds since last frame.
    * @returns                New positions for dynamic bodies (caller applies them).
+   *
+   * THE DELTA IS THE TIMESTEP. It is handed to the Rapier backend unchanged
+   * (after the integration cap), so `world.timestep` and the legacy solver
+   * both advance by the same amount. A backend that ignores the delta and
+   * steps at its own internal rate is a second clock, and the two disagree
+   * exactly when it matters.
    */
   update(
     entityPositions: Map<string, Vector3>,
@@ -742,9 +847,7 @@ export class PhysicsSystem {
   }
 
   private _shouldTest(layerA: CollisionLayer, layerB: CollisionLayer): boolean {
-    return COLLISION_MATRIX.some(
-      ([l1, l2]) => (l1 === layerA && l2 === layerB) || (l1 === layerB && l2 === layerA),
-    );
+    return collisionGroups.interacts(layerA, layerB);
   }
 
   private _testPair(bodyA: PhysicsBody, bodyB: PhysicsBody): CollisionInfo | null {
