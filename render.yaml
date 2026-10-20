@@ -1,3 +1,35 @@
+# ============================================================================
+# NOT THE DEPLOY PATH.
+#
+# This is an UNUSED alternative blueprint, and it is WRONG: it builds
+# `server/dist-bundle/` and starts `server/dist/server/src/index.js` - two
+# different artifacts, and the build never produces the one it starts.
+#
+# The deploy path is the Hetzner box: `deploy/game-server.service` under
+# systemd, with Caddy terminating TLS and serving the client from
+# `/opt/game-server/client/dist`. The recipe is in
+# `docs/SESSION_HANDOFF_2026-10-10.md:220`; the measured capacity goes into
+# `RoomCapacity.ts`'s docblock.
+#
+# WHY THIS FILE IS STILL HERE
+#
+# Two live documents are ABOUT this path, and deleting the blueprint would
+# leave them pointing at nothing - which is the same dangling-reference
+# failure the plan flags for `archive/root-md/`:
+#
+#   docs/RENDER_PERMANENT_WORLD_PLAN.md  - a whole analysis of whether Render
+#                                        can host a permanent world
+#   docs/LOCAL_SERVER_RUNBOOK.md        - cites this file's Node version
+#
+# It is retired together with those documents, when the Render service is
+# replaced by the box. Until then it stays, LABELLED, because a reader who
+# finds an unlabeled blueprint at the repository root will reasonably assume
+# it is how the thing is deployed.
+#
+# A second, wrong deploy definition in the repository is the same drift
+# failure as two definitions of "the checks" in CI - and that is exactly
+# what this header is for: one definition, named as such.
+# ============================================================================
 # Render Blueprint — Aurelia Frontier (server + client in one web service)
 #
 # One service serves BOTH sides: `server/src/index.ts` mounts
