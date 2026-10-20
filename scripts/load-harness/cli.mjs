@@ -176,7 +176,8 @@ export function printReport(report) {
   const aggregate = report.bandwidth.aggregate;
   if (aggregate) {
     console.log(`clients started     ${aggregate.clientsStarted} of ${aggregate.clientsReporting}`);
-    console.log(`distinct player ids ${aggregate.distinctPlayerIds}`);
+    console.log(`distinct accounts   ${aggregate.distinctAccounts}   (the server-side identity: inventory, scoreboard, quests)`);
+    console.log(`distinct session ids ${aggregate.distinctSessionPlayers}   (the id the running session keys the player by)`);
     console.log(`received            ${formatBytes(aggregate.bytesReceived)}  (${formatRate(aggregate.bytesReceivedPerSecond)} aggregate, ${formatRate(aggregate.bytesReceivedPerClientPerSecond)} per client)`);
     console.log(`sent                ${formatBytes(aggregate.bytesSent)}  (${formatRate(aggregate.bytesSentPerSecond)})`);
   } else {

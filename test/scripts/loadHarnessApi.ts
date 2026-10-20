@@ -148,6 +148,22 @@ export interface TickObservation {
 export interface RunApi {
   observeTickPeriod(frames: Array<{ at: number; tick: number | null; type: string }>, type?: string | null): TickObservation;
   observeTickStreams(frames: Array<{ at: number; tick: number | null; type: string }>): Array<TickObservation & { type: string }>;
+  assessLoad(
+    perClient: Array<{
+      gameStarted: boolean;
+      stateFrames: number;
+      playerId: string | null;
+      sessionPlayerId: string | null;
+    }>,
+    handshakeCheck: { agreed: boolean; differences: string[] } | null,
+    headerChecks: Array<{ agreed: boolean; differences: string[] }>,
+  ): {
+    failures: string[];
+    distinctAccounts: number;
+    distinctSessionPlayers: number;
+    startedClients: number;
+    clientsWithState: number;
+  };
 }
 
 export interface LegacyApi {
@@ -197,7 +213,7 @@ assertShape('server-metrics.mjs', serverMetricsModule, [
   'readTickDuration',
   'quantileFromBuckets',
 ]);
-assertShape('run.mjs', runModule, ['observeTickPeriod', 'observeTickStreams']);
+assertShape('run.mjs', runModule, ['observeTickPeriod', 'observeTickStreams', 'assessLoad']);
 assertShape('legacy.mjs', legacyModule, ['mapLegacyArgs']);
 assertShape('cli.mjs', cliModule, ['parseHarnessArgs', 'buildRunOptions', 'scenarioInventory']);
 

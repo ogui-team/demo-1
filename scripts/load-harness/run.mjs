@@ -163,6 +163,80 @@ export function observeTickStreams(frames) {
 }
 
 /**
+ * THE VERDICT
+ * ============
+ *
+ * Whether the load HAPPENED, judged from what the run collected. A run that could not
+ * happen is a FAILURE and not a measurement of zero — a report that says "0 bytes
+ * received" after a run where nothing connected reads as a finding, and it is not.
+ *
+ * TWO IDENTITIES, AND THE DIFFERENCE MATTERS
+ * ------------------------------------------
+ * `playerId` is the server-side ACCOUNT — the identity the inventory file, the
+ * scoreboard row and the gold balance are keyed on. `sessionPlayerId` is the id the
+ * running session keys the player by, and the server derives a distinct one per
+ * connection when two connections claim the same account.
+ *
+ * So a load can have N session players and ONE account. The session load is real (N
+ * players are being simulated), but every one of them is writing the same inventory
+ * file and the same scoreboard row, which is not the load a real N-player session is.
+ * The harness asks for distinct accounts, and the run FAILS when it does not get them
+ * — because "3 clients" in the report has to mean three players, not three
+ * connections to one player.
+ *
+ * @param {Array<{gameStarted: boolean, stateFrames: number, playerId: string|null, sessionPlayerId: string|null}>} perClient
+ * @param {{agreed: boolean, differences: string[]}|null} handshakeCheck
+ * @param {Array<{agreed: boolean, differences: string[]}>} headerChecks
+ * @returns {{failures: string[], distinctAccounts: number, distinctSessionPlayers: number, startedClients: number, clientsWithState: number}}
+ */
+export function assessLoad(perClient, handshakeCheck, headerChecks) {
+  const failures = [];
+  const startedClients = perClient.filter((client) => client.gameStarted);
+  const clientsWithState = perClient.filter((client) => client.stateFrames > 0);
+  const distinctAccounts = new Set(perClient.map((client) => client.playerId).filter(Boolean));
+  const distinctSessionPlayers = new Set(perClient.map((client) => client.sessionPlayerId).filter(Boolean));
+
+  if (perClient.length === 0) failures.push('no client connected');
+  if (startedClients.length === 0) failures.push('no client received a GAME_START, so the session never started');
+  if (clientsWithState.length === 0) failures.push('no client received a state frame, so no world was replicated');
+  if (perClient.length > 0 && distinctAccounts.size < perClient.length) {
+    failures.push(
+      `the server issued ${distinctAccounts.size} distinct account(s) for ${perClient.length} clients — `
+      + 'the clients collapsed onto one identity, so the per-player work (inventory, scoreboard, '
+      + 'quests) was NOT exercised per client and the load is smaller than the report says',
+    );
+  }
+  if (perClient.length > 0 && distinctSessionPlayers.size < perClient.length) {
+    failures.push(
+      `the server issued ${distinctSessionPlayers.size} distinct session player id(s) for ${perClient.length} clients`,
+    );
+  }
+
+  if (handshakeCheck && !handshakeCheck.agreed) {
+    failures.push(`the server's handshake disagreed with the one sent: ${handshakeCheck.differences.join('; ')}`);
+  }
+
+  // The cheap header read of the binary snapshot stream is checked against the shared
+  // codec's decode. A disagreement means the harness is reading the wire wrong, and
+  // every tick number it would publish would be a number nothing observed.
+  const disagreed = (headerChecks ?? []).filter((check) => !check.agreed);
+  if (disagreed.length > 0) {
+    failures.push(
+      'the harness\'s binary snapshot header read disagreed with the shared codec\'s own decode: '
+      + disagreed.flatMap((check) => check.differences).join('; '),
+    );
+  }
+
+  return {
+    failures,
+    distinctAccounts: distinctAccounts.size,
+    distinctSessionPlayers: distinctSessionPlayers.size,
+    startedClients: startedClients.length,
+    clientsWithState: clientsWithState.length,
+  };
+}
+
+/**
  * Run the load and produce the report.
  *
  * @param {{
@@ -275,42 +349,14 @@ export async function runLoad(options) {
   const perClient = clients.map((client) => client.summary(window));
 
   // ── THE VERDICT ────────────────────────────────────────────────────────────
-  const startedClients = perClient.filter((client) => client.gameStarted);
-  const clientsWithState = perClient.filter((client) => client.stateFrames > 0);
-  const distinctPlayerIds = new Set(
-    perClient.map((client) => client.sessionPlayerId ?? client.playerId).filter(Boolean),
-  );
-
-  if (clients.length === 0) failures.push('no client connected');
-  if (startedClients.length === 0) failures.push('no client received a GAME_START, so the session never started');
-  if (clientsWithState.length === 0) failures.push('no client received a state frame, so no world was replicated');
-  if (clients.length > 0 && distinctPlayerIds.size < clients.length) {
-    failures.push(
-      `the server issued ${distinctPlayerIds.size} distinct player id(s) for ${clients.length} clients — `
-      + 'the clients collapsed onto one identity, so the load was smaller than the report says',
-    );
-  }
   const answeredHandshake = clients.find((client) => client.joinAckProtocol)?.joinAckProtocol ?? null;
   const handshakeCheck = compareHandshake(handshake.protocol, answeredHandshake);
-  if (answeredHandshake && !handshakeCheck.agreed) {
-    failures.push(`the server's handshake disagreed with the one sent: ${handshakeCheck.differences.join('; ')}`);
-  }
-
-  // The cheap header read of the binary snapshot stream is checked against the shared
-  // codec's own decode. A disagreement means the harness is reading the wire wrong,
-  // and every tick number it would publish would be a number nothing observed.
   const headerChecks = perClient
     .map((client) => client.binaryHeaderCheck)
     .filter((check) => check !== null && check !== undefined);
-  if (headerChecks.length > 0) {
-    const disagreed = headerChecks.filter((check) => !check.agreed);
-    if (disagreed.length > 0) {
-      failures.push(
-        'the harness\'s binary snapshot header read disagreed with the shared codec\'s own decode: '
-        + disagreed.flatMap((check) => check.differences).join('; '),
-      );
-    }
-  }
+  const verdict = assessLoad(perClient, answeredHandshake ? handshakeCheck : null, headerChecks);
+  failures.push(...verdict.failures);
+  const { distinctAccounts, distinctSessionPlayers } = verdict;
 
   // ── THE OBSERVATIONS ───────────────────────────────────────────────────────
   const stateFrames = perClient.flatMap((client) => client.windowFrames);
@@ -360,8 +406,9 @@ export async function runLoad(options) {
   const totalBytesSent = perClient.reduce((total, client) => total + client.bytesSent, 0);
   const aggregate = {
     clientsReporting: perClient.length,
-    clientsStarted: startedClients.length,
-    distinctPlayerIds: distinctPlayerIds.size,
+    clientsStarted: verdict.startedClients,
+    distinctAccounts,
+    distinctSessionPlayers,
     bytesReceived: totalBytesReceived,
     bytesReceivedPerSecond: bytesPerSecond(totalBytesReceived, windowSeconds),
     bytesSent: totalBytesSent,
@@ -390,7 +437,7 @@ export async function runLoad(options) {
       name: scenario.name,
       description: scenario.description,
       requestedClients: scenario.clients,
-      startedClients: startedClients.length,
+      startedClients: verdict.startedClients,
       map: scenario.map,
       mode: scenario.mode,
       persistent: scenario.persistent,
