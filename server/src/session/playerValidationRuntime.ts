@@ -1,6 +1,6 @@
 import { type Vec3 } from '../sessionContracts';
 import { PHYSICS_CONSTANTS, getAbilityMovementImpulse } from '@shared/contracts';
-import { resolveSkillDefinition, type SkillId } from '@shared/contracts';
+import { resolveSkillDefinition, hasTomeForTag, type SkillId } from '@shared/contracts';
 import { type PlayerState } from '../core/GameSession';
 import { validatePlayerRayTarget, type EntityHistoryFrame } from './combatValidationRuntime';
 import { type CollisionHistoryFrame, CollisionAuthoritySystem } from '../collision/CollisionAuthoritySystem';
@@ -216,12 +216,22 @@ export function validateAbilityUse(
   const profile = ABILITY_VALIDATION_PROFILES[abilityId];
   if (!profile) return { accepted: false, cooldownSec: 0, manaCost: 0 };
 
-  // ── Weapon affinity gate ──
-  // Skills declared in SKILL_DEFINITIONS may require a matching equipped weapon.
-  // No class locks: anyone can equip anything, but the skill refuses without the
-  // right affinity weapon in hand.
-  // (affinity field not yet on SkillDefinitionEntry — gate is a no-op until authored)
+  // ── Tome gate ──
+  // Skills declared in SKILL_DEFINITIONS may require a matching equipped tome.
+  // No class locks: anyone can equip any tome, but the skill refuses without the
+  // right tome tag in hand.
+  //
+  // This gate was a NO-OP on main: it named an `affinity` field that
+  // `SkillDefinitionEntry` does not have, the helper it needed
+  // (`hasAffinityWeapon`) does not exist, and the resolved definition was
+  // never consulted. So every skill that declares a `requiredTomeTag` —
+  // which is every spell in the table — could be cast with nothing in the
+  // inventory. The contract had already moved to `requiredTomeTag`; the
+  // enforcement did not come with it.
   const skillDef = resolveSkillDefinition(abilityId as SkillId);
+  if (skillDef?.requiredTomeTag && !hasTomeForTag(player.equipment, skillDef.requiredTomeTag)) {
+    return { accepted: false, cooldownSec: 0, manaCost: 0 };
+  }
 
   // Class gate, FIRST — before mana, before cooldown, before geometry.
   //

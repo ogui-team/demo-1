@@ -234,6 +234,13 @@ export const ITEM_CATALOG: CatalogItem[] = [
     color: '#1a1a4a', symbol: 'AV',
   },
   {
+    id: 'tome_poison_seed', label: 'Tome of Poison Seed', type: 'misc',
+    gridW: 1, gridH: 2, maxStack: 1,
+    description: 'A seed pressed between parchment. Grants the right to cast Poison Seed.',
+    stats: {},
+    color: '#1a3a1a', symbol: 'PS',
+  },
+  {
     id: 'tome_laser_bolt', label: 'Tome of Laser Bolt', type: 'misc',
     gridW: 1, gridH: 2, maxStack: 1,
     description: 'A prism-bound treatise. Grants the right to cast Laser Bolt.',
