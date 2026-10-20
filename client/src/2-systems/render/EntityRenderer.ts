@@ -176,34 +176,100 @@ export class EntityRenderer {
   /**
    * Setup listeners for entity lifecycle
    */
+  /**
+   * The generated-texture cache: one canvas texture per DISTINCT appearance.
+   *
+   * THE LEAK THIS FIXES
+   * -------------------
+   * `createCheckerTexture` and `createPrototypeGridTexture` used to build a
+   * brand new `THREE.CanvasTexture` for EVERY entity that asked for one. Two
+   * hundred cycled entities meant two hundred 128�128 canvas textures, each
+   * with its own GPU upload: the same twelve hundred pixels, copied two
+   * hundred times, and re-uploaded every time a mob was recycled. The
+   * textures were individually disposable, so nothing "leaked" in the sense
+   * of an unreachable object � the cost was in the COUNT, and it scaled with
+   * the population rather than with the number of distinct appearances.
+   *
+   * The fix is the one `EnemyHealthBars` already uses for its level chips:
+   * cache by KEY, so the texture is shared by everything that looks the same.
+   * Distinct appearances are a small authored set; entities are not.
+   *
+   * DISPOSAL OWNERSHIP RUNS ONE LEVEL DEEPER THAN THE OBJECT GRAPH
+   * --------------------------------------------------------------
+   * Whoever creates a GPU resource owns its `dispose()`. The cache creates
+   * these textures, so the CACHE disposes them � and the per-entity
+   * teardown must NOT, because the other forty-nine entities drawing the
+   * same checkerboard would be left sampling a deleted texture. This is the
+   * same rule the shared body geometries follow, and it is enforced the same
+   * way: the shared texture is flagged, and `disposeRenderedObjectResources`
+   * skips flagged textures.
+   */
+  private static readonly sharedTextureCache = new Map<string, THREE.Texture>();
+
+  /**
+   * Fetch (or build) a shared generated texture.
+   *
+   * The returned texture is flagged `sharedGeneratedTexture`, so the
+   * per-entity teardown leaves it alone and only the cache may release it.
+   */
+  private static sharedGeneratedTexture(key: string, build: () => THREE.Texture): THREE.Texture {
+    const cached = EntityRenderer.sharedTextureCache.get(key);
+    if (cached) return cached;
+    const texture = build();
+    texture.userData.sharedGeneratedTexture = true;
+    EntityRenderer.sharedTextureCache.set(key, texture);
+    return texture;
+  }
+
+  /**
+   * Drop every shared generated texture. Called from `destroy()` only �
+   * per-entity disposal must never reach these, and a texture is only
+   * unreachable once the whole renderer is going away with it.
+   */
+  private static disposeSharedGeneratedTextures(): void {
+    for (const texture of EntityRenderer.sharedTextureCache.values()) texture.dispose();
+    EntityRenderer.sharedTextureCache.clear();
+  }
+
+  /** How many distinct shared textures are alive. Observable, so a leak is visible. */
+  static get sharedTextureCount(): number {
+    return EntityRenderer.sharedTextureCache.size;
+  }
+
   private createPrototypeGridTexture(options: {
     colorA?: number | string;
     colorB?: number | string;
   }): THREE.Texture {
     const size = 64;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Unable to create prototype grid texture');
-    context.fillStyle = String(options.colorB ?? '#d5d7d9');
-    context.fillRect(0, 0, size, size);
-    context.strokeStyle = String(options.colorA ?? '#aeb4ba');
-    context.lineWidth = 1;
-    context.beginPath();
-    context.moveTo(0.5, 0);
-    context.lineTo(0.5, size);
-    context.moveTo(0, 0.5);
-    context.lineTo(size, 0.5);
-    context.stroke();
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    texture.magFilter = THREE.LinearFilter;
-    texture.minFilter = THREE.LinearMipmapLinearFilter;
-    texture.needsUpdate = true;
-    return texture;
+    const colorA = String(options.colorA ?? '#aeb4ba');
+    const colorB = String(options.colorB ?? '#d5d7d9');
+    const key = `prototypeGrid|${size}|${colorA}|${colorB}|2x2`;
+    return EntityRenderer.sharedGeneratedTexture(key, () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Unable to create prototype grid texture');
+      context.fillStyle = colorB;
+      context.fillRect(0, 0, size, size);
+      context.strokeStyle = colorA;
+      context.lineWidth = 1;
+      context.beginPath();
+      context.moveTo(0.5, 0);
+      context.lineTo(0.5, size);
+      context.moveTo(0, 0.5);
+      context.lineTo(size, 0.5);
+      context.stroke();
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = THREE.RepeatWrapping;
+      texture.magFilter = THREE.LinearFilter;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.repeat.set(2, 2);
+      texture.needsUpdate = true;
+      return texture;
+    });
   }
 
   private createCheckerTexture(options: {
@@ -216,29 +282,39 @@ export class EntityRenderer {
     const size = options.size ?? 128;
     const colorA = String(options.colorA ?? '#d4d4d4');
     const colorB = String(options.colorB ?? '#999999');
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Unable to create checker texture');
-    }
+    const repeatX = options.repeatX ?? 64;
+    const repeatY = options.repeatY ?? 64;
+    // The key carries EVERYTHING that changes the pixels or how they are
+    // tiled. Two entities that ask for the same key are asking for the same
+    // texture; two that differ in any of these fields are not, and sharing
+    // them would be the "a later pass undid the builder" shape in reverse �
+    // one entity's tiling silently stamped onto another's.
+    const key = `checker|${size}|${colorA}|${colorB}|${repeatX}x${repeatY}`;
+    return EntityRenderer.sharedGeneratedTexture(key, () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Unable to create checker texture');
+      }
 
-    const half = size / 2;
-    ctx.fillStyle = colorA;
-    ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = colorB;
-    ctx.fillRect(0, 0, half, half);
-    ctx.fillRect(half, half, half, half);
+      const half = size / 2;
+      ctx.fillStyle = colorA;
+      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = colorB;
+      ctx.fillRect(0, 0, half, half);
+      ctx.fillRect(half, half, half, half);
 
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(options.repeatX ?? 64, options.repeatY ?? 64);
-    texture.magFilter = THREE.NearestFilter;
-    texture.minFilter = THREE.NearestFilter;
-    texture.needsUpdate = true;
-    return texture;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = THREE.RepeatWrapping;
+      texture.repeat.set(repeatX, repeatY);
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.needsUpdate = true;
+      return texture;
+    });
   }
 
   // ─── Occlusion dither ─────────────────────────────────────────────────────────
@@ -677,8 +753,11 @@ let geometry!: THREE.BufferGeometry;
             side: THREE.DoubleSide,
           });
         } else if (data.textureMode === 'prototypeGrid') {
+          // The repeat is part of the cache KEY and is applied when the
+          // texture is built. Writing it here would mutate a SHARED texture
+          // after the fact � which is the "a later pass undid the builder"
+          // shape in reverse.
           const gridTexture = this.createPrototypeGridTexture({ colorA: '#aeb4ba', colorB: '#d5d7d9' });
-          gridTexture.repeat.set(2, 2);
           material = new THREE.MeshStandardMaterial({
             ...materialOptions,
             map: gridTexture,
@@ -2624,6 +2703,11 @@ let geometry!: THREE.BufferGeometry;
     // alone, so the cache is the one place that can still release them. Ordered
     // after it: disposing first would walk meshes that are already detached.
     EntityRenderer.disposeSharedBodyGeometries();
+    // Same reasoning, one level deeper: the shared GENERATED TEXTURES are
+    // still bound as `map` on materials created above, and they are owned by
+    // the texture cache rather than by any one entity. Ordered after the
+    // per-entity pass, which deliberately left them alone.
+    EntityRenderer.disposeSharedGeneratedTextures();
     // Last, because it disposes the buffers the meshes above were drawing from.
     clearGltfModelCache();
     // Same reasoning: generated surface textures are still bound as `map` on
@@ -2645,6 +2729,15 @@ function disposeRenderedObjectResources(root: THREE.Object3D): void {
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     for (const material of materials) {
       for (const value of Object.values(material)) {
+        // Same rule, one level deeper: a SHARED GENERATED TEXTURE is owned by
+        // `EntityRenderer.sharedTextureCache`. Every entity drawing the same
+        // checkerboard samples the same texture object, so disposing it here
+        // would delete the texture out from under all of them � the visible
+        // symptom is a black or magenta square on every other mob, long after
+        // the entity that "caused" it is gone.
+        if (value instanceof THREE.Texture && value.userData?.sharedGeneratedTexture) {
+          continue;
+        }
         if (value instanceof THREE.Texture) value.dispose();
       }
       material.dispose();

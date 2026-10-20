@@ -5,7 +5,20 @@
  * A spinner alone would not help: a single synchronous block freezes the main
  * thread, so the overlay would never render. The progress bar here is driven by
  * real completed stages rather than a timer, so it never lies about progress.
+ *
+ * THE ASSET LINE
+ * --------------
+ * The bar answers "how far through the world build are we", and it answers it
+ * in a FRACTION because the world build has real stages. Assets are a
+ * different shape of quantity: there is no known total, so a percentage
+ * would be a lie. So the asset line reports BYTES — a real measured number —
+ * and, when content could not be loaded, says so in the same line. "Some
+ * content is missing" is a thing the PLAYER needs to know: a world that
+ * silently drops a model looks like a bug in the art, not like a failed
+ * download.
  */
+import { assetLoadReport, type AssetLoadProgress } from '@engine/2-systems/gameplay/systems/assets/AssetLoadReport';
+
 export interface LoadingStage {
   label: string;
   /** 0..1 */
@@ -16,7 +29,58 @@ let overlay: HTMLDivElement | null = null;
 let barFill: HTMLDivElement | null = null;
 let labelElement: HTMLDivElement | null = null;
 let percentElement: HTMLDivElement | null = null;
+let assetElement: HTMLDivElement | null = null;
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
+let reportUnsubscribers: Array<() => void> | null = null;
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Paint the asset line from a progress snapshot.
+ *
+ * Exported so a test can drive it without a DOM, and so the format is one
+ * function rather than a string built in two places.
+ */
+export function formatAssetLine(progress: AssetLoadProgress, missingCount: number): string {
+  const bytes = formatBytes(progress.loadedBytes);
+  if (missingCount <= 0) {
+    return `Assets: ${bytes} loaded`;
+  }
+  const noun = missingCount === 1 ? 'asset' : 'assets';
+  return `Assets: ${bytes} loaded — ${missingCount} ${noun} could not be loaded`;
+}
+
+function renderAssetLine(progress: AssetLoadProgress, missingCount: number): void {
+  if (!assetElement) return;
+  const text = formatAssetLine(progress, missingCount);
+  assetElement.textContent = text;
+  // The missing-content state is the one the player must not miss, so it is
+  // coloured differently rather than being a slightly longer sentence.
+  assetElement.style.color = missingCount > 0 ? '#d08a4a' : '#6f6a5c';
+}
+
+/**
+ * Subscribe the loading screen to the shared asset report.
+ *
+ * ONE subscription, made lazily when the overlay is first built, and torn
+ * down with the overlay's own lifecycle. The report is a module singleton
+ * precisely so that there is one place to subscribe to.
+ */
+function ensureAssetReportSubscription(): void {
+  if (reportUnsubscribers) return;
+  reportUnsubscribers = [
+    assetLoadReport.onProgress((progress) => {
+      renderAssetLine(progress, assetLoadReport.missingCount);
+    }),
+    assetLoadReport.onMissing(() => {
+      renderAssetLine(assetLoadReport.progress, assetLoadReport.missingCount);
+    }),
+  ];
+}
 
 function ensureOverlay(): HTMLDivElement | null {
   if (typeof document === 'undefined') return null;
@@ -96,8 +160,19 @@ function ensureOverlay(): HTMLDivElement | null {
   tip.textContent = 'The frontier is generated locally — no download required.';
   panel.appendChild(tip);
 
+  // The asset line. A SEPARATE element from the stage label, because the two
+  // answer different questions: the label is the current world-build stage
+  // ("Carving the coastline"), this is a running byte count of what has been
+  // fetched. Writing one over the other would make the bar's caption flicker
+  // between a stage name and a number.
+  assetElement = document.createElement('div');
+  assetElement.style.cssText = 'font-size:11px;color:#6f6a5c;font-variant-numeric:tabular-nums;';
+  assetElement.textContent = formatAssetLine(assetLoadReport.progress, assetLoadReport.missingCount);
+  panel.appendChild(assetElement);
+
   overlay.appendChild(panel);
   document.body.appendChild(overlay);
+  ensureAssetReportSubscription();
   return overlay;
 }
 
