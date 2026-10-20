@@ -122,15 +122,17 @@ export const AURELIA_MAX_LIVE_ENEMY_RIGS = 96;
 const TERRAIN_SEGMENTS = 512;
 
 const PROP_COLOR = {
-  grassLow: new THREE.Color(0x4c6b39),
-  grassHigh: new THREE.Color(0x5d7a41),
-  dry: new THREE.Color(0x7d8446),
-  sand: new THREE.Color(0xa89468),
-  rock: new THREE.Color(0x6f6d66),
-  snow: new THREE.Color(0xd8dee2),
-  seabed: new THREE.Color(0x3a4f55),
-  forestFloor: new THREE.Color(0x33452a),
+  grassLow: new THREE.Color(0x3f7a34),
+  grassHigh: new THREE.Color(0x63a34a),
+  dry: new THREE.Color(0xb6a05a),
+  sand: new THREE.Color(0xd7be86),
+  rock: new THREE.Color(0x7a7872),
+  snow: new THREE.Color(0xf2f6fa),
+  seabed: new THREE.Color(0x2f4a52),
+  forestFloor: new THREE.Color(0x233a1f),
   pathDirt: new THREE.Color(0x8a6f4a),
+  meadow: new THREE.Color(0x7cc45a),
+  cliff: new THREE.Color(0x5f5c58),
 };
 
 function seededRandom(seed: number): () => number {
@@ -157,7 +159,7 @@ function pointSegmentDistance(point: WorldPoint, a: WorldPoint, b: WorldPoint): 
 }
 
 /** Distance to the nearest authored road centre line. */
-export function getAureliaRoadDistance(x: number, z: number): number {
+export function getRoadDistance(x: number, z: number): number {
   let nearest = Number.POSITIVE_INFINITY;
   for (const road of AURELIA_ROADS) {
     nearest = Math.min(nearest, pointSegmentDistance({ x, z }, road.a, road.b) - road.width * 0.5);
@@ -292,15 +294,17 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const leafDarkMaterial = material(0x1d4026);
   const verdantLeafMaterial = material(0x3f7a3a);
   const verdantBarkMaterial = material(0x6a5a34);
-  const waterTex = getTiledSurfaceTexture({ family: 'water', variant: 'river' }, 6, 6);
-  waterTex.wrapS = waterTex.wrapT = THREE.RepeatWrapping;
-  const waterMaterial = new THREE.MeshLambertMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.8,
-    flatShading: true,
-    map: waterTex,
-  });
+   const waterTex = getTiledSurfaceTexture({ family: 'water', variant: 'river' }, 6, 6);
+   waterTex.wrapS = waterTex.wrapT = THREE.RepeatWrapping;
+   waterTex.repeat.set(12, 12);
+   const waterMaterial = new THREE.MeshLambertMaterial({
+     color: 0x6fb7d8,
+     transparent: true,
+     opacity: 0.78,
+     flatShading: true,
+     map: waterTex,
+     emissive: 0x0a2a3a,
+   });
 
   // ── Terrain surface texture ─────────────────────────────────────────────
   // A generated ground texture tiled across the frontier adds fine surface
@@ -432,25 +436,40 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const height = groundAt(x, z);
     terrainPositions.setZ(index, height);
 
+    const seaLevel = AURELIA_SEA_LEVEL;
+
     const nx = x / AURELIA_WORLD_HALF;
     const nz = z / AURELIA_WORLD_HALF;
     const forest = getAureliaForestDensity(x, z);
-    const roadDist = getAureliaRoadDistance(x, z);
     // Deterministic position noise: breaks up vertex-colour bands so terrain
     // reads as natural earth instead of concentric rings.
     const noise = (Math.sin(x * 0.017) * Math.cos(z * 0.013) + Math.sin(z * 0.009) * Math.cos(x * 0.011)) * 0.3;
+
+    const heightEast = groundAt(x + 2, z);
+    const heightWest = groundAt(x - 2, z);
+    const heightNorth = groundAt(x, z + 2);
+    const heightSouth = groundAt(x, z - 2);
+    const slope = Math.hypot(heightEast - heightWest, heightNorth - heightSouth) / 4;
 
     color.copy(PROP_COLOR.grassLow).lerp(
       PROP_COLOR.grassHigh,
       Math.max(0, Math.min(1, 0.5 + height * 0.09)),
     );
     if (forest > 0.05) color.lerp(PROP_COLOR.forestFloor, Math.min(1, forest * 0.85));
-    if (roadDist < 14) color.lerp(PROP_COLOR.pathDirt, Math.min(0.65, (14 - roadDist) / 14 * 0.65));
+    if (height < 12 && forest < 0.2) color.lerp(PROP_COLOR.meadow, 0.28);
     if (nx < -0.72) color.lerp(PROP_COLOR.sand, Math.min(1, (-nx - 0.72) * 6));
-    if (height < AURELIA_SEA_LEVEL) color.lerp(PROP_COLOR.seabed, Math.min(1, (AURELIA_SEA_LEVEL - height) * 0.8));
+    if (height >= seaLevel && height < seaLevel + 3) {
+      color.lerp(PROP_COLOR.sand, Math.min(0.65, (seaLevel + 3 - height) / 3));
+    }
+    if (height < seaLevel) color.lerp(PROP_COLOR.seabed, Math.min(1, (seaLevel - height) * 0.8));
     if (height > 18) color.lerp(PROP_COLOR.rock, Math.min(1, (height - 18) / 22));
+    if (slope > 0.22) color.lerp(PROP_COLOR.cliff, Math.min(0.75, (slope - 0.22) * 1.6));
     if (height > 34) color.lerp(PROP_COLOR.snow, Math.min(1, (height - 34) / 16));
     if (nz > 0.6) color.lerp(PROP_COLOR.dry, Math.min(1, (nz - 0.6) * 2) * 0.5);
+    const roadDistance = getRoadDistance(x, z);
+    if (roadDistance < 14) {
+      color.lerp(PROP_COLOR.pathDirt, Math.min(0.42, (14 - roadDistance) / 14 * 0.42));
+    }
     color.offsetHSL(noise * 0.06, noise * 0.04, noise * 0.08);
 
     terrainColors[index * 3] = color.r;
@@ -480,14 +499,18 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     new THREE.PlaneGeometry(AURELIA_WORLD_SIZE, AURELIA_WORLD_SIZE, 1, 1),
     waterMaterial,
   );
-  sea.name = 'aurelia_ocean';
-  sea.userData.isAureliaWater = true;
-  sea.userData.staticLevelCategory = 'Ocean';
-  sea.rotation.x = -Math.PI / 2;
-  sea.position.y = AURELIA_SEA_LEVEL;
-  sea.renderOrder = 1;
-  setRaycastLayers(sea, ['world', 'noninteractive']);
-  root.add(sea);
+   sea.name = 'aurelia_ocean';
+   sea.userData.isAureliaWater = true;
+   sea.userData.staticLevelCategory = 'Ocean';
+   sea.rotation.x = -Math.PI / 2;
+   sea.position.y = AURELIA_SEA_LEVEL;
+   sea.renderOrder = 1;
+   sea.onBeforeRender = () => {
+     const time = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
+     waterTex.offset.set((time * 0.02) % 1, (time * 0.011) % 1);
+   };
+   setRaycastLayers(sea, ['world', 'noninteractive']);
+   root.add(sea);
 
   // Hand the heightfield to the collision authority: ocean, deep thicket, and
   // the level barrier all become hard movement boundaries.
@@ -643,6 +666,20 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
       const fz = field.z - side * field.w * 0.5 * sin;
       addBox('field_fence', fx, groundAt(fx, fz) + 0.9, fz, 0.28, 1.8, field.d + 4, woodMaterial, field.rotation);
     }
+
+    // Hay bales at field edges — visual dressing, no colliders.
+    for (let i = 0; i < 4; i += 1) {
+      const bx = field.x + (i % 2 === 0 ? -field.w * 0.45 : field.w * 0.45);
+      const bz = field.z + (i < 2 ? -field.d * 0.45 : field.d * 0.45);
+      const hay = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.7, 8), fieldBMaterial);
+      hay.name = `field_hay_bale_${i}`;
+      hay.position.set(bx, groundAt(bx, bz) + 0.35, bz);
+      hay.rotation.x = Math.PI / 2;
+      hay.castShadow = true;
+      hay.receiveShadow = true;
+      setRaycastLayers(hay, ['world', 'noninteractive']);
+      root.add(hay);
+    }
   }
 
   // ── Towns ─────────────────────────────────────────────────────────────────
@@ -705,6 +742,15 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   const houseRoofMaterial = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, vertexColors: true, map: houseRoofTex });
       localMesh('house', lx, lz, width, height, depth, houseWallMaterial);
       localMesh('roof', lx, lz, width + 1.8, 2.8, depth + 1.8, houseRoofMaterial, height);
+
+      const houseBaseY = groundAt(world.x, world.z) - centerGround;
+      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.6, 0.9), stoneDarkMaterial);
+      chimney.name = `${town.name}_chimney`;
+      chimney.position.set(lx + width * 0.28, houseBaseY + height + 1.4, lz);
+      chimney.castShadow = true;
+      chimney.receiveShadow = true;
+      setRaycastLayers(chimney, ['world', 'noninteractive']);
+      town.add(chimney);
     }
 
     // Curtain wall with a gate gap on the north side.
@@ -737,7 +783,26 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     const label = createLabelSprite(name, name === 'Emberfall' ? '#f0a45d' : '#8ed6a0', 18);
     label.position.set(0, 24, -4);
     town.add(label);
-    // Tagged last: `traverse` only sees what is already attached, so tagging
+     // Decorative dressing (visual only, no colliders): crates and a small
+     // supply stack so settlements read as lived-in rather than empty pads.
+     for (let index = 0; index < 4; index += 1) {
+       const crate = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.85), woodMaterial);
+       crate.name = `${town.name}_crate_${index}`;
+       crate.position.set(-9 + index * 2.1, 0.425, 9);
+       crate.castShadow = true;
+       crate.receiveShadow = true;
+       setRaycastLayers(crate, ['world', 'noninteractive']);
+       town.add(crate);
+     }
+     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.9, 8), stoneDarkMaterial);
+     barrel.name = `${town.name}_barrel`;
+     barrel.position.set(9, 0.45, -8);
+     barrel.castShadow = true;
+     barrel.receiveShadow = true;
+     setRaycastLayers(barrel, ['world', 'noninteractive']);
+     town.add(barrel);
+
+     // Tagged last: `traverse` only sees what is already attached, so tagging
     // here is what makes the whole town show up as one hierarchy row.
     tagStaticLevelCategory(town, name);
   };
@@ -1104,6 +1169,20 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     addCollider(buildX, base + towerHeight + 3.6, buildZ, 8, 4, 8);
 
     placeOnTerrain(`${name}_hall`, buildX + 12, buildZ, 11, 8, 6, hallTexMat);
+
+    // Lanterns on tower corners — visual glow at night, no dynamic light cost.
+    const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffc27a, transparent: true, opacity: 0.9 });
+    for (const [lx, lz] of [[-3.6, -3.6], [3.6, -3.6], [-3.6, 3.6], [3.6, 3.6]] as Array<[number, number]>) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.5, 6), stoneDarkMaterial);
+      post.position.set(lx, towerHeight + 2.6, lz);
+      post.castShadow = true;
+      setRaycastLayers(post, ['world', 'noninteractive']);
+      outpostRoot.add(post);
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), lanternGlowMat);
+      glow.position.set(lx, towerHeight + 3.0, lz);
+      setRaycastLayers(glow, ['world', 'noninteractive']);
+      outpostRoot.add(glow);
+    }
 
     const label = createLabelSprite(name, '#c6e5ff', 11);
     label.position.set(0, towerHeight + 12, 0);
@@ -2020,9 +2099,13 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    const river = new THREE.Mesh(geometry, waterMaterial);
-    river.name = 'aurelia_river';
-    tagStaticLevelCategory(river, 'River');
+     const river = new THREE.Mesh(geometry, waterMaterial);
+     river.name = 'aurelia_river';
+     river.onBeforeRender = () => {
+       const time = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
+       waterTex.offset.set((time * 0.035) % 1, (time * 0.018) % 1);
+     };
+     tagStaticLevelCategory(river, 'River');
     river.renderOrder = 1;
     setRaycastLayers(river, ['world', 'noninteractive']);
     root.add(river);
@@ -2119,7 +2202,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
     if (isOutsideAureliaBounds(x, z, -6)) return false;
     if (isAureliaOcean(x, z)) return false;
     if (isInsideFlatZone(x, z, 4)) return false;
-    if (getAureliaRoadDistance(x, z) < roadClearance) return false;
+    if (getRoadDistance(x, z) < roadClearance) return false;
     return true;
   };
 
@@ -3080,17 +3163,17 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   }
 
   // ── Lighting and atmosphere ───────────────────────────────────────────────
-  const ambient = new THREE.AmbientLight(0xa8c5d8, 0.6);
-  ambient.name = 'aurelia_ambient_light';
-  root.add(ambient);
+   const ambient = new THREE.AmbientLight(0xcfe4f2, 0.62);
+   ambient.name = 'aurelia_ambient_light';
+   root.add(ambient);
 
-  const hemisphere = new THREE.HemisphereLight(0xbcd7ea, 0x4a5b3c, 0.55);
-  hemisphere.name = 'aurelia_hemisphere_light';
-  root.add(hemisphere);
+   const hemisphere = new THREE.HemisphereLight(0xd8ecfa, 0x4f6a3a, 0.58);
+   hemisphere.name = 'aurelia_hemisphere_light';
+   root.add(hemisphere);
 
-  const sun = new THREE.DirectionalLight(0xffe6b0, 1.2);
-  sun.name = 'aurelia_sun';
-  sun.position.set(-260, 420, 210);
+   const sun = new THREE.DirectionalLight(0xfff0c8, 1.25);
+   sun.name = 'aurelia_sun';
+   sun.position.set(-260, 420, 210);
   // FALSE, DELIBERATELY, and it is the one level that does NOT hand its shadows to
   // its own sun. The arithmetic:
   //
@@ -3114,7 +3197,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // If Aurelia ever gets real cascades, this line is where that changes.
   sun.castShadow = false;
   root.add(sun);
-  scene.background = new THREE.Color(0x8fb5c8);
+   scene.background = new THREE.Color(0x9fd0e8);
 
   // Same colour as the sky, and a density that agrees with the environment
   // controller's visibility target rather than contradicting it.
@@ -3126,7 +3209,7 @@ export async function buildAureliaFrontierWorld(context: AureliaWorldContext, se
   // The authored value now equals `visibilityToFogDensity(220)` (the controller's
   // default visibility), so a session that never moves a slider sees exactly the
   // distance the number says.
-  (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x8fb5c8, 0.009);
+   (scene as THREE.Scene & { fog?: THREE.FogExp2 }).fog = new THREE.FogExp2(0x9fd0e8, 0.009);
 
   scene.add(root);
   context.registerStaticLevelGeometryForCulling(root);

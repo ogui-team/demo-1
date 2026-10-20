@@ -53,10 +53,10 @@ function drawCard(
   context.clearRect(0, 0, width, height);
 
   const palettes: Record<FoliageCardKind, { dark: string; mid: string; light: string }> = {
-    grass: { dark: '#2f5a24', mid: '#4c8a35', light: '#79b64a' },
-    fern: { dark: '#24512c', mid: '#3d7a3c', light: '#6aa35a' },
-    bush: { dark: '#2a4a1e', mid: '#436b2a', light: '#6d9440' },
-    reed: { dark: '#4a5a22', mid: '#7d8c34', light: '#a8b457' },
+    grass: { dark: '#2a6a22', mid: '#4fa038', light: '#86d05a' },
+    fern: { dark: '#1f5a30', mid: '#3b8a42', light: '#72c46a' },
+    bush: { dark: '#2a4f1c', mid: '#4a7a2e', light: '#7aa84a' },
+    reed: { dark: '#5a6a24', mid: '#8a9a36', light: '#c2cc68' },
   };
 
   const palette = palettes[kind];
@@ -137,9 +137,9 @@ export function createFoliageCardMaterial(kind: FoliageCardKind, seed: number): 
     alphaTest: 0.42,
     transparent: false,
     side: THREE.DoubleSide,
-    // A little self-illumination keeps shadowed blades from going black.
-    emissive: 0x0d1a0a,
-    flatShading: false,
+     // A little self-illumination keeps shadowed blades from going black.
+     emissive: 0x162a10,
+     flatShading: false,
   });
 }
 
