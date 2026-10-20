@@ -1,3 +1,0 @@
-one: 244ms
-two: 193ms
-three: 142ms
