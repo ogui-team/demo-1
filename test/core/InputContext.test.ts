@@ -1,4 +1,4 @@
-import { getContext, onContextChange, setContext } from '../../client/src/engine/core/InputContext'
+import { getContext, onContextChange, setContext } from '../../client/src/1-kernel/core/InputContext'
 
 describe('InputContext', () => {
   beforeEach(() => {

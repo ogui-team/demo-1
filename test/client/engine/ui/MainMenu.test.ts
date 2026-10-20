@@ -63,7 +63,7 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
   setContext: vi.fn(),
 }))
 
-import { MainMenu } from '../../../../client/src/engine/ui/MainMenu'
+import { MainMenu } from '../../../../client/src/4-runtime/ui/MainMenu'
 import { setContext } from '@engine/core/public-api'
 import { getFrontEndCameraMode, setFrontEndCameraMode } from '@engine/4-runtime/runtime/camera/FrontEndCameraStage'
 

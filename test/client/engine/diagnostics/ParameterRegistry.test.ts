@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ParameterRegistry } from '../../../../client/src/engine/diagnostics/debug/ParameterBinding'
+import { ParameterRegistry } from '../../../../client/src/4-runtime/diagnostics/debug/ParameterBinding'
 
 describe('ParameterRegistry', () => {
   it('adds and retrieves groups correctly', () => {

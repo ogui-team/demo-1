@@ -1,5 +1,5 @@
-import { gameBus } from '../../client/src/engine/core/EventBus'
-import { LifetimeScript, ScriptingSystem, SpinScript } from '../../client/src/engine/core/ScriptingSystem'
+import { gameBus } from '../../client/src/1-kernel/core/EventBus'
+import { LifetimeScript, ScriptingSystem, SpinScript } from '../../client/src/1-kernel/core/ScriptingSystem'
 
 describe('ScriptingSystem', () => {
   let emitSpy: ReturnType<typeof vi.spyOn>

@@ -6,8 +6,8 @@ vi.mock('../../../../../client/src/engine/diagnostics/debug/RuntimeMetricsReport
   }),
 }))
 
-import { bootstrapRuntimeMetricsReporter } from '../../../../../client/src/engine/runtime/bootstrap/runtimeMetrics'
-import { RuntimeMetricsReporter } from '../../../../../client/src/engine/diagnostics/debug/RuntimeMetricsReporter'
+import { bootstrapRuntimeMetricsReporter } from '../../../../../client/src/4-runtime/runtime/bootstrap/runtimeMetrics'
+import { RuntimeMetricsReporter } from '../../../../../client/src/4-runtime/diagnostics/debug/RuntimeMetricsReporter'
 
 describe('bootstrapRuntimeMetricsReporter', () => {
   let runtimeDiagnosticsCoordinator: any

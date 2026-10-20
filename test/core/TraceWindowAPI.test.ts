@@ -1,4 +1,4 @@
-import { initializeTraceAPI } from '../../client/src/engine/core/TraceWindowAPI'
+import { initializeTraceAPI } from '../../client/src/1-kernel/core/TraceWindowAPI'
 
 describe('TraceWindowAPI', () => {
   it('initializes global trace API and exposes export/dump functions', () => {

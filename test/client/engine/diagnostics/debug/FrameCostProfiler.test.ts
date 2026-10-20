@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runtimeFrameCostProfiler } from '../../../../../client/src/engine/diagnostics/debug/FrameCostProfiler'
+import { runtimeFrameCostProfiler } from '../../../../../client/src/4-runtime/diagnostics/debug/FrameCostProfiler'
 
 describe('FrameCostProfiler', () => {
   it('does not sample when frame sampling is disabled', () => {

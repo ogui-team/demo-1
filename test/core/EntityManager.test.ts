@@ -1,6 +1,6 @@
-import { Entity } from '../../client/src/engine/core/Entity'
-import { EntityManager } from '../../client/src/engine/core/EntityManager'
-import { gameBus } from '../../client/src/engine/core/EventBus'
+import { Entity } from '../../client/src/1-kernel/core/Entity'
+import { EntityManager } from '../../client/src/1-kernel/core/EntityManager'
+import { gameBus } from '../../client/src/1-kernel/core/EventBus'
 
 describe('EntityManager', () => {
   let manager: EntityManager

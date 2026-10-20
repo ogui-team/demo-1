@@ -5,8 +5,8 @@ vi.mock('../../../../../client/src/engine/core/public-api', async () => {
   return actual
 })
 
-import { gameBus } from '../../../../../client/src/engine/core/EventBus'
-import { EditorToolCoordinator } from '../../../../../client/src/engine/editor/tools/EditorToolCoordinator'
+import { gameBus } from '../../../../../client/src/1-kernel/core/EventBus'
+import { EditorToolCoordinator } from '../../../../../client/src/4-runtime/editor/tools/EditorToolCoordinator'
 
 describe('EditorToolCoordinator', () => {
   beforeEach(() => {

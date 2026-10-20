@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { hydrateStateManager, setRuntimePlayerIdInState } from '../../../../../client/src/engine/runtime/bootstrap/hydrateStateManager'
+import { hydrateStateManager, setRuntimePlayerIdInState } from '../../../../../client/src/4-runtime/runtime/bootstrap/hydrateStateManager'
 
 describe('hydrateStateManager', () => {
   it('hydrates default state keys in the state manager', () => {

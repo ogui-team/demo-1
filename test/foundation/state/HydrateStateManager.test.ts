@@ -24,8 +24,8 @@ vi.mock('../../../client/src/engine/gameplay/game/AvatarBuilder', () => ({
   normalizeAvatarAppearance: mocks.normalizeAvatarAppearance,
 }))
 
-import { hydrateStateManager, getSchemaDefault, SCHEMA_PATHS, StateHydrationGuard, STATE_LOADING } from '../../../client/src/engine/foundation/state/hydrateStateManager'
-import { StateManager } from '../../../client/src/engine/foundation/state/StateManager'
+import { hydrateStateManager, getSchemaDefault, SCHEMA_PATHS, StateHydrationGuard, STATE_LOADING } from '../../../client/src/4-runtime/runtime/foundation/state/hydrateStateManager'
+import { StateManager } from '../../../client/src/4-runtime/runtime/foundation/state/StateManager'
 
 describe('hydrateStateManager', () => {
   beforeEach(() => {

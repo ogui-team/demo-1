@@ -1,5 +1,5 @@
-import { InputRouter } from '../../client/src/engine/core/InputRouter'
-import { setContext } from '../../client/src/engine/core/InputContext'
+import { InputRouter } from '../../client/src/1-kernel/core/InputRouter'
+import { setContext } from '../../client/src/1-kernel/core/InputContext'
 
 describe('InputRouter', () => {
   beforeEach(() => {

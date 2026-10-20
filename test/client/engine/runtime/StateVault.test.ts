@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { StateVault } from '../../../../client/src/engine/runtime/StateVault'
+import { StateVault } from '../../../../client/src/4-runtime/runtime/StateVault'
 
 describe('StateVault', () => {
   const createKernel = () => ({

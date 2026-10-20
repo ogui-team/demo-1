@@ -1,6 +1,6 @@
-import { gameBus } from '../../client/src/engine/core/EventBus'
-import { WeaponSystem } from '../../client/src/engine/gameplay/systems/combat/WeaponSystem'
-import type { WeaponDefinition } from '../../client/src/engine/gameplay/systems/combat/WeaponContracts'
+import { gameBus } from '../../client/src/1-kernel/core/EventBus'
+import { WeaponSystem } from '../../client/src/2-systems/gameplay/systems/combat/WeaponSystem'
+import type { WeaponDefinition } from '../../client/src/2-systems/gameplay/systems/combat/WeaponContracts'
 
 describe('WeaponSystem', () => {
   let weaponSystem: WeaponSystem

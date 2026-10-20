@@ -4,8 +4,8 @@ vi.mock('../../../../../client/src/engine/runtime/bootstrapClientRuntime', () =>
   bootstrapRuntime: vi.fn(),
 }))
 
-import { bootstrapRuntime } from '../../../../../client/src/engine/runtime/bootstrapClientRuntime'
-import { initializeMode } from '../../../../../client/src/engine/runtime/bootstrapFreeplayRuntime'
+import { bootstrapRuntime } from '../../../../../client/src/4-runtime/runtime/bootstrapClientRuntime'
+import { initializeMode } from '../../../../../client/src/4-runtime/runtime/bootstrapFreeplayRuntime'
 
 describe('bootstrapFreeplayRuntime', () => {
   beforeEach(() => {

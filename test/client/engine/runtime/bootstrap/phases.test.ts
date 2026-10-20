@@ -15,11 +15,11 @@ vi.mock('../../../../../client/src/engine/foundation/Engine', async (importOrigi
   getCullingSystem: vi.fn(),
 }))
 
-import * as Engine from '../../../../../client/src/engine/foundation/Engine'
+import * as Engine from '../../../../../client/src/4-runtime/runtime/foundation/Engine'
 import {
   bootstrapPhase1_CoreRuntime,
   bootstrapPhase2_RenderingRuntime,
-} from '../../../../../client/src/engine/runtime/bootstrap/phases'
+} from '../../../../../client/src/4-runtime/runtime/bootstrap/phases'
 
 describe('bootstrap phases', () => {
   const fakeScene = { id: 'scene' }

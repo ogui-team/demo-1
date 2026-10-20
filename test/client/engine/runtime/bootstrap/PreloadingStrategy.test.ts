@@ -7,9 +7,9 @@ vi.mock('../../../../../client/src/engine/runtime/bootstrapFreeplayRuntime', () 
   initializeMode: vi.fn(),
 }))
 
-import { PreloadingStrategy } from '../../../../../client/src/engine/runtime/PreloadingStrategy'
-import * as multiplayerRuntime from '../../../../../client/src/engine/runtime/bootstrapMultiplayerRuntime'
-import * as freeplayRuntime from '../../../../../client/src/engine/runtime/bootstrapFreeplayRuntime'
+import { PreloadingStrategy } from '../../../../../client/src/4-runtime/runtime/PreloadingStrategy'
+import * as multiplayerRuntime from '../../../../../client/src/4-runtime/runtime/bootstrapMultiplayerRuntime'
+import * as freeplayRuntime from '../../../../../client/src/4-runtime/runtime/bootstrapFreeplayRuntime'
 
 describe('PreloadingStrategy', () => {
   let strategy: PreloadingStrategy

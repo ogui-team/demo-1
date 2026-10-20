@@ -21,8 +21,8 @@ vi.mock('@engine/core/public-api', async (importOriginal) => {
 })
 
 import { gameBus } from '@engine/core/public-api'
-import { DODStateBridge } from '../../../../../client/src/engine/runtime/bootstrap/DODStateBridge'
-import { SCHEMA_PATHS } from '../../../../../client/src/engine/foundation/state/hydrateStateManager'
+import { DODStateBridge } from '../../../../../client/src/4-runtime/runtime/bootstrap/DODStateBridge'
+import { SCHEMA_PATHS } from '../../../../../client/src/4-runtime/runtime/foundation/state/hydrateStateManager'
 
 const emit = (gameBus as any).emit as ReturnType<typeof vi.fn>
 

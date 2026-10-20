@@ -12,7 +12,7 @@ vi.mock('@engine/core/public-api', () => ({
 }))
 
 import { gameBus } from '@engine/core/public-api'
-import { GameplayCommandBridge } from '../../../../../client/src/engine/runtime/bootstrap/GameplayCommandBridge'
+import { GameplayCommandBridge } from '../../../../../client/src/4-runtime/runtime/bootstrap/GameplayCommandBridge'
 
 const emit = (gameBus as any).emit as ReturnType<typeof vi.fn>
 

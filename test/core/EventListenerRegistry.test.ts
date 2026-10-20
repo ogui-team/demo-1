@@ -1,5 +1,5 @@
-import { EventListenerRegistry } from '../../client/src/engine/core/EventListenerRegistry'
-import { EventBus } from '../../client/src/engine/core/EventBus'
+import { EventListenerRegistry } from '../../client/src/1-kernel/core/EventListenerRegistry'
+import { EventBus } from '../../client/src/1-kernel/core/EventBus'
 
 describe('EventListenerRegistry', () => {
   let registry: EventListenerRegistry

@@ -12,7 +12,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setContext } from '../../client/src/engine/core/InputContext';
+import { setContext } from '../../client/src/1-kernel/core/InputContext';
 
 type RouterModule = typeof import('../../client/src/engine/core/InputRouter');
 

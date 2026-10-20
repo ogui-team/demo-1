@@ -1,4 +1,4 @@
-import { InputContextManager } from '../../client/src/engine/core/InputContextManager'
+import { InputContextManager } from '../../client/src/1-kernel/core/InputContextManager'
 
 describe('InputContextManager', () => {
   beforeEach(() => {

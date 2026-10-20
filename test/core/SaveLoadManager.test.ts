@@ -1,4 +1,4 @@
-import { SaveLoadManager } from '../../client/src/engine/core/SaveLoadManager'
+import { SaveLoadManager } from '../../client/src/1-kernel/core/SaveLoadManager'
 
 describe('SaveLoadManager', () => {
   beforeEach(() => {

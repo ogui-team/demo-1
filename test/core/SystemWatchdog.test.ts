@@ -1,4 +1,4 @@
-import { Entity } from '../../client/src/engine/core/Entity'
+import { Entity } from '../../client/src/1-kernel/core/Entity'
 
 const mocks = vi.hoisted(() => ({
   disableSystem: vi.fn(),
@@ -14,7 +14,7 @@ vi.mock('../../client/src/engine/core/EventLogger', () => ({
   logEvent: mocks.logEvent,
 }))
 
-import { SystemWatchdog } from '../../client/src/engine/core/SystemWatchdog'
+import { SystemWatchdog } from '../../client/src/1-kernel/core/SystemWatchdog'
 
 describe('SystemWatchdog', () => {
   beforeEach(() => {

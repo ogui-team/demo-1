@@ -10,7 +10,7 @@ vi.mock('@engine/core/public-api', () => ({
   ]),
 }))
 
-import { ControlTower } from '../../../../client/src/engine/runtime/ControlTower'
+import { ControlTower } from '../../../../client/src/4-runtime/runtime/ControlTower'
 import { gameBus, listSystems } from '@engine/core/public-api'
 
 describe('ControlTower', () => {

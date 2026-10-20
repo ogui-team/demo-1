@@ -1,5 +1,5 @@
-import { InputManager } from '../../client/src/engine/core/InputManager'
-import { InputRouter } from '../../client/src/engine/core/InputRouter'
+import { InputManager } from '../../client/src/1-kernel/core/InputManager'
+import { InputRouter } from '../../client/src/1-kernel/core/InputRouter'
 
 class FakeRouter implements InputRouter {
   handleKeyDown = vi.fn(() => true)

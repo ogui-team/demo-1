@@ -8,7 +8,7 @@ vi.mock('../../../../../client/src/0-foundation/foundation/Engine', async (impor
   }
 })
 
-import { setRuntimePlayerId } from '../../../../../client/src/0-foundation/foundation/Engine'
+import { setRuntimePlayerId } from '../../../../../client/src/4-runtime/runtime/foundation/Engine'
 import { MultiplayerRuntimeCoordinator } from '../../../../../client/src/4-runtime/runtime/coordinators/MultiplayerRuntimeCoordinator'
 
 afterEach(() => {

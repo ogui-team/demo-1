@@ -8,7 +8,7 @@ import {
   ensureEngineSystemContract,
   enforceSystemDisposeContract,
   getBoundSystemContext,
-} from '../../client/src/engine/core/SystemHealthCorridor'
+} from '../../client/src/1-kernel/core/SystemHealthCorridor'
 
 describe('SystemHealthCorridor', () => {
   it('ensures engine system contract adds dispose and capabilities', () => {

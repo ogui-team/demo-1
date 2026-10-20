@@ -31,10 +31,10 @@ vi.mock('../../../../../client/src/engine/runtime/bootstrap/support', () => ({
   })),
 }))
 
-import { registerRuntimeSystems, registerSaveLoadHandlers } from '../../../../../client/src/engine/runtime/bootstrap/systemRegistration'
-import { orchestrateCorridorManifest } from '../../../../../client/src/engine/foundation/CorridorOrchestrator'
+import { registerRuntimeSystems, registerSaveLoadHandlers } from '../../../../../client/src/4-runtime/runtime/bootstrap/systemRegistration'
+import { orchestrateCorridorManifest } from '../../../../../client/src/4-runtime/runtime/foundation/CorridorOrchestrator'
 import { registerSystemMetadata } from '@engine/core/public-api'
-import { getContextDeps } from '../../../../../client/src/engine/runtime/bootstrap/support'
+import { getContextDeps } from '../../../../../client/src/4-runtime/runtime/bootstrap/support'
 
 const mockedOrchestrateCorridorManifest = vi.mocked(orchestrateCorridorManifest)
 const mockedRegisterSystemMetadata = vi.mocked(registerSystemMetadata)

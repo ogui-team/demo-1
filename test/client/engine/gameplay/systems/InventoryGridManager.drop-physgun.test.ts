@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { InventoryGridManager } from '../../../../../client/src/engine/gameplay/systems/inventory/InventoryGridManager';
-import type { GridInventory, GridItem } from '../../../../../client/src/engine/gameplay/systems/inventory/InventoryGridManager';
+import { InventoryGridManager } from '../../../../../client/src/2-systems/gameplay/systems/inventory/InventoryGridManager';
+import type { GridInventory, GridItem } from '../../../../../client/src/2-systems/gameplay/systems/inventory/InventoryGridManager';
 
 describe('InventoryGridManager: Physgun & Drop Functionality', () => {
   let manager: InventoryGridManager;

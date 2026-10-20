@@ -16,8 +16,8 @@ import {
   setTransform,
   removeEntityTransform,
   TransformSystem,
-} from '../../client/src/engine/core/Transform'
-import { Entity } from '../../client/src/engine/core/Entity'
+} from '../../client/src/1-kernel/core/Transform'
+import { Entity } from '../../client/src/1-kernel/core/Entity'
 
 describe('Transform', () => {
   function createStateManager() {

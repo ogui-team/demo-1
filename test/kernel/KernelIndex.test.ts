@@ -1,4 +1,4 @@
-import * as kernel from '../../client/src/engine/core/kernel/index'
+import * as kernel from '../../client/src/1-kernel/core/kernel/index'
 
 describe('kernel barrel exports', () => {
   it('loads core kernel modules through the kernel index', () => {

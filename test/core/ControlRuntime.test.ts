@@ -1,4 +1,4 @@
-import * as runtime from '../../client/src/engine/core/ControlRuntime'
+import * as runtime from '../../client/src/1-kernel/core/ControlRuntime'
 
 describe('ControlRuntime exports', () => {
   it('re-exports control runtime helpers', () => {

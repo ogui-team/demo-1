@@ -1,4 +1,4 @@
-import { KernelCommandQueue } from '../../client/src/engine/core/kernel/KernelCommandQueue'
+import { KernelCommandQueue } from '../../client/src/1-kernel/core/kernel/KernelCommandQueue'
 
 describe('KernelCommandQueue', () => {
   it('enqueues and drains commands in FIFO order', () => {

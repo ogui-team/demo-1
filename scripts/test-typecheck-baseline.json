@@ -1,0 +1,17 @@
+{
+  "maxErrors": 586,
+  "_comment": [
+    "The TRUE measured number of type errors in the test tree.",
+    "",
+    "The test tree was in no tsconfig at all until 2026-10-20, so these were",
+    "invisible: a type error in a test surfaced only when vitest failed to",
+    "PARSE the file at runtime.",
+    "",
+    "This is a RATCHET. The count may FALL, and the gate says so when it does.",
+    "It may not RISE. Fixing an error is a permanent win; adding one spends",
+    "the budget, and the diff of this file is where that gets reviewed.",
+    "",
+    "Lower it with: node scripts/validate-test-typecheck.mjs --update"
+  ],
+  "measuredAt": "2026-10-20"
+}

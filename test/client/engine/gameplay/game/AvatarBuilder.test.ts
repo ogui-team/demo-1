@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeAvatarAppearance, createAvatarGroup, disposeAvatarGroup, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX, AVATAR_SCALE_Y_MAX } from '../../../../../client/src/engine/gameplay/game/AvatarBuilder'
+import { normalizeAvatarAppearance, createAvatarGroup, disposeAvatarGroup, AVATAR_SCALE_MIN, AVATAR_SCALE_XZ_MAX, AVATAR_SCALE_Y_MAX } from '../../../../../client/src/2-systems/gameplay/game/AvatarBuilder'
 
 describe('AvatarBuilder', () => {
   it('normalizes appearance defaults and clamps scale values', () => {

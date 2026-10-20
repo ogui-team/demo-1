@@ -1,4 +1,4 @@
-import { ObjectPool, type IPoolable } from '../../client/src/engine/core/ObjectPool'
+import { ObjectPool, type IPoolable } from '../../client/src/1-kernel/core/ObjectPool'
 
 describe('ObjectPool', () => {
   it('prewarms available objects and reports stats', () => {

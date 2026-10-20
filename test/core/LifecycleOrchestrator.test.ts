@@ -1,6 +1,6 @@
 import { LifecycleOrchestrator } from '../../client/src/engine/debug/LifecycleOrchestrator'
 import { Logger } from '../../client/src/engine/debug/Logger'
-import { gameBus } from '../../client/src/engine/core/EventBus'
+import { gameBus } from '../../client/src/1-kernel/core/EventBus'
 
 describe('LifecycleOrchestrator', () => {
   let config: any

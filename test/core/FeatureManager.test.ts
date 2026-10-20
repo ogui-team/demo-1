@@ -1,5 +1,5 @@
-import { FeatureManager, FEATURE_META } from '../../client/src/engine/core/FeatureManager'
-import { gameBus } from '../../client/src/engine/core/EventBus'
+import { FeatureManager, FEATURE_META } from '../../client/src/1-kernel/core/FeatureManager'
+import { gameBus } from '../../client/src/1-kernel/core/EventBus'
 
 describe('FeatureManager', () => {
   beforeEach(() => {

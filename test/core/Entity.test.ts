@@ -1,4 +1,4 @@
-import { Entity } from '../../client/src/engine/core/Entity'
+import { Entity } from '../../client/src/1-kernel/core/Entity'
 
 describe('Entity', () => {
   it('initializes with id, type, and default transform', () => {

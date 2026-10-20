@@ -1,4 +1,4 @@
-import { InventoryStorage } from '../../client/src/engine/core/kernel/InventoryStorage'
+import { InventoryStorage } from '../../client/src/1-kernel/core/kernel/InventoryStorage'
 
 describe('InventoryStorage', () => {
   it('sets and gets ammo and item IDs', () => {

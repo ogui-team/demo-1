@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { wireRuntimeAssemblies } from '../../../../../client/src/engine/runtime/bootstrap/wireRuntimeAssemblies'
+import { wireRuntimeAssemblies } from '../../../../../client/src/4-runtime/runtime/bootstrap/wireRuntimeAssemblies'
 
 describe('wireRuntimeAssemblies', () => {
   it('wires runtime components and binds transport functions', () => {

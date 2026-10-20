@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
-import { Scoreboard, scoreboardWheelScroll } from '../../../../client/src/engine/ui/Scoreboard'
+import { Scoreboard, scoreboardWheelScroll } from '../../../../client/src/4-runtime/ui/Scoreboard'
 
 describe('scoreboardWheelScroll (mousewheel over a held Tab board)', () => {
   it('scrolls by the wheel delta when the roster overflows', () => {

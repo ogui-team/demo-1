@@ -1,5 +1,5 @@
-import { HUDSystem } from '../../client/src/engine/gameplay/systems/HUDSystem'
-import { gameBus } from '../../client/src/engine/core/public-api'
+import { HUDSystem } from '../../client/src/2-systems/gameplay/systems/HUDSystem'
+import { gameBus } from '../../client/src/1-kernel/core/public-api'
 import { xpThresholdForLevel } from '@shared/contracts'
 
 const healthAdapter = {

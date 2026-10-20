@@ -1,5 +1,5 @@
-import { Entity } from '../../client/src/engine/core/Entity'
-import { StateManager } from '../../client/src/engine/foundation/state/StateManager'
+import { Entity } from '../../client/src/1-kernel/core/Entity'
+import { StateManager } from '../../client/src/4-runtime/runtime/foundation/state/StateManager'
 import {
   addTag,
   getEntityAttribute,
@@ -16,7 +16,7 @@ import {
   setInvisible,
   setMetadata,
   setScriptGate,
-} from '../../client/src/engine/core/EntityAttributes'
+} from '../../client/src/1-kernel/core/EntityAttributes'
 
 describe('EntityAttributes', () => {
   let stateManager: StateManager

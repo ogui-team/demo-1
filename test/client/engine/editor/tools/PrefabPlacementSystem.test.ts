@@ -12,9 +12,9 @@ vi.mock('@engine/1-kernel/core/public-api', async () => {
   }
 })
 
-import { gameBus } from '../../../../../client/src/engine/core/EventBus'
-import { Entity } from '../../../../../client/src/engine/core/Entity'
-import { PrefabPlacementSystem } from '../../../../../client/src/engine/editor/tools/PrefabPlacementSystem'
+import { gameBus } from '../../../../../client/src/1-kernel/core/EventBus'
+import { Entity } from '../../../../../client/src/1-kernel/core/Entity'
+import { PrefabPlacementSystem } from '../../../../../client/src/4-runtime/editor/tools/PrefabPlacementSystem'
 
 describe('PrefabPlacementSystem', () => {
   beforeEach(() => {

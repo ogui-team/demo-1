@@ -37,7 +37,7 @@ vi.mock('../../../../client/src/engine/foundation/Engine', async (importOriginal
   }
 })
 
-import { RuntimeAuxiliaryAssembly } from '../../../../client/src/engine/runtime/RuntimeAuxiliaryAssembly'
+import { RuntimeAuxiliaryAssembly } from '../../../../client/src/4-runtime/runtime/RuntimeAuxiliaryAssembly'
 
 describe('RuntimeAuxiliaryAssembly', () => {
   let assembly: RuntimeAuxiliaryAssembly

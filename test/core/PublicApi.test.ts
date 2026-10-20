@@ -1,4 +1,4 @@
-import * as coreApi from '../../client/src/engine/core/public-api'
+import * as coreApi from '../../client/src/1-kernel/core/public-api'
 
 describe('core public api', () => {
   it('exports core engine public API symbols', () => {

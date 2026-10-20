@@ -21,7 +21,7 @@ vi.mock('../../../../../client/src/engine/runtime/RuntimeAuxiliaryAssembly', () 
 import {
   createMultiplayerRuntimeCoordinator,
   createRuntimeAuxiliaryAssembly,
-} from '../../../../../client/src/engine/runtime/bootstrap/runtimeAssemblies'
+} from '../../../../../client/src/4-runtime/runtime/bootstrap/runtimeAssemblies'
 
 describe('runtime assembly factories', () => {
   it('creates a multiplayer runtime coordinator with the provided options', () => {

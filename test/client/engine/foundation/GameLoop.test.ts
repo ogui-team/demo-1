@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { startGameLoop, onUpdate, onRender, stopGameLoop, isGameLoopRunning, getDeltaTime } from '../../../../client/src/engine/foundation/GameLoop'
+import { startGameLoop, onUpdate, onRender, stopGameLoop, isGameLoopRunning, getDeltaTime } from '../../../../client/src/4-runtime/runtime/foundation/GameLoop'
 
 describe('GameLoop', () => {
   it('registers and unregisters update callbacks', () => {

@@ -1,4 +1,4 @@
-import { EngineDiagnostics } from '../../client/src/engine/core/EngineDiagnostics'
+import { EngineDiagnostics } from '../../client/src/1-kernel/core/EngineDiagnostics'
 
 describe('EngineDiagnostics', () => {
   it('computes diagnostics from renderer and entity manager', () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DebugManager, initDebugManager, getDebugManager, destroyDebugManager } from '../../../../client/src/engine/diagnostics/debug/DebugManager'
+import { DebugManager, initDebugManager, getDebugManager, destroyDebugManager } from '../../../../client/src/4-runtime/diagnostics/debug/DebugManager'
 import * as Engine from '@engine/4-runtime/runtime/foundation/Engine'
 import { gameBus, setContext } from '@engine/core/public-api'
 import type { SystemContext } from '@engine/core/public-api'

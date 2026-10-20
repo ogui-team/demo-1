@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RuntimeDiagnosticsCoordinator } from '../../../../client/src/engine/diagnostics/debug/RuntimeDiagnosticsCoordinator'
+import { RuntimeDiagnosticsCoordinator } from '../../../../client/src/4-runtime/diagnostics/debug/RuntimeDiagnosticsCoordinator'
 import { gameBus } from '@engine/core/public-api'
 
 vi.mock('@engine/core/public-api', () => ({

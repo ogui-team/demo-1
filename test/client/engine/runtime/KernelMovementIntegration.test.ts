@@ -68,7 +68,7 @@ vi.mock('../../../../client/src/engine/diagnostics/BaselineCapture', () => ({
   exposeBaselineCapture: vi.fn(),
 }))
 
-import { KernelMovementIntegration } from '../../../../client/src/engine/runtime/bootstrap/KernelMovementIntegration'
+import { KernelMovementIntegration } from '../../../../client/src/4-runtime/runtime/bootstrap/KernelMovementIntegration'
 import { gameBus } from '@engine/core/public-api'
 
 describe('KernelMovementIntegration', () => {

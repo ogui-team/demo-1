@@ -1,4 +1,4 @@
-import { PhysicsDebugVisualizer } from '../../client/src/engine/core/PhysicsDebugVisualizer'
+import { PhysicsDebugVisualizer } from '../../client/src/1-kernel/core/PhysicsDebugVisualizer'
 import * as THREE from 'three'
 
 describe('PhysicsDebugVisualizer', () => {

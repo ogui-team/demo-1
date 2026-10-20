@@ -1,4 +1,4 @@
-import { BinaryTraceExporter, TraceParser } from '../../client/src/engine/core/BinaryTraceExporter'
+import { BinaryTraceExporter, TraceParser } from '../../client/src/1-kernel/core/BinaryTraceExporter'
 
 describe('BinaryTraceExporter', () => {
   it('exports a hex dump string for a valid buffer', () => {

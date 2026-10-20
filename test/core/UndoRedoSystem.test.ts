@@ -1,4 +1,4 @@
-import { UndoRedoSystem } from '../../client/src/engine/core/UndoRedoSystem'
+import { UndoRedoSystem } from '../../client/src/1-kernel/core/UndoRedoSystem'
 
 describe('UndoRedoSystem', () => {
   it('executes, undoes, and redoes actions with snapshot notifications', () => {

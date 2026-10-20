@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RuntimeMetricsReporter } from '../../../../client/src/engine/diagnostics/debug/RuntimeMetricsReporter'
-import { runtimeFrameCostProfiler } from '../../../../client/src/engine/diagnostics/debug/FrameCostProfiler'
+import { RuntimeMetricsReporter } from '../../../../client/src/4-runtime/diagnostics/debug/RuntimeMetricsReporter'
+import { runtimeFrameCostProfiler } from '../../../../client/src/4-runtime/diagnostics/debug/FrameCostProfiler'
 import { getRuntimePerformanceMode, RuntimePerformanceMode } from '@engine/core/public-api'
 
 vi.mock('@engine/core/public-api', async () => {

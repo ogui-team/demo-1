@@ -7,7 +7,7 @@ import {
   raycastObjects,
   setRaycastLayers,
   setRaycastLayersRecursive,
-} from '../../client/src/engine/core/RaycastLayers'
+} from '../../client/src/1-kernel/core/RaycastLayers'
 
 describe('RaycastLayers', () => {
   it('stores and reads layers on a single object', () => {

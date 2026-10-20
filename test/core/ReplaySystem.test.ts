@@ -1,4 +1,4 @@
-import { ReplaySystem, SeededRandom } from '../../client/src/engine/core/ReplaySystem'
+import { ReplaySystem, SeededRandom } from '../../client/src/1-kernel/core/ReplaySystem'
 
 describe('ReplaySystem', () => {
   it('records events and exports/imports JSON safely', () => {

@@ -28,7 +28,7 @@ vi.mock('../../client/src/engine/foundation/Engine', () => {
   }
 })
 
-import { ModeTransitionManager } from '../../client/src/engine/runtime/ModeTransitionManager'
+import { ModeTransitionManager } from '../../client/src/4-runtime/runtime/ModeTransitionManager'
 
 describe('ModeTransitionManager', () => {
   let manager: ModeTransitionManager

@@ -5,7 +5,7 @@ import {
   isReleaseMode,
   RuntimePerformanceMode,
   setRuntimePerformanceMode,
-} from '../../client/src/engine/core/RuntimePerformanceMode'
+} from '../../client/src/1-kernel/core/RuntimePerformanceMode'
 
 describe('RuntimePerformanceMode', () => {
   beforeEach(() => {

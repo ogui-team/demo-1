@@ -79,8 +79,8 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
   },
 }))
 
-import * as Engine from '../../../../../client/src/engine/foundation/Engine'
-import { createGameLaunchCoordinator } from '../../../../../client/src/engine/runtime/bootstrap/createGameLaunchCoordinator'
+import * as Engine from '../../../../../client/src/4-runtime/runtime/foundation/Engine'
+import { createGameLaunchCoordinator } from '../../../../../client/src/4-runtime/runtime/bootstrap/createGameLaunchCoordinator'
 import { WorldBuildService } from '../../../../../client/src/4-runtime/runtime/WorldBuildService'
 import { FeatureManager } from '@engine/core/public-api'
 

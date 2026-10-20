@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PerformanceMonitor } from '../../../../client/src/engine/runtime/PerformanceMonitor'
+import { PerformanceMonitor } from '../../../../client/src/4-runtime/runtime/PerformanceMonitor'
 
 describe('PerformanceMonitor', () => {
   let monitor: PerformanceMonitor

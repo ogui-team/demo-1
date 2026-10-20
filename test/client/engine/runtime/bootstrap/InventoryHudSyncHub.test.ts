@@ -7,7 +7,7 @@ vi.mock('@engine/core/public-api', () => ({
 }))
 
 import { gameBus } from '@engine/core/public-api'
-import { InventoryHudSyncHub } from '../../../../../client/src/engine/runtime/bootstrap/InventoryHudSyncHub'
+import { InventoryHudSyncHub } from '../../../../../client/src/4-runtime/runtime/bootstrap/InventoryHudSyncHub'
 
 const emit = (gameBus as any).emit as ReturnType<typeof vi.fn>
 

@@ -12,9 +12,9 @@ vi.mock('../../../../../client/src/engine/runtime/EditorAuthorityCoordinator', (
   }),
 }))
 
-import { createRuntimeDiagnosticsCoordinator, createEditorAuthorityCoordinator } from '../../../../../client/src/engine/runtime/bootstrap/coordinatorFactories'
-import { RuntimeDiagnosticsCoordinator } from '../../../../../client/src/engine/diagnostics/debug/RuntimeDiagnosticsCoordinator'
-import { EditorAuthorityCoordinator } from '../../../../../client/src/engine/runtime/EditorAuthorityCoordinator'
+import { createRuntimeDiagnosticsCoordinator, createEditorAuthorityCoordinator } from '../../../../../client/src/4-runtime/runtime/bootstrap/coordinatorFactories'
+import { RuntimeDiagnosticsCoordinator } from '../../../../../client/src/4-runtime/diagnostics/debug/RuntimeDiagnosticsCoordinator'
+import { EditorAuthorityCoordinator } from '../../../../../client/src/4-runtime/runtime/EditorAuthorityCoordinator'
 
 describe('coordinatorFactories', () => {
   it('creates a runtime diagnostics coordinator with proper polling logic', () => {

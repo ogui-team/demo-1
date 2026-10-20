@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AttributeContainer, EntityAttributeStore } from '../../../../../../client/src/engine/gameplay/systems/gas/AttributeContainer'
+import { AttributeContainer, EntityAttributeStore } from '../../../../../../client/src/2-systems/gameplay/systems/gas/AttributeContainer'
 
 describe('AttributeContainer', () => {
   it('initializes defaults and allows base overrides', () => {

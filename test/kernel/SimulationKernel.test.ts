@@ -1,5 +1,5 @@
-import { SimulationKernel } from '../../client/src/engine/core/kernel/SimulationKernel'
-import { SystemCategory, type IKernelSystem } from '../../client/src/engine/core/kernel/types'
+import { SimulationKernel } from '../../client/src/1-kernel/core/kernel/SimulationKernel'
+import { SystemCategory, type IKernelSystem } from '../../client/src/1-kernel/core/kernel/types'
 
 describe('SimulationKernel', () => {
   it('creates and destroys entities with default health and ammo', () => {

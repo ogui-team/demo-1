@@ -1,4 +1,4 @@
-import { HealthSystem } from '../../client/src/engine/gameplay/systems/HealthSystem'
+import { HealthSystem } from '../../client/src/2-systems/gameplay/systems/HealthSystem'
 
 describe('HealthSystem', () => {
   let healthSystem: HealthSystem

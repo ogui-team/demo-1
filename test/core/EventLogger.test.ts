@@ -1,4 +1,4 @@
-import { clearLoggedEvents, getLoggedEvents, getRecentEvents, logEvent } from '../../client/src/engine/core/EventLogger'
+import { clearLoggedEvents, getLoggedEvents, getRecentEvents, logEvent } from '../../client/src/1-kernel/core/EventLogger'
 
 describe('EventLogger', () => {
   it('records events and exposes logged events', () => {

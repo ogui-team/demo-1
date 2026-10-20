@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { StateManager } from '../../../../client/src/engine/foundation/state/StateManager'
-import { StateHydrationGuard, STATE_LOADING, hydrateStateManager } from '../../../../client/src/engine/foundation/state/hydrateStateManager'
-import { createInitialEngineState } from '../../../../client/src/engine/foundation/state/engineInitialState'
+import { StateManager } from '../../../../client/src/4-runtime/runtime/foundation/state/StateManager'
+import { StateHydrationGuard, STATE_LOADING, hydrateStateManager } from '../../../../client/src/4-runtime/runtime/foundation/state/hydrateStateManager'
+import { createInitialEngineState } from '../../../../client/src/4-runtime/runtime/foundation/state/engineInitialState'
 
 describe('StateManager', () => {
   it('sets and gets nested values and avoids redundant writes', () => {

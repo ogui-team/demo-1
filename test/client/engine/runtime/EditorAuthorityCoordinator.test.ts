@@ -16,7 +16,7 @@ vi.mock('../../../../client/src/engine/foundation/Engine', () => ({
   },
 }))
 
-import { EditorAuthorityCoordinator } from '../../../../client/src/engine/runtime/EditorAuthorityCoordinator'
+import { EditorAuthorityCoordinator } from '../../../../client/src/4-runtime/runtime/EditorAuthorityCoordinator'
 
 describe('EditorAuthorityCoordinator', () => {
   let prefabSystem: any

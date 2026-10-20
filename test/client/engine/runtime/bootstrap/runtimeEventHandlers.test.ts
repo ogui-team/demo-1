@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { gameBus } from '../../../../../client/src/engine/core/EventBus'
+import { gameBus } from '../../../../../client/src/1-kernel/core/EventBus'
 
 // Minimal by design — the bootstrap graph is mocked away — but it has to carry
 // every method the handlers actually call. `runtimeEventHandlers.ts:134` asks
@@ -13,7 +13,7 @@ vi.mock('../../../../../client/src/engine/foundation/Engine', () => ({
   })),
 }))
 
-import { bootstrapRuntimeEventHandlers } from '../../../../../client/src/engine/runtime/bootstrap/runtimeEventHandlers'
+import { bootstrapRuntimeEventHandlers } from '../../../../../client/src/4-runtime/runtime/bootstrap/runtimeEventHandlers'
 
 describe('bootstrapRuntimeEventHandlers', () => {
   let worldRuntime: any

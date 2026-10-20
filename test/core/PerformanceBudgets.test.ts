@@ -1,4 +1,4 @@
-import { BUILD_PERFORMANCE_BUDGETS, NETWORK_PERFORMANCE_BUDGETS, RENDER_PERFORMANCE_BUDGETS } from '../../client/src/engine/core/PerformanceBudgets'
+import { BUILD_PERFORMANCE_BUDGETS, NETWORK_PERFORMANCE_BUDGETS, RENDER_PERFORMANCE_BUDGETS } from '../../client/src/1-kernel/core/PerformanceBudgets'
 
 describe('PerformanceBudgets', () => {
   it('exposes build budgets for bundle size and source maps', () => {

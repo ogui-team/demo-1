@@ -1,5 +1,5 @@
-import { Entity } from '../../client/src/engine/core/Entity'
-import { SceneGraph, registerEntityInSceneGraph, unregisterEntityFromSceneGraph } from '../../client/src/engine/core/SceneGraph'
+import { Entity } from '../../client/src/1-kernel/core/Entity'
+import { SceneGraph, registerEntityInSceneGraph, unregisterEntityFromSceneGraph } from '../../client/src/1-kernel/core/SceneGraph'
 
 describe('SceneGraph', () => {
   let sceneGraph: SceneGraph

@@ -23,8 +23,8 @@ vi.mock('../../../../../client/src/engine/foundation/Engine', async (importOrigi
   }
 })
 
-import * as Engine from '../../../../../client/src/engine/foundation/Engine'
-import { bootstrapMinimalRuntime } from '../../../../../client/src/engine/runtime/bootstrapMinimalRuntime'
+import * as Engine from '../../../../../client/src/4-runtime/runtime/foundation/Engine'
+import { bootstrapMinimalRuntime } from '../../../../../client/src/4-runtime/runtime/bootstrapMinimalRuntime'
 
 describe('bootstrapMinimalRuntime', () => {
   let canvas: HTMLCanvasElement

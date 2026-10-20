@@ -9,7 +9,7 @@ import {
   EngineIntegrityValidator,
   initializeEngineIntegrityValidation,
   getEngineIntegrityReport,
-} from '../../../../client/src/engine/runtime/EngineIntegrityScript'
+} from '../../../../client/src/4-runtime/runtime/EngineIntegrityScript'
 
 describe('EngineIntegrityValidator', () => {
   let engineApi: Awaited<ReturnType<typeof vi.importMock>>

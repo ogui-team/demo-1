@@ -6,9 +6,9 @@ vi.mock('../../../../../client/src/engine/core/public-api', async () => {
   return actual
 })
 
-import { gameBus } from '../../../../../client/src/engine/core/EventBus'
-import { Entity } from '../../../../../client/src/engine/core/Entity'
-import { TriggerVolumeTool } from '../../../../../client/src/engine/editor/tools/TriggerVolumeTool'
+import { gameBus } from '../../../../../client/src/1-kernel/core/EventBus'
+import { Entity } from '../../../../../client/src/1-kernel/core/Entity'
+import { TriggerVolumeTool } from '../../../../../client/src/4-runtime/editor/tools/TriggerVolumeTool'
 
 describe('TriggerVolumeTool compatibility export', () => {
   beforeEach(() => {

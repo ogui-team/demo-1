@@ -1,4 +1,4 @@
-import { HealthStorage } from '../../client/src/engine/core/kernel/HealthStorage'
+import { HealthStorage } from '../../client/src/1-kernel/core/kernel/HealthStorage'
 
 describe('HealthStorage', () => {
   it('stores and retrieves health and max health values', () => {

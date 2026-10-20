@@ -6,7 +6,7 @@ import {
   FailFastGuardsManager,
   getCurrentHeapMB,
   getActiveListenerCount,
-} from '../../../../client/src/engine/diagnostics/FailFastGuards'
+} from '../../../../client/src/4-runtime/diagnostics/FailFastGuards'
 
 describe('FailFastGuards', () => {
   beforeEach(() => {

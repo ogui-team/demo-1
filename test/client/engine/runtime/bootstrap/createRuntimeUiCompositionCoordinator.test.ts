@@ -72,7 +72,7 @@ vi.mock('@engine/core/public-api', async (importOriginal) => ({
   gameBus: { on: vi.fn(() => () => {}), emit: vi.fn() },
 }))
 
-import { createRuntimeUiCompositionCoordinator } from '../../../../../client/src/engine/runtime/bootstrap/createRuntimeUiCompositionCoordinator'
+import { createRuntimeUiCompositionCoordinator } from '../../../../../client/src/4-runtime/runtime/bootstrap/createRuntimeUiCompositionCoordinator'
 import { FeatureManager, logEvent } from '@engine/core/public-api'
 
 describe('createRuntimeUiCompositionCoordinator', () => {

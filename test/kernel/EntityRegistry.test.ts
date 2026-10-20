@@ -1,4 +1,4 @@
-import { EntityRegistry } from '../../client/src/engine/core/kernel/EntityRegistry'
+import { EntityRegistry } from '../../client/src/1-kernel/core/kernel/EntityRegistry'
 
 describe('EntityRegistry', () => {
   it('creates handles and retrieves dense indices correctly', () => {

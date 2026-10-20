@@ -15,7 +15,7 @@ vi.mock('@engine/core/public-api', async (importOriginal) => {
   }
 })
 
-import { StateManager } from '../../../client/src/engine/foundation/state/StateManager'
+import { StateManager } from '../../../client/src/4-runtime/runtime/foundation/state/StateManager'
 
 describe('StateManager', () => {
   beforeEach(() => {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DebugUI } from '../../../../client/src/engine/diagnostics/debug/DebugUI'
-import { ParameterRegistry } from '../../../../client/src/engine/diagnostics/debug/ParameterBinding'
+import { DebugUI } from '../../../../client/src/4-runtime/diagnostics/debug/DebugUI'
+import { ParameterRegistry } from '../../../../client/src/4-runtime/diagnostics/debug/ParameterBinding'
 
 vi.mock('@engine/core/public-api', () => ({
   listSystems: vi.fn(() => []),
