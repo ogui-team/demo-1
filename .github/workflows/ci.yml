@@ -5,6 +5,13 @@
 # here — adding a parallel definition of "the checks" in two places is how the two
 # drift apart within a month.
 #
+# EVERY GATE BELOW IS AN `npm run` CALL, NOT A `node scripts/...` LINE. The
+# script list lives in package.json and only there. A workflow that names the
+# scripts itself is a second list of the same thing, and the two drift: the
+# doctrine gate was run by hand and by nothing else for a month, and the
+# domain-leakage ratchet was `continue-on-error` for a week. Both were the
+# same failure - the check existed and nothing ran it.
+#
 # THE NODE PIN IS LOAD-BEARING
 # ---------------------------
 # `validate:jit` reads `%GetOptimizationStatus` and asks which optimisation TIER a
@@ -38,7 +45,7 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -55,21 +62,18 @@ jobs:
       - name: Build shared contracts
         # The client's type-check resolves `@shared/contracts` from `dist/`, so
         # this has to run before any type-check or test step.
-        run: npm --prefix packages/shared-contracts run build
+        run: npm run dev:contracts
 
-      - name: Type-check
+      - name: Type-check — server and client
         run: npm run type-check
 
-      - name: Architecture — layer boundaries
-        run: node scripts/validate-layer-boundaries.mjs
-
-      - name: Architecture — template literals
-        run: node scripts/validate-template-literals.mjs
-
-      - name: Architecture — domain leakage ratchet
-        # BLOCKING, as of 2026-10-04. It was `continue-on-error` because the guard
-        # was failing, and the comment that explained why has been deleted along
-        # with the flag.
+      - name: Architecture gates
+        # Layer boundaries, the domain-leakage ratchet, template literals, and the
+        # doctrine gate. Four checks, one npm script, one definition.
+        #
+        # The domain-leakage ratchet is BLOCKING, as of 2026-10-04. It was
+        # `continue-on-error` because the guard was failing, and the comment that
+        # explained why had been deleted along with the flag.
         #
         # What actually unblocked it is worth knowing, because it was not debt
         # paydown. The guard had been red since the commit that introduced it:
@@ -87,29 +91,47 @@ jobs:
         # The count is expected to FALL as world data moves into shared-contracts.
         # Do NOT raise the ceiling to make this step green — that converts the
         # check back into decoration. See `docs/AGENT_DOCTRINE.md` §2.
-        run: node scripts/validate-domain-leakage.mjs
-
-      - name: Doctrine — the shapes that cost us sessions
+        #
         # The doctrine gate is executable, and it was NOT in this workflow. A
         # rule that only exists in `scripts/validate-agent-doctrine.mjs` and is
         # run by hand is a rule that is skipped exactly when the tree is busy —
         # which is when the shapes it catches get written.
         #
-        # Warnings do not block (the tree currently carries 21, all in files
-        # this change does not touch); errors do. `--strict` is deliberately
-        # NOT used here: promoting the 21 warnings to blocking would make this
-        # step permanently red, and a permanently red step is a step people
-        # learn to ignore.
-        run: node scripts/validate-agent-doctrine.mjs
+        # Warnings do not block (the tree currently carries 21, all pre-existing);
+        # errors do. `--strict` is deliberately NOT used: promoting the 21
+        # warnings to blocking would make this step permanently red, and a
+        # permanently red step is a step people learn to ignore.
+        run: npm run validate:architecture
 
-      - name: Authority — no client writes to authoritative state
-        # The other half of the same omission. `npm run validate:architecture`
-        # does not run this one, and this workflow did not either, so the
-        # authority rules were enforced by nothing but memory.
-        run: node scripts/validate-authority-enforcement.mjs
+      - name: Authority gate
+        # No client writes to authoritative state. `validate:architecture` does
+        # not run this one, and nothing did until it was added here.
+        run: npm run validate:authority
+
+      - name: No silent deletions
+        # A deleted source file is a decision, not a side effect, and the reason
+        # belongs in the repository. This is what the merge-all revert looks like
+        # when nothing catches it: 209 files and 37,193 lines gone, a green
+        # build, and a server that still ran.
+        run: npm run validate:deletions
+
+      - name: Test-tree type-check ratchet
+        # The test tree was in NO tsconfig at all, so a type error in a test was
+        # invisible until vitest failed to PARSE the file at runtime. It is
+        # type-checked now, and the pre-existing debt is a RATCHET rather than a
+        # blocking gate: the count may fall, and it may not rise.
+        run: npm run validate:test-types
 
       - name: Test suite
-        run: vitest run --config test/vitest.config.ts
+        # `--coverage` was added with the coverage floors, so the numbers are
+        # actually produced. The floors are the true measured values and may
+        # only rise.
+        #
+        # NOTE: a failing test suppresses the coverage report entirely in this
+        # vitest version, so a red suite produces NO coverage output at all -
+        # which is why the suite has to be green for the coverage numbers to
+        # mean anything. That is a fact about the tooling, not about the code.
+        run: npm run coverage
 
       - name: V8 JIT scorecard
         # Kept as its own step rather than folded into `validate:hardening` so a

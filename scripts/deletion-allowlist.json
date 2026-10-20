@@ -1,0 +1,20 @@
+{
+  "_comment": [
+    "Deletions of tracked source files, and WHY each one is gone.",
+    "",
+    "Read by scripts/validate-no-silent-deletion.mjs, which fails on any",
+    "deletion under client/src, server/src, packages, scripts or test that is",
+    "not listed here. The reason is not decoration: it is the only thing that",
+    "distinguishes a decision from an accident, and the merge-all revert is",
+    "what an accident looks like at this scale - 209 files and 37,193 lines",
+    "gone, a green build, and a server that still ran.",
+    "",
+    "One line per file. If the file is genuinely still needed, restore it",
+    "instead of listing it here."
+  ],
+  "allowed": {
+    "client/src/2-systems/render/CrunchyModernPipeline.ts": "Deleted with the CrunchyModern pipeline; PS1RenderingPipeline.ts is the single render path now.",
+    "client/src/2-systems/render/PS1Renderer.ts": "Deleted with the CrunchyModern pipeline; PS1RenderingPipeline.ts is the single render path now.",
+    "client/src/4-runtime/gameplay/modes/DriftBombBuyMenu.ts": "The same feature lives at client/src/2-systems/gameplay/modes/DriftBombBuyMenu.ts; this was the old path."
+  }
+}
