@@ -79,6 +79,41 @@ describe('AnalyticsGateway — the consent gates what leaves the client', () => 
     expect(service.AnalyticsService.generateReport().events.length).toBeGreaterThan(0);
   });
 
+  it('sends nothing when the consent was denied before the gateway started, even though the events were recorded', async () => {
+    const storage = installMemoryStorage();
+    storage.setItem(CONSENT_KEY, 'true');
+
+    const { consent, gateway, service } = await loadAnalyticsModules();
+
+    // The player opts in during boot, and the gameplay code records.
+    consent.setAnalyticsConsent(true);
+    service.AnalyticsService.track('item_used', { playerId: 'usr_abc123', itemId: 'wrench_7', type: 'tool' });
+    expect(service.AnalyticsService.generateReport().events.length).toBeGreaterThan(0);
+
+    // The player opts out again before the runtime comes up — the consent
+    // checkbox is on the LOADING SCREEN, so this is the order the real boot
+    // produces. The gateway has not started yet, so nothing has discarded
+    // the backlog: the events are still pending when the gateway arrives.
+    consent.setAnalyticsConsent(false);
+
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse());
+    const instance = new gateway.AnalyticsGateway();
+    instance.start({ fetchImpl: fetchMock as unknown as typeof fetch, flushIntervalMs: 60_000 });
+
+    // The events are STILL there. Without this the case would pass for the
+    // wrong reason — an empty log also sends nothing.
+    expect(service.AnalyticsService.generateReport().events.length).toBeGreaterThan(0);
+
+    const result = await instance.flushNow();
+
+    // The gate is the only thing that stops this batch. It is asserted on
+    // the OUTBOUND: the fetch must not have happened.
+    expect(result.sent).toBe(false);
+    expect(result.skipped).toBe('no-consent');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(instance.getHealth().sentEvents).toBe(0);
+  });
+
   it('sends the recorded events once the consent is in force, with the identifiers stripped', async () => {
     const storage = installMemoryStorage();
     storage.setItem(CONSENT_KEY, 'true');

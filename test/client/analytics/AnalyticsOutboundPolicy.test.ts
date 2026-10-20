@@ -17,24 +17,20 @@ import { describe, expect, it } from 'vitest';
 import { loadAnalyticsModules } from './analyticsTestHarness';
 
 describe('AnalyticsOutboundPolicy — what leaves the client', () => {
-  it('builds nothing at all while the consent is denied', async () => {
+  it('is not a second gate — the policy does not take a consent at all', async () => {
     const { policy } = await loadAnalyticsModules();
 
-    const batch = policy.buildAnalyticsOutboundBatch(
-      'denied',
-      'sess_1',
-      [{ name: 'enemy_spawned', timestamp: 1, wallTime: 2, data: { type: 'stalker' } }],
-      3,
-    );
-
-    expect(batch).toBeNull();
+    // The gate is in the gateway, and the consent has one owner. A `consent`
+    // parameter here would be a second gate, and a gateway that answers it
+    // with a hard-coded `'granted'` is a gate that does not gate — which is
+    // worse than no gate at all. The arity is the regression guard.
+    expect(policy.buildAnalyticsOutboundBatch.length).toBe(3);
   });
 
   it('keeps the gameplay aggregate and drops every identifier', async () => {
     const { policy } = await loadAnalyticsModules();
 
     const batch = policy.buildAnalyticsOutboundBatch(
-      'granted',
       'sess_1',
       [
         {
@@ -55,7 +51,7 @@ describe('AnalyticsOutboundPolicy — what leaves the client', () => {
     );
 
     expect(batch).not.toBeNull();
-    const payload = batch!.payload;
+    const payload = batch.payload;
 
     expect(payload.schemaVersion).toBe(policy.ANALYTICS_OUTBOUND_SCHEMA_VERSION);
     expect(payload.sessionId).toBe('sess_1');
@@ -79,7 +75,6 @@ describe('AnalyticsOutboundPolicy — what leaves the client', () => {
     const { policy } = await loadAnalyticsModules();
 
     const batch = policy.buildAnalyticsOutboundBatch(
-      'granted',
       'sess_1',
       [
         { name: 'a', timestamp: 1, wallTime: 1, data: { entityId: 'mob_1' } },
@@ -88,16 +83,14 @@ describe('AnalyticsOutboundPolicy — what leaves the client', () => {
       3,
     );
 
-    expect(batch).not.toBeNull();
-    expect(batch!.redaction.droppedKeys.entityId).toBe(2);
-    expect(batch!.redaction.droppedValues).toBe(2);
+    expect(batch.redaction.droppedKeys.entityId).toBe(2);
+    expect(batch.redaction.droppedValues).toBe(2);
   });
 
   it('redacts a nested bag, not just the top level', async () => {
     const { policy } = await loadAnalyticsModules();
 
     const batch = policy.buildAnalyticsOutboundBatch(
-      'granted',
       'sess_1',
       [
         {
@@ -110,19 +103,17 @@ describe('AnalyticsOutboundPolicy — what leaves the client', () => {
       2,
     );
 
-    expect(batch).not.toBeNull();
-    const data = batch!.payload.events[0].data as Record<string, unknown>;
+    const data = batch.payload.events[0].data as Record<string, unknown>;
     expect((data.meta as Record<string, unknown>).weapon).toBe('pistol');
     expect((data.meta as Record<string, unknown>).playerId).toBeUndefined();
-    expect(JSON.stringify(batch!.payload)).not.toContain('usr_x');
-    expect(JSON.stringify(batch!.payload)).not.toContain('mob_9');
+    expect(JSON.stringify(batch.payload)).not.toContain('usr_x');
+    expect(JSON.stringify(batch.payload)).not.toContain('mob_9');
   });
 
   it('drops a value that cannot be serialised instead of sending a placeholder', async () => {
     const { policy } = await loadAnalyticsModules();
 
     const batch = policy.buildAnalyticsOutboundBatch(
-      'granted',
       'sess_1',
       [
         {
@@ -135,9 +126,8 @@ describe('AnalyticsOutboundPolicy — what leaves the client', () => {
       2,
     );
 
-    expect(batch).not.toBeNull();
-    expect(batch!.payload.events[0].data).toEqual({ ok: 'fine' });
-    expect(batch!.redaction.droppedValues).toBe(2);
+    expect(batch.payload.events[0].data).toEqual({ ok: 'fine' });
+    expect(batch.redaction.droppedValues).toBe(2);
   });
 
   it('does not mistake an ordinary word that ends in "id" for an identifier', async () => {

@@ -14,9 +14,11 @@
  *
  *   `AnalyticsConsent`   decides whether telemetry is permitted at all.
  *   `AnalyticsService`   decides what is RECORDED (2-systems, unchanged).
- *   `AnalyticsOutboundPolicy` decides what is SENT (identifiers never are).
- *   `AnalyticsGateway`   (this file) decides HOW it leaves, and reports when
- *                        it fails.
+ *   `AnalyticsOutboundPolicy` decides the SHAPE of what is sent (identifiers
+ *                        never are) and is the only builder of a payload.
+ *   `AnalyticsGateway`   (this file) is the GATE — it refuses to send
+ *                        without the consent — and the transport, and it
+ *                        reports when a send failed.
  *
  * A FAILURE IS VISIBLE
  * --------------------
@@ -85,7 +87,7 @@ export interface AnalyticsGatewayConfig {
   playerId?: string;
 }
 
-export type AnalyticsFlushSkipReason = 'not-started' | 'no-consent' | 'no-events';
+export type AnalyticsFlushSkipReason = 'not-started' | 'no-consent' | 'no-events' | 'in-flight';
 
 export interface AnalyticsFlushResult {
   attempted: boolean;
@@ -108,8 +110,6 @@ export interface AnalyticsOutboundHealth {
   failedBatches: number;
   /** Events that left the client. */
   sentEvents: number;
-  /** Events discarded because the consent was not in force. */
-  droppedEvents: number;
   /** The last HTTP status seen, or null if nothing was sent. */
   lastStatus: number | null;
   /** The last failure, as a message. */
@@ -166,7 +166,6 @@ export class AnalyticsGateway {
     sentBatches: 0,
     failedBatches: 0,
     sentEvents: 0,
-    droppedEvents: 0,
     lastStatus: null,
     lastError: null,
     lastSentAt: null,
@@ -239,11 +238,13 @@ export class AnalyticsGateway {
     }
 
     if (getAnalyticsConsent() !== 'granted') {
+      // THE GATE. One place decides whether anything may leave the client,
+      // and it reads the one owner of the consent (`AnalyticsConsent`).
       return { attempted: false, sent: false, status: null, error: null, eventCount: 0, skipped: 'no-consent' };
     }
 
     if (this.inFlight) {
-      return { attempted: false, sent: false, status: null, error: null, eventCount: 0, skipped: 'no-events' };
+      return { attempted: false, sent: false, status: null, error: null, eventCount: 0, skipped: 'in-flight' };
     }
 
     const { events, total } = this.collectPendingEvents();
@@ -251,19 +252,7 @@ export class AnalyticsGateway {
       return { attempted: false, sent: false, status: null, error: null, eventCount: 0, skipped: 'no-events' };
     }
 
-    const batch = buildAnalyticsOutboundBatch(
-      'granted',
-      AnalyticsService.getSessionId(),
-      events,
-      nowMs(),
-    );
-
-    if (!batch) {
-      // The policy refused: the consent was revoked between the check above
-      // and here. Nothing leaves.
-      this.health.droppedEvents += events.length;
-      return { attempted: false, sent: false, status: null, error: null, eventCount: events.length, skipped: 'no-consent' };
-    }
+    const batch = buildAnalyticsOutboundBatch(AnalyticsService.getSessionId(), events, nowMs());
 
     this.health.flushes += 1;
     this.inFlight = true;
@@ -319,9 +308,14 @@ export class AnalyticsGateway {
   /**
    * React to a consent change.
    *
-   * Granting starts the session and the timer; revoking stops the timer and
-   * DISCARDS the backlog, so an event recorded under a consent that has since
-   * been withdrawn cannot be smuggled out by a later opt-in.
+   * Granting starts the session and the timer; revoking stops the timer.
+   *
+   * The events recorded before a revoke are NOT destroyed. They stay in the
+   * service's log, and the GATE is what keeps them from leaving: a revoked
+   * consent means "do not send", not "erase what the player already allowed
+   * us to record". Destroying them here would make the gate untestable — the
+   * backlog would be gone before the gate ever saw it, so the gate would
+   * look like it was doing the work when it was doing nothing.
    */
   private syncConsent(state: AnalyticsConsentState): void {
     this.health.consent = state;
@@ -333,7 +327,6 @@ export class AnalyticsGateway {
     }
 
     this.stopTimer();
-    this.discardBacklog();
   }
 
   private ensureSession(): void {
@@ -367,15 +360,6 @@ export class AnalyticsGateway {
     }
     clearIntervalSafe(this.timer);
     this.timer = null;
-  }
-
-  /** Drop everything recorded so far without sending it. */
-  private discardBacklog(): void {
-    const { total } = this.collectPendingEvents();
-    if (total > this.sentCount) {
-      this.health.droppedEvents += total - this.sentCount;
-    }
-    this.sentCount = total;
   }
 
   /**

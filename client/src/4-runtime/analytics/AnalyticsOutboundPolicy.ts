@@ -27,20 +27,22 @@
  * key. A key nobody classified is therefore visible instead of silently
  * dropped — the black-hole rule (AGENT_DOCTRINE §1) applied to a filter.
  *
- * THE CONSENT
- * -----------
- * `buildAnalyticsOutboundBatch` returns `null` when the consent is denied.
- * There is no payload to build, so there is nothing to send — the gate is
- * inside the builder rather than next to it, which is why a test can assert
- * on the OUTBOUND rather than on a flag.
+ * WHERE THE CONSENT LIVES
+ * -----------------------
+ * Not here. The consent has exactly one owner (`AnalyticsConsent`) and
+ * exactly one gate (`AnalyticsGateway`, which refuses to send without it).
+ * This module is a pure function of the events: given a set of recorded
+ * events, it says what the wire may carry. A `consent` parameter here would
+ * be a second gate — and a second gate that the gateway answers with a
+ * hard-coded `'granted'` is a gate that does not gate, which is worse than
+ * no gate at all.
  *
- * There is deliberately no "granted, and you may also send identifiers"
- * variant: a level nobody can reach is a field that lies. If a consent that
- * permits identifiers is ever wanted it needs its own control and its own
- * reader — see `AnalyticsConsent.ts`.
+ * There is no consent level that permits identifiers, and that is deliberate:
+ * a level nobody can reach is a field that lies (the same rule that removed
+ * the dead settings fields). If a consent that permits identifiers is ever
+ * wanted, it needs its own control, its own reader, and its own payload
+ * shape — not a flag smuggled in here.
  */
-
-import type { AnalyticsConsentState } from './AnalyticsConsent';
 
 /** The shape of an event as the policy receives it. */
 export interface AnalyticsInboundEvent {
@@ -265,20 +267,14 @@ export function redactAnalyticsData(
 /**
  * Build the batch that may leave the client.
  *
- * Returns `null` when the consent is denied: there is no payload, so there
- * is nothing for the gateway to send, and the caller cannot accidentally
- * send the un-redacted original.
+ * The events come from the service; the shape that leaves is decided here and
+ * nowhere else.
  */
 export function buildAnalyticsOutboundBatch(
-  consent: AnalyticsConsentState,
   sessionId: string,
   events: readonly AnalyticsInboundEvent[],
   sentAt: number,
-): AnalyticsOutboundBatch | null {
-  if (consent !== 'granted') {
-    return null;
-  }
-
+): AnalyticsOutboundBatch {
   const redaction: AnalyticsRedactionReport = { droppedKeys: {}, droppedValues: 0 };
   const outbound: AnalyticsOutboundEvent[] = [];
 
