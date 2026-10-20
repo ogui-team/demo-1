@@ -1,20 +1,217 @@
+# File: deploy/game-server.service
+#
+# THE PRODUCTION UNIT FOR THE GAME SERVER
+# =======================================
+# Everything in this file is load-bearing, and most of it is load-bearing because
+# of a failure that produced NO error: the server simply was not running, and
+# nothing said why. The comments below say which failure each directive closes,
+# because a directive without its failure is a directive nobody dares to remove.
+#
+# THE THREE FACTS THIS UNIT IS BUILT ON
+# -------------------------------------
+#
+# 1. THE DATA ROOT IS NOT THE RELEASE DIRECTORY.
+#    The saves live in `GAME_DATA_DIR` (/var/lib/game-server), and the release
+#    lives in /opt/game-server. A deploy rsyncs OVER the release directory; if
+#    the saves were inside it, the deploy would DELETE every player's inventory
+#    and every world snapshot, and it would do so silently, because a deleted
+#    file is not an error. `server/src/system/DataPaths.ts:101` throws at module
+#    load when the data root is inside a build output for exactly this reason.
+#
+# 2. THE SERVER READS FILES OUTSIDE ITS BUNDLE.
+#    `SpawnSystem` (server/src/session/SpawnSystem.ts:5) reads
+#    `player_v1.json` from the filesystem at MODULE LOAD and THROWS when it is
+#    missing — a missing prefab is a server that cannot boot, not a degraded
+#    server. `MapCollisionData` (server/src/collision/MapCollisionData.ts:105)
+#    reads `mapColliders.json` from the working directory. Both are shipped by
+#    `deploy/deploy.sh`, and the deploy ASSERTS they landed before it restarts
+#    the service.
+#
+# 3. A CRASH LOOP MUST NOT BECOME A PERMANENT OUTAGE.
+#    The old unit had `StartLimitBurst=5` and NO `RestartSec=`, so systemd
+#    started the unit five times in about half a second, refused the sixth,
+#    and never started it again. A throw during module load therefore left the
+#    server dead until a human noticed. The restart RATE is what has to be
+#    bounded; the start COUNT is what turned a crash into an outage.
+
 [Unit]
 Description=PS1 Game Server - Multiplayer Engine
-After=network.target
+Documentation=file:///opt/game-server/deploy/README.md
+After=network-online.target
 Wants=network-online.target
 
-# Restart budget.
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# THE START RATE LIMIT IS DISABLED, AND THAT IS THE POINT.
+#
+# `StartLimitIntervalSec=0` turns the start rate limiting OFF. The old unit
+# armed `StartLimitBurst=5` inside a 300 s window with no `RestartSec=`, and
+# the unit therefore exhausted its budget in ~500 ms and was then REFUSED for
+# the rest of the window — five restarts, and then a server that stayed dead
+# with no further attempt and no message. With `RestartSec=5` the restart rate
+# is already bounded at one start every five seconds, forever, and that is the
+# bound that matters. The rate limit added nothing but the ability to make a
+# crash permanent.
+#
+# The cost of this choice, stated rather than hidden: a server that crashes on
+# every boot now retries every five seconds instead of stopping. That is a
+# visible, bounded, journaled failure rather than a silent one — and the
+# journal is capped (see `SystemMaxUse` in deploy/journald-game-server.conf).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-# User/Group removed — runs as root in host namespace (no namespace overhead)
+
+# ── Identity ───────────────────────────────────────────────────────────────────
+# NOT root. The unit used to say "User/Group removed — runs as root in host
+# namespace (no namespace overhead)", which is a sentence about a PERFORMANCE
+# trade-off that was never measured, made at the cost of every other property
+# this file now asserts: a root process that can write anywhere on the box.
+#
+# The namespace features the old comment blamed on "NAMESPACE exit-code 226"
+# are `PrivateNetwork=false` and `ProtectSystem=off`. `ProtectSystem=strict` is
+# a MOUNT namespace feature, and 226 is not a mount-namespace exit code — 226
+# is EXIT_NAMESPACE, which systemd reports when a unit's namespace setup
+# itself failed (a missing `PrivateTmp=`/`ProtectSystem=` support in the
+# kernel, or a conflicting mount). The honest answer is that the old comment
+# did not identify a cause, and "turn the hardening off" was the response to
+# an unidentified symptom. The hardening is restored here and the ONE thing
+# that could genuinely conflict with a namespace setup — `PrivateNetwork` — is
+# left as it was, because the server needs to bind 0.0.0.0:8080 and to reach
+# the network.
+User=gameserver
+Group=gameserver
+
+# THE WORKING DIRECTORY IS NOT A COSMETIC CHOICE.
+# `server/src/index.ts:73` resolves the client bundle from
+# `path.resolve(process.cwd(), 'client', 'dist')` FIRST, and the other three
+# candidates are relative to `__dirname` (the bundle) or to `..`, none of which
+# exist in the production layout. A working directory that is not the release
+# root means `CLIENT_DIST_DIR` is undefined, the server stops serving the
+# client, and `/` answers with a JSON stub instead of the game shell. The
+# symptom is "the game does not load on the IP but the domain works" — a
+# serving-path bug wearing a working-directory hat.
+WorkingDirectory=/opt/game-server
+
+# ── Environment ───────────────────────────────────────────────────────────────
+# THE DATA ROOT. Outside the release directory on purpose (fact 1 above).
+Environment=GAME_DATA_DIR=/var/lib/game-server
+
+# `NODE_ENV=production` is not cosmetic either:
+#   · `GameSession.handleDevCommand` (server/src/core/GameSession.ts:1258)
+#     accepts `spawn_army` (up to 256 entities) and `/flush_geometry` from ANY
+#     connected client, and only refuses them when NODE_ENV is exactly
+#     'production'. Without this line, a player can fill the box with dummy
+#     entities on request.
+#   · `session-middleware.ts` marks the session cookie `Secure` when
+#     NODE_ENV=production, so the cookie is only sent over HTTPS. The public
+#     domain is HTTPS (Caddy). A player on the raw `http://<ip>:8080` path
+#     loses the auth cookie — that is the intended trade and it is listed in
+#     the M4 hand-off as a box decision, not an accident.
+Environment=NODE_ENV=production
+
 ExecStart=/usr/bin/node --max-old-space-size=512 --max-semi-space-size=64 --expose-gc --initial-old-space-size=128 /opt/game-server/dist-bundle/server.js
+
+# THE DATA DIRECTORY MUST EXIST AND BE WRITABLE BEFORE THE SERVER STARTS.
+# `DataPaths` creates the directory when it is first asked for a path, but
+# under `ProtectSystem=strict` it cannot create it: the whole filesystem is
+# read-only except the `ReadWritePaths` below, and systemd fails the unit
+# outright when a `ReadWritePaths` entry does not exist. This check turns that
+# into a named, actionable failure instead of a start loop.
+ExecStartPre=/usr/bin/test -w /var/lib/game-server
+
+# ── Restart policy ────────────────────────────────────────────────────────────
+# `Restart=always` restarts the server even on a clean exit; `RestartSec=5`
+# is the floor on the restart RATE. Five seconds is long enough that a
+# boot-time throw does not become a hot loop, and short enough that a
+# crashed server is back in service before a player notices.
 Restart=always
-# Disable namespace features that cause NAMESPACE exit-code 226 on Hetzner
-ProtectSystem=off
-PrivateNetwork=false
+RestartSec=5
+
+# A graceful stop has to be able to SAVE THE WORLD.
+# The server's SIGTERM handler (`server/src/index.ts:1651`) snapshots every
+# persistent frontier before exiting, and that is the only thing standing
+# between a deploy and a world that resets to full-health mobs. The default
+# stop timeout is 90 s; this makes it explicit and gives the save room
+# without letting a wedged process hold the unit forever.
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+# ── Memory ────────────────────────────────────────────────────────────────────
+# The V8 heap is capped at 512 MB by the `--max-old-space-size` flag above;
+# these are the cgroup limits for the WHOLE process (heap + native + buffers),
+# which is a different number and is the one that can OOM-kill the server.
+#
+# `MemoryHigh` is the soft limit: the kernel starts reclaiming and throttling
+# before the hard limit. `MemoryMax` is the hard limit: past it the cgroup
+# OOM-killer takes the process, which systemd then restarts — a restart loop
+# with no explanation in the application log, which is why `MemoryHigh` is
+# set well below `MemoryMax`.
+#
+# THESE TWO NUMBERS ARE BOX-SPECIFIC and were NOT measured on the production
+# box (see the M4 hand-off). They are a starting point that keeps a runaway
+# server from eating the disk and the CPU of a 2 GB box.
+MemoryHigh=768M
+MemoryMax=1G
+
+# ── Sandboxing ────────────────────────────────────────────────────────────────
+# Each of these closes a specific hole. The unit ran as root in the host
+# namespace before, so ALL of them were open.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+
+# `ProtectSystem=strict` makes the ENTIRE filesystem read-only to this
+# process except /dev, /proc, /sys and the `ReadWritePaths` below. This is
+# what turns "the server can only write its own data directory" from a
+# convention into a fact the kernel enforces.
+ProtectSystem=strict
+
+# THE WRITABLE PATHS. This list is the answer to "what does this server
+# actually write?", and every entry in it was found by reading the code, not
+# by guessing:
+#
+#   /var/lib/game-server
+#       The data root. `DataPaths.resolveServerDataPath` is the ONLY way the
+#       stores are supposed to write: inventories, auth records, the news
+#       feed, the runtime metrics, the world snapshots. It creates the
+#       directory on demand, which is why it has to be writable.
+#
+#   /data
+#       The chat history. `CHAT_HISTORY_FILE` is the ABSOLUTE path
+#       `/data/chat_history.jsonl` (packages/shared-contracts/src/gameplay/
+#       chat.ts:33) and `ChatPersistence.appendChatMessage` is NOT wrapped in
+#       a try/catch — so if this path is not writable, every chat message
+#       THROWS inside the websocket handler. It is an absolute path at the
+#       filesystem root, which is a defect in its own right (a container
+#       volume path leaking into a systemd deployment); it is requested to be
+#       moved under the data root, and until that lands the directory is
+#       listed here.
+#
+#   /opt/game-server/server/data
+#       The client crash dumps: `server/src/index.ts:1397` writes them to
+#       `path.resolve(process.cwd(), 'server/data', 'crash-dumps')`, and the
+#       working directory is the release root (see above). The `-` prefix
+#       means "ignore this path if it does not exist", so a box without the
+#       directory still starts. It is requested to be moved under the data
+#       root too, at which point this entry can be deleted.
+ReadWritePaths=/var/lib/game-server
+ReadWritePaths=/data
+ReadWritePaths=-/opt/game-server/server/data
+
+# ── Logging ───────────────────────────────────────────────────────────────────
+# The journal, not a file, and the journal is capped by
+# /etc/systemd/journald.conf.d/10-game-server.conf (deploy/journald-game-server.conf).
+# The box filled a 19 GB disk with logs once already; a bounded journal is the
+# difference between "the log rotated" and "the server died of a full disk".
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=game-server
 
 [Install]
 WantedBy=multi-user.target
