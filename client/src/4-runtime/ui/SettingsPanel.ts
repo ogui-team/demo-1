@@ -23,7 +23,19 @@
  *    the visual style and its pixel/colour/dither tuning.
  */
 
-import { OGUI } from '@engine/2-systems/render/ui/OGUITheme';
+import { OGUI, UI_SCALE_MAX, UI_SCALE_MIN, type ColorVisionMode } from '@engine/2-systems/render/ui/OGUITheme';
+import {
+  getAccessibilityState,
+  getColorVisionMode,
+  getUiScale,
+  onAccessibilityChange,
+  resetAccessibilityState,
+  setCaptionsEnabled,
+  setColorVisionMode,
+  setMotionPreference,
+  setUiScale,
+  type MotionPreference,
+} from '@engine/2-systems/render/ui/AccessibilityPreferences';
 import { QualityTier, QUALITY_TIER_PROFILES, getQualityTier, qualityTierController } from '@engine/2-systems/render/QualityTier';
 import { setGraphicsLook } from '@engine/4-runtime/runtime/foundation/Engine';
 import {
@@ -223,7 +235,7 @@ interface LiveControl {
   sync: (state: SettingsState) => void;
 }
 
-export type SettingsTab = 'controls' | 'video' | 'audio';
+export type SettingsTab = 'controls' | 'video' | 'audio' | 'accessibility';
 
 export class SettingsPanel {
   public readonly element: HTMLDivElement;
@@ -255,6 +267,17 @@ export class SettingsPanel {
   /** The code of the press being resolved, kept so the swap button can rebind it. */
   private lastCapturedCode: string | null = null;
 
+  /**
+   * Cancels the accessibility subscription.
+   *
+   * The accessibility values live in their own module, so the rows that edit
+   * them call that module rather than `updateState`. Without this
+   * subscription the button that was just clicked would keep showing the
+   * OLD value until the panel happened to be rebuilt — a control that lies
+   * about what it just did.
+   */
+  private unsubscribeAccessibility: (() => void) | null = null;
+
   constructor(initialState?: SettingsState) {
     this.state = initialState ? { ...initialState } : loadSettingsState();
     // Apply the saved tier to render consumers immediately so a returning
@@ -264,6 +287,7 @@ export class SettingsPanel {
     applyDebugGraphicsSettings(this.state);
     this.element = document.createElement('div');
     this.applyRootStyle();
+    this.unsubscribeAccessibility = onAccessibilityChange(() => this.refreshVisibleControls());
     this.render();
   }
 
@@ -327,6 +351,13 @@ export class SettingsPanel {
   /** Tear the panel down: cancel any capture and drop its window listeners. */
   destroy(): void {
     this.cancelCapture();
+    // A panel that is still subscribed would repaint controls that are no
+    // longer in the document, every time the player changed an accessibility
+    // preference anywhere else.
+    if (this.unsubscribeAccessibility) {
+      this.unsubscribeAccessibility();
+      this.unsubscribeAccessibility = null;
+    }
     this.onBackCb = null;
     this.onChangeCb = null;
     this.onResetAllCb = null;
@@ -370,6 +401,7 @@ export class SettingsPanel {
     tabs.appendChild(this.createTabButton('Controls', 'controls'));
     tabs.appendChild(this.createTabButton('Visual style', 'video'));
     tabs.appendChild(this.createTabButton('Audio', 'audio'));
+    tabs.appendChild(this.createTabButton('Accessibility', 'accessibility'));
     this.element.appendChild(tabs);
 
     const panel = document.createElement('div');
@@ -487,7 +519,7 @@ export class SettingsPanel {
         (value) => this.updateState({ ditherEnabled: value }),
         (s) => this.styleUsesPixels(s.renderPipelineMode),
       ));
-    } else {
+    } else if (this.activeTab === 'audio') {
       panel.appendChild(this.createSectionHeader('Volume', 'Independent mixer channels.'));
       panel.appendChild(this.createSliderRow(
         'Master volume',
@@ -518,6 +550,62 @@ export class SettingsPanel {
         'The music mixer output level.',
         (value) => this.updateState({ musicVolume: value }),
         true,
+      ));
+    } else {
+      // ── Accessibility ──────────────────────────────────────────────
+      //
+      // EVERY ROW HERE HAS A READER, and the reader is the point:
+      //
+      //   Reduced motion  → the feel layer (the camera shake and the FOV
+      //                      impulse) and the stylesheet (every animation
+      //                      and transition).
+      //   Colour palette  → the OGUI token map, which every panel in the
+      //                      client reads.
+      //   UI scale        → the whole-HUD scale, and this panel with it.
+      //   Captions        → the NPC conversation caption strip.
+      //
+      // The four values are NOT part of `SettingsState`. They live in
+      // `AccessibilityPreferences`, which owns them, persists them and
+      // applies them; this panel is that module's editor — the same
+      // relationship the keyboard rows have with `KeybindingStore`. The
+      // reason is not tidiness: the feel layer lives at 2-systems and
+      // cannot import a 4-runtime module, and the OS's reduced-motion
+      // preference has to be in force from the first frame of a match,
+      // long before anybody opens this menu.
+      panel.appendChild(this.createSectionHeader('Motion', 'How much the camera and the interface move.'));
+      panel.appendChild(this.createCycleRow(
+        'Reduced motion',
+        () => getAccessibilityState().motion,
+        ['System', 'Reduced', 'Full'] as MotionPreference[],
+        describeMotionPreference(getAccessibilityState().motion),
+        (value) => setMotionPreference(value),
+        (value) => describeMotionPreference(value),
+      ));
+      panel.appendChild(this.createSectionHeader('Colour vision', 'Remaps the interface colours so they stay apart.'));
+      panel.appendChild(this.createCycleRow(
+        'Colour palette',
+        () => getColorVisionMode(),
+        ['Default', 'Deuteranopia', 'Protanopia', 'Tritanopia'] as ColorVisionMode[],
+        describeColorVisionMode(getColorVisionMode()),
+        (value) => setColorVisionMode(value),
+        (value) => describeColorVisionMode(value),
+      ));
+      panel.appendChild(this.createSectionHeader('Text size', 'Scales the whole interface, including the HUD in play.'));
+      panel.appendChild(this.createSliderRow(
+        'UI scale',
+        getUiScale(),
+        UI_SCALE_MIN,
+        UI_SCALE_MAX,
+        0.05,
+        'Makes everything larger or smaller. 1.00 is the default.',
+        (value) => setUiScale(value),
+      ));
+      panel.appendChild(this.createSectionHeader('Speech', 'Text for anything that is spoken.'));
+      panel.appendChild(this.createToggleRow(
+        'Speech captions',
+        () => getAccessibilityState().captions,
+        'Shows every NPC line as a caption at the bottom of the screen.',
+        (value) => setCaptionsEnabled(value),
       ));
     }
 
@@ -843,6 +931,11 @@ export class SettingsPanel {
     // that no longer exists.
     this.cancelCapture();
     resetAllBindings();
+    // The accessibility preferences are owned by their own module, so they
+    // are restored through it. Leaving them behind would mean "Restore all
+    // defaults" restores everything EXCEPT the four things the player is
+    // most likely to have changed on purpose.
+    resetAccessibilityState();
     this.state = { ...DEFAULT_SETTINGS };
     saveSettingsState(this.state);
     this.onChangeCb?.(this.getState());
@@ -1152,12 +1245,18 @@ export class SettingsPanel {
     s.boxShadow = 'inset 0 0 0 1px rgba(255,255,255,0.03), 0 34px 78px rgba(0, 0, 0, 0.25)';
     s.overflowY = 'auto';
     s.maxHeight = '100%';
+    // The UI scale is applied to this panel by the OGUI stylesheet
+    // (`#ogui-settings-panel { zoom: var(--ogui-ui-scale) }`), so the player
+    // can see the effect of the slider on the screen they are using to drag
+    // it. A preference that only changes something in a different screen
+    // reads as a control that does nothing.
+    this.element.id = 'ogui-settings-panel';
   }
 
   private applyTabRowStyle(el: HTMLDivElement): void {
     const s = el.style;
     s.display = 'grid';
-    s.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+    s.gridTemplateColumns = 'repeat(4, minmax(0, 1fr))';
     s.gap = '10px';
     s.marginBottom = '18px';
   }
@@ -1228,4 +1327,38 @@ export class SettingsPanel {
 function actionLabel(actionId: string): string {
   const action = KEYBINDING_ACTIONS.find((entry) => entry.id === actionId);
   return action ? action.label : actionId;
+}
+
+/**
+ * What the motion preference actually DOES, in one sentence.
+ *
+ * The words matter here: "Reduced" is a claim about the whole game, and the
+ * player needs to know that it removes the CAMERA's movement and leaves the
+ * colour feedback (the hit flash, the damage vignette) in place. A
+ * preference described as "reduced motion" that silently also removed the
+ * hit feedback would be a different feature wearing the same name.
+ */
+function describeMotionPreference(motion: MotionPreference): string {
+  switch (motion) {
+    case 'Reduced':
+      return 'Reduced — the camera does not shake, zoom or lurch on a hit. The hit is still shown in colour, and the interface stops animating.';
+    case 'Full':
+      return 'Full — the camera shakes, zooms and the interface animates, whatever your operating system asks for.';
+    default:
+      return 'System — follow whatever your operating system asks for. Choose Reduced or Full to override it either way.';
+  }
+}
+
+/** What the colour palette does, in one sentence. */
+function describeColorVisionMode(mode: ColorVisionMode): string {
+  switch (mode) {
+    case 'Deuteranopia':
+      return 'Deuteranopia — for green-blind colour vision. Moves the interface greens and reds apart, so a health bar still reads as full, hurt or empty.';
+    case 'Protanopia':
+      return 'Protanopia — for red-blind colour vision. The same separation, with the "good" end of every bar moved off green as well.';
+    case 'Tritanopia':
+      return 'Tritanopia — for blue-blind colour vision. Uses a warm palette that separates on brightness instead, because blue and green are the pair that collapse here.';
+    default:
+      return 'Default — the engine\'s own colours. The 3D world keeps its own colours either way; the mobs are told apart by shape, not by hue.';
+  }
 }

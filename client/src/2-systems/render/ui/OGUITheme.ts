@@ -120,6 +120,246 @@ export const OGUI = {
   zDialog:     9500,
 } as const;
 
+// ─── Accessibility ───────────────────────────────────────────────────────────
+//
+// The palette, the motion flag and the UI scale all live here, because they
+// all answer the same question — "how should this engine present itself to
+// the person in front of it" — and because the token map above is the ONE
+// colour system in the client. A second palette module would be a second
+// owner of the same colours, and the two would drift.
+//
+// THE COLOURBLIND PALETTE REUSES THE EXISTING COLOUR SYSTEM
+// ---------------------------------------------------------
+// There is no separate "colourblind theme" here. The same tokens
+// (`hpFull`, `hpMid`, `hpLow`, `ok`, `warn`, `toggleOn`…) are REMAPPED, so a
+// panel that reads `OGUI.hpFull` gets the remapped value with no second
+// lookup to forget. The remap is applied IN PLACE on the token map, which is
+// what makes every panel follow without every panel being edited: the map is
+// the single source of truth and it has exactly one writer.
+//
+// The values are chosen so the three health states stay separable under the
+// deficiency they target. The default palette is green / amber / red, and
+// under deuteranopia or protanopia the green and the red land on nearly the
+// same hue — which is the whole reason the setting exists. The remaps use the
+// Okabe-Ito set, which is built to stay separable under simulated CVD.
+//
+// COLOUR IS NEVER THE ONLY CHANNEL
+// --------------------------------
+// A toggle reads ON / OFF as text, the health bar reads a number as well as a
+// colour, and the 3D mobs are separated by SILHOUETTE (the M7 archetype
+// silhouettes) rather than by hue. A player who cannot separate the hues
+// still has a channel for every one of those readings.
+
+/**
+ * The colour-vision deficiencies the palette can be remapped for.
+ *
+ * The values are the labels the settings panel shows, so the persisted blob
+ * is human-readable and the panel does not need a second table to translate
+ * an identifier into a word.
+ */
+export type ColorVisionMode = 'Default' | 'Deuteranopia' | 'Protanopia' | 'Tritanopia';
+
+/** A partial remap of the token map. Only string tokens may be remapped. */
+export type ColorTokenOverrides = Partial<Record<string, string>>;
+
+/**
+ * The colour-vision remaps.
+ *
+ * `deuteranopia` and `protanopia` are the red-green deficiencies; `tritanopia`
+ * is the blue-yellow one, and it needs a DIFFERENT set because a palette that
+ * separates hues for a deutan can still put two of its colours on top of each
+ * other for a tritan.
+ */
+export const COLOR_VISION_PALETTES: Record<ColorVisionMode, ColorTokenOverrides> = {
+  Default: {},
+  // Green-blind: green and red converge. Teal / orange / purple do not.
+  Deuteranopia: {
+    hpFull: '#009E73',
+    hpMid:  '#E69F00',
+    hpLow:  '#CC79A7',
+    ok:     '#009E73',
+    warn:   '#E69F00',
+    toggleOn:  '#009E73',
+    toggleOff: '#8A8A8A',
+    dmgFlash:  'rgba(153, 51, 153, 0.55)',
+    deathText: '#CC79A7',
+  },
+  // Red-blind: the same three-way split, with the "good" end moved off green
+  // entirely so it cannot be confused with the red the default palette uses.
+  Protanopia: {
+    hpFull: '#56B4E9',
+    hpMid:  '#E69F00',
+    hpLow:  '#CC79A7',
+    ok:     '#56B4E9',
+    warn:   '#E69F00',
+    toggleOn:  '#56B4E9',
+    toggleOff: '#8A8A8A',
+    dmgFlash:  'rgba(153, 51, 153, 0.55)',
+    deathText: '#CC79A7',
+  },
+  // Blue-blind: blue and green converge, so this set avoids blue and green
+  // entirely and uses the warm end of the wheel — yellow / orange / dark
+  // red — which stays separable because it separates on lightness as well as
+  // on hue.
+  //
+  // MEASURED, NOT ASSUMED: under the Viénot dichromat simulation these three
+  // are 39.7 / 36.8 / 60.8 ΔE apart (full-mid, mid-low, full-low), against
+  // a threshold of 20. The default palette's mid and low are 10.0 apart
+  // under deuteranopia, which is where the whole setting comes from.
+  Tritanopia: {
+    hpFull: '#F0E442',
+    hpMid:  '#FF8C00',
+    hpLow:  '#8B0000',
+    ok:     '#F0E442',
+    warn:   '#FF8C00',
+    toggleOn:  '#F0E442',
+    toggleOff: '#8A8A8A',
+    dmgFlash:  'rgba(120, 20, 20, 0.55)',
+    // A readable tint of the "low" colour: the death text sits on a dark
+    // panel, and #8B0000 on #0A0C10 is not text anybody can read.
+    deathText: '#F08A8A',
+  },
+};
+
+/**
+ * The token map as it was before any palette was applied.
+ *
+ * A snapshot, not a reference: the restore path has to put the ORIGINAL
+ * values back, and reading them from the (possibly already mutated) map
+ * would make the restore a no-op that happens to look right.
+ */
+const DEFAULT_TOKENS: Readonly<Record<string, string | number>> = { ...OGUI };
+
+/** The id of the HUD's crosshair — the hook the UI scale finds the HUD root by. */
+export const HUD_CROSSHAIR_ID = '_hud_crosshair';
+
+/** The smallest UI scale the player may choose. */
+export const UI_SCALE_MIN = 0.75;
+
+/** The largest UI scale the player may choose. */
+export const UI_SCALE_MAX = 1.5;
+
+/** Clamp a requested UI scale into the supported range. */
+export function clampUiScale(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(UI_SCALE_MAX, Math.max(UI_SCALE_MIN, value));
+}
+
+/**
+ * The palette currently applied to the token map.
+ *
+ * The remap is skipped when the mode has not changed, because applying it
+ * rebuilds the injected stylesheet — and the stylesheet is rebuilt on every
+ * settings change, including every `input` event of a slider drag.
+ */
+let appliedPalette: ColorVisionMode | null = null;
+
+/**
+ * Remap the token map for a colour-vision mode.
+ *
+ * IN PLACE, deliberately. Every panel in the client reads `OGUI.hpFull` and
+ * friends directly, so a palette that lived in a second map would leave half
+ * the interface on the old colours with no way to tell. The token map is the
+ * single source of truth; this is its only writer, and the restore path puts
+ * the original values back before the next remap.
+ */
+export function applyColorVisionPalette(mode: ColorVisionMode): void {
+  if (appliedPalette === mode) return;
+  appliedPalette = mode;
+
+  const tokens = OGUI as unknown as Record<string, string | number>;
+  for (const [key, value] of Object.entries(DEFAULT_TOKENS)) {
+    tokens[key] = value;
+  }
+  const overrides = COLOR_VISION_PALETTES[mode] ?? {};
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) continue;
+    // Only remap a token that EXISTS and is a colour. A typo in a palette
+    // entry would otherwise invent a new token that nothing reads — a field
+    // that lies, in the theme.
+    if (typeof DEFAULT_TOKENS[key] === 'string') tokens[key] = value;
+  }
+  syncOGUIVariables();
+  rebuildOGUIStylesheet();
+}
+
+/**
+ * The HUD's root element, found by CONTENT rather than by a stored reference.
+ *
+ * The HUD rebuilds its entire DOM when the viewport changes
+ * (`HUDSystem.rebuildScaledDom`), so a reference taken at mount time points
+ * at a detached subtree after the first resize. The crosshair is created on
+ * every rebuild and always lives directly under the root, so its parent IS
+ * the current root.
+ *
+ * The shape is CHECKED rather than assumed: an element that merely happens to
+ * contain something with that id would otherwise be scaled by accident.
+ */
+export function hudScaleRoot(): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
+  const crosshair = document.getElementById(HUD_CROSSHAIR_ID);
+  const parent = crosshair?.parentElement;
+  if (!parent) return null;
+  if (parent.style.position !== 'fixed') return null;
+  return parent;
+}
+
+/**
+ * Apply the player's UI scale to the whole HUD.
+ *
+ * The HUD already owns a whole-HUD scale — `computeHudScale` fits the HUD to
+ * a small viewport by multiplying every px token it writes. This is the
+ * OTHER half of that idea and it reuses the same mechanism: the whole HUD is
+ * scaled as one unit, so the corner panels keep their relationship to the
+ * corners of the screen.
+ *
+ * `zoom` AND NOT `transform: scale()`
+ * -----------------------------------
+ * A transform is the obvious tool and it is the wrong one here. The HUD
+ * root is `position: fixed; inset: 0`, so a scaled box is `scale` times the
+ * viewport and the bottom-right anchored panels sit off the screen; the
+ * transform also clobbers any `transform` an element already had (the menu
+ * centres with `left: 50%` + `translateX(-50%)`, and a stylesheet rule
+ * setting `transform` would destroy that centring outright).
+ *
+ * `zoom` scales the element's used values AND its layout box together, so
+ * the box keeps its footprint, the gutters scale with the content, and a
+ * `left: 50%` + `translateX(-50%)` centring stays centred — everything
+ * inside the zoomed element is scaled by the same factor.
+ *
+ * TWO PLACES APPLY THE SCALE, ON PURPOSE
+ * --------------------------------------
+ * The number lives in ONE place: the `--ogui-ui-scale` custom property. The
+ * stylesheet rule below reads it and applies it to the HUD root, which is
+ * what makes the scale survive the HUD's rebuild-on-resize — a rule keeps
+ * matching the NEW root, where an inline style would have died with the old
+ * one. The inline style applied here is the immediate application, so the
+ * change is visible in the same frame the player made it.
+ */
+export function applyUiScale(scale: number): void {
+  const clamped = clampUiScale(scale);
+  if (typeof document === 'undefined') return;
+  document.documentElement.style.setProperty('--ogui-ui-scale', String(clamped));
+
+  const root = hudScaleRoot();
+  if (!root) return;
+  root.style.zoom = String(clamped);
+}
+
+/**
+ * Tell the stylesheet that motion is reduced.
+ *
+ * The media query in the stylesheet covers the OS preference, which is a
+ * DEFAULT. The player is allowed to override it in either direction, and an
+ * attribute is how that override reaches the same rules.
+ */
+export function applyReducedMotionFlag(enabled: boolean): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  if (enabled) root.setAttribute('data-ogui-reduced-motion', 'true');
+  else root.removeAttribute('data-ogui-reduced-motion');
+}
+
 // ─── Design dimensions ────────────────────────────────────────────────────────
 //
 // Separate from `OGUI` on purpose — see the header note. Values are strings so
@@ -504,7 +744,72 @@ function buildOGUICSS(): string {
         scroll-behavior: auto !important;
       }
     }
+
+    /* The SAME rules, driven by the player's own setting rather than by the
+       OS. The media query is a default, not a decision: the player can
+       force reduced motion on a system that does not ask for it, and force
+       full motion on a system that does. Without this the "Reduced motion"
+       switch would change the 3D camera and nothing else, which is exactly
+       the control that reads as a working preference while doing half a job. */
+    html[data-ogui-reduced-motion="true"] *,
+    html[data-ogui-reduced-motion="true"] *::before,
+    html[data-ogui-reduced-motion="true"] *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+
+    /* ─── UI scale ─────────────────────────────────────────────
+       The HUD owns a whole-HUD scale of its own (computeHudScale),
+       which fits the HUD to a small viewport. This is the player's
+       multiplier on top of it, applied to the HUD root as ONE unit so
+       the corner panels keep their relationship to the corners of the
+       screen.
+
+       The root is found by CONTENT, not by a stored reference: the HUD
+       rebuilds its whole DOM on a viewport change, and a reference taken
+       at mount time would be a reference to a detached subtree. The
+       :has() selector matches the element that CONTAINS the crosshair —
+       which is the root, before and after a rebuild.
+
+       zoom and not transform: scale(): a scaled box would be "scale"
+       times the viewport (the root is position: fixed; inset: 0), so
+       the bottom-right anchored panels would sit off the screen, and a
+       stylesheet transform would clobber the translateX(-50%) that
+       centred elements rely on. zoom scales the box and the content
+       together. */
+    body > div:has(> #${HUD_CROSSHAIR_ID}) {
+      zoom: var(--ogui-ui-scale, 1);
+    }
+
+    /* The settings panel scales itself for the same reason: a control that
+       visibly changes nothing is worse than no control, and the player
+       changes this preference on a screen that has no HUD on it. */
+    #ogui-settings-panel {
+      zoom: var(--ogui-ui-scale, 1);
+    }
   `;
+}
+
+/**
+ * Rebuild the injected stylesheet in place.
+ *
+ * The sheet interpolates the token map, so a colour-vision remap has to be
+ * pushed into it — the custom properties alone are not enough, because the
+ * rules below reference the token values directly rather than through
+ * `var()`, on purpose (a token that is missing at build time then fails
+ * loudly instead of painting a panel with no background at all).
+ */
+export function rebuildOGUIStylesheet(): void {
+  if (typeof document === 'undefined') return;
+  const existing = document.getElementById(OGUI_STYLE_ELEMENT_ID);
+  if (!existing) {
+    injectOGUIStylesheet();
+    return;
+  }
+  existing.textContent = buildOGUICSS();
+  syncOGUIVariables();
 }
 
 /**

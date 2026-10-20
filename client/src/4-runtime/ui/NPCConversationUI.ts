@@ -6,8 +6,22 @@
  * `textContent` only — never `innerHTML` — so NPC dialogue cannot be an XSS
  * vector even if authored content is tampered with on the wire.
  *
- * Layer: 4-runtime. No engine imports — pure DOM.
+ * THE CAPTION STRIP
+ * ------------------
+ * Every NPC line is ALSO rendered as a caption at the bottom of the screen,
+ * in the classic subtitle position, and announced politely to assistive
+ * technology. The caption is an ADDITION to the dialogue box, never a
+ * replacement: turning captions off hides the strip and leaves the dialogue
+ * box exactly as it was, so the preference can never take information away
+ * from a player who switched it on by accident.
+ *
+ * The preference is read HERE, and this is the only place it is read — a
+ * caption that nobody asked for is a strip of text over the game.
+ *
+ * Layer: 4-runtime.
  */
+
+import { isCaptionsEnabled } from '@engine/2-systems/render/ui/AccessibilityPreferences';
 
 const Z_INDEX = '8800';
 
@@ -100,7 +114,45 @@ const STYLE = {
     'pointer-events:none',
     'border-radius:4px',
   ].join(';'),
+  /**
+   * THE CAPTION STRIP.
+   *
+   * A caption is the bottom-of-the-screen rendering of something SPOKEN, and
+   * it is the only rendering of it that a player who cannot hear the line
+   * can read. It sits in the classic subtitle position, it is high contrast,
+   * and it is announced politely rather than interrupting.
+   */
+  caption: [
+    'position:fixed',
+    'bottom:48px',
+    'left:50%',
+    'transform:translateX(-50%)',
+    'max-width:min(760px,86vw)',
+    'padding:10px 18px',
+    'background:rgba(8,8,10,0.88)',
+    'border:1px solid rgba(255,255,255,0.28)',
+    'border-radius:8px',
+    'color:#ffffff',
+    'font-family:Georgia,serif',
+    'font-size:17px',
+    'line-height:1.45',
+    'text-align:center',
+    'text-shadow:0 2px 6px rgba(0,0,0,0.95)',
+    'z-index:' + (Number(Z_INDEX) - 1),
+    'pointer-events:none',
+  ].join(';'),
+  captionSpeaker: [
+    'display:block',
+    'font-size:12px',
+    'letter-spacing:1px',
+    'text-transform:uppercase',
+    'color:#f2d06b',
+    'margin-bottom:4px',
+  ].join(';'),
 } as const;
+
+/** How long a caption stays on screen before it fades itself out. */
+const CAPTION_DURATION_MS = 7000;
 
 interface ConversationOption {
   kind: 'chitchat' | 'accept' | 'claim' | 'leave';
@@ -115,6 +167,9 @@ export class NPCConversationUI {
   private box: HTMLDivElement | null = null;
   private disposed = false;
   private messageTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The caption strip currently on screen, if any. */
+  private captionEl: HTMLDivElement | null = null;
+  private captionTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.build();
@@ -213,12 +268,81 @@ export class NPCConversationUI {
     if (this.root) {
       this.root.style.display = 'flex';
     }
+
+    // THE READER OF THE CAPTIONS PREFERENCE.
+    //
+    // The line is spoken by the NPC, so it is captioned at the bottom of the
+    // screen and announced politely to assistive technology. The dialogue
+    // box above is untouched either way: the caption ADDS a reading of the
+    // line, it never replaces the one the player is already reading.
+    if (isCaptionsEnabled()) {
+      this.showCaption(npcLabel, dialogueText);
+    } else {
+      this.hideCaption();
+    }
+  }
+
+  /**
+   * Show a caption at the bottom of the screen.
+   *
+   * The element is REPLACED rather than updated, so a repeated line is
+   * announced again: assistive technology announces a CHANGE, and a caption
+   * that says the same words twice in a row would otherwise stay silent the
+   * second time.
+   */
+  showCaption(speaker: string, text: string): void {
+    if (this.disposed) return;
+    this.hideCaption();
+
+    const el = document.createElement('div');
+    el.className = 'npc-caption';
+    el.setAttribute('role', 'status');
+    // Polite, not assertive: a caption interrupts whatever the player was
+    // doing. `aria-atomic` so the whole caption — speaker AND line — is read
+    // as one utterance.
+    el.setAttribute('aria-live', 'polite');
+    el.setAttribute('aria-atomic', 'true');
+    el.style.cssText = STYLE.caption;
+
+    if (speaker) {
+      const speakerEl = document.createElement('span');
+      speakerEl.className = 'npc-caption-speaker';
+      speakerEl.style.cssText = STYLE.captionSpeaker;
+      speakerEl.textContent = speaker; // textContent only — XSS impossible
+      el.appendChild(speakerEl);
+    }
+
+    const textEl = document.createElement('span');
+    textEl.className = 'npc-caption-text';
+    textEl.textContent = text; // textContent only — XSS impossible
+    el.appendChild(textEl);
+
+    document.body.appendChild(el);
+    this.captionEl = el;
+
+    this.captionTimer = setTimeout(() => {
+      this.captionTimer = null;
+      this.hideCaption();
+    }, CAPTION_DURATION_MS);
+  }
+
+  /** Remove the caption strip, if there is one. */
+  hideCaption(): void {
+    if (this.captionTimer) {
+      clearTimeout(this.captionTimer);
+      this.captionTimer = null;
+    }
+    if (this.captionEl) {
+      this.captionEl.remove();
+      this.captionEl = null;
+    }
   }
 
   /** Close the conversation box. */
   close(): void {
     if (!this.root || this.disposed) return;
     this.root.style.display = 'none';
+    this.hideCaption();
     if (this.box) {
       // Remove all children.
       while (this.box.firstChild) {
@@ -264,6 +388,7 @@ export class NPCConversationUI {
       clearTimeout(this.messageTimer);
       this.messageTimer = null;
     }
+    this.hideCaption();
     if (this.root && this.root.parentNode) {
       this.root.parentNode.removeChild(this.root);
     }
